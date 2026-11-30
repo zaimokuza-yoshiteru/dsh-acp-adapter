@@ -76,7 +76,7 @@ it('mounts official Statistics across reload, hot toggles and narrow view naviga
     const log = () => events.filter((event) => event.sessionId === sessionId)
     const stats = page.getByRole('region', { name: 'Statistics', exact: true })
     const table = stats.getByRole('table', { name: 'Statistics', exact: true })
-    // Alpha.2 keeps the blank composer as a draft, before conversation views
+    // DSH keeps the blank composer as a draft, before conversation views
     // mount. Do not manufacture a Statistics tab for that native draft state.
     expect(await stats.count()).toBe(0)
     expect(log().filter((event) => event.type === 'step/start')).toHaveLength(0)
@@ -94,7 +94,7 @@ it('mounts official Statistics across reload, hot toggles and narrow view naviga
     const assertTurns = async (count: number): Promise<void> => {
       await stats.waitFor()
       await expect.poll(() => table.locator('tbody tr[data-turn]').count()).toBe(count)
-      await activePage.getByText(`${count} turns · ${count} steps`, { exact: true }).waitFor()
+      await table.locator('tfoot').getByText(`· ${count} turns · ${count} steps`, { exact: true }).waitFor()
       for (let turn = 1; turn <= count; turn++) {
         const row = table.locator(`tr[data-turn="${turn}"]`)
         await expectUnreportedUsage(table, row)
@@ -109,6 +109,9 @@ it('mounts official Statistics across reload, hot toggles and narrow view naviga
     expect(log().filter((event) => event.type === 'assistant/message')).toHaveLength(1)
     expect(log().filter((event) => event.type === 'tool/call')).toHaveLength(0)
     await openView(page, 'Statistics')
+    const totals = page.getByRole('switch', { name: 'Show total row', exact: true })
+    expect(await totals.isChecked()).toBe(false)
+    await totals.click()
     await assertTurns(1)
     const step = table.getByRole('button', { name: 'Expand or collapse the tool details of step 1', exact: true })
     await step.waitFor()
@@ -139,8 +142,7 @@ it('mounts official Statistics across reload, hot toggles and narrow view naviga
         await openView(page, 'Statistics')
         await assertTurns(2)
         // These checks cover the native container and navigation, not table
-        // legibility. Alpha.2's official columns remain cramped at 390px;
-        // screenshots record that upstream limitation without ACP CSS overrides.
+        // legibility. The screenshots retain the native table layout for inspection.
         const box = required(await stats.boundingBox())
         expect(box.x).toBeGreaterThanOrEqual(-1)
         expect(box.x + box.width).toBeLessThanOrEqual(width + 1)
@@ -188,7 +190,7 @@ it('mounts official Statistics across reload, hot toggles and narrow view naviga
             width: 390,
             verified: ['native view mounting and switching', 'unreported usage', 'container boundary'],
             limitation:
-              'The upstream alpha.2 table is cramped with overlapping columns at 390px. Container checks do not certify table readability.',
+              'At 390px the native table clips column headings and step text. See the screenshots for readability.',
           },
         },
         null,
