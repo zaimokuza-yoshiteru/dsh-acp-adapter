@@ -6,7 +6,7 @@ Use ACP Agents in DSH with native sessions, tool approvals, and team collaborati
 
 ## Install
 
-Use plugin `0.2.3-alpha.3.1` with DSH `0.2.3-alpha.3`. For older hosts, use the release for [RC.5](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.5.7) or [RC.4](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.4.1).
+Use plugin `0.2.3-alpha.3.1` with DSH `0.2.3-alpha.3`. If you use DSH 0.2.3-alpha.1 or alpha.2, upgrade the host to alpha.3 first. Separate plugin releases are available for DSH [0.2.2-rc.5](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.5.7) and [0.2.2-rc.4](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.4.1).
 
 **Recommended:** In DSH Creator mode, send:
 
@@ -29,7 +29,7 @@ dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.1
 npx @deepseek-ai/dsh@0.2.3-alpha.3 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.1
 ```
 
-To install from Git or an archive, paste the Git address or .tgz download URL into the plugin manager.
+To install from Git or an archive, paste the Git address or .tgz download URL into the plugin manager. Git installations build locally and DSH may ask you to approve the build scripts.
 
 | Source                         | Example                                                                                                                                                             |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -105,6 +105,7 @@ These are the official experimental plugins in DSH `0.2.3-alpha.3`. Tool-based f
 | Voice input                      | Supported                  | With a DeepSeek login or API key, automatic recognition sends audio to DeepSeek and bills that credential before you send the draft. Choose a local recognizer to keep audio on your machine.               |
 | Machine translation of reasoning | Supported                  | Expand reasoning reported by the Agent to see its translation or the original.                                                                                                                              |
 | Session search                   | Supported                  | The Agent can search authorized history in the current workspace through DSH tools.                                                                                                                         |
+| Persistent terminals             | Supported                  | Enable under **Plugins → More**. The Agent can run and interrupt commands in sidebar terminals. By default, it can also read the terminals you open in the current chat.                                    |
 | Ralph loops                      | Supported                  | Each round starts a fresh ACP child with a task handoff. You can cancel the loop.                                                                                                                           |
 | Developer tools                  | Partial                    | Inspect DSH session events and statistics. Internal operations, usage and costs that the Agent never reports cannot be reconstructed.                                                                       |
 | DeepSeek chat import             | Partial                    | Imported history remains readable. Choosing ACP opens a blank session and leaves the original history and draft in place.                                                                                   |
@@ -121,7 +122,7 @@ These are the official experimental plugins in DSH `0.2.3-alpha.3`. Tool-based f
 | Connectors and MCP settings      | Host-managed               | Configure them on the DSH Plugins page. External Agents manage their own MCP configurations.                                                                                                                |
 | Office preview                   | Host-managed               | DSH Desktop provides read-only document previews.                                                                                                                                                           |
 
-**Other optional features.** alpha.3 persistent terminals have no separate plugin switch. When DSH supplies the terminal tools, an ACP Agent can open, read, write and interrupt its own session’s terminals. Agent Teams has a per-session switch. The on-demand Claude Code and Codex subagents handle delegated tasks separately from choosing an ACP main session in the model menu.
+**Other optional features.** Agent Teams has a per-session switch. The on-demand Claude Code and Codex subagents handle delegated tasks separately from choosing an ACP main session in the model menu.
 
 <details>
 <summary>DSH experiments that require manual deployment</summary>

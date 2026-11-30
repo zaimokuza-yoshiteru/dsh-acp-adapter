@@ -6,7 +6,7 @@
 
 ## 安装
 
-DSH `0.2.3-alpha.3` 对应插件 `0.2.3-alpha.3.1`。旧宿主请使用 [RC.5 对应版本](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.5.7)或 [RC.4 对应版本](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.4.1)。
+DSH `0.2.3-alpha.3` 对应插件 `0.2.3-alpha.3.1`。使用同系列的 alpha.1 或 alpha.2 时，请先把 DSH 升至 alpha.3。旧版 DSH [0.2.2-rc.5](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.5.7) 和 [0.2.2-rc.4](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.4.1) 各有对应插件版本。
 
 **推荐：** 在 DSH 创造模式中发送：
 
@@ -29,7 +29,7 @@ dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.1
 npx @deepseek-ai/dsh@0.2.3-alpha.3 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.1
 ```
 
-使用 Git 或压缩包安装时，将下表的 Git 地址或 .tgz 下载地址粘贴到插件管理器。
+使用 Git 或压缩包安装时，将下表的 Git 地址或 .tgz 下载地址粘贴到插件管理器。从 Git 安装需要本地构建，DSH 可能会提示授权运行构建脚本。
 
 | 来源              | 示例                                                                                                                                                            |
 | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -105,6 +105,7 @@ npx @deepseek-ai/dsh@0.2.3-alpha.3 plugin --profile web add @zaimokuza/dsh-acp-a
 | 语音输入           | 支持            | 自动识别在已登录 DeepSeek 或配置 API 密钥时会把录音发给 DeepSeek 并计费，发生在发送草稿之前。选择本地识别器可在本机转写。                          |
 | 思考过程机器翻译   | 支持            | 可翻译 Agent 已上报并在界面展开的思考内容，也可查看原文。                                                                                          |
 | 会话搜索           | 支持            | Agent 可通过 DSH 工具检索当前工作区授权范围内的历史。                                                                                              |
+| 持久终端           | 支持            | 在「插件 → 更多」启用。Agent 可在侧栏终端运行和中断命令，默认也能只读查看你在当前会话打开的终端。                                                  |
 | Ralph 循环         | 支持            | 每轮使用新的 ACP 子会话，传递任务交接信息，可取消。                                                                                                |
 | 开发者工具         | 部分支持        | 可查看宿主会话记录和统计。Agent 未上报的用量、费用和内部操作无法还原。                                                                             |
 | DeepSeek 会话导入  | 部分支持        | 可查看导入的历史。选择 ACP 时另开空白会话，历史与草稿留在原处。                                                                                    |
@@ -121,7 +122,7 @@ npx @deepseek-ai/dsh@0.2.3-alpha.3 plugin --profile web add @zaimokuza/dsh-acp-a
 | 连接器与 MCP 设置  | 宿主管理        | 在 DSH 插件页配置。外部 Agent 自身的 MCP 配置仍由该 Agent 管理。                                                                                   |
 | Office 预览        | 宿主管理        | DSH 桌面端提供只读文档预览。                                                                                                                       |
 
-**其他可选入口。** alpha.3 的持久终端没有单独插件开关；宿主提供终端工具时，ACP 可打开、读写和取消自己会话的终端。Agent Teams 使用会话开关。官方按需安装的 Claude Code、Codex 子代理用于委派任务，与在模型菜单中选择 ACP 主会话是两个入口。
+**其他可选入口。** Agent Teams 使用会话开关。官方按需安装的 Claude Code、Codex 子代理用于委派任务，与在模型菜单中选择 ACP 主会话是两个入口。
 
 <details>
 <summary>需要手动部署的 DSH 实验组件</summary>
