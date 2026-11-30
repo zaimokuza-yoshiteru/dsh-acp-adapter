@@ -133,7 +133,7 @@ const emptyProjectionBinding: ProjectionBinding = {
   projectionModeSource: emptyGroupRevisionSource,
 }
 
-export interface ChatProjectionChange {
+interface ChatProjectionChange {
   readonly nodes: ChatConversationViewNode[]
   readonly upserts: ChatConversationViewNode[]
   readonly replace: boolean

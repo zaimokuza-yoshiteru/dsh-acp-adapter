@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import {
   agentControlFooter,
   agentControlLabel,
@@ -34,25 +34,23 @@ const snapshot = (overrides: Partial<AcpAgentSessionSnapshotView> = {}): AcpAgen
 describe('ACP Agent control presentation', () => {
   it('isolates a relay viewer’s pending send to its admitted share on the same mount', () => {
     const sessionId = 'same-session'
-    const base = 'https://relay.example/mount/'
-    const key = () => firstTurnIntentKey(sessionId, 'acp-agent', base + '?shareId=untrusted&token=private')
-    const owner = key()
-    const view = (shareId: string) =>
-      vi.stubGlobal('__DSH_LIVESHARE_VIEWER__', { basePath: '/mount', shareId, sessionId })
-    view('first-share')
-    const first = key()
+    const key = (shareId?: string) =>
+      firstTurnIntentKey(
+        sessionId,
+        'acp-agent',
+        'https://relay.example/mount/?shareId=untrusted&token=private',
+        shareId ? { basePath: '/mount', shareId, sessionId } : undefined,
+      )
+    const first = key('first-share')
     const intent = beginFirstTurnIntent(first, 0, { kind: 'mode', id: 'plan' })
     try {
-      expect(readFirstTurnIntent(owner)).toBeNull()
-      expect(first).not.toMatch(/untrusted|private/)
-      view('other-share')
       expect(readFirstTurnIntent(key())).toBeNull()
-      finishFirstTurnIntent(key(), intent)
-      view('first-share')
-      expect(readFirstTurnIntent(key())).toBe(intent)
+      expect(first).not.toMatch(/untrusted|private/)
+      expect(readFirstTurnIntent(key('other-share'))).toBeNull()
+      finishFirstTurnIntent(key('other-share'), intent)
+      expect(readFirstTurnIntent(key('first-share'))).toBe(intent)
     } finally {
       finishFirstTurnIntent(first, intent)
-      vi.unstubAllGlobals()
     }
   })
   it('keeps pending sends separate across same-origin Host mounts and reuses them on a reconnect', () => {

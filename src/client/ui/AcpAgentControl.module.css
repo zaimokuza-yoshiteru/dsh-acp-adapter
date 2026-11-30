@@ -106,12 +106,6 @@
   > * {
   display: none;
 }
-.choice {
-  display: flex;
-  flex-direction: column;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
 .confirmActions {
   display: flex;
   flex-wrap: wrap;

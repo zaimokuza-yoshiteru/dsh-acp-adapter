@@ -5,17 +5,19 @@ import { isAcpModelOrReasoningOption, normalizeAcpConfigOptionKey } from '../../
 import { teamModeLabel } from '../../contract/session-modes.ts'
 import { disambiguateModelLabels } from '../../contract/model-labels.ts'
 
-export function firstTurnIntentKey(sessionId: string, provider: string, base = globalThis.document?.baseURI): string {
+export function firstTurnIntentKey(
+  sessionId: string,
+  provider: string,
+  base?: string,
+  viewer?: ViewerPageTarget,
+): string {
   // Each DSH mount on one origin has a separate gateway and cookie path but shares tab storage.
   // Its shell resolves API paths relative to the document directory, including from index.html.
   const path = base ? new URL(base).pathname : ''
   const mount = path.slice(0, path.lastIndexOf('/') + 1)
   // A LiveShare relay serves multiple shares from one mount. Use its injected
   // page identity, so arbitrary URL parameters never become persisted identifiers.
-  const page: typeof globalThis & { __DSH_LIVESHARE_VIEWER__?: ViewerPageTarget } = globalThis
-  return (
-    'dsh-acp:first-turn:' + JSON.stringify([mount, page.__DSH_LIVESHARE_VIEWER__?.shareId ?? null, sessionId, provider])
-  )
+  return 'dsh-acp:first-turn:' + JSON.stringify([mount, viewer?.shareId ?? null, sessionId, provider])
 }
 
 export type AgentControlTranslate = (key: AcpLocaleKey, params?: Record<string, unknown>) => string

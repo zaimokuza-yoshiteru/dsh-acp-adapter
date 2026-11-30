@@ -39,7 +39,7 @@ import { AccountUsageRow } from './AccountUsageRow.ts'
 export type AcpTranslate = (key: AcpLocaleKey, params?: Record<string, string | number>) => string
 
 /** The framework-synthesized selector hook over the entry's store (PropsStore share). */
-export type UsePanelStore = <S>(selector: (snapshot: AcpPanelSnapshot) => S, equal?: (a: S, b: S) => boolean) => S
+type UsePanelStore = <S>(selector: (snapshot: AcpPanelSnapshot) => S, equal?: (a: S, b: S) => boolean) => S
 
 /** The controller wire handed to the section (bound in apply; plain callbacks). */
 export interface AcpSectionWire {
@@ -61,7 +61,7 @@ export interface AcpSectionWire {
 }
 
 /** Injected props of the section; Partial because the renderer erases the share boundary. */
-export interface AcpSectionProps {
+interface AcpSectionProps {
   t?: AcpTranslate | undefined
   useStore?: UsePanelStore | undefined
   panel?: AcpSectionWire | undefined

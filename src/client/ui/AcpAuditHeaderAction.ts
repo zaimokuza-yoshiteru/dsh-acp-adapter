@@ -34,7 +34,7 @@ declare const __DSH_ACP_ADAPTER_VERSION__: string
 type Translate = (key: AcpLocaleKey, params?: Record<string, string | number>) => string
 type Filter = AcpDiagnosticView
 
-export interface AcpAuditVisibilityGateProps {
+interface AcpAuditVisibilityGateProps {
   sessionId?: string
   useSession?: SnapshotSelectorHook<SessionSnapshot>
   useSessionRetainInfo: UseSessionRetainInfo
@@ -44,7 +44,7 @@ export interface AcpAuditVisibilityGateProps {
   onVisibilityChange(sessionId: string, visible: boolean, owner: object): void
 }
 
-export interface AcpAuditViewProps extends ConvViewProps {
+interface AcpAuditViewProps extends ConvViewProps {
   remote?: AcpRemoteLike
   t?: Translate
   jsonStringWrapping?: AcpJsonStringWrapping

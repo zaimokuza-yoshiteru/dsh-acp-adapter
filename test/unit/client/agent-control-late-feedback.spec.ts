@@ -183,6 +183,7 @@ function setup(dedicated = false) {
   const report = vi.spyOn(feedback, 'report')
   let permitted = true
   const props = {
+    page: undefined,
     sessionId: 'session-source',
     useProjection: (key: string) =>
       key === 'agentPreset'

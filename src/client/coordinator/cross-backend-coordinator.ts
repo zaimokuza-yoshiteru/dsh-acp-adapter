@@ -41,7 +41,7 @@ type ModelProjection = {
   readonly next: CrossBackendModelSelection | null
 }
 
-export interface CrossBackendPending {
+interface CrossBackendPending {
   readonly reason: 'backend-change' | 'model-switch'
   readonly ticket: CrossBackendTicket
   readonly failure: CrossBackendFailure | null
@@ -58,7 +58,7 @@ interface CreatedSession {
   readonly child: SessionId
 }
 
-export interface CrossBackendCoordinatorSnapshot {
+interface CrossBackendCoordinatorSnapshot {
   readonly created: readonly CreatedSession[]
   readonly pending: CrossBackendPending | null
 }

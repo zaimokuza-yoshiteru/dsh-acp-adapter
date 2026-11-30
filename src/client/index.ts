@@ -52,7 +52,7 @@ import { AcpOutcomeToast } from './ui/AcpOutcomeToast.ts'
 import { AcpRecoveryDock } from './ui/AcpRecoveryDock.ts'
 import { AcpNativeForkRecovery } from './ui/AcpNativeForkRecovery.ts'
 import { AccountPlanControl } from './ui/AccountPlanControl.ts'
-import { AcpAgentControl, isNativePermissionSeat } from './ui/AcpAgentControl.ts'
+import { MountedAcpAgentControl, isNativePermissionSeat } from './ui/AcpAgentControl.ts'
 import {
   AcpExternalSubagentComposer,
   followExternalSubagentRecords,
@@ -103,6 +103,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
 
 export const inject = [
   'uiConversation',
+  'modules',
   'slots',
   'locale',
   'remote',
@@ -748,6 +749,8 @@ async function registerUi(ctx: ClientContext): Promise<void> {
       AccountPlanControl,
     ),
   )
+  // Scoped package CSS cannot replace the sibling DSH control. Keep its native entry in that layout.
+  const scopedAgentStyles = ctx.modules.loadCache.get('@zaimokuza/dsh-acp-adapter')?.isolation.style
   ctx.slots.inject('conversation.input.left', () =>
     ctx.slots.register(
       {
@@ -764,7 +767,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
             nativePermissionSeat: {
               getSnapshot: () => {
                 const slot = 'conversation.input.permission'
-                if (!ctx.get('inputTriggers')) return false
+                if (scopedAgentStyles || !ctx.get('inputTriggers')) return false
                 const official = Array.from(ctx.get('loader')?.entries() ?? []).find(
                   (entry) => entry.options.name === '@deepseek-ai/dsh-client-ui-permission-presets',
                 )
@@ -788,7 +791,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
           ...composerDefault,
         }),
       },
-      AcpAgentControl,
+      MountedAcpAgentControl,
     ),
   )
 }

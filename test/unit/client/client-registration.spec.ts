@@ -7,6 +7,7 @@ describe('client contribution', () => {
   it('declares the plugin detail, audit, and conversation seams', () => {
     expect(inject).toEqual([
       'uiConversation',
+      'modules',
       'slots',
       'locale',
       'remote',
@@ -50,6 +51,7 @@ describe('client contribution', () => {
     }
     const workspaces = { list: { getSnapshot: () => ({ items: [{ workspaceId: 'w', sessionIds: ['source'] }] }) } }
     const ctx = {
+      modules: { loadCache: new Map() },
       on: () => () => {},
       remote: {
         $on: () => () => {},

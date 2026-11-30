@@ -78,10 +78,16 @@ export function confirmsFirstTurnIntent(snapshot: AcpAgentSessionSnapshotView, i
 
 /** DSH's ComposerBlock locks the editor as well as submission. Fence only this conversation's
  * native primary click and editor submit gestures while a write is unconfirmed. */
-export function guardFirstTurnSend(sessionId: string, key: string, nativeStopLabel: () => string): () => void {
-  if (typeof document === 'undefined') return () => {}
+export function guardFirstTurnSend(
+  page: Document,
+  sessionId: string,
+  key: string,
+  nativeStopLabel: () => string,
+): () => void {
+  const view = page.defaultView
+  if (!view) return () => {}
   const check = (event: Event): void => {
-    if (!(event.target instanceof Element) || !readFirstTurnIntent(key)) return
+    if (!(event.target instanceof view.Element) || !readFirstTurnIntent(key)) return
     const card = event.target.closest('[data-composer-card]')
     if (card?.closest('[data-conversation-session]')?.getAttribute('data-conversation-session') !== sessionId) return
     if (event.type === 'click') {
@@ -97,18 +103,18 @@ export function guardFirstTurnSend(sessionId: string, key: string, nativeStopLab
     } else {
       if (!event.target.closest('[data-composer-input]')) return
       if (
-        event instanceof KeyboardEvent &&
+        event instanceof view.KeyboardEvent &&
         (event.key !== 'Enter' || event.shiftKey || event.altKey || event.isComposing || event.keyCode === 229)
       )
         return
-      if (event instanceof InputEvent && (event.inputType !== 'insertParagraph' || event.isComposing)) return
+      if (event instanceof view.InputEvent && (event.inputType !== 'insertParagraph' || event.isComposing)) return
     }
     event.preventDefault()
     event.stopImmediatePropagation()
     card.querySelector<HTMLElement>('[data-acp-intent-pending] button')?.focus()
   }
-  const abort = new AbortController()
+  const abort = new view.AbortController()
   for (const type of ['click', 'keydown', 'beforeinput'])
-    document.addEventListener(type, check, { capture: true, signal: abort.signal })
+    page.addEventListener(type, check, { capture: true, signal: abort.signal })
   return () => abort.abort()
 }
