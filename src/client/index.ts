@@ -401,7 +401,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
         id: 'dsh-acp-session-handoff',
         order: 88,
         locale: 'acpActivity',
-        inject: () => ({ client: handoffs, access: sessionAccessSource }),
+        inject: () => ({ client: handoffs, openSession: openHandoffSession, access: sessionAccessSource }),
       },
       HandoffDock,
     ),

@@ -70,7 +70,9 @@ Choose the optional **ACP** mode to let the Agent manage conversation context. T
 
 Use the selector beside the ACP composer to choose a work or permission mode offered by the current Agent. You can choose before your first message. The adapter waits for the Agent to confirm before sending. Use `/permission` to change permissions for DSH bridge tools.
 
-**Switch models within a conversation.** Choose a CodeBuddy or OpenCode model directly in the model menu. The adapter confirms the model with the Agent before sending. You can switch models in the same main conversation. When you switch Agents or move between ACP and a native DSH model in an existing conversation, the new model takes over in the same mode. It receives a summary and can consult user and assistant messages from turns completed before the switch. Unsent drafts stay in the original chat.
+**Switch models within a conversation.** Choose a CodeBuddy or OpenCode model directly in the model menu. The adapter confirms the model with the Agent before sending. You can continue in the same main conversation when switching models within one Agent.
+
+When switching Agents or moving between ACP and a native DSH model, the default is a blank chat in the same mode. The conversation and unsent drafts stay in the original chat. To continue the work with the new model, choose **Hand off session**. The source model drafts a summary for you to review, edit or discard. You can also choose whether the new model may read user and assistant messages from turns completed before the handoff. The new model receives the summary when you select **Send**.
 
 From your main chat, you can ask the Agent to open an independent session with a named model from an installed Agent. The `create_agent_session` tool accepts an optional first task. You can open the new chat from the original conversation. The independent chat has no access to the source history.
 

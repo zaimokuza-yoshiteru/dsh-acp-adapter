@@ -153,7 +153,7 @@ function fixture(
   }
 }
 
-it('automatically hands off only a choice made in this window’s native picker', async () => {
+it('requires an explicit handoff choice after this window selects a different backend', async () => {
   const source = { provider: 'native', model: 'model-a' }
   const target = { provider: 'acp-devin', model: 'new' }
   const f = fixture()
@@ -170,15 +170,19 @@ it('automatically hands off only a choice made in this window’s native picker'
   directory.set({ status: 'selecting', pending: target })
   directory.set({ status: 'ready', pending: null })
   f.projection.set({ lastUsed: source, next: target })
-  await vi.waitFor(() => expect(begin).toHaveBeenCalledTimes(1))
-  expect(begin).toHaveBeenCalledWith('session-1', expect.objectContaining({ kind: 'begin', automatic: true, target }))
+  await vi.waitFor(() => expect(coordinator.getSnapshot().pending?.canHandoff).toBe(true))
+  expect(begin).not.toHaveBeenCalled()
+  expect(f.sessions.create).not.toHaveBeenCalled()
+  const key = coordinator.getSnapshot().pending!.ticket.key
+  await coordinator.beginHandoff(key, 'en')
+  expect(begin).toHaveBeenCalledExactlyOnceWith('session-1', { kind: 'begin', id: key, locale: 'en', target })
   expect(f.select).toHaveBeenCalledExactlyOnceWith({ sessionId: 'session-1', ...source })
   expect(coordinator.getSnapshot().pending).toBeNull()
   unwatch()
   stop()
 })
 
-it('does not offer an independent session while an automatically opened destination hydrates its first model', async () => {
+it('does not offer an independent session while a handoff destination hydrates its first model', async () => {
   const target = { provider: 'acp-devin', model: 'selected' }
   const f = fixture({ projection: { lastUsed: null, next: null }, row: { blank: false } })
   const begin = vi.fn()
@@ -206,14 +210,16 @@ it('consumes one local picker action even if the directory republishes pending b
     f.projection.set({ lastUsed: source, next: target })
     directory.set({ status: 'selecting', pending: { ...target } })
     directory.set({ status: 'ready', pending: null })
-    await vi.waitFor(() => expect(begin).toHaveBeenCalledOnce())
+    await vi.waitFor(() => expect(coordinator.getSnapshot().pending?.canHandoff).toBe(true))
+    await coordinator.cancel()
     expect(coordinator.getSnapshot().pending).toBeNull()
     f.projection.set({ lastUsed: source, next: source })
     // A different window selects the same target while this source stays visible.
     f.projection.set({ lastUsed: source, next: target })
     await new Promise<void>((done) => setImmediate(done))
     expect(f.select).toHaveBeenCalledOnce()
-    expect(begin).toHaveBeenCalledOnce()
+    expect(begin).not.toHaveBeenCalled()
+    expect(coordinator.getSnapshot().pending).toBeNull()
   } finally {
     unwatch()
     stop()

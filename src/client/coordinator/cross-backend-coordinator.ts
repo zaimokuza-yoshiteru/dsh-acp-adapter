@@ -317,7 +317,6 @@ export class CrossBackendCoordinator {
       if (this.disposed || this.pending?.ticket.key !== key) return
       await this.handoffs.begin(pending.ticket.sourceSessionId, {
         kind: 'begin',
-        automatic: true,
         id: key,
         locale,
         target: pending.ticket.targetSelection,
@@ -755,11 +754,6 @@ export class CrossBackendCoordinator {
   }
 
   private emit(): void {
-    if (this.handoffs && this.pending?.canHandoff && !this.pending.busy && !this.pending.handoffError) {
-      const locale = this.ctx.locale.resolveText({ en: 'en', zh: 'zh' }) === 'zh' ? 'zh' : 'en'
-      void this.beginHandoff(this.pending.ticket.key, locale)
-      return
-    }
     this.snapshot = { pending: this.pending, created: this.created }
     for (const listener of [...this.listeners]) listener()
   }

@@ -6,6 +6,7 @@ declare module '@deepseek-ai/dsh-llm' {
       kind: 'acp-handoff'
       operationId: string
       part: 'summary' | 'delivery'
+      /** The adapter generated this protocol message. Chat can omit the internal prompt. */
       automatic?: true
       launchIdentity: string | null
       launchScope?: AcpTransferLocation
@@ -33,6 +34,7 @@ export function sameTransferLocation(actual: AcpTransferLocation | undefined, ex
 export type AcpHandoffCommand =
   | {
       readonly kind: 'begin'
+      /** Accepted by the decoder only so the Host can reject older clients before generating a summary. */
       readonly automatic?: true
       readonly id: string
       readonly target: AcpHandoffTarget

@@ -172,6 +172,8 @@ it('keeps native search and reasoning usable while model changes offer an indepe
       return route.fulfill({ response })
     })
     await page.getByRole('menuitemradio', { name: 'Model One', exact: true }).click()
+    const crossAgent = page.getByRole('dialog', { name: 'Changing Agents requires an independent session' })
+    await crossAgent.getByRole('button', { name: 'Hand off session', exact: true }).click()
     await page.locator('[data-acp-handoff="interrupted"]').waitFor()
     expect(await composer.innerText()).toBe(sourceDraft)
     expect(await page.locator('[data-conversation-session="' + independent + '"]').count()).toBe(1)

@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from 'node:util'
 import { randomUUID } from 'node:crypto'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
@@ -79,7 +78,7 @@ export class AcpHandoffs extends Service {
         const messages = decision.messages.filter((m) => {
           if (m.source.kind !== 'acp-handoff') return true
           const record = this.store.readHandoff(agent.id, m.source.operationId)
-          if (!record || this.closed || !this.sameProfiles(record)) return false
+          if (!record || record.automatic || this.closed || !this.sameProfiles(record)) return false
           if (
             m.source.launchScope &&
             !sameTransferLocation(transferLocation(ctx, agent.session, 'execution'), m.source.launchScope)
@@ -135,6 +134,8 @@ export class AcpHandoffs extends Service {
   ): Promise<AcpHandoffView | null> {
     authorize(sessionId)
     if (this.closed) throw changedSession()
+    // Reject older picker clients before a model request or a transfer record can be created.
+    if (command.kind === 'begin' && command.automatic) throw invalid()
     if (command.id !== undefined && !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(command.id)) throw invalid()
     if (
       (command.kind === 'save' || command.kind === 'send') &&
@@ -168,6 +169,8 @@ export class AcpHandoffs extends Service {
             current.target.reasoningEffort !== command.target.reasoningEffort)
         )
           throw invalid()
+        if (current.automatic && (current.phase === 'summarizing' || current.phase === 'draft'))
+          return this.interruptLegacyHandoff(current)
         if (command.kind === 'cancel') {
           if (current.phase === 'draft' && command.revision !== current.revision) throw staleDraft()
           return this.cancel(current, allowed)
@@ -192,7 +195,7 @@ export class AcpHandoffs extends Service {
           }
           return command.kind === 'save' ? this.store.writeHandoff(edited) : this.send(edited, allowed, principal)
         }
-        return this.refresh(current, allowed, principal)
+        return this.refresh(current, allowed)
       })
     this.requests.set(key, operation)
     try {
@@ -214,9 +217,12 @@ export class AcpHandoffs extends Service {
     principal?: Principal,
   ) {
     let previous = this.store.readHandoff(sessionId)
-    if (previous?.sourceSessionId === sessionId && previous.phase === 'draft') {
+    if (
+      previous?.sourceSessionId === sessionId &&
+      (previous.phase === 'draft' || (previous.automatic && previous.phase === 'summarizing'))
+    ) {
       if (previous.destinationSessionId) authorize(previous.destinationSessionId)
-      previous = await this.refresh(previous, authorize, principal)
+      previous = await this.refresh(previous, authorize)
     }
     if (previous?.sourceSessionId === sessionId && ['summarizing', 'draft'].includes(previous.phase))
       throw changedSession()
@@ -265,7 +271,6 @@ export class AcpHandoffs extends Service {
         phase: 'summarizing',
         document: '',
         instruction: '',
-        ...(command.automatic && { automatic: true as const }),
         locale: command.locale,
         allowHistory: true,
         revision: 0,
@@ -276,7 +281,7 @@ export class AcpHandoffs extends Service {
             kind: 'acp-handoff',
             part: 'summary',
             operationId: record.id,
-            ...(record.automatic && { automatic: true as const }),
+            automatic: true,
             launchIdentity: record.sourceIdentity,
             launchScope,
             ...(principal && { principal }),
@@ -289,7 +294,13 @@ export class AcpHandoffs extends Service {
     })
   }
 
-  private async refresh(record: HandoffRecord, authorize: (id: string) => void, principal?: Principal) {
+  private interruptLegacyHandoff(record: HandoffRecord) {
+    return this.store.writeHandoff({ ...record, phase: 'interrupted', allowHistory: false })
+  }
+
+  private async refresh(record: HandoffRecord, authorize: (id: string) => void) {
+    if (record.automatic && (record.phase === 'summarizing' || record.phase === 'draft'))
+      return this.interruptLegacyHandoff(record)
     if (record.destinationSessionId && (record.phase === 'draft' || record.phase === 'queued')) {
       if (await this.destinationGone(record.destinationSessionId)) {
         authorize(record.sourceSessionId)
@@ -328,19 +339,6 @@ export class AcpHandoffs extends Service {
       authorize(record.sourceSessionId)
       return this.store.writeHandoff({ ...record, phase: 'interrupted', document: receipt.text })
     }
-    // Source and destination prompts must run as the same caller. Other authorized
-    // windows may inspect the transfer, but polling must never lend it another identity.
-    if (record.automatic) {
-      const summary = observed.events.find(
-        (event) => event.type === 'user/message' && ownsHandoffMessage(event.data, record.id, 'summary'),
-      )
-      if (
-        summary?.type !== 'user/message' ||
-        summary.data.source.kind !== 'acp-handoff' ||
-        !isDeepStrictEqual(principal, summary.data.source.principal)
-      )
-        return record
-    }
     let destination: string
     try {
       destination = await createHandoffDestination(
@@ -366,21 +364,7 @@ export class AcpHandoffs extends Service {
     authorize(destination)
     const ready = { ...record, destinationSessionId: destination, document: receipt.text }
     if (!this.sameProfiles(ready)) return this.store.writeHandoff({ ...ready, phase: 'interrupted' })
-    if (!ready.automatic) return this.store.writeHandoff({ ...ready, phase: 'draft' })
-    try {
-      return await this.send(ready, authorize, principal)
-    } catch (error) {
-      // A lost flush acknowledgement may already have committed 'queued'.
-      // Reconcile that receipt before ever considering another dispatch.
-      const latest = this.store.readHandoff(record.sourceSessionId, record.id)
-      if (latest?.phase === 'queued') return latest
-      if (
-        !(error instanceof RemoteError) ||
-        (error.code !== 'session/model-unavailable' && error.code !== 'session/agent-busy')
-      )
-        throw error
-      return this.store.writeHandoff({ ...ready, phase: 'interrupted' })
-    }
+    return this.store.writeHandoff({ ...ready, phase: 'draft' })
   }
 
   private async destinationGone(id: string) {
@@ -468,7 +452,7 @@ export class AcpHandoffs extends Service {
             kind: 'acp-handoff',
             part: 'delivery',
             operationId: record.id,
-            ...(record.automatic && { automatic: true as const }),
+            automatic: true,
             launchIdentity: record.targetIdentity,
             launchScope,
             ...(principal && { principal }),
@@ -486,6 +470,7 @@ export class AcpHandoffs extends Service {
     const record = this.store.readHandoff(destinationId, undefined, true)
     if (
       !record?.allowHistory ||
+      record.automatic ||
       record.destinationSessionId !== destinationId ||
       !this.sameProfiles(record) ||
       (record.phase !== 'queued' && record.phase !== 'completed')
@@ -497,6 +482,8 @@ export class AcpHandoffs extends Service {
       using observed = await observeHandoffSession(this.ctx, agent.id)
       if (!handoffReceipt(observed.events, record.id, 'delivery').accepted) return undefined
     }
+    // Native model selection can change providers in the same DSH conversation.
+    if (agent.model.current()?.provider !== record.target.provider) return undefined
     return {
       sourceSessionId: record.sourceSessionId,
       sourceCwd: record.sourceCwd,

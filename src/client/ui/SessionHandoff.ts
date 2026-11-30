@@ -46,16 +46,21 @@ export function HandoffDock({
   sessionId,
   useAccess,
   useSessionRetainInfo,
+  openSession,
   useSessions,
   access,
   t,
-}: HandoffProps & PropsRuntime<'conversation.input.dock'> & { access: SessionAccessSource }): ReactNode {
+}: HandoffProps &
+  PropsRuntime<'conversation.input.dock'> & { access: SessionAccessSource; openSession(id: string): void }): ReactNode {
   const main = useSessionRetainInfo((info) => (info?.retainedBy.mainView ?? 0) > 0)
   const canRead = useAccess('dshAcp/handoff')
   const record = useRecord(client, sessionId)
   const endpoints = record?.destinationSessionId ? [record.sourceSessionId, record.destinationSessionId] : [sessionId]
   const readable = useSessionActionAccess(access, endpoints, 'session/events')
   const allowed = canRead && endpoints.every((id) => readable.allows(id))
+  const draftTarget =
+    record?.sourceSessionId === sessionId && record.phase === 'draft' ? record.destinationSessionId : null
+  const follow = useSessionActionAccess(access, draftTarget ? [draftTarget] : [], 'session/follow')
   const connection = useSyncExternalStore(client.subscribe, client.connectionVersion)
   const related = record?.sourceSessionId === sessionId ? record.destinationSessionId : record?.sourceSessionId
   const relatedListed = useSessions((state) => !!related && Boolean(state.byId[related as SessionId]))
@@ -63,7 +68,7 @@ export function HandoffDock({
   const [busy, setBusy] = useState(false)
   const [dismissed, setDismissed] = useState<string>()
   const phase = record?.phase
-  const polling = phase === 'queued' || (record?.phase === 'summarizing' && !client.followsSummary(record.id))
+  const polling = phase === 'queued' || phase === 'summarizing'
   useEffect(() => {
     if (!allowed) {
       client.forget(client.get(sessionId))
@@ -142,6 +147,20 @@ export function HandoffDock({
           }),
         )
       : null,
+    draftTarget &&
+      follow.allows(draftTarget) &&
+      h(
+        Button,
+        {
+          variant: 'outline',
+          size: 'sm',
+          disabled: busy,
+          onClick: () => {
+            if (follow.allows(draftTarget)) openSession(draftTarget)
+          },
+        },
+        t('handoffOpenDraft'),
+      ),
     phase === 'summarizing' || phase === 'interrupted' || (source && phase === 'draft')
       ? h(
           Button,

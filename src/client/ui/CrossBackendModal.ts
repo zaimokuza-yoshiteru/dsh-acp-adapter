@@ -95,7 +95,7 @@ export function CrossBackendModal({
     setDiagnosticsOpen(false)
   }, [pending?.ticket.key])
   useEffect(() => {
-    if (pending === null || (pending.canHandoff && !pending.handoffError)) return
+    if (pending === null) return
     let active = true
     void loadModelCatalog()
       .then((value) => {
@@ -107,8 +107,8 @@ export function CrossBackendModal({
     return () => {
       active = false
     }
-  }, [loadModelCatalog, pending?.ticket.key, pending?.handoffError])
-  if (pending === null || (pending.canHandoff && !pending.handoffError)) return null
+  }, [loadModelCatalog, pending?.ticket.key])
+  if (pending === null) return null
   const source = pending.ticket.sourceSelection
   const target = pending.ticket.targetSelection
   const modelSwitch = pending.reason === 'model-switch'
@@ -193,6 +193,7 @@ export function CrossBackendModal({
           Button,
           {
             variant: 'primary',
+            ...(canHandoff && !pending.busy && pending.confirmable ? { 'data-modal-autofocus': '' } : {}),
             disabled: pending.busy || !pending.confirmable,
             onClick: () => {
               void coordinator.confirm(pending.ticket.key, pending.failure?.phase === 'preset-unavailable')
