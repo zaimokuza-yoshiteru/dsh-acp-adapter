@@ -66,6 +66,15 @@ async function prompt(frame: Frame, id: Id) {
       chunk(sessionId, ' completed.', true)
       chunk(sessionId, 'COT_DONE')
     }
+  } else if (text.includes('OPTIONAL_UI_PAGE_CARD')) {
+    const card = {
+      action: 'create_personalized_page',
+      title: 'Meeting notes',
+      brief: 'Review the notes in one place.',
+      details: { slot: 'page' },
+    }
+    chunk(sessionId, 'The notes are ready.\n\n```action-card\n')
+    chunk(sessionId, `${JSON.stringify(card)}\n\`\`\``)
   } else if (text.includes('OPTIONAL_UI_PERMISSION')) {
     const permissionId = `permission-${++sequence}`
     const permission = new Promise<unknown>((resolve) => pending.set(permissionId, resolve))

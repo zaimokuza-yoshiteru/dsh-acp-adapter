@@ -6,15 +6,13 @@
 
 ## 安装
 
-本分支适配 DSH `0.2.3-alpha.3`。本地评估请使用 Node `24.22.3` 构建插件包。下列安装命令使用已发布的 RC.5 插件。
-
-本页适用于 DSH `0.2.2-rc.5` 和插件 [`0.2.2-rc.5.7`](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.5.7)。如果使用 DSH `0.2.2-rc.4`，请选择[插件 `0.2.2-rc.4.1`](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.4.1)。
+DSH `0.2.3-alpha.3` 对应插件 `0.2.3-alpha.3.1`。旧宿主请使用 [RC.5 对应版本](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.5.7)或 [RC.4 对应版本](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.4.1)。
 
 **推荐：** 在 DSH 创造模式中发送：
 
-> 请安装并启用 ACP 插件：`@zaimokuza/dsh-acp-adapter@0.2.2-rc.5.7`。
+> 请安装并启用 ACP 插件：`@zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.1`。
 
-按提示确认安装。也可打开 **插件 → 添加插件**，粘贴 `@zaimokuza/dsh-acp-adapter@0.2.2-rc.5.7`。如果安装完成后提示启用，选择 **立即启用**。
+按提示确认安装。也可打开 **插件 → 添加插件**，粘贴 `@zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.1`。如果安装完成后提示启用，选择 **立即启用**。
 
 <details>
 <summary>其他安装方式：命令行、Git 与压缩包</summary>
@@ -25,18 +23,18 @@
 
 ```bash
 # Desktop
-dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.2.2-rc.5.7
+dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.1
 
 # Web
-npx @deepseek-ai/dsh@0.2.2-rc.5 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.2.2-rc.5.7
+npx @deepseek-ai/dsh@0.2.3-alpha.3 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.1
 ```
 
 使用 Git 或压缩包安装时，将下表的 Git 地址或 .tgz 下载地址粘贴到插件管理器。
 
-| 来源              | 示例                                                                                                                                                   |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Git               | `git+https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter.git#v0.2.2-rc.5.7`                                                                         |
-| 预构建插件包 .tgz | [下载 0.2.2-rc.5.7](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/download/v0.2.2-rc.5.7/zaimokuza-dsh-acp-adapter-0.2.2-rc.5.7.tgz) |
+| 来源              | 示例                                                                                                                                                            |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Git               | `git+https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter.git#v0.2.3-alpha.3.1`                                                                               |
+| 预构建插件包 .tgz | [下载 0.2.3-alpha.3.1](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/download/v0.2.3-alpha.3.1/zaimokuza-dsh-acp-adapter-0.2.3-alpha.3.1.tgz) |
 
 此包包含编译产物，与 npm 发布包一致。GitHub 自动生成的 Source code ZIP/TAR.GZ 是源码归档，不是构建后的插件包；未缓存的依赖仍需联网安装。
 
@@ -66,7 +64,7 @@ npx @deepseek-ai/dsh@0.2.2-rc.5 plugin --profile web add @zaimokuza/dsh-acp-adap
 
 ## 选择模式
 
-标准模式可直接使用 ACP Agent。需要通过对话创建插件时，选择**创造模式**。
+标准模式可直接使用 ACP Agent。需要通过对话创建插件时，选择**创造模式**。PTC 模式使用 Node 运行 TypeScript。
 
 如需让 Agent 管理对话上下文，可选择 **ACP** 模式。此模式提供 DSH 工具，不加载 DSH 的插件管理、子代理和压缩工具。
 
@@ -104,7 +102,7 @@ npx @deepseek-ai/dsh@0.2.2-rc.5 plugin --profile web add @zaimokuza/dsh-acp-adap
 
 | DSH 功能           | 在 ACP 会话中   | 使用范围                                                                                                                                           |
 | ------------------ | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 语音输入           | 支持            | 转写结果先进入草稿。确认发送后，Agent 收到文字。                                                                                                   |
+| 语音输入           | 支持            | 自动识别在已登录 DeepSeek 或配置 API 密钥时会把录音发给 DeepSeek 并计费，发生在发送草稿之前。选择本地识别器可在本机转写。                          |
 | 思考过程机器翻译   | 支持            | 可翻译 Agent 已上报并在界面展开的思考内容，也可查看原文。                                                                                          |
 | 会话搜索           | 支持            | Agent 可通过 DSH 工具检索当前工作区授权范围内的历史。                                                                                              |
 | Ralph 循环         | 支持            | 每轮使用新的 ACP 子会话，传递任务交接信息，可取消。                                                                                                |
@@ -132,7 +130,7 @@ npx @deepseek-ai/dsh@0.2.2-rc.5 plugin --profile web add @zaimokuza/dsh-acp-adap
 | ---------------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | OAR 子代理                                     | 配置运行时并提供 `subagent_oar` 工具后，可以从 ACP 委派独立任务。具体运行时的端到端流程尚未验证。 |
 | Claude Code / Codex 命令钩子、Claude Code Mods | 接入宿主的事件或工具。外部 Agent 自带工具的执行与授权仍由其 CLI 处理。                            |
-| 浏览器控制、其他 CUA 驱动、Python PTC          | 需要宿主单独配置相应运行时。ACP 与各驱动的组合尚未验证。                                          |
+| 浏览器控制、其他 CUA 驱动                      | 需要宿主单独配置相应运行时。ACP 与各驱动的组合尚未验证。                                          |
 | GitHub Webhook                                 | DSH 接收事件并创建会话。Webhook 触发 ACP 任务的完整链路尚未验证。                                 |
 | 浏览器 Web Worker 预览                         | 不支持在纯浏览器 Worker 中启动本机 Agent CLI。                                                    |
 

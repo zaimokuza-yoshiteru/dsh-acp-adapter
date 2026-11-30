@@ -48,6 +48,7 @@ function optionalBundleDirectory(bundle: OptionalBundle): string {
 export async function launchAdapterWorld({
   adapterDirectory = process.env.DSH_E2E_ADAPTER_DIRECTORY ?? root,
   teams = false,
+  actionCards,
   timedAskUser,
   teamMembers,
   terminalShell,
@@ -61,6 +62,7 @@ export async function launchAdapterWorld({
   /** A frozen candidate package for before/after checks; does not replace shared lib/. */
   adapterDirectory?: string
   teams?: boolean
+  actionCards?: NativeScaffoldOptions['actionCards']
   timedAskUser?: { timeout: number }
   teamMembers?: number
   terminalShell?: { path: string; name: string; args: string[] }
@@ -96,6 +98,7 @@ export async function launchAdapterWorld({
     const extraOverlayPath = join(directory, 'test.patch.yml')
     writeFileSync(extraOverlayPath, patches.length === 0 ? '[]\n' : patches.join('\n'))
     const host = await launchWebScaffold({
+      ...(actionCards !== undefined && { actionCards }),
       profile: { packages },
       extraOverlayPath,
       ...(timedAskUser === undefined

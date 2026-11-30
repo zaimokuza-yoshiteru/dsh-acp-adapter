@@ -56,3 +56,43 @@ it('identifies the consumer that cannot resolve a required transitive peer', () 
   rmSync(join(root, 'node_modules', peer), { recursive: true })
   expect(() => verifyDevelopmentInstall(root, target)).toThrow(`${consumer} requires missing ${peer}@${target}`)
 })
+
+it('checks framework ranges and the exact installed pins from the Loader consumer', () => {
+  const { root } = fixture()
+  const modules = join(root, 'node_modules')
+  const loader = '@deepseek-ai/cordis-plugin-loader'
+  const cordis = '@deepseek-ai/cordis'
+  const schema = '@deepseek-ai/schemastery'
+  const pins = { [entry]: target, [loader]: '1.2.0-alpha.2', [cordis]: '4.2.0-alpha.2', [schema]: '3.20.0-alpha.2' }
+  manifest(root, { devDependencies: pins })
+  manifest(join(modules, entry), { name: entry, version: target, dependencies: { [loader]: '~1.2.0-alpha.2' } })
+  manifest(join(modules, loader), {
+    name: loader,
+    version: pins[loader],
+    dependencies: { [schema]: '~3.20.0-alpha.2' },
+    peerDependencies: { [cordis]: '~4.2.0-alpha.1' },
+  })
+  for (const name of [cordis, schema] as const) manifest(join(modules, name), { name, version: pins[name] })
+  expect(verifyDevelopmentInstall(root, target)).toBe(4)
+
+  const privateModules = join(modules, loader, 'node_modules')
+  manifest(join(privateModules, cordis), { name: cordis, version: '4.1.0' })
+  expect(() => verifyDevelopmentInstall(root, target)).toThrow(`${loader} requires ${cordis}@~4.2.0-alpha.1`)
+  manifest(join(privateModules, cordis), { name: cordis, version: pins[cordis] })
+  manifest(join(privateModules, schema), { name: schema, version: '3.20.0-alpha.3' })
+  expect(() => verifyDevelopmentInstall(root, target)).toThrow(`expected shared version ${pins[schema]}`)
+})
+
+it('rejects divergent compatible versions of a framework plugin without a root pin', () => {
+  const { root } = fixture()
+  const modules = join(root, 'node_modules')
+  const include = '@deepseek-ai/cordis-plugin-include'
+  const declaration = { [include]: '~1.2.0-alpha.2' }
+  manifest(root, { devDependencies: { [entry]: target, [consumer]: target } })
+  manifest(join(modules, entry), { name: entry, version: target, dependencies: declaration })
+  manifest(join(modules, consumer), { name: consumer, version: target, peerDependencies: declaration })
+  manifest(join(modules, include), { name: include, version: '1.2.0-alpha.2' })
+  expect(verifyDevelopmentInstall(root, target)).toBe(2)
+  manifest(join(modules, consumer, 'node_modules', include), { name: include, version: '1.2.0-alpha.3' })
+  expect(() => verifyDevelopmentInstall(root, target)).toThrow(`${consumer} resolves ${include}@1.2.0-alpha.3`)
+})

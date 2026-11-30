@@ -6,15 +6,13 @@ Use ACP Agents in DSH with native sessions, tool approvals, and team collaborati
 
 ## Install
 
-This branch targets DSH `0.2.3-alpha.3`. Use Node `24.22.3` to build the candidate locally. The installation commands below use the published RC.5 plugin.
-
-This guide covers DSH `0.2.2-rc.5` with plugin [`0.2.2-rc.5.7`](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.5.7). For DSH `0.2.2-rc.4`, use [plugin `0.2.2-rc.4.1`](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.4.1).
+Use plugin `0.2.3-alpha.3.1` with DSH `0.2.3-alpha.3`. For older hosts, use the release for [RC.5](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.5.7) or [RC.4](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.4.1).
 
 **Recommended:** In DSH Creator mode, send:
 
-> Install and enable the ACP plugin: `@zaimokuza/dsh-acp-adapter@0.2.2-rc.5.7`.
+> Install and enable the ACP plugin: `@zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.1`.
 
-Confirm the installation when prompted. Alternatively, open **Plugins → Add plugin**, paste `@zaimokuza/dsh-acp-adapter@0.2.2-rc.5.7`, and install it. If prompted, select **Enable now**.
+Confirm the installation when prompted. Alternatively, open **Plugins → Add plugin**, paste `@zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.1`, and install it. If prompted, select **Enable now**.
 
 <details>
 <summary>Other installation methods: CLI, Git, and archive</summary>
@@ -25,18 +23,18 @@ Before using the Desktop CLI, fully quit the app; reopen it after the command co
 
 ```bash
 # Desktop
-dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.2.2-rc.5.7
+dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.1
 
 # Web
-npx @deepseek-ai/dsh@0.2.2-rc.5 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.2.2-rc.5.7
+npx @deepseek-ai/dsh@0.2.3-alpha.3 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.1
 ```
 
 To install from Git or an archive, paste the Git address or .tgz download URL into the plugin manager.
 
-| Source                         | Example                                                                                                                                                    |
-| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Git                            | `git+https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter.git#v0.2.2-rc.5.7`                                                                             |
-| Prebuilt plugin archive (.tgz) | [Download 0.2.2-rc.5.7](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/download/v0.2.2-rc.5.7/zaimokuza-dsh-acp-adapter-0.2.2-rc.5.7.tgz) |
+| Source                         | Example                                                                                                                                                             |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Git                            | `git+https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter.git#v0.2.3-alpha.3.1`                                                                                   |
+| Prebuilt plugin archive (.tgz) | [Download 0.2.3-alpha.3.1](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/download/v0.2.3-alpha.3.1/zaimokuza-dsh-acp-adapter-0.2.3-alpha.3.1.tgz) |
 
 This archive includes compiled output and matches the npm package. GitHub's automatically generated Source code ZIP/TAR.GZ files are source archives, not built plugin packages. Uncached dependencies still require network access.
 
@@ -66,7 +64,7 @@ Choose **Usage** next to the model picker to refresh the current Agent’s accou
 
 ## Choose a mode
 
-Standard mode works with ACP Agents. Choose **Creator mode** to create plugins through conversation.
+Standard mode works with ACP Agents. Choose **Creator mode** to create plugins through conversation. PTC mode runs TypeScript on Node.
 
 Choose the optional **ACP** mode to let the Agent manage conversation context. This mode provides DSH tools and omits DSH plugin management, subagent, and compaction tools.
 
@@ -104,7 +102,7 @@ These are the official experimental plugins in DSH `0.2.3-alpha.3`. Tool-based f
 
 | DSH feature                      | In an ACP session          | What you can use                                                                                                                                                                                            |
 | -------------------------------- | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Voice input                      | Supported                  | Transcription goes into the draft. The Agent receives text when you send it.                                                                                                                                |
+| Voice input                      | Supported                  | With a DeepSeek login or API key, automatic recognition sends audio to DeepSeek and bills that credential before you send the draft. Choose a local recognizer to keep audio on your machine.               |
 | Machine translation of reasoning | Supported                  | Expand reasoning reported by the Agent to see its translation or the original.                                                                                                                              |
 | Session search                   | Supported                  | The Agent can search authorized history in the current workspace through DSH tools.                                                                                                                         |
 | Ralph loops                      | Supported                  | Each round starts a fresh ACP child with a task handoff. You can cancel the loop.                                                                                                                           |
@@ -132,7 +130,7 @@ These are the official experimental plugins in DSH `0.2.3-alpha.3`. Tool-based f
 | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | OAR subagents                                         | A configured runtime and the `subagent_oar` tool allow an ACP Agent to delegate a separate task. Individual runtime combinations have no end-to-end verification. |
 | Claude Code and Codex command hooks, Claude Code Mods | These integrate with DSH events or tools. The external Agent’s CLI still controls execution and approvals for its own tools.                                      |
-| Browser control, alternative CUA drivers, Python PTC  | These require explicit host configuration. ACP use with each runtime is unverified.                                                                               |
+| Browser control, alternative CUA drivers              | These require explicit host configuration. ACP use with each runtime is unverified.                                                                               |
 | GitHub webhooks                                       | DSH receives deliveries and creates sessions. The complete path from a webhook to an ACP task is unverified.                                                      |
 | Browser Web Worker preview                            | A browser-only worker cannot launch a local Agent CLI.                                                                                                            |
 
