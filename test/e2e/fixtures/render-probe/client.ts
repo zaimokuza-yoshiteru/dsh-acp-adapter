@@ -13,7 +13,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
   }
 }
 
-export interface ComposerProbe {
+interface ComposerProbe {
   showCompanion(cwd: string, preset: string): Promise<void>
   closeCompanion(): void
   shadowPermission(enable: boolean): void

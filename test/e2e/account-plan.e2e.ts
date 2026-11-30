@@ -7,6 +7,7 @@ import { connectFreshWorkspace, writeComposerDraft } from '#host-support'
 import type { AcpAccountUsageView } from '../../src/contract/account-usage.ts'
 import type { AcpRemoteService } from '../../src/remote/service.ts'
 import { launchBrowser, newEnglishPage, type TestBrowser } from './browser.ts'
+import { openCompanion } from './companion.ts'
 import { required } from './required.ts'
 import { launchAdapterWorld, root } from './scaffold.ts'
 
@@ -85,19 +86,24 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
     expect(await mainPanel.getByRole('progressbar', { name: '5-hour', exact: true }).getAttribute('value')).toBe('72')
     expect(await mainPanel.getByRole('button', { name: 'Refresh account information', exact: true }).count()).toBe(0)
     const assertButtonAnchor = async () => {
-      const button = required(await trigger.boundingBox())
-      const panel = required(await mainPanel.boundingBox())
-      const gap = Math.min(
-        Math.abs(button.y - (panel.y + panel.height)),
-        Math.abs(panel.y - (button.y + button.height)),
-      )
+      // A responsive layout can move both elements between two DevTools calls.
+      // Read the trigger and its controlled panel in the same layout frame.
+      const { button, panel, viewportHeight } = await trigger.evaluate((trigger) => {
+        const document = trigger.ownerDocument
+        const panel = document.getElementById(trigger.getAttribute('aria-controls') ?? '')
+        if (!panel) throw new Error('Plan trigger has no associated panel')
+        const edges = (element: Element) => {
+          const { top, bottom, left, right, height } = element.getBoundingClientRect()
+          return { top, bottom, left, right, height }
+        }
+        return { button: edges(trigger), panel: edges(panel), viewportHeight: document.documentElement.clientHeight }
+      })
+      const gap = Math.min(Math.abs(button.top - panel.bottom), Math.abs(panel.top - button.bottom))
       expect(gap).toBeLessThanOrEqual(7)
-      const lowerEdge = button.y + button.height
-      const viewport = required(page.viewportSize())
-      if (viewport.height - lowerEdge >= panel.height + 14) expect(panel.y).toBeGreaterThan(lowerEdge)
-      else if (button.y >= panel.height + 14) expect(panel.y + panel.height).toBeLessThan(button.y)
-      expect(panel.x).toBeLessThan(button.x + button.width)
-      expect(panel.x + panel.width).toBeGreaterThan(button.x)
+      if (viewportHeight - button.bottom >= panel.height + 14) expect(panel.top).toBeGreaterThan(button.bottom)
+      else if (button.top >= panel.height + 14) expect(panel.bottom).toBeLessThan(button.top)
+      expect(panel.left).toBeLessThan(button.right)
+      expect(panel.right).toBeGreaterThan(button.left)
     }
     await assertButtonAnchor()
     late.resolve()
@@ -106,11 +112,7 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
     await main.locator('[data-slot="conversation.input.model"] button').first().click()
     await page.keyboard.press('Escape')
     expect(await mainPanel.isVisible()).toBe(true)
-    await page.evaluate(
-      (cwd) => globalThis.__DSH_ACP_COMPOSER_PROBE__!.showCompanion(cwd, 'standard'),
-      host.workspaceCwd,
-    )
-    const companion = page.locator('[data-test-companion]')
+    const companion = await openCompanion(page, host.workspaceCwd, 'standard')
     const companionId = required(
       await companion.locator('[data-dsh-acp-plan-control]').getAttribute('data-dsh-acp-plan-control'),
     )

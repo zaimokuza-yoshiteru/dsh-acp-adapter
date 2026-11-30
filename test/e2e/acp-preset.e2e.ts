@@ -9,7 +9,7 @@ import { pluginRecordOf, SessionId } from '@deepseek-ai/dsh-session'
 import { expect, it, vi } from 'vitest'
 import { connectFreshWorkspace, writeComposerDraft } from '#host-support'
 import { launchAdapterWorld, root } from './scaffold.ts'
-import type { ComposerProbe } from './fixtures/render-probe/client.ts'
+import { openCompanion } from './companion.ts'
 import type { AcpRemoteService } from '../../src/remote/service.ts'
 import { firstTurnOptionsRecord } from '../../src/domain/session/first-turn-options.ts'
 
@@ -118,11 +118,7 @@ it.each(isolationModes)('keeps ACP preset controls scoped with %s isolation', as
     // Mount a second real, independently bound composer in this document. A global
     // CSS rule or a global priority override would remove its DSH permission entry.
     for (const preset of ['ptc', 'minimal', 'cordis', 'standard']) {
-      await page.evaluate(
-        ({ cwd, preset }) => (globalThis.__DSH_ACP_COMPOSER_PROBE__ as ComposerProbe).showCompanion(cwd, preset),
-        { cwd: host.workspaceCwd, preset },
-      )
-      const other = page.locator(`[data-test-companion="${preset}"]`)
+      const other = await openCompanion(page, host.workspaceCwd, preset)
       await other.locator('[data-slot="conversation.input.permission"] button').first().waitFor()
       expect(await other.locator('[data-acp-permission-replacement]').count()).toBe(0)
       expect(await agentMode.isVisible()).toBe(true)
