@@ -158,7 +158,7 @@ export class AcpPanelController {
       this.changedDuringRead.clear()
       for (const id of this.pendingChecks) {
         this.pendingChecks.delete(id)
-        void this.refreshAgentHealth(id)
+        void this.refreshAgentHealth(id, 'saved')
       }
     }
   }
@@ -169,7 +169,7 @@ export class AcpPanelController {
    * the returned target row is merged, preventing out-of-order concurrent
    * responses from rolling another agent back to an older snapshot.
    */
-  async refreshAgentHealth(agentId: string): Promise<void> {
+  async refreshAgentHealth(agentId: string, source: 'manual' | 'saved' = 'manual'): Promise<void> {
     if (this.disposed || this.health.status === 'loading' || this.activeAgentChecks.has(agentId)) return
     const check = Symbol()
     this.activeAgentChecks.set(agentId, check)
@@ -180,7 +180,11 @@ export class AcpPanelController {
     }
     this.sink?.agentHealthLoading(agentId)
     try {
-      const result = await this.remote.health({ recheck: true, agentId })
+      const result = await this.remote.health({
+        recheck: true,
+        agentId,
+        ...(source === 'saved' && { afterSave: true }),
+      })
       if (this.activeAgentChecks.get(agentId) !== check) return
       if (!result.ok) {
         this.failAgentHealth(agentId, result.error.message)
@@ -249,7 +253,7 @@ export class AcpPanelController {
       }
       if (editingId !== id || !previous || acpProbeConfigKey(previous) !== acpProbeConfigKey(validation.config)) {
         if (this.health.status === 'loading') this.pendingChecks.add(id)
-        else void this.refreshAgentHealth(id)
+        else void this.refreshAgentHealth(id, 'saved')
       }
     }
     return failure

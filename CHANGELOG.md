@@ -12,6 +12,7 @@ Find installation commands, release dates, and package checksums on [GitHub Rele
 - 在 Git 工作树中交接，目标会话会继续使用该工作树。Teams 创建成员的审批卡显示目标目录。已开始对话的 ACP 成员保留当前模型，可创建新成员使用其他模型。
 - 交接摘要会为目标模型预留回复空间，超出预算的编辑稿可以缩短后重试。切回获准的模型服务商时，重启后的会话也能恢复历史回读。
 - 启用 DSH 客户端隔离时，ACP 首轮仍会等待预选设置确认。样式隔离下可从 DSH 原生入口调整工具权限。
+- 添加 Agent、更改启动配置或重命名后，详情页与模型菜单共用一次连接检查。
 - 套餐气泡可以显示 Codex 返回的月度席位额度。CodeBuddy Bash 的非零退出码会反映在工具卡上。
 - Devin 退出计划时提供的 Bypass 和自动接受编辑选项需要人工选择，宿主或 AI 的一次性放行不会改变会话模式。
 
@@ -23,6 +24,7 @@ Find installation commands, release dates, and package checksums on [GitHub Rele
 - Handing off from a Git worktree keeps the destination in that checkout. The approval to start a team member shows its target directory. A member that has started an ACP conversation keeps its current model. Create a new member to use another model.
 - Handoff summaries leave room for a reply. You can shorten an oversized draft and retry. Switching back to the authorized provider restores history access even after a restart.
 - With DSH client isolation enabled, the first ACP message waits for confirmation of the selected Agent settings. With style isolation, DSH tool permissions are available from their native control.
+- Adding or renaming an Agent or changing its launch configuration now shares one connection check between plugin details and the model picker.
 - The plan popover displays the monthly seat allowance when Codex reports one. CodeBuddy Bash cards show failures for commands that exit with a nonzero status.
 - Devin’s plan-exit options for bypassing permissions or accepting edits require a manual choice. A one-time approval from DSH or the AI reviewer cannot change the session’s permission mode.
 

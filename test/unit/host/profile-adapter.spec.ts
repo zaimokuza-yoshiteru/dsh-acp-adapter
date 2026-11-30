@@ -241,6 +241,10 @@ describe('AcpProfileAdapter generation and dispatch boundaries', () => {
     await expect(adapter.listModels('acp-shared')).resolves.toEqual(models)
     await expect(service.health()).resolves.toMatchObject({ providers: [{ id: 'shared', probe: { status: 'ok' } }] })
     expect(spawns).toBe(1)
+    await expect(service.health({ recheck: true, afterSave: true, agentId: 'shared' })).resolves.toMatchObject({
+      providers: [{ id: 'shared', probe: { status: 'ok' } }],
+    })
+    expect(spawns).toBe(1)
     await expect(service.health({ recheck: true, agentId: 'shared' })).resolves.toMatchObject({
       providers: [{ id: 'shared', probe: { status: 'ok' } }],
     })

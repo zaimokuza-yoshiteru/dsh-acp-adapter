@@ -20,8 +20,7 @@ it('rechecks the edited Agent exactly once under its new ID in plugin details', 
   const gate = join(host.workspaceCwd, 'rename-check-started')
   const oldId = 'original-probe'
   const newId = 'renamed-probe'
-  const health = vi.spyOn(host.ctx.get('dshAcp') as AcpRemoteService, 'health')
-  const checked = () => health.mock.calls.flatMap(([request]) => (request?.recheck ? [request.agentId] : []))
+  const checked: Array<string | undefined> = []
   try {
     writeFileSync(oldAuth, 'signed-out')
     writeFileSync(newAuth, 'authenticated')
@@ -44,7 +43,13 @@ it('rechecks the edited Agent exactly once under its new ID in plugin details', 
     await oldRow.getByRole('button', { name: 'Re-check', exact: true }).click()
     await oldRow.getByText('last check failed', { exact: true }).waitFor()
     await oldRow.getByRole('alert').filter({ hasText: 'not signed in' }).waitFor()
-    health.mockClear()
+    // The Host may queue the health RPC behind reconfiguration. Count the
+    // user's request at the transport boundary before releasing the probe.
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname !== '/api/dshAcp/health') return
+      const args = request.postDataJSON()?.payload?.args?.request
+      if (args?.recheck === true) checked.push(args.agentId)
+    })
 
     await oldRow.getByRole('button', { name: 'Edit', exact: true }).click()
     await detail.getByLabel('ID', { exact: true }).fill(newId)
@@ -56,12 +61,12 @@ it('rechecks the edited Agent exactly once under its new ID in plugin details', 
       .getByLabel('Environment', { exact: true })
       .fill(`MOCK_PROBE_AUTH_FILE=${newAuth}\nMOCK_PROBE_LOG_FILE=${newLog}`)
     await detail.getByRole('button', { name: 'Save', exact: true }).click()
-    await expect.poll(checked).toEqual([newId])
+    await expect.poll(() => [...checked]).toEqual([newId])
     writeFileSync(gate, 'ready')
     const newRow = detail.locator(`[data-dsh-acp-agent="${newId}"]`)
     await newRow.getByText('Check passed', { exact: true }).waitFor()
     expect(await oldRow.count()).toBe(0)
-    expect(checked()).toEqual([newId])
+    expect(checked).toEqual([newId])
     const protocol = readFileSync(newLog, 'utf8')
       .trim()
       .split('\n')
@@ -70,7 +75,7 @@ it('rechecks the edited Agent exactly once under its new ID in plugin details', 
     if (evidence) {
       mkdirSync(evidence, { recursive: true })
       await newRow.screenshot({ path: join(evidence, 'renamed-agent.png') })
-      writeFileSync(join(evidence, 'renamed-agent.json'), JSON.stringify({ checked: checked(), protocol }, null, 2))
+      writeFileSync(join(evidence, 'renamed-agent.json'), JSON.stringify({ checked, protocol }, null, 2))
     }
     expect(protocol.filter((entry) => entry.authenticated && entry.event === 'session/new')).toHaveLength(1)
   } finally {

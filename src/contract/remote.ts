@@ -451,6 +451,8 @@ export interface AcpLiveSessionContinuity {
 export interface AcpHealthRequest {
   readonly recheck?: boolean
   readonly agentId?: string
+  /** Saving a launch config may already have triggered catalog discovery for the new configuration. */
+  readonly afterSave?: true
 }
 
 /** A committed ACP binding proves session ownership even after its registration
