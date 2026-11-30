@@ -33,6 +33,7 @@ import {
   createAcpEffectiveRouteDefinition,
   followAcpActivityDefinitions,
 } from './ui/activity-definitions.ts'
+import { installMemberModelPickerGuard } from './ui/member-model-picker.ts'
 import { installNativeToolRenderer } from './ui/native-tool-renderer.ts'
 import { installAcpAssistantStream } from './ui/AcpAssistantStream.ts'
 import { AcpActivityJournalHub } from './data/activity-journal.ts'
@@ -339,6 +340,13 @@ async function registerUi(ctx: ClientContext): Promise<void> {
       },
       AcpAuditVisibilityGate,
     ),
+  )
+  installMemberModelPickerGuard(
+    ctx,
+    sessions,
+    acpRemote,
+    () => feedback.report('member-model-unavailable'),
+    () => feedback.report('member-model-check-failed'),
   )
   installNativeToolRenderer(ctx)
   installAcpAssistantStream(ctx, {

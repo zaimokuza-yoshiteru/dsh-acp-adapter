@@ -117,6 +117,7 @@ const zh = {
   teamModelLoading: '正在读取模型目录…',
   teamModelLoadFailed: '无法读取模型目录，请重试。',
   teamModelSaveFailed: '无法更改成员模型，请重试。',
+  teamModelKeepCurrent: '此成员已经开始工作，请继续使用原模型。需要其他模型时，请创建新成员。',
   teamModelSwitchUnavailable: '已开始的 ACP 成员暂不支持切换模型；可恢复当前模型以取消待生效选择。',
   teamModelEmpty: '暂无可选模型。',
   teamMemberModelPending: '下次请求生效；当前：{model}',
@@ -669,6 +670,8 @@ const en: Record<AcpLocaleKey, string> = {
   teamModelLoading: 'Loading model catalog…',
   teamModelLoadFailed: 'Could not load the model catalog. Retry.',
   teamModelSaveFailed: 'Could not change the member’s model. Please retry.',
+  teamModelKeepCurrent:
+    'This member has started. Continue with its original model, or create a member for another model.',
   teamModelSwitchUnavailable:
     'An ACP member that has started cannot switch models yet. Select its current model to cancel a pending change.',
   teamModelEmpty: 'No models available.',

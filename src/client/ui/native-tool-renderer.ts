@@ -110,6 +110,44 @@ export function observeNativeSlotAnchors(document: Document, aliases: ReadonlyMa
   }
 }
 
+/** Shadow a native entry through the public slot API, preserving its full tree. */
+export function composeNativeSlot(
+  ctx: Context,
+  name: string,
+  select: (entry: StoredEntry) => boolean,
+  wrap: (Native: ComponentType<EntryProps>, props: EntryProps) => ReactNode,
+  registration?: (entry: StoredEntry) => Record<string, unknown>,
+  registrant = 'acp-chat-normalization',
+): void {
+  ctx.slots.inject(name as never, () => {
+    let current: StoredEntry | undefined
+    let release: (() => void) | undefined
+    const sync = (): void => {
+      const next = ctx.slots.entries(name as never).find((entry) => entry.registrant !== registrant && select(entry))
+      if (next === current) return
+      const oldRelease = release
+      release = undefined
+      current = next
+      oldRelease?.()
+      if (next !== undefined)
+        release = mountNativeEntry(ctx, next, name, {
+          registration: {
+            priority: (next.options.priority ?? 0) - 1,
+            registrant,
+            ...registration?.(next),
+          },
+          wrap,
+        })
+    }
+    const unsubscribe = ctx.slots.subscribe(name as never, sync)
+    sync()
+    return () => {
+      unsubscribe()
+      release?.()
+    }
+  })
+}
+
 /** Compose a registered native component with its complete injection and child tree. */
 export function mountNativeEntry(
   ctx: Context,

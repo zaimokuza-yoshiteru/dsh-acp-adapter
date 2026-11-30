@@ -1,3 +1,4 @@
+import { checkEstablishedMemberModel } from './established-member-model.ts'
 import { openNativeMemberAside, openNativeMembers } from './native-team-ui.ts'
 import { treeMember, treeMembers } from './subagent-tree.ts'
 import { acpPermissionAudit } from './acp-permission-audit.ts'
@@ -339,6 +340,8 @@ describe.each([
         const { createUserMessage } = await import('@deepseek-ai/dsh-llm')
         await lead.whenIdle()
         finishSetup(completion)
+        const pendingInput =
+          profile === 'codex' ? await checkEstablishedMemberModel(host, page, sidebar, child, events) : undefined
         const wake = setupDecisions(
           [
             { owner: 'lead', callId: 'team-1', tool: 'list_agents', args: {} },
@@ -366,6 +369,12 @@ describe.each([
         await child.whenIdle()
         await lead.whenIdle()
         finishSetup(wake)
+        if (pendingInput !== undefined) {
+          const admitted = events.filter(
+            (e) => e.sessionId === child.id && e.type === 'user/message' && e.data.id === pendingInput,
+          )
+          expect(admitted).toHaveLength(1)
+        }
         expect(host.ctx.tools.get('interrupt_agent', lead)).toBeUndefined()
         expect(host.ctx.subagents.interruptByUser(child.id)).toEqual({ accepted: true })
         await child.whenIdle()

@@ -12,6 +12,8 @@ const copy: Record<AcpUiOutcome, AcpLocaleKey> = {
   'permission-audit-failed': 'toastPermissionAuditFailed',
   deleted: 'toastProfileDeleted',
   'delete-failed': 'toastProfileDeleteFailed',
+  'member-model-check-failed': 'teamModelSaveFailed',
+  'member-model-unavailable': 'teamModelKeepCurrent',
   'session-option-failed': 'actionSaveFailed',
   'fork-failed': 'nativeForkFailed',
   'fork-workspace-attach-failed': 'nativeForkWorkspaceAttachFailed',

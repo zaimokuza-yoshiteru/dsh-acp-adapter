@@ -33,6 +33,8 @@ declare module '@deepseek-ai/cordis' {
 
 const externalRecordView: AcpExecutionView = { externalSubagent: true }
 const ordinarySessionView: AcpExecutionView = { externalSubagent: false }
+const ownRequestView: AcpExecutionView = { externalSubagent: false, ownModelRequest: 'recorded' }
+const ownAcpRequestView: AcpExecutionView = { externalSubagent: false, ownModelRequest: 'acp' }
 const unroutedHistoryView: AcpExecutionView = { externalSubagent: false, completedWithoutModel: true }
 
 const acpExecutionProjection = {
@@ -45,19 +47,24 @@ const acpExecutionProjection = {
     viewSchema: z.object({
       externalSubagent: z.boolean(),
       completedWithoutModel: z.literal(true).optional(),
+      ownModelRequest: z.enum(['recorded', 'acp']).optional(),
       unsentModelSwitch: z.object({ failureSeq: z.number() }).optional(),
     }),
     view(state) {
       if (state.externalSubagent) return externalRecordView
+      const requested =
+        state.soleRequestProvider === null
+          ? ordinarySessionView
+          : state.soleRequestProvider && state.acpReplaySeen
+            ? ownAcpRequestView
+            : ownRequestView
       if (!state.turnOpen && state.unsentModelSwitch !== undefined)
         return {
-          externalSubagent: false,
+          ...requested,
           unsentModelSwitch: { failureSeq: state.unsentModelSwitch.failureSeq },
         }
-      return state.completedWithoutModel &&
-        state.soleRequestProvider === null &&
-        !state.turnOpen &&
-        !state.acpReplaySeen
+      if (state.soleRequestProvider !== null) return requested
+      return state.completedWithoutModel && !state.turnOpen && !state.acpReplaySeen
         ? unroutedHistoryView
         : ordinarySessionView
     },

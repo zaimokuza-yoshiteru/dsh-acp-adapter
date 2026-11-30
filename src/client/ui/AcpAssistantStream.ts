@@ -12,7 +12,7 @@ import {
 import type { ComponentType, ReactNode } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
-import type { StoredEntry, PropsRenderFactories } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { PropsRenderFactories } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {
   ChatSnapshot,
   ChatViewSlotProps,
@@ -33,7 +33,7 @@ import {
   renderNativeActivityTool,
 } from './AcpActivityNode.ts'
 import type { ActivityNodeProps, ActivityPresentationRow } from './AcpActivityNode.ts'
-import { mountNativeEntry, type EntryProps } from './native-tool-renderer.ts'
+import { composeNativeSlot, type EntryProps } from './native-tool-renderer.ts'
 import { nativeHeaderViewRegistration, ownsNativeHeaderViews } from './native-header-views.ts'
 import type { AcpAuditViewVisibility } from './audit-view-visibility.ts'
 export { uniqueViewTabs } from './native-header-views.ts'
@@ -507,48 +507,9 @@ function NormalizedChatFlow({ Native, props }: { Native: ComponentType<EntryProp
   return h(Native, { ...props, ...adapters })
 }
 
-/** Shadow a native entry through the public slot API, preserving its full tree. */
-function composeSlot(
-  ctx: Context,
-  name: string,
-  select: (entry: StoredEntry) => boolean,
-  wrap: (Native: ComponentType<EntryProps>, props: EntryProps) => ReactNode,
-  registration?: (entry: StoredEntry) => Record<string, unknown>,
-): void {
-  ctx.slots.inject(name as never, () => {
-    let current: StoredEntry | undefined
-    let release: (() => void) | undefined
-    const sync = (): void => {
-      const next = ctx.slots
-        .entries(name as never)
-        .find((entry) => entry.registrant !== 'acp-chat-normalization' && select(entry))
-      if (next === current) return
-      const oldRelease = release
-      release = undefined
-      current = next
-      oldRelease?.()
-      if (next !== undefined)
-        release = mountNativeEntry(ctx, next, name, {
-          registration: {
-            priority: (next.options.priority ?? 0) - 1,
-            registrant: 'acp-chat-normalization',
-            ...registration?.(next),
-          },
-          wrap,
-        })
-    }
-    const unsubscribe = ctx.slots.subscribe(name as never, sync)
-    sync()
-    return () => {
-      unsubscribe()
-      release?.()
-    }
-  })
-}
-
 export function installAcpAssistantStream(ctx: Context, dependencies: Dependencies): void {
   if (dependencies.auditVisibility !== undefined) {
-    composeSlot(
+    composeNativeSlot(
       ctx,
       'conversation.session',
       (entry) => entry.children?.['conversation.view'] !== undefined && entry.inject !== undefined,
@@ -556,7 +517,7 @@ export function installAcpAssistantStream(ctx: Context, dependencies: Dependenci
       (entry) => nativeHeaderViewRegistration(entry, dependencies.auditVisibility),
     )
   }
-  composeSlot(
+  composeNativeSlot(
     ctx,
     'conversation.view',
     (entry) => entry.options.id === 'chat',
@@ -569,13 +530,13 @@ export function installAcpAssistantStream(ctx: Context, dependencies: Dependenci
         dependencies,
       }),
   )
-  composeSlot(
+  composeNativeSlot(
     ctx,
     'conversation.chat.flow',
     () => true,
     (Native, props) => h(NormalizedChatFlow, { Native, props }),
   )
-  composeSlot(
+  composeNativeSlot(
     ctx,
     'conversation.session.header',
     ownsNativeHeaderViews,
@@ -584,7 +545,7 @@ export function installAcpAssistantStream(ctx: Context, dependencies: Dependenci
   )
   // Native tool nodes still use the native Tool tree. Only their sidecar detail
   // loader/inspector and external-child navigation belong to ACP.
-  composeSlot(
+  composeNativeSlot(
     ctx,
     'conversation.chat.node',
     (entry) => entry.options.key === 'tool-call',
