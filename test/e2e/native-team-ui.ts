@@ -1,20 +1,9 @@
 import type { Page, Locator } from 'playwright'
 
-/** The native root catalog remains the only member-navigation entry. */
-export async function openNativeMembers(page: Page): Promise<Locator> {
-  const trigger = page.locator('[data-session-panel-toggle]').first()
-  await trigger.waitFor()
-  if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.click()
-  const catalog = page.locator('[data-session-panel]:visible')
-  await catalog.waitFor()
-  return catalog
-}
+import { openSessionPanel as openNativeMembers } from './session-panel.ts'
 
-export async function closeNativeMembers(page: Page): Promise<void> {
-  const trigger = page.locator('[data-session-panel-toggle]').first()
-  if ((await trigger.isVisible()) && (await trigger.getAttribute('aria-expanded')) === 'true') await trigger.click()
-  await page.locator('[data-session-panel]:visible').waitFor({ state: 'hidden' })
-}
+export { openNativeMembers }
+export { closeSessionPanel as closeNativeMembers } from './session-panel.ts'
 
 export function memberSettingsDialog(page: Page): Locator {
   return page.getByRole('dialog').filter({ has: page.locator('[data-acp-team-panel]') })
