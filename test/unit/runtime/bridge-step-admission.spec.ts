@@ -344,13 +344,15 @@ describe('Host admission reaches the MCP executor', () => {
         expect(f.key(f.ctx, f.agent.id, options.tools)).toBeUndefined()
         expect((await client.listTools()).tools).toEqual([])
         expect(
-          (await client.callTool({ name: 'run_code', arguments: { code: 'return 1', description: 'Check' } })).isError,
+          (await client.callTool({ name: 'run_code', arguments: { code: 'inspect(1)', description: 'Check' } }))
+            .isError,
         ).toBe(true)
       } else {
         expect(key).toBeDefined()
         expect(key).not.toBe(oldKey)
         expect(
-          (await client.callTool({ name: 'run_code', arguments: { code: 'return 1', description: 'Check' } })).isError,
+          (await client.callTool({ name: 'run_code', arguments: { code: 'inspect(1)', description: 'Check' } }))
+            .isError,
         ).not.toBe(true)
       }
       lease.endPrompt({ stopReason: 'end_turn' })
@@ -373,7 +375,7 @@ describe('Host admission reaches the MCP executor', () => {
     f.adapter.run = async (options) => {
       const { client, lease } = await f.connect(options)
       lease.beginPrompt(options.signal!)
-      const accepted = client.callTool({ name: 'run_code', arguments: { code: 'return 1', description: 'Check' } })
+      const accepted = client.callTool({ name: 'run_code', arguments: { code: 'inspect(1)', description: 'Check' } })
       await entered.promise
       f.removeRoot()
       await Promise.resolve()

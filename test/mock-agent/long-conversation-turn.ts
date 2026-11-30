@@ -78,7 +78,7 @@ export async function longConversationTurn(
             ? { files: [{ path: file, description: 'Long conversation artifact' }] }
             : spec.kind === 'run-code'
               ? {
-                  code: `await tools.read({"file_path": "${file}"})\nreturn await tools.edit({"file_path": "${file}", "old_string": "LONG_FLOW_007_EDITED", "new_string": "${spec.marker}_PTC_EDITED"})`,
+                  code: `await tools.read({"file_path": "${file}"})\ninspect(await tools.edit({"file_path": "${file}", "old_string": "LONG_FLOW_007_EDITED", "new_string": "${spec.marker}_PTC_EDITED"}))`,
                   description: 'Read the fixture and make the requested single edit',
                 }
               : { marker: spec.marker }
