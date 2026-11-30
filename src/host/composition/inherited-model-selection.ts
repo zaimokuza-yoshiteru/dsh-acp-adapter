@@ -3,13 +3,15 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import { acpDeclaredModelRoute, acpModelConfigOption, isAcpAgentManagedModel } from '../../contract/model-selection.ts'
 import type { AcpProfileAdapter } from './profile-adapter.ts'
+import { localSubagentIdentity } from '../subagent/tree.ts'
+import type {} from './session-facts.ts'
 
 /** Keep the native picker usable for defaults and conversations saved before it listed only named models. */
 export function installInheritedModelSelection(
   ctx: Context,
   adapterFor: (provider: string) => AcpProfileAdapter | undefined,
 ): void {
-  ctx.inject(['agents', 'sessionProjections'], async (child) => {
+  ctx.inject(['agents', 'sessionProjections', 'acpSessionFacts'], async (child) => {
     const apply = async (agent: Agent, signal?: AbortSignal): Promise<void> => {
       const source = agent.model.current()
       if (!source || !isAcpAgentManagedModel(source.model)) return
@@ -17,9 +19,22 @@ export function installInheritedModelSelection(
       const adapter = adapterFor(provider)
       const header = agent.session.requestHeader()?.config
       const existing = header?.provider === provider && isAcpAgentManagedModel(header.model)
-      // An explicit pending choice on a blank chat belongs to its writer.
-      const selection = () => child.sessionProjections.snapshot(agent.session, ['modelSelection']).values.modelSelection
-      if (!adapter || (!existing && (header !== undefined || selection()?.next !== null))) return
+      if (!adapter || (!existing && header !== undefined)) return
+      if (!existing) {
+        const pick = child.sessionProjections.snapshot(agent.session, ['modelSelection']).values.modelSelection
+        if (!pick) return
+        if (pick.next !== null) {
+          // The native manager records the launch selection immediately after the child's descriptor.
+          // Its exact sequence preserves later explicit choices, including a switch back to the legacy id.
+          const member = localSubagentIdentity(child, agent)
+          if (
+            !member ||
+            agent.session.header.isSeeded ||
+            child.acpSessionFacts.read(agent.session).lastModelSelectionSeq !== member.seq + 1
+          )
+            return
+        }
+      }
       const initialSeq = agent.session.seq
       const current = () =>
         !signal?.aborted &&
