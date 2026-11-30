@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, realpathSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { LlmAdapter, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
@@ -163,7 +163,12 @@ async function prepare(host: AdapterWorld, page: Page, scenario: string, browser
 }
 
 async function enterSourceCheckout(host: AdapterWorld, sourceId: string) {
-  const cwd = realpathSync(host.workspaceCwd)
+  const project = required(
+    required(handoffWorkspaces(host.ctx))
+      .list()
+      .find((row) => row.sessionIds.includes(SessionId(sourceId))),
+  )
+  const cwd = project.path
   const git = (...args: string[]) => execFileSync('git', args, { cwd, stdio: 'pipe' })
   git('init', '--quiet')
   git(
@@ -179,7 +184,7 @@ async function enterSourceCheckout(host: AdapterWorld, sourceId: string) {
   const checkout = join(cwd, 'feature-checkout')
   git('worktree', 'add', '--quiet', '--detach', checkout)
   const agent = required(host.ctx.agents.get(SessionId(sourceId)))
-  return host.ctx.workingDirectory.set(agent, checkout)
+  return { project, checkout: await host.ctx.workingDirectory.set(agent, checkout) }
 }
 
 async function withHandoff(scenario: string, run: (fixture: Awaited<ReturnType<typeof prepare>>) => Promise<void>) {
@@ -214,7 +219,7 @@ it('creates a blank session by default without requesting source content or chan
       expectOriginalDefault,
       evidence,
     }) => {
-      await enterSourceCheckout(host, sourceId)
+      const { project } = await enterSourceCheckout(host, sourceId)
       await choose()
       expect(sourceAdapter.summaries).toBe(0)
       expect(targetPrompts()).toHaveLength(0)
@@ -230,7 +235,8 @@ it('creates a blank session by default without requesting source content or chan
       const blankId = required(await active.getAttribute('data-conversation-session'))
       expect(blankId).not.toBe(sourceId)
       const blankAgent = required(host.ctx.agents.get(SessionId(blankId)))
-      expect(host.ctx.workingDirectory.get(blankAgent.session)).toBe(realpathSync(host.workspaceCwd))
+      expect(host.ctx.workingDirectory.get(blankAgent.session)).toBe(project.path)
+      expect(project.sessionIds).toContain(blankAgent.id)
       expect(await active.getAttribute('data-content-phase')).toBe('hero')
       expect(await active.getByText(/SOURCE_ONLY/).count()).toBe(0)
       expect((await active.locator('[data-composer-input]').innerText()).trim()).toBe('')
@@ -343,16 +349,11 @@ it('grants history access only after the handoff is explicitly sent', async () =
       expectOriginalDefault,
       backToSource,
     }) => {
-      const checkout = await enterSourceCheckout(host, sourceId)
+      const { project, checkout } = await enterSourceCheckout(host, sourceId)
       await choose()
       const grantedId = await preview()
       const target = required(host.ctx.agents.get(SessionId(grantedId)))
       expect(host.ctx.workingDirectory.get(target.session)).toBe(checkout)
-      const project = required(
-        required(handoffWorkspaces(host.ctx))
-          .list()
-          .find((row) => row.sessionIds.includes(SessionId(sourceId))),
-      )
       expect(project.sessionIds).toContain(target.id)
       expect(targetPrompts()).toHaveLength(0)
       await editor.getByRole('button', { name: 'Send', exact: true }).click()
