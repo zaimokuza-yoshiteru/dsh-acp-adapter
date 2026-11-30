@@ -9,7 +9,7 @@ Find installation commands, release dates, and package checksums on [GitHub Rele
 ### 中文
 
 - 适配 DSH `0.2.3-alpha.3`。右栏发起的会话切换在右栏打开目标，Teams 成员设置与审批从所在会话的状态面板进入。
-- 在 Git 工作树中交接，目标会话会继续使用该工作树。Teams 创建成员的审批卡显示成员的目标目录。
+- 在 Git 工作树中交接，目标会话会继续使用该工作树。Teams 创建成员的审批卡显示目标目录。已开始对话的 ACP 成员保留当前模型，可创建新成员使用其他模型。
 - 交接摘要会为目标模型预留回复空间，超出预算的编辑稿可以缩短后重试。切回获准的模型服务商时，重启后的会话也能恢复历史回读。
 - 启用 DSH 客户端隔离时，ACP 首轮仍会等待预选设置确认。样式隔离下可从 DSH 原生入口调整工具权限。
 - 套餐气泡可以显示 Codex 返回的月度席位额度。CodeBuddy Bash 的非零退出码会反映在工具卡上。
@@ -20,7 +20,7 @@ Find installation commands, release dates, and package checksums on [GitHub Rele
 ### English
 
 - Added support for DSH `0.2.3-alpha.3`. Switching from a sidebar session opens the destination there. Team member settings and approvals are available in the session status panel.
-- Handing off from a Git worktree keeps the destination in that checkout. The approval to start a team member shows the member’s target directory.
+- Handing off from a Git worktree keeps the destination in that checkout. The approval to start a team member shows its target directory. A member that has started an ACP conversation keeps its current model. Create a new member to use another model.
 - Handoff summaries leave room for a reply. You can shorten an oversized draft and retry. Switching back to the authorized provider restores history access even after a restart.
 - With DSH client isolation enabled, the first ACP message waits for confirmation of the selected Agent settings. With style isolation, DSH tool permissions are available from their native control.
 - The plan popover displays the monthly seat allowance when Codex reports one. CodeBuddy Bash cards show failures for commands that exit with a nonzero status.
