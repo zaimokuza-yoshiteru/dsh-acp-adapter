@@ -77,8 +77,9 @@ async function setup(teams: boolean, native = false, mockLog?: string) {
   await page.goto(host.authenticatedUrl)
   await connectFreshWorkspace(page, host.workspaceCwd)
   const send = async (text: string) => {
-    await writeComposerDraft(page, page.locator('[data-composer-input]').first(), text)
-    await page.getByRole('button', { name: 'Send message', exact: true }).click()
+    const main = page.locator('[data-conversation-session]:visible:not([data-sidebar-chat] *)')
+    await writeComposerDraft(page, main.locator('[data-composer-input]'), text)
+    await main.getByRole('button', { name: 'Send message', exact: true }).click()
   }
   return { host, browser, page, send }
 }
@@ -170,6 +171,7 @@ it('keeps one ACP Agent across multiple models, isolates approvals and prevents 
     diagnostics.stage('bootstrap-ready')
     await page.getByText('E2E_TEAM_READY', { exact: true }).waitFor()
     const lead = required(host.ctx.agents.list().find((agent) => treeMember(host.ctx, agent)?.role === 'lead'))
+    const leadChat = page.locator(`[data-conversation-session="${lead.id}"]:visible`)
     const childAId = required((await treeMembers(host.ctx, lead)).find((member) => member.role === 'teammate')).id
     diagnostics.stage('bootstrap-member-permission')
     await expect
@@ -183,14 +185,14 @@ it('keeps one ACP Agent across multiple models, isolates approvals and prevents 
       .toHaveLength(1)
     bootstrap.finish()
     diagnostics.stage('lead-select-model-b')
-    await page.getByRole('button', { name: /^Select model/ }).click()
+    await leadChat.getByRole('button', { name: /^Select model/ }).click()
     await page.getByRole('menuitem', { name: /^Model/ }).click()
     await page
       .getByLabel('Fixture devin · ACP', { exact: true })
       .getByRole('menuitemradio', { name: 'Mock Model B', exact: true })
       .click()
     await page.getByRole('dialog').getByRole('button', { name: 'Keep the current model', exact: true }).last().click()
-    await page.getByRole('button', { name: /^Select model, current Mock Model A/ }).waitFor()
+    await leadChat.getByRole('button', { name: /^Select model, current Mock Model A/ }).waitFor()
     expect(await page.getByRole('dialog').count()).toBe(0)
     const pendingCard = page.locator('[data-acp-team-approvals]')
     await pendingCard.getByRole('button', { name: 'Collapse', exact: true }).click()
@@ -386,7 +388,7 @@ it('keeps one ACP Agent across multiple models, isolates approvals and prevents 
     const failedSourceRestore = vi
       .spyOn(service, 'restoreHandoffSource')
       .mockRejectedValueOnce(new Error('E2E_CROSS_BACKEND_RESTORE_RAW'))
-    await page.getByRole('button', { name: /^Select model/ }).click()
+    await leadChat.getByRole('button', { name: /^Select model/ }).click()
     await page.getByRole('menuitem', { name: /^Model/ }).click()
     await page
       .getByLabel('Fixture codex · ACP', { exact: true })
@@ -423,7 +425,7 @@ it('keeps one ACP Agent across multiple models, isolates approvals and prevents 
     expect(evidence.ordinaryApprovals).toHaveLength(2)
     await page.screenshot({ path: join(root, '.local/teams-review/multiple-models.png'), fullPage: true })
     diagnostics.stage('cross-agent-new-session')
-    await page.getByRole('button', { name: /^Select model/ }).click()
+    await leadChat.getByRole('button', { name: /^Select model/ }).click()
     await page.getByRole('menuitem', { name: /^Model/ }).click()
     await page
       .getByLabel('Fixture codex · ACP', { exact: true })
@@ -464,7 +466,7 @@ it('keeps one ACP Agent across multiple models, isolates approvals and prevents 
               event.sessionId === lead.id &&
               event.type === 'turn/end' &&
               event.data.reason.kind === 'error' &&
-              event.data.reason.error.message.includes('changes the execution backend'),
+              event.data.reason.error.code === 'ACP_BACKEND_NEW_SESSION_REQUIRED',
           ),
         ).toBe(true),
       { timeout: 20_000 },
@@ -477,6 +479,11 @@ it('keeps one ACP Agent across multiple models, isolates approvals and prevents 
           event.data.header.config.provider === 'acp-codex',
       ),
     ).toBe(false)
+    expect(
+      lead.inbox.nextTurn.filter(
+        ({ source }) => source.kind === 'user' && 'rpcId' in source && source.rpcId === 'cross-agent-negative',
+      ),
+    ).toHaveLength(1)
     evidence.crossAgentExecutionRejected = true
     diagnostics.stage('complete')
   } finally {
