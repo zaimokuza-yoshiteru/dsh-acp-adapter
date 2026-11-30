@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, realpathSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { LlmAdapter, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
@@ -7,6 +8,7 @@ import { launchBrowser, newEnglishPage, type TestBrowser } from './browser.ts'
 import { launchAdapterWorld, root, type AdapterWorld } from './scaffold.ts'
 import { required } from './required.ts'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import { handoffWorkspaces } from '../../src/host/handoff/destination.ts'
 import type { Page } from 'playwright'
 
 class HandoffSource extends LlmAdapter {
@@ -160,6 +162,26 @@ async function prepare(host: AdapterWorld, page: Page, scenario: string, browser
   }
 }
 
+async function enterSourceCheckout(host: AdapterWorld, sourceId: string) {
+  const cwd = realpathSync(host.workspaceCwd)
+  const git = (...args: string[]) => execFileSync('git', args, { cwd, stdio: 'pipe' })
+  git('init', '--quiet')
+  git(
+    '-c',
+    'user.name=DSH Fixture',
+    '-c',
+    'user.email=fixture@example.invalid',
+    'commit',
+    '--allow-empty',
+    '-qm',
+    'base',
+  )
+  const checkout = join(cwd, 'feature-checkout')
+  git('worktree', 'add', '--quiet', '--detach', checkout)
+  const agent = required(host.ctx.agents.get(SessionId(sourceId)))
+  return host.ctx.workingDirectory.set(agent, checkout)
+}
+
 async function withHandoff(scenario: string, run: (fixture: Awaited<ReturnType<typeof prepare>>) => Promise<void>) {
   const host = await launchAdapterWorld()
   let browser: TestBrowser | undefined
@@ -192,6 +214,7 @@ it('creates a blank session by default without requesting source content or chan
       expectOriginalDefault,
       evidence,
     }) => {
+      await enterSourceCheckout(host, sourceId)
       await choose()
       expect(sourceAdapter.summaries).toBe(0)
       expect(targetPrompts()).toHaveLength(0)
@@ -206,6 +229,8 @@ it('creates a blank session by default without requesting source content or chan
       await active.getByRole('button', { name: /^Select model, current Mock Model B/ }).waitFor()
       const blankId = required(await active.getAttribute('data-conversation-session'))
       expect(blankId).not.toBe(sourceId)
+      const blankAgent = required(host.ctx.agents.get(SessionId(blankId)))
+      expect(host.ctx.workingDirectory.get(blankAgent.session)).toBe(realpathSync(host.workspaceCwd))
       expect(await active.getAttribute('data-content-phase')).toBe('hero')
       expect(await active.getByText(/SOURCE_ONLY/).count()).toBe(0)
       expect((await active.locator('[data-composer-input]').innerText()).trim()).toBe('')
@@ -306,9 +331,29 @@ it('sends only the edited handoff once when history access is off, including aft
 it('grants history access only after the handoff is explicitly sent', async () => {
   await withHandoff(
     'history',
-    async ({ choose, preview, active, editor, hasHistoryTool, targetPrompts, expectOriginalDefault, backToSource }) => {
+    async ({
+      host,
+      sourceId,
+      choose,
+      preview,
+      active,
+      editor,
+      hasHistoryTool,
+      targetPrompts,
+      expectOriginalDefault,
+      backToSource,
+    }) => {
+      const checkout = await enterSourceCheckout(host, sourceId)
       await choose()
       const grantedId = await preview()
+      const target = required(host.ctx.agents.get(SessionId(grantedId)))
+      expect(host.ctx.workingDirectory.get(target.session)).toBe(checkout)
+      const project = required(
+        required(handoffWorkspaces(host.ctx))
+          .list()
+          .find((row) => row.sessionIds.includes(SessionId(sourceId))),
+      )
+      expect(project.sessionIds).toContain(target.id)
       expect(targetPrompts()).toHaveLength(0)
       await editor.getByRole('button', { name: 'Send', exact: true }).click()
       await active.getByText('E2E_DONE mock-model-b', { exact: true }).waitFor()

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { Context } from '@deepseek-ai/cordis'
-import type { UserMessage } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, HarnessError, type UserMessage } from '@deepseek-ai/dsh-llm'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AcpHandoffs } from '../../../src/host/handoff/service.ts'
 import { createAcpSidecar } from '../../../src/persistence/sidecar.ts'
@@ -30,6 +30,7 @@ function conversation(id: string, selected: AcpHandoffTarget, established: boole
     session: {
       id,
       header: { id, cwd: '/project' },
+      snapshotEvents: () => events.slice(),
       get seq() {
         return events.length
       },
@@ -43,7 +44,7 @@ function conversation(id: string, selected: AcpHandoffTarget, established: boole
     },
     inbox: {
       nextTurn: inbox,
-      nextStep: [],
+      nextStep: [] as UserMessage[],
       remove: (id: string) =>
         inbox.splice(
           inbox.findIndex((m) => m.id === id),
@@ -84,8 +85,21 @@ function fixture() {
   const stat = vi.fn(async (_id: string): Promise<object | undefined> => undefined)
   const prepareCall = vi.fn(async (): Promise<{ context?: { contextWindow: number } }> => ({}))
   const listModels = vi.fn(async () => [{ id: 'requested' }])
-  const create = vi.fn((request: { sessionId: string }) => {
-    sessions.set(request.sessionId, conversation(request.sessionId, { provider: 'native', model: 'default' }, false))
+  const move = vi.fn(async (agent: typeof source.agent, cwd: string) => {
+    directories.set(agent.id, cwd)
+    sessions.get(agent.id)!.append('workspace-root/change', { cwd })
+    agent.inbox.nextStep.push(
+      createUserMessage({ source: { kind: 'working-directory' }, content: [{ type: 'text', text: cwd }] }),
+    )
+    return cwd
+  })
+  const ensure = vi.fn(async (agent: typeof source.agent) => directories.get(agent.id) ?? agent.session.header.cwd)
+  const create = vi.fn((request: { sessionId: string; workspaceId?: string; cwd?: string }) => {
+    const workspace = workspaces.find((row) => row.id === request.workspaceId)
+    const child = conversation(request.sessionId, { provider: 'native', model: 'default' }, false)
+    child.agent.session.header.cwd = workspace?.path ?? request.cwd ?? '/project'
+    sessions.set(request.sessionId, child)
+    workspace?.sessionIds.push(request.sessionId)
     return Promise.resolve({ sessionId: request.sessionId })
   })
   const defaultSelection = vi.fn()
@@ -100,7 +114,7 @@ function fixture() {
       agents: { get: (id: string) => sessions.get(id)?.agent },
       sessions: { get: (id: string) => sessions.get(id)?.agent.session, flush: vi.fn(async () => true) },
       workspaceRegistry: { list: () => workspaces, archivedSessionIds: archived },
-      workingDirectory: { get: (session: { id: string }) => directories.get(session.id) },
+      workingDirectory: { get: (session: { id: string }) => directories.get(session.id), set: move, ensure },
       sessionQuery: {
         observeSession: (id: string) => ({
           header: sessions.get(id)!.agent.session.header,
@@ -141,6 +155,8 @@ function fixture() {
     workspaces,
     archived,
     directories,
+    move,
+    ensure,
     stat,
     listModels,
     prepareCall,
@@ -208,9 +224,13 @@ it('recovers one editable draft and delivers only its edited text to the selecte
   expect(f.defaultSelection).not.toHaveBeenCalled()
   await destination.agent.model.select({ provider: 'unrelated-provider', model: 'another-model' })
   expect(await recovered.historyFor(id)).toBeUndefined()
+  const candidate = await recovered.historyCandidateFor(id)
+  expect(candidate?.isCurrent()).toBe(false)
   await destination.agent.model.select(f.target)
+  expect(candidate?.isCurrent()).toBe(true)
   expect(await recovered.historyFor(id)).toBeDefined()
   f.profiles.set('acp-other', 'replacement-cli')
+  expect(candidate?.isCurrent()).toBe(false)
   expect(await recovered.historyFor(id)).toBeUndefined()
 })
 
@@ -270,6 +290,123 @@ it('discards interrupted source output and never creates a target on cancel', as
     phase: 'cancelled',
   })
   expect(f.create).not.toHaveBeenCalled()
+})
+
+function worktreeHandoff() {
+  const f = fixture()
+  const worktree = '/project/worktrees/feature'
+  f.workspaces.push({ id: 'project', path: '/project', sessionIds: ['original'] })
+  f.directories.set('original', worktree)
+  return { ...f, worktree }
+}
+
+it.each(['before move', 'after move', 'old draft'] as const)(
+  'resumes the same named-project handoff after %s and preserves its checkout and history scope',
+  async (interruption) => {
+    const f = worktreeHandoff()
+    await f.begin()
+    const record = f.store.readHandoff('original', f.id)!
+    if (interruption === 'old draft') {
+      const { destinationWorktree: _, ...legacy } = record
+      f.store.writeHandoff(legacy)
+    } else {
+      const move = f.move.getMockImplementation()!
+      f.move.mockImplementationOnce(async (...args) => {
+        if (interruption === 'after move') await move(...args)
+        throw new Error('connection interrupted')
+      })
+    }
+    f.source.finish('worktree summary')
+    const status = { kind: 'status', id: f.id } as const
+    if (interruption !== 'old draft')
+      await expect(f.service.action('original', status, f.allow)).rejects.toThrow('connection interrupted')
+    const resumed = f.mount()
+    const draft = (await resumed.action('original', status, f.allow))!
+    const id = draft.destinationSessionId!
+    const child = f.sessions.get(id)!.agent
+    expect(draft.phase).toBe('draft')
+    expect(f.create).toHaveBeenCalledTimes(1)
+    expect(f.workspaces[0]!.sessionIds).toContain(id)
+    expect(child.session.header.cwd).toBe('/project')
+    const expectedCwd = interruption === 'old draft' ? '/project' : f.worktree
+    expect(f.directories.get(id) ?? child.session.header.cwd).toBe(expectedCwd)
+    expect(child.inbox.nextStep).toHaveLength(interruption === 'old draft' ? 0 : 1)
+    await resumed.action(
+      id,
+      {
+        kind: 'send',
+        id: f.id,
+        revision: draft.revision,
+        document: draft.document,
+        instruction: '',
+        allowHistory: true,
+      },
+      f.allow,
+    )
+    expect(child.followup.mock.calls[0]![0].source).toMatchObject({
+      launchScope: { workspaceId: 'project', cwd: expectedCwd },
+    })
+    const grant = await f.mount().historyFor(id)
+    expect(grant).toMatchObject({ workspaceId: 'project', sourceCwd: '/project', sourceExecutionCwd: f.worktree })
+    expect(grant?.destinationWorktree ?? grant?.sourceCwd).toBe(expectedCwd)
+  },
+)
+
+it.each(['user moved', 'user moved back', 'checkout removed'] as const)(
+  'preserves the draft text and avoids sending or relocating a destination when %s',
+  async (change) => {
+    const f = worktreeHandoff()
+    await f.begin()
+    f.source.finish('saved worktree summary')
+    const status = { kind: 'status', id: f.id } as const
+    if (change === 'checkout removed') {
+      f.move.mockRejectedValueOnce(new HarnessError('missing', 'WORKING_DIRECTORY_NOT_FOUND'))
+    } else {
+      f.move.mockRejectedValueOnce(new Error('transient interruption'))
+      await expect(f.service.action('original', status, f.allow)).rejects.toThrow('transient interruption')
+      const id = f.store.readHandoff('original', f.id)!.requestedDestinationId
+      const child = f.sessions.get(id)!
+      child.append('workspace-root/change', { cwd: '/different' })
+      f.directories.set(id, '/different')
+      if (change === 'user moved back') {
+        child.append('workspace-root/change', { cwd: '/project' })
+        f.directories.set(id, '/project')
+      }
+    }
+    expect(await f.mount().action('original', status, f.allow)).toMatchObject({
+      phase: 'interrupted',
+      document: 'saved worktree summary',
+      destinationSessionId: null,
+    })
+    const child = f.sessions.get(f.store.readHandoff('original', f.id)!.requestedDestinationId)!.agent
+    expect(child.followup).not.toHaveBeenCalled()
+    expect(f.create).toHaveBeenCalledTimes(1)
+    expect(f.move).toHaveBeenCalledTimes(1)
+  },
+)
+
+it('keeps the edited handoff unsent if DSH recovers a deleted checkout after the preview', async () => {
+  const f = worktreeHandoff()
+  await f.begin()
+  f.source.finish('private summary')
+  const draft = (await f.service.action('original', { kind: 'status' }, f.allow))!
+  const id = draft.destinationSessionId!
+  f.ensure.mockImplementationOnce(async (agent) => f.move(agent, agent.session.header.cwd))
+  const result = await f.mount().action(
+    id,
+    {
+      kind: 'send',
+      id: f.id,
+      revision: draft.revision,
+      document: 'edited summary',
+      instruction: 'continue',
+      allowHistory: true,
+    },
+    f.allow,
+  )
+  expect(result).toMatchObject({ phase: 'interrupted', document: 'edited summary', allowHistory: false })
+  expect(f.sessions.get(id)!.agent.followup).not.toHaveBeenCalled()
+  expect(await f.mount().historyFor(id)).toBeUndefined()
 })
 
 it('retains the summary without transferring it if the source moved during generation', async () => {

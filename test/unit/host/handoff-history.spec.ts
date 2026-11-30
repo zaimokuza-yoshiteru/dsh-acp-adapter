@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
+import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Context } from '@deepseek-ai/cordis'
 import { Session, SessionId } from '@deepseek-ai/dsh-session'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
@@ -65,18 +67,28 @@ describe('history handed to an independent session', () => {
     expect(() => handoffHistoryPage(events, events.length + 1)).toThrow()
   })
 
-  function historyFixture() {
+  function historyFixture(restored?: 'authorized' | 'other-provider' | 'blank', shared = true) {
     const { session, cut } = transcript()
     const source = SessionId('source'),
       dest = SessionId('destination')
     const row = { id: 'workspace', path: '/project', sessionIds: [source, dest] }
-    const grant: { sourceSessionId: string; throughSeq: number; workspaceId?: string; sourceCwd: string } = {
+    const grant: {
+      sourceSessionId: string
+      throughSeq: number
+      workspaceId?: string
+      sourceCwd: string
+      sourceExecutionCwd?: string
+      destinationWorktree?: string
+    } = {
       sourceSessionId: source,
       throughSeq: cut,
       workspaceId: row.id,
       sourceCwd: row.path,
     }
-    const historyFor = vi.fn(async (_id: string): Promise<typeof grant | undefined> => grant)
+    const historyFor = vi.fn(async (_id: string): Promise<typeof grant | undefined> =>
+      restored === 'blank' ? undefined : grant,
+    )
+    let provider = restored === 'other-provider' ? 'other' : 'original'
     const duringRead = vi.fn()
     const observeSession = vi.fn(async (id: string) => {
       if (id === dest)
@@ -89,32 +101,44 @@ describe('history handed to an independent session', () => {
     const decide = vi.fn(() => ({ kind: 'allow' }))
     const directories = new Map<string, string>()
     const services = {
-      acpHandoffs: { historyFor },
+      acpHandoffs: {
+        historyFor: (id: string) => (provider === 'original' ? historyFor(id) : undefined),
+        historyCandidateFor: async (id: string) => {
+          const candidate = await historyFor(id)
+          return candidate && { grant: candidate, isCurrent: () => provider === 'original' }
+        },
+      },
       workspaceRegistry: { list: () => [row], archivedSessionIds: [] },
       workingDirectory: { get: (session: { id: string }) => directories.get(session.id) },
       remoteAccess: { decide },
-      liveshareShares: { list: async () => ({ shares: audiences }) },
+      liveshareShares: shared ? { list: async () => ({ shares: audiences }) } : undefined,
     }
     const on = vi.fn()
+    const exec = {
+      agent: {
+        status: 'idle',
+        id: dest,
+        session: { id: dest, header: { id: dest, cwd: '/project' } },
+        inbox: { nextTurn: [], nextStep: [] },
+      },
+      signal: new AbortController().signal,
+    }
     const liveAgent = vi.fn((): unknown => exec.agent)
     const scope = {
       on,
       logger: { warn: vi.fn() },
       tools: { include },
-      agents: { list: () => [], get: liveAgent },
+      agents: { list: () => (restored ? [exec.agent] : []), get: liveAgent },
       acpHandoffs: services.acpHandoffs,
       sessionQuery: { observeSession },
       get: (key: keyof typeof services) => services[key],
     }
+    let mounted: Promise<void>
     installHandoffHistory({
-      inject: (_names: string[], mount: (ctx: unknown) => void) => mount(scope),
+      inject: (_names: string[], mount: (ctx: unknown) => Promise<void>) => (mounted = mount(scope)),
     } as unknown as Context)
     const [registry] = include.mock.calls[0]!
     const tool = registry.get('read_handoff_history')
-    const exec = {
-      agent: { id: dest, session: { id: dest, header: { id: dest, cwd: '/project' } }, inbox: { nextStep: [] } },
-      signal: new AbortController().signal,
-    }
     const offered = async () => {
       await on.mock.calls.find(([name]) => name === 'dsh-acp/handoff-delivered')![1](exec.agent, exec.signal)
       return registry.get(tool.name, exec.agent) === tool
@@ -128,6 +152,16 @@ describe('history handed to an independent session', () => {
     return {
       tool,
       offered,
+      mounted: mounted!,
+      visible: () => registry.get(tool.name, exec.agent) === tool,
+      capture: () => ToolStep.capture(registry, exec.agent as unknown as Agent).declares(tool),
+      selectModel: (next = provider) => {
+        provider = next
+        return on.mock.calls.find(([name]) => name === 'session/event')![1](exec.agent.session, {
+          type: 'model/selection',
+        })
+      },
+      preStep: () => on.mock.calls.find(([name]) => name === 'agent/pre-step')![1](exec, vi.fn()),
       source,
       dest,
       row,
@@ -143,6 +177,59 @@ describe('history handed to an independent session', () => {
       session,
     }
   }
+
+  it('restores the very first ToolStep after reloading on another provider and immediately switching back', async () => {
+    const first = historyFixture('authorized', false)
+    await first.mounted
+    expect(first.capture()).toBe(true)
+    const switching = first.selectModel('other')
+    expect(first.capture()).toBe(false)
+    await switching
+    await expect(first.tool.execute({}, first.exec)).rejects.toThrow('unavailable')
+
+    const restored = historyFixture('other-provider', false)
+    await restored.mounted
+    expect(restored.capture()).toBe(false)
+    const pending = Promise.withResolvers<typeof restored.grant>()
+    restored.historyFor.mockImplementationOnce(() => pending.promise)
+    const checking = restored.selectModel('original')
+    // DSH takes this snapshot before it awaits even the first pre-step hook.
+    expect(restored.capture()).toBe(true)
+    pending.resolve(restored.grant)
+    await checking
+    await restored.preStep()
+    expect(JSON.parse(await restored.tool.execute({}, restored.exec)).messages).toHaveLength(2)
+  })
+
+  it('requires a new audience check in a shared chat, and withdraws a local grant after moving projects', async () => {
+    const shared = historyFixture('other-provider')
+    await shared.mounted
+    shared.audiences.push({ sessionIds: [shared.dest] })
+    const checking = shared.selectModel('original')
+    expect(shared.capture()).toBe(false)
+    await checking
+    expect(shared.capture()).toBe(false)
+    await expect(shared.tool.execute({}, shared.exec)).rejects.toThrow('unavailable')
+
+    const local = historyFixture('other-provider', false)
+    await local.mounted
+    local.row.sessionIds.pop()
+    const selection = local.selectModel('original')
+    expect(local.capture()).toBe(false)
+    await selection
+    expect(local.capture()).toBe(false)
+  })
+
+  it('keeps an ordinary conversation without a handoff out of repeated per-step grant lookups', async () => {
+    const blank = historyFixture('blank', false)
+    await blank.mounted
+    await blank.selectModel()
+    await blank.preStep()
+    await blank.preStep()
+    expect(blank.historyFor).toHaveBeenCalledTimes(2)
+    expect(blank.visible()).toBe(false)
+    await expect(blank.tool.execute({}, blank.exec)).rejects.toThrow('unavailable')
+  })
 
   it('rejects the old caller if the destination Agent is replaced while reading the source', async () => {
     const f = historyFixture()
@@ -183,6 +270,24 @@ describe('history handed to an independent session', () => {
     expect(JSON.parse(await f.tool.execute({}, f.exec)).messages).toHaveLength(2)
     f.session.append('workspace-root/change', { cwd: '/worktree' })
     f.session.append('working-directory/change', { cwd: '/project' })
+    await expect(f.tool.execute({}, f.exec)).rejects.toThrow('unavailable')
+  })
+
+  it('binds worktree history to both checkouts and the original project membership', async () => {
+    const f = historyFixture()
+    const checkout = '/feature-checkout'
+    f.grant.sourceExecutionCwd = checkout
+    f.grant.destinationWorktree = checkout
+    f.session.append('workspace-root/change', { cwd: checkout })
+    f.directories.set(f.dest, checkout)
+    expect(JSON.parse(await f.tool.execute({}, f.exec)).messages).toHaveLength(2)
+    f.directories.set(f.dest, f.row.path)
+    await expect(f.tool.execute({}, f.exec)).rejects.toThrow('unavailable')
+    f.directories.set(f.dest, checkout)
+    f.row.sessionIds = [f.dest]
+    await expect(f.tool.execute({}, f.exec)).rejects.toThrow('unavailable')
+    f.row.sessionIds.push(f.source)
+    f.session.append('workspace-root/change', { cwd: f.row.path })
     await expect(f.tool.execute({}, f.exec)).rejects.toThrow('unavailable')
   })
 

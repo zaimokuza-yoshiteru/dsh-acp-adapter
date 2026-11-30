@@ -1523,22 +1523,25 @@ export async function createDshToolBridge(
       }
       if (name === undefined) return call
       presented.set(call.toolCallId, name)
-      const presentTeam = (result: acp.ToolCallUpdate): acp.ToolCallUpdate =>
-        teamContext !== undefined &&
-        definition !== undefined &&
-        (definition.name === 'subagent' ||
-          definition.name === 'subagent_fork' ||
-          definition.name === 'subagent_oar' ||
-          definition.name === 'send_message') &&
-        directory.isLive() &&
-        directory.isDefinitionLive(definition) &&
-        directory.prompt !== undefined &&
-        !directory.prompt.aborted
-          ? withDshTeamPermissionPresentation(result, {
-              tool: definition.name,
-              ...(typeof agent.session?.header.cwd === 'string' ? { workspace: agent.session.header.cwd } : {}),
-            })
-          : result
+      const presentTeam = (result: acp.ToolCallUpdate): acp.ToolCallUpdate => {
+        if (
+          !teamContext ||
+          !definition ||
+          (definition.name !== 'subagent' &&
+            definition.name !== 'subagent_fork' &&
+            definition.name !== 'subagent_oar' &&
+            definition.name !== 'send_message') ||
+          !directory.isLive() ||
+          !directory.isDefinitionLive(definition) ||
+          !directory.prompt ||
+          directory.prompt.aborted
+        )
+          return result
+        // The native delegation tools inherit the parent's directory; none accepts a cwd argument.
+        const workspace =
+          definition.name === 'send_message' ? undefined : ctx.get('workingDirectory', false)?.get(agent.session)
+        return withDshTeamPermissionPresentation(result, { tool: definition.name, ...(workspace && { workspace }) })
+      }
 
       if (wireProfile !== 'antigravity') {
         return presentTeam({

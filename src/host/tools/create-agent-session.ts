@@ -219,7 +219,7 @@ export function installCreateAgentSession(
         targetProfile,
         models: (provider) => scope.llm.listModels(provider),
         create: (source, target, id, check, existingOnly) =>
-          createHandoffDestination(scope, source, target, id, check, existingOnly),
+          createHandoffDestination(scope, source, target, id, check, { existingOnly }),
         submit: async (id, args, sourceSessionId, requestKey, profileIdentity) => {
           const target = scope.agents.get(SessionId(id))
           const origin = scope.agents.get(SessionId(sourceSessionId))

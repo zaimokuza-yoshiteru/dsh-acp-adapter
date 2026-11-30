@@ -421,7 +421,7 @@ function permissionQuestionFacts(
       if (typeof record.message === 'string') presented.add('message')
     }
     const commandKey = command === undefined ? undefined : commandKeys.find((key) => record[key] === command)
-    const directory = typeof record.cwd === 'string' ? record.cwd : undefined
+    const directory = !team && typeof record.cwd === 'string' ? record.cwd : undefined
     if (directory !== undefined) lines.push(`${copy.directory}: ${visibleCommand(directory)}`)
     if (profile === 'antigravity' && tool.kind === 'execute') {
       // Presentation normalization retains the wire fields beside command/cwd.

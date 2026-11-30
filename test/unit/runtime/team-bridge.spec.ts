@@ -407,7 +407,9 @@ describe('session-owned native Teams MCP bridge', () => {
     async (tool) => {
       const seed = createFeedbackSession()
       const session = restoreFeedbackSession(seed, seed.snapshotEvents(), { ...seed.header, cwd: '/workspace/shared' })
-      const { lease, permission } = await setup('devin', [], true, 'lead', true, session)
+      const { lease, permission, services } = await setup('devin', [], true, 'lead', true, session)
+      const cwd = { current: '/worktrees/feature' }
+      services.workingDirectory = { get: () => cwd.current }
       lease.beginPrompt(new AbortController().signal)
       const task = 'Inspect the parser and report every edge case.\n'.repeat(80)
       const rawInput =
@@ -419,6 +421,7 @@ describe('session-owned native Teams MCP bridge', () => {
               context: 'fresh',
               model: 'explicit-model',
               unknown_scope: { write: ['/private/target'] },
+              cwd: '/unrecognized-argument',
             }
           : { agent: 'lead', message: task, unknown_scope: { write: ['/private/target'] } }
       const request = {
@@ -447,7 +450,16 @@ describe('session-owned native Teams MCP bridge', () => {
       if (tool === 'subagent') {
         expect(question.question).not.toContain('Context: fresh')
         expect(question.question).toContain('Model: explicit-model')
-        expect(question.question).toContain('Shared workspace: /workspace/shared')
+        expect(question.question).toContain('Shared workspace: /worktrees/feature')
+        expect(question.question).not.toContain('/workspace/shared')
+        expect(question.question).toContain('/unrecognized-argument')
+        expect(question.question).not.toContain('Directory: /unrecognized-argument')
+        cwd.current = '/workspace/shared'
+        const chinese = createAcpNativePermissionHandler({ getAgent: () => ({}), locale: 'zh', userQuestions: { ask } })
+        await chinese({ ...request, toolCall: lease.presentTool!(request.toolCall) })
+        const returned = ask.mock.calls.at(-1)![0].questions[0]!
+        expect(returned.question).toContain('共享工作目录: /workspace/shared')
+        expect(returned.question).not.toContain('/worktrees/feature')
       }
       expect(question.detail).toContain(JSON.stringify(task).slice(1, -1))
       expect(question.options!.map(({ label }) => label)).toEqual(request.options.map(({ name }) => name))

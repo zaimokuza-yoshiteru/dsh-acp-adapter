@@ -62,35 +62,44 @@ export function handoffHistoryPage(events: readonly SessionEvent[], throughSeq: 
   return { messages, nextCursor: null }
 }
 
+type HistoryGrant = NonNullable<Awaited<ReturnType<Context['acpHandoffs']['historyFor']>>>
+
+/** On declaration, check the live project and directories. On execution, a cold
+ * source must also match its latest observed directory before returning any text. */
 function sharesLocation(
   ctx: Context,
-  source: SessionHeader,
-  events: readonly SessionEvent[],
   targetSession: Session,
-  sourceCwd: string,
-  workspaceId?: string,
-  sourceExecutionCwd = sourceCwd,
+  grant: HistoryGrant,
+  observed?: { header: SessionHeader; events: readonly SessionEvent[] },
 ) {
   const registry = handoffWorkspaces(ctx)
   const target = targetSession.header
-  if (!registry || source.id === target.id || source.origin === 'subagent' || target.origin === 'subagent') return false
-  const expected = { workspaceId: workspaceId ?? null, cwd: sourceCwd }
+  const sourceId = SessionId(grant.sourceSessionId)
+  const liveSource = ctx.get('sessions', false)?.get(sourceId)
+  if (
+    !registry ||
+    sourceId === target.id ||
+    liveSource?.header.origin === 'subagent' ||
+    observed?.header.origin === 'subagent' ||
+    target.origin === 'subagent'
+  )
+    return false
+  const expected = { workspaceId: grant.workspaceId ?? null, cwd: grant.destinationWorktree ?? grant.sourceCwd }
   if (!sameTransferLocation(transferLocation(ctx, targetSession, 'execution'), expected)) return false
-  if ([source.id, target.id].some((id) => registry.archivedSessionIds.includes(id))) return false
-  const liveSource = ctx.get('sessions', false)?.get(source.id)
-  const executionCwd = liveSource
-    ? transferLocation(ctx, liveSource, 'execution')?.cwd
-    : observedWorkingDirectory(source, events)
-  if (executionCwd !== sourceExecutionCwd) return false
+  if ([sourceId, target.id].some((id) => registry.archivedSessionIds.includes(id))) return false
+  const sourceCwd = grant.sourceExecutionCwd ?? grant.sourceCwd
+  if (liveSource) {
+    if (transferLocation(ctx, liveSource, 'execution')?.cwd !== sourceCwd) return false
+  } else if (observed && observedWorkingDirectory(observed.header, observed.events) !== sourceCwd) return false
   const memberships = registry
     .list()
-    .filter((workspace) => workspace.sessionIds.includes(source.id) || workspace.sessionIds.includes(target.id))
-  if (memberships.length || workspaceId !== undefined)
+    .filter((workspace) => workspace.sessionIds.includes(sourceId) || workspace.sessionIds.includes(target.id))
+  if (memberships.length || grant.workspaceId !== undefined)
     return memberships.some(
       (workspace) =>
-        workspace.id === workspaceId &&
-        workspace.path === sourceCwd &&
-        workspace.sessionIds.includes(source.id) &&
+        workspace.id === grant.workspaceId &&
+        workspace.path === grant.sourceCwd &&
+        workspace.sessionIds.includes(sourceId) &&
         workspace.sessionIds.includes(target.id),
     )
   return true
@@ -148,7 +157,6 @@ function historyAuthority(scope: Context) {
       }
     }
     const checkActors = () => {
-      signal.throwIfAborted()
       const live = entering.get(agent.session)
       if (start?.type === 'turn/start' && live?.turn === start.data.turn)
         live.principals.forEach((principal) => principals.add(principal))
@@ -202,15 +210,7 @@ export function installHandoffHistory(ctx: Context): void {
           current.sourceSessionId !== grant.sourceSessionId ||
           current.throughSeq !== grant.throughSeq ||
           source.header.id !== grant.sourceSessionId ||
-          !sharesLocation(
-            scope,
-            source.header,
-            source.events,
-            agent.session,
-            current.sourceCwd,
-            current.workspaceId,
-            current.sourceExecutionCwd,
-          )
+          !sharesLocation(scope, agent.session, current, source)
         )
           throw unavailable()
         return JSON.stringify(handoffHistoryPage(source.events, grant.throughSeq, cursor))
@@ -221,17 +221,24 @@ export function installHandoffHistory(ctx: Context): void {
     // ToolStep captures synchronously. Seed a new or restored destination before its first step
     // and recheck current authority at every read, including after the source has been loaded.
     const candidates = new WeakSet<Agent>()
+    const confirmed = new WeakMap<Agent, () => boolean>()
     const latest = new WeakMap<Agent, object>()
     const refresh = async (agent: Agent, signal = new AbortController().signal) => {
       const generation = {}
       latest.set(agent, generation)
+      let canOffer: (() => boolean) | undefined
       let allowed = false
       try {
-        const grant = await scope.acpHandoffs.historyFor(agent.id)
-        if (grant) {
+        const candidate = await scope.acpHandoffs.historyCandidateFor(agent.id)
+        if (candidate) {
           candidates.add(agent)
-          await requireAuthority(agent, grant.sourceSessionId, signal, false)
-          allowed = true
+          const checkActors = await requireAuthority(agent, candidate.grant.sourceSessionId, signal, false)
+          const check = () => {
+            checkActors()
+            return candidate.isCurrent() && sharesLocation(scope, agent.session, candidate.grant)
+          }
+          allowed = check()
+          canOffer = check
         }
         reportedReadFailure = false
       } catch (error) {
@@ -240,8 +247,11 @@ export function installHandoffHistory(ctx: Context): void {
           reportedReadFailure = true
         }
       }
-      if (latest.get(agent) === generation)
-        registry.set(agent, allowed && !signal.aborted && scope.agents.get(agent.id) === agent ? [tool.name] : [])
+      if (latest.get(agent) !== generation) return
+      const live = !signal.aborted && scope.agents.get(agent.id) === agent
+      if (live && canOffer) confirmed.set(agent, canOffer)
+      else confirmed.delete(agent)
+      registry.set(agent, allowed && live ? [tool.name] : [])
     }
     scope.on(
       'agent/created',
@@ -256,10 +266,24 @@ export function installHandoffHistory(ctx: Context): void {
       (session, event) => {
         if (event.type !== 'model/selection') return
         const agent = scope.agents.get(session.id)
-        if (agent && candidates.has(agent)) {
-          registry.set(agent, [])
-          void refresh(agent)
+        if (!agent) return
+        registry.set(agent, [])
+        // ToolStep.capture precedes pre-step and doesn't await session/event. An
+        // idle, unshared chat can reuse its verified receipt and check its current
+        // route, scope and actors synchronously. Shared or busy chats await a fresh ACL.
+        if (
+          agent.status === 'idle' &&
+          !agent.inbox.nextTurn.length &&
+          !agent.inbox.nextStep.length &&
+          !scope.get('liveshareShares')
+        ) {
+          try {
+            if (confirmed.get(agent)?.()) registry.set(agent, [tool.name])
+          } catch {
+            // The registry is already empty. The fresh check below reports storage errors.
+          }
         }
+        return refresh(agent)
       },
       { global: true },
     )
