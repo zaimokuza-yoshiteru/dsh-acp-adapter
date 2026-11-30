@@ -92,6 +92,8 @@ async function prepare(host: AdapterWorld, page: Page, scenario: string) {
   await writeComposerDraft(page, page.locator('[data-composer-input]').first(), 'My unsent source draft')
   const originalDefault = { provider, model: 'other-default' }
   await host.ctx.agentDefaultModel.saveSelection(originalDefault)
+  const defaultSettings = () =>
+    required(host.ctx.settings.describe({ redactSecrets: true }).find((entry) => entry.ns === 'agent-default-model'))
   const source = page.locator(`[data-conversation-session="${sourceId}"]`)
   const active = page.locator('[data-conversation-session]:visible').first()
   const dialog = page.getByRole('dialog', { name: 'Changing Agents requires an independent session', exact: true })
@@ -100,12 +102,20 @@ async function prepare(host: AdapterWorld, page: Page, scenario: string) {
   const editor = page.locator('[data-acp-handoff-editor]')
   const documentField = editor.getByRole('textbox', { name: 'Handoff document', exact: true })
   const choose = async () => {
+    const revision = defaultSettings().revision
     await source.getByRole('button', { name: /^Select model/ }).click()
     await page.getByRole('menuitem', { name: /^Model/ }).click()
     await page.getByRole('menuitemradio', { name: 'Mock Model B', exact: true }).click()
     await blank.waitFor()
+    // The native picker saves its provisional default asynchronously. Wait for both
+    // that save and the restoration, so an early read of the old default cannot pass.
+    await expect
+      .poll(() => defaultSettings().revision, { message: 'native model picker save and restoration' })
+      .toBeGreaterThanOrEqual(revision + 2)
+    expectOriginalDefault('after choosing the target in the source model menu')
   }
   const expectOriginalDefault = (checkpoint: string) => {
+    expect(defaultSettings().user, checkpoint).toEqual(originalDefault)
     expect(host.ctx.agentDefaultModel.currentSelection(), checkpoint).toEqual(originalDefault)
   }
   const backToSource = async () => {
@@ -190,7 +200,6 @@ it('creates a blank session by default without requesting source content or chan
       evidence,
     }) => {
       await choose()
-      expectOriginalDefault('after choosing the target in the source model menu')
       expect(sourceAdapter.summaries).toBe(0)
       expect(targetPrompts()).toHaveLength(0)
       await page.keyboard.press('Escape')
