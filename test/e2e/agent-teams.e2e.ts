@@ -165,8 +165,8 @@ describe.each([
             .getByRole('button', { name: 'calculator · Pending request', exact: true })
             .waitFor({ timeout: 20_000 })
         const panel = await openNativeMembers(page)
-        await panel.getByText('Compute fixture', { exact: true }).first().waitFor()
-        await panel.getByText('calculator', { exact: true }).first().waitFor()
+        await panel.locator('[data-team-task]').getByText('Compute fixture', { exact: true }).waitFor()
+        await panel.getByRole('treeitem', { name: /\bcalculator\b/ }).waitFor()
         if (profile === 'devin' && decision === 'allow') await verifyTaskBoard(panel, host, lead)
         await page.keyboard.press('Escape')
         await panel.waitFor({ state: 'hidden' })
@@ -183,9 +183,9 @@ describe.each([
             .getByRole(profile === 'codex' ? 'radio' : 'button', { name: 'Allow once', exact: true })
             .isVisible(),
         ).toBe(true)
-        // Native addressed children expose no model-switch control or /model entry.
-        expect(await sidebar.getByRole('button', { name: /Select model/ }).count()).toBe(0)
         if (profile === 'codex') {
+          // The parent owns this question. The continuable child's normal composer still has its native model selector.
+          await sidebar.getByRole('button', { name: 'Select model, current Mock Model A', exact: true }).waitFor()
           // The native multi-scope overlay hides the parent's fallback composer
           // without unmounting it. Only the child's composer remains visible.
           expect(await scopeQuestion.isVisible()).toBe(true)
