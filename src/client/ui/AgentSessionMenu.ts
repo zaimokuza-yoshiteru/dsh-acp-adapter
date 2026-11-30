@@ -7,8 +7,8 @@ import {
   Menu,
   Tooltip,
   focusWithoutRing,
-} from '@deepseek-ai/dsh-client-ui-primitives'
-import type { MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { AgentControlChoice, AgentControlGroup, AgentControlTranslate } from './agent-session-controls.ts'
 import css from './AcpAgentControl.module.css'
 

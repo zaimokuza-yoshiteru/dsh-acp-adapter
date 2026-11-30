@@ -1,9 +1,10 @@
+import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import * as NativeExecutor from '@deepseek-ai/dsh-tool-executor-native'
-import * as PtcExecutor from '@deepseek-ai/dsh-tool-executor-ptc'
+import * as NativeExecutor from '@deepseek-ai/dsh-tool-registry-native'
+import * as PtcExecutor from '@deepseek-ai/dsh-tool-registry-ptc'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
@@ -25,7 +26,7 @@ afterEach(async () => {
 class ForkTestPtcRuntime extends PtcRuntime {
   readonly language = 'typescript'
   readonly isolation = 'fake'
-  behavior: (request: PtcRunRequest) => Promise<PtcRunResult> = async () => ({ logs: [] })
+  behavior: (request: PtcRunRequest) => Promise<PtcRunResult> = async () => ({ output: [] })
   resolve(request: PtcRunRequest): PtcRunSpec {
     return { ...request, cwd: request.cwd ?? process.cwd(), timeoutMs: request.timeoutMs ?? 1_000 }
   }
@@ -84,7 +85,13 @@ async function harness(mode: 'native' | 'ptc' = 'native') {
   const agent = async (provider = 'acp-demo') => {
     const session = ctx.sessions.create(SessionId(`fork-tools-${Math.random()}`))
     session.append('request/header', { header: { config: { provider, model: 'test' } }, reason: 'initial' })
-    const key = { id: session.id, session, options: { provider, model: 'test' }, status: 'running' } as Agent
+    const key = {
+      id: session.id,
+      session,
+      options: { provider, model: 'test' },
+      model: { current: () => ({ provider, model: 'test' }) },
+      status: 'running',
+    } as Agent
     await ctx.plugin(
       Object.assign(
         (inner: Context) => {
@@ -147,10 +154,12 @@ describe('ACP fork tool admission', () => {
     await h.mount()
     const acp = await h.agent()
     h.completed(acp)
-    expect(h.ctx.tools.schemas(acp).map((tool) => tool.name)).toContain('subagent_fork')
-    expect((await h.ctx.systemPrompt.assemble({ scope: acp, agent: acp })).tools.map((tool) => tool.name)).toContain(
-      'subagent_fork',
-    )
+    expect(h.ctx.tools.getAll(acp).map((tool) => tool.name)).toContain('subagent_fork')
+    expect(
+      (
+        await h.ctx.systemPrompt.assemble({ scope: acp, agent: acp, toolStep: ToolStep.capture(h.ctx.tools, acp) })
+      ).tools.map((tool) => tool.name),
+    ).toContain('subagent_fork')
   })
 
   it('leaves empty seeds and idle calls to the provider final boundary check', async () => {
@@ -196,7 +205,7 @@ describe('ACP fork tool admission', () => {
     h.completed(acp)
     h.removeFork()
     h.register('subagent_fork')
-    expect(h.ctx.tools.schemas(acp).map((tool) => tool.name)).toContain('subagent_fork')
+    expect(h.ctx.tools.getAll(acp).map((tool) => tool.name)).toContain('subagent_fork')
     const removeScoped = h.register('subagent_fork', acp.ctx)
     expect((await h.execute(acp, 'subagent_fork', { provider: 'acp-demo', model: 'test' })).isError).toBe(true)
     removeScoped()
@@ -208,7 +217,11 @@ describe('ACP fork tool admission', () => {
     await h.mount()
     const acp = await h.agent()
     h.completed(acp)
-    const assembly = await h.ctx.systemPrompt.assemble({ scope: acp, agent: acp })
+    const assembly = await h.ctx.systemPrompt.assemble({
+      scope: acp,
+      agent: acp,
+      toolStep: ToolStep.capture(h.ctx.tools, acp),
+    })
     const sdk = assembly.sections.find((section) => section.name === 'tools:sdk')?.text
     expect(sdk).toContain('subagent_fork')
     const runtime = h.ctx.ptcRuntime as ForkTestPtcRuntime
@@ -230,14 +243,14 @@ describe('ACP fork tool admission', () => {
           model: 'native',
         }),
       ).resolves.toBe('created')
-      return { logs: [], value: 'checked' }
+      return { output: [{ type: 'text', text: 'checked' }] }
     }
     const result = await h.execute(acp, 'run_code', {
       code: 'await tools.subagent_fork({ provider: "deepseek", model: "native" })',
       description: 'Check fork target admission',
     })
     expect(result.isError).toBe(false)
-    expect(result.value).toEqual({ logs: [], result: 'checked' })
+    expect(result.value).toEqual({ logs: ['checked'] })
     expect(h.bodies.subagent_fork).toHaveBeenCalledOnce()
   })
 })
@@ -250,7 +263,7 @@ describe('fork target route admission', () => {
       await h.mount()
       const acp = await h.agent()
       h.completed(acp)
-      expect(h.ctx.tools.schemas(acp).map((tool) => tool.name)).toContain('subagent_fork')
+      expect(h.ctx.tools.getAll(acp).map((tool) => tool.name)).toContain('subagent_fork')
       expect((await h.execute(acp, 'subagent_fork', { provider, model: 'native' })).isError).toBe(false)
       expect(h.bodies.subagent_fork).toHaveBeenCalledOnce()
     },
@@ -303,7 +316,7 @@ describe('fork target route admission', () => {
     const acp = await h.agent()
     h.completed(acp)
     const args = { name: 'reviewer', provider: 'acp-demo', model: 'test' }
-    const fresh = h.ctx.tools.schemas(acp).find((tool) => tool.name === 'subagent')!
+    const fresh = h.ctx.tools.get('subagent', acp)!
     expect(fresh.parameters.properties).toHaveProperty('name')
     expect(fresh.parameters.properties).not.toHaveProperty('context')
     expect((await h.execute(acp, 'subagent', args)).isError).toBe(false)

@@ -116,7 +116,7 @@ export function createTeamManagement(
       return result
     },
     models: memberModels,
-    async selectModel(lead, id, model) {
+    async selectModel(lead, id, model, authorize) {
       const view = await memberModels(lead, id)
       if (!view.writable || !view.models.some((item) => item.id === model))
         throw new Error('ACP_TEAM_MODEL_READ_ONLY_OR_UNAVAILABLE')
@@ -129,6 +129,7 @@ export function createTeamManagement(
           code: 'ACP_MODEL_SWITCH_UNAVAILABLE',
         })
       await models!.save(id, owner.provider, model, () => {
+        authorize?.()
         if (!owner.current() || owner.member.child?.status === 'running') throw new Error('ACP_TEAM_MEMBER_BUSY')
       })
       return await memberModels(lead, id)

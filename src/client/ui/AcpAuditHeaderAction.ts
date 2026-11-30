@@ -1,3 +1,4 @@
+import { retainsConversation } from '../coordinator/native-session-navigation.ts'
 /** ACP diagnostics and session-scoped visibility for the native view list. */
 import { createElement as h, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
@@ -13,8 +14,8 @@ import {
   Tag,
   Button,
   writeClipboard,
-} from '@deepseek-ai/dsh-client-ui-primitives'
-import type { TagTone } from '@deepseek-ai/dsh-client-ui-primitives'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { TagTone } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { AcpAuditSummaryCode, AcpAuditTimelineEntry } from '../data/acp-remote.ts'
 import type { AcpRemoteLike } from '../data/acp-remote.ts'
 import type { AcpLocaleKey } from './locales.ts'
@@ -240,7 +241,7 @@ export function AcpAuditVisibilityGate(props: AcpAuditVisibilityGateProps): Reac
   const { sessionId, useSession, useSessionRetainInfo, useProjection, remote, onVisibilityChange, useRouteOwnership } =
     props
   const owner = useMemo(() => ({}), [])
-  const mainView = useSessionRetainInfo((value) => (value?.retainedBy.mainView ?? 0) > 0)
+  const mainView = useSessionRetainInfo(retainsConversation)
   const sessionRefreshKey =
     useSession === undefined ? 'absent' : useSession((snapshot) => auditSessionRefreshKeyOf(snapshot))
   const projectionSelection = useProjection('modelSelection')

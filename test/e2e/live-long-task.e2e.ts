@@ -397,7 +397,7 @@ describe.skipIf(process.env.DSH_E2E_LIVE_LONG_TASK !== '1')('opt-in live ACP lon
             'agent-enumeration',
             async () => {
               const agents = (host?.ctx.agents.list() ?? []).filter(
-                (agent) => agent.options.provider === profile.provider,
+                (agent) => agent.model.current()?.provider === profile.provider,
               )
               cancellationOutcomes.push(
                 ...(await Promise.all(

@@ -20,7 +20,7 @@ export async function launchOptionalToolWorld(
     env?: Record<string, string>
   } = {},
 ) {
-  const host = await launchAdapterWorld({ optionalBundles, toolExecutor: 'native' })
+  const host = await launchAdapterWorld({ optionalBundles })
   try {
     const resultsPath = join(host.workspaceCwd, 'optional-tools-results.jsonl')
     const agentLog = join(host.workspaceCwd, 'optional-agent.log')

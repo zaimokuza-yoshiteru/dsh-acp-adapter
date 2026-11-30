@@ -20,7 +20,8 @@ export function installWorkingDirectoryGuard(
   readBinding?: (sessionId: SessionId) => Promise<unknown | undefined>,
 ): void {
   const profileOf = (agent: Agent): string | undefined => {
-    const provider = agent.session.requestHeader()?.config.provider ?? agent.options.provider
+    const provider =
+      agent.session.requestHeader()?.config.provider ?? agent.model?.current()?.provider ?? agent.options.provider
     if (provider === undefined) return
     const profileId = acpAgentIdFromRoute(provider)
     if (profileId === undefined) return
@@ -55,8 +56,8 @@ export function installWorkingDirectoryGuard(
   ctx.inject(['tools'], (child) =>
     child.tools.guard((exec) => {
       if (exec.agent === undefined) return
-      if (exec.name !== 'create_worktree') return
-      const denial = denialFor(exec.agent)
+      if (exec.name !== 'enter_worktree' && exec.name !== 'exit_worktree') return
+      const denial = denialFor(exec.agent, true)
       if (denial !== undefined) return { reason: denial.message, info: { name: denial.name, code: denial.code } }
     }),
   )

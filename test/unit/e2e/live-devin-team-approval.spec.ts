@@ -33,7 +33,8 @@ function fixture(
 ) {
   const lead = {
     id: SessionId('lead'),
-    options: { provider: 'acp-devin', model: 'swe-2-high' },
+    options: {},
+    model: { current: () => ({ provider: 'acp-devin', model: 'swe-2-high' }) },
     session: { header: { cwd: '/synthetic-workspace' } },
   } as Agent
   const foreign = { ...lead, id: SessionId('foreign') } as Agent

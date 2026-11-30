@@ -77,14 +77,14 @@ export function applySessionFact(previous: SessionFacts, event: SessionEventLike
   if (
     state.firstTurnOptions &&
     (acpReplayPayloadOf(event) !== undefined ||
-      event.type === 'working-directory/change' ||
+      event.type === 'workspace-root/change' ||
       (event.type === 'model/selection' &&
         (event.data as { provider?: string } | null)?.provider !== state.firstTurnOptions.provider))
   )
     state = { ...state, firstTurnOptions: undefined, preselectionRevision: event.seq + 1 }
   if (
     state.unsentModelSwitch !== undefined &&
-    ['turn/start', 'agent/inbox/spliced', 'user/message', 'request/header', 'working-directory/change'].includes(
+    ['turn/start', 'agent/inbox/spliced', 'user/message', 'request/header', 'workspace-root/change'].includes(
       event.type,
     )
   )

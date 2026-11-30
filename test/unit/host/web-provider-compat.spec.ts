@@ -1,5 +1,8 @@
+import { createRequire } from 'node:module'
+import { pathToFileURL } from 'node:url'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
-import { NativeToolExecutor } from '@deepseek-ai/dsh-tool-executor-native'
+import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
+import { NativeToolRegistry } from '@deepseek-ai/dsh-tool-registry-native'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context, symbols, type Plugin } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
@@ -84,7 +87,7 @@ async function harness(
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(SystemPrompt, {})
   await ctx.plugin(ToolRuntime)
-  ctx.tools.setExecutor(new NativeToolExecutor(ctx))
+  ctx.tools.setRoot(new NativeToolRegistry())
   const selection = await livePlugin(ctx, WebRuntime, 'web', webConfig)
   let apiKey: string | undefined = 'test-host-api-key'
   const resolveCredential = vi.fn(async (_reference: string) => {
@@ -97,8 +100,15 @@ async function harness(
     resolve: resolveCredential,
     describe: async () => ({ configured: apiKey !== undefined }),
   } as never)
-  const resolveAccountToken = vi.fn(async (_endpoint: string) => 'test-native-account-token')
-  ctx.provide('deepseekAccount', { resolveToken: resolveAccountToken } as never)
+  const resolveAccountToken = vi.fn(async (_endpoint: string) => ({
+    headers: { 'x-dsh-auth-token': 'test-native-account-token' },
+    revoked: new AbortController().signal,
+    reject: async () => {},
+  }))
+  ctx.provide('deepseekAccount', { resolveRequestCredential: resolveAccountToken } as never)
+  const requireWeb = createRequire(import.meta.resolve('@deepseek-ai/dsh-web-deepseek-api'))
+  const { default: auth } = await import(pathToFileURL(requireWeb.resolve('@deepseek-ai/dsh-deepseek-auth')).href)
+  await ctx.plugin(auth)
   const provider = await livePlugin(ctx, webApi, 'web-deepseek-api', {})
   await ctx.plugin(toolWeb, {})
 
@@ -122,6 +132,7 @@ async function harness(
       session,
       ctx,
       options: { provider: route, model: 'test-model' },
+      model: { current: () => ({ provider: route, model: 'test-model' }) },
       status: 'idle',
       inbox: { nextStep: [], nextTurn: [] },
       steer: vi.fn(),
@@ -130,18 +141,16 @@ async function harness(
     await ctx.agents.register(agent)
     const signal = new AbortController().signal
     const modelSelection = { provider: route, model: 'test-model' }
-    const toolSet = await ctx.tools.resolve({ agent, modelSelection, signal })
-    cleanup.push(() => toolSet.dispose())
+    const toolStep = ToolStep.capture(ctx.tools, agent)
     const admission = {
       agent,
-      toolSet,
+      toolStep,
       signal,
       turn: 1,
       step: 1,
-      definitions: new Map(toolSet.view(agent)),
       isActive: () => true,
     }
-    const assembly = await ctx.systemPrompt.assemble({ scope: agent, agent, modelSelection, signal, toolSet })
+    const assembly = await ctx.systemPrompt.assemble({ scope: agent, agent, modelSelection, signal, toolStep })
     const lease = await createDshToolBridge(
       ctx,
       id,

@@ -105,7 +105,7 @@ it('forks ACP private history across processes and resumes the native cwd notice
     const before = owner.session.snapshotEvents().filter((event) => event.type === 'turn/end').length
     const plan: WorktreePlan = {
       label: 'worktree-create',
-      calls: [{ name: 'create_worktree', arguments: { name: branch, from: 'HEAD' } }],
+      calls: [{ name: 'enter_worktree', arguments: { name: branch, from: 'HEAD' } }],
       afterDirectoryChange: { marker, file, content },
     }
     await world.ctx.sessionController.prompt(
@@ -117,7 +117,7 @@ it('forks ACP private history across processes and resumes the native cwd notice
       },
       new AbortController().signal,
     )
-    await allowOnce(page, 'create_worktree')
+    await allowOnce(page, 'enter_worktree')
     // The original ACP prompt is cancelled by the cwd change. Success is the
     // automatic next step's write, after a fresh process forks private history.
     await vi.waitFor(() => expect(existsSync(join(checkout, file))).toBe(true), { timeout: 45_000 })
@@ -171,7 +171,7 @@ it('forks ACP private history across processes and resumes the native cwd notice
           event.text?.includes('The working directory changed from '),
       ),
     ).toBe(true)
-    expect(world.nativeCalls.some((call) => call.owner === owner.id && call.name === 'create_worktree')).toBe(true)
+    expect(world.nativeCalls.some((call) => call.owner === owner.id && call.name === 'enter_worktree')).toBe(true)
   } finally {
     try {
       await browser?.close()
@@ -195,19 +195,19 @@ it('rejects native worktree and cd before side effects when the ACP Agent cannot
       world.run(owner, {
         label: 'unsupported-worktree-guard',
         calls: [
-          { name: 'create_worktree', arguments: { name: 'must-not-create', from: 'HEAD' } },
-          { name: 'working_directory', arguments: { cd: alternate } },
+          { name: 'enter_worktree', arguments: { name: 'must-not-create', from: 'HEAD' } },
+          { name: 'exit_worktree', arguments: {} },
         ],
       }),
       (async () => {
-        await allowOnce(page, 'create_worktree')
-        await allowOnce(page, 'working_directory')
+        await allowOnce(page, 'enter_worktree')
+        await allowOnce(page, 'exit_worktree')
       })(),
     ])
     expect(required(result.find((record) => record.kind === 'directory')).names).toEqual(
-      expect.arrayContaining(['create_worktree', 'working_directory']),
+      expect.arrayContaining(['enter_worktree', 'exit_worktree']),
     )
-    for (const name of ['create_worktree', 'working_directory']) {
+    for (const name of ['enter_worktree', 'exit_worktree']) {
       expect(callResult(result, name).isError).toBe(true)
       expect(callResult(result, name).text).toContain('ACP_WORKING_DIRECTORY_UNSUPPORTED')
     }
@@ -215,15 +215,9 @@ it('rejects native worktree and cd before side effects when the ACP Agent cannot
     expect(git(originalCwd, 'branch', '--list', 'must-not-create')).toBe('')
     expect(existsSync(join(originalCwd, '.agents/worktrees'))).toBe(false)
     expect(lifecycle(originalCwd).filter((event) => event.kind === 'session/fork')).toEqual([])
-    const [read] = await Promise.all([
-      world.run(owner, {
-        label: 'unsupported-readonly-directory',
-        calls: [{ name: 'working_directory', arguments: {} }],
-      }),
-      allowOnce(page, 'working_directory'),
-    ])
-    expect(callResult(read, 'working_directory')).toMatchObject({ isError: false })
-    expect(callResult(read, 'working_directory').text).toContain(originalCwd)
+    await expect(world.ctx.workingDirectory.set(owner, alternate)).rejects.toMatchObject({
+      code: 'ACP_WORKING_DIRECTORY_UNSUPPORTED',
+    })
     expect(lifecycle(originalCwd).filter((event) => event.kind === 'error')).toEqual([])
   } finally {
     try {

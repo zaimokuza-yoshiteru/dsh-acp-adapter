@@ -1,8 +1,13 @@
 /** Fixed-choice composer for ACP permission questions carried by DSH. */
 import { createElement as h, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { Button, DisclosureRow, IconInfoOutlineMedium, MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives'
+import {
+  Button,
+  DisclosureRow,
+  IconInfoOutlineMedium,
+  MarkdownText,
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { defineStore, type EngineStoreHandle } from '@deepseek-ai/dsh-client-store'
-import type { PropsLocale, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionPendingInteractionBase } from '@deepseek-ai/dsh-client-ui-session/client'
 import { questionTextIn, type AcpQuestionItem, type AcpQuestionLanguage } from '../../contract/permission-question.ts'
 import css from './AcpPermissionQuestion.module.css'

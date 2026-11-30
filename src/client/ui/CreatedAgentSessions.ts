@@ -1,6 +1,6 @@
 import { createElement as h, useEffect, useState } from 'react'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import { Button, Menu } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { Button, Menu } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { AcpCreatedAgentSession } from '../../contract/created-agent-session.ts'
 import { useSessionActionAccess, type SessionAccessSource } from './session-action-access.ts'

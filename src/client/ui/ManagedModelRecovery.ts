@@ -1,5 +1,5 @@
 import { createElement as h, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { RemoteStreamFactory } from '@deepseek-ai/dsh-api-gateway/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { AcpRemoteLike, AcpAgentSessionSnapshotView } from '../data/acp-remote.ts'
@@ -45,7 +45,7 @@ export function ManagedModelRecovery({
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
   const [riskTarget, setRiskTarget] = useState<string | null>(null)
-  const pending = useRef<symbol | undefined>()
+  const pending = useRef<symbol | undefined>(undefined)
   const mayCreateNow = useRef(mayCreate)
   mayCreateNow.current = mayCreate
   useEffect(() => {

@@ -6,6 +6,8 @@ Use ACP Agents in DSH with native sessions, tool approvals, and team collaborati
 
 ## Install
 
+This branch targets DSH `0.2.3-alpha.3`. Use Node `24.22.3` to build the candidate locally. The installation commands below use the published RC.5 plugin.
+
 This guide covers DSH `0.2.2-rc.5` with plugin [`0.2.2-rc.5.7`](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.5.7). For DSH `0.2.2-rc.4`, use [plugin `0.2.2-rc.4.1`](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.4.1).
 
 **Recommended:** In DSH Creator mode, send:
@@ -98,7 +100,7 @@ From your main chat, you can ask the Agent to open an independent session with a
 
 ## DSH experimental features with ACP
 
-These are the official experimental plugins in DSH `0.2.2-rc.5`. Tool-based features require a mode that provides the corresponding DSH tools and an Agent that can call them. [Official RC.5 list](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/packages/util/official-bundles/src/plugin-manager.ts)
+These are the official experimental plugins in DSH `0.2.3-alpha.3`. Tool-based features require a mode that provides the corresponding DSH tools and an Agent that can call them. [Official alpha.3 list](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.3-alpha.3/packages/util/official-bundles/src/plugin-manager.ts)
 
 | DSH feature                      | In an ACP session          | What you can use                                                                                                                                                                                            |
 | -------------------------------- | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -114,11 +116,14 @@ These are the official experimental plugins in DSH `0.2.2-rc.5`. Tool-based feat
 | Conversation-following titles    | Requires a native model    | The current ACP model cannot generate these titles. You can configure a separate native model for the DSH title service.                                                                                    |
 | Custom plugin indexes            | Host feature               | Discover and install DSH plugins in the Plugins page’s Discover tab. Use the Agent registry in plugin details to add an ACP Agent.                                                                          |
 | DSH badge skill                  | Via DSH skills             | Modes with the DSH skill tool can load `dsh-badge`. Badge generation has no ACP-specific end-to-end verification.                                                                                           |
-| Computer use                     | Unverified                 | The official entry requires a macOS host, PTC mode and system permissions. Operating a real app from ACP through PTC is unverified.                                                                         |
-| Personalized recommendations     | Unverified                 | Plugin suggestions and page creation cards require the main session to load the relevant skill first. The complete ACP flow through enabling a plugin or generating a page is unverified.                   |
+| Computer use                     | Unverified                 | DSH provides macOS and Windows drivers and a standalone CUA MCP server. Driving a real application from an ACP session still needs verification.                                                            |
 | LiveShare Session Sharing        | Unverified                 | DSH manages sharing and access. A remote viewer continuing a conversation, answering approvals or forking private ACP history is unverified.                                                                |
+| Session timeline                 | Unverified                 | DSH provides a task tree and progress reports. ACP sessions still need dedicated verification.                                                                                                              |
+| Read aloud                       | Unverified                 | DSH uses its speech service to read assistant replies.                                                                                                                                                      |
+| Connectors and MCP settings      | Host-managed               | Configure them on the DSH Plugins page. External Agents manage their own MCP configurations.                                                                                                                |
+| Office preview                   | Host-managed               | DSH Desktop provides read-only document previews.                                                                                                                                                           |
 
-**Other optional features.** RC.5 persistent terminals have no separate plugin switch. When DSH supplies the terminal tools, an ACP Agent can open, read, write and interrupt its own session’s terminals. Agent Teams has a per-session switch. The on-demand Claude Code and Codex subagents handle delegated tasks separately from choosing an ACP main session in the model menu.
+**Other optional features.** alpha.3 persistent terminals have no separate plugin switch. When DSH supplies the terminal tools, an ACP Agent can open, read, write and interrupt its own session’s terminals. Agent Teams has a per-session switch. The on-demand Claude Code and Codex subagents handle delegated tasks separately from choosing an ACP main session in the model menu.
 
 <details>
 <summary>DSH experiments that require manual deployment</summary>
@@ -131,7 +136,7 @@ These are the official experimental plugins in DSH `0.2.2-rc.5`. Tool-based feat
 | GitHub webhooks                                       | DSH receives deliveries and creates sessions. The complete path from a webhook to an ACP task is unverified.                                                      |
 | Browser Web Worker preview                            | A browser-only worker cannot launch a local Agent CLI.                                                                                                            |
 
-[RC.5 experimental component catalog](https://github.com/deepseek-ai/deepseek-harness/tree/dsh-v0.2.2-rc.5/packages/experimental)
+[alpha.3 experimental component catalog](https://github.com/deepseek-ai/deepseek-harness/tree/dsh-v0.2.3-alpha.3/packages/experimental)
 
 </details>
 
@@ -146,4 +151,4 @@ These are the official experimental plugins in DSH `0.2.2-rc.5`. Tool-based feat
 
 Export the safe summary JSON from **ACP Diagnostics**; it excludes message text, commands, paths, raw session IDs, and ACP credentials. DSH's native session-log ZIP may contain prompts, tool arguments, file paths, and attachments; inspect and redact it before sharing.
 
-For help, open an [issue](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues) with the error reference, DSH/plugin versions, and redacted log excerpts. For this version, see the [native reuse boundaries](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/v0.2.2-rc.5.7/docs/native-reuse.en.md).
+For help, open an [issue](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues) with the error reference, DSH/plugin versions, and redacted log excerpts. For this version, see the [native reuse boundaries](docs/native-reuse.en.md).

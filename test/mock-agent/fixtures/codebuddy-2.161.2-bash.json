@@ -1,0 +1,70 @@
+{
+  "0": [
+    {
+      "sessionUpdate": "tool_call",
+      "status": "in_progress",
+      "_meta": {
+        "codebuddy.ai/toolName": "Bash"
+      },
+      "title": "Bash"
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "_meta": {
+        "codebuddy.ai/toolName": "Bash"
+      }
+    },
+    {
+      "sessionUpdate": "tool_call",
+      "status": "pending",
+      "_meta": {
+        "codebuddy.ai/toolName": "Bash"
+      },
+      "title": "Bash"
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "status": "completed",
+      "_meta": {
+        "codebuddy.ai/toolName": "Bash",
+        "codebuddy.ai/rawResponse": {
+          "exitCode": 0
+        }
+      }
+    }
+  ],
+  "7": [
+    {
+      "sessionUpdate": "tool_call",
+      "status": "in_progress",
+      "_meta": {
+        "codebuddy.ai/toolName": "Bash"
+      },
+      "title": "Bash"
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "_meta": {
+        "codebuddy.ai/toolName": "Bash"
+      }
+    },
+    {
+      "sessionUpdate": "tool_call",
+      "status": "pending",
+      "_meta": {
+        "codebuddy.ai/toolName": "Bash"
+      },
+      "title": "Bash"
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "status": "completed",
+      "_meta": {
+        "codebuddy.ai/toolName": "Bash",
+        "codebuddy.ai/rawResponse": {
+          "exitCode": 7
+        }
+      }
+    }
+  ]
+}

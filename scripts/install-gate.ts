@@ -214,7 +214,25 @@ export async function authenticatedBootstrap(launchUrl: string, fetchImpl = fetc
   }
   const origin = new URL(launchUrl).origin
   const response = await fetchImpl(`${origin}/`, { headers: { cookie } })
-  return { status: response.status, body: await response.text() }
+  const body = await response.text()
+  if (!response.ok) return { status: response.status, body }
+  const method = 'dshAcp/ownedProviderRoutes'
+  const rpcId = crypto.randomUUID()
+  const rpc = await fetchImpl(origin + '/api/' + method, {
+    method: 'POST',
+    headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ type: 'client-request', method, rpcId, payload: { args: {} } }),
+  })
+  if (!rpc.ok) return { status: rpc.status, body: '' }
+  const frame = await rpc.json()
+  if (
+    frame?.type !== 'server-response' ||
+    frame.rpcId !== rpcId ||
+    frame.result?.ok !== true ||
+    !Array.isArray(frame.result.value?.providers)
+  )
+    return { status: 502, body: '' }
+  return { status: response.status, body }
 }
 
 /** Wait for DSH's authenticated URL, retrying transient 401/bootstrap races. */
@@ -243,7 +261,7 @@ export async function waitForAuthenticatedBootstrap({
     await new Promise((resolveDelay) => setTimeout(resolveDelay, intervalMs))
   }
   throw new Error(
-    `clean DSH web boot did not become authenticated HTTP-ready${lastStatus === undefined ? '' : ` (last HTTP status ${String(lastStatus)})`}`,
+    `clean DSH web boot did not serve the authenticated Web client and dshAcp/ownedProviderRoutes${lastStatus === undefined ? '' : ` (last HTTP status ${String(lastStatus)})`}`,
   )
 }
 
@@ -553,7 +571,7 @@ async function main() {
       ) + '\n',
     )
     console.log(
-      `[install-gate] OK: ${entries?.length ?? 'source'} package; additive composition; removal clean${args.skipBoot ? '; boot skipped' : '; HTTP 200/client bootstrap'}`,
+      `[install-gate] OK: ${entries?.length ?? 'source'} package; additive composition; removal clean${args.skipBoot ? '; boot skipped' : '; HTTP 200/client bootstrap/ACP routes'}`,
     )
     if (process.env.KEEP_INSTALL_GATE === '1') console.log(`[install-gate] evidence: ${evidence}`)
   } catch (error) {

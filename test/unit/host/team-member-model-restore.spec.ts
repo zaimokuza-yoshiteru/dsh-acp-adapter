@@ -137,10 +137,10 @@ describe('native teammate model restoration', () => {
     },
   )
 
-  it('persists dormant intent without activation, then consumes it after native publication and flush', async () => {
+  it('imports an RC.5 dormant choice after native publication and flush', async () => {
     const h = await harness()
     h.sourceModel.select(h.route)
-    await h.models.save(h.source.id, h.route.provider, 'model-b', () => {})
+    h.saved = h.intent('model-b', h.source.seq)
     expect(h.ctx.agents.get(h.source.id)).toBeUndefined()
     expect(h.saved).toEqual(h.intent('model-b', h.source.seq))
     const restored = h.restore()
@@ -156,7 +156,7 @@ describe('native teammate model restoration', () => {
   it('rejects an obsolete exact cut after a native A to B to A sequence', async () => {
     const h = await harness()
     h.sourceModel.select(h.route)
-    await h.models.save(h.source.id, h.route.provider, 'model-c', () => {})
+    h.saved = h.intent('model-c', h.source.seq)
     h.sourceModel.select({ provider: h.route.provider, model: 'model-b' })
     h.sourceModel.select(h.route)
     const restored = h.restore()
@@ -171,7 +171,7 @@ describe('native teammate model restoration', () => {
     async (event) => {
       const h = await harness()
       h.sourceModel.select(h.route)
-      await h.models.save(h.source.id, h.route.provider, 'model-b', () => {})
+      h.saved = h.intent('model-b', h.source.seq)
       if (event === 'model') h.source.append('model/selection', h.route)
       else if (event === 'request') h.used('model-a')
       else {
@@ -188,7 +188,7 @@ describe('native teammate model restoration', () => {
   it('rechecks native ownership and sequence after the suffix observation awaits', async () => {
     const h = await harness()
     h.sourceModel.select(h.route)
-    await h.models.save(h.source.id, h.route.provider, 'model-b', () => {})
+    h.saved = h.intent('model-b', h.source.seq)
     const restored = h.restore()
     const observed = await h.observe()
     const entered = Promise.withResolvers<void>()
@@ -226,7 +226,7 @@ describe('native teammate model restoration', () => {
   it('retries an unapplied intent after a failed activation persisted its restore marker', async () => {
     const h = await harness()
     h.sourceModel.select(h.route)
-    await h.models.save(h.source.id, h.route.provider, 'model-b', () => {})
+    h.saved = h.intent('model-b', h.source.seq)
     const pending = h.saved
     const first = h.restore()
     // AgentLoop persists this constructor suffix before agent/created dispatch.

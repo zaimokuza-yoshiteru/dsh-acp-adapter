@@ -176,7 +176,11 @@ it('requires an explicit handoff choice after this window selects a different ba
   expect(f.sessions.create).not.toHaveBeenCalled()
   const key = coordinator.getSnapshot().pending!.ticket.key
   await coordinator.beginHandoff(key, 'en')
-  expect(begin).toHaveBeenCalledExactlyOnceWith('session-1', { kind: 'begin', id: key, locale: 'en', target })
+  expect(begin).toHaveBeenCalledExactlyOnceWith(
+    'session-1',
+    { kind: 'begin', id: key, locale: 'en', target },
+    undefined,
+  )
   expect(f.select).toHaveBeenCalledExactlyOnceWith({ sessionId: 'session-1', ...source })
   expect(coordinator.getSnapshot().pending).toBeNull()
   unwatch()
@@ -206,8 +210,11 @@ it('consumes one local picker action even if the directory republishes pending b
   const stop = coordinator.start()
   const directory = observable<{ status: string; pending: Selection | null }>({ status: 'ready', pending: null })
   const unwatch = coordinator.watchPicker('session-1', directory as never)
+  const releaseSecondOccurrence = coordinator.watchPicker('session-1', directory as never)
   try {
     directory.set({ status: 'selecting', pending: target })
+    // Closing one presentation must not erase the picker intent from the remaining pane.
+    releaseSecondOccurrence()
     f.projection.set({ lastUsed: source, next: target })
     directory.set({ status: 'selecting', pending: { ...target } })
     directory.set({ status: 'ready', pending: null })
@@ -725,7 +732,7 @@ describe('cross-backend coordinator', () => {
     stop()
   })
 
-  it('keeps the handoff for an ordinary Teams child even when its Agent supports main-session switches', async () => {
+  it('leaves selection on a native Teams child to its authorized member controller', async () => {
     const source = { provider: 'acp-buddy', model: 'small' }
     const target = { ...source, model: 'large' }
     const f = fixture({
@@ -736,8 +743,8 @@ describe('cross-backend coordinator', () => {
     const stop = f.coordinator.start()
     f.projection.set({ lastUsed: source, next: target })
     await settle()
-    expect(f.coordinator.getSnapshot().pending?.reason).toBe('model-switch')
-    expect(f.select).toHaveBeenCalledWith({ sessionId: 'session-1', ...source })
+    expect(f.coordinator.getSnapshot().pending).toBeNull()
+    expect(f.select).not.toHaveBeenCalled()
     stop()
   })
 

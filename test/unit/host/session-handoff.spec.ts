@@ -82,6 +82,7 @@ function fixture() {
   const archived: string[] = []
   const directories = new Map<string, string>()
   const stat = vi.fn(async (_id: string): Promise<object | undefined> => undefined)
+  const prepareCall = vi.fn(async (): Promise<{ context?: { contextWindow: number } }> => ({}))
   const listModels = vi.fn(async () => [{ id: 'requested' }])
   const create = vi.fn((request: { sessionId: string }) => {
     sessions.set(request.sessionId, conversation(request.sessionId, { provider: 'native', model: 'default' }, false))
@@ -110,7 +111,7 @@ function fixture() {
       sessionPersistence: { stat },
       agentDefaultModel: { saveSelection: defaultSelection },
       sessionController: { create, resolveAgent: (id: string) => ({ agent: sessions.get(id)!.agent }) },
-      llm: { listModels, resolveCallConfig: async () => ({}) },
+      llm: { listModels, prepareCall, resolveCallConfig: async () => ({}) },
     }
     for (const [key, value] of Object.entries(services)) root.provide(key, value)
     return new AcpHandoffs(root, store, (p) => profiles.get(p) ?? null)
@@ -142,6 +143,7 @@ function fixture() {
     directories,
     stat,
     listModels,
+    prepareCall,
   }
 }
 
@@ -494,4 +496,28 @@ it('refuses a changed target and never grants history from a document-only trans
   await send()
   expect(await f.service.historyFor(id)).toBeUndefined()
   expect(await f.service.historyFor('unrelated')).toBeUndefined()
+})
+
+it('budgets the source summary and preserves oversized multilingual edits before any destination input', async () => {
+  const f = fixture()
+  f.prepareCall.mockResolvedValue({ context: { contextWindow: 2048 } })
+  await f.begin()
+  expect(f.source.agent.followup.mock.calls[0]?.[0].content[0]).toMatchObject({
+    text: expect.stringContaining('UTF-8 bytes'),
+  })
+  f.source.finish('initial summary')
+  const draft = await f.service.action('original', { kind: 'status', id: f.id }, f.allow)
+  const id = draft!.destinationSessionId!
+  const edits = { document: '中文🌳\n"'.repeat(90), instruction: '额外要求', allowHistory: false }
+  expect(edits.document.length).toBeLessThan(1024)
+  await expect(
+    f.service.action(id, { kind: 'send', id: f.id, revision: draft!.revision, ...edits }, f.allow),
+  ).rejects.toMatchObject({ code: 'dsh-acp/handoff-budget' })
+  const saved = f.store.readHandoff(id, f.id)!
+  expect(saved).toMatchObject({ ...edits, phase: 'draft' })
+  expect(f.sessions.get(id)!.agent.followup).not.toHaveBeenCalled()
+  expect(await f.service.historyFor(id)).toBeUndefined()
+  await f.service.action(id, { kind: 'send', id: f.id, revision: saved.revision, ...edits, document: 'short' }, f.allow)
+  expect(f.sessions.get(id)!.agent.followup).toHaveBeenCalledOnce()
+  expect(await f.service.historyFor(id)).toBeUndefined()
 })

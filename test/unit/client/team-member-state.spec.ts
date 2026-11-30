@@ -240,7 +240,9 @@ it('offers settings for ACP descendants under a native root without a Team enabl
   expect(renderAction()).toBeNull()
   hooks.effects.shift()!()
   await vi.waitFor(() => expect(hooks.values[0]).toEqual({ sessionId: 'native-root', visible: true }))
-  const button = flatten(renderAction()).find((node) => node.type === 'Button')!
+  const button = flatten(renderAction()).find(
+    (node) => node.type === 'button' && node.props['data-row-part'] === 'body',
+  )!
   ;(button.props.onClick as () => void)()
   expect(openManagement).toHaveBeenCalledExactlyOnceWith('native-root')
   expect(loadMembers).toHaveBeenCalledExactlyOnceWith('native-root')

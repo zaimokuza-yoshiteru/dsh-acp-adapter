@@ -1,5 +1,4 @@
-import { isCodeBuddyPeer } from '../../agents/codebuddy.ts'
-import { isAnonymousCodeBuddyLaunch } from '../../contract/codebuddy-profile.ts'
+import { isCodeBuddyConnection } from '../../agents/codebuddy.ts'
 import type { AcpStubAgentConfig } from '../../contract/agent-config.ts'
 import { redactSecretText } from '../../contract/redaction.ts'
 import type { AcpCodeBuddyReviewAuditData } from '../../domain/policy/events.ts'
@@ -27,8 +26,7 @@ export function createCodeBuddyReviewRecorder(
     const { sessionId, update } = notification
     if (
       (update.sessionUpdate !== 'tool_call_update' && update.sessionUpdate !== 'tool_call') ||
-      (profile.runtime !== undefined && profile.runtime !== 'codebuddy') ||
-      !(agentName === undefined ? isAnonymousCodeBuddyLaunch(profile) : isCodeBuddyPeer(agentName)) ||
+      !isCodeBuddyConnection(profile, agentName) ||
       !auditId(sessionId) ||
       !auditId(update.toolCallId)
     )

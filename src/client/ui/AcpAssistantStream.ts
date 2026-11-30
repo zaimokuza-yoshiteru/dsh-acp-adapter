@@ -12,7 +12,7 @@ import {
 import type { ComponentType, ReactNode } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
-import type { StoredEntry, PropsRenderFactories } from '@deepseek-ai/dsh-client-ui-slots'
+import type { StoredEntry, PropsRenderFactories } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {
   ChatSnapshot,
   ChatViewSlotProps,

@@ -40,3 +40,20 @@ export function codeBuddyDeferredInput(
     return {}
   return { tool, params }
 }
+
+export function isCodeBuddyConnection(
+  profile: Pick<AcpStubAgentConfig, 'command' | 'args' | 'runtime'>,
+  agentName: string | undefined,
+): boolean {
+  return (
+    (profile.runtime === undefined || profile.runtime === 'codebuddy') &&
+    (agentName === undefined ? isAnonymousCodeBuddyLaunch(profile) : isCodeBuddyPeer(agentName))
+  )
+}
+
+/** CodeBuddy marks a finished Bash process completed even when the command failed. */
+export function codeBuddyBashFailed(call: ToolCallUpdate): boolean {
+  if (call.status !== 'completed' || call._meta?.['codebuddy.ai/toolName'] !== 'Bash') return false
+  const exitCode = plainToolRecord(call._meta['codebuddy.ai/rawResponse'])?.exitCode
+  return typeof exitCode === 'number' && Number.isSafeInteger(exitCode) && exitCode !== 0
+}

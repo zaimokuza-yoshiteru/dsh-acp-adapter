@@ -13,7 +13,8 @@ export function createApprovalChildrenReader(ctx: Context, owns: (provider: stri
     const pathFor = subagentPaths(root.id, await tree.descendants())
     const result: AcpApprovalChildView[] = []
     for (const child of agents.list()) {
-      const provider = child.session.requestHeader()?.config.provider ?? child.options.provider
+      const provider =
+        child.session.requestHeader()?.config.provider ?? child.model.current()?.provider ?? child.options.provider
       if (provider === undefined || !owns(provider)) continue
       const identity = localSubagentIdentity(ctx, child)
       const member = captureSubagentTree(ctx, child)

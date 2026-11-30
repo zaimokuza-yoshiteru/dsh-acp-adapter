@@ -7,6 +7,8 @@ import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
+import { NativeToolRegistry, ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
+import { PtcToolRegistry } from '@deepseek-ai/dsh-tool-registry-ptc'
 import { AcpProfileAdapter } from '../../../src/host/composition/profile-adapter.ts'
 import { ACP_AGENT_MANAGED_MODEL_ID } from '../../../src/contract/model-selection.ts'
 import { acpProbeConfigKey } from '../../../src/domain/session/agent-config.ts'
@@ -301,21 +303,55 @@ describe('AcpProfileAdapter generation and dispatch boundaries', () => {
       }),
       durableSidecar,
     )
-    const systemA = { ...user('HOST_SYSTEM_A'), role: 'system' as const, source: { kind: 'system-prompt' as const } }
+    const systemA = {
+      ...user('HOST_SYSTEM_A'),
+      role: 'system' as const,
+      source: {
+        kind: 'system-prompt' as const,
+        reset: true as const,
+        sections: [{ name: 'policy', state: 'active' as const, order: 1, contentIndex: 0 }],
+      },
+    }
     const turn1 = request('strip-redundant-request', [systemA, currentMessage])
     for await (const chunk of adapter.stream(turn1)) void chunk
     expect(JSON.stringify(sent[0])).toContain('HOST_SYSTEM_A')
 
     currentMessage = user('turn 2')
-    const turn2 = request('strip-redundant-request', [systemA, currentMessage])
-    for await (const chunk of adapter.stream(turn2)) void chunk
-    expect(JSON.stringify(sent[1])).not.toContain('HOST_SYSTEM_A')
+    const systemB = {
+      ...systemA,
+      content: [
+        { type: 'text' as const, text: 'REPLACEMENT_NOTICE' },
+        { type: 'text' as const, text: 'HOST_SYSTEM_B' },
+      ],
+      source: {
+        kind: 'system-prompt' as const,
+        sections: [{ name: 'policy', state: 'active' as const, order: 1, contentIndex: 1, noticeIndex: [0] }],
+      },
+    }
+    for await (const chunk of adapter.stream(
+      request('strip-redundant-request', [systemA, user('earlier'), systemB, currentMessage]),
+    ))
+      void chunk
+    expect(JSON.stringify(sent[1])).toContain('HOST_SYSTEM_B')
+    expect(JSON.stringify(sent[1])).not.toMatch(/HOST_SYSTEM_A|REPLACEMENT_NOTICE/)
 
-    currentMessage = user('turn 3')
-    const systemB = { ...user('HOST_SYSTEM_B'), role: 'system' as const, source: { kind: 'system-prompt' as const } }
-    const turn3 = request('strip-redundant-request', [systemB, currentMessage])
-    for await (const chunk of adapter.stream(turn3)) void chunk
-    expect(JSON.stringify(sent[2])).toContain('HOST_SYSTEM_B')
+    currentMessage = user('after compaction')
+    const rebuilt = { ...systemA, content: [{ type: 'text' as const, text: 'HOST_SYSTEM_B' }] }
+    for await (const chunk of adapter.stream(request('strip-redundant-request', [rebuilt, currentMessage]))) void chunk
+    expect(JSON.stringify(sent[2])).not.toContain('HOST_SYSTEM_B')
+
+    const retired = {
+      ...systemB,
+      source: {
+        kind: 'system-prompt' as const,
+        sections: [{ name: 'policy', state: 'retired' as const, noticeIndex: [0] }],
+      },
+    }
+    currentMessage = user('after withdrawal')
+    for await (const chunk of adapter.stream(request('strip-redundant-request', [rebuilt, retired, currentMessage])))
+      void chunk
+    expect(JSON.stringify(sent[3])).toContain('No additional host instructions')
+    expect(JSON.stringify(sent[3])).not.toMatch(/HOST_SYSTEM_B|REPLACEMENT_NOTICE/)
   })
 
   it.each(['native', 'ptc'] as const)(
@@ -326,6 +362,10 @@ describe('AcpProfileAdapter generation and dispatch boundaries', () => {
       await ctx.plugin(SessionProjectionRegistry)
       await ctx.plugin(SystemPrompt, {})
       await ctx.plugin(ToolRuntime)
+      if (mode === 'ptc') {
+        ctx.provide('ptcRuntime', { language: 'typescript', programFormat: 'function-body' } as never)
+        new PtcToolRegistry(ctx, { name: 'run_code' }).mountRoot()
+      } else ctx.tools.setRoot(new NativeToolRegistry())
       await ctx.plugin(AcpSessionFacts)
       try {
         const native = ctx.sessions.create(SessionId('native-before-acp'), { meta: { cwd: '/workspace' } })
@@ -360,6 +400,10 @@ describe('AcpProfileAdapter generation and dispatch boundaries', () => {
         )
         native.append('turn/start', { turn: 1 })
         native.append('step/start', { turn: 1, step: 0 })
+        const toolStep = ToolStep.capture(ctx.tools, agent)
+        const assembly = await ctx.systemPrompt.assemble({ scope: agent, agent, session: native, toolStep })
+        for (const { message, intent } of assembly.systemUpdates(false))
+          native.append('system/message', { turn: 1, step: 0, message }, intent)
         const current = user('Current question')
         native.append('user/message', current, { surfaceOp: 'append' })
         const nativeView = acpSessionView(ctx, native)!
@@ -385,13 +429,9 @@ describe('AcpProfileAdapter generation and dispatch boundaries', () => {
           }),
           durableSidecar,
         )
-        const currentRouteTools =
-          mode === 'native'
-            ? [{ name: 'skill', description: 'Load DSH skill.', parameters: { type: 'object', properties: {} } }]
-            : [{ name: 'run_code', description: 'Run DSH code.', parameters: { type: 'object', properties: {} } }]
         for await (const _chunk of adapter.stream({
           ...request('native-before-acp', [user('older native question'), current]),
-          tools: currentRouteTools as never,
+          tools: assembly.tools,
         })) {
           /* drain */
         }

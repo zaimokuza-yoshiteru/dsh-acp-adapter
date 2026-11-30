@@ -19,7 +19,7 @@ export interface MemberModelDependencies {
   adapterFor(provider: string): AcpProfileAdapter | undefined
 }
 
-/** Keep only unapplied dormant intent outside the native model-selection owner. */
+/** Native selection owns all new choices; the sidecar only imports pending RC.5 intent. */
 export function createMemberModels(ctx: Context, { sidecar, adapterFor }: MemberModelDependencies) {
   const llm = ctx.get('llm')
   if (llm === undefined) throw new Error('ACP_TEAM_MODELS_UNAVAILABLE')
@@ -33,9 +33,11 @@ export function createMemberModels(ctx: Context, { sidecar, adapterFor }: Member
       ? saved
       : undefined
   }
+  const lifetime = new AbortController()
   let active = true
   ctx.effect(() => () => {
     active = false
+    lifetime.abort()
   })
   const nativeKey = (choice: ModelSelection | null | undefined) =>
     choice === undefined
@@ -182,13 +184,13 @@ export function createMemberModels(ctx: Context, { sidecar, adapterFor }: Member
     async save(id: string, provider: string, model: string, authorize: () => void) {
       const binding = await sidecar.readLatestBinding(id as never)
       if (binding?.status !== 'ok' || binding.binding.provider !== provider) throw new Error('ACP_BINDING_UNAVAILABLE')
+      const legacy = await sidecar.readMemberModelSelection(id as never)
       // Catalog and binding reads may yield while a mailbox wakes the member.
-      // Recheck at the synchronous SQLite write boundary, not just on entry.
       const observed = await currentCut(id)
       authorize()
       // Even a live cut yielded at the await above. A first request can finish
       // and return the member to idle in that gap. Re-read the native owner
-      // synchronously: the following sidecar call writes SQLite before yielding.
+      // synchronously before handing ownership to the native member manager.
       const live = liveCut(id)
       const cut = live ?? observed
       if (requiresAcpModelSwitchExit(cut.lastUsed, { provider, model }, (route) => adapterFor(route) !== undefined))
@@ -204,30 +206,35 @@ export function createMemberModels(ctx: Context, { sidecar, adapterFor }: Member
       )
         throw new Error('ACP_TEAM_MODEL_SELECTION_CHANGED')
       if (cut.nativeSelectionKey === undefined) throw new Error('ACP_TEAM_MODELS_UNAVAILABLE')
-      const saved = {
-        bindingKey: modeIntentBindingKey(binding.binding),
-        model,
-        sessionSeq: cut.sessionSeq,
-        nativeSelectionKey: cut.nativeSelectionKey,
+      const manager = ctx.get('subagents', false)
+      if (!manager) throw new Error('ACP_TEAM_MODELS_UNAVAILABLE')
+      // A resident child's request can start during native route validation.
+      // Stop before its next-model event would cross an established ACP binding.
+      const started = new AbortController()
+      const off = ctx.on('session/event', (session, event) => {
+        if (
+          session.id === id &&
+          event.type === 'request/header' &&
+          requiresAcpModelSwitchExit(
+            event.data.header.config,
+            { provider, model },
+            (route) => adapterFor(route) !== undefined,
+          )
+        )
+          started.abort(new Error('ACP_TEAM_MODEL_SELECTION_CHANGED'))
+      })
+      try {
+        await manager.selectModel(
+          id as never,
+          { provider, model },
+          { kind: 'user' },
+          AbortSignal.any([lifetime.signal, started.signal]),
+        )
+      } finally {
+        off()
       }
-      const admittedAgent = ctx.get('agents', false)?.get(id as never)
-      await sidecar.writeMemberModelSelection(id as never, saved)
-      // The host projection can advertise next-request intent for a live
-      // member. Dormant members receive the same selection through hydration.
-      const child = ctx.get('agents', false)?.get(id as never)
-      const current = liveCut(id)
-      if (
-        !active ||
-        child !== admittedAgent ||
-        current?.session !== cut.session ||
-        (current !== undefined &&
-          (current.sessionSeq !== saved.sessionSeq || current.nativeSelectionKey !== saved.nativeSelectionKey))
-      )
-        throw new Error('ACP_TEAM_MODEL_SELECTION_CHANGED')
-      if (child !== undefined) {
-        child.model.select({ provider, model })
-        await consume(child, saved)
-      }
+      if (legacy?.bindingKey === modeIntentBindingKey(binding.binding))
+        await sidecar.clearMemberModelSelection(id as never, legacy)
     },
   }
 }

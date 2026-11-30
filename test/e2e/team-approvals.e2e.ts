@@ -79,13 +79,13 @@ it.each(['devin', 'codex'].flatMap((profile) => ['allow', 'reject'].map((decisio
                 if (
                   request.signal?.aborted ||
                   host.ctx.agents.get(request.agent.id) !== request.agent ||
-                  request.agent.options.provider !== 'acp-devin'
+                  request.agent.model.current()?.provider !== 'acp-devin'
                 )
                   return next()
                 const isRoot = treeRoots(host.ctx).includes(request.agent)
                 if (isRoot) {
                   if (bootstrapRoot !== undefined && request.agent !== bootstrapRoot) return next()
-                  const roots = treeRoots(host.ctx).filter((agent) => agent.options.provider === 'acp-devin')
+                  const roots = treeRoots(host.ctx).filter((agent) => agent.model.current()?.provider === 'acp-devin')
                   if (roots.length !== 1 || roots[0] !== request.agent) return next()
                 } else {
                   const membership = treeMember(host.ctx, request.agent)

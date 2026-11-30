@@ -55,8 +55,8 @@ export function teamBoundaryDiagnostics(directory: string, signal: AbortSignal) 
           return {
             id: agent.id,
             status: agent.status,
-            provider: agent.options.provider,
-            model: agent.options.model,
+            provider: agent.model.current()?.provider,
+            model: agent.model.current()?.model,
             role: member?.role,
             rootId: member?.root.id,
             name: member?.name,

@@ -164,7 +164,7 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
       )
       stage = 'launch-host'
       report()
-      host = await launchAdapterWorld({ adapterDirectory: candidate, toolExecutor: 'native' })
+      host = await launchAdapterWorld({ adapterDirectory: candidate })
       const instance = host
       stage = 'register'
       report()

@@ -1,7 +1,7 @@
 import { selectedAgentProvider, useComposerDefault, type ComposerDefaultProvider } from './composer-provider.ts'
 import { createElement as h, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
-import type { PropsLocale, PropsRuntime, StoredEntry } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale, PropsRuntime, StoredEntry } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { AcpRemoteLike, AcpAgentSessionSnapshotView } from '../data/acp-remote.ts'
 import { includesRoute, type UseRouteOwnership } from '../data/managed-routes.ts'
 import css from './AcpAgentControl.module.css'
@@ -42,7 +42,7 @@ type AgentControlProps = PropsRuntime<'conversation.input.left'> &
     readonly sessionAccessSource: SessionAccessSource
   }
 
-/** RC.5's permission package inherits its Loader fiber's name. Match the stock
+/** The native permission package inherits its Loader fiber's name. Match the stock
  * export and its uncontested native priority as well as that diagnostic stamp. */
 export function isNativePermissionSeat(
   winner: StoredEntry | undefined,

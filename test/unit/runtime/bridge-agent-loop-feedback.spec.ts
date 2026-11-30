@@ -1,4 +1,4 @@
-import { NativeToolExecutor } from '@deepseek-ai/dsh-tool-executor-native'
+import { NativeToolRegistry } from '@deepseek-ai/dsh-tool-registry-native'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { Fiber } from '@deepseek-ai/cordis'
@@ -112,7 +112,7 @@ async function createHarness(sessionId: string) {
     await ctx.plugin(AgentRegistry),
     await ctx.plugin(AgentLoop, { agents: [] }),
   ]
-  ctx.tools.setExecutor(new NativeToolExecutor(ctx))
+  ctx.tools.setRoot(new NativeToolRegistry())
   cleanup.push(async () => {
     for (const fiber of fibers.reverse()) await fiber.dispose()
   })

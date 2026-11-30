@@ -13,6 +13,8 @@ import {
   type SessionFacts,
   type SessionLike,
 } from '../../domain/session/session-facts.ts'
+import { currentTool } from '../tools/current-tool.ts'
+import { hasPtcSkillDeclaration } from '../../domain/session/host-system-prompt.ts'
 import { currentModelContextSnapshots } from '../../domain/session/model-context-snapshots.ts'
 
 import { appendPluginRecord } from '@deepseek-ai/dsh-session'
@@ -35,7 +37,7 @@ const unroutedHistoryView: AcpExecutionView = { externalSubagent: false, complet
 
 const acpExecutionProjection = {
   key: 'acpExecution',
-  stateVersion: 8,
+  stateVersion: 9,
   stateSchema: sessionFactsSchema,
   init: (_header, inheritedEventCount) => initialSessionFacts(inheritedEventCount),
   apply: applySessionFact,
@@ -187,9 +189,13 @@ export function acpSessionView(
     currentModelContextSnapshots: () => {
       const agent = ctx.get('agents', false)?.get(session.id)
       const tools = ctx.get('tools', false)
+      const messages = session.deriveMessages()
       const skillEntryPointAvailable =
-        agent !== undefined && tools?.schemas(agent).some((schema) => schema.name === 'skill') === true
-      return currentModelContextSnapshots(session.deriveMessages(), skillEntryPointAvailable)
+        agent !== undefined &&
+        tools !== undefined &&
+        (currentTool(tools, 'skill', agent) !== undefined ||
+          (currentTool(tools, 'run_code', agent) !== undefined && hasPtcSkillDeclaration(messages)))
+      return currentModelContextSnapshots(messages, skillEntryPointAvailable)
     },
     append: (type, data) => session.append(type as keyof SessionEventMap, data as never),
     watchTurnEnd: (listener) =>
@@ -198,7 +204,7 @@ export function acpSessionView(
       }),
     watchWorkingDirectory: (listener) =>
       ctx.on('session/event', (owner, event) => {
-        if (owner === session && event.type === 'working-directory/change') listener(event.data.cwd)
+        if (owner === session && event.type === 'workspace-root/change') listener(event.data.cwd)
       }),
     watchRouteChange: (provider, listener) =>
       ctx.on('agent/request', async ({ agent }, next) => {

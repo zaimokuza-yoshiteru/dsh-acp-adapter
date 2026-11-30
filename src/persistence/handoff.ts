@@ -15,6 +15,8 @@ export const handoffRecordSchema = z.object({
   targetIdentity: z.string().min(1).nullable(),
   workspaceId: z.string().nullable(),
   sourceCwd: z.string().min(1),
+  // When a project places the new chat at its root, the source can be executing in a worktree.
+  sourceExecutionCwd: z.string().min(1).optional(),
   throughSeq: z.number().int().nonnegative(),
   phase: z.enum(['summarizing', 'draft', 'queued', 'completed', 'cancelled', 'interrupted']),
   document: z.string().max(65536),

@@ -3,6 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId, type Session } from '@deepseek-ai/dsh-session'
+import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-session-query'
 import { ACP_AGENT_ID_PATTERN, acpRouteId } from '../../contract/agent-config.ts'
@@ -310,10 +311,24 @@ export function installCreateAgentSession(
           }
         },
       })
-      scope.tools.register(tool, {
-        // A change to the advertised MCP catalog can force an ACP reconnect, including while the
-        // external Agent is completing background work. Check turn-specific authority in execute.
-        when: ({ agent }) => !closing && mainSession(agent.session) && profileIds().length > 0,
+      const registry = new AgentToolRegistry()
+      registry.register(tool)
+      const expose = (agent: Agent) => {
+        if (mainSession(agent.session)) registry.set(agent, [tool.name])
+      }
+      scope.on(
+        'agent/created',
+        ({ agent }) => {
+          expose(agent)
+        },
+        { global: true },
+      )
+      scope.agents.list().forEach(expose)
+      // Keep the directory stable during a turn; execution checks the committed owner's authority.
+      const available = () => !closing && profileIds().length > 0
+      scope.tools.include({
+        get: (name, agent) => (available() ? registry.get(name, agent) : undefined),
+        getAll: (agent) => (available() ? registry.getAll(agent) : []),
       })
     },
   )

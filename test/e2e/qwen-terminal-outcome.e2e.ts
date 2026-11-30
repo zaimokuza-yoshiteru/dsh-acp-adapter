@@ -1,3 +1,4 @@
+import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import type { SessionRequestId } from '@deepseek-ai/dsh-api-session-controller'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
@@ -99,26 +100,22 @@ it.each(
             payload.agent.id === sessionId &&
             payload.messages.some((message) => String(message.source.kind) === 'tool-jobs')
           ) {
-            const toolSet = await host.ctx.tools.resolve(payload)
-            try {
-              const attempted = await host.ctx.tools.execute({
-                agent: payload.agent,
-                signal: payload.signal,
-                toolSet,
-                calls: [
-                  {
-                    type: 'tool-call',
-                    id: ToolCallId('automatic-create'),
-                    name: 'create_agent_session',
-                    arguments: JSON.stringify({ agent: 'qwen', model: 'qwen-fixture' }),
-                  },
-                ],
-              })
-              const result = attempted.results[0]?.result
-              if (result?.isError) automaticCreationError = result.error.message
-            } finally {
-              toolSet.dispose()
-            }
+            const toolStep = ToolStep.capture(host.ctx.tools, payload.agent)
+            const attempted = await host.ctx.tools.execute({
+              agent: payload.agent,
+              signal: payload.signal,
+              toolStep,
+              calls: [
+                {
+                  type: 'tool-call',
+                  id: ToolCallId('automatic-create'),
+                  name: 'create_agent_session',
+                  arguments: JSON.stringify({ agent: 'qwen', model: 'qwen-fixture' }),
+                },
+              ],
+            })
+            const result = attempted.results[0]?.result
+            if (result?.isError) automaticCreationError = result.error.message
           }
           return decision
         })

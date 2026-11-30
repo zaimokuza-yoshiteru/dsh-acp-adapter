@@ -91,6 +91,7 @@ const zh = {
   auditCopy: '复制所选记录',
 
   settingsWriteRefused: '配置保存未被接受，已重新加载最新配置，请检查后重试。',
+  teamSection: 'ACP 成员',
   teamManage: 'ACP 成员设置',
   teamBatchMode: '批量调整模式',
   teamInterruptAll: '中断所有运行中的成员',
@@ -185,6 +186,7 @@ const zh = {
   accountOtherQuota: '其他额度',
   accountAdditionalBucket: '附加额度 {number}',
   accountBucketWindow: '{bucket} · {duration}',
+  accountSeatLimit: '席位月额度',
   accountWeekly: '每周',
   accountDaily: '每日',
   accountHours: '{hours} 小时',
@@ -518,6 +520,7 @@ const zh = {
   handoffSessionChanged: '会话状态已改变，请核对会话后重试。',
   handoffStartFailed: '未能确认交接状态。再次选择「交接会话」可以核对进度。',
   handoffCheckStatus: '未能确认交接状态，请在连接恢复后重试。',
+  handoffTooLong: '草稿已保存。请缩短交接文档或补充要求，为目标模型留出回复空间。',
   handoffDraftChanged: '其他窗口已更新交接文档。请复制要保留的修改，再载入已保存的版本。',
   handoffReload: '载入已保存的版本',
   handoffSaveFailed: '草稿尚未保存，请保持此窗口打开。',
@@ -640,6 +643,7 @@ const en: Record<AcpLocaleKey, string> = {
 
   settingsWriteRefused:
     'The configuration change was refused. Latest values have been reloaded; review them and retry.',
+  teamSection: 'ACP members',
   teamManage: 'ACP member settings',
   teamBatchMode: 'Change modes together',
   teamInterruptAll: 'Interrupt all running members',
@@ -737,6 +741,7 @@ const en: Record<AcpLocaleKey, string> = {
   accountOtherQuota: 'Additional quota',
   accountAdditionalBucket: 'Additional quota {number}',
   accountBucketWindow: '{bucket} · {duration}',
+  accountSeatLimit: 'Monthly seat limit',
   accountWeekly: 'Weekly',
   accountDaily: 'Daily',
   accountHours: '{hours}-hour',
@@ -1084,6 +1089,7 @@ const en: Record<AcpLocaleKey, string> = {
   handoffSessionChanged: 'The session has changed. Check it before trying again.',
   handoffStartFailed: 'Could not confirm the handoff. Select “Hand off session” again to check its progress.',
   handoffCheckStatus: 'Could not confirm the handoff status. Try again after reconnecting.',
+  handoffTooLong: 'Draft saved. Shorten the handoff or the additional instructions to leave room for a reply.',
   handoffDraftChanged:
     'Another window changed this handoff. Copy any edits you want to keep before loading the saved draft.',
   handoffReload: 'Load saved draft',

@@ -1,3 +1,4 @@
+import type { OpenDestination, ConversationNavigation } from './conversation-navigation.ts'
 /** Additive coordinator for stock DSH model selection transitions. */
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
@@ -7,7 +8,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { TypertClientRemote } from '@deepseek-ai/dsh-typert-protocol'
 import type { AcpOwnedRoutesView } from '../../contract/remote.ts'
 import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selection/client'
-import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
+import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionHandoffClient } from './session-handoff.ts'
 import type { AcpLocaleKey } from '../ui/locales.ts'
 import { includesRoute } from '../data/managed-routes.ts'
@@ -24,7 +25,7 @@ import type {
 
 import {
   createIndependentChild,
-  isMainSession,
+  isConversationRetained,
   presetUnavailable,
   reconcileIndependentChild,
   openIndependentChild,
@@ -114,7 +115,15 @@ export class CrossBackendCoordinator {
   private readonly unsubscribers: Array<() => void> = []
   private readonly observed = new Map<SessionId, ObservedSession>()
   private readonly queued: CrossBackendPending[] = []
-  private readonly pickerChoices = new Map<string, CrossBackendModelSelection>()
+  private readonly pickerChoices = new Map<
+    string,
+    { selection: CrossBackendModelSelection; open: OpenDestination | undefined }
+  >()
+  private readonly pickerWatches = new Map<
+    string,
+    { directory: HostObservable<ModelDirectoryState>; refs: number; stop: () => void }
+  >()
+  private readonly ticketOpen = new Map<string, OpenDestination>()
   private pending: CrossBackendPending | null = null
   private created: readonly CreatedSession[] = []
   private readonly offered = new WeakSet<CrossBackendTicket>()
@@ -141,6 +150,7 @@ export class CrossBackendCoordinator {
       subscribe(changed: () => void): () => void
     },
     private readonly handoffs?: SessionHandoffClient,
+    private readonly navigation?: ConversationNavigation,
   ) {}
 
   start(): () => void {
@@ -193,18 +203,27 @@ export class CrossBackendCoordinator {
   /** Only this window's stock picker publishes a pending choice. A restored
    * projection or another principal selecting a model must not initiate inference. */
   readonly watchPicker = (sessionId: string, directory: HostObservable<ModelDirectoryState>): (() => void) => {
-    let previous = directory.getSnapshot().pending
-    const watch = directory.subscribe(() => {
-      const state = directory.getSnapshot()
-      // ModelDirectory republishes the pending selection on catalog and projection updates.
-      // Only the start of a selection represents another local picker action.
-      if (state.pending && !sameSelection(previous, state.pending)) this.pickerChoices.set(sessionId, state.pending)
-      else if (!state.pending && (state.status === 'error' || state.status === 'idle'))
-        this.pickerChoices.delete(sessionId)
-      previous = state.pending
-    })
+    let shared = this.pickerWatches.get(sessionId)
+    if (shared?.directory !== directory) {
+      shared?.stop()
+      this.pickerChoices.delete(sessionId)
+      let previous = directory.getSnapshot().pending
+      const stop = directory.subscribe(() => {
+        const state = directory.getSnapshot()
+        if (state.pending && !sameSelection(previous, state.pending))
+          this.pickerChoices.set(sessionId, { selection: state.pending, open: this.navigation?.from(sessionId) })
+        else if (!state.pending && (state.status === 'error' || state.status === 'idle'))
+          this.pickerChoices.delete(sessionId)
+        previous = state.pending
+      })
+      shared = { directory, refs: 0, stop }
+      this.pickerWatches.set(sessionId, shared)
+    }
+    shared.refs++
     return () => {
-      watch()
+      if (this.pickerWatches.get(sessionId) !== shared || --shared.refs !== 0) return
+      shared.stop()
+      this.pickerWatches.delete(sessionId)
       this.pickerChoices.delete(sessionId)
     }
   }
@@ -221,6 +240,7 @@ export class CrossBackendCoordinator {
   }
 
   private forget(key: string): void {
+    this.ticketOpen.delete(key)
     this.uncertainCreations.delete(key)
     this.ticketChecks.delete(key)
     this.tx.forget(key)
@@ -243,12 +263,13 @@ export class CrossBackendCoordinator {
     if (
       this.disposed ||
       !this.created.some((entry) => entry.source === source && entry.child === child) ||
-      !isMainSession(sessions, source) ||
+      !isConversationRetained(sessions, source) ||
       !sessions.list.getSnapshot().byId[child]?.blank ||
       !allowed()
     )
       return false
-    this.ctx.uiWorkspace.openSession(child)
+    if (this.navigation) this.navigation.from(source)(child)
+    else this.ctx.uiWorkspace.openSession(child)
     this.dismissCreated(source, child)
     return true
   }
@@ -286,6 +307,7 @@ export class CrossBackendCoordinator {
   }
 
   private withdraw(key: string): void {
+    this.ticketOpen.delete(key)
     const pending = this.pending
     const child = this.tx.confirmedDestination(key)
     this.ticketChecks.delete(key)
@@ -315,12 +337,17 @@ export class CrossBackendCoordinator {
     try {
       if (!(await this.verifyTicket(key))) throw new Error('Selection unavailable')
       if (this.disposed || this.pending?.ticket.key !== key) return
-      await this.handoffs.begin(pending.ticket.sourceSessionId, {
-        kind: 'begin',
-        id: key,
-        locale,
-        target: pending.ticket.targetSelection,
-      })
+      const draft = this.ticketOpen.get(key)
+      await this.handoffs.begin(
+        pending.ticket.sourceSessionId,
+        {
+          kind: 'begin',
+          id: key,
+          locale,
+          target: pending.ticket.targetSelection,
+        },
+        draft,
+      )
       if (this.pending?.ticket.key !== key) return
       this.forget(key)
       this.pending = this.queued.shift() ?? null
@@ -407,15 +434,17 @@ export class CrossBackendCoordinator {
     const value = session?.session.projections.faceOf('modelSelection').getSnapshot()
     const projection = value as ModelProjection | undefined
     if (projection === undefined) return
-    const picked = this.pickerChoices.get(sessionId)
-    if (picked && sameSelection(picked, projection.next)) this.pickerChoices.delete(sessionId)
-    if (sameSelection(observed.lastProjection?.next, projection.next)) return
     const row = sessions.list.getSnapshot().byId[sessionId]
+    // Subagent model selection belongs to the native member RPC and its own grants.
+    // Restoring its projection here would rewrite it as an ordinary root-session choice.
+    if (row?.origin === 'subagent') return
+    const picked = this.pickerChoices.get(sessionId)
+    if (picked && sameSelection(picked.selection, projection.next)) this.pickerChoices.delete(sessionId)
+    if (sameSelection(observed.lastProjection?.next, projection.next)) return
     const sessionPreset = observed.binding.session.projections.faceOf('agentPreset').getSnapshot()
     const preset = typeof sessionPreset === 'string' ? sessionPreset : row?.projectionValues?.agentPreset
     const canSwitchSessionModel =
       row !== undefined &&
-      row.origin !== 'subagent' &&
       includesRoute(this.routes.getSnapshot().switchableProviders ?? [], projection.lastUsed?.provider)
     // `lastUsed` is the last committed turn model.  A stock picker change can
     // leave an uncommitted `next` selection in the projection (for example a
@@ -465,16 +494,10 @@ export class CrossBackendCoordinator {
     // cancel, navigation or reload; only a new choice opens this dialog.
     if (firstObservation && source === 'historical') return
 
-    if (
-      this.handoffs &&
-      source !== 'historical' &&
-      row?.blank === false &&
-      row.origin !== 'subagent' &&
-      next.provider !== sourceSelection?.provider
-    ) {
+    if (this.handoffs && row?.blank === false && next.provider !== sourceSelection?.provider) {
       // A destination receiving its first handoff can already be nonblank before
       // lastUsed hydrates. Only a local choice may open the unrouted-history fallback.
-      if (!sameSelection(picked, next)) return
+      if (!sameSelection(picked?.selection, next)) return
     }
 
     const workspaces = (this.ctx.get('workspaces') as IWorkspaces).list.getSnapshot()
@@ -486,6 +509,7 @@ export class CrossBackendCoordinator {
       targetSelection: next,
       location: location ?? {},
     }
+    if (picked?.open && sameSelection(picked.selection, next)) this.ticketOpen.set(ticket.key, picked.open)
     // Track both the execution source and any previously pending selection
     // the stock picker would restore. A same-named replacement cannot inherit intent.
     const restoreOwned = this.ownsRoute(sourceSelection?.provider)
@@ -520,7 +544,6 @@ export class CrossBackendCoordinator {
     if (
       !historicalSource &&
       row &&
-      row.origin !== 'subagent' &&
       isAcpSessionModelSwitch(projection.lastUsed, ticket.targetSelection, ticket.location.agentPreset, true)
     ) {
       // The first native catalog probe can finish after the provider registration
@@ -600,8 +623,7 @@ export class CrossBackendCoordinator {
       !historicalSource &&
       source !== undefined &&
       source.provider !== ticket.targetSelection.provider &&
-      row?.blank === false &&
-      row.origin !== 'subagent'
+      row?.blank === false
         ? { canHandoff: true as const }
         : {}),
       busy: false,
@@ -721,7 +743,7 @@ export class CrossBackendCoordinator {
       selectDestination: async (sessionId: string, selection: CrossBackendModelSelection) => {
         if (!(await this.verifyTicket(ticket.key))) return withdrawn
         try {
-          // This choice belongs only to the new conversation. RC.5's picker RPC also saves the profile default.
+          // This choice belongs only to the new conversation. The native picker RPC also saves the profile default.
           const result = await remote.dshAcp.selectBlankSessionModel(sessionId, selection)
           if (!result.ok && result.error.code === 'session/model-unavailable' && current()) {
             const catalog = await remote.session.modelCatalog().catch(() => undefined)
@@ -745,7 +767,9 @@ export class CrossBackendCoordinator {
       openDestination: async (sessionId: string) => {
         if (!(await this.verifyTicket(ticket.key))) return withdrawn
         try {
-          openIndependentChild(this.ctx, sessionId as SessionId)
+          const open = this.ticketOpen.get(ticket.key) ?? this.navigation?.from(ticket.sourceSessionId)
+          if (open) open(sessionId as SessionId)
+          else openIndependentChild(this.ctx, sessionId as SessionId)
           return { ok: true }
         } catch (error) {
           return { ok: false, message: error instanceof Error ? error.message : String(error) }
@@ -770,6 +794,10 @@ export class CrossBackendCoordinator {
     this.disposed = true
     for (const observed of this.observed.values()) observed.unsubscribe()
     this.observed.clear()
+    this.ticketOpen.clear()
+    for (const watch of this.pickerWatches.values()) watch.stop()
+    this.pickerWatches.clear()
+    this.pickerChoices.clear()
     this.uncertainCreations.clear()
     this.queued.length = 0
     for (const key of this.ticketChecks.keys()) this.forget(key)

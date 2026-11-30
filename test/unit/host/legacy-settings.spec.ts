@@ -1,3 +1,4 @@
+import { Context } from '@deepseek-ai/cordis'
 import { mkdtemp, rm, writeFile, rename, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -72,7 +73,7 @@ it('imports once per installed profile and respects an explicit empty Agent map'
           effect: (fn: () => () => void) => {
             disposed = fn()
           },
-          root: { loader: { await: async () => {} } },
+          [Context.root]: { loader: { await: async () => {} } },
           profileContext: { home, dir: profile },
           configEditor: { edit },
           logger: { error: errors },

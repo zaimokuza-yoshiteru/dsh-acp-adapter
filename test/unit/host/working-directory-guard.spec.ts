@@ -61,7 +61,7 @@ function execution(name: string, args: unknown, provider = 'acp-demo', withHeade
       reason: 'initial',
     })
   // The guard only reads the initiator identity and its real Session projection.
-  const agent = { id: session.id, session, options: { provider } } as unknown as Agent
+  const agent = { id: session.id, session, status: 'running', options: { provider } } as unknown as Agent
   const callId = ToolCallId('guard-call')
   return {
     callId,
@@ -81,7 +81,7 @@ describe('installWorkingDirectoryGuard()', () => {
 
     const first = await h.mount()
     await expect.poll(() => h.guards.size).toBe(1)
-    expect(h.check(execution('create_worktree', {}))).toMatchObject({
+    expect(h.check(execution('enter_worktree', {}))).toMatchObject({
       info: { name: 'HarnessError', code: 'ACP_WORKING_DIRECTORY_UNSUPPORTED' },
     })
     await first.dispose()
@@ -89,7 +89,7 @@ describe('installWorkingDirectoryGuard()', () => {
 
     await h.mount()
     await expect.poll(() => h.guards.size).toBe(1)
-    expect(h.check(execution('create_worktree', {}))).toMatchObject({
+    expect(h.check(execution('enter_worktree', {}))).toMatchObject({
       info: { name: 'HarnessError', code: 'ACP_WORKING_DIRECTORY_UNSUPPORTED' },
     })
   })
@@ -98,10 +98,10 @@ describe('installWorkingDirectoryGuard()', () => {
     const h = harness()
     await h.mount()
 
-    expect(h.check(execution('create_worktree', {}, 'deepseek'))).toBeUndefined()
-    expect(h.check(execution('create_worktree', {}, 'acp-thirdparty'))).toBeUndefined()
-    expect(h.check(execution('working_directory', { cd: '/target' }, 'deepseek'))).toBeUndefined()
-    const { agent, ...withoutInitiator } = execution('create_worktree', {})
+    expect(h.check(execution('enter_worktree', {}, 'deepseek'))).toBeUndefined()
+    expect(h.check(execution('enter_worktree', {}, 'acp-thirdparty'))).toBeUndefined()
+    expect(h.check(execution('exit_worktree', {}, 'deepseek'))).toBeUndefined()
+    const { agent, ...withoutInitiator } = execution('enter_worktree', {})
     expect(agent).toBeDefined()
     expect(h.check(withoutInitiator)).toBeUndefined()
     expect(h.adapterFor).not.toHaveBeenCalled()
@@ -111,7 +111,7 @@ describe('installWorkingDirectoryGuard()', () => {
     const h = harness()
     await h.mount()
 
-    const call = execution('create_worktree', {})
+    const call = execution('enter_worktree', {})
     expect(h.check(call)).toEqual({
       reason: 'ACP_WORKING_DIRECTORY_UNSUPPORTED: fork is unavailable',
       info: { name: 'HarnessError', code: 'ACP_WORKING_DIRECTORY_UNSUPPORTED' },
@@ -125,38 +125,55 @@ describe('installWorkingDirectoryGuard()', () => {
     const h = harness()
     await h.mount()
 
-    const acp = execution('create_worktree', {}, 'acp-demo', false)
+    const acp = execution('enter_worktree', {}, 'acp-demo', false)
     expect(acp.agent!.session.requestHeader()).toBeUndefined()
     expect(h.check(acp)).toMatchObject({
       info: { name: 'HarnessError', code: 'ACP_WORKING_DIRECTORY_UNSUPPORTED' },
     })
     expect(h.workingDirectoryChangeDenial).toHaveBeenCalledWith(acp.agent!.id, acp.agent!.session)
     h.adapterFor.mockClear()
-    expect(h.check(execution('create_worktree', {}, 'deepseek', false))).toBeUndefined()
-    expect(h.check(execution('working_directory', { cd: '/target' }, 'deepseek', false))).toBeUndefined()
+    expect(h.check(execution('enter_worktree', {}, 'deepseek', false))).toBeUndefined()
+    expect(h.check(execution('exit_worktree', {}, 'deepseek', false))).toBeUndefined()
     expect(h.adapterFor).not.toHaveBeenCalled()
   })
+
+  it('guards a restored member with only a native pending selection before its first request', async () => {
+    const h = harness()
+    await h.mount()
+    const call = execution('enter_worktree', {}, 'deepseek', false)
+    Object.assign(call.agent!, { options: {}, model: { current: () => ({ provider: 'acp-demo', model: 'selected' }) } })
+    expect(h.check(call)).toMatchObject({ info: { code: 'ACP_WORKING_DIRECTORY_UNSUPPORTED' } })
+    expect(h.adapterFor).toHaveBeenCalledWith('demo')
+  })
+
+  it.each(['enter_worktree', 'exit_worktree'])(
+    'blocks %s on a settled fork-capable ACP session before Git effects',
+    async (name) => {
+      const h = harness()
+      h.workingDirectoryChangeDenial.mockReturnValue(undefined)
+      await h.mount()
+      const call = execution(name, {})
+      Object.assign(call.agent!, { status: 'idle' })
+      expect(h.check(call)).toMatchObject({ info: { code: 'ACP_WORKING_DIRECTORY_UNSUPPORTED' } })
+    },
+  )
 
   it('allows directory changes only when the ACP adapter accepts them, and vetoes a missing adapter', async () => {
     const h = harness()
     h.workingDirectoryChangeDenial.mockReturnValue(undefined)
     await h.mount()
 
-    expect(h.check(execution('create_worktree', {}))).toBeUndefined()
-    expect(h.check(execution('working_directory', { cd: '/target' }))).toBeUndefined()
+    expect(h.check(execution('enter_worktree', {}))).toBeUndefined()
+    expect(h.check(execution('exit_worktree', {}))).toBeUndefined()
     h.adapterFor.mockReturnValue(undefined)
-    expect(h.check(execution('create_worktree', {}))).toMatchObject({
+    expect(h.check(execution('enter_worktree', {}))).toMatchObject({
       info: { name: 'HarnessError', code: 'ACP_WORKING_DIRECTORY_UNAVAILABLE' },
     })
   })
 
-  it('leaves directory-tool admission and argument validation to the native directory service', async () => {
+  it('leaves unrelated tools to native admission', async () => {
     const h = harness()
     await h.mount()
-
-    for (const args of [null, [], ['/target'], 42, 'target', {}, { cd: undefined }, { cd: '/target' }]) {
-      expect(h.check(execution('working_directory', args))).toBeUndefined()
-    }
     expect(h.check(execution('read_file', { path: '/file' }))).toBeUndefined()
     expect(h.adapterFor).not.toHaveBeenCalled()
   })

@@ -1,3 +1,4 @@
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createHmac } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
@@ -9,8 +10,8 @@ import ToolRuntime, {
   TOOL_ABORTED_BEFORE_DISPATCH,
   ToolBatchExecutionError,
 } from '@deepseek-ai/dsh-tools'
-import { NativeToolExecutor } from '@deepseek-ai/dsh-tool-executor-native'
-import { PtcExecutor } from '@deepseek-ai/dsh-tool-executor-ptc'
+import { NativeToolRegistry } from '@deepseek-ai/dsh-tool-registry-native'
+import { PtcToolRegistry } from '@deepseek-ai/dsh-tool-registry-ptc'
 import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline'
 import { fakeToolBatch } from '../../fixtures/tool-batch-testing.ts'
 import { PtcRuntime } from '@deepseek-ai/dsh-ptc-runtime'
@@ -40,7 +41,7 @@ class BridgeFakePtcRuntime extends PtcRuntime {
     return { ...request, cwd: request.cwd ?? process.cwd(), timeoutMs: request.timeoutMs ?? 120_000 }
   }
   run(_request: PtcRunRequest): Promise<PtcRunResult> {
-    return Promise.resolve({ logs: [] })
+    return Promise.resolve({ output: [] })
   }
 }
 
@@ -303,11 +304,9 @@ function createBridgeFixture(
       withInitiator,
     },
     tools: {
-      schemas: (scope: unknown) =>
+      getAll: (scope: unknown) =>
         scope === agent ? [...definitions.values()].filter((definition) => !hidden.has(definition.name)) : [],
       get: (name: string, scope: unknown) => (scope === agent && !hidden.has(name) ? definitions.get(name) : undefined),
-      executable: (name: string, scope: unknown) =>
-        scope === agent && !hidden.has(name) ? definitions.get(name) : undefined,
       execute: fakeToolBatch(execute),
     },
   }
@@ -493,9 +492,10 @@ describe('session-owned native Teams MCP bridge', () => {
 
   it('keeps real ToolRuntime exclusive calls behind pending calls and ahead of later parallel calls', async () => {
     const dsh = new CordisContext()
+    await dsh.plugin(SessionProjectionRegistry)
     const systemPromptFiber = await dsh.plugin(SystemPrompt, {})
     const runtimeFiber = await dsh.plugin(ToolRuntime)
-    dsh.tools.setExecutor(new NativeToolExecutor(dsh))
+    dsh.tools.setRoot(new NativeToolRegistry())
     cleanup.push(async () => {
       await runtimeFiber.dispose()
       await systemPromptFiber.dispose()
@@ -641,7 +641,7 @@ describe('session-owned native Teams MCP bridge', () => {
     newPrompt.abort()
     lease.endPrompt()
     expect(
-      new ToolExecutionPipeline(dsh).executionMode({
+      new ToolExecutionPipeline(dsh, dsh.tools).executionMode({
         callId: 'mode-check' as never,
         name: 'work',
         arguments: { phase: 'exclusive' },
@@ -653,9 +653,10 @@ describe('session-owned native Teams MCP bridge', () => {
 
   it('reports terminal evidence only after real successful concludesTurn execution', async () => {
     const dsh = new CordisContext()
+    await dsh.plugin(SessionProjectionRegistry)
     const systemPromptFiber = await dsh.plugin(SystemPrompt, {})
     const runtimeFiber = await dsh.plugin(ToolRuntime)
-    dsh.tools.setExecutor(new NativeToolExecutor(dsh))
+    dsh.tools.setRoot(new NativeToolRegistry())
     cleanup.push(async () => {
       await runtimeFiber.dispose()
       await systemPromptFiber.dispose()
@@ -1741,7 +1742,7 @@ describe('session-owned native Teams MCP bridge', () => {
     hidden.add('present')
     expect(await createDshToolBridge(ctx, 'lead', {})).toBeUndefined()
     expect(definitions.has('present')).toBe(true)
-    expect((services.tools as { schemas(scope?: unknown): unknown[] }).schemas()).toEqual([])
+    expect((services.tools as { getAll(scope?: unknown): unknown[] }).getAll()).toEqual([])
   })
   it('leaves a same-name custom spawn tool unchanged outside a native Team', async () => {
     const { client, lease, tools, execute } = await setup(undefined, ['subagent'], false)
@@ -1778,10 +1779,12 @@ describe('session-owned native Teams MCP bridge', () => {
     'uses official assembled %s schemas as the bridge directory and preserves ToolRuntime execution limits',
     async (mode) => {
       const dsh = new CordisContext()
+      await dsh.plugin(SessionProjectionRegistry)
       const systemPromptFiber = await dsh.plugin(SystemPrompt, {})
       const ptcFiber = mode === 'native' ? undefined : await dsh.plugin(BridgeFakePtcRuntime)
       const runtimeFiber = await dsh.plugin(ToolRuntime)
-      dsh.tools.setExecutor(mode === 'native' ? new NativeToolExecutor(dsh) : new PtcExecutor(dsh))
+      if (mode === 'native') dsh.tools.setRoot(new NativeToolRegistry())
+      else new PtcToolRegistry(dsh, { name: 'run_code' }).mountRoot()
       dsh.provide('workingDirectory', { ensure: async () => process.cwd() } as never)
       cleanup.push(async () => {
         await runtimeFiber.dispose()

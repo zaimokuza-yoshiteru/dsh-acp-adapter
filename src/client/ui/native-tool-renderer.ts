@@ -6,7 +6,7 @@ import type {
   ChatNodeOwnerProps,
   ChatConversationViewNode,
 } from '@deepseek-ai/dsh-client-ui-chat/client'
-import type { StoredEntry } from '@deepseek-ai/dsh-client-ui-slots'
+import type { StoredEntry } from '@deepseek-ai/dsh-client-ui-slots/client'
 
 type NativeOwner = ChatNodeOwnerProps &
   Pick<ChatNodeViewProps, 'useDisclosure' | 'useGroupAction'> & {
@@ -17,8 +17,19 @@ export type NativeToolOwner = NativeOwner & { node: ChatNodeViewProps<'tool-call
  * so native copy controls and persisted results retain their exact payload. */
 export const NativeTerminalOutputNotice = createContext<string | undefined>(undefined)
 export function nativeOwner(props: NativeOwner): NativeOwner {
-  const { useDisclosure, useGroupAction, groupPart, cwd, openFile, inspectCall, forkAt, loadImage, turnProcess, node } =
-    props
+  const {
+    useDisclosure,
+    useGroupAction,
+    groupPart,
+    cwd,
+    openFile,
+    inspectCall,
+    inspectRequest,
+    forkAt,
+    loadImage,
+    turnProcess,
+    node,
+  } = props
   return {
     useDisclosure,
     useGroupAction,
@@ -26,13 +37,14 @@ export function nativeOwner(props: NativeOwner): NativeOwner {
     cwd,
     openFile,
     inspectCall,
+    inspectRequest,
     forkAt,
     loadImage,
     turnProcess,
     node,
   }
 }
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotFactoryMap {
     'acp.native-tool': { scope: 'session'; props: NativeToolOwner }
   }

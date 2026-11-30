@@ -1,3 +1,4 @@
+import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import type { AcpRemoteService } from '../../src/remote/service.ts'
 import { openMemberSettings, openNativeMembers } from './native-team-ui.ts'
 import { treeMember, treeMembers } from './subagent-tree.ts'
@@ -91,29 +92,25 @@ it('keeps ordinary subagents available while native Team task mode is off', asyn
     expect(host.ctx.agentTeams.isEnabled(lead)).toBe(false)
     const signal = new AbortController().signal
     const modelSelection = required(lead.model.current())
-    const toolSet = await host.ctx.tools.resolve({ agent: lead, modelSelection, signal })
-    try {
-      const assembly = await host.ctx.systemPrompt.assemble({
-        scope: lead,
-        agent: lead,
-        modelSelection,
-        signal,
-        toolSet,
-      })
-      const names = assembly.tools.map((tool) => tool.name)
-      expect(names).toContain('subagent')
-      for (const name of ['team_task_create', 'team_task_list', 'team_task_get', 'team_task_update'])
-        expect(names).not.toContain(name)
-      const result = await host.ctx.tools.execute({
-        agent: lead,
-        signal,
-        toolSet,
-        calls: [{ type: 'tool-call', id: ToolCallId('team-off-task-list'), name: 'team_task_list', arguments: '{}' }],
-      })
-      expect(result.results[0]?.result).toMatchObject({ isError: true, error: { info: { code: 'UNKNOWN_TOOL' } } })
-    } finally {
-      toolSet.dispose()
-    }
+    const toolStep = ToolStep.capture(host.ctx.tools, lead)
+    const assembly = await host.ctx.systemPrompt.assemble({
+      scope: lead,
+      agent: lead,
+      modelSelection,
+      signal,
+      toolStep,
+    })
+    const names = assembly.tools.map((tool) => tool.name)
+    expect(names).toContain('subagent')
+    for (const name of ['team_task_create', 'team_task_list', 'team_task_get', 'team_task_update'])
+      expect(names).not.toContain(name)
+    const result = await host.ctx.tools.execute({
+      agent: lead,
+      signal,
+      toolStep,
+      calls: [{ type: 'tool-call', id: ToolCallId('team-off-task-list'), name: 'team_task_list', arguments: '{}' }],
+    })
+    expect(result.results[0]?.result).toMatchObject({ isError: true, error: { info: { code: 'UNKNOWN_TOOL' } } })
     expect(await page.locator('[data-team-panel]').count()).toBe(0)
   } finally {
     await browser.close()
@@ -509,13 +506,13 @@ it('shows ACP member settings for a mixed team only after a native lead gains a 
     const native = await spawn('native-reviewer', 'native-control', 'native-a')
     expect((await native.result).stopReason).toBe('completed')
     const catalog = await openNativeMembers(page)
-    await catalog.getByRole('treeitem').filter({ hasText: 'native-reviewer' }).first().waitFor()
+    await catalog.getByRole('treeitem', { name: 'native-reviewer' }).first().waitFor()
     expect(await service.teamMembers(lead.id)).toEqual([])
     expect(await catalog.locator('[data-acp-team-management]').count()).toBe(0)
 
     const acp = await spawn('acp-reviewer', 'acp-devin', 'mock-model-a')
     expect((await acp.result).stopReason).toBe('completed')
-    await catalog.getByRole('treeitem').filter({ hasText: 'acp-reviewer' }).first().waitFor()
+    await catalog.getByRole('treeitem', { name: 'acp-reviewer' }).first().waitFor()
     const dialog = await openMemberSettings(page)
     const row = dialog.locator('[data-acp-managed-member="acp-reviewer"]')
     await row.getByText('Mock Model A', { exact: true }).waitFor()
@@ -580,8 +577,8 @@ it('preserves native Teams model inheritance and switching with the ACP plugin i
     )
     expect(await page.getByRole('dialog').count()).toBe(0)
     const panel = await openNativeMembers(page)
-    await panel.getByRole('treeitem').filter({ hasText: 'native-first' }).first().waitFor()
-    await panel.getByRole('treeitem').filter({ hasText: 'native-second' }).first().waitFor()
+    await panel.getByRole('treeitem', { name: 'native-first' }).first().waitFor()
+    await panel.getByRole('treeitem', { name: 'native-second' }).first().waitFor()
     expect(host.ctx.tools.get('subagent', lead)).toBeDefined()
     expect(host.ctx.tools.get('subagent_fork', lead)).toBeDefined()
   } finally {

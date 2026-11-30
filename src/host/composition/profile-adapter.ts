@@ -1,3 +1,4 @@
+import { codeBuddyBashFailed, isCodeBuddyConnection } from '../../agents/codebuddy.ts'
 /** ACP profile as an ordinary DSH LLM provider route. */
 /// <reference types="node" />
 
@@ -3323,7 +3324,14 @@ export class AcpProfileAdapter extends LlmAdapter {
               ...(update.title === undefined ? {} : { title: update.title }),
               ...(update.name === undefined ? {} : { name: update.name }),
               ...(update.kind === undefined ? {} : { kind: update.kind }),
-              ...(update.status === undefined ? {} : { status: update.status }),
+              ...(update.status === undefined
+                ? {}
+                : {
+                    status:
+                      isCodeBuddyConnection(profile, runtime.agentInfo?.name) && codeBuddyBashFailed(update)
+                        ? 'failed'
+                        : update.status,
+                  }),
               ...(update.rawInput === undefined ? {} : { rawInput: update.rawInput }),
               ...(update.rawOutput === undefined ? {} : { rawOutput: update.rawOutput }),
               ...(update.locations === undefined ? {} : { locations: update.locations }),

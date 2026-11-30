@@ -1,4 +1,4 @@
-import { NativeToolExecutor } from '@deepseek-ai/dsh-tool-executor-native'
+import { NativeToolRegistry } from '@deepseek-ai/dsh-tool-registry-native'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -40,7 +40,7 @@ async function fixture() {
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SandboxPolicyService, { mode: 'danger-full-access' })
   await ctx.plugin(ToolRuntime)
-  ctx.tools.setExecutor(new NativeToolExecutor(ctx))
+  ctx.tools.setRoot(new NativeToolRegistry())
   await ctx.plugin(ApprovalService, { policy: 'ask' })
   const executed: { command: string; sandboxPolicy: { mode: string } }[] = []
   const shell = {
@@ -68,7 +68,7 @@ async function fixture() {
   }
   ctx.provide('shell', shell as never)
   ctx.provide('shellEnv', { collect: () => ({}) } as never)
-  ctx.provide('workingDirectory', { ensure: async () => process.cwd() } as never)
+  ctx.provide('workingDirectory', { get: () => process.cwd(), ensure: async () => process.cwd() } as never)
   await ctx.plugin(NativeBash, { enableRunInBackground: false })
   function agent(id: string): Agent {
     const session = Session.create(SessionId(id))

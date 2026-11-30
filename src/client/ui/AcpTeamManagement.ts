@@ -1,14 +1,20 @@
 import { createElement as h, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
-import { Button, Modal, StateDot, closeTopModal, observeComposition } from '@deepseek-ai/dsh-client-ui-primitives'
+import {
+  Button,
+  Modal,
+  StateDot,
+  closeTopModal,
+  observeComposition,
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {
   GlobalStandardProps,
   HostObservable,
   PropsLocale,
   PropsRuntime,
   InjectFace,
-} from '@deepseek-ai/dsh-client-ui-slots'
-import type { SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session/client'
+} from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session-status/client'
 import type { RemoteStreamFactory } from '@deepseek-ai/dsh-api-gateway/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { AcpRemoteLike, AcpTeamMemberView, AcpAgentSessionSnapshotView } from '../data/acp-remote.ts'
@@ -47,7 +53,7 @@ export function AcpTeamManagementAction({
   status,
   openManagement,
   t,
-}: PropsRuntime<'conversation.session.header.actions.subagent.footer'> &
+}: PropsRuntime<'conversation.session.panel.section'> &
   PropsLocale<'acpActivity'> & {
     loadMembers: AcpTeamManagementActions['loadMembers']
     status: AcpTeamManagementActions['status']
@@ -78,14 +84,11 @@ export function AcpTeamManagementAction({
   if (available === null || available.sessionId !== sessionId || !available.visible) return null
   return h(
     'div',
-    { className: css.entry, 'data-acp-team-management': '' },
+    { 'data-session-panel-row': '', 'data-acp-team-management': '' },
     h(
-      Button,
-      {
-        variant: 'ghost',
-        onClick: () => openManagement(sessionId),
-      },
-      t('teamManage'),
+      'button',
+      { type: 'button', 'data-row-part': 'body', onClick: () => openManagement(sessionId) },
+      h('span', { 'data-row-part': 'content' }, t('teamManage')),
     ),
   )
 }

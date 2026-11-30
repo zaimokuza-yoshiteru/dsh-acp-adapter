@@ -1,6 +1,12 @@
-import { createElement as h, useEffect, useState, useSyncExternalStore } from 'react'
+import { createElement as h, Fragment, useEffect, useState, useSyncExternalStore } from 'react'
 import type { HTMLAttributes, ReactNode } from 'react'
-import { Button, DisclosureRow, IconInfoOutlineMedium, Modal, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import {
+  Button,
+  DisclosureRow,
+  IconInfoOutlineMedium,
+  Modal,
+  Tooltip,
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { CrossBackendPhase } from '../data/cross-backend-controller.ts'
 import type { CrossBackendModelSelection } from '../data/cross-backend-controller.ts'
 import type { ModelCatalog } from '@deepseek-ai/dsh-api-session-controller/types'
@@ -238,4 +244,13 @@ export function CrossBackendModal({
               ),
         ),
   )
+}
+
+export function CrossBackendSurface({
+  attachDocument,
+  ...props
+}: Parameters<typeof CrossBackendModal>[0] & {
+  attachDocument: (node: HTMLTemplateElement | null) => undefined | (() => void)
+}): ReactNode {
+  return h(Fragment, null, h('template', { ref: attachDocument }), h(CrossBackendModal, props))
 }

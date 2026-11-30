@@ -41,7 +41,7 @@ export function transferLocation(
 
 /** A cold session's immutable header can predate a durable change of directory. */
 export function observedWorkingDirectory(header: SessionHeader, events: readonly SessionEvent[]) {
-  const change = events.findLast((event) => event.type === 'working-directory/change')
+  const change = events.findLast((event) => event.type === 'workspace-root/change')
   return change?.data.cwd ?? header.cwd
 }
 
@@ -82,7 +82,11 @@ export class UnlistedHandoffModel extends RemoteError<'session/model-unavailable
   }
 }
 
-export async function checkHandoffModel(ctx: Context, target: AcpHandoffTarget) {
+export async function checkHandoffModel(
+  ctx: Context,
+  target: AcpHandoffTarget,
+  withCapacity?: (contextWindow: number | undefined) => void,
+) {
   const llm = ctx.get('llm')
   if (!llm) throw changedSession()
   try {
@@ -102,7 +106,10 @@ export async function checkHandoffModel(ctx: Context, target: AcpHandoffTarget) 
     model: target.model,
     ...(target.reasoningEffort === undefined ? {} : { reasoningEffort: ReasoningEffortId(target.reasoningEffort) }),
   }
-  await llm.resolveCallConfig(selected)
+  if (withCapacity) {
+    const prepared = await llm.prepareCall(selected)
+    withCapacity(prepared.context?.contextWindow)
+  } else await llm.resolveCallConfig(selected)
   return selected
 }
 

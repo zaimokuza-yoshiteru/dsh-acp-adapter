@@ -17,7 +17,6 @@ it.skipIf(process.env.DSH_E2E_LIVE_CODEBUDDY_AI_APPROVAL !== '1').each(['ordinar
     const command = required(process.env.DSH_E2E_LIVE_CODEBUDDY_COMMAND, 'Set the official CodeBuddy 2.185.0 command')
     const host = await launchAdapterWorld({
       adapterDirectory: required(process.env.DSH_E2E_ADAPTER_DIRECTORY, 'Set the frozen candidate'),
-      toolExecutor: 'native',
     })
     const temp = mkdtempSync(join(tmpdir(), 'dsh-codebuddy-live-ask-'))
     let browser: TestBrowser | undefined

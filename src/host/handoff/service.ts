@@ -20,9 +20,12 @@ import {
   handoffSessions,
   transferLocation,
 } from './destination.ts'
-import { deliveryPrompt, handoffReceipt, ownsHandoffMessage, summaryPrompt } from './messages.ts'
+import { deliveryPrompt, handoffInputBudget, handoffReceipt, ownsHandoffMessage, summaryPrompt } from './messages.ts'
 
 declare module '@deepseek-ai/cordis' {
+  interface Events {
+    'dsh-acp/handoff-delivered'(agent: Agent, signal: AbortSignal): Promise<void>
+  }
   interface Context {
     acpHandoffs: AcpHandoffs
   }
@@ -112,13 +115,23 @@ export class AcpHandoffs extends Service {
     if (!registry || registry.archivedSessionIds.includes(SessionId(id))) return undefined
     const workspace = registry.list().find((row) => row.sessionIds.includes(SessionId(id)))
     const session = handoffSessions(this.ctx).get(SessionId(id))
-    const cwd = workspace?.path ?? (session && this.ctx.get('workingDirectory')?.get(session)) ?? headerCwd
-    return cwd ? { workspaceId: workspace?.id ?? null, sourceCwd: cwd } : undefined
+    const execution = (session && this.ctx.get('workingDirectory')?.get(session)) ?? headerCwd
+    if (!execution) return undefined
+    const cwd = workspace?.path ?? execution
+    return {
+      workspaceId: workspace?.id ?? null,
+      sourceCwd: cwd,
+      ...(cwd !== execution && { sourceExecutionCwd: execution }),
+    }
   }
 
   private sourceStillLocated(record: HandoffRecord, headerCwd: string | undefined) {
     const current = this.sourceLocation(record.sourceSessionId, headerCwd)
-    return current?.workspaceId === record.workspaceId && current?.sourceCwd === record.sourceCwd
+    return (
+      current?.workspaceId === record.workspaceId &&
+      current?.sourceCwd === record.sourceCwd &&
+      current?.sourceExecutionCwd === record.sourceExecutionCwd
+    )
   }
 
   async close(): Promise<void> {
@@ -231,7 +244,10 @@ export class AcpHandoffs extends Service {
     const initialProvider = agent.session.requestHeader()?.config.provider
     const sourceIdentity = initialProvider === undefined ? null : this.profileIdentity(initialProvider)
     if (agent.status !== 'idle') throw changedSession()
-    const target = await checkHandoffModel(this.ctx, command.target)
+    let inputBudget: number | undefined
+    const target = await checkHandoffModel(this.ctx, command.target, (window) => {
+      inputBudget = handoffInputBudget(window)
+    })
     return agent.runMaintenance(async (signal) => {
       using observed = await observeHandoffSession(this.ctx, agent.id, signal)
       const source = agent.session.requestHeader()?.config
@@ -286,7 +302,7 @@ export class AcpHandoffs extends Service {
             launchScope,
             ...(principal && { principal }),
           },
-          content: [{ type: 'text', text: summaryPrompt(record.locale) }],
+          content: [{ type: 'text', text: summaryPrompt(record.locale, inputBudget) }],
         }),
       )
       await handoffSessions(this.ctx).flush(agent.session)
@@ -424,7 +440,10 @@ export class AcpHandoffs extends Service {
     const target = view(record).target
     if (agent.status !== 'idle') throw changedSession()
     return agent.runMaintenance(async (signal) => {
-      await checkHandoffModel(this.ctx, target)
+      let inputBudget: number | undefined
+      await checkHandoffModel(this.ctx, target, (window) => {
+        inputBudget = handoffInputBudget(window)
+      })
       using origin = await observeHandoffSession(this.ctx, SessionId(record.sourceSessionId), signal)
       using observed = await observeHandoffSession(this.ctx, agent.id, signal)
       const current = agent.model.current()
@@ -443,6 +462,14 @@ export class AcpHandoffs extends Service {
         observed.events.some((e) => e.type === 'turn/start')
       )
         throw changedSession()
+      const delivery = deliveryPrompt(record)
+      if (inputBudget !== undefined && Buffer.byteLength(delivery) > inputBudget) {
+        // Send can beat the editor's debounced save. Keep the exact edits durable for retry.
+        const saved = this.store.writeHandoff(record)
+        throw new RemoteError('dsh-acp/handoff-budget', 'Shorten the handoff document or the current request.', {
+          revision: saved.revision,
+        })
+      }
       // This decision is committed before the real first input. A crash between the two leaves a
       // visible interrupted operation; an unknown delivery must never be billed a second time.
       const queued = this.store.writeHandoff({ ...record, phase: 'queued' })
@@ -457,10 +484,18 @@ export class AcpHandoffs extends Service {
             launchScope,
             ...(principal && { principal }),
           },
-          content: [{ type: 'text', text: deliveryPrompt(record) }],
+          content: [{ type: 'text', text: delivery }],
         }),
       )
       await handoffSessions(this.ctx).flush(agent.session)
+      // Prepare scoped history while maintenance still holds the destination's first step.
+      if (queued.allowHistory) {
+        try {
+          await this.ctx.parallel('dsh-acp/handoff-delivered', agent, signal)
+        } catch {
+          this.ctx.logger.warn('Cannot prepare the handoff history tool for the destination.')
+        }
+      }
       return queued
     })
   }
@@ -487,6 +522,7 @@ export class AcpHandoffs extends Service {
     return {
       sourceSessionId: record.sourceSessionId,
       sourceCwd: record.sourceCwd,
+      ...(record.sourceExecutionCwd && { sourceExecutionCwd: record.sourceExecutionCwd }),
       throughSeq: record.throughSeq,
       ...(record.workspaceId && { workspaceId: record.workspaceId }),
     }

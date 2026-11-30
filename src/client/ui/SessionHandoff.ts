@@ -1,3 +1,4 @@
+import { retainsConversation } from '../coordinator/native-session-navigation.ts'
 import {
   createElement as h,
   useEffect,
@@ -8,8 +9,8 @@ import {
   type FormEvent,
   type ReactNode,
 } from 'react'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ModelCatalog } from '@deepseek-ai/dsh-api-session-controller/types'
 import { crossBackendSelectionLabel } from './CrossBackendModal.ts'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -30,6 +31,7 @@ function useRecord(client: SessionHandoffClient, sessionId: string) {
 
 function errorKey(error: unknown): AcpLocaleKey {
   const code = error instanceof Error && 'code' in error ? error.code : undefined
+  if (code === 'dsh-acp/handoff-budget') return 'handoffTooLong'
   if (code === 'session/model-unavailable') return 'handoffTargetUnavailable'
   if (code === 'session/agent-busy') {
     const details = error instanceof Error && 'details' in error ? error.details : undefined
@@ -52,7 +54,7 @@ export function HandoffDock({
   t,
 }: HandoffProps &
   PropsRuntime<'conversation.input.dock'> & { access: SessionAccessSource; openSession(id: string): void }): ReactNode {
-  const main = useSessionRetainInfo((info) => (info?.retainedBy.mainView ?? 0) > 0)
+  const main = useSessionRetainInfo(retainsConversation)
   const canRead = useAccess('dshAcp/handoff')
   const record = useRecord(client, sessionId)
   const endpoints = record?.destinationSessionId ? [record.sourceSessionId, record.destinationSessionId] : [sessionId]
@@ -243,7 +245,7 @@ function Draft({
   const [busy, setBusy] = useState(false)
   const submitting = useRef(false)
   const [error, setError] = useState<AcpLocaleKey>()
-  const timer = useRef<ReturnType<typeof setTimeout>>()
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const save = async () => {
     clearTimeout(timer.current)
     const edits = pending.current
@@ -290,6 +292,11 @@ function Draft({
     } catch (err) {
       // An interrupted reply can follow an accepted prompt. Read its durable state before offering Send again.
       await client.refresh(sessionId).catch(() => {})
+      if (errorKey(err) === 'handoffTooLong' && err instanceof Error && 'details' in err) {
+        const details = err.details
+        if (details && typeof details === 'object' && 'revision' in details && typeof details.revision === 'number')
+          revision.current = details.revision
+      }
       if (alive.current) setError(errorKey(err))
     } finally {
       submitting.current = false

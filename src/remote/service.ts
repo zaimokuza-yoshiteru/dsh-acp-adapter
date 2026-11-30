@@ -333,7 +333,7 @@ export interface AcpRemoteServiceDeps {
       canRead?: (id: string) => boolean,
     ): Promise<readonly (AcpTeamMemberView & { readonly resourcePath: readonly string[] })[]>
     models?(lead: string, member: string): Promise<AcpTeamMemberModelsView>
-    selectModel?(lead: string, member: string, model: string): Promise<AcpTeamMemberModelsView>
+    selectModel?(lead: string, member: string, model: string, authorize?: () => void): Promise<AcpTeamMemberModelsView>
   }
 
   /** Registry：agent 列表 + probe 缓存（快照/刷新）。 */
@@ -1155,7 +1155,20 @@ export class AcpRemoteService extends TypertRemoteService {
     if (typeof model !== 'string' || !isAcpModelRouteWithinBounds(model)) throw badRequest('Invalid member model')
     const management = this.resolved.teamManagement
     if (!management?.selectModel) throw badRequest('Member models are unavailable')
-    return await preserveAcpFailure(() => management.selectModel!(lead, sessionId, model))
+    const principal = principalOf(this.ctx.invocation)
+    const authorize = () => {
+      if (
+        !this.sessionActionAllowed(lead, principal, 'dshAcp/setTeamMemberModel') ||
+        !this.sessionActionAllowed(sessionId, principal, 'dshAcp/setTeamMemberModel') ||
+        !this.sessionActionAllowed(sessionId, principal, 'subagents/selectModelByUser')
+      )
+        throw acpRemoteFailure(
+          'user-rejected',
+          'Selecting a member model requires access to the member and its native model action.',
+        )
+    }
+    authorize()
+    return await preserveAcpFailure(() => management.selectModel!(lead, sessionId, model, authorize))
   }
 
   @Remote({ resources: { session: (lead, sessionId) => [SessionId(lead), SessionId(sessionId)] } })
@@ -1202,6 +1215,8 @@ export class AcpRemoteService extends TypertRemoteService {
       | 'session/events'
       | 'session/selectModel'
       | 'dshAcp/setAgentSessionOption'
+      | 'dshAcp/setTeamMemberModel'
+      | 'subagents/selectModelByUser'
       | 'dshAcp/clearAgentPreselection',
   ): boolean {
     if (!this.callerCanReadSession(sessionId)) return false

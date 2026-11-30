@@ -1,13 +1,12 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, ModelSelection } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-system-prompt'
-import type { ResolvedToolSet, ToolDefinition } from '@deepseek-ai/dsh-tools'
+import type { ToolStep } from '@deepseek-ai/dsh-tools'
 
-/** Borrowed Host admission. The Host alone disposes its toolSet after the step settles. */
+/** Exact tool identities captured by the Host before assembling this step. */
 export interface StepToolAdmission {
   readonly agent: Agent
-  readonly toolSet: ResolvedToolSet
-  readonly definitions: ReadonlyMap<string, ToolDefinition>
+  readonly toolStep: ToolStep
   readonly signal: AbortSignal
   readonly turn: number
   readonly step: number
@@ -17,10 +16,10 @@ export interface StepToolAdmission {
 /** The most recent prepared directory survives idle time; isActive gates new calls. */
 export type ReadStepToolAdmission = (agent: Agent) => StepToolAdmission | undefined
 
-/** Capture the Host's single resolution without re-running conditional tool predicates. */
+/** Borrow the same step used to assemble the model's request and execute its calls. */
 export function installStepToolAdmissions(ctx: Context): ReadStepToolAdmission {
   type Candidate = {
-    readonly toolSet: ResolvedToolSet
+    readonly toolStep: ToolStep
     readonly signal: AbortSignal
     readonly modelSelection: Readonly<ModelSelection>
   }
@@ -33,17 +32,17 @@ export function installStepToolAdmissions(ctx: Context): ReadStepToolAdmission {
   })
   ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
     const assembly = await next()
-    const { agent, scope, toolSet, signal, modelSelection } = context
+    const { agent, scope, toolStep, signal, modelSelection } = context
     // Diagnostic assemblies have no admission and must not overwrite a running step.
     if (
       !closed &&
       agent !== undefined &&
       scope === agent &&
-      toolSet !== undefined &&
+      toolStep?.agent === agent &&
       signal !== undefined &&
       modelSelection !== undefined
     ) {
-      candidates.set(agent, { toolSet, signal, modelSelection })
+      candidates.set(agent, { toolStep, signal, modelSelection })
     }
     return assembly
   })
@@ -62,8 +61,7 @@ export function installStepToolAdmissions(ctx: Context): ReadStepToolAdmission {
     let active = false
     const admission: StepToolAdmission = {
       agent,
-      toolSet: candidate.toolSet,
-      definitions: new Map(candidate.toolSet.view(agent)),
+      toolStep: candidate.toolStep,
       signal,
       turn,
       step,

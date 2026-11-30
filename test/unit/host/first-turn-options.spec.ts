@@ -55,6 +55,12 @@ describe('first Agent settings', () => {
     const blank = applySessionFact(initialSessionFacts(), event)
     expect(blank.firstTurnOptions).toEqual(intent)
     expect(
+      applySessionFact(blank, { type: 'working-directory/change', seq: 1, data: { cwd: '/old' } }).firstTurnOptions,
+    ).toEqual(intent)
+    expect(
+      applySessionFact(blank, { type: 'workspace-root/change', seq: 1, data: { cwd: '/new' } }).firstTurnOptions,
+    ).toBeUndefined()
+    expect(
       applySessionFact(blank, { type: 'model/selection', seq: 1, data: { provider: 'acp-other', model: 'a' } })
         .firstTurnOptions,
     ).toBeUndefined()

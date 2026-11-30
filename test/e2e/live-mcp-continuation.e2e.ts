@@ -281,7 +281,7 @@ it.skipIf(!optedIn)(
         env['ANTIGRAVITY_HARNESS_PATH'] = harness
       }
 
-      host = await launchAdapterWorld({ toolExecutor: 'native' })
+      host = await launchAdapterWorld()
       if (stickyViolation !== undefined) {
         void closeHost()
         throw new Error(`LIVE_MCP_STOPPED:${stickyViolation}`)

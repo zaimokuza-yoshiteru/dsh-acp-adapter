@@ -11,7 +11,6 @@ import { launchWebScaffold } from '#host-scaffold'
 
 export const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 type NativeScaffoldOptions = NonNullable<Parameters<typeof launchWebScaffold>[0]>
-type ToolExecutor = 'native' | 'ptc'
 
 /** Names from the pinned Host's optional bundle inventory, resolved from its npm installation. */
 export type OptionalBundle =
@@ -53,7 +52,6 @@ export async function launchAdapterWorld({
   teamMembers,
   terminalShell,
   renderProbe = false,
-  toolExecutor,
   replayFixture,
   replayProviders,
   replayProvidersOnly,
@@ -67,7 +65,6 @@ export async function launchAdapterWorld({
   teamMembers?: number
   terminalShell?: { path: string; name: string; args: string[] }
   renderProbe?: boolean
-  toolExecutor?: ToolExecutor
   /** Official catalog-only fixtures for zero-inference native UI checks. */
   replayFixture?: NativeScaffoldOptions['replayFixture']
   replayProviders?: NativeScaffoldOptions['replayProviders']
@@ -102,7 +99,7 @@ export async function launchAdapterWorld({
       profile: { packages },
       extraOverlayPath,
       ...(timedAskUser === undefined
-        ? { agentPresets: { default: toolExecutor === 'ptc' ? 'ptc' : 'standard' } }
+        ? { agentPresets: { default: 'standard' } }
         : {
             agentPresets: {
               default: 'timed-ask-user',

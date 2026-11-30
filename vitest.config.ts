@@ -37,6 +37,10 @@ export default defineConfig({
   ],
   resolve: {
     alias: {
+      '@deepseek-ai/dsh-client-ui-slots/client': fileURLToPath(
+        new URL('./test/published-client-slots.mjs', import.meta.url),
+      ),
+      '@deepseek-ai/dsh-client-ui-slots': fileURLToPath(new URL('./test/published-client-slots.mjs', import.meta.url)),
       // Published DSH client entries are loader-registration wrappers, not
       // Node ESM. Tests execute the same supported-alpha implementation emitted beside
       // its declarations; production keeps the public /client module-table edge.
@@ -48,6 +52,9 @@ export default defineConfig({
       ),
       // React 与 UI primitives 由宿主模块表提供。普通测试使用元素树替身；
       // 真实渲染、effects 和交互由加载已构建插件的浏览器 E2E 验证。
+      '@deepseek-ai/dsh-client-ui-primitives/client': fileURLToPath(
+        new URL('./test/ui-primitives-stub.mjs', import.meta.url),
+      ),
       '@deepseek-ai/dsh-client-ui-primitives': fileURLToPath(new URL('./test/ui-primitives-stub.mjs', import.meta.url)),
       react: fileURLToPath(new URL('./test/react-stub.mjs', import.meta.url)),
     },

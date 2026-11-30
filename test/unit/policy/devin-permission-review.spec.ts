@@ -301,6 +301,25 @@ it('cancels the reviewer with the prompt and records the interrupted attempt', a
   expect(f.ask).not.toHaveBeenCalled()
 })
 
+it('discards a late grant when the reviewer finishes after the user stops the turn', async () => {
+  const f = fixture()
+  const started = Promise.withResolvers<void>()
+  const released = Promise.withResolvers<void>()
+  f.review.mockImplementation(async () => {
+    started.resolve()
+    await released.promise
+    return { risk: 'not_high', reason: 'Read-only command' }
+  })
+  const controller = new AbortController()
+  const pending = f.handle(request(), controller.signal)
+  await started.promise
+  controller.abort()
+  released.resolve()
+  await expect(pending).resolves.toEqual({ outcome: { outcome: 'cancelled' } })
+  expect(f.records.find((row) => row.data.phase === 'ai-review-result')?.data).toMatchObject({ status: 'cancelled' })
+  expect(f.ask).not.toHaveBeenCalled()
+})
+
 it.each([
   ['no-rules', NO_EXTERNAL_POLICY, 'single-original-id', 1],
   ['policy-denial', 'deny-once', 'deny-original-id', 0],
@@ -344,3 +363,43 @@ it('an OpenCode human-only request can still be denied by policy, and cannot tak
     expect(f.review).not.toHaveBeenCalled()
   }
 })
+
+it.each([
+  { optionId: 'plan_bypass', reviewEnabled: true, selectMode: false },
+  { optionId: 'plan_accept_edits', reviewEnabled: true, selectMode: false },
+  { optionId: 'plan_accept_edits', reviewEnabled: false, selectMode: true },
+  { optionId: 'bypass', reviewEnabled: false, selectMode: false },
+  { optionId: 'plan_bypass', reviewEnabled: false, selectMode: true },
+])(
+  'requires a human choice for $optionId (review enabled: $reviewEnabled, accept: $selectMode)',
+  async ({ optionId, reviewEnabled, selectMode }) => {
+    const f = fixture()
+    const agent = {}
+    const handle = reviewEnabled
+      ? f.handle
+      : createAcpNativePermissionHandler({
+          getAgent: () => agent,
+          permissionProfile: 'devin',
+          permissionQuestions: { ask: f.ask },
+          approval: { request: f.nativeApproval },
+          audit: { append: f.append },
+        })
+    const params = request()
+    const mode = {
+      optionId,
+      name: optionId === 'plan_accept_edits' ? 'Yes, implement plan and accept edits' : 'Yes, switch to bypass mode',
+      kind: 'allow_once' as const,
+    }
+    const reject = params.options[2]!
+    params.options = [mode, reject]
+    const chosen = selectMode ? mode : reject
+    f.ask.mockImplementation(async ({ questions }) => ({
+      answers: [{ id: questions[0]!.id, selected: [chosen.name] }],
+    }))
+    await expect(handle(params)).resolves.toMatchObject({ outcome: { optionId: chosen.optionId } })
+    expect(f.nativeApproval).not.toHaveBeenCalled()
+    expect(f.review).not.toHaveBeenCalled()
+    expect(f.ask.mock.calls[0]![0].questions[0]!.options?.map((o) => o.label)).toEqual([mode.name, reject.name])
+    expect(f.records.at(-1)?.data).toMatchObject({ decisionVia: 'native-question' })
+  },
+)

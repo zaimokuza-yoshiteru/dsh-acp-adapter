@@ -1,4 +1,5 @@
 import {
+  waitForTeamReady,
   openMemberSettings,
   closeMemberSettings,
   memberSettingsDialog,
@@ -81,8 +82,7 @@ it('refreshes member controls during a running lead, retries metadata failures a
     await page.getByRole('button', { name: 'Send message', exact: true }).click()
     const lead = required(host.ctx.agents.get(await initialTurn))
     await expect.poll(() => page.locator('[data-acp-team-management]').count()).toBe(0)
-    // Compare the same empty native catalog with and without the ACP footer.
-    // A registered footer can affect its owner even when the component renders null.
+    // An empty team contributes no visible section to the native panel.
     const plugins = await host.ctx.pluginManager.listPlugins()
     const nativeTeamUi = required(plugins.find((entry) => entry.moduleName === '@deepseek-ai/dsh-client-ui-agent-team'))
     const adapterEntry = required(plugins.find((entry) => entry.moduleName === '@zaimokuza/dsh-acp-adapter'))
@@ -95,25 +95,20 @@ it('refreshes member controls during a running lead, retries metadata failures a
       .getByRole('button', { name: /^(?:Session|会话) ·/ })
       .first()
       .waitFor()
-    const nativeTrigger = page.locator('[data-subagent-action] button[aria-haspopup="dialog"]').first()
-    const withEmptyAcpFooter = await nativeTrigger.isVisible()
-    if (withEmptyAcpFooter) {
-      const emptyCatalog = await openNativeMembers(page)
-      expect(await emptyCatalog.getByRole('treeitem').count()).toBe(0)
-      expect(await emptyCatalog.locator('[data-acp-team-management]').count()).toBe(0)
-      if (diagnostics) await page.screenshot({ path: join(evidenceDirectory, 'empty-acp-footer.png') })
-    }
+    const emptyCatalog = await openNativeMembers(page)
+    expect(await emptyCatalog.locator('[data-subagents-section]').count()).toBe(0)
+    expect(await emptyCatalog.locator('[data-acp-team-management]').count()).toBe(0)
+    const styles = page.locator('head style[data-plugin="@zaimokuza/dsh-acp-adapter"][data-path]')
+    const activeStyles = await styles.evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-path')).sort())
+    expect(activeStyles).toContain('src/client/ui/AcpTeamManagement.module.css')
+    if (diagnostics) await page.screenshot({ path: join(evidenceDirectory, 'empty-team-panel.png') })
     expect(await host.ctx.pluginManager.setPluginEnabled(adapterEntry.entryId, false)).toMatchObject({
       application: 'applied',
     })
     await page.reload()
     await page.locator('[data-composer-input]').first().waitFor()
     await expect.poll(() => page.getByRole('button', { name: /^(?:Session|会话) ·/ }).count()).toBe(0)
-    const withoutAcpFooter = await nativeTrigger.isVisible()
-    observations.emptyFooter = { withEmptyAcpFooter, withoutAcpFooter }
-    if (withEmptyAcpFooter && !withoutAcpFooter)
-      publicApiLimits.push('An empty ACP footer makes the native empty catalog entry visible')
-    saveObservations()
+    await expect.poll(() => styles.count()).toBe(0)
     expect(await host.ctx.pluginManager.setPluginEnabled(adapterEntry.entryId, true)).toMatchObject({
       application: 'applied',
     })
@@ -127,6 +122,9 @@ it('refreshes member controls during a running lead, retries metadata failures a
       .getByRole('button', { name: /^(?:Session|会话) ·/ })
       .first()
       .waitFor()
+    await expect
+      .poll(() => styles.evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-path')).sort()))
+      .toEqual(activeStyles)
     const service = host.ctx.get('dshAcp') as AcpRemoteService
     const input = page.locator('[data-composer-input]').first()
     const steps = [...teamStartSteps(host), ...teamMemberSetupSteps('calculator')]
@@ -134,7 +132,7 @@ it('refreshes member controls during a running lead, retries metadata failures a
     const setupDeadline = Date.now() + 30_000
     await writeComposerDraft(page, input, 'E2E_TEAM_START_HOLD')
     await page.getByRole('button', { name: 'Send message', exact: true }).click()
-    await page.getByText('E2E_TEAM_READY', { exact: true }).waitFor()
+    await waitForTeamReady(page)
     await waitForMemberSetup(permissionGate, setupDeadline)
     expect(
       acpPermissionAudit(host, 'decided').filter((entry) => setup!.requestIds.has(entry.data.requestId)),
@@ -192,7 +190,8 @@ it('refreshes member controls during a running lead, retries metadata failures a
         return {
           tag: active?.tagName,
           body: active === document.body,
-          nativeTrigger: active !== null && active.closest('[data-subagent-action]') !== null,
+          nativeTrigger:
+            active !== null && active.closest('[data-acp-team-management], [data-session-panel-toggle]') !== null,
           modalOrMenu: active !== null && active.closest('[role="dialog"], [role="menu"]') !== null,
           connected: active?.isConnected,
         }
@@ -218,9 +217,9 @@ it('refreshes member controls during a running lead, retries metadata failures a
     await page.keyboard.press('Enter')
     await observeReturnFocus('close-button')
     await openMemberSettings(page)
-    // An ordinary click in the portaled Modal dismisses its native catalog opener.
+    // The state panel can remain docked behind the foreground dialog.
     await panel.getByRole('heading', { name: 'ACP member settings', exact: true }).click()
-    await expect.poll(() => page.locator('[data-subagent-panel]:visible').count()).toBe(0)
+    expect(await panel.isVisible()).toBe(true)
     await page.keyboard.press('Escape')
     await observeReturnFocus('escape')
     await openNativeMemberAside(page, 'calculator')
@@ -286,7 +285,7 @@ it('keeps ACP child controls and approvals across Team mode changes and native c
     setup = installTeamFixtureApprovals(host, { root: lead, entries: steps })
     const deadline = Date.now() + 30_000
     await send('E2E_TEAM_START')
-    await page.getByText('E2E_TEAM_READY', { exact: true }).waitFor({ timeout: 30000 })
+    await waitForTeamReady(page)
     await waitForMemberSetup(permissionGate, deadline)
     expect(
       acpPermissionAudit(host, 'decided').filter((entry) => setup!.requestIds.has(entry.data.requestId)),
@@ -322,7 +321,7 @@ it('keeps ACP child controls and approvals across Team mode changes and native c
     expect(await host.ctx.pluginManager.setPluginEnabled(nativeUi.entryId, false)).toMatchObject({
       application: 'applied',
     })
-    await expect.poll(() => page.locator('[data-subagent-action]').count()).toBe(0)
+    await expect.poll(() => page.locator('[data-subagents-section]').count()).toBe(0)
     await expect.poll(() => memberSettingsDialog(page).count()).toBe(0)
     await expect.poll(() => page.locator('[data-acp-team-management]').count()).toBe(0)
     expect(await childApproval.getByRole('button', { name: 'Reject', exact: true }).count()).toBe(1)

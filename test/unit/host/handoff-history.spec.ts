@@ -84,7 +84,7 @@ describe('history handed to an independent session', () => {
       duringRead()
       return { header: { ...session.header, cwd: '/project' }, events: session.snapshotEvents(), [Symbol.dispose]() {} }
     })
-    const register = vi.fn()
+    const include = vi.fn()
     const audiences: { sessionIds: string[] }[] = []
     const decide = vi.fn(() => ({ kind: 'allow' }))
     const directories = new Map<string, string>()
@@ -96,20 +96,28 @@ describe('history handed to an independent session', () => {
       liveshareShares: { list: async () => ({ shares: audiences }) },
     }
     const on = vi.fn()
+    const liveAgent = vi.fn((): unknown => exec.agent)
     const scope = {
       on,
       logger: { warn: vi.fn() },
-      tools: { register },
+      tools: { include },
+      agents: { list: () => [], get: liveAgent },
+      acpHandoffs: services.acpHandoffs,
       sessionQuery: { observeSession },
       get: (key: keyof typeof services) => services[key],
     }
     installHandoffHistory({
       inject: (_names: string[], mount: (ctx: unknown) => void) => mount(scope),
     } as unknown as Context)
-    const [tool, options] = register.mock.calls[0]!
+    const [registry] = include.mock.calls[0]!
+    const tool = registry.get('read_handoff_history')
     const exec = {
       agent: { id: dest, session: { id: dest, header: { id: dest, cwd: '/project' } }, inbox: { nextStep: [] } },
       signal: new AbortController().signal,
+    }
+    const offered = async () => {
+      await on.mock.calls.find(([name]) => name === 'dsh-acp/handoff-delivered')![1](exec.agent, exec.signal)
+      return registry.get(tool.name, exec.agent) === tool
     }
     const guestSteers = () =>
       on.mock.calls[0]![1]({
@@ -119,7 +127,7 @@ describe('history handed to an independent session', () => {
       })
     return {
       tool,
-      options,
+      offered,
       source,
       dest,
       row,
@@ -130,14 +138,34 @@ describe('history handed to an independent session', () => {
       decide,
       duringRead,
       guestSteers,
+      liveAgent,
       directories,
       session,
     }
   }
 
+  it('rejects the old caller if the destination Agent is replaced while reading the source', async () => {
+    const f = historyFixture()
+    expect(await f.offered()).toBe(true)
+    f.duringRead.mockImplementationOnce(() => f.liveAgent.mockReturnValue({ ...f.exec.agent }))
+    await expect(f.tool.execute({}, f.exec)).rejects.toThrow('unavailable')
+    expect(await f.offered()).toBe(false)
+  })
+
+  it('keeps a later withdrawal if an older grant lookup finishes last', async () => {
+    const f = historyFixture()
+    const pending = Promise.withResolvers<typeof f.grant>()
+    f.historyFor.mockImplementationOnce(() => pending.promise)
+    const earlier = f.offered()
+    f.historyFor.mockResolvedValue(undefined)
+    expect(await f.offered()).toBe(false)
+    pending.resolve(f.grant)
+    expect(await earlier).toBe(false)
+  })
+
   it('resolves the grant from the executing destination and rechecks it after the source read', async () => {
-    const { tool, options, dest, row, grant, historyFor, exec } = historyFixture()
-    expect(await options.when(exec)).toBe(true)
+    const { tool, offered, dest, row, grant, historyFor, exec } = historyFixture()
+    expect(await offered()).toBe(true)
     expect(JSON.parse(await tool.execute({}, exec)).messages).toHaveLength(2)
     expect(historyFor.mock.calls.every(([id]) => id === dest)).toBe(true)
     historyFor.mockResolvedValueOnce(grant).mockResolvedValueOnce(undefined)
@@ -145,8 +173,17 @@ describe('history handed to an independent session', () => {
     row.sessionIds.pop()
     await expect(tool.execute({}, exec)).rejects.toThrow('unavailable')
     historyFor.mockResolvedValue(undefined)
-    expect(await options.when(exec)).toBe(false)
+    expect(await offered()).toBe(false)
     await expect(tool.execute({}, exec)).rejects.toThrow('unavailable')
+  })
+
+  it('ignores pre-alpha working-directory changes but revokes a project grant after an admitted root move', async () => {
+    const f = historyFixture()
+    f.session.append('working-directory/change', { cwd: '/legacy' })
+    expect(JSON.parse(await f.tool.execute({}, f.exec)).messages).toHaveLength(2)
+    f.session.append('workspace-root/change', { cwd: '/worktree' })
+    f.session.append('working-directory/change', { cwd: '/project' })
+    await expect(f.tool.execute({}, f.exec)).rejects.toThrow('unavailable')
   })
 
   it('rechecks an ungrouped destination and the latest durable directory of a cold source on every read', async () => {
@@ -157,27 +194,27 @@ describe('history handed to an independent session', () => {
     f.duringRead.mockImplementationOnce(() => f.directories.set(f.dest, '/moved'))
     await expect(f.tool.execute({}, f.exec)).rejects.toThrow('unavailable')
     f.directories.clear()
-    f.session.append('working-directory/change', { cwd: '/another' })
+    f.session.append('workspace-root/change', { cwd: '/another' })
     await expect(f.tool.execute({}, f.exec)).rejects.toThrow('unavailable')
   })
 
   it('withholds the durable result if a destination audience lacks the source, even on an owner turn', async () => {
-    const { tool, options, source, dest, exec, audiences, duringRead } = historyFixture()
+    const { tool, offered, source, dest, exec, audiences, duringRead } = historyFixture()
     audiences.push({ sessionIds: [dest] })
-    expect(await options.when(exec)).toBe(false)
+    expect(await offered()).toBe(false)
     await expect(tool.execute({}, exec)).rejects.toThrow('unavailable')
     expect(duringRead).not.toHaveBeenCalled()
     audiences[0]!.sessionIds.push(source)
-    expect(await options.when(exec)).toBe(true)
+    expect(await offered()).toBe(true)
     duringRead.mockImplementationOnce(() => audiences.push({ sessionIds: [dest] }))
     await expect(tool.execute({}, exec)).rejects.toThrow('unavailable')
   })
 
   it('requires current source read access for a guest steering an owner turn and checks revocation after reading', async () => {
-    const { tool, options, source, dest, exec, audiences, decide, guestSteers, duringRead } = historyFixture()
+    const { tool, offered, source, dest, exec, audiences, decide, guestSteers, duringRead } = historyFixture()
     audiences.push({ sessionIds: [source, dest] })
     decide.mockReturnValue({ kind: 'deny' })
-    expect(await options.when(exec)).toBe(true)
+    expect(await offered()).toBe(true)
     duringRead.mockImplementationOnce(guestSteers)
     await expect(tool.execute({}, exec)).rejects.toThrow('unavailable')
     expect(decide).toHaveBeenCalledWith({

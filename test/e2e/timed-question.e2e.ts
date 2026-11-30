@@ -1,3 +1,4 @@
+import { projectToolSchema } from '@deepseek-ai/dsh-tools'
 import { createToolResultMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock, ToolSchema } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
@@ -57,9 +58,7 @@ it('times out the native timed question and steers its late answer into the acti
     )
     if (inputEvent === undefined || inputEvent.type !== 'user/message') throw new Error('missing steering input')
     const agent = required(host.ctx.agents.get(SessionId(inputEvent.sessionId)))
-    const schema = required(
-      host.ctx.tools.schemas(agent).find((tool) => tool.name === 'ask_user_question'),
-    ) as ToolSchema
+    const schema = projectToolSchema(required(host.ctx.tools.get('ask_user_question', agent)), false) as ToolSchema
     expect(schema.parameters).toHaveProperty('properties.timeout')
     const stepEvent = events.findLast((event) => event.type === 'step/start' && event.sessionId === agent.id)
     if (stepEvent === undefined || stepEvent.type !== 'step/start') throw new Error('missing active AgentLoop step')

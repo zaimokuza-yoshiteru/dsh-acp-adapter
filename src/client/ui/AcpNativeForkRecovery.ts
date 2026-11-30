@@ -1,7 +1,7 @@
 import { createElement as h, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
-import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { AcpNativeForkCoordinator } from '../coordinator/native-fork.ts'
 import css from './CrossBackendModal.module.css'
 

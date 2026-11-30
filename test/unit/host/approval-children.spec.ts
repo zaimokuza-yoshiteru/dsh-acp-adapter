@@ -128,6 +128,17 @@ describe('managed ACP approval descendants', () => {
     expect(await h.read('root')).toEqual([])
   })
 
+  it('finds restored members by their durable model choice before their first request', async () => {
+    const h = harness()
+    h.add('root')
+    const child = h.add('reviewer', 'root')
+    Object.assign(child, { options: {}, model: { current: () => ({ provider: 'acp-test', model: 'review' }) } })
+    Object.assign(child.session, { requestHeader: () => undefined })
+    expect(await h.read('root')).toMatchObject([{ sessionId: 'reviewer' }])
+    Object.assign(child.session, { requestHeader: () => ({ config: { provider: 'native' } }) })
+    expect(await h.read('root')).toEqual([])
+  })
+
   it('rejects replacement of a root while the native directory read is pending', async () => {
     const h = harness()
     h.add('root')

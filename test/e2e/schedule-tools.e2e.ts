@@ -1,3 +1,4 @@
+import { projectToolSchema } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-schedule'
 import type {} from '@deepseek-ai/dsh-agent-team'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
@@ -294,7 +295,7 @@ it('preserves a pending Schedule task when the native plugin is disabled and rem
         recoverySessionId,
         { mcpCapabilities: { http: true } },
         'devin',
-        host.ctx.tools.schemas(lead),
+        host.ctx.tools.getAll(lead).map((tool) => projectToolSchema(tool, false)),
       ),
     )
     const client = new Client({ name: 'schedule-remount-e2e', version: '1' })

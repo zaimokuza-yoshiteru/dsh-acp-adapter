@@ -14,7 +14,7 @@ export function installLiveTeamApprovalPolicy(
   ctx: Context,
   { lead, memberName, command, token }: { lead: Agent; memberName: string; command: string; token: string },
 ) {
-  const bash = ctx.tools.schemas(lead).find((tool) => tool.name === 'bash')
+  const bash = ctx.tools.get('bash', lead)
   const properties = bash?.parameters.properties
   const permissions =
     properties !== null && typeof properties === 'object' && 'sandbox_permissions' in properties

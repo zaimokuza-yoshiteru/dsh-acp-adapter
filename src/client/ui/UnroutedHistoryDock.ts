@@ -1,9 +1,9 @@
 import { createElement as h, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { nextIndependentAction } from '../coordinator/native-session-navigation.ts'
+import { nextIndependentAction, retainsConversation } from '../coordinator/native-session-navigation.ts'
 import type { ReactNode } from 'react'
 import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selection/client'
-import type { HostObservable, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { HostObservable, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { IndependentSessionAction, IndependentSessionOutcome } from '../coordinator/native-session-navigation.ts'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import { includesRoute, type UseRouteOwnership } from '../data/managed-routes.ts'
@@ -37,7 +37,7 @@ export function UnroutedHistoryDock({
   openIndependent,
   t,
 }: Props): ReactNode {
-  const main = useSessionRetainInfo((info) => (info?.retainedBy.mainView ?? 0) > 0)
+  const main = useSessionRetainInfo(retainsConversation)
   useLayoutEffect(
     () => (main ? watchPicker(sessionId, directory) : undefined),
     [main, watchPicker, sessionId, directory],
@@ -64,7 +64,7 @@ export function UnroutedHistoryDock({
   const canChoose =
     mayChoose && snapshot.groups.some((group) => group.models.length > 0 && !includesRoute(providers, group.id))
   const [action, setAction] = useState<IndependentSessionOutcome | 'busy'>('idle')
-  const active = useRef<symbol | undefined>()
+  const active = useRef<symbol | undefined>(undefined)
   useLayoutEffect(() => {
     setAction('idle')
     return () => {

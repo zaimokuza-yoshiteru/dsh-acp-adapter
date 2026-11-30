@@ -23,7 +23,6 @@ it('revokes a title-only manual target without granting identity or cancelling i
   )
   const tools = {
     get: (name: string) => definitions.get(name),
-    executable: (name: string) => definitions.get(name),
   }
   owner.provide('tools', tools as never)
   const listeners = new Map<string, () => void>()

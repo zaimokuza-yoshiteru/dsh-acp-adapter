@@ -83,6 +83,7 @@ describe('client contribution', () => {
       remoteAccess: { source: () => ({ getSnapshot: () => mayReadChild }) },
       workspaces,
       uiWorkspace: { openSession },
+      sidebarRight: { mounted: { getSnapshot: () => 'source' } },
       effect: (fn: () => unknown) => {
         void fn()
       },
@@ -126,8 +127,8 @@ describe('client contribution', () => {
       expect.arrayContaining([
         [...inject, 'remote.dshAcp'],
         ['modelDirectories'],
-        ['remote.subagents', 'uiSession'],
-        ['uiSession'],
+        ['remote.subagents', 'uiSession', 'uiSession.sessionStatus'],
+        ['uiSession', 'uiSession.sessionStatus'],
       ]),
     )
     expect(uiInjects).toHaveLength(4)

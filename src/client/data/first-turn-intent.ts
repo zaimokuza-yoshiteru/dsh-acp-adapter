@@ -76,7 +76,7 @@ export function confirmsFirstTurnIntent(snapshot: AcpAgentSessionSnapshotView, i
   }
 }
 
-/** RC.5's composer block also disables editing. Fence only this conversation's
+/** DSH's ComposerBlock locks the editor as well as submission. Fence only this conversation's
  * native primary click and editor submit gestures while a write is unconfirmed. */
 export function guardFirstTurnSend(sessionId: string, key: string, nativeStopLabel: () => string): () => void {
   if (typeof document === 'undefined') return () => {}
@@ -86,7 +86,7 @@ export function guardFirstTurnSend(sessionId: string, key: string, nativeStopLab
     if (card?.closest('[data-conversation-session]')?.getAttribute('data-conversation-session') !== sessionId) return
     if (event.type === 'click') {
       const button = event.target.closest('button[aria-busy]')
-      // RC.5's only own busy button in this bar is its primary action.
+      // InputBar exposes its own primary action as the busy button.
       // Nested extension slots own their buttons. A running turn can also
       // put the native localized Stop action in this same primary button.
       if (

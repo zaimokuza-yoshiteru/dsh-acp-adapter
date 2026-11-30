@@ -28,7 +28,7 @@ export async function verifyLiveTeamApproval({
   const lead = required(
     host.ctx.agents
       .list()
-      .find((agent) => agent.options.provider === provider && treeMember(host.ctx, agent)?.role === 'lead'),
+      .find((agent) => agent.model.current()?.provider === provider && treeMember(host.ctx, agent)?.role === 'lead'),
   )
   const destination = join(required(lead.session.header.cwd), fileName)
   const command = `printf '${token}' > ${fileName}`
@@ -185,7 +185,7 @@ export async function verifyLiveTeamApproval({
       standingSandboxAfter: host.ctx.sandboxPolicy.resolve({ session: member.session }).mode,
     })
     const panel = await openNativeMembers(page)
-    await panel.getByRole('treeitem').filter({ hasText: 'permission-review' }).first().waitFor()
+    await panel.getByRole('treeitem', { name: 'permission-review' }).first().waitFor()
     completed = true
   } finally {
     try {

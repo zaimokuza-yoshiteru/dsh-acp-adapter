@@ -13,7 +13,7 @@ function providerOf(value: unknown): string | undefined {
 
 type SelectionProjection<T> = { readonly lastUsed?: T | null; readonly next?: T | null }
 
-/** RC.5 publishes pending ?? lastUsed as next. Older snapshots may carry only lastUsed.
+/** The host publishes pending ?? lastUsed as next. Older snapshots may carry only lastUsed.
  * An explicit clear alongside history gives no confirmed account or Agent to address. */
 export function composerSelection<T>(
   view: SelectionProjection<T> | null | undefined,

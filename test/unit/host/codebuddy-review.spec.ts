@@ -1,3 +1,4 @@
+import { codeBuddyBashFailed } from '../../../src/agents/codebuddy.ts'
 import { expect, it } from 'vitest'
 import { createCodeBuddyReviewRecorder } from '../../../src/host/composition/codebuddy-review.ts'
 import type { AcpCodeBuddyReviewAuditData } from '../../../src/domain/policy/events.ts'
@@ -113,4 +114,28 @@ it('retains a live root call through many completed roots and bounds only late t
   expect(observe(frame(conclusion, 'Read', 'other-256'))).toHaveLength(1)
   observe({ ...decision, _meta: { 'codebuddy.ai/memberEvent': 'member' } })
   expect(observe(decision)).toEqual([])
+})
+
+it('requires terminal structured Bash evidence for a failed command', () => {
+  for (const raw of [undefined, {}, { exitCode: '7' }, { exitCode: 2.5 }]) {
+    expect(
+      codeBuddyBashFailed({
+        toolCallId: 'call',
+        status: 'completed',
+        _meta: { 'codebuddy.ai/toolName': 'Bash', 'codebuddy.ai/rawResponse': raw },
+      }),
+    ).toBe(false)
+  }
+  for (const [tool, status] of [
+    ['Read', 'completed'],
+    ['Bash', 'in_progress'],
+  ] as const) {
+    expect(
+      codeBuddyBashFailed({
+        toolCallId: 'call',
+        status,
+        _meta: { 'codebuddy.ai/toolName': tool, 'codebuddy.ai/rawResponse': { exitCode: 7 } },
+      }),
+    ).toBe(false)
+  }
 })

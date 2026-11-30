@@ -34,6 +34,7 @@ it.each([
       ...empty,
       credits: '0',
       windows: [
+        { key: 'seat', scope: 'seat', minutes: null, remainingPercent: 63, resetsAt: null },
         { key: 'primary', minutes: 300, remainingPercent: 0, resetsAt: null },
         { key: 'secondary', minutes: 10080, remainingPercent: 50.5, resetsAt: 1_800_000_000_000 },
         { key: 'gemini-weekly', minutes: null, remainingPercent: 99, resetsAt: null },
@@ -46,23 +47,24 @@ it.each([
     language,
   )
   expect(result.credits).toBe('0')
-  expect(result.windows).toHaveLength(6)
-  expect(result.windows[0]).toMatchObject({
+  expect(result.windows).toHaveLength(7)
+  expect(result.windows[0]).toMatchObject({ label: t('accountSeatLimit'), value: 63 })
+  expect(result.windows[1]).toMatchObject({
     label: t('accountHours', { hours: 5 }),
     value: 0,
     remaining: t('accountRemaining', { percent: '0%' }),
     reset: null,
   })
-  expect(result.windows[1]).toMatchObject({
+  expect(result.windows[2]).toMatchObject({
     label: t('accountWeekly'),
     value: 50.5,
     remaining: t('accountRemaining', { percent: '50.5%' }),
   })
-  expect(result.windows[1]?.reset).toContain(language === 'zh' ? '重置' : 'Resets')
-  expect(result.windows[2]?.label).toBe('gemini-weekly')
-  expect(result.windows[3]?.label).toBe('Code Review · ' + t('accountHours', { hours: 5 }))
-  expect(result.windows[4]?.label).toBe('Code Review · ' + t('accountWeekly'))
-  expect(result.windows[5]?.label).toBe(
+  expect(result.windows[2]?.reset).toContain(language === 'zh' ? '重置' : 'Resets')
+  expect(result.windows[3]?.label).toBe('gemini-weekly')
+  expect(result.windows[4]?.label).toBe('Code Review · ' + t('accountHours', { hours: 5 }))
+  expect(result.windows[5]?.label).toBe('Code Review · ' + t('accountWeekly'))
+  expect(result.windows[6]?.label).toBe(
     t('accountAdditionalBucket', { number: 2 }) + ' · ' + t('accountMinutes', { minutes: 15 }),
   )
 })

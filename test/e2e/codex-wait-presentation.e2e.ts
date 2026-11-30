@@ -91,7 +91,7 @@ it('proves deferred Codex wait through the native MCP bridge and keeps untrusted
     await vi.waitFor(() => expect(existsSync(join(activeHost.workspaceCwd, 'control-parent-ready'))).toBe(true), {
       timeout: 30_000,
     })
-    const lead = required(treeRoots(host.ctx).find((agent) => agent.options.provider === 'acp-codex'))
+    const lead = required(treeRoots(host.ctx).find((agent) => agent.model.current()?.provider === 'acp-codex'))
     evidence.leadId = lead.id
     const child = await host.ctx.subagents.startActivation({
       parent: lead,

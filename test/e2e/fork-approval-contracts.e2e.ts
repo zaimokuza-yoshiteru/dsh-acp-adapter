@@ -33,7 +33,7 @@ class NativeParent extends LlmAdapter {
 }
 
 async function fixture(supportsFork = false) {
-  const host = await launchAdapterWorld({ adapterDirectory, toolExecutor: 'native' })
+  const host = await launchAdapterWorld({ adapterDirectory })
   const log = join(host.workspaceCwd, 'fork-approval-wire.log')
   try {
     await host.ctx.settings.replace('dsh-acp-adapter', {

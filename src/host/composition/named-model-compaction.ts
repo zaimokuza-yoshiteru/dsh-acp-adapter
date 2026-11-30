@@ -1,10 +1,10 @@
-import { Context, symbols } from '@deepseek-ai/cordis'
-import type { Agent, ModelSelection } from '@deepseek-ai/dsh-agent'
+import { Context, symbols, type Events } from '@deepseek-ai/cordis'
+import type { Agent, ModelSelection, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import { LlmError, type LlmCallConfig } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type {} from '@deepseek-ai/dsh-compaction'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
-import { isAcpSessionModelSwitch } from '../../contract/model-transition.ts'
+import { isAcpSessionModelSwitch, requiresAcpModelSwitchExit } from '../../contract/model-transition.ts'
 import { acpModelSelection } from '../../contract/model-selection.ts'
 
 interface AdmittedSwitch {
@@ -95,9 +95,48 @@ export class NamedModelSteps {
   }
 }
 
-/** RC.5 checks an external Agent's target as if DSH could compact its history.
- * Recover only its absent-capacity error and only when the complete result of
- * every inner middleware is available. Foreign postconditions must still run. */
+type StepPayload = Parameters<Events['agent/pre-step']>[0]
+type StepListener = Events['agent/pre-step']
+
+/** A native pre-step failure precedes both input admission and the stock listener's next().
+ * Preserve each other listener and the AgentLoop's real terminal (which projects runtime context).
+ * Refusals after next(), cancellations and every other compaction error remain authoritative. */
+async function withExternalContext(
+  carrier: ThisParameterType<StepListener>,
+  payload: StepPayload,
+  callbacks: readonly StepListener[],
+  stock: number,
+  terminal: () => Promise<PreStepDecision>,
+  index = 0,
+): Promise<PreStepDecision> {
+  const callback = callbacks[index]
+  if (!callback) return terminal()
+  let entered = false
+  const next = () => {
+    if (entered) throw new Error('next() called multiple times')
+    entered = true
+    return withExternalContext(carrier, payload, callbacks, stock, terminal, index + 1)
+  }
+  try {
+    return await Reflect.apply(callback, carrier, [payload, next])
+  } catch (error) {
+    const target = `${payload.modelSelection.provider}/${payload.modelSelection.model}`
+    if (
+      index !== stock ||
+      entered ||
+      !(error instanceof LlmError) ||
+      error.code !== 'MODEL_SWITCH_COMPACTION_FAILED' ||
+      !(error.cause instanceof Error) ||
+      Reflect.get(error.cause, 'targetKey') !== target ||
+      error.cause.message !==
+        `compaction-basic: no context capacity for ${target}; configure contextWindow on that adapter model`
+    )
+      throw error
+    payload.signal.throwIfAborted()
+    return next()
+  }
+}
+
 export function installNamedModelCompaction(
   inner: Context,
   canSwitch: (provider: string) => boolean,
@@ -107,34 +146,46 @@ export function installNamedModelCompaction(
   const admitted = new WeakMap<AbortSignal, AdmittedSwitch>()
   inner.inject(['agents', 'agentPresets'], (ctx) => {
     const subscriptions = new Map<Agent, () => void>()
-    const inspections = new WeakSet<object>()
-    const orderOf = (carrier: object, agent: Agent, payload: object) => {
-      const engine = ctx.agentPresets.serviceFor(agent, 'compaction')
-      const included = Reflect.get(carrier, Context.filter) as (listener: Context) => boolean
-      const owners: Context[] = []
-      const inspect = {
-        [Context.filter](listener: Context) {
-          if (!included.call(carrier, listener)) return false
-          owners.push(listener)
-          return true
-        },
+    const preStepOwner = Symbol('ACP named model pre-step')
+    // Cordis 4.2 alpha.2 dispatch() returns bound functions without their owners.
+    // Its published Hook records retain both. Read without modifying registrations,
+    // including global listeners which bypass the scope filter. If this pinned
+    // representation changes, the stock waterfall runs without adjustment.
+    const hooksFor = (carrier: object, name: 'agent/request' | 'agent/pre-step') => {
+      const hooks = ctx.events._hooks?.[name]
+      const filter = Reflect.get(carrier, Context.filter)
+      if (
+        !Array.isArray(hooks) ||
+        typeof filter !== 'function' ||
+        hooks.some((hook) => !hook?.ctx?.fiber || typeof hook.callback !== 'function')
+      )
+        return undefined
+      return hooks.filter((hook) => hook.global || Reflect.apply(filter, carrier, [hook.ctx]))
+    }
+    const orderOf = (carrier: object, agent: Agent) => {
+      const hooks = hooksFor(carrier, 'agent/request')
+      return {
+        outermost:
+          hooks?.[0]?.ctx.fiber === agent.ctx.fiber &&
+          hooks.filter((hook) => hook.ctx.fiber === agent.ctx.fiber).length === 1,
       }
-      inspections.add(inspect)
-      const count = ctx.events.dispatch('waterfall', [inspect, 'agent/request', payload]).length
-      const index = owners.findIndex((owner) => owner.fiber === agent.ctx.fiber)
-      const stock = owners[index + 1]?.fiber
-      const outermost =
-        count === owners.length && index === 0 && owners.filter((owner) => owner.fiber === agent.ctx.fiber).length === 1
-      const adjacent =
-        outermost &&
-        engine !== undefined &&
-        stock?.entry?.options.name === '@deepseek-ai/dsh-compaction-basic' &&
-        [...stock.provisions].some(
-          (impl) => impl.name === 'compaction' && impl.value === (Reflect.get(engine, symbols.original) ?? engine),
-        ) &&
-        owners[index + 2]?.fiber === inner.fiber &&
-        owners.filter((owner) => owner.fiber === inner.fiber).length === 1
-      return { outermost, adjacent }
+    }
+    const preSteps = new WeakMap<
+      object,
+      {
+        carrier: object
+        tail: StepListener[]
+        stock: number
+        terminal: () => Promise<PreStepDecision>
+      }
+    >()
+    const switchable = (agent: Agent, target: Readonly<ModelSelection>) => {
+      const preset = ctx.agentPresets.presetForSession(agent.session)
+      return (
+        ownsProvider(target.provider) &&
+        preset === ctx.agentPresets.composedPreset(agent.ctx) &&
+        isAcpSessionModelSwitch(agent.session.requestHeader()?.config, target, preset, canSwitch(target.provider))
+      )
     }
     // Cordis snapshots the listener chain immediately after this notification, before
     // a once() listener can remove itself and continue through its stored next().
@@ -142,15 +193,40 @@ export function installNamedModelCompaction(
     ctx.on('internal/dispatch', (mode, name, args, carrier) => {
       if (
         mode !== 'waterfall' ||
-        name !== 'agent/request' ||
+        (name !== 'agent/request' && name !== 'agent/pre-step') ||
         !carrier ||
         typeof carrier !== 'object' ||
-        inspections.has(carrier) ||
         typeof Reflect.get(carrier, Context.filter) !== 'function'
       )
         return
       const payload = args[0] as { agent: Agent; signal: AbortSignal; turn: number; step: number } | undefined
       if (!payload || !subscriptions.has(payload.agent)) return
+      if (name === 'agent/pre-step') {
+        const step = payload as StepPayload
+        const terminal = args[1]
+        if (typeof terminal !== 'function' || !switchable(step.agent, step.modelSelection)) return
+        const hooks = hooksFor(carrier, name)
+        const owners = hooks?.map((hook) => hook.ctx)
+        const self = owners?.findIndex((owner) => Reflect.get(owner, preStepOwner) === step.agent) ?? -1
+        const engine = ctx.agentPresets.serviceFor(step.agent, 'compaction')
+        if (!owners || !hooks || self < 0 || !engine) return
+        const matches = owners.flatMap((owner, i) =>
+          owner.fiber.entry?.options.name === '@deepseek-ai/dsh-compaction-basic' &&
+          [...owner.fiber.provisions].some(
+            (impl) => impl.name === 'compaction' && impl.value === (Reflect.get(engine, symbols.original) ?? engine),
+          )
+            ? [i]
+            : [],
+        )
+        if (matches.length !== 1 || matches[0]! <= self) return
+        preSteps.set(step, {
+          carrier,
+          tail: hooks.slice(self + 1).map((hook) => hook.callback as StepListener),
+          stock: matches[0]! - self - 1,
+          terminal: terminal as () => Promise<PreStepDecision>,
+        })
+        return
+      }
       const frame = steps.get(payload.signal)
       if (
         !frame ||
@@ -160,20 +236,17 @@ export function installNamedModelCompaction(
         frame.step !== payload.step
       )
         return
-      originalOrder.set(payload, { carrier, order: orderOf(carrier, payload.agent, payload) })
+      originalOrder.set(payload, { carrier, order: orderOf(carrier, payload.agent) })
     })
     const attach = (agent: Agent) => {
       if (subscriptions.has(agent) || agent.session.header.origin === 'subagent') return
-      const stopStep = agent.ctx.on(
+      const stopStep = agent.ctx.extend({ [preStepOwner]: agent }).on(
         'agent/pre-step',
-        (payload, next) => {
+        function (payload, next) {
           const { modelSelection: target, signal, turn, step } = payload
           const previous = agent.session.requestHeader()?.config
           const preset = ctx.agentPresets.presetForSession(agent.session)
-          const switchable =
-            ownsProvider(target.provider) &&
-            preset === ctx.agentPresets.composedPreset(agent.ctx) &&
-            isAcpSessionModelSwitch(previous, target, preset, canSwitch(target.provider))
+          const switching = switchable(agent, target)
           const continuation =
             previous?.provider === target.provider &&
             previous.model === target.model &&
@@ -186,9 +259,29 @@ export function installNamedModelCompaction(
             agent,
             turn,
             step,
-            switchable || continuation ? target : undefined,
+            switching || continuation ? target : undefined,
             continuation ? 'continuation' : 'switch',
           )
+          // alpha.3 checks context capacity before admitting input. For a known
+          // same-provider switch that this Agent cannot confirm, preserve the
+          // actionable ACP refusal before the host can start pricing or pruning.
+          if (!switching && requiresAcpModelSwitchExit(previous, target, ownsProvider)) {
+            signal.throwIfAborted()
+            throw unavailable()
+          }
+          const captured = preSteps.get(payload)
+          if (switching && captured?.carrier === this) {
+            preSteps.delete(payload)
+            const now = hooksFor(this, 'agent/pre-step')
+            const self = now?.findIndex((hook) => Reflect.get(hook.ctx, preStepOwner) === agent) ?? -1
+            const tail = now?.slice(self + 1)
+            if (
+              self >= 0 &&
+              tail?.length === captured.tail.length &&
+              tail.every((hook, index) => hook.callback === captured.tail[index])
+            )
+              return withExternalContext(this, payload, captured.tail, captured.stock, captured.terminal)
+          }
           return next()
         },
         { prepend: true },
@@ -211,7 +304,7 @@ export function installNamedModelCompaction(
           const target = frame.target
           const observed = originalOrder.get(payload)
           const initial = observed?.carrier === this ? observed.order : undefined
-          const order = () => orderOf(this, agent, payload)
+          const order = () => orderOf(this, agent)
           const admission: AdmittedSwitch = { agent, turn: payload.turn, step: payload.step }
           admitted.set(payload.signal, admission)
           try {
@@ -219,25 +312,8 @@ export function installNamedModelCompaction(
             try {
               config = await next()
             } catch (error) {
-              payload.signal.throwIfAborted()
-              const observed = admission.selection?.config
-              const key = `${target.provider}/${target.model}`
-              if (
-                !initial?.adjacent ||
-                !observed ||
-                !sameChoice(observed, target) ||
-                !(error instanceof LlmError) ||
-                error.code !== 'MODEL_SWITCH_COMPACTION_FAILED' ||
-                !(error.cause instanceof Error) ||
-                Reflect.get(error.cause, 'targetKey') !== key ||
-                error.cause.message !==
-                  `compaction-basic: no context capacity for ${key}; configure contextWindow on that adapter model` ||
-                !order().adjacent
-              ) {
-                admission.selection?.refused()
-                throw error
-              }
-              config = observed
+              admission.selection?.refused()
+              throw error
             }
             if (
               !initial?.outermost ||

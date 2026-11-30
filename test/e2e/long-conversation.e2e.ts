@@ -1,5 +1,5 @@
-import * as PtcExecutorPlugin from '@deepseek-ai/dsh-tool-executor-ptc'
-import * as NativeExecutorPlugin from '@deepseek-ai/dsh-tool-executor-native'
+import * as PtcRegistry from '@deepseek-ai/dsh-tool-registry-ptc'
+import * as NativeRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import type { ToolCallBlock } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { CDPSession, Page } from 'playwright'
@@ -296,7 +296,7 @@ describe('long conversation native renderer comparison', () => {
     mkdirSync(EVIDENCE, { recursive: true })
     host = await startupPhase(
       'host launch',
-      () => launchAdapterWorld({ renderProbe: true, toolExecutor: 'native' }),
+      () => launchAdapterWorld({ renderProbe: true }),
       (lateHost) => lateHost.close(),
     )
     await startupPhase('ACP settings', () =>
@@ -583,12 +583,12 @@ describe('long conversation native renderer comparison', () => {
         // replaces native tools, then the same session resumes native calls.
         await releaseNativeExecutor?.()
         releaseNativeExecutor = undefined
-        const executorOwner = await agent.ctx.plugin(PtcExecutorPlugin, {})
+        const registryOwner = await agent.ctx.plugin(PtcRegistry, {})
         releaseToolPresentation = async () => {
-          await executorOwner.dispose()
+          await registryOwner.dispose()
           // Alpha.2 intentionally keeps an unloaded selection unavailable.
           // Restore a real native owner instead of falling through to an ancestor.
-          const nativeOwner = await agent.ctx.plugin(NativeExecutorPlugin)
+          const nativeOwner = await agent.ctx.plugin(NativeRegistry)
           releaseNativeExecutor = nativeOwner.dispose
         }
       }

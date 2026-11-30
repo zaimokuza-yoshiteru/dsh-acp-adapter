@@ -1,4 +1,5 @@
-import { NativeToolExecutor } from '@deepseek-ai/dsh-tool-executor-native'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+import { NativeToolRegistry } from '@deepseek-ai/dsh-tool-registry-native'
 import { expect, it, vi } from 'vitest'
 import { Context as CordisContext } from '@deepseek-ai/cordis'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -44,9 +45,10 @@ it('allows two successful identical side effects and rejects the next attempt', 
 
 it('reserves repeat-effect allowance before concurrent Host tool bodies start', async () => {
   const ctx = new CordisContext()
+  await ctx.plugin(SessionProjectionRegistry)
   const systemPromptFiber = await ctx.plugin(SystemPrompt, {})
   const runtime = await ctx.plugin(ToolRuntime)
-  ctx.tools.setExecutor(new NativeToolExecutor(ctx))
+  ctx.tools.setRoot(new NativeToolRegistry())
   const budget = createLongTaskBudget()
   let bodyCalls = 0
   let errorResults = 0

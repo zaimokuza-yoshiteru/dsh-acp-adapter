@@ -1,3 +1,4 @@
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -8,6 +9,7 @@ describe('ACP delegation context at Host request admission', () => {
     'preserves the correct permission guidance through assemble and refresh (%s)',
     async (provider) => {
       const ctx = new Context()
+      await ctx.plugin(SessionProjectionRegistry)
       await ctx.plugin(SystemPrompt, {})
       let policy = 'before'
       ctx.systemPrompt.variable('provider', () => provider)

@@ -366,7 +366,7 @@ describe.each([
         await child.whenIdle()
         await lead.whenIdle()
         finishSetup(wake)
-        expect(host.ctx.tools.schemas(lead).some((tool) => tool.name === 'interrupt_agent')).toBe(false)
+        expect(host.ctx.tools.get('interrupt_agent', lead)).toBeUndefined()
         expect(host.ctx.subagents.interruptByUser(child.id)).toEqual({ accepted: true })
         await child.whenIdle()
         expect(new Set(executions.filter((item) => !item.isError).map((item) => item.name))).toEqual(

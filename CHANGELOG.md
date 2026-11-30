@@ -4,6 +4,22 @@
 
 Find installation commands, release dates, and package checksums on [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases).
 
+## 开发中 / Unreleased
+
+### 中文
+
+- 适配 DSH `0.2.3-alpha.3`。右栏发起的会话切换在右栏打开目标，Teams 成员设置与审批从所在会话的状态面板进入。
+- 主动交接会根据目标模型公布的容量调整摘要预算。编辑稿超过预算时可直接缩短后重试。
+- 套餐气泡可以显示 Codex 返回的月度席位额度。CodeBuddy Bash 的非零退出码会反映在工具卡上。
+- Devin 退出计划时提供的 Bypass 和自动接受编辑选项需要人工选择，宿主或 AI 的一次性放行不会改变会话模式。
+
+### English
+
+- Added support for DSH `0.2.3-alpha.3`. Switching from a sidebar session opens the destination there. Team member settings and approvals are available in the session status panel.
+- Handoff summaries use the target model’s advertised context window. If an edited draft exceeds the budget, you can shorten it and try again.
+- The plan popover displays the monthly seat allowance when Codex reports one. CodeBuddy Bash cards show failures for commands that exit with a nonzero status.
+- Devin’s plan-exit options for bypassing permissions or accepting edits require a manual choice. A one-time approval from DSH or the AI reviewer cannot change the session’s permission mode.
+
 ## 0.2.2-rc.5.7
 
 ### 中文

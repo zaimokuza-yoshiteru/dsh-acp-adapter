@@ -1,5 +1,5 @@
 import { createElement as h, useEffect, useState } from 'react'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { accountUsageLinks, AcpAccountUsageView } from '../../contract/account-usage.ts'
 import type { AcpTranslate } from './AcpSection.ts'
 import css from './AcpSection.module.css'
@@ -24,6 +24,7 @@ function periodLabel(window: UsageWindow, primary: boolean, t: AcpTranslate): st
 }
 
 function quotaLabel(window: UsageWindow, t: AcpTranslate): string {
+  if (window.scope === 'seat') return t('accountSeatLimit')
   if (window.bucketName === undefined && window.key !== 'primary' && window.key !== 'secondary') return window.key
   const [period, index = '1'] = window.key.split(':')
   const duration = periodLabel(window, period === 'primary', t)

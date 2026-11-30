@@ -34,7 +34,7 @@ it('runs native Ralph with distinct fresh ACP children, bounded handoff, structu
   const children: Agent[] = []
   const abort = new AbortController()
   try {
-    host = await launchAdapterWorld({ optionalBundles: ['ralph-bundle'], toolExecutor: 'native' })
+    host = await launchAdapterWorld({ optionalBundles: ['ralph-bundle'] })
     const owned = host
     await owned.ctx.settings.replace('dsh-acp-adapter', {
       agents: {

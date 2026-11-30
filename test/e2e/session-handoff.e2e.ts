@@ -34,7 +34,7 @@ class HandoffSource extends LlmAdapter {
   }
 }
 
-async function prepare(host: AdapterWorld, page: Page, scenario: string) {
+async function prepare(host: AdapterWorld, page: Page, scenario: string, browser: TestBrowser) {
   const provider = 'handoff-fixture'
   const log = join(host.workspaceCwd, 'handoff-target.log')
   const sourceAdapter = new HandoffSource()
@@ -94,7 +94,7 @@ async function prepare(host: AdapterWorld, page: Page, scenario: string) {
   await host.ctx.agentDefaultModel.saveSelection(originalDefault)
   const defaultSettings = () =>
     required(host.ctx.settings.describe({ redactSecrets: true }).find((entry) => entry.ns === 'agent-default-model'))
-  const source = page.locator(`[data-conversation-session="${sourceId}"]`)
+  const source = page.locator(`[data-conversation-session="${sourceId}"]:visible`)
   const active = page.locator('[data-conversation-session]:visible').first()
   const dialog = page.getByRole('dialog', { name: 'Changing Agents requires an independent session', exact: true })
   const blank = dialog.getByRole('button', { name: 'Start a blank session', exact: true })
@@ -125,16 +125,7 @@ async function prepare(host: AdapterWorld, page: Page, scenario: string) {
   }
   const hasHistoryTool = async (id: string) => {
     const agent = required(host.ctx.agents.get(SessionId(id)))
-    const toolSet = await host.ctx.tools.resolve({
-      agent,
-      modelSelection: required(agent.model.current()),
-      signal: new AbortController().signal,
-    })
-    try {
-      return toolSet.view(agent).has('read_handoff_history')
-    } finally {
-      toolSet.dispose()
-    }
+    return host.ctx.tools.get('read_handoff_history', agent) !== undefined
   }
   const preview = async () => {
     await handoff.click()
@@ -148,12 +139,14 @@ async function prepare(host: AdapterWorld, page: Page, scenario: string) {
 
   return {
     host,
+    browser,
     page,
     source,
     active,
     sourceId,
     dialog,
     blank,
+    handoff,
     editor,
     documentField,
     sourceAdapter,
@@ -173,7 +166,7 @@ async function withHandoff(scenario: string, run: (fixture: Awaited<ReturnType<t
   try {
     browser = await launchBrowser({ headless: true })
     const page = await newEnglishPage(browser)
-    await run(await prepare(host, page, scenario))
+    await run(await prepare(host, page, scenario, browser))
   } finally {
     await browser?.close()
     await host.close()
@@ -326,6 +319,96 @@ it('grants history access only after the handoff is explicitly sent', async () =
       expect(await hasHistoryTool(grantedId)).toBe(true)
       expectOriginalDefault('after delivering the handoff with history access')
       await backToSource()
+    },
+  )
+})
+
+it.each(['blank', 'handoff'] as const)(
+  'keeps a sidebar-only %s transition in the pane that chose it',
+  async (choice) => {
+    await withHandoff(
+      'sidebar-' + choice,
+      async ({
+        page,
+        choose,
+        sourceId,
+        blank,
+        handoff,
+        targetPrompts,
+        sourceAdapter,
+        editor,
+        hasHistoryTool,
+        evidence,
+      }) => {
+        await page.getByRole('button', { name: 'New session', exact: true }).last().click()
+        const main = page.locator('[data-conversation-session]:visible').first()
+        await expect.poll(() => main.getAttribute('data-conversation-session')).not.toBe(sourceId)
+        const mainId = await main.getAttribute('data-conversation-session')
+        const row = page.locator(`[data-row-key="session:${sourceId}"]`)
+        // Use DSH's Session list drag data. The drop zone appears only after dragstart.
+        const transfer = await page.evaluateHandle(() => new DataTransfer())
+        await row.dispatchEvent('dragstart', { dataTransfer: transfer })
+        const zone = page.locator('[data-session-drop-zone]').first()
+        await zone.waitFor()
+        await zone.dispatchEvent('dragover', { dataTransfer: transfer })
+        await zone.dispatchEvent('drop', { dataTransfer: transfer })
+        await row.dispatchEvent('dragend', { dataTransfer: transfer })
+        await transfer.dispose()
+        const pane = page
+          .locator('[data-dockkit-pane]')
+          .filter({ has: page.locator(`[data-sidebar-chat] [data-conversation-session="${sourceId}"]:visible`) })
+        const paneId = required(await pane.getAttribute('data-dockkit-pane'))
+        await choose()
+        if (choice === 'blank') await blank.click()
+        else {
+          await handoff.click()
+          await editor.waitFor()
+        }
+        const destination = page.locator(
+          `[data-dockkit-pane="${paneId}"] [data-sidebar-chat] [data-conversation-session]:visible`,
+        )
+        await expect.poll(() => destination.getAttribute('data-conversation-session')).not.toBe(sourceId)
+        const id = required(await destination.getAttribute('data-conversation-session'))
+        expect(await main.getAttribute('data-conversation-session')).toBe(mainId)
+        expect(sourceAdapter.summaries).toBe(choice === 'blank' ? 0 : 1)
+        if (evidence)
+          await page.screenshot({ path: join(evidence, 'sidebar-' + choice + '.png'), animations: 'disabled' })
+        expect(targetPrompts()).toEqual([])
+        expect(await hasHistoryTool(id)).toBe(false)
+        if (choice === 'handoff') {
+          expect(await editor.getByRole('textbox', { name: 'Handoff document' }).inputValue()).toContain('SOURCE_ONLY')
+        } else {
+          expect(await destination.locator('[data-composer-input]').innerText()).not.toContain('SOURCE_ONLY')
+        }
+      },
+    )
+  },
+)
+
+it('shows the transfer choice only in the window that used the model picker', async () => {
+  await withHandoff(
+    'two-windows',
+    async ({ browser, host, sourceId, choose, page, dialog, targetPrompts, sourceAdapter }) => {
+      const observer = await newEnglishPage(browser)
+      try {
+        await observer.goto(host.authenticatedUrl)
+        await observer.locator(`[data-row-key="session:${sourceId}"]`).click()
+        const sameSource = observer.locator(`[data-conversation-session="${sourceId}"]:visible`)
+        await sameSource.getByText('Source session ready.', { exact: true }).waitFor()
+        await page.bringToFront()
+        await choose()
+        await sameSource.getByRole('button', { name: /^Select model, current source-model/ }).waitFor()
+        expect(
+          await observer.getByRole('dialog', { name: 'Changing Agents requires an independent session' }).count(),
+        ).toBe(0)
+        expect(await dialog.isVisible()).toBe(true)
+        await page.keyboard.press('Escape')
+        await dialog.waitFor({ state: 'hidden' })
+        expect(targetPrompts()).toHaveLength(0)
+        expect(sourceAdapter.summaries).toBe(0)
+      } finally {
+        await observer.close()
+      }
     },
   )
 })

@@ -1,5 +1,6 @@
 // Element-tree tests inspect props without mounting React. Hooks stay inert;
 // browser E2E owns rendering, effects, and user interactions.
+export const Fragment = Symbol.for('react.fragment')
 export const createElement = (type, props, ...children) => ({
   $$typeof: Symbol.for('react.element'),
   type,

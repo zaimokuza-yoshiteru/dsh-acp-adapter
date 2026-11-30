@@ -1,5 +1,6 @@
 import { withSessionFacts } from '../../support/session-facts.ts'
 import fs from 'node:fs'
+import { replayCodeBuddyBash } from '../../mock-agent/codebuddy-bash-replay.ts'
 import os from 'node:os'
 import path from 'node:path'
 import { PassThrough } from 'node:stream'
@@ -151,6 +152,71 @@ describe('provider activity bridge', () => {
       await adapter.close()
     }
   })
+
+  it.each([
+    ['codebuddy-code', 0, 'completed'],
+    ['codebuddy-code', 7, 'failed'],
+    ['unrelated-agent', 7, 'completed'],
+  ] as const)(
+    'projects %s Bash exit %i as %s after terminal evidence arrives',
+    async (name, exitCode, expectedStatus) => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-bash-tape-'))
+      roots.push(root)
+      const sidecar = testSidecar(root)
+      const message = user('Run the command')
+      const reached = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<void>()
+      const adapter = new AcpProfileAdapter(
+        'test',
+        profile,
+        seam(),
+        () => session(message),
+        ledgerFor(sidecar),
+        undefined,
+        () => ({
+          agentInfo: { name, version: 'test' },
+          acpSessionId: 'bash-remote',
+          start: async () => {},
+          close: async () => {},
+          prompt: async (_content, onUpdate) => {
+            await replayCodeBuddyBash(
+              exitCode,
+              (update) => onUpdate({ sessionId: 'bash-remote', update }),
+              async () => {
+                reached.resolve()
+                await release.promise
+                return true
+              },
+            )
+            onUpdate({
+              sessionId: 'bash-remote',
+              update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done' } },
+            })
+            return { stopReason: 'end_turn' }
+          },
+        }),
+        sidecar,
+      )
+      try {
+        const turn = drain(adapter.stream(request('bash-session', message)))
+        await Promise.race([
+          reached.promise,
+          turn.then(() => {
+            throw new Error('Turn ended before replay gate')
+          }),
+        ])
+        const activity = async () =>
+          (await sidecar.activitySnapshot('bash-session' as never)).find((row) => row.kind === 'tool')
+        expect((await activity())?.status).not.toBe('failed')
+        release.resolve()
+        await turn
+        expect((await activity())?.status).toBe(expectedStatus)
+      } finally {
+        release.resolve()
+        await adapter.close()
+      }
+    },
+  )
 
   it.each([
     { title: undefined, name: undefined, fallback: true },

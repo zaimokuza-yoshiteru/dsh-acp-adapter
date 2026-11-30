@@ -174,11 +174,12 @@ export function installLiveDevinTeamApprovals({
     const lead = getLead()
     if (lead === undefined || host.ctx.agents.get(lead.id) !== lead || host.ctx.agents.get(agent.id) !== agent)
       return undefined
-    if (agent.options.provider !== 'acp-devin' || host.ctx.subagents.rootOf(agent) !== lead) return undefined
+    const selection = agent.model.current()
+    if (selection?.provider !== 'acp-devin' || host.ctx.subagents.rootOf(agent) !== lead) return undefined
     if (agent === lead) return 'lead'
     return agent.session.header.parentSession === lead.id &&
       host.ctx.subagents.namesOf(agent).self === memberName &&
-      agent.options.model === model
+      selection.model === model
       ? 'member'
       : undefined
   }
