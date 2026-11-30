@@ -2,7 +2,6 @@
  * Transactional handoff between DSH execution backends.
  *
  * The coordinator restores provisional cross-provider picks on the source session.
- * Confirming a blank destination uses the native picker’s usual default-model behavior.
  */
 
 /** Client-safe model selection shape; intentionally independent of the legacy picker. */
@@ -100,8 +99,6 @@ export function resolveCrossBackendLocation(
 /**
  * Small stateful coordinator.  A ticket key identifies one user decision;
  * retries reuse its preallocated destination id and skip completed phases.
- * No phase after destination selection writes a separate default: the official
- * destination `selectModel` call is the sole default-producing operation.
  */
 export class CrossBackendTransactionController {
   private readonly states = new Map<string, TransactionState>()

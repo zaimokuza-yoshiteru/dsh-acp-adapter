@@ -40,6 +40,22 @@ it('opens only a user-started draft once; restoring a draft after reload never s
   expect(open).toHaveBeenCalledTimes(1)
 })
 
+it('reconciles a lost begin acknowledgement without sending the preview or regenerating the summary', async () => {
+  const request = vi
+    .fn<HandoffRequest>()
+    .mockRejectedValueOnce(new Error('disconnected'))
+    .mockResolvedValueOnce(success(draft))
+  const open = vi.fn()
+  const client = new SessionHandoffClient(request, open)
+  await client.begin('source', begin)
+  expect(request.mock.calls).toEqual([
+    ['source', begin],
+    ['source', { kind: 'status' }],
+  ])
+  expect(client.get('target')?.phase).toBe('draft')
+  expect(open).toHaveBeenCalledExactlyOnceWith('source', 'target')
+})
+
 it('a late source poll cannot restore the editor after a cancellation in the target', async () => {
   const late = Promise.withResolvers<Awaited<ReturnType<HandoffRequest>>>()
   const request = vi

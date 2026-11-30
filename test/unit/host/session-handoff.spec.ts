@@ -145,6 +145,34 @@ function fixture() {
   }
 }
 
+it('rejects an automatic picker request from an older client before generating or sharing anything', async () => {
+  const f = fixture()
+  const command = { kind: 'begin', automatic: true, id: f.id, target: f.target, locale: 'en' } as const
+  await expect(f.service.action('original', command, f.allow)).rejects.toMatchObject({ code: 'gateway/bad-request' })
+  expect(f.store.readHandoff('original')).toBeUndefined()
+  expect(f.source.agent.followup).not.toHaveBeenCalled()
+  expect(f.create).not.toHaveBeenCalled()
+})
+
+it('does not advance a previous automatic transfer when a reconnected client polls it', async () => {
+  const f = fixture()
+  await f.begin()
+  const saved = f.store.readHandoff('original', f.id)!
+  f.store.writeHandoff({ ...saved, automatic: true })
+  f.source.finish('Summary generated before the upgrade')
+  const reconnected = f.mount()
+  const status = { kind: 'status', id: f.id } as const
+  for (const principal of [undefined, { kind: 'owner' } as const]) {
+    expect(await reconnected.action('original', status, f.allow, principal)).toMatchObject({
+      phase: 'interrupted',
+      allowHistory: false,
+      destinationSessionId: null,
+    })
+  }
+  expect(f.create).not.toHaveBeenCalled()
+  expect(await reconnected.historyFor(saved.requestedDestinationId)).toBeUndefined()
+})
+
 it('recovers one editable draft and delivers only its edited text to the selected destination once', async () => {
   const f = fixture()
   await Promise.all([f.begin(), f.begin()])
@@ -167,6 +195,7 @@ it('recovers one editable draft and delivers only its edited text to the selecte
   )
   const delivered = destination.agent.followup.mock.calls[0]![0]
   expect(delivered.source.kind).toBe('acp-handoff')
+  expect(delivered.source).toMatchObject({ part: 'delivery', automatic: true })
   expect(delivered.content[0]).toMatchObject({ text: expect.stringContaining('reviewed text') })
   expect(JSON.stringify(delivered)).not.toContain('private detail')
   expect(await recovered.historyFor(id)).toEqual({ sourceSessionId: 'original', sourceCwd: '/project', throughSeq: 1 })
@@ -175,6 +204,10 @@ it('recovers one editable draft and delivers only its edited text to the selecte
   expect(f.create).toHaveBeenCalledTimes(1)
   expect(destination.agent.followup).toHaveBeenCalledTimes(1)
   expect(f.defaultSelection).not.toHaveBeenCalled()
+  await destination.agent.model.select({ provider: 'unrelated-provider', model: 'another-model' })
+  expect(await recovered.historyFor(id)).toBeUndefined()
+  await destination.agent.model.select(f.target)
+  expect(await recovered.historyFor(id)).toBeDefined()
   f.profiles.set('acp-other', 'replacement-cli')
   expect(await recovered.historyFor(id)).toBeUndefined()
 })

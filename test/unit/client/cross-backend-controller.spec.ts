@@ -53,7 +53,7 @@ describe('CrossBackendTransactionController', () => {
     expect(resolveCrossBackendLocation('s1', [], undefined)).toBeUndefined()
   })
 
-  it('restores source before create/select/open; official destination select is last default mutation', async () => {
+  it('restores the source before creating, selecting and opening the destination', async () => {
     const order: string[] = []
     const ops = operations(order)
     const result = await new CrossBackendTransactionController().confirm(ticket(), ops)

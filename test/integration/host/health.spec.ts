@@ -524,6 +524,7 @@ describe('AcpRemoteService current public surface', () => {
       'restoreHandoffSource',
       'retryModelSwitchInput',
       'retryOriginal',
+      'selectBlankSessionModel',
       'setAgentSessionOption',
       'setTeamMemberMode',
       'setTeamMemberModel',

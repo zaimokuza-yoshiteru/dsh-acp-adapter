@@ -193,6 +193,7 @@ export function CrossBackendModal({
           Button,
           {
             variant: 'primary',
+            ...(canHandoff && !pending.busy && pending.confirmable ? { 'data-modal-autofocus': '' } : {}),
             disabled: pending.busy || !pending.confirmable,
             onClick: () => {
               void coordinator.confirm(pending.ticket.key, pending.failure?.phase === 'preset-unavailable')

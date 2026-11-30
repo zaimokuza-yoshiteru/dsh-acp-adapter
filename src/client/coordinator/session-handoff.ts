@@ -56,6 +56,9 @@ export class SessionHandoffClient {
     try {
       await this.change(source, command)
     } catch (error) {
+      // begin may have committed before its acknowledgement was lost.
+      await this.refresh(source).catch(() => {})
+      if (this.get(source)?.id === command.id) return
       this.openOnDraft.delete(command.id)
       throw error
     }
@@ -151,8 +154,9 @@ export class SessionHandoffClient {
       const navigation = this.openOnDraft.get(view.id)
       this.openOnDraft.delete(view.id)
       if (navigation && !navigation.aborted) this.openFromSource(view.sourceSessionId, view.destinationSessionId)
+    } else if (view.phase !== 'summarizing') {
+      this.openOnDraft.delete(view.id)
     }
-    if (view.phase === 'cancelled' || view.phase === 'interrupted') this.openOnDraft.delete(view.id)
   }
 
   forget(record: AcpHandoffView | undefined): void {
