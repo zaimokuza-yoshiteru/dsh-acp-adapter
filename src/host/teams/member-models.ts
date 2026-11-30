@@ -1,5 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
-import type { Agent, ModelSelection } from '@deepseek-ai/dsh-agent'
+import type { ModelSelection } from '@deepseek-ai/dsh-agent'
 import type { AcpMemberModelSelection, AcpSidecar } from '../../persistence/sidecar.ts'
 import { modeIntentBindingKey } from '../../persistence/sidecar.ts'
 import type { AcpProfileAdapter } from '../composition/profile-adapter.ts'
@@ -13,6 +13,7 @@ import type {} from '@deepseek-ai/dsh-session-query'
 import { localSubagentIdentity } from '../subagent/tree.ts'
 import { requiresAcpModelSwitchExit } from '../../contract/model-transition.ts'
 import { LlmError } from '@deepseek-ai/dsh-llm'
+import { hasPersistedModelSelection } from './persisted-model-selection.ts'
 
 export interface MemberModelDependencies {
   sidecar: AcpSidecar
@@ -96,17 +97,6 @@ export function createMemberModels(ctx: Context, { sidecar, adapterFor }: Member
       .slice(saved.sessionSeq)
       .every((event) => event.type === 'session/end-seed' && event.data.inherited !== true)
   }
-  const consume = async (agent: Agent, saved: AcpMemberModelSelection) => {
-    // The native append must be durable before the SQLite fallback disappears.
-    if (
-      sessions === undefined ||
-      sessions.get(agent.id) !== agent.session ||
-      !(await sessions.flush(agent.session)) ||
-      !active
-    )
-      return
-    await sidecar.clearMemberModelSelection(agent.id, saved)
-  }
   // Agent creation is awaited before queued input can prepare its first step.
   // Native model ownership restores already-live members on late mount; never
   // retarget an assembling step from system-prompt/assemble or agent/request.
@@ -138,8 +128,18 @@ export function createMemberModels(ctx: Context, { sidecar, adapterFor }: Member
       current?.reasoningEffort !== selected?.reasoningEffort
     )
       return
-    agent.model.select({ provider, model: saved.model })
-    await consume(agent, saved)
+    const selection = { provider, model: saved.model }
+    const before = agent.session.seq
+    agent.model.select(selection)
+    // When select is a no-op, an earlier identical native selection may already be durable.
+    const seq =
+      agent.session.seq > before
+        ? before
+        : agent.session.snapshotEvents().findLast((event) => event.type === 'model/selection')?.seq
+    if (seq === undefined || !owns() || !sessions || !(await sessions.flush(agent.session))) return
+    if ((await hasPersistedModelSelection(ctx, agent, seq, selection)) && owns()) {
+      await sidecar.clearMemberModelSelection(agent.id, saved)
+    }
   })
 
   const facts = async (id: string, provider: string) => {

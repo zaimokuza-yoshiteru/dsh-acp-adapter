@@ -65,8 +65,18 @@ async function harness() {
     sidecar: sidecar as unknown as AcpSidecar,
     adapterFor: () => ({ agentSessionSnapshot: async () => ({ modeWritable: true }) }) as never,
   })
-  const flush = vi.fn(async () => {})
+  let durable = source.snapshotEvents()
+  const flush = vi.fn(async (session: Session) => {
+    durable = session.snapshotEvents()
+  })
   ctx.on('session/flush', flush)
+  ctx.provide('sessionPersistence', {
+    open: async () => ({
+      header: source.header,
+      read: async (seq: number, count: number) => ({ events: durable.slice(seq, seq + count) }),
+      async [Symbol.asyncDispose]() {},
+    }),
+  })
   const restore = (seed = source.snapshotEvents()) => {
     const restored = Session.create(source.id, seed, source.header)
     const beforePublication = restored.seq
@@ -151,6 +161,19 @@ describe('native teammate model restoration', () => {
     expect(restored.model.current()?.model).toBe('model-b')
     expect(h.flush).toHaveBeenCalledOnce()
     expect(h.saved).toBeUndefined()
+  })
+
+  it('keeps the RC.5 choice when a flush listener returns before the selection is durable', async () => {
+    const h = await harness()
+    h.sourceModel.select(h.route)
+    const intent = h.intent('model-b', h.source.seq)
+    h.saved = intent
+    const restored = h.restore()
+    h.flush.mockImplementationOnce(async () => {})
+    await restored.announce()
+    expect(restored.model.current()?.model).toBe('model-b')
+    expect(h.saved).toEqual(intent)
+    expect(h.sidecar.clearMemberModelSelection).not.toHaveBeenCalled()
   })
 
   it('rejects an obsolete exact cut after a native A to B to A sequence', async () => {
