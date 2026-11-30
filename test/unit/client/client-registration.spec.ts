@@ -93,12 +93,12 @@ describe('client contribution', () => {
         subscribe: () => () => {},
         entriesOfSlot: () => [],
         entries: () => [],
-        inject: (name: string, factory: () => unknown) => {
-          const entry = factory()
+        inject: (_name: string, factory: () => unknown) => factory(),
+        register: (entry: { name: string }) => {
           injections.push(entry)
-          slotEntries.set(name, [...(slotEntries.get(name) ?? []), entry])
+          slotEntries.set(entry.name, [...(slotEntries.get(entry.name) ?? []), entry])
+          return () => {}
         },
-        register: (value: unknown) => value,
         registerFactory: () => () => {},
       },
       get: (name: string) =>
