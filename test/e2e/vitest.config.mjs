@@ -20,6 +20,8 @@ export default {
     alias: {
       '#host-scaffold': resolve(host, 'apps/web/tests/scaffold.ts'),
       '#host-support': resolve(host, 'apps/web/tests/support.ts'),
+      // jsdom runs in Node; the published /client entry registers with the browser Loader.
+      '@deepseek-ai/dsh-client-ui-slots/client': resolve(host, 'packages/client/ui-slots/src/client/index.ts'),
       // The source scaffold imports include directly; its web workspace may only
       // receive it transitively. Resolve the pinned Host's actual installation.
       '@deepseek-ai/cordis-plugin-include': requirePublishedHost.resolve('@deepseek-ai/cordis-plugin-include'),
