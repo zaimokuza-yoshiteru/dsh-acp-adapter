@@ -82,6 +82,7 @@ const PINNED_REMOTE_METHODS: readonly string[] = [
   'restoreHandoffSource',
   'retryOriginal',
   'retryModelSwitchInput',
+  'selectBlankSessionModel',
   'setAgentSessionOption',
   'setTeamMemberMode',
   'setTeamMemberModel',

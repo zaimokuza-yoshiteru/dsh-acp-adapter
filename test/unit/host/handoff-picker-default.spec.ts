@@ -28,8 +28,8 @@ function fixture() {
       setDefault(previous)
     }),
   }
-  function open(id: string, selected: AcpHandoffTarget) {
-    const session = { id, header: {}, requestHeader: () => ({ config: source }) }
+  function open(id: string, selected: AcpHandoffTarget, blank = false) {
+    const session = { id, header: {}, requestHeader: () => (blank ? undefined : { config: source }) }
     let selection = selected
     const model = {
       current: () => selection,
@@ -38,13 +38,30 @@ function fixture() {
         notify('session/event', session, { type: 'model/selection', data: next })
       },
     }
-    return { session, model }
+    return {
+      id,
+      session,
+      model,
+      status: 'idle',
+      events: [] as { type: string }[],
+      inbox: { nextTurn: [] as string[], nextStep: [] as string[] },
+      runMaintenance: (task: (signal: AbortSignal) => Promise<void>) => task(new AbortController().signal),
+    }
   }
   const first = open('source-session', target)
-  const agents = new Map([[first.session.id, first]])
+  const blank = open('blank-session', initial, true)
+  const agents = new Map([first, blank].map((a) => [a.id, a]))
   const services = {
     settings,
-    llm: { listModels: () => [{ id: source.model }], resolveCallConfig: async () => source },
+    llm: {
+      listModels: () => [{ id: source.model }, { id: target.model }],
+      resolveCallConfig: vi.fn(async () => source),
+    },
+    sessions: { get: (id: string) => agents.get(id)?.session, flush: vi.fn(async () => {}) },
+    sessionController: { resolveAgent: (id: string) => ({ agent: agents.get(id) }) },
+    sessionQuery: {
+      observeSession: (id: string) => ({ events: agents.get(id)!.events, [Symbol.dispose]() {} }),
+    },
     agents: { get: (id: string) => agents.get(id) },
     configEditor: { entries: () => [{ options: { name: '@deepseek-ai/dsh-agent-default-model', id: 'default' } }] },
   }
@@ -56,6 +73,9 @@ function fixture() {
   first.model.select(target)
   return {
     setDefault,
+    blank,
+    services,
+    selectBlank: (authorize = () => {}) => owner.selectBlank(blank.id, target, authorize),
     read: () => value,
     settings,
     notify,
@@ -132,3 +152,41 @@ it('restores a shared target once when two windows picked the same model', async
   expect(f.read()).toEqual(initial)
   expect(f.settings.replace).toHaveBeenCalledTimes(1)
 })
+
+it('selects only the blank session and preserves the pending preference restore in another window', async () => {
+  const f = fixture()
+  await f.selectBlank()
+  expect(f.blank.model.current()).toEqual(target)
+  expect(f.services.sessions.flush).toHaveBeenCalledExactlyOnceWith(f.blank.session)
+  expect(f.read()).toEqual(initial)
+  expect(f.settings.replace).not.toHaveBeenCalled()
+  // The provisional stock picker write from the source arrives after the independent destination was selected.
+  f.setDefault(target)
+  await f.restore()
+  expect(f.read()).toEqual(initial)
+  expect(f.blank.model.current()).toEqual(target)
+  expect(f.settings.replace).toHaveBeenCalledOnce()
+})
+
+it.each(['started', 'queued', 'revoked'] as const)(
+  'rejects blank-session selection when the target becomes %s during model validation',
+  async (change) => {
+    const f = fixture()
+    let authorized = true
+    f.services.llm.resolveCallConfig.mockImplementationOnce(async () => {
+      if (change === 'started') f.blank.events.push({ type: 'turn/start' })
+      else if (change === 'queued') f.blank.inbox.nextTurn.push('pending-message')
+      else authorized = false
+      return source
+    })
+    const denied = new Error('Model selection permission was revoked')
+    const update = f.selectBlank(() => {
+      if (!authorized) throw denied
+    })
+    if (change === 'revoked') await expect(update).rejects.toBe(denied)
+    else await expect(update).rejects.toMatchObject({ code: 'session/agent-busy' })
+    expect(f.blank.model.current()).toEqual(initial)
+    expect(f.services.sessions.flush).not.toHaveBeenCalled()
+    expect(f.settings.replace).not.toHaveBeenCalled()
+  },
+)

@@ -549,6 +549,7 @@ export async function installInstalledProfileRegistry(
     ctx.effect(() => () => retryLifetime.abort())
     new AcpRemoteService(ctx, {
       createdSessions: (source) => sidecar.independentSessions?.list(source) ?? [],
+      selectBlankSessionModel: (id, target, authorize) => pickerDefault.selectBlank(id, target, authorize),
       restoreHandoffSource: (id, source, target, authorize) => pickerDefault.restore(id, source, target, authorize),
       handoff: (sessionId, command, authorize, principal) =>
         handoffService.action(sessionId, command, authorize, principal),

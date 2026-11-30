@@ -299,6 +299,7 @@ export interface AcpAgentSessionControlLike {
 
 export interface AcpRemoteServiceDeps {
   createdSessions?: (source: string) => readonly AcpCreatedAgentSession[]
+  selectBlankSessionModel?: (id: string, target: AcpHandoffTarget, authorize: () => void) => Promise<void>
   restoreHandoffSource?: (
     id: string,
     source: AcpHandoffTarget,
@@ -530,6 +531,7 @@ function firstLine(text: string): string | null {
 interface ResolvedDeps {
   readonly nativeForkScope: AcpRemoteServiceDeps['nativeForkScope']
   readonly handoff: AcpRemoteServiceDeps['handoff']
+  readonly selectBlankSessionModel: AcpRemoteServiceDeps['selectBlankSessionModel']
   readonly restoreHandoffSource: AcpRemoteServiceDeps['restoreHandoffSource']
   readonly nativeFork: AcpRemoteServiceDeps['nativeFork']
   readonly retryModelSwitchInput: AcpRemoteServiceDeps['retryModelSwitchInput']
@@ -597,6 +599,7 @@ export class AcpRemoteService extends TypertRemoteService {
     this.resolved = {
       nativeForkScope: deps.nativeForkScope,
       handoff: deps.handoff,
+      selectBlankSessionModel: deps.selectBlankSessionModel,
       restoreHandoffSource: deps.restoreHandoffSource,
       nativeFork: deps.nativeFork,
       retryModelSwitchInput: deps.retryModelSwitchInput,
@@ -662,6 +665,21 @@ export class AcpRemoteService extends TypertRemoteService {
     authorize(sessionId)
     if (!this.resolved.handoff) throw acpRemoteFailure('config', 'Session handoff is unavailable.')
     return this.resolved.handoff(sessionId, command, authorize, principal)
+  }
+
+  /** Apply a model only to the independent blank session selected by the user. */
+  @Remote({ resources: { session: (id) => SessionId(id) } })
+  async selectBlankSessionModel(id: string, target: AcpHandoffTarget): Promise<void> {
+    validateActivitySessionId(id)
+    const principal = principalOf(this.ctx.invocation)
+    const authorize = () => {
+      if (!this.sessionActionAllowed(id, principal, 'session/selectModel'))
+        throw acpRemoteFailure('user-rejected', 'Selecting the destination model requires access to the session.')
+    }
+    authorize()
+    if (!this.resolved.selectBlankSessionModel)
+      throw acpRemoteFailure('config', 'Session model selection is unavailable.')
+    await this.resolved.selectBlankSessionModel(id, target, authorize)
   }
 
   /** Restore the session after a provisional native cross-provider choice. */

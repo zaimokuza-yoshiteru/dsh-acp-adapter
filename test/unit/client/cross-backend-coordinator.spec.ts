@@ -91,6 +91,7 @@ function fixture(
   )
   const remote = {
     dshAcp: {
+      selectBlankSessionModel: vi.fn((sessionId: string, target: Selection) => select({ sessionId, ...target })),
       restoreHandoffSource: vi.fn((sessionId: string, source: { provider: string; model: string }) =>
         select({ sessionId, ...source }),
       ),
@@ -263,7 +264,8 @@ describe('cross-backend coordinator', () => {
       expect(f.select).not.toHaveBeenCalled()
       await f.coordinator[action]()
       if (action === 'confirm') {
-        expect(f.select).toHaveBeenCalledExactlyOnceWith({ sessionId: 'destination', ...next })
+        expect(f.remote.dshAcp.selectBlankSessionModel).toHaveBeenCalledExactlyOnceWith('destination', next)
+        expect(f.remote.session.selectModel).not.toHaveBeenCalled()
         expect(f.sessions.open).toHaveBeenCalledOnce()
       } else {
         expect(f.sessions.create).not.toHaveBeenCalled()

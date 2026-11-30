@@ -721,7 +721,8 @@ export class CrossBackendCoordinator {
       selectDestination: async (sessionId: string, selection: CrossBackendModelSelection) => {
         if (!(await this.verifyTicket(ticket.key))) return withdrawn
         try {
-          const result = await remote.session.selectModel({ sessionId: sessionId as SessionId, ...selection })
+          // This choice belongs only to the new conversation. RC.5's picker RPC also saves the profile default.
+          const result = await remote.dshAcp.selectBlankSessionModel(sessionId, selection)
           if (!result.ok && result.error.code === 'session/model-unavailable' && current()) {
             const catalog = await remote.session.modelCatalog().catch(() => undefined)
             if (
