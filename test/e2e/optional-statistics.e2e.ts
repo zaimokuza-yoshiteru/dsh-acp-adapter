@@ -10,13 +10,14 @@ import { launchAdapterWorld, root } from './scaffold.ts'
 import { required } from './required.ts'
 import type { ObservedEvent } from './types.ts'
 
-async function openView(page: Page, name: string): Promise<void> {
+async function openView(page: Page, name: string, from: 'tab' | 'menu' = 'tab'): Promise<void> {
   const tab = page.getByRole('tab', { name, exact: true })
-  if (await tab.isVisible()) await tab.click()
-  else {
+  if (from === 'menu') {
+    // The host renders all tabs until its first ResizeObserver delivery.
+    await tab.waitFor({ state: 'hidden' })
     await page.getByRole('button', { name: 'More conversation views', exact: true }).click()
     await page.getByRole('menuitem', { name, exact: true }).click()
-  }
+  } else await tab.click()
 }
 
 /** These native column headers bind assertions to meaning instead of CSS classes. */
@@ -136,10 +137,11 @@ it('mounts official Statistics across reload, hot toggles and narrow view naviga
 
     for (const width of [1680, 390]) {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 })
+      const from = width === 390 ? 'menu' : 'tab'
       for (const preference of ['light', 'dark']) {
         await host.ctx.settings.replace('ui-theme', { preference })
         await expect.poll(() => activePage.evaluate(() => document.documentElement.style.colorScheme)).toBe(preference)
-        await openView(page, 'Statistics')
+        await openView(page, 'Statistics', from)
         await assertTurns(2)
         // These checks cover the native container and navigation, not table
         // legibility. The screenshots retain the native table layout for inspection.
@@ -150,14 +152,14 @@ it('mounts official Statistics across reload, hot toggles and narrow view naviga
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1)
         await page.screenshot({ path: join(evidence, `stats-${width}-${preference}.png`), animations: 'disabled' })
       }
-      await openView(page, 'ACP Diagnostics')
+      await openView(page, 'ACP Diagnostics', from)
       await page.getByRole('region', { name: 'ACP Diagnostics', exact: true }).waitFor()
-      await openView(page, 'Statistics')
+      await openView(page, 'Statistics', from)
       await assertTurns(2)
     }
     await page.reload()
     await page.locator('[data-conversation-session]:visible').first().waitFor()
-    await openView(page, 'Statistics')
+    await openView(page, 'Statistics', 'menu')
     await assertTurns(2)
     // Host context messages also use user/message. Only these two human
     // submissions may be dispatched; view changes must not send another one.
