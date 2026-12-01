@@ -3,6 +3,8 @@ import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import english from '../../locale/en.json' with { type: 'json' }
 import chinese from '../../locale/zh.json' with { type: 'json' }
+import { en, zh } from '../../src/client/ui/locales.ts'
+import { supportsLocalApprovalReview } from '../../src/contract/approval-review.ts'
 import type { AcpRemoteService } from '../../src/remote/service.js'
 import type { Page } from 'playwright'
 import { launchBrowser, newEnglishPage } from './browser.ts'
@@ -83,12 +85,17 @@ it('hosts ACP configuration on the native bundle detail page', async () => {
     const approval = panel.getByRole('switch', { name: 'AI approval', exact: true })
     await approval.waitFor()
     expect(await approval.getAttribute('aria-checked')).toBe('false')
+    expect(await approval.isDisabled()).toBe(true)
+    const supportsReview = supportsLocalApprovalReview(process.platform)
+    await panel.getByText(supportsReview ? en.reviewCatalogEmpty : en.aiApprovalUnavailable, { exact: true }).waitFor()
     expect(await panel.getByRole('switch').count()).toBe(1)
     expect(await panel.getByRole('button', { name: 'Default DSH tool approval', exact: true }).count()).toBe(0)
+    await host.ctx.settings.mutate('dsh-acp-adapter', [{ op: 'set', path: ['aiApproval'], value: true }])
+    await expect.poll(() => approval.getAttribute('aria-checked')).toBe('true')
     await approval.click()
     await expect
       .poll(() => host.ctx.settings.describe().find((row) => row.ns === 'dsh-acp-adapter')?.value)
-      .toMatchObject({ aiApproval: true })
+      .toMatchObject({ aiApproval: false })
     await page.screenshot({ path: join(evidence, 'light.png'), fullPage: true, animations: 'disabled' })
 
     const card = panel.locator('[data-dsh-acp-agent="devin"]')
@@ -186,6 +193,10 @@ it('hosts ACP configuration on the native bundle detail page', async () => {
     const aiApproval = chinesePanel.getByRole('switch', { name: 'AI 审批', exact: true })
     await aiApproval.waitFor()
     expect(await aiApproval.getAttribute('aria-checked')).toBe('false')
+    expect(await aiApproval.isDisabled()).toBe(true)
+    await chinesePanel
+      .getByText(supportsReview ? zh.reviewCatalogEmpty : zh.aiApprovalUnavailable, { exact: true })
+      .waitFor()
     expect(await chinesePanel.getByRole('switch').count()).toBe(1)
     await chineseDetail.locator('p').getByText(chinese.meta.description, { exact: true }).waitFor()
     expect(await chineseDetail.locator('img').first().getAttribute('src')).toBe(iconSource)
