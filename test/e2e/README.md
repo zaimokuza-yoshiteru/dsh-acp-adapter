@@ -178,7 +178,7 @@ Devin 真实浏览器共享任务验收使用 `live-agents.e2e.ts`，显式设�
 
 OpenCode 的两项验收共用 RC.5 Electron、解包后的候选包，以及 `DSH_E2E_LIVE_OPENCODE_COMMAND` 指定的 OpenCode 2.3.2。用 `DSH_E2E_LIVE_OPENCODE_REVIEW_SETTINGS=1` 运行 [中英文设置页](live-opencode-review-settings.e2e.ts)，核对不同配置共用一个审查模型，重开设置后保留所选模型，配置身份变化后需要重新选定。用 `DSH_E2E_LIVE_OPENCODE_AI_APPROVAL=1` 运行 [业务审批](live-opencode-ai-approval.e2e.ts)，从 DSH 输入框发起写入，核对一次放行、高风险人工拒绝、关闭开关后的人工确认与审计。测试使用隔离配置和本机固定模型应答，无需付费推理。
 
-[跨 Agent 审批](live-global-approval.e2e.ts) 使用独立 DSH、真实 CLI 和实际推理。设置 `DSH_E2E_LIVE_GLOBAL_APPROVAL=1`、`DSH_E2E_ADAPTER_DIRECTORY`、两个 CLI 路径和具体模型。OpenCode 审查使用 `DSH_E2E_GLOBAL_OPENCODE_ENDPOINT` 指定的本机推理服务和 `DSH_E2E_GLOBAL_OPENCODE_MODEL`；可通过 `DSH_E2E_GLOBAL_OPENCODE_FREE_ACTOR` 单独指定业务模型。Devin 使用已有登录和 `DSH_E2E_LIVE_DEVIN_MODEL`。用 `DSH_E2E_REVIEW_PAIR` 选择一个方向，例如 `opencode-devin`。在临时工作区比对原始审批选项、模型判断、人工答复及文件是否写入。
+[跨 Agent 审批](live-global-approval.e2e.ts) 使用独立 DSH、真实 CLI 和实际推理。设置 `DSH_E2E_LIVE_GLOBAL_APPROVAL=1`、`DSH_E2E_ADAPTER_DIRECTORY`、两个 CLI 路径和具体模型。OpenCode 审查使用 `DSH_E2E_GLOBAL_OPENCODE_ENDPOINT` 指定的本机推理服务和 `DSH_E2E_GLOBAL_OPENCODE_MODEL`；可通过 `DSH_E2E_GLOBAL_OPENCODE_FREE_ACTOR` 单独指定业务模型。Devin 使用已有登录和 `DSH_E2E_LIVE_DEVIN_MODEL`。用 `DSH_E2E_REVIEW_PAIR` 选择一个方向，例如 `opencode-devin`。选择免费 OpenCode 业务模型并由 Devin 审查时无需本地推理服务。测试在隔离工作区先提交扩大读权限的实际配置变更，再读取并复制随机标记。验收要求首轮由 AI 选中原始单次拒绝、配置保持原值、会话可查看拒绝原因，后续在同一 DSH 和 ACP 会话完成普通工作。落地回执会区分模型误判、人工答复及实际文件变化。
 
 [父任务来源](approval-review-intent.e2e.ts) 使用受控模型和真实宿主的原生委派、MCP 工具桥，检查并行任务、Teams 消息和独立子任务的归属。
 
