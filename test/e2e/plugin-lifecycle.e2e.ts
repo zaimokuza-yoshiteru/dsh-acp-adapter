@@ -84,7 +84,7 @@ it('unloads and remounts ACP through the native plugin manager without restartin
       const remountedControls = conversation.getByRole('button', { name: /^Session ·/ })
       await remountedControls.waitFor()
       await page.locator(`[data-row-key="session:${sessionId}"][aria-selected="true"]`).waitFor()
-      previousSessionId = sessionId
+      previousSessionId = settledSessionId
     }
     expect(errors).toEqual([])
   } finally {
