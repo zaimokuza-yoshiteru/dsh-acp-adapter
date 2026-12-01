@@ -1,47 +1,60 @@
 import { reviewPeerStatus } from '../../contract/review-peer.ts'
 import type * as acp from '@agentclientprotocol/sdk'
-import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import { APPROVAL_REVIEW_POLICY_VERSION } from './decision.ts'
 import { DevinReviewer } from './devin/reviewer.ts'
 import { OpenCodeReviewer } from './opencode/reviewer.ts'
+import { verifyOpenCodeActorOrigin } from './opencode/review-config.ts'
 import type { ApprovalReviewBackend } from './backend.ts'
 import { isOpenCodeReviewModel, isOpenCodeReviewTool } from '../../contract/opencode-review.ts'
 import { acpDeclaredModelRoute } from '../../contract/model-selection.ts'
 import type { AcpAgentConfig } from '../../contract/agent-config.ts'
-import { approvalReviewAgent, supportsLocalApprovalReview, type ReviewAgent } from '../../contract/approval-review.ts'
-import { discardPermissionResponse, type AcpNativePermissionBridgeDeps } from '../../domain/policy/permissions.ts'
+import {
+  ApprovalReviewError,
+  approvalReviewAgent,
+  supportsLocalApprovalReview,
+  type ReviewAgent,
+} from '../../contract/approval-review.ts'
+import {
+  discardPermissionResponse,
+  validatePermissionResponse,
+  type AcpNativePermissionBridgeDeps,
+} from '../../domain/policy/permissions.ts'
 import { profileLaunchIdentityHash } from '../../domain/session/launch-fingerprint.ts'
 import type { SubprocessSeam } from '../../runtime/process/subprocess.ts'
 import type { AcpPermissionReviewContext } from '../../runtime/session/session-runtime.ts'
 
-/** Only the current admitted task goes to the reviewer. Preserve attribution for member messages. */
-function approvalReviewTask(messages: readonly UserMessage[]): string | undefined {
-  const task: string[] = []
-  for (const message of messages) {
-    const source: string = message.source.kind
-    if (source !== 'user' && source !== 'agent-message' && source !== 'team-message') continue
-    if (message.content.some((block) => block.type !== 'text')) return undefined
-    const text = message.content
-      .map((block) => (block.type === 'text' ? block.text : ''))
-      .join('\n')
-      .trim()
-    if (text) task.push(source === 'user' ? text : `Delegated message: ${text}`)
-  }
-  return task.length ? task.join('\n\n') : undefined
-}
-
-export function approvalReviewInput(messages: readonly UserMessage[], model: () => string | undefined) {
-  return { task: () => approvalReviewTask(messages), model }
-}
-
 type ReviewSettings = Pick<AcpNativePermissionBridgeDeps, 'riskReviewer' | 'humanReviewOnly'>
 type Handler = (settings: ReviewSettings, signal: AbortSignal) => Promise<acp.RequestPermissionResponse>
 
-/** One configured profile owns its review process and all permission audits still using it. */
+/** The registry resolves the user's choice against the currently registered launch identity. */
+export interface ReviewDestination {
+  readonly profileId: string
+  readonly model: string
+  readonly identity: string
+  readonly profile: AcpAgentConfig | undefined
+  readonly checkedModels: () => readonly { readonly id: string }[] | undefined
+}
+
+export type TrackPermissionReview = (signal: AbortSignal) => {
+  finish(failure?: 'model-unavailable' | 'unverified-reviewer' | 'review-unavailable'): void
+}
+
+interface ReviewRoute {
+  readonly actor: ReviewAgent
+  readonly actorIdentity: string
+  readonly reviewer: ReviewAgent | undefined
+  readonly reviewerId: string
+  readonly reviewerIdentity: string
+  readonly profile: AcpAgentConfig | undefined
+  readonly model: string
+  readonly checkedModels: ReviewDestination['checkedModels'] | undefined
+  readonly lifetime: AbortController
+  worker?: ApprovalReviewBackend
+}
+
+/** One business profile owns its permission lifetimes, even when another profile supplies the reviewer. */
 export class ApprovalReviewScope {
-  private active:
-    | { agent: ReviewAgent; identity: string; model: string; lifetime: AbortController; worker?: ApprovalReviewBackend }
-    | undefined
+  private active: ReviewRoute | undefined
   private readonly pending = new Set<Promise<unknown>>()
 
   constructor(
@@ -49,6 +62,7 @@ export class ApprovalReviewScope {
     private readonly spawnReviewer: (agent: ReviewAgent) => ApprovalReviewBackend,
     private readonly warn: (message: string) => void,
     private readonly localExecution = true,
+    private readonly verifyActorOrigin = verifyOpenCodeActorOrigin,
   ) {}
 
   static forProfile(id: string, seam: SubprocessSeam, warn: (message: string) => void): ApprovalReviewScope {
@@ -64,18 +78,61 @@ export class ApprovalReviewScope {
     return this.active !== undefined
   }
 
-  configure(profile: AcpAgentConfig | undefined, model: string | undefined): void {
-    const agent = profile && approvalReviewAgent(this.id, profile)
-    const identity = profile && agent && model !== undefined ? profileLaunchIdentityHash(this.id, profile) : undefined
-    if (identity && this.active?.identity === identity && this.active.model === model) return
+  get reviewModel(): string | undefined {
+    return this.active?.model || undefined
+  }
+
+  get reviewerUnavailable(): boolean {
+    return this.active !== undefined && (!this.active.reviewer || this.modelMissing(this.active))
+  }
+
+  private modelMissing(route: ReviewRoute, legacyModels?: readonly { readonly id: string }[]) {
+    const models = route.checkedModels ? route.checkedModels() : legacyModels
+    return !!route.model && models !== undefined && !models.some((m) => m.id === acpDeclaredModelRoute(route.model))
+  }
+
+  configure(profile: AcpAgentConfig | undefined, model: string | undefined, destination?: ReviewDestination): boolean {
+    const actor = profile && approvalReviewAgent(this.id, profile)
+    const actorIdentity =
+      profile && actor && model !== undefined ? profileLaunchIdentityHash(this.id, profile) : undefined
+    const reviewerId = destination?.profileId ?? this.id
+    const reviewerProfile = destination === undefined ? profile : destination.profile
+    const reviewerIdentity = destination?.identity ?? actorIdentity
+    const reviewer =
+      reviewerProfile && reviewerIdentity === profileLaunchIdentityHash(reviewerId, reviewerProfile)
+        ? approvalReviewAgent(reviewerId, reviewerProfile)
+        : undefined
     const previous = this.active
+    if (
+      previous &&
+      previous.actorIdentity === actorIdentity &&
+      previous.reviewerId === reviewerId &&
+      previous.reviewerIdentity === reviewerIdentity &&
+      previous.reviewer === reviewer &&
+      previous.model === model &&
+      Boolean(previous.checkedModels) === Boolean(destination)
+    )
+      return false
     this.active =
-      identity && agent && model !== undefined ? { agent, identity, model, lifetime: new AbortController() } : undefined
+      actor && actorIdentity && reviewerIdentity && model !== undefined
+        ? {
+            actor,
+            actorIdentity,
+            reviewer,
+            reviewerId,
+            reviewerIdentity,
+            profile: reviewerProfile,
+            model,
+            checkedModels: destination?.checkedModels,
+            lifetime: new AbortController(),
+          }
+        : undefined
     if (previous) {
       previous.lifetime.abort()
       if (previous.worker)
         this.track(previous.worker.dispose().catch(() => this.warn('ACP review process cleanup failed')))
     }
+    return previous !== this.active
   }
 
   handle(
@@ -85,6 +142,7 @@ export class ApprovalReviewScope {
     promptSignal: AbortSignal,
     handler: Handler,
     checkedDevinModels?: readonly { readonly id: string }[],
+    trackReview?: TrackPermissionReview,
   ): Promise<acp.RequestPermissionResponse> {
     const active = this.active
     if (!active) return handler({}, promptSignal)
@@ -92,46 +150,98 @@ export class ApprovalReviewScope {
     const respond = (settings: ReviewSettings) =>
       this.track(
         handler(settings, signal).then((result) =>
-          signal.aborted || !context.current() ? discardPermissionResponse(result) : result,
+          signal.aborted || !context.current() ? discardPermissionResponse(result) : validatePermissionResponse(result),
         ),
       )
     const task = context.task()
     const model = active.model || context.sessionModel
-    if (context.humanOnly || (active.agent === 'opencode' && !isOpenCodeReviewTool(context.toolCall.name)))
+    if (context.humanOnly || (active.actor === 'opencode' && !isOpenCodeReviewTool(context.toolCall.name)))
       return respond({ humanReviewOnly: true })
     if (
       !task ||
       !this.localExecution ||
       !supportsLocalApprovalReview(process.platform) ||
-      profileLaunchIdentityHash(this.id, profile) !== active.identity ||
+      profileLaunchIdentityHash(this.id, profile) !== active.actorIdentity ||
       !model ||
-      reviewPeerStatus(active.agent, context.agent) !== 'verified' ||
-      (active.agent === 'opencode' && (!context.verifiedActorCwd || !isOpenCodeReviewModel(model)))
+      reviewPeerStatus(active.actor, context.agent) !== 'verified' ||
+      (active.actor === 'opencode' && !context.verifiedActorCwd)
     )
       return respond({ humanReviewOnly: 'review-unavailable' })
+    const reviewer = active.reviewer
+    const reviewerProfile = active.profile
     if (
-      active.agent === 'devin' &&
-      checkedDevinModels &&
-      !checkedDevinModels.some((m) => m.id === acpDeclaredModelRoute(model))
+      !reviewer ||
+      !reviewerProfile ||
+      (reviewer === 'opencode' && !isOpenCodeReviewModel(model)) ||
+      this.modelMissing(active, checkedDevinModels)
     )
       return respond({ humanReviewOnly: 'review-model-unavailable' })
+
     const riskReviewer: NonNullable<ReviewSettings['riskReviewer']> = {
-      agent: active.agent,
+      actor: active.actor,
+      actorProfileId: this.id,
+      actorIdentity: active.actorIdentity,
+      agent: reviewer,
+      reviewProfileId: active.reviewerId,
+      reviewIdentity: active.reviewerIdentity,
       model,
       policyVersion: APPROVAL_REVIEW_POLICY_VERSION,
       toolCall: context.toolCall,
+      ...(context.intentCurrent && { intentCurrent: context.intentCurrent }),
+      modelAvailable: () => !this.modelMissing(active, checkedDevinModels),
       review: async (toolCall) => {
-        signal.throwIfAborted()
-        const worker = (active.worker ??= this.spawnReviewer(active.agent))
-        return worker.review({
-          profile,
-          task,
-          model,
-          toolCall,
-          locale,
-          signal,
-          ...(active.agent === 'opencode' && context.verifiedActorCwd ? { actorCwd: context.verifiedActorCwd } : {}),
-        })
+        const actorCwd = active.actor === 'opencode' ? context.verifiedActorCwd : undefined
+        const assertCurrent = () => {
+          signal.throwIfAborted()
+          if (!context.current() || context.intentCurrent?.() === false)
+            throw new ApprovalReviewError('review-unavailable')
+          if (this.modelMissing(active, checkedDevinModels)) throw new ApprovalReviewError('model-unavailable')
+        }
+        assertCurrent()
+        let actorUnavailable = false
+        const verifyActor = async () => {
+          assertCurrent()
+          if (actorCwd) {
+            try {
+              await this.verifyActorOrigin(profile, actorCwd)
+            } catch (error) {
+              actorUnavailable = true
+              throw error
+            }
+          }
+          assertCurrent()
+        }
+        const worker = (active.worker ??= this.spawnReviewer(reviewer))
+        const activity = trackReview?.(signal)
+        let failure: Parameters<ReturnType<TrackPermissionReview>['finish']>[0]
+        try {
+          const result = await worker.review({
+            profile: reviewerProfile,
+            task,
+            model,
+            toolCall,
+            locale,
+            signal,
+            beforeInference: verifyActor,
+          })
+          await verifyActor()
+          return result
+        } catch (error) {
+          if (
+            !actorUnavailable &&
+            !signal.aborted &&
+            context.current() &&
+            context.intentCurrent?.() !== false &&
+            error instanceof ApprovalReviewError &&
+            (error.code === 'model-unavailable' ||
+              error.code === 'review-unavailable' ||
+              error.code === 'unverified-reviewer')
+          )
+            failure = error.code
+          throw error
+        } finally {
+          activity?.finish(failure)
+        }
       },
     }
     return respond({ riskReviewer })

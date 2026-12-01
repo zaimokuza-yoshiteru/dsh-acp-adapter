@@ -24,7 +24,11 @@ import type { AcpSessionNotification, AcpTerminalHandlers } from '../../protocol
 import { waitWithin } from '../process/timeout.ts'
 import { AcpHostSettlementError } from './mcp-lease.ts'
 import type { AcpMcpLease } from './mcp-lease.ts'
-import { discardPermissionResponse, type AcpPermissionFeedback } from '../../domain/policy/permissions.ts'
+import {
+  discardPermissionResponse,
+  validatePermissionResponse,
+  type AcpPermissionFeedback,
+} from '../../domain/policy/permissions.ts'
 import type { AcpPermissionCheck } from '../../domain/policy/permission-check.ts'
 import type { LiveDiagnosticTrace } from '../../contract/live-diagnostic-trace.ts'
 import { AcpClientError } from '../../protocol/v1/errors.ts'
@@ -193,6 +197,8 @@ export interface AcpSessionRuntimeOptions {
   readonly onProcessWarn?: (message: string) => void
   /** Best-effort notification when a terminal ACP response is waiting on Host settlement. */
   readonly onHostSettlementChanged?: () => void
+  /** Invalidate the session's live capabilities if its negotiated peer disconnects while idle. */
+  readonly onPeerDisconnected?: () => void
   /** Reopen a confirmed-cancelled native session before its next bound prompt. */
   readonly refreshSessionAfterCancelledPrompt?: (agentName: string | undefined) => boolean
   /** Grace period after `session/cancel` before the Agent process is closed. */
@@ -260,13 +266,18 @@ export interface AcpPermissionReviewContext {
   readonly verifiedActorCwd?: string | undefined
   readonly sessionModel?: string | undefined
   readonly humanOnly: boolean
+  /** Parent evidence may change independently while the original permission card stays live. */
+  readonly intentCurrent?: () => boolean
   readonly current: () => boolean
 }
 
 /** Options for one `prompt()` call. */
 export interface AcpPromptOptions {
   /** Identity changes when the Host admits new steering input in the same ACP prompt. */
-  readonly reviewInput?: () => Pick<AcpPermissionReviewContext, 'task'> & { model?: () => string | undefined }
+  readonly reviewInput?: () => Pick<AcpPermissionReviewContext, 'task'> & {
+    model?: () => string | undefined
+    capture?: () => Pick<AcpPermissionReviewContext, 'task' | 'current'> | undefined
+  }
   /** Recheck the admitted input after local Host work has drained and immediately before SDK dispatch. */
   readonly beforeDispatch?: () => void
   /** Host execution lifetime, distinct from directory/input handoff cancellation. */
@@ -580,6 +591,11 @@ export class AcpSessionRuntime {
   }
   get agentInfo(): acp.Implementation | null | undefined {
     return (this.connection ?? this.agentTurnFailure?.turn.connection)?.agentInfo
+  }
+  get approvalReviewConnection() {
+    const connection = this.connection
+    if (!this.sessionId || !connection?.isTransportAvailable || this.connectionAbort?.signal.aborted) return undefined
+    return { peer: connection.agentInfo, originVerified: this.verifiedReviewConnection === connection }
   }
   get protocolVersion(): number | undefined {
     return (this.connection ?? this.agentTurnFailure?.turn.connection)?.protocolVersion
@@ -1718,6 +1734,15 @@ export class AcpSessionRuntime {
       this.connection = connection
       this.verifiedReviewConnection = verifiedOrigin ? connection : undefined
       this.connectionAbort = connectionAbort
+      if (this.options.onPeerDisconnected) {
+        void connection.failed
+          .catch(() => {
+            if (this.connection === connection) this.options.onPeerDisconnected?.()
+          })
+          .catch(() =>
+            processWarningReporter(this.options.onProcessWarn)('Failed to notify session controls of disconnect'),
+          )
+      }
     } catch (error) {
       await connection.close().catch(() => undefined)
       await this.mcpLease?.close().catch(() => undefined)
@@ -2341,6 +2366,7 @@ export class AcpSessionRuntime {
         ? AbortSignal.any(inspectionSignal === undefined ? [lease.signal] : [inspectionSignal, lease.signal])
         : inspectionSignal
     const sessionModel = input?.model?.()
+    const intent = input?.capture?.()
     let denial: AcpPermissionFeedback | undefined
     const pending = handler(
       { ...request, toolCall: lease?.presentTool?.(request.toolCall) ?? request.toolCall },
@@ -2349,7 +2375,8 @@ export class AcpSessionRuntime {
         denial = feedback
       },
       input && {
-        task: input.task,
+        task: intent?.task ?? input.task,
+        ...(intent && { intentCurrent: intent.current }),
         sessionModel,
         verifiedActorCwd:
           this.verifiedReviewConnection && this.connection === this.verifiedReviewConnection
@@ -2391,6 +2418,6 @@ export class AcpSessionRuntime {
       if (this.policyFeedback.length === POLICY_FEEDBACK_MAX) this.policyFeedback.shift()
       this.policyFeedback.push({ sessionId: request.sessionId, feedback: denial })
     }
-    return response
+    return validatePermissionResponse(response)
   }
 }

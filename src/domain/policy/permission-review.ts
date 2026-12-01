@@ -6,11 +6,19 @@ import { redactSecretText, permissionOperationHash, type AcpAiReviewAuditData, t
 import type { PermissionCopy } from './permission-copy.ts'
 
 export interface PermissionRiskReviewer {
+  readonly actor: ReviewAgent
+  readonly actorProfileId: string
+  readonly actorIdentity?: string
   readonly agent: ReviewAgent
+  readonly reviewProfileId: string
+  readonly reviewIdentity?: string
   readonly model: string
   readonly policyVersion: string
   /** Original wire action, before native question presentation. */
   readonly toolCall?: ToolCallUpdate
+  /** Discovery may withdraw the selected model while durable audit writes are pending. */
+  readonly modelAvailable?: () => boolean
+  readonly intentCurrent?: () => boolean
   review(toolCall: ToolCallUpdate, signal?: AbortSignal): Promise<ApprovalReviewDecision>
 }
 
@@ -51,7 +59,7 @@ export async function reviewPermissionRisk(
 ): Promise<Outcome> {
   if (toolCall.toolCallId !== params.toolCall.toolCallId)
     return { kind: 'human', reason: (copy) => copy.reviewUnavailable }
-  const choice = automaticOnceOption(params.options, 'allow_once', reviewer.agent === 'devin')
+  const choice = automaticOnceOption(params.options, 'allow_once', reviewer.actor === 'devin')
   if (!choice) return { kind: 'human', reason: (copy) => copy.reviewNoOnce }
   const auditUnavailable: Outcome = { kind: 'human', reason: (copy) => copy.reviewAuditUnavailable }
   if (!append) return auditUnavailable
@@ -60,7 +68,12 @@ export async function reviewPermissionRisk(
     attemptId: randomUUID(),
     agentSessionId: params.sessionId,
     toolCallId: params.toolCall.toolCallId,
+    actorAgent: reviewer.actor,
+    actorProfileId: reviewText(reviewer.actorProfileId),
+    ...(reviewer.actorIdentity && { actorIdentity: reviewer.actorIdentity }),
     reviewAgent: reviewer.agent,
+    reviewProfileId: reviewText(reviewer.reviewProfileId),
+    ...(reviewer.reviewIdentity && { reviewIdentity: reviewer.reviewIdentity }),
     model: reviewText(reviewer.model),
     policyVersion: reviewText(reviewer.policyVersion),
     operationHash: permissionOperationHash(toolCall),
@@ -90,6 +103,9 @@ export async function reviewPermissionRisk(
   const stored = await append({ ...facts, ...result })
   if (!current() || result.status === 'cancelled') return { kind: 'cancel' }
   if (!stored) return auditUnavailable
+  if (reviewer.intentCurrent?.() === false) return { kind: 'human', reason: (copy) => copy.reviewUnavailable }
+  if (result.status === 'not_high' && reviewer.modelAvailable?.() === false)
+    return { kind: 'human', reason: (copy) => copy.reviewFailures['model-unavailable'] }
   if (result.status === 'not_high') return { kind: 'allow', optionId: choice.optionId }
   if (result.status === 'high') return { kind: 'human', reason: (copy) => copy.reviewHighRisk(result.reason) }
   if (result.status === 'error') {

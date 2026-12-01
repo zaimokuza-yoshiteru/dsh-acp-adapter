@@ -60,6 +60,7 @@ import { isOpenCodeReviewModel } from '../contract/opencode-review.ts'
 import { approvalReviewAgent, supportsLocalApprovalReview } from '../contract/approval-review.ts'
 import { reviewPeerStatus } from '../contract/review-peer.ts'
 import { acpModelSelection, isAcpModelRouteWithinBounds } from '../contract/model-selection.ts'
+import { profileLaunchIdentityHash } from '../domain/session/launch-fingerprint.ts'
 import { acpProbeConfigKey, acpVersionCompatibility, catalogIdOf } from '../domain/session/agent-config.ts'
 import { registryVersionOf } from '../domain/session/registry-versions.ts'
 import type { AcpAgentConfig } from '../domain/session/agent-config.ts'
@@ -700,6 +701,15 @@ export class AcpRemoteService extends TypertRemoteService {
     authorize()
     if (!this.resolved.restoreHandoffSource) throw acpRemoteFailure('config', 'Session restoration is unavailable.')
     await this.resolved.restoreHandoffSource(id, source, target, authorize)
+  }
+
+  private canSelectReviewModel(): boolean {
+    const principal = principalOf(this.ctx.invocation)
+    return (
+      principal === undefined ||
+      this.ctx.get('remoteAccess')?.decide({ principal, action: 'settings/mutate', resources: [{ kind: 'global' }] })
+        .kind === 'allow'
+    )
   }
 
   /** Global account metadata is visible only to a caller who can manage Host settings. */
@@ -1357,6 +1367,7 @@ export class AcpRemoteService extends TypertRemoteService {
           version,
           probe: probeRow(matchingSnapshot, referenceVersion, this.resolved.imageInputAvailable),
           ...(reviewStatus === 'unsupported-version' ? { reviewVersionUnsupported: true as const } : {}),
+          ...(reviewModels?.length ? { reviewIdentity: profileLaunchIdentityHash(id, config) } : {}),
           ...(reviewModels && candidate === 'devin' ? { devinReviewModels: reviewModels } : {}),
           ...(reviewModels && candidate === 'opencode' ? { openCodeReviewModels: reviewModels } : {}),
           state: deriveAcpAgentState(hostCompatible, matchingSnapshot?.result),
@@ -1373,7 +1384,7 @@ export class AcpRemoteService extends TypertRemoteService {
             .map((entry) => ({ sessionId: entry.sessionId, continuity: entry.continuity }))
     const hostVersion = this.resolved.hostVersion()
     return {
-      providers,
+      providers: this.canSelectReviewModel() ? providers : providers.map(({ reviewIdentity: _private, ...row }) => row),
       liveSessions,
       ...(this.resolved.localAiReview ? {} : { localReviewUnavailable: true as const }),
       ...(hostVersion === undefined
@@ -1456,10 +1467,11 @@ export class AcpRemoteService extends TypertRemoteService {
         // if the write RPC never returned. It needs the same checkpoint as the writer.
         if (snapshot?.preselection && snapshot.preselectionRevision) {
           await this.flushFirstTurnSelection(sessionId)
-          if (signal.aborted) break
-          if (!this.callerCanReadSession(sessionId) || !(await changes.canRead(sessionId)))
-            throw acpRemoteFailure('user-rejected', 'ACP Agent session access is not authorized')
         }
+        if (signal.aborted) break
+        if (!this.callerCanReadSession(sessionId) || !(await changes.canRead(sessionId)))
+          throw acpRemoteFailure('user-rejected', 'ACP Agent session access is not authorized')
+        if (signal.aborted) break
         yield { type: previous === undefined ? 'opened' : 'changed', snapshot }
         previous = key
       }

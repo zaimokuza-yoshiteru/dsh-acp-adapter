@@ -8,6 +8,7 @@ import type { RemoteAccessFrame } from '@deepseek-ai/dsh-api-remote-access'
 
 const hooks = vi.hoisted(() => ({ values: [] as unknown[], cursor: 0 }))
 vi.mock('react', () => ({
+  Fragment: Symbol.for('react.fragment'),
   createElement: (type: unknown, props: Record<string, unknown> | null, ...children: unknown[]) => ({
     type,
     props: { ...props, ...(children.length === 0 ? {} : { children }) },
@@ -27,6 +28,7 @@ vi.mock('react', () => ({
 import { en, zh } from '../../../src/client/ui/locales.ts'
 import { UnroutedHistoryDock } from '../../../src/client/ui/UnroutedHistoryDock.ts'
 import { UnsentModelSwitchInput } from '../../../src/client/ui/UnsentModelSwitchInput.ts'
+import { AgentSessionMenu } from '../../../src/client/ui/AgentSessionMenu.ts'
 import { AcpAgentControl } from '../../../src/client/ui/AcpAgentControl.ts'
 import { AcpRecoveryDock } from '../../../src/client/ui/AcpRecoveryDock.ts'
 import { ManagedModelRecovery } from '../../../src/client/ui/ManagedModelRecovery.ts'
@@ -145,12 +147,13 @@ function setup(owner = false) {
   }
   const control = () => {
     seed([undefined, 0, snapshot, false, false, null, false, 0])
-    return AcpAgentControl({
+    const control = AcpAgentControl({
       ...common,
       watchDefaultProvider: () => () => {},
       getDefaultProvider: async () => 'acp-codex',
       feedback: { report: vi.fn() },
-    } as never) as Tree
+    } as never)
+    return nodes(control).find((node) => node.type === AgentSessionMenu)!
   }
   const model = (status: 'inactive' | 'running' = 'inactive', blocked = false, memberBlocked = false) => {
     seed([

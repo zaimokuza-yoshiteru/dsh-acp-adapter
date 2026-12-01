@@ -43,15 +43,53 @@ function fixture(overrides: Partial<AcpNativePermissionBridgeDeps> = {}, auditAv
   const nativeApproval = vi.fn(async () => 'allowed-once' as const)
   const deps = {
     permissionProfile: 'devin',
-    riskReviewer: { agent: 'devin' as const, model: 'swe-2-high', policyVersion: 'v1', review },
+    riskReviewer: {
+      actor: 'devin' as const,
+      actorProfileId: 'devin',
+      reviewProfileId: 'devin',
+      agent: 'devin' as const,
+      model: 'swe-2-high',
+      policyVersion: 'v1',
+      review,
+    },
     getAgent: () => agent,
     approval: { request: nativeApproval },
     ...(auditAvailable ? { audit: { append } } : {}),
     permissionQuestions: { ask },
     ...overrides,
   }
-  return { records, append, review, ask, nativeApproval, handle: createAcpNativePermissionHandler(deps) }
+  return {
+    records,
+    append,
+    review,
+    ask,
+    nativeApproval,
+    reviewer: deps.riskReviewer!,
+    handle: createAcpNativePermissionHandler(deps),
+  }
 }
+
+it.each(['ai-review-result', 'decided'] as const)(
+  'withdraws a stale AI grant when the reviewer model disappears during %s',
+  async (phase) => {
+    const f = fixture()
+    let available = true
+    Object.assign(f.reviewer, { modelAvailable: () => available })
+    f.append.mockImplementation(async (record) => {
+      f.records.push(record)
+      if (record.data.phase === phase) available = false
+    })
+    const result = await f.handle(request())
+    if (phase === 'decided') {
+      expect(result.outcome).toEqual({ outcome: 'cancelled' })
+      expect(f.records.at(-1)?.data.phase).toBe('decision-withdrawn')
+      expect(f.ask).not.toHaveBeenCalled()
+    } else {
+      expect(result.outcome).toEqual({ outcome: 'selected', optionId: 'deny-original-id' })
+      expect(f.ask).toHaveBeenCalledOnce()
+    }
+  },
+)
 
 it('reviews the frozen complete call, persists the assessment and returns exactly one offered grant', async () => {
   const f = fixture()
@@ -114,7 +152,16 @@ it('fingerprints and evaluates the same frozen wire diff, independent of the nat
     .fn<PermissionRiskReviewer['review']>()
     .mockResolvedValue({ risk: 'not_high', reason: 'Reversible edit' })
   const f = fixture({
-    riskReviewer: { agent: 'devin' as const, model: 'test', policyVersion: '1', toolCall: original, review },
+    riskReviewer: {
+      actor: 'devin' as const,
+      actorProfileId: 'devin',
+      reviewProfileId: 'devin',
+      agent: 'devin' as const,
+      model: 'test',
+      policyVersion: '1',
+      toolCall: original,
+      review,
+    },
   })
   const result = f.handle(request())
   original.content[0]!.newText = 'public'
@@ -331,7 +378,15 @@ it.each([
   const review = vi.fn(async () => ({ risk: 'not_high' as const, reason: 'Reads the requested file' }))
   const f = fixture({
     permissionProfile: undefined,
-    riskReviewer: { agent: 'opencode', model: 'test/model', policyVersion: '1', review },
+    riskReviewer: {
+      actor: 'opencode' as const,
+      actorProfileId: 'opencode',
+      reviewProfileId: 'opencode',
+      agent: 'opencode',
+      model: 'test/model',
+      policyVersion: '1',
+      review,
+    },
     approval: { request: vi.fn(), evaluateExternal: vi.fn(async () => decision) },
   })
   const result = await f.handle(request())

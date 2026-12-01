@@ -53,8 +53,14 @@ export function auditTimelineRowOf(entry: AcpSidecarEntry): AcpAuditTimelineEntr
       if (data['phase'] === 'ai-review-started' || data['phase'] === 'ai-review-result') {
         summaryCode =
           data['phase'] === 'ai-review-started' ? 'permission.ai-review-started' : 'permission.ai-review-result'
+        const from = boundedAuditSubject(data['actorProfileId'])
+        const to = boundedAuditSubject(data['reviewProfileId'])
         subject = boundedAuditSubject(
-          data['reviewAgent'] === 'opencode' ? `OpenCode · ${String(data['model'])}` : data['model'],
+          from && to && from !== to
+            ? `${from} → ${to} · ${String(data['model'])}`
+            : data['reviewAgent'] === 'opencode'
+              ? `OpenCode · ${String(data['model'])}`
+              : data['model'],
         )
         status = boundedAuditSubject(data['status'])
         if (status === 'high' || status === 'timeout' || status === 'error') severity = 'warning'

@@ -20,6 +20,7 @@ function setup(
   ctx = new Context(),
   firstTurn?: Pick<AcpAgentSessionControlLike, 'firstTurnControls' | 'setFirstTurnOption'>,
 ) {
+  let readable = true
   let bound = false
   let current = snapshot()
   let recovery: AcpRecoveryView = {
@@ -53,7 +54,7 @@ function setup(
       setAgentSessionOption: async () => current,
     }),
     agentSessionChanges: {
-      canRead: (id) => id === 'session',
+      canRead: (id) => readable && id === 'session',
       subscribe: (_id, notify) => {
         listeners.add(notify)
         return () => {
@@ -67,6 +68,9 @@ function setup(
     read,
     readRecovery,
     listeners,
+    revoke: () => {
+      readable = false
+    },
     bind: () => {
       bound = true
     },
@@ -101,6 +105,20 @@ describe('Agent controls snapshot stream', () => {
     const pending = stream.next()
     abort.abort()
     expect((await pending).done).toBe(true)
+    expect(state.listeners.size).toBe(0)
+  })
+
+  it('withholds the session review model when access is revoked during a snapshot read', async () => {
+    const state = setup()
+    state.bind()
+    const open = Promise.withResolvers<AcpAgentSessionSnapshotView>()
+    state.read.mockImplementationOnce(() => open.promise)
+    const stream = state.service.agentSessionFollow('session', new AbortController().signal)[Symbol.asyncIterator]()
+    const first = stream.next()
+    await vi.waitFor(() => expect(state.read).toHaveBeenCalledOnce())
+    state.revoke()
+    open.resolve({ ...snapshot(), approvalReview: { state: 'reviewing', model: 'review/model' } })
+    await expect(first).rejects.toThrow(/not authorized/)
     expect(state.listeners.size).toBe(0)
   })
 

@@ -11,17 +11,20 @@ import {
 import type { AcpAgentConfig, AcpAgentId, AcpConfiguredRuntime } from '../../domain/session/agent-config.ts'
 import { DEFAULT_DEVIN_REVIEW_MODEL, isDevinReviewModel } from '../../contract/devin-review.ts'
 
+import type { ApprovalReviewSelection } from '../../contract/approval-review.ts'
 import { isOpenCodeReviewModel } from '../../contract/opencode-review.ts'
 
 export interface AcpSettings {
   agents: Record<string, AcpAgentConfig>
   aiApproval: boolean
   devinReviewModel: string
+  reviewSelection?: ApprovalReviewSelection
 }
 export interface Config {
   agents: Volatile<Record<string, AcpAgentConfig>>
   aiApproval: Volatile<boolean>
   devinReviewModel: Volatile<string>
+  reviewSelection?: Volatile<ApprovalReviewSelection | undefined>
 }
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
@@ -140,12 +143,26 @@ export const acpSettingsSchema: ((value: unknown) => AcpSettings) & { toJSON(): 
     const devinReviewModel =
       value['devinReviewModel'] === undefined ? DEFAULT_DEVIN_REVIEW_MODEL : value['devinReviewModel']
     if (!isDevinReviewModel(devinReviewModel)) throw new TypeError('dsh-acp settings: invalid Devin reviewer model ID')
+    const selection = value['reviewSelection']
+    let reviewSelection: ApprovalReviewSelection | undefined
+    if (selection !== undefined) {
+      if (
+        !isPlainObject(selection) ||
+        typeof selection.profileId !== 'string' ||
+        !ACP_AGENT_ID_PATTERN.test(selection.profileId) ||
+        typeof selection.identity !== 'string' ||
+        !/^[a-f0-9]{16}$/.test(selection.identity) ||
+        (!isDevinReviewModel(selection.model) && !isOpenCodeReviewModel(selection.model))
+      )
+        throw new TypeError('dsh-acp settings: invalid review model selection')
+      reviewSelection = { profileId: selection.profileId, model: selection.model, identity: selection.identity }
+    }
     const rawAgents = value['agents'] ?? {}
     if (!isPlainObject(rawAgents)) throw new TypeError('dsh-acp settings: "agents" must be a map of agent id → config')
     const agents: Record<string, AcpAgentConfig> = {}
     for (const [id, raw] of Object.entries(rawAgents)) agents[id] = agentConfigOf(id, raw)
     assertSingletonRuntimes(agents)
-    return { agents, aiApproval, devinReviewModel }
+    return { agents, aiApproval, devinReviewModel, ...(reviewSelection && { reviewSelection }) }
   },
   { toJSON: () => SettingsSchema.toJSON() },
 )
@@ -163,14 +180,25 @@ const AgentSchema = z.object({
   runtime: z.string(),
 })
 const AgentsSchema = z.dict(AgentSchema)
+// An absent object must stay absent for existing configurations. A bare object schema
+// would materialize an empty object and require its fields even before the user opts in.
+const ReviewSelectionSchema = z.union([
+  z.object({
+    profileId: z.string().required(),
+    model: z.string().required(),
+    identity: z.string().required(),
+  }),
+])
 const SettingsSchema = z.object({
   agents: AgentsSchema.default({}),
+  reviewSelection: ReviewSelectionSchema,
   aiApproval: z.boolean().default(false),
   devinReviewModel: z.string().default(DEFAULT_DEVIN_REVIEW_MODEL),
 })
 /** Native volatile fields; Loader validates before publishing an atomic live update. */
 const NativeConfig = z.object({
   agents: AgentsSchema.default({}).volatile(),
+  reviewSelection: ReviewSelectionSchema.volatile(),
   aiApproval: z.boolean().default(false).volatile(),
   devinReviewModel: z.string().default(DEFAULT_DEVIN_REVIEW_MODEL).volatile(),
 })

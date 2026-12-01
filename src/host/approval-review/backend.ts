@@ -9,8 +9,8 @@ export interface ApprovalReviewRequest {
   readonly toolCall: ToolCallUpdate
   readonly locale: string | undefined
   readonly signal: AbortSignal
-  /** Verified business session directory when the review backend must attest the source configuration. */
-  readonly actorCwd?: string
+  /** Recheck ownership after process startup, immediately before disclosing this task to the model. */
+  readonly beforeInference?: () => Promise<void>
 }
 
 export interface ApprovalReviewBackend {

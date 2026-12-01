@@ -18,6 +18,7 @@ const runtime = vi.hoisted(() => ({
 // Run the component's actual handlers and effect cleanup around a held RPC.
 // The browser scenario owns native React rendering and navigation geometry.
 vi.mock('react', () => ({
+  Fragment: Symbol.for('react.fragment'),
   createElement: (type: unknown, props: Record<string, unknown> | null, ...children: unknown[]) => ({
     type,
     props: { ...props, children },
@@ -161,7 +162,8 @@ function render(props: Props): Menu {
   // One pass commits changed effects; the second observes their stream baselines.
   for (let pass = 0; pass < 2; pass++) {
     runtime.cursor = 0
-    menu = AcpAgentControl(props) as Menu
+    const controls = AcpAgentControl(props) as { props: { children: ((Menu & { type: unknown }) | null)[] } } | null
+    menu = controls?.props.children.find((child) => child?.type === AgentSessionMenu)!
     for (const effect of runtime.effects.splice(0)) effect()
   }
   return menu!

@@ -1,10 +1,14 @@
+import type { ApprovalReviewRequest } from '../../../src/host/approval-review/backend.ts'
+import { profileLaunchIdentityHash } from '../../../src/domain/session/launch-fingerprint.ts'
+import type { AcpPermissionAuditRecord } from '../../../src/domain/policy/permissions.ts'
 import { supportsLocalApprovalReview } from '../../../src/contract/approval-review.ts'
 import { ACP_CURRENT_CONFIG_MODEL_ID, acpDeclaredModelRoute } from '../../../src/contract/model-selection.ts'
 import { ACP_PROBE_CACHE_OK_TTL_MS, acpProbeConfigKey } from '../../../src/domain/session/agent-config.ts'
-import { checkedDevinModels, type AcpProbeCacheEntry } from '../../../src/host/composition/llm-stub.ts'
+import { checkedReviewModels, type AcpProbeCacheEntry } from '../../../src/host/composition/llm-stub.ts'
 import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
 import { expect, it, vi } from 'vitest'
-import { ApprovalReviewScope, approvalReviewInput } from '../../../src/host/approval-review/scope.ts'
+import { ApprovalReviewScope } from '../../../src/host/approval-review/scope.ts'
+import { approvalReviewInput } from '../../../src/host/subagent/approval-intent.ts'
 import { createAcpNativePermissionHandler } from '../../../src/domain/policy/permissions.ts'
 import type { AcpPermissionReviewContext } from '../../../src/runtime/session/session-runtime.ts'
 
@@ -121,7 +125,7 @@ it.skipIf(process.platform === 'win32')(
           expect(deps).toEqual({ humanReviewOnly: 'review-model-unavailable' })
           return cancel
         },
-        checkedDevinModels(profile, snapshot),
+        checkedReviewModels('devin', profile, snapshot),
       )
       expect(spawn).not.toHaveBeenCalled()
       for (const inconclusive of [
@@ -130,10 +134,10 @@ it.skipIf(process.platform === 'win32')(
         { ...snapshot, at: Date.now() - ACP_PROBE_CACHE_OK_TTL_MS },
         { ...snapshot, result: { ...snapshot.result, agentInfo: null } },
       ])
-        expect(checkedDevinModels(profile, inconclusive)).toBeUndefined()
+        expect(checkedReviewModels('devin', profile, inconclusive)).toBeUndefined()
       for (const catalog of [
         undefined,
-        checkedDevinModels(profile, { ...snapshot, result: { ...snapshot.result, models: [named] } }),
+        checkedReviewModels('devin', profile, { ...snapshot, result: { ...snapshot.result, models: [named] } }),
       ]) {
         await scope.handle(
           profile,
@@ -171,7 +175,14 @@ it('sends only fully represented current user or delegated inputs to the reviewe
       text('user', 'Local changes only'),
       text('agent-message', 'Fix typo'),
     ]),
-  ).toBe('Local changes only\n\nDelegated message: Fix typo')
+  ).toBe(
+    JSON.stringify({
+      currentInputs: [
+        { role: 'user', text: 'Local changes only' },
+        { role: 'reference', text: 'Fix typo' },
+      ],
+    }),
+  )
   expect(approvalReviewTask([text('runtime-context', 'background data')])).toBeUndefined()
   expect(
     approvalReviewTask([
@@ -282,7 +293,7 @@ it.skipIf(process.platform === 'win32')(
       ...context,
       agent: { name: 'OpenCode', version: '2.3.2' },
       toolCall: { ...context.toolCall, name: 'read' },
-      verifiedActorCwd: '/tmp/work',
+      verifiedActorCwd: process.cwd(),
       sessionModel: 'private/fast',
     }
     try {
@@ -316,3 +327,118 @@ it.skipIf(process.platform === 'win32')(
     }
   },
 )
+
+const reviewProfiles = {
+  devin: { id: 'devin', profile, peer: context.agent, model: 'swe-2-high' },
+  opencode: {
+    id: 'open-work',
+    profile: { name: 'OpenCode', command: 'opencode', args: ['acp'], env: {} },
+    peer: { name: 'OpenCode', version: '2.3.2' },
+    model: 'open/test',
+  },
+}
+
+it.skipIf(process.platform === 'win32').each([
+  ['devin', 'devin'],
+  ['opencode', 'opencode'],
+  ['devin', 'opencode'],
+  ['opencode', 'devin'],
+] as const)('preserves the %s actor and uses only the selected %s reviewer account', async (source, destination) => {
+  const actor = reviewProfiles[source],
+    target = reviewProfiles[destination]
+  const actorProfile = { ...actor.profile, env: { MOCK_ACCOUNT: 'actor' } }
+  const reviewProfile = { ...target.profile, env: { MOCK_ACCOUNT: 'selected' } }
+  const verifyOrigin = vi.fn(async (_profile: { env: Record<string, string> }, _cwd: string) => {})
+  const review = vi.fn(async (request: ApprovalReviewRequest) => {
+    await request.beforeInference!()
+    return { risk: 'not_high' as const, reason: 'Ordinary local read' }
+  })
+  const spawn = vi.fn(() => ({ dispose: vi.fn(async () => {}), review }))
+  const scope = new ApprovalReviewScope(actor.id, spawn, vi.fn(), true, verifyOrigin)
+  const checked = vi.fn(() => [{ id: target.model }])
+  const selection = {
+    profileId: target.id,
+    identity: profileLaunchIdentityHash(target.id, reviewProfile),
+    profile: reviewProfile,
+    model: target.model,
+    checkedModels: checked,
+  }
+  const owner = {}
+  try {
+    scope.configure(actorProfile, target.model, selection)
+    expect(scope.reviewerUnavailable).toBe(false)
+    const call = { toolCallId: 'actual', name: 'read', kind: 'read' as const, rawInput: { path: 'README.md' } }
+    const request = { ...context, agent: actor.peer, toolCall: call, verifiedActorCwd: '/verified/actor' }
+    const records: AcpPermissionAuditRecord[] = []
+    const ask = vi.fn(async () => ({ answers: [{ id: 'permission', selected: ['Reject'] }] }))
+    const reply = (optionId: string) =>
+      scope.handle(actorProfile, request, 'en', new AbortController().signal, async (settings, signal) =>
+        createAcpNativePermissionHandler({
+          ...settings,
+          ...(source === 'devin' ? { permissionProfile: 'devin' as const } : {}),
+          getAgent: () => owner,
+          audit: {
+            append: async (row) => {
+              records.push(row)
+            },
+          },
+          permissionQuestions: { ask },
+        })(
+          {
+            sessionId: 'acting-acp-session',
+            toolCall: call,
+            options: [
+              { kind: 'allow_once', optionId, name: 'Only this time' },
+              { kind: 'reject_once', optionId: 'reject', name: 'Reject' },
+            ],
+          },
+          signal,
+        ),
+      )
+    expect((await reply('original-once')).outcome).toEqual({ outcome: 'selected', optionId: 'original-once' })
+    expect(spawn).toHaveBeenCalledWith(destination)
+    expect(review).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ profile: reviewProfile, model: target.model }),
+    )
+    expect(verifyOrigin).toHaveBeenCalledTimes(source === 'opencode' ? 2 : 0)
+    if (source === 'opencode')
+      expect(verifyOrigin.mock.calls.every(([p, cwd]) => p === actorProfile && cwd === '/verified/actor')).toBe(true)
+    expect(records.map((record) => record.data.phase)).toEqual([
+      'asked',
+      'ai-review-started',
+      'ai-review-result',
+      'decided',
+    ])
+    expect(records[1]?.data).toMatchObject({
+      actorAgent: source,
+      actorProfileId: actor.id,
+      reviewAgent: destination,
+      reviewProfileId: target.id,
+      model: target.model,
+      agentSessionId: 'acting-acp-session',
+      actorIdentity: profileLaunchIdentityHash(actor.id, actorProfile),
+      reviewIdentity: selection.identity,
+    })
+    expect(records[3]?.data).toMatchObject({ decisionVia: destination + '-ai', optionId: 'original-once' })
+    expect(ask).not.toHaveBeenCalled()
+    if (source === 'devin') {
+      await reply('plan_bypass')
+      expect(ask).toHaveBeenCalledOnce()
+      expect(review).toHaveBeenCalledTimes(1)
+    }
+    scope.configure(actorProfile, target.model, {
+      ...selection,
+      profile: { ...reviewProfile, env: { MOCK_ACCOUNT: 'replacement' } },
+    })
+    expect(scope.enabled).toBe(true)
+    expect(scope.reviewerUnavailable).toBe(true)
+    await reply('original-once')
+    expect(review).toHaveBeenCalledTimes(1)
+    scope.configure(actorProfile, target.model, { ...selection, profile: undefined })
+    expect(scope.reviewerUnavailable).toBe(true)
+    await reply('original-once')
+    expect(review).toHaveBeenCalledTimes(1)
+  } finally {
+    await scope.close()
+  }
+})

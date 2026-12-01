@@ -15,6 +15,8 @@ import { AcpRemoteService, type AcpRemoteServiceDeps } from '../../../src/remote
 import type { AcpApprovalChildView, AcpTeamMemberView } from '../../../src/contract/remote.ts'
 import { AcpNativeForkError } from '../../../src/domain/session/native-fork-error.ts'
 import { ACP_CONFIG_IDENTIFIER_MAX } from '../../../src/contract/config-options.ts'
+import { acpProbeConfigKey } from '../../../src/domain/session/agent-config.ts'
+import { supportsLocalApprovalReview } from '../../../src/contract/approval-review.ts'
 import { acpDeclaredModelRoute } from '../../../src/contract/model-selection.ts'
 
 // Exercise the exact published Host dispatch and principal implementation,
@@ -64,6 +66,7 @@ const member: AcpTeamMemberView = {
 
 async function fixture(
   options: {
+    reviewer?: Pick<AcpRemoteServiceDeps, 'registry' | 'subprocess'>
     ownedSessionReadGate?: AcpRemoteServiceDeps['ownedSessionReadGate']
     agentSessionControl?: AcpRemoteServiceDeps['agentSessionControl']
     management?: (ctx: Context) => NonNullable<AcpRemoteServiceDeps['teamManagement']>
@@ -116,6 +119,7 @@ async function fixture(
   new AcpRemoteService(ctx, {
     createdSessions: () => [{ sessionId: 'member', agent: 'codex', model: 'target' }],
     registry: { agents: () => new Map(), probeCacheFor: () => undefined },
+    ...options.reviewer,
     nativeFork,
     retryModelSwitchInput,
     handoff,
@@ -183,6 +187,39 @@ describe('ACP resources through the published Gateway and Peer', () => {
     await expect(h.call(h.restricted, 'accountUsage', args)).rejects.toMatchObject({ code: 'dsh-acp/user-rejected' })
     await expect(h.call(h.owner, 'accountUsage', args)).resolves.toMatchObject({ status: 'unsupported' })
   })
+
+  it.skipIf(!supportsLocalApprovalReview(process.platform))(
+    'exposes the review profile identity only to settings managers',
+    async () => {
+      const profile = { name: 'Private', command: 'opencode', args: ['acp'], env: {} }
+      const h = await fixture({
+        reviewer: {
+          registry: {
+            agents: () => new Map([['work', profile]]),
+            probeCacheFor: () => ({
+              invalidateProbe: () => {},
+              listModels: async () => [],
+              probeSnapshot: () => ({
+                key: acpProbeConfigKey(profile),
+                at: Date.now(),
+                result: {
+                  kind: 'ok',
+                  agentInfo: { name: 'OpenCode', version: '2.3.2' },
+                  models: [{ id: 'work/small' }],
+                },
+              }),
+            }),
+          },
+          subprocess: { ok: true, seam: { localExecution: true, spawn: vi.fn(), resolveExecutable: vi.fn() } },
+        },
+      })
+      h.hold([], true)
+      const view = async (peer: PeerScope) =>
+        ((await h.call(peer, 'health')) as { providers: Record<string, unknown>[] }).providers[0]
+      expect(await view(h.owner)).toHaveProperty('reviewIdentity', expect.stringMatching(/^[0-9a-f]{16}$/))
+      expect(await view(h.restricted)).not.toHaveProperty('reviewIdentity')
+    },
+  )
 
   it('clears first-turn settings only with the current grants and live request signal', async () => {
     const request = new AbortController()

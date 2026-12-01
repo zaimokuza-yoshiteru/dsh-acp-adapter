@@ -25,6 +25,7 @@ import {
   validateAgentDraft,
 } from './logic.ts'
 import type { AcpProviderHealth, AcpScopeSnapshot, AgentDraft } from './logic.ts'
+import type { ApprovalReviewSelection } from '../../contract/approval-review.ts'
 import { acpProbeConfigKey } from '../../contract/agent-config.ts'
 import type { AcpRemoteLike } from './acp-remote.ts'
 import type { AcpPanelSnapshot, AcpPanelStoreActions, HealthState } from './stores/panel-store.ts'
@@ -278,14 +279,17 @@ export class AcpPanelController {
     return this.mutate([{ op: 'set', path: ['aiApproval'], value: enabled }])
   }
 
-  async setDevinReviewModel(model: string): Promise<string | undefined> {
-    return this.mutate([{ op: 'set', path: ['devinReviewModel'], value: model }])
-  }
-
-  async setOpenCodeReviewModel(id: string, model: string): Promise<string | undefined> {
-    if (!Object.hasOwn(this.scopeSnapshot.value?.agents ?? {}, id)) throw new TypeError('Unknown OpenCode profile')
-    const path = ['agents', id, 'openCodeReviewModel']
-    return this.mutate([model === '' ? { op: 'unset', path } : { op: 'set', path, value: model }])
+  async selectReviewModel(selection: ApprovalReviewSelection, enable: boolean): Promise<string | undefined> {
+    const row = this.health.rows.find((item) => item.id === selection.profileId)
+    if (
+      !Object.hasOwn(this.scopeSnapshot.value?.agents ?? {}, selection.profileId) ||
+      row?.reviewIdentity !== selection.identity ||
+      !(row.devinReviewModels ?? row.openCodeReviewModels)?.some((entry) => entry.id === selection.model)
+    )
+      return this.refusedMessage()
+    const operations: AcpSettingsOp[] = [{ op: 'set', path: ['reviewSelection'], value: { ...selection } }]
+    if (enable) operations.push({ op: 'set', path: ['aiApproval'], value: true })
+    return this.mutate(operations)
   }
 
   /**

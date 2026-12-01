@@ -238,8 +238,7 @@ it.each(['save', 'delete'] as const)(
       deleteAgent: vi.fn(async () => 'PRIVATE_HOST_FAILURE ACP_DELETE_FAILED'),
       countBoundSessions: vi.fn(async () => 0),
       setAiApproval: vi.fn(),
-      setOpenCodeReviewModel: vi.fn(),
-      setDevinReviewModel: vi.fn(),
+      selectReviewModel: vi.fn(),
     }
     const section = AcpSection({ t: copy.t, useStore: (select) => select(snapshot), panel }) as Element
     const loaded = () => (section.type as (props: unknown) => unknown)(section.props)

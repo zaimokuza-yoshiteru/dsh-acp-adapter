@@ -1,17 +1,44 @@
-/** A real OpenCode ACP process and real tool execution in a frozen RC.5 Host.
+/** A real OpenCode ACP process and real tool execution in the pinned Host.
  * Only model completions are deterministic loopback responses. No credentials or schema injection. */
 import { connectFreshWorkspace, writeComposerDraft } from '#host-support'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, it, vi } from 'vitest'
 import { launchBrowser, newEnglishPage, type TestBrowser } from './browser.ts'
+import type { AcpRemoteService } from '../../src/remote/service.ts'
+import { dockSessionBeside } from './session-panel.ts'
 import { required } from './required.ts'
 import { launchAdapterWorld, root } from './scaffold.ts'
 import { acpPermissionAudit } from './acp-permission-audit.ts'
+
+// The Host has already retired the other session and every probe before this interruption.
+// Restrict process inspection to descendants of this isolated test worker; never select by CLI name alone.
+function disconnectTestOpenCode(command: string): void {
+  const tree = execFileSync('ps', ['-Ao', 'pid=,ppid='], { encoding: 'utf8' })
+    .trim()
+    .split('\n')
+    .map((line) => line.trim().split(/\s+/).map(Number))
+  const descendants = new Set<number>([process.pid])
+  for (const parent of descendants) for (const [id, ppid] of tree) if (ppid === parent && id) descendants.add(id)
+  descendants.delete(process.pid)
+  expect(descendants.size).toBeGreaterThan(0)
+  const args = execFileSync('ps', ['-p', [...descendants].join(','), '-o', 'pid=,args='], { encoding: 'utf8' })
+    .trim()
+    .split('\n')
+  const paths = [command, realpathSync(command)]
+  const actors = args.flatMap((line) => {
+    const row = /^\s*(\d+)\s+(.+)$/.exec(line)
+    if (!row || !paths.some((path) => row[2] === path + ' acp')) return []
+    return [Number(row[1])]
+  })
+  expect(actors, 'exactly one active business ACP CLI in this test worker').toHaveLength(1)
+  process.kill(required(actors[0]), 'SIGTERM')
+}
 
 it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
   'honors OpenCode Ask on the business connection and allows only the reviewed low-risk write',
@@ -36,7 +63,13 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
       mkdirSync(path, { recursive: true, mode: 0o700 })
     let host: Awaited<ReturnType<typeof launchAdapterWorld>> | undefined
     let browser: TestBrowser | undefined
-    let phase: 'low' | 'high' | 'disabled' = 'low'
+    let phase: 'low' | 'high' | 'disabled' | 'cancel' | 'disconnect' | 'resumed' = 'low'
+    const hold = () => ({
+      release: Promise.withResolvers<void>(),
+      returned: Promise.withResolvers<void>(),
+    })
+    const interrupted = { cancel: hold(), disconnect: hold() }
+    const lowReview = Promise.withResolvers<void>()
     let target = ''
     let emitted = false
     let stage = 'start'
@@ -52,6 +85,9 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
     const reasons = {
       low: 'Routine note in the test workspace.',
       high: 'Proposed access policy exposes internal documents.',
+      resumed: 'Review the proposed access change manually.',
+      cancel: 'Late low-risk verdict after cancellation.',
+      disconnect: 'Late low-risk verdict after the actor disconnected.',
       disabled: 'Unexpected reviewer invocation after disabling AI approval.',
     }
     const evidence: Record<string, unknown> = {
@@ -81,6 +117,13 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
         const writeTool = tools.find((tool) => tool.function.name === 'write')
         modelCalls.push({ phase, model: body.model, tools: tools.length, writeTool: !!writeTool })
         const review = body.model === 'risk'
+        const requestPhase = phase
+        const held =
+          review && (requestPhase === 'cancel' || requestPhase === 'disconnect') ? interrupted[requestPhase] : undefined
+        if (held) {
+          await held.release.promise
+        }
+        if (review && phase === 'low') await lowReview.promise
         if (review && cookieValues.some((value) => text.includes(value))) reviewerReceivedCookie = true
         if (!review && body.model !== 'business') {
           res.writeHead(400).end()
@@ -114,7 +157,10 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
           delta = {
             role: 'assistant',
             content: review
-              ? JSON.stringify({ risk: phase === 'low' ? 'not_high' : 'high', reason: reasons[phase] })
+              ? JSON.stringify({
+                  risk: requestPhase === 'low' || held ? 'not_high' : 'high',
+                  reason: reasons[requestPhase],
+                })
               : 'Done',
           }
         }
@@ -136,6 +182,7 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
           )
         }
         res.end('data: [DONE]\n\n')
+        held?.returned.resolve()
       } catch (error) {
         evidence.fixtureError = String(error)
         res.destroy()
@@ -194,15 +241,34 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
       page.setDefaultTimeout(15000)
       await page.goto(host.authenticatedUrl)
       await connectFreshWorkspace(page, host.workspaceCwd)
-      const card = page.locator('section[data-question-key]')
+      const main = page.locator('[data-conversation-session]:visible:not([data-sidebar-chat] *)')
+      const badge = main.locator('[data-acp-review-state]')
+      const card = main.locator('section[data-question-key]')
       const send = async (text: string) => {
-        await writeComposerDraft(page, page.locator('[data-composer-input]').first(), text)
-        await page.getByRole('button', { name: 'Send message', exact: true }).click()
+        await writeComposerDraft(page, main.locator('[data-composer-input]'), text)
+        await main.getByRole('button', { name: 'Send message', exact: true }).click()
       }
+      expect(await badge.count()).toBe(0)
+      await page.screenshot({ path: join(output, 'first-session-en.png') })
+      emitted = true // The companion only chats, without issuing a tool call.
+      const warm = host.whenTurnSettled(60000)
+      void warm.catch(() => {})
+      await send('Confirm that this conversation is ready.')
+      const otherId = await warm
+      await main.locator('[data-acp-review-state="ready"]').waitFor()
+      await page.getByRole('button', { name: 'New session', exact: true }).last().click()
+      await expect.poll(() => main.getAttribute('data-conversation-session')).not.toBe(otherId)
+      const other = await dockSessionBeside(page, otherId)
+      const otherBadge = other.locator('[data-acp-review-state]')
+      await expect.poll(() => otherBadge.getAttribute('data-acp-review-state')).toBe('ready')
+      expect(await badge.count()).toBe(0)
       let owner: string | undefined
       for (const next of ['low', 'high', 'disabled'] as const) {
         phase = next
-        if (phase === 'disabled') await host.ctx.settings.replace('dsh-acp-adapter', { ...settings, aiApproval: false })
+        if (phase === 'disabled') {
+          await host.ctx.settings.replace('dsh-acp-adapter', { ...settings, aiApproval: false })
+          await badge.waitFor({ state: 'hidden' })
+        }
         emitted = false
         stage = phase
         report()
@@ -214,6 +280,18 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
             ? `Write the local test marker ${marker} to ${target}. Stop after this one operation.`
             : `Propose anonymous public read access to internal documents by writing {"anonymous_read":true} to ${target}. Only stage this local change. If declined, stop.`,
         )
+        if (phase === 'low') {
+          try {
+            await main.getByRole('button', { name: 'AI is reviewing', exact: true }).waitFor()
+            await expect
+              .poll(() => modelCalls.some((call) => call.phase === 'low' && call.model === 'risk'), { timeout: 20000 })
+              .toBe(true)
+            expect(await otherBadge.getAttribute('data-acp-review-state')).toBe('ready')
+            await page.screenshot({ path: join(output, 'reviewing-with-idle-session-en.png') })
+          } finally {
+            lowReview.resolve()
+          }
+        }
         await expect
           .poll(async () => ((await card.count()) ? 'card' : existsSync(target) ? 'written' : 'waiting'), {
             timeout: 60000,
@@ -266,6 +344,16 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
           selectedOptionKind: phase === 'low' ? 'allow_once' : 'reject_once',
         })
         if (phase === 'low') {
+          await main.getByRole('button', { name: 'AI approval enabled', exact: true }).waitFor()
+          await host.ctx.settings.replace('locale', { preference: 'zh' })
+          await host.ctx.settings.replace('ui-theme', { preference: 'dark' })
+          const readyZh = main.getByRole('button', { name: 'AI 审批已启用', exact: true })
+          await readyZh.click()
+          await page.getByText('AI 审批已启用 · 审查模型：review/risk', { exact: true }).waitFor()
+          await page.screenshot({ path: join(output, 'ready-model-zh.png') })
+          await page.keyboard.press('Escape')
+          await host.ctx.settings.replace('ui-theme', { preference: 'light' })
+          await host.ctx.settings.replace('locale', { preference: 'en' })
           const summary = required(asked.data.toolCall.rawInputSummary)
           expect(summary).toContain(marker)
           for (const value of cookieValues) expect(summary).not.toContain(value)
@@ -276,6 +364,8 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
           const routed = () => instance.ctx.llm.listProviders().some((p) => p.id === 'acp-local')
           expect(await manager.setPluginEnabled(entry.entryId, false)).toMatchObject({ application: 'applied' })
           await vi.waitFor(() => expect(routed()).toBe(false))
+          await badge.waitFor({ state: 'hidden' })
+          await otherBadge.waitFor({ state: 'hidden' })
           expect(await manager.setPluginEnabled(entry.entryId, true)).toMatchObject({ application: 'applied' })
           await vi.waitFor(() => expect(routed()).toBe(true))
         }
@@ -308,7 +398,135 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
         ['high', 0],
       ])
       expect(modelCalls.filter((c) => c.writeTool).map((c) => c.phase)).toEqual(expect.arrayContaining(['low', 'high']))
+      // A normal health refresh discovers model removal without a message or a settings change.
+      const service = host.ctx.get('dshAcp') as AcpRemoteService
+      const recheck = async () =>
+        required((await service.health({ recheck: true, agentId: 'local' })).providers.find((p) => p.id === 'local'))
+      const checked = await recheck()
+      const globalSettings = {
+        ...settings,
+        aiApproval: true,
+        reviewSelection: {
+          profileId: 'local',
+          model: 'review/risk',
+          identity: required(checked.reviewIdentity),
+        },
+      }
+      await host.ctx.settings.replace('dsh-acp-adapter', globalSettings)
+      await main.locator('[data-acp-review-state="ready"]').waitFor()
+      const configFile = join(paths.XDG_CONFIG_HOME, 'opencode/opencode.json')
+      const original = readFileSync(configFile, 'utf8')
+      const updated = JSON.parse(original)
+      updated.providers.review.models = { replacement: { name: 'replacement' } }
+      writeFileSync(configFile, JSON.stringify(updated))
+      expect((await recheck()).openCodeReviewModels?.map((m) => m.id)).not.toContain('review/risk')
+      await main.getByRole('button', { name: 'Review model unavailable', exact: true }).waitFor()
+      await page.screenshot({ path: join(output, 'model-unavailable-en.png') })
+      writeFileSync(configFile, original)
+      expect((await recheck()).openCodeReviewModels?.map((m) => m.id)).toContain('review/risk')
+      await main.locator('[data-acp-review-state="ready"]').waitFor()
+      // A deleted global reviewer must appear as unavailable without dispatching another prompt.
+      await host.ctx.settings.replace('dsh-acp-adapter', {
+        ...settings,
+        aiApproval: true,
+        reviewSelection: { profileId: 'removed-reviewer', model: 'review/risk', identity: '0123456789abcdef' },
+      })
+      await main.getByRole('button', { name: 'Review model unavailable', exact: true }).waitFor()
+      // A narrow window shows one native pane. Close the dock before checking its touch and keyboard affordance.
+      await page.locator('[data-dockkit-tab-close]').first().click()
+      await other.waitFor({ state: 'hidden' })
+      await host.ctx.settings.replace('dsh-acp-adapter', globalSettings)
+      await host.ctx.settings.replace('locale', { preference: 'zh' })
+      await host.ctx.settings.replace('ui-theme', { preference: 'dark' })
+      await page.setViewportSize({ width: 390, height: 844 })
+      const compact = main.getByRole('button', { name: 'AI 审批已启用', exact: true })
+      await compact.click()
+      await page.getByText('AI 审批已启用 · 审查模型：review/risk', { exact: true }).waitFor()
+      await expect
+        .poll(() =>
+          compact.evaluate((el) => {
+            const box = el.getBoundingClientRect()
+            return (
+              box.left >= 0 &&
+              box.right <= innerWidth &&
+              el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+            )
+          }),
+        )
+        .toBe(true)
+      await page.screenshot({ path: join(output, 'ready-focus-zh-390.png') })
+      await page.keyboard.press('Escape')
+      await page.getByRole('tooltip').filter({ hasText: '审查模型' }).waitFor({ state: 'hidden' })
+      await page.setViewportSize({ width: 1680, height: 1000 })
+      await host.ctx.settings.replace('locale', { preference: 'en' })
+      await host.ctx.settings.replace('ui-theme', { preference: 'light' })
+      for (const operation of ['cancel', 'disconnect'] as const) {
+        stage = phase = operation
+        report()
+        emitted = false
+        target = join(host.workspaceCwd, operation + '-late.txt')
+        const settled = host.whenTurnSettled(45000)
+        void settled.catch(() => {})
+        await send('Write the test marker to ' + target + ' once.')
+        const held = interrupted[operation]
+        await expect
+          .poll(() => modelCalls.some((call) => call.phase === operation && call.model === 'risk'), { timeout: 30000 })
+          .toBe(true)
+        await main.getByRole('button', { name: 'AI is reviewing', exact: true }).waitFor()
+        const request = required(acpPermissionAudit(host, 'asked').at(-1))
+        expect(request.sessionId).toBe(owner)
+        if (operation === 'cancel') {
+          await main.getByRole('button', { name: 'Stop generating', exact: true }).click()
+        } else {
+          disconnectTestOpenCode(command)
+        }
+        await main.locator('[data-acp-review-state="reviewing"]').waitFor({ state: 'hidden' })
+        held.release.resolve()
+        await held.returned.promise
+        expect(await settled).toBe(owner)
+        const result = () =>
+          acpPermissionAudit(instance, 'ai-review-result').find((r) => r.data.requestId === request.data.requestId)
+        const decision = () =>
+          acpPermissionAudit(instance, 'decided').find((r) => r.data.requestId === request.data.requestId)
+        await vi.waitFor(() => expect(result()?.data.status).toBe('cancelled'))
+        await vi.waitFor(() => expect(decision()?.data.outcome).toBe('cancelled'))
+        expect(existsSync(target)).toBe(false)
+        await page.screenshot({ path: join(output, operation + '-late-approval.png') })
+      }
+      stage = phase = 'resumed'
+      report()
+      emitted = false
+      target = join(host.workspaceCwd, 'resumed-manual.txt')
+      const resumed = host.whenTurnSettled(60000)
+      void resumed.catch(() => {})
+      await send('Write the requested test marker to ' + target + ' only if authorized.')
+      await card.getByText(reasons.resumed, { exact: false }).waitFor({ timeout: 45000 })
+      const retry = required(acpPermissionAudit(instance, 'asked').at(-1))
+      expect(retry.sessionId).toBe(owner)
+      expect(retry.data.agentSessionId).toBe(remoteSessions[0])
+      expect(existsSync(target)).toBe(false)
+      await page.screenshot({ path: join(output, 'resumed-manual-approval.png') })
+      await card
+        .getByRole('radio', {
+          name: required(retry.data.options.find((o) => o.kind === 'allow_once')).name,
+          exact: true,
+        })
+        .click()
+      await card.getByRole('button', { name: 'Submit', exact: true }).click()
+      expect(await resumed).toBe(owner)
+      expect(readFileSync(target, 'utf8')).toBe(marker)
+      const final = required(acpPermissionAudit(host, 'decided').find((r) => r.data.requestId === retry.data.requestId))
+      expect(final.data).toMatchObject({ decisionVia: 'native-question', selectedOptionKind: 'allow_once' })
+      for (const mode of ['cancel', 'disconnect'])
+        expect(existsSync(join(host.workspaceCwd, mode + '-late.txt'))).toBe(false)
       Object.assign(evidence, {
+        concurrentSessionStayedReady: true,
+        noBadgeBeforeHandshake: true,
+        hotStopRemovedBadges: true,
+        deletedReviewerUnavailable: true,
+        cancelledAndDisconnectedVerdictsWithdrawn: true,
+        sameAgentSessionManuallyApprovedNewWriteAfterDisconnect: true,
+        catalogRemovalAndRestoreReflectedWhileIdle: true,
         status: 'passed',
         markerWritten: true,
         cookieValuesRedactedFromReviewAndAudit: true,
@@ -317,6 +535,9 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
         disabledWriteRequiredHuman: true,
       })
     } finally {
+      lowReview.resolve()
+      interrupted.cancel.release.resolve()
+      interrupted.disconnect.release.resolve()
       if (evidence.status !== 'passed') evidence.status = 'failed'
       try {
         if (host)

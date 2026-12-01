@@ -34,6 +34,7 @@ it('publishes a rehydratable form while keeping host-only Agent validation', asy
   const schema = new z(JSON.parse(JSON.stringify(Config.toJSON())))
   delete schema.dict!.agents!.meta.volatile
   delete schema.dict!.aiApproval!.meta.volatile
+  delete schema.dict!.reviewSelection!.meta.volatile
   delete schema.dict!.devinReviewModel!.meta.volatile
   const value = { agents: { codex: { name: 'Codex', command: 'codex-acp', args: [], env: {} } } }
   expect(schema({ ...value, searchableModelPicker: true })).toEqual({
@@ -52,6 +53,14 @@ it('publishes a rehydratable form while keeping host-only Agent validation', asy
   expect(() =>
     Config({ agents: { codex: value.agents.codex, second: { ...value.agents.codex, runtime: 'codex' } } }),
   ).toThrow('singleton')
+})
+
+it('round trips an explicit global reviewer while old configurations have no cross-agent selection', async () => {
+  const { Config } = await import('../../../src/host/composition/config.ts')
+  const selection = { profileId: 'work', model: 'provider/model', identity: '1234567890abcdef' }
+  expect(Config({ aiApproval: true }).reviewSelection?.get()).toBeUndefined()
+  expect(Config({ aiApproval: true, reviewSelection: selection }).reviewSelection?.get()).toEqual(selection)
+  expect(() => Config({ reviewSelection: { ...selection, identity: '' } })).toThrow('invalid review model')
 })
 
 it('imports once per installed profile and respects an explicit empty Agent map', async () => {

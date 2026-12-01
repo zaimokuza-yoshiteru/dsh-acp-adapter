@@ -11,6 +11,7 @@ import {
 } from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition, ToolExecutionResult, ToolBatchResult } from '@deepseek-ai/dsh-tools'
 import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline'
+import type { ApprovalReviewIntents } from '../subagent/approval-intent.ts'
 import type { ReadStepToolAdmission } from './step-tool-admissions.ts'
 import { currentTool } from './current-tool.ts'
 import { ToolDirectoryOwner } from './tool-directory-owner.ts'
@@ -453,6 +454,7 @@ export async function createDshToolBridge(
   wireProfile?: string,
   schemas?: readonly ToolSchema[],
   readAdmission?: ReadStepToolAdmission,
+  reviewIntents?: ApprovalReviewIntents,
 ): Promise<AcpMcpLease | undefined> {
   const trace = ctx.get('acpLiveDiagnostics', false)
   const liveDiagnosticTraceEnabled = () => trace?.enabled() === true
@@ -1053,6 +1055,10 @@ export async function createDshToolBridge(
           let result: ToolExecutionResult
           let batch: ToolBatchResult
           try {
+            const recordSpawn =
+              definition.name === 'subagent' && callAdmission
+                ? reviewIntents?.spawnResult(agent.session, callAdmission.turn, agent.session.seq, args.prompt)
+                : undefined
             batch = await agents.withInitiator(agent, () =>
               tools.execute({
                 calls: [
@@ -1072,6 +1078,8 @@ export async function createDshToolBridge(
               throw new ToolBatchExecutionError(new Error('ACP_HOST_TOOL_RESULT_MISMATCH'), batch)
             }
             result = batch.results[0].result
+            if (!result.isError && !bodySignal.aborted && sameAdmission() && directory.isDefinitionLive(definition))
+              recordSpawn?.(result.meta)
             if (toolErrorInfoCode(result.error) === TOOL_ABORTED_BEFORE_DISPATCH)
               callRecord.abortedBeforeDispatch = true
             if (diagnosticEnabled && diagnosticBase !== undefined) {

@@ -138,7 +138,15 @@ describe('complete ACP options with an explicitly installed machine policy', () 
         getAgent: f.deps.getAgent,
         approval: f.deps.approval,
         audit: f.deps.audit,
-        riskReviewer: { agent: 'opencode', model: 'provider/model', policyVersion: '1', review },
+        riskReviewer: {
+          actor: 'opencode' as const,
+          actorProfileId: 'opencode',
+          reviewProfileId: 'opencode',
+          agent: 'opencode',
+          model: 'provider/model',
+          policyVersion: '1',
+          review,
+        },
         permissionQuestions: { ask },
       })
       for (const binary of [false, true]) {

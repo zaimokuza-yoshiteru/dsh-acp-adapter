@@ -60,12 +60,9 @@ it.skipIf(!supportsLocalApprovalReview(process.platform))(
       const message = (locale: typeof en) =>
         locale.reviewVersionUnsupported.replace('{name}', name).replace('{version}', '1.0.0')
       const notice = englishRegion.getByText(message(en), { exact: true })
-      expect(await notice.count()).toBe(0)
-      await toggle.click()
+      expect(await toggle.isDisabled()).toBe(true)
       await notice.waitFor()
-      expect(await englishRegion.getByRole('button', { name: en.reviewModelFor.replace('{name}', name) }).count()).toBe(
-        0,
-      )
+      expect(await englishRegion.getByRole('button', { name: en.reviewModel }).count()).toBe(0)
       await notice.scrollIntoViewIfNeeded()
       await page.screenshot({ path: join(output, 'review-version-en.png'), animations: 'disabled' })
 
@@ -79,8 +76,7 @@ it.skipIf(!supportsLocalApprovalReview(process.platform))(
       await chineseNotice.scrollIntoViewIfNeeded()
       expect(await chineseRegion.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
       await page.screenshot({ path: join(output, 'review-version-zh.png'), animations: 'disabled' })
-      await chineseRegion.getByRole('switch', { name: zh.aiApproval, exact: true }).click()
-      await chineseNotice.waitFor({ state: 'hidden' })
+      expect(await chineseRegion.getByRole('switch', { name: zh.aiApproval, exact: true }).isDisabled()).toBe(true)
     } finally {
       try {
         await browser?.close()

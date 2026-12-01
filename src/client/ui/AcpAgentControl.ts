@@ -1,5 +1,5 @@
 import { selectedAgentProvider, useComposerDefault, type ComposerDefaultProvider } from './composer-provider.ts'
-import { createElement as h, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { createElement as h, Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
 import type { ViewerPageTarget } from '@deepseek-ai/dsh-experimental-liveshare-protocol'
 import type { PropsLocale, PropsRuntime, StoredEntry } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -7,6 +7,7 @@ import type { AcpRemoteLike, AcpAgentSessionSnapshotView } from '../data/acp-rem
 import { includesRoute, type UseRouteOwnership } from '../data/managed-routes.ts'
 import css from './AcpAgentControl.module.css'
 import { AgentSessionMenu } from './AgentSessionMenu.ts'
+import { ApprovalReviewBadge } from './ApprovalReviewBadge.ts'
 import {
   agentControlMenuGroups,
   agentControlLabel,
@@ -205,8 +206,10 @@ export function AcpAgentControl({
     ? (primary.choices.find((choice) => choice.current)?.label ?? primary.name)
     : agentControlLabel(snapshot, t)
   const footer = [...agentControlFooter(snapshot, t)]
+  const badge =
+    snapshot.approvalReview && !readFailed ? h(ApprovalReviewBadge, { view: snapshot.approvalReview, t }) : null
   if (groups.length === 0 && footer.length === 0 && error === null && !snapshot.preselected?.length && !intent)
-    return null
+    return badge
   if (running || (!visibleSnapshot.editable && snapshot.freshness === 'live'))
     footer.push({ type: 'label', id: 'read-only', text: t(running ? 'agentControlRunning' : 'agentControlReadOnly') })
   if (error !== null) footer.push({ type: 'label', id: 'error', text: localizedDiagnostic(t, error.key, error.detail) })
@@ -304,22 +307,27 @@ export function AcpAgentControl({
       },
     })
   }
-  return h(AgentSessionMenu, {
-    groups,
-    primaryGroup: primary,
-    replacesPermission: replacePermission,
-    pendingIntent: intent !== null,
-    actions,
-    footer,
-    label: intent && !busy ? t('agentControlChooseSetting') : label,
-    t,
-    open,
-    disabled: busy,
-    side: 'top',
-    onOpenChange: (value) => {
-      if (value && readFailed) setRetry((current) => current + 1)
-      setOpen(value)
-    },
-    onSelect: select,
-  })
+  return h(
+    Fragment,
+    null,
+    h(AgentSessionMenu, {
+      groups,
+      primaryGroup: primary,
+      replacesPermission: replacePermission,
+      pendingIntent: intent !== null,
+      actions,
+      footer,
+      label: intent && !busy ? t('agentControlChooseSetting') : label,
+      t,
+      open,
+      disabled: busy,
+      side: 'top',
+      onOpenChange: (value) => {
+        if (value && readFailed) setRetry((current) => current + 1)
+        setOpen(value)
+      },
+      onSelect: select,
+    }),
+    badge,
+  )
 }

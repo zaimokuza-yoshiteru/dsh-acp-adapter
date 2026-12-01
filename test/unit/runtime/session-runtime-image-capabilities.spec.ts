@@ -17,6 +17,7 @@ async function fixture(
     mcpKey?: () => unknown
     subprocess?: SubprocessSeam
     waitForCancel?: boolean
+    onPeerDisconnected?: () => void
   } = {},
 ) {
   const script = `
@@ -39,6 +40,7 @@ async function fixture(
   const argv = [process.execPath, '-e', script]
   const runtime = new AcpSessionRuntime({
     profileId: 'image-fixture',
+    ...(options.onPeerDisconnected && { onPeerDisconnected: options.onPeerDisconnected }),
     cwd: process.cwd(),
     config: { command: argv[0]!, args: argv.slice(1), env: {} },
     subprocess: options.subprocess ?? (await sharedTestSubprocess()).seam,
@@ -149,9 +151,11 @@ describe('live ACP input-image proof', () => {
           })
         },
       }
-      const runtime = await fixture(true, { subprocess })
+      const disconnected = Promise.withResolvers<void>()
+      const runtime = await fixture(true, { subprocess, onPeerDisconnected: disconnected.resolve })
       await runtime.start()
       expect(runtime.inputImageSupported).toBe(true)
+      expect(runtime.approvalReviewConnection).toBeDefined()
       if (outcome === 'exit') {
         handle!.terminate()
         await handle!.done
@@ -161,7 +165,9 @@ describe('live ACP input-image proof', () => {
         await Promise.resolve()
         await Promise.resolve()
       }
-      await expect.poll(() => runtime.inputImageSupported).toBeUndefined()
+      await disconnected.promise
+      expect(runtime.inputImageSupported).toBeUndefined()
+      expect(runtime.approvalReviewConnection).toBeUndefined()
     },
   )
 

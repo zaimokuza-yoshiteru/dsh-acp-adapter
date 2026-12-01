@@ -5,6 +5,13 @@ import { isLocalOpenCodeReviewProfile } from './opencode-review.ts'
 import type { ReviewAgent } from './review-peer.ts'
 export type { ReviewAgent } from './review-peer.ts'
 
+/** Explicit consent to send review evidence through one configured CLI and model. */
+export interface ApprovalReviewSelection {
+  readonly profileId: string
+  readonly model: string
+  readonly identity: string
+}
+
 /** Stable, content-free reasons shared by native approval cards and audit details. */
 export const approvalReviewFailures = {
   en: {

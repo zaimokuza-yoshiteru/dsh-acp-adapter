@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { verifyOpenCodeActorOrigin } from '../../../src/host/approval-review/opencode/review-config.ts'
 import { OpenCodeReviewer } from '../../../src/host/approval-review/opencode/reviewer.ts'
 import {
   isLocalOpenCodeReviewProfile,
@@ -88,20 +89,24 @@ process.stdin.on('end', () => {
 
 describe.skipIf(!['linux', 'darwin'].includes(process.platform))('OpenCode stateless reviewer', () => {
   let dir: string, reviewer: OpenCodeReviewer
-  const request = (mode: string, signal = new AbortController().signal, env: Record<string, string> = {}) =>
-    reviewer.review({
-      actorCwd: dir,
-      profile: {
-        command: join(dir, 'opencode'),
-        args: ['acp'],
-        env: { HOME: dir, XDG_CONFIG_HOME: join(dir, '.config'), PROBE_TOKEN: mode, ...env },
-      },
+  const request = async (mode: string, signal = new AbortController().signal, env: Record<string, string> = {}) => {
+    const profile = {
+      command: join(dir, 'opencode'),
+      args: ['acp'],
+      env: { HOME: dir, XDG_CONFIG_HOME: join(dir, '.config'), PROBE_TOKEN: mode, ...env },
+    }
+    await verifyOpenCodeActorOrigin(profile, dir)
+    const result = await reviewer.review({
+      profile,
       task: 'test secret task marker',
       model: 'local/example',
       toolCall: { toolCallId: 'a', name: 'read', rawInput: { path: 'README.md' } },
       locale: 'en',
       signal,
     })
+    await verifyOpenCodeActorOrigin(profile, dir)
+    return result
+  }
   const records = async () =>
     (await readFile(join(dir, 'calls'), 'utf8'))
       .trim()

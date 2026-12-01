@@ -116,3 +116,24 @@
   font-size: 12px;
   color: var(--dsw-alias-label-caption);
 }
+
+.reviewBadge {
+  max-width: none;
+  padding: 0 6px;
+  font-size: 12px;
+}
+.reviewBadge > svg {
+  flex-shrink: 0;
+}
+.reviewBadge[data-acp-review-state='reviewing'] {
+  color: var(--dsw-alias-state-business-primary);
+}
+.reviewBadgeLabel {
+  white-space: nowrap;
+}
+/* The native composer is a size container, including within a side-by-side pane. */
+@container (max-width: 560px) {
+  .reviewBadgeLabel {
+    display: none;
+  }
+}

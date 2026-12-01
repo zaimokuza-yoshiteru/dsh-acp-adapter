@@ -9,7 +9,6 @@ import {
   IconPlusOutlineMedium,
   IconRefreshOutlineMedium,
   Menu,
-  Switch,
   Tag,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {
@@ -17,7 +16,6 @@ import {
   draftFromAgent,
   draftFromCatalogEntry,
   dropMaskedEnvKey,
-  effectiveRuntimeOf,
   emptyDraft,
   errorMessageOf,
   healthRowOf,
@@ -33,6 +31,8 @@ import type { AcpPanelSnapshot, HealthState } from '../data/stores/panel-store.t
 import css from './AcpSection.module.css'
 import { accountUsageLinks, accountUsageProvider, type AcpAccountUsageView } from '../../contract/account-usage.ts'
 import { acpProbeConfigKey } from '../../contract/agent-config.ts'
+import type { ApprovalReviewSelection } from '../../contract/approval-review.ts'
+import { ApprovalReviewPreference } from './ApprovalReviewPreference.ts'
 import { AccountUsageRow } from './AccountUsageRow.ts'
 
 /** The section's translate seat (slot renderer binds it from the entry's `locale` declaration). */
@@ -51,8 +51,7 @@ export interface AcpSectionWire {
   deleteAgent(id: string): Promise<string | undefined>
   notifyOutcome?(outcome: 'saved' | 'save-failed' | 'deleted' | 'delete-failed'): void
   setAiApproval(enabled: boolean): Promise<string | undefined>
-  setOpenCodeReviewModel(id: string, model: string): Promise<string | undefined>
-  setDevinReviewModel(model: string): Promise<string | undefined>
+  selectReviewModel(selection: ApprovalReviewSelection, enable: boolean): Promise<string | undefined>
   /**
    * 删除确认提示：该 profile 的既有会话 binding 计数；undefined = 计数不可
    * 得（RPC 失败/畸形），确认块退回无计数的基础文案（不冒充 0）。
@@ -92,8 +91,6 @@ function Loaded({
   const snapshot = useStore((value) => value)
   const [editor, setEditor] = useState<EditorState | null>(null)
   const editorKey = useRef(0)
-  const [approvalSaving, setApprovalSaving] = useState(false)
-  const [approvalSaveFailed, setApprovalSaveFailed] = useState(false)
   // Delegate placement, scrolling, focus and keyboard interaction to the native Menu.
   const [addMenuOpen, setAddMenuOpen] = useState(false)
   const addTrigger = useRef<HTMLButtonElement>(null)
@@ -169,18 +166,6 @@ function Loaded({
   const agents = settings.agents
   const ids = sortedAgentIds(agents)
   children.push(h('h2', { key: 'agents-title', className: css.sectionTitle }, t('agentConfiguration')))
-
-  const saveReview = async (write: () => Promise<string | undefined>): Promise<void> => {
-    setApprovalSaving(true)
-    setApprovalSaveFailed(false)
-    try {
-      if ((await write()) !== undefined) setApprovalSaveFailed(true)
-    } catch {
-      setApprovalSaveFailed(true)
-    } finally {
-      setApprovalSaving(false)
-    }
-  }
 
   if (readOnly) children.push(h('p', { key: 'ro', className: css.notice }, t('readOnly')))
   if (snapshot.health.hostVersion !== undefined)
@@ -363,138 +348,8 @@ function Loaded({
     ),
   )
 
-  const reviewDisabled = readOnly || approvalSaving
-  const modelFields: ReactNode[] = []
-  if (settings.aiApproval) {
-    for (const id of ids) {
-      const agent = agents[id]!
-      const row = healthRowOf(snapshot.health.rows, id)
-      if (row?.reviewVersionUnsupported && row.probe.status === 'ok' && row.probe.agentInfo) {
-        modelFields.push(
-          h(
-            'p',
-            { key: id, className: css.notice },
-            t('reviewVersionUnsupported', {
-              name: agent.name,
-              version: row.probe.agentInfo.version,
-            }),
-          ),
-        )
-        continue
-      }
-      const devin = effectiveRuntimeOf(id, agent) === 'devin'
-      const choices = devin ? row?.devinReviewModels : row?.openCodeReviewModels
-      if (!choices) continue
-      if (!choices.length && devin) {
-        modelFields.push(h('p', { key: id, className: css.notice }, t('reviewModelsEmpty', { name: agent.name })))
-        continue
-      }
-      if (!choices.length && !agent.openCodeReviewModel) continue
-      modelFields.push(
-        h(ReviewModelField, {
-          key: id,
-          profileId: id,
-          t,
-          label: t('reviewModelFor', { name: agent.name }),
-          model: devin ? settings.devinReviewModel : (agent.openCodeReviewModel ?? ''),
-          models: devin ? choices : [{ id: '', name: t('reviewSessionModel') }, ...choices],
-          disabled: reviewDisabled,
-          onSelect: (model) => {
-            void saveReview(() => (devin ? panel.setDevinReviewModel(model) : panel.setOpenCodeReviewModel(id, model)))
-          },
-        }),
-      )
-    }
-  }
-  children.push(
-    h(
-      'section',
-      {
-        key: 'ai-approval',
-        className: css.preferences,
-        'aria-labelledby': 'dsh-acp-approval-title',
-        'aria-describedby': 'dsh-acp-approval-help',
-      },
-      h(
-        'div',
-        { className: css.preferenceRow },
-        h('h2', { id: 'dsh-acp-approval-title', className: css.preferencesTitle }, t('aiApproval')),
-        h(Switch, {
-          label: t('aiApproval'),
-          checked: settings.aiApproval,
-          disabled: reviewDisabled,
-          onChange: (enabled) => {
-            void saveReview(() => panel.setAiApproval(enabled))
-          },
-        }),
-      ),
-      h('p', { id: 'dsh-acp-approval-help', className: css.hint }, t('aiApprovalHelp')),
-      settings.aiApproval && snapshot.health.localReviewUnavailable
-        ? h('p', { className: css.notice }, t('aiApprovalUnavailable'))
-        : null,
-      ...modelFields,
-      approvalSaveFailed ? h('p', { className: css.error, role: 'alert' }, t('reviewSaveFailed')) : null,
-    ),
-  )
+  children.push(h(ApprovalReviewPreference, { key: 'ai-approval', t, snapshot, panel, readOnly }))
   return h('div', { className: css.section, 'data-dsh-acp-panel': '' }, children)
-}
-
-function ReviewModelField({
-  profileId,
-  t,
-  label,
-  model,
-  models,
-  disabled,
-  onSelect,
-}: {
-  t: AcpTranslate
-  label: string
-  model: string
-  profileId: string
-  models: NonNullable<AcpProviderHealth['devinReviewModels']>
-  disabled: boolean
-  onSelect(model: string): void
-}): ReactNode {
-  const [open, setOpen] = useState(false)
-  const current = models.find((option) => option.id === model)
-  const valueId = `dsh-acp-review-model-${profileId}`
-  return h(
-    'div',
-    { className: css.field },
-    h('span', { className: css.fieldLabel }, label),
-    h(Menu, {
-      open,
-      portal: true,
-      dense: true,
-      autoFocus: true,
-      minWidthFromAnchor: true,
-      listClassName: css.reviewModelMenu,
-      selectedId: model,
-      items: models.map(({ id, name }) => ({ id, label: name })),
-      onClose: () => setOpen(false),
-      onSelect: (id: string) => {
-        setOpen(false)
-        if (models.some((option) => option.id === id)) onSelect(id)
-      },
-      anchor: h(
-        'button',
-        {
-          type: 'button',
-          className: css.approvalButton,
-          disabled,
-          'aria-label': label,
-          'aria-describedby': valueId,
-          'aria-haspopup': 'menu',
-          'aria-expanded': open,
-          onClick: () => setOpen(!open),
-        },
-        h('span', { id: valueId, className: css.reviewModelValue }, current?.name ?? model),
-        h(IconChevronDownOutlineMedium, null),
-      ),
-    }),
-    current === undefined ? h('p', { className: css.notice }, t('reviewModelMissing')) : null,
-  )
 }
 
 /** 一个已配置 Agent：默认只展示名称、可操作状态和管理动作。 */

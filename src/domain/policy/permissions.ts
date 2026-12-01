@@ -113,7 +113,16 @@ export interface AcpNativePermissionBridgeDeps {
 
 // Kept on the local response only. The ACP SDK serializes just the protocol fields.
 const withdrawSelection = Symbol('withdraw-selected-permission')
-type PendingPermissionResponse = acp.RequestPermissionResponse & { [withdrawSelection]?: () => Promise<unknown> }
+const validateMachineSelection = Symbol('validate-machine-selection')
+type PendingPermissionResponse = acp.RequestPermissionResponse & {
+  [withdrawSelection]?: () => Promise<unknown>
+  [validateMachineSelection]?: () => boolean
+}
+
+/** Only a machine grant depends on the review evidence remaining valid until the wire reply. */
+export function validatePermissionResponse(response: PendingPermissionResponse) {
+  return response[validateMachineSelection]?.() === false ? discardPermissionResponse(response) : response
+}
 
 export async function discardPermissionResponse(
   response: PendingPermissionResponse,
@@ -527,7 +536,7 @@ export function createAcpNativePermissionHandler(
     const realDevin = deps.permissionProfile === 'devin' && !deps.syntheticApproval
     const reviewable = realDevin || (!deps.syntheticApproval && deps.permissionProfile === undefined)
     const reviewer =
-      reviewable && !deps.humanReviewOnly && deps.riskReviewer?.agent === (realDevin ? 'devin' : 'opencode')
+      reviewable && !deps.humanReviewOnly && deps.riskReviewer?.actor === (realDevin ? 'devin' : 'opencode')
         ? deps.riskReviewer
         : undefined
     let humanCard = reviewable && (reviewer !== undefined || deps.humanReviewOnly !== undefined)
@@ -742,7 +751,13 @@ export function createAcpNativePermissionHandler(
           via,
           'ask',
         )
-        if (response.outcome.outcome === 'selected' || !current()) return response
+        if (response.outcome.outcome === 'selected') {
+          Object.defineProperty(response, validateMachineSelection, {
+            value: () => reviewer.modelAvailable?.() !== false && reviewer.intentCurrent?.() !== false,
+          })
+          return validatePermissionResponse(response)
+        }
+        if (!current()) return response
         humanPolicyReason = (text) => text.reviewAuditUnavailable
       } else humanPolicyReason = outcome.reason
     }

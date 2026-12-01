@@ -41,6 +41,7 @@ export class DevinReviewer implements ApprovalReviewBackend {
     toolCall,
     locale,
     signal,
+    beforeInference,
   }: ApprovalReviewRequest): Promise<ApprovalReviewDecision> {
     if (
       this.subprocess.localExecution !== true ||
@@ -56,7 +57,7 @@ export class DevinReviewer implements ApprovalReviewBackend {
     const key = createHash('sha256')
       .update(JSON.stringify([profile.command, model, Object.entries(env).sort(([a], [b]) => a.localeCompare(b))]))
       .digest('hex')
-    const work = this.run(profile.command, env, key, model, prompt, deadline)
+    const work = this.run(profile.command, env, key, model, prompt, deadline, beforeInference)
     this.active.add(work)
     try {
       const decision = await work
@@ -144,6 +145,7 @@ export class DevinReviewer implements ApprovalReviewBackend {
     model: string,
     prompt: string,
     deadline: AbortSignal,
+    beforeInference: ApprovalReviewRequest['beforeInference'],
   ) {
     const idle = this.idle.get(key)
     if (idle) {
@@ -176,6 +178,8 @@ export class DevinReviewer implements ApprovalReviewBackend {
       const mcp = await this.readText(worker, session.sessionId, model, '/mcp', signal)
       if (mcp.trim() !== 'No MCP servers are configured.') throw new ApprovalReviewError('unverified-reviewer')
       await assertEmptyReviewRegistry(root)
+      signal.throwIfAborted()
+      await beforeInference?.()
       signal.throwIfAborted()
       const decision = readReviewDecision(await this.readText(worker, session.sessionId, model, prompt, signal))
       await assertEmptyReviewRegistry(root)

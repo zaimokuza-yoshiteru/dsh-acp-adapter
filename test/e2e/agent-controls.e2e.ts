@@ -43,6 +43,8 @@ describe.each(profiles)('Agent controls: %s', (profile) => {
           },
         }
         await host.ctx.settings.replace('dsh-acp-adapter', agentSettings)
+        const checkManualBadge = profile === 'codebuddy' && delivery === 'response'
+        if (checkManualBadge) await host.ctx.settings.replace('dsh-acp-adapter', { ...agentSettings, aiApproval: true })
         await vi.waitFor(() => expect(host.ctx.llm.listProviders().some((p) => p.id === provider)).toBe(true))
         await host.ctx.agentDefaultModel.saveSelection({ provider, model: 'mock-model-a' })
         let failNextOptionWrite = false
@@ -72,6 +74,8 @@ describe.each(profiles)('Agent controls: %s', (profile) => {
         await page.goto(host.authenticatedUrl)
         await connectFreshWorkspace(page, host.workspaceCwd)
         expect(await page.getByRole('button', { name: 'DSH tool approval', exact: true }).count()).toBe(0)
+        const badge = page.locator('[data-acp-review-state]')
+        expect(await badge.count()).toBe(0)
         const controls = () => page.getByRole('button', { name: /^Session ·/ })
         expect(await controls().count()).toBe(0)
         const stop = page.getByRole('button', { name: 'Stop generating', exact: true })
@@ -102,6 +106,16 @@ describe.each(profiles)('Agent controls: %s', (profile) => {
           // No session/update has carried any controls: only session/new provided them.
           await controls().waitFor()
           expect(await controls().innerText()).toContain('Code')
+          if (checkManualBadge) {
+            await page.getByRole('button', { name: 'Manual approval for this session', exact: true }).click()
+            await page.getByText('This Agent currently requires manual approval.', { exact: true }).waitFor()
+            const directory = process.env.DSH_E2E_EVIDENCE_DIR ?? join(root, '.local/ui-review')
+            mkdirSync(directory, { recursive: true })
+            await page.screenshot({ path: join(directory, 'manual-approval-codebuddy-en.png') })
+            await page.keyboard.press('Escape')
+            await host.ctx.settings.replace('dsh-acp-adapter', { ...agentSettings, aiApproval: false })
+            await badge.waitFor({ state: 'hidden' })
+          }
         } else {
           expect(await page.getByRole('menuitem', { name: /^Session Mode/ }).count()).toBe(0)
         }

@@ -9,6 +9,7 @@ import { launchAdapterWorld, root, type AdapterWorld } from './scaffold.ts'
 import { required } from './required.ts'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { handoffWorkspaces } from '../../src/host/handoff/destination.ts'
+import { dockSessionBeside } from './session-panel.ts'
 import type { Page } from 'playwright'
 
 class HandoffSource extends LlmAdapter {
@@ -390,19 +391,8 @@ it.each(['blank', 'handoff'] as const)(
         const main = page.locator('[data-conversation-session]:visible').first()
         await expect.poll(() => main.getAttribute('data-conversation-session')).not.toBe(sourceId)
         const mainId = await main.getAttribute('data-conversation-session')
-        const row = page.locator(`[data-row-key="session:${sourceId}"]`)
-        // Use DSH's Session list drag data. The drop zone appears only after dragstart.
-        const transfer = await page.evaluateHandle(() => new DataTransfer())
-        await row.dispatchEvent('dragstart', { dataTransfer: transfer })
-        const zone = page.locator('[data-session-drop-zone]').first()
-        await zone.waitFor()
-        await zone.dispatchEvent('dragover', { dataTransfer: transfer })
-        await zone.dispatchEvent('drop', { dataTransfer: transfer })
-        await row.dispatchEvent('dragend', { dataTransfer: transfer })
-        await transfer.dispose()
-        const pane = page
-          .locator('[data-dockkit-pane]')
-          .filter({ has: page.locator(`[data-sidebar-chat] [data-conversation-session="${sourceId}"]:visible`) })
+        const sourcePane = await dockSessionBeside(page, sourceId)
+        const pane = page.locator('[data-dockkit-pane]').filter({ has: sourcePane })
         const paneId = required(await pane.getAttribute('data-dockkit-pane'))
         await choose()
         if (choice === 'blank') await blank.click()

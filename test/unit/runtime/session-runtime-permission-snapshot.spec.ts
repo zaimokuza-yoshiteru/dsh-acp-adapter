@@ -784,6 +784,53 @@ describe('AcpSessionRuntime prompt-scoped permission snapshots', () => {
     })
     expect(shown[0]?.toolCallId).toBe(checked[0]?.toolCallId)
   })
+  it('delivers the original human choice after the parent task evidence changes on an otherwise live request', async () => {
+    let parentCurrent = true
+    const task = () => 'Inspect the child task'
+    const input = { task, capture: () => ({ task, current: () => parentCurrent }) }
+    const received: string[] = []
+    const phases: string[] = []
+    const owner = {}
+    const runtime = createRuntime(
+      async (request, signal, _feedback, context) =>
+        createAcpNativePermissionHandler({
+          humanReviewOnly: true,
+          getAgent: () => (context?.current() ? owner : undefined),
+          audit: {
+            append: async (row) => {
+              phases.push(row.data.phase)
+            },
+          },
+          permissionQuestions: {
+            ask: async ({ questions }) => {
+              parentCurrent = false
+              return { answers: [{ id: questions[0]!.id, selected: ['Allow'] }] }
+            },
+          },
+        })(request, signal),
+      'raw-input',
+      'in_progress',
+      undefined,
+      undefined,
+      5_000,
+      true,
+    )
+    await runtime.prompt(
+      PROMPT,
+      ({ update }) => {
+        if (update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text')
+          received.push(update.content.text)
+      },
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { reviewInput: () => input },
+    )
+    expect(JSON.parse(received.join(''))).toEqual({ outcome: { outcome: 'selected', optionId: 'allow' } })
+    expect(phases).toEqual(['asked', 'decided'])
+  })
+
   it('invalidates a pending AI decision when the Agent changes only the reviewed title', async () => {
     const input = { task: () => 'Check the current files' }
     const runtime = createRuntime(async (_request, _signal, _deny, review) => {
@@ -818,11 +865,15 @@ describe('AcpSessionRuntime prompt-scoped permission snapshots', () => {
     const input = { task: () => 'Read file' }
     const prompt = () =>
       runtime.prompt(PROMPT, () => undefined, undefined, undefined, undefined, undefined, { reviewInput: () => input })
+    expect(runtime.approvalReviewConnection).toBeUndefined()
     await prompt()
+    expect(runtime.approvalReviewConnection?.originVerified).toBe(true)
     await prompt()
     expect(check).toHaveBeenCalledTimes(1)
     await runtime.close()
+    expect(runtime.approvalReviewConnection).toBeUndefined()
     await prompt()
+    expect(runtime.approvalReviewConnection?.originVerified).toBe(false)
     expect(check).toHaveBeenCalledTimes(2)
     expect(origins).toEqual([expect.any(String), origins[0], undefined])
   })

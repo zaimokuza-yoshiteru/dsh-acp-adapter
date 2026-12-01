@@ -407,6 +407,12 @@ export type AcpAiReviewAuditData = {
   readonly attemptId: string
   /** Older review records were produced exclusively by Devin. */
   readonly reviewAgent?: 'devin' | 'opencode'
+  /** Present from the first release supporting cross-profile review. */
+  readonly actorAgent?: 'devin' | 'opencode'
+  readonly actorProfileId?: string
+  readonly actorIdentity?: string
+  readonly reviewProfileId?: string
+  readonly reviewIdentity?: string
   readonly agentSessionId: string
   readonly toolCallId: string
   readonly model: string
