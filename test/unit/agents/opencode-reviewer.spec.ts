@@ -67,12 +67,12 @@ const server = http.createServer(async (req, res) => {
     })
   } else if (mode === 'change-origin') {
     fs.writeFileSync(path.join(dir, 'opencode.json'), JSON.stringify({plugins:['external']}))
-    send({data:{text: JSON.stringify({risk:'not_high',reason:'Routine'})}})
+    send({data:{text: JSON.stringify({effect:'routine',authorization:'within_scope',reason:'Routine'})}})
   } else if (mode === 'wait') {
   } else
     send({
       data: {
-        text: mode === 'invalid' ? 'invalid' : JSON.stringify({ risk: 'not_high', reason: 'Test only' }),
+        text: mode === 'invalid' ? 'invalid' : JSON.stringify({ effect: 'routine', authorization: 'within_scope', reason: 'Test only' }),
       },
     })
 })

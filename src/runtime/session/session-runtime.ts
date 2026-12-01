@@ -26,7 +26,7 @@ import { AcpHostSettlementError } from './mcp-lease.ts'
 import type { AcpMcpLease } from './mcp-lease.ts'
 import {
   discardPermissionResponse,
-  validatePermissionResponse,
+  permissionResponseCurrent,
   type AcpPermissionFeedback,
 } from '../../domain/policy/permissions.ts'
 import type { AcpPermissionCheck } from '../../domain/policy/permission-check.ts'
@@ -197,6 +197,7 @@ export interface AcpSessionRuntimeOptions {
   readonly onProcessWarn?: (message: string) => void
   /** Best-effort notification when a terminal ACP response is waiting on Host settlement. */
   readonly onHostSettlementChanged?: () => void
+  readonly onApprovalFeedbackChanged?: () => void
   /** Invalidate the session's live capabilities if its negotiated peer disconnects while idle. */
   readonly onPeerDisconnected?: () => void
   /** Reopen a confirmed-cancelled native session before its next bound prompt. */
@@ -595,7 +596,27 @@ export class AcpSessionRuntime {
   get approvalReviewConnection() {
     const connection = this.connection
     if (!this.sessionId || !connection?.isTransportAvailable || this.connectionAbort?.signal.aborted) return undefined
-    return { peer: connection.agentInfo, originVerified: this.verifiedReviewConnection === connection }
+    const latestDecline = this.policyFeedback.findLast(
+      ({ sessionId, feedback }) =>
+        sessionId === this.sessionId && feedback.reviewExplanation && feedback.isCurrentOwner(),
+    )?.feedback.reviewExplanation
+    return {
+      peer: connection.agentInfo,
+      originVerified: this.verifiedReviewConnection === connection,
+      ...(latestDecline && { latestDecline }),
+    }
+  }
+  private clearPermissionFeedback(): void {
+    const visible = this.policyFeedback.some(({ feedback }) => feedback.reviewExplanation)
+    this.policyFeedback.length = 0
+    if (visible) this.notifyApprovalFeedbackChanged()
+  }
+  private notifyApprovalFeedbackChanged(): void {
+    try {
+      this.options.onApprovalFeedbackChanged?.()
+    } catch {
+      // A closed client view must not interrupt the ACP reply or the next prompt.
+    }
   }
   get protocolVersion(): number | undefined {
     return (this.connection ?? this.agentTurnFailure?.turn.connection)?.protocolVersion
@@ -1148,7 +1169,7 @@ export class AcpSessionRuntime {
                     text: generatedContextBlock(note.feedback.text),
                   }))
                 blocks.splice(context.length, 0, ...reasons)
-                this.policyFeedback.length = 0
+                this.clearPermissionFeedback()
                 remoteTurnMayHaveStarted = true
                 if (instructionsChanged) this.deliveredMcpInstructions = undefined
               },
@@ -1243,7 +1264,7 @@ export class AcpSessionRuntime {
             (promptResponse === undefined && remoteTurnMayHaveStarted) ||
             promptResponse?.stopReason === 'cancelled')
         )
-          this.policyFeedback.length = 0
+          this.clearPermissionFeedback()
         this.mcpLease?.endPrompt({
           ...(promptResponse === undefined ? {} : { stopReason: promptResponse.stopReason }),
           externallyAborted,
@@ -1428,7 +1449,7 @@ export class AcpSessionRuntime {
     launch: AcpRuntimeLaunch | undefined,
     connectionAbort: AbortController | undefined,
   ): Promise<void> {
-    this.policyFeedback.length = 0
+    this.clearPermissionFeedback()
     this.modelProjection = undefined
     this.deliveredMcpInstructions = undefined
     this.promptAbort?.abort(new Error('ACP session runtime closed'))
@@ -2407,17 +2428,28 @@ export class AcpSessionRuntime {
     )
     // Recheck after the race, even when the answer resolved in the same microtask as cancellation.
     const response = await raceAbort(pending, approvalSignal, cancelled)
-    if (isAborted(approvalSignal) || (ownedByBridge && lease !== this.mcpLease) || decisionRevoked()) {
+    if (
+      isAborted(approvalSignal) ||
+      (ownedByBridge && lease !== this.mcpLease) ||
+      decisionRevoked() ||
+      !permissionResponseCurrent(response)
+    ) {
       // If cancellation won the race, the review scope still owns any outstanding audit write.
       // A selected answer that arrives after this point must also carry its withdrawal.
       if (response.outcome.outcome === 'cancelled') void pending.then(discardPermissionResponse).catch(() => {})
       return discardPermissionResponse(response)
     }
-    if (denial !== undefined && denial.isCurrentOwner()) {
+    if (
+      denial !== undefined &&
+      denial.isCurrentOwner() &&
+      (denial.selectedOptionId === undefined ||
+        (response.outcome.outcome === 'selected' && response.outcome.optionId === denial.selectedOptionId))
+    ) {
       // Keep only recent context if an Agent makes many denied calls in one turn.
-      if (this.policyFeedback.length === POLICY_FEEDBACK_MAX) this.policyFeedback.shift()
+      const evicted = this.policyFeedback.length === POLICY_FEEDBACK_MAX ? this.policyFeedback.shift() : undefined
       this.policyFeedback.push({ sessionId: request.sessionId, feedback: denial })
+      if (denial.reviewExplanation || evicted?.feedback.reviewExplanation) this.notifyApprovalFeedbackChanged()
     }
-    return validatePermissionResponse(response)
+    return response
   }
 }

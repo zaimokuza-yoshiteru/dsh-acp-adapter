@@ -11,18 +11,20 @@ import {
 import type { AcpAgentConfig, AcpAgentId, AcpConfiguredRuntime } from '../../domain/session/agent-config.ts'
 import { DEFAULT_DEVIN_REVIEW_MODEL, isDevinReviewModel } from '../../contract/devin-review.ts'
 
-import type { ApprovalReviewSelection } from '../../contract/approval-review.ts'
+import type { ApprovalReviewSelection, ReviewHighRiskAction } from '../../contract/approval-review.ts'
 import { isOpenCodeReviewModel } from '../../contract/opencode-review.ts'
 
 export interface AcpSettings {
   agents: Record<string, AcpAgentConfig>
   aiApproval: boolean
+  highRiskAction?: ReviewHighRiskAction
   devinReviewModel: string
   reviewSelection?: ApprovalReviewSelection
 }
 export interface Config {
   agents: Volatile<Record<string, AcpAgentConfig>>
   aiApproval: Volatile<boolean>
+  highRiskAction?: Volatile<ReviewHighRiskAction | undefined>
   devinReviewModel: Volatile<string>
   reviewSelection?: Volatile<ApprovalReviewSelection | undefined>
 }
@@ -140,6 +142,9 @@ export const acpSettingsSchema: ((value: unknown) => AcpSettings) & { toJSON(): 
     // Only the shared opt-in authorizes review across Agents.
     const aiApproval = value['aiApproval'] === undefined ? false : value['aiApproval']
     if (typeof aiApproval !== 'boolean') throw new TypeError('dsh-acp settings: "aiApproval" must be a boolean')
+    const highRiskAction = value['highRiskAction']
+    if (highRiskAction !== undefined && highRiskAction !== 'ask' && highRiskAction !== 'deny')
+      throw new TypeError('dsh-acp settings: invalid high-risk approval action')
     const devinReviewModel =
       value['devinReviewModel'] === undefined ? DEFAULT_DEVIN_REVIEW_MODEL : value['devinReviewModel']
     if (!isDevinReviewModel(devinReviewModel)) throw new TypeError('dsh-acp settings: invalid Devin reviewer model ID')
@@ -162,7 +167,13 @@ export const acpSettingsSchema: ((value: unknown) => AcpSettings) & { toJSON(): 
     const agents: Record<string, AcpAgentConfig> = {}
     for (const [id, raw] of Object.entries(rawAgents)) agents[id] = agentConfigOf(id, raw)
     assertSingletonRuntimes(agents)
-    return { agents, aiApproval, devinReviewModel, ...(reviewSelection && { reviewSelection }) }
+    return {
+      agents,
+      aiApproval,
+      ...(highRiskAction && { highRiskAction }),
+      devinReviewModel,
+      ...(reviewSelection && { reviewSelection }),
+    }
   },
   { toJSON: () => SettingsSchema.toJSON() },
 )
@@ -180,6 +191,7 @@ const AgentSchema = z.object({
   runtime: z.string(),
 })
 const AgentsSchema = z.dict(AgentSchema)
+const HighRiskActionSchema = z.union([z.const('deny'), z.const('ask')])
 // An absent object must stay absent for existing configurations. A bare object schema
 // would materialize an empty object and require its fields even before the user opts in.
 const ReviewSelectionSchema = z.union([
@@ -193,6 +205,7 @@ const SettingsSchema = z.object({
   agents: AgentsSchema.default({}),
   reviewSelection: ReviewSelectionSchema,
   aiApproval: z.boolean().default(false),
+  highRiskAction: HighRiskActionSchema,
   devinReviewModel: z.string().default(DEFAULT_DEVIN_REVIEW_MODEL),
 })
 /** Native volatile fields; Loader validates before publishing an atomic live update. */
@@ -200,6 +213,7 @@ const NativeConfig = z.object({
   agents: AgentsSchema.default({}).volatile(),
   reviewSelection: ReviewSelectionSchema.volatile(),
   aiApproval: z.boolean().default(false).volatile(),
+  highRiskAction: HighRiskActionSchema.volatile(),
   devinReviewModel: z.string().default(DEFAULT_DEVIN_REVIEW_MODEL).volatile(),
 })
 // Business validation belongs to Loader, not to a serialized browser callback.

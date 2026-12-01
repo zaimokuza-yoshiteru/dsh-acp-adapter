@@ -22,7 +22,11 @@ const context: AcpPermissionReviewContext = {
 }
 const cancel = { outcome: { outcome: 'cancelled' as const } }
 const worker = () => ({
-  review: vi.fn(async () => ({ risk: 'not_high' as const, reason: 'Reversible edit' })),
+  review: vi.fn(async () => ({
+    risk: 'not_high' as const,
+    authorization: 'within_scope' as const,
+    reason: 'Reversible edit',
+  })),
   dispose: vi.fn(async () => {}),
 })
 
@@ -250,15 +254,16 @@ it('keeps the native human card on Windows even with a saved opt-in, valid hands
   }
 })
 
-it.skipIf(process.platform === 'win32')(
-  'revokes an in-flight permission when settings change, and drains its audit on shutdown',
-  async () => {
+it.skipIf(process.platform === 'win32').each(['model', 'disposition'])(
+  'revokes an in-flight permission when its %s changes, and drains its audit on shutdown',
+  async (setting) => {
     const first = worker()
     const scope = new ApprovalReviewScope('devin', () => first, vi.fn())
     const admitted = Promise.withResolvers<void>()
     const audit = Promise.withResolvers<void>()
     scope.configure(profile, 'swe-2-high')
     const operation = scope.handle(profile, context, 'zh-CN', new AbortController().signal, async (deps, signal) => {
+      expect(deps.riskReviewer!.highRiskAction).toBe('ask')
       await deps.riskReviewer!.review(deps.riskReviewer!.toolCall!, signal)
       expect(first.review).toHaveBeenCalledWith(
         expect.objectContaining({ task: 'Fix a typo', toolCall: context.toolCall, locale: 'zh-CN' }),
@@ -269,7 +274,8 @@ it.skipIf(process.platform === 'win32')(
       return cancel
     })
     await admitted.promise
-    scope.configure(profile, 'another-model')
+    if (setting === 'model') scope.configure(profile, 'another-model')
+    else scope.configure(profile, 'swe-2-high', undefined, 'deny')
     expect(first.dispose).toHaveBeenCalledOnce()
     const closed = vi.fn()
     const drain = scope.close().then(closed)
@@ -351,7 +357,7 @@ it.skipIf(process.platform === 'win32').each([
   const verifyOrigin = vi.fn(async (_profile: { env: Record<string, string> }, _cwd: string) => {})
   const review = vi.fn(async (request: ApprovalReviewRequest) => {
     await request.beforeInference!()
-    return { risk: 'not_high' as const, reason: 'Ordinary local read' }
+    return { risk: 'not_high' as const, authorization: 'within_scope' as const, reason: 'Ordinary local read' }
   })
   const spawn = vi.fn(() => ({ dispose: vi.fn(async () => {}), review }))
   const scope = new ApprovalReviewScope(actor.id, spawn, vi.fn(), true, verifyOrigin)

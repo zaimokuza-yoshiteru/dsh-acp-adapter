@@ -23,6 +23,7 @@ export const publicAuditStatusLabels = {
   cancelled: 'auditStatusCancelled',
   high: 'auditRiskHigh',
   not_high: 'auditRiskNotHigh',
+  'review-effect-unknown': 'auditReviewEffectUnknown',
   started: 'auditStatusStarted',
   running: 'auditStatusRunning',
   exited: 'auditStatusExited',

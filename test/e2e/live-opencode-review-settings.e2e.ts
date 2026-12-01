@@ -20,7 +20,6 @@ async function approvalSettings(page: Page, language: 'en' | 'zh') {
   const region = detail.getByRole('region', { name: copy.aiApproval, exact: true })
   const toggle = region.getByRole('switch', { name: copy.aiApproval, exact: true })
   await toggle.waitFor()
-  expect(await detail.locator('[data-dsh-acp-panel]').getByRole('switch').count()).toBe(1)
   await region.getByText(copy.aiApprovalHelp, { exact: true }).waitFor()
   const model = region.getByRole('button', {
     name: copy.reviewModel,
@@ -144,8 +143,12 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_REVIEW_SETTINGS !== '1')(
       await expect.poll(saved).toMatchObject({
         ...preserved,
         aiApproval: true,
+        highRiskAction: 'deny',
         reviewSelection: { profileId: 'local', model: modelId, identity: facts?.reviewIdentity },
       })
+      const ask = english.region.getByRole('switch', { name: en.reviewAskHighRisk, exact: true })
+      expect(await ask.getAttribute('aria-checked')).toBe('false')
+      await english.region.getByText(en.reviewDenyOnDecline, { exact: true }).waitFor()
       await page.locator('[data-dsh-acp-agent="local"]').getByRole('button', { name: 'Edit', exact: true }).click()
       await page.getByRole('button', { name: /^Environment variables/ }).click()
       const environment = page.getByLabel('Environment', { exact: true })
@@ -157,6 +160,9 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_REVIEW_SETTINGS !== '1')(
       })
       await page.locator('[data-dsh-acp-agent="local"]').getByText(en.stateReady, { exact: true }).waitFor()
       await english.region.getByText(en.reviewModelMissing, { exact: true }).waitFor()
+      await ask.click()
+      await expect.poll(saved).toMatchObject({ highRiskAction: 'ask' })
+      await english.region.getByText(en.reviewAskOnDecline, { exact: true }).waitFor()
       await english.model.click()
       await menu.getByRole('menuitem', { name: `OpenCode Local · ${choice.name}`, exact: true }).click()
       await expect.poll(() => english.region.getByText(en.reviewModelMissing, { exact: true }).count()).toBe(0)
@@ -166,6 +172,8 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_REVIEW_SETTINGS !== '1')(
       await page.reload()
       const chinese = await approvalSettings(page, 'zh')
       expect(await chinese.toggle.getAttribute('aria-checked')).toBe('true')
+      const askChinese = chinese.region.getByRole('switch', { name: zh.reviewAskHighRisk, exact: true })
+      await expect.poll(() => askChinese.getAttribute('aria-checked')).toBe('true')
       await expect.poll(() => chinese.model.innerText()).toContain(choice.name)
       await chinese.model.scrollIntoViewIfNeeded()
       expect(await chinese.region.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
@@ -185,13 +193,14 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_REVIEW_SETTINGS !== '1')(
       })
       await chinese.toggle.click()
       await expect.poll(() => chinese.model.innerText()).toContain('OpenCode Other')
-      await expect.poll(saved).toMatchObject({ ...preserved, aiApproval: false })
+      await expect.poll(saved).toMatchObject({ ...preserved, aiApproval: false, highRiskAction: 'ask' })
       await expect
         .poll(() => (saved() as { agents?: Record<string, unknown> })?.agents?.local)
         .not.toHaveProperty('openCodeReviewModel')
       await page.reload()
       const reopened = await approvalSettings(page, 'zh')
       expect(await reopened.toggle.getAttribute('aria-checked')).toBe('false')
+      expect(await reopened.region.getByRole('switch', { name: zh.reviewAskHighRisk }).count()).toBe(0)
       expect(await reopened.model.innerText()).toContain('OpenCode Other')
       expect(requests.filter((request) => request.startsWith('POST '))).toEqual([])
       writeFileSync(

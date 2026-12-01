@@ -13,6 +13,7 @@ import {
   approvalReviewAgent,
   supportsLocalApprovalReview,
   type ReviewAgent,
+  type ReviewHighRiskAction,
 } from '../../contract/approval-review.ts'
 import {
   discardPermissionResponse,
@@ -40,6 +41,7 @@ export type TrackPermissionReview = (signal: AbortSignal) => {
 }
 
 interface ReviewRoute {
+  readonly highRiskAction: ReviewHighRiskAction
   readonly actor: ReviewAgent
   readonly actorIdentity: string
   readonly reviewer: ReviewAgent | undefined
@@ -91,7 +93,12 @@ export class ApprovalReviewScope {
     return !!route.model && models !== undefined && !models.some((m) => m.id === acpDeclaredModelRoute(route.model))
   }
 
-  configure(profile: AcpAgentConfig | undefined, model: string | undefined, destination?: ReviewDestination): boolean {
+  configure(
+    profile: AcpAgentConfig | undefined,
+    model: string | undefined,
+    destination?: ReviewDestination,
+    highRiskAction: ReviewHighRiskAction = 'ask',
+  ): boolean {
     const actor = profile && approvalReviewAgent(this.id, profile)
     const actorIdentity =
       profile && actor && model !== undefined ? profileLaunchIdentityHash(this.id, profile) : undefined
@@ -110,6 +117,7 @@ export class ApprovalReviewScope {
       previous.reviewerIdentity === reviewerIdentity &&
       previous.reviewer === reviewer &&
       previous.model === model &&
+      previous.highRiskAction === highRiskAction &&
       Boolean(previous.checkedModels) === Boolean(destination)
     )
       return false
@@ -117,6 +125,7 @@ export class ApprovalReviewScope {
       actor && actorIdentity && reviewerIdentity && model !== undefined
         ? {
             actor,
+            highRiskAction,
             actorIdentity,
             reviewer,
             reviewerId,
@@ -178,6 +187,7 @@ export class ApprovalReviewScope {
       return respond({ humanReviewOnly: 'review-model-unavailable' })
 
     const riskReviewer: NonNullable<ReviewSettings['riskReviewer']> = {
+      highRiskAction: active.highRiskAction,
       actor: active.actor,
       actorProfileId: this.id,
       actorIdentity: active.actorIdentity,

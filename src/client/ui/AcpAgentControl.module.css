@@ -128,6 +128,9 @@
 .reviewBadge[data-acp-review-state='reviewing'] {
   color: var(--dsw-alias-state-business-primary);
 }
+.reviewBadge[data-acp-review-state='declined'] {
+  color: var(--dsw-alias-state-warn-primary);
+}
 .reviewBadgeLabel {
   white-space: nowrap;
 }

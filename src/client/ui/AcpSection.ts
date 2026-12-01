@@ -31,7 +31,7 @@ import type { AcpPanelSnapshot, HealthState } from '../data/stores/panel-store.t
 import css from './AcpSection.module.css'
 import { accountUsageLinks, accountUsageProvider, type AcpAccountUsageView } from '../../contract/account-usage.ts'
 import { acpProbeConfigKey } from '../../contract/agent-config.ts'
-import type { ApprovalReviewSelection } from '../../contract/approval-review.ts'
+import type { ApprovalReviewSelection, ReviewHighRiskAction } from '../../contract/approval-review.ts'
 import { ApprovalReviewPreference } from './ApprovalReviewPreference.ts'
 import { AccountUsageRow } from './AccountUsageRow.ts'
 
@@ -51,6 +51,7 @@ export interface AcpSectionWire {
   deleteAgent(id: string): Promise<string | undefined>
   notifyOutcome?(outcome: 'saved' | 'save-failed' | 'deleted' | 'delete-failed'): void
   setAiApproval(enabled: boolean): Promise<string | undefined>
+  setHighRiskAction(action: ReviewHighRiskAction): Promise<string | undefined>
   selectReviewModel(selection: ApprovalReviewSelection, enable: boolean): Promise<string | undefined>
   /**
    * 删除确认提示：该 profile 的既有会话 binding 计数；undefined = 计数不可

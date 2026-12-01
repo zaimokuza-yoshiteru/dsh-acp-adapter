@@ -238,6 +238,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
     deleteAgent: (id) => panelController.deleteAgent(id),
     notifyOutcome: feedback.report,
     setAiApproval: (enabled) => panelController.setAiApproval(enabled),
+    setHighRiskAction: (action) => panelController.setHighRiskAction(action),
     selectReviewModel: (selection, enable) => panelController.selectReviewModel(selection, enable),
     countBoundSessions: (id) => panelController.countBoundSessions(id),
   }

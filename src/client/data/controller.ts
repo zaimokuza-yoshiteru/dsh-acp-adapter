@@ -25,7 +25,7 @@ import {
   validateAgentDraft,
 } from './logic.ts'
 import type { AcpProviderHealth, AcpScopeSnapshot, AgentDraft } from './logic.ts'
-import type { ApprovalReviewSelection } from '../../contract/approval-review.ts'
+import type { ApprovalReviewSelection, ReviewHighRiskAction } from '../../contract/approval-review.ts'
 import { acpProbeConfigKey } from '../../contract/agent-config.ts'
 import type { AcpRemoteLike } from './acp-remote.ts'
 import type { AcpPanelSnapshot, AcpPanelStoreActions, HealthState } from './stores/panel-store.ts'
@@ -276,7 +276,22 @@ export class AcpPanelController {
   }
 
   async setAiApproval(enabled: boolean): Promise<string | undefined> {
-    return this.mutate([{ op: 'set', path: ['aiApproval'], value: enabled }])
+    return this.mutate(this.approvalToggleOps(enabled))
+  }
+
+  private approvalToggleOps(enabled: boolean): AcpSettingsOp[] {
+    const current = this.scopeSnapshot.value
+    const ops: AcpSettingsOp[] = [{ op: 'set', path: ['aiApproval'], value: enabled }]
+    if (current?.highRiskAction === undefined && (enabled || current?.aiApproval)) {
+      // Preserve the pre-upgrade human decision when an existing user disables and re-enables review.
+      ops.push({ op: 'set', path: ['highRiskAction'], value: current?.aiApproval ? 'ask' : 'deny' })
+    }
+    return ops
+  }
+
+  async setHighRiskAction(action: ReviewHighRiskAction): Promise<string | undefined> {
+    if (!this.scopeSnapshot.value?.aiApproval) return this.refusedMessage()
+    return this.mutate([{ op: 'set', path: ['highRiskAction'], value: action }])
   }
 
   async selectReviewModel(selection: ApprovalReviewSelection, enable: boolean): Promise<string | undefined> {
@@ -288,7 +303,7 @@ export class AcpPanelController {
     )
       return this.refusedMessage()
     const operations: AcpSettingsOp[] = [{ op: 'set', path: ['reviewSelection'], value: { ...selection } }]
-    if (enable) operations.push({ op: 'set', path: ['aiApproval'], value: true })
+    if (enable) operations.push(...this.approvalToggleOps(true))
     return this.mutate(operations)
   }
 

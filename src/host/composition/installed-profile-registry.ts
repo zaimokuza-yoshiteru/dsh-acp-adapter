@@ -962,6 +962,8 @@ export async function installInstalledProfileRegistry(
     agents = structuredClone(config.agents.get())
     onSettingsChange()
     const reviewEnabled = config.aiApproval.get()
+    // A running review without an explicit high-risk preference predates automatic denials.
+    const highRiskAction = config.highRiskAction?.get() ?? 'ask'
     reviewIntents.setEnabled(reviewEnabled)
     const devinModel = config.devinReviewModel.get()
     const selection = config.reviewSelection?.get()
@@ -1002,7 +1004,7 @@ export async function installInstalledProfileRegistry(
       })
     }
     for (const adapter of profileAdapters.values())
-      adapter.configureApprovalReview(reviewEnabled, devinModel, destination)
+      adapter.configureApprovalReview(reviewEnabled, devinModel, destination, highRiskAction)
   }
   refreshConfig()
   ready.resolve()

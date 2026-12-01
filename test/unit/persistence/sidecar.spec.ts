@@ -1046,7 +1046,7 @@ describe('permission decided 重连重放去重（/ dedupe_key）', () => {
         agent: 'devin',
         model: 'swe-2-high',
         policyVersion: 'v1',
-        review: async () => ({ risk: 'not_high', reason: 'Read only' }),
+        review: async () => ({ risk: 'not_high', authorization: 'within_scope', reason: 'Read only' }),
       },
       audit: {
         append: async (record) => {

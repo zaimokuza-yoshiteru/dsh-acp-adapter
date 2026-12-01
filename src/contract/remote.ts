@@ -530,6 +530,7 @@ export interface AcpSessionControlsTarget {
 /** Current eligibility and activity for this connection, independent of past audit events. */
 export type AcpSessionApprovalReviewView =
   | { readonly state: 'ready' | 'reviewing'; readonly model: string }
+  | { readonly state: 'declined'; readonly model: string; readonly explanation: string }
   | { readonly state: 'manual'; readonly reason: 'agent' | 'environment' | 'reconnect' }
   | { readonly state: 'manual'; readonly reason: 'version'; readonly version: string }
   | { readonly state: 'model-unavailable' }

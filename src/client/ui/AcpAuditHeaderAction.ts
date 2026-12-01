@@ -119,6 +119,8 @@ export function auditRecordedCause(t: Translate, entry: AcpAuditTimelineEntry): 
       note?: unknown
       items?: unknown
       failureCode?: unknown
+      taskScope?: unknown
+      alternative?: unknown
     } | null
     if (
       entry.summaryCode === 'permission.ai-review-result' &&
@@ -129,6 +131,24 @@ export function auditRecordedCause(t: Translate, entry: AcpAuditTimelineEntry): 
     const reason = [value?.reason, value?.detail, value?.cause, value?.note].find(
       (candidate): candidate is string => typeof candidate === 'string' && candidate.trim() !== '',
     )
+    if (
+      entry.summaryCode === 'permission.ai-review-result' &&
+      (entry.status === 'high' || entry.status === 'not_high' || entry.status === 'review-effect-unknown')
+    ) {
+      const scope = value?.taskScope
+      const labels = {
+        within_scope: 'auditScopeAuthorized',
+        conflicts: 'auditScopeConflict',
+        unclear: 'auditScopeUnclear',
+      } as const
+      const scopeLabel =
+        scope === 'within_scope' || scope === 'conflicts' || scope === 'unclear' ? t(labels[scope]) : undefined
+      const alternative =
+        typeof value?.alternative === 'string' && value.alternative.trim()
+          ? t('auditReviewAlternative') + ' · ' + value.alternative
+          : undefined
+      return [scopeLabel, reason, alternative].filter(Boolean).join('\n') || null
+    }
     if (reason !== undefined) return reason
     if (Array.isArray(value?.items)) {
       const reasons = value.items.flatMap((item: unknown) => {
@@ -418,6 +438,10 @@ function AcpAuditLoadedView(props: LoadedAcpAuditViewProps): ReactNode {
     (entry) => auditEntryMatchesFilter(entry, filter) && auditEntryMatchesQuery(t, entry, query),
   )
   const selected = useMemo(() => entries.find((entry) => entry.seq === selectedSeq) ?? null, [entries, selectedSeq])
+  const selectedCause =
+    selected && (selected.severity !== 'info' || selected.summaryCode === 'permission.ai-review-result')
+      ? (auditRecordedCause(t, selected) ?? (selected.severity !== 'info' ? t('auditNoCause') : null))
+      : null
   useEffect(() => {
     ++copyEpoch.current
     setCopyState('idle')
@@ -683,9 +707,7 @@ function AcpAuditLoadedView(props: LoadedAcpAuditViewProps): ReactNode {
               'div',
               { key: selected.seq, className: css.detailsBody, 'data-audit-detail-scroll': true },
               h('p', { className: css.detailsSummary }, auditSummaryOf(t, selected)),
-              selected.severity !== 'info'
-                ? h('p', { className: css.detailsSummary }, auditRecordedCause(t, selected) ?? t('auditNoCause'))
-                : null,
+              selectedCause ? h('p', { className: css.detailsSummary }, selectedCause) : null,
               selected.status === 'exit-unverified'
                 ? h('p', { className: css.detailsSummary }, t('auditLegacyExitExplanation'))
                 : null,

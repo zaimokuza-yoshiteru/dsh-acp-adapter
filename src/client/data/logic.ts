@@ -7,7 +7,7 @@
  * @module @zaimokuza/dsh-acp-adapter/client/logic
  */
 
-import type { ApprovalReviewSelection } from '../../contract/approval-review.ts'
+import type { ApprovalReviewSelection, ReviewHighRiskAction } from '../../contract/approval-review.ts'
 import { antigravityCliLoginHint, catalogEntryOf } from './catalog.ts'
 import { DEFAULT_DEVIN_REVIEW_MODEL, isDevinReviewModel } from '../../contract/devin-review.ts'
 import { isOpenCodeReviewModel } from '../../contract/opencode-review.ts'
@@ -25,8 +25,8 @@ export type { AcpAgentConfigState } from '../../contract/remote.ts'
 /** Resolved `dsh-acp-adapter` settings section. */
 export interface AcpSettings {
   agents: Record<string, AcpAgentConfig>
-  /** Default policy snapshotted by newly initialized ACP sessions. */
   aiApproval?: boolean
+  highRiskAction?: ReviewHighRiskAction
   reviewSelection?: ApprovalReviewSelection
   devinReviewModel?: string
 }
@@ -343,6 +343,7 @@ export interface PanelSettingsState {
   writable: boolean
   agents: Record<string, AcpAgentConfig>
   aiApproval: boolean
+  highRiskAction?: ReviewHighRiskAction
   reviewSelection?: ApprovalReviewSelection
   devinReviewModel: string
   revision: number | undefined
@@ -363,6 +364,7 @@ export function panelSettingsOf(snapshot: AcpScopeSnapshot): PanelSettingsState 
     writable: snapshot.writable,
     agents: snapshot.value?.agents ?? {},
     aiApproval: snapshot.value?.aiApproval === true,
+    ...(snapshot.value?.highRiskAction && { highRiskAction: snapshot.value.highRiskAction }),
     ...(snapshot.value?.reviewSelection && { reviewSelection: snapshot.value.reviewSelection }),
     devinReviewModel: snapshot.value?.devinReviewModel ?? DEFAULT_DEVIN_REVIEW_MODEL,
     revision: snapshot.revision,

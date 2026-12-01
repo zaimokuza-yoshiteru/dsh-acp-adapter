@@ -14,6 +14,7 @@ export interface PermissionRiskReviewer {
   readonly reviewIdentity?: string
   readonly model: string
   readonly policyVersion: string
+  readonly highRiskAction?: 'ask' | 'deny'
   /** Original wire action, before native question presentation. */
   readonly toolCall?: ToolCallUpdate
   /** Discovery may withdraw the selected model while durable audit writes are pending. */
@@ -25,6 +26,7 @@ export interface PermissionRiskReviewer {
 type Outcome =
   | { readonly kind: 'human'; readonly reason: (copy: PermissionCopy) => string }
   | { readonly kind: 'allow'; readonly optionId: string }
+  | { readonly kind: 'deny'; readonly optionId: string; readonly explanation: (copy: PermissionCopy) => string }
   | { readonly kind: 'cancel' }
 
 function reviewText(value: string): string {
@@ -61,6 +63,9 @@ export async function reviewPermissionRisk(
     return { kind: 'human', reason: (copy) => copy.reviewUnavailable }
   const choice = automaticOnceOption(params.options, 'allow_once', reviewer.actor === 'devin')
   if (!choice) return { kind: 'human', reason: (copy) => copy.reviewNoOnce }
+  const highRiskAction = reviewer.highRiskAction ?? 'ask'
+  const reject = automaticOnceOption(params.options, 'reject_once', reviewer.actor === 'devin')
+  if (highRiskAction === 'deny' && !reject) return { kind: 'human', reason: (copy) => copy.reviewNoRejectOnce }
   const auditUnavailable: Outcome = { kind: 'human', reason: (copy) => copy.reviewAuditUnavailable }
   if (!append) return auditUnavailable
   const attempt = {
@@ -76,6 +81,7 @@ export async function reviewPermissionRisk(
     ...(reviewer.reviewIdentity && { reviewIdentity: reviewer.reviewIdentity }),
     model: reviewText(reviewer.model),
     policyVersion: reviewText(reviewer.policyVersion),
+    highRiskAction,
     operationHash: permissionOperationHash(toolCall),
     operationHashVersion: 2 as const,
   }
@@ -87,9 +93,19 @@ export async function reviewPermissionRisk(
     try {
       const review = await reviewer.review(toolCall, signal)
       const reason = typeof review?.reason === 'string' ? reviewText(review.reason) : ''
+      const taskScope = review?.authorization
+      const alternative = typeof review?.alternative === 'string' ? reviewText(review.alternative) : undefined
       result =
-        reason && (review.risk === 'high' || review.risk === 'not_high')
-          ? { status: review.risk, reason }
+        reason &&
+        (taskScope === 'within_scope' || taskScope === 'conflicts' || taskScope === 'unclear') &&
+        (review.risk === 'high' || review.risk === 'not_high' || review.risk === 'unknown')
+          ? {
+              status: review.risk,
+              ...(review.effect && { effect: review.effect }),
+              taskScope,
+              reason,
+              ...(alternative && { alternative }),
+            }
           : { status: 'error', failureCode: 'invalid-response' }
     } catch (error) {
       result =
@@ -104,13 +120,27 @@ export async function reviewPermissionRisk(
   if (!current() || result.status === 'cancelled') return { kind: 'cancel' }
   if (!stored) return auditUnavailable
   if (reviewer.intentCurrent?.() === false) return { kind: 'human', reason: (copy) => copy.reviewUnavailable }
-  if (result.status === 'not_high' && reviewer.modelAvailable?.() === false)
-    return { kind: 'human', reason: (copy) => copy.reviewFailures['model-unavailable'] }
-  if (result.status === 'not_high') return { kind: 'allow', optionId: choice.optionId }
-  if (result.status === 'high') return { kind: 'human', reason: (copy) => copy.reviewHighRisk(result.reason) }
   if (result.status === 'error') {
     const code = result.failureCode ?? 'review-unavailable'
     return { kind: 'human', reason: (copy) => copy.reviewFailures[code] }
   }
-  return { kind: 'human', reason: (copy) => copy.reviewTimeout }
+  if (result.status === 'timeout') return { kind: 'human', reason: (copy) => copy.reviewTimeout }
+  if (reviewer.modelAvailable?.() === false)
+    return { kind: 'human', reason: (copy) => copy.reviewFailures['model-unavailable'] }
+  const explanation = (copy: PermissionCopy) =>
+    result.alternative ? copy.reviewAlternative(result.reason, result.alternative) : result.reason
+  if (result.status === 'unknown')
+    return { kind: 'human', reason: (copy) => copy.reviewEffectUnknown(explanation(copy)) }
+  if (result.taskScope === 'unclear')
+    return { kind: 'human', reason: (copy) => copy.reviewScopeUnclear(explanation(copy)) }
+  if (result.status === 'not_high' && result.taskScope === 'within_scope')
+    return { kind: 'allow', optionId: choice.optionId }
+  if (highRiskAction === 'deny' && reject) return { kind: 'deny', optionId: reject.optionId, explanation }
+  return {
+    kind: 'human',
+    reason: (copy) =>
+      result.taskScope === 'conflicts'
+        ? copy.reviewScopeConflict(explanation(copy))
+        : copy.reviewHighRisk(explanation(copy)),
+  }
 }

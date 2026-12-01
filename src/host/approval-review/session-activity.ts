@@ -6,6 +6,7 @@ import type { Implementation } from '@agentclientprotocol/sdk'
 export interface ApprovalReviewConnection {
   readonly peer: Implementation | null | undefined
   readonly originVerified: boolean
+  readonly latestDecline?: string
 }
 
 export type ReviewerFailure = 'model-unavailable' | 'unverified-reviewer' | 'review-unavailable'
@@ -68,6 +69,7 @@ export class SessionReviewActivity {
     if (reviewerUnavailable || !model) return { state: 'model-unavailable' }
     if (this.active.has(sessionId)) return { state: 'reviewing', model }
     if (this.unavailable.has(sessionId)) return { state: 'model-unavailable' }
+    if (connection.latestDecline) return { state: 'declined', model, explanation: connection.latestDecline }
     return { state: 'ready', model }
   }
 }

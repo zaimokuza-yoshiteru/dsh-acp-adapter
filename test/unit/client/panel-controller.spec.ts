@@ -33,12 +33,28 @@ it('pins the verified reviewer and opts in atomically, refusing stale catalogs a
       [
         { op: 'set', path: ['reviewSelection'], value: selection },
         { op: 'set', path: ['aiApproval'], value: true },
+        { op: 'set', path: ['highRiskAction'], value: 'deny' },
       ],
       1,
     ],
     [[{ op: 'set', path: ['aiApproval'], value: false }], 1],
   ])
   expect(health).toHaveBeenCalledTimes(1)
+  controller.dispose()
+})
+
+it('retains manual high-risk decisions when upgrading a previously enabled account', async () => {
+  const { controller, mutate } = panel(vi.fn(), { aiApproval: true })
+  await controller.setAiApproval(false)
+  expect(mutate).toHaveBeenCalledWith(
+    [
+      { op: 'set', path: ['aiApproval'], value: false },
+      { op: 'set', path: ['highRiskAction'], value: 'ask' },
+    ],
+    1,
+  )
+  await controller.setHighRiskAction('deny')
+  expect(mutate).toHaveBeenLastCalledWith([{ op: 'set', path: ['highRiskAction'], value: 'deny' }], 1)
   controller.dispose()
 })
 
@@ -89,14 +105,14 @@ function view(rows: readonly AcpProviderHealth[]): AcpHealthView {
   return { providers: rows, liveSessions: null }
 }
 
-function panel(health: (request?: AcpHealthRequest) => Promise<unknown>) {
+function panel(health: (request?: AcpHealthRequest) => Promise<unknown>, preferences: { aiApproval?: boolean } = {}) {
   const existing = { name: 'Existing', command: 'existing-acp', args: [], env: {} }
   let agents: Record<string, AcpAgentConfig> = { devin: existing, generic: existing }
   const mutate = vi.fn<AcpPanelControllerDeps['mutate']>().mockResolvedValue(true)
   let changed: (() => void) | undefined
   const controller = new AcpPanelController({
     scope: {
-      getSnapshot: () => ({ status: 'ready', writable: true, revision: 1, value: { agents } }),
+      getSnapshot: () => ({ status: 'ready', writable: true, revision: 1, value: { agents, ...preferences } }),
       subscribe(listener) {
         changed = listener
         return () => {

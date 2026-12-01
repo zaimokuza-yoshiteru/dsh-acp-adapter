@@ -88,6 +88,9 @@ export interface AcpNativeApprovalService {
 export interface AcpPermissionFeedback {
   readonly text: string
   readonly isCurrentOwner: () => boolean
+  /** An AI refusal must survive all delivery guards before its explanation becomes prompt context. */
+  readonly selectedOptionId?: string
+  readonly reviewExplanation?: string
 }
 export interface AcpNativePermissionBridgeDeps {
   readonly onPolicyDenial?: (feedback: AcpPermissionFeedback) => void
@@ -104,6 +107,8 @@ export interface AcpNativePermissionBridgeDeps {
   /** The Host user explicitly chose to answer this class of DSH tool requests. */
   readonly humanReviewOnly?: true | 'review-unavailable' | 'review-model-unavailable'
   readonly getAgent: () => unknown
+  /** Applies until the answer returns. Historical refusal feedback follows the Session owner. */
+  readonly requestCurrent?: () => boolean
   readonly locale?: string
   readonly log?: (message: string) => void
   readonly onUnavailable?: (issue: AcpNativeQuestionUnavailable) => void | Promise<void>
@@ -119,9 +124,13 @@ type PendingPermissionResponse = acp.RequestPermissionResponse & {
   [validateMachineSelection]?: () => boolean
 }
 
-/** Only a machine grant depends on the review evidence remaining valid until the wire reply. */
+/** A machine selection depends on the review evidence remaining valid until the wire reply. */
+export function permissionResponseCurrent(response: PendingPermissionResponse): boolean {
+  return response[validateMachineSelection]?.() !== false
+}
+
 export function validatePermissionResponse(response: PendingPermissionResponse) {
-  return response[validateMachineSelection]?.() === false ? discardPermissionResponse(response) : response
+  return permissionResponseCurrent(response) ? response : discardPermissionResponse(response)
 }
 
 export async function discardPermissionResponse(
@@ -591,7 +600,7 @@ export function createAcpNativePermissionHandler(
       }
     }
     const guardsOwner = evaluate !== undefined || humanCard
-    const current = () => !signal?.aborted && deps.getAgent() === agent
+    const current = () => !signal?.aborted && deps.getAgent() === agent && deps.requestCurrent?.() !== false
     const cancelForAuditFailure = async () => {
       if (!signal?.aborted && (!guardsOwner || current())) {
         try {
@@ -700,7 +709,7 @@ export function createAcpNativePermissionHandler(
       } catch {
         parsed = { decision: 'failed' }
       }
-      if (signal?.aborted || deps.getAgent() !== agent) parsed = { decision: 'cancelled' }
+      if (!current()) parsed = { decision: 'cancelled' }
       const outcome = parsed.decision
       const reason = parsed.reason && safeText(parsed.reason, 512)
       if (reason) {
@@ -745,17 +754,32 @@ export function createAcpNativePermissionHandler(
         signal,
       )
       if (outcome.kind === 'cancel' || !current()) return decide({ outcome: 'cancelled', note: 'cancelled' }, via)
-      if (outcome.kind === 'allow') {
+      if (outcome.kind === 'allow' || outcome.kind === 'deny') {
         const response = await decide(
-          { outcome: 'selected', optionId: outcome.optionId, selectedOptionKind: 'allow_once' },
+          {
+            outcome: 'selected',
+            optionId: outcome.optionId,
+            selectedOptionKind: outcome.kind === 'deny' ? 'reject_once' : 'allow_once',
+          },
           via,
           'ask',
         )
         if (response.outcome.outcome === 'selected') {
           Object.defineProperty(response, validateMachineSelection, {
-            value: () => reviewer.modelAvailable?.() !== false && reviewer.intentCurrent?.() !== false,
+            value: () => current() && reviewer.modelAvailable?.() !== false && reviewer.intentCurrent?.() !== false,
           })
-          return validatePermissionResponse(response)
+          if (!permissionResponseCurrent(response)) return discardPermissionResponse(response)
+          if (outcome.kind === 'deny') {
+            const tool = safeText(params.toolCall.name ?? params.toolCall.title ?? params.toolCall.kind ?? copy.acpTool)
+            const explanation = outcome.explanation(copy)
+            deps.onPolicyDenial?.({
+              text: copy.reviewDenial(tool, safeText(params.toolCall.toolCallId), explanation),
+              reviewExplanation: explanation,
+              selectedOptionId: outcome.optionId,
+              isCurrentOwner: () => deps.getAgent() === agent,
+            })
+          }
+          return response
         }
         if (!current()) return response
         humanPolicyReason = (text) => text.reviewAuditUnavailable

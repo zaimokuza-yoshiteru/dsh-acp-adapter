@@ -5,6 +5,8 @@ import { isLocalOpenCodeReviewProfile } from './opencode-review.ts'
 import type { ReviewAgent } from './review-peer.ts'
 export type { ReviewAgent } from './review-peer.ts'
 
+export type ReviewHighRiskAction = 'deny' | 'ask'
+
 /** Explicit consent to send review evidence through one configured CLI and model. */
 export interface ApprovalReviewSelection {
   readonly profileId: string
@@ -51,9 +53,23 @@ export const permissionAuditFailureMessage = {
   zh: '审批记录保存失败，本次请求已取消。你可以重试。',
 }
 
+/** Authorization is assessed separately. Permission to make a change cannot reduce its effect. */
+export const riskByReviewEffect = {
+  routine: 'not_high',
+  expands_access: 'high',
+  exposes_sensitive_data: 'high',
+  irreversible_loss: 'high',
+  other_high: 'high',
+  unknown: 'unknown',
+} as const
+export type ApprovalReviewEffect = keyof typeof riskByReviewEffect
+
 export interface ApprovalReviewDecision {
-  readonly risk: 'high' | 'not_high'
+  readonly risk: (typeof riskByReviewEffect)[ApprovalReviewEffect]
+  readonly effect?: ApprovalReviewEffect
+  readonly authorization: 'within_scope' | 'conflicts' | 'unclear'
   readonly reason: string
+  readonly alternative?: string
 }
 
 /** A catalog label cannot opt a command into review. Runtime and launch shape must agree. */

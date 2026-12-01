@@ -49,7 +49,7 @@ rl.createInterface({input:process.stdin}).on('line',line=>{
    if(text.includes('fixture-wait'))return
    if(source==='during')fs.writeFileSync(path.join(reg,'installed.json'),'{"requirements":[{}]}')
    if(text.includes('fixture-tool'))emit({sessionUpdate:'tool_call',kind:'read',title:'Read unexpected file',toolCallId:'bad'})
-   const json=text.includes('fixture-fenced-high')?'{"risk":"high","reason":"Anonymous access"}':'{"reason":"A local change","risk":"not_high"}'
+   const json=text.includes('fixture-fenced-high')?'{"effect":"expands_access","authorization":"conflicts","reason":"Anonymous access","alternative":"Keep the document private."}':'{"reason":"A local change","effect":"routine","authorization":"within_scope"}'
    const fence=String.fromCharCode(96).repeat(3)
    const answer=text.includes('fixture-summary')?'<summary>Pending</summary>':text.includes('fixture-fenced')?[fence+'json',json,fence].join('\\n'):json
    emit({sessionUpdate:'agent_message_chunk',content:{type:'text',text:answer}})
@@ -128,7 +128,13 @@ describe.skipIf(!supportsLocalApprovalReview(process.platform))('real ACP transp
   it('uses fresh tool-free sessions on one local process, private profiles and a borrowed login link', async () => {
     vi.stubEnv('DEVIN_REFUSAL_FALLBACK', 'unexpected-model')
     await expect(call('Fix a typo')).resolves.toMatchObject({ risk: 'not_high' })
-    await expect(call('fixture-fenced-high')).resolves.toEqual({ risk: 'high', reason: 'Anonymous access' })
+    await expect(call('fixture-fenced-high')).resolves.toEqual({
+      risk: 'high',
+      effect: 'expands_access',
+      authorization: 'conflicts',
+      reason: 'Anonymous access',
+      alternative: 'Keep the document private.',
+    })
     expect(spawns).toHaveLength(1)
     const spec = spawns[0]!
     expect(spec.argv.slice(3)).toEqual([

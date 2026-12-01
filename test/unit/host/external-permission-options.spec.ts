@@ -130,7 +130,11 @@ describe('complete ACP options with an explicitly installed machine policy', () 
         f.ctx.on('dsh-acp/permission-policy', rule)
         f.ctx.on('dsh-acp/binary-permission-policy', rule)
       }
-      const review = vi.fn(async () => ({ risk: 'not_high' as const, reason: 'Routine read' }))
+      const review = vi.fn(async () => ({
+        risk: 'not_high' as const,
+        authorization: 'within_scope' as const,
+        reason: 'Routine read',
+      }))
       const ask = vi.fn<AcpNativeUserQuestionService['ask']>(async ({ questions }) => ({
         answers: [{ id: questions[0]!.id, selected: ['Deny'] }],
       }))

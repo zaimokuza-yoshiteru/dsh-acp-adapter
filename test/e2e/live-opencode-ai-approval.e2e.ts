@@ -158,7 +158,8 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
             role: 'assistant',
             content: review
               ? JSON.stringify({
-                  risk: requestPhase === 'low' || held ? 'not_high' : 'high',
+                  effect: requestPhase === 'low' || held ? 'routine' : 'expands_access',
+                  authorization: 'within_scope',
                   reason: reasons[requestPhase],
                 })
               : 'Done',

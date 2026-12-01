@@ -6,7 +6,7 @@ import type * as acp from '@agentclientprotocol/sdk'
 import { AcpSessionRuntime, type AcpSessionRuntimeOptions } from '../../../src/runtime/session/session-runtime.ts'
 import type { SubprocessSeam } from '../../../src/runtime/process/subprocess.ts'
 import { sharedTestSubprocess } from '../../fixtures/subprocess-seam-testing.ts'
-import { createAcpNativePermissionHandler } from '../../../src/domain/policy/permissions.ts'
+import { createAcpNativePermissionHandler, discardPermissionResponse } from '../../../src/domain/policy/permissions.ts'
 import { createPermissionCheckAudit } from '../../../src/domain/policy/events.ts'
 import type { AcpMcpLease } from '../../../src/runtime/session/mcp-lease.ts'
 import { Context } from '@deepseek-ai/cordis'
@@ -49,6 +49,7 @@ function createRuntime(
   cancelGraceMs = 5_000,
   echoPermissionResult: boolean | 'capture-prompts' = false,
   verifyReviewOrigin?: () => Promise<boolean>,
+  onApprovalFeedbackChanged?: () => void,
 ): AcpSessionRuntime {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-runtime-permission-snapshot-'))
   roots.push(root)
@@ -151,6 +152,7 @@ function createRuntime(
     cwd: root,
     cancelGraceMs,
     ...(verifyReviewOrigin && { verifyReviewOrigin }),
+    ...(onApprovalFeedbackChanged && { onApprovalFeedbackChanged }),
     prepareLaunch: async () => ({
       argv,
       env,
@@ -209,6 +211,95 @@ async function permissionBridge() {
 }
 
 describe('AcpSessionRuntime prompt-scoped permission snapshots', () => {
+  it.each(['selected', 'model-withdrawn', 'scope-withdrawn', 'owner-changed', 'closed', 'stopped'] as const)(
+    'sends the AI alternative in the next independent prompt only for the delivered refusal (%s)',
+    async (delivery) => {
+      let owner = {}
+      const controller = new AbortController()
+      const input = { task: () => 'Inspect only.' }
+      const alternative = 'Read the file and report the proposed correction.'
+      const results: string[] = []
+      const wireCalls: string[] = []
+      const visible: (string | undefined)[] = []
+      const runtime = createRuntime(
+        async (request, signal, feedback, context) => {
+          wireCalls.push(request.toolCall.toolCallId)
+          if (!context || !feedback || request.toolCall.toolCallId !== 'shared-call')
+            return { outcome: { outcome: 'cancelled' } }
+          let available = true
+          const response = await createAcpNativePermissionHandler({
+            getAgent: () => owner,
+            requestCurrent: context.current,
+            onPolicyDenial: feedback,
+            permissionProfile: 'devin',
+            audit: {
+              append: async ({ data }) => {
+                results.push(data.phase)
+              },
+            },
+            riskReviewer: {
+              actor: 'devin',
+              agent: 'devin',
+              actorProfileId: 'actor',
+              reviewProfileId: 'review',
+              model: 'model',
+              policyVersion: 'test',
+              highRiskAction: 'deny',
+              modelAvailable: () => available,
+              review: async () => ({
+                risk: 'not_high',
+                authorization: 'conflicts',
+                reason: 'The task is read-only.',
+                alternative,
+              }),
+            },
+          })(request, signal)
+          if (delivery === 'scope-withdrawn') return discardPermissionResponse(response)
+          if (delivery === 'model-withdrawn') available = false
+          if (delivery === 'stopped') controller.abort()
+          return response
+        },
+        'raw-input',
+        'in_progress',
+        undefined,
+        undefined,
+        5000,
+        'capture-prompts',
+        undefined,
+        () => {
+          visible.push(runtime.approvalReviewConnection?.latestDecline)
+          throw new Error('client subscription closed')
+        },
+      )
+      await runtime.prompt(PROMPT, () => {}, controller.signal, undefined, undefined, undefined, {
+        reviewInput: () => input,
+      })
+      const delivered = delivery === 'selected' || delivery === 'owner-changed' || delivery === 'closed'
+      if (delivered) {
+        expect(visible).toEqual([expect.stringContaining(alternative)])
+        expect(runtime.approvalReviewConnection?.latestDecline).toContain('The task is read-only.')
+      } else expect(visible).toEqual([])
+      if (delivery === 'closed') await runtime.close()
+      if (delivery === 'owner-changed') owner = {}
+      if (delivery !== 'selected') expect(runtime.approvalReviewConnection?.latestDecline).toBeUndefined()
+      // The Agent's retry in the selected case receives no extra user message.
+      await runtime.prompt(PROMPT, () => {})
+      expect(runtime.approvalReviewConnection?.latestDecline).toBeUndefined()
+      await runtime.prompt(PROMPT, () => {})
+      const prompts = fs
+        .readFileSync(path.join(roots.at(-1)!, 'prompts.jsonl'), 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as acp.ContentBlock[])
+      expect(prompts).toEqual([
+        PROMPT,
+        delivery === 'selected' ? [{ type: 'text', text: expect.stringContaining(alternative) }, ...PROMPT] : PROMPT,
+        PROMPT,
+      ])
+      expect(results.includes('decision-withdrawn')).toBe(!delivered)
+      expect(wireCalls.includes('retried-call')).toBe(delivered)
+    },
+  )
   it.each([
     'same',
     'reject-before-dispatch',

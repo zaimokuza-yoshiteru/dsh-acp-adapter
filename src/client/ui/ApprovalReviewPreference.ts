@@ -51,6 +51,8 @@ export function ApprovalReviewPreference({
     )
   const single = choices.length === 1 && !saved ? choices[0] : undefined
   const selection = current ?? single
+  const askBeforeDecline =
+    settings.highRiskAction === 'ask' || (settings.highRiskAction === undefined && settings.aiApproval)
   const disabled = readOnly || saving
   const unavailable = health.status === 'ready' && !choices.length
   const save = async (write: () => Promise<string | undefined>) => {
@@ -98,7 +100,13 @@ export function ApprovalReviewPreference({
         },
       }),
     ),
-    h('p', { id: 'dsh-acp-approval-help', className: css.hint }, t('aiApprovalHelp')),
+    h(
+      'p',
+      { id: 'dsh-acp-approval-help', className: css.hint },
+      h('span', null, t('aiApprovalHelp')),
+      ' ',
+      h('span', null, t(askBeforeDecline ? 'reviewAskOnDecline' : 'reviewDenyOnDecline')),
+    ),
     (settings.aiApproval || choices.length > 0 || saved) &&
       h(
         'div',
@@ -145,6 +153,19 @@ export function ApprovalReviewPreference({
         }),
       ),
     saved && !current && health.status === 'ready' ? h('p', { className: css.notice }, t('reviewModelMissing')) : null,
+    settings.aiApproval
+      ? h(
+          'div',
+          { className: css.preferenceRow },
+          h('span', { className: css.fieldLabel }, t('reviewAskHighRisk')),
+          h(Switch, {
+            label: t('reviewAskHighRisk'),
+            checked: askBeforeDecline,
+            disabled,
+            onChange: (ask: boolean) => void save(() => panel.setHighRiskAction(ask ? 'ask' : 'deny')),
+          }),
+        )
+      : null,
     health.localReviewUnavailable
       ? h('p', { className: css.notice }, t('aiApprovalUnavailable'))
       : unavailable && !versionNotices.length && !saved

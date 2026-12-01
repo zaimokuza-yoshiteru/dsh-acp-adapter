@@ -42,6 +42,7 @@ function renderPanel(snapshot: AcpPanelSnapshot, locale = en) {
     saveAgent: vi.fn(),
     deleteAgent: vi.fn(),
     setAiApproval: vi.fn(),
+    setHighRiskAction: vi.fn(),
     selectReviewModel: vi.fn(),
     countBoundSessions: vi.fn(),
   }
@@ -102,6 +103,7 @@ it.each([zh, en])(
     expect(switches).toHaveLength(1)
     expect(switches[0]!.props).toMatchObject({ checked: false, label: locale.aiApproval })
     expect(text(off.tree)).toContain(locale.aiApprovalHelp)
+    expect(text(off.tree)).toContain(locale.reviewDenyOnDecline)
     const reviewMenu = (tree: unknown) =>
       nodes(tree).find(
         (node) =>
@@ -113,6 +115,13 @@ it.each([zh, en])(
     ;(switches[0]!.props.onChange as (next: boolean) => void)(true)
     expect(off.panel.setAiApproval).not.toHaveBeenCalled()
     const on = renderPanel({ ...snapshot, settings: { ...snapshot.settings, aiApproval: true } }, locale)
+    const disposition = nodes(on.tree).find(
+      (node) => node.type === 'Switch' && node.props.label === locale.reviewAskHighRisk,
+    )!
+    expect(disposition.props.checked).toBe(true)
+    expect(text(on.tree)).toContain(locale.reviewAskOnDecline)
+    ;(disposition.props.onChange as (next: boolean) => void)(false)
+    expect(on.panel.setHighRiskAction).toHaveBeenCalledWith('deny')
     const menu = reviewMenu(on.tree)!
     expect(text(menu.props.anchor)).toContain(locale.reviewLegacy)
     const choices = menu.props.items as { id: string; label: string }[]
@@ -148,6 +157,12 @@ it.each([zh, en])(
       locale,
     )
     expect(text(missing.tree)).toContain(locale.reviewModelMissing)
+    const offlineChoice = nodes(missing.tree).find(
+      (node) => node.type === 'Switch' && node.props.label === locale.reviewAskHighRisk,
+    )!
+    expect(offlineChoice.props).toMatchObject({ checked: true, disabled: false })
+    ;(offlineChoice.props.onChange as (next: boolean) => void)(false)
+    expect(missing.panel.setHighRiskAction).toHaveBeenCalledWith('deny')
     const mismatch: AcpPanelSnapshot['health'] = {
       ...snapshot.health,
       rows: [

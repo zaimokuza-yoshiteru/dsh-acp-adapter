@@ -167,6 +167,63 @@ describe('ACP audit header utility behavior', () => {
       [locale.auditSummaryReviewResult, 'swe-2-high', locale.auditRiskHigh].join(' · '),
     )
     expect(auditRecordedCause(t, high)).toBe('May expose private documents')
+    const conflict = auditTimelineRowOf({
+      ...base,
+      data: {
+        phase: 'ai-review-result',
+        requestId: 'request',
+        agentSessionId: 'agent',
+        toolCallId: 'write',
+        attemptId: 'attempt',
+        model: 'swe-2-high',
+        policyVersion: '7',
+        operationHash: 'digest',
+        durationMs: 5,
+        status: 'not_high',
+        taskScope: 'conflicts',
+        reason: 'The task permits reading only.',
+        alternative: 'Read the existing note.',
+      },
+    })
+    expect(conflict.severity).toBe('warning')
+    expect(auditRecordedCause(t, conflict)).toBe(
+      [
+        locale.auditScopeConflict,
+        'The task permits reading only.',
+        locale.auditReviewAlternative + ' · Read the existing note.',
+      ].join('\n'),
+    )
+    expect(auditEntryMatchesQuery(t, conflict, 'existing note')).toBe(true)
+    const uncertain = auditTimelineRowOf({
+      ...base,
+      data: {
+        phase: 'ai-review-result',
+        requestId: 'request',
+        agentSessionId: 'agent',
+        toolCallId: 'write',
+        attemptId: 'attempt',
+        model: 'swe-2-high',
+        policyVersion: '8',
+        operationHash: 'digest',
+        durationMs: 5,
+        status: 'unknown',
+        effect: 'unknown',
+        taskScope: 'within_scope',
+        reason: 'Destination unknown.',
+        alternative: 'Inspect the local plan.',
+      },
+    })
+    expect(uncertain.severity).toBe('warning')
+    expect(auditSummaryOf(t, uncertain)).toContain(locale.auditReviewEffectUnknown)
+    expect(auditRecordedCause(t, uncertain)).toContain(locale.auditScopeAuthorized)
+    expect(auditEntryMatchesQuery(t, uncertain, 'Inspect the local plan')).toBe(true)
+    const declined = auditTimelineRowOf({
+      ...base,
+      data: { ...decision, decisionVia: 'opencode-ai', selectedOptionKind: 'reject_once' },
+    })
+    expect(auditSummaryOf(t, declined)).toBe(
+      [locale.auditSummaryOpenCodeAiDecision, 'write', locale.auditRejectOnce].join(' · '),
+    )
     for (const failureCode of ['model-unavailable', 'invalid-response'] as const) {
       const failed = entry({
         summaryCode: 'permission.ai-review-result',

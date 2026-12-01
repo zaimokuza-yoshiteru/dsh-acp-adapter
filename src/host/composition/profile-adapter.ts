@@ -138,7 +138,11 @@ import { QWEN_TASK_JOB_KIND, type QwenTaskJobStarter } from '../../runtime/sessi
 import type { AcpPromptOptions, AcpRuntimeBindingRef } from '../../runtime/session/session-runtime.ts'
 import type { AcpPermissionReviewContext } from '../../runtime/session/session-runtime.ts'
 import { verifyOpenCodeActorOrigin } from '../approval-review/opencode/review-config.ts'
-import { approvalReviewAgent, supportsLocalApprovalReview } from '../../contract/approval-review.ts'
+import {
+  approvalReviewAgent,
+  supportsLocalApprovalReview,
+  type ReviewHighRiskAction,
+} from '../../contract/approval-review.ts'
 import { SessionReviewActivity, type ApprovalReviewConnection } from '../approval-review/session-activity.ts'
 import { type ReviewDestination, ApprovalReviewScope } from '../approval-review/scope.ts'
 import { approvalReviewInput, type ApprovalReviewIntents } from '../subagent/approval-intent.ts'
@@ -4965,7 +4969,12 @@ export class AcpProfileAdapter extends LlmAdapter {
     }
   }
 
-  configureApprovalReview(enabled: boolean, devinModel: string, destination?: ReviewDestination): void {
+  configureApprovalReview(
+    enabled: boolean,
+    devinModel: string,
+    destination?: ReviewDestination,
+    highRiskAction: ReviewHighRiskAction = 'ask',
+  ): void {
     const changed = this.reviewRequested !== enabled
     this.reviewRequested = enabled
     const profile = this.readConfig()
@@ -4983,7 +4992,7 @@ export class AcpProfileAdapter extends LlmAdapter {
       this.approvalReview ??= ApprovalReviewScope.forProfile(this.profileId, this.subprocess.seam, (message) =>
         this.log?.(message),
       )
-    if (this.approvalReview?.configure(profile, model, destination) || changed) {
+    if (this.approvalReview?.configure(profile, model, destination, highRiskAction) || changed) {
       this.reviewActivity.reset()
       for (const key of this.runtimes.keys()) this.controlsChanged?.(key.slice(0, key.lastIndexOf(':')))
     }
@@ -5348,10 +5357,8 @@ export class AcpProfileAdapter extends LlmAdapter {
           ...(binding.approval === undefined ? {} : { approval: binding.approval }),
           ...(runtime === undefined ? {} : { permissionProfile: runtime }),
           ...(runtime === 'antigravity' ? { nativeQuestionProfile: 'antigravity' as const } : {}),
-          getAgent:
-            (review.riskReviewer || review.humanReviewOnly) && context
-              ? () => (context.current() ? binding.getAgent() : undefined)
-              : binding.getAgent,
+          getAgent: binding.getAgent,
+          ...((review.riskReviewer || review.humanReviewOnly) && context && { requestCurrent: context.current }),
           ...(binding.locale === undefined ? {} : { locale: binding.locale }),
           ...(audit === undefined ? {} : { audit }),
           log: (message) => this.log?.(message, { operation: 'permission' }),
@@ -5374,6 +5381,7 @@ export class AcpProfileAdapter extends LlmAdapter {
       diagnosticDshSessionId: sessionId,
       ...(diagnosticTrace === undefined ? {} : { diagnosticTrace }),
       onHostSettlementChanged: () => this.controlsChanged?.(sessionId),
+      onApprovalFeedbackChanged: () => this.controlsChanged?.(sessionId),
       onPeerDisconnected: () => {
         if (!this.runtimeForSession(sessionId)?.approvalReviewConnection) this.reviewActivity.forget(sessionId)
         this.controlsChanged?.(sessionId)

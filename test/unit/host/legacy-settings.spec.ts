@@ -35,6 +35,7 @@ it('publishes a rehydratable form while keeping host-only Agent validation', asy
   delete schema.dict!.agents!.meta.volatile
   delete schema.dict!.aiApproval!.meta.volatile
   delete schema.dict!.reviewSelection!.meta.volatile
+  delete schema.dict!.highRiskAction!.meta.volatile
   delete schema.dict!.devinReviewModel!.meta.volatile
   const value = { agents: { codex: { name: 'Codex', command: 'codex-acp', args: [], env: {} } } }
   expect(schema({ ...value, searchableModelPicker: true })).toEqual({
@@ -59,6 +60,11 @@ it('round trips an explicit global reviewer while old configurations have no cro
   const { Config } = await import('../../../src/host/composition/config.ts')
   const selection = { profileId: 'work', model: 'provider/model', identity: '1234567890abcdef' }
   expect(Config({ aiApproval: true }).reviewSelection?.get()).toBeUndefined()
+  expect(Config({ aiApproval: true }).highRiskAction?.get()).toBeUndefined()
+  for (const highRiskAction of ['deny', 'ask']) {
+    expect(Config({ aiApproval: true, highRiskAction }).highRiskAction?.get()).toBe(highRiskAction)
+  }
+  expect(() => Config({ highRiskAction: 'allow' })).toThrow('high-risk approval action')
   expect(Config({ aiApproval: true, reviewSelection: selection }).reviewSelection?.get()).toEqual(selection)
   expect(() => Config({ reviewSelection: { ...selection, identity: '' } })).toThrow('invalid review model')
 })

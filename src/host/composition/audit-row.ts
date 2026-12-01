@@ -62,8 +62,16 @@ export function auditTimelineRowOf(entry: AcpSidecarEntry): AcpAuditTimelineEntr
               ? `OpenCode · ${String(data['model'])}`
               : data['model'],
         )
-        status = boundedAuditSubject(data['status'])
-        if (status === 'high' || status === 'timeout' || status === 'error') severity = 'warning'
+        status = data['status'] === 'unknown' ? 'review-effect-unknown' : boundedAuditSubject(data['status'])
+        if (
+          status === 'high' ||
+          status === 'review-effect-unknown' ||
+          status === 'timeout' ||
+          status === 'error' ||
+          data['taskScope'] === 'conflicts' ||
+          data['taskScope'] === 'unclear'
+        )
+          severity = 'warning'
         break
       }
       if (data['phase'] === 'pre-tool') {
