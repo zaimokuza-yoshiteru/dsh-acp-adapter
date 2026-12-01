@@ -30,7 +30,7 @@ Only the previously supported Devin/Codex/Claude profile IDs retain the historic
 
 ## Shared owners that remain in place
 
-Optional AI approval backends live in `src/host/approval-review/`. Devin owns its process pool and OpenCode owns its isolated text-generation process. Both use the same decision and isolation contracts. The shared permission handler can return a one-time grant after it records the assessment.
+Optional AI approval backends live in `src/host/approval-review/`. Devin owns its process pool and OpenCode owns its isolated text-generation process. Both use the same decision and isolation contracts. After recording the assessment, the shared permission handler can return the original one-time allow or decline option.
 
 The existing runtime/host/persistence owners retain process ownership, timeout and cancellation, session continuity, fork/recovery, pending settlement, DSH tool directory generations, approval targets, and persistence boundaries. Agent modules must not directly register DSH tools, change approval policy, commit storage, rewrite historical bindings, or hold Host services.
 

@@ -302,6 +302,7 @@
 }
 
 .detailsSummary {
+  white-space: pre-line;
   flex: none;
   margin: 0;
   padding: 12px 14px 6px;

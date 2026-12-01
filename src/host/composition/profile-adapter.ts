@@ -43,7 +43,7 @@ import type {
 } from '@deepseek-ai/dsh-llm'
 import {
   AcpStubAdapter,
-  checkedDevinModels,
+  checkedReviewModels,
   reasoningInfoFromConfigOptions,
   supportsNamedModelSwitch,
 } from './llm-stub.ts'
@@ -129,6 +129,7 @@ import {
   createAcpNativePermissionHandler,
   type AcpNativeApprovalService,
   type AcpNativePermissionBridgeDeps,
+  type DeliveredReviewDecline,
 } from '../../domain/policy/permissions.ts'
 import { createPermissionCheckAudit } from '../../domain/policy/events.ts'
 import type { AcpPermissionAuditChannel } from '../../domain/policy/permissions.ts'
@@ -138,8 +139,14 @@ import { QWEN_TASK_JOB_KIND, type QwenTaskJobStarter } from '../../runtime/sessi
 import type { AcpPromptOptions, AcpRuntimeBindingRef } from '../../runtime/session/session-runtime.ts'
 import type { AcpPermissionReviewContext } from '../../runtime/session/session-runtime.ts'
 import { verifyOpenCodeActorOrigin } from '../approval-review/opencode/review-config.ts'
-import { approvalReviewAgent } from '../../contract/approval-review.ts'
-import { ApprovalReviewScope, approvalReviewInput } from '../approval-review/scope.ts'
+import {
+  approvalReviewAgent,
+  supportsLocalApprovalReview,
+  type ReviewHighRiskAction,
+} from '../../contract/approval-review.ts'
+import { SessionReviewActivity, type ApprovalReviewConnection } from '../approval-review/session-activity.ts'
+import { type ReviewDestination, ApprovalReviewScope } from '../approval-review/scope.ts'
+import { approvalReviewInput, type ApprovalReviewIntents } from '../subagent/approval-intent.ts'
 import type { AcpNativeQuestionUnavailable, AcpNativeUserQuestionService } from '../../domain/policy/elicitation.ts'
 import { normalizeAcpConfigOptionKey } from '../../contract/config-options.ts'
 import {
@@ -403,6 +410,7 @@ export interface AcpProfileRuntime {
   retireCancelledSession?(): Promise<void>
   readonly acpSessionId?: string | undefined
   readonly agentInfo?: acp.Implementation | null | undefined
+  readonly approvalReviewConnection?: ApprovalReviewConnection | undefined
   readonly agentCapabilities?: acp.AgentCapabilities | undefined
   /** Negotiated image input; absent when the owning connection is unavailable. */
   readonly inputImageSupported?: boolean | undefined
@@ -509,6 +517,8 @@ export interface AcpNativeQuestionBinding {
 /** One independent adapter and runtime per configured ACP profile. */
 export class AcpProfileAdapter extends LlmAdapter {
   private approvalReview: ApprovalReviewScope | undefined
+  private reviewRequested = false
+  private readonly reviewActivity = new SessionReviewActivity((id) => this.controlsChanged?.(id))
   private probeGeneration: ProfileGeneration | undefined
   private readonly discoveryListeners = new Set<() => void>()
   private readonly runtimes = new Map<string, AcpProfileRuntime>()
@@ -594,6 +604,7 @@ export class AcpProfileAdapter extends LlmAdapter {
     private readonly qwenTaskJobs?: (sessionId: string) => QwenTaskJobStarter | undefined,
     continuity?: AcpHostContinuity,
     private readonly namedSteps?: NamedModelSteps,
+    private readonly reviewIntents?: ApprovalReviewIntents,
   ) {
     super()
     this.ledger = new DispatchLedger(ledgerStore)
@@ -1068,6 +1079,7 @@ export class AcpProfileAdapter extends LlmAdapter {
     const session = this.sessionOf(sessionId)
     if (
       !session?.dedicatedAcpRoute?.(provider) ||
+      this.reviewActivity.remoteDecline(session.identity ?? session) ||
       session.facts.acpReplaySeen ||
       (session.facts.hasSemanticHistory && session.facts.firstTurnOptions?.provider !== provider)
     )
@@ -1081,6 +1093,7 @@ export class AcpProfileAdapter extends LlmAdapter {
     return withPreselection(
       {
         ...this.sessionControls.liveAgentSessionSnapshot(sessionId, source ?? {}),
+        ...this.approvalReviewStatus(sessionId, runtime),
         preselection: true,
         preselectionRevision: session.facts.preselectionRevision ?? 0,
         freshness: 'stale',
@@ -1134,19 +1147,60 @@ export class AcpProfileAdapter extends LlmAdapter {
     const sidecar = this.sidecar
     const provider = `acp-${this.profileId}`
     const named = session?.committedNamedModel?.(provider) === true
+    let view = snapshot
     if (
-      sidecar === undefined ||
-      !(named || session?.managedModelRoute?.(provider) || session?.managedModelRoute?.(provider, 'committed'))
-    )
-      return snapshot
-    return await managedModelSnapshot(
-      snapshot,
-      sidecar,
-      this.readConfig(),
-      (profile) => this.launchFingerprint(profile),
-      this.recoveryStateFallback(sessionId),
-      named,
-    )
+      sidecar &&
+      (named || session?.managedModelRoute?.(provider) || session?.managedModelRoute?.(provider, 'committed'))
+    ) {
+      view = await managedModelSnapshot(
+        snapshot,
+        sidecar,
+        this.readConfig(),
+        (profile) => this.launchFingerprint(profile),
+        this.recoveryStateFallback(sessionId),
+        named,
+      )
+    }
+    // A vendor may close its turn immediately after reject_once. Only the same native Session and
+    // the exact durable ACP binding may display that result after its transport has retired.
+    const owner = session?.identity ?? session
+    const decline = this.reviewActivity.remoteDecline(owner)
+    if (this.reviewRequested && !this.closing && decline) {
+      const binding = await sidecar?.readLatestBinding(sessionId as never)
+      const current = this.sessionOf(sessionId)
+      if (
+        binding?.status === 'ok' &&
+        modeIntentBindingKey(binding.binding) === decline.bindingKey &&
+        (current?.identity ?? current) === owner &&
+        this.reviewActivity.remoteDecline(owner) === decline
+      )
+        return {
+          ...view,
+          approvalReview: { state: 'declined', model: decline.model, explanation: decline.explanation },
+        }
+    }
+    return { ...view, ...this.approvalReviewStatus(sessionId, this.runtimeForSession(sessionId)) }
+  }
+
+  private approvalReviewStatus(sessionId: string, runtime: AcpProfileRuntime | undefined) {
+    const connection = runtime?.approvalReviewConnection
+    if (!this.reviewRequested || this.closing || !connection) return {}
+    const profile = this.readConfig()
+    const actor = profile && approvalReviewAgent(this.profileId, profile)
+    const model =
+      this.approvalReview?.reviewModel || this.findSelectOption(runtime.configOptions ?? [], 'model')?.currentValue
+    return {
+      approvalReview: this.reviewActivity.snapshot(
+        sessionId,
+        connection,
+        actor,
+        this.subprocess.ok &&
+          this.subprocess.seam.localExecution === true &&
+          supportsLocalApprovalReview(process.platform),
+        model,
+        this.approvalReview?.reviewerUnavailable === true,
+      ),
+    }
   }
 
   /** In-memory fail-closed fallback exposed through the existing recovery snapshot seam. */
@@ -2099,6 +2153,7 @@ export class AcpProfileAdapter extends LlmAdapter {
         originalInputSeq = recovered.ticket.committed.inputSeq
         messages = messages.map((input) => (input.id === retry.id ? recovered.input : input))
       }
+      const recordRemoteDecline = session && self.reviewActivity.beginTurn(sessionKey, session.identity ?? session)
       const captureRemoteCancellationHook = (proof: CurrentStepProof | undefined) =>
         proof === undefined
           ? undefined
@@ -3522,7 +3577,13 @@ export class AcpProfileAdapter extends LlmAdapter {
             directoryAbort.abort(new Error('ACP interrupted for a working-directory handoff'))
         })
         const reviewModel = () => self.findSelectOption(runtime.configOptions ?? [], 'model')?.currentValue
-        let reviewInput = approvalReviewInput(messages, reviewModel)
+        const taskInput = (inputs: readonly UserMessage[]) =>
+          approvalReviewInput(inputs, reviewModel, () =>
+            self.approvalReview?.enabled
+              ? self.reviewIntents?.capture(sessionKey, session?.identity ?? session, inputs)
+              : undefined,
+          )
+        let reviewInput = taskInput(messages)
         handoff.resume = async (nextOptions) => {
           let nextProof: CurrentStepProof | undefined
           let nextMessages: readonly UserMessage[]
@@ -3604,7 +3665,7 @@ export class AcpProfileAdapter extends LlmAdapter {
             self.deliveredHostInstructions.delete(runtime)
             remoteCancellationHook = captureRemoteCancellationHook(nextProof)
             currentAnchor = nextProof!.anchorMessageId
-            reviewInput = approvalReviewInput(nextMessages, reviewModel)
+            reviewInput = taskInput(nextMessages)
             // A pending pull may contain the old segment's final text. It will
             // occupy a block in the next native reply before injected output.
             activityIndexOffset = Math.min(
@@ -3668,6 +3729,7 @@ export class AcpProfileAdapter extends LlmAdapter {
           originalBinding.agentSessionId === runtime.acpSessionId &&
           (runtime.agentCapabilities?.loadSession === true ||
             runtime.agentCapabilities?.sessionCapabilities?.resume != null)
+        let remoteDecline: DeliveredReviewDecline | undefined
         const promptResult = runtime.prompt(
           prompt,
           onUpdate,
@@ -3691,6 +3753,9 @@ export class AcpProfileAdapter extends LlmAdapter {
           },
           {
             ...qwenPromptOptions,
+            onRemoteDecline: (decline) => {
+              remoteDecline = decline
+            },
             ...(approvalReviewAgent(self.profileId, profile) !== undefined ? { reviewInput: () => reviewInput } : {}),
             projection: validatedPrompt.projection,
             hostBodySignal,
@@ -4048,8 +4113,16 @@ export class AcpProfileAdapter extends LlmAdapter {
                   options.signal?.aborted !== true &&
                   !promptSignal.aborted &&
                   !interruptedForInput
-                )
+                ) {
+                  if (
+                    remoteDecline &&
+                    committedBinding &&
+                    originalBinding &&
+                    modeIntentBindingKey(committedBinding) === modeIntentBindingKey(originalBinding)
+                  )
+                    recordRemoteDecline?.(modeIntentBindingKey(committedBinding), remoteDecline)
                   remoteCancellationHook?.()
+                }
                 await cancelledRuntimeRetirement
               })
             }
@@ -4747,6 +4820,8 @@ export class AcpProfileAdapter extends LlmAdapter {
     assertCurrent()
     const nextGeneration = binding?.status === 'ok' ? binding.binding.generation + 1 : 1
     this.nextGenerations.set(sessionId, nextGeneration)
+    const session = this.sessionOf(sessionId)
+    if (session) this.reviewActivity.clearTurn(sessionId, session.identity ?? session)
     await this.closeSessionRuntime(sessionId)
     assertCurrent()
     this.assertNoQuarantinedHostCalls(sessionId, true)
@@ -4929,17 +5004,32 @@ export class AcpProfileAdapter extends LlmAdapter {
     }
   }
 
-  configureApprovalReview(enabled: boolean, devinModel: string): void {
+  configureApprovalReview(
+    enabled: boolean,
+    devinModel: string,
+    destination?: ReviewDestination,
+    highRiskAction: ReviewHighRiskAction = 'ask',
+  ): boolean {
+    const changed = this.reviewRequested !== enabled
+    this.reviewRequested = enabled
     const profile = this.readConfig()
-    if (this.closing || !this.subprocess.ok) return
+    if (this.closing || !this.subprocess.ok) return changed
     const source = enabled && profile && approvalReviewAgent(this.profileId, profile)
     const model =
-      source === 'devin' ? devinModel : source === 'opencode' ? (profile?.openCodeReviewModel ?? '') : undefined
+      source && destination
+        ? destination.model
+        : source === 'devin'
+          ? devinModel
+          : source === 'opencode'
+            ? (profile?.openCodeReviewModel ?? '')
+            : undefined
     if (model !== undefined)
       this.approvalReview ??= ApprovalReviewScope.forProfile(this.profileId, this.subprocess.seam, (message) =>
         this.log?.(message),
       )
-    this.approvalReview?.configure(profile, model)
+    if (!this.approvalReview?.configure(profile, model, destination, highRiskAction) && !changed) return false
+    this.reviewActivity.reset()
+    return true
   }
 
   close(): Promise<void> {
@@ -5036,7 +5126,9 @@ export class AcpProfileAdapter extends LlmAdapter {
     if (this.runtimes.get(key) !== runtime) return
     this.continuity.executionOwners.retain(key.slice(0, key.lastIndexOf(':')), runtime)
     this.runtimes.delete(key)
-    this.controlsChanged?.(key.slice(0, key.lastIndexOf(':')))
+    const sessionId = key.slice(0, key.lastIndexOf(':'))
+    if (!this.runtimeForSession(sessionId)) this.reviewActivity.forget(sessionId)
+    this.controlsChanged?.(sessionId)
     await runtime.close().catch(() => undefined)
   }
 
@@ -5299,10 +5391,8 @@ export class AcpProfileAdapter extends LlmAdapter {
           ...(binding.approval === undefined ? {} : { approval: binding.approval }),
           ...(runtime === undefined ? {} : { permissionProfile: runtime }),
           ...(runtime === 'antigravity' ? { nativeQuestionProfile: 'antigravity' as const } : {}),
-          getAgent:
-            (review.riskReviewer || review.humanReviewOnly) && context
-              ? () => (context.current() ? binding.getAgent() : undefined)
-              : binding.getAgent,
+          getAgent: binding.getAgent,
+          ...((review.riskReviewer || review.humanReviewOnly) && context && { requestCurrent: context.current }),
           ...(binding.locale === undefined ? {} : { locale: binding.locale }),
           ...(audit === undefined ? {} : { audit }),
           log: (message) => this.log?.(message, { operation: 'permission' }),
@@ -5310,8 +5400,12 @@ export class AcpProfileAdapter extends LlmAdapter {
         })(params, lifetime)
       if (context && signal && this.approvalReview?.enabled) {
         const models =
-          runtime === 'devin' ? checkedDevinModels(profile, this.probeSnapshot(`acp-${this.profileId}`)) : undefined
-        return this.approvalReview.handle(profile, context, binding.locale, signal, handle, models)
+          runtime === 'devin'
+            ? checkedReviewModels('devin', profile, this.probeSnapshot(`acp-${this.profileId}`))
+            : undefined
+        return this.approvalReview.handle(profile, context, binding.locale, signal, handle, models, (signal) =>
+          this.reviewActivity.start(sessionId, signal),
+        )
       }
       return handle({}, signal)
     }
@@ -5321,6 +5415,11 @@ export class AcpProfileAdapter extends LlmAdapter {
       diagnosticDshSessionId: sessionId,
       ...(diagnosticTrace === undefined ? {} : { diagnosticTrace }),
       onHostSettlementChanged: () => this.controlsChanged?.(sessionId),
+      onApprovalFeedbackChanged: () => this.controlsChanged?.(sessionId),
+      onPeerDisconnected: () => {
+        if (!this.runtimeForSession(sessionId)?.approvalReviewConnection) this.reviewActivity.forget(sessionId)
+        this.controlsChanged?.(sessionId)
+      },
       ...sessionCompatibilityOptions(runtime, profile),
       ...(this.mcpKey === undefined
         ? {}

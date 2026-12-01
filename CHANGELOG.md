@@ -4,6 +4,20 @@
 
 Find installation commands, release dates, and package checksums on [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases).
 
+## 0.2.3-alpha.3.2
+
+### 中文
+
+- 从插件详情为 Devin 和 OpenCode 选一个共用的 AI 审查模型。会话输入区会显示审查状态。审查子任务时，模型可以参考已核实的父任务要求。
+- 首次开启 AI 审批后，高风险操作或与任务明确冲突的操作默认仅拒绝本次。可以在会话里查看原因，有合适的替代办法时也会显示。偏好人工复核时，在详情页开启「AI 判定应拒绝时由我确认」。升级前已开启 AI 审批的用户沿用人工复核。
+- 会话审计分别记录操作风险、任务授权和最终答复。审查信息不足或模型不可用时，仍由你确认。
+
+### English
+
+- Select one AI reviewer for supported Devin and OpenCode sessions. The composer shows review status, and the reviewer can use a verified parent assignment when assessing a child task.
+- When AI approval is first enabled, a high-risk action or an action that conflicts with the task is declined once. The conversation shows the reason and a safer next step when one is available. Enable **Ask me before AI declines an action** to review refusals yourself. Existing users who had AI approval enabled keep manual review of refusals.
+- The session audit distinguishes the action’s risk, the user’s authorization and the final answer. Incomplete evidence or an unavailable model still sends the request to you.
+
 ## 0.2.3-alpha.3.1
 
 ### 中文

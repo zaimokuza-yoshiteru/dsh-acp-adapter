@@ -19,7 +19,7 @@
  */
 
 import { createHash } from 'node:crypto'
-import type { ApprovalReviewFailureCode } from '../../contract/approval-review.ts'
+import type { ApprovalReviewDecision, ApprovalReviewFailureCode } from '../../contract/approval-review.ts'
 import type { AcpPermissionCheck } from './permission-check.ts'
 import { createSensitiveFieldMatcher, redactSecretText as redactCommonSecretText } from '../observability/redaction.ts'
 import type { PermissionOption, ToolCallLocation, ToolCallUpdate } from '@agentclientprotocol/sdk'
@@ -397,8 +397,16 @@ export type AcpCodeBuddyReviewAuditData = {
 )
 
 export type AiReviewOutcome =
-  | { readonly status: 'high' | 'not_high'; readonly reason: string }
-  | { readonly status: 'cancelled' | 'timeout' }
+  | {
+      readonly status: ApprovalReviewDecision['risk']
+      readonly reason: string
+      readonly effect?: ApprovalReviewDecision['effect']
+      /** Absent from older rows. Credential-shaped field names are redacted in audit exports. */
+      readonly taskScope?: ApprovalReviewDecision['authorization']
+      readonly alternative?: string
+    }
+  | { readonly status: 'cancelled' }
+  | { readonly status: 'timeout' }
   | { readonly status: 'error'; readonly failureCode?: ApprovalReviewFailureCode }
 
 /** All phases share the original asked record, which owns the operation summary and its hash. */
@@ -407,10 +415,17 @@ export type AcpAiReviewAuditData = {
   readonly attemptId: string
   /** Older review records were produced exclusively by Devin. */
   readonly reviewAgent?: 'devin' | 'opencode'
+  /** Present from the first release supporting cross-profile review. */
+  readonly actorAgent?: 'devin' | 'opencode'
+  readonly actorProfileId?: string
+  readonly actorIdentity?: string
+  readonly reviewProfileId?: string
+  readonly reviewIdentity?: string
   readonly agentSessionId: string
   readonly toolCallId: string
   readonly model: string
   readonly policyVersion: string
+  readonly highRiskAction?: 'ask' | 'deny'
   /** Digest of the reviewed operation, including file deltas received without rawInput. */
   readonly operationHash: string
   /** Absent in the original fingerprint, which included diffs but omitted tool content text. */

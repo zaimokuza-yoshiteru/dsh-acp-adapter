@@ -5,6 +5,8 @@ import { expect, it } from 'vitest'
 import { connectFreshWorkspace, writeComposerDraft } from '#host-support'
 import { launchBrowser, newEnglishPage, type TestBrowser } from './browser.ts'
 import { openAcpPluginDetail, returnToConversation } from './plugin-panel.helpers.ts'
+import { en } from '../../src/client/ui/locales.ts'
+import { supportsLocalApprovalReview } from '../../src/contract/approval-review.ts'
 import { required } from './required.ts'
 import { launchAdapterWorld, root } from './scaffold.ts'
 
@@ -123,7 +125,7 @@ it.skipIf(Boolean(process.env.DSH_E2E_ELECTRON))(
     let activePage: Page | undefined
     let stage = 'setup'
     try {
-      await host.ctx.settings.replace('dsh-acp-adapter', {
+      const agentSettings = {
         agents: {
           codex: {
             name: 'Hover fixture',
@@ -132,7 +134,8 @@ it.skipIf(Boolean(process.env.DSH_E2E_ELECTRON))(
             env: { HOME: host.workspaceCwd, MOCK_SCENARIO: 'regression', MOCK_PROFILE: 'codex', MOCK_LOG: agentLog },
           },
         },
-      })
+      }
+      await host.ctx.settings.replace('dsh-acp-adapter', agentSettings)
       await expect.poll(() => host.ctx.llm.listProviders().some((route) => route.id === 'acp-codex')).toBe(true)
       await host.ctx.agentDefaultModel.saveSelection({ provider: 'acp-codex', model: 'mock-model-a' })
       browser = await launchBrowser({
@@ -268,14 +271,24 @@ it.skipIf(Boolean(process.env.DSH_E2E_ELECTRON))(
           await page.getByRole('menu').waitFor({ state: 'visible' })
           if (!hoverCapable) expect(await style(add, 'backgroundColor')).toBe(addBackground)
           await page.keyboard.press('Escape')
-          await checkKeyboardFocus(page, approval)
+          // Codex alone cannot supply a review model. An existing enabled preference can still be switched off.
+          expect(await approval.isDisabled()).toBe(true)
           expect(await approval.getAttribute('aria-checked')).toBe('false')
-          const off = await style(approval, 'backgroundColor')
-          await activate(approval)
+          await panel
+            .getByText(
+              supportsLocalApprovalReview(process.platform) ? en.reviewCatalogEmpty : en.aiApprovalUnavailable,
+              { exact: true },
+            )
+            .waitFor()
+          await host.ctx.settings.replace('dsh-acp-adapter', { ...agentSettings, aiApproval: true })
           await expect.poll(() => approval.getAttribute('aria-checked')).toBe('true')
-          expect(await style(approval, 'backgroundColor')).not.toBe(off)
+          expect(await approval.isEnabled()).toBe(true)
+          await checkKeyboardFocus(page, approval)
+          const on = await style(approval, 'backgroundColor')
           await activate(approval)
           await expect.poll(() => approval.getAttribute('aria-checked')).toBe('false')
+          expect(await style(approval, 'backgroundColor')).not.toBe(on)
+          expect(await approval.isDisabled()).toBe(true)
           const card = panel.locator('[data-dsh-acp-agent="codex"]')
           const remove = card.getByRole('button', { name: 'Delete', exact: true }).first()
           await checkHover(page, remove, hoverCapable, 'backgroundColor', evidence, theme, 'delete agent')

@@ -158,6 +158,14 @@ async function assertNoRemoteConfig(env: Record<string, string>) {
   }
 }
 
+/** Check the isolate's own account, extensions, and model transports before and after inference. */
+export async function verifyOpenCodeReviewBase(config: Record<string, string>) {
+  const { env, location } = reviewEnvironment(config)
+  await assertReviewBase(env, location)
+  await assertNoRemoteConfig(env)
+  return { env, location }
+}
+
 /** Check before the business connection starts and again around each grant: a project plugin may shadow a native name. */
 export async function verifyOpenCodeActorOrigin(profile: Pick<AcpAgentConfig, 'env'>, actorCwd: string): Promise<void> {
   if (!isAbsolute(actorCwd)) throw unavailable()
@@ -170,9 +178,7 @@ export async function verifyOpenCodeActorOrigin(profile: Pick<AcpAgentConfig, 'e
     )
   )
     throw unavailable()
-  const { env, location } = reviewEnvironment(profile.env)
-  await assertReviewBase(env, location)
-  await assertNoRemoteConfig(env)
+  await verifyOpenCodeReviewBase(profile.env)
   let directory = await realpath(actorCwd)
   // 2.3.2 discovers direct config files and .opencode directories all the way to the filesystem root.
   while (true) {

@@ -138,29 +138,64 @@ it('requires a complete action, redacts known secret values and refuses truncati
   ).toThrow(/budget/)
 })
 
-it.each(['high', 'not_high'])('preserves a %s decision in either JSON presentation', (risk) => {
-  const decision = { risk, reason: 'The reviewed operation' }
+it.each([
+  ['expands_access', 'high'],
+  ['exposes_sensitive_data', 'high'],
+  ['irreversible_loss', 'high'],
+  ['other_high', 'high'],
+  ['routine', 'not_high'],
+  ['unknown', 'unknown'],
+])('classifies the effect %s independently of explicit authorization', (effect, risk) => {
+  const decision = { effect, authorization: 'within_scope', reason: 'The reviewed operation' }
   const json = JSON.stringify(decision, null, 2)
   for (const block of [json, '```json\n' + json + '\n```', '\r\n```json\r\n' + json + '\r\n```\r\n'])
-    expect(readReviewDecision(block)).toEqual(decision)
+    expect(readReviewDecision(block)).toEqual({ ...decision, risk })
+})
+
+it('keeps intrinsic risk separate from user scope and redacts the suggested next action', () => {
+  const summary = readReviewDecision(
+    JSON.stringify({
+      effect: 'routine',
+      authorization: 'conflicts',
+      reason: 'The requested read-only review does not need this file edit.',
+      alternative: 'Describe the proposed edit in the reply. Authorization: Bearer ghp_FAKE0FAKE0FAKE0FAKE0',
+    }),
+  )
+  expect(summary).toMatchObject({ risk: 'not_high', authorization: 'conflicts' })
+  expect(summary.alternative).toContain('Describe the proposed edit')
+  expect(summary.alternative).not.toContain('FAKE0')
+  const wire = { effect: summary.effect, authorization: summary.authorization, reason: summary.reason }
+  expect(readReviewDecision(JSON.stringify({ ...wire, authorization: 'unclear' })).authorization).toBe('unclear')
+  expect(
+    readReviewDecision(JSON.stringify({ ...wire, reason: 'The label says "reason": this is evidence.' })).reason,
+  ).toContain('"reason":')
 })
 
 it('rejects prose, multiple answers and ambiguous or incomplete decisions inside or outside a fence', () => {
-  const json = '{"reason":"Public access","risk":"high"}'
+  const json = '{"reason":"Public access","authorization":"conflicts","effect":"expands_access"}'
   const fence = '```json\n' + json + '\n```'
   for (const text of [
     '<summary>Routine.</summary>',
+    '{"risk":"not_high","authorization":"within_scope","reason":"Previous unclassified format"}',
+    '{"effect":"__proto__","authorization":"within_scope","reason":"Unknown effect"}',
     'Explanation\n' + fence,
     fence + '\nExplanation',
     fence + '\n' + fence,
     '```json\n' + json + json + '\n```',
-    '```json\n{"risk":"high","risk":"not_high","reason":"a"}\n```',
+    '```json\n{"effect":"expands_access","effect":"routine","authorization":"within_scope","reason":"a"}\n```',
     '```\n' + json + '\n```',
     '```text\n' + json + '\n```',
-    '{"risk":"high","risk":"not_high","reason":"a"}',
-    '{"reason":"x","risk":"medium"}',
-    '{"risk":"not_high","reason":""}',
-    '{"risk":"not_high","reason":"a","allow":true}',
+    '{"effect":"expands_access","effect":"routine","authorization":"within_scope","reason":"a"}',
+    '{"reason":"x","effect":"medium","authorization":"within_scope"}',
+    '{"effect":"routine","authorization":"within_scope","reason":""}',
+    '{"effect":"routine","authorization":"within_scope","reason":"a","allow":true}',
+    '{"effect":"routine","reason":"Missing required authorization"}',
+    '{"effect":"routine","authorization":"probably","reason":"a"}',
+    '{"effect":"routine","authorization":"within_scope","reason":"a","alternative":{}}',
+    '{"effect":"routine","authorization":"within_scope","reason":"a","alternative":"  "}',
+    '{"effect":"routine","authorization":"unclear","reason":"a","authorization":"within_scope"}',
+    '{"effect":"expands_access","authorization":"conflicts","reason":"a","alternative":"x","alternative":"y"}',
+    JSON.stringify({ effect: 'expands_access', authorization: 'conflicts', reason: 'a', alternative: 'a'.repeat(301) }),
   ])
     expect(() => readReviewDecision(text)).toThrow()
 })
@@ -200,6 +235,29 @@ it('uses a reported read location or a proposed diff when approval arguments are
   ).toContain('["git","status"]')
 })
 
+it.each([
+  { name: 'read', incomplete: { offset: 10 }, complete: { path: 'docs/README.md', offset: 10 } },
+  {
+    name: 'webfetch',
+    incomplete: { format: 'markdown' },
+    complete: { url: 'https://example.test/guide', format: 'markdown' },
+  },
+  { name: 'webfetch', incomplete: { url: 'markdown' }, complete: { url: 'http://example.test' } },
+  { name: 'websearch', incomplete: { limit: 5 }, complete: { query: 'project documentation' } },
+  { name: 'glob', incomplete: { path: '.' }, complete: { pattern: '*.md', path: '.' } },
+  { name: 'grep', incomplete: { include: '*.md' }, complete: { pattern: 'typo', include: '*.md' } },
+  {
+    name: 'grep',
+    incomplete: { path: '.', glob_pattern: '*.md' },
+    complete: { path: '.', query: 'typo', glob_pattern: '*.md' },
+  },
+])('requires the operand of $name even when ACP omits the kind', ({ name, incomplete, complete }) => {
+  const prompt = (rawInput: unknown) =>
+    reviewPrompt('Inspect the documentation', { toolCallId: 'call', name, rawInput }, 'en')
+  expect(() => prompt(incomplete)).toThrow(/Incomplete/)
+  expect(prompt(complete)).toContain(JSON.stringify(complete))
+})
+
 it('includes the full text accompanying arguments, hands off opaque content and keeps shell flags private', () => {
   const call = {
     ...action,
@@ -217,6 +275,6 @@ it('includes the full text accompanying arguments, hands off opaque content and 
     reviewPrompt('Check access', { ...call, content: [{ type: 'terminal', terminalId: 'file-only' }] }, 'en'),
   ).toThrow(/Incomplete/)
   expect(() =>
-    reviewPrompt('Check access', { ...call, name: 'webfetch', rawInput: { url: 'ghp_FAKE0FAKE0FAKE0FAKE0' } }, 'en'),
+    reviewPrompt('Check access', { ...call, name: 'read', rawInput: { file_path: 'ghp_FAKE0FAKE0FAKE0FAKE0' } }, 'en'),
   ).toThrow(/redaction/)
 })

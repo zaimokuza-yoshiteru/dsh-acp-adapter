@@ -84,10 +84,19 @@ export interface AcpNativeApprovalService {
     readonly commandLine?: string
   }): Promise<'allowed-once' | 'rejected' | 'cancelled' | 'unavailable'>
 }
+export interface DeliveredReviewDecline {
+  readonly model: string
+  readonly explanation: string
+}
+
 /** Ephemeral context for an independently admitted prompt on the same ACP connection. */
 export interface AcpPermissionFeedback {
   readonly text: string
   readonly isCurrentOwner: () => boolean
+  /** An AI refusal must survive all delivery guards before its explanation becomes prompt context. */
+  readonly selectedOptionId?: string
+  readonly reviewExplanation?: string
+  readonly reviewModel?: string
 }
 export interface AcpNativePermissionBridgeDeps {
   readonly onPolicyDenial?: (feedback: AcpPermissionFeedback) => void
@@ -104,6 +113,8 @@ export interface AcpNativePermissionBridgeDeps {
   /** The Host user explicitly chose to answer this class of DSH tool requests. */
   readonly humanReviewOnly?: true | 'review-unavailable' | 'review-model-unavailable'
   readonly getAgent: () => unknown
+  /** Applies until the answer returns. Historical refusal feedback follows the Session owner. */
+  readonly requestCurrent?: () => boolean
   readonly locale?: string
   readonly log?: (message: string) => void
   readonly onUnavailable?: (issue: AcpNativeQuestionUnavailable) => void | Promise<void>
@@ -113,7 +124,20 @@ export interface AcpNativePermissionBridgeDeps {
 
 // Kept on the local response only. The ACP SDK serializes just the protocol fields.
 const withdrawSelection = Symbol('withdraw-selected-permission')
-type PendingPermissionResponse = acp.RequestPermissionResponse & { [withdrawSelection]?: () => Promise<unknown> }
+const validateMachineSelection = Symbol('validate-machine-selection')
+type PendingPermissionResponse = acp.RequestPermissionResponse & {
+  [withdrawSelection]?: () => Promise<unknown>
+  [validateMachineSelection]?: () => boolean
+}
+
+/** A machine selection depends on the review evidence remaining valid until the wire reply. */
+export function permissionResponseCurrent(response: PendingPermissionResponse): boolean {
+  return response[validateMachineSelection]?.() !== false
+}
+
+export function validatePermissionResponse(response: PendingPermissionResponse) {
+  return permissionResponseCurrent(response) ? response : discardPermissionResponse(response)
+}
 
 export async function discardPermissionResponse(
   response: PendingPermissionResponse,
@@ -527,7 +551,7 @@ export function createAcpNativePermissionHandler(
     const realDevin = deps.permissionProfile === 'devin' && !deps.syntheticApproval
     const reviewable = realDevin || (!deps.syntheticApproval && deps.permissionProfile === undefined)
     const reviewer =
-      reviewable && !deps.humanReviewOnly && deps.riskReviewer?.agent === (realDevin ? 'devin' : 'opencode')
+      reviewable && !deps.humanReviewOnly && deps.riskReviewer?.actor === (realDevin ? 'devin' : 'opencode')
         ? deps.riskReviewer
         : undefined
     let humanCard = reviewable && (reviewer !== undefined || deps.humanReviewOnly !== undefined)
@@ -582,7 +606,7 @@ export function createAcpNativePermissionHandler(
       }
     }
     const guardsOwner = evaluate !== undefined || humanCard
-    const current = () => !signal?.aborted && deps.getAgent() === agent
+    const current = () => !signal?.aborted && deps.getAgent() === agent && deps.requestCurrent?.() !== false
     const cancelForAuditFailure = async () => {
       if (!signal?.aborted && (!guardsOwner || current())) {
         try {
@@ -691,7 +715,7 @@ export function createAcpNativePermissionHandler(
       } catch {
         parsed = { decision: 'failed' }
       }
-      if (signal?.aborted || deps.getAgent() !== agent) parsed = { decision: 'cancelled' }
+      if (!current()) parsed = { decision: 'cancelled' }
       const outcome = parsed.decision
       const reason = parsed.reason && safeText(parsed.reason, 512)
       if (reason) {
@@ -736,13 +760,35 @@ export function createAcpNativePermissionHandler(
         signal,
       )
       if (outcome.kind === 'cancel' || !current()) return decide({ outcome: 'cancelled', note: 'cancelled' }, via)
-      if (outcome.kind === 'allow') {
+      if (outcome.kind === 'allow' || outcome.kind === 'deny') {
         const response = await decide(
-          { outcome: 'selected', optionId: outcome.optionId, selectedOptionKind: 'allow_once' },
+          {
+            outcome: 'selected',
+            optionId: outcome.optionId,
+            selectedOptionKind: outcome.kind === 'deny' ? 'reject_once' : 'allow_once',
+          },
           via,
           'ask',
         )
-        if (response.outcome.outcome === 'selected' || !current()) return response
+        if (response.outcome.outcome === 'selected') {
+          Object.defineProperty(response, validateMachineSelection, {
+            value: () => current() && reviewer.modelAvailable?.() !== false && reviewer.intentCurrent?.() !== false,
+          })
+          if (!permissionResponseCurrent(response)) return discardPermissionResponse(response)
+          if (outcome.kind === 'deny') {
+            const tool = safeText(params.toolCall.name ?? params.toolCall.title ?? params.toolCall.kind ?? copy.acpTool)
+            const explanation = outcome.explanation(copy)
+            deps.onPolicyDenial?.({
+              text: copy.reviewDenial(tool, safeText(params.toolCall.toolCallId), explanation),
+              reviewExplanation: explanation,
+              reviewModel: reviewer.model,
+              selectedOptionId: outcome.optionId,
+              isCurrentOwner: () => deps.getAgent() === agent,
+            })
+          }
+          return response
+        }
+        if (!current()) return response
         humanPolicyReason = (text) => text.reviewAuditUnavailable
       } else humanPolicyReason = outcome.reason
     }

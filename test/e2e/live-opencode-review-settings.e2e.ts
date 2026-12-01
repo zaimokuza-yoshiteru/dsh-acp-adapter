@@ -20,17 +20,16 @@ async function approvalSettings(page: Page, language: 'en' | 'zh') {
   const region = detail.getByRole('region', { name: copy.aiApproval, exact: true })
   const toggle = region.getByRole('switch', { name: copy.aiApproval, exact: true })
   await toggle.waitFor()
-  expect(await detail.locator('[data-dsh-acp-panel]').getByRole('switch').count()).toBe(1)
   await region.getByText(copy.aiApprovalHelp, { exact: true }).waitFor()
   const model = region.getByRole('button', {
-    name: copy.reviewModelFor.replace('{name}', 'OpenCode Local'),
+    name: copy.reviewModel,
     exact: true,
   })
   return { region, toggle, model }
 }
 
 it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_REVIEW_SETTINGS !== '1')(
-  'persists a per-profile OpenCode review model in the English desktop and Chinese compact settings',
+  'persists a shared OpenCode review model in the English desktop and Chinese compact settings',
   async () => {
     const command = required(
       process.env.DSH_E2E_LIVE_OPENCODE_COMMAND,
@@ -128,73 +127,87 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_REVIEW_SETTINGS !== '1')(
       await connectFreshWorkspace(page, host.workspaceCwd)
       const english = await approvalSettings(page, 'en')
       expect(await english.toggle.getAttribute('aria-checked')).toBe('false')
-      expect(await english.model.count()).toBe(0)
-      await english.toggle.click()
-      await expect.poll(() => english.model.innerText()).toContain(en.reviewSessionModel)
-      await expect.poll(saved).toMatchObject({
-        ...preserved,
-        aiApproval: true,
-        agents: { ...preserved.agents, local: profile },
-      })
+      await english.model.waitFor()
       await english.model.scrollIntoViewIfNeeded()
       await page.screenshot({ path: join(output, 'en-settings-1280.png'), animations: 'disabled' })
-      await english.model.click()
+      await english.toggle.click()
       const menu = page.getByRole('menu')
-      await menu.getByRole('menuitem', { name: choice.name, exact: true }).waitFor()
+      await menu.getByRole('menuitem', { name: `OpenCode Local · ${choice.name}`, exact: true }).waitFor()
       const sectionWidth = required(await english.region.boundingBox()).width
       const triggerWidth = required(await english.model.boundingBox()).width
       expect(Math.abs(triggerWidth - sectionWidth)).toBeLessThanOrEqual(1)
       expect(Math.abs(required(await menu.boundingBox()).width - triggerWidth)).toBeLessThanOrEqual(1)
       await page.screenshot({ path: join(output, 'en-models-1280.png'), animations: 'disabled' })
-      await menu.getByRole('menuitem', { name: choice.name, exact: true }).click()
+      await menu.getByRole('menuitem', { name: `OpenCode Local · ${choice.name}`, exact: true }).click()
       await expect.poll(() => english.model.innerText()).toContain(choice.name)
       await expect.poll(saved).toMatchObject({
         ...preserved,
-        agents: { ...preserved.agents, local: { ...profile, openCodeReviewModel: modelId } },
+        aiApproval: true,
+        highRiskAction: 'deny',
+        reviewSelection: { profileId: 'local', model: modelId, identity: facts?.reviewIdentity },
       })
+      const ask = english.region.getByRole('switch', { name: en.reviewAskHighRisk, exact: true })
+      expect(await ask.getAttribute('aria-checked')).toBe('false')
+      await english.region.getByText(en.reviewDenyOnDecline, { exact: true }).waitFor()
       await page.locator('[data-dsh-acp-agent="local"]').getByRole('button', { name: 'Edit', exact: true }).click()
       await page.getByRole('button', { name: /^Environment variables/ }).click()
       const environment = page.getByLabel('Environment', { exact: true })
       await environment.fill((await environment.inputValue()) + '\nLANG=zh_CN.UTF-8')
       await page.getByRole('button', { name: 'Save', exact: true }).click()
       await expect.poll(saved).toMatchObject({
-        agents: { local: { env: { LANG: 'zh_CN.UTF-8' }, openCodeReviewModel: modelId } },
+        agents: { local: { env: { LANG: 'zh_CN.UTF-8' } } },
+        reviewSelection: { profileId: 'local', model: modelId, identity: facts?.reviewIdentity },
       })
       await page.locator('[data-dsh-acp-agent="local"]').getByText(en.stateReady, { exact: true }).waitFor()
-      await expect.poll(() => english.model.innerText()).toContain(choice.name)
+      await english.region.getByText(en.reviewModelMissing, { exact: true }).waitFor()
+      await ask.click()
+      // The click starts a revision-fenced desktop settings write. Wait for its
+      // visible outcome before reading the Host; a rejected write must still fail.
+      const askSaved = english.region.getByText(en.reviewAskOnDecline, { exact: true })
+      const saveFailed = english.region.getByRole('alert')
+      await askSaved.or(saveFailed).first().waitFor({ timeout: 15_000 })
+      expect(await saveFailed.count(), en.reviewSaveFailed).toBe(0)
+      expect(await ask.getAttribute('aria-checked')).toBe('true')
+      await expect.poll(saved).toMatchObject({ highRiskAction: 'ask' })
+      await english.model.click()
+      await menu.getByRole('menuitem', { name: `OpenCode Local · ${choice.name}`, exact: true }).click()
+      await expect.poll(() => english.region.getByText(en.reviewModelMissing, { exact: true }).count()).toBe(0)
 
       await ctx.settings.replace('locale', { preference: 'zh' })
       await page.setViewportSize({ width: 390, height: 844 })
       await page.reload()
       const chinese = await approvalSettings(page, 'zh')
       expect(await chinese.toggle.getAttribute('aria-checked')).toBe('true')
+      const askChinese = chinese.region.getByRole('switch', { name: zh.reviewAskHighRisk, exact: true })
+      await expect.poll(() => askChinese.getAttribute('aria-checked')).toBe('true')
       await expect.poll(() => chinese.model.innerText()).toContain(choice.name)
       await chinese.model.scrollIntoViewIfNeeded()
       expect(await chinese.region.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
       await page.screenshot({ path: join(output, 'zh-pinned-390.png'), animations: 'disabled' })
       await chinese.model.click()
-      await menu.getByRole('menuitem', { name: zh.reviewSessionModel, exact: true }).waitFor()
+      await menu.getByRole('menuitem', { name: `OpenCode Other · ${choice.name}`, exact: true }).waitFor()
       const bounds = required(await menu.boundingBox())
       expect(Math.abs(bounds.width - required(await chinese.model.boundingBox()).width)).toBeLessThanOrEqual(1)
       expect(bounds.x).toBeGreaterThanOrEqual(0)
       expect(bounds.x + bounds.width).toBeLessThanOrEqual(391)
-      await menu.getByRole('menuitem', { name: zh.reviewSessionModel, exact: true }).click()
-      await expect.poll(() => chinese.model.innerText()).toContain(zh.reviewSessionModel)
+      await menu.getByRole('menuitem', { name: `OpenCode Other · ${choice.name}`, exact: true }).click()
+      await expect.poll(() => chinese.model.innerText()).toContain('OpenCode Other')
       await expect.poll(saved).toMatchObject({
         ...preserved,
         aiApproval: true,
-        agents: { ...preserved.agents, local: profile },
+        reviewSelection: { profileId: 'other', model: modelId, identity: peer?.reviewIdentity },
       })
       await chinese.toggle.click()
-      await expect.poll(() => chinese.model.count()).toBe(0)
-      await expect.poll(saved).toMatchObject({ ...preserved, aiApproval: false })
+      await expect.poll(() => chinese.model.innerText()).toContain('OpenCode Other')
+      await expect.poll(saved).toMatchObject({ ...preserved, aiApproval: false, highRiskAction: 'ask' })
       await expect
         .poll(() => (saved() as { agents?: Record<string, unknown> })?.agents?.local)
         .not.toHaveProperty('openCodeReviewModel')
       await page.reload()
       const reopened = await approvalSettings(page, 'zh')
       expect(await reopened.toggle.getAttribute('aria-checked')).toBe('false')
-      expect(await reopened.model.count()).toBe(0)
+      expect(await reopened.region.getByRole('switch', { name: zh.reviewAskHighRisk }).count()).toBe(0)
+      expect(await reopened.model.innerText()).toContain('OpenCode Other')
       expect(requests.filter((request) => request.startsWith('POST '))).toEqual([])
       writeFileSync(
         join(output, 'result.json'),
@@ -208,7 +221,7 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_REVIEW_SETTINGS !== '1')(
               { language: 'en', width: 1280 },
               { language: 'zh', width: 390 },
             ],
-            followAndPinPersisted: true,
+            explicitReviewerPersisted: true,
             disabledAfterReload: true,
             preservedOtherProfileAndDevin: true,
             globalHelpCount: 1,

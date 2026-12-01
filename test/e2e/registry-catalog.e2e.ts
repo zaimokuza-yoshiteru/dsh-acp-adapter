@@ -75,12 +75,14 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     await menu.waitFor({ state: 'detached' })
     expect(await addButton.getAttribute('aria-expanded')).toBe('false')
     expect(await addButton.evaluate((node) => node === document.activeElement)).toBe(true)
-    await page.keyboard.press('Tab')
+    expect(await detail.getByRole('switch', { name: 'AI approval', exact: true }).isDisabled()).toBe(true)
+    await page.keyboard.press('Shift+Tab')
+    expect(await addButton.evaluate((node) => node === document.activeElement)).toBe(false)
     expect(
-      await detail
-        .getByRole('switch', { name: 'AI approval', exact: true })
-        .evaluate((node) => node === document.activeElement),
+      await page.locator(':focus').evaluate((node) => node.matches('a[href], button:enabled, [tabindex="0"]')),
     ).toBe(true)
+    await page.keyboard.press('Tab')
+    expect(await addButton.evaluate((node) => node === document.activeElement)).toBe(true)
     expect(await detail.getByRole('textbox').count()).toBe(0)
     for (const viewport of [
       { width: 1680, height: 1000 },

@@ -35,7 +35,7 @@ function fixture(overrides: Partial<AcpNativePermissionBridgeDeps> = {}, auditAv
   })
   const review = vi
     .fn<PermissionRiskReviewer['review']>()
-    .mockResolvedValue({ risk: 'not_high', reason: 'Reversible change' })
+    .mockResolvedValue({ risk: 'not_high', authorization: 'within_scope', reason: 'Reversible change' })
   const ask = vi.fn<AcpPermissionQuestionService['ask']>(async ({ questions }, present) => {
     present?.({ rootSessionId: 'lead', path: ['member'] })
     return { answers: [{ id: questions[0]!.id, selected: ['Reject this time'] }] }
@@ -43,15 +43,53 @@ function fixture(overrides: Partial<AcpNativePermissionBridgeDeps> = {}, auditAv
   const nativeApproval = vi.fn(async () => 'allowed-once' as const)
   const deps = {
     permissionProfile: 'devin',
-    riskReviewer: { agent: 'devin' as const, model: 'swe-2-high', policyVersion: 'v1', review },
+    riskReviewer: {
+      actor: 'devin' as const,
+      actorProfileId: 'devin',
+      reviewProfileId: 'devin',
+      agent: 'devin' as const,
+      model: 'swe-2-high',
+      policyVersion: 'v1',
+      review,
+    },
     getAgent: () => agent,
     approval: { request: nativeApproval },
     ...(auditAvailable ? { audit: { append } } : {}),
     permissionQuestions: { ask },
     ...overrides,
   }
-  return { records, append, review, ask, nativeApproval, handle: createAcpNativePermissionHandler(deps) }
+  return {
+    records,
+    append,
+    review,
+    ask,
+    nativeApproval,
+    reviewer: deps.riskReviewer!,
+    handle: createAcpNativePermissionHandler(deps),
+  }
 }
+
+it.each(['ai-review-result', 'decided'] as const)(
+  'withdraws a stale AI grant when the reviewer model disappears during %s',
+  async (phase) => {
+    const f = fixture()
+    let available = true
+    Object.assign(f.reviewer, { modelAvailable: () => available })
+    f.append.mockImplementation(async (record) => {
+      f.records.push(record)
+      if (record.data.phase === phase) available = false
+    })
+    const result = await f.handle(request())
+    if (phase === 'decided') {
+      expect(result.outcome).toEqual({ outcome: 'cancelled' })
+      expect(f.records.at(-1)?.data.phase).toBe('decision-withdrawn')
+      expect(f.ask).not.toHaveBeenCalled()
+    } else {
+      expect(result.outcome).toEqual({ outcome: 'selected', optionId: 'deny-original-id' })
+      expect(f.ask).toHaveBeenCalledOnce()
+    }
+  },
+)
 
 it('reviews the frozen complete call, persists the assessment and returns exactly one offered grant', async () => {
   const f = fixture()
@@ -87,7 +125,7 @@ it.each([
   ['en', 'high risk'],
 ])('routes even a binary high-risk request to a single human question (%s)', async (locale, message) => {
   const f = fixture({ locale })
-  f.review.mockResolvedValue({ risk: 'high', reason: 'Public access' })
+  f.review.mockResolvedValue({ risk: 'high', authorization: 'within_scope', reason: 'Public access' })
   const params = request()
   params.options.shift()
   await expect(f.handle(params)).resolves.toMatchObject({ outcome: { optionId: 'deny-original-id' } })
@@ -103,6 +141,125 @@ it.each([
   })
 })
 
+it.each([
+  ['high', 'within_scope'],
+  ['not_high', 'conflicts'],
+] as const)('declines only this request for %s risk and %s authorization', async (risk, authorization) => {
+  const feedback = vi.fn()
+  const f = fixture({ onPolicyDenial: feedback })
+  Object.assign(f.reviewer, { highRiskAction: 'deny' })
+  const reason = 'This operation changes the project.'
+  const alternative = 'Read the document and describe the change.'
+  const effect = risk === 'high' ? 'expands_access' : 'routine'
+  f.review.mockResolvedValue({ risk, effect, authorization, reason, alternative })
+  await expect(f.handle(request())).resolves.toEqual({ outcome: { outcome: 'selected', optionId: 'deny-original-id' } })
+  expect(f.ask).not.toHaveBeenCalled()
+  expect(f.nativeApproval).not.toHaveBeenCalled()
+  expect(f.records[2]!.data).toMatchObject({
+    status: risk,
+    effect,
+    taskScope: authorization,
+    reason,
+    alternative,
+    highRiskAction: 'deny',
+  })
+  expect(f.records.at(-1)!.data).toMatchObject({
+    decisionVia: 'devin-ai',
+    selectedOptionKind: 'reject_once',
+    optionId: 'deny-original-id',
+  })
+  expect(feedback).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      selectedOptionId: 'deny-original-id',
+      text: expect.stringContaining(reason),
+      reviewExplanation: expect.stringContaining(alternative),
+    }),
+  )
+})
+
+it.each(['high', 'not_high'] as const)('keeps unclear authorization with a human for %s risk', async (risk) => {
+  const feedback = vi.fn()
+  const f = fixture({ onPolicyDenial: feedback })
+  Object.assign(f.reviewer, { highRiskAction: 'deny' })
+  const reason = 'The destination is missing.'
+  f.review.mockResolvedValue({ risk, authorization: 'unclear', reason })
+  await f.handle(request())
+  expect(f.ask).toHaveBeenCalledOnce()
+  expect(f.ask.mock.calls[0]![0].questions[0]!.question).toContain(reason)
+  expect(f.records.at(-1)!.data).toMatchObject({ decisionVia: 'native-question' })
+  expect(feedback).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['deny', 'en', 'AI could not determine what this action would do.'],
+  ['ask', 'zh-CN', 'AI 无法判断这项操作会造成什么影响。'],
+] as const)(
+  'refers an authorized action with an unknown effect to a person under %s',
+  async (highRiskAction, locale, prefix) => {
+    const feedback = vi.fn()
+    const f = fixture({ onPolicyDenial: feedback, locale })
+    Object.assign(f.reviewer, { highRiskAction })
+    const reason = 'The target service is missing.'
+    const alternative = 'Read the local description first.'
+    f.review.mockResolvedValue({
+      risk: 'unknown',
+      effect: 'unknown',
+      authorization: 'within_scope',
+      reason,
+      alternative,
+    })
+    await f.handle(request())
+    expect(f.ask).toHaveBeenCalledOnce()
+    const text = f.ask.mock.calls[0]![0].questions[0]!.question
+    for (const part of [prefix, reason, alternative]) expect(text).toContain(part)
+    expect(f.records[2]!.data).toMatchObject({ status: 'unknown', effect: 'unknown', taskScope: 'within_scope' })
+    expect(f.records.at(-1)!.data).toMatchObject({ decisionVia: 'native-question' })
+    expect(feedback).not.toHaveBeenCalled()
+  },
+)
+
+it.each(['missing', 'ambiguous'] as const)('keeps original choices when the single refusal is %s', async (mode) => {
+  const f = fixture()
+  Object.assign(f.reviewer, { highRiskAction: 'deny' })
+  const params = request()
+  if (mode === 'missing') params.options[2]!.kind = 'reject_always'
+  else params.options.push({ kind: 'reject_once', name: 'A different refusal', optionId: 'other' })
+  await f.handle(params)
+  expect(f.review).not.toHaveBeenCalled()
+  expect(f.ask.mock.calls[0]![0].questions[0]!.options?.map((option) => option.label)).toEqual(
+    params.options.map((option) => option.name),
+  )
+  expect(f.records.at(-1)!.data).toMatchObject({ decisionVia: 'native-question' })
+})
+
+it.each(['ai-review-result', 'decided'] as const)(
+  'drops a refusal and its feedback if the review model leaves during %s',
+  async (phase) => {
+    const feedback = vi.fn()
+    const f = fixture({ onPolicyDenial: feedback })
+    let available = true
+    Object.assign(f.reviewer, { highRiskAction: 'deny', modelAvailable: () => available })
+    f.review.mockResolvedValue({
+      risk: 'high',
+      authorization: 'within_scope',
+      reason: 'Public access to private files.',
+    })
+    f.append.mockImplementation(async (record) => {
+      f.records.push(record)
+      if (record.data.phase === phase) available = false
+    })
+    const answer = await f.handle(request())
+    if (phase === 'ai-review-result') {
+      expect(f.ask).toHaveBeenCalledOnce()
+      expect(f.records.at(-1)!.data).toMatchObject({ decisionVia: 'native-question' })
+    } else {
+      expect(answer.outcome).toEqual({ outcome: 'cancelled' })
+      expect(f.records.at(-1)!.data).toMatchObject({ phase: 'decision-withdrawn' })
+    }
+    expect(feedback).not.toHaveBeenCalled()
+  },
+)
+
 it('fingerprints and evaluates the same frozen wire diff, independent of the native card representation', async () => {
   const original = {
     toolCallId: 'call-1',
@@ -112,9 +269,18 @@ it('fingerprints and evaluates the same frozen wire diff, independent of the nat
   const expected = permissionOperationHash(original)
   const review = vi
     .fn<PermissionRiskReviewer['review']>()
-    .mockResolvedValue({ risk: 'not_high', reason: 'Reversible edit' })
+    .mockResolvedValue({ risk: 'not_high', authorization: 'within_scope', reason: 'Reversible edit' })
   const f = fixture({
-    riskReviewer: { agent: 'devin' as const, model: 'test', policyVersion: '1', toolCall: original, review },
+    riskReviewer: {
+      actor: 'devin' as const,
+      actorProfileId: 'devin',
+      reviewProfileId: 'devin',
+      agent: 'devin' as const,
+      model: 'test',
+      policyVersion: '1',
+      toolCall: original,
+      review,
+    },
   })
   const result = f.handle(request())
   original.content[0]!.newText = 'public'
@@ -250,7 +416,8 @@ it.each([
   'timeout',
 ] as const)('records the safe %s reason and offers one manual decision', async (status) => {
   const f = fixture({ locale: 'zh' })
-  if (status === 'invalid-response') f.review.mockResolvedValue({ risk: 'not_high', reason: ' ' })
+  if (status === 'invalid-response')
+    f.review.mockResolvedValue({ risk: 'not_high', authorization: 'within_scope', reason: ' ' })
   else if (status === 'timeout') f.review.mockRejectedValue(new DOMException('private upstream text', 'TimeoutError'))
   else if (status === 'review-unavailable') f.review.mockRejectedValue(new Error('private upstream text'))
   else f.review.mockRejectedValue(new ApprovalReviewError(status, 'private upstream text'))
@@ -308,7 +475,7 @@ it('discards a late grant when the reviewer finishes after the user stops the tu
   f.review.mockImplementation(async () => {
     started.resolve()
     await released.promise
-    return { risk: 'not_high', reason: 'Read-only command' }
+    return { risk: 'not_high', authorization: 'within_scope', reason: 'Read-only command' }
   })
   const controller = new AbortController()
   const pending = f.handle(request(), controller.signal)
@@ -328,10 +495,22 @@ it.each([
   ['manual-explanation', { decision: 'not-applicable', reason: 'Check with owner' }, 'deny-original-id', 0],
   ['policy-failure', 'failed', undefined, 0],
 ] as const)('runs OpenCode review after external policy (%s)', async (_scenario, decision, option, reviews) => {
-  const review = vi.fn(async () => ({ risk: 'not_high' as const, reason: 'Reads the requested file' }))
+  const review = vi.fn(async () => ({
+    risk: 'not_high' as const,
+    authorization: 'within_scope' as const,
+    reason: 'Reads the requested file',
+  }))
   const f = fixture({
     permissionProfile: undefined,
-    riskReviewer: { agent: 'opencode', model: 'test/model', policyVersion: '1', review },
+    riskReviewer: {
+      actor: 'opencode' as const,
+      actorProfileId: 'opencode',
+      reviewProfileId: 'opencode',
+      agent: 'opencode',
+      model: 'test/model',
+      policyVersion: '1',
+      review,
+    },
     approval: { request: vi.fn(), evaluateExternal: vi.fn(async () => decision) },
   })
   const result = await f.handle(request())

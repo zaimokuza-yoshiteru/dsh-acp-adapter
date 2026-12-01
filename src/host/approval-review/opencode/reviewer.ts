@@ -14,7 +14,7 @@ import type { ApprovalReviewBackend, ApprovalReviewRequest } from '../backend.ts
 import { MAX_REVIEW_OUTPUT_BYTES, readReviewDecision, reviewPrompt } from '../decision.ts'
 import { privateReviewSubprocess } from '../subprocess.ts'
 import { localReviewApi, readServerEndpoint } from './review-api.ts'
-import { reviewEnvironment, verifyOpenCodeActorOrigin, verifyOpenCodeReviewModel } from './review-config.ts'
+import { verifyOpenCodeReviewBase, verifyOpenCodeReviewModel } from './review-config.ts'
 
 function isBundledPlugin(value: unknown): boolean {
   if (!value || typeof value !== 'object' || !('source' in value)) return false
@@ -34,15 +34,14 @@ export class OpenCodeReviewer implements ApprovalReviewBackend {
 
   async review({
     profile,
-    actorCwd,
     model,
     task,
     toolCall,
     locale,
     signal,
+    beforeInference,
   }: ApprovalReviewRequest): Promise<ApprovalReviewDecision> {
     if (
-      !actorCwd ||
       !this.subprocess.localExecution ||
       !supportsLocalApprovalReview(process.platform) ||
       !isLocalOpenCodeReviewProfile(profile) ||
@@ -52,7 +51,7 @@ export class OpenCodeReviewer implements ApprovalReviewBackend {
     const deadline = AbortSignal.any([signal, this.lifetime.signal, AbortSignal.timeout(20_000)])
     deadline.throwIfAborted()
     const prompt = reviewPrompt(task, toolCall, locale)
-    const work = this.run(profile, actorCwd, model, prompt, deadline)
+    const work = this.run(profile, model, prompt, deadline, beforeInference)
     this.active.add(work)
     try {
       const decision = await work
@@ -73,13 +72,12 @@ export class OpenCodeReviewer implements ApprovalReviewBackend {
 
   private async run(
     profile: ApprovalReviewRequest['profile'],
-    actorCwd: string,
     model: string,
     prompt: string,
     signal: AbortSignal,
+    beforeInference: ApprovalReviewRequest['beforeInference'],
   ) {
-    const { env, location } = reviewEnvironment(profile.env)
-    await verifyOpenCodeActorOrigin(profile, actorCwd)
+    const { env, location } = await verifyOpenCodeReviewBase(profile.env)
     const command = await this.subprocess.resolveExecutable(profile.command, profile.env, signal)
     if (!isAbsolute(command)) throw new ApprovalReviewError('unverified-reviewer')
     const binary = await realpath(command)
@@ -128,6 +126,8 @@ export class OpenCodeReviewer implements ApprovalReviewBackend {
           }
         }
         await emptyInventory()
+        await beforeInference?.()
+        signal.throwIfAborted()
         const output = await api('/api/experimental/generate/text', {
           model: selected,
           prompt,
@@ -137,7 +137,7 @@ export class OpenCodeReviewer implements ApprovalReviewBackend {
           throw new ApprovalReviewError('invalid-response')
         await emptyInventory()
         signal.throwIfAborted()
-        await verifyOpenCodeActorOrigin(profile, actorCwd)
+        await verifyOpenCodeReviewBase(profile.env)
         signal.throwIfAborted()
         return readReviewDecision(decision)
       } finally {

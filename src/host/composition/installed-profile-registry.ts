@@ -19,6 +19,7 @@ import type { AcpProbeOptions } from '../../protocol/v1/types.ts'
 import { acpAgentIdFromRoute, acpRouteId, retiredAgentReason } from '../../domain/session/agent-config.ts'
 import type { AcpAgentConfig, AcpResolvedAgent } from '../../domain/session/agent-config.ts'
 import { createTeamManagement } from '../teams/management.ts'
+import { ApprovalReviewIntents } from '../subagent/approval-intent.ts'
 import { createApprovalChildrenReader } from '../subagent/approval-children.ts'
 import { createAcpLogger } from '../../domain/observability/logging.ts'
 import { installExternalAgentContext } from './external-agent-context.ts'
@@ -118,6 +119,9 @@ export function recoveryViewWithLocalStatus(
 export { acpSettingsSchema } from './config.ts'
 export type { AcpSettings, AcpSettingsSchema } from './config.ts'
 import type { Config } from './config.ts'
+import { checkedReviewModels } from './llm-stub.ts'
+import { approvalReviewAgent } from '../../contract/approval-review.ts'
+import type { ReviewDestination } from '../approval-review/scope.ts'
 
 async function flushClosedParent(
   store: { get(id: string): Session | undefined; flush(session: Session): Promise<boolean> },
@@ -285,6 +289,7 @@ export async function installInstalledProfileRegistry(
     )
   const profileAdapters = new Map<string, AcpProfileAdapter>()
   const namedSteps = new NamedModelSteps()
+  const reviewIntents = new ApprovalReviewIntents(ctx)
   const canSwitchNamedModel = (provider: string) => {
     const profile = acpAgentIdFromRoute(provider)
     return profile !== undefined && profileAdapters.get(profile)?.supportsNamedModelSwitch(provider) === true
@@ -489,6 +494,8 @@ export async function installInstalledProfileRegistry(
     sidecar === undefined ? undefined : (sessionId) => sidecar.readLatestBinding(sessionId),
   )
   const controlSubscribers = new Map<string, Set<() => void>>()
+  let observedReviewer: AcpProfileAdapter | undefined
+  let stopObservingReviewer: (() => void) | undefined
   const controlsChanged = (sessionId: string): void => {
     for (const notify of controlSubscribers.get(sessionId) ?? []) notify()
   }
@@ -799,13 +806,14 @@ export async function installInstalledProfileRegistry(
             (message, fields) => log.warn(message, fields ?? { operation: 'claude-draft-subagent-capability' }),
             (sessionId) => resolveTerminalJobs(ctx, sessionId),
             (sessionId, capabilities, wireProfile, schemas) =>
-              createDshToolBridge(ctx, sessionId, capabilities, wireProfile, schemas, readToolAdmission),
+              createDshToolBridge(ctx, sessionId, capabilities, wireProfile, schemas, readToolAdmission, reviewIntents),
             (sessionId, schemas) => toolBridgeKey(ctx, sessionId, schemas),
             controlsChanged,
             ctx[Context.root],
             (sessionId) => resolveQwenTaskJobs(ctx, sessionId),
             continuity,
             namedSteps,
+            reviewIntents,
           )
           profileAdapters.set(id, routeAdapter)
           created.push(id)
@@ -900,6 +908,7 @@ export async function installInstalledProfileRegistry(
     yield own(
       ctx.effect(() => async () => {
         disposed = true
+        stopObservingReviewer?.()
         await handoffs?.close()
         await stopCreates?.()
         await nativeForkRegistrar?.drain()
@@ -953,8 +962,52 @@ export async function installInstalledProfileRegistry(
     agents = structuredClone(config.agents.get())
     onSettingsChange()
     const reviewEnabled = config.aiApproval.get()
+    // A running review without an explicit high-risk preference predates automatic denials.
+    const highRiskAction = config.highRiskAction?.get() ?? 'ask'
+    reviewIntents.setEnabled(reviewEnabled)
     const devinModel = config.devinReviewModel.get()
-    for (const adapter of profileAdapters.values()) adapter.configureApprovalReview(reviewEnabled, devinModel)
+    const selection = config.reviewSelection?.get()
+    let destination: ReviewDestination | undefined
+    if (selection) {
+      const { profileId, model, identity } = selection
+      const config = activeAgents[profileId]
+      const profile =
+        config &&
+        agents[profileId] &&
+        profileLaunchIdentityHash(profileId, config) === identity &&
+        profileLaunchIdentityHash(profileId, agents[profileId]) === identity
+          ? config
+          : undefined
+      const reviewer = profile && approvalReviewAgent(profileId, profile)
+      destination = {
+        profileId,
+        model,
+        identity,
+        profile,
+        checkedModels: () =>
+          reviewer && profile
+            ? checkedReviewModels(
+                reviewer,
+                profile,
+                profileAdapters.get(profileId)?.probeSnapshot(acpRouteId(profileId)),
+              )
+            : undefined,
+      }
+    }
+    const selectedAdapter =
+      reviewEnabled && destination?.profile ? profileAdapters.get(destination.profileId) : undefined
+    if (selectedAdapter !== observedReviewer) {
+      stopObservingReviewer?.()
+      observedReviewer = selectedAdapter
+      stopObservingReviewer = selectedAdapter?.subscribeDiscoveryChanges(() => {
+        for (const sessionId of controlSubscribers.keys()) controlsChanged(sessionId)
+      })
+    }
+    let reviewChanged = false
+    for (const adapter of profileAdapters.values())
+      if (adapter.configureApprovalReview(reviewEnabled, devinModel, destination, highRiskAction)) reviewChanged = true
+    // An open composer can display a peer's last refusal after its ACP runtime has retired.
+    if (reviewChanged) for (const sessionId of controlSubscribers.keys()) controlsChanged(sessionId)
   }
   refreshConfig()
   ready.resolve()

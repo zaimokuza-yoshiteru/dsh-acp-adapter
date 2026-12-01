@@ -238,8 +238,8 @@ async function registerUi(ctx: ClientContext): Promise<void> {
     deleteAgent: (id) => panelController.deleteAgent(id),
     notifyOutcome: feedback.report,
     setAiApproval: (enabled) => panelController.setAiApproval(enabled),
-    setOpenCodeReviewModel: (id, value) => panelController.setOpenCodeReviewModel(id, value),
-    setDevinReviewModel: (value) => panelController.setDevinReviewModel(value),
+    setHighRiskAction: (action) => panelController.setHighRiskAction(action),
+    selectReviewModel: (selection, enable) => panelController.selectReviewModel(selection, enable),
     countBoundSessions: (id) => panelController.countBoundSessions(id),
   }
   const settingsT = ctx.locale.bind('settings.acp') as AcpTranslate

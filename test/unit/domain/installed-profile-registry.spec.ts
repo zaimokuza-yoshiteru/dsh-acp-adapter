@@ -95,6 +95,7 @@ class FakeSettingsProvider {
   readonly config = {
     agents: { get: () => acpSettingsSchema(this.section).agents },
     aiApproval: { get: () => acpSettingsSchema(this.section).aiApproval },
+    highRiskAction: { get: () => acpSettingsSchema(this.section).highRiskAction },
     devinReviewModel: { get: () => acpSettingsSchema(this.section).devinReviewModel },
   }
   private watchers: WatchCallback[] = []
@@ -417,10 +418,11 @@ it('requires one explicit opt-in for existing and newly added reviewers, indepen
   expect(create).not.toHaveBeenCalled()
   await settings.mutate([{ op: 'set', path: ['aiApproval'], value: true }])
   expect(create.mock.calls.map(([id]) => id).sort()).toEqual(['devin', 'work'])
-  expect(configure).toHaveBeenCalledWith(expect.objectContaining({ name: 'Devin' }), 'swe-2-high')
-  expect(configure).toHaveBeenCalledWith(expect.objectContaining({ name: 'OpenCode' }), 'local/fast')
+  expect(configure).toHaveBeenCalledWith(expect.objectContaining({ name: 'Devin' }), 'swe-2-high', undefined, 'ask')
+  expect(configure).toHaveBeenCalledWith(expect.objectContaining({ name: 'OpenCode' }), 'local/fast', undefined, 'ask')
+  await settings.mutate([{ op: 'set', path: ['highRiskAction'], value: 'deny' }])
   await settings.mutate([{ op: 'set', path: ['agents', 'new-work'], value: openCode }])
-  expect(configure).toHaveBeenCalledWith(openCode, '')
+  expect(configure).toHaveBeenCalledWith(openCode, '', undefined, 'deny')
   const scopes = create.mock.results.map(({ value }) => value as ApprovalReviewScope)
   expect(scopes).toHaveLength(3)
   expect(scopes.every((scope) => scope.enabled)).toBe(true)

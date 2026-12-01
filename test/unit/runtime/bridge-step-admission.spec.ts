@@ -173,7 +173,11 @@ describe('Host admission reaches the MCP executor', () => {
       const input = { task: () => task }
       const review = vi.fn(async (request: ApprovalReviewRequest) => {
         expect(reviewPrompt(request.task, request.toolCall, 'en')).toContain('DEMO-1')
-        return { risk: 'not_high' as const, reason: 'Read a single ticket title.' }
+        return {
+          risk: 'not_high' as const,
+          authorization: 'within_scope' as const,
+          reason: 'Read a single ticket title.',
+        }
       })
       const profile = { name: 'Devin', command: 'devin', args: ['acp'], env: {} }
       const scope = new ApprovalReviewScope('devin', () => ({ review, dispose: async () => {} }), vi.fn())

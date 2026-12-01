@@ -9,30 +9,52 @@ import {
 } from '../../../src/client/data/logic.ts'
 import type { AcpHealthRequest, AcpHealthView } from '../../../src/contract/remote.ts'
 
-it('changes the shared approval switch without writing any model preference or rechecking an Agent', async () => {
-  const health = vi.fn()
+it('pins the verified reviewer and opts in atomically, refusing stale catalogs and identities', async () => {
+  const selection = { profileId: 'generic', model: 'work/fast', identity: '0123456789abcdef' }
+  const health = vi.fn().mockResolvedValue({
+    ok: true,
+    value: view([
+      {
+        ...row('generic', '2.3.2'),
+        reviewIdentity: selection.identity,
+        openCodeReviewModels: [{ id: selection.model, name: 'Fast' }],
+      },
+    ]),
+  })
   const { controller, mutate } = panel(health)
-  await controller.setAiApproval(true)
-  await controller.setDevinReviewModel('model-2')
+  expect(await controller.selectReviewModel(selection, true)).toBe('refused')
+  await controller.refreshHealth()
+  expect(await controller.selectReviewModel({ ...selection, model: 'work/missing' }, true)).toBe('refused')
+  expect(await controller.selectReviewModel({ ...selection, identity: '1111111111111111' }, true)).toBe('refused')
+  await controller.selectReviewModel(selection, true)
   await controller.setAiApproval(false)
   expect(mutate.mock.calls).toEqual([
-    [[{ op: 'set', path: ['aiApproval'], value: true }], 1],
-    [[{ op: 'set', path: ['devinReviewModel'], value: 'model-2' }], 1],
+    [
+      [
+        { op: 'set', path: ['reviewSelection'], value: selection },
+        { op: 'set', path: ['aiApproval'], value: true },
+        { op: 'set', path: ['highRiskAction'], value: 'deny' },
+      ],
+      1,
+    ],
     [[{ op: 'set', path: ['aiApproval'], value: false }], 1],
   ])
-  expect(health).not.toHaveBeenCalled()
+  expect(health).toHaveBeenCalledTimes(1)
   controller.dispose()
 })
 
-it('sets one OpenCode profile’s model and restores its session default independently of approval', async () => {
-  const { controller, mutate } = panel(vi.fn())
-  await controller.setOpenCodeReviewModel('generic', 'work/fast')
-  await controller.setOpenCodeReviewModel('generic', '')
-  await expect(controller.setOpenCodeReviewModel('removed', 'work/fast')).rejects.toThrow()
-  expect(mutate.mock.calls).toEqual([
-    [[{ op: 'set', path: ['agents', 'generic', 'openCodeReviewModel'], value: 'work/fast' }], 1],
-    [[{ op: 'unset', path: ['agents', 'generic', 'openCodeReviewModel'] }], 1],
-  ])
+it('retains manual high-risk decisions when upgrading a previously enabled account', async () => {
+  const { controller, mutate } = panel(vi.fn(), { aiApproval: true })
+  await controller.setAiApproval(false)
+  expect(mutate).toHaveBeenCalledWith(
+    [
+      { op: 'set', path: ['aiApproval'], value: false },
+      { op: 'set', path: ['highRiskAction'], value: 'ask' },
+    ],
+    1,
+  )
+  await controller.setHighRiskAction('deny')
+  expect(mutate).toHaveBeenLastCalledWith([{ op: 'set', path: ['highRiskAction'], value: 'deny' }], 1)
   controller.dispose()
 })
 
@@ -83,14 +105,14 @@ function view(rows: readonly AcpProviderHealth[]): AcpHealthView {
   return { providers: rows, liveSessions: null }
 }
 
-function panel(health: (request?: AcpHealthRequest) => Promise<unknown>) {
+function panel(health: (request?: AcpHealthRequest) => Promise<unknown>, preferences: { aiApproval?: boolean } = {}) {
   const existing = { name: 'Existing', command: 'existing-acp', args: [], env: {} }
   let agents: Record<string, AcpAgentConfig> = { devin: existing, generic: existing }
   const mutate = vi.fn<AcpPanelControllerDeps['mutate']>().mockResolvedValue(true)
   let changed: (() => void) | undefined
   const controller = new AcpPanelController({
     scope: {
-      getSnapshot: () => ({ status: 'ready', writable: true, revision: 1, value: { agents } }),
+      getSnapshot: () => ({ status: 'ready', writable: true, revision: 1, value: { agents, ...preferences } }),
       subscribe(listener) {
         changed = listener
         return () => {

@@ -193,6 +193,8 @@ export type AcpProbePhaseView = 'initialize' | 'session'
 export interface AcpProviderHealth {
   /** A successful probe identified a local review candidate with an unsupported CLI version. */
   readonly reviewVersionUnsupported?: true
+  /** Verified launch configuration for an explicit review selection. Settings managers only. */
+  readonly reviewIdentity?: string
   /** Available review models from a verified local peer. */
   readonly openCodeReviewModels?: readonly { readonly id: string; readonly name: string }[]
   readonly devinReviewModels?: readonly { readonly id: string; readonly name: string }[]
@@ -525,7 +527,16 @@ export interface AcpSessionControlsTarget {
   readonly preselectionRevision?: number
 }
 
+/** Current eligibility and activity for this connection, independent of past audit events. */
+export type AcpSessionApprovalReviewView =
+  | { readonly state: 'ready' | 'reviewing'; readonly model: string }
+  | { readonly state: 'declined'; readonly model: string; readonly explanation: string }
+  | { readonly state: 'manual'; readonly reason: 'agent' | 'environment' | 'reconnect' }
+  | { readonly state: 'manual'; readonly reason: 'version'; readonly version: string }
+  | { readonly state: 'model-unavailable' }
+
 export interface AcpAgentSessionSnapshotView {
+  readonly approvalReview?: AcpSessionApprovalReviewView
   /** Only a discovery hint. No write has been acknowledged by this conversation's Agent. */
   readonly preselection?: true
   readonly preselectionRevision?: number
