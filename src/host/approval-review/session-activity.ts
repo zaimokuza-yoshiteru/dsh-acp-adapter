@@ -1,3 +1,4 @@
+import type { DeliveredReviewDecline } from '../../domain/policy/permissions.ts'
 import { reviewPeerStatus } from '../../contract/review-peer.ts'
 import type { ReviewAgent } from '../../contract/review-peer.ts'
 import type { AcpSessionApprovalReviewView } from '../../contract/remote.ts'
@@ -11,12 +12,40 @@ export interface ApprovalReviewConnection {
 
 export type ReviewerFailure = 'model-unavailable' | 'unverified-reviewer' | 'review-unavailable'
 
+interface ReviewTurn {
+  decline?: DeliveredReviewDecline & { bindingKey: string }
+}
+
 /** Owned by one adapter. A late cleanup can release only the exact attempt it started. */
 export class SessionReviewActivity {
   private readonly active = new Map<string, Set<symbol>>()
   private readonly unavailable = new Set<string>()
+  private turns = new WeakMap<object, ReviewTurn>()
 
   constructor(private readonly changed: (sessionId: string) => void) {}
+
+  /** The native Session survives its AgentLoop. A new input or settings reset revokes this turn's writer. */
+  beginTurn(sessionId: string, owner: object) {
+    const previous = this.turns.get(owner)
+    const turn: ReviewTurn = {}
+    this.turns.set(owner, turn)
+    if (previous?.decline) this.changed(sessionId)
+    return (bindingKey: string, decline: DeliveredReviewDecline) => {
+      if (this.turns.get(owner) !== turn) return
+      turn.decline = { bindingKey, ...decline }
+      this.changed(sessionId)
+    }
+  }
+
+  clearTurn(sessionId: string, owner: object): void {
+    const turn = this.turns.get(owner)
+    this.turns.delete(owner)
+    if (turn?.decline) this.changed(sessionId)
+  }
+
+  remoteDecline(owner: object | undefined) {
+    return owner && this.turns.get(owner)?.decline
+  }
 
   start(sessionId: string, signal: AbortSignal) {
     const token = Symbol()
@@ -49,6 +78,7 @@ export class SessionReviewActivity {
   reset(): void {
     this.active.clear()
     this.unavailable.clear()
+    this.turns = new WeakMap()
   }
 
   snapshot(

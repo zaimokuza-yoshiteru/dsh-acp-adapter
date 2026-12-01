@@ -47,7 +47,7 @@ function createRuntime(
   mcpLease?: AcpMcpLease,
   onPermissionCheck?: AcpSessionRuntimeOptions['onPermissionCheck'],
   cancelGraceMs = 5_000,
-  echoPermissionResult: boolean | 'capture-prompts' = false,
+  echoPermissionResult: boolean | 'capture-prompts' | 'cancel-on-deny' = false,
   verifyReviewOrigin?: () => Promise<boolean>,
   onApprovalFeedbackChanged?: () => void,
 ): AcpSessionRuntime {
@@ -98,8 +98,7 @@ function createRuntime(
     echoPermissionResult === true
       ? `send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'${updateSessionId}',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:JSON.stringify(m.result)}}}});`
       : ''
-  const denyOption =
-    echoPermissionResult === 'capture-prompts' ? ",{optionId:'deny',name:'Deny',kind:'reject_once'}" : ''
+  const denyOption = typeof echoPermissionResult === 'string' ? ",{optionId:'deny',name:'Deny',kind:'reject_once'}" : ''
   const retryFirstDenial =
     echoPermissionResult === 'capture-prompts'
       ? `if (m.id === 101 && m.result?.outcome?.optionId === 'deny') {
@@ -136,7 +135,7 @@ function createRuntime(
         } else if (promptIds.has(m.id)) {
           ${retryFirstDenial}
           ${permissionEcho}
-          send({jsonrpc:'2.0',id:promptIds.get(m.id),result:{stopReason:'end_turn'}})
+          send({jsonrpc:'2.0',id:promptIds.get(m.id),result:{stopReason:${echoPermissionResult === 'cancel-on-deny' ? "(m.result?.outcome?.optionId === 'deny' ? 'cancelled' : 'end_turn')" : "'end_turn'"}}})
         }
       }
     })
@@ -211,6 +210,39 @@ async function permissionBridge() {
 }
 
 describe('AcpSessionRuntime prompt-scoped permission snapshots', () => {
+  it('reports a peer-cancelled first turn only after its exact AI rejection, and drops the prompt feedback', async () => {
+    const explanation = 'Leave the document unchanged.'
+    const model = 'approved/model'
+    const terminal = vi.fn()
+    let count = 0
+    const runtime = createRuntime(
+      async (_request, _signal, feedback) => {
+        count++
+        feedback?.({
+          selectedOptionId: 'deny',
+          text: explanation,
+          reviewExplanation: explanation,
+          reviewModel: model,
+          isCurrentOwner: () => true,
+        })
+        return { outcome: { outcome: 'selected', optionId: count === 1 ? 'deny' : 'allow' } }
+      },
+      'raw-input',
+      'in_progress',
+      undefined,
+      undefined,
+      5000,
+      'cancel-on-deny',
+    )
+    const send = () =>
+      runtime.prompt(PROMPT, () => {}, undefined, undefined, undefined, undefined, { onRemoteDecline: terminal })
+    expect(await send()).toMatchObject({ stopReason: 'cancelled' })
+    expect(terminal).toHaveBeenCalledExactlyOnceWith({ model, explanation })
+    expect(runtime.approvalReviewConnection?.latestDecline).toBeUndefined()
+    expect(await send()).toMatchObject({ stopReason: 'end_turn' })
+    expect(terminal).toHaveBeenCalledTimes(1)
+  })
+
   it.each(['selected', 'model-withdrawn', 'scope-withdrawn', 'owner-changed', 'closed', 'stopped'] as const)(
     'sends the AI alternative in the next independent prompt only for the delivered refusal (%s)',
     async (delivery) => {

@@ -28,6 +28,7 @@ import {
   discardPermissionResponse,
   permissionResponseCurrent,
   type AcpPermissionFeedback,
+  type DeliveredReviewDecline,
 } from '../../domain/policy/permissions.ts'
 import type { AcpPermissionCheck } from '../../domain/policy/permission-check.ts'
 import type { LiveDiagnosticTrace } from '../../contract/live-diagnostic-trace.ts'
@@ -274,6 +275,8 @@ export interface AcpPermissionReviewContext {
 
 /** Options for one `prompt()` call. */
 export interface AcpPromptOptions {
+  /** Display evidence from a delivered AI refusal when the peer itself ends this prompt as cancelled. */
+  readonly onRemoteDecline?: (decline: DeliveredReviewDecline) => void
   /** Identity changes when the Host admits new steering input in the same ACP prompt. */
   readonly reviewInput?: () => Pick<AcpPermissionReviewContext, 'task'> & {
     model?: () => string | undefined
@@ -1258,6 +1261,13 @@ export class AcpSessionRuntime {
         // process connection. Natural completion must cancel an unresolved host
         // question just as Stop does, before another turn can begin.
         const externallyAborted = isAborted(signal)
+        if (!externallyAborted && this.connection === connection && promptResponse?.stopReason === 'cancelled') {
+          const note = this.policyFeedback.findLast(
+            ({ sessionId: id, feedback }) => id === sessionId && feedback.reviewModel && feedback.isCurrentOwner(),
+          )?.feedback
+          if (note?.reviewModel && note.reviewExplanation)
+            promptOptions.onRemoteDecline?.({ model: note.reviewModel, explanation: note.reviewExplanation })
+        }
         if (
           this.connection === connection &&
           (externallyAborted ||

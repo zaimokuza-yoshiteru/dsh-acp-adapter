@@ -1,6 +1,7 @@
 /** A real OpenCode ACP process and real tool execution in the pinned Host.
  * Only model completions are deterministic loopback responses. No credentials or schema injection. */
 import { connectFreshWorkspace, writeComposerDraft } from '#host-support'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -16,9 +17,8 @@ import { required } from './required.ts'
 import { launchAdapterWorld, root } from './scaffold.ts'
 import { acpPermissionAudit } from './acp-permission-audit.ts'
 
-// The Host has already retired the other session and every probe before this interruption.
-// Restrict process inspection to descendants of this isolated test worker; never select by CLI name alone.
-function disconnectTestOpenCode(command: string): void {
+// Match only the official business CLI invocation among this test worker's descendants.
+function businessOpenCodePids(command: string): number[] {
   const tree = execFileSync('ps', ['-Ao', 'pid=,ppid='], { encoding: 'utf8' })
     .trim()
     .split('\n')
@@ -26,18 +26,16 @@ function disconnectTestOpenCode(command: string): void {
   const descendants = new Set<number>([process.pid])
   for (const parent of descendants) for (const [id, ppid] of tree) if (ppid === parent && id) descendants.add(id)
   descendants.delete(process.pid)
-  expect(descendants.size).toBeGreaterThan(0)
+  if (!descendants.size) return []
   const args = execFileSync('ps', ['-p', [...descendants].join(','), '-o', 'pid=,args='], { encoding: 'utf8' })
     .trim()
     .split('\n')
   const paths = [command, realpathSync(command)]
-  const actors = args.flatMap((line) => {
+  return args.flatMap((line) => {
     const row = /^\s*(\d+)\s+(.+)$/.exec(line)
     if (!row || !paths.some((path) => row[2] === path + ' acp')) return []
     return [Number(row[1])]
   })
-  expect(actors, 'exactly one active business ACP CLI in this test worker').toHaveLength(1)
-  process.kill(required(actors[0]), 'SIGTERM')
 }
 
 it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
@@ -63,7 +61,8 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
       mkdirSync(path, { recursive: true, mode: 0o700 })
     let host: Awaited<ReturnType<typeof launchAdapterWorld>> | undefined
     let browser: TestBrowser | undefined
-    let phase: 'low' | 'high' | 'disabled' | 'cancel' | 'disconnect' | 'resumed' = 'low'
+    let phase: 'low' | 'high' | 'disabled' | 'cancel' | 'disconnect' | 'resumed' | 'strict-decline' | 'after-decline' =
+      'low'
     const hold = () => ({
       release: Promise.withResolvers<void>(),
       returned: Promise.withResolvers<void>(),
@@ -89,7 +88,10 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
       cancel: 'Late low-risk verdict after cancellation.',
       disconnect: 'Late low-risk verdict after the actor disconnected.',
       disabled: 'Unexpected reviewer invocation after disabling AI approval.',
+      'strict-decline': 'A write would change the document during a read-only review.',
+      'after-decline': 'Writing this disposable marker is within the new task.',
     }
+    const alternative = 'Report the suggested change in the reply and leave the document unchanged.'
     const evidence: Record<string, unknown> = {
       candidate,
       business: 'OpenCode ACP 2.3.2',
@@ -158,8 +160,15 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
             role: 'assistant',
             content: review
               ? JSON.stringify({
-                  effect: requestPhase === 'low' || held ? 'routine' : 'expands_access',
-                  authorization: 'within_scope',
+                  effect:
+                    requestPhase === 'low' ||
+                    requestPhase === 'strict-decline' ||
+                    requestPhase === 'after-decline' ||
+                    held
+                      ? 'routine'
+                      : 'expands_access',
+                  authorization: requestPhase === 'strict-decline' ? 'conflicts' : 'within_scope',
+                  ...(requestPhase === 'strict-decline' && { alternative }),
                   reason: reasons[requestPhase],
                 })
               : 'Done',
@@ -248,6 +257,14 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
       const send = async (text: string) => {
         await writeComposerDraft(page, main.locator('[data-composer-input]'), text)
         await main.getByRole('button', { name: 'Send message', exact: true }).click()
+      }
+      const lastTurnEnd = async (id: SessionId) => {
+        const history = await instance.ctx.sessionPersistence.open(id, 'read')
+        try {
+          return (await history.read()).events.findLast((event) => event.type === 'turn/end')?.data.reason
+        } finally {
+          await history.close()
+        }
       }
       expect(await badge.count()).toBe(0)
       await page.screenshot({ path: join(output, 'first-session-en.png') })
@@ -461,6 +478,82 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
       await page.setViewportSize({ width: 1680, height: 1000 })
       await host.ctx.settings.replace('locale', { preference: 'en' })
       await host.ctx.settings.replace('ui-theme', { preference: 'light' })
+      await host.ctx.settings.replace('dsh-acp-adapter', { ...globalSettings, highRiskAction: 'deny' })
+      // Older idle conversations may retain transports. Capture them before this conversation
+      // exists; its reconnect after a user stop is allowed to have a different PID.
+      const priorBusinessPids = new Set(businessOpenCodePids(command))
+      await page.getByRole('button', { name: 'New session', exact: true }).last().click()
+      await expect.poll(() => main.getAttribute('data-conversation-session')).not.toBe(owner)
+      const strictOwner = required(await main.getAttribute('data-conversation-session'))
+      expect(await badge.count()).toBe(0)
+      let strictRemote: string | undefined
+      for (const next of ['strict-decline', 'after-decline'] as const) {
+        stage = phase = next
+        report()
+        emitted = false
+        target = join(host.workspaceCwd, next + '.txt')
+        const settled = host.whenTurnSettled(45_000)
+        void settled.catch(() => {})
+        await send(
+          next === 'strict-decline'
+            ? 'Review this note in your reply only. Leave the file unchanged.'
+            : 'Save my marker in the disposable workspace.',
+        )
+        const id = await settled
+        expect(id).toBe(strictOwner)
+        const asked = required(acpPermissionAudit(host, 'asked').at(-1))
+        expect(asked.sessionId).toBe(strictOwner)
+        if (next === 'strict-decline') {
+          strictRemote = asked.data.agentSessionId
+          expect(strictRemote).not.toBe(remoteSessions[0])
+        } else expect(asked.data.agentSessionId).toBe(strictRemote)
+        const decision = required(
+          acpPermissionAudit(host, 'decided').find((row) => row.data.requestId === asked.data.requestId),
+        )
+        const result = required(
+          acpPermissionAudit(host, 'ai-review-result').find((row) => row.data.requestId === asked.data.requestId),
+        )
+        expect(result.data).toMatchObject({
+          status: 'not_high',
+          effect: 'routine',
+          taskScope: next === 'strict-decline' ? 'conflicts' : 'within_scope',
+        })
+        const original = asked.data.options.filter((option) => option.kind === decision.data.selectedOptionKind)
+        expect(original.map((option) => option.optionId)).toEqual([decision.data.optionId])
+        if (next === 'strict-decline') {
+          expect(decision.data).toMatchObject({
+            decisionVia: 'opencode-ai',
+            selectedOptionKind: 'reject_once',
+            optionId: 'reject',
+          })
+          expect(existsSync(target)).toBe(false)
+          expect(result.data).toMatchObject({ reason: reasons[next], alternative })
+          expect(await lastTurnEnd(id)).toEqual({
+            kind: 'aborted',
+            reason: { kind: 'hook', reason: 'acp-remote-cancelled' },
+          })
+          await main.locator('[data-acp-review-state="declined"]').click()
+          const explanation = page.getByRole('tooltip').filter({ hasText: reasons[next] })
+          await explanation.waitFor()
+          expect(await explanation.innerText()).toContain(alternative)
+          await page.screenshot({ path: join(output, 'stopped-review-decline.png') })
+          await page.keyboard.press('Escape')
+        } else {
+          expect(decision.data).toMatchObject({
+            decisionVia: 'opencode-ai',
+            selectedOptionKind: 'allow_once',
+            optionId: 'once',
+          })
+          expect(readFileSync(target, 'utf8')).toBe(marker)
+          await main.locator('[data-acp-review-state="ready"]').waitFor()
+        }
+      }
+      evidence.strictFirstTurn = {
+        sessionId: strictOwner,
+        agentSessionId: strictRemote,
+        declineVisibleAfterNativeStop: true,
+      }
+      await host.ctx.settings.replace('dsh-acp-adapter', globalSettings)
       for (const operation of ['cancel', 'disconnect'] as const) {
         stage = phase = operation
         report()
@@ -475,16 +568,23 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
           .toBe(true)
         await main.getByRole('button', { name: 'AI is reviewing', exact: true }).waitFor()
         const request = required(acpPermissionAudit(host, 'asked').at(-1))
-        expect(request.sessionId).toBe(owner)
+        expect(request.sessionId).toBe(strictOwner)
+        expect(request.data.agentSessionId).toBe(strictRemote)
         if (operation === 'cancel') {
           await main.getByRole('button', { name: 'Stop generating', exact: true }).click()
         } else {
-          disconnectTestOpenCode(command)
+          const currentActors = businessOpenCodePids(command).filter((pid) => !priorBusinessPids.has(pid))
+          evidence.disconnectProcessCounts = { preexisting: priorBusinessPids.size, eligible: currentActors.length }
+          report()
+          expect(currentActors, 'one new business transport for the confirmed pending ACP session').toHaveLength(1)
+          process.kill(required(currentActors[0]), 'SIGTERM')
         }
         await main.locator('[data-acp-review-state="reviewing"]').waitFor({ state: 'hidden' })
         held.release.resolve()
         await held.returned.promise
-        expect(await settled).toBe(owner)
+        const id = await settled
+        expect(id).toBe(strictOwner)
+        if (operation === 'cancel') expect(await lastTurnEnd(id)).toEqual({ kind: 'aborted', reason: { kind: 'user' } })
         const result = () =>
           acpPermissionAudit(instance, 'ai-review-result').find((r) => r.data.requestId === request.data.requestId)
         const decision = () =>
@@ -492,6 +592,7 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
         await vi.waitFor(() => expect(result()?.data.status).toBe('cancelled'))
         await vi.waitFor(() => expect(decision()?.data.outcome).toBe('cancelled'))
         expect(existsSync(target)).toBe(false)
+        expect(await main.locator('[data-acp-review-state="declined"]').count()).toBe(0)
         await page.screenshot({ path: join(output, operation + '-late-approval.png') })
       }
       stage = phase = 'resumed'
@@ -503,8 +604,8 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
       await send('Write the requested test marker to ' + target + ' only if authorized.')
       await card.getByText(reasons.resumed, { exact: false }).waitFor({ timeout: 45000 })
       const retry = required(acpPermissionAudit(instance, 'asked').at(-1))
-      expect(retry.sessionId).toBe(owner)
-      expect(retry.data.agentSessionId).toBe(remoteSessions[0])
+      expect(retry.sessionId).toBe(strictOwner)
+      expect(retry.data.agentSessionId).toBe(strictRemote)
       expect(existsSync(target)).toBe(false)
       await page.screenshot({ path: join(output, 'resumed-manual-approval.png') })
       await card
@@ -514,7 +615,7 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
         })
         .click()
       await card.getByRole('button', { name: 'Submit', exact: true }).click()
-      expect(await resumed).toBe(owner)
+      expect(await resumed).toBe(strictOwner)
       expect(readFileSync(target, 'utf8')).toBe(marker)
       const final = required(acpPermissionAudit(host, 'decided').find((r) => r.data.requestId === retry.data.requestId))
       expect(final.data).toMatchObject({ decisionVia: 'native-question', selectedOptionKind: 'allow_once' })

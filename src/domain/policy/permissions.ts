@@ -84,6 +84,11 @@ export interface AcpNativeApprovalService {
     readonly commandLine?: string
   }): Promise<'allowed-once' | 'rejected' | 'cancelled' | 'unavailable'>
 }
+export interface DeliveredReviewDecline {
+  readonly model: string
+  readonly explanation: string
+}
+
 /** Ephemeral context for an independently admitted prompt on the same ACP connection. */
 export interface AcpPermissionFeedback {
   readonly text: string
@@ -91,6 +96,7 @@ export interface AcpPermissionFeedback {
   /** An AI refusal must survive all delivery guards before its explanation becomes prompt context. */
   readonly selectedOptionId?: string
   readonly reviewExplanation?: string
+  readonly reviewModel?: string
 }
 export interface AcpNativePermissionBridgeDeps {
   readonly onPolicyDenial?: (feedback: AcpPermissionFeedback) => void
@@ -775,6 +781,7 @@ export function createAcpNativePermissionHandler(
             deps.onPolicyDenial?.({
               text: copy.reviewDenial(tool, safeText(params.toolCall.toolCallId), explanation),
               reviewExplanation: explanation,
+              reviewModel: reviewer.model,
               selectedOptionId: outcome.optionId,
               isCurrentOwner: () => deps.getAgent() === agent,
             })

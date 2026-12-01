@@ -1018,6 +1018,63 @@ describe('provider activity bridge', () => {
     }
   })
 
+  it.each(['peer', 'user'] as const)(
+    'retains a first-turn refusal in its bound composer only after %s cancellation',
+    async (source) => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-remote-decline-'))
+      roots.push(root)
+      const sidecar = testSidecar(root)
+      const sessionId = 'first-review'
+      const message = user('Only inspect the document')
+      const owner = {}
+      let viewer = Object.assign(session(message), { identity: owner })
+      const signal = new AbortController()
+      const decline = { model: 'review/model', explanation: 'Read the document without changing it.' }
+      const runtime: AcpProfileRuntime = {
+        acpSessionId: 'remote-review-thread',
+        start: async () => undefined,
+        prompt: async (_content, _update, _signal, _report, _conclusion, _result, options) => {
+          options?.onRemoteDecline?.(decline)
+          if (source === 'user') signal.abort()
+          return { stopReason: 'cancelled' }
+        },
+        close: async () => {},
+      }
+      const adapter = new AcpProfileAdapter(
+        'test',
+        profile,
+        { ok: true, seam: { localExecution: true } as SubprocessSeam },
+        (id) => (id === sessionId ? viewer : undefined),
+        ledgerFor(sidecar),
+        undefined,
+        () => runtime,
+        sidecar,
+      )
+      adapter.configureApprovalReview(true, '')
+      await drain(adapter.stream(markAgentLoopRequest({ ...request(sessionId, message), signal: signal.signal })))
+      await adapter.disposeSession({ id: sessionId, identity: owner })
+      const snapshot = () => adapter.agentSessionSnapshot(sessionId)
+      expect((await snapshot()).approvalReview).toEqual(
+        source === 'peer' ? { state: 'declined', ...decline } : undefined,
+      )
+      viewer = Object.assign(session(message), { identity: {} })
+      expect((await snapshot()).approvalReview).toBeUndefined()
+      viewer = Object.assign(session(message), { identity: owner })
+      const binding = await sidecar.readLatestBinding(sessionId as never)
+      expect(binding?.status).toBe('ok')
+      if (binding?.status === 'ok')
+        await sidecar.append(sessionId as never, {
+          kind: 'binding',
+          data: { ...binding.binding, bindingEpoch: binding.binding.bindingEpoch + 1 },
+        })
+      expect((await snapshot()).approvalReview).toBeUndefined()
+      expect(adapter.configureApprovalReview(false, '')).toBe(true)
+      expect(adapter.configureApprovalReview(false, '')).toBe(false)
+      expect((await snapshot()).approvalReview).toBeUndefined()
+      await adapter.close()
+    },
+  )
+
   it.each(['end_turn', 'refusal', 'max_tokens', 'max_turn_requests', 'cancelled'] as const)(
     'keeps a tool without a reported terminal state unfinished after %s',
     async (stopReason) => {

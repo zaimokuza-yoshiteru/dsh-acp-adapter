@@ -1003,8 +1003,11 @@ export async function installInstalledProfileRegistry(
         for (const sessionId of controlSubscribers.keys()) controlsChanged(sessionId)
       })
     }
+    let reviewChanged = false
     for (const adapter of profileAdapters.values())
-      adapter.configureApprovalReview(reviewEnabled, devinModel, destination, highRiskAction)
+      if (adapter.configureApprovalReview(reviewEnabled, devinModel, destination, highRiskAction)) reviewChanged = true
+    // An open composer can display a peer's last refusal after its ACP runtime has retired.
+    if (reviewChanged) for (const sessionId of controlSubscribers.keys()) controlsChanged(sessionId)
   }
   refreshConfig()
   ready.resolve()

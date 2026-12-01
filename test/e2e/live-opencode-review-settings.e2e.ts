@@ -161,8 +161,14 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_REVIEW_SETTINGS !== '1')(
       await page.locator('[data-dsh-acp-agent="local"]').getByText(en.stateReady, { exact: true }).waitFor()
       await english.region.getByText(en.reviewModelMissing, { exact: true }).waitFor()
       await ask.click()
+      // The click starts a revision-fenced desktop settings write. Wait for its
+      // visible outcome before reading the Host; a rejected write must still fail.
+      const askSaved = english.region.getByText(en.reviewAskOnDecline, { exact: true })
+      const saveFailed = english.region.getByRole('alert')
+      await askSaved.or(saveFailed).first().waitFor({ timeout: 15_000 })
+      expect(await saveFailed.count(), en.reviewSaveFailed).toBe(0)
+      expect(await ask.getAttribute('aria-checked')).toBe('true')
       await expect.poll(saved).toMatchObject({ highRiskAction: 'ask' })
-      await english.region.getByText(en.reviewAskOnDecline, { exact: true }).waitFor()
       await english.model.click()
       await menu.getByRole('menuitem', { name: `OpenCode Local · ${choice.name}`, exact: true }).click()
       await expect.poll(() => english.region.getByText(en.reviewModelMissing, { exact: true }).count()).toBe(0)
