@@ -1,5 +1,5 @@
 /** Import the former ACP settings section into this profile without replacing existing configuration. */
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-app-boot'
 import type {} from '@deepseek-ai/dsh-config-editor'
 import { readFile, mkdir, writeFile } from 'node:fs/promises'
@@ -34,7 +34,7 @@ export function installLegacySettingsImport(ctx: Context): void {
     child.effect(() => () => {
       disposed = true
     })
-    void child.root.loader
+    void child[Context.root].loader
       .await()
       .then(async () => {
         const entry = ctx.fiber.entry

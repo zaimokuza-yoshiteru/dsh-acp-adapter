@@ -1,3 +1,5 @@
+import type { OpenDestination } from './conversation-navigation.ts'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { AcpHandoffCommand, AcpHandoffView } from '../../contract/handoff.ts'
 
 export type HandoffFields = Pick<AcpHandoffView, 'document' | 'instruction' | 'allowHistory'>
@@ -21,7 +23,7 @@ export class SessionHandoffClient {
   private readonly reads = new Map<string, Promise<void>>()
   private readonly writes = new Map<string, Promise<void>>()
   private readonly revisions = new Map<string, number>()
-  private readonly openOnDraft = new Map<string, AbortSignal>()
+  private readonly openOnDraft = new Map<string, { signal: AbortSignal; open: OpenDestination | undefined }>()
   private connection = 0
   private stopped = false
 
@@ -51,8 +53,12 @@ export class SessionHandoffClient {
       .sort()
   }
 
-  async begin(source: string, command: Extract<AcpHandoffCommand, { kind: 'begin' }>): Promise<void> {
-    this.openOnDraft.set(command.id, this.beginNavigation())
+  async begin(
+    source: string,
+    command: Extract<AcpHandoffCommand, { kind: 'begin' }>,
+    open?: OpenDestination,
+  ): Promise<void> {
+    this.openOnDraft.set(command.id, { signal: this.beginNavigation(), open })
     try {
       await this.change(source, command)
     } catch (error) {
@@ -153,7 +159,16 @@ export class SessionHandoffClient {
     if (view.phase === 'draft' && view.destinationSessionId !== null) {
       const navigation = this.openOnDraft.get(view.id)
       this.openOnDraft.delete(view.id)
-      if (navigation && !navigation.aborted) this.openFromSource(view.sourceSessionId, view.destinationSessionId)
+      if (navigation && !navigation.signal.aborted) {
+        // The draft remains reachable from its source when the initiating pane closed.
+        if (navigation.open) {
+          try {
+            navigation.open(view.destinationSessionId as SessionId)
+          } catch {
+            return
+          }
+        } else this.openFromSource(view.sourceSessionId, view.destinationSessionId)
+      }
     } else if (view.phase !== 'summarizing') {
       this.openOnDraft.delete(view.id)
     }

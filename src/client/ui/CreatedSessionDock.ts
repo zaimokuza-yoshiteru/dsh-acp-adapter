@@ -1,7 +1,8 @@
+import { retainsConversation } from '../coordinator/native-session-navigation.ts'
 import { createElement as h, useState, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { CrossBackendCoordinator } from '../coordinator/cross-backend-coordinator.ts'
 import { useSessionActionAccess, type SessionAccessSource } from './session-action-access.ts'
 import css from './AcpRecoveryDock.module.css'
@@ -23,7 +24,7 @@ export function CreatedSessionDock({
     (listener) => coordinator.subscribe(listener),
     () => coordinator.getSnapshot().created,
   )
-  const main = useSessionRetainInfo((info) => (info?.retainedBy.mainView ?? 0) > 0)
+  const main = useSessionRetainInfo(retainsConversation)
   const listed = useSessions((list) => list.byId)
   const candidates = created.filter((entry) => entry.source === sessionId && listed[entry.child]?.blank)
   const access = useSessionActionAccess(

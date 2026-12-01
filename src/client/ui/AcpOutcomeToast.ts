@@ -1,7 +1,7 @@
 import { createElement as h, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
-import { IconWarningOutlineRegular, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { IconWarningOutlineRegular, Toast } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { AcpUiFeedback, AcpUiOutcome } from '../data/feedback.ts'
 import type { AcpLocaleKey } from './locales.ts'
 import css from './AcpOutcomeToast.module.css'
@@ -12,6 +12,8 @@ const copy: Record<AcpUiOutcome, AcpLocaleKey> = {
   'permission-audit-failed': 'toastPermissionAuditFailed',
   deleted: 'toastProfileDeleted',
   'delete-failed': 'toastProfileDeleteFailed',
+  'member-model-check-failed': 'teamModelSaveFailed',
+  'member-model-unavailable': 'teamModelKeepCurrent',
   'session-option-failed': 'actionSaveFailed',
   'fork-failed': 'nativeForkFailed',
   'fork-workspace-attach-failed': 'nativeForkWorkspaceAttachFailed',

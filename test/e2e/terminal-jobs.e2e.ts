@@ -1,3 +1,4 @@
+import { openSessionPanel, closeSessionPanel } from './session-panel.ts'
 import { required } from './required.ts'
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 import type { TestBrowser } from './browser.ts'
@@ -80,22 +81,15 @@ describe.each(['claude', 'codex', 'devin'])('native terminal jobs: %s', (profile
       const fixture = latestFixture()
       await expect.poll(() => existsSync(fixture.readyFile)).toBe(true)
       expect(first.owner).toBe(id)
-      const running = page.getByRole('button', { name: '1 background job', exact: true })
+      const running = page.locator('[data-session-panel-toggle] [data-jobs-running]')
+      const list = page.locator('[data-session-panel]:visible [data-jobs-section]')
       const waitForRunning = async () => {
-        await running.waitFor()
+        await closeSessionPanel(page)
         await expect.poll(() => host.ctx.jobs.get(first.id, owner).status).toBe('running')
-        await expect
-          .poll(() =>
-            running.evaluate((button) => {
-              const id = button.getAttribute('aria-describedby')
-              return id === null ? null : document.getElementById(id)?.textContent
-            }),
-          )
-          .toBe('Running')
+        await expect.poll(() => running.textContent()).toContain('Background jobs running: 1')
       }
       await waitForRunning()
-      await running.click()
-      const list = page.getByRole('list', { name: 'Background jobs', exact: true })
+      await openSessionPanel(page)
       expect(await list.innerText()).toContain('acp-terminal')
       expect(first.label).not.toContain('E2E_JOB_TICK')
       await list.getByRole('button', { name: `Show live output of ${first.label}`, exact: true }).click()
@@ -126,7 +120,8 @@ describe.each(['claude', 'codex', 'devin'])('native terminal jobs: %s', (profile
         expect(otherId).not.toBe(id)
         expect(host.ctx.jobs.list(otherId)).toEqual([])
         expect(() => host.ctx.jobs.kill(first.id, otherId)).toThrow()
-        expect(await otherPage.getByRole('button', { name: /background job/ }).count()).toBe(0)
+        await openSessionPanel(otherPage)
+        expect(await otherPage.locator('[data-jobs-section], [data-jobs-running]').count()).toBe(0)
       } finally {
         await otherPage.close()
       }
@@ -144,11 +139,11 @@ describe.each(['claude', 'codex', 'devin'])('native terminal jobs: %s', (profile
       await page
         .getByRole('button', { name: /Disconnected, reconnect now|Reconnecting automatically, reconnect now/ })
         .waitFor({ state: 'hidden' })
-      await page.getByRole('button', { name: '1 background job', exact: true }).waitFor()
-      await expect.poll(() => running.getAttribute('aria-describedby')).toBeNull()
+      await running.waitFor({ state: 'detached' })
       expect(jobs().map((job) => job.id)).toEqual([first.id])
       await page.reload()
-      await page.getByRole('button', { name: '1 background job', exact: true }).click()
+      await openSessionPanel(page)
+      await list.waitFor()
       expect(await list.innerText()).toContain('exit code: 0')
       await list.getByRole('button', { name: `Show live output of ${first.label}`, exact: true }).click()
       await expect.poll(() => list.innerText()).toContain('E2E_JOB_TICK')
@@ -172,7 +167,7 @@ describe.each(['claude', 'codex', 'devin'])('native terminal jobs: %s', (profile
       await expect.poll(() => page.locator('body').innerText()).toContain('E2E_JOB_OUTPUT {"output":"E2E_JOB_TICK')
       await expect.poll(() => jobs().length).toBe(0)
       expect(() => host.ctx.jobs.get(first.id, owner)).toThrow()
-      await expect.poll(() => page.getByRole('button', { name: /background job/ }).count()).toBe(0)
+      await list.waitFor({ state: 'detached' })
 
       // Nonzero exit is failure, not completion, and uses the same native row.
       await send(page, 'E2E_JOB_START')
@@ -212,21 +207,24 @@ describe.each(['claude', 'codex', 'devin'])('native terminal jobs: %s', (profile
       // An exited but unreleased ACP handle still owns readable output. The
       // native Clear button only hides it; reload restores that same record.
       await page.reload()
-      await page.getByRole('button', { name: '1 background job', exact: true }).click()
+      await openSessionPanel(page)
+      await list.waitFor()
       expect(await list.locator('li').filter({ hasText: 'acp-terminal' }).count()).toBe(1)
       expect(await list.innerText()).toContain('exit code: 0')
       await page.getByRole('button', { name: 'Clear', exact: true }).click()
-      await expect.poll(() => page.getByRole('button', { name: '1 background job', exact: true }).count()).toBe(0)
+      await list.waitFor({ state: 'detached' })
       expect(jobs()).toHaveLength(1)
       await page.reload()
-      await page.getByRole('button', { name: '1 background job', exact: true }).click()
+      await openSessionPanel(page)
+      await list.waitFor()
       expect(await list.locator('li').filter({ hasText: 'acp-terminal' }).count()).toBe(1)
       await send(page, 'E2E_JOB_READ')
       await expect.poll(() => jobs().length).toBe(0)
-      await expect.poll(() => page.getByRole('button', { name: /background job/ }).count()).toBe(0)
+      await list.waitFor({ state: 'detached' })
       await page.reload()
       expect(jobs()).toHaveLength(0)
-      expect(await page.getByRole('button', { name: /background job/ }).count()).toBe(0)
+      await openSessionPanel(page)
+      expect(await list.count()).toBe(0)
       expect(observed).toHaveLength(sent)
       expect(errors).toEqual([])
     } catch (error) {

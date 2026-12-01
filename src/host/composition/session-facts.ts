@@ -13,6 +13,8 @@ import {
   type SessionFacts,
   type SessionLike,
 } from '../../domain/session/session-facts.ts'
+import { currentTool } from '../tools/current-tool.ts'
+import { hasPtcSkillDeclaration } from '../../domain/session/host-system-prompt.ts'
 import { currentModelContextSnapshots } from '../../domain/session/model-context-snapshots.ts'
 
 import { appendPluginRecord } from '@deepseek-ai/dsh-session'
@@ -31,11 +33,13 @@ declare module '@deepseek-ai/cordis' {
 
 const externalRecordView: AcpExecutionView = { externalSubagent: true }
 const ordinarySessionView: AcpExecutionView = { externalSubagent: false }
+const ownRequestView: AcpExecutionView = { externalSubagent: false, ownModelRequest: 'recorded' }
+const ownAcpRequestView: AcpExecutionView = { externalSubagent: false, ownModelRequest: 'acp' }
 const unroutedHistoryView: AcpExecutionView = { externalSubagent: false, completedWithoutModel: true }
 
 const acpExecutionProjection = {
   key: 'acpExecution',
-  stateVersion: 8,
+  stateVersion: 10,
   stateSchema: sessionFactsSchema,
   init: (_header, inheritedEventCount) => initialSessionFacts(inheritedEventCount),
   apply: applySessionFact,
@@ -43,19 +47,24 @@ const acpExecutionProjection = {
     viewSchema: z.object({
       externalSubagent: z.boolean(),
       completedWithoutModel: z.literal(true).optional(),
+      ownModelRequest: z.enum(['recorded', 'acp']).optional(),
       unsentModelSwitch: z.object({ failureSeq: z.number() }).optional(),
     }),
     view(state) {
       if (state.externalSubagent) return externalRecordView
+      const requested =
+        state.soleRequestProvider === null
+          ? ordinarySessionView
+          : state.soleRequestProvider && state.acpReplaySeen
+            ? ownAcpRequestView
+            : ownRequestView
       if (!state.turnOpen && state.unsentModelSwitch !== undefined)
         return {
-          externalSubagent: false,
+          ...requested,
           unsentModelSwitch: { failureSeq: state.unsentModelSwitch.failureSeq },
         }
-      return state.completedWithoutModel &&
-        state.soleRequestProvider === null &&
-        !state.turnOpen &&
-        !state.acpReplaySeen
+      if (state.soleRequestProvider !== null) return requested
+      return state.completedWithoutModel && !state.turnOpen && !state.acpReplaySeen
         ? unroutedHistoryView
         : ordinarySessionView
     },
@@ -187,9 +196,13 @@ export function acpSessionView(
     currentModelContextSnapshots: () => {
       const agent = ctx.get('agents', false)?.get(session.id)
       const tools = ctx.get('tools', false)
+      const messages = session.deriveMessages()
       const skillEntryPointAvailable =
-        agent !== undefined && tools?.schemas(agent).some((schema) => schema.name === 'skill') === true
-      return currentModelContextSnapshots(session.deriveMessages(), skillEntryPointAvailable)
+        agent !== undefined &&
+        tools !== undefined &&
+        (currentTool(tools, 'skill', agent) !== undefined ||
+          (currentTool(tools, 'run_code', agent) !== undefined && hasPtcSkillDeclaration(messages)))
+      return currentModelContextSnapshots(messages, skillEntryPointAvailable)
     },
     append: (type, data) => session.append(type as keyof SessionEventMap, data as never),
     watchTurnEnd: (listener) =>
@@ -198,7 +211,7 @@ export function acpSessionView(
       }),
     watchWorkingDirectory: (listener) =>
       ctx.on('session/event', (owner, event) => {
-        if (owner === session && event.type === 'working-directory/change') listener(event.data.cwd)
+        if (owner === session && event.type === 'workspace-root/change') listener(event.data.cwd)
       }),
     watchRouteChange: (provider, listener) =>
       ctx.on('agent/request', async ({ agent }, next) => {

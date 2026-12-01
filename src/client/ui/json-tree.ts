@@ -1,5 +1,5 @@
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
-import type { JsonTreeLabels, JsonTreeProps } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { JsonTreeLabels, JsonTreeProps } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { AcpLocaleKey } from './locales.ts'
 
 export type AcpJsonStringWrapping = Omit<NonNullable<JsonTreeProps['stringWrapping']>, 'label'>

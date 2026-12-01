@@ -1,3 +1,4 @@
+import { openSessionPanel, closeSessionPanel } from './session-panel.ts'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -54,15 +55,12 @@ it.each(['reject', 'accepted-running'])(
       await expect.poll(() => host.ctx.jobs.list(owner).filter((job) => job.kind === 'acp-qwen-task').length).toBe(1)
       const job = required(host.ctx.jobs.list(owner).find((job) => job.kind === 'acp-qwen-task'))
       await expect.poll(() => existsSync(`${control}.heartbeat`)).toBe(true)
-      const backgroundJob = page.getByRole('button', { name: '1 background job', exact: true })
-      const runningDescription = () =>
-        backgroundJob.evaluate((button) => {
-          const id = button.getAttribute('aria-describedby')
-          return id === null ? null : document.getElementById(id)?.textContent
-        })
+      await closeSessionPanel(page)
+      const runningIndicator = page.locator('[data-session-panel-toggle] [data-jobs-running]')
+      const list = page.locator('[data-session-panel]:visible [data-jobs-section]')
       await expect.poll(() => host.ctx.jobs.get(job.id, owner).status).toBe('running')
-      await expect.poll(runningDescription).toBe('Running')
-      await backgroundJob.click()
+      await expect.poll(() => runningIndicator.textContent()).toContain('Background jobs running: 1')
+      await openSessionPanel(page)
       await page.getByRole('button', { name: 'Stop task Controlled Qwen task', exact: true }).click()
       await page.getByRole('button', { name: 'Click again to confirm', exact: true }).click()
       await expect.poll(() => host.ctx.jobs.get(job.id, owner).status).toBe('stopping')
@@ -77,7 +75,9 @@ it.each(['reject', 'accepted-running'])(
       expect(facts.heartbeatAfter).toBeGreaterThan(before)
       await page.screenshot({ path: join(directory, 'after-deadline.png'), fullPage: true })
       expect(host.ctx.jobs.get(job.id, owner).status).toBe('stopping')
-      await expect.poll(runningDescription).toBe('Running')
+      await closeSessionPanel(page)
+      await runningIndicator.waitFor()
+      await openSessionPanel(page)
       await expect(host.ctx.workspaceController.archiveSession({ sessionId: owner })).rejects.toMatchObject({
         cause: {
           name: 'WorkspaceActiveSessionError',
@@ -110,10 +110,10 @@ it.each(['reject', 'accepted-running'])(
       expect(agentEvents.find((event) => event.event === 'task-exited')).toMatchObject({ code: 0, signal: null })
       facts.completed = host.ctx.jobs.get(job.id, owner)
       facts.events = terminal
-      await page.getByRole('button', { name: '1 background job', exact: true }).waitFor()
-      await expect.poll(() => backgroundJob.getAttribute('aria-describedby')).toBeNull()
+      await closeSessionPanel(page)
+      await runningIndicator.waitFor({ state: 'detached' })
+      await openSessionPanel(page)
       await page.getByRole('button', { name: 'Clear', exact: true }).waitFor()
-      const list = page.getByRole('list', { name: 'Background jobs', exact: true })
       await expect.poll(() => list.innerText()).toContain('completed')
       facts.completedPanel = await list.innerText()
       await page.screenshot({ path: join(directory, 'completed.png'), fullPage: true })

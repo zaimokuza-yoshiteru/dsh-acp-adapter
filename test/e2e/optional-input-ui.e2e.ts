@@ -41,6 +41,36 @@ async function submit(page: Page, prompt: string) {
   await writeComposerDraft(page, page.locator('[data-composer-input]').first(), prompt)
   await page.getByRole('button', { name: 'Send message', exact: true }).click()
 }
+
+it('renders the default DSH page recommendation from an ACP answer and preserves its dismissal', async () => {
+  const host = await launchAdapterWorld({ actionCards: true })
+  let browser: TestBrowser | undefined
+  try {
+    await configureAgent(host, host.workspaceCwd)
+    browser = await launchBrowser(browserOptions)
+    const page = await newEnglishPage(browser)
+    await page.goto(host.authenticatedUrl)
+    await connectFreshWorkspace(page, host.workspaceCwd)
+    const settled = host.whenTurnSettled(35_000)
+    void settled.catch(() => undefined)
+    await submit(page, 'OPTIONAL_UI_PAGE_CARD')
+    await settled
+    const card = page.getByRole('region', { name: 'Meeting notes' })
+    await card.getByRole('button', { name: 'Create', exact: true }).waitFor()
+    expect(await page.locator('[data-action-card]').count()).toBe(1)
+    expect(await page.getByText('The notes are ready.', { exact: true }).isVisible()).toBe(true)
+    expect(await page.getByText('"create_personalized_page"', { exact: false }).count()).toBe(0)
+    await card.getByRole('button', { name: 'Not now' }).click()
+    await card.getByText('Dismissed', { exact: true }).waitFor()
+    await page.reload()
+    await card.getByText('Dismissed', { exact: true }).waitFor()
+    expect(await card.getByRole('button', { name: 'Create', exact: true }).count()).toBe(0)
+  } finally {
+    await browser?.close()
+    await host.close()
+  }
+})
+
 async function expandReasoning(page: Page, row: Locator) {
   await row.waitFor({ state: 'attached' })
   await expandOwningTurnProcess(page, row)

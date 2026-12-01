@@ -1,5 +1,4 @@
 import { expect, it, vi } from 'vitest'
-import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
 import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots'
 import { followNativeSubagentUi } from '../../../src/client/ui/native-team-ui-lifecycle.ts'
 
@@ -9,7 +8,7 @@ function declareConversation(slots: SlotCore): () => void {
     {
       name: 'root',
       children: {
-        'conversation.session.header.actions': { kind: 'list', scope: 'session' },
+        'conversation.session.panel.section': { kind: 'list', scope: 'session' },
         'shell.overlay': { kind: 'list', scope: 'root' },
         'conversation.input.dock': { kind: 'list', scope: 'session' },
       },
@@ -20,30 +19,27 @@ function declareConversation(slots: SlotCore): () => void {
 function nativeTeam(slots: SlotCore): () => void {
   return slots.register(
     {
-      name: 'conversation.session.header.actions',
-      id: 'subagent-catalog',
-      children: {
-        'conversation.session.header.actions.subagent.footer': { kind: 'list', scope: 'session' },
-      },
+      name: 'conversation.session.panel.section',
+      id: 'subagents',
+      label: () => 'Subagents',
     },
-    ({ renderSlot }: PropsRenderSlots<'conversation.session.header.actions.subagent.footer'>) =>
-      renderSlot('conversation.session.header.actions.subagent.footer', {}),
+    Native,
   )
 }
 function fixture(slots: SlotCore) {
   const released = vi.fn()
   const mount = vi.fn(() => {
-    const management = slots.register(
-      { name: 'conversation.session.header.actions.subagent.footer', id: 'acp-settings' },
-      Native,
-    )
+    const management = slots.register({ name: 'conversation.session.panel.section', id: 'acp-settings' }, Native)
     return () => {
       released()
       management()
     }
   })
   const active = () =>
-    slots.entries('conversation.session.header.actions.subagent.footer').map((entry) => entry.options.id)
+    slots
+      .entries('conversation.session.panel.section')
+      .filter((entry) => entry.options.id === 'acp-settings')
+      .map((entry) => entry.options.id)
   return { mount, released, active }
 }
 
@@ -52,7 +48,7 @@ it('follows native catalog late mount, hot disable and remount without a second 
   const releaseRoot = declareConversation(slots)
   const { mount, released, active } = fixture(slots)
   const stop = followNativeSubagentUi(slots, mount)
-  const unrelated = slots.register({ name: 'conversation.session.header.actions', id: 'unrelated' }, Native)
+  const unrelated = slots.register({ name: 'conversation.session.panel.section', id: 'unrelated' }, Native)
   await Promise.resolve()
   expect(mount).not.toHaveBeenCalled()
   expect(active()).toEqual([])

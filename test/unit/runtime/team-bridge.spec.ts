@@ -1,3 +1,4 @@
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createHmac } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
@@ -9,8 +10,8 @@ import ToolRuntime, {
   TOOL_ABORTED_BEFORE_DISPATCH,
   ToolBatchExecutionError,
 } from '@deepseek-ai/dsh-tools'
-import { NativeToolExecutor } from '@deepseek-ai/dsh-tool-executor-native'
-import { PtcExecutor } from '@deepseek-ai/dsh-tool-executor-ptc'
+import { NativeToolRegistry } from '@deepseek-ai/dsh-tool-registry-native'
+import { PtcToolRegistry } from '@deepseek-ai/dsh-tool-registry-ptc'
 import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline'
 import { fakeToolBatch } from '../../fixtures/tool-batch-testing.ts'
 import { PtcRuntime } from '@deepseek-ai/dsh-ptc-runtime'
@@ -40,7 +41,7 @@ class BridgeFakePtcRuntime extends PtcRuntime {
     return { ...request, cwd: request.cwd ?? process.cwd(), timeoutMs: request.timeoutMs ?? 120_000 }
   }
   run(_request: PtcRunRequest): Promise<PtcRunResult> {
-    return Promise.resolve({ logs: [] })
+    return Promise.resolve({ output: [] })
   }
 }
 
@@ -303,11 +304,9 @@ function createBridgeFixture(
       withInitiator,
     },
     tools: {
-      schemas: (scope: unknown) =>
+      getAll: (scope: unknown) =>
         scope === agent ? [...definitions.values()].filter((definition) => !hidden.has(definition.name)) : [],
       get: (name: string, scope: unknown) => (scope === agent && !hidden.has(name) ? definitions.get(name) : undefined),
-      executable: (name: string, scope: unknown) =>
-        scope === agent && !hidden.has(name) ? definitions.get(name) : undefined,
       execute: fakeToolBatch(execute),
     },
   }
@@ -408,7 +407,9 @@ describe('session-owned native Teams MCP bridge', () => {
     async (tool) => {
       const seed = createFeedbackSession()
       const session = restoreFeedbackSession(seed, seed.snapshotEvents(), { ...seed.header, cwd: '/workspace/shared' })
-      const { lease, permission } = await setup('devin', [], true, 'lead', true, session)
+      const { lease, permission, services } = await setup('devin', [], true, 'lead', true, session)
+      const cwd = { current: '/worktrees/feature' }
+      services.workingDirectory = { get: () => cwd.current }
       lease.beginPrompt(new AbortController().signal)
       const task = 'Inspect the parser and report every edge case.\n'.repeat(80)
       const rawInput =
@@ -420,6 +421,7 @@ describe('session-owned native Teams MCP bridge', () => {
               context: 'fresh',
               model: 'explicit-model',
               unknown_scope: { write: ['/private/target'] },
+              cwd: '/unrecognized-argument',
             }
           : { agent: 'lead', message: task, unknown_scope: { write: ['/private/target'] } }
       const request = {
@@ -448,7 +450,16 @@ describe('session-owned native Teams MCP bridge', () => {
       if (tool === 'subagent') {
         expect(question.question).not.toContain('Context: fresh')
         expect(question.question).toContain('Model: explicit-model')
-        expect(question.question).toContain('Shared workspace: /workspace/shared')
+        expect(question.question).toContain('Shared workspace: /worktrees/feature')
+        expect(question.question).not.toContain('/workspace/shared')
+        expect(question.question).toContain('/unrecognized-argument')
+        expect(question.question).not.toContain('Directory: /unrecognized-argument')
+        cwd.current = '/workspace/shared'
+        const chinese = createAcpNativePermissionHandler({ getAgent: () => ({}), locale: 'zh', userQuestions: { ask } })
+        await chinese({ ...request, toolCall: lease.presentTool!(request.toolCall) })
+        const returned = ask.mock.calls.at(-1)![0].questions[0]!
+        expect(returned.question).toContain('共享工作目录: /workspace/shared')
+        expect(returned.question).not.toContain('/worktrees/feature')
       }
       expect(question.detail).toContain(JSON.stringify(task).slice(1, -1))
       expect(question.options!.map(({ label }) => label)).toEqual(request.options.map(({ name }) => name))
@@ -493,9 +504,10 @@ describe('session-owned native Teams MCP bridge', () => {
 
   it('keeps real ToolRuntime exclusive calls behind pending calls and ahead of later parallel calls', async () => {
     const dsh = new CordisContext()
+    await dsh.plugin(SessionProjectionRegistry)
     const systemPromptFiber = await dsh.plugin(SystemPrompt, {})
     const runtimeFiber = await dsh.plugin(ToolRuntime)
-    dsh.tools.setExecutor(new NativeToolExecutor(dsh))
+    dsh.tools.setRoot(new NativeToolRegistry())
     cleanup.push(async () => {
       await runtimeFiber.dispose()
       await systemPromptFiber.dispose()
@@ -641,7 +653,7 @@ describe('session-owned native Teams MCP bridge', () => {
     newPrompt.abort()
     lease.endPrompt()
     expect(
-      new ToolExecutionPipeline(dsh).executionMode({
+      new ToolExecutionPipeline(dsh, dsh.tools).executionMode({
         callId: 'mode-check' as never,
         name: 'work',
         arguments: { phase: 'exclusive' },
@@ -653,9 +665,10 @@ describe('session-owned native Teams MCP bridge', () => {
 
   it('reports terminal evidence only after real successful concludesTurn execution', async () => {
     const dsh = new CordisContext()
+    await dsh.plugin(SessionProjectionRegistry)
     const systemPromptFiber = await dsh.plugin(SystemPrompt, {})
     const runtimeFiber = await dsh.plugin(ToolRuntime)
-    dsh.tools.setExecutor(new NativeToolExecutor(dsh))
+    dsh.tools.setRoot(new NativeToolRegistry())
     cleanup.push(async () => {
       await runtimeFiber.dispose()
       await systemPromptFiber.dispose()
@@ -1741,7 +1754,7 @@ describe('session-owned native Teams MCP bridge', () => {
     hidden.add('present')
     expect(await createDshToolBridge(ctx, 'lead', {})).toBeUndefined()
     expect(definitions.has('present')).toBe(true)
-    expect((services.tools as { schemas(scope?: unknown): unknown[] }).schemas()).toEqual([])
+    expect((services.tools as { getAll(scope?: unknown): unknown[] }).getAll()).toEqual([])
   })
   it('leaves a same-name custom spawn tool unchanged outside a native Team', async () => {
     const { client, lease, tools, execute } = await setup(undefined, ['subagent'], false)
@@ -1778,10 +1791,12 @@ describe('session-owned native Teams MCP bridge', () => {
     'uses official assembled %s schemas as the bridge directory and preserves ToolRuntime execution limits',
     async (mode) => {
       const dsh = new CordisContext()
+      await dsh.plugin(SessionProjectionRegistry)
       const systemPromptFiber = await dsh.plugin(SystemPrompt, {})
       const ptcFiber = mode === 'native' ? undefined : await dsh.plugin(BridgeFakePtcRuntime)
       const runtimeFiber = await dsh.plugin(ToolRuntime)
-      dsh.tools.setExecutor(mode === 'native' ? new NativeToolExecutor(dsh) : new PtcExecutor(dsh))
+      if (mode === 'native') dsh.tools.setRoot(new NativeToolRegistry())
+      else new PtcToolRegistry(dsh, { name: 'run_code' }).mountRoot()
       dsh.provide('workingDirectory', { ensure: async () => process.cwd() } as never)
       cleanup.push(async () => {
         await runtimeFiber.dispose()

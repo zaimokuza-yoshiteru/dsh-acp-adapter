@@ -8,8 +8,9 @@ import {
   type AcpExternalPolicyExplanation,
   type AcpExternalPolicyRequest,
 } from '../../contract/permission-policy.ts'
+import { devinChangesPermissionMode } from '../../contract/devin-review.ts'
 import { isAntigravityInteractionCall } from '../../agents/antigravity.ts'
-import { reviewPermissionRisk, type PermissionRiskReviewer } from './permission-review.ts'
+import { automaticOnceOption, reviewPermissionRisk, type PermissionRiskReviewer } from './permission-review.ts'
 import type {
   AcpNativeQuestionUnavailable,
   AcpNativeUserQuestionService,
@@ -420,7 +421,7 @@ function permissionQuestionFacts(
       if (typeof record.message === 'string') presented.add('message')
     }
     const commandKey = command === undefined ? undefined : commandKeys.find((key) => record[key] === command)
-    const directory = typeof record.cwd === 'string' ? record.cwd : undefined
+    const directory = !team && typeof record.cwd === 'string' ? record.cwd : undefined
     if (directory !== undefined) lines.push(`${copy.directory}: ${visibleCommand(directory)}`)
     if (profile === 'antigravity' && tool.kind === 'execute') {
       // Presentation normalization retains the wire fields beside command/cwd.
@@ -529,11 +530,18 @@ export function createAcpNativePermissionHandler(
       reviewable && !deps.humanReviewOnly && deps.riskReviewer?.agent === (realDevin ? 'devin' : 'opencode')
         ? deps.riskReviewer
         : undefined
-    const humanCard = reviewable && (reviewer !== undefined || deps.humanReviewOnly !== undefined)
+    let humanCard = reviewable && (reviewer !== undefined || deps.humanReviewOnly !== undefined)
     let reviewCall = params.toolCall
     let agent: unknown
     try {
       assertBounds(params.toolCall.toolCallId, params.options)
+      // The native binary approval waterfall can be answered automatically. A change
+      // of Devin's future permission mode needs the original labeled question.
+      if (
+        realDevin &&
+        params.options.some((option) => option.kind === 'allow_once' && devinChangesPermissionMode(option.optionId))
+      )
+        humanCard = true
       if (!nativeInteractionCall && !deps.syntheticApproval && deps.permissionProfile !== 'devin') {
         evaluate =
           binaryApprovalOptions(params.options) === undefined
@@ -705,12 +713,9 @@ export function createAcpNativePermissionHandler(
         return decide({ outcome: 'cancelled', note: `policy-${outcome}` }, 'external-policy')
       if (outcome === 'allow-once' || outcome === 'deny-once') {
         const kind = outcome === 'allow-once' ? 'allow_once' : 'reject_once'
-        const options = params.options.filter((option) => option.kind === kind)
-        if (options.length === 1 && (outcome === 'deny-once' || !deps.humanReviewOnly))
-          return decide(
-            { outcome: 'selected', optionId: options[0]!.optionId, selectedOptionKind: kind },
-            'external-policy',
-          )
+        const option = automaticOnceOption(params.options, kind, realDevin)
+        if (option && (outcome === 'deny-once' || !deps.humanReviewOnly))
+          return decide({ outcome: 'selected', optionId: option.optionId, selectedOptionKind: kind }, 'external-policy')
         // An ambiguous allow needs the full human choice; an unrepresentable
         // denial must never offer a later human grant as a fallback.
         if (outcome === 'deny-once')

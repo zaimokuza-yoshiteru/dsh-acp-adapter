@@ -95,7 +95,9 @@ export async function teamTurn(
           })
     if ('stderr' in transport) transport.stderr?.on('data', (data) => log(`team stdio: ${String(data)}`))
     await client.connect(transport)
+    log('team transport connected')
     const tools = (await client.listTools()).tools
+    log(`team catalog ready count=${tools.length}`)
     const call = async (shortName: string, args: Record<string, unknown> = {}, expectedError?: string) => {
       const tool = tools.find((tool) => tool.name === shortName)
       if (!tool) throw new Error(`Missing ${shortName}`)
@@ -150,7 +152,10 @@ export async function teamTurn(
       log(`team ${shortName} ${JSON.stringify(result.content)}`)
       const first = result.content[0]
       if (!first || first.type !== 'text') throw new Error('Expected team tool JSON text')
-      if (shortName === 'list_agents') return first.text.split('\n').filter(Boolean)
+      if (shortName === 'list_agents')
+        return first.text
+          .split('\n')
+          .filter((row) => /^.+ \[(running|inactive|corrupt|unsupported|unavailable)\]/.test(row))
       if (['subagent', 'send_message', 'interrupt_agent'].includes(shortName)) return first.text
       return JSON.parse(first.text)
     }
@@ -316,7 +321,7 @@ export async function teamTurn(
       await call(
         'team_task_update',
         { task_id: blocked.id, expected_revision: blocked.revision, action: 'claim' },
-        'not ready to claim',
+        'has unfinished dependencies',
       )
       await call('send_message', { agent: 'missing-member', message: 'must not deliver' }, 'unavailable')
       await call('subagent', {

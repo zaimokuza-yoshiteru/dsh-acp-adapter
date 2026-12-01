@@ -376,6 +376,9 @@ describe('ACP execution SessionProjection integration', () => {
   it('keeps fork replay markers to the inherited prefix and admits only child step ids', async () => {
     const ctx = await harness()
     const parent = ctx.sessions.create(SessionId('facts-parent'))
+    const choice = { provider: 'acp-demo', model: 'model-a' }
+    const parentPick = parent.append('model/selection', choice)
+    expect(readSessionFacts(ctx, parent).lastModelSelectionSeq).toBe(parentPick.seq)
     const parentUser = appendUserStep(parent, 1, 0, 'parent input')
     appendReplay(parent, 1, 0, replay('facts-parent'))
     closeStep(parent, 1, 0)
@@ -384,11 +387,14 @@ describe('ACP execution SessionProjection integration', () => {
 
     expect(child.inheritedEventCount).toBe(inheritedCount)
     expect(readSessionFacts(ctx, child).inheritedRemaining).toBe(0)
+    expect(readSessionFacts(ctx, child).lastModelSelectionSeq).toBeUndefined()
     expect(readSessionFacts(ctx, child).forkReplay).toEqual(replay('facts-parent'))
 
+    const childPick = child.append('model/selection', choice)
     const childUser = appendUserStep(child, 2, 0, 'child input')
     appendReplay(child, 2, 0, replay('facts-child'), { content: 'must not be persisted in facts' })
     let facts = readSessionFacts(ctx, child)
+    expect(facts.lastModelSelectionSeq).toBe(childPick.seq)
     expect(facts.forkReplay).toEqual(replay('facts-parent'))
     expect(facts.openSteps.at(-1)?.messageIds).toEqual([childUser.data.id])
     expect(facts.openSteps.at(-1)?.messageIds).not.toContain(parentUser.data.id)

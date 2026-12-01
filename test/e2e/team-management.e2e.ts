@@ -1,4 +1,4 @@
-import { openMemberSettings, closeMemberSettings, memberSettingsDialog } from './native-team-ui.ts'
+import { waitForTeamReady, openMemberSettings, closeMemberSettings, memberSettingsDialog } from './native-team-ui.ts'
 import { treeMember, treeMembers } from './subagent-tree.ts'
 import type { Locator } from 'playwright'
 import type { AcpRemoteService } from '../../src/remote/service.js'
@@ -10,7 +10,7 @@ import type { Page } from 'playwright'
 import { LlmAdapter } from '@deepseek-ai/dsh-llm'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { join } from 'node:path'
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { it, expect, vi } from 'vitest'
 import { connectFreshWorkspace, writeComposerDraft } from '#host-support'
 import { launchAdapterWorld, root } from './scaffold.ts'
@@ -68,6 +68,7 @@ it(
               MOCK_SCENARIO: 'regression',
               MOCK_PROFILE: 'devin',
               MOCK_MCP_HTTP: '1',
+              MOCK_LOG: join(host.workspaceCwd, 'team-cli.log'),
               MOCK_SESSION_NEW_DELAY_MS: '5000',
               MOCK_TEAM_PERMISSION_GATE: policyGate,
             },
@@ -103,7 +104,7 @@ it(
         entries: [...teamStartSteps(host), ...teamMemberSetupSteps('calculator')],
       })
       await send('E2E_TEAM_START')
-      await page.getByText('E2E_TEAM_READY', { exact: true }).waitFor()
+      await waitForTeamReady(page)
       const lead = required(host.ctx.agents.list().find((a) => treeMember(host.ctx, a)?.role === 'lead'))
       const childId = required((await treeMembers(host.ctx, lead)).find((m) => m.role === 'teammate')).id
       const url = page.url()
@@ -372,19 +373,19 @@ it(
       // No child menu owns this key. The catalog behind the Modal must yield
       // to the foreground dialog instead of consuming its first Escape.
       expect(await page.getByRole('menu').count()).toBe(0)
-      expect(await page.locator('[data-subagent-panel]:visible').count()).toBe(1)
+      const nativeVisibility = await page.locator('[data-session-panel-toggle]').first().getAttribute('aria-expanded')
       await page.keyboard.press('Escape')
       await expect.poll(() => memberSettingsDialog(page).count()).toBe(0)
-      expect(await page.locator('[data-subagent-panel]:visible').count()).toBe(1)
+      expect(await page.locator('[data-session-panel-toggle]').first().getAttribute('aria-expanded')).toBe(
+        nativeVisibility,
+      )
       if (!retain) await page.setViewportSize({ width: 1440, height: 719 })
       await page.getByRole('button', { name: 'New session', exact: true }).last().click()
       // Navigation replaces the old composer asynchronously. Do not type into
       // that editor just before it is unmounted and loses the new draft.
       await page.getByText('E2E_TEAM_WOKEN', { exact: true }).waitFor({ state: 'detached' })
       await page
-        .locator(
-          '[data-composer-input][contenteditable="true"][data-placeholder="Describe what you want to build, / commands, @ files or sessions"]',
-        )
+        .locator('[data-conversation-session][data-content-phase="hero"] [data-composer-input][contenteditable="true"]')
         .waitFor()
       setupAnswers = installTeamFixtureApprovals(host, {
         initialPrompt: '演示成员管理与集中审批 E2E_TEAM_DEMO',
@@ -676,7 +677,7 @@ it(
         expect(await page.getByRole('button', { name: /^(?:Session|会话) ·/ }).count()).toBe(0)
         expect(
           host.ctx.agentTeams.isEnabled(
-            required(host.ctx.agents.list().find((agent) => agent.options.provider === 'native-mode-control')),
+            required(host.ctx.agents.list().find((agent) => agent.model.current()?.provider === 'native-mode-control')),
           ),
         ).toBe(true)
         expect(await page.locator('[data-acp-team-management]').count()).toBe(0)
@@ -731,6 +732,8 @@ it(
       if (page) {
         mkdirSync(join(root, '.local/e2e-failures'), { recursive: true })
         await page.screenshot({ path: join(root, '.local/e2e-failures/team-management.png') })
+        const log = join(host.workspaceCwd, 'team-cli.log')
+        if (existsSync(log)) copyFileSync(log, join(root, '.local/e2e-failures/team-management-cli.log'))
         writeFileSync(join(root, '.local/e2e-failures/team-management.json'), JSON.stringify(events, null, 2))
       }
       throw error

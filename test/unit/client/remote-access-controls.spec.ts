@@ -344,6 +344,8 @@ it('requires both lead and child model-write grants and rechecks an open member 
   grants(h.state, 'lead', action)
   expect((modelMenu(h.model()).props.items as { disabled: boolean }[]).every((item) => item.disabled)).toBe(true)
   grants(h.state, 'child', action)
+  expect((modelMenu(h.model()).props.items as { disabled: boolean }[]).every((item) => item.disabled)).toBe(true)
+  grants(h.state, 'child', [...action, 'subagents/selectModelByUser'])
   const opened = modelMenu(h.model())
   expect((opened.props.items as { disabled: boolean }[]).some((item) => item.disabled)).toBe(false)
   grants(h.state, 'lead', [])

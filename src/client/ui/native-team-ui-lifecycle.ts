@@ -1,6 +1,6 @@
-import type { SlotCore, StoredEntry } from '@deepseek-ai/dsh-client-ui-slots'
+import type { SlotCore, StoredEntry } from '@deepseek-ai/dsh-client-ui-slots/client'
 
-const TEAM_ACTION_SLOT = 'conversation.session.header.actions'
+const TEAM_ACTION_SLOT = 'conversation.session.panel.section'
 
 /** Follow the native subagent catalog owner; a cached roster does not keep its UI alive. */
 export function followNativeSubagentUi(
@@ -12,7 +12,7 @@ export function followNativeSubagentUi(
   let unmount: (() => void) | undefined
   const reconcile = (): void => {
     if (stopped) return
-    const next = slots.entries(TEAM_ACTION_SLOT).find((entry) => entry.options.id === 'subagent-catalog')
+    const next = slots.entries(TEAM_ACTION_SLOT).find((entry) => entry.options.id === 'subagents')
     if (next === owner) return
     owner = next
     const previous = unmount

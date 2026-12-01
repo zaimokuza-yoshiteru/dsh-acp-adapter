@@ -170,7 +170,7 @@ async function verifyCreator(route: 'other-agent' | 'opencode') {
     const initial = await run({
       label: 'official-skill',
       fixtureAvailable: false,
-      calls: [{ name: 'skill', arguments: { name: 'dsh-doc' } }, { name: 'cordis_inspect_list' }],
+      calls: [{ name: 'skill', arguments: { name: 'dsh-doc' } }, { name: 'cordis_inspect' }],
     })
     const initialRemote = initial[0]!.sessionId
     if (route === 'opencode') {

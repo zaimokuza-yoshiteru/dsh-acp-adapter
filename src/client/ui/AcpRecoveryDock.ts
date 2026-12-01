@@ -1,6 +1,6 @@
 import { createElement as h, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { RemoteStreamFactory } from '@deepseek-ai/dsh-api-gateway/client'
 import {
   Button,
@@ -8,7 +8,7 @@ import {
   focusWithoutRing,
   IconWarningTriangleOutlineRegular,
   Modal,
-} from '@deepseek-ai/dsh-client-ui-primitives'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { AcpRecoveryView, AcpRemoteLike } from '../data/acp-remote.ts'
 import { recoveringRecoveryStream } from '../data/recovery-stream.ts'
 import { includesRoute, type UseRouteOwnership } from '../data/managed-routes.ts'

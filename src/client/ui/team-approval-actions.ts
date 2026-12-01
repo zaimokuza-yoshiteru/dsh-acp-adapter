@@ -1,5 +1,6 @@
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { SessionPendingInteractionBase, SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session/client'
+import type { SessionPendingInteractionBase } from '@deepseek-ai/dsh-client-ui-session/client'
+import type { SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session-status/client'
 import type { SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client'
 
 /** Cached lineage only selects candidates; Host runtime ownership still authorizes every action. */

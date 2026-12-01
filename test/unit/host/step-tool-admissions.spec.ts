@@ -1,7 +1,8 @@
-import { describe, expect, it, vi } from 'vitest'
+import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
+import { describe, expect, it } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { ResolvedToolSet, ToolDefinition } from '@deepseek-ai/dsh-tools'
+import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { installStepToolAdmissions } from '../../../src/host/tools/step-tool-admissions.ts'
 
 function fixture() {
@@ -20,15 +21,8 @@ function fixture() {
   const controller = new AbortController()
   const modelSelection = { provider: 'acp-test', model: 'model' }
   const definition = { name: 'conditional' } as ToolDefinition
-  const admitted = new Map([[definition.name, definition]])
-  let closed = false
-  const toolSet: ResolvedToolSet = {
-    dispose: vi.fn(() => {
-      closed = true
-    }),
-    view: (scope) => (!closed && scope === agent ? admitted : new Map()),
-  }
-  const context = { agent, scope: agent, toolSet, signal: controller.signal, modelSelection }
+  const toolStep = ToolStep.capture({ getAll: () => [definition] }, agent)
+  const context = { agent, scope: agent, toolStep, signal: controller.signal, modelSelection }
   const assemble = (input: object = context) => listeners.get('system-prompt/assemble')!({}, input, async () => ({}))
   const prepare = (step = 1, next = async () => ({ kind: 'enter', messages: [] })) =>
     listeners.get('agent/pre-step')!({ agent, signal: controller.signal, modelSelection, turn: 1, step }, next)
@@ -40,7 +34,7 @@ function fixture() {
     controller,
     modelSelection,
     context,
-    toolSet,
+    toolStep,
     assemble,
     prepare,
     event,
@@ -58,7 +52,7 @@ describe('borrowed Host step tool admission', () => {
     expect(f.read(f.agent)?.isActive()).toBe(false)
     f.event('step/start')
     const admission = f.read(f.agent)!
-    expect(admission.toolSet).toBe(f.toolSet)
+    expect(admission.toolStep).toBe(f.toolStep)
     expect(admission.isActive()).toBe(true)
     await f.assemble({ agent: f.agent, scope: f.agent })
     expect(f.read(f.agent)).toBe(admission)
@@ -66,7 +60,15 @@ describe('borrowed Host step tool admission', () => {
     f.event('step/end')
     expect(admission.isActive()).toBe(false)
     expect(f.read(f.agent)).toBe(admission)
-    expect(f.toolSet.dispose).not.toHaveBeenCalled()
+  })
+
+  it('ignores an assembly borrowing another Agent’s step even when model and signal match', async () => {
+    const f = fixture()
+    const other = { ...f.agent } as Agent
+    await f.assemble({ ...f.context, toolStep: ToolStep.capture({ getAll: () => [] }, other) })
+    await f.prepare()
+    f.event('step/start')
+    expect(f.read(f.agent)).toBeUndefined()
   })
 
   it('does not admit rejected or throwing preparation and ignores stale start facts', async () => {
@@ -83,14 +85,12 @@ describe('borrowed Host step tool admission', () => {
     ).rejects.toThrow('preparation failed')
     f.event('step/start', 2)
     expect(f.read(f.agent)).toBeUndefined()
-    expect(f.toolSet.dispose).not.toHaveBeenCalled()
   })
 
   it('does not open a proposal if an outer hook rejects before step/start', async () => {
     const f = fixture()
     await f.assemble()
     await f.prepare()
-    f.toolSet.dispose()
     expect(f.read(f.agent)?.isActive()).toBe(false)
     f.event('step/start', 2)
     expect(f.read(f.agent)?.isActive()).toBe(false)
@@ -103,11 +103,11 @@ describe('borrowed Host step tool admission', () => {
     f.event('step/start')
     const first = f.read(f.agent)!
     f.event('step/end')
-    const nextSet = { dispose: vi.fn(), view: f.toolSet.view }
-    await f.assemble({ ...f.context, toolSet: nextSet })
+    const nextSet = ToolStep.capture({ getAll: () => [] }, f.agent)
+    await f.assemble({ ...f.context, toolStep: nextSet })
     await f.prepare(2)
     f.event('step/start', 2)
-    expect(f.read(f.agent)?.toolSet).toBe(nextSet)
+    expect(f.read(f.agent)?.toolStep).toBe(nextSet)
     expect(f.read(f.agent)?.isActive()).toBe(true)
     expect(first.isActive()).toBe(false)
     expect(f.read({ ...f.agent } as Agent)).toBeUndefined()
@@ -115,7 +115,6 @@ describe('borrowed Host step tool admission', () => {
     expect(f.read(f.agent)?.isActive()).toBe(false)
     f.dispose()
     expect(f.read(f.agent)).toBeUndefined()
-    expect(nextSet.dispose).not.toHaveBeenCalled()
   })
 
   it('closes admission on idle even if a failed durable step/end write emitted no event', async () => {
@@ -128,7 +127,6 @@ describe('borrowed Host step tool admission', () => {
     f.listeners.get('agent/status')!({ agent: f.agent, status: 'idle' })
     expect(admission.isActive()).toBe(false)
     expect(f.read(f.agent)).toBe(admission)
-    expect(f.toolSet.dispose).not.toHaveBeenCalled()
   })
 
   it('rejects a different assembly model/signal and drops disposed Agent state', async () => {
@@ -143,6 +141,5 @@ describe('borrowed Host step tool admission', () => {
     f.listeners.get('agent/disposed')!({ agent: f.agent })
     expect(f.read(f.agent)).toBeUndefined()
     expect(admitted.isActive()).toBe(false)
-    expect(f.toolSet.dispose).not.toHaveBeenCalled()
   })
 })

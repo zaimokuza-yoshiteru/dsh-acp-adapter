@@ -1,7 +1,7 @@
 import { createElement as h } from 'react'
 import type { ReactNode } from 'react'
 import type { ComposerChainProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type { HostObservable, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { HostObservable, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type {} from '../../contract/external-subagent.ts'

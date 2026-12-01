@@ -6,6 +6,7 @@ import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type {} from '@deepseek-ai/dsh-compaction'
 import type {} from '@deepseek-ai/dsh-api-session-controller/types'
 import { appendPluginRecord } from '@deepseek-ai/dsh-session'
+import { installMemberRouteGuard } from '../teams/member-route-guard.ts'
 import { readSessionFacts } from './session-facts.ts'
 import type { AcpSidecar, AcpBindingData, AcpBindingLookup } from '../../persistence/sidecar.ts'
 import { acpCanonicalHash16, modeIntentBindingKey } from '../../persistence/sidecar.ts'
@@ -17,6 +18,7 @@ import { isAcpAgentManagedModel } from '../../contract/model-selection.ts'
 import { managedModelResendSource, readCommittedModelRetry } from './managed-model-resend.ts'
 import { permitsManagedModelScope, managedModelUnavailable } from './managed-model.ts'
 import { installNamedModelCompaction, type NamedModelSteps } from './named-model-compaction.ts'
+import { hostLocale } from './host-locale.ts'
 
 export interface AcpBackendGuardOptions {
   readonly sidecar: AcpSidecar
@@ -40,6 +42,15 @@ function transitionError(
   cause?: unknown,
 ): LlmError {
   return LlmError.fromFailure({ message, code }, cause instanceof Error ? { cause } : undefined)
+}
+
+function backendChangeRequiresNewSession(ctx: Context): LlmError {
+  return transitionError(
+    'ACP_BACKEND_NEW_SESSION_REQUIRED',
+    hostLocale(ctx)?.toLowerCase().startsWith('zh')
+      ? '切换到其他 Agent 或模型服务需要另开会话。'
+      : 'This selection changes the execution backend; create a new DSH session to continue.',
+  )
 }
 
 async function blockWithRecovery(
@@ -76,6 +87,28 @@ async function blockWithRecovery(
 /** Install the additive, scoped request guard without replacing DSH's loop. */
 export function installAcpBackendGuard(ctx: Context, options: AcpBackendGuardOptions): void {
   ctx.inject(['sessionProjections'], (projectionCtx) => {
+    installMemberRouteGuard(projectionCtx, options.sidecar, options.ownsProvider)
+    projectionCtx.on(
+      'agent/pre-step',
+      async ({ agent, modelSelection, signal }, next) => {
+        const session = agent.session
+        const previous = session.requestHeader()?.config.provider
+        // Compaction prices (and can prune) history for the step's fixed route.
+        // An inherited header alone does not establish this session's backend.
+        if (
+          session.header.origin === undefined &&
+          previous !== undefined &&
+          previous !== modelSelection.provider &&
+          (options.ownsProvider(previous) || options.ownsProvider(modelSelection.provider)) &&
+          readSessionFacts(projectionCtx, session).soleRequestProvider !== null
+        ) {
+          signal.throwIfAborted()
+          throw backendChangeRequiresNewSession(projectionCtx)
+        }
+        return next()
+      },
+      { prepend: true },
+    )
     const namedSwitches =
       options.canSwitchNamedModel &&
       options.namedSteps &&
@@ -244,10 +277,7 @@ export function installAcpBackendGuard(ctx: Context, options: AcpBackendGuardOpt
         return resolved
       if (previous === null && !facts.priorSemanticHistory) return resolved
       if (targetProfile === undefined || previousProfile !== targetProfile || previous === null)
-        throw transitionError(
-          'ACP_BACKEND_NEW_SESSION_REQUIRED',
-          'This selection changes the execution backend; create a new DSH session to continue',
-        )
+        throw backendChangeRequiresNewSession(projectionCtx)
 
       const sessionId = String(session.id)
       let binding: AcpBindingLookup | undefined

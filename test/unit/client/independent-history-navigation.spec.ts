@@ -36,7 +36,10 @@ it('opens the known ungrouped child only on request after a workspace attachment
   expect(await start(source, current, 'open-existing')).toBe('ungrouped-open-failed')
   expect(await start(source, current, 'open-existing')).toBe('idle')
   expect(create).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'workspace', sessionId: expect.any(String) })
-  expect(open.mock.calls).toEqual([[child], [child]])
+  expect(open.mock.calls).toEqual([
+    [child, 'history'],
+    [child, 'history'],
+  ])
 })
 
 it('retries opening the exact published destination without creating it again', async () => {
@@ -53,7 +56,10 @@ it('retries opening the exact published destination without creating it again', 
   expect(await start(source, current, 'create')).toBe('open-failed')
   expect(await start(source, current, 'create')).toBe('idle')
   expect(create).toHaveBeenCalledExactlyOnceWith({ cwd: '/work', sessionId: expect.any(String) })
-  expect(open.mock.calls).toEqual([[child], [child]])
+  expect(open.mock.calls).toEqual([
+    [child, 'history'],
+    [child, 'history'],
+  ])
 })
 
 it('does not open a stale child and reuses it if the user returns and asks again', async () => {
@@ -75,7 +81,7 @@ it('does not open a stale child and reuses it if the user returns and asks again
   await start(source, () => false, 'create')
   expect(open).not.toHaveBeenCalled()
   await start(source, current, 'create')
-  expect(open).toHaveBeenCalledExactlyOnceWith(child)
+  expect(open).toHaveBeenCalledExactlyOnceWith(child, 'history')
   expect(create).toHaveBeenCalledOnce()
 })
 
@@ -87,7 +93,7 @@ it('reconciles the preallocated identity after a lost create response', async ()
   expect(await start(source, current, 'create')).toBe('create-unknown')
   const requested = create.mock.calls[0]![0].sessionId
   expect(await start(source, current, 'create')).toBe('idle')
-  expect(open).toHaveBeenCalledExactlyOnceWith(requested)
+  expect(open).toHaveBeenCalledExactlyOnceWith(requested, 'history')
   expect(create).toHaveBeenCalledOnce()
   expect(reconcile).toHaveBeenCalledExactlyOnceWith(requested, { workspaceId: 'workspace' })
 })
@@ -121,7 +127,7 @@ it('only checks a lost create until the Host publishes the child, including when
     value: { items: [{ sessionId: requested, blank: true, agentAvailable: true, cwd: '/work' }] },
   })
   expect(await start(source, current, 'create')).toBe('idle')
-  expect(open).toHaveBeenCalledExactlyOnceWith(requested)
+  expect(open).toHaveBeenCalledExactlyOnceWith(requested, 'history')
   expect(create).toHaveBeenCalledOnce()
 })
 
@@ -151,7 +157,7 @@ it('keeps the same child for an explicitly recovered preset that failed after pu
   expect(open).not.toHaveBeenCalled()
   expect(await start(source, current, 'open-existing')).toBe('idle')
   expect(create).toHaveBeenCalledOnce()
-  expect(open).toHaveBeenCalledExactlyOnceWith(requested)
+  expect(open).toHaveBeenCalledExactlyOnceWith(requested, 'history')
 })
 
 it.each(['agent-preset/not-found', 'agent-preset/invalid'] as const)(
@@ -179,7 +185,7 @@ it.each(['agent-preset/not-found', 'agent-preset/invalid'] as const)(
     expect(open).not.toHaveBeenCalled()
     expect(await start(source, current, 'use-default')).toBe('idle')
     expect(create).toHaveBeenLastCalledWith({ sessionId: create.mock.calls[0]![0].sessionId, workspaceId: 'w' })
-    expect(open).toHaveBeenCalledExactlyOnceWith(child)
+    expect(open).toHaveBeenCalledExactlyOnceWith(child, 'history')
   },
 )
 

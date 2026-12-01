@@ -178,9 +178,7 @@ async function permissionBridge() {
   )
   const hidden = new Set<string>()
   const tools = {
-    schemas: () => [...definitions.values()].filter((definition) => !hidden.has(definition.name)),
     get: (name: string) => (hidden.has(name) ? undefined : definitions.get(name)),
-    executable: (name: string) => (hidden.has(name) ? undefined : definitions.get(name)),
     execute: fakeToolBatch(async () => ({ content: [{ type: 'text', text: 'done' }] })),
   }
   const services: Record<string, unknown> = { tools, agents: { get: () => agent } }

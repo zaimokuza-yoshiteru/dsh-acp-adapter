@@ -24,3 +24,10 @@ const packageName = (specifier: string) =>
 
 /** Package names corresponding to module-table rows, used for inject checks. */
 export const PLATFORM_PACKAGES = new Set(PLATFORM_EXTERNALS.map(packageName))
+
+/** The dynamic loader registers each browser package under both its name and /client. */
+export function coversClientRequest(requested: ReadonlySet<string>, specifier: string): boolean {
+  return (
+    requested.has(specifier) || (specifier.endsWith('/client') && requested.has(specifier.slice(0, -'/client'.length)))
+  )
+}

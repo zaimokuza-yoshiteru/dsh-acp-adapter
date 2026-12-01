@@ -1,4 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
 import type { SessionCreateRequest } from '@deepseek-ai/dsh-api-session-controller/types'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
@@ -41,7 +42,7 @@ export function transferLocation(
 
 /** A cold session's immutable header can predate a durable change of directory. */
 export function observedWorkingDirectory(header: SessionHeader, events: readonly SessionEvent[]) {
-  const change = events.findLast((event) => event.type === 'working-directory/change')
+  const change = events.findLast((event) => event.type === 'workspace-root/change')
   return change?.data.cwd ?? header.cwd
 }
 
@@ -82,7 +83,11 @@ export class UnlistedHandoffModel extends RemoteError<'session/model-unavailable
   }
 }
 
-export async function checkHandoffModel(ctx: Context, target: AcpHandoffTarget) {
+export async function checkHandoffModel(
+  ctx: Context,
+  target: AcpHandoffTarget,
+  withCapacity?: (contextWindow: number | undefined) => void,
+) {
   const llm = ctx.get('llm')
   if (!llm) throw changedSession()
   try {
@@ -102,9 +107,22 @@ export async function checkHandoffModel(ctx: Context, target: AcpHandoffTarget) 
     model: target.model,
     ...(target.reasoningEffort === undefined ? {} : { reasoningEffort: ReasoningEffortId(target.reasoningEffort) }),
   }
-  await llm.resolveCallConfig(selected)
+  if (withCapacity) {
+    const prepared = await llm.prepareCall(selected)
+    withCapacity(prepared.context?.contextWindow)
+  } else await llm.resolveCallConfig(selected)
   return selected
 }
+
+/** A host directory move injects a passive notice for the next step. Keep it for the model. */
+export function handoffInboxReady(agent: Agent, allowDirectoryNotices = false) {
+  return (
+    !agent.inbox.nextTurn.length &&
+    agent.inbox.nextStep.every((message) => allowDirectoryNotices && message.source.kind === 'working-directory')
+  )
+}
+
+export class HandoffWorktreeChanged extends Error {}
 
 /** Host-minted requestedId is journalled before entry so a lost create reply can locate this exact destination. */
 export async function createHandoffDestination(
@@ -113,8 +131,7 @@ export async function createHandoffDestination(
   target: AcpHandoffTarget,
   requestedId: string,
   authorize: (destinationId?: string) => void,
-  existingOnly = false,
-  beforeCreate?: () => void,
+  options: { existingOnly?: boolean; beforeCreate?: () => void; destinationWorktree?: string } = {},
 ): Promise<string> {
   const controller = ctx.get('sessionController', false)
   const workspaces = handoffWorkspaces(ctx)
@@ -129,9 +146,9 @@ export async function createHandoffDestination(
   const requested = SessionId(requestedId)
   const sessions = handoffSessions(ctx)
   const exists = sessions.get(requested) ?? (await ctx.get('sessionPersistence', false)!.stat(requested))
-  if (!exists && existingOnly) throw changedSession()
+  if (!exists && options.existingOnly) throw changedSession()
   authorize()
-  if (!exists) beforeCreate?.()
+  if (!exists) options.beforeCreate?.()
   const id = exists
     ? requested
     : (
@@ -154,8 +171,7 @@ export async function createHandoffDestination(
       agent.session.header.isSeeded ||
       agent.session.header.origin === 'subagent' ||
       (preset && ctx.get('agentPresets', false)?.presetForSession(agent.session) !== preset) ||
-      agent.inbox.nextStep.length ||
-      agent.inbox.nextTurn.length ||
+      !handoffInboxReady(agent, options.destinationWorktree !== undefined) ||
       agent.session.requestHeader() ||
       observed.events.some((event) => event.type === 'turn/start')
     )
@@ -165,13 +181,25 @@ export async function createHandoffDestination(
     if (workspace && !workspace.sessionIds.includes(id)) await workspace.attachSession(id)
     signal.throwIfAborted()
     authorize(id)
+    const placement = { workspaceId: workspace?.id ?? null, cwd }
+    const execution = { ...placement, cwd: options.destinationWorktree ?? cwd }
+    const current = transferLocation(ctx, agent.session, 'execution')
+    if (options.destinationWorktree && !sameTransferLocation(current, execution)) {
+      // DSH requires immutable header.cwd to match the named project. Only move its new, untouched
+      // destination. A retry may already have committed the move or the user may have taken over.
+      const previouslyMoved = agent.session
+        .snapshotEvents()
+        .some((event) => event.type === 'workspace-root/change' && event.data.cwd !== cwd)
+      if (!sameTransferLocation(current, placement) || previouslyMoved)
+        throw new HandoffWorktreeChanged('The destination has moved since its creation.')
+      const directories = ctx.get('workingDirectory', false)
+      if (!directories || !handoffInboxReady(agent) || sessions.get(id) !== agent.session) throw changedSession()
+      await directories.set(agent, options.destinationWorktree, signal)
+      authorize(id)
+    }
     if (
-      !sameTransferLocation(transferLocation(ctx, agent.session, 'execution'), {
-        workspaceId: workspace?.id ?? null,
-        cwd,
-      }) ||
-      agent.inbox.nextStep.length ||
-      agent.inbox.nextTurn.length ||
+      !sameTransferLocation(transferLocation(ctx, agent.session, 'execution'), execution) ||
+      !handoffInboxReady(agent, options.destinationWorktree !== undefined) ||
       sessions.get(id) !== agent.session
     )
       throw changedSession()

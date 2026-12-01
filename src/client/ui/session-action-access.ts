@@ -1,5 +1,5 @@
 import { useMemo, useSyncExternalStore } from 'react'
-import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
+import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots/client'
 
 /** Native RemoteAccess answers; absent services never grant a write. */
 export type SessionAccessSource = (sessionId: string, action: string) => HostObservable<boolean> | undefined

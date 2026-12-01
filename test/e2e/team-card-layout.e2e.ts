@@ -307,7 +307,7 @@ it('keeps ACP member settings readable in native dialogs, with localized failure
     await closeMemberSettings(page)
     const native = await openNativeMembers(page)
     for (const [name, description] of names) {
-      const row = native.getByRole('treeitem').filter({ hasText: name })
+      const row = native.getByRole('treeitem', { name })
       await row.waitFor()
       expect(await row.innerText()).toContain(description)
     }

@@ -1,10 +1,10 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
+import { agentCarrier, agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
 import { LlmError } from '@deepseek-ai/dsh-llm'
 import { createScope } from '@deepseek-ai/dsh-scope'
 import { installNamedModelCompaction, NamedModelSteps } from '../../../src/host/composition/named-model-compaction.ts'
-import { ReasoningEffortId } from '@deepseek-ai/dsh-llm/brand'
+import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 
 const roots: Context[] = []
 afterEach(async () => {
@@ -15,6 +15,12 @@ async function arrange(
   position?:
     | 'before-stock'
     | 'after-stock'
+    | 'stock-inner-veto'
+    | 'cancelled'
+    | 'once-carrier'
+    | 'other-stock'
+    | 'wrong-target'
+    | 'requires-independent'
     | 'global'
     | 'outer'
     | 'inner'
@@ -56,6 +62,10 @@ async function arrange(
     ),
   })
   const foreign = vi.fn()
+  const carrier = agentCarrier(agent)
+  const terminal = vi.fn(async () => ({ kind: 'enter' as const, messages: [] }))
+  let decision: unknown
+
   function registerForeign(prepend = false, global = false) {
     root.on(
       'agent/request',
@@ -67,18 +77,47 @@ async function arrange(
       { prepend, global },
     )
   }
-  if (position === 'after-stock') registerForeign()
-  stock.ctx.on(
-    'agent/request',
-    async (_payload, inner) => {
-      const config = await inner()
-      if (position === 'outer-veto' || position === 'once-veto' || position === 'effort') return config
-      throw missing
-    },
-    { prepend: true },
-  )
-  if (position === 'before-stock') registerForeign(true)
-  if (position === 'global') registerForeign(false, true)
+  if (position === 'before-stock' || position === 'global')
+    root.on(
+      'agent/pre-step',
+      async (_payload, inner) => {
+        const result = await inner()
+        foreign()
+        return result
+      },
+      { global: position === 'global' },
+    )
+  stock.ctx.on('agent/pre-step', async (_payload, inner) => {
+    if (position === 'other-stock') throw new Error('different compaction failure')
+    if (position === 'wrong-target')
+      throw new LlmError('wrong target', 'MODEL_SWITCH_COMPACTION_FAILED', {
+        cause: Object.assign(
+          new Error('compaction-basic: no context capacity for other; configure contextWindow on that adapter model'),
+          { targetKey: 'other' },
+        ),
+      })
+    if (position === 'stock-inner-veto') return inner()
+    if (position === 'cancelled') controller.abort(new Error('cancelled switch'))
+    throw missing
+  })
+  if (position === 'after-stock' || position === 'stock-inner-veto')
+    root.on('agent/pre-step', async (_payload, inner) => {
+      const result = await inner()
+      foreign()
+      if (position === 'stock-inner-veto') throw missing
+      return result
+    })
+  if (position === 'once-carrier')
+    root.once(
+      'agent/pre-step',
+      async function (_payload, inner) {
+        expect(this).toBe(carrier)
+        const result = await inner()
+        foreign()
+        return result
+      },
+      { global: true },
+    )
   if (position === 'inner-short') root.on('agent/request', async () => next, { prepend: true })
   if (position === 'effort')
     root.on('agent/request', async (_payload, inner) => ({
@@ -90,7 +129,7 @@ async function arrange(
   await root.plugin((ctx) => {
     const frames = installNamedModelCompaction(
       ctx,
-      () => true,
+      () => position !== 'requires-independent',
       steps,
       () => true,
     )
@@ -122,20 +161,34 @@ async function arrange(
       { prepend: true },
     )
   if (position === 'outer-short') root.on('agent/request', async () => next, { prepend: true })
-  const events = agentEvents(root, agent)
+  const events = agentEvents(root, agent, carrier)
   let prepared: ReturnType<NamedModelSteps['prepare']>
   const prepare = () => (prepared = steps.prepare(next.provider, next.model, signal))
   const run = async () => {
-    await events.waterfall(
+    decision = await events.waterfall(
       'agent/pre-step',
       { turn: 2, step: 1, signal, modelSelection: next, messages: [] },
-      async () => ({ kind: 'enter', messages: [] }),
+      terminal,
     )
     const config = await events.waterfall('agent/request', { turn: 2, step: 1, signal }, async () => next)
     prepare()
     return config
   }
-  return { run, confirmed, refused, foreign, missing, next, prepare, agent, first, controller, receipt: () => prepared }
+  return {
+    run,
+    terminal,
+    decision: () => decision,
+    confirmed,
+    refused,
+    foreign,
+    missing,
+    next,
+    prepare,
+    agent,
+    first,
+    controller,
+    receipt: () => prepared,
+  }
 }
 
 it.each([undefined, 'inner'] as const)(
@@ -149,15 +202,54 @@ it.each([undefined, 'inner'] as const)(
   },
 )
 
-it.each(['before-stock', 'after-stock', 'global', 'outer'] as const)(
-  'preserves the native error and original remote model when listener ownership is ambiguous (%s)',
+it.each(['before-stock', 'after-stock', 'global'] as const)(
+  'runs middleware %s and the native terminal exactly once',
   async (position) => {
     const h = await arrange(position)
-    await expect(h.run()).rejects.toBe(h.missing)
-    expect(h.confirmed).not.toHaveBeenCalled()
-    expect(h.refused).toHaveBeenCalledOnce()
+    await expect(h.run()).resolves.toEqual(h.next)
+    expect(h.foreign).toHaveBeenCalledOnce()
+    expect(h.confirmed).toHaveBeenCalledOnce()
   },
 )
+
+it.each(['stock-inner-veto'] as const)('preserves a %s refusal and the original remote model', async (position) => {
+  const h = await arrange(position)
+  await expect(h.run()).rejects.toBe(h.missing)
+  expect(h.confirmed).not.toHaveBeenCalled()
+})
+
+it('keeps cancellation authoritative when the stock capacity check is interrupted', async () => {
+  const h = await arrange('cancelled')
+  await expect(h.run()).rejects.toThrow('cancelled switch')
+  expect(h.confirmed).not.toHaveBeenCalled()
+})
+
+it('preserves the real scope receiver, global once semantics and the complete terminal decision', async () => {
+  const h = await arrange('once-carrier')
+  await h.run()
+  expect(h.decision()).toBe(await h.terminal.mock.results[0]?.value)
+  await h.run()
+  expect(h.terminal).toHaveBeenCalledTimes(2)
+  expect(h.foreign).toHaveBeenCalledOnce()
+})
+
+it.each(['wrong-target', 'other-stock'] as const)(
+  'propagates %s compaction errors without admitting input',
+  async (position) => {
+    const h = await arrange(position)
+    await expect(h.run()).rejects.toThrow(position === 'other-stock' ? 'different compaction failure' : 'wrong target')
+    expect(h.terminal).not.toHaveBeenCalled()
+    expect(h.confirmed).not.toHaveBeenCalled()
+  },
+)
+
+it('refuses an unsupported in-place switch before native compaction or remote selection', async () => {
+  const h = await arrange('requires-independent')
+  await expect(h.run()).rejects.toMatchObject({ code: 'ACP_MODEL_SWITCH_UNAVAILABLE' })
+  expect(h.terminal).not.toHaveBeenCalled()
+  expect(h.confirmed).not.toHaveBeenCalled()
+  expect(h.agent.session.requestHeader()?.config).toEqual(h.first)
+})
 
 it('allows the actual tool connection to reconfirm only this prepared call on its original binding', async () => {
   const h = await arrange()
@@ -173,7 +265,7 @@ it('allows the actual tool connection to reconfirm only this prepared call on it
   expect(receipt.matches(h.agent.session, step, 'the original binding', h.next)).toBe(false)
 })
 
-it.each(['outer-veto', 'once-veto', 'inner-short', 'outer-short', 'effort'] as const)(
+it.each(['outer', 'outer-veto', 'once-veto', 'inner-short', 'outer-short', 'effort'] as const)(
   'cannot change the remote model or prepare a call without complete admission (%s)',
   async (position) => {
     const h = await arrange(position)

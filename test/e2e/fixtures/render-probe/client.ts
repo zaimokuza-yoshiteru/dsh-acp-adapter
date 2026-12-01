@@ -13,7 +13,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
   }
 }
 
-export interface ComposerProbe {
+interface ComposerProbe {
   showCompanion(cwd: string, preset: string): Promise<void>
   closeCompanion(): void
   shadowPermission(enable: boolean): void
@@ -62,7 +62,7 @@ export function apply(ctx: Context): void {
       const child = ctx.slots.register({ name: 'test.acp.companion' }, ({ renderFactorySlot }) =>
         renderFactorySlot(
           'conversation.content',
-          { variant: 'embedded', phase: 'active', hero: false },
+          { variant: 'embedded', phase: 'active', hero: false, onWorkspaceSelected: async () => {} },
           {
             slots: {
               views: (props: ConversationViewsProps) => props.renderSlot('conversation.session', { view: 'chat' }),

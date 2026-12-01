@@ -1,11 +1,3 @@
-.entry {
-  display: flex;
-  padding: 8px 7px;
-}
-.entry button {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
 .dialog {
   width: min(600px, 100%);
   max-height: 100%;

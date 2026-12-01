@@ -1,7 +1,7 @@
 import { createElement as h, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { IconChevronDownOutlineMedium, Menu } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { GlobalStandardProps, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import { IconChevronDownOutlineMedium, Menu } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { GlobalStandardProps, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { AcpRemoteLike, AcpTeamMemberModelsView, AcpTeamMemberView } from '../data/acp-remote.ts'
 import css from './AcpTeamManagement.module.css'
@@ -59,6 +59,7 @@ export function TeamMemberModelControl({
   sessionAccessSource,
 }: Props): ReactNode {
   const leadWriteAllowed = useSessionAccess(lead, 'dshAcp/setTeamMemberModel')
+  const nativeWriteAllowed = useSessionAccess(member.sessionId as SessionId, 'subagents/selectModelByUser')
   const memberWriteAllowed = useSessionAccess(member.sessionId as SessionId, 'dshAcp/setTeamMemberModel')
   const [open, setOpen] = useState(false)
   const [view, setView] = useState<ModelView | null>(null)
@@ -83,6 +84,7 @@ export function TeamMemberModelControl({
   const canWrite =
     leadWriteAllowed &&
     memberWriteAllowed &&
+    nativeWriteAllowed &&
     sessionReady &&
     !saving &&
     member.status === 'inactive' &&
@@ -181,7 +183,8 @@ export function TeamMemberModelControl({
       return
     if (
       sessionAccessSource(lead, 'dshAcp/setTeamMemberModel')?.getSnapshot() !== true ||
-      sessionAccessSource(member.sessionId, 'dshAcp/setTeamMemberModel')?.getSnapshot() !== true
+      sessionAccessSource(member.sessionId, 'dshAcp/setTeamMemberModel')?.getSnapshot() !== true ||
+      sessionAccessSource(member.sessionId, 'subagents/selectModelByUser')?.getSnapshot() !== true
     )
       return
     const chosen = (view?.models ?? []).find((model) => model.id === id)

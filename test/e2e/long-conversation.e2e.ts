@@ -1,14 +1,12 @@
-import * as PtcExecutorPlugin from '@deepseek-ai/dsh-tool-executor-ptc'
-import * as NativeExecutorPlugin from '@deepseek-ai/dsh-tool-executor-native'
 import type { ToolCallBlock } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
-import type { CDPSession, Page } from 'playwright'
+import type { CDPSession, Locator, Page } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { LlmAdapter, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import { connectFreshWorkspace, writeComposerDraft } from '#host-support'
+import { connectFreshWorkspace, requireBuilt, writeComposerDraft } from '#host-support'
 import { launchBrowser, newEnglishPage } from './browser.ts'
 import type { TestBrowser } from './browser.ts'
 import { launchAdapterWorld, root } from './scaffold.ts'
@@ -28,6 +26,15 @@ declare global {
     __LONG_FLOW_METRICS__?: { batches: number; records: number; observer?: MutationObserver }
   }
 }
+
+// The runtime recognizes inspection and image values by class identity. Mount the same
+// registry modules the native preset uses, from the scaffold's running installation.
+const PtcRegistry = requireBuilt(
+  '@deepseek-ai/dsh-tool-registry-ptc',
+) as typeof import('@deepseek-ai/dsh-tool-registry-ptc')
+const NativeRegistry = requireBuilt(
+  '@deepseek-ai/dsh-tool-registry-native',
+) as typeof import('@deepseek-ai/dsh-tool-registry-native')
 
 const DEBUG_TURNS = 12
 const LONG_MODE = process.env.DSH_E2E_LONG_FLOW === '1'
@@ -104,6 +111,13 @@ function latestUserText(
       .map((block) => block.text ?? '')
       .join('\n') ?? ''
   )
+}
+
+async function enterLongPrompt(page: Page, composer: Locator, text: string): Promise<void> {
+  await writeComposerDraft(page, composer, '')
+  await composer.press('End')
+  await page.keyboard.insertText(text)
+  await expect.poll(() => composer.innerText(), { timeout: 15_000 }).toBe(text)
 }
 
 async function waitForRelease(path: string): Promise<void> {
@@ -190,7 +204,7 @@ function toolArgs(kind: LongTurnKind, workspaceFile = LONG_FLOW_FILE) {
   if (kind === 'present') return { files: [{ path: LONG_FLOW_DELIVERY, description: 'Long conversation artifact' }] }
   if (kind === 'run-code')
     return {
-      code: `await tools.read({"file_path": "${workspaceFile}"})\nreturn await tools.edit({"file_path": "${workspaceFile}", "old_string": "LONG_FLOW_007_EDITED", "new_string": "LONG_FLOW_008_PTC_EDITED"})`,
+      code: `await tools.read({"file_path": "${workspaceFile}"})\ninspect(await tools.edit({"file_path": "${workspaceFile}", "old_string": "LONG_FLOW_007_EDITED", "new_string": "LONG_FLOW_008_PTC_EDITED"}))`,
       description: 'Read the fixture and make the requested single edit',
     }
   return { marker: 'LONG_FLOW_005' }
@@ -296,7 +310,7 @@ describe('long conversation native renderer comparison', () => {
     mkdirSync(EVIDENCE, { recursive: true })
     host = await startupPhase(
       'host launch',
-      () => launchAdapterWorld({ renderProbe: true, toolExecutor: 'native' }),
+      () => launchAdapterWorld({ renderProbe: true }),
       (lateHost) => lateHost.close(),
     )
     await startupPhase('ACP settings', () =>
@@ -583,20 +597,19 @@ describe('long conversation native renderer comparison', () => {
         // replaces native tools, then the same session resumes native calls.
         await releaseNativeExecutor?.()
         releaseNativeExecutor = undefined
-        const executorOwner = await agent.ctx.plugin(PtcExecutorPlugin, {})
+        const registryOwner = await agent.ctx.plugin(PtcRegistry, {})
         releaseToolPresentation = async () => {
-          await executorOwner.dispose()
+          await registryOwner.dispose()
           // Alpha.2 intentionally keeps an unloaded selection unavailable.
           // Restore a real native owner instead of falling through to an ancestor.
-          const nativeOwner = await agent.ctx.plugin(NativeExecutorPlugin)
+          const nativeOwner = await agent.ctx.plugin(NativeRegistry)
           releaseNativeExecutor = nativeOwner.dispose
         }
       }
       const prompt = `E2E_LONG_CONVERSATION turn=${index} total=${turnCount} kind=${spec.kind} ${spec.marker}; preserve earlier requirements and summarize this step.`
       const composer = conversation.locator('[data-composer-input][contenteditable="true"]')
       await composer.waitFor({ state: 'visible' })
-      await writeComposerDraft(page, composer, prompt)
-      await expect.poll(() => composer.innerText(), { timeout: 15_000 }).toBe(prompt)
+      await enterLongPrompt(page, composer, prompt)
       const sendButton = conversation.getByRole('button', { name: /^(Send message|发送消息)$/ })
       await expect.poll(() => sendButton.isEnabled(), { timeout: 15_000 }).toBe(true)
       const settled = observeTurnEnd(host, sessionId, 30_000)
@@ -987,8 +1000,7 @@ describe('long conversation native renderer comparison', () => {
     reportPhase(turnCount + 1, 'history-continuation-draft')
     const continuationPrompt = `E2E_LONG_CONVERSATION turn=${turnCount + 1} total=${turnCount} kind=${extra.kind} ${extra.marker} resume=history-read; continue after reviewing turn one.`
     const composer = conversation.locator('[data-composer-input][contenteditable="true"]')
-    await writeComposerDraft(page, composer, continuationPrompt)
-    await expect.poll(() => composer.innerText(), { timeout: 15_000 }).toBe(continuationPrompt)
+    await enterLongPrompt(page, composer, continuationPrompt)
     const sendButton = conversation.getByRole('button', { name: /^(Send message|发送消息)$/ })
     await expect.poll(() => sendButton.isEnabled(), { timeout: 15_000 }).toBe(true)
     const continued = observeTurnEnd(host, sessionId, 30_000)

@@ -1,4 +1,5 @@
-import { NativeToolExecutor } from '@deepseek-ai/dsh-tool-executor-native'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+import { NativeToolRegistry } from '@deepseek-ai/dsh-tool-registry-native'
 import { expect, it, vi } from 'vitest'
 import { Context as CordisContext } from '@deepseek-ai/cordis'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -138,9 +139,10 @@ it('admits at most sixteen concurrent dispatch attempts before denying the rest'
 
 it('uses the Host ToolRuntime guard to deny prohibited Lead messages before the tool body', async () => {
   const ctx = new CordisContext()
+  await ctx.plugin(SessionProjectionRegistry)
   const systemPromptFiber = await ctx.plugin(SystemPrompt, {})
   const runtimeFiber = await ctx.plugin(ToolRuntime)
-  ctx.tools.setExecutor(new NativeToolExecutor(ctx))
+  ctx.tools.setRoot(new NativeToolRegistry())
   let bodyCalls = 0
   ctx.tools.register(
     defineTool({
@@ -191,9 +193,10 @@ it('uses the Host ToolRuntime guard to deny prohibited Lead messages before the 
 
 it('caps real concurrent Host tool bodies at sixteen admissions', async () => {
   const ctx = new CordisContext()
+  await ctx.plugin(SessionProjectionRegistry)
   const systemPromptFiber = await ctx.plugin(SystemPrompt, {})
   const runtimeFiber = await ctx.plugin(ToolRuntime)
-  ctx.tools.setExecutor(new NativeToolExecutor(ctx))
+  ctx.tools.setRoot(new NativeToolRegistry())
   let bodyCalls = 0
   ctx.tools.register(
     defineTool({

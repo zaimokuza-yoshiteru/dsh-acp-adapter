@@ -7,8 +7,8 @@ import {
   Menu,
   Tooltip,
   focusWithoutRing,
-} from '@deepseek-ai/dsh-client-ui-primitives'
-import type { MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { AgentControlChoice, AgentControlGroup, AgentControlTranslate } from './agent-session-controls.ts'
 import css from './AcpAgentControl.module.css'
 
@@ -79,6 +79,7 @@ export function AgentSessionMenu({
           title: item.description ?? undefined,
         },
         h('span', { className: css.settingName }, item.name),
+        ' ',
         h('span', { className: css.currentValue, title: item.current }, item.current),
         h(IconChevronRightOutlineMedium, null),
       ),
@@ -104,9 +105,13 @@ export function AgentSessionMenu({
           disabled: choice.disabled,
           label: h(
             'span',
-            { className: css.choice, ref: atRoot && index === 0 ? firstContent : undefined },
+            {
+              style: { whiteSpace: 'normal', overflowWrap: 'anywhere' },
+              ref: atRoot && index === 0 ? firstContent : undefined,
+            },
             choice.label,
-            choice.description ? h('span', { className: css.choiceDescription }, choice.description) : null,
+            choice.description && h('br'),
+            choice.description && h('small', { className: css.choiceDescription }, choice.description),
           ),
         },
       ]),

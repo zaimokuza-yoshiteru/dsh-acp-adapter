@@ -7,6 +7,7 @@ describe('client contribution', () => {
   it('declares the plugin detail, audit, and conversation seams', () => {
     expect(inject).toEqual([
       'uiConversation',
+      'modules',
       'slots',
       'locale',
       'remote',
@@ -50,6 +51,7 @@ describe('client contribution', () => {
     }
     const workspaces = { list: { getSnapshot: () => ({ items: [{ workspaceId: 'w', sessionIds: ['source'] }] }) } }
     const ctx = {
+      modules: { loadCache: new Map() },
       on: () => () => {},
       remote: {
         $on: () => () => {},
@@ -83,6 +85,7 @@ describe('client contribution', () => {
       remoteAccess: { source: () => ({ getSnapshot: () => mayReadChild }) },
       workspaces,
       uiWorkspace: { openSession },
+      sidebarRight: { mounted: { getSnapshot: () => 'source' } },
       effect: (fn: () => unknown) => {
         void fn()
       },
@@ -90,12 +93,12 @@ describe('client contribution', () => {
         subscribe: () => () => {},
         entriesOfSlot: () => [],
         entries: () => [],
-        inject: (name: string, factory: () => unknown) => {
-          const entry = factory()
+        inject: (_name: string, factory: () => unknown) => factory(),
+        register: (entry: { name: string }) => {
           injections.push(entry)
-          slotEntries.set(name, [...(slotEntries.get(name) ?? []), entry])
+          slotEntries.set(entry.name, [...(slotEntries.get(entry.name) ?? []), entry])
+          return () => {}
         },
-        register: (value: unknown) => value,
         registerFactory: () => () => {},
       },
       get: (name: string) =>
@@ -126,8 +129,8 @@ describe('client contribution', () => {
       expect.arrayContaining([
         [...inject, 'remote.dshAcp'],
         ['modelDirectories'],
-        ['remote.subagents', 'uiSession'],
-        ['uiSession'],
+        ['remote.subagents', 'uiSession', 'uiSession.sessionStatus'],
+        ['uiSession', 'uiSession.sessionStatus'],
       ]),
     )
     expect(uiInjects).toHaveLength(4)

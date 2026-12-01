@@ -9,12 +9,13 @@
 // 规范出处：reference/deepseek-harness packages/client/tsdown.client.ts（preset）、
 // packages/client/web/src/platform.ts（baseline）、scripts/verify-client-packages.ts（门禁）。
 import { execFileSync } from 'node:child_process'
+import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import { existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { PLATFORM_EXTERNALS, PLATFORM_PACKAGES } from './dsh-platform-snapshot.ts'
+import { coversClientRequest, PLATFORM_EXTERNALS, PLATFORM_PACKAGES } from './dsh-platform-snapshot.ts'
 import { findMissingRelativeRuntimeImports } from './verify-runtime-closure.ts'
 import { DSH_COMPAT_RANGE, DSH_SOURCE_VERSION } from './dsh-target.ts'
 
@@ -228,9 +229,26 @@ if (existsSync(bundlePath)) {
   if (!js.includes('var module = { exports: {} };') || !js.includes('var exports = module.exports;')) {
     fail('lib/client.js: 缺少 module/exports intro 初始化')
   }
-  const stripped = js.replace(/\s*\/\/# sourceMappingURL=client\.js\.map\s*$/, '')
-  if (!/\s*return module\.exports;\s*\}\s*\}\s*\);\s*$/.test(stripped)) {
-    fail('lib/client.js: 不以 return module.exports; } }); 收尾')
+  // The loader installs and releases these resources per document while the package is mounted.
+  const expectedStyles = new Set(
+    globSync('src/client/**/*.module.css', { cwd: root }).map((path) => path.replaceAll('\\', '/')),
+  )
+  try {
+    runInNewContext(js, {
+      window: {
+        __ModuleLoader__: {
+          load(entry: { meta(): { stylesheets: Record<string, { text(): string }> } }) {
+            for (const [path, resource] of Object.entries(entry.meta().stylesheets)) {
+              if (!expectedStyles.delete(path) || !resource.text().trim())
+                fail(`lib/client.js: invalid stylesheet ${path}`)
+            }
+          },
+        },
+      },
+    })
+    for (const path of expectedStyles) fail(`lib/client.js: missing stylesheet ${path}`)
+  } catch (error) {
+    fail(`lib/client.js: invalid stylesheet metadata (${String(error)})`)
   }
   if (!js.includes('//# sourceMappingURL=client.js.map')) {
     fail('lib/client.js: 缺少 //# sourceMappingURL=client.js.map（sourcemap 必须开启）')
@@ -259,7 +277,7 @@ if (existsSync(bundlePath)) {
   }
   const allowed = new Set([...BASELINE_MODULES, ...declaredExternal])
   for (const spec of [...requested].sort()) {
-    if (!allowed.has(spec)) {
+    if (!coversClientRequest(allowed, spec)) {
       fail(
         `lib/client.js: require(${JSON.stringify(spec)}) 不在 DSH platform snapshot 或 dsh.client.external 内 —— module table 无法应答`,
       )

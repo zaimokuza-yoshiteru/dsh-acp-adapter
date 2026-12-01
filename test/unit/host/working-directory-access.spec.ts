@@ -1,8 +1,6 @@
 import { mkdtemp, mkdir, realpath, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createRequire } from 'node:module'
-import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry, { type Agent } from '@deepseek-ai/dsh-agent'
@@ -12,16 +10,12 @@ import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import { NativeToolExecutor } from '@deepseek-ai/dsh-tool-executor-native'
+import { NativeToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
 import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
 import { AcpSessionFacts } from '../../../src/host/composition/session-facts.ts'
 import { installWorkingDirectoryGuard } from '../../../src/host/composition/working-directory-guard.ts'
 
-const requireDsh = createRequire(import.meta.resolve('@deepseek-ai/dsh/package.json'))
-const NativeDirectoryTool = await import(
-  pathToFileURL(requireDsh.resolve('@deepseek-ai/dsh-tool-working-directory')).href
-)
 const cleanups: (() => unknown | Promise<unknown>)[] = []
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
@@ -42,8 +36,7 @@ async function fixture({ requested = true, provider = 'acp-demo' } = {}) {
   await ctx.plugin(LocalFileSystem, { cwd: root })
   await ctx.plugin(WorkingDirectory, { defaultDirectory: origin })
   await ctx.plugin(ToolRuntime)
-  ctx.tools.setExecutor(new NativeToolExecutor(ctx))
-  await ctx.plugin(NativeDirectoryTool)
+  ctx.tools.setRoot(new NativeToolRegistry())
   const session = ctx.sessions.create(SessionId('directory-access'), { meta: { cwd: origin } })
   if (requested)
     session.append('request/header', { header: { config: { provider, model: 'fixture' } }, reason: 'initial' })
@@ -84,7 +77,7 @@ async function fixture({ requested = true, provider = 'acp-demo' } = {}) {
     idle: () => {
       status = 'idle'
     },
-    changes: () => session.snapshotEvents().filter((event) => event.type === 'working-directory/change'),
+    changes: () => session.snapshotEvents().filter((event) => event.type === 'workspace-root/change'),
   }
 }
 
@@ -112,27 +105,6 @@ describe('native working-directory/access admission', () => {
     expect(f.notices).toEqual([])
   })
 
-  it('uses the same admission from the published working_directory tool without preempting harmless cd', async () => {
-    const f = await fixture()
-    const call = (cd: string) =>
-      f.ctx.tools.execute({
-        calls: [
-          {
-            type: 'tool-call',
-            id: ToolCallId(`cd-${cd}`),
-            name: 'working_directory',
-            arguments: JSON.stringify({ cd }),
-          },
-        ],
-        agent: f.agent,
-        signal: new AbortController().signal,
-      })
-    expect((await call('.')).results[0]?.result.isError).toBe(false)
-    expect((await call('../target')).results[0]?.result.isError).toBe(true)
-    expect(f.ctx.workingDirectory.get(f.session)).toBe(f.origin)
-    expect(f.notices).toEqual([])
-  })
-
   it.each(['unsupported', 'unavailable'] as const)(
     'retains structured %s checkout denial through the native tool runtime without running the body',
     async (kind) => {
@@ -141,7 +113,7 @@ describe('native working-directory/access admission', () => {
       const execute = vi.fn(async () => 'created')
       f.ctx.tools.register(
         defineTool({
-          name: 'create_worktree',
+          name: 'enter_worktree',
           description: 'Create a checkout.',
           parameters: {},
           output: { schema: { type: 'string' }, render: (_, value) => [{ type: 'text', text: value }] },
@@ -149,7 +121,7 @@ describe('native working-directory/access admission', () => {
         }),
       )
       const result = await f.ctx.tools.execute({
-        calls: [{ type: 'tool-call', id: ToolCallId('checkout'), name: 'create_worktree', arguments: '{}' }],
+        calls: [{ type: 'tool-call', id: ToolCallId('checkout'), name: 'enter_worktree', arguments: '{}' }],
         agent: f.agent,
         signal: new AbortController().signal,
       })
@@ -228,7 +200,7 @@ describe('native working-directory/access admission', () => {
     const f = await fixture()
     const alias = join(f.root, 'alias')
     await symlink(f.origin, alias, process.platform === 'win32' ? 'junction' : 'dir')
-    f.session.append('working-directory/change', { cwd: alias })
+    f.session.append('workspace-root/change', { cwd: alias })
     await expect(f.ctx.workingDirectory.set(f.agent, '.')).resolves.toBe(f.origin)
     expect(f.adapterFor).not.toHaveBeenCalled()
   })

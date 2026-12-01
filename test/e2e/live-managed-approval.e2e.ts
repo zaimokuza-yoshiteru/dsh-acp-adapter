@@ -1,3 +1,4 @@
+import { projectToolSchema } from '@deepseek-ai/dsh-tools'
 /** Explicit opt-in: real Devin inference and tools in an isolated temporary workspace. */
 import { LlmAdapter } from '@deepseek-ai/dsh-llm'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -39,7 +40,7 @@ class NativeOwner extends LlmAdapter {
 it.skipIf(process.env.DSH_E2E_LIVE_MANAGED_APPROVAL !== '1')(
   'handles a real Devin child permission from its native parent with Teams disabled',
   async () => {
-    const host = await launchAdapterWorld({ toolExecutor: 'native' })
+    const host = await launchAdapterWorld()
     let browser: TestBrowser | undefined
     let activation: SubagentActivation | undefined
     let child: Agent | undefined
@@ -98,7 +99,7 @@ it.skipIf(process.env.DSH_E2E_LIVE_MANAGED_APPROVAL !== '1')(
       host.ctx.on('subagent/start', (entry) => {
         child = host.ctx.agents.get(entry.id)
       })
-      const writeSchema = required(host.ctx.tools.schemas(parent).find((tool) => tool.name === 'write'))
+      const writeSchema = projectToolSchema(required(host.ctx.tools.get('write', parent)), false)
       evidence.targetToolSchema = writeSchema
       activation = await host.ctx.subagents.startActivation({
         provider: 'spawn',
@@ -206,7 +207,7 @@ it.skipIf(process.env.DSH_E2E_LIVE_MANAGED_APPROVAL !== '1')(
 it.skipIf(process.env.DSH_E2E_LIVE_MANAGED_APPROVAL !== '1')(
   'preserves all real Devin root permission options and executes only the selected one-time grant',
   async () => {
-    const host = await launchAdapterWorld({ toolExecutor: 'native' })
+    const host = await launchAdapterWorld()
     let browser: TestBrowser | undefined
     const id = randomUUID()
     const directory = join(root, '.local/fork-approval-fix-20261021/live-root', id)
@@ -248,7 +249,7 @@ it.skipIf(process.env.DSH_E2E_LIVE_MANAGED_APPROVAL !== '1')(
         await page.locator('[data-conversation-session]:visible').first().getAttribute('data-conversation-session'),
       ) as SessionId
       const owner = required(host.ctx.agents.get(sessionId))
-      const writeSchema = required(host.ctx.tools.schemas(owner).find((tool) => tool.name === 'write'))
+      const writeSchema = projectToolSchema(required(host.ctx.tools.get('write', owner)), false)
       evidence.targetToolSchema = writeSchema
       const settled = host.whenTurnSettled(150_000)
       void settled.catch(() => undefined)

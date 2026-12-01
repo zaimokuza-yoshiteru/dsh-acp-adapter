@@ -1,14 +1,19 @@
 import { existsSync } from 'node:fs'
 
 /** Wait for a durable browser-controlled phase gate, with owned cancellation and deadline. */
-export function waitForFileGate(path: string, signal: AbortSignal, timeoutMessage: string): Promise<boolean> {
+export function waitForFileGate(
+  path: string,
+  signal: AbortSignal,
+  timeoutMessage: string,
+  timeoutMs = 45_000,
+): Promise<boolean> {
   if (signal.aborted) return Promise.resolve(false)
   if (existsSync(path)) return Promise.resolve(true)
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => {
       cleanup()
       reject(new Error(timeoutMessage))
-    }, 45_000)
+    }, timeoutMs)
     const cleanup = () => {
       clearInterval(poll)
       clearTimeout(timeout)

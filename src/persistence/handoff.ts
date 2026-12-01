@@ -15,6 +15,10 @@ export const handoffRecordSchema = z.object({
   targetIdentity: z.string().min(1).nullable(),
   workspaceId: z.string().nullable(),
   sourceCwd: z.string().min(1),
+  // The source project and its live checkout are separate authorization facts.
+  sourceExecutionCwd: z.string().min(1).optional(),
+  // Earlier releases placed destinations at the project root, even for a source in a worktree.
+  destinationWorktree: z.string().min(1).optional(),
   throughSeq: z.number().int().nonnegative(),
   phase: z.enum(['summarizing', 'draft', 'queued', 'completed', 'cancelled', 'interrupted']),
   document: z.string().max(65536),

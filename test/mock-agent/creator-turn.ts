@@ -62,7 +62,7 @@ export async function creatorTurn(session: MockSession, msg: PromptMessage, peer
       names,
       model: session.configOptions?.find((option) => option.id === 'model')?.currentValue ?? null,
     })
-    for (const name of ['skill', 'cordis_inspect_list', 'cordis_inspect_query', 'plugin_manager']) {
+    for (const name of ['skill', 'cordis_inspect', 'plugin_manager']) {
       if (!names.includes(name)) throw new Error(`Creator capability missing: ${name}`)
     }
     if (names.includes(CREATOR_TOOL) !== plan.fixtureAvailable)

@@ -637,7 +637,6 @@ export interface AcpSidecar {
   clearModeIntent(sessionId: SessionId, intent: AcpModeIntent): Promise<void>
   /** Persist an unapplied model intent for a teammate binding. */
   readMemberModelSelection(sessionId: SessionId): Promise<AcpMemberModelSelection | undefined>
-  writeMemberModelSelection(sessionId: SessionId, selection: AcpMemberModelSelection): Promise<void>
   clearMemberModelSelection(sessionId: SessionId, selection: AcpMemberModelSelection): Promise<void>
   /** 读该会话的 last-known option 快照；无行/畸形 → `undefined`（畸形行 warn 一次）。 */
   readOptionSnapshot(sessionId: SessionId): Promise<AcpOptionsSnapshotRecord | undefined>
@@ -937,13 +936,6 @@ CREATE TABLE IF NOT EXISTS mode_intents (
   binding_key TEXT NOT NULL,
   mode_id TEXT NOT NULL
 ) STRICT;
-CREATE TABLE IF NOT EXISTS member_model_selections (
-  dsh_session_id TEXT PRIMARY KEY,
-  binding_key TEXT NOT NULL,
-  model_id TEXT NOT NULL,
-  session_seq INTEGER,
-  native_selection_key TEXT
-) STRICT;
 CREATE TABLE IF NOT EXISTS option_snapshots (
   dsh_session_id TEXT PRIMARY KEY,
   time INTEGER NOT NULL,
@@ -1156,7 +1148,6 @@ class SidecarStore implements AcpSidecar {
   private stmtGetRecoveryState: StatementSync | undefined
   private stmtUpsertRecoveryState: StatementSync | undefined
   private stmtGetMemberModelSelection: StatementSync | undefined
-  private stmtUpsertMemberModelSelection: StatementSync | undefined
   private queue: QueuedAudit[] = []
   private readonly uncommittedWithdrawals: UncommittedWithdrawals
   private queueDrainScheduled = false
@@ -1210,7 +1201,13 @@ class SidecarStore implements AcpSidecar {
       ensureColumns(db, 'dispatch_ledger', { provenance: 'TEXT' })
       ensureColumns(db, 'managed_model_intents', { revision: 'INTEGER NOT NULL DEFAULT 1' })
       ensureColumns(db, 'managed_model_turns', { cancelled_ordinal: 'INTEGER' })
-      ensureColumns(db, 'member_model_selections', { session_seq: 'INTEGER', native_selection_key: 'TEXT' })
+      // Only RC.5 stored pending teammate choices here. New databases use the Host's durable selection.
+      if (db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'member_model_selections'").get()) {
+        ensureColumns(db, 'member_model_selections', { session_seq: 'INTEGER', native_selection_key: 'TEXT' })
+        this.stmtGetMemberModelSelection = db.prepare(
+          'SELECT binding_key, model_id, session_seq, native_selection_key FROM member_model_selections WHERE dsh_session_id = ?',
+        )
+      }
       let activityLegacyConflictCount = 0
       const activitySql = (
         db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'activity_journal'").get() as
@@ -1360,12 +1357,7 @@ class SidecarStore implements AcpSidecar {
     this.stmtUpsertRecoveryState = db.prepare(
       'INSERT INTO recovery_states (dsh_session_id, time, last_attempt_at, last_user_action, payload) VALUES (?, ?, ?, ?, ?) ON CONFLICT(dsh_session_id) DO UPDATE SET time = excluded.time, last_attempt_at = excluded.last_attempt_at, last_user_action = excluded.last_user_action, payload = excluded.payload',
     )
-    this.stmtGetMemberModelSelection = db.prepare(
-      'SELECT binding_key, model_id, session_seq, native_selection_key FROM member_model_selections WHERE dsh_session_id = ?',
-    )
-    this.stmtUpsertMemberModelSelection = db.prepare(
-      'INSERT INTO member_model_selections (dsh_session_id, binding_key, model_id, session_seq, native_selection_key) VALUES (?, ?, ?, ?, ?) ON CONFLICT(dsh_session_id) DO UPDATE SET binding_key = excluded.binding_key, model_id = excluded.model_id, session_seq = excluded.session_seq, native_selection_key = excluded.native_selection_key',
-    )
+
     try {
       chmodSync(this.dbPath, 0o600)
     } catch (error: unknown) {
@@ -2952,46 +2944,19 @@ class SidecarStore implements AcpSidecar {
     }
   }
 
-  async writeMemberModelSelection(sessionId: SessionId, selection: AcpMemberModelSelection): Promise<void> {
+  async clearMemberModelSelection(sessionId: SessionId, selection: AcpMemberModelSelection): Promise<void> {
     assertSafeSessionId(sessionId)
-    if (
-      !isPlainObject(selection) ||
-      typeof selection.bindingKey !== 'string' ||
-      selection.bindingKey.length === 0 ||
-      selection.bindingKey.length > ACP_MEMBER_BINDING_KEY_MAX ||
-      typeof selection.model !== 'string' ||
-      !isAcpModelRouteWithinBounds(selection.model) ||
-      (selection.sessionSeq !== undefined &&
-        (!Number.isSafeInteger(selection.sessionSeq) || selection.sessionSeq < 0)) ||
-      (selection.nativeSelectionKey !== undefined &&
-        (typeof selection.nativeSelectionKey !== 'string' ||
-          selection.nativeSelectionKey.length > ACP_MEMBER_BINDING_KEY_MAX))
-    ) {
-      throw new TypeError('Invalid ACP member model selection')
-    }
-    this.ensureDb()
-    this.stmtUpsertMemberModelSelection?.run(
+    const db = this.openIfExists()
+    if (!db || !this.stmtGetMemberModelSelection) return
+    db.prepare(
+      'DELETE FROM member_model_selections WHERE dsh_session_id = ? AND binding_key = ? AND model_id = ? AND session_seq IS ? AND native_selection_key IS ?',
+    ).run(
       sessionId,
       selection.bindingKey,
       selection.model,
       selection.sessionSeq ?? null,
       selection.nativeSelectionKey ?? null,
     )
-  }
-
-  async clearMemberModelSelection(sessionId: SessionId, selection: AcpMemberModelSelection): Promise<void> {
-    assertSafeSessionId(sessionId)
-    this.openIfExists()
-      ?.prepare(
-        'DELETE FROM member_model_selections WHERE dsh_session_id = ? AND binding_key = ? AND model_id = ? AND session_seq IS ? AND native_selection_key IS ?',
-      )
-      .run(
-        sessionId,
-        selection.bindingKey,
-        selection.model,
-        selection.sessionSeq ?? null,
-        selection.nativeSelectionKey ?? null,
-      )
   }
 
   writeOptionSnapshot(sessionId: SessionId, snapshot: AcpOptionsSnapshotRecord): Promise<void> {

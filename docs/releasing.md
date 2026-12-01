@@ -40,4 +40,6 @@ node scripts/github-release.ts --tag v0.1.6-alpha.2.0 --backfill --changelog CHA
 
 更新桌面安装包时，先确认精确适配器版本已能从 npm 获取，再更新桌面项目的版本与 Registry integrity 清单，并用其锁定工具链打包、验收。只发布适配器不会更新已有桌面 ZIP；一个平台的结果不覆盖其他平台。
 
+如果宿主选用了原生 SQLite 会话存储，从 DSH 0.2.3-alpha.2 升至 alpha.3 前，先停用该存储的所有 DSH 进程，备份 `<root>/.segments/sessions.sqlite` 及同目录下现有的 `sessions.sqlite-wal` 和 `sessions.sqlite-shm`。首次打开会把数据库从 v1 升至 v3，回退旧宿主需要恢复备份。默认 JSONL 存储可跳过此步。[DSH SQLite 迁移指南](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.3-alpha.3/docs/upgrade-guide/v0.2.3-alpha.2/sqlite-event-rows/guide.zh.md)
+
 回退时通过 DSH 原生插件管理安装此前已验证的精确版本，保留会话数据，并按 README 重启宿主、刷新页面。先核对目标版本的数据兼容边界，不通过删除数据库修复加载问题。桌面回退还需同步恢复版本和 integrity 清单，重新生成并验收安装产物。

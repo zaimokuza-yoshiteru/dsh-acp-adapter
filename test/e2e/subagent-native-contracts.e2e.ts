@@ -38,7 +38,6 @@ class NativeParent extends LlmAdapter {
 async function fixture(teams: boolean) {
   const host = await launchAdapterWorld({
     teams,
-    toolExecutor: 'native',
   })
   try {
     const log = join(host.workspaceCwd, 'subagent-protocol.log')

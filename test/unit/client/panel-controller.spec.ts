@@ -61,7 +61,7 @@ it.each([
   const edited = { ...profile, env: { ...profile.env, [key]: value } }
   expect(await controller.saveAgent('work', draftFromAgent('work', edited))).toBeUndefined()
   expect(mutate).toHaveBeenCalledWith([{ op: 'set', path: ['agents', 'work'], value: edited }], 1)
-  expect(health.mock.calls).toEqual([[{ recheck: true, agentId: 'work' }]])
+  expect(health.mock.calls).toEqual([[{ recheck: true, agentId: 'work', afterSave: true }]])
   controller.dispose()
 })
 
@@ -186,7 +186,7 @@ describe('AcpPanelController targeted health checks', () => {
     publishAgent('new-agent', config)
     write.resolve(true)
     expect(await saving).toBeUndefined()
-    const target = { recheck: true, agentId: 'new-agent' }
+    const target = { recheck: true, agentId: 'new-agent', afterSave: true }
     expect(health.mock.calls).toEqual([[undefined], [target]])
     expect(store.getSnapshot().health.checkingAgentIds).toEqual(['new-agent'])
 
@@ -200,7 +200,7 @@ describe('AcpPanelController targeted health checks', () => {
       ['generic', '1'],
       ['new-agent', '2'],
     ])
-    expect(health.mock.calls).toEqual([[undefined], [target], [target]])
+    expect(health.mock.calls).toEqual([[undefined], [target], [{ agentId: 'new-agent', recheck: true }]])
     expect(mutate).toHaveBeenCalledOnce()
     controller.dispose()
   })
@@ -224,7 +224,7 @@ describe('AcpPanelController targeted health checks', () => {
     await vi.waitFor(() =>
       expect(store.getSnapshot().health.rows.map(({ id }) => id)).toEqual(['generic', 'new-agent']),
     )
-    expect(health.mock.calls).toEqual([[{ recheck: true }], [{ recheck: true, agentId: 'new-agent' }]])
+    expect(health.mock.calls).toEqual([[{ recheck: true }], [{ recheck: true, agentId: 'new-agent', afterSave: true }]])
     controller.dispose()
   })
 
@@ -246,7 +246,7 @@ describe('AcpPanelController targeted health checks', () => {
     expect(await controller.deleteAgent(id)).toBeUndefined()
     publishAgent(id)
     await add(updated)
-    const target = { recheck: true, agentId: id }
+    const target = { recheck: true, agentId: id, afterSave: true }
     expect(health.mock.calls).toEqual([[target], [target]])
 
     replacement.resolve({ ok: true, value: view([row(id, 'replacement')]) })
@@ -272,7 +272,7 @@ describe('AcpPanelController targeted health checks', () => {
     pending.resolve({ ok: true, value: view([]) })
     await initial
     expect(health.mock.calls).toEqual(
-      action === 'rename' ? [[undefined], [{ recheck: true, agentId: 'renamed' }]] : [[undefined]],
+      action === 'rename' ? [[undefined], [{ recheck: true, agentId: 'renamed', afterSave: true }]] : [[undefined]],
     )
     if (action !== 'dispose') controller.dispose()
   })
@@ -290,7 +290,10 @@ describe('AcpPanelController targeted health checks', () => {
     ).toBeUndefined()
     old.resolve({ ok: true, value: view([row('generic', 'stale')]) })
     await obsolete
-    expect(health.mock.calls).toEqual([[{ recheck: true, agentId: 'generic' }], [{ recheck: true, agentId: 'new-id' }]])
+    expect(health.mock.calls).toEqual([
+      [{ recheck: true, agentId: 'generic' }],
+      [{ recheck: true, agentId: 'new-id', afterSave: true }],
+    ])
     expect(store.getSnapshot().health.rows.map(({ id }) => id)).toEqual(['new-id'])
     controller.dispose()
   })
@@ -357,7 +360,7 @@ describe('AcpPanelController targeted health checks', () => {
     await new Promise<void>((done) => setImmediate(done))
     expect(store.getSnapshot().health.rows).toEqual([])
     expect(store.getSnapshot().health.checkingAgentIds).toEqual([])
-    expect(health.mock.calls).toEqual([[undefined], [{ recheck: true, agentId: 'generic' }]])
+    expect(health.mock.calls).toEqual([[undefined], [{ recheck: true, agentId: 'generic', afterSave: true }]])
     controller.dispose()
   })
 

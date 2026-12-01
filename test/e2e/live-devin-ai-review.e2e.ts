@@ -21,7 +21,7 @@ it.skipIf(process.env.DSH_E2E_LIVE_DEVIN_AI_APPROVAL !== '1')(
     const candidate = resolve(required(process.env.DSH_E2E_ADAPTER_DIRECTORY, 'Set the frozen candidate directory'))
     const evidenceDir = join(root, '.local/devin-ai-review-desktop', randomUUID())
     mkdirSync(evidenceDir, { mode: 0o700, recursive: true })
-    const host = await launchAdapterWorld({ adapterDirectory: candidate, teams: true, toolExecutor: 'native' })
+    const host = await launchAdapterWorld({ adapterDirectory: candidate, teams: true })
     let profile: Awaited<ReturnType<typeof prepareLiveDevinEnvironment>> | undefined
     let browser: TestBrowser | undefined
     let child: SubagentActivation | undefined

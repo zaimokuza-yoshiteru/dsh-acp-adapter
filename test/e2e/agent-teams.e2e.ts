@@ -1,3 +1,4 @@
+import { checkEstablishedMemberModel } from './established-member-model.ts'
 import { openNativeMemberAside, openNativeMembers } from './native-team-ui.ts'
 import { treeMember, treeMembers } from './subagent-tree.ts'
 import { acpPermissionAudit } from './acp-permission-audit.ts'
@@ -165,8 +166,8 @@ describe.each([
             .getByRole('button', { name: 'calculator · Pending request', exact: true })
             .waitFor({ timeout: 20_000 })
         const panel = await openNativeMembers(page)
-        await panel.getByText('Compute fixture', { exact: true }).first().waitFor()
-        await panel.getByText('calculator', { exact: true }).first().waitFor()
+        await panel.locator('[data-team-task]').getByText('Compute fixture', { exact: true }).waitFor()
+        await panel.getByRole('treeitem', { name: /\bcalculator\b/ }).waitFor()
         if (profile === 'devin' && decision === 'allow') await verifyTaskBoard(panel, host, lead)
         await page.keyboard.press('Escape')
         await panel.waitFor({ state: 'hidden' })
@@ -183,9 +184,9 @@ describe.each([
             .getByRole(profile === 'codex' ? 'radio' : 'button', { name: 'Allow once', exact: true })
             .isVisible(),
         ).toBe(true)
-        // Native addressed children expose no model-switch control or /model entry.
-        expect(await sidebar.getByRole('button', { name: /Select model/ }).count()).toBe(0)
         if (profile === 'codex') {
+          // The parent owns this question. The continuable child's normal composer still has its native model selector.
+          await sidebar.getByRole('button', { name: 'Select model, current Mock Model A', exact: true }).waitFor()
           // The native multi-scope overlay hides the parent's fallback composer
           // without unmounting it. Only the child's composer remains visible.
           expect(await scopeQuestion.isVisible()).toBe(true)
@@ -339,6 +340,8 @@ describe.each([
         const { createUserMessage } = await import('@deepseek-ai/dsh-llm')
         await lead.whenIdle()
         finishSetup(completion)
+        const pendingInput =
+          profile === 'codex' ? await checkEstablishedMemberModel(host, page, sidebar, child, events) : undefined
         const wake = setupDecisions(
           [
             { owner: 'lead', callId: 'team-1', tool: 'list_agents', args: {} },
@@ -366,7 +369,13 @@ describe.each([
         await child.whenIdle()
         await lead.whenIdle()
         finishSetup(wake)
-        expect(host.ctx.tools.schemas(lead).some((tool) => tool.name === 'interrupt_agent')).toBe(false)
+        if (pendingInput !== undefined) {
+          const admitted = events.filter(
+            (e) => e.sessionId === child.id && e.type === 'user/message' && e.data.id === pendingInput,
+          )
+          expect(admitted).toHaveLength(1)
+        }
+        expect(host.ctx.tools.get('interrupt_agent', lead)).toBeUndefined()
         expect(host.ctx.subagents.interruptByUser(child.id)).toEqual({ accepted: true })
         await child.whenIdle()
         expect(new Set(executions.filter((item) => !item.isError).map((item) => item.name))).toEqual(

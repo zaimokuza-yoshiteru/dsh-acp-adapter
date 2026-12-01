@@ -82,6 +82,11 @@ async function harness(options: HarnessOptions = {}) {
     list: vi.fn(() => (live === undefined ? [] : [live])),
   }
   const subagents = {
+    selectModel: vi.fn(async (_id: string, next: typeof selection, _authority: unknown, signal: AbortSignal) => {
+      signal.throwIfAborted()
+      model.select(next)
+      return next
+    }),
     rootOf: vi.fn((_agent: unknown) => agent),
     namesOf: vi.fn(() => ({ self: 'worker' })),
     listDescendants: vi.fn(async () => [
@@ -208,9 +213,11 @@ describe('createMemberModels()', () => {
       pendingModel: null,
     })
     expect(h.agent.model.current()?.model).toBe('model-default')
-    expect(h.sidecar.writeMemberModelSelection).toHaveBeenCalledExactlyOnceWith(
+    expect(h.subagents.selectModel).toHaveBeenCalledExactlyOnceWith(
       h.agent.id,
-      expect.objectContaining({ model: 'model-default' }),
+      { provider: 'acp-demo', model: 'model-default' },
+      { kind: 'user' },
+      expect.any(AbortSignal),
     )
   })
 
@@ -403,9 +410,9 @@ describe('createMemberModels()', () => {
       unavailableReason: 'model-switch',
     })
     await h.models.save(h.agent.id, 'acp-demo', 'model-default', () => {})
-    expect(h.sidecar.writeMemberModelSelection).toHaveBeenCalledWith(
+    expect(h.sidecar.clearMemberModelSelection).toHaveBeenCalledWith(
       h.agent.id,
-      expect.objectContaining({ model: 'model-default' }),
+      expect.objectContaining({ model: 'model-next' }),
     )
   })
   it('hydrates the owner selection before creation completes and leaves default resolution to the native loop', async () => {
@@ -424,7 +431,13 @@ describe('createMemberModels()', () => {
       'system-prompt/assemble',
       { sections: [], contexts: [], variables: {} },
       {},
-      async (): Promise<PromptAssembly> => ({ sections: [], contexts: [], tools: [], variables: { preserved: 'yes' } }),
+      async (): Promise<PromptAssembly> => ({
+        sections: [],
+        contexts: [],
+        tools: [],
+        variables: { preserved: 'yes' },
+        systemUpdates: () => [],
+      }),
     )
     expect(assembled.variables).toEqual({ preserved: 'yes' })
     expect(agent.model.current()).toEqual({ provider: 'acp-demo', model: 'model-next' })
@@ -455,66 +468,78 @@ describe('createMemberModels()', () => {
       'system-prompt/assemble',
       { sections: [], contexts: [], variables: {} },
       {},
-      async (): Promise<PromptAssembly> => ({ sections: [], contexts: [], tools: [], variables: { preserved: 'yes' } }),
+      async (): Promise<PromptAssembly> => ({
+        sections: [],
+        contexts: [],
+        tools: [],
+        variables: { preserved: 'yes' },
+        systemUpdates: () => [],
+      }),
     )
     expect(assembled.variables).toEqual({ preserved: 'yes' })
     expect(llm.resolveCallConfig).not.toHaveBeenCalled()
   })
 
-  it('writes only binding-scoped intent and appends projection without touching a global default', async () => {
-    const current = binding()
-    const { models, memberSession, sidecar } = await harness({
-      binding: { status: 'ok', binding: current },
-      saved: { bindingKey: modeIntentBindingKey(current), model: 'model-default' },
-    })
-    const authorize = vi.fn()
-
-    await models.save('member-1', 'acp-demo', 'model-next', authorize)
-
-    expect(authorize).toHaveBeenCalledOnce()
-    expect(sidecar.writeMemberModelSelection).toHaveBeenCalledWith('member-1', {
-      bindingKey: modeIntentBindingKey(current),
-      model: 'model-next',
-      sessionSeq: 0,
-      nativeSelectionKey: JSON.stringify(['acp-demo', 'model-default', null]),
-    })
-    expect(memberSession.append).toHaveBeenCalledWith('model/selection', { provider: 'acp-demo', model: 'model-next' })
-  })
-
-  it.each(['agent', 'session', 'selection'] as const)(
-    'retains saved intent without applying it after the admitted %s changes at the write await',
-    async (replacement) => {
-      const h = await harness()
-      const replacementSelect = vi.fn()
-      h.sidecar.writeMemberModelSelection.mockImplementationOnce(async () => {
-        if (replacement === 'agent') {
-          const next = { ...h.agent, model: { ...h.agent.model, select: replacementSelect } } as Agent
-          h.agents.get.mockImplementation((id) => (id === h.agent.id ? next : undefined))
-        } else if (replacement === 'session') {
-          Object.assign(h.agent, { session: { ...h.memberSession } })
-        } else h.model.select({ provider: 'acp-demo', model: 'model-newer' })
-      })
-      await expect(h.models.save(h.agent.id, 'acp-demo', 'model-next', () => {})).rejects.toThrow(
-        'ACP_TEAM_MODEL_SELECTION_CHANGED',
+  it.each([false, true])(
+    'delegates a new choice to the native durable owner for a resident or dormant member (%s)',
+    async (dormant) => {
+      const h = await harness({ deferCreation: dormant })
+      if (dormant)
+        h.ctx.provide('sessionQuery', {
+          observeSession: async () => ({
+            cursor: -1,
+            projections: { values: { modelSelection: { next: { provider: 'acp-demo', model: 'model-default' } } } },
+            [Symbol.dispose]() {},
+          }),
+        } as never)
+      const authorize = vi.fn()
+      await h.models.save('member-1', 'acp-demo', 'model-next', authorize)
+      expect(authorize).toHaveBeenCalledOnce()
+      expect(h.subagents.selectModel).toHaveBeenCalledExactlyOnceWith(
+        'member-1',
+        { provider: 'acp-demo', model: 'model-next' },
+        { kind: 'user' },
+        expect.any(AbortSignal),
       )
-      expect(h.sidecar.writeMemberModelSelection).toHaveBeenCalledOnce()
-      expect(h.sidecar.clearMemberModelSelection).not.toHaveBeenCalled()
-      expect(replacementSelect).not.toHaveBeenCalled()
-      expect(h.agent.model.current()?.model).toBe(replacement === 'selection' ? 'model-newer' : 'model-default')
+      expect(h.sidecar.writeMemberModelSelection).not.toHaveBeenCalled()
     },
   )
 
-  it('records native pending selection if an admitted save races with the member starting', async () => {
-    const h = await harness()
-    h.sidecar.writeMemberModelSelection.mockImplementationOnce(async () => {
-      Object.assign(h.agent, { status: 'running' })
+  it.each(['started', 'unload'])(
+    'cancels a native choice before recording it when the member %s during validation',
+    async (why) => {
+      const h = await harness({ initialList: true })
+      h.subagents.selectModel.mockImplementationOnce(async (_id, next, _authority, signal) => {
+        if (why === 'unload') await h.ctx.fiber.dispose()
+        else
+          h.ctx.emit(
+            'session/event',
+            { id: h.agent.id } as never,
+            {
+              type: 'request/header',
+              data: { header: { config: { provider: 'acp-demo', model: 'model-default' } } },
+            } as never,
+          )
+        signal.throwIfAborted()
+        h.model.select(next)
+        return next
+      })
+      await expect(h.models.save(h.agent.id, 'acp-demo', 'model-next', () => {})).rejects.toThrow()
+      expect(h.model.select).not.toHaveBeenCalled()
+      expect(h.sidecar.clearMemberModelSelection).not.toHaveBeenCalled()
+    },
+  )
+
+  it('keeps the upgrade fallback if the native durability barrier rejects', async () => {
+    const current = binding()
+    const h = await harness({
+      initialList: true,
+      saved: { bindingKey: modeIntentBindingKey(current), model: 'model-default' },
     })
-    await h.models.save(h.agent.id, 'acp-demo', 'model-next', () => {})
-    expect(h.agent.model.current()?.model).toBe('model-next')
-    expect(h.memberSession.append).toHaveBeenCalledWith('model/selection', {
-      provider: 'acp-demo',
-      model: 'model-next',
-    })
+    h.subagents.selectModel.mockRejectedValueOnce(new Error('flush failed'))
+    await expect(h.models.save(h.agent.id, 'acp-demo', 'model-next', () => {})).rejects.toThrow('flush failed')
+    expect(h.sidecar.clearMemberModelSelection).not.toHaveBeenCalled()
+    expect(h.sidecar.writeMemberModelSelection).not.toHaveBeenCalled()
   })
 
   it('does not install model selection for a non-teammate created agent', async () => {
@@ -523,7 +548,13 @@ describe('createMemberModels()', () => {
       'system-prompt/assemble',
       { sections: [], contexts: [], variables: {} },
       {},
-      async (): Promise<PromptAssembly> => ({ sections: [], contexts: [], tools: [], variables: { preserved: 'yes' } }),
+      async (): Promise<PromptAssembly> => ({
+        sections: [],
+        contexts: [],
+        tools: [],
+        variables: { preserved: 'yes' },
+        systemUpdates: () => [],
+      }),
     )
     expect(assembled.variables).toEqual({ preserved: 'yes' })
     expect(llm.resolveCallConfig).not.toHaveBeenCalled()

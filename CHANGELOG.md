@@ -4,6 +4,32 @@
 
 Find installation commands, release dates, and package checksums on [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases).
 
+## 0.2.3-alpha.3.1
+
+### 中文
+
+- 适配 DSH `0.2.3-alpha.3`。右栏发起的会话切换在右栏打开目标，Teams 成员设置与审批从所在会话的状态面板进入。
+- 在 Git 工作树中交接，目标会话会继续使用该工作树。Teams 创建成员的审批卡显示目标目录。继承旧版默认模型的成员可正常发起首轮对话，重启后也会保留手动选择。已开始对话的 ACP 成员保留当前模型，可创建新成员使用其他模型。
+- 交接摘要会为目标模型预留回复空间，超出预算的编辑稿可以缩短后重试。切回获准的模型服务商时，重启后的会话也能恢复历史回读。
+- 启用 DSH 客户端隔离时，ACP 首轮仍会等待预选设置确认。样式隔离下可从 DSH 原生入口调整工具权限。
+- 添加 Agent、更改启动配置或重命名后，详情页与模型菜单共用一次连接检查。
+- 套餐气泡可以显示 Codex 返回的月度席位额度。CodeBuddy Bash 的非零退出码会反映在工具卡上。
+- Devin 退出计划时提供的 Bypass 和自动接受编辑选项需要人工选择，宿主或 AI 的一次性放行不会改变会话模式。
+
+如果自行将宿主会话存储替换为 SQLite，升级 DSH 前请按[官方迁移说明](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.3-alpha.3/docs/upgrade-guide/v0.2.3-alpha.2/sqlite-event-rows/guide.zh.md)备份数据库，以便回退。
+
+### English
+
+- Added support for DSH `0.2.3-alpha.3`. Switching from a sidebar session opens the destination there. Team member settings and approvals are available in the session status panel.
+- Handing off from a Git worktree keeps the destination in that checkout. The approval to start a team member shows its target directory. Members that inherit a legacy default model can send their first message. Manual model selections survive a restart. A member that has started an ACP conversation keeps its current model. Create a new member to use another model.
+- Handoff summaries leave room for a reply. You can shorten an oversized draft and retry. Switching back to the authorized provider restores history access even after a restart.
+- With DSH client isolation enabled, the first ACP message waits for confirmation of the selected Agent settings. With style isolation, DSH tool permissions are available from their native control.
+- Adding or renaming an Agent or changing its launch configuration now shares one connection check between plugin details and the model picker.
+- The plan popover displays the monthly seat allowance when Codex reports one. CodeBuddy Bash cards show failures for commands that exit with a nonzero status.
+- Devin’s plan-exit options for bypassing permissions or accepting edits require a manual choice. A one-time approval from DSH or the AI reviewer cannot change the session’s permission mode.
+
+If your host uses the optional SQLite session store, back up its database before upgrading DSH so you can roll back. [SQLite migration guide](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.3-alpha.3/docs/upgrade-guide/v0.2.3-alpha.2/sqlite-event-rows/guide.md)
+
 ## 0.2.2-rc.5.7
 
 ### 中文

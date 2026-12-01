@@ -1,4 +1,4 @@
-import type { PropsRenderFactories } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsRenderFactories } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { PartialArguments } from '@deepseek-ai/dsh-util-values'
 import { isAbsoluteWorkspacePath } from '@deepseek-ai/dsh-util-workspace-path'
 import { activityDiffsOf } from '../../contract/activity-diffs.ts'
@@ -14,13 +14,13 @@ import {
   JsonTree,
   StateDot,
   TerminalBlock,
-} from '@deepseek-ai/dsh-client-ui-primitives'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {
   DiffHunk,
   StateDotState,
   TerminalBlockLabels,
   TerminalBlockProps,
-} from '@deepseek-ai/dsh-client-ui-primitives'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { AcpJsonStringWrapping } from './json-tree.ts'
 import { acpJsonTreeLabels } from './json-tree.ts'
 import type { AcpActivityView } from '../data/acp-remote.ts'
@@ -38,7 +38,7 @@ import { nativeOwner, NativeTerminalOutputNotice, type NativeToolOwner } from '.
 import type { AcpLocaleKey } from './locales.ts'
 import { activityToolOutput, joinActivityToolOutput } from './activity-tool-output.ts'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     acpActivity: import('./locales.ts').AcpLocaleKey
   }

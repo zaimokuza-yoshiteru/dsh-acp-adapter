@@ -38,3 +38,8 @@ export function requiresAcpModelSwitchExit(
     !isAcpSessionModelSwitch(previous, next, preset, canSwitchSessionModel)
   )
 }
+
+/** Compare the provider/model pair while leaving same-model reasoning choices independent. */
+export function changesModelRoute(previous: ModelRoute, target: ModelRoute): boolean {
+  return previous.provider !== target.provider || previous.model !== target.model
+}

@@ -18,7 +18,10 @@ describe('Team approval settlement', () => {
   it('uses only subagent lineage candidates and excludes ordinary forks, unrelated and observed records', () => {
     const ids = ['direct', 'nested', 'fork', 'fork-child', 'unrelated', 'observed', 'cycle']
     const current = new Map(
-      ids.map((id) => [sid(id), { running: true, pendingInteraction: approval(id), completionUnread: false }]),
+      ids.map((id) => [
+        sid(id),
+        { running: true, pendingInteraction: approval(id), completionFailed: false, completionUnread: false },
+      ]),
     )
     const summaries = {
       direct: { parentId: sid('parent'), origin: 'subagent' as const },
@@ -38,7 +41,10 @@ describe('Team approval settlement', () => {
     const answer = vi.fn(async () => {})
     const pending = { ...approval('worker', answer), answerable: false }
     const current = new Map([
-      [pending.sessionId, { running: true, pendingInteraction: pending, completionUnread: false }],
+      [
+        pending.sessionId,
+        { running: true, pendingInteraction: pending, completionFailed: false, completionUnread: false },
+      ],
     ])
     await answerTeamRequests(
       [{ pending, answer }],
@@ -132,7 +138,10 @@ describe('Team approval settlement', () => {
     try {
       const pending = approval('worker')
       const current = new Map([
-        [pending.sessionId, { running: false, pendingInteraction: pending, completionUnread: false }],
+        [
+          pending.sessionId,
+          { running: false, pendingInteraction: pending, completionFailed: false, completionUnread: false },
+        ],
       ])
       let reads = 0
       let answers = 0
@@ -187,7 +196,7 @@ describe('Team approval settlement', () => {
     const current = new Map(
       [first, approval('two'), approval('late'), otherTeam].map((p) => [
         p.sessionId,
-        { running: false, pendingInteraction: p, completionUnread: false },
+        { running: false, pendingInteraction: p, completionFailed: false, completionUnread: false },
       ]),
     )
     const requests = [first, replaced, cancelled, otherTeam].map((pending) => ({
@@ -221,7 +230,10 @@ describe('Team approval settlement', () => {
     const one = approval('one'),
       two = approval('two')
     const current = new Map(
-      [one, two].map((p) => [p.sessionId, { running: false, pendingInteraction: p, completionUnread: false }]),
+      [one, two].map((p) => [
+        p.sessionId,
+        { running: false, pendingInteraction: p, completionFailed: false, completionUnread: false },
+      ]),
     )
     const inFlight = new Set<TeamApproval>()
     const requests = [
@@ -280,7 +292,12 @@ describe('Team approval settlement', () => {
     const status = new Map([
       [
         pending.sessionId,
-        { running: true, pendingInteraction: pending as TeamApproval | undefined, completionUnread: false },
+        {
+          running: true,
+          pendingInteraction: pending as TeamApproval | undefined,
+          completionFailed: false,
+          completionUnread: false,
+        },
       ],
     ])
     const requests = [
@@ -291,7 +308,12 @@ describe('Team approval settlement', () => {
         },
       },
     ]
-    status.set(pending.sessionId, { running: false, pendingInteraction: pending, completionUnread: true })
+    status.set(pending.sessionId, {
+      running: false,
+      pendingInteraction: pending,
+      completionFailed: false,
+      completionUnread: true,
+    })
     await answerTeamRequests(
       requests,
       () => status,
@@ -300,7 +322,12 @@ describe('Team approval settlement', () => {
       new Set(),
     )
     expect(calls).toBe(1)
-    status.set(pending.sessionId, { running: false, pendingInteraction: undefined, completionUnread: true })
+    status.set(pending.sessionId, {
+      running: false,
+      pendingInteraction: undefined,
+      completionFailed: false,
+      completionUnread: true,
+    })
     await answerTeamRequests(
       requests,
       () => status,

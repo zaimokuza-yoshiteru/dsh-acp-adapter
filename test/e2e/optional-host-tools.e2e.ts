@@ -348,20 +348,44 @@ it('executes official persistent terminal tools with native approval, exact owne
       label: 'terminal-set-state',
       calls: [{ name: 'terminal_send', arguments: { sessionId: terminalId, text: setState } }],
     })
-    const state = await runApproved(world, page, owner, {
-      label: 'terminal-read-state',
-      calls: [
-        {
-          name: 'terminal_send',
-          arguments: { sessionId: terminalId, text: nodeCommand('console.log(process.env.DSH_OPTIONAL_STATE)') },
-        },
-        { name: 'terminal_read', arguments: { sessionId: terminalId } },
-        { name: 'terminal_list' },
-      ],
+    // A native send can settle at stdin_read before the PTY has delivered the
+    // output. Read retained output through MCP until this command's line appears.
+    const expectShellState = async (label: string) => {
+      const sent = await runApproved(world, page, owner, {
+        label,
+        calls: [
+          {
+            name: 'terminal_send',
+            arguments: {
+              sessionId: terminalId,
+              text: nodeCommand(`console.log('${label}=' + process.env.DSH_OPTIONAL_STATE)`),
+            },
+          },
+        ],
+      })
+      expect(callResult(sent, 'terminal_send').isError).toBe(false)
+      let attempt = 0
+      await expect
+        .poll(
+          async () => {
+            const retained = await runApproved(world, page, owner, {
+              label: `${label}-read-${++attempt}`,
+              calls: [{ name: 'terminal_read', arguments: { sessionId: terminalId } }],
+            })
+            const result = callResult(retained, 'terminal_read')
+            expect(result.isError).toBe(false)
+            return result.text
+          },
+          { timeout: 30_000 },
+        )
+        .toContain(`${label}=PERSISTENT_NATIVE_SECRET`)
+    }
+    await expectShellState('terminal-read-state')
+    const listed = await runApproved(world, page, owner, {
+      label: 'terminal-list-active',
+      calls: [{ name: 'terminal_list' }],
     })
-    expect(callResult(state, 'terminal_send').text).toContain('PERSISTENT_NATIVE_SECRET')
-    expect(callResult(state, 'terminal_read').text).toContain('PERSISTENT_NATIVE_SECRET')
-    expect(callResult(state, 'terminal_list').text).toContain(terminalId)
+    expect(callResult(listed, 'terminal_list').text).toContain(terminalId)
 
     const otherPage = await newEnglishPage(browser)
     await otherPage.goto(world.authenticatedUrl)
@@ -433,19 +457,11 @@ it('executes official persistent terminal tools with native approval, exact owne
     )
     expect(cancelled.filter((record) => record.kind === 'cancelled')).toMatchObject([{ name: 'terminal_send' }])
     await vi.waitFor(() => expect(existsSync(stopped)).toBe(true), { timeout: 10_000 })
+    await expectShellState('terminal-after-cancel')
     const after = await runApproved(world, page, owner, {
-      label: 'terminal-after-cancel',
-      calls: [
-        {
-          name: 'terminal_send',
-          arguments: { sessionId: terminalId, text: nodeCommand('console.log(process.env.DSH_OPTIONAL_STATE)') },
-        },
-        { name: 'terminal_close', arguments: { sessionId: terminalId } },
-        { name: 'terminal_list' },
-      ],
+      label: 'terminal-close',
+      calls: [{ name: 'terminal_close', arguments: { sessionId: terminalId } }, { name: 'terminal_list' }],
     })
-    expect(callResult(after, 'terminal_send')).toMatchObject({ isError: false })
-    expect(callResult(after, 'terminal_send').text).toContain('PERSISTENT_NATIVE_SECRET')
     expect(callResult(after, 'terminal_close').isError).toBe(false)
     expect(callResult(after, 'terminal_list')).toEqual({ isError: false, text: '(no terminal sessions)' })
     // This lane exercised Host PTY tools, never ACP terminal/create or acp-terminal jobs.

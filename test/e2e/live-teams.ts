@@ -249,7 +249,7 @@ Wait for its message. If using wait_agent, omit timeout_ms or set it to at most 
       await handle.close()
     }
     const panel = await openNativeMembers(page)
-    await panel.getByRole('treeitem').filter({ hasText: memberName }).first().waitFor()
+    await panel.getByRole('treeitem', { name: memberName }).first().waitFor()
     for (const [subject, owner] of [
       [`Compute ${token}`, memberName],
       [`Review ${token}`, 'lead'],

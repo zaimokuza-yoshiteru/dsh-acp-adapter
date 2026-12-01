@@ -11,7 +11,6 @@ import { launchWebScaffold } from '#host-scaffold'
 
 export const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 type NativeScaffoldOptions = NonNullable<Parameters<typeof launchWebScaffold>[0]>
-type ToolExecutor = 'native' | 'ptc'
 
 /** Names from the pinned Host's optional bundle inventory, resolved from its npm installation. */
 export type OptionalBundle =
@@ -49,11 +48,11 @@ function optionalBundleDirectory(bundle: OptionalBundle): string {
 export async function launchAdapterWorld({
   adapterDirectory = process.env.DSH_E2E_ADAPTER_DIRECTORY ?? root,
   teams = false,
+  actionCards,
   timedAskUser,
   teamMembers,
   terminalShell,
   renderProbe = false,
-  toolExecutor,
   replayFixture,
   replayProviders,
   replayProvidersOnly,
@@ -63,11 +62,11 @@ export async function launchAdapterWorld({
   /** A frozen candidate package for before/after checks; does not replace shared lib/. */
   adapterDirectory?: string
   teams?: boolean
+  actionCards?: NativeScaffoldOptions['actionCards']
   timedAskUser?: { timeout: number }
   teamMembers?: number
   terminalShell?: { path: string; name: string; args: string[] }
   renderProbe?: boolean
-  toolExecutor?: ToolExecutor
   /** Official catalog-only fixtures for zero-inference native UI checks. */
   replayFixture?: NativeScaffoldOptions['replayFixture']
   replayProviders?: NativeScaffoldOptions['replayProviders']
@@ -99,10 +98,11 @@ export async function launchAdapterWorld({
     const extraOverlayPath = join(directory, 'test.patch.yml')
     writeFileSync(extraOverlayPath, patches.length === 0 ? '[]\n' : patches.join('\n'))
     const host = await launchWebScaffold({
+      ...(actionCards !== undefined && { actionCards }),
       profile: { packages },
       extraOverlayPath,
       ...(timedAskUser === undefined
-        ? { agentPresets: { default: toolExecutor === 'ptc' ? 'ptc' : 'standard' } }
+        ? { agentPresets: { default: 'standard' } }
         : {
             agentPresets: {
               default: 'timed-ask-user',

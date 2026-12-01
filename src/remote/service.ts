@@ -333,7 +333,7 @@ export interface AcpRemoteServiceDeps {
       canRead?: (id: string) => boolean,
     ): Promise<readonly (AcpTeamMemberView & { readonly resourcePath: readonly string[] })[]>
     models?(lead: string, member: string): Promise<AcpTeamMemberModelsView>
-    selectModel?(lead: string, member: string, model: string): Promise<AcpTeamMemberModelsView>
+    selectModel?(lead: string, member: string, model: string, authorize?: () => void): Promise<AcpTeamMemberModelsView>
   }
 
   /** Registry：agent 列表 + probe 缓存（快照/刷新）。 */
@@ -1155,7 +1155,20 @@ export class AcpRemoteService extends TypertRemoteService {
     if (typeof model !== 'string' || !isAcpModelRouteWithinBounds(model)) throw badRequest('Invalid member model')
     const management = this.resolved.teamManagement
     if (!management?.selectModel) throw badRequest('Member models are unavailable')
-    return await preserveAcpFailure(() => management.selectModel!(lead, sessionId, model))
+    const principal = principalOf(this.ctx.invocation)
+    const authorize = () => {
+      if (
+        !this.sessionActionAllowed(lead, principal, 'dshAcp/setTeamMemberModel') ||
+        !this.sessionActionAllowed(sessionId, principal, 'dshAcp/setTeamMemberModel') ||
+        !this.sessionActionAllowed(sessionId, principal, 'subagents/selectModelByUser')
+      )
+        throw acpRemoteFailure(
+          'user-rejected',
+          'Selecting a member model requires access to the member and its native model action.',
+        )
+    }
+    authorize()
+    return await preserveAcpFailure(() => management.selectModel!(lead, sessionId, model, authorize))
   }
 
   @Remote({ resources: { session: (lead, sessionId) => [SessionId(lead), SessionId(sessionId)] } })
@@ -1202,6 +1215,8 @@ export class AcpRemoteService extends TypertRemoteService {
       | 'session/events'
       | 'session/selectModel'
       | 'dshAcp/setAgentSessionOption'
+      | 'dshAcp/setTeamMemberModel'
+      | 'subagents/selectModelByUser'
       | 'dshAcp/clearAgentPreselection',
   ): boolean {
     if (!this.callerCanReadSession(sessionId)) return false
@@ -1244,6 +1259,8 @@ export class AcpRemoteService extends TypertRemoteService {
     const hostCompatible = this.resolved.hostCompatible()
     const recheck = request?.recheck === true
     const targetAgentId = request?.agentId
+    if (request?.afterSave && (!recheck || targetAgentId === undefined))
+      throw badRequest('dsh-acp: afterSave requires a targeted Agent check')
     if (targetAgentId !== undefined) {
       if (!recheck) throw badRequest('dsh-acp: health agentId requires recheck=true')
       if (!ACP_AGENT_ID_PATTERN.test(targetAgentId)) {
@@ -1288,10 +1305,10 @@ export class AcpRemoteService extends TypertRemoteService {
           }
         }
         if (recheck && (targetAgentId === undefined || targetAgentId === id)) {
-          // 「重新检查」强制丢弃 probe cache 并重探（条文的接线路径）；重探
-          // 失败不抛出——失败条目落缓存，下方照常按新鲜度产出 unavailable 行。
           const routeId = acpRouteId(id)
-          probeCache.invalidateProbe(routeId)
+          // A saved configuration and the model picker share the same keyed discovery.
+          // A manual re-check also retries a still-fresh authentication failure.
+          if (!request?.afterSave) probeCache.invalidateProbe(routeId)
           await probeCache.listModels(routeId).catch(() => undefined)
         }
         const snapshot = probeCache.probeSnapshot(acpRouteId(id))

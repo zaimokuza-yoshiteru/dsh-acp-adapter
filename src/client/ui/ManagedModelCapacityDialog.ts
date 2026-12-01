@@ -1,5 +1,5 @@
 import { createElement as h, type ReactNode } from 'react'
-import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { AgentControlTranslate } from './agent-session-controls.ts'
 import css from './AcpAgentControl.module.css'
 

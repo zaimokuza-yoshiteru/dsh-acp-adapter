@@ -32,7 +32,7 @@ import { DEVIN_LIVE_BUNDLES, devinLiveProfilePatch } from './devin-live-profile.
 import { assertDevinLiveCatalog } from './devin-live-catalog.ts'
 import type {} from '@deepseek-ai/dsh-permission-presets'
 import type {} from '@deepseek-ai/dsh-settings'
-import type {} from '@deepseek-ai/dsh-tools'
+import { projectToolSchema } from '@deepseek-ai/dsh-tools'
 
 const executable = process.argv[2]
 if (typeof executable !== 'string' || executable.length === 0) throw new Error('LIVE_CONFIG_EXECUTABLE_REQUIRED')
@@ -802,19 +802,11 @@ try {
   )
   // Fail before inference if this exact composition cannot declare the RC.2 tools.
   for (const { handle } of leads) {
-    const toolSet = await ctx.tools.resolve({
-      agent: handle.agent,
-      modelSelection: { provider: 'acp-devin', model: model.id },
-      signal: new AbortController().signal,
+    const catalog = ctx.tools.getAll(handle.agent).map((definition) => {
+      const tool = projectToolSchema(definition, false)
+      return { name: tool.name, schema: tool.parameters }
     })
-    try {
-      const catalog = ctx.tools
-        .schemas(handle.agent, toolSet)
-        .map((tool) => ({ name: tool.name, schema: tool.parameters }))
-      assertDevinLiveCatalog(catalog, catalog)
-    } finally {
-      toolSet.dispose()
-    }
+    assertDevinLiveCatalog(catalog, catalog)
   }
   traceEvent('phase/completed', { phaseCode: 'NATIVE_CATALOG_VERIFIED' })
   const membersByLead = new Map<SessionId, SessionId>()

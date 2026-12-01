@@ -1,6 +1,6 @@
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import type { SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionEvent } from '@deepseek-ai/dsh-session/types'
 import type {
@@ -22,23 +22,6 @@ import {
   type ActivityWindow,
 } from '../../src/client/ui/acp-chat-normalization.ts'
 import type { AcpActivityView } from '../../src/contract/remote.ts'
-
-// The adapter's pure normalizer shares a module with React views. No primitive
-// is rendered here; the real native builders and ProcessState below remain the
-// consumers under test, without loading browser-only published UI imports.
-vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => {
-  const unused = () => {
-    throw new Error('Grouping checks must not render UI primitives')
-  }
-  return {
-    Button: unused,
-    DiffBlock: unused,
-    DisclosureRow: unused,
-    JsonTree: unused,
-    StateDot: unused,
-    TerminalBlock: unused,
-  }
-})
 
 // This source-scaffold check drives native grouping without starting a Host.
 // Published-host browser scenarios separately verify the shipped Client bundles.

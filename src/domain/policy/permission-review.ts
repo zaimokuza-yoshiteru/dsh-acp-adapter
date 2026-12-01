@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { devinChangesPermissionMode } from '../../contract/devin-review.ts'
 import type { RequestPermissionRequest, ToolCallUpdate } from '@agentclientprotocol/sdk'
 import { ApprovalReviewError, type ApprovalReviewDecision, type ReviewAgent } from '../../contract/approval-review.ts'
 import { redactSecretText, permissionOperationHash, type AcpAiReviewAuditData, type AiReviewOutcome } from './events.ts'
@@ -25,6 +26,18 @@ function reviewText(value: string): string {
     .slice(0, 512)
 }
 
+export function automaticOnceOption(
+  options: RequestPermissionRequest['options'],
+  kind: 'allow_once' | 'reject_once',
+  devin: boolean,
+) {
+  const choices = options.filter((option) => option.kind === kind)
+  if (choices.length !== 1) return undefined
+  const choice = choices[0]!
+  if (kind === 'allow_once' && devin && devinChangesPermissionMode(choice.optionId)) return undefined
+  return choice
+}
+
 /** Only the live, durably audited request can consume a reviewer's one-time grant. */
 export async function reviewPermissionRisk(
   reviewer: PermissionRiskReviewer,
@@ -38,8 +51,8 @@ export async function reviewPermissionRisk(
 ): Promise<Outcome> {
   if (toolCall.toolCallId !== params.toolCall.toolCallId)
     return { kind: 'human', reason: (copy) => copy.reviewUnavailable }
-  const choices = params.options.filter((option) => option.kind === 'allow_once')
-  if (choices.length !== 1) return { kind: 'human', reason: (copy) => copy.reviewNoOnce }
+  const choice = automaticOnceOption(params.options, 'allow_once', reviewer.agent === 'devin')
+  if (!choice) return { kind: 'human', reason: (copy) => copy.reviewNoOnce }
   const auditUnavailable: Outcome = { kind: 'human', reason: (copy) => copy.reviewAuditUnavailable }
   if (!append) return auditUnavailable
   const attempt = {
@@ -77,7 +90,7 @@ export async function reviewPermissionRisk(
   const stored = await append({ ...facts, ...result })
   if (!current() || result.status === 'cancelled') return { kind: 'cancel' }
   if (!stored) return auditUnavailable
-  if (result.status === 'not_high') return { kind: 'allow', optionId: choices[0]!.optionId }
+  if (result.status === 'not_high') return { kind: 'allow', optionId: choice.optionId }
   if (result.status === 'high') return { kind: 'human', reason: (copy) => copy.reviewHighRisk(result.reason) }
   if (result.status === 'error') {
     const code = result.failureCode ?? 'review-unavailable'

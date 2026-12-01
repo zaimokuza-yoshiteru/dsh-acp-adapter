@@ -1,4 +1,6 @@
 /** Zero inference: inspect a native Standard session's resolved tools over both MCP transports. */
+import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
+import { projectToolSchema } from '@deepseek-ai/dsh-tools'
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, writeFile, symlink, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -26,7 +28,6 @@ const requireHost = createRequire(installAnchor)
 const bundles = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@zaimokuza/dsh-acp-adapter']
 let host
 let lease
-let tools
 let client
 try {
   await mkdir(workspace, { recursive: true })
@@ -69,19 +70,14 @@ try {
   assert.equal(ctx.agentPresets.presetForSession(agent.session), 'standard')
   assert.equal(agent.status, 'idle')
   const signal = new AbortController().signal
-  tools = await ctx.tools.resolve({
-    agent,
-    signal,
-    modelSelection: { provider: 'catalog-only', model: 'no-inference' },
-  })
-  const schemas = ctx.tools.schemas(agent, tools)
+  const toolStep = ToolStep.capture(ctx.tools, agent)
+  const schemas = toolStep.declarations.map((tool) => projectToolSchema(tool, false))
   // These preset-scoped tools were absent from the old bare-Agent preflight.
   for (const name of ['workflow', 'plugin_manager', 'schedule_create', 'ask_user_question', 'list_subagent_models'])
     assert.equal(schemas.filter((tool) => tool.name === name).length, 1, `LIVE_CATALOG_STANDARD_${name}`)
   const admission = {
     agent,
-    toolSet: tools,
-    definitions: new Map(tools.view(agent)),
+    toolStep,
     signal,
     turn: 0,
     step: 0,
@@ -89,16 +85,7 @@ try {
   }
   const transports = []
   for (const http of [true, false]) {
-    lease = await createDshToolBridge(
-      ctx,
-      agent.id,
-      { mcpCapabilities: { http } },
-      'devin',
-      async () => 'auto',
-      undefined,
-      schemas,
-      () => admission,
-    )
+    lease = await createDshToolBridge(ctx, agent.id, { mcpCapabilities: { http } }, 'devin', schemas, () => admission)
     assert.ok(lease, 'LIVE_CATALOG_BRIDGE_UNAVAILABLE')
     const server = lease.servers[0]
     assert.equal(server?.name, 'dsh')
@@ -159,7 +146,6 @@ try {
     try {
       await lease?.close()
     } finally {
-      tools?.dispose()
       try {
         await host?.shutdown.shutdown(0)
       } finally {

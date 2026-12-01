@@ -1,3 +1,4 @@
+import { ConversationNavigation } from './coordinator/conversation-navigation.ts'
 /** Native browser integration for ACP sessions and activity. */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
@@ -10,6 +11,8 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
+import type {} from '@deepseek-ai/dsh-client-ui-session-panel/client'
+import type {} from '@deepseek-ai/dsh-client-ui-session-status/client'
 import type { ClientRemoteAccess } from '@deepseek-ai/dsh-api-remote-access/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
@@ -19,10 +22,10 @@ import {
   openIndependentChild,
   sourcePresetUnavailable,
   type IndependentSessionAction,
-  isMainSession,
+  isConversationRetained,
   openSubagentAside,
 } from './coordinator/native-session-navigation.ts'
-import type {} from '@deepseek-ai/dsh-client-ui-slots'
+import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import { AcpActivityNode } from './ui/AcpActivityNode.ts'
 import {
@@ -30,6 +33,7 @@ import {
   createAcpEffectiveRouteDefinition,
   followAcpActivityDefinitions,
 } from './ui/activity-definitions.ts'
+import { installMemberModelPickerGuard } from './ui/member-model-picker.ts'
 import { installNativeToolRenderer } from './ui/native-tool-renderer.ts'
 import { installAcpAssistantStream } from './ui/AcpAssistantStream.ts'
 import { AcpActivityJournalHub } from './data/activity-journal.ts'
@@ -44,12 +48,12 @@ import { CrossBackendCoordinator } from './coordinator/cross-backend-coordinator
 import { AcpNativeForkCoordinator, type NativeForkFailure } from './coordinator/native-fork.ts'
 import { createNativeForkJournal } from './coordinator/native-fork-journal.ts'
 import { CreatedSessionDock } from './ui/CreatedSessionDock.ts'
-import { CrossBackendModal } from './ui/CrossBackendModal.ts'
+import { CrossBackendSurface } from './ui/CrossBackendModal.ts'
 import { AcpOutcomeToast } from './ui/AcpOutcomeToast.ts'
 import { AcpRecoveryDock } from './ui/AcpRecoveryDock.ts'
 import { AcpNativeForkRecovery } from './ui/AcpNativeForkRecovery.ts'
 import { AccountPlanControl } from './ui/AccountPlanControl.ts'
-import { AcpAgentControl, isNativePermissionSeat } from './ui/AcpAgentControl.ts'
+import { MountedAcpAgentControl, isNativePermissionSeat } from './ui/AcpAgentControl.ts'
 import {
   AcpExternalSubagentComposer,
   followExternalSubagentRecords,
@@ -91,7 +95,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { IWorkspaces } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import contribution from '../../lib/typert.remote-client.js'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     acpActivity: import('./ui/locales.ts').AcpLocaleKey
     'settings.acp': import('./ui/locales.ts').AcpLocaleKey
@@ -100,6 +104,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 
 export const inject = [
   'uiConversation',
+  'modules',
   'slots',
   'locale',
   'remote',
@@ -129,6 +134,7 @@ const forkOutcomes: Readonly<Record<NativeForkFailure, AcpUiOutcome>> = {
 
 /** Normalize ACP presentation facts and compose the registered native UI. */
 async function registerUi(ctx: ClientContext): Promise<void> {
+  const navigation = new ConversationNavigation(ctx)
   const acpRemote: AcpRemoteLike = ctx.remote.dshAcp
   const sessionAccessSource: SessionAccessSource = (sessionId, action) => {
     // Host and Client merge different RemoteAccess faces into Cordis Context.
@@ -143,9 +149,9 @@ async function registerUi(ctx: ClientContext): Promise<void> {
         id: 'dsh-acp-created-sessions',
         order: 50,
         locale: 'acpActivity',
-        inject: () => ({
+        inject: (source) => ({
           access: sessionAccessSource,
-          navigate: (id: SessionId) => openIndependentChild(ctx, id),
+          navigate: (id: SessionId) => navigation.from(source)(id),
           load: async (source: string) => {
             const result = await acpRemote.createdAgentSessions(source)
             if (!result.ok) throw result.error
@@ -335,6 +341,13 @@ async function registerUi(ctx: ClientContext): Promise<void> {
       AcpAuditVisibilityGate,
     ),
   )
+  installMemberModelPickerGuard(
+    ctx,
+    sessions,
+    acpRemote,
+    () => feedback.report('member-model-unavailable'),
+    () => feedback.report('member-model-check-failed'),
+  )
   installNativeToolRenderer(ctx)
   installAcpAssistantStream(ctx, {
     journalHub,
@@ -393,7 +406,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
   )
   ctx.on('connection/reset', () => handoffs.reconnect())
   ctx.effect(() => () => handoffs.dispose(), 'dsh-acp: session handoffs')
-  const coordinator = new CrossBackendCoordinator(ctx, managedRoutes.store, handoffs)
+  const coordinator = new CrossBackendCoordinator(ctx, managedRoutes.store, handoffs, navigation)
   ctx.slots.inject('conversation.input.dock', () =>
     ctx.slots.register(
       {
@@ -401,7 +414,11 @@ async function registerUi(ctx: ClientContext): Promise<void> {
         id: 'dsh-acp-session-handoff',
         order: 88,
         locale: 'acpActivity',
-        inject: () => ({ client: handoffs, openSession: openHandoffSession, access: sessionAccessSource }),
+        inject: (source) => ({
+          client: handoffs,
+          openSession: (id: string) => navigation.from(source)(id as SessionId),
+          access: sessionAccessSource,
+        }),
       },
       HandoffDock,
     ),
@@ -449,7 +466,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
     }
   })
   // The native catalog owns discovery/navigation; ACP contributes only its settings action.
-  ctx.inject(['remote.subagents', 'uiSession'], (teamCtx) => {
+  ctx.inject(['remote.subagents', 'uiSession', 'uiSession.sessionStatus'], (teamCtx) => {
     const loadMembers = async (sessionId: SessionId) => {
       const result = await acpRemote.teamMembers(sessionId)
       if (!result.ok) throw Object.assign(new Error(result.error.message), { code: result.error.code })
@@ -475,7 +492,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
                     remote: acpRemote,
                     streamFactory: ctx.remote,
                     loadMembers,
-                    isCurrent: (sessionId) => isMainSession(sessions, sessionId),
+                    isCurrent: (sessionId) => isConversationRetained(sessions, sessionId),
                     status: teamCtx.uiSession.sessionStatus,
                     sessionAccessSource,
                     async interruptMember(member) {
@@ -487,12 +504,13 @@ async function registerUi(ctx: ClientContext): Promise<void> {
                 AcpTeamManagementOverlay,
               ),
             )
-            yield teamCtx.slots.inject('conversation.session.header.actions.subagent.footer', () =>
+            yield teamCtx.slots.inject('conversation.session.panel.section', () =>
               teamCtx.slots.register(
                 {
-                  name: 'conversation.session.header.actions.subagent.footer',
-                  id: 'acp-settings',
-                  order: 95,
+                  name: 'conversation.session.panel.section',
+                  id: 'acp-team-settings',
+                  label: () => teamCtx.locale.bind('acpActivity')('teamSection'),
+                  order: 210,
                   locale: 'acpActivity',
                   inject: () => ({
                     loadMembers,
@@ -511,17 +529,17 @@ async function registerUi(ctx: ClientContext): Promise<void> {
       'dsh-acp: native subagent UI lifecycle',
     )
   })
-  ctx.inject(['uiSession'], (approvalCtx) => {
+  ctx.inject(['uiSession', 'uiSession.sessionStatus'], (approvalCtx) => {
     const actions: AcpTeamApprovalActions = {
       status: approvalCtx.uiSession.sessionStatus,
-      isCurrent: (sessionId) => isMainSession(sessions, sessionId),
+      isCurrent: (sessionId) => isConversationRetained(sessions, sessionId),
       async loadChildren(parent) {
         const result = await acpRemote.approvalChildren(parent)
         if (!result.ok) throw Object.assign(new Error(result.error.message), { code: result.error.code })
         return result.value
       },
       async openMember(parent, child) {
-        if (!isMainSession(sessions, parent)) return
+        if (!isConversationRetained(sessions, parent)) return
         const children = await actions.loadChildren(parent)
         const current = children.find(
           (entry) =>
@@ -529,7 +547,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
             entry.parentSessionId === child.parentSessionId &&
             entry.mode === child.mode,
         )
-        if (!isMainSession(sessions, parent) || current === undefined) return
+        if (!isConversationRetained(sessions, parent) || current === undefined) return
         openSubagentAside(ctx.sidebarRight, {
           parentSessionId: current.parentSessionId as SessionId,
           childSessionId: current.sessionId as SessionId,
@@ -562,7 +580,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
         row?.projectionValues?.agentPreset,
       )
     },
-    (child) => openIndependentChild(ctx, child),
+    (child, source) => navigation.from(source)(child),
     (child, location) => reconcileIndependentChild(ctx, child, location),
     (preset) => sourcePresetUnavailable(ctx, preset),
     (repair, child, current) => repair.run(ctx, child, current),
@@ -580,7 +598,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
             watchPicker: coordinator.watchPicker,
             hooks: { routeOwnership: managedRoutes.store },
             openIndependent: (current: () => boolean, action: IndependentSessionAction) =>
-              openIndependentSession(sessionId, () => current() && isMainSession(sessions, sessionId), action),
+              openIndependentSession(sessionId, () => current() && isConversationRetained(sessions, sessionId), action),
           }),
         },
         UnroutedHistoryDock,
@@ -632,11 +650,12 @@ async function registerUi(ctx: ClientContext): Promise<void> {
         inject: () => ({
           coordinator,
           ...transitionModelLabels,
+          attachDocument: navigation.attachDocument,
           sessionAccessSource,
           language: (): 'zh' | 'en' => (ctx.locale.resolveText({ en: 'en', zh: 'zh' }) === 'zh' ? 'zh' : 'en'),
         }),
       },
-      CrossBackendModal,
+      CrossBackendSurface,
     ),
   )
   ctx.slots.inject('shell.overlay', () =>
@@ -738,6 +757,8 @@ async function registerUi(ctx: ClientContext): Promise<void> {
       AccountPlanControl,
     ),
   )
+  // Scoped package CSS cannot replace the sibling DSH control. Keep its native entry in that layout.
+  const scopedAgentStyles = ctx.modules.loadCache.get('@zaimokuza/dsh-acp-adapter')?.isolation.style
   ctx.slots.inject('conversation.input.left', () =>
     ctx.slots.register(
       {
@@ -754,7 +775,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
             nativePermissionSeat: {
               getSnapshot: () => {
                 const slot = 'conversation.input.permission'
-                if (!ctx.get('inputTriggers')) return false
+                if (scopedAgentStyles || !ctx.get('inputTriggers')) return false
                 const official = Array.from(ctx.get('loader')?.entries() ?? []).find(
                   (entry) => entry.options.name === '@deepseek-ai/dsh-client-ui-permission-presets',
                 )
@@ -778,7 +799,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
           ...composerDefault,
         }),
       },
-      AcpAgentControl,
+      MountedAcpAgentControl,
     ),
   )
 }

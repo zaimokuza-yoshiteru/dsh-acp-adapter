@@ -1,4 +1,4 @@
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import { HostExecutionOwners } from './host-execution-owners.ts'
 import { LocalSettlementOwner } from './local-settlement.ts'
 import { UncommittedWithdrawals } from '../../persistence/uncommitted-withdrawals.ts'
@@ -67,7 +67,7 @@ export class AcpHostContinuity {
 
 /** Use a named root service so Loader generations share the same explicit owner. */
 export function ensureHostContinuity(ctx: Context): AcpHostContinuity {
-  const root = ctx.root
+  const root = ctx[Context.root]
   const existing = root.get('acpHostContinuity', false)
   if (existing !== undefined) {
     // Upgrade an already running Host whose continuity service came from an older plugin.

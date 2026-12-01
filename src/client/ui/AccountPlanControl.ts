@@ -7,10 +7,9 @@ import {
   type KeyboardEvent,
   type MouseEvent,
 } from 'react'
-import { createPortal } from 'react-dom'
 import type { SnapshotSelectorHook } from '@deepseek-ai/dsh-client-store'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import { IconCloseOutlineMedium, MenuSurface } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { IconCloseOutlineMedium, MenuSurface } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { accountUsageLinks, accountUsageProvider } from '../../contract/account-usage.ts'
 import { acpAgentIdFromRoute, acpProbeConfigKey } from '../../contract/agent-config.ts'
 import type { AcpScopeSnapshot } from '../data/logic.ts'
@@ -37,6 +36,7 @@ export function AccountPlanControl({
   useProjection,
   useRemoteAccess,
   useAccountSettings,
+  useDocumentPortal,
   useRouteOwnership,
   getDefaultSelection,
   watchDefaultProvider,
@@ -45,6 +45,7 @@ export function AccountPlanControl({
   read,
   t,
 }: Props) {
+  const Portal = useDocumentPortal()
   const fallback = useComposerDefault(getDefaultSelection, watchDefaultProvider)
   const selection = composerSelection(useProjection('modelSelection'), fallback)
   const provider = selection?.provider
@@ -108,7 +109,9 @@ export function AccountPlanControl({
       t('accountTrigger'),
     ),
     open
-      ? createPortal(
+      ? h(
+          Portal,
+          null,
           h(
             MenuSurface,
             {
@@ -155,7 +158,6 @@ export function AccountPlanControl({
                 })
               : h('span', { role: 'status' }, t('accountNotProvided')),
           ),
-          document.body,
         )
       : null,
   )

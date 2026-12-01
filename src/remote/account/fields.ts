@@ -51,6 +51,16 @@ export function codexFields(accountResult: unknown, limitsResult: unknown): Acco
     primary: limits.primary ?? metered.primary,
     secondary: limits.secondary ?? metered.secondary,
   })
+  const seat = record(limits.individualLimit ?? metered.individualLimit)
+  if (percent(seat.remainingPercent, 100)) {
+    windows.push({
+      key: 'individualLimit',
+      scope: 'seat',
+      minutes: null,
+      remainingPercent: seat.remainingPercent,
+      resetsAt: resetTime(seat.resetsAt),
+    })
+  }
   const seen = new Set([defaultId])
   for (const id of Object.keys(additional).sort()) {
     const snapshot = record(additional[id])
@@ -66,6 +76,12 @@ export function codexFields(accountResult: unknown, limitsResult: unknown): Acco
   }
 }
 
+function resetTime(seconds: unknown): number | null {
+  return typeof seconds === 'number' && seconds > 0 && Number.isSafeInteger(seconds * 1000) && seconds * 1000 <= 8.64e15
+    ? seconds * 1000
+    : null
+}
+
 function codexWindows(snapshot: Record<string, unknown>, index = 0): AcpAccountWindow[] {
   const windows: AcpAccountWindow[] = []
   const name = label(snapshot.limitName)
@@ -79,10 +95,7 @@ function codexWindows(snapshot: Record<string, unknown>, index = 0): AcpAccountW
       ...(index > 0 || name !== null ? { bucketName: name } : {}),
       remainingPercent: 100 - bucket.usedPercent,
       minutes: typeof minutes === 'number' && Number.isSafeInteger(minutes) && minutes > 0 ? minutes : null,
-      resetsAt:
-        typeof seconds === 'number' && seconds > 0 && Number.isSafeInteger(seconds * 1000) && seconds * 1000 <= 8.64e15
-          ? seconds * 1000
-          : null,
+      resetsAt: resetTime(seconds),
     })
   }
   return windows

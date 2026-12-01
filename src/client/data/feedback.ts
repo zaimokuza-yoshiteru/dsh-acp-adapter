@@ -5,6 +5,8 @@ export type AcpUiOutcome =
   | 'deleted'
   | 'delete-failed'
   | 'session-option-failed'
+  | 'member-model-unavailable'
+  | 'member-model-check-failed'
   | 'fork-failed'
   | 'fork-workspace-attach-failed'
   | 'fork-storage-failed'

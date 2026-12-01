@@ -42,6 +42,7 @@ const actions: readonly RemoteAccessAction[] = [
   'dshAcp/createdAgentSessions',
   'dshAcp/teamMemberModels',
   'dshAcp/setTeamMemberModel',
+  'subagents/selectModelByUser',
   'dshAcp/health',
   'dshAcp/accountUsage',
   'dshAcp/handoff',
@@ -373,6 +374,19 @@ describe('ACP resources through the published Gateway and Peer', () => {
     expect(h.selectModel).not.toHaveBeenCalled()
   })
 
+  it('requires the member’s native model permission in addition to the ACP grants', async () => {
+    const h = await fixture()
+    h.hold(
+      ['lead', 'member'],
+      false,
+      actions.filter((action) => action !== 'subagents/selectModelByUser'),
+    )
+    await expect(
+      h.call(h.restricted, 'setTeamMemberModel', { lead: 'lead', sessionId: 'member', model: 'ok' }),
+    ).rejects.toMatchObject({ code: 'dsh-acp/user-rejected' })
+    expect(h.selectModel).not.toHaveBeenCalled()
+  })
+
   it('accepts a framed maximum-length member model while rejecting oversized Agent values', async () => {
     const h = await fixture()
     h.hold(['lead', 'member'])
@@ -380,7 +394,7 @@ describe('ACP resources through the published Gateway and Peer', () => {
     await expect(
       h.call(h.restricted, 'setTeamMemberModel', { lead: 'lead', sessionId: 'member', model }),
     ).resolves.toMatchObject({ currentModel: 'test-model' })
-    expect(h.selectModel).toHaveBeenCalledExactlyOnceWith('lead', 'member', model)
+    expect(h.selectModel).toHaveBeenCalledExactlyOnceWith('lead', 'member', model, expect.any(Function))
     for (const invalid of [`${model}x`, 'x'.repeat(ACP_CONFIG_IDENTIFIER_MAX + 1)])
       await expect(
         h.call(h.restricted, 'setTeamMemberModel', { lead: 'lead', sessionId: 'member', model: invalid }),

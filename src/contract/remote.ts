@@ -18,6 +18,7 @@ export type { AcpCreatedAgentSession } from './created-agent-session.ts'
 export type { AcpHandoffCommand, AcpHandoffTarget, AcpHandoffView } from './handoff.ts'
 
 export interface AcpAccountWindow {
+  readonly scope?: 'seat'
   readonly key: string
   /** Public metered quota name, when Codex reports a named or additional bucket. */
   readonly bucketName?: string | null
@@ -56,6 +57,7 @@ export interface AcpNativeForkErrorDetails {
 
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface RemoteErrorDetailsMap {
+    'dsh-acp/handoff-budget': { readonly revision: number }
     'dsh-acp/config': AcpRemoteErrorDetails
     'dsh-acp/not-installed': AcpRemoteErrorDetails
     'dsh-acp/auth-required': AcpRemoteErrorDetails
@@ -449,6 +451,8 @@ export interface AcpLiveSessionContinuity {
 export interface AcpHealthRequest {
   readonly recheck?: boolean
   readonly agentId?: string
+  /** Saving a launch config may already have triggered catalog discovery for the new configuration. */
+  readonly afterSave?: true
 }
 
 /** A committed ACP binding proves session ownership even after its registration

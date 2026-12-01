@@ -39,3 +39,8 @@ export function isLocalDevinReviewProfile(config: Pick<AcpAgentConfig, 'command'
 export function isDevinReviewerAgent(info: Parameters<typeof reviewPeerStatus>[1]): boolean {
   return reviewPeerStatus('devin', info) === 'verified'
 }
+
+/** A plan-exit choice can change the session's future permission mode despite its wire kind. */
+export function devinChangesPermissionMode(optionId: string): boolean {
+  return optionId === 'plan_bypass' || optionId === 'bypass' || optionId === 'plan_accept_edits'
+}

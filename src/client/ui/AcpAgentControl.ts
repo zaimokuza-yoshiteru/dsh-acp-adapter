@@ -1,7 +1,8 @@
 import { selectedAgentProvider, useComposerDefault, type ComposerDefaultProvider } from './composer-provider.ts'
-import { createElement as h, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { createElement as h, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
-import type { PropsLocale, PropsRuntime, StoredEntry } from '@deepseek-ai/dsh-client-ui-slots'
+import type { ViewerPageTarget } from '@deepseek-ai/dsh-experimental-liveshare-protocol'
+import type { PropsLocale, PropsRuntime, StoredEntry } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { AcpRemoteLike, AcpAgentSessionSnapshotView } from '../data/acp-remote.ts'
 import { includesRoute, type UseRouteOwnership } from '../data/managed-routes.ts'
 import css from './AcpAgentControl.module.css'
@@ -42,7 +43,7 @@ type AgentControlProps = PropsRuntime<'conversation.input.left'> &
     readonly sessionAccessSource: SessionAccessSource
   }
 
-/** RC.5's permission package inherits its Loader fiber's name. Match the stock
+/** The native permission package inherits its Loader fiber's name. Match the stock
  * export and its uncontested native priority as well as that diagnostic stamp. */
 export function isNativePermissionSeat(
   winner: StoredEntry | undefined,
@@ -61,9 +62,22 @@ export function isNativePermissionSeat(
   )
 }
 
+/** The renderer owns the composer document even when this package runs in a separate iframe. */
+export function MountedAcpAgentControl(props: AgentControlProps): ReactNode {
+  const [page, setPage] = useState<Document | null>(null)
+  if (page) return h(AcpAgentControl, { ...props, page })
+  return h('span', {
+    hidden: true,
+    ref: (node: HTMLSpanElement | null) => {
+      if (node) setPage(node.ownerDocument)
+    },
+  })
+}
+
 /** Small ACP-only control in DSH's native input-left extension point. */
 export function AcpAgentControl({
   sessionId,
+  page,
   useProjection,
   useSession,
   useAccess,
@@ -78,7 +92,7 @@ export function AcpAgentControl({
   watchDefaultProvider,
   feedback,
   sessionAccessSource,
-}: AgentControlProps): ReactNode {
+}: AgentControlProps & { page: Document | undefined }): ReactNode {
   const projection = useProjection('modelSelection')
   const dedicated = useProjection('agentPreset') === 'acp-adapter'
   const nativePermissions = useProjection('permissions')
@@ -90,12 +104,15 @@ export function AcpAgentControl({
   const provider = selectedAgentProvider(projection, useComposerDefault(getDefaultProvider, watchDefaultProvider))
   const isAcp = useRouteOwnership((routes) => includesRoute(routes.providers, provider))
   const selectedProvider = isAcp ? provider : undefined
+  const view: (Window & { __DSH_LIVESHARE_VIEWER__?: ViewerPageTarget }) | null | undefined = page?.defaultView
   const intentKey =
-    dedicated && sessionId && selectedProvider ? firstTurnIntentKey(sessionId, selectedProvider) : undefined
+    dedicated && sessionId && selectedProvider
+      ? firstTurnIntentKey(sessionId, selectedProvider, page?.baseURI, view?.__DSH_LIVESHARE_VIEWER__)
+      : undefined
   const intent = useSyncExternalStore(subscribeFirstTurnIntent, () => readFirstTurnIntent(intentKey))
-  useEffect(() => {
-    if (intentKey && sessionId) return guardFirstTurnSend(sessionId, intentKey, nativeStopLabel)
-  }, [sessionId, intentKey, nativeStopLabel])
+  useLayoutEffect(() => {
+    if (page && intentKey && sessionId) return guardFirstTurnSend(page, sessionId, intentKey, nativeStopLabel)
+  }, [page, sessionId, intentKey, nativeStopLabel])
   const [snapshot, setSnapshot] = useState<AcpAgentSessionSnapshotView | null>(null)
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)

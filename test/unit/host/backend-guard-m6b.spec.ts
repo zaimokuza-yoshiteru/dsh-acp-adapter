@@ -1,6 +1,8 @@
 import { withSessionFacts } from '../../support/session-facts.ts'
 import { describe, expect, it, vi } from 'vitest'
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
+import { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
+import { createScope } from '@deepseek-ai/dsh-scope'
 import type { LlmCallConfig } from '@deepseek-ai/dsh-llm'
 import { HarnessError, LlmError, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type { Session } from '@deepseek-ai/dsh-session'
@@ -112,6 +114,69 @@ const validBinding = (profileId: string): AcpBindingLookup => ({
 })
 
 describe('ACP backend guard', () => {
+  it('rejects established cross-backend routes before compaction, leaving other steps to their owners', async () => {
+    const ctx = new Context()
+    const compact = vi.fn(async () => {
+      throw new Error('native compactor')
+    })
+    try {
+      ctx.provide('sessionProjections', { snapshot: () => ({ values: {} }) })
+      ctx.provide('acpSessionFacts', { read: (owner: { facts: unknown }) => owner.facts })
+      ctx.on('agent/pre-step', compact)
+      await ctx.plugin((scope) => {
+        installAcpBackendGuard(scope, {
+          sidecar: sidecar(undefined),
+          ownsProvider: (provider) => provider === 'acp-codex' || provider === 'acp-devin',
+        })
+      })
+      const run = (
+        from: string | undefined,
+        to: string,
+        history: 'ordinary' | 'inherited' | 'side' | 'subagent' = 'ordinary',
+        signal = new AbortController().signal,
+      ) => {
+        const header = from === undefined ? undefined : { config: config(from) }
+        const session = withSessionFacts({
+          header: { origin: history === 'side' || history === 'subagent' ? history : undefined },
+          inheritedEventCount: history === 'inherited' ? 1 : 0,
+          snapshotEvents: () => (header ? [{ type: 'request/header', data: { header } }] : []),
+          requestHeader: () => header,
+        })
+        const agent = { session } as unknown as Agent
+        Object.assign(agent, { ctx: createScope(ctx, agent).ctx })
+        return agentEvents(ctx, agent).waterfall(
+          'agent/pre-step',
+          { turn: 2, step: 1, modelSelection: config(to, 'model-b'), messages: [], signal },
+          async () => ({ kind: 'enter', messages: [] }),
+        )
+      }
+      for (const [from, to] of [
+        ['native', 'acp-codex'],
+        ['acp-codex', 'native'],
+        ['acp-codex', 'acp-devin'],
+      ] as const) {
+        await expect(run(from, to)).rejects.toMatchObject({ code: 'ACP_BACKEND_NEW_SESSION_REQUIRED' })
+      }
+      await expect(run('acp-codex', 'native', 'ordinary', AbortSignal.abort(new Error('cancelled')))).rejects.toThrow(
+        'cancelled',
+      )
+      expect(compact).not.toHaveBeenCalled()
+      for (const [from, to, history] of [
+        [undefined, 'acp-codex', 'ordinary'],
+        ['acp-codex', 'acp-codex', 'ordinary'],
+        ['native', 'native-b', 'ordinary'],
+        ['acp-thirdparty', 'native', 'ordinary'],
+        ['acp-codex', 'acp-devin', 'inherited'],
+        ['acp-codex', 'acp-devin', 'side'],
+        ['acp-codex', 'acp-devin', 'subagent'],
+      ] as const) {
+        await expect(run(from, to, history)).rejects.toThrow('native compactor')
+      }
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('continues a headless ACP session using its native committed request header', async () => {
     const acpSidecar = sidecar(validBinding('codex'))
     const { listener } = install(undefined, acpSidecar)

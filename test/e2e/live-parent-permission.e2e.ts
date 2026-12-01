@@ -1,3 +1,4 @@
+import { projectToolSchema } from '@deepseek-ai/dsh-tools'
 import { isDirectChild } from './subagent-tree.ts'
 /** Opt-in real Devin checks. Only isolated marker files and swe-2-high are authorized. */
 import { LlmAdapter } from '@deepseek-ai/dsh-llm'
@@ -72,7 +73,7 @@ async function startChild(
   path: string,
   instruction?: string,
 ) {
-  const writeSchema = required(host.ctx.tools.schemas(parent).find((tool) => tool.name === 'write'))
+  const writeSchema = projectToolSchema(required(host.ctx.tools.get('write', parent)), false)
   const activation = await host.ctx.subagents.startActivation({
     provider: 'spawn',
     label,
@@ -112,7 +113,7 @@ async function settled(run: Awaited<ReturnType<typeof startChild>>) {
 it.skipIf(!enabled)(
   'real Devin keeps child identity and full parent choices across refresh',
   async () => {
-    const host = await launchAdapterWorld({ adapterDirectory, toolExecutor: 'native' })
+    const host = await launchAdapterWorld({ adapterDirectory })
     let browser: TestBrowser | undefined
     let run: Awaited<ReturnType<typeof startChild>> | undefined
     const directory = join(reportRoot, randomUUID())
@@ -227,7 +228,7 @@ it.skipIf(!enabled)(
 it.skipIf(!enabled)(
   'real concurrent nested Devin approvals cancel only their original child',
   async () => {
-    const host = await launchAdapterWorld({ adapterDirectory, toolExecutor: 'native' })
+    const host = await launchAdapterWorld({ adapterDirectory })
     let browser: TestBrowser | undefined
     let middle: SubagentActivation | undefined
     const hold = Promise.withResolvers<void>()
@@ -345,7 +346,7 @@ it.skipIf(!enabled)(
 it.skipIf(!enabled)(
   'real Devin project Deny preserves the native boundary and reports a missing summary truthfully',
   async () => {
-    const host = await launchAdapterWorld({ adapterDirectory, toolExecutor: 'native' })
+    const host = await launchAdapterWorld({ adapterDirectory })
     let browser: TestBrowser | undefined
     let run: Awaited<ReturnType<typeof startChild>> | undefined
     let captureFailure: (() => Promise<void>) | undefined
@@ -393,7 +394,7 @@ it.skipIf(!enabled)(
         if (execution.agent === run?.child) tools.push({ name: execution.name, isError: result.isError })
       })
       const marker = `DENIED_${randomUUID()}`
-      const schema = required(host.ctx.tools.schemas(parent).find((tool) => tool.name === 'write'))
+      const schema = projectToolSchema(required(host.ctx.tools.get('write', parent)), false)
       evidence.targetToolSchema = schema
       run = await startChild(
         host,

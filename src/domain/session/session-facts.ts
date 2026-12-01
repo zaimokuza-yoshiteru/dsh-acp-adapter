@@ -40,6 +40,8 @@ export const sessionFactsSchema = z.object({
   acpReplaySeen: z.boolean(),
   /** The only provider this session's own requests were routed to; null before any, '' once they differ. */
   soleRequestProvider: z.string().nullable(),
+  /** Sequence of the latest choice made by this session, excluding fork-inherited choices. */
+  lastModelSelectionSeq: z.number().int().nonnegative().optional(),
   firstTurnOptions: firstTurnOptionsSchema.optional(),
   preselectionRevision: z.number().int().positive().optional(),
   unsentModelSwitch: unsentModelSwitchSchema.extend({ failureSeq: z.number().int().nonnegative() }).optional(),
@@ -77,14 +79,14 @@ export function applySessionFact(previous: SessionFacts, event: SessionEventLike
   if (
     state.firstTurnOptions &&
     (acpReplayPayloadOf(event) !== undefined ||
-      event.type === 'working-directory/change' ||
+      event.type === 'workspace-root/change' ||
       (event.type === 'model/selection' &&
         (event.data as { provider?: string } | null)?.provider !== state.firstTurnOptions.provider))
   )
     state = { ...state, firstTurnOptions: undefined, preselectionRevision: event.seq + 1 }
   if (
     state.unsentModelSwitch !== undefined &&
-    ['turn/start', 'agent/inbox/spliced', 'user/message', 'request/header', 'working-directory/change'].includes(
+    ['turn/start', 'agent/inbox/spliced', 'user/message', 'request/header', 'workspace-root/change'].includes(
       event.type,
     )
   )
@@ -112,6 +114,8 @@ export function applySessionFact(previous: SessionFacts, event: SessionEventLike
     if (state.soleRequestProvider !== provider)
       state = { ...state, soleRequestProvider: state.soleRequestProvider === null ? provider : '' }
   }
+  if (event.type === 'model/selection' && previous.inheritedRemaining === 0)
+    state = { ...state, lastModelSelectionSeq: event.seq }
   if (event.type === 'turn/start')
     return { ...state, turnOpen: true, turnSeen: true, priorSemanticHistory: state.hasSemanticHistory }
   if (event.type === 'turn/end') {

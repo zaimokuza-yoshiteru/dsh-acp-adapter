@@ -323,3 +323,25 @@ describe('Agent account reads', () => {
     },
   )
 })
+
+it('keeps Codex seat allowance separate from metered windows and credits, including zero remaining', () => {
+  const account = { account: { type: 'chatgpt', planType: 'team' } }
+  const seat = { remainingPercent: 63, resetsAt: 1800000000 }
+  const read = (rateLimits: object, metered: object = {}) =>
+    codexFields(account, { rateLimits, rateLimitsByLimitId: { codex: metered } })
+  expect(read({}, { individualLimit: seat }).windows).toEqual([
+    { key: 'individualLimit', scope: 'seat', minutes: null, remainingPercent: 63, resetsAt: 1800000000000 },
+  ])
+  expect(
+    read({
+      individualLimit: { ...seat, remainingPercent: 0 },
+      primary: { usedPercent: 30 },
+      credits: { hasCredits: true, balance: '5' },
+    }),
+  ).toMatchObject({
+    plan: 'team',
+    credits: '5',
+    windows: [{ remainingPercent: 70 }, { scope: 'seat', remainingPercent: 0 }],
+  })
+  expect(read({ individualLimit: { remainingPercent: 101 } }).windows).toEqual([])
+})

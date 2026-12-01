@@ -1,6 +1,6 @@
 /** Navigation through DSH's Session ownership and native resource presentation. */
-import type { SessionCreateError, ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
-import type { ISidebarRight } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
+import type { SessionCreateError, ISessions, SessionRetainInfo } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { ISidebarRight, PaneId } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry/remote'
@@ -11,11 +11,15 @@ import type { TypertClientRemote } from '@deepseek-ai/dsh-typert-protocol'
 import type { CrossBackendLocation } from '../data/cross-backend-controller.ts'
 import type { SubagentAddress } from '@deepseek-ai/dsh-subagent/client'
 
-export function isMainSession(sessions: ISessions, sessionId: SessionId): boolean {
-  return (sessions.retainInfo(sessionId).getSnapshot().retainedBy.mainView ?? 0) > 0
+export function retainsConversation(info: SessionRetainInfo | null | undefined): boolean {
+  return (info?.retainedBy.mainView ?? 0) > 0 || (info?.retainedFacets?.conversation ?? 0) > 0
 }
 
-// RC.3 can load the contributing client and the Host service in different bundles.
+export function isConversationRetained(sessions: ISessions, sessionId: SessionId): boolean {
+  return retainsConversation(sessions.retainInfo(sessionId).getSnapshot())
+}
+
+// DSH can load the contributing client and the Host service in different bundles.
 export function sessionCreateFailure(error: unknown): SessionCreateError['rpcError'] | undefined {
   if (error instanceof Error && error.name === 'SessionCreateError') return (error as SessionCreateError).rpcError
   return undefined
@@ -52,11 +56,16 @@ export function withDefaultPreset({ agentPreset: _preset, ...location }: CrossBa
   return location
 }
 
-export function openIndependentChild(ctx: Context, child: SessionId): void {
+export function openIndependentChild(ctx: Context, child: SessionId, paneId?: PaneId): void {
   const access = ctx.get('remoteAccess') as unknown as ClientRemoteAccess | undefined
   if (access?.source('session', child, 'session/follow').getSnapshot() !== true)
     throw new Error('Session history is unavailable.')
-  ctx.uiWorkspace.openSession(child)
+  if (paneId !== undefined) {
+    ctx.sidebarRight.openResource(`dsh-resource://subagentchat/session/${encodeURIComponent(child)}`, {
+      kind: 'subagentchat',
+      paneId,
+    })
+  } else ctx.uiWorkspace.openSession(child)
 }
 
 /** The Host may retain a ready client list after a failed pull. An absent row
@@ -173,7 +182,7 @@ export function nextIndependentAction(outcome: IndependentSessionOutcome | 'busy
 export function independentSessionNavigation(
   sessions: Pick<ISessions, 'create'>,
   locate: (source: SessionId) => CrossBackendLocation | undefined,
-  open: (child: SessionId) => void,
+  open: (child: SessionId, source: SessionId) => void,
   reconcile: (child: SessionId, location: CrossBackendLocation) => Promise<'missing' | 'created' | 'ungrouped'>,
   unavailable?: (preset: string) => Promise<boolean>,
   repairDefault?: (repair: DefaultPresetRepair, child: SessionId, current: () => boolean) => Promise<SessionId>,
@@ -259,11 +268,11 @@ export function independentSessionNavigation(
         }
       }
       if (!current()) return 'idle'
-      // RC.3 has no remote attachment repair. Reissuing create for an ungrouped
+      // The workspace create protocol has no attachment repair. Reissuing create for an ungrouped
       // child in the original workspace would silently mint a second Session.
       if (destination.phase === 'ungrouped' && action !== 'open-existing') return 'ungrouped'
       try {
-        open(destination.child)
+        open(destination.child, source)
       } catch {
         return destination.phase === 'ungrouped' ? 'ungrouped-open-failed' : 'open-failed'
       }

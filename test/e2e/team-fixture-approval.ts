@@ -36,7 +36,7 @@ export function installTeamFixtureApprovals(
       if (
         request.signal?.aborted ||
         host.ctx.agents.get(agent.id) !== agent ||
-        agent.options.provider !== 'acp-devin' ||
+        agent.model.current()?.provider !== 'acp-devin' ||
         !/^team-\d+$/.test(request.callId ?? '')
       )
         return next()
@@ -46,7 +46,7 @@ export function installTeamFixtureApprovals(
           if (options.initialPrompt === undefined) return next()
           const matches = treeRoots(host.ctx).filter(
             (candidate) =>
-              candidate.options.provider === 'acp-devin' &&
+              candidate.model.current()?.provider === 'acp-devin' &&
               candidate.session
                 .snapshotEvents()
                 .some(

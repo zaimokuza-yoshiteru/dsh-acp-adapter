@@ -6,7 +6,7 @@ import type {
   ChatNodeOwnerProps,
   ChatConversationViewNode,
 } from '@deepseek-ai/dsh-client-ui-chat/client'
-import type { StoredEntry } from '@deepseek-ai/dsh-client-ui-slots'
+import type { StoredEntry } from '@deepseek-ai/dsh-client-ui-slots/client'
 
 type NativeOwner = ChatNodeOwnerProps &
   Pick<ChatNodeViewProps, 'useDisclosure' | 'useGroupAction'> & {
@@ -17,8 +17,19 @@ export type NativeToolOwner = NativeOwner & { node: ChatNodeViewProps<'tool-call
  * so native copy controls and persisted results retain their exact payload. */
 export const NativeTerminalOutputNotice = createContext<string | undefined>(undefined)
 export function nativeOwner(props: NativeOwner): NativeOwner {
-  const { useDisclosure, useGroupAction, groupPart, cwd, openFile, inspectCall, forkAt, loadImage, turnProcess, node } =
-    props
+  const {
+    useDisclosure,
+    useGroupAction,
+    groupPart,
+    cwd,
+    openFile,
+    inspectCall,
+    inspectRequest,
+    forkAt,
+    loadImage,
+    turnProcess,
+    node,
+  } = props
   return {
     useDisclosure,
     useGroupAction,
@@ -26,13 +37,14 @@ export function nativeOwner(props: NativeOwner): NativeOwner {
     cwd,
     openFile,
     inspectCall,
+    inspectRequest,
     forkAt,
     loadImage,
     turnProcess,
     node,
   }
 }
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotFactoryMap {
     'acp.native-tool': { scope: 'session'; props: NativeToolOwner }
   }
@@ -96,6 +108,44 @@ export function observeNativeSlotAnchors(document: Document, aliases: ReadonlyMa
       observer.disconnect()
     },
   }
+}
+
+/** Shadow a native entry through the public slot API, preserving its full tree. */
+export function composeNativeSlot(
+  ctx: Context,
+  name: string,
+  select: (entry: StoredEntry) => boolean,
+  wrap: (Native: ComponentType<EntryProps>, props: EntryProps) => ReactNode,
+  registration?: (entry: StoredEntry) => Record<string, unknown>,
+  registrant = 'acp-chat-normalization',
+): void {
+  ctx.slots.inject(name as never, () => {
+    let current: StoredEntry | undefined
+    let release: (() => void) | undefined
+    const sync = (): void => {
+      const next = ctx.slots.entries(name as never).find((entry) => entry.registrant !== registrant && select(entry))
+      if (next === current) return
+      const oldRelease = release
+      release = undefined
+      current = next
+      oldRelease?.()
+      if (next !== undefined)
+        release = mountNativeEntry(ctx, next, name, {
+          registration: {
+            priority: (next.options.priority ?? 0) - 1,
+            registrant,
+            ...registration?.(next),
+          },
+          wrap,
+        })
+    }
+    const unsubscribe = ctx.slots.subscribe(name as never, sync)
+    sync()
+    return () => {
+      unsubscribe()
+      release?.()
+    }
+  })
 }
 
 /** Compose a registered native component with its complete injection and child tree. */

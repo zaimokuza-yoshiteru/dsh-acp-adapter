@@ -1,6 +1,6 @@
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { ConversationSessionHeaderInjected, ViewTab } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type { StoredEntry } from '@deepseek-ai/dsh-client-ui-slots'
+import type { StoredEntry } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { AcpAuditViewVisibility } from './audit-view-visibility.ts'
 
 /** This public child declaration has exactly one owner. A replacement that

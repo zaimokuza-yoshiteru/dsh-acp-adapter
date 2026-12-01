@@ -14,7 +14,7 @@ export function fakeToolBatch(execute: (input: ToolExecutionInput) => Promise<Fa
         arguments: JSON.parse(call.arguments),
         signal: input.signal,
         ...(input.agent === undefined ? {} : { agent: input.agent }),
-        ...(input.toolSet === undefined ? {} : { toolSet: input.toolSet }),
+        ...(input.toolStep === undefined ? {} : { toolStep: input.toolStep }),
       })
       results.push({
         callId: call.id,
