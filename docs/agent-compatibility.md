@@ -30,7 +30,7 @@ CodeBuddy 确认取消后，下一条消息会重新加载原会话。这适用�
 
 ## 不移动的共享 owner
 
-可选 AI 审批的后端位于 `src/host/approval-review/`。Devin 管理自己的进程池，OpenCode 管理独立文本生成进程。两者复用相同的判断与隔离接口，只有共享审批流程可以在审计写入成功后回复一次性允许。
+可选 AI 审批的后端位于 `src/host/approval-review/`。Devin 管理自己的进程池，OpenCode 管理独立文本生成进程。两者复用相同的判断与隔离接口，共享审批流程在审计写入成功后使用原请求提供的单次允许或拒绝选项。
 
 进程所有权、超时取消、会话连续性、fork/recovery、pending settlement、DSH 工具目录代次、审批目标和持久化边界继续由现有 runtime/host/persistence owner 管理。Agent 模块不能直接注册 DSH 工具、改变审批策略、提交存储、重写历史绑定或持有 Host 服务。
 
