@@ -43,7 +43,7 @@ it('unloads and remounts ACP through the native plugin manager without restartin
     }
     let settled = host.whenTurnSettled()
     await send('E2E_MESSAGE')
-    await settled
+    let previousSessionId = await settled
     const controls = page.getByRole('button', { name: /^Session ·/ })
     await controls.waitFor()
     const manager = host.ctx.pluginManager
@@ -58,25 +58,18 @@ it('unloads and remounts ACP through the native plugin manager without restartin
       expect(await manager.setPluginEnabled(entry.entryId, false)).toMatchObject({ application: 'applied' })
       await vi.waitFor(() => expect(routed()).toBe(false))
       await controls.waitFor({ state: 'hidden' })
-      if (active) await settled
+      if (active) expect(await settled).toBe(previousSessionId)
       expect(await manager.setPluginEnabled(entry.entryId, true)).toMatchObject({ application: 'applied' })
       await vi.waitFor(() => expect(routed()).toBe(true))
-      const previousSessionId = await page
-        .locator('[data-conversation-session]')
-        .last()
-        .getAttribute('data-conversation-session')
-      await page.getByRole('button', { name: 'New session', exact: true }).last().click()
-      await expect
-        .poll(async () => {
-          const id = await page.locator('[data-conversation-session]').last().getAttribute('data-conversation-session')
-          return id !== null && id.length > 0 && id !== previousSessionId
-        })
-        .toBe(true)
-      const sessionId = await page
-        .locator('[data-conversation-session]')
-        .last()
-        .getAttribute('data-conversation-session')
-      if (sessionId === null || sessionId.length === 0) throw new Error('New conversation has no session ID')
+      const [creation] = await Promise.all([
+        page.waitForResponse('**/api/session/create'),
+        page.getByRole('button', { name: 'New session', exact: true }).filter({ hasText: 'New Session' }).click(),
+      ])
+      const created = (await creation.json()) as { result: { ok: boolean; value: { sessionId: string } } }
+      expect(created).toMatchObject({ result: { ok: true, value: { sessionId: expect.any(String) } } })
+      const sessionId = created.result.value.sessionId
+      expect(sessionId).not.toBe(previousSessionId)
+      expect(sessionId.length).toBeGreaterThan(0)
       const conversation = page.locator(`[data-conversation-session="${sessionId}"]`)
       const composer = conversation.locator('[data-composer-input][contenteditable="true"]')
       await composer.waitFor({ state: 'visible' })
@@ -90,9 +83,8 @@ it('unloads and remounts ACP through the native plugin manager without restartin
       expect(snapshot.freshness).toBe('live')
       const remountedControls = conversation.getByRole('button', { name: /^Session ·/ })
       await remountedControls.waitFor()
-      await expect
-        .poll(() => page.locator('[data-conversation-session]').last().getAttribute('data-conversation-session'))
-        .toBe(sessionId)
+      await page.locator(`[data-row-key="session:${sessionId}"][aria-selected="true"]`).waitFor()
+      previousSessionId = sessionId
     }
     expect(errors).toEqual([])
   } finally {
