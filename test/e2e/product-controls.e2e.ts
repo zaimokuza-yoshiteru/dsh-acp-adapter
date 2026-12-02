@@ -81,6 +81,9 @@ it('refreshes member controls during a running lead, retries metadata failures a
     await writeComposerDraft(page, page.locator('[data-composer-input]').first(), 'E2E_MESSAGE')
     await page.getByRole('button', { name: 'Send message', exact: true }).click()
     const lead = required(host.ctx.agents.get(await initialTurn))
+    const leadControl = page.locator(
+      `[data-conversation-session="${lead.id}"] [data-composer-card] [data-acp-agent-menu-trigger]`,
+    )
     await expect.poll(() => page.locator('[data-acp-team-management]').count()).toBe(0)
     // An empty team contributes no visible section to the native panel.
     const plugins = await host.ctx.pluginManager.listPlugins()
@@ -91,10 +94,7 @@ it('refreshes member controls during a running lead, retries metadata failures a
     })
     await page.reload()
     await page.locator('[data-composer-input]').first().waitFor()
-    await page
-      .getByRole('button', { name: /^(?:Session|会话) ·/ })
-      .first()
-      .waitFor()
+    await leadControl.waitFor()
     const emptyCatalog = await openNativeMembers(page)
     expect(await emptyCatalog.locator('[data-subagents-section]').count()).toBe(0)
     expect(await emptyCatalog.locator('[data-acp-team-management]').count()).toBe(0)
@@ -107,7 +107,7 @@ it('refreshes member controls during a running lead, retries metadata failures a
     })
     await page.reload()
     await page.locator('[data-composer-input]').first().waitFor()
-    await expect.poll(() => page.getByRole('button', { name: /^(?:Session|会话) ·/ }).count()).toBe(0)
+    await expect.poll(() => leadControl.count()).toBe(0)
     await expect.poll(() => styles.count()).toBe(0)
     expect(await host.ctx.pluginManager.setPluginEnabled(adapterEntry.entryId, true)).toMatchObject({
       application: 'applied',
@@ -118,10 +118,7 @@ it('refreshes member controls during a running lead, retries metadata failures a
     await vi.waitFor(() => expect(host.ctx.llm.listProviders().some((item) => item.id === 'acp-devin')).toBe(true))
     await page.reload()
     await page.locator('[data-composer-input]').first().waitFor()
-    await page
-      .getByRole('button', { name: /^(?:Session|会话) ·/ })
-      .first()
-      .waitFor()
+    await leadControl.waitFor()
     await expect
       .poll(() => styles.evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-path')).sort()))
       .toEqual(activeStyles)

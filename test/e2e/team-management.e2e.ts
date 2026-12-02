@@ -674,12 +674,15 @@ it(
         await send('Check native controls')
         await page.getByText('E2E_NATIVE_MODE_ONLY', { exact: true }).waitFor()
         expect(await panel.count()).toBe(0)
-        expect(await page.getByRole('button', { name: /^(?:Session|会话) ·/ }).count()).toBe(0)
-        expect(
-          host.ctx.agentTeams.isEnabled(
-            required(host.ctx.agents.list().find((agent) => agent.model.current()?.provider === 'native-mode-control')),
-          ),
-        ).toBe(true)
+        const nativeLead = required(
+          host.ctx.agents.list().find((agent) => agent.model.current()?.provider === 'native-mode-control'),
+        )
+        const nativeComposer = page.locator(
+          `[data-conversation-session="${nativeLead.id}"] [data-composer-card]:visible`,
+        )
+        await nativeComposer.waitFor()
+        expect(await nativeComposer.locator('[data-acp-agent-menu-trigger]').count()).toBe(0)
+        expect(host.ctx.agentTeams.isEnabled(nativeLead)).toBe(true)
         expect(await page.locator('[data-acp-team-management]').count()).toBe(0)
       }
       if (retain) {
