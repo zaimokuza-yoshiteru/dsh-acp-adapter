@@ -1,7 +1,7 @@
 import { PassThrough } from 'node:stream'
 import { lstat } from 'node:fs/promises'
 import { request } from 'node:http'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { AcpAgentConfig } from '../../../src/contract/agent-config.ts'
 import { accountUsageProvider } from '../../../src/contract/account-usage.ts'
 import { codexFields, devinPlan } from '../../../src/remote/account/fields.ts'
@@ -36,6 +36,42 @@ function pipes(output = new PassThrough(), stdin = new PassThrough()) {
     waitForExit: vi.fn(async () => true),
     terminate: vi.fn(),
   }
+}
+
+function agyReader() {
+  let started = Promise.withResolvers<AcpAccountTerminalSpec>()
+  const terminal = { output: new PassThrough(), done: new Promise<never>(() => {}), terminate: vi.fn(async () => {}) }
+  const reader = service(new Map([['agy', agy]]), {
+    resolveExecutable: async (cmd) => cmd,
+    spawnTerminal: async (spec) => {
+      started.resolve(spec)
+      return terminal
+    },
+  })
+  onTestFinished(() => reader.close())
+  const open = async () => {
+    started = Promise.withResolvers<AcpAccountTerminalSpec>()
+    const reading = reader.read('agy', true)
+    const spec = await Promise.race([
+      started.promise,
+      reading.then((result) => {
+        throw new Error('Terminal allocation failed: ' + result.status)
+      }),
+    ])
+    const socketPath = JSON.parse(spec.argv[5]!).statusLine.command.match(/--unix-socket (\S+) /)?.[1]
+    expect(socketPath).toBe(spec.cwd + '/status.sock')
+    const report = (data: object) =>
+      new Promise<void>((resolve, reject) => {
+        const req = request({ socketPath, path: '/', method: 'POST' }, (res) => {
+          res.resume()
+          res.on('end', resolve)
+        })
+        req.on('error', reject)
+        req.end(JSON.stringify(data))
+      })
+    return { reading, spec, report }
+  }
+  return { reader, terminal, open }
 }
 
 describe('Agent account reads', () => {
@@ -263,27 +299,9 @@ describe('Agent account reads', () => {
   it.skipIf(process.platform === 'win32')(
     'only allocates an agy terminal on demand, merges initialization stages and removes its private socket',
     async () => {
-      const started = Promise.withResolvers<AcpAccountTerminalSpec>()
-      const terminal = {
-        output: new PassThrough(),
-        done: new Promise<never>(() => {}),
-        terminate: vi.fn(async () => {}),
-      }
-      const reader = service(new Map([['agy', agy]]), {
-        resolveExecutable: async (cmd) => cmd,
-        spawnTerminal: async (spec) => {
-          started.resolve(spec)
-          return terminal
-        },
-      })
+      const { reader, terminal, open } = agyReader()
       expect(await reader.read('agy', false)).toMatchObject({ status: 'available', checkedAt: null })
-      const reading = reader.read('agy', true)
-      const spec = await Promise.race([
-        started.promise,
-        reading.then((result) => {
-          throw new Error('Terminal allocation failed: ' + result.status)
-        }),
-      ])
+      const { reading, spec, report } = await open()
       expect(spec.argv.slice(0, 5)).toEqual([
         '/usr/bin/sandbox-exec',
         '-p',
@@ -292,18 +310,7 @@ describe('Agent account reads', () => {
         '--settings',
       ])
       expect(spec.env).toMatchObject({ BROWSER: '/usr/bin/false' })
-      const socketPath = JSON.parse(spec.argv[5]!).statusLine.command.match(/--unix-socket (\S+) /)?.[1]
-      expect(socketPath).toBe(spec.cwd + '/status.sock')
       expect((await lstat(spec.cwd)).mode & 0o777).toBe(0o700)
-      const report = (data: object) =>
-        new Promise<void>((resolve, reject) => {
-          const req = request({ socketPath, path: '/', method: 'POST' }, (res) => {
-            res.resume()
-            res.on('end', resolve)
-          })
-          req.on('error', reject)
-          req.end(JSON.stringify(data))
-        })
       await report({ email: 'private', plan_tier: null, quota: {} })
       await report({
         email: 'private',
@@ -318,6 +325,52 @@ describe('Agent account reads', () => {
         credits: null,
         windows: [{ key: 'weekly', remainingPercent: 50, minutes: null, resetsAt: Date.parse('2026-11-28T00:00:00Z') }],
       })
+      expect(terminal.terminate).toHaveBeenCalledOnce()
+      await expect(lstat(spec.cwd)).rejects.toMatchObject({ code: 'ENOENT' })
+    },
+  )
+  it.skipIf(process.platform === 'win32')(
+    'waits for quota when the plan arrives first, then returns fresh quota without reusing the old plan',
+    async () => {
+      const { open, terminal } = agyReader()
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        const first = await open()
+        await first.report({ plan_tier: 'Pro' })
+        await vi.advanceTimersByTimeAsync(2_000)
+        expect(terminal.terminate).not.toHaveBeenCalled()
+        await first.report({ quota: { weekly: { remaining_fraction: 1 } } })
+        expect(await first.reading).toMatchObject({
+          status: 'ready',
+          plan: 'Pro',
+          windows: [{ remainingPercent: 100 }],
+        })
+        const next = await open()
+        await next.report({ quota: { weekly: { remaining_fraction: 0.8 } } })
+        // Repeated status paints can continue after quota is ready.
+        for (let i = 0; i < 3; i++) {
+          await vi.advanceTimersByTimeAsync(100)
+          await next.report({ quota: { weekly: { remaining_fraction: 0.79 } } })
+        }
+        expect(terminal.terminate).toHaveBeenCalledTimes(1)
+        await vi.advanceTimersByTimeAsync(200)
+        expect(await next.reading).toMatchObject({ status: 'ready', plan: null, windows: [{ remainingPercent: 79 }] })
+        expect(terminal.terminate).toHaveBeenCalledTimes(2)
+        await expect(lstat(next.spec.cwd)).rejects.toMatchObject({ code: 'ENOENT' })
+      } finally {
+        vi.useRealTimers()
+      }
+    },
+  )
+
+  it.skipIf(process.platform === 'win32')(
+    'withdraws partial agy quota if its owner closes during the wait',
+    async () => {
+      const { reader, terminal, open } = agyReader()
+      const { spec, reading, report } = await open()
+      await report({ quota: { weekly: { remaining_fraction: 1 } } })
+      await reader.close()
+      expect(await reading).toMatchObject({ status: 'unsupported', windows: [] })
       expect(terminal.terminate).toHaveBeenCalledOnce()
       await expect(lstat(spec.cwd)).rejects.toMatchObject({ code: 'ENOENT' })
     },

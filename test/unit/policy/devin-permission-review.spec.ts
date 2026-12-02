@@ -172,7 +172,7 @@ it.each([
     expect.objectContaining({
       selectedOptionId: 'deny-original-id',
       text: expect.stringContaining(reason),
-      reviewExplanation: expect.stringContaining(alternative),
+      reviewDecline: expect.objectContaining({ reason, alternative, requestId: f.records.at(-1)!.data.requestId }),
     }),
   )
 })

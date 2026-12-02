@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-/** Identifies one claimed input whose dedicated-preset model check stopped before request admission. */
+/** Identifies one claimed input stopped by a model or first-turn option check before ACP dispatch. */
 export const unsentModelSwitchRecord = 'plugin:dsh-acp-adapter/unsent-model-switch'
 export const unsentModelSwitchSchema = z.object({
   turn: z.number().int().positive(),

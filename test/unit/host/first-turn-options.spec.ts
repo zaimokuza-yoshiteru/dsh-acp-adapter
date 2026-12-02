@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { snapshotJsonValue } from '@deepseek-ai/dsh-util-values'
 import { confirmFirstTurnOptions, offersFirstTurnOption } from '../../../src/host/composition/first-turn-options.ts'
 import { applySessionFact, initialSessionFacts } from '../../../src/domain/session/session-facts.ts'
 import { firstTurnOptionsRecord, type FirstTurnOptions } from '../../../src/domain/session/first-turn-options.ts'
@@ -57,12 +58,13 @@ describe('first Agent settings', () => {
     expect(
       applySessionFact(blank, { type: 'working-directory/change', seq: 1, data: { cwd: '/old' } }).firstTurnOptions,
     ).toEqual(intent)
-    expect(
-      applySessionFact(blank, { type: 'workspace-root/change', seq: 1, data: { cwd: '/new' } }).firstTurnOptions,
-    ).toBeUndefined()
-    expect(
-      applySessionFact(blank, { type: 'model/selection', seq: 1, data: { provider: 'acp-other', model: 'a' } })
-        .firstTurnOptions,
-    ).toBeUndefined()
+    for (const change of [
+      { type: 'workspace-root/change', seq: 1, data: { cwd: '/new' } },
+      { type: 'model/selection', seq: 1, data: { provider: 'acp-other', model: 'a' } },
+    ]) {
+      const cleared = applySessionFact(blank, change)
+      expect(cleared).not.toHaveProperty('firstTurnOptions')
+      expect(snapshotJsonValue(cleared)).toEqual(cleared)
+    }
   })
 })

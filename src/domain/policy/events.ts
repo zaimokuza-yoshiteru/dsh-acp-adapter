@@ -111,7 +111,7 @@ export interface AcpDegradationAuditData {
 /** Legacy approval outcome retained only to decode older permission audit rows. */
 export type AcpApprovalOutcome = 'allowed-once' | 'rejected' | 'cancelled' | 'unavailable'
 
-const RAW_INPUT_SUMMARY_VERSION = 4
+const RAW_INPUT_SUMMARY_VERSION = 5
 
 /**
  * The tool-call snapshot persisted in the `asked` phase: id/title/kind/
@@ -252,12 +252,23 @@ export function summarizeRawInputForAudit(rawInput: unknown): { summary: string;
   return { summary: rawInputAuditSummary(rawInput), hash }
 }
 
-/** Old snapshots may contain a full input or a clipped JSON prefix. Keep their original IDs and digests. */
+/** Redact a display field without altering a stored row's request, tool or option identity. */
+function redactStoredField(value: unknown, key: string): unknown {
+  if (!isPlainObjectValue(value) || typeof value[key] !== 'string') return value
+  return { ...value, [key]: redactSecretText(value[key]) }
+}
+
+/** Old snapshots may contain a full input, a clipped JSON prefix or credentials in a display label. */
 export function redactLegacyPermissionInput(payload: Record<string, unknown>): Record<string, unknown> {
+  if (payload.phase === 'ai-review-result')
+    return {
+      ...payload,
+      ...(typeof payload.reason === 'string' && { reason: redactSecretText(payload.reason) }),
+      ...(typeof payload.alternative === 'string' && { alternative: redactSecretText(payload.alternative) }),
+    }
   if (payload.phase !== 'asked' || !isPlainObjectValue(payload.toolCall)) return payload
   const { rawInput, rawInputSummary, rawInputSummaryVersion, ...snapshot } = payload.toolCall
-  if (rawInput === undefined && (rawInputSummary === undefined || rawInputSummaryVersion === RAW_INPUT_SUMMARY_VERSION))
-    return payload
+  if (rawInput === undefined && rawInputSummaryVersion === RAW_INPUT_SUMMARY_VERSION) return payload
 
   let summary: string | undefined
   if (rawInput !== undefined) summary = rawInputAuditSummary(rawInput)
@@ -268,7 +279,20 @@ export function redactLegacyPermissionInput(payload: Record<string, unknown>): R
       // A truncated or unreadable legacy summary cannot be safely redacted field by field.
     }
   }
-  return { ...payload, toolCall: { ...snapshot, ...(summary === undefined ? {} : { rawInputSummary: summary }) } }
+  return {
+    ...payload,
+    toolCall: {
+      ...snapshot,
+      ...(typeof snapshot.title === 'string' && { title: redactSecretText(snapshot.title) }),
+      ...(Array.isArray(snapshot.locations) && {
+        locations: snapshot.locations.map((location) => redactStoredField(location, 'path')),
+      }),
+      ...(summary === undefined ? {} : { rawInputSummary: summary }),
+    },
+    ...(Array.isArray(payload.options) && {
+      options: payload.options.map((option) => redactStoredField(option, 'name')),
+    }),
+  }
 }
 
 /** The operation fields shared by the review prompt and its audit fingerprint. */

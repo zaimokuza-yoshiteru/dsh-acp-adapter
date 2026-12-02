@@ -6,6 +6,8 @@ import type { SubprocessSeam } from '../../runtime/process/subprocess.ts'
 import { readHookJson } from '../../runtime/process/agy-hook-wire.ts'
 import { agyFields, type AccountFields } from './fields.ts'
 
+const PLAN_AFTER_QUOTA_MS = 400
+
 // agy normally opens the system browser if its saved login expires. Keep local keychain
 // access, but prevent this private terminal and its children from launching GUI sign-in on macOS.
 export const MACOS_ACCOUNT_SANDBOX = `(version 1)
@@ -29,6 +31,7 @@ export async function readAntigravityAccount(
   const socket = join(root, 'status.sock')
   let latest: AccountFields = { plan: null, credits: null, windows: [] }
   const ready = Promise.withResolvers<void>()
+  let planWait: NodeJS.Timeout | undefined
   const server = createServer(async (req, res) => {
     if (req.method !== 'POST' || req.url !== '/') {
       res.writeHead(404).end()
@@ -43,7 +46,11 @@ export async function readAntigravityAccount(
         windows: fields.windows.length ? fields.windows : latest.windows,
       }
       res.end()
-      if (latest.plan && latest.windows.length) ready.resolve()
+      if (latest.windows.length) {
+        if (latest.plan) ready.resolve()
+        // Some CLI versions only report quota. Repeated status paints must not postpone the result.
+        else planWait ??= setTimeout(ready.resolve, PLAN_AFTER_QUOTA_MS)
+      }
     } catch {
       res.writeHead(400).end()
     }
@@ -94,6 +101,7 @@ export async function readAntigravityAccount(
         server.closeAllConnections()
         await closed
       }
+      clearTimeout(planWait)
       await rm(root, { recursive: true, force: true })
     }
   }

@@ -59,6 +59,12 @@ export function primaryAgentControlGroup(groups: readonly AgentControlGroup[]): 
   )
 }
 
+/** Expanded composer settings keep a usable main menu even for Agents with only custom config. */
+export function expandedAgentControlGroups(groups: readonly AgentControlGroup[], primary?: AgentControlGroup) {
+  const secondary = groups.filter((group) => group.id !== primary?.id && group.choices.length > 0)
+  return primary ? secondary.slice(0, 2) : secondary.length > 1 ? secondary.slice(0, 1) : []
+}
+
 /** Recovery can restore only a previously delivered model which this Agent still offers. */
 export function lastSuccessfulModelChoice(snapshot: AcpAgentSessionSnapshotView) {
   const model = snapshot.managedModel

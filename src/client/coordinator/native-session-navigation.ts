@@ -34,6 +34,12 @@ export async function sourcePresetUnavailable(ctx: Context, preset: string): Pro
   return row === undefined || row.broken !== undefined
 }
 
+export async function readDefaultAgentPreset(ctx: Context): Promise<string | undefined> {
+  const registry = ctx.get('remote.agentPresets') as TypertClientRemote['agentPresets'] | undefined
+  const roster = await registry?.list?.().catch(() => undefined)
+  return roster?.ok ? roster.value.presets.find((preset) => preset.isDefault)?.id : undefined
+}
+
 export function createIndependentChild(
   sessions: Pick<ISessions, 'create'>,
   sessionId: SessionId,
@@ -146,9 +152,7 @@ export class DefaultPresetRepair {
         return child
       throw new Error('Default mode activation has not been confirmed')
     }
-    const registry = ctx.get('remote.agentPresets') as TypertClientRemote['agentPresets'] | undefined
-    const roster = await registry?.list?.().catch(() => undefined)
-    this.expected = roster?.ok ? roster.value.presets.find((preset) => preset.isDefault)?.id : undefined
+    this.expected = await readDefaultAgentPreset(ctx)
     if (!current()) throw new Error('Session creation was interrupted')
     this.attempted = true
     try {

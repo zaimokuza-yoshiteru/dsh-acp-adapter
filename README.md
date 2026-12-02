@@ -60,15 +60,15 @@ npx @deepseek-ai/dsh@0.2.3-alpha.3 plugin --profile web add @zaimokuza/dsh-acp-a
 | Codex                                                      | `codex-acp`        | `codex login`        |
 | Qwen Code                                                  | `qwen --acp`       | `qwen`               |
 
-点击模型选择器旁的「套餐」会刷新当前 Agent 的账户信息。气泡在编辑消息时保持打开，再点「套餐」或关闭按钮即可收起。Codex 分别显示套餐、可用点数和 CLI 提供的各周期剩余额度，Devin 显示套餐，macOS 上的 Antigravity 支持按需查询套餐与配额。插件详情也有相同入口。CodeBuddy（含 WorkBuddy）、Claude、Qwen、OpenCode 和 GitHub Copilot 提供官方用量指南。
+点击模型选择器旁的仪表图标可刷新当前 Agent 的账户信息。编辑消息时可以保持面板打开，再点图标或关闭按钮即可收起。Codex 分别显示套餐、点数和各周期剩余额度，Devin 显示套餐，macOS 上的 Antigravity 显示配额，并在 CLI 提供时显示套餐名称。插件详情也有相同入口。CodeBuddy（含 WorkBuddy）、Claude、Qwen、OpenCode 和 GitHub Copilot 提供官方用量指南。
 
 ## 选择模式
 
-标准模式可直接使用 ACP Agent。需要通过对话创建插件时，选择**创造模式**。PTC 模式使用 Node 运行 TypeScript。
+在 DSH 的标准、创造、PTC 或极简模式中，从模型菜单选择 ACP Agent 即可开始对话。需要通过对话创建插件时，选择**创造模式**。
 
-如需让 Agent 管理对话上下文，可选择 **ACP** 模式。此模式提供 DSH 工具，不加载 DSH 的插件管理、子代理和压缩工具。
+如果你有旧版专用 ACP 模式的会话，升级后可以继续使用。移入旧记录后如需恢复该模式，可在插件详情中启用「旧 ACP 模式」。DSH 桥接工具的权限可以在输入框的权限菜单中调整。
 
-在 **ACP** 模式的输入框旁选择当前 Agent 提供的工作或权限模式。首条消息可以先选模式，Agent 确认后才会发送。DSH 桥接工具的权限仍可通过 `/permission` 调整。
+Agent 设置菜单只列出当前 Agent 提供的选项。首条消息发送前可以预选已发现的权限或工作模式，Agent 确认后才会收到消息。想把常用选项放在输入框旁，可以在插件详情打开「展开常用 Agent 设置」。
 
 **在会话中切换模型**。在模型菜单里直接选择 CodeBuddy 或 OpenCode 的具体模型。插件会在发送前向 Agent 核对所选模型。同一个 Agent 的主会话可以换模型接着聊。
 
@@ -79,7 +79,7 @@ npx @deepseek-ai/dsh@0.2.3-alpha.3 plugin --profile web add @zaimokuza/dsh-acp-a
 ## 使用会话
 
 - **AI 审批**。在插件详情页选一个模型，可为支持的 Devin 和 OpenCode 会话审查工具请求。首次启用后，安全且符合任务的操作仅允许一次。AI 判定应拒绝时会拒绝本次操作并说明原因，也可以设置为先由你确认。信息不足时仍由你决定。[支持范围](docs/permission-policy.md#ai-审批)
-- **CodeBuddy 安全审查**。会话审计会显示 CodeBuddy 对本会话工具报告的安全结果，包括拦截工具调用、工具结果或沙箱权限请求，以及保护敏感数据。需要逐次确认时，请在专用 ACP 模式选择 CodeBuddy 的 Default。
+- **CodeBuddy 安全审查**。会话审计会显示 CodeBuddy 对本会话工具报告的安全结果，包括拦截工具调用、工具结果或沙箱权限请求，以及保护敏感数据。需要逐次确认时，请使用 CodeBuddy 的 Default 权限模式。
 - **排队与停止**。运行中按 Enter 可将下一条消息加入队列，支持续聊的 Agent 会在同一会话处理。点击停止按钮可取消当前轮次。Agent 负责停止其自带工具，未报告结果的工具会保留为未完成。
 - **成员与任务**。在主会话中可查看子代理进度并处理成员审批。需要共享任务时，打开本会话的 **Agent Teams** 开关。
 

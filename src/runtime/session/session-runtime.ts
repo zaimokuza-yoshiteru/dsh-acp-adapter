@@ -198,7 +198,6 @@ export interface AcpSessionRuntimeOptions {
   readonly onProcessWarn?: (message: string) => void
   /** Best-effort notification when a terminal ACP response is waiting on Host settlement. */
   readonly onHostSettlementChanged?: () => void
-  readonly onApprovalFeedbackChanged?: () => void
   /** Invalidate the session's live capabilities if its negotiated peer disconnects while idle. */
   readonly onPeerDisconnected?: () => void
   /** Reopen a confirmed-cancelled native session before its next bound prompt. */
@@ -275,8 +274,8 @@ export interface AcpPermissionReviewContext {
 
 /** Options for one `prompt()` call. */
 export interface AcpPromptOptions {
-  /** Display evidence from a delivered AI refusal when the peer itself ends this prompt as cancelled. */
-  readonly onRemoteDecline?: (decline: DeliveredReviewDecline) => void
+  /** A locally committed one-time refusal from this prompt, after all permission reply guards. */
+  readonly onReviewDecline?: (decline: DeliveredReviewDecline) => void
   /** Identity changes when the Host admits new steering input in the same ACP prompt. */
   readonly reviewInput?: () => Pick<AcpPermissionReviewContext, 'task'> & {
     model?: () => string | undefined
@@ -551,7 +550,7 @@ export class AcpSessionRuntime {
   private refreshBindingSessionId: string | undefined
   private lastRestoreRefreshedCancelledSessionValue = false
   private promptActive = false
-  private reviewInput: AcpPromptOptions['reviewInput']
+  private activeReview: Pick<AcpPromptOptions, 'reviewInput' | 'onReviewDecline'> | undefined
   /** One map per active prompt. Tool call ids are only meaningful inside this
    * lifetime for permission enrichment and must never leak into another turn. */
   private promptToolSnapshots: Map<string, acp.ToolCallUpdate> | undefined
@@ -599,27 +598,10 @@ export class AcpSessionRuntime {
   get approvalReviewConnection() {
     const connection = this.connection
     if (!this.sessionId || !connection?.isTransportAvailable || this.connectionAbort?.signal.aborted) return undefined
-    const latestDecline = this.policyFeedback.findLast(
-      ({ sessionId, feedback }) =>
-        sessionId === this.sessionId && feedback.reviewExplanation && feedback.isCurrentOwner(),
-    )?.feedback.reviewExplanation
-    return {
-      peer: connection.agentInfo,
-      originVerified: this.verifiedReviewConnection === connection,
-      ...(latestDecline && { latestDecline }),
-    }
+    return { peer: connection.agentInfo, originVerified: this.verifiedReviewConnection === connection }
   }
   private clearPermissionFeedback(): void {
-    const visible = this.policyFeedback.some(({ feedback }) => feedback.reviewExplanation)
     this.policyFeedback.length = 0
-    if (visible) this.notifyApprovalFeedbackChanged()
-  }
-  private notifyApprovalFeedbackChanged(): void {
-    try {
-      this.options.onApprovalFeedbackChanged?.()
-    } catch {
-      // A closed client view must not interrupt the ACP reply or the next prompt.
-    }
   }
   get protocolVersion(): number | undefined {
     return (this.connection ?? this.agentTurnFailure?.turn.connection)?.protocolVersion
@@ -1064,7 +1046,7 @@ export class AcpSessionRuntime {
         adoptedTurn === undefined ? new Map<string, acp.ToolCallUpdate>() : (this.promptToolSnapshots ?? new Map())
       if (adoptedTurn === undefined) this.promptToolSnapshots?.clear()
       this.promptToolSnapshots = promptToolSnapshots
-      this.reviewInput = promptOptions.reviewInput
+      this.activeReview = promptOptions
       this.promptActive = true
       this.promptAbort = promptAbort
       let phaseAbort = new AbortController()
@@ -1261,13 +1243,6 @@ export class AcpSessionRuntime {
         // process connection. Natural completion must cancel an unresolved host
         // question just as Stop does, before another turn can begin.
         const externallyAborted = isAborted(signal)
-        if (!externallyAborted && this.connection === connection && promptResponse?.stopReason === 'cancelled') {
-          const note = this.policyFeedback.findLast(
-            ({ sessionId: id, feedback }) => id === sessionId && feedback.reviewModel && feedback.isCurrentOwner(),
-          )?.feedback
-          if (note?.reviewModel && note.reviewExplanation)
-            promptOptions.onRemoteDecline?.({ model: note.reviewModel, explanation: note.reviewExplanation })
-        }
         if (
           this.connection === connection &&
           (externallyAborted ||
@@ -1347,7 +1322,7 @@ export class AcpSessionRuntime {
         if (this.promptAbort === promptAbort) {
           promptToolSnapshots.clear()
           if (this.promptToolSnapshots === promptToolSnapshots) this.promptToolSnapshots = undefined
-          this.reviewInput = undefined
+          this.activeReview = undefined
           this.promptAbort = undefined
           phaseAbort.abort(new Error('ACP prompt phase ended'))
           if (this.promptPhaseAbort === phaseAbort) this.promptPhaseAbort = undefined
@@ -1470,7 +1445,7 @@ export class AcpSessionRuntime {
     qwenTasks?.beginClose()
     this.promptToolSnapshots?.clear()
     this.promptToolSnapshots = undefined
-    this.reviewInput = undefined
+    this.activeReview = undefined
     connectionAbort?.abort()
 
     // MCP teardown is bounded independently. The subprocess owns a separate
@@ -2332,7 +2307,8 @@ export class AcpSessionRuntime {
       ...params,
       toolCall: permissionToolCall(snapshots, params.toolCall),
     }
-    const input = this.reviewInput?.()
+    const review = this.activeReview
+    const input = review?.reviewInput?.()
     if (input && snapshots && request.toolCall.status !== 'completed' && request.toolCall.status !== 'failed') {
       const previous = snapshots.get(request.toolCall.toolCallId) ?? { toolCallId: request.toolCall.toolCallId }
       snapshots.set(request.toolCall.toolCallId, previous)
@@ -2416,7 +2392,11 @@ export class AcpSessionRuntime {
         agent: this.connection?.agentInfo,
         toolCall: request.toolCall,
         current: () => {
-          if (!this.promptActive || this.promptToolSnapshots !== snapshots || this.reviewInput?.() !== input)
+          if (
+            !this.promptActive ||
+            this.promptToolSnapshots !== snapshots ||
+            this.activeReview?.reviewInput?.() !== input
+          )
             return false
           if (this.connection?.agentInfo?.name === 'OpenCode' && sessionModel !== input.model?.()) return false
           const latest = snapshots?.get(request.toolCall.toolCallId)
@@ -2456,9 +2436,15 @@ export class AcpSessionRuntime {
         (response.outcome.outcome === 'selected' && response.outcome.optionId === denial.selectedOptionId))
     ) {
       // Keep only recent context if an Agent makes many denied calls in one turn.
-      const evicted = this.policyFeedback.length === POLICY_FEEDBACK_MAX ? this.policyFeedback.shift() : undefined
+      if (this.policyFeedback.length === POLICY_FEEDBACK_MAX) this.policyFeedback.shift()
       this.policyFeedback.push({ sessionId: request.sessionId, feedback: denial })
-      if (denial.reviewExplanation || evicted?.feedback.reviewExplanation) this.notifyApprovalFeedbackChanged()
+      if (denial.reviewDecline) {
+        try {
+          review?.onReviewDecline?.(denial.reviewDecline)
+        } catch {
+          // Presentation is additive; a closed view cannot change an audited permission reply.
+        }
+      }
     }
     return response
   }

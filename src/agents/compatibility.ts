@@ -20,7 +20,7 @@ export function executableOverrideEnvFor(runtime: AcpAgentId | undefined): strin
 export function toolDiscoveryInstructions(runtime: string | undefined): string {
   return runtime === 'devin'
     ? devinToolDiscoveryInstructions
-    : 'Use your MCP client’s supported discovery operations for this server to obtain the tool definitions you need. A truncated or partial catalog is not evidence that a tool is unavailable; retrieve the missing definitions before calling it.'
+    : 'Use supported discovery operations to fetch the needed definitions, including entries missing from a truncated catalog.'
 }
 
 export function modelProbeOptions(

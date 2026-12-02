@@ -26,7 +26,7 @@ export interface PermissionRiskReviewer {
 type Outcome =
   | { readonly kind: 'human'; readonly reason: (copy: PermissionCopy) => string }
   | { readonly kind: 'allow'; readonly optionId: string }
-  | { readonly kind: 'deny'; readonly optionId: string; readonly explanation: (copy: PermissionCopy) => string }
+  | { readonly kind: 'deny'; readonly optionId: string; readonly reason: string; readonly alternative?: string }
   | { readonly kind: 'cancel' }
 
 function reviewText(value: string): string {
@@ -135,7 +135,13 @@ export async function reviewPermissionRisk(
     return { kind: 'human', reason: (copy) => copy.reviewScopeUnclear(explanation(copy)) }
   if (result.status === 'not_high' && result.taskScope === 'within_scope')
     return { kind: 'allow', optionId: choice.optionId }
-  if (highRiskAction === 'deny' && reject) return { kind: 'deny', optionId: reject.optionId, explanation }
+  if (highRiskAction === 'deny' && reject)
+    return {
+      kind: 'deny',
+      optionId: reject.optionId,
+      reason: result.reason,
+      ...(result.alternative && { alternative: result.alternative }),
+    }
   return {
     kind: 'human',
     reason: (copy) =>

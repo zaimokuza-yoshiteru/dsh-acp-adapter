@@ -11,7 +11,12 @@ import { required } from './required.ts'
 import { launchAdapterWorld } from './scaffold.ts'
 
 const cases = [
-  { agent: 'antigravity', id: 'antigravity-acp', label: 'Google Antigravity', model: 'gemini-3.8-flash' },
+  {
+    agent: 'antigravity',
+    id: 'antigravity-acp',
+    label: 'Google Antigravity',
+    model: process.env.DSH_E2E_LIVE_ANTIGRAVITY_MODEL,
+  },
   { agent: 'codebuddy', id: 'codebuddy-code', label: 'Codebuddy Code', model: 'hy4flash-free' },
   { agent: 'devin', id: 'devin', label: 'Devin', model: 'swe-2-high' },
 ] as const
@@ -23,6 +28,7 @@ for (const { agent, id, label, model } of cases) {
   it.skipIf(selected !== agent)(
     `adds ${label} from the catalog and completes a real first turn`,
     async () => {
+      if (!model) throw new Error('Select an authorized catalog model with DSH_E2E_LIVE_ANTIGRAVITY_MODEL')
       const host = await launchAdapterWorld()
       let browser: TestBrowser | undefined
       let environment: Awaited<ReturnType<typeof prepareLiveDevinEnvironment>> | undefined
@@ -75,6 +81,10 @@ for (const { agent, id, label, model } of cases) {
         await connectFreshWorkspace(page, host.workspaceCwd)
         const preselect = agent === 'codebuddy' && process.env.DSH_E2E_LIVE_CODEBUDDY_PRESELECT === '1'
         if (preselect) {
+          await host.ctx.settings.update('dsh-acp-adapter', { legacyAcpPreset: true })
+          await expect
+            .poll(async () => (await host.ctx.agentPresets.list()).map(({ id }) => id))
+            .toContain('acp-adapter')
           await page.getByRole('button', { name: 'Standard mode', exact: true }).click()
           await page.getByRole('menuitem', { name: /^ACP\b/ }).click()
           const selector = page.locator('[data-acp-permission-replacement] button').first()

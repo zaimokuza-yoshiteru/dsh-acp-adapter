@@ -186,6 +186,9 @@ describe('host instruction delivery through the native loop and ACP subprocess',
 
   it('sends A once, omits an unchanged A, and delivers the native replacement B', async () => {
     const id = await settledState('initial', 'A')
+    const firstPrompt = JSON.stringify(records('received').find((row) => row.operation === 'session/prompt')?.content)
+    expect(firstPrompt).toContain('The client for this conversation is DeepSeek Harness.')
+    expect(firstPrompt).not.toContain('You are an AI agent powered by DeepSeek Harness.')
     await settledState('repeat', 'A')
     version = 'B'
     await settledState('changed', 'B')

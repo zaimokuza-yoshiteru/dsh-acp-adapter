@@ -85,8 +85,10 @@ export interface AcpNativeApprovalService {
   }): Promise<'allowed-once' | 'rejected' | 'cancelled' | 'unavailable'>
 }
 export interface DeliveredReviewDecline {
-  readonly model: string
-  readonly explanation: string
+  readonly requestId: string
+  readonly toolCallId: string
+  readonly reason: string
+  readonly alternative?: string
 }
 
 /** Ephemeral context for an independently admitted prompt on the same ACP connection. */
@@ -95,8 +97,7 @@ export interface AcpPermissionFeedback {
   readonly isCurrentOwner: () => boolean
   /** An AI refusal must survive all delivery guards before its explanation becomes prompt context. */
   readonly selectedOptionId?: string
-  readonly reviewExplanation?: string
-  readonly reviewModel?: string
+  readonly reviewDecline?: DeliveredReviewDecline
 }
 export interface AcpNativePermissionBridgeDeps {
   readonly onPolicyDenial?: (feedback: AcpPermissionFeedback) => void
@@ -777,11 +778,17 @@ export function createAcpNativePermissionHandler(
           if (!permissionResponseCurrent(response)) return discardPermissionResponse(response)
           if (outcome.kind === 'deny') {
             const tool = safeText(params.toolCall.name ?? params.toolCall.title ?? params.toolCall.kind ?? copy.acpTool)
-            const explanation = outcome.explanation(copy)
+            const explanation = outcome.alternative
+              ? copy.reviewAlternative(outcome.reason, outcome.alternative)
+              : outcome.reason
             deps.onPolicyDenial?.({
               text: copy.reviewDenial(tool, safeText(params.toolCall.toolCallId), explanation),
-              reviewExplanation: explanation,
-              reviewModel: reviewer.model,
+              reviewDecline: {
+                requestId: id,
+                toolCallId: params.toolCall.toolCallId,
+                reason: outcome.reason,
+                ...(outcome.alternative && { alternative: outcome.alternative }),
+              },
               selectedOptionId: outcome.optionId,
               isCurrentOwner: () => deps.getAgent() === agent,
             })

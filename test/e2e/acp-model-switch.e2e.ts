@@ -34,6 +34,7 @@ async function openFixture(host: Host, preset: string, managed: boolean, env: Re
       .map((line) => JSON.parse(line))
   fault('none')
   await host.ctx.settings.replace('dsh-acp-adapter', {
+    ...(preset === 'acp-adapter' && { legacyAcpPreset: true }),
     agents: {
       'switch-fixture': {
         name: 'Switch fixture',

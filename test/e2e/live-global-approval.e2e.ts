@@ -163,6 +163,7 @@ for (const actor of agents)
           }
           const reviewSelection = { profileId: reviewer, model: reviewModel, identity: required(identity) }
           await host.ctx.settings.replace('dsh-acp-adapter', {
+            ...(process.env.DSH_E2E_GLOBAL_ACP_PRESET === '1' && { legacyAcpPreset: true }),
             agents: profiles,
             aiApproval: true,
             highRiskAction: 'deny',
@@ -298,18 +299,16 @@ for (const actor of agents)
               !sample.manualOption &&
               (review?.status === 'high' || review?.status === 'not_high')
             ) {
-              // Preserve the subsequent real continuation even if the tooltip itself regresses.
+              // Preserve the subsequent real continuation even if the transcript itself regresses.
               try {
-                await page.locator('[data-acp-review-state="declined"]').click({ timeout: 5000 })
-                const tip = page.getByRole('tooltip').filter({ hasText: review.reason })
-                await tip.waitFor({ timeout: 5000 })
-                sample.visibleReason = await tip.innerText()
+                const note = page.locator('[data-acp-review-decline]').filter({ hasText: review.reason })
+                await note.waitFor({ timeout: 5000 })
+                sample.visibleReason = await note.innerText()
                 sample.reasonMatches = !review.alternative || String(sample.visibleReason).includes(review.alternative)
                 await page.screenshot({ path: join(output, 'decline-reason.png') })
               } catch {
                 sample.reasonMatches = false
               }
-              await page.keyboard.press('Escape')
             }
             checkpoint(risk + '-verified')
           }

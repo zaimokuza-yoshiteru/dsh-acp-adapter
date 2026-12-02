@@ -295,6 +295,103 @@ describe('createAcpSidecar 基本读写（v2 envelope 契约）', () => {
     }
   })
 
+  it('redacts authenticated URLs on new refusals and on reading older activity and audit rows without rewriting them', async () => {
+    const id = SessionId('url-in-review')
+    const url = 'https://example:private-fixture@example.invalid/@team/a?mail=b@c'
+    const safe = 'https://<redacted>@example.invalid/@team/a?mail=b@c'
+    const detail = (target: string) => JSON.stringify({ alternative: `Read ${target}` })
+    const row = await store.upsertActivity({
+      dshSessionId: id,
+      ownerDshSessionId: id,
+      promptAnchorMessageId: 'first',
+      activityId: 'first:decision',
+      time: TIME_BASE,
+      status: 'completed',
+      kind: 'review-decline',
+      presentation: `Skip ${url}`,
+      rawDetail: detail(url),
+    })
+    expect(row).toMatchObject({ presentation: `Skip ${safe}`, rawDetail: detail(safe) })
+    const asked = createPermissionAskedAudit({
+      requestId: 'request',
+      agentSessionId: 'agent',
+      toolCall: { toolCallId: 'call', title: url, locations: [{ path: url }], rawInput: { url } },
+      options: [{ optionId: 'once', kind: 'reject_once', name: `Skip ${url}` }],
+    })
+    await store.append(id, { kind: 'permission', data: asked })
+    await store.dispose()
+    const db = rawDb()
+    try {
+      expect(
+        db.prepare('SELECT presentation, raw_detail FROM activity_journal WHERE dsh_session_id=?').get(id),
+      ).toEqual({ presentation: `Skip ${safe}`, raw_detail: detail(safe) })
+      expect(db.prepare('SELECT payload FROM audit WHERE dsh_session_id=?').get(id)?.payload).not.toContain(
+        'private-fixture',
+      )
+      db.prepare('UPDATE activity_journal SET presentation=?,raw_detail=? WHERE dsh_session_id=?').run(
+        `Skip ${url}`,
+        detail(url),
+        id,
+      )
+      const legacyAsked = {
+        ...asked,
+        toolCall: {
+          ...asked.toolCall,
+          title: url,
+          locations: [{ path: url }],
+          rawInputSummaryVersion: 4,
+          rawInputSummary: JSON.stringify({ url }),
+        },
+        options: [{ ...asked.options[0], name: `Skip ${url}` }],
+      }
+      db.prepare('UPDATE audit SET payload=? WHERE dsh_session_id=?').run(JSON.stringify(legacyAsked), id)
+      db.prepare(
+        "INSERT INTO audit (record_id, dsh_session_id, seq, time, kind, payload) VALUES ('decision', ?, 2, ?, 'permission', ?)",
+      ).run(
+        id,
+        TIME_BASE,
+        JSON.stringify({
+          phase: 'ai-review-result',
+          requestId: 'request',
+          reason: `Skip ${url}`,
+          alternative: `Read ${url}`,
+        }),
+      )
+    } finally {
+      db.close()
+    }
+    store = createAcpSidecar({ root })
+    await expect(store.activitySnapshot(id)).resolves.toMatchObject([
+      { presentation: `Skip ${safe}`, rawDetail: detail(safe) },
+    ])
+    const entries = await store.list(id)
+    expect(entries.map((e) => e.data)).toMatchObject([
+      {
+        requestId: 'request',
+        options: [{ optionId: 'once', name: `Skip ${safe}` }],
+        toolCall: {
+          toolCallId: 'call',
+          title: safe,
+          locations: [{ path: safe }],
+          rawInputHash: asked.toolCall.rawInputHash,
+          rawInputSummary: JSON.stringify({ url: safe }),
+        },
+      },
+      { requestId: 'request', reason: `Skip ${safe}`, alternative: `Read ${safe}` },
+    ])
+    const inspection = rawDb()
+    try {
+      expect(
+        inspection.prepare('SELECT presentation FROM activity_journal WHERE dsh_session_id=?').get(id)?.presentation,
+      ).toContain('private-fixture')
+      expect(inspection.prepare("SELECT payload FROM audit WHERE record_id='decision'").get()?.payload).toContain(
+        'private-fixture',
+      )
+    } finally {
+      inspection.close()
+    }
+  })
+
   it('redacts new and legacy permission inputs across reopen without changing the binding or decision identities', async () => {
     const id = SessionId('cookie-audit')
     const rawInput = {
@@ -326,7 +423,7 @@ describe('createAcpSidecar 基本读写（v2 envelope 契约）', () => {
       const saved = db.prepare('SELECT payload FROM audit WHERE dsh_session_id = ? AND seq = 2').get(id)
       expect(saved?.payload).toContain('<redacted>')
       expect(saved?.payload).not.toMatch(/cookie-fixture|second-fixture|api-fixture|authorization-fixture/)
-      expect(asked.toolCall.rawInputSummaryVersion).toBe(4)
+      expect(asked.toolCall.rawInputSummaryVersion).toBe(5)
       const insert = db.prepare(
         "INSERT INTO audit (record_id, dsh_session_id, seq, time, kind, payload) VALUES (?, ?, ?, ?, 'permission', ?)",
       )

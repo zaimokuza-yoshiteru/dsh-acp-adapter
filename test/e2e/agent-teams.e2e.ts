@@ -129,7 +129,7 @@ describe.each([
         await openNativeMemberAside(page, 'calculator')
         const sidebar = page.locator('[data-sidebar-chat]')
         await sidebar.waitFor()
-        const memberSettings = sidebar.getByRole('button', { name: /^Session ·/ })
+        const memberSettings = sidebar.locator('[data-acp-agent-menu-trigger]')
         await memberSettings.waitFor()
         await memberSettings.click()
         expect(await page.getByRole('menuitem', { name: /^DSH tool approval/ }).count()).toBe(0)

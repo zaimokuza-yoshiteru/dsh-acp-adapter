@@ -316,9 +316,18 @@ describe('AcpProfileAdapter generation and dispatch boundaries', () => {
         sections: [{ name: 'policy', state: 'active' as const, order: 1, contentIndex: 0 }],
       },
     }
-    const turn1 = request('strip-redundant-request', [systemA, currentMessage])
+    const identity = {
+      ...user('You are an AI agent powered by DeepSeek Harness.'),
+      role: 'system' as const,
+      source: {
+        kind: 'system-prompt' as const,
+        sections: [{ name: 'harness:identity', state: 'active' as const, order: -1000, contentIndex: 0 }],
+      },
+    }
+    const turn1 = request('strip-redundant-request', [systemA, identity, currentMessage])
     for await (const chunk of adapter.stream(turn1)) void chunk
     expect(JSON.stringify(sent[0])).toContain('HOST_SYSTEM_A')
+    expect(JSON.stringify(sent[0])).toContain('The client for this conversation is DeepSeek Harness.')
 
     currentMessage = user('turn 2')
     const systemB = {
@@ -333,7 +342,7 @@ describe('AcpProfileAdapter generation and dispatch boundaries', () => {
       },
     }
     for await (const chunk of adapter.stream(
-      request('strip-redundant-request', [systemA, user('earlier'), systemB, currentMessage]),
+      request('strip-redundant-request', [systemA, identity, user('earlier'), systemB, currentMessage]),
     ))
       void chunk
     expect(JSON.stringify(sent[1])).toContain('HOST_SYSTEM_B')
@@ -341,8 +350,9 @@ describe('AcpProfileAdapter generation and dispatch boundaries', () => {
 
     currentMessage = user('after compaction')
     const rebuilt = { ...systemA, content: [{ type: 'text' as const, text: 'HOST_SYSTEM_B' }] }
-    for await (const chunk of adapter.stream(request('strip-redundant-request', [rebuilt, currentMessage]))) void chunk
-    expect(JSON.stringify(sent[2])).not.toContain('HOST_SYSTEM_B')
+    for await (const chunk of adapter.stream(request('strip-redundant-request', [rebuilt, identity, currentMessage])))
+      void chunk
+    expect(JSON.stringify(sent[2])).not.toContain('Current host instructions')
 
     const retired = {
       ...systemB,

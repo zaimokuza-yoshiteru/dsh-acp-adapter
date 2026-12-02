@@ -355,7 +355,8 @@ export interface AcpAuditTimelinePage {
 
 /** Host-projected ACP activity journal row. This is not a DSH tool call and
  * never authorizes execution; it is an observable Agent activity record. */
-export type AcpActivityKindView = 'tool' | 'plan' | 'terminal' | 'diff' | 'resource' | 'delegated' | 'other'
+export type AcpActivityKindView =
+  'tool' | 'plan' | 'terminal' | 'diff' | 'resource' | 'delegated' | 'review-decline' | 'other'
 export type AcpActivityStatusView = 'running' | 'completed' | 'failed' | 'cancelled' | 'unfinished'
 export interface AcpActivityView {
   /** Large detail is fetched on expansion, at this exact revision. */
@@ -530,7 +531,6 @@ export interface AcpSessionControlsTarget {
 /** Current eligibility and activity for this connection, independent of past audit events. */
 export type AcpSessionApprovalReviewView =
   | { readonly state: 'ready' | 'reviewing'; readonly model: string }
-  | { readonly state: 'declined'; readonly model: string; readonly explanation: string }
   | { readonly state: 'manual'; readonly reason: 'agent' | 'environment' | 'reconnect' }
   | { readonly state: 'manual'; readonly reason: 'version'; readonly version: string }
   | { readonly state: 'model-unavailable' }

@@ -1,23 +1,10 @@
-import { createElement as h, type ButtonHTMLAttributes, type ReactElement } from 'react'
-import {
-  IconInfoOutlineRegular,
-  IconShieldOutlineRegular,
-  IconSparkleRegular,
-  IconWarningOutlineRegular,
-  Tooltip,
-} from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { createElement as h, type HTMLAttributes, type ReactElement } from 'react'
+import { IconInfoOutlineRegular, IconShieldOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { AcpSessionApprovalReviewView } from '../../contract/remote.ts'
 import type { AgentControlTranslate } from './agent-session-controls.ts'
-import css from './AcpAgentControl.module.css'
+import css from './AccountPlanControl.module.css'
 
-const stateLabels = {
-  manual: 'reviewBadgeManual',
-  'model-unavailable': 'reviewBadgeUnavailable',
-  declined: 'reviewBadgeDeclined',
-  reviewing: 'reviewBadgeReviewing',
-  ready: 'reviewBadgeReady',
-} as const
-
+/** Eligibility at a glance. Individual decisions belong to the conversation and its audit. */
 export function ApprovalReviewBadge({
   view,
   t,
@@ -25,49 +12,23 @@ export function ApprovalReviewBadge({
   view: AcpSessionApprovalReviewView
   t: AgentControlTranslate
 }): ReactElement {
-  const label = t(stateLabels[view.state])
-  let detail: string
-  if (view.state === 'manual') {
-    const reasons = {
-      agent: 'reviewBadgeUnsupportedAgent',
-      environment: 'reviewBadgeEnvironment',
-      reconnect: 'reviewBadgeReconnect',
-      version: 'reviewBadgeVersion',
-    } as const
-    detail = t(reasons[view.reason], view.reason === 'version' ? { version: view.version } : undefined)
-  } else if (view.state === 'model-unavailable') {
-    detail = t('reviewBadgeUnavailableDetail')
-  } else if (view.state === 'declined') {
-    detail = view.explanation
-  } else {
-    detail = t('reviewBadgeModel', { model: view.model })
-  }
-  const icon =
-    view.state === 'reviewing'
-      ? IconSparkleRegular
-      : view.state === 'ready'
-        ? IconShieldOutlineRegular
-        : view.state === 'declined'
-          ? IconWarningOutlineRegular
-          : IconInfoOutlineRegular
+  const available = view.state === 'ready' || view.state === 'reviewing'
+  const unsupported = view.state === 'manual' && view.reason !== 'reconnect'
+  const label = t(available ? 'reviewBadgeReady' : unsupported ? 'reviewBadgeUnsupported' : 'reviewBadgeUnavailable')
   return h(Tooltip, {
-    label: view.state === 'ready' || view.state === 'reviewing' ? `${label} · ${detail}` : detail,
-    openOnClick: true,
-    portal: true,
+    label,
     side: 'top',
-    maxWidth: 300,
-    children: h<
-      ButtonHTMLAttributes<HTMLButtonElement> & { 'data-acp-review-state': AcpSessionApprovalReviewView['state'] }
-    >(
-      'button',
+    delayMs: 500,
+    portal: true,
+    children: h<HTMLAttributes<HTMLSpanElement> & { 'data-acp-review-state': string }>(
+      'span',
       {
-        type: 'button',
-        className: `${css.trigger} ${css.reviewBadge}`,
+        className: css.reviewBadge,
+        role: 'img',
         'aria-label': label,
         'data-acp-review-state': view.state,
       },
-      h(icon, { size: 16 }),
-      h('span', { className: css.reviewBadgeLabel }, label),
+      h(available ? IconShieldOutlineRegular : IconInfoOutlineRegular, { size: 14 }),
     ),
   })
 }

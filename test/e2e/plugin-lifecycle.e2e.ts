@@ -44,7 +44,7 @@ it('unloads and remounts ACP through the native plugin manager without restartin
     let settled = host.whenTurnSettled()
     await send('E2E_MESSAGE')
     let previousSessionId = await settled
-    const controls = page.getByRole('button', { name: /^Session ·/ })
+    const controls = page.locator('[data-acp-agent-menu-trigger]')
     await controls.waitFor()
     const manager = host.ctx.pluginManager
     const entry = required((await manager.listPlugins()).find((row) => row.moduleName === '@zaimokuza/dsh-acp-adapter'))
@@ -81,7 +81,7 @@ it('unloads and remounts ACP through the native plugin manager without restartin
       await conversation.getByText('E2E_DONE mock-model-a', { exact: true }).waitFor()
       const snapshot = await (host.ctx.get('dshAcp') as AcpRemoteService).agentSessionSnapshot(settledSessionId)
       expect(snapshot.freshness).toBe('live')
-      const remountedControls = conversation.getByRole('button', { name: /^Session ·/ })
+      const remountedControls = conversation.locator('[data-acp-agent-menu-trigger]')
       await remountedControls.waitFor()
       await page.locator(`[data-row-key="session:${sessionId}"][aria-selected="true"]`).waitFor()
       previousSessionId = settledSessionId

@@ -108,6 +108,20 @@ describe('Agent controls snapshot stream', () => {
     expect(state.listeners.size).toBe(0)
   })
 
+  it('does not publish the previous Agent to a composer following a different provider', async () => {
+    const preview = vi.fn(() => snapshot())
+    const state = setup(new Context(), { firstTurnControls: preview })
+    state.bind()
+    const abort = new AbortController()
+    const stream = state.service.agentSessionFollow({ sessionId: 'session', provider: 'acp-other' }, abort.signal)
+    const iterator = stream[Symbol.asyncIterator]()
+    expect((await iterator.next()).value).toEqual({ type: 'opened', snapshot: null })
+    expect(preview).not.toHaveBeenCalled()
+    expect(state.read).not.toHaveBeenCalled()
+    abort.abort()
+    await iterator.next()
+  })
+
   it('withholds the session review model when access is revoked during a snapshot read', async () => {
     const state = setup()
     state.bind()

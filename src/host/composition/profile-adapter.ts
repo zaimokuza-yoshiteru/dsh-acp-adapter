@@ -129,7 +129,6 @@ import {
   createAcpNativePermissionHandler,
   type AcpNativeApprovalService,
   type AcpNativePermissionBridgeDeps,
-  type DeliveredReviewDecline,
 } from '../../domain/policy/permissions.ts'
 import { createPermissionCheckAudit } from '../../domain/policy/events.ts'
 import type { AcpPermissionAuditChannel } from '../../domain/policy/permissions.ts'
@@ -1073,21 +1072,19 @@ export class AcpProfileAdapter extends LlmAdapter {
     if (!feedback.possiblyDelivered) return acpDeclaredModelRoute(intent.target)
   }
 
-  /** Never start a process when a composer subscribes. Only a selected, blank ACP preset may borrow discovery choices. */
+  /** Never start a process when a composer subscribes. Only the selected Agent in an eligible blank conversation may borrow discovery choices. */
   firstTurnControls(sessionId: string): AgentSessionSnapshotView | undefined {
     const provider = `acp-${this.profileId}`
     const session = this.sessionOf(sessionId)
     if (
-      !session?.dedicatedAcpRoute?.(provider) ||
-      this.reviewActivity.remoteDecline(session.identity ?? session) ||
+      !session?.firstTurnAcpRoute?.(provider) ||
       session.facts.acpReplaySeen ||
       (session.facts.hasSemanticHistory && session.facts.firstTurnOptions?.provider !== provider)
     )
       return
     const pending = session.facts.firstTurnOptions?.provider === provider ? session.facts.firstTurnOptions : undefined
     const runtime = this.runtimeForSession(sessionId)
-    if (!pending?.choices.length && runtime && (this.runtimeBindings.get(runtime)?.committedPromptOrdinal ?? 0) > 0)
-      return
+    if (runtime && (this.runtimeBindings.get(runtime)?.committedPromptOrdinal ?? 0) > 0) return
     const probe = this.probeSnapshot(provider)?.result
     const source = runtime ?? (probe?.kind === 'ok' ? probe : undefined)
     return withPreselection(
@@ -1160,24 +1157,6 @@ export class AcpProfileAdapter extends LlmAdapter {
         this.recoveryStateFallback(sessionId),
         named,
       )
-    }
-    // A vendor may close its turn immediately after reject_once. Only the same native Session and
-    // the exact durable ACP binding may display that result after its transport has retired.
-    const owner = session?.identity ?? session
-    const decline = this.reviewActivity.remoteDecline(owner)
-    if (this.reviewRequested && !this.closing && decline) {
-      const binding = await sidecar?.readLatestBinding(sessionId as never)
-      const current = this.sessionOf(sessionId)
-      if (
-        binding?.status === 'ok' &&
-        modeIntentBindingKey(binding.binding) === decline.bindingKey &&
-        (current?.identity ?? current) === owner &&
-        this.reviewActivity.remoteDecline(owner) === decline
-      )
-        return {
-          ...view,
-          approvalReview: { state: 'declined', model: decline.model, explanation: decline.explanation },
-        }
     }
     return { ...view, ...this.approvalReviewStatus(sessionId, this.runtimeForSession(sessionId)) }
   }
@@ -2135,7 +2114,7 @@ export class AcpProfileAdapter extends LlmAdapter {
       if (retries.length) {
         const retry = retries[0]!
         if (
-          !(managedRoute || verifiedNamed || session?.dedicatedAcpRoute?.(options.provider)) ||
+          !(managedRoute || verifiedNamed || session?.firstTurnAcpRoute?.(options.provider)) ||
           retries.length !== 1 ||
           retry.source.kind !== managedModelResendSource ||
           messages.some((message) => message.source.kind === 'user')
@@ -2153,7 +2132,6 @@ export class AcpProfileAdapter extends LlmAdapter {
         originalInputSeq = recovered.ticket.committed.inputSeq
         messages = messages.map((input) => (input.id === retry.id ? recovered.input : input))
       }
-      const recordRemoteDecline = session && self.reviewActivity.beginTurn(sessionKey, session.identity ?? session)
       const captureRemoteCancellationHook = (proof: CurrentStepProof | undefined) =>
         proof === undefined
           ? undefined
@@ -2944,7 +2922,7 @@ export class AcpProfileAdapter extends LlmAdapter {
               bindingForModeRestore.agentSessionId !== runtime.acpSessionId ||
               bindingForModeRestore.committedPromptOrdinal !== 0 ||
               pendingAutomaticFailure ||
-              !session?.dedicatedAcpRoute?.(options.provider)
+              !session?.firstTurnAcpRoute?.(options.provider)
             )
               throw preselectionUnavailable()
             const verify = await confirmFirstTurnOptions(runtime, pendingFirstOptions, generation.id, options.signal)
@@ -2952,8 +2930,9 @@ export class AcpProfileAdapter extends LlmAdapter {
             verifyFirstOptions = () => {
               try {
                 if (
+                  runtime.acpSessionId !== confirmedBinding.agentSessionId ||
                   session?.facts.preselectionRevision !== selectionRevision ||
-                  !session?.dedicatedAcpRoute?.(options.provider)
+                  !session?.firstTurnAcpRoute?.(options.provider)
                 )
                   throw preselectionUnavailable()
                 verify()
@@ -3729,7 +3708,6 @@ export class AcpProfileAdapter extends LlmAdapter {
           originalBinding.agentSessionId === runtime.acpSessionId &&
           (runtime.agentCapabilities?.loadSession === true ||
             runtime.agentCapabilities?.sessionCapabilities?.resume != null)
-        let remoteDecline: DeliveredReviewDecline | undefined
         const promptResult = runtime.prompt(
           prompt,
           onUpdate,
@@ -3753,8 +3731,20 @@ export class AcpProfileAdapter extends LlmAdapter {
           },
           {
             ...qwenPromptOptions,
-            onRemoteDecline: (decline) => {
-              remoteDecline = decline
+            onReviewDecline: ({ requestId, toolCallId, reason, alternative }) => {
+              scheduleContent(() => {
+                const activityId = `review-decline:${requestId}`
+                const owner = activityOwners.get(`tool:${toolCallId}`)
+                if (owner) activityOwners.set(activityId, owner)
+                activityPositions.set(activityId, activityPositions.get(`tool:${toolCallId}`) ?? reply.position)
+                scheduleActivity({
+                  activityId,
+                  kind: 'review-decline',
+                  status: 'completed',
+                  presentation: reason,
+                  ...(alternative && { rawDetail: JSON.stringify({ alternative }) }),
+                })
+              })
             },
             ...(approvalReviewAgent(self.profileId, profile) !== undefined ? { reviewInput: () => reviewInput } : {}),
             projection: validatedPrompt.projection,
@@ -4113,16 +4103,8 @@ export class AcpProfileAdapter extends LlmAdapter {
                   options.signal?.aborted !== true &&
                   !promptSignal.aborted &&
                   !interruptedForInput
-                ) {
-                  if (
-                    remoteDecline &&
-                    committedBinding &&
-                    originalBinding &&
-                    modeIntentBindingKey(committedBinding) === modeIntentBindingKey(originalBinding)
-                  )
-                    recordRemoteDecline?.(modeIntentBindingKey(committedBinding), remoteDecline)
+                )
                   remoteCancellationHook?.()
-                }
                 await cancelledRuntimeRetirement
               })
             }
@@ -4820,8 +4802,6 @@ export class AcpProfileAdapter extends LlmAdapter {
     assertCurrent()
     const nextGeneration = binding?.status === 'ok' ? binding.binding.generation + 1 : 1
     this.nextGenerations.set(sessionId, nextGeneration)
-    const session = this.sessionOf(sessionId)
-    if (session) this.reviewActivity.clearTurn(sessionId, session.identity ?? session)
     await this.closeSessionRuntime(sessionId)
     assertCurrent()
     this.assertNoQuarantinedHostCalls(sessionId, true)
@@ -5415,7 +5395,6 @@ export class AcpProfileAdapter extends LlmAdapter {
       diagnosticDshSessionId: sessionId,
       ...(diagnosticTrace === undefined ? {} : { diagnosticTrace }),
       onHostSettlementChanged: () => this.controlsChanged?.(sessionId),
-      onApprovalFeedbackChanged: () => this.controlsChanged?.(sessionId),
       onPeerDisconnected: () => {
         if (!this.runtimeForSession(sessionId)?.approvalReviewConnection) this.reviewActivity.forget(sessionId)
         this.controlsChanged?.(sessionId)

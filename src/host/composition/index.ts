@@ -8,6 +8,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-settings'
 import { installLegacySettingsImport } from './legacy-settings.ts'
 import { Config } from './config.ts'
+import { installLegacyPreset } from './legacy-preset.ts'
 export { Config }
 import { installInstalledProfileRegistry } from './installed-profile-registry.ts'
 import { warnOnHostVersionMismatch } from './host-version.ts'
@@ -30,6 +31,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   await installInstalledProfileRegistry(ctx, config, { installRemote: true })
   installHandoffHistory(ctx)
   installLegacySettingsImport(ctx)
+  installLegacyPreset(ctx, config)
 }
 
 export { installInstalledProfileRegistry } from './installed-profile-registry.ts'

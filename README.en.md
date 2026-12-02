@@ -60,15 +60,15 @@ Launch and sign-in commands for common Agents:
 | Codex                                                      | `codex-acp`        | `codex login`                 |
 | Qwen Code                                                  | `qwen --acp`       | `qwen`                        |
 
-Choose **Usage** next to the model picker to refresh the current Agent’s account information. The panel stays open while you write. Choose **Usage** again or use its close button to dismiss it. Codex shows its plan, credits and remaining quota for each reported window, Devin reports its plan, and Antigravity on macOS can check both on request. Plugin details also offer account information. CodeBuddy (including WorkBuddy), Claude, Qwen, OpenCode and GitHub Copilot link to official usage guides.
+Select the gauge icon next to the model picker to refresh the current Agent’s account information. The panel stays open while you write. Select the icon again or use the close button to dismiss it. Codex shows its plan, credits and remaining quota for each reported window. Devin shows its plan. Antigravity on macOS shows quota and includes the plan name when the CLI provides it. Plugin details also offer account information. CodeBuddy (including WorkBuddy), Claude, Qwen, OpenCode and GitHub Copilot link to official usage guides.
 
 ## Choose a mode
 
-Standard mode works with ACP Agents. Choose **Creator mode** to create plugins through conversation. PTC mode runs TypeScript on Node.
+Choose an ACP Agent in the model menu in Standard, Creator, PTC or Minimal mode. Choose **Creator mode** to create plugins through conversation.
 
-Choose the optional **ACP** mode to let the Agent manage conversation context. This mode provides DSH tools and omits DSH plugin management, subagent, and compaction tools.
+Chats created in the old dedicated ACP mode can continue after an upgrade. If you import an old chat, you can enable **Legacy ACP mode** in plugin details. Use the permissions menu in the composer to adjust DSH bridge tool access.
 
-Use the selector beside the ACP composer to choose a work or permission mode offered by the current Agent. You can choose before your first message. The adapter waits for the Agent to confirm before sending. Use `/permission` to change permissions for DSH bridge tools.
+The Agent settings menu lists the options your Agent offers. You can choose a discovered permission or work mode before your first message. The adapter sends the message once the Agent confirms your choice. To keep common settings beside the message box, turn on **Expand common Agent settings** in plugin details.
 
 **Switch models within a conversation.** Choose a CodeBuddy or OpenCode model directly in the model menu. The adapter confirms the model with the Agent before sending. You can continue in the same main conversation when switching models within one Agent.
 
@@ -79,7 +79,7 @@ From your main chat, you can ask the Agent to open an independent session with a
 ## Working in a session
 
 - **AI approval.** Choose a review model in plugin details for supported Devin and OpenCode sessions. When first enabled, it allows a safe, authorized action once or declines the individual request with an explanation. You can choose to review refusals yourself. Requests with insufficient evidence still come to you. [Supported configurations](docs/permission-policy.en.md#ai-approval)
-- **CodeBuddy security review.** The session audit shows security outcomes CodeBuddy reports for tools in this session, including blocked calls, results, and sandbox requests, and sensitive data protection. Choose CodeBuddy’s Default mode in the ACP preset when writes need individual confirmation.
+- **CodeBuddy security review.** The session audit shows security outcomes CodeBuddy reports for tools in this session, including blocked calls, results, and sandbox requests, and sensitive data protection. Use CodeBuddy’s Default permission mode when writes need individual confirmation.
 - **Queue and stop.** Press Enter during a turn to queue the next message. Agents that support continuation handle it in the same session. **Stop** cancels the current turn. Agents are responsible for stopping their own tools. Tools without a reported result stay unfinished.
 - **Members and tasks.** View subagent progress and handle member approvals in the main session. To share tasks, turn on **Agent Teams** in that session.
 

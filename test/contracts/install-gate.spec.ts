@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
+import { composeEntries, loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
+import { fileURLToPath } from 'node:url'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -59,6 +61,17 @@ describe('DSH clean-install gate contracts', () => {
     expect(() => assertOnlyBundleCompositionChanged(after, stockPreset)).not.toThrow()
   })
 
+  it('applies an existing name-qualified profile override to the original native row inside its compatibility group', () => {
+    const legacy = loadOverlayPatches(
+      'dsh',
+      fileURLToPath(new URL('../../legacy-acp-preset.patch.yml', import.meta.url)),
+    )
+    const previousOverride = { id: 'preset-acp-adapter', name: '@deepseek-ai/dsh-agent-preset', disabled: true }
+    const [group] = composeEntries([[...legacy, previousOverride]])
+    expect(group?.group).toBe(true)
+    expect(group?.config).toEqual([expect.objectContaining(previousOverride)])
+  })
+
   it('still rejects changes to the user default or a same-id tool in a native preset', () => {
     const before = stockPreset + adapterRow
     const changedTool = stockPreset.replace("process.platform === 'win32'", 'true') + adapterRow + acpPreset
@@ -73,6 +86,7 @@ describe('DSH clean-install gate contracts', () => {
     expect(() => assertBundleRemoved(stockPreset)).not.toThrow()
     expect(() => assertBundleRemoved(stockPreset + adapterRow)).toThrow(/dsh-acp-adapter remains/)
     expect(() => assertBundleRemoved(stockPreset + acpPreset)).toThrow(/preset-acp-adapter remains/)
+    expect(() => assertBundleRemoved(stockPreset + '- id: acp-legacy-presets\n')).toThrow(/acp-legacy-presets remains/)
   })
 
   it('parses an isolated host and tarball without touching user profile state', () => {
@@ -134,8 +148,19 @@ describe('DSH clean-install gate contracts', () => {
   })
 
   it('rejects legacy and development files from a published tarball', () => {
-    const valid = ['package.json', 'cordis.patch.yml', 'lib/index.js', 'lib/client.js', 'README.md', 'LICENSE']
+    const valid = [
+      'package.json',
+      'cordis.patch.yml',
+      'legacy-acp-preset.patch.yml',
+      'lib/index.js',
+      'lib/client.js',
+      'README.md',
+      'LICENSE',
+    ]
     expect(() => assertTarballEntries(valid)).not.toThrow()
+    expect(() => assertTarballEntries(valid.filter((file) => file !== 'legacy-acp-preset.patch.yml'))).toThrow(
+      /legacy-acp-preset/,
+    )
     expect(() => assertTarballEntries([...valid, 'experiments/old/RESULTS.md'])).toThrow(/forbidden development/)
     expect(() => assertTarballEntries([...valid, 'lib/host-compat/agent-loop.js'])).toThrow(/forbidden development/)
   })

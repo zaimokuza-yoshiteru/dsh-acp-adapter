@@ -44,6 +44,7 @@ import { UnsentModelSwitchInput } from './ui/UnsentModelSwitchInput.ts'
 import { SessionHandoffClient } from './coordinator/session-handoff.ts'
 import { HandoffComposer, HandoffDock } from './ui/SessionHandoff.ts'
 import { automaticHandoffInputDefinition } from './ui/handoff-input-definition.ts'
+import { readDefaultAgentPreset } from './coordinator/native-session-navigation.ts'
 import { CrossBackendCoordinator } from './coordinator/cross-backend-coordinator.ts'
 import { AcpNativeForkCoordinator, type NativeForkFailure } from './coordinator/native-fork.ts'
 import { createNativeForkJournal } from './coordinator/native-fork-journal.ts'
@@ -53,6 +54,7 @@ import { AcpOutcomeToast } from './ui/AcpOutcomeToast.ts'
 import { AcpRecoveryDock } from './ui/AcpRecoveryDock.ts'
 import { AcpNativeForkRecovery } from './ui/AcpNativeForkRecovery.ts'
 import { AccountPlanControl } from './ui/AccountPlanControl.ts'
+import { createComposerReview } from './data/stores/composer-review.ts'
 import { MountedAcpAgentControl, isNativePermissionSeat } from './ui/AcpAgentControl.ts'
 import {
   AcpExternalSubagentComposer,
@@ -237,6 +239,9 @@ async function registerUi(ctx: ClientContext): Promise<void> {
     saveAgent: (editingId, draft) => panelController.saveAgent(editingId, draft),
     deleteAgent: (id) => panelController.deleteAgent(id),
     notifyOutcome: feedback.report,
+    defaultAgentPreset: () => readDefaultAgentPreset(ctx),
+    setExpandAgentSettings: (enabled) => panelController.setExpandAgentSettings(enabled),
+    setLegacyAcpPreset: (enabled) => panelController.setLegacyAcpPreset(enabled),
     setAiApproval: (enabled) => panelController.setAiApproval(enabled),
     setHighRiskAction: (action) => panelController.setHighRiskAction(action),
     selectReviewModel: (selection, enable) => panelController.selectReviewModel(selection, enable),
@@ -733,7 +738,18 @@ async function registerUi(ctx: ClientContext): Promise<void> {
       for (const dispose of stop) dispose()
     }
   }, 'dsh-acp: composer default model')
-  const openPlans = new WeakMap<object, ReturnType<typeof createSnapshotStore<boolean>>>()
+  const composerState = () => ({ planOpen: createSnapshotStore(false), review: createComposerReview() })
+  const composerStates = new WeakMap<object, ReturnType<typeof composerState>>()
+  const forComposer = (sessionId: SessionId) => {
+    const binding = sessions.binding(sessionId)
+    if (!binding) return composerState()
+    let state = composerStates.get(binding)
+    if (!state) {
+      state = composerState()
+      composerStates.set(binding, state)
+    }
+    return state
+  }
   ctx.slots.inject('conversation.input.right', () =>
     ctx.slots.register(
       {
@@ -742,14 +758,17 @@ async function registerUi(ctx: ClientContext): Promise<void> {
         order: 90,
         locale: 'acpActivity',
         inject: (sessionId) => {
-          const binding = sessions.binding(sessionId)
-          const visibility = (binding && openPlans.get(binding)) ?? createSnapshotStore(false)
-          if (binding) openPlans.set(binding, visibility)
+          const { planOpen, review } = forComposer(sessionId)
           return {
             getDefaultSelection,
             watchDefaultProvider: composerDefault.watchDefaultProvider,
-            hooks: { routeOwnership: managedRoutes.store, accountSettings: settingsScope, planOpen: visibility },
-            setOpen: visibility.set,
+            hooks: {
+              routeOwnership: managedRoutes.store,
+              accountSettings: settingsScope,
+              planOpen,
+              reviewStatus: review.store,
+            },
+            setOpen: planOpen.set,
             read: panelWire.accountUsage,
           }
         },
@@ -759,6 +778,17 @@ async function registerUi(ctx: ClientContext): Promise<void> {
   )
   // Scoped package CSS cannot replace the sibling DSH control. Keep its native entry in that layout.
   const scopedAgentStyles = ctx.modules.loadCache.get('@zaimokuza/dsh-acp-adapter')?.isolation.style
+  const nativePermissionSeat = {
+    getSnapshot: () => {
+      const slot = 'conversation.input.permission'
+      if (scopedAgentStyles) return false
+      const official = Array.from(ctx.get('loader')?.entries() ?? []).find(
+        (entry) => entry.options.name === '@deepseek-ai/dsh-client-ui-permission-presets',
+      )
+      return isNativePermissionSeat(ctx.slots.entriesOfSlot(slot)[0], ctx.slots.entries(slot), official?.fiber?.name)
+    },
+    subscribe: (changed: () => void) => ctx.slots.subscribe('conversation.input.permission', changed),
+  }
   ctx.slots.inject('conversation.input.left', () =>
     ctx.slots.register(
       {
@@ -766,35 +796,18 @@ async function registerUi(ctx: ClientContext): Promise<void> {
         id: 'dsh-acp-agent-control',
         order: 80,
         locale: 'acpActivity',
-        inject: () => ({
+        inject: (sessionId) => ({
+          publishReview: forComposer(sessionId).review.publish,
           remote: acpRemote,
           sessionAccessSource,
           streamFactory: ctx.remote,
           hooks: {
             routeOwnership: managedRoutes.store,
-            nativePermissionSeat: {
-              getSnapshot: () => {
-                const slot = 'conversation.input.permission'
-                if (scopedAgentStyles || !ctx.get('inputTriggers')) return false
-                const official = Array.from(ctx.get('loader')?.entries() ?? []).find(
-                  (entry) => entry.options.name === '@deepseek-ai/dsh-client-ui-permission-presets',
-                )
-                return isNativePermissionSeat(
-                  ctx.slots.entriesOfSlot(slot)[0],
-                  ctx.slots.entries(slot),
-                  official?.fiber?.name,
-                )
-              },
-              subscribe: (changed: () => void) => ctx.slots.subscribe('conversation.input.permission', changed),
-            },
+            agentSettings: settingsScope,
+            nativePermissionSeat,
           },
+          isNativePermissionSeatCurrent: nativePermissionSeat.getSnapshot,
           nativeStopLabel: () => ctx.locale.bind('conversation')('input.stop'),
-          openToolPermissions: async (sessionId: string, signal: AbortSignal) => {
-            const scope = sessions.scope(sessionId as SessionId)
-            const triggers = scope && ctx.get('inputTriggers')?.sessionOf(scope)
-            // Use the native decorated command with its own confirmation and Session binding.
-            return (await triggers?.adjudicate('/permission', signal, { attachments: 0 })) === 'handled'
-          },
           feedback,
           ...composerDefault,
         }),

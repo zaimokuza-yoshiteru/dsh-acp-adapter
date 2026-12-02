@@ -13,6 +13,7 @@ const runtime = vi.hoisted(() => ({
   agentReadFailed: undefined as (() => void) | undefined,
   managed: false,
   withdrawn: false,
+  beforeFirstTurn: false,
 }))
 
 // Run the component's actual handlers and effect cleanup around a held RPC.
@@ -106,7 +107,7 @@ vi.mock('../../../src/client/data/agent-session-stream.ts', () => ({
       runtime.agentReadFailed = failed
       const snapshot = agentSnapshot(sessionId)
       changed(
-        typeof target === 'string'
+        !runtime.beforeFirstTurn
           ? snapshot
           : {
               ...snapshot,
@@ -162,14 +163,15 @@ function render(props: Props): Menu {
   // One pass commits changed effects; the second observes their stream baselines.
   for (let pass = 0; pass < 2; pass++) {
     runtime.cursor = 0
-    const controls = AcpAgentControl(props) as { props: { children: ((Menu & { type: unknown }) | null)[] } } | null
-    menu = controls?.props.children.find((child) => child?.type === AgentSessionMenu)!
+    const controls = AcpAgentControl(props) as (Menu & { type: unknown }) | null
+    menu = (controls?.type === AgentSessionMenu ? controls : undefined)!
     for (const effect of runtime.effects.splice(0)) effect()
   }
   return menu!
 }
 
-function setup(dedicated = false) {
+function setup(beforeFirstTurn = false) {
+  runtime.beforeFirstTurn = beforeFirstTurn
   let resolve!: (response: Response) => void
   let reject!: (reason: Error) => void
   const pending = new Promise<Response>((accept, refuse) => {
@@ -189,9 +191,7 @@ function setup(dedicated = false) {
     sessionId: 'session-source',
     useProjection: (key: string) =>
       key === 'agentPreset'
-        ? dedicated
-          ? 'acp-adapter'
-          : 'standard'
+        ? 'standard'
         : key === 'title'
           ? 'Source conversation'
           : { lastUsed: { provider: 'acp-codex' }, next: { provider: 'acp-codex' } },
@@ -201,8 +201,10 @@ function setup(dedicated = false) {
     t: english,
     remote,
     streamFactory: {},
+    useAgentSettings: () => false,
+    publishReview: () => () => {},
     useNativePermissionSeat: () => true,
-    openToolPermissions: vi.fn(async () => true),
+    isNativePermissionSeatCurrent: () => true,
     nativeStopLabel: () => 'Stop',
     useRouteOwnership: (select: (value: AcpOwnedRoutesView) => unknown) =>
       select({ providers: ['acp-codex'], historicalProviders: [] }),

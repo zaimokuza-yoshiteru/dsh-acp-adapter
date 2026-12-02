@@ -42,6 +42,9 @@ function renderPanel(snapshot: AcpPanelSnapshot, locale = en) {
     saveAgent: vi.fn(),
     deleteAgent: vi.fn(),
     setAiApproval: vi.fn(),
+    defaultAgentPreset: vi.fn(),
+    setLegacyAcpPreset: vi.fn(),
+    setExpandAgentSettings: vi.fn(),
     setHighRiskAction: vi.fn(),
     selectReviewModel: vi.fn(),
     countBoundSessions: vi.fn(),
@@ -99,7 +102,7 @@ it.each([zh, en])(
       },
     }
     const off = renderPanel(snapshot, locale)
-    const switches = nodes(off.tree).filter((node) => node.type === 'Switch')
+    const switches = nodes(off.tree).filter((node) => node.type === 'Switch' && node.props.label === locale.aiApproval)
     expect(switches).toHaveLength(1)
     expect(switches[0]!.props).toMatchObject({ checked: false, label: locale.aiApproval })
     expect(text(off.tree)).toContain(locale.aiApprovalHelp)

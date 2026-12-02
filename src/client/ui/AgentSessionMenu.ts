@@ -1,5 +1,5 @@
 import { createElement as h, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { ButtonHTMLAttributes, ReactNode } from 'react'
+import type { FocusEvent, ReactNode } from 'react'
 import {
   IconChevronDownOutlineMedium,
   IconChevronRightOutlineMedium,
@@ -9,6 +9,7 @@ import {
   focusWithoutRing,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { expandedAgentControlGroups } from './agent-session-controls.ts'
 import type { AgentControlChoice, AgentControlGroup, AgentControlTranslate } from './agent-session-controls.ts'
 import css from './AcpAgentControl.module.css'
 
@@ -17,9 +18,11 @@ type Props = {
   readonly footer?: readonly MenuEntry[]
   readonly label: string
   readonly primaryGroup?: AgentControlGroup | undefined
+  readonly expanded?: boolean
+  readonly inlineSetting?: string
   readonly replacesPermission?: boolean
   readonly pendingIntent?: boolean
-  readonly actions?: readonly { id: string; label: string; run(): void }[]
+  readonly actions?: readonly { id: string; label: string; run(trigger: HTMLButtonElement | null): void }[]
   readonly t: AgentControlTranslate
   readonly open: boolean
   readonly disabled?: boolean
@@ -38,6 +41,8 @@ export function AgentSessionMenu({
   footer,
   label,
   primaryGroup,
+  expanded,
+  inlineSetting,
   replacesPermission,
   pendingIntent,
   actions,
@@ -50,7 +55,37 @@ export function AgentSessionMenu({
   onSelect,
 }: Props): ReactNode {
   const [pane, setPane] = useState<string | null>(null)
-  const anchor = useRef<HTMLSpanElement>(null)
+  const anchor = useRef<HTMLButtonElement>(null)
+  const [inlineOpen, setInlineOpen] = useState<string | null>(null)
+  const [roomy, setRoomy] = useState(false)
+  const hasSecondarySettings = groups.length > 1
+  useLayoutEffect(() => {
+    const composer = anchor.current?.closest('[data-composer-card]')
+    if (!expanded || !hasSecondarySettings || !composer) return
+    const measure = () => setRoomy(composer.getBoundingClientRect().width >= 720)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(composer)
+    return () => observer.disconnect()
+  }, [expanded, hasSecondarySettings])
+  const inlineGroups = expanded && roomy ? expandedAgentControlGroups(groups, primaryGroup) : []
+  const inlineVisible = inlineGroups.some((item) => item.id === inlineOpen)
+  useLayoutEffect(() => {
+    if (inlineOpen && !inlineVisible) setInlineOpen(null)
+  }, [inlineOpen, inlineVisible])
+  const lastFocused = useRef<EventTarget | null>(null)
+  useLayoutEffect(() => {
+    const button = anchor.current
+    if (!button || !inlineSetting) return
+    const main = button
+      .closest('[data-acp-settings-container]')
+      ?.querySelector<HTMLButtonElement>('[data-acp-agent-menu-trigger]')
+    return () => {
+      // A resize can remove this trigger while its portaled menu holds the keyboard.
+      const active = button.ownerDocument.activeElement
+      if (active === button || (active !== null && active === lastFocused.current)) main?.focus({ preventScroll: true })
+    }
+  }, [inlineSetting])
   const firstContent = useRef<HTMLSpanElement>(null)
   const group = groups.find((candidate) => candidate.id === pane) ?? primaryGroup
   const selected = group?.choices.find((choice) => choice.current)
@@ -68,7 +103,7 @@ export function AgentSessionMenu({
     if (first !== null && first !== undefined) focusWithoutRing(first)
   }, [open, group?.id])
   const groupRows = groups
-    .filter((item) => item.id !== primaryGroup?.id)
+    .filter((item) => item.id !== primaryGroup?.id && !inlineGroups.includes(item))
     .map((item, index) => ({
       id: `setting:${item.id}`,
       label: h(
@@ -130,8 +165,13 @@ export function AgentSessionMenu({
   return h(
     'span',
     {
-      ref: anchor,
       className: css.menuAnchor,
+      onFocus: inlineSetting
+        ? (event: FocusEvent) => {
+            lastFocused.current = event.target
+          }
+        : undefined,
+      'data-acp-settings-container': inlineSetting === undefined ? '' : undefined,
       'data-acp-permission-replacement': replacesPermission || undefined,
       'data-acp-intent-pending': pendingIntent || undefined,
     },
@@ -142,8 +182,7 @@ export function AgentSessionMenu({
       side,
       align,
       items,
-      listClassName: css.menuList,
-      anchorRef: anchor,
+      returnFocus: () => anchor.current,
       selectedId: selected ? `choice:${selected.id}` : undefined,
       onClose: () => onOpenChange(false),
       onSelect: (id: string) => {
@@ -154,7 +193,7 @@ export function AgentSessionMenu({
         const action = atRoot ? actions?.find((candidate) => `action:${candidate.id}` === id) : undefined
         if (action !== undefined) {
           onOpenChange(false)
-          action.run()
+          action.run(anchor.current)
           return
         }
         const setting = atRoot ? groups.find((candidate) => `setting:${candidate.id}` === id) : undefined
@@ -172,16 +211,21 @@ export function AgentSessionMenu({
         portal: true,
         side: 'top',
         disabled: open,
-        children: h<ButtonHTMLAttributes<HTMLButtonElement>>(
+        children: h(
           'button',
           {
+            ref: anchor,
             type: 'button',
+            'data-acp-agent-menu-trigger': inlineSetting === undefined ? '' : undefined,
+            'data-acp-expanded-setting': inlineSetting,
+            'aria-label': inlineSetting && primaryGroup ? primaryGroup.name + ' · ' + label : undefined,
             className: css.trigger,
             disabled,
             'aria-haspopup': 'menu',
             'aria-expanded': open,
             onClick: () => {
               setPane(null)
+              setInlineOpen(null)
               onOpenChange(!open)
             },
           },
@@ -191,5 +235,24 @@ export function AgentSessionMenu({
       }),
       ...(footer === undefined || footer.length === 0 ? {} : { footer }),
     }),
+    ...inlineGroups.map((setting) =>
+      h(AgentSessionMenu, {
+        key: setting.id,
+        groups: [setting],
+        primaryGroup: setting,
+        inlineSetting: setting.id,
+        label: setting.current || setting.name,
+        t,
+        open: !open && inlineOpen === setting.id,
+        ...(disabled === undefined ? {} : { disabled }),
+        side,
+        align,
+        onOpenChange: (next) => {
+          if (next) onOpenChange(false)
+          setInlineOpen(next ? setting.id : null)
+        },
+        onSelect,
+      }),
+    ),
   )
 }

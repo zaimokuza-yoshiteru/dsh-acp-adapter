@@ -5,6 +5,17 @@
   min-width: 0;
 }
 
+.reviewDecline {
+  min-width: 0;
+  padding: 6px 12px;
+  border-inline-start: 2px solid var(--dsw-alias-state-warn-primary);
+  color: var(--dsw-alias-label-primary);
+  overflow-wrap: anywhere;
+}
+.reviewDecline p {
+  margin: 4px 0 0;
+}
+
 .row {
   min-width: 0;
 }

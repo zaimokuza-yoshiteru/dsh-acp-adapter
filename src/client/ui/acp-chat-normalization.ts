@@ -157,6 +157,8 @@ function projectActivityRow(
     // otherwise label it "Analysis completed". Keep its existing warning in
     // the turn's process disclosure, outside those completed step groups.
     ...(row.kind === 'tool' && row.status === 'unfinished' ? { groupTree: 'process' as const } : {}),
+    // Show the refusal beside its turn even if DSH folds the tool's attempted call.
+    ...(row.kind === 'review-decline' ? { groupTree: 'turn' as const } : {}),
   } as ChatConversationViewNode
 }
 

@@ -1448,15 +1448,15 @@ export class AcpRemoteService extends TypertRemoteService {
         wake = undefined
         if (signal.aborted) break
         dirty = false
-        const provider = await facts.readBindingProvider(sessionId)
-        // No binding is a normal pending state. Never infer or create a runtime from a UI read.
+        const bound = await facts.readBindingProvider(sessionId)
+        // A pane can change its selected provider while the old binding still exists.
+        const matches = typeof target === 'string' || !bound || target.provider === bound
+        const provider = matches ? bound : undefined
         const adapter = provider === undefined ? undefined : resolver(provider)
         if (provider !== undefined && adapter === undefined)
           throw acpRemoteFailure('config', 'The ACP Agent profile is unavailable')
         const preview =
-          typeof target !== 'string' && (!provider || provider === target.provider)
-            ? resolver(target.provider)?.firstTurnControls?.(sessionId)
-            : undefined
+          typeof target !== 'string' && matches ? resolver(target.provider)?.firstTurnControls?.(sessionId) : undefined
         const snapshot =
           preview ??
           (adapter === undefined ? null : await preserveAcpFailure(() => adapter.agentSessionSnapshot(sessionId)))

@@ -49,7 +49,6 @@ function createRuntime(
   cancelGraceMs = 5_000,
   echoPermissionResult: boolean | 'capture-prompts' | 'cancel-on-deny' = false,
   verifyReviewOrigin?: () => Promise<boolean>,
-  onApprovalFeedbackChanged?: () => void,
 ): AcpSessionRuntime {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-runtime-permission-snapshot-'))
   roots.push(root)
@@ -151,7 +150,6 @@ function createRuntime(
     cwd: root,
     cancelGraceMs,
     ...(verifyReviewOrigin && { verifyReviewOrigin }),
-    ...(onApprovalFeedbackChanged && { onApprovalFeedbackChanged }),
     prepareLaunch: async () => ({
       argv,
       env,
@@ -212,7 +210,7 @@ async function permissionBridge() {
 describe('AcpSessionRuntime prompt-scoped permission snapshots', () => {
   it('reports a peer-cancelled first turn only after its exact AI rejection, and drops the prompt feedback', async () => {
     const explanation = 'Leave the document unchanged.'
-    const model = 'approved/model'
+    const decline = { requestId: 'permission-1', toolCallId: 'shared-call', reason: explanation }
     const terminal = vi.fn()
     let count = 0
     const runtime = createRuntime(
@@ -221,8 +219,7 @@ describe('AcpSessionRuntime prompt-scoped permission snapshots', () => {
         feedback?.({
           selectedOptionId: 'deny',
           text: explanation,
-          reviewExplanation: explanation,
-          reviewModel: model,
+          reviewDecline: decline,
           isCurrentOwner: () => true,
         })
         return { outcome: { outcome: 'selected', optionId: count === 1 ? 'deny' : 'allow' } }
@@ -235,10 +232,9 @@ describe('AcpSessionRuntime prompt-scoped permission snapshots', () => {
       'cancel-on-deny',
     )
     const send = () =>
-      runtime.prompt(PROMPT, () => {}, undefined, undefined, undefined, undefined, { onRemoteDecline: terminal })
+      runtime.prompt(PROMPT, () => {}, undefined, undefined, undefined, undefined, { onReviewDecline: terminal })
     expect(await send()).toMatchObject({ stopReason: 'cancelled' })
-    expect(terminal).toHaveBeenCalledExactlyOnceWith({ model, explanation })
-    expect(runtime.approvalReviewConnection?.latestDecline).toBeUndefined()
+    expect(terminal).toHaveBeenCalledExactlyOnceWith(decline)
     expect(await send()).toMatchObject({ stopReason: 'end_turn' })
     expect(terminal).toHaveBeenCalledTimes(1)
   })
@@ -252,7 +248,9 @@ describe('AcpSessionRuntime prompt-scoped permission snapshots', () => {
       const alternative = 'Read the file and report the proposed correction.'
       const results: string[] = []
       const wireCalls: string[] = []
-      const visible: (string | undefined)[] = []
+      const visible = vi.fn(() => {
+        throw new Error('presentation is unavailable')
+      })
       const runtime = createRuntime(
         async (request, signal, feedback, context) => {
           wireCalls.push(request.toolCall.toolCallId)
@@ -297,26 +295,21 @@ describe('AcpSessionRuntime prompt-scoped permission snapshots', () => {
         undefined,
         5000,
         'capture-prompts',
-        undefined,
-        () => {
-          visible.push(runtime.approvalReviewConnection?.latestDecline)
-          throw new Error('client subscription closed')
-        },
       )
       await runtime.prompt(PROMPT, () => {}, controller.signal, undefined, undefined, undefined, {
         reviewInput: () => input,
+        onReviewDecline: visible,
       })
       const delivered = delivery === 'selected' || delivery === 'owner-changed' || delivery === 'closed'
       if (delivered) {
-        expect(visible).toEqual([expect.stringContaining(alternative)])
-        expect(runtime.approvalReviewConnection?.latestDecline).toContain('The task is read-only.')
-      } else expect(visible).toEqual([])
+        expect(visible).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ reason: 'The task is read-only.', alternative, toolCallId: 'shared-call' }),
+        )
+      } else expect(visible).not.toHaveBeenCalled()
       if (delivery === 'closed') await runtime.close()
       if (delivery === 'owner-changed') owner = {}
-      if (delivery !== 'selected') expect(runtime.approvalReviewConnection?.latestDecline).toBeUndefined()
       // The Agent's retry in the selected case receives no extra user message.
       await runtime.prompt(PROMPT, () => {})
-      expect(runtime.approvalReviewConnection?.latestDecline).toBeUndefined()
       await runtime.prompt(PROMPT, () => {})
       const prompts = fs
         .readFileSync(path.join(roots.at(-1)!, 'prompts.jsonl'), 'utf8')

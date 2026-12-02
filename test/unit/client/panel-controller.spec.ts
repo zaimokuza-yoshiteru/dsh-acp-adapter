@@ -43,6 +43,19 @@ it('pins the verified reviewer and opts in atomically, refusing stale catalogs a
   controller.dispose()
 })
 
+it('stores legacy preset overrides without changing the default mode or other settings', async () => {
+  const { controller, mutate } = panel(vi.fn())
+  await controller.setLegacyAcpPreset(false)
+  await controller.setLegacyAcpPreset(true)
+  await controller.setLegacyAcpPreset(undefined)
+  expect(mutate.mock.calls).toEqual([
+    [[{ op: 'set', path: ['legacyAcpPreset'], value: false }], 1],
+    [[{ op: 'set', path: ['legacyAcpPreset'], value: true }], 1],
+    [[{ op: 'unset', path: ['legacyAcpPreset'] }], 1],
+  ])
+  controller.dispose()
+})
+
 it('retains manual high-risk decisions when upgrading a previously enabled account', async () => {
   const { controller, mutate } = panel(vi.fn(), { aiApproval: true })
   await controller.setAiApproval(false)

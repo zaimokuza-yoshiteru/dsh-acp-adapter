@@ -2,6 +2,15 @@ import { acpModelSelection, isAcpAgentManagedModel, isAcpModelRouteWithinBounds 
 
 type ModelRoute = { readonly provider: string; readonly model: string }
 
+export function isNativeAcpControlPreset(preset: unknown): boolean {
+  return preset === 'standard' || preset === 'cordis' || preset === 'ptc' || preset === 'minimal'
+}
+
+/** The native modes and the legacy preset can negotiate Agent controls before the first prompt. */
+export function supportsAcpSessionControls(preset: unknown): boolean {
+  return preset === 'acp-adapter' || isNativeAcpControlPreset(preset)
+}
+
 /** Concrete targets can be confirmed on the existing ACP session; a legacy managed source can move to one. */
 export function isAcpSessionModelSwitch(
   previous: ModelRoute | null | undefined,
@@ -9,9 +18,8 @@ export function isAcpSessionModelSwitch(
   preset: unknown,
   canSwitchSessionModel = false,
 ): boolean {
-  const ordinary = preset === 'standard' || preset === 'cordis' || preset === 'ptc' || preset === 'minimal'
   return (
-    (preset === 'acp-adapter' || (ordinary && canSwitchSessionModel)) &&
+    (preset === 'acp-adapter' || (isNativeAcpControlPreset(preset) && canSwitchSessionModel)) &&
     previous != null &&
     previous.provider === next.provider &&
     previous.model !== next.model &&

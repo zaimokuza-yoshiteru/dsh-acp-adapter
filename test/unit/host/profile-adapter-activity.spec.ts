@@ -1019,7 +1019,7 @@ describe('provider activity bridge', () => {
   })
 
   it.each(['peer', 'user'] as const)(
-    'retains a first-turn refusal in its bound composer only after %s cancellation',
+    'keeps a first-turn refusal in its own journal only for a delivered refusal (%s cancellation)',
     async (source) => {
       const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-remote-decline-'))
       roots.push(root)
@@ -1027,15 +1027,20 @@ describe('provider activity bridge', () => {
       const sessionId = 'first-review'
       const message = user('Only inspect the document')
       const owner = {}
-      let viewer = Object.assign(session(message), { identity: owner })
+      const viewer = Object.assign(session(message), { identity: owner })
       const signal = new AbortController()
-      const decline = { model: 'review/model', explanation: 'Read the document without changing it.' }
+      const decline = {
+        requestId: 'request-1',
+        toolCallId: 'edit-1',
+        reason: 'The document is read-only.',
+        alternative: 'Read the document without changing it.',
+      }
       const runtime: AcpProfileRuntime = {
         acpSessionId: 'remote-review-thread',
         start: async () => undefined,
         prompt: async (_content, _update, _signal, _report, _conclusion, _result, options) => {
-          options?.onRemoteDecline?.(decline)
           if (source === 'user') signal.abort()
+          else options?.onReviewDecline?.(decline)
           return { stopReason: 'cancelled' }
         },
         close: async () => {},
@@ -1053,24 +1058,18 @@ describe('provider activity bridge', () => {
       adapter.configureApprovalReview(true, '')
       await drain(adapter.stream(markAgentLoopRequest({ ...request(sessionId, message), signal: signal.signal })))
       await adapter.disposeSession({ id: sessionId, identity: owner })
-      const snapshot = () => adapter.agentSessionSnapshot(sessionId)
-      expect((await snapshot()).approvalReview).toEqual(
-        source === 'peer' ? { state: 'declined', ...decline } : undefined,
-      )
-      viewer = Object.assign(session(message), { identity: {} })
-      expect((await snapshot()).approvalReview).toBeUndefined()
-      viewer = Object.assign(session(message), { identity: owner })
-      const binding = await sidecar.readLatestBinding(sessionId as never)
-      expect(binding?.status).toBe('ok')
-      if (binding?.status === 'ok')
-        await sidecar.append(sessionId as never, {
-          kind: 'binding',
-          data: { ...binding.binding, bindingEpoch: binding.binding.bindingEpoch + 1 },
+      const rows = await sidecar.activitySnapshot(sessionId as never)
+      if (source === 'user') expect(rows).toHaveLength(0)
+      else {
+        expect(rows).toHaveLength(1)
+        expect(rows[0]).toMatchObject({
+          kind: 'review-decline',
+          dshSessionId: sessionId,
+          presentation: decline.reason,
+          rawDetail: JSON.stringify({ alternative: decline.alternative }),
         })
-      expect((await snapshot()).approvalReview).toBeUndefined()
-      expect(adapter.configureApprovalReview(false, '')).toBe(true)
-      expect(adapter.configureApprovalReview(false, '')).toBe(false)
-      expect((await snapshot()).approvalReview).toBeUndefined()
+        expect(await sidecar.activitySnapshot('different' as never)).toHaveLength(0)
+      }
       await adapter.close()
     },
   )

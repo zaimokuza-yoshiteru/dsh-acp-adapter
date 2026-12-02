@@ -64,17 +64,22 @@ export function initialSessionFacts(inheritedEventCount = 0): SessionFacts {
   }
 }
 
+/** Cleared choices must be absent for the Host's lossless JSON checkpoint. */
+function withFirstTurnOptions(
+  state: SessionFacts,
+  seq: number,
+  options?: SessionFacts['firstTurnOptions'],
+): SessionFacts {
+  const { firstTurnOptions: _previous, ...rest } = state
+  return { ...rest, preselectionRevision: seq + 1, ...(options && { firstTurnOptions: options }) }
+}
+
 /** One committed event; unrelated events retain identity and no transcript is cached. */
 export function applySessionFact(previous: SessionFacts, event: SessionEventLike): SessionFacts {
   let state = previous
   if (event.type === firstTurnOptionsRecord && event.ignorable === true && !state.inheritedRemaining) {
     const parsed = firstTurnOptionsSchema.safeParse(event.data)
-    if (parsed.success)
-      return {
-        ...state,
-        firstTurnOptions: parsed.data.consumed ? undefined : parsed.data,
-        preselectionRevision: event.seq + 1,
-      }
+    if (parsed.success) return withFirstTurnOptions(state, event.seq, parsed.data.consumed ? undefined : parsed.data)
   }
   if (
     state.firstTurnOptions &&
@@ -83,14 +88,16 @@ export function applySessionFact(previous: SessionFacts, event: SessionEventLike
       (event.type === 'model/selection' &&
         (event.data as { provider?: string } | null)?.provider !== state.firstTurnOptions.provider))
   )
-    state = { ...state, firstTurnOptions: undefined, preselectionRevision: event.seq + 1 }
+    state = withFirstTurnOptions(state, event.seq)
   if (
     state.unsentModelSwitch !== undefined &&
     ['turn/start', 'agent/inbox/spliced', 'user/message', 'request/header', 'workspace-root/change'].includes(
       event.type,
     )
-  )
-    state = { ...state, unsentModelSwitch: undefined }
+  ) {
+    const { unsentModelSwitch: _settled, ...rest } = state
+    state = rest
+  }
   if (event.type === unsentModelSwitchRecord && event.ignorable === true && state.inheritedRemaining === 0) {
     const data = unsentModelSwitchSchema.safeParse(event.data)
     if (
@@ -182,7 +189,7 @@ export function applySessionFact(previous: SessionFacts, event: SessionEventLike
 export interface SessionLike {
   /** Current external tool execution location. Read again at transport dispatch. */
   readonly transferLocation?: { readonly workspaceId: string | null; readonly cwd: string } | undefined
-  dedicatedAcpRoute?(provider: string): boolean
+  firstTurnAcpRoute?(provider: string): boolean
   writeFirstTurnOptions?(options: z.infer<typeof firstTurnOptionsSchema>): void
   readCommittedModelRetry?(
     failureSeq: number,

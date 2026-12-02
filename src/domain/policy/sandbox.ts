@@ -2,9 +2,8 @@
  * ACP 原生访问策略。
  *
  * Agent 自己管理工具、凭证、skills 与 data home。插件不会在 ACP 子进程外再模拟
- * 一层沙箱；ACP 会话只接受 `danger-full-access`，产品界面显示为“原生 Agent
- * 访问”。DSH 权限投影只承担会话模式的一致性校验，避免 ACP backend 在错误的
- * 宿主模式下意外启动。
+ * 一层沙箱。调用方用固定的 `danger-full-access` 标记 CLI 原生启动方式；
+ * 输入区的 DSH 权限预设另由宿主管理，执行桥接的 DSH 工具时仍会生效。
  */
 
 /// <reference types="node" />

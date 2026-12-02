@@ -640,6 +640,18 @@ export function ActivityRow(props: {
     current,
     attempt,
   ])
+  if (row.kind === 'review-decline') {
+    const detail = detailValue(row)
+    return h(
+      'aside',
+      { className: css.reviewDecline, 'data-acp-review-decline': true },
+      h('strong', null, props.t('reviewDeclinedInChat')),
+      h('p', null, row.presentation),
+      record(detail) && typeof detail.alternative === 'string'
+        ? h('p', null, props.t('auditReviewAlternative') + ' · ' + detail.alternative)
+        : null,
+    )
+  }
   if (row.detailDeferred === true && current === undefined) {
     const pendingDetail = open
       ? h(

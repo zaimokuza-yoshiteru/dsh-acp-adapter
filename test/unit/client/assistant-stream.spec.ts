@@ -32,7 +32,7 @@ describe('native assistant renderer composition', () => {
         promptAnchorMessageId: 'prompt',
         profileId: 'codex',
         agentSessionId: 'agent',
-        committedActivitySeq: phase === 'request' ? 0 : 3,
+        committedActivitySeq: phase === 'request' ? 0 : 4,
         ...(phase === 'request' ? {} : { settled: true }),
       }
       const location = {
@@ -67,23 +67,41 @@ describe('native assistant renderer composition', () => {
         },
       } as unknown as ChatConversationViewNode
       const input = phase === 'request' ? [marker] : [assistant, marker]
-      const rows = [
-        {
-          activityId: 'tool:unknown',
-          kind: 'tool',
-          status: 'unfinished',
-          contentIndex: 0,
-          rawDetail: JSON.stringify({ toolName: 'exec_command', rawInput: { command: 'task' } }),
-        },
-        {
-          activityId: 'tool:complete',
-          kind: 'tool',
-          status: 'completed',
-          contentIndex: 0,
-          rawDetail: JSON.stringify({ toolName: 'read', rawInput: { path: 'completed.txt' } }),
-        },
-        { activityId: 'plan', kind: 'plan', status: 'completed', contentIndex: 0 },
-      ] as AcpActivityView[]
+      const rows: AcpActivityView[] = (
+        [
+          {
+            activityId: 'tool:unknown',
+            kind: 'tool',
+            status: 'unfinished',
+            contentIndex: 0,
+            rawDetail: JSON.stringify({ toolName: 'exec_command', rawInput: { command: 'task' } }),
+          },
+          {
+            activityId: 'tool:complete',
+            kind: 'tool',
+            status: 'completed',
+            contentIndex: 0,
+            rawDetail: JSON.stringify({ toolName: 'read', rawInput: { path: 'completed.txt' } }),
+          },
+          { activityId: 'plan', kind: 'plan', status: 'completed', contentIndex: 0 },
+          {
+            activityId: 'review-decline:once',
+            kind: 'review-decline',
+            status: 'completed',
+            presentation: 'Only reading was requested.',
+            contentIndex: 0,
+          },
+        ] as const
+      ).map((row, index) => ({
+        ...row,
+        dshSessionId: 'owner',
+        ownerDshSessionId: 'owner',
+        promptAnchorMessageId: 'prompt',
+        activitySeq: index + 1,
+        revisionSeq: index + 1,
+        time: index + 1,
+        presentation: 'presentation' in row ? row.presentation : row.activityId,
+      }))
       const windows = new Map([[activityWindowKey(data), { rows, unavailable: false }]])
       const cache = new Map<string, AcpNormalizationCacheEntry>()
       const cold = normalizeAcpChatNodes(input, windows, cache)
@@ -99,6 +117,9 @@ describe('native assistant renderer composition', () => {
       expect(complete.data).toMatchObject({ root: { call: { name: 'read' } } })
       const plan = cold.find((node) => node.kind === 'acp-inline-activity' && node.data === rows[2])!
       expect(plan.groupTree).toBeUndefined()
+      const declines = cold.filter((node) => node.kind === 'acp-inline-activity' && node.data === rows[3])
+      expect(declines).toHaveLength(1)
+      expect(declines[0]!.groupTree).toBe('turn')
       const warm = normalizeAcpChatNodes(input, windows, cache, new Map(cold.map((node) => [node.key, node])))
       expect(warm.find((node) => node.key === unknown.key)).toBe(unknown)
       // Reloaded history must retain the same honest outcome and native layout.
