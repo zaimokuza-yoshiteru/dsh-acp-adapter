@@ -6,13 +6,13 @@ Use ACP Agents in DSH with native sessions, tool approvals, and team collaborati
 
 ## Install
 
-Use plugin `0.2.3-alpha.3.2` with DSH `0.2.3-alpha.3`. If you use DSH 0.2.3-alpha.1 or alpha.2, upgrade the host to alpha.3 first. Separate plugin releases are available for DSH [0.2.2-rc.5](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.5.7) and [0.2.2-rc.4](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.4.1).
+Use plugin `0.2.3-alpha.3.3` with DSH `0.2.3-alpha.3`. If you use DSH 0.2.3-alpha.1 or alpha.2, upgrade the host to alpha.3 first. Separate plugin releases are available for DSH [0.2.2-rc.5](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.5.7) and [0.2.2-rc.4](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.4.1).
 
 **Recommended:** In DSH Creator mode, send:
 
-> Install and enable the ACP plugin: `@zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.2`.
+> Install and enable the ACP plugin: `@zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.3`.
 
-Confirm the installation when prompted. Alternatively, open **Plugins → Add plugin**, paste `@zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.2`, and install it. If prompted, select **Enable now**.
+Confirm the installation when prompted. Alternatively, open **Plugins → Add plugin**, paste `@zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.3`, and install it. If prompted, select **Enable now**.
 
 <details>
 <summary>Other installation methods: CLI, Git, and archive</summary>
@@ -23,18 +23,18 @@ Before using the Desktop CLI, fully quit the app; reopen it after the command co
 
 ```bash
 # Desktop
-dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.2
+dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.3
 
 # Web
-npx @deepseek-ai/dsh@0.2.3-alpha.3 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.2
+npx @deepseek-ai/dsh@0.2.3-alpha.3 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.3
 ```
 
 To install from Git or an archive, paste the Git address or .tgz download URL into the plugin manager. Git installations build locally and DSH may ask you to approve the build scripts.
 
 | Source                         | Example                                                                                                                                                             |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Git                            | `git+https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter.git#v0.2.3-alpha.3.2`                                                                                   |
-| Prebuilt plugin archive (.tgz) | [Download 0.2.3-alpha.3.2](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/download/v0.2.3-alpha.3.2/zaimokuza-dsh-acp-adapter-0.2.3-alpha.3.2.tgz) |
+| Git                            | `git+https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter.git#v0.2.3-alpha.3.3`                                                                                   |
+| Prebuilt plugin archive (.tgz) | [Download 0.2.3-alpha.3.3](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/download/v0.2.3-alpha.3.3/zaimokuza-dsh-acp-adapter-0.2.3-alpha.3.3.tgz) |
 
 This archive includes compiled output and matches the npm package. GitHub's automatically generated Source code ZIP/TAR.GZ files are source archives, not built plugin packages. Uncached dependencies still require network access.
 

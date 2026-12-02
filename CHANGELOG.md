@@ -4,6 +4,24 @@
 
 Find installation commands, release dates, and package checksums on [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases).
 
+## 0.2.3-alpha.3.3
+
+### 中文
+
+- 在标准、创造、PTC 和极简模式中，首轮发送前即可选择 Agent 提供的工作或权限模式。Agent 确认后才会收到消息。常用设置默认收在一个菜单中，也可在插件详情中设为展开。
+- 新安装默认使用 DSH 的四种模式。使用旧 ACP 预设的会话升级后可继续聊天，旧预设的入口可在插件详情中关闭。
+- 模型旁的盾牌显示当前会话的 AI 审查状态，拒绝原因可在对话和审计日志中查看。仪表图标可查看套餐和额度。macOS 上的 Antigravity 即使只返回配额也能显示结果。
+- 修复部分 ACP 会话重启后从侧栏消失的问题。使用 DSH 默认 JSONL 存储时，升级会自动找回受影响且未归档的会话，保留历史和 Agent 绑定。
+- 减少重复发送给 Agent 的上下文和工具说明，并在默认指令中明确 DSH 的客户端身份，避免 Agent 将自己误认为 DSH。
+
+### English
+
+- In Standard, Creator, PTC and Minimal modes, choose a work or permission mode offered by the Agent before the first message. DSH sends the message once the Agent confirms your choice. Common settings share one menu and can be expanded from plugin details.
+- New installations use DSH’s four native modes by default. Existing conversations using the legacy ACP preset can continue after upgrading. You can turn off the legacy preset in plugin details.
+- A shield beside the model picker shows the session’s AI review status. Decline reasons appear in the conversation and audit log. The gauge opens plan and quota details. On macOS, Antigravity can show quota even when its CLI omits the plan name.
+- Fixed an issue that could hide ACP conversations from the sidebar after a restart. With DSH’s default JSONL storage, upgrading restores affected unarchived sessions with their history and Agent binding intact.
+- Reduced repeated context and tool descriptions sent to Agents. The default instructions now identify DSH as the client so external Agents can retain their own identity.
+
 ## 0.2.3-alpha.3.2
 
 ### 中文

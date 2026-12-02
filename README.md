@@ -6,13 +6,13 @@
 
 ## 安装
 
-DSH `0.2.3-alpha.3` 对应插件 `0.2.3-alpha.3.2`。使用同系列的 alpha.1 或 alpha.2 时，请先把 DSH 升至 alpha.3。旧版 DSH [0.2.2-rc.5](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.5.7) 和 [0.2.2-rc.4](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.4.1) 各有对应插件版本。
+DSH `0.2.3-alpha.3` 对应插件 `0.2.3-alpha.3.3`。使用同系列的 alpha.1 或 alpha.2 时，请先把 DSH 升至 alpha.3。旧版 DSH [0.2.2-rc.5](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.5.7) 和 [0.2.2-rc.4](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.4.1) 各有对应插件版本。
 
 **推荐：** 在 DSH 创造模式中发送：
 
-> 请安装并启用 ACP 插件：`@zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.2`。
+> 请安装并启用 ACP 插件：`@zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.3`。
 
-按提示确认安装。也可打开 **插件 → 添加插件**，粘贴 `@zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.2`。如果安装完成后提示启用，选择 **立即启用**。
+按提示确认安装。也可打开 **插件 → 添加插件**，粘贴 `@zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.3`。如果安装完成后提示启用，选择 **立即启用**。
 
 <details>
 <summary>其他安装方式：命令行、Git 与压缩包</summary>
@@ -23,18 +23,18 @@ DSH `0.2.3-alpha.3` 对应插件 `0.2.3-alpha.3.2`。使用同系列的 alpha.1 
 
 ```bash
 # Desktop
-dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.2
+dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.3
 
 # Web
-npx @deepseek-ai/dsh@0.2.3-alpha.3 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.2
+npx @deepseek-ai/dsh@0.2.3-alpha.3 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.3
 ```
 
 使用 Git 或压缩包安装时，将下表的 Git 地址或 .tgz 下载地址粘贴到插件管理器。从 Git 安装需要本地构建，DSH 可能会提示授权运行构建脚本。
 
 | 来源              | 示例                                                                                                                                                            |
 | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Git               | `git+https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter.git#v0.2.3-alpha.3.2`                                                                               |
-| 预构建插件包 .tgz | [下载 0.2.3-alpha.3.2](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/download/v0.2.3-alpha.3.2/zaimokuza-dsh-acp-adapter-0.2.3-alpha.3.2.tgz) |
+| Git               | `git+https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter.git#v0.2.3-alpha.3.3`                                                                               |
+| 预构建插件包 .tgz | [下载 0.2.3-alpha.3.3](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/download/v0.2.3-alpha.3.3/zaimokuza-dsh-acp-adapter-0.2.3-alpha.3.3.tgz) |
 
 此包包含编译产物，与 npm 发布包一致。GitHub 自动生成的 Source code ZIP/TAR.GZ 是源码归档，不是构建后的插件包；未缓存的依赖仍需联网安装。
 
