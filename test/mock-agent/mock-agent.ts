@@ -205,6 +205,17 @@ function freshConfigOptions() {
       options: MODEL_OPTIONS,
     },
   ]
+  if (process.env.MOCK_EXTRA_SETTING === '1')
+    options.push({
+      id: 'verbosity',
+      name: 'Verbosity',
+      type: 'select',
+      currentValue: 'brief',
+      options: [
+        { value: 'brief', name: 'Brief' },
+        { value: 'detailed', name: 'Detailed' },
+      ],
+    })
   const initialThoughtLevels = thoughtLevelsForModel(MODEL_OPTIONS[0].value)
   if (initialThoughtLevels !== undefined) {
     const levels = initialThoughtLevels

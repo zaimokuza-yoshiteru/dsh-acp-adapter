@@ -43,5 +43,11 @@ export function hostSystemPrompt(options: Pick<GenerateOptions, 'system' | 'mess
   const ordered = [...sections].sort(
     ([a, left], [b, right]) => left.order - right.order || (a < b ? -1 : a > b ? 1 : 0),
   )
-  return [legacy, ...ordered.map(([, section]) => section.text)].filter((text) => text !== '').join('\n\n')
+  const instructions = ordered.map(([name, section]) => {
+    // ACP already has its own Agent identity. Attribute only the stock Host opener to its client.
+    if (name === 'harness:identity' && section.text === 'You are an AI agent powered by DeepSeek Harness.')
+      return 'The client for this conversation is DeepSeek Harness.'
+    return section.text
+  })
+  return [legacy, ...instructions].filter((text) => text !== '').join('\n\n')
 }

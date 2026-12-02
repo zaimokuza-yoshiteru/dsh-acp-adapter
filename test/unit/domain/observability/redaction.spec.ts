@@ -2,6 +2,17 @@ import { describe, expect, it } from 'vitest'
 import { isSensitiveActivityField, redactSecretText } from '../../../../src/domain/observability/redaction.ts'
 
 describe('shared secret redaction', () => {
+  it('removes only user information from URL authorities, including encoded credentials', () => {
+    const suffix = 'example.invalid:8443/@owner/report?email=a@b.example#@anchor'
+    for (const userInfo of ['user:pass', 'token-only', 'user%40org:p%3Aa%2Fs', ':pass', 'user:p@ss']) {
+      const safe = `https://<redacted>@${suffix}`
+      expect(redactSecretText(`https://${userInfo}@${suffix}`)).toBe(safe)
+      expect(redactSecretText(safe)).toBe(safe)
+    }
+    const publicUrls = `https://${suffix} https://example.invalid?email=a@b.example https://example.invalid#@anchor`
+    expect(redactSecretText(publicUrls)).toBe(publicUrls)
+  })
+
   it('redacts common AWS, Slack, Google, and PEM credential forms', () => {
     const awsId = 'AKIAIOSFODNN7EXAMPLE'
     const slack = ['xoxb', '1'.repeat(12), '2'.repeat(12), 'a'.repeat(24)].join('-')

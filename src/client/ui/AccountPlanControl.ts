@@ -4,17 +4,25 @@ import {
   useLayoutEffect,
   useRef,
   type CSSProperties,
+  type ComponentProps,
   type KeyboardEvent,
   type MouseEvent,
 } from 'react'
 import type { SnapshotSelectorHook } from '@deepseek-ai/dsh-client-store'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { IconCloseOutlineMedium, MenuSurface } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import {
+  IconCloseOutlineMedium,
+  IconGaugeOutlineMedium,
+  MenuSurface,
+  Tooltip,
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { accountUsageLinks, accountUsageProvider } from '../../contract/account-usage.ts'
 import { acpAgentIdFromRoute, acpProbeConfigKey } from '../../contract/agent-config.ts'
 import type { AcpScopeSnapshot } from '../data/logic.ts'
 import { includesRoute, type UseRouteOwnership } from '../data/managed-routes.ts'
 import { composerSelection, useComposerDefault, type ComposerDefaultProvider } from './composer-provider.ts'
+import { ApprovalReviewBadge } from './ApprovalReviewBadge.ts'
+import type { ComposerReviewStatus } from '../data/stores/composer-review.ts'
 import { AccountUsageRow } from './AccountUsageRow.ts'
 import type { AcpSectionWire } from './AcpSection.ts'
 import css from './AccountPlanControl.module.css'
@@ -26,11 +34,12 @@ type Props = PropsRuntime<'conversation.input.right'> &
     useAccountSettings: SnapshotSelectorHook<AcpScopeSnapshot>
     useRouteOwnership: UseRouteOwnership
     usePlanOpen: SnapshotSelectorHook<boolean>
+    useReviewStatus: SnapshotSelectorHook<ComposerReviewStatus | null>
     setOpen(open: boolean): void
     read: AcpSectionWire['accountUsage']
   }
 
-/** A nonmodal account panel follows this composer's confirmed provider. */
+/** Session-scoped review eligibility and a user-opened plan panel beside the model selector. */
 export function AccountPlanControl({
   sessionId,
   useProjection,
@@ -41,6 +50,7 @@ export function AccountPlanControl({
   getDefaultSelection,
   watchDefaultProvider,
   usePlanOpen,
+  useReviewStatus,
   setOpen,
   read,
   t,
@@ -57,6 +67,7 @@ export function AccountPlanControl({
   const mayRead = useRemoteAccess('dshAcp/accountUsage')
   const mayManage = useRemoteAccess('settings/mutate')
   const permitted = mayRead && mayManage
+  const review = useReviewStatus((current) => (owned && current && current.provider === provider ? current.view : null))
   const queries = config && id ? accountUsageProvider(id, config) : undefined
   const links = config && id ? accountUsageLinks(id, config, selection?.model) : []
   const open = usePlanOpen((value) => value)
@@ -76,39 +87,53 @@ export function AccountPlanControl({
       keyboardOpen.current = false
     }
   }, [permitted, open, setOpen])
-  if (!permitted || (!target && !open)) return null
+  const showPlan = permitted && (target || open)
+  if (!showPlan && !review) return null
   const close = () => {
     setOpen(false)
     anchor.current?.focus({ preventScroll: true })
   }
   return h(
     'span',
-    { className: css.anchor, 'data-dsh-acp-plan-control': sessionId },
-    h(
-      'button',
-      {
-        type: 'button',
-        ref: anchor,
-        style: anchorStyle,
-        className: css.trigger,
-        'aria-expanded': open,
-        'aria-controls': open ? panelId : undefined,
-        'aria-label': t('accountCheck'),
-        onClick: (event: MouseEvent<HTMLButtonElement>) => {
-          if (open) return close()
-          keyboardOpen.current = event.detail === 0
-          setOpen(true)
-        },
-        onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => {
-          if (open && event.key === 'Escape') {
-            event.stopPropagation()
-            close()
-          }
-        },
-      },
-      t('accountTrigger'),
-    ),
-    open
+    {
+      className: css.anchor,
+      'data-dsh-acp-indicators': sessionId,
+      'data-dsh-acp-plan-control': showPlan ? sessionId : undefined,
+    },
+    review && h(ApprovalReviewBadge, { view: review, t }),
+    showPlan &&
+      h(Tooltip, {
+        label: t('accountCheck'),
+        side: 'top',
+        delayMs: 500,
+        portal: true,
+        disabled: open,
+        children: h<ComponentProps<'button'>>(
+          'button',
+          {
+            type: 'button',
+            ref: anchor,
+            style: anchorStyle,
+            className: css.trigger,
+            'aria-expanded': open,
+            'aria-controls': open ? panelId : undefined,
+            'aria-label': t('accountCheck'),
+            onClick: (event: MouseEvent<HTMLButtonElement>) => {
+              if (open) return close()
+              keyboardOpen.current = event.detail === 0
+              setOpen(true)
+            },
+            onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => {
+              if (open && event.key === 'Escape') {
+                event.stopPropagation()
+                close()
+              }
+            },
+          },
+          h(IconGaugeOutlineMedium, { size: 14 }),
+        ),
+      }),
+    open && showPlan
       ? h(
           Portal,
           null,

@@ -3,9 +3,10 @@ import { Context } from '@deepseek-ai/cordis'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
+import SessionStore, { appendPluginRecord, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type { Session } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+import { snapshotJsonValue } from '@deepseek-ai/dsh-util-values'
 import { z } from 'zod'
 import { SUBAGENT_DESCRIPTOR_VERSION } from '@deepseek-ai/dsh-subagent'
 import { EXTERNAL_SUBAGENT_DESCRIPTOR_PROVIDER } from '../../../src/contract/external-subagent.ts'
@@ -17,6 +18,8 @@ import {
 } from '../../../src/host/composition/session-facts.ts'
 import { sessionFactsSchema, initialSessionFacts } from '../../../src/domain/session/session-facts.ts'
 import type { AcpReplayPayloadV1 } from '../../../src/domain/session/acp-replay-payload.ts'
+import { firstTurnOptionsRecord } from '../../../src/domain/session/first-turn-options.ts'
+import { unsentModelSwitchRecord } from '../../../src/domain/session/unsent-model-switch.ts'
 
 const replay = (owner: string, agent = `agent-${owner}`): AcpReplayPayloadV1 => ({
   kind: 'dsh-acp',
@@ -88,6 +91,44 @@ function checkpointSeq(rows: ReturnType<Context['sessionProjections']['checkpoin
 }
 
 describe('ACP execution SessionProjection integration', () => {
+  it('keeps native checkpoints writable after consuming first-turn settings and invalidating a retry', async () => {
+    const ctx = await harness()
+    const session = ctx.sessions.create(SessionId('persist-cleared-settings'))
+    const firstTurn = { provider: 'acp-demo', generation: 'g1', choices: [{ kind: 'mode' as const, id: 'plan' }] }
+    appendPluginRecord(session, firstTurnOptionsRecord, firstTurn)
+    const initialCheckpoint = ctx.sessionProjections.checkpoint(session)
+    appendUserStep(session, 1, 1, 'first')
+    const consumed = appendPluginRecord(session, firstTurnOptionsRecord, { ...firstTurn, choices: [], consumed: true })
+    appendPluginRecord(session, unsentModelSwitchRecord, {
+      turn: 1,
+      step: 1,
+      requestId: 'request',
+      messageId: 'message',
+      bindingKey: 'binding',
+    })
+    closeStep(session, 1, 1)
+    const firstCheckpoint = ctx.sessionProjections.checkpoint(session)
+    expect(snapshotJsonValue(firstCheckpoint)).toStrictEqual(firstCheckpoint)
+    expect(firstCheckpoint.acpExecution?.val).toMatchObject({
+      preselectionRevision: consumed + 1,
+      unsentModelSwitch: { requestId: 'request' },
+    })
+
+    appendUserStep(session, 2, 1, 'continue')
+    const checkpoint = ctx.sessionProjections.checkpoint(session)
+    expect(snapshotJsonValue(checkpoint)).toStrictEqual(checkpoint)
+    expect(checkpoint.acpExecution?.val).not.toHaveProperty('firstTurnOptions')
+    expect(checkpoint.acpExecution?.val).not.toHaveProperty('unsentModelSwitch')
+    const restored = ctx.sessionProjections.restore(
+      initialCheckpoint,
+      session.snapshotEvents(),
+      SessionLogOffset(0),
+      session.header,
+      session.inheritedEventCount,
+    )
+    expect(snapshotJsonValue(restored.checkpoint)).toStrictEqual(checkpoint)
+  })
+
   it('publishes only an own external-record descriptor and restores it from an old checkpoint', async () => {
     const ctx = await harness()
     const parent = ctx.sessions.create(SessionId('external-record-parent'))
@@ -189,6 +230,46 @@ describe('ACP execution SessionProjection integration', () => {
     expect(view?.header?.isSeeded).toBe(true)
     expect(view?.inheritedEventCount).toBe(0)
   })
+
+  it.each(['standard', 'cordis', 'ptc', 'minimal', 'acp-adapter'])(
+    'binds first-turn Agent settings to the effective model and live %s session',
+    async (preset) => {
+      const ctx = await harness()
+      const session = ctx.sessions.create(SessionId('first-turn-settings'))
+      const child = ctx.sessions.fork(session)
+      const other = ctx.sessions.create(SessionId('other-pane'))
+      let owner = session
+      let composed = preset
+      let projected = preset
+      let selected: { provider: string } | undefined
+      ctx.provide('agents', { get: () => ({ session: owner, ctx, model: { current: () => selected } }) } as never)
+      ctx.provide('agentPresets', {
+        composedPreset: () => composed,
+        presetForSession: () => projected,
+      } as never)
+      ctx.provide('agentDefaultModel', { currentSelection: () => ({ provider: 'acp-default' }) } as never)
+      const accepts = acpSessionView(ctx, session)!.firstTurnAcpRoute!
+      expect(accepts('acp-default')).toBe(true)
+      selected = { provider: 'acp-selected' }
+      expect(accepts('acp-default')).toBe(false)
+      expect(accepts('acp-selected')).toBe(true)
+      selected = { provider: 'native' }
+      expect(accepts('acp-selected')).toBe(false)
+
+      selected = { provider: 'acp-selected' }
+      owner = other
+      expect(accepts('acp-selected')).toBe(false)
+      owner = child
+      expect(acpSessionView(ctx, child)!.firstTurnAcpRoute!('acp-selected')).toBe(false)
+      owner = ctx.sessions.create(SessionId('member'), { meta: { origin: 'subagent' } })
+      expect(acpSessionView(ctx, owner)!.firstTurnAcpRoute!('acp-selected')).toBe(false)
+      owner = session
+      composed = 'custom'
+      expect(accepts('acp-selected')).toBe(false)
+      projected = 'custom'
+      expect(accepts('acp-selected')).toBe(false)
+    },
+  )
 
   it('tracks live append facts without retaining message content', async () => {
     const ctx = await harness()

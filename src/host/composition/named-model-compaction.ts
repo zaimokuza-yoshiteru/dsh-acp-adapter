@@ -4,7 +4,11 @@ import { LlmError, type LlmCallConfig } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type {} from '@deepseek-ai/dsh-compaction'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
-import { isAcpSessionModelSwitch, requiresAcpModelSwitchExit } from '../../contract/model-transition.ts'
+import {
+  isAcpSessionModelSwitch,
+  requiresAcpModelSwitchExit,
+  supportsAcpSessionControls,
+} from '../../contract/model-transition.ts'
 import { acpModelSelection } from '../../contract/model-selection.ts'
 
 interface AdmittedSwitch {
@@ -253,7 +257,7 @@ export function installNamedModelCompaction(
             acpModelSelection(target.model).kind === 'declared-model' &&
             canSwitch(target.provider) &&
             preset === ctx.agentPresets.composedPreset(agent.ctx) &&
-            ['standard', 'cordis', 'ptc', 'minimal', 'acp-adapter'].includes(preset ?? '')
+            supportsAcpSessionControls(preset)
           steps.begin(
             signal,
             agent,

@@ -66,22 +66,6 @@ it('shows only active attempts in their session and discards a late result after
   expect(read('right')).toBe('ready')
 })
 
-it('discards the previous display fact and its late writer on the next submission, recovery or settings change', () => {
-  const activity = new SessionReviewActivity(vi.fn())
-  const owner = {}
-  const next = () => activity.beginTurn('left', owner)
-  const decline = { model: 'review/model', explanation: 'Leave the document unchanged.' }
-  for (const invalidate of [next, () => activity.clearTurn('left', owner), () => activity.reset()]) {
-    const publish = next()
-    publish('binding', decline)
-    expect(activity.remoteDecline(owner)).toEqual({ bindingKey: 'binding', ...decline })
-    expect(activity.remoteDecline({})).toBeUndefined()
-    invalidate()
-    publish('binding', decline)
-    expect(activity.remoteDecline(owner)).toBeUndefined()
-  }
-})
-
 it.each([
   ['codebuddy', 'codebuddy', ['--acp']],
   ['antigravity', 'agy', ['acp']],

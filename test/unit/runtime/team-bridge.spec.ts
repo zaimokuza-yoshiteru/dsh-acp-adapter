@@ -1852,19 +1852,18 @@ describe('session-owned native Teams MCP bridge', () => {
       const listed = (await client.listTools()).tools.map((schema) => schema.name).sort()
       expect(listed).toEqual([...expected].sort())
       const instructions = client.getInstructions() ?? ''
-      expect(instructions).toContain('Tools and skills discovered in DSH context')
-      expect(instructions).toContain("do not route them through the Agent's native skill invocation")
-      expect(lease.instructions).toContain('Tools and skills discovered in DSH context')
-      expect(lease.instructions).toContain("do not route them through the Agent's native skill invocation")
+      expect(instructions).toContain('listed names and schemas for DSH tools and skills')
+      expect(instructions).toContain('Never invoke DSH skills through native skill tools')
+      expect(lease.instructions).toContain('listed names and schemas for DSH tools and skills')
+      expect(lease.instructions).toContain('Never invoke DSH skills through native skill tools')
       if (mode === 'native') {
-        expect(instructions).toContain('No DSH skill-loading entry point is listed')
-        expect(lease.instructions).toContain('No DSH skill-loading entry point is listed')
+        expect(instructions).toContain('this connection has no skill loader')
+        expect(lease.instructions).toContain('this connection has no skill loader')
       } else {
-        expect(instructions).toContain(`call it inside "${RUN_CODE_NAME}"`)
-        expect(instructions).toContain('host-provided SDK instructions')
-        expect(instructions).toContain('do not invent a direct skill tool')
-        expect(lease.instructions).toContain(`call it inside "${RUN_CODE_NAME}"`)
-        expect(lease.instructions).toContain('host-provided SDK instructions')
+        expect(instructions).toContain(`through "${RUN_CODE_NAME}"`)
+        expect(instructions).toContain('only if declared in the host SDK')
+        expect(lease.instructions).toContain(`through "${RUN_CODE_NAME}"`)
+        expect(lease.instructions).toContain('only if declared in the host SDK')
       }
       lease.beginPrompt(new AbortController().signal)
       const result = await runtime.execute({
@@ -1895,16 +1894,15 @@ describe('session-owned native Teams MCP bridge', () => {
   it('routes DSH skill-catalog entries through the listed skill tool and reports a missing entry point', async () => {
     const withSkill = await setup(undefined, ['skill'], false)
     const skillInstructions = withSkill.client.getInstructions() ?? ''
-    expect(skillInstructions).toContain('The DSH MCP tool "skill" is listed')
-    expect(skillInstructions).toContain('through that tool using its exact tools/list schema and names')
-    expect(skillInstructions).toContain("do not route them through the Agent's native skill invocation")
-    expect(withSkill.lease.instructions).toContain('The DSH MCP tool "skill" is listed')
+    expect(skillInstructions).toContain('Load DSH catalog skills with the listed "skill" tool')
+    expect(skillInstructions).toContain('listed names and schemas')
+    expect(skillInstructions).toContain('Never invoke DSH skills through native skill tools')
+    expect(withSkill.lease.instructions).toContain('Load DSH catalog skills with the listed "skill" tool')
 
     const withoutSkill = await setup(undefined, ['file_read'], false)
     const missingInstructions = withoutSkill.client.getInstructions() ?? ''
-    expect(missingInstructions).toContain('No DSH skill-loading entry point is listed')
-    expect(missingInstructions).toContain('explain that this DSH connection has no listed skill entry point')
-    expect(withoutSkill.lease.instructions).toContain('No DSH skill-loading entry point is listed')
+    expect(missingInstructions).toContain('this connection has no skill loader')
+    expect(withoutSkill.lease.instructions).toContain('this connection has no skill loader')
   })
 
   it('stays absent without a tool runtime or a live session', async () => {

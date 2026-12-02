@@ -56,16 +56,22 @@ function configRows(source: string): Record<string, unknown>[] {
 
 // Use the shipping bundle as the owner of its root rows. Nested preset plugin
 // ids can also occur in stock presets and must stay attached to their parent.
+const bundlePatchFiles = (packageJson.dsh.bundle.patch as string[]).map((path) => path.replace(/^\.\//, ''))
 const bundleRootIds = new Set(
-  configRows(readFileSync(join(root, packageJson.dsh.bundle.patch), 'utf8')).flatMap((patch) => {
-    if (!Array.isArray(patch.insert)) fail('install gate expects an additive bundle insert')
-    return patch.insert.map((row: unknown) => {
-      if (row === null || typeof row !== 'object' || !('id' in row) || typeof row.id !== 'string')
-        fail('bundle root entry must have an id')
-      return row.id
-    })
-  }),
+  bundlePatchFiles
+    .flatMap((path) => configRows(readFileSync(join(root, path), 'utf8')))
+    .flatMap((patch) => {
+      if (!Array.isArray(patch.insert)) fail('install gate expects an additive bundle insert')
+      return patch.insert.map((row: unknown) => {
+        if (row === null || typeof row !== 'object' || !('id' in row) || typeof row.id !== 'string')
+          fail('bundle root entry must have an id')
+        return row.id
+      })
+    }),
 )
+
+// Before it became a conditional group's child, the legacy preset was a root row.
+bundleRootIds.add('preset-acp-adapter')
 
 /** Allow this bundle's rows to change while preserving the complete stock tree. */
 export function assertOnlyBundleCompositionChanged(beforeDump: string, afterDump: string) {
@@ -316,7 +322,7 @@ export function assertTarballEntries(entries: readonly string[]) {
   }
   for (const required of [
     'package.json',
-    'cordis.patch.yml',
+    ...bundlePatchFiles,
     'lib/index.js',
     'lib/client.js',
     'README.md',

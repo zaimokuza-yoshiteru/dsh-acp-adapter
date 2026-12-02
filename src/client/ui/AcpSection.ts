@@ -9,6 +9,7 @@ import {
   IconPlusOutlineMedium,
   IconRefreshOutlineMedium,
   Menu,
+  Switch,
   Tag,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {
@@ -50,6 +51,9 @@ export interface AcpSectionWire {
   saveAgent(editingId: string | undefined, draft: AgentDraft): Promise<string | undefined>
   deleteAgent(id: string): Promise<string | undefined>
   notifyOutcome?(outcome: 'saved' | 'save-failed' | 'deleted' | 'delete-failed'): void
+  defaultAgentPreset(): Promise<string | undefined>
+  setExpandAgentSettings(enabled: boolean): Promise<string | undefined>
+  setLegacyAcpPreset(enabled: boolean | undefined): Promise<string | undefined>
   setAiApproval(enabled: boolean): Promise<string | undefined>
   setHighRiskAction(action: ReviewHighRiskAction): Promise<string | undefined>
   selectReviewModel(selection: ApprovalReviewSelection, enable: boolean): Promise<string | undefined>
@@ -93,6 +97,9 @@ function Loaded({
   const [editor, setEditor] = useState<EditorState | null>(null)
   const editorKey = useRef(0)
   // Delegate placement, scrolling, focus and keyboard interaction to the native Menu.
+  const [defaultModeConflict, setDefaultModeConflict] = useState(false)
+  const [savingLayout, setSavingLayout] = useState(false)
+  const [savingPreset, setSavingPreset] = useState(false)
   const [addMenuOpen, setAddMenuOpen] = useState(false)
   const addTrigger = useRef<HTMLButtonElement>(null)
   const addFooter = useRef<HTMLSpanElement>(null)
@@ -349,7 +356,68 @@ function Loaded({
     ),
   )
 
+  children.push(
+    h(
+      'div',
+      { key: 'composer-layout', className: css.preferenceRow },
+      h('span', null, t('expandAgentSettings')),
+      h(Switch, {
+        label: t('expandAgentSettings'),
+        checked: settings.expandAgentSettings === true,
+        disabled: readOnly || savingLayout,
+        onChange: async (enabled: boolean) => {
+          setSavingLayout(true)
+          try {
+            const error = await panel.setExpandAgentSettings(enabled)
+            if (error !== undefined) panel.notifyOutcome?.('save-failed')
+          } finally {
+            setSavingLayout(false)
+          }
+        },
+      }),
+    ),
+  )
   children.push(h(ApprovalReviewPreference, { key: 'ai-approval', t, snapshot, panel, readOnly }))
+  children.push(
+    h(
+      'details',
+      { key: 'legacy-preset', className: css.legacyPreset },
+      h('summary', null, t('legacySessions')),
+      h(
+        'label',
+        { className: css.preferenceRow },
+        t('legacyPreset'),
+        h(
+          'select',
+          {
+            value: String(settings.legacyAcpPreset ?? 'auto'),
+            disabled: readOnly || savingPreset,
+            onChange: async (event: InputEvent) => {
+              const { value } = event.target
+              setSavingPreset(true)
+              setDefaultModeConflict(false)
+              try {
+                if (value === 'false' && (await panel.defaultAgentPreset()) === 'acp-adapter') {
+                  setDefaultModeConflict(true)
+                  return
+                }
+                const result = await panel.setLegacyAcpPreset(value === 'auto' ? undefined : value === 'true')
+                if (result !== undefined) panel.notifyOutcome?.('save-failed')
+              } finally {
+                setSavingPreset(false)
+              }
+            },
+          },
+          h('option', { value: 'auto' }, t('legacyPresetAuto')),
+          h('option', { value: 'true' }, t('legacyPresetOn')),
+          h('option', { value: 'false' }, t('legacyPresetOff')),
+        ),
+      ),
+      defaultModeConflict
+        ? h('p', { role: 'alert', className: css.notice }, t('legacyPresetIsDefault'))
+        : h('p', { className: css.hint }, t('legacyPresetHelp')),
+    ),
+  )
   return h('div', { className: css.section, 'data-dsh-acp-panel': '' }, children)
 }
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   agentControlFooter,
+  expandedAgentControlGroups,
   agentControlLabel,
   agentControlMenuGroups,
   formatContextTokenCount,
@@ -9,6 +10,8 @@ import {
   firstTurnIntentKey,
 } from '../../../src/client/ui/agent-session-controls.ts'
 import type { AcpAgentSessionSnapshotView } from '../../../src/client/data/acp-remote.ts'
+import { createComposerReview } from '../../../src/client/data/stores/composer-review.ts'
+import { ApprovalReviewBadge } from '../../../src/client/ui/ApprovalReviewBadge.ts'
 import { en, zh } from '../../../src/client/ui/locales.ts'
 import {
   beginFirstTurnIntent,
@@ -32,6 +35,49 @@ const snapshot = (overrides: Partial<AcpAgentSessionSnapshotView> = {}): AcpAgen
 })
 
 describe('ACP Agent control presentation', () => {
+  it('expands reported settings without duplicating the primary control or leaving an empty menu', () => {
+    const settings = ['mode', 'one', 'two', 'three'].map((id) => ({
+      kind: 'config' as const,
+      id,
+      name: id,
+      current: 'on',
+      choices: [
+        { id, label: 'On', current: true, disabled: false, write: { kind: 'config' as const, id, value: 'on' } },
+      ],
+    }))
+    const [first] = settings
+    expect(expandedAgentControlGroups(settings, first).map((group) => group.id)).toEqual(['one', 'two'])
+    expect(expandedAgentControlGroups(settings).map((group) => group.id)).toEqual(['mode'])
+    expect(expandedAgentControlGroups(settings.slice(0, 1))).toEqual([])
+    expect(expandedAgentControlGroups([{ ...first!, choices: [] }, ...settings.slice(1, 2)])).toEqual([])
+  })
+  it.each([en, zh])('distinguishes unsupported sessions from a temporarily unavailable reviewer', (copy) => {
+    for (const [reason, label] of [
+      ['agent', copy.reviewBadgeUnsupported],
+      ['environment', copy.reviewBadgeUnsupported],
+      ['reconnect', copy.reviewBadgeUnavailable],
+    ] as const) {
+      const badge = ApprovalReviewBadge({ view: { state: 'manual', reason }, t: (key) => copy[key] })
+      expect(badge.props).toMatchObject({ label, children: { props: { role: 'img', 'aria-label': label } } })
+    }
+  })
+
+  it('keeps review status with its session when another view of that session changes or unmounts', () => {
+    const session = createComposerReview()
+    const otherSession = createComposerReview()
+    const ready = { state: 'ready', model: 'reviewer' } as const
+    const releaseFirst = session.publish('acp-local', ready)
+    const releaseSecond = session.publish('acp-other', { state: 'manual', reason: 'agent' })
+    expect(otherSession.store.getSnapshot()).toBeNull()
+    releaseSecond()
+    expect(session.store.getSnapshot()).toEqual({ provider: 'acp-local', view: ready })
+    const releaseCurrent = session.publish('acp-local', { state: 'model-unavailable' })
+    releaseFirst()
+    expect(session.store.getSnapshot()?.view.state).toBe('model-unavailable')
+    releaseCurrent()
+    expect(session.store.getSnapshot()).toBeNull()
+  })
+
   it('isolates a relay viewer’s pending send to its admitted share on the same mount', () => {
     const sessionId = 'same-session'
     const key = (shareId?: string) =>

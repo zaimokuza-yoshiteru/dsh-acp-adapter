@@ -2,6 +2,13 @@ import { describe, expect, it } from 'vitest'
 import { createSystemMessage, createUserMessage, type SystemMessage } from '@deepseek-ai/dsh-llm'
 import { hasPtcSkillDeclaration, hostSystemPrompt } from '../../../src/domain/session/host-system-prompt.ts'
 
+function section(name: string, text: string): SystemMessage {
+  return {
+    ...createSystemMessage(text),
+    source: { kind: 'system-prompt', sections: [{ name, state: 'active', contentIndex: 0, order: 1 }] },
+  }
+}
+
 describe('native system prompt boundary', () => {
   const user = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'user input' }] })
   it('reads each finalized leading system value, including removal', () => {
@@ -15,6 +22,16 @@ describe('native system prompt boundary', () => {
     expect(hostSystemPrompt({ messages, system: '' })).toBe('')
     expect(hostSystemPrompt({ messages, system: '  override\n' })).toBe('  override\n')
     expect(hostSystemPrompt({ messages: [createSystemMessage(' \n ')] })).toBe(' \n ')
+  })
+  it('attributes only the stock, sectioned Host identity to the ACP client', () => {
+    const identity = 'You are an AI agent powered by DeepSeek Harness.'
+    const stock = section('harness:identity', identity)
+    expect(hostSystemPrompt({ messages: [stock] })).toBe('The client for this conversation is DeepSeek Harness.')
+    expect(hostSystemPrompt({ messages: [stock], system: identity })).toBe(identity)
+    expect(hostSystemPrompt({ messages: [createSystemMessage(identity)] })).toBe(identity)
+    expect(hostSystemPrompt({ messages: [section('deployment:persona', identity)] })).toBe(identity)
+    const custom = identity + ' Follow the deployment policy.'
+    expect(hostSystemPrompt({ messages: [stock, section('harness:identity', custom)] })).toBe(custom)
   })
   it('applies ordered replacements and retirements without leaking notices or superseded text', () => {
     const node = (texts: string[], source: Omit<SystemMessage['source'], 'kind'>): SystemMessage => ({
@@ -46,10 +63,6 @@ describe('native system prompt boundary', () => {
   })
   it('takes PTC skill guidance only from the current SDK declaration of the exact binding', () => {
     const declaration = 'interface ToolArgsMap {\n  skill: { name: string };\n}'
-    const section = (name: string, text: string): SystemMessage => ({
-      ...createSystemMessage(text),
-      source: { kind: 'system-prompt', sections: [{ name, state: 'active', contentIndex: 0, order: 1 }] },
-    })
     const initial = section('tools:sdk', declaration)
     expect(hasPtcSkillDeclaration([initial])).toBe(true)
     expect(

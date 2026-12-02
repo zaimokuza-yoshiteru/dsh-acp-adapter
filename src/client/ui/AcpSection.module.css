@@ -332,6 +332,25 @@
   flex-direction: column;
   gap: 6px;
 }
+.legacyPreset {
+  font-size: 13px;
+}
+.legacyPreset summary {
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+}
+.legacyPreset label {
+  margin-block: 10px 6px;
+}
+.legacyPreset select {
+  max-width: 60%;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  padding: 4px 8px;
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+}
 .advancedToggle {
   display: inline-flex;
   align-items: center;

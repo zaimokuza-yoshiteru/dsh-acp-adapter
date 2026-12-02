@@ -11,8 +11,9 @@ import { launchAdapterWorld, root, type AdapterWorld } from './scaffold.ts'
 const provider = 'acp-default-fixture'
 const managed = { provider, model: ACP_AGENT_MANAGED_MODEL_ID }
 
-async function registerProfile(host: AdapterWorld) {
+async function registerProfile(host: AdapterWorld, preset = 'standard') {
   await host.ctx.settings.replace('dsh-acp-adapter', {
+    ...(preset === 'acp-adapter' && { legacyAcpPreset: true }),
     agents: {
       'default-fixture': {
         name: 'Default fixture',
@@ -23,6 +24,8 @@ async function registerProfile(host: AdapterWorld) {
     },
   })
   await expect.poll(() => host.ctx.llm.listProviders().some((item) => item.id === provider)).toBe(true)
+  if (preset === 'acp-adapter')
+    await expect.poll(async () => (await host.ctx.agentPresets.list()).map(({ id }) => id)).toContain(preset)
 }
 
 it.each(['standard', 'acp-adapter'])(
@@ -30,13 +33,14 @@ it.each(['standard', 'acp-adapter'])(
   async (preset) => {
     const host = await launchAdapterWorld()
     try {
-      await registerProfile(host)
+      await registerProfile(host, preset)
       await host.ctx.agentDefaultModel.saveSelection(managed)
       const { sessionId } = await host.ctx.sessionController.create({
         cwd: host.workspaceCwd,
         agentPreset: preset,
       })
       const parent = required(host.ctx.agents.get(sessionId))
+      expect(host.ctx.agentPresets.presetForSession(parent.session)).toBe(preset)
       const firstChoice = host.ctx.sessionProjections.snapshot(parent.session, ['modelSelection']).values.modelSelection
       const settled = host.whenTurnSettled()
       await host.ctx.sessionController.prompt(

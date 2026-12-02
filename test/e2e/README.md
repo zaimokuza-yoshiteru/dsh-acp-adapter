@@ -111,12 +111,14 @@ CI 的产品命令以普通用户运行。Windows hosted runner 的管理员身�
 从插件目录添加到首轮回复的桌面用例每次只运行一个 Agent。先在宿主的 PATH 安装并登录对应 CLI，再运行：
 
 ```sh
-DSH_E2E_LIVE_CATALOG=antigravity pnpm test:e2e test/e2e/live-catalog-onboarding.e2e.ts
+DSH_E2E_LIVE_CATALOG=antigravity DSH_E2E_LIVE_ANTIGRAVITY_MODEL="$AGY_TEST_MODEL" pnpm test:e2e test/e2e/live-catalog-onboarding.e2e.ts
 ```
 
 可选 `antigravity`（`agy acp`，Gemini 3.8 Flash / Low）、`codebuddy`（`hy4flash-free`）或 `devin`（`swe-2-high`）。用例从目录保存默认配置，等待自动检查，在隔离工作区发一条算术题，核对 DSH 请求、同一会话中 Agent 确认的模型及答案，再刷新确认答案仍在。模型缺失时结束。Devin 使用本机现有登录的临时凭据副本。可设置 `DSH_E2E_EVIDENCE_DIR` 保存添加、检查通过和回复画面。
 
-对 CodeBuddy 同时设置 `DSH_E2E_LIVE_CODEBUDDY_PRESELECT=1`，可验证专用 ACP 模式在首条消息前预选 Accept Edits，以及 Agent 在该会话中确认的选项。
+Antigravity 需要先把本次授权使用的目录模型 ID 赋给 `AGY_TEST_MODEL`。
+
+对 CodeBuddy 同时设置 `DSH_E2E_LIVE_CODEBUDDY_PRESELECT=1`，可验证旧 ACP 模式在首条消息前预选 Accept Edits，以及 Agent 在该会话中确认的选项。
 
 用 `DSH_E2E_LIVE_ACCOUNT_DETAILS=1 pnpm test:e2e test/e2e/live-account-details.e2e.ts` 检查插件详情。此用例复用本机 Codex、Devin 和 macOS 上 Antigravity 的登录，读取套餐与可用额度，不发送模型消息，也不保存账户页面截图。
 

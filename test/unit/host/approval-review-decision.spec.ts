@@ -171,6 +171,29 @@ it('keeps intrinsic risk separate from user scope and redacts the suggested next
   ).toContain('"reason":')
 })
 
+it('retains the URL target without its credentials throughout the review', () => {
+  const url = 'https://user%40org:p%40ss@example.invalid/@team'
+  const safe = 'https://<redacted>@example.invalid/@team'
+  const prompt = reviewPrompt(
+    `Read ${url}`,
+    { toolCallId: 'tool', name: 'shell', rawInput: { command: `read ${url}` } },
+    'en',
+  )
+  expect(prompt).toContain(`Read ${safe}`)
+  expect(prompt).toContain(`read ${safe}`)
+  expect(prompt).not.toContain('p%40ss')
+  expect(
+    readReviewDecision(
+      JSON.stringify({
+        effect: 'routine',
+        authorization: 'conflicts',
+        reason: `Skip ${url}`,
+        alternative: `Read ${url}`,
+      }),
+    ),
+  ).toMatchObject({ reason: `Skip ${safe}`, alternative: `Read ${safe}` })
+})
+
 it('rejects prose, multiple answers and ambiguous or incomplete decisions inside or outside a fence', () => {
   const json = '{"reason":"Public access","authorization":"conflicts","effect":"expands_access"}'
   const fence = '```json\n' + json + '\n```'

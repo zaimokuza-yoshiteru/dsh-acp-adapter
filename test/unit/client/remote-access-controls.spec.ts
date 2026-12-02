@@ -140,7 +140,9 @@ function setup(owner = false) {
     useProjection: () => ({ lastUsed: { provider: 'acp-codex' }, next: { provider: 'acp-codex' } }),
     t: (key: string) => key,
     useNativePermissionSeat: () => true,
-    openToolPermissions: vi.fn(async () => true),
+    isNativePermissionSeatCurrent: () => true,
+    useAgentSettings: () => false,
+    publishReview: () => () => {},
     nativeStopLabel: () => 'Stop',
     useRouteOwnership: (select: (value: AcpOwnedRoutesView) => unknown) =>
       select({ providers: ['acp-codex'], historicalProviders: [] }),

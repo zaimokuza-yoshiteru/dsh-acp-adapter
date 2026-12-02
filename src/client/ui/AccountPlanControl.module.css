@@ -1,6 +1,17 @@
 .anchor {
   display: inline-flex;
+  align-items: center;
+  gap: 2px;
   min-width: 0;
+  color: var(--dsw-alias-label-tertiary);
+}
+.reviewBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 24px;
+  flex: none;
 }
 .trigger,
 .close {
@@ -19,6 +30,9 @@
   cursor: pointer;
 }
 .trigger {
+  color: inherit;
+  width: 28px;
+  padding: 0;
   anchor-name: var(--acp-plan-anchor);
 }
 .trigger[aria-expanded='true'],
@@ -34,6 +48,7 @@
   .trigger:hover:not([aria-expanded='true']),
   .close:hover {
     background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
   }
 }
 .panel {

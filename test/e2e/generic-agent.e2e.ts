@@ -58,7 +58,7 @@ it.each([
     await page.getByText(`E2E_DONE ${configurable ? 'mock-model-a' : 'undefined'}`, { exact: true }).waitFor()
     expect(readFileSync(agentLog, 'utf8')).not.toContain('set_config_option')
     if (configurable) {
-      const controls = page.getByRole('button', { name: /^Session ·/ })
+      const controls = page.locator('[data-acp-agent-menu-trigger]')
       await expect.poll(() => controls.isEnabled()).toBe(true)
       await controls.click()
       await page.getByRole('menuitem', { name: /^Agent choice/ }).click()

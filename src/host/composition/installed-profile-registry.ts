@@ -28,6 +28,7 @@ import { externalAgentPermissionQuestions } from './external-agent-questions.ts'
 import { AcpProfileAdapter } from './profile-adapter.ts'
 import { installWorkingDirectoryGuard } from './working-directory-guard.ts'
 import { installAcpForkTools } from './fork-tools.ts'
+import { repairHiddenAcpSessions } from './repair-hidden-sessions.ts'
 import { profileLaunchIdentityHash } from '../../domain/session/launch-fingerprint.ts'
 import type { SubprocessSeamResolution } from '../../runtime/process/subprocess.ts'
 import { installAcpSidecar } from '../../persistence/sidecar.ts'
@@ -279,6 +280,15 @@ export async function installInstalledProfileRegistry(
   let disposed = false
   const log = createAcpLogger(ctx.logger)
   const sidecar = installAcpSidecar(ctx, continuity.uncommittedWithdrawals)
+  const historyRepair =
+    sidecar &&
+    ctx.inject(['sessionPersistence', 'sessionProjectionCache', 'sessionController'], (scope) => {
+      const lifetime = new AbortController()
+      scope.effect(() => () => lifetime.abort())
+      void repairHiddenAcpSessions(scope, sidecar, lifetime.signal).catch(() => {
+        if (!lifetime.signal.aborted) scope.logger.warn('Could not check historical ACP sessions for the session list.')
+      })
+    })
   const stopCreates =
     sidecar?.independentSessions &&
     installCreateAgentSession(
@@ -902,6 +912,7 @@ export async function installInstalledProfileRegistry(
     }
     yield own(executionFacts.dispose)
     yield own(ctx.effect(() => () => sidecar?.dispose()))
+    if (historyRepair) yield own(historyRepair.dispose)
     if (persistenceFiber !== undefined) yield own(persistenceFiber.dispose)
     if (nativeForkRegistrar !== undefined) yield own(nativeForkRegistrar.releaseQuery)
     yield own(disposeSessionRuntimeCleanup)
@@ -1006,7 +1017,6 @@ export async function installInstalledProfileRegistry(
     let reviewChanged = false
     for (const adapter of profileAdapters.values())
       if (adapter.configureApprovalReview(reviewEnabled, devinModel, destination, highRiskAction)) reviewChanged = true
-    // An open composer can display a peer's last refusal after its ACP runtime has retired.
     if (reviewChanged) for (const sessionId of controlSubscribers.keys()) controlsChanged(sessionId)
   }
   refreshConfig()

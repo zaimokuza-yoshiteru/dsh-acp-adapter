@@ -238,6 +238,9 @@ it.each(['save', 'delete'] as const)(
       deleteAgent: vi.fn(async () => 'PRIVATE_HOST_FAILURE ACP_DELETE_FAILED'),
       countBoundSessions: vi.fn(async () => 0),
       setAiApproval: vi.fn(),
+      defaultAgentPreset: vi.fn(),
+      setLegacyAcpPreset: vi.fn(),
+      setExpandAgentSettings: vi.fn(),
       setHighRiskAction: vi.fn(),
       selectReviewModel: vi.fn(),
     }

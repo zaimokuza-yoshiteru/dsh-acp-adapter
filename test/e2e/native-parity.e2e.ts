@@ -2900,7 +2900,7 @@ describe.each(profiles)('native product parity: %s protocol fixture', (profile) 
       await settled
       await page.getByText('E2E_NATIVE_DONE', { exact: true }).waitFor()
       expect(await page.locator('[data-acp-team-management]').count()).toBe(0)
-      expect(await page.getByRole('button', { name: /^Session ·/ }).count()).toBe(0)
+      expect(await page.locator('[data-acp-agent-menu-trigger]').count()).toBe(0)
       expect(observed).toContain('native-control')
       expect(calls).toEqual(['pre', 'post'])
       expect(promptCount()).toBe(before)

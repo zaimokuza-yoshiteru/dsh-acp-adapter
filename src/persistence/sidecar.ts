@@ -76,7 +76,8 @@ export interface AcpDispatchRecord {
   }
 }
 
-export type AcpActivityKind = 'tool' | 'plan' | 'terminal' | 'diff' | 'resource' | 'delegated' | 'other'
+export type AcpActivityKind =
+  'tool' | 'plan' | 'terminal' | 'diff' | 'resource' | 'delegated' | 'review-decline' | 'other'
 export type AcpActivityStatus = 'running' | 'completed' | 'failed' | 'cancelled' | 'unfinished'
 export interface AcpActivityRecord {
   readonly display?: AcpActivityPresentation
@@ -2034,7 +2035,11 @@ class SidecarStore implements AcpSidecar {
       throw new TypeError('dsh-acp activity time must be a non-negative safe integer')
     if (record.contentIndex !== undefined && (!Number.isSafeInteger(record.contentIndex) || record.contentIndex < 0))
       throw new TypeError('dsh-acp activity content index must be a non-negative safe integer')
-    const presentation = boundedActivityText(record.presentation, ACP_ACTIVITY_PRESENTATION_MAX) ?? ''
+    const presentation =
+      boundedActivityText(
+        record.kind === 'review-decline' ? redactSecretText(record.presentation) : record.presentation,
+        ACP_ACTIVITY_PRESENTATION_MAX,
+      ) ?? ''
     if (presentation.length === 0) throw new TypeError('dsh-acp activity presentation must not be empty')
     const display =
       record.display === undefined
@@ -3048,6 +3053,7 @@ const ACP_ACTIVITY_KINDS: readonly AcpActivityKind[] = [
   'diff',
   'resource',
   'delegated',
+  'review-decline',
   'other',
 ]
 const ACP_ACTIVITY_STATUSES: readonly AcpActivityStatus[] = [
@@ -3186,7 +3192,7 @@ function rowToActivity(row: ActivityRow): AcpActivityRecord | undefined {
     time: row.time,
     kind: row.kind,
     status: row.status,
-    presentation: row.presentation,
+    presentation: row.kind === 'review-decline' ? redactSecretText(row.presentation) : row.presentation,
     ...(row.raw_detail === undefined || row.raw_detail === null
       ? {}
       : { rawDetail: redactActivityDetail(row.raw_detail) }),

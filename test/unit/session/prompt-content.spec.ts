@@ -278,7 +278,7 @@ describe('prompt content conversion', () => {
       signal: new AbortController().signal,
     })
     expect(result[0]).toMatchObject({
-      text: expect.stringContaining('skill-catalog: current replacement snapshot is already present'),
+      text: expect.stringContaining('skill-catalog: supplied below.'),
     })
     expect(result[0]).toMatchObject({ text: expect.stringContaining('Mode: read-only.') })
     expect(result.filter((block) => block.type === 'text' && block.text === 'Current catalog')).toHaveLength(1)
@@ -301,6 +301,47 @@ describe('prompt content conversion', () => {
         signal: new AbortController().signal,
       }),
     ).rejects.toThrow('no supported content')
+  })
+
+  it('uses exact Host source and content to match a replacement snapshot across message IDs', async () => {
+    const catalog = 'workspace-skill with a DSH-only rule'
+    const current = skillCatalog(catalog)
+    const options = {
+      modelContextSnapshots: [{ source: 'skill-catalog' as const, id: 'new-checkpoint-id', text: catalog }],
+      imageEnabled: false,
+      signal: new AbortController().signal,
+    }
+    const joined = async (messages: UserMessage[]) =>
+      (await toAcpPrompt(messages, options)).flatMap((block) => (block.type === 'text' ? block.text : [])).join('')
+    const matched = await joined([text('task'), current])
+    expect(matched.split(catalog)).toHaveLength(2)
+    expect(matched).toContain('skill-catalog: supplied below.')
+    for (const message of [
+      text(catalog),
+      asContextUserMessage({ ...current, source: { kind: 'runtime-context' } }),
+      asContextUserMessage({ ...current, source: { kind: 'skill-catalog', form: 'invalid' } }),
+    ]) {
+      expect((await joined([message])).split(catalog)).toHaveLength(3)
+    }
+    const changed = await joined([
+      current,
+      { ...skillCatalog('superseded'), id: options.modelContextSnapshots[0]!.id as UserMessage['id'] },
+    ])
+    expect(changed).toContain(`[skill-catalog]\n${catalog}`)
+    expect(changed).toContain('superseded')
+
+    const split = {
+      ...current,
+      content: [
+        { type: 'text' as const, text: 'one' },
+        { type: 'text' as const, text: 'two' },
+      ],
+    }
+    const acrossBlocks = await toAcpPrompt([split], {
+      ...options,
+      modelContextSnapshots: [{ source: 'skill-catalog', id: 'different', text: 'one\ntwo' }],
+    })
+    expect(acrossBlocks[0]).toMatchObject({ text: expect.stringContaining('[skill-catalog]\none\ntwo') })
   })
 
   it('routes current and snapshot skill catalogs only through the request tools', async () => {

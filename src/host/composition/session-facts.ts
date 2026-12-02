@@ -22,6 +22,7 @@ import { firstTurnOptionsRecord } from '../../domain/session/first-turn-options.
 import { unsentModelSwitchRecord } from '../../domain/session/unsent-model-switch.ts'
 import { readCommittedModelRetry } from './managed-model-resend.ts'
 import { permitsManagedModelScope, permitsOrdinaryModelScope } from './managed-model.ts'
+import { supportsAcpSessionControls } from '../../contract/model-transition.ts'
 import { acpModelSelection } from '../../contract/model-selection.ts'
 import { transferLocation } from '../handoff/destination.ts'
 
@@ -126,15 +127,16 @@ export function acpSessionView(
     writeFirstTurnOptions: (value) => {
       appendPluginRecord(session, firstTurnOptionsRecord, value)
     },
-    dedicatedAcpRoute: (provider) => {
+    firstTurnAcpRoute: (provider) => {
       const agent = ctx.get('agents', false)?.get(session.id)
       const presets = ctx.get('agentPresets', false)
+      const preset = presets?.presetForSession(session)
       return (
         agent?.session === session &&
         session.header.origin !== 'subagent' &&
         !session.header.isSeeded &&
-        presets?.presetForSession(session) === 'acp-adapter' &&
-        presets.composedPreset(agent.ctx) === 'acp-adapter' &&
+        supportsAcpSessionControls(preset) &&
+        presets?.composedPreset(agent.ctx) === preset &&
         (agent.model.current()?.provider ?? ctx.get('agentDefaultModel', false)?.currentSelection().provider) ===
           provider
       )

@@ -68,3 +68,25 @@ it.each([
     t('accountAdditionalBucket', { number: 2 }) + ' · ' + t('accountMinutes', { minutes: 15 }),
   )
 })
+
+it.each([
+  ['en', en, ['Gemini · 5 hours', 'Gemini · Weekly', 'Third-party models · 5 hours', 'Third-party models · Weekly']],
+  ['zh', zh, ['Gemini · 5 小时', 'Gemini · 每周', '第三方模型 · 5 小时', '第三方模型 · 每周']],
+] as const)('labels known Antigravity quota windows and preserves new keys in %s', (language, copy, labels) => {
+  const t: AcpTranslate = (key, params) => copy[key].replace(/\{(\w+)\}/g, (_, name: string) => String(params?.[name]))
+  const keys = ['gemini-5h', 'gemini-weekly', '3p-5h', '3p-weekly', 'gemini-monthly', 'other-5h']
+  const summary = accountUsageSummary(
+    {
+      status: 'ready',
+      provider: 'antigravity',
+      checkedAt: 10,
+      plan: null,
+      credits: null,
+      windows: keys.map((key) => ({ key, minutes: null, remainingPercent: 50, resetsAt: null })),
+    },
+    t,
+    language,
+  )
+  expect(summary.windows.map((window) => window.key)).toEqual(keys)
+  expect(summary.windows.map((window) => window.label)).toEqual([...labels, 'gemini-monthly', 'other-5h'])
+})

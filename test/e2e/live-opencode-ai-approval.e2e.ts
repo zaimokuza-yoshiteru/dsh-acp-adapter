@@ -12,6 +12,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { expect, it, vi } from 'vitest'
 import { launchBrowser, newEnglishPage, type TestBrowser } from './browser.ts'
 import type { AcpRemoteService } from '../../src/remote/service.ts'
+import { checkNativeModeControls } from './native-mode-agent-controls.ts'
 import { dockSessionBeside } from './session-panel.ts'
 import { required } from './required.ts'
 import { launchAdapterWorld, root } from './scaffold.ts'
@@ -253,6 +254,23 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
       await connectFreshWorkspace(page, host.workspaceCwd)
       const main = page.locator('[data-conversation-session]:visible:not([data-sidebar-chat] *)')
       const badge = main.locator('[data-acp-review-state]')
+      const checkIndicators = async () => {
+        await page.mouse.move(0, 0)
+        const group = main.locator('[data-slot="conversation.input.right"] [data-dsh-acp-indicators]')
+        const review = group.getByRole('img')
+        const plan = group.getByRole('button')
+        await Promise.all([review.waitFor(), plan.waitFor()])
+        const [a, b] = await Promise.all([review.boundingBox(), plan.boundingBox()])
+        const reviewBox = required(a)
+        const planBox = required(b)
+        expect(planBox.x - reviewBox.x - reviewBox.width).toBeGreaterThanOrEqual(0)
+        expect(planBox.x - reviewBox.x - reviewBox.width).toBeLessThanOrEqual(4)
+        expect(Math.abs(reviewBox.y + reviewBox.height / 2 - planBox.y - planBox.height / 2)).toBeLessThanOrEqual(1)
+        const color = await review.evaluate((el) => getComputedStyle(el).color)
+        expect(await plan.evaluate((el) => getComputedStyle(el).color)).toBe(color)
+        expect(await badge.count()).toBe(1)
+        expect(await page.getByRole('tooltip').count()).toBe(0)
+      }
       const card = main.locator('section[data-question-key]')
       const send = async (text: string) => {
         await writeComposerDraft(page, main.locator('[data-composer-input]'), text)
@@ -274,6 +292,8 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
       await send('Confirm that this conversation is ready.')
       const otherId = await warm
       await main.locator('[data-acp-review-state="ready"]').waitFor()
+      await checkIndicators()
+      await page.screenshot({ path: join(output, 'ready-indicators-en.png') })
       await page.getByRole('button', { name: 'New session', exact: true }).last().click()
       await expect.poll(() => main.getAttribute('data-conversation-session')).not.toBe(otherId)
       const other = await dockSessionBeside(page, otherId)
@@ -300,7 +320,7 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
         )
         if (phase === 'low') {
           try {
-            await main.getByRole('button', { name: 'AI is reviewing', exact: true }).waitFor()
+            await main.locator('[data-acp-review-state="reviewing"]').waitFor()
             await expect
               .poll(() => modelCalls.some((call) => call.phase === 'low' && call.model === 'risk'), { timeout: 20000 })
               .toBe(true)
@@ -362,14 +382,14 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
           selectedOptionKind: phase === 'low' ? 'allow_once' : 'reject_once',
         })
         if (phase === 'low') {
-          await main.getByRole('button', { name: 'AI approval enabled', exact: true }).waitFor()
+          await main.getByRole('img', { name: 'AI approval available', exact: true }).waitFor()
           await host.ctx.settings.replace('locale', { preference: 'zh' })
           await host.ctx.settings.replace('ui-theme', { preference: 'dark' })
-          const readyZh = main.getByRole('button', { name: 'AI 审批已启用', exact: true })
-          await readyZh.click()
-          await page.getByText('AI 审批已启用 · 审查模型：review/risk', { exact: true }).waitFor()
+          const readyZh = main.getByRole('img', { name: 'AI 审批可用', exact: true })
+          await readyZh.waitFor()
+          expect(await readyZh.innerText()).toBe('')
+          await checkIndicators()
           await page.screenshot({ path: join(output, 'ready-model-zh.png') })
-          await page.keyboard.press('Escape')
           await host.ctx.settings.replace('ui-theme', { preference: 'light' })
           await host.ctx.settings.replace('locale', { preference: 'en' })
           const summary = required(asked.data.toolCall.rawInputSummary)
@@ -438,7 +458,7 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
       updated.providers.review.models = { replacement: { name: 'replacement' } }
       writeFileSync(configFile, JSON.stringify(updated))
       expect((await recheck()).openCodeReviewModels?.map((m) => m.id)).not.toContain('review/risk')
-      await main.getByRole('button', { name: 'Review model unavailable', exact: true }).waitFor()
+      await main.getByRole('img', { name: 'AI approval unavailable', exact: true }).waitFor()
       await page.screenshot({ path: join(output, 'model-unavailable-en.png') })
       writeFileSync(configFile, original)
       expect((await recheck()).openCodeReviewModels?.map((m) => m.id)).toContain('review/risk')
@@ -449,17 +469,16 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
         aiApproval: true,
         reviewSelection: { profileId: 'removed-reviewer', model: 'review/risk', identity: '0123456789abcdef' },
       })
-      await main.getByRole('button', { name: 'Review model unavailable', exact: true }).waitFor()
-      // A narrow window shows one native pane. Close the dock before checking its touch and keyboard affordance.
+      await main.getByRole('img', { name: 'AI approval unavailable', exact: true }).waitFor()
+      // A narrow window shows one native pane. Close the dock before checking that the icon stays inside the composer.
       await page.locator('[data-dockkit-tab-close]').first().click()
       await other.waitFor({ state: 'hidden' })
       await host.ctx.settings.replace('dsh-acp-adapter', globalSettings)
       await host.ctx.settings.replace('locale', { preference: 'zh' })
       await host.ctx.settings.replace('ui-theme', { preference: 'dark' })
       await page.setViewportSize({ width: 390, height: 844 })
-      const compact = main.getByRole('button', { name: 'AI 审批已启用', exact: true })
-      await compact.click()
-      await page.getByText('AI 审批已启用 · 审查模型：review/risk', { exact: true }).waitFor()
+      const compact = main.getByRole('img', { name: 'AI 审批可用', exact: true })
+      await compact.waitFor()
       await expect
         .poll(() =>
           compact.evaluate((el) => {
@@ -473,8 +492,6 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
         )
         .toBe(true)
       await page.screenshot({ path: join(output, 'ready-focus-zh-390.png') })
-      await page.keyboard.press('Escape')
-      await page.getByRole('tooltip').filter({ hasText: '审查模型' }).waitFor({ state: 'hidden' })
       await page.setViewportSize({ width: 1680, height: 1000 })
       await host.ctx.settings.replace('locale', { preference: 'en' })
       await host.ctx.settings.replace('ui-theme', { preference: 'light' })
@@ -532,12 +549,14 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
             kind: 'aborted',
             reason: { kind: 'hook', reason: 'acp-remote-cancelled' },
           })
-          await main.locator('[data-acp-review-state="declined"]').click()
-          const explanation = page.getByRole('tooltip').filter({ hasText: reasons[next] })
+          const explanation = main.locator('[data-acp-review-decline]').filter({ hasText: reasons[next] })
           await explanation.waitFor()
           expect(await explanation.innerText()).toContain(alternative)
+          expect(await explanation.count()).toBe(1)
           await page.screenshot({ path: join(output, 'stopped-review-decline.png') })
-          await page.keyboard.press('Escape')
+          await page.reload()
+          await explanation.waitFor()
+          expect(await explanation.count()).toBe(1)
         } else {
           expect(decision.data).toMatchObject({
             decisionVia: 'opencode-ai',
@@ -566,7 +585,7 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
         await expect
           .poll(() => modelCalls.some((call) => call.phase === operation && call.model === 'risk'), { timeout: 30000 })
           .toBe(true)
-        await main.getByRole('button', { name: 'AI is reviewing', exact: true }).waitFor()
+        await main.locator('[data-acp-review-state="reviewing"]').waitFor()
         const request = required(acpPermissionAudit(host, 'asked').at(-1))
         expect(request.sessionId).toBe(strictOwner)
         expect(request.data.agentSessionId).toBe(strictRemote)
@@ -592,7 +611,7 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
         await vi.waitFor(() => expect(result()?.data.status).toBe('cancelled'))
         await vi.waitFor(() => expect(decision()?.data.outcome).toBe('cancelled'))
         expect(existsSync(target)).toBe(false)
-        expect(await main.locator('[data-acp-review-state="declined"]').count()).toBe(0)
+        expect(await main.locator('[data-acp-review-decline]').count()).toBe(1)
         await page.screenshot({ path: join(output, operation + '-late-approval.png') })
       }
       stage = phase = 'resumed'
@@ -621,7 +640,10 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
       expect(final.data).toMatchObject({ decisionVia: 'native-question', selectedOptionKind: 'allow_once' })
       for (const mode of ['cancel', 'disconnect'])
         expect(existsSync(join(host.workspaceCwd, mode + '-late.txt'))).toBe(false)
+      stage = 'four-native-presets'
+      await checkNativeModeControls(host, page, output)
       Object.assign(evidence, {
+        nativePresets: ['standard', 'ptc', 'minimal', 'cordis'],
         concurrentSessionStayedReady: true,
         noBadgeBeforeHandshake: true,
         hotStopRemovedBadges: true,

@@ -9,6 +9,8 @@ const SLACK = /\bxox[bparsce]-[A-Za-z0-9-]{16,}\b/g
 const GOOGLE_API_KEY = /\bAIza[0-9A-Za-z_-]{35}\b/g
 const GOOGLE_CLIENT_SECRET = /\bGOCSPX-[A-Za-z0-9_-]{20,}\b/g
 const PEM_PRIVATE_KEY = /-----BEGIN ((?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY)-----[\s\S]*?-----END \1-----/g
+// Credentials live before the last @ in the authority. Leave the host, path, query, and encoded characters intact.
+const URL_USERINFO = /(:\/\/)[^\s\\/?#<>"`]+@/g
 const SENSITIVE_FIELD = /(?:token|secret|password|passwd|authorization|api[_-]?key|cookie|credential|private[_-]?key)/i
 const NUMERIC_USAGE_FIELDS = new Set([
   'inputtokens',
@@ -78,6 +80,7 @@ export function createSensitiveFieldMatcher() {
 
 export function redactSecretText(value: string): string {
   return value
+    .replace(URL_USERINFO, '$1<redacted>@')
     .replace(JSON_HEADER, '$1"<redacted>"')
     .replace(ESCAPED_HEADER, '$1$2 <redacted>$3')
     .replace(QUOTED_HEADER, '$1$2 <redacted>$3')

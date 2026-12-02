@@ -73,8 +73,14 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
     const draft = main.locator('[data-composer-input]')
     const mainPanel = page.locator(`[role="region"][id^="dsh-acp-plan-${id}-"]`)
     await trigger.waitFor()
+    expect(await trigger.innerText()).toBe('')
+    expect(await trigger.locator('svg').count()).toBe(1)
+    await trigger.hover()
+    const tooltip = page.getByRole('tooltip').filter({ hasText: 'View plan and quota' })
+    await tooltip.waitFor()
     expect(calls).toEqual([])
     await trigger.click()
+    await tooltip.waitFor({ state: 'hidden' })
     await vi.waitFor(() => expect(calls).toEqual(['alpha']))
     await host.ctx.sessionController.selectModel({
       sessionId: SessionId(id),

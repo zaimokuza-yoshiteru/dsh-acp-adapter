@@ -17,6 +17,8 @@ import { isOpenCodeReviewModel } from '../../contract/opencode-review.ts'
 export interface AcpSettings {
   agents: Record<string, AcpAgentConfig>
   aiApproval: boolean
+  expandAgentSettings?: boolean
+  legacyAcpPreset?: boolean
   highRiskAction?: ReviewHighRiskAction
   devinReviewModel: string
   reviewSelection?: ApprovalReviewSelection
@@ -24,6 +26,8 @@ export interface AcpSettings {
 export interface Config {
   agents: Volatile<Record<string, AcpAgentConfig>>
   aiApproval: Volatile<boolean>
+  expandAgentSettings?: Volatile<boolean | undefined>
+  legacyAcpPreset?: Volatile<boolean | undefined>
   highRiskAction?: Volatile<ReviewHighRiskAction | undefined>
   devinReviewModel: Volatile<string>
   reviewSelection?: Volatile<ApprovalReviewSelection | undefined>
@@ -142,6 +146,12 @@ export const acpSettingsSchema: ((value: unknown) => AcpSettings) & { toJSON(): 
     // Only the shared opt-in authorizes review across Agents.
     const aiApproval = value['aiApproval'] === undefined ? false : value['aiApproval']
     if (typeof aiApproval !== 'boolean') throw new TypeError('dsh-acp settings: "aiApproval" must be a boolean')
+    const expandAgentSettings = value['expandAgentSettings']
+    if (expandAgentSettings !== undefined && typeof expandAgentSettings !== 'boolean')
+      throw new TypeError('dsh-acp settings: "expandAgentSettings" must be a boolean')
+    const legacyAcpPreset = value['legacyAcpPreset']
+    if (legacyAcpPreset !== undefined && typeof legacyAcpPreset !== 'boolean')
+      throw new TypeError('dsh-acp settings: "legacyAcpPreset" must be a boolean')
     const highRiskAction = value['highRiskAction']
     if (highRiskAction !== undefined && highRiskAction !== 'ask' && highRiskAction !== 'deny')
       throw new TypeError('dsh-acp settings: invalid high-risk approval action')
@@ -170,6 +180,8 @@ export const acpSettingsSchema: ((value: unknown) => AcpSettings) & { toJSON(): 
     return {
       agents,
       aiApproval,
+      ...(expandAgentSettings !== undefined && { expandAgentSettings }),
+      ...(legacyAcpPreset !== undefined && { legacyAcpPreset }),
       ...(highRiskAction && { highRiskAction }),
       devinReviewModel,
       ...(reviewSelection && { reviewSelection }),
@@ -205,6 +217,8 @@ const SettingsSchema = z.object({
   agents: AgentsSchema.default({}),
   reviewSelection: ReviewSelectionSchema,
   aiApproval: z.boolean().default(false),
+  expandAgentSettings: z.boolean(),
+  legacyAcpPreset: z.boolean(),
   highRiskAction: HighRiskActionSchema,
   devinReviewModel: z.string().default(DEFAULT_DEVIN_REVIEW_MODEL),
 })
@@ -213,6 +227,8 @@ const NativeConfig = z.object({
   agents: AgentsSchema.default({}).volatile(),
   reviewSelection: ReviewSelectionSchema.volatile(),
   aiApproval: z.boolean().default(false).volatile(),
+  expandAgentSettings: z.boolean().volatile(),
+  legacyAcpPreset: z.boolean().volatile(),
   highRiskAction: HighRiskActionSchema.volatile(),
   devinReviewModel: z.string().default(DEFAULT_DEVIN_REVIEW_MODEL).volatile(),
 })

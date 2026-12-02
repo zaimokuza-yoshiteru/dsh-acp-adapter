@@ -33,6 +33,8 @@ it('publishes a rehydratable form while keeping host-only Agent validation', asy
   const { Config } = await import('../../../src/host/composition/config.ts')
   const schema = new z(JSON.parse(JSON.stringify(Config.toJSON())))
   delete schema.dict!.agents!.meta.volatile
+  delete schema.dict!.expandAgentSettings!.meta.volatile
+  delete schema.dict!.legacyAcpPreset!.meta.volatile
   delete schema.dict!.aiApproval!.meta.volatile
   delete schema.dict!.reviewSelection!.meta.volatile
   delete schema.dict!.highRiskAction!.meta.volatile

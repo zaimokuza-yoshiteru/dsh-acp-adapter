@@ -1,13 +1,16 @@
 import { selectedAgentProvider, useComposerDefault, type ComposerDefaultProvider } from './composer-provider.ts'
-import { createElement as h, Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { createElement as h, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
 import type { ViewerPageTarget } from '@deepseek-ai/dsh-experimental-liveshare-protocol'
 import type { PropsLocale, PropsRuntime, StoredEntry } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { AcpRemoteLike, AcpAgentSessionSnapshotView } from '../data/acp-remote.ts'
 import { includesRoute, type UseRouteOwnership } from '../data/managed-routes.ts'
 import css from './AcpAgentControl.module.css'
+import { openNativeToolPermissions } from './native-tool-permissions.ts'
 import { AgentSessionMenu } from './AgentSessionMenu.ts'
-import { ApprovalReviewBadge } from './ApprovalReviewBadge.ts'
+import type { AcpSessionApprovalReviewView } from '../../contract/remote.ts'
+import type { AcpScopeSnapshot } from '../data/logic.ts'
+import { supportsAcpSessionControls } from '../../contract/model-transition.ts'
 import {
   agentControlMenuGroups,
   agentControlLabel,
@@ -36,9 +39,11 @@ type AgentControlProps = PropsRuntime<'conversation.input.left'> &
   ComposerDefaultProvider & {
     readonly remote: AcpRemoteLike
     readonly streamFactory: RemoteStreamFactory
+    readonly publishReview: (provider: string, view: AcpSessionApprovalReviewView) => () => void
+    readonly useAgentSettings: (select: (snapshot: AcpScopeSnapshot) => boolean) => boolean
     readonly useRouteOwnership: UseRouteOwnership
     readonly useNativePermissionSeat: (select: (native: boolean) => boolean) => boolean
-    readonly openToolPermissions: (sessionId: string, signal: AbortSignal) => Promise<boolean>
+    readonly isNativePermissionSeatCurrent: () => boolean
     readonly nativeStopLabel: () => string
     readonly feedback: Pick<AcpUiFeedback, 'report'>
     readonly sessionAccessSource: SessionAccessSource
@@ -86,8 +91,10 @@ export function AcpAgentControl({
   remote,
   streamFactory,
   useRouteOwnership,
+  useAgentSettings,
+  publishReview,
   useNativePermissionSeat,
-  openToolPermissions,
+  isNativePermissionSeatCurrent,
   nativeStopLabel,
   getDefaultProvider,
   watchDefaultProvider,
@@ -95,7 +102,8 @@ export function AcpAgentControl({
   sessionAccessSource,
 }: AgentControlProps & { page: Document | undefined }): ReactNode {
   const projection = useProjection('modelSelection')
-  const dedicated = useProjection('agentPreset') === 'acp-adapter'
+  const supportsPreselection = supportsAcpSessionControls(useProjection('agentPreset'))
+  const expanded = useAgentSettings((state) => state.status === 'ready' && state.value?.expandAgentSettings === true)
   const nativePermissions = useProjection('permissions')
   const nativePermissionSeat = useNativePermissionSeat((native) => native)
   const sessionTitle = useProjection('title')
@@ -107,7 +115,7 @@ export function AcpAgentControl({
   const selectedProvider = isAcp ? provider : undefined
   const view: (Window & { __DSH_LIVESHARE_VIEWER__?: ViewerPageTarget }) | null | undefined = page?.defaultView
   const intentKey =
-    dedicated && sessionId && selectedProvider
+    supportsPreselection && sessionId && selectedProvider
       ? firstTurnIntentKey(sessionId, selectedProvider, page?.baseURI, view?.__DSH_LIVESHARE_VIEWER__)
       : undefined
   const intent = useSyncExternalStore(subscribeFirstTurnIntent, () => readFirstTurnIntent(intentKey))
@@ -137,7 +145,7 @@ export function AcpAgentControl({
     const stream = agentSessionStream(
       remote,
       streamFactory,
-      dedicated ? { sessionId, provider: selectedProvider } : sessionId,
+      supportsPreselection ? { sessionId, provider: selectedProvider } : sessionId,
       (value) => {
         if (current !== epoch.current) return
         const pending = readFirstTurnIntent(intentKey)
@@ -166,7 +174,19 @@ export function AcpAgentControl({
       abort.abort()
       void stream.dispose()
     }
-  }, [selectedProvider, dedicated, remote, streamFactory, sessionId, retry, intentKey])
+  }, [selectedProvider, supportsPreselection, remote, streamFactory, sessionId, retry, intentKey])
+
+  useLayoutEffect(() => {
+    if (
+      !readFailed &&
+      snapshot?.freshness === 'live' &&
+      snapshot.approvalReview &&
+      !snapshot.preselection &&
+      snapshot.sessionId === sessionId &&
+      selectedProvider === `acp-${snapshot.profileId}`
+    )
+      return publishReview(selectedProvider, snapshot.approvalReview)
+  }, [readFailed, snapshot, sessionId, selectedProvider, publishReview])
 
   if (
     selectedProvider === undefined ||
@@ -174,7 +194,7 @@ export function AcpAgentControl({
     (snapshot !== null &&
       (snapshot.sessionId !== sessionId ||
         `acp-${snapshot.profileId}` !== selectedProvider ||
-        (snapshot.preselection === true && !dedicated)))
+        (snapshot.preselection === true && !supportsPreselection)))
   )
     return null
   if (snapshot === null) {
@@ -200,16 +220,19 @@ export function AcpAgentControl({
       (!snapshot.preselection || snapshot.preselectionRevision !== undefined),
   }
   const groups = agentControlMenuGroups(visibleSnapshot, t)
-  const primary = dedicated ? primaryAgentControlGroup(groups) : undefined
-  const replacePermission = primary !== undefined && nativePermissionSeat && nativePermissions !== undefined
+  const primary = supportsPreselection ? primaryAgentControlGroup(groups) : undefined
+  const replacePermission =
+    primary !== undefined &&
+    nativePermissionSeat &&
+    nativePermissions !== undefined &&
+    !readFailed &&
+    (snapshot.freshness === 'live' || snapshot.preselection === true)
   const label = primary
     ? (primary.choices.find((choice) => choice.current)?.label ?? primary.name)
     : agentControlLabel(snapshot, t)
   const footer = [...agentControlFooter(snapshot, t)]
-  const badge =
-    snapshot.approvalReview && !readFailed ? h(ApprovalReviewBadge, { view: snapshot.approvalReview, t }) : null
   if (groups.length === 0 && footer.length === 0 && error === null && !snapshot.preselected?.length && !intent)
-    return badge
+    return null
   if (running || (!visibleSnapshot.editable && snapshot.freshness === 'live'))
     footer.push({ type: 'label', id: 'read-only', text: t(running ? 'agentControlRunning' : 'agentControlReadOnly') })
   if (error !== null) footer.push({ type: 'label', id: 'error', text: localizedDiagnostic(t, error.key, error.detail) })
@@ -277,7 +300,13 @@ export function AcpAgentControl({
     )
   }
   const actions = []
-  if (dedicated && (snapshot.preselected?.length || intent) && !running && optionWriteAllowed && clearAllowed) {
+  if (
+    supportsPreselection &&
+    (snapshot.preselected?.length || intent) &&
+    !running &&
+    optionWriteAllowed &&
+    clearAllowed
+  ) {
     actions.push({
       id: 'agent-defaults',
       label: t('agentControlClearPreselection'),
@@ -294,10 +323,11 @@ export function AcpAgentControl({
     actions.push({
       id: 'dsh-permissions',
       label: t('agentControlDshPermissions'),
-      run: () => {
+      run: (trigger: HTMLButtonElement | null) => {
+        if (!isNativePermissionSeatCurrent()) return
         const signal = viewSignal.current?.signal
         if (signal)
-          void openToolPermissions(sessionId, signal)
+          void openNativeToolPermissions(trigger, signal)
             .then((opened) => {
               if (!opened && !signal.aborted) setError({ key: 'agentControlUnavailable' })
             })
@@ -307,27 +337,23 @@ export function AcpAgentControl({
       },
     })
   }
-  return h(
-    Fragment,
-    null,
-    h(AgentSessionMenu, {
-      groups,
-      primaryGroup: primary,
-      replacesPermission: replacePermission,
-      pendingIntent: intent !== null,
-      actions,
-      footer,
-      label: intent && !busy ? t('agentControlChooseSetting') : label,
-      t,
-      open,
-      disabled: busy,
-      side: 'top',
-      onOpenChange: (value) => {
-        if (value && readFailed) setRetry((current) => current + 1)
-        setOpen(value)
-      },
-      onSelect: select,
-    }),
-    badge,
-  )
+  return h(AgentSessionMenu, {
+    groups,
+    expanded,
+    primaryGroup: primary,
+    replacesPermission: replacePermission,
+    pendingIntent: intent !== null,
+    actions,
+    footer,
+    label: intent && !busy ? t('agentControlChooseSetting') : label,
+    t,
+    open,
+    disabled: busy,
+    side: 'top',
+    onOpenChange: (value) => {
+      if (value && readFailed) setRetry((current) => current + 1)
+      setOpen(value)
+    },
+    onSelect: select,
+  })
 }

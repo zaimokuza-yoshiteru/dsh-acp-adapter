@@ -347,10 +347,13 @@ describe('ACP M6a session configuration convergence', () => {
 
   it.each([
     'confirm',
+    'peer-cancelled',
     'withdraw',
     'stale-click',
     'wrong-ack',
     'drift',
+    'lost-peer',
+    'replaced-peer',
     'automatic-result',
     'missing-session',
     'outdated-binding',
@@ -358,7 +361,7 @@ describe('ACP M6a session configuration convergence', () => {
     'preset-changed',
   ] as const)('gates the first ACP prompt on the settings of its real session (%s)', async (outcome) => {
     const events: SessionEventLike[] = []
-    let dedicated = false
+    let supportsPreselection = false
     const hostMessage = createUserMessage({
       content: message.content,
       source: { kind: 'user', rpcId: 'first-request' as never },
@@ -367,7 +370,7 @@ describe('ACP M6a session configuration convergence', () => {
     const input = withSessionFacts({
       header: { cwd: '/workspace' },
       inheritedEventCount: 0,
-      dedicatedAcpRoute: (provider: string) => dedicated && provider === 'acp-test',
+      firstTurnAcpRoute: (provider: string) => supportsPreselection && provider === 'acp-test',
       snapshotEvents: () => events,
       recordUndispatchedModelInput: (
         ticket: Parameters<NonNullable<SessionLike['recordUndispatchedModelInput']>>[0],
@@ -405,8 +408,11 @@ describe('ACP M6a session configuration convergence', () => {
     const original = runtime.prompt.bind(runtime)
     runtime.prompt = async (...args) => {
       if (outcome === 'drift') await runtime.setConfigOption!('workflow', 'ask')
+      if (outcome === 'lost-peer' || outcome === 'replaced-peer')
+        Object.assign(runtime, { acpSessionId: outcome === 'lost-peer' ? undefined : 'another-session' })
       args[6]?.beforeDispatch?.()
-      return original(...args)
+      const reply = await original(...args)
+      return outcome === 'peer-cancelled' ? { stopReason: 'cancelled' } : reply
     }
     const ledger = new Ledger()
     let binding: AcpBindingRecord | undefined
@@ -454,7 +460,7 @@ describe('ACP M6a session configuration convergence', () => {
     const choice = { kind: 'config' as const, id: 'workflow', value: 'plan' }
     expect(adapter.firstTurnControls('first')).toBeUndefined()
     expect(() => adapter.setFirstTurnOption('first', choice, () => true, 0)).toThrow()
-    dedicated = true
+    supportsPreselection = true
     expect(() => adapter.setFirstTurnOption('first', choice, () => false, 0)).toThrow()
     if (outcome === 'stale-click') {
       discovered = active
@@ -481,7 +487,7 @@ describe('ACP M6a session configuration convergence', () => {
       expect(input.facts.firstTurnOptions?.choices).toEqual([])
       adapter.setFirstTurnOption('first', choice, () => true, cleared.preselectionRevision)
     }
-    if (outcome === 'preset-changed') dedicated = false
+    if (outcome === 'preset-changed') supportsPreselection = false
     expect(calls).toEqual([])
     events.push(
       { type: 'turn/start', seq: events.length, data: { turn: 1 } },
@@ -491,11 +497,19 @@ describe('ACP M6a session configuration convergence', () => {
     const actual = drain(
       adapter.stream(request('first', { model: ACP_CURRENT_CONFIG_MODEL_ID, messages: [hostMessage] })),
     )
-    if (outcome === 'confirm') {
+    if (outcome === 'confirm' || outcome === 'peer-cancelled') {
       await actual
       expect(calls).toEqual([['workflow', 'plan']])
       expect(prompted.value).toBe(1)
       expect(input.facts.firstTurnOptions).toBeUndefined()
+      if (outcome === 'peer-cancelled') {
+        events.push({ type: 'turn/end', seq: events.length, data: { reason: { kind: 'cancelled' } } })
+        await adapter.disposeSession({ id: 'first', identity: input })
+        expect(adapter.firstTurnControls('first')).toBeUndefined()
+        expect(() =>
+          adapter.setFirstTurnOption('first', choice, () => true, input.facts.preselectionRevision),
+        ).toThrow()
+      }
     } else {
       await expect(actual).rejects.toMatchObject({
         code: {
@@ -503,6 +517,8 @@ describe('ACP M6a session configuration convergence', () => {
           'stale-click': 'ACP_CONFIG_UNSUPPORTED',
           'wrong-ack': 'ACP_CONFIG_SYNC_FAILED',
           drift: 'ACP_PROMPT_NOT_DISPATCHED',
+          'lost-peer': 'ACP_PROMPT_NOT_DISPATCHED',
+          'replaced-peer': 'ACP_PROMPT_NOT_DISPATCHED',
           'automatic-result': 'ACP_CONFIG_UNSUPPORTED',
           'missing-session': 'ACP_SESSION_UNAVAILABLE',
           'no-sidecar': 'ACP_BINDING_UNAVAILABLE',
@@ -514,7 +530,7 @@ describe('ACP M6a session configuration convergence', () => {
       expect(ledger.records).toEqual([])
       expect(input.facts.firstTurnOptions?.choices).toEqual([choice])
       events.push({ type: 'turn/end', seq: events.length, data: { reason: { kind: 'failed' } } })
-      dedicated = true
+      supportsPreselection = true
       const revision = input.facts.preselectionRevision
       expect(revision).toBeGreaterThan(0)
       expect(() => adapter.setFirstTurnOption('first', null, () => true, 0)).toThrow()

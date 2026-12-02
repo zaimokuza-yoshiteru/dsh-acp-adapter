@@ -23,7 +23,14 @@ function periodLabel(window: UsageWindow, primary: boolean, t: AcpTranslate): st
   return t(primary ? 'accountQuota' : 'accountOtherQuota')
 }
 
-function quotaLabel(window: UsageWindow, t: AcpTranslate): string {
+function quotaLabel(window: UsageWindow, provider: AcpAccountUsageView['provider'], t: AcpTranslate): string {
+  if (provider === 'antigravity') {
+    const group = /^(gemini|3p)-(5h|weekly)$/.exec(window.key)
+    if (!group) return window.key
+    const bucket = group[1] === 'gemini' ? 'Gemini' : t('accountThirdPartyModels')
+    const duration = group[2] === '5h' ? t('accountFiveHours') : t('accountWeekly')
+    return t('accountBucketWindow', { bucket, duration })
+  }
   if (window.scope === 'seat') return t('accountSeatLimit')
   if (window.bucketName === undefined && window.key !== 'primary' && window.key !== 'secondary') return window.key
   const [period, index = '1'] = window.key.split(':')
@@ -50,7 +57,7 @@ export function accountUsageSummary(view: AcpAccountUsageView, t: AcpTranslate, 
     credits: creditBalance(view.credits, t, locale),
     windows: view.windows.map((window) => ({
       key: window.key,
-      label: quotaLabel(window, t),
+      label: quotaLabel(window, view.provider, t),
       value: window.remainingPercent,
       remaining: t('accountRemaining', { percent: percent.format(window.remainingPercent / 100) }),
       reset: window.resetsAt === null ? null : t('accountResets', { time: localTime(window.resetsAt, locale) }),

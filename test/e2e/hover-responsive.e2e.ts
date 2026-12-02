@@ -197,7 +197,7 @@ it.skipIf(Boolean(process.env.DSH_E2E_ELECTRON))(
           await expect.poll(() => page.evaluate(() => document.documentElement.style.colorScheme)).toBe(theme)
           await returnToConversation(page, sessionId)
           await selectView('Chat')
-          const control = page.getByRole('button', { name: /^Session · / })
+          const control = page.locator('[data-acp-agent-menu-trigger]')
           await checkHover(page, control, hoverCapable, 'backgroundColor', evidence, theme, 'session trigger')
           await checkKeyboardFocus(page, control)
           const triggerBackground = await style(control, 'backgroundColor')
