@@ -23,7 +23,9 @@ Set-Content -Path $env:NPM_CONFIG_USERCONFIG -Value ''
 git config --global --add safe.directory (Get-Location).Path
 if (!$Live) {
 npm install --prefix $manager --ignore-scripts --no-audit --no-fund pnpm@10.7.0
-pnpm install --frozen-lockfile --store-dir (Join-Path $AuditRoot 'pnpm-store')
+# Keep TypeScript declaration paths under node_modules. A Windows hardlink can
+# resolve to its extensionless content-store path during Typert analysis.
+pnpm install --frozen-lockfile --package-import-method=copy --store-dir (Join-Path $AuditRoot 'pnpm-store')
 pnpm typecheck
 pnpm test --no-file-parallelism
 pnpm build
