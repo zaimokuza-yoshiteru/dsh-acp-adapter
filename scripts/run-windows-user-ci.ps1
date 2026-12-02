@@ -113,7 +113,10 @@ try {
   }
   if ($createdUser) { Invoke-AuditCleanup 'ordinary-user account' { Remove-LocalUser -Name $auditUser } }
   Invoke-AuditCleanup 'audit directory' {
-    if (Test-Path -LiteralPath $auditRoot) { Remove-Item -LiteralPath $auditRoot -Recurse -Force }
+    # Windows can briefly report ENOTEMPTY or a sharing violation as handles close.
+    # Use the runner's Node so the cleanup process itself is outside the audit directory.
+    node -e "require('node:fs').rmSync(process.argv[1], { recursive: true, force: true, maxRetries: 8, retryDelay: 250 })" $auditRoot
+    if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $auditRoot)) { throw 'Could not remove the audit directory' }
   }
   if ($Live -and $traceRunSucceeded -and $traceCopyFailed) {
     $cleanupFailures.Add('Failed to preserve safe Devin live diagnostics')
