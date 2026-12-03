@@ -789,6 +789,19 @@ it.skipIf(before)(
         .filter({ has: world.page.getByText('Permission worker binary-old', { exact: true }) })
       await manualTitle.waitFor()
       const manualTabId = required(await manualTitle.getAttribute('data-dockkit-tab'))
+      const parentChat = world.page.locator(`[data-conversation-session="${world.parent.id}"]:visible`)
+      const dock = world.page.locator('[data-sidebar-right-open]')
+      // The new tab mounts before DSH finishes narrowing the parent. Clicking
+      // a moving button can make Playwright scroll the clipped parent sideways.
+      await expect
+        .poll(
+          async () => {
+            const [chat, side] = await Promise.all([parentChat.boundingBox(), dock.boundingBox()])
+            return chat !== null && side !== null && Math.abs(chat.x + chat.width - side.x) <= 1
+          },
+          { timeout: 5_000 },
+        )
+        .toBe(true)
       const oldOriginal = world.page.locator(
         `[data-sidebar-chat] [data-conversation-session="${previous.child.id}"] [data-approval-key]`,
       )
@@ -820,6 +833,9 @@ it.skipIf(before)(
         0,
       )
       expect(decided()).toHaveLength(1)
+      const navRow = world.page.locator(`[data-row-key="session:${world.parent.id}"]`)
+      const [navBox, cardBox] = await Promise.all([navRow.boundingBox(), cards[0]!.boundingBox()])
+      expect(required(cardBox).x).toBeGreaterThanOrEqual(required(navBox).x + required(navBox).width)
       await world.save('parent-user-tab-with-approval-preview')
       const sideCard = cards[1]!
       await sideCard.getByRole('button', { name: 'Collapse', exact: true }).click()
