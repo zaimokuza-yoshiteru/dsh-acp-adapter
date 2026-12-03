@@ -1,7 +1,7 @@
 param([switch]$Live)
 # CI bootstrap only. All package commands run in the unprivileged child account.
 $ErrorActionPreference = 'Stop'
-if ($Live -and $env:DEVIN_TEST_MODEL -cne 'swe-2-high') { throw 'Live Windows CI requires the configured Devin test model' }
+if ($Live -and $env:DEVIN_TEST_MODEL -cnotmatch '\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\z') { throw 'Live Windows CI requires the configured Devin test model' }
 if ($Live -and ($env:GITHUB_RUN_ID -notmatch '^\d{1,15}$' -or $env:GITHUB_RUN_ATTEMPT -notmatch '^\d{1,15}$')) { throw 'Live Windows CI requires numeric workflow run metadata' }
 $auditUser = 'dsh-acp-ci'
 $auditRoot = Join-Path $env:RUNNER_TEMP ('dsh-acp-user-' + [guid]::NewGuid().ToString('N'))
@@ -59,7 +59,9 @@ try {
   $stderr = Join-Path $auditRoot 'stderr.log'
   $arguments = '-NoLogo -NoProfile -NonInteractive -File "' + (Join-Path $workspace 'scripts/windows-user-ci.ps1') + '" -AuditRoot "' + $auditRoot + '"'
   if ($Live) {
-    $arguments += ' -Live -DevinTestModel swe-2-high -WorkflowRunId ' + $env:GITHUB_RUN_ID + ' -WorkflowRunAttempt ' + $env:GITHUB_RUN_ATTEMPT
+    if ([string]::IsNullOrWhiteSpace($env:DEVIN_TEST_COST) -or $env:DEVIN_TEST_COST.Length -gt 512) { throw 'Missing or invalid authorized Devin price' }
+    $costBase64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($env:DEVIN_TEST_COST))
+    $arguments += ' -Live -DevinTestModel ' + $env:DEVIN_TEST_MODEL + ' -DevinTestCostBase64 ' + $costBase64 + ' -WorkflowRunId ' + $env:GITHUB_RUN_ID + ' -WorkflowRunAttempt ' + $env:GITHUB_RUN_ATTEMPT
   }
   $child = Start-Process -FilePath (Get-Command pwsh).Source -ArgumentList $arguments -WorkingDirectory $workspace -Credential $credentials -LoadUserProfile -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
   if (!$child.WaitForExit(1800000)) { $child.Kill(); throw 'Ordinary-user CI timed out' }

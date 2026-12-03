@@ -1,7 +1,9 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { expect, it, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import { HandoffPickerDefault } from '../../../src/host/handoff/picker-default.ts'
+import { selectSessionModel } from '../../../src/host/composition/session-model-selection.ts'
 import type { AcpHandoffTarget } from '../../../src/contract/handoff.ts'
 
 const source = { provider: 'native', model: 'source' }
@@ -65,7 +67,12 @@ function fixture() {
     agents: { get: (id: string) => agents.get(id) },
     configEditor: { entries: () => [{ options: { name: '@deepseek-ai/dsh-agent-default-model', id: 'default' } }] },
   }
+  let close!: () => void
   const ctx = {
+    effect: (start: () => () => void) => {
+      close = start()
+    },
+    logger: { warn: vi.fn() },
     on: (name: string, listener: (...a: unknown[]) => void) => listeners.set(name, listener),
     get: (key: keyof typeof services) => services[key],
   } as unknown as Context
@@ -73,12 +80,18 @@ function fixture() {
   first.model.select(target)
   return {
     setDefault,
+    close,
     blank,
     services,
     selectBlank: (authorize = () => {}) => owner.selectBlank(blank.id, target, authorize),
     read: () => value,
     settings,
     notify,
+    disposeSecond: () => {
+      const second = agents.get('other-session')!
+      agents.delete(second.id)
+      nativeWrite.run(true, () => notify('session/disposed', second.session))
+    },
     model: first.model,
     pickInSecondWindow: (next: typeof target) => {
       const second = open('other-session', next)
@@ -86,7 +99,8 @@ function fixture() {
       second.model.select(next)
       return () => owner.restore(second.session.id, source, next, () => {})
     },
-    restore: () => owner.restore('source-session', source, target, () => {}),
+    restore: (selection = target, authorize = () => {}) =>
+      owner.restore('source-session', source, selection, authorize),
   }
 }
 
@@ -105,7 +119,11 @@ it('restores the source selection while preserving an intervening preference or 
     const f = fixture()
     f.setDefault(target)
     if (concurrentPicker)
-      f.notify('session/event', { requestHeader: () => undefined }, { type: 'model/selection', data: initial })
+      f.notify(
+        'session/event',
+        { header: {}, requestHeader: () => undefined },
+        { type: 'model/selection', data: initial },
+      )
     f.setDefault({ provider: 'elsewhere', model: 'chosen' })
     await f.restore()
     expect(f.model.current()).toEqual(source)
@@ -130,6 +148,79 @@ it.each([false, true])(
   },
 )
 
+it.each(['same window', 'other window'])(
+  'retains the profile baseline through a delayed compensation and a second pick in the %s',
+  async (window) => {
+    const f = fixture()
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const save = f.settings.replace.getMockImplementation()!
+    f.settings.replace.mockImplementationOnce(async (...args) => {
+      started.resolve()
+      await release.promise
+      await save(...args)
+    })
+    await f.restore()
+    f.setDefault(target)
+    await started.promise
+    const second = { provider: 'acp-second', model: 'two' }
+    if (window === 'same window') {
+      f.model.select(second)
+      await f.restore(second)
+    } else await f.pickInSecondWindow(second)()
+    release.resolve()
+    await vi.waitFor(() => expect(f.read()).toEqual(initial))
+    f.setDefault(second)
+    await vi.waitFor(() => expect(f.read()).toEqual(initial))
+    expect(f.model.current()).toEqual(source)
+    expect(f.settings.replace.mock.calls.map(([, , rev]) => rev)).toEqual([8, 10])
+  },
+)
+
+it.each(['settings page', 'other window'])(
+  'preserves a later intentional default from the %s when compensation conflicts',
+  async (from) => {
+    const f = fixture()
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    f.settings.replace.mockImplementationOnce(async (_ns, _value, expected) => {
+      started.resolve()
+      await release.promise
+      expect(f.settings.describe()[0]!.revision).not.toBe(expected)
+      throw Object.assign(new Error('later preference'), { code: 'SETTINGS_CONFLICT' })
+    })
+    f.setDefault(target)
+    const restoring = f.restore()
+    await started.promise
+    const explicit = { provider: 'native', model: 'intentional' }
+    if (from === 'other window')
+      f.notify(
+        'session/event',
+        { header: {}, requestHeader: () => undefined },
+        { type: 'model/selection', data: explicit },
+      )
+    f.setDefault(explicit)
+    release.resolve()
+    await restoring
+    expect(f.read()).toEqual(explicit)
+    expect(f.settings.replace).toHaveBeenCalledOnce()
+  },
+)
+
+it.each(['disabled', 'access revoked'])('skips late compensation when the plugin was %s', async (change) => {
+  const f = fixture()
+  let allowed = true
+  await f.restore(target, () => {
+    if (!allowed) throw new Error('revoked')
+  })
+  if (change === 'disabled') f.close()
+  else allowed = false
+  f.setDefault(target)
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  expect(f.read()).toEqual(target)
+  expect(f.settings.replace).not.toHaveBeenCalled()
+})
+
 it('keeps a separate settings change made between two provisional selections', async () => {
   const f = fixture()
   const explicit = { provider: 'native', model: 'new preference' }
@@ -143,6 +234,24 @@ it('keeps a separate settings change made between two provisional selections', a
   expect(f.read()).toEqual(explicit)
 })
 
+it.each([false, true])(
+  'preserves a provisional main-window default across a native child selection (started=%s)',
+  async (started) => {
+    const f = fixture()
+    f.setDefault(target)
+    // Both the native child picker and Teams member management use SubagentManager.recordSelection.
+    // It appends the child event without saving a default or requesting handoff restoration.
+    f.notify(
+      'session/event',
+      { header: { origin: 'subagent' }, requestHeader: () => (started ? { config: source } : undefined) },
+      { type: 'model/selection', data: { provider: 'acp-child', model: 'worker' } },
+    )
+    await f.restore()
+    expect(f.read()).toEqual(initial)
+    expect(f.settings.replace).toHaveBeenCalledOnce()
+  },
+)
+
 it('restores a shared target once when two windows picked the same model', async () => {
   const f = fixture()
   f.setDefault(target)
@@ -151,6 +260,50 @@ it('restores a shared target once when two windows picked the same model', async
   await restoreSecond()
   expect(f.read()).toEqual(initial)
   expect(f.settings.replace).toHaveBeenCalledTimes(1)
+})
+
+it.each(['before', 'after'])(
+  'restores the surviving window when the other session closes %s its restore',
+  async (when) => {
+    const f = fixture()
+    const second = { provider: 'acp-second', model: 'two' }
+    f.setDefault(target)
+    f.pickInSecondWindow(second)
+    f.setDefault(second)
+    if (when === 'before') f.disposeSecond()
+    await f.restore()
+    if (when === 'after') f.disposeSecond()
+    await vi.waitFor(() => expect(f.read()).toEqual(initial))
+    expect(f.settings.replace).toHaveBeenCalledOnce()
+  },
+)
+
+it('does not use a revoked permission to compensate after a sibling closes', async () => {
+  const f = fixture()
+  const second = { provider: 'acp-second', model: 'two' }
+  f.setDefault(target)
+  f.pickInSecondWindow(second)
+  f.setDefault(second)
+  let allowed = true
+  await f.restore(target, () => {
+    if (!allowed) throw new Error('revoked')
+  })
+  allowed = false
+  f.disposeSecond()
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  expect(f.read()).toEqual(second)
+  expect(f.settings.replace).not.toHaveBeenCalled()
+})
+
+it('distinguishes an inherited session-only selection from an intentional native selection of the same model', async () => {
+  for (const native of [false, true]) {
+    const f = fixture()
+    f.setDefault(target)
+    if (native) f.blank.model.select(target)
+    else selectSessionModel(f.blank as unknown as Agent, target)
+    await f.restore()
+    expect(f.read()).toEqual(native ? target : initial)
+  }
 })
 
 it('selects only the blank session and preserves the pending preference restore in another window', async () => {

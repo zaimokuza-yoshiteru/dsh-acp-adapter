@@ -20,7 +20,7 @@ import { acpAgentIdFromRoute, acpRouteId, retiredAgentReason } from '../../domai
 import type { AcpAgentConfig, AcpResolvedAgent } from '../../domain/session/agent-config.ts'
 import { createTeamManagement } from '../teams/management.ts'
 import { ApprovalReviewIntents } from '../subagent/approval-intent.ts'
-import { createApprovalChildrenReader } from '../subagent/approval-children.ts'
+import { createApprovalChildrenReader, PendingChildApprovals } from '../subagent/approval-children.ts'
 import { createAcpLogger } from '../../domain/observability/logging.ts'
 import { installExternalAgentContext } from './external-agent-context.ts'
 import { externalAgentApproval } from './external-agent-approval.ts'
@@ -284,9 +284,12 @@ export async function installInstalledProfileRegistry(
     sidecar &&
     ctx.inject(['sessionPersistence', 'sessionProjectionCache', 'sessionController'], (scope) => {
       const lifetime = new AbortController()
-      scope.effect(() => () => lifetime.abort())
-      void repairHiddenAcpSessions(scope, sidecar, lifetime.signal).catch(() => {
+      const repair = repairHiddenAcpSessions(scope, sidecar, lifetime.signal).catch(() => {
         if (!lifetime.signal.aborted) scope.logger.warn('Could not check historical ACP sessions for the session list.')
+      })
+      scope.effect(() => () => {
+        lifetime.abort()
+        return repair
       })
     })
   const stopCreates =
@@ -396,6 +399,7 @@ export async function installInstalledProfileRegistry(
   // Resolve these host-owned services lazily. The provider composition can be
   // mounted before userQuestions/agents, and a live Agent must be looked up for
   // every interactive request so DSH remains the lifecycle and audit owner.
+  const pendingChildApprovals = new PendingChildApprovals()
   const resolveNativeQuestions = (dshSessionId: string): AcpNativeQuestionBinding | undefined => {
     let userQuestions: AcpNativeUserQuestionService | undefined
     let approval: import('../../domain/policy/permissions.ts').AcpNativeApprovalService | undefined
@@ -448,7 +452,13 @@ export async function installInstalledProfileRegistry(
           }),
       ...(approval === undefined
         ? {}
-        : { approval: externalAgentApproval(ctx, () => agents?.get(dshSessionId) as Agent | undefined) }),
+        : {
+            approval: externalAgentApproval(
+              ctx,
+              () => agents?.get(dshSessionId) as Agent | undefined,
+              pendingChildApprovals,
+            ),
+          }),
       getAgent: () => agents?.get(dshSessionId),
       onUnavailable: (issue) => {
         if (agents?.get(dshSessionId) !== requestOwner || requestOwner.status !== 'running') return
@@ -624,7 +634,7 @@ export async function installInstalledProfileRegistry(
       // with executable=false/version=null in the Settings panel.
       subprocess,
       hostVersion: currentHostVersionMismatch,
-      approvalChildren: createApprovalChildrenReader(ctx, ownsProvider),
+      approvalChildren: createApprovalChildrenReader(ctx, ownsProvider, pendingChildApprovals),
       teamManagement: createTeamManagement(
         ctx,
         ownsProvider,

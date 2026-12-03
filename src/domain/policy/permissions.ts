@@ -72,6 +72,8 @@ export interface AcpNativeApprovalService {
     request: AcpExternalPermissionPolicyRequest,
   ): Promise<AcpExternalPolicyDecision | typeof NO_EXTERNAL_POLICY>
   request(req: {
+    /** Local identity of this ACP request, distinct from the Agent's reusable tool call id. */
+    readonly requestId?: string
     readonly agent: unknown
     readonly toolName: string
     readonly callId?: unknown
@@ -258,28 +260,20 @@ function permissionQuestionDetail(
   if (detail !== undefined) parts.push(`${copy.details}:\n\n${markdownCodeBlock(detail)}`)
   return parts.length === 0 ? undefined : parts.join('\n\n')
 }
-/** Native approval owns localized chrome. Only Agent-supplied operation facts cross to its reason field. */
-function nativePermissionReason(tool: acp.RequestPermissionRequest['toolCall'], copy: PermissionCopy): string {
-  const title = tool.title ?? tool.name ?? tool.kind ?? 'ACP'
-  const command = tool.kind === 'execute' ? commandOf(tool) : undefined
-  const displayTitle = command !== undefined && title === command ? undefined : safeText(title)
-  const input = recordValue(tool.rawInput)
-  const description = tool.kind === 'execute' && typeof input?.description === 'string' ? input.description : undefined
-  // Execute descriptions are prose, while unknown fields remain complete input
-  // evidence. Keep the original payload unchanged for questions and audit.
-  const detailTool =
-    description === undefined
-      ? tool
-      : { ...tool, rawInput: Object.fromEntries(Object.entries(input!).filter(([key]) => key !== 'description')) }
-  return [
-    displayTitle,
-    description === undefined ? undefined : visibleCommand(description),
-    command === undefined ? undefined : visibleCommand(command),
-    permissionInputDetail(detailTool),
-    tool.kind === 'execute' && command === undefined ? copy.unknownCommand : undefined,
-  ]
-    .filter((value) => value !== undefined)
-    .join('\n')
+/** Shorten only a literal prefix of the displayed working directory. Never resolve a link or "..". */
+function approvalPath(path: string, directory: unknown): string {
+  if (typeof directory !== 'string' || directory.length < 2) return path
+  const separator = /^[A-Za-z]:\\/.test(directory) ? '\\' : directory.startsWith('/') ? '/' : undefined
+  if (
+    !separator ||
+    path.startsWith('//') ||
+    (separator === '/' ? path.includes('\\') : path.includes('/')) ||
+    /(?:^|[/\\])\.{1,2}(?:[/\\]|$)/.test(path)
+  )
+    return path
+  const prefix = directory.endsWith(separator) ? directory : directory + separator
+  const relative = path.slice(prefix.length)
+  return path.startsWith(prefix) && relative && !relative.startsWith(separator) ? '.' + separator + relative : path
 }
 
 /** Recognize file and mode directives before shortening a patch. An unknown format stays visible verbatim. */
@@ -330,15 +324,30 @@ function fileOperation(name: string | null | undefined, copy: PermissionCopy): s
 }
 
 /** Summarize file text only on cards with a full disclosure. Unknown authorization fields stay in the question. */
-function filePermissionText(tool: acp.ToolCallUpdate, copy: PermissionCopy, realDevin: boolean) {
+function filePermissionText(
+  tool: acp.ToolCallUpdate,
+  copy: PermissionCopy,
+  realDevin: boolean,
+  surface: 'approval' | 'question',
+) {
   const input = recordValue(tool.rawInput)
   if (!input) return
   const operation = fileOperation(tool.name ?? tool.title, copy)
-  if (tool.kind !== 'edit' && !((tool.kind == null || tool.kind === 'other') && operation !== undefined)) return
-
-  const pathKeys = ['file_path', 'path', 'target_file', 'TargetFile', 'AbsolutePath'].filter(
-    (key) => typeof input[key] === 'string' && (input[key] as string).trim() !== '',
-  )
+  const read = tool.kind === 'read'
+  if (!read && tool.kind !== 'edit' && !((tool.kind == null || tool.kind === 'other') && operation !== undefined))
+    return
+  const candidates = read
+    ? ['file_path', 'path', 'AbsolutePath']
+    : ['file_path', 'path', 'target_file', 'TargetFile', 'AbsolutePath']
+  const pathKeys = candidates.filter((key) => typeof input[key] === 'string' && (input[key] as string).trim() !== '')
+  const distinctPaths = new Set(pathKeys.map((key) => input[key] as string))
+  // When aliases disagree, the original input must identify which field named each target.
+  const paths = distinctPaths.size === 1 ? [...distinctPaths] : []
+  const shown = new Set(paths.length ? pathKeys : [])
+  if (read) {
+    if (paths.length !== 1) return
+    return { title: undefined, shown, paths, summary: [], detail: undefined }
+  }
   const patch = typeof input.patch === 'string' ? patchScope(input.patch) : undefined
   if (pathKeys.length === 0 && !tool.locations?.length && !patch?.length) return
   const bodies = [
@@ -351,9 +360,8 @@ function filePermissionText(tool: acp.ToolCallUpdate, copy: PermissionCopy, real
     ['ReplacementContent', copy.afterEdit],
     ['patch', copy.patch],
   ] as const
-  const shown = new Set(pathKeys)
   const otherInput = { ...input }
-  const summary = [...new Set(pathKeys.map((key) => `${copy.filePath}: ${visibleCommand(input[key] as string)}`))]
+  const summary: string[] = []
   if (typeof input.overwrite === 'boolean') {
     shown.add('overwrite')
     summary.push(input.overwrite ? copy.overwriteFile : copy.preserveFile)
@@ -364,6 +372,15 @@ function filePermissionText(tool: acp.ToolCallUpdate, copy: PermissionCopy, real
     if (typeof body !== 'string' || (key === 'patch' && patch === undefined)) continue
     shown.add(key)
     delete otherInput[key]
+    const ambiguous = bodies.some(
+      ([other, otherLabel]) => other !== key && otherLabel === label && typeof input[other] === 'string',
+    )
+    const bodyLabel = ambiguous ? `${label} (\`${key}\`)` : label
+    if (surface === 'approval') {
+      // The native two-button surface has no separate source disclosure.
+      summary.push(`${bodyLabel}: ${body === '' ? copy.previewLines(0) : visibleCommand(body)}`)
+      continue
+    }
     const lines = body.replace(/\r\n/g, '\n').split('\n')
     if (lines.at(-1) === '') lines.pop()
     const preview = visibleCommand(lines.slice(0, 2).join('\n'))
@@ -375,13 +392,11 @@ function filePermissionText(tool: acp.ToolCallUpdate, copy: PermissionCopy, real
       summary.push(`${label} (${copy.previewLines(lines.length)}): ${preview.slice(0, 120)}…`)
       if (key === 'patch' && patch) for (const directive of patch) summary.push(visibleCommand(directive))
     }
-    const ambiguous = bodies.some(
-      ([other, otherLabel]) => other !== key && otherLabel === label && typeof input[other] === 'string',
-    )
-    details.push(`${ambiguous ? `${label} (\`${key}\`)` : label}\n\n${markdownCodeBlock(visibleCommand(body))}`)
+    details.push(`${bodyLabel}\n\n${markdownCodeBlock(visibleCommand(body))}`)
   }
-  if (!details.length) return
-  details.push(permissionRequestDetail({ ...tool, rawInput: otherInput })!)
+  if (surface === 'question') {
+    details.push(permissionRequestDetail({ ...tool, rawInput: otherInput })!)
+  }
   // Devin describes a pending native write in the past tense. Only replace its
   // exact known title when the request has a single, matching write target.
   const pendingDevinWrite =
@@ -397,22 +412,25 @@ function filePermissionText(tool: acp.ToolCallUpdate, copy: PermissionCopy, real
   return {
     title: pendingDevinWrite ? copy.writeFile : tool.title ? fileOperation(tool.title, copy) : operation,
     shown,
+    paths,
     summary,
     detail: details.join('\n\n'),
   }
 }
 
 /** Keep targets and unknown scope visible; verified Team task prose stays in raw-request details. */
-function permissionQuestionFacts(
+function permissionFacts(
   tool: acp.RequestPermissionRequest['toolCall'],
   copy: PermissionCopy,
+  surface: 'approval' | 'question',
   profile?: AcpNativeQuestionProfile,
   file?: ReturnType<typeof filePermissionText>,
 ): string {
   const command = tool.kind === 'execute' ? commandOf(tool) : undefined
   const title = file?.title ?? tool.title ?? tool.name
   const lines: string[] = []
-  if (typeof title === 'string' && title.trim() !== '' && title !== command) lines.push(visibleCommand(title))
+  if (typeof title === 'string' && title.trim() !== '' && title !== command)
+    lines.push(visibleCommand(surface === 'approval' ? redactSecretText(title) : title))
   else if (command === undefined) lines.push(copy.actions[tool.kind ?? ''] ?? copy.restrictedOperation)
   if (tool.kind === 'execute') {
     lines.push(command === undefined ? copy.unknownCommand : `${copy.command}: ${visibleCommand(command)}`)
@@ -420,8 +438,12 @@ function permissionQuestionFacts(
 
   let input = tool.rawInput
   const record = recordValue(input)
+  let directory: string | undefined
   if (record !== undefined) {
-    const team = (tool as { readonly [dshTeamPresentation]?: DshTeamPermissionPresentation })[dshTeamPresentation]
+    const team =
+      surface === 'question'
+        ? (tool as { readonly [dshTeamPresentation]?: DshTeamPermissionPresentation })[dshTeamPresentation]
+        : undefined
     const presented = new Set<string>()
     if (tool.kind === 'execute' && typeof record.description === 'string') {
       lines.push(visibleCommand(record.description))
@@ -446,7 +468,7 @@ function permissionQuestionFacts(
       if (typeof record.message === 'string') presented.add('message')
     }
     const commandKey = command === undefined ? undefined : commandKeys.find((key) => record[key] === command)
-    const directory = !team && typeof record.cwd === 'string' ? record.cwd : undefined
+    directory = !team && typeof record.cwd === 'string' ? record.cwd : undefined
     if (directory !== undefined) lines.push(`${copy.directory}: ${visibleCommand(directory)}`)
     if (profile === 'antigravity' && tool.kind === 'execute') {
       // Presentation normalization retains the wire fields beside command/cwd.
@@ -462,7 +484,10 @@ function permissionQuestionFacts(
         presented.add('WaitMsBeforeAsync')
       }
     }
-    if (file) lines.push(...file.summary)
+    if (file) {
+      for (const path of file.paths) lines.push(`${copy.filePath}: ${visibleCommand(approvalPath(path, directory))}`)
+      lines.push(...file.summary)
+    }
     const remaining = Object.fromEntries(
       Object.entries(record).filter(
         ([key]) =>
@@ -476,11 +501,20 @@ function permissionQuestionFacts(
   } else if (command !== undefined) {
     input = undefined
   }
-  if (tool.locations != null && tool.locations.length > 0) {
+  const locations = tool.locations?.filter(
+    (entry) => !file?.paths.includes(entry.path) || Object.keys(entry).some((key) => key !== 'path'),
+  )
+  if (locations?.length) {
     lines.push(
-      `${copy.locations}: ${tool.locations
-        .map((location) => visibleCommand(`${location.path}${location.line == null ? '' : `:${location.line}`}`))
-        .join('\n')}`,
+      `${copy.locations}: ${locations
+        .map((location) => {
+          // A vendor can attach extra scope to a location. Keep that whole entry available.
+          if (Object.keys(location).some((key) => key !== 'path' && key !== 'line'))
+            return visibleCommand(JSON.stringify(location))
+          const path = approvalPath(location.path, directory)
+          return visibleCommand(`${path}${location.line == null ? '' : `:${location.line}`}`)
+        })
+        .join(surface === 'approval' ? ' · ' : '\n')}`,
     )
   }
   // Unknown input can itself be the requested scope (for example Codex's
@@ -520,9 +554,13 @@ function optionLabels(options: readonly acp.PermissionOption[], copy: Permission
 }
 
 /** Preserve custom Agent wording. Standard button labels only need their one-time scope. */
-function binaryChoiceLine(scope: string, option: acp.PermissionOption): string {
+function binaryChoiceLine(scope: string, option: acp.PermissionOption): string | undefined {
   const name = visibleCommand(option.name)
-  return name === scope || scope.startsWith(name + ' ') ? scope : `${scope}: ${name}`
+  const standard =
+    option.kind === 'allow_once'
+      ? ['Allow', 'Allow once', '允许', '允许一次', '本次允许']
+      : ['Reject', 'Reject once', 'Deny', 'Deny once', '拒绝', '拒绝一次', '本次拒绝']
+  return standard.includes(name) ? undefined : `${scope}: ${name}`
 }
 
 /** The native binary card must not discard an offered decision or authorization scope. */
@@ -806,12 +844,21 @@ export function createAcpNativePermissionHandler(
         const reason = (text: PermissionCopy) =>
           [
             ...(humanPolicyReason === undefined ? [] : [humanPolicyReason(text)]),
-            nativePermissionReason(params.toolCall, text),
+            permissionFacts(
+              params.toolCall,
+              text,
+              'approval',
+              deps.nativeQuestionProfile,
+              filePermissionText(params.toolCall, text, realDevin, 'approval'),
+            ),
             binaryChoiceLine(text.allowOnce, binary.allow),
-            ...(binary.reject === undefined ? [] : [binaryChoiceLine(text.rejectOnce, binary.reject)]),
-          ].join('\n')
+            binary.reject === undefined ? text.rejectCancels : binaryChoiceLine(text.rejectOnce, binary.reject),
+          ]
+            .filter((line) => line !== undefined)
+            .join('\n')
         const displayReason = { en: reason(permissionCopy('en')), zh: reason(permissionCopy('zh')) }
         const outcome = await deps.approval.request({
+          ...(!deps.syntheticApproval && { requestId: id }),
           agent,
           toolName: params.toolCall.name ?? params.toolCall.kind ?? copy.acpTool,
           callId: params.toolCall.toolCallId,
@@ -850,7 +897,9 @@ export function createAcpNativePermissionHandler(
     const questionId = `acp-permission:${id}`
     try {
       const render = (text: PermissionCopy): AcpQuestionText => {
-        const file = nativeInteractionQuestion ? undefined : filePermissionText(params.toolCall, text, realDevin)
+        const file = nativeInteractionQuestion
+          ? undefined
+          : filePermissionText(params.toolCall, text, realDevin, 'question')
         const detail = nativeInteractionQuestion
           ? permissionQuestionDetail(params.toolCall, text)
           : (file?.detail ?? permissionRequestDetail(params.toolCall))
@@ -859,7 +908,7 @@ export function createAcpNativePermissionHandler(
             ? params.toolCall.title!
             : [
                 humanPolicyReason?.(text),
-                permissionQuestionFacts(params.toolCall, text, deps.nativeQuestionProfile, file),
+                permissionFacts(params.toolCall, text, 'question', deps.nativeQuestionProfile, file),
               ]
                 .filter((part) => part !== undefined)
                 .join('\n\n'),

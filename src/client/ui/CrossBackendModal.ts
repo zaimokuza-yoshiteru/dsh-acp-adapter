@@ -25,13 +25,13 @@ export function crossBackendSelectionLabel(
   t: Translate,
 ): string {
   const group = catalog?.groups.find((candidate) => candidate.id === selection.provider)
-  const provider = profileName ?? group?.name ?? t('crossBackendAgent')
+  const provider = profileName ?? group?.name
   const model = isAcpCurrentConfigModel(selection.model)
     ? t('agentCurrentConfiguration')
     : isAcpAgentManagedModel(selection.model)
       ? t('agentManagedModel')
       : (group?.models.find((candidate) => candidate.id === selection.model)?.name ?? selection.model)
-  return `${provider} · ${model}`
+  return provider && provider !== model ? `${provider} · ${model}` : model
 }
 
 function HandoffButton({
@@ -115,23 +115,15 @@ export function CrossBackendModal({
     }
   }, [loadModelCatalog, pending?.ticket.key])
   if (pending === null) return null
-  const source = pending.ticket.sourceSelection
   const target = pending.ticket.targetSelection
   const modelSwitch = pending.reason === 'model-switch'
   const canHandoff = pending.canHandoff === true && pending.failure === null
   const targetName = crossBackendSelectionLabel(target, catalog, profileName(target.provider), t)
-  const description = modelSwitch
-    ? t('crossBackendModelSwitchDescription', {
-        target: targetName,
-      })
-    : pending.ticket.sourceUnavailable
-      ? t('crossBackendSourceUnavailable')
-      : source === undefined
-        ? t('crossBackendExistingHistory')
-        : `${t('crossBackendFromTo', {
-            source: crossBackendSelectionLabel(source, catalog, profileName(source.provider), t),
-            target: targetName,
-          })} ${t(canHandoff ? 'handoffSwitchDescription' : 'crossBackendDescription')}`
+  const descriptionKey = pending.ticket.sourceUnavailable
+    ? 'crossBackendSourceUnavailable'
+    : pending.ticket.sourceSelection === undefined
+      ? 'crossBackendExistingHistory'
+      : 'crossBackendDescription'
   const phaseKey: Record<CrossBackendPhase, AcpLocaleKey> = {
     'create-unknown': 'independentCreationUnknown',
     'preset-unavailable': 'independentPresetUnavailable',
@@ -160,8 +152,8 @@ export function CrossBackendModal({
       onClose: () => {
         void coordinator.cancel()
       },
-      title: t(modelSwitch ? 'crossBackendModelSwitchTitle' : 'crossBackendTitle'),
-      description,
+      title: t('crossBackendTitle', { target: targetName }),
+      ...(pending.failure === null ? { description: t(descriptionKey) } : {}),
       closeLabel: t(modelSwitch ? 'crossBackendKeepModel' : 'crossBackendCancel'),
       backdropBlur: false,
       className: [css.dialog, canHandoff && css.handoffDialog].filter(Boolean).join(' '),
@@ -199,7 +191,7 @@ export function CrossBackendModal({
           Button,
           {
             variant: 'primary',
-            ...(canHandoff && !pending.busy && pending.confirmable ? { 'data-modal-autofocus': '' } : {}),
+            ...(pending.failure === null && !pending.busy && pending.confirmable ? { 'data-modal-autofocus': '' } : {}),
             disabled: pending.busy || !pending.confirmable,
             onClick: () => {
               void coordinator.confirm(pending.ticket.key, pending.failure?.phase === 'preset-unavailable')
@@ -214,11 +206,7 @@ export function CrossBackendModal({
                     ? 'independentUseDefault'
                     : hasDestination
                       ? 'unroutedHistoryOpen'
-                      : modelSwitch
-                        ? 'crossBackendNewModelSession'
-                        : canHandoff
-                          ? 'handoffBlank'
-                          : 'crossBackendContinue',
+                      : 'handoffBlank',
               ),
         ),
       ),

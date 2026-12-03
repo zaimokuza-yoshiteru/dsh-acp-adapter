@@ -1,7 +1,8 @@
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type {} from '@deepseek-ai/dsh-plugin-manager'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import type { Page } from 'playwright'
 import { expect, it, vi } from 'vitest'
 import { connectFreshWorkspace, writeComposerDraft } from '#host-support'
 import {
@@ -58,8 +59,17 @@ it.each(['other-agent', 'opencode'] as const)(
 )
 
 async function verifyCreator(route: 'other-agent' | 'opencode') {
-  const host = await launchAdapterWorld()
+  // The fixture is local. A pnpm release check can keep the install process
+  // alive after it prints "Done" and obscure the real plugin activation.
+  const host = await launchAdapterWorld({ packageManager: { command: 'pnpm', args: ['--offline'], env: {} } })
   let browser: TestBrowser | undefined
+  let observedPage: Page | undefined
+  let lastPlan: string | undefined
+  let approvalStage: 'waiting' | 'visible' | 'clicked' | undefined
+  const packageExits: (number | null)[] = []
+  const unsubscribePackageLog = host.ctx.on('plugin-manager/install-log', (chunk) => {
+    if (chunk.exitCode !== undefined) packageExits.push(chunk.exitCode)
+  })
   const errors: string[] = []
   const evidence = join(root, '.local/e2e-creator-flow', route)
   mkdirSync(evidence, { recursive: true })
@@ -97,6 +107,7 @@ async function verifyCreator(route: 'other-agent' | 'opencode') {
     await host.ctx.agentDefaultModel.saveSelection({ provider: 'acp-codex', model: 'mock-model-a' })
     browser = await launchBrowser({ headless: true })
     const page = await newEnglishPage(browser)
+    observedPage = page
     page.on('pageerror', (error) => errors.push(error.message))
     await page.goto(host.authenticatedUrl)
     await connectFreshWorkspace(page, host.workspaceCwd)
@@ -135,6 +146,8 @@ async function verifyCreator(route: 'other-agent' | 'opencode') {
     await page.getByRole('button', { name: 'Creator mode', exact: true }).waitFor()
     expect(host.ctx.agentPresets.defaultId).toBe('standard')
     const run = async (plan: CreatorPlan, sessionId = owner) => {
+      lastPlan = plan.label
+      approvalStage = undefined
       const active = page.locator(`[data-conversation-session="${sessionId}"]`)
       const settled = host.whenTurnSettled()
       void settled.catch(() => undefined)
@@ -142,12 +155,17 @@ async function verifyCreator(route: 'other-agent' | 'opencode') {
       await active.getByRole('button', { name: 'Send message', exact: true }).click()
       if (plan.calls.some((call) => call.name === 'plugin_manager')) {
         // Approve this exact native escalation in the isolated UI; never mutate the session's permission mode.
+        approvalStage = 'waiting'
         const approval = page.getByRole('button', { name: 'Allow once', exact: true }).last()
         const ready = await Promise.race([
           settled.then(() => 'settled' as const),
           approval.waitFor({ state: 'visible' }).then(() => 'approval' as const),
         ])
-        if (ready === 'approval') await approval.click()
+        if (ready === 'approval') {
+          approvalStage = 'visible'
+          await approval.click()
+          approvalStage = 'clicked'
+        }
       }
       const id = await settled
       expect(id).toBe(sessionId)
@@ -242,10 +260,10 @@ async function verifyCreator(route: 'other-agent' | 'opencode') {
     await conversation.getByRole('button', { name: /^Select model, current Mock Model A/ }).click()
     await page.getByRole('menuitem', { name: /^Model/ }).click()
     await page.getByRole('menuitemradio', { name: 'Mock Model B', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: 'Use this model in a new session', exact: true })
+    const dialog = page.getByRole('dialog', { name: /^Switch to .*Mock Model B$/ })
     const [handoff] = await Promise.all([
       page.waitForResponse('**/api/session/create'),
-      dialog.getByRole('button', { name: 'Create an independent session with this model', exact: true }).click(),
+      dialog.getByRole('button', { name: 'Start blank', exact: true }).click(),
     ])
     const child = (await handoff.json()).result.value as { sessionId: string; agentPreset: string }
     expect(child.agentPreset).toBe('cordis')
@@ -287,7 +305,41 @@ async function verifyCreator(route: 'other-agent' | 'opencode') {
     await conversation.getByText('E2E_CREATOR_DONE restored-call', { exact: true }).waitFor()
     expect(await composer.innerText()).toBe(creatorDraft)
     expect(errors).toEqual([])
+  } catch (error) {
+    // The host closes and removes its temporary profile in finally. Preserve the
+    // actual failing UI and package operation before that teardown.
+    const directory = mkdtempSync(join(evidence, 'failure-'))
+    writeFileSync(
+      join(directory, 'failure.json'),
+      JSON.stringify({ lastPlan, approvalStage, message: String(error), pageErrors: errors, packageExits }, null, 2),
+    )
+    if (existsSync(results)) copyFileSync(results, join(directory, 'results.jsonl'))
+    const profile = join(host.harnessHome, 'profiles', 'scaffold')
+    const runRecord = join(profile, '.plugin-manager', 'run.json')
+    if (existsSync(runRecord)) copyFileSync(runRecord, join(directory, 'package-run.json'))
+    if (existsSync(join(profile, 'package.json')))
+      copyFileSync(join(profile, 'package.json'), join(directory, 'profile.json'))
+    const logs = join(profile, '.plugin-manager', 'logs')
+    if (existsSync(logs)) {
+      for (const operation of readdirSync(logs, { withFileTypes: true })) {
+        const log = join(logs, operation.name, 'pnpm.log')
+        if (operation.isDirectory() && existsSync(log)) copyFileSync(log, join(directory, operation.name + '-pnpm.log'))
+      }
+    }
+    if (observedPage !== undefined && !observedPage.isClosed()) {
+      await Promise.allSettled([
+        observedPage.screenshot({ path: join(directory, 'desktop.png'), timeout: 5_000 }),
+        observedPage
+          .locator('body')
+          .ariaSnapshot({ timeout: 5_000 })
+          .then((snapshot) => {
+            writeFileSync(join(directory, 'accessibility.txt'), snapshot)
+          }),
+      ])
+    }
+    throw error
   } finally {
+    unsubscribePackageLog()
     if (existsSync(results)) writeFileSync(join(evidence, 'results.jsonl'), readFileSync(results))
     await browser?.close()
     await host.close()

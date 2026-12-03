@@ -61,6 +61,7 @@ const en = {
   acpTool: 'ACP tool',
   allowOnce: 'Allow once',
   rejectOnce: 'Reject once',
+  rejectCancels: 'Choosing Reject cancels this request.',
   delegatedPermissionUnavailable:
     'The host does not yet support these authorization options for child sessions; no permission was granted.',
   delegatedQuestionUnavailable: 'The host does not yet support questions for child sessions; no answer was submitted.',
@@ -126,6 +127,7 @@ const zh: typeof en = {
   acpTool: 'ACP 工具',
   allowOnce: '本次允许',
   rejectOnce: '本次拒绝',
+  rejectCancels: '选择「拒绝」会取消本次请求。',
   delegatedPermissionUnavailable: '宿主暂不支持子会话的此类授权选项；本次未授权。',
   delegatedQuestionUnavailable: '宿主暂不支持子会话的此类问答；本次未提交答案。',
   permissionPolicyUnavailable: '自动审批规则暂不可用，本次操作未获授权。请在规则恢复后重试。',

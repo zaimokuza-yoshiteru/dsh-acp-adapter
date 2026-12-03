@@ -1,3 +1,4 @@
+import { selectSessionModel } from '../composition/session-model-selection.ts'
 import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, ModelSelection } from '@deepseek-ai/dsh-agent'
@@ -21,7 +22,7 @@ async function restoreMemberRoute(
     return false
   const seq = Number(agent.session.seq)
   try {
-    agent.model.select(original)
+    selectSessionModel(agent, original)
     if (!(await sessions.flush(agent.session))) return false
     return (
       (await hasPersistedModelSelection(ctx, agent, seq, original)) &&

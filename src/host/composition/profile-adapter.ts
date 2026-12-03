@@ -147,7 +147,7 @@ import { SessionReviewActivity, type ApprovalReviewConnection } from '../approva
 import { type ReviewDestination, ApprovalReviewScope } from '../approval-review/scope.ts'
 import { approvalReviewInput, type ApprovalReviewIntents } from '../subagent/approval-intent.ts'
 import type { AcpNativeQuestionUnavailable, AcpNativeUserQuestionService } from '../../domain/policy/elicitation.ts'
-import { normalizeAcpConfigOptionKey } from '../../contract/config-options.ts'
+import { acpSelectOption } from '../../contract/config-options.ts'
 import {
   acpDeclaredModelRoute,
   acpModelConfigOption,
@@ -445,8 +445,8 @@ export interface AcpProfileRuntime {
     projection?: AcpPromptProjection,
   ): Promise<'injected' | 'promptRequired'>
   /** ACP session-scoped writes. Implementations must confirm the resulting snapshot. */
-  setConfigOption?(configId: string, value: string | boolean, signal?: AbortSignal): Promise<void>
-  setMode?(modeId: string, signal?: AbortSignal): Promise<void>
+  setConfigOption?: AcpSessionRuntime['setConfigOption']
+  setMode?: AcpSessionRuntime['setMode']
   prompt(
     content: acp.ContentBlock[],
     onUpdate: (notification: AcpSessionNotification) => void,
@@ -939,7 +939,7 @@ export class AcpProfileAdapter extends LlmAdapter {
     if (runtime === undefined || this.runtimeOwners.get(runtime) !== agent.session) return undefined
     const route = agent.session.requestHeader()?.config
     if (route?.provider !== provider || route.model !== model) return undefined
-    const confirmed = this.findSelectOption(runtime.configOptions ?? [], 'model')
+    const confirmed = acpModelConfigOption(runtime.configOptions)
     const selection = acpModelSelection(model)
     if (
       (selection.kind === 'declared-model' && confirmed?.currentValue !== selection.value) ||
@@ -1166,8 +1166,7 @@ export class AcpProfileAdapter extends LlmAdapter {
     if (!this.reviewRequested || this.closing || !connection) return {}
     const profile = this.readConfig()
     const actor = profile && approvalReviewAgent(this.profileId, profile)
-    const model =
-      this.approvalReview?.reviewModel || this.findSelectOption(runtime.configOptions ?? [], 'model')?.currentValue
+    const model = this.approvalReview?.reviewModel || acpModelConfigOption(runtime.configOptions)?.currentValue
     return {
       approvalReview: this.reviewActivity.snapshot(
         sessionId,
@@ -1245,7 +1244,7 @@ export class AcpProfileAdapter extends LlmAdapter {
         if (!sidecar || !owner) throw managedModelUnavailable()
         const intent = await sidecar.readManagedModelIntent(sessionId as never)
         const active = this.runtimeForSession(sessionId)
-        const reasoning = this.findSelectOption(active?.configOptions ?? [], 'reasoning')
+        const reasoning = acpSelectOption(active?.configOptions, 'reasoning')
         const isReasoning = reasoning?.id === request.id
         if (!intent || (intent.optionId !== request.id && !isReasoning)) return false
         const authorized = () =>
@@ -1311,7 +1310,7 @@ export class AcpProfileAdapter extends LlmAdapter {
       })
       if (handled) return await this.agentSessionSnapshot(sessionId)
     }
-    return await this.sessionControls.setAgentSessionOption(sessionId, request)
+    return await this.sessionControls.setAgentSessionOption(sessionId, request, requestSignal)
   }
 
   /** Confirm on the bound ACP session while DSH can still reject the proposed request header. */
@@ -1688,23 +1687,6 @@ export class AcpProfileAdapter extends LlmAdapter {
     }
   }
 
-  private findSelectOption(
-    options: readonly acp.SessionConfigOption[],
-    kind: 'model' | 'reasoning',
-  ): Extract<acp.SessionConfigOption, { type: 'select' }> | undefined {
-    if (kind === 'model') return acpModelConfigOption(options)
-    return options.find((option): option is Extract<acp.SessionConfigOption, { type: 'select' }> => {
-      if (option.type !== 'select') return false
-      const id = normalizeAcpConfigOptionKey(option.id)
-      const category = normalizeAcpConfigOptionKey(option.category ?? '')
-      return (
-        category === 'thought_level' ||
-        category === 'reasoning_effort' ||
-        (category === '' && (id === 'thought_level' || id === 'reasoning_effort'))
-      )
-    })
-  }
-
   /**
    * Align the stock DSH request with the live ACP session before the durable
    * dispatch WAL. This is intentionally a narrow session-scoped adapter seam:
@@ -1728,7 +1710,7 @@ export class AcpProfileAdapter extends LlmAdapter {
         message: 'ACP session did not advertise configuration options required by the selected model',
         code: 'ACP_CONFIG_UNSUPPORTED',
       })
-    const modelOption = this.findSelectOption(snapshot, 'model')
+    const modelOption = acpModelConfigOption(snapshot)
     // ACP option lists describe values that may be selected now. They do not
     // necessarily repeat a legacy value that an older, resumed session is
     // already using. Treat the Agent-confirmed current value as valid even
@@ -1785,7 +1767,7 @@ export class AcpProfileAdapter extends LlmAdapter {
         message: 'ACP agent did not return a configuration snapshot',
         code: 'ACP_CONFIG_SYNC_FAILED',
       })
-    const reasoningOption = this.findSelectOption(confirmedSnapshot, 'reasoning')
+    const reasoningOption = acpSelectOption(confirmedSnapshot, 'reasoning')
     try {
       const requestedReasoning = String(options.reasoningEffort)
       if (
@@ -1807,7 +1789,7 @@ export class AcpProfileAdapter extends LlmAdapter {
       // previous model before failing closed so a half-applied configuration
       // cannot surprise the next turn.
       try {
-        const rollbackOption = this.findSelectOption(runtime.configOptions ?? [], 'model')
+        const rollbackOption = acpModelConfigOption(runtime.configOptions)
         if (
           rollbackOption === undefined ||
           previousModel === undefined ||
@@ -3555,7 +3537,7 @@ export class AcpProfileAdapter extends LlmAdapter {
           if (!remoteSettled && !promptSignal.aborted)
             directoryAbort.abort(new Error('ACP interrupted for a working-directory handoff'))
         })
-        const reviewModel = () => self.findSelectOption(runtime.configOptions ?? [], 'model')?.currentValue
+        const reviewModel = () => acpModelConfigOption(runtime.configOptions)?.currentValue
         const taskInput = (inputs: readonly UserMessage[]) =>
           approvalReviewInput(inputs, reviewModel, () =>
             self.approvalReview?.enabled

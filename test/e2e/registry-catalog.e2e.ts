@@ -15,13 +15,13 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
   const host = await launchAdapterWorld()
   let browser!: TestBrowser
   try {
-    for (const [language, path, heading] of [
-      ['en-US', 'docs/plugin-detail.en.md', 'Get started'],
-      ['zh-CN', 'docs/plugin-detail.md', '开始使用'],
+    for (const [language, path, help] of [
+      ['en-US', 'docs/plugin-detail.en.md', 'Connect an Agent'],
+      ['zh-CN', 'docs/plugin-detail.md', '连接 Agent'],
     ] as const) {
       const document = await host.ctx.pluginManager.readBundleDetail('@zaimokuza/dsh-acp-adapter', language)
       expect(document).toMatchObject({ status: 'found', origin: 'locale', path })
-      if (document.status === 'found') expect(document.markdown).toContain(`## ${heading}\n`)
+      if (document.status === 'found') expect(document.markdown).toContain(`[${help}](`)
     }
     browser = await launchBrowser({ headless: true, channel: process.env.DSH_E2E_BROWSER_CHANNEL })
     const page = await newEnglishPage(browser)
@@ -33,8 +33,10 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     const health = vi.spyOn(host.ctx.get('dshAcp') as AcpRemoteService, 'health')
     // The Host also discovers models in the background. Count only checks requested by the panel.
     const checkedAgents = () => health.mock.calls.flatMap(([request]) => (request?.recheck ? [request.agentId] : []))
-    await detail.getByRole('heading', { name: 'Get started', exact: true }).waitFor()
-    expect(await detail.getByRole('heading', { name: '开始使用', exact: true }).count()).toBe(0)
+    await detail.getByRole('link', { name: 'Connect an Agent', exact: true }).waitFor()
+    await detail
+      .getByText('Install the Agent CLI on the computer running DSH and sign in if required.', { exact: true })
+      .waitFor()
     const addButton = detail.getByRole('button', { name: 'Add Agent', exact: true })
     await page.setViewportSize({ width: 390, height: 844 })
     await page.locator('[data-sidebar-collapsed="true"]').waitFor()
@@ -47,22 +49,25 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     await page.setViewportSize({ width: 1680, height: 1000 })
     await addButton.click()
     const menu = page.getByRole('menu')
-    await menu.getByText('Verified adapters · 6', { exact: true }).waitFor()
-    await menu.getByText(/^Catalog entries · Unverified ·/).waitFor()
-    expect(await detail.getByRole('textbox').count()).toBe(0)
-    expect(await menu.getByRole('textbox').count()).toBe(0)
-    const items = await menu.getByRole('menuitem').allTextContents()
-    expect(items.slice(0, 6).map((text) => text.split(' · ')[0])).toEqual([
+    const testedNames = [
       'Devin',
       'Codebuddy Code',
       'Codex',
       'Claude Agent',
       'Google Antigravity',
       'Qwen Code',
-    ])
+      'OpenCode',
+    ]
+    const verifiedHeading = `Verified adapters · ${testedNames.length}`
+    await menu.getByText(verifiedHeading, { exact: true }).waitFor()
+    await menu.getByText(/^Catalog entries · Unverified ·/).waitFor()
+    expect(await detail.getByRole('textbox').count()).toBe(0)
+    expect(await menu.getByRole('textbox').count()).toBe(0)
+    const items = await menu.getByRole('menuitem').allTextContents()
+    expect(items.slice(0, testedNames.length).map((text) => text.split(' · ')[0])).toEqual(testedNames)
     const menuText = await menu.innerText()
-    expect(menuText.indexOf('Qwen Code')).toBeGreaterThan(menuText.indexOf('Verified adapters · 6'))
-    expect(menuText.indexOf('Qwen Code')).toBeLessThan(menuText.indexOf('Catalog entries · Unverified ·'))
+    expect(menuText.indexOf('OpenCode')).toBeGreaterThan(menuText.indexOf(verifiedHeading))
+    expect(menuText.indexOf('OpenCode')).toBeLessThan(menuText.indexOf('Catalog entries · Unverified ·'))
     await menu.getByRole('menuitem', { name: 'Google Antigravity', exact: true }).waitFor()
     expect(items.some((text) => /^Kimi(?: CLI| Code)?(?: ·| \(Legacy\))/.test(text))).toBe(false)
     const evidence = join(root, '.local/rc1-catalog-menu')
@@ -259,13 +264,14 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     await page.getByRole('menuitem', { name: '中文', exact: true }).click()
     await page.getByRole('button', { name: '关闭', exact: true }).click()
     detail = await openAcpPluginDetail(page, 'zh')
-    await detail.getByRole('heading', { name: '开始使用', exact: true }).waitFor()
-    expect(await detail.getByRole('heading', { name: 'Get started', exact: true }).count()).toBe(0)
+    await detail.getByRole('link', { name: '连接 Agent', exact: true }).waitFor()
+    expect(await detail.getByText('在运行 DSH 的电脑上安装 Agent CLI，按需登录。', { exact: true }).count()).toBe(0)
     await detail.getByRole('button', { name: '添加 Agent', exact: true }).click()
-    await page.getByRole('menu').getByText('已验证适配 · 6', { exact: true }).waitFor()
+    const chineseVerifiedHeading = `已验证适配 · ${testedNames.length}`
+    await page.getByRole('menu').getByText(chineseVerifiedHeading, { exact: true }).waitFor()
     const chineseMenuText = await page.getByRole('menu').innerText()
-    expect(chineseMenuText.indexOf('Qwen Code')).toBeGreaterThan(chineseMenuText.indexOf('已验证适配 · 6'))
-    expect(chineseMenuText.indexOf('Qwen Code')).toBeLessThan(chineseMenuText.indexOf('目录收录 · 未验证 ·'))
+    expect(chineseMenuText.indexOf('OpenCode')).toBeGreaterThan(chineseMenuText.indexOf(chineseVerifiedHeading))
+    expect(chineseMenuText.indexOf('OpenCode')).toBeLessThan(chineseMenuText.indexOf('目录收录 · 未验证 ·'))
     await page
       .getByRole('menu')
       .getByText(/^目录收录 · 未验证 ·/)
@@ -359,8 +365,12 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
       ).data.reason.kind,
     ).toBe('completed')
     detail = await openAcpPluginDetail(page)
-    await detail.getByRole('heading', { name: 'Get started', exact: true }).waitFor()
-    expect(await detail.getByRole('heading', { name: '开始使用', exact: true }).count()).toBe(0)
+    await detail.getByRole('link', { name: 'Connect an Agent', exact: true }).waitFor()
+    expect(
+      await detail
+        .getByText('Install the Agent CLI on the computer running DSH and sign in if required.', { exact: true })
+        .count(),
+    ).toBe(0)
     const profile = page.locator('[data-dsh-acp-agent="my-fast"]')
     await profile.getByRole('button', { name: 'Delete', exact: true }).first().click()
     await profile.getByText(/^Delete Agent ".+"\? It will no longer be available in the model menu\.$/).waitFor()

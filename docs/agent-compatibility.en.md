@@ -13,7 +13,9 @@ An ordinary ACP Agent needs no new runtime, dedicated client, or implementation 
 
 CodeBuddy’s handshake name is `codebuddy-code`. Some versions omit `agentInfo`. For those versions the adapter recognizes a direct `codebuddy --acp` or `codebuddy-code --acp` launch. It also recognizes the Registry’s `npx` launch of `@tencent-ai/codebuddy-code` when the profile declares `runtime: codebuddy`. This lets the adapter discover each model’s reasoning levels.
 
-After CodeBuddy confirms a cancellation, the next message reloads the original session. This applies to profiles with `runtime: codebuddy` and recognized direct launches. A manually configured command that identifies itself as another Agent keeps that Agent’s cancellation behavior. The shared session runtime owns cancellation and persistence.
+After Stop, a peer identifying itself as `codebuddy-code` reloads the original session, including when launched through a company wrapper. Anonymous connections retain the configured CodeBuddy runtime or recognized launch fallback. Other named peers keep their own cancellation behavior. See the [protocol regression](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/0.2.3-alpha/test/unit/runtime/session-runtime-restore.spec.ts).
+
+Session controls, Teams and model discovery share the [model, reasoning and mode classifiers](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/0.2.3-alpha/src/contract/config-options.ts). Normalize for classification and send the Agent’s original option ID on the wire.
 
 For other examples in `src/agents/`, see Qwen for handshake-based discovery, Devin and Codex for probe parameters, Claude for notifications, and Antigravity for executable overrides.
 
@@ -28,11 +30,11 @@ For other examples in `src/agents/`, see Qwen for handshake-based discovery, Dev
 
 Only the previously supported Devin/Codex/Claude profile IDs retain the historical runtime fallback; new Agents should explicitly bind any behavior they need. Agents that use only standard capabilities remain generic. Identity matches must be exact: command substrings and display titles must not grant permissions.
 
-## Shared owners that remain in place
+## Shared session and approval responsibilities
 
 Optional AI approval backends live in `src/host/approval-review/`. Devin owns its process pool and OpenCode owns its isolated text-generation process. Both use the same decision and isolation contracts. After recording the assessment, the shared permission handler can return the original one-time allow or decline option.
 
-The existing runtime/host/persistence owners retain process ownership, timeout and cancellation, session continuity, fork/recovery, pending settlement, DSH tool directory generations, approval targets, and persistence boundaries. Agent modules must not directly register DSH tools, change approval policy, commit storage, rewrite historical bindings, or hold Host services.
+The runtime, Host and persistence modules manage processes, timeouts and cancellation, session continuity, forks and recovery, pending tool results, tool catalog versions, approval targets and writes to storage. Agent modules report the protocol differences for the current connection. The shared modules act on them.
 
 The protocol layer manages Qwen’s active turns and heartbeats. The domain layer parses delegations from Devin and Claude. When moving either behavior, move its event producers and consumers together and retain negative cases for cancellation, disablement, late notifications, and cross-session activity.
 

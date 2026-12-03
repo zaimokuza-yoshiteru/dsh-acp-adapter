@@ -1,3 +1,4 @@
+import { configuredDevinTestModel } from '../../scripts/devin-test-model.ts'
 import { required } from './required.ts'
 import type { TestBrowser } from './browser.ts'
 import { launchBrowser, newEnglishPage } from './browser.ts'
@@ -14,7 +15,7 @@ import { launchAdapterWorld, root } from './scaffold.ts'
 import { verifyLiveTeam } from './live-teams.ts'
 import { verifyLiveTeamApproval } from './live-team-approval.ts'
 import { verifyLiveSteering } from './live-steering.ts'
-import { prepareLiveDevinEnvironment } from './live-devin-environment.ts'
+import { prepareLiveDevinEnvironment, verifyDesktopDevinTestModel } from './live-devin-environment.ts'
 import type { AcpRemoteService } from '../../src/remote/service.ts'
 import { readLiveDevinCliVersion } from './live-devin-version.ts'
 import { verifyLiveDevinPermissionLifecycle } from './live-devin-permission-lifecycle.ts'
@@ -81,9 +82,10 @@ describe.skipIf(process.env.DSH_E2E_LIVE !== '1')('live ACP smoke', () => {
       mkdirSync(evidence, { recursive: true })
       try {
         const provider = `acp-${profile.id}`
-        const explicitModel = process.env[`DSH_E2E_LIVE_${profile.id.toUpperCase()}_MODEL`]
-        if (profile.id === 'devin' && (explicitModel === undefined || explicitModel.trim().length === 0))
-          throw new Error('Choose an exact Devin MODEL after checking the current authenticated catalog and price')
+        const explicitModel =
+          profile.id === 'devin'
+            ? configuredDevinTestModel()
+            : process.env[`DSH_E2E_LIVE_${profile.id.toUpperCase()}_MODEL`]
         const secondModel = multimodel ? process.env.DSH_E2E_LIVE_TEAMS_SECOND_MODEL : undefined
         if (
           multimodel &&
@@ -147,6 +149,18 @@ describe.skipIf(process.env.DSH_E2E_LIVE !== '1')('live ACP smoke', () => {
             'The selected second model is unavailable',
           ).toBe(true)
         model = required(chosen).id
+        if (profile.id === 'devin') {
+          const launch = { command, env }
+          await verifyDesktopDevinTestModel(host, models, model, launch)
+          if (multimodel)
+            await verifyDesktopDevinTestModel(
+              host,
+              models,
+              required(secondModel),
+              launch,
+              process.env.DSH_E2E_LIVE_TEAMS_SECOND_COST ?? 'Free',
+            )
+        }
         await host.ctx.agentDefaultModel.saveSelection({ provider, model })
         let token = `HOST_BRIDGE_${randomUUID()}`
         if (!teams && !steering)

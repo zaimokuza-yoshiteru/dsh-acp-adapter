@@ -6,41 +6,60 @@ Use ACP Agents in DSH with native sessions, tool approvals, and team collaborati
 
 ## Install
 
-Use plugin `0.2.3-alpha.3.3` with DSH `0.2.3-alpha.3`. If you use DSH 0.2.3-alpha.1 or alpha.2, upgrade the host to alpha.3 first. Separate plugin releases are available for DSH [0.2.2-rc.5](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.5.7) and [0.2.2-rc.4](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.4.1).
+Check your DSH Desktop version under **About**. Open **Plugins → Add plugin**, paste the matching package name below, and install it. If prompted, select **Enable now**. You can also ask DSH to install and enable the package in Creator mode.
 
-**Recommended:** In DSH Creator mode, send:
+**[DSH 0.2.2-rc.5](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.2-rc.5)** · [macOS (Apple silicon)](https://download.deepseek.com/dsh-desk/bin/mac-arm64/deepseek-harness-0.2.2-rc.5-mac-arm64.dmg) · [Windows x64](https://download.deepseek.com/dsh-desk/bin/win-x64/deepseek-harness-0.2.2-rc.5-win-x64.exe) · [Plugin release notes](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.5.7)
 
-> Install and enable the ACP plugin: `@zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.3`.
-
-Confirm the installation when prompted. Alternatively, open **Plugins → Add plugin**, paste `@zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.3`, and install it. If prompted, select **Enable now**.
-
-<details>
-<summary>Other installation methods: CLI, Git, and archive</summary>
-
-CLI: On Desktop, use its bundled `dsh` command. On Web, use `npx` to run the official DSH CLI npm package without a global install.
-
-Before using the Desktop CLI, fully quit the app; reopen it after the command completes. To update with the CLI, replace the version after the package name with your target version and rerun the corresponding `add` command; no uninstall is needed.
-
-```bash
-# Desktop
-dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.3
-
-# Web
-npx @deepseek-ai/dsh@0.2.3-alpha.3 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.3
+```text
+@zaimokuza/dsh-acp-adapter@0.2.2-rc.5.7
 ```
 
-To install from Git or an archive, paste the Git address or .tgz download URL into the plugin manager. Git installations build locally and DSH may ask you to approve the build scripts.
+**[DSH 0.2.3-alpha.3](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.3)** · [macOS (Apple silicon)](https://download.deepseek.com/dsh-desk/bin/mac-arm64/deepseek-harness-0.2.3-alpha.3-mac-arm64.dmg) · [Windows x64](https://download.deepseek.com/dsh-desk/bin/win-x64/deepseek-harness-0.2.3-alpha.3-win-x64.exe) · [Plugin release notes](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.3-alpha.3.4)
 
-| Source                         | Example                                                                                                                                                             |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Git                            | `git+https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter.git#v0.2.3-alpha.3.3`                                                                                   |
-| Prebuilt plugin archive (.tgz) | [Download 0.2.3-alpha.3.3](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/download/v0.2.3-alpha.3.3/zaimokuza-dsh-acp-adapter-0.2.3-alpha.3.3.tgz) |
+```text
+@zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.4
+```
 
-This archive includes compiled output and matches the npm package. GitHub's automatically generated Source code ZIP/TAR.GZ files are source archives, not built plugin packages. Uncached dependencies still require network access.
+The rest of this guide covers the Alpha plugin. If you use DSH `0.2.3-alpha.1` or `alpha.2`, upgrade to `0.2.3-alpha.3` before installing the Alpha plugin above. For DSH `0.2.2-rc.4`, use [plugin 0.2.2-rc.4.1](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.4.1).
+
+<details>
+<summary>Install via the CLI, Git, or a package archive</summary>
+
+Choose the command for your DSH version. For Desktop, install the command from **Manage dsh Command…** in the application menu, quit the app, run the desktop command in a new terminal, and reopen the app. Web requires pnpm and Node.js. Use Node.js 24.9.0 or later for RC.5. For Alpha.3, use 24.22.3 or later in the 24.x line, or 26.13.1 or later.
+
+**DSH 0.2.2-rc.5**
+
+Desktop
+
+```bash
+dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.2.2-rc.5.7 --save-exact
+```
+
+Web
+
+```bash
+npx @deepseek-ai/dsh@0.2.2-rc.5 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.2.2-rc.5.7 --save-exact
+```
+
+**DSH 0.2.3-alpha.3**
+
+Desktop
+
+```bash
+dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.4 --save-exact
+```
+
+Web
+
+```bash
+npx @deepseek-ai/dsh@0.2.3-alpha.3 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.4 --save-exact
+```
+
+For a prebuilt plugin, copy the `.tgz` asset URL from the matching plugin release and paste it into **Add plugin**. The archive matches the npm package. Installing uncached dependencies still requires network access. You can also paste a Git URL pinned to a release tag, such as `git+https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter.git#v0.2.3-alpha.3.4`. Git installations build locally and DSH may ask you to approve the build scripts.
 
 </details>
 
-To update, choose a version matching DSH in the plugin manager. Select prereleases manually. If a restart is required, wait for the current task to finish, then restart DSH Desktop or restart the Web service and refresh the page. Uninstalling the plugin leaves your Agent CLIs and their sign-ins in place.
+To update, manually select the prerelease matching your DSH version in the plugin manager. If prompted to restart, wait for the current task to finish, then restart the desktop app or restart the Web service and refresh the page. Uninstalling the plugin preserves the Agent CLIs and their sign-ins.
 
 ## Connect an Agent
 
@@ -72,7 +91,7 @@ The Agent settings menu lists the options your Agent offers. You can choose a di
 
 **Switch models within a conversation.** Choose a CodeBuddy or OpenCode model directly in the model menu. The adapter confirms the model with the Agent before sending. You can continue in the same main conversation when switching models within one Agent.
 
-When switching Agents or moving between ACP and a native DSH model, the default is a blank chat in the same mode. The conversation and unsent drafts stay in the original chat. To continue the work with the new model, choose **Hand off session**. The source model drafts a summary for you to review, edit or discard. You can also choose whether the new model may read user and assistant messages from turns completed before the handoff. The new model receives the summary when you select **Send**.
+When switching Agents or moving between ACP and a native DSH model, the default is a blank chat in the same mode. The conversation and unsent drafts stay in the original chat. To continue the work with the new model, choose **Hand off session**. The source model drafts a summary for you to review, edit or discard. You can also let the new model read user and assistant messages from turns completed before the handoff. It can look up earlier messages by keyword or speaker. The new model receives the summary when you select **Send**.
 
 From your main chat, you can ask the Agent to open an independent session with a named model from an installed Agent. The `create_agent_session` tool accepts an optional first task. You can open the new chat from the original conversation. The independent chat has no access to the source history.
 

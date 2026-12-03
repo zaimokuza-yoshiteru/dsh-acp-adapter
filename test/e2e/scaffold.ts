@@ -47,6 +47,7 @@ function optionalBundleDirectory(bundle: OptionalBundle): string {
 /** Install through real profile bundles so ConfigEditor owns writable configuration. */
 export async function launchAdapterWorld({
   adapterDirectory = process.env.DSH_E2E_ADAPTER_DIRECTORY ?? root,
+  packageManager,
   teams = false,
   actionCards,
   timedAskUser,
@@ -61,6 +62,7 @@ export async function launchAdapterWorld({
 }: {
   /** A frozen candidate package for before/after checks; does not replace shared lib/. */
   adapterDirectory?: string
+  packageManager?: NonNullable<NativeScaffoldOptions['profile']>['packageManager']
   teams?: boolean
   actionCards?: NativeScaffoldOptions['actionCards']
   timedAskUser?: { timeout: number }
@@ -99,7 +101,7 @@ export async function launchAdapterWorld({
     writeFileSync(extraOverlayPath, patches.length === 0 ? '[]\n' : patches.join('\n'))
     const host = await launchWebScaffold({
       ...(actionCards !== undefined && { actionCards }),
-      profile: { packages },
+      profile: { packages, ...(packageManager !== undefined && { packageManager }) },
       extraOverlayPath,
       ...(timedAskUser === undefined
         ? { agentPresets: { default: 'standard' } }

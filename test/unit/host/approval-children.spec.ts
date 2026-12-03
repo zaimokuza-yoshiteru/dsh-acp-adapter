@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { createApprovalChildrenReader } from '../../../src/host/subagent/approval-children.ts'
+import { createApprovalChildrenReader, PendingChildApprovals } from '../../../src/host/subagent/approval-children.ts'
 
 function harness() {
+  const pending = new PendingChildApprovals()
   const live = new Map<string, Agent>()
   const roots = new Map<Agent, Agent>()
   const rows: any[] = []
@@ -90,11 +91,34 @@ function harness() {
     setListing: (value: typeof listing) => {
       listing = value
     },
-    read: createApprovalChildrenReader(ctx, (provider) => provider === 'acp-test'),
+    pending,
+    read: createApprovalChildrenReader(ctx, (provider) => provider === 'acp-test', pending),
   }
 }
 
 describe('managed ACP approval descendants', () => {
+  it('only publishes the unique active receipt belonging to the currently owned child instance', async () => {
+    const h = harness()
+    h.add('root')
+    const child = h.add('worker', 'root')
+    const first = { requestId: 'ask-one', toolCallId: 'write' }
+    const later = { requestId: 'ask-two', toolCallId: 'write' }
+    const abort = new AbortController()
+    const finishFirst = h.pending.open(child, first, abort.signal)
+    const receipt = async () => (await h.read('root'))[0]?.pendingApproval
+    expect(await receipt()).toEqual(first)
+    const finishLater = h.pending.open(child, later)
+    expect(await receipt()).toBeUndefined()
+    abort.abort()
+    expect(await receipt()).toEqual(later)
+    finishFirst()
+    expect(await receipt()).toEqual(later)
+    h.add('worker', 'root')
+    expect(await receipt()).toBeUndefined()
+    finishLater()
+    expect(h.pending.current(child)).toBeUndefined()
+  })
+
   it.each(['native', 'acp-test'])('reads named descendants under a %s root while Team is off', async (provider) => {
     const h = harness()
     h.add('root', undefined, { provider })

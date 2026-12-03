@@ -1,7 +1,7 @@
 import type { ViewerPageTarget } from '@deepseek-ai/dsh-experimental-liveshare-protocol'
 import type { AcpAgentSessionSnapshotView, AcpAgentSessionOptionWrite } from '../data/acp-remote.ts'
 import type { AcpLocaleKey } from './locales.ts'
-import { isAcpModelOrReasoningOption, normalizeAcpConfigOptionKey } from '../../contract/config-options.ts'
+import { acpConfigOptionKind, acpSelectOption, normalizeAcpConfigOptionKey } from '../../contract/config-options.ts'
 import { teamModeLabel } from '../../contract/session-modes.ts'
 import { disambiguateModelLabels } from '../../contract/model-labels.ts'
 
@@ -22,12 +22,6 @@ export function firstTurnIntentKey(
 
 export type AgentControlTranslate = (key: AcpLocaleKey, params?: Record<string, unknown>) => string
 type Translate = AgentControlTranslate
-
-function isModeConfigOption(option: NonNullable<AcpAgentSessionSnapshotView['configOptions']>[number]): boolean {
-  const id = option.id.trim().toLowerCase().replaceAll('-', '_')
-  const category = option.category?.trim().toLowerCase().replaceAll('-', '_') ?? ''
-  return id === 'mode' || category === 'mode'
-}
 
 export interface AgentControlChoice {
   readonly id: string
@@ -91,7 +85,7 @@ export function agentControlMenuGroups(snapshot: AcpAgentSessionSnapshotView, t:
   const groups: AgentControlGroup[] = []
   const disabled = !snapshot.editable || (snapshot.freshness !== 'live' && snapshot.preselection !== true)
   // configOptions is canonical; legacy modes are only a fallback.
-  if (!(snapshot.configOptions ?? []).some(isModeConfigOption) && (snapshot.modes?.length ?? 0) > 0) {
+  if (!acpSelectOption(snapshot.configOptions, 'mode') && (snapshot.modes?.length ?? 0) > 0) {
     groups.push({
       kind: 'mode',
       id: 'mode',
@@ -108,7 +102,8 @@ export function agentControlMenuGroups(snapshot: AcpAgentSessionSnapshotView, t:
     })
   }
   for (const option of snapshot.configOptions ?? []) {
-    if (option.id === snapshot.managedModel?.optionId || isAcpModelOrReasoningOption(option)) continue
+    const kind = acpConfigOptionKind(option)
+    if (option.id === snapshot.managedModel?.optionId || kind === 'model' || kind === 'reasoning') continue
     const choices: AgentControlChoice[] =
       option.type === 'boolean'
         ? [false, true].map((value) => ({
@@ -126,13 +121,13 @@ export function agentControlMenuGroups(snapshot: AcpAgentSessionSnapshotView, t:
               ...('group' in entry ? { group: entry.name } : {}),
               current:
                 value.value ===
-                (isModeConfigOption(option) ? (snapshot.pendingModeId ?? option.currentValue) : option.currentValue),
+                (kind === 'mode' ? (snapshot.pendingModeId ?? option.currentValue) : option.currentValue),
               write: { kind: 'config' as const, id: option.id, value: value.value },
               disabled,
             })),
           )
     groups.push({
-      kind: isModeConfigOption(option) ? 'mode' : 'config',
+      kind: kind === 'mode' ? 'mode' : 'config',
       id: `config:${option.id}`,
       name: option.name,
       current: choices.find((choice) => choice.current)?.label ?? String(option.currentValue),

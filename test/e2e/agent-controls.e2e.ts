@@ -63,7 +63,15 @@ describe.each(profiles)('Agent controls: %s', (profile) => {
           headless: true,
           ...(process.env.DSH_E2E_BROWSER_CHANNEL ? { channel: process.env.DSH_E2E_BROWSER_CHANNEL } : {}),
         })
-        page = await newEnglishPage(browser)
+        const touchReview = checkManualBadge && !process.env.DSH_E2E_ELECTRON
+        page = touchReview
+          ? await browser.newPage({
+              viewport: { width: 1680, height: 1000 },
+              locale: 'en-US',
+              timezoneId: 'Asia/Shanghai',
+              hasTouch: true,
+            })
+          : await newEnglishPage(browser)
         await page.context().tracing.start({ screenshots: true, snapshots: true, sources: true })
         page.on('pageerror', (error) => errors.push(error.message))
         page.on('console', (message) => {
@@ -128,11 +136,26 @@ describe.each(profiles)('Agent controls: %s', (profile) => {
           await controls().waitFor()
           expect(await controls().innerText()).toContain('Code')
           if (checkManualBadge) {
-            await page.getByRole('img', { name: 'AI approval is not supported in this session', exact: true }).waitFor()
-            expect(await badge.getAttribute('tabindex')).toBeNull()
+            const label = 'AI approval is not supported in this session'
+            const status = page.getByRole('button', { name: label, exact: true })
+            const tooltip = page.getByRole('tooltip').filter({ hasText: label })
+            await status.waitFor()
             const directory = process.env.DSH_E2E_EVIDENCE_DIR ?? join(root, '.local/ui-review')
             mkdirSync(directory, { recursive: true })
             await page.screenshot({ path: join(directory, 'manual-approval-codebuddy-en.png') })
+            await status.focus()
+            await page.keyboard.press('Shift+Tab')
+            await page.keyboard.press('Tab')
+            expect(await status.evaluate((node) => node === document.activeElement)).toBe(true)
+            await tooltip.waitFor()
+            await page.keyboard.press('Escape')
+            await tooltip.waitFor({ state: 'hidden' })
+            if (touchReview) await status.tap()
+            else await status.click()
+            await tooltip.waitFor()
+            await page.keyboard.press('Escape')
+            await tooltip.waitFor({ state: 'hidden' })
+            await page.locator('[data-composer-input]').first().focus()
             await host.ctx.settings.replace('dsh-acp-adapter', { ...agentSettings, aiApproval: false })
             await badge.waitFor({ state: 'hidden' })
           }

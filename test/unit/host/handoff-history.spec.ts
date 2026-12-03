@@ -4,7 +4,8 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Context } from '@deepseek-ai/cordis'
 import { Session, SessionId } from '@deepseek-ai/dsh-session'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import { handoffHistoryPage, installHandoffHistory } from '../../../src/host/tools/handoff-history.ts'
+import { handoffHistoryPage } from '../../../src/host/tools/handoff-history-page.ts'
+import { installHandoffHistory } from '../../../src/host/tools/handoff-history.ts'
 
 function transcript(text = 'A') {
   const session = Session.create(SessionId('source'))
@@ -40,7 +41,7 @@ function transcript(text = 'A') {
   add(1, text, 'B')
   const cut = add(2, 'failed turn', 'partial', true)
   add(3, 'C', 'post-handoff')
-  return { session, cut, events: session.snapshotEvents() }
+  return { session, cut, add, events: session.snapshotEvents() }
 }
 
 describe('history handed to an independent session', () => {
@@ -59,16 +60,89 @@ describe('history handed to an independent session', () => {
     const text = 'a'.repeat(7999) + '💬' + 'z'.repeat(5000)
     const { events, cut } = transcript(text)
     const first = handoffHistoryPage(events, cut)
-    expect(first.messages[0]?.text).toHaveLength(7999)
-    const last = handoffHistoryPage(events, cut, first.nextCursor!)
+    expect(Buffer.byteLength(JSON.stringify(first))).toBeLessThanOrEqual(8192)
+    const last = handoffHistoryPage(events, cut, { cursor: first.nextCursor! })
     expect(last.nextCursor).toBeNull()
     expect(first.messages[0]!.text + last.messages[0]!.text).toBe(text)
-    expect(() => handoffHistoryPage(events, cut, 'some-other-session')).toThrow()
+    expect(() => handoffHistoryPage(events, cut, { cursor: 'some-other-session' })).toThrow()
     expect(() => handoffHistoryPage(events, events.length + 1)).toThrow()
   })
 
-  function historyFixture(restored?: 'authorized' | 'other-provider' | 'blank', shared = true) {
-    const { session, cut } = transcript()
+  it('bounds serialized UTF-8 including JSON escapes and resumes old UTF-16 cursors', () => {
+    const body = '中💬"\\\n\u0000'.repeat(2500)
+    const { events, cut } = transcript(body)
+    let page = handoffHistoryPage(events, cut, { cursor: '0:3' })
+    const parts: string[] = []
+    for (;;) {
+      expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(8192)
+      const chunks = page.messages.filter((m) => m.role === 'user').map((m) => m.text)
+      expect(chunks.every((text) => text.isWellFormed())).toBe(true)
+      parts.push(...chunks)
+      if (page.nextCursor === null) break
+      page = handoffHistoryPage(events, cut, { cursor: page.nextCursor })
+    }
+    expect(parts.join('')).toBe(body.slice(3))
+    expect(() => handoffHistoryPage(events, cut, { cursor: '0:2' })).toThrow('nextCursor')
+  })
+
+  it('returns a short literal excerpt from deep inside each matching visible message', () => {
+    const before = '前'.repeat(10_000) + '💬'
+    const user = before + 'docs/[API].md' + '后'.repeat(200)
+    const { events, cut } = transcript(user)
+    const result = handoffHistoryPage(events, cut, { query: '[api].MD', role: 'user' })
+    expect(result.nextCursor).toBeNull()
+    expect(result.messages).toHaveLength(1)
+    const excerpt = result.messages[0]!.text
+    expect(excerpt).toMatch(/^….+💬docs\/\[API\]\.md.+…$/u)
+    expect(excerpt.length).toBeLessThan(250)
+    for (const query of ['private', 'post-handoff', 'failed turn', 'partial', 'docsX']) {
+      expect(handoffHistoryPage(events, cut, { query })).toEqual({ messages: [], nextCursor: null })
+    }
+    expect(handoffHistoryPage(events, cut, { query: '[api].md', role: 'assistant' }).messages).toEqual([])
+  })
+
+  it('searches the visible replacement at the handoff cut', () => {
+    const session = Session.create(SessionId('replacement'))
+    session.append('turn/start', { turn: 1 })
+    const user = (text: string) => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
+    const original = session.append('user/message', user('original note'), { surfaceOp: 'append' }).seq
+    session.append('user/message', user('edited note'), {
+      surfaceOp: { op: 'replace', startSeq: original, endSeq: original },
+      sourceEventSeqs: [original],
+    })
+    const cut = session.append('turn/end', { turn: 1, reason: { kind: 'completed' } }).seq
+    const events = session.snapshotEvents()
+    expect(handoffHistoryPage(events, cut, { query: 'note' }).messages).toEqual([{ role: 'user', text: 'edited note' }])
+  })
+
+  it('caps short-message counts and carries the filters when only the returned cursor is supplied', () => {
+    const { session, add } = transcript()
+    const expected: string[] = []
+    let through = 0
+    for (let turn = 4; turn <= 273; turn++) {
+      const question = `x${turn.toString(36)}`
+      expected.push(question)
+      through = add(turn, question, 'x')
+    }
+    const events = session.snapshotEvents()
+    const first = handoffHistoryPage(events, through, { query: 'X', role: 'user' })
+    expect(first.messages).toHaveLength(256)
+    expect(Buffer.byteLength(JSON.stringify(first))).toBeLessThan(8192)
+    const second = handoffHistoryPage(events, through, { cursor: first.nextCursor! })
+    expect(second.nextCursor).toBeNull()
+    expect([...first.messages, ...second.messages].map((message) => message.text)).toEqual(expected)
+    expect(() => handoffHistoryPage(events, through, { cursor: first.nextCursor!, role: 'assistant' })).toThrow(
+      'nextCursor',
+    )
+    expect(() => handoffHistoryPage(events, through, { cursor: first.nextCursor!, query: 'another' })).toThrow(
+      'nextCursor',
+    )
+    expect(() => handoffHistoryPage(events, through, { query: ' '.repeat(10) })).toThrow('nonblank')
+    expect(() => handoffHistoryPage(events, through, { query: 'a'.repeat(257) })).toThrow('256')
+  })
+
+  function historyFixture(restored?: 'authorized' | 'other-provider' | 'blank', shared = true, text = 'A') {
+    const { session, cut } = transcript(text)
     const source = SessionId('source'),
       dest = SessionId('destination')
     const row = { id: 'workspace', path: '/project', sessionIds: [source, dest] }
@@ -98,6 +172,7 @@ describe('history handed to an independent session', () => {
     })
     const include = vi.fn()
     const audiences: { sessionIds: string[] }[] = []
+    const archived: SessionId[] = []
     const decide = vi.fn(() => ({ kind: 'allow' }))
     const directories = new Map<string, string>()
     const services = {
@@ -108,7 +183,7 @@ describe('history handed to an independent session', () => {
           return candidate && { grant: candidate, isCurrent: () => provider === 'original' }
         },
       },
-      workspaceRegistry: { list: () => [row], archivedSessionIds: [] },
+      workspaceRegistry: { list: () => [row], archivedSessionIds: archived },
       workingDirectory: { get: (session: { id: string }) => directories.get(session.id) },
       remoteAccess: { decide },
       liveshareShares: shared ? { list: async () => ({ shares: audiences }) } : undefined,
@@ -169,6 +244,7 @@ describe('history handed to an independent session', () => {
       historyFor,
       exec,
       audiences,
+      archived,
       decide,
       duringRead,
       guestSteers,
@@ -315,6 +391,15 @@ describe('history handed to an independent session', () => {
     await expect(tool.execute({}, exec)).rejects.toThrow('unavailable')
   })
 
+  it('withholds a filtered result if the destination audience changes while confirming the delivery receipt', async () => {
+    const f = historyFixture()
+    f.historyFor.mockResolvedValueOnce(f.grant).mockImplementationOnce(async () => {
+      f.audiences.push({ sessionIds: [f.dest] })
+      return f.grant
+    })
+    await expect(f.tool.execute({ query: 'A', role: 'user' }, f.exec)).rejects.toThrow('unavailable')
+  })
+
   it('requires current source read access for a guest steering an owner turn and checks revocation after reading', async () => {
     const { tool, offered, source, dest, exec, audiences, decide, guestSteers, duringRead } = historyFixture()
     audiences.push({ sessionIds: [source, dest] })
@@ -331,5 +416,18 @@ describe('history handed to an independent session', () => {
     expect(await tool.execute({}, exec)).toContain('messages')
     duringRead.mockImplementationOnce(() => decide.mockReturnValue({ kind: 'deny' }))
     await expect(tool.execute({}, exec)).rejects.toThrow('unavailable')
+  })
+
+  it('rechecks the same source grant when a filtered page resumes after sharing changes', async () => {
+    const f = historyFixture('authorized', true, '中文'.repeat(5000))
+    await f.mounted
+    const first = JSON.parse(await f.tool.execute({ role: 'user' }, f.exec))
+    expect(typeof first.nextCursor).toBe('string')
+    f.audiences.push({ sessionIds: [f.dest] })
+    await expect(f.tool.execute({ cursor: first.nextCursor }, f.exec)).rejects.toThrow('unavailable')
+    await expect(f.tool.execute({ query: '中文' }, f.exec)).rejects.toThrow('unavailable')
+    f.audiences.length = 0
+    f.archived.push(f.source)
+    await expect(f.tool.execute({ cursor: first.nextCursor }, f.exec)).rejects.toThrow('unavailable')
   })
 })

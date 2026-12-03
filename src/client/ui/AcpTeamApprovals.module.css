@@ -28,16 +28,6 @@
   overflow-wrap: anywhere;
   font-weight: 500;
 }
-.icon {
-  display: grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  border: 1px solid currentColor;
-  border-radius: 50%;
-  corner-shape: round;
-  color: var(--dsw-alias-state-warn-primary);
-}
 .body {
   box-sizing: border-box;
   padding: 0 16px 12px;
@@ -96,4 +86,10 @@
   font-size: 15px;
   font-weight: 500;
   line-height: 24px;
+}
+/* The native title is one string. Keep command lines and field boundaries in
+   the exact sidebar card opened from this list, including while reading it. */
+.revealedApproval [data-approval-scroll] {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

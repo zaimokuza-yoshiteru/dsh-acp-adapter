@@ -257,8 +257,8 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
       const checkIndicators = async () => {
         await page.mouse.move(0, 0)
         const group = main.locator('[data-slot="conversation.input.right"] [data-dsh-acp-indicators]')
-        const review = group.getByRole('img')
-        const plan = group.getByRole('button')
+        const review = group.locator('button[data-acp-review-state]')
+        const plan = group.locator('button[aria-expanded]')
         await Promise.all([review.waitFor(), plan.waitFor()])
         const [a, b] = await Promise.all([review.boundingBox(), plan.boundingBox()])
         const reviewBox = required(a)
@@ -382,10 +382,10 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
           selectedOptionKind: phase === 'low' ? 'allow_once' : 'reject_once',
         })
         if (phase === 'low') {
-          await main.getByRole('img', { name: 'AI approval available', exact: true }).waitFor()
+          await main.getByRole('button', { name: 'AI approval available', exact: true }).waitFor()
           await host.ctx.settings.replace('locale', { preference: 'zh' })
           await host.ctx.settings.replace('ui-theme', { preference: 'dark' })
-          const readyZh = main.getByRole('img', { name: 'AI 审批可用', exact: true })
+          const readyZh = main.getByRole('button', { name: 'AI 审批可用', exact: true })
           await readyZh.waitFor()
           expect(await readyZh.innerText()).toBe('')
           await checkIndicators()
@@ -458,7 +458,7 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
       updated.providers.review.models = { replacement: { name: 'replacement' } }
       writeFileSync(configFile, JSON.stringify(updated))
       expect((await recheck()).openCodeReviewModels?.map((m) => m.id)).not.toContain('review/risk')
-      await main.getByRole('img', { name: 'AI approval unavailable', exact: true }).waitFor()
+      await main.getByRole('button', { name: 'AI approval unavailable', exact: true }).waitFor()
       await page.screenshot({ path: join(output, 'model-unavailable-en.png') })
       writeFileSync(configFile, original)
       expect((await recheck()).openCodeReviewModels?.map((m) => m.id)).toContain('review/risk')
@@ -469,7 +469,7 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
         aiApproval: true,
         reviewSelection: { profileId: 'removed-reviewer', model: 'review/risk', identity: '0123456789abcdef' },
       })
-      await main.getByRole('img', { name: 'AI approval unavailable', exact: true }).waitFor()
+      await main.getByRole('button', { name: 'AI approval unavailable', exact: true }).waitFor()
       // A narrow window shows one native pane. Close the dock before checking that the icon stays inside the composer.
       await page.locator('[data-dockkit-tab-close]').first().click()
       await other.waitFor({ state: 'hidden' })
@@ -477,7 +477,7 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
       await host.ctx.settings.replace('locale', { preference: 'zh' })
       await host.ctx.settings.replace('ui-theme', { preference: 'dark' })
       await page.setViewportSize({ width: 390, height: 844 })
-      const compact = main.getByRole('img', { name: 'AI 审批可用', exact: true })
+      const compact = main.getByRole('button', { name: 'AI 审批可用', exact: true })
       await compact.waitFor()
       await expect
         .poll(() =>

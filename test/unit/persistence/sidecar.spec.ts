@@ -11,7 +11,7 @@ import {
   ACP_SNAPSHOT_FIELD_MAX,
   ACP_SNAPSHOT_MODE_DESCRIPTION_MAX,
   ACP_SNAPSHOT_OPTION_LIMIT,
-  ACP_SNAPSHOT_TOTAL_BYTES,
+  ACP_SNAPSHOT_TOTAL_CODE_UNITS,
   ACP_SNAPSHOT_VALUES_LIMIT,
   acpOptionsSnapshotOf,
   toOptionsSnapshotRecord,
@@ -1819,7 +1819,7 @@ describe(' option 快照（acpOptionsSnapshotOf 有界标准化 + option_snapsho
     expect(record.currentModeId).toBeNull()
   })
 
-  it('preserves exact 511/512-character identifiers within the existing 16 KiB storage budget', () => {
+  it('preserves exact 511/512-character identifiers within the existing serialized snapshot budget', () => {
     const id511 = 'a'.repeat(ACP_CONFIG_IDENTIFIER_MAX - 1)
     const id512 = 'b'.repeat(ACP_CONFIG_IDENTIFIER_MAX)
     const id513 = 'c'.repeat(ACP_CONFIG_IDENTIFIER_MAX + 1)
@@ -1867,11 +1867,11 @@ describe(' option 快照（acpOptionsSnapshotOf 有界标准化 + option_snapsho
       [id512, id512, [id512]],
     ])
     expect(record.currentModeId).toBe(id512)
-    expect(JSON.stringify(record).length).toBeLessThanOrEqual(ACP_SNAPSHOT_TOTAL_BYTES)
+    expect(JSON.stringify(record).length).toBeLessThanOrEqual(ACP_SNAPSHOT_TOTAL_CODE_UNITS)
     expect(toOptionsSnapshotRecord(record)).toEqual(record)
   })
 
-  it('总字节超限：先丢尾部非 model 类选项（model 保底），再剥 values；产物恒 ≤ 16384 字节', () => {
+  it('没有声明模型选择器时，超出预算继续优先保留旧式 model 项', () => {
     const fat = (id: string) =>
       ({
         type: 'select',
@@ -1884,10 +1884,72 @@ describe(' option 快照（acpOptionsSnapshotOf 有界标准化 + option_snapsho
         })),
       }) as never
     const record = acpOptionsSnapshotOf([fat('model'), fat('a'), fat('b'), fat('c')], undefined, 'fp-3', TIME_BASE)
-    expect(JSON.stringify(record).length).toBeLessThanOrEqual(ACP_SNAPSHOT_TOTAL_BYTES)
+    expect(JSON.stringify(record).length).toBeLessThanOrEqual(ACP_SNAPSHOT_TOTAL_CODE_UNITS)
     // model 类保底保留
     expect(record.options.some((option) => option.id === 'model')).toBe(true)
     expect(record.options.length).toBeLessThan(4)
+  })
+
+  it.each([false, true])(
+    'keeps the live model control after the option limit, including under size pressure (%s)',
+    async (oversized) => {
+      const ordinary = Array.from({ length: ACP_SNAPSHOT_OPTION_LIMIT - 1 }, (_, index) => ({
+        type: 'boolean' as const,
+        id: `setting-${index}`,
+        name: `Setting ${index}`,
+        currentValue: false,
+      }))
+      const vendor = {
+        type: 'select' as const,
+        id: 'model',
+        category: 'vendor',
+        name: 'Vendor control',
+        currentValue: 'small',
+        options: [{ value: 'small', name: 'Small' }],
+      }
+      const values = oversized
+        ? Array.from({ length: ACP_SNAPSHOT_VALUES_LIMIT }, (_, index) => `${index}-${'v'.repeat(300)}`)
+        : ['chosen', 'other']
+      const model = {
+        type: 'select' as const,
+        id: 'agent-model-picker',
+        category: 'Model',
+        name: 'Model',
+        currentValue: 'chosen',
+        options: values.map((value) => ({ name: value, value })),
+      }
+      const snapshot = acpOptionsSnapshotOf([vendor, ...ordinary, model], undefined, 'fp', TIME_BASE)
+      const id = SessionId('late-model')
+      await store.writeOptionSnapshot(id, snapshot)
+      const persisted = await store.readOptionSnapshot(id)
+      expect(persisted?.options.map((option) => option.id)).toEqual(
+        oversized ? [model.id] : [vendor.id, ...ordinary.slice(0, -1).map((option) => option.id), model.id],
+      )
+      expect(persisted?.options.at(-1)).toMatchObject({
+        id: model.id,
+        value: model.currentValue,
+        values: oversized ? null : values,
+      })
+    },
+  )
+
+  it('preserves multibyte snapshots within the existing UTF-16 budget across a database reopen', async () => {
+    const modes = Array.from({ length: 10 }, (_, index) => ({
+      id: `mode-${index}`,
+      name: '模式',
+      description: '说'.repeat(ACP_SNAPSHOT_MODE_DESCRIPTION_MAX),
+    }))
+    const snapshot = acpOptionsSnapshotOf([], 'mode-0', 'fp', TIME_BASE, {
+      modes: { currentModeId: 'mode-0', availableModes: modes },
+    })
+    const serialized = JSON.stringify(snapshot)
+    expect(serialized.length).toBeLessThanOrEqual(ACP_SNAPSHOT_TOTAL_CODE_UNITS)
+    expect(Buffer.byteLength(serialized)).toBeGreaterThan(ACP_SNAPSHOT_TOTAL_CODE_UNITS)
+    const id = SessionId('unicode')
+    await store.writeOptionSnapshot(id, snapshot)
+    await store.dispose()
+    store = createAcpSidecar({ root })
+    expect((await store.readOptionSnapshot(id))?.modes?.availableModes).toEqual(modes)
   })
 
   it('写路径语义门槛：畸形快照 / 绕过 acpOptionsSnapshotOf 的超界快照 → TypeError，不落行', async () => {
@@ -1900,7 +1962,7 @@ describe(' option 快照（acpOptionsSnapshotOf 有界标准化 + option_snapsho
         fingerprint: 'fp',
       } as AcpOptionsSnapshotRecord),
     ).toThrow(TypeError)
-    // 字段/条数均在语义上限内、但整体超字节界：32 选项 × 64 值 × 128 字符 ≈ 270KB
+    // 字段/条数均在语义上限内、但整体超出序列化长度限制
     const oversized: AcpOptionsSnapshotRecord = {
       options: Array.from({ length: ACP_SNAPSHOT_OPTION_LIMIT }, (_, index) => ({
         id: `opt-${String(index)}`,
@@ -2068,7 +2130,7 @@ describe(' option 快照（acpOptionsSnapshotOf 有界标准化 + option_snapsho
       modes: { currentModeId: 'mode-0', availableModes: modes },
       contextUsage: { used: 100, size: 1000, cost: { amount: 0.2, currency: 'USD' } },
     })
-    expect(JSON.stringify(record).length).toBeLessThanOrEqual(ACP_SNAPSHOT_TOTAL_BYTES)
+    expect(JSON.stringify(record).length).toBeLessThanOrEqual(ACP_SNAPSHOT_TOTAL_CODE_UNITS)
     expect(record.options.some((option) => option.id === 'model')).toBe(true)
     expect(toOptionsSnapshotRecord(record)).toEqual(record)
     await store.writeOptionSnapshot(SessionId('sess-total-with-modes'), record)

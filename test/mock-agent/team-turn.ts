@@ -68,14 +68,14 @@ export async function teamTurn(
       // accepted context per ACP session and recheck any replacement notice.
       if (
         !session.teamPermissionContextVerified ||
-        /Approval (?:policy:|prompts are)|You are a delegated ACP Agent/.test(prompt)
+        /Approval (?:policy:|prompts are)|Messages from other agents begin/.test(prompt)
       ) {
         if (!prompt.includes('Approval prompts are disabled in this session'))
           throw new Error('Member prompt lost the native DSH delegated approval policy')
         if (
-          !prompt.includes('DSH tools retain this session’s native sandbox and approval policy') ||
-          !prompt.includes('Your own Agent tools use your normal permission request mechanism') ||
-          !prompt.includes('wait for the host decision before proceeding') ||
+          !prompt.includes('applies only to DSH tools') ||
+          !prompt.includes('For your own Agent tools, request permission as usual') ||
+          !prompt.includes('wait for the host decision') ||
           !prompt.includes('An ACP approval does not change DSH tool permissions')
         )
           throw new Error('Member prompt does not separate native DSH tool policy from external ACP approvals')

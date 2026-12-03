@@ -330,7 +330,7 @@ describe('complete ACP options with an explicitly installed machine policy', () 
       expect(surface?.split('\n')[0]).toBe(locale === 'zh' ? '审批规则：' + scope : 'Approval rule: ' + scope)
       expect(surface).toContain('printf fixture-only')
     }
-    expect(binary).toContain('Deny')
+    expect(binary).not.toMatch(/Allow once|Deny/)
     expect(rich.options?.map((option) => option.label)).toEqual(['Allow once', 'Always allow', 'Deny'])
     expect(f.feedback).not.toHaveBeenCalled()
   })

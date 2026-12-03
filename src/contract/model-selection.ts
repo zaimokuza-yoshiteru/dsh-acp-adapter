@@ -1,5 +1,5 @@
 import type * as acp from '@agentclientprotocol/sdk'
-import { ACP_CONFIG_IDENTIFIER_MAX, normalizeAcpConfigOptionKey } from './config-options.ts'
+import { ACP_CONFIG_IDENTIFIER_MAX, acpSelectOption } from './config-options.ts'
 
 const ROUTE_PREFIX = 'dsh-acp:'
 const DECLARED_PREFIX = `${ROUTE_PREFIX}model:`
@@ -19,10 +19,7 @@ export type AcpModelSelection =
 export function acpModelConfigOption(
   options: readonly acp.SessionConfigOption[] | undefined,
 ): Extract<acp.SessionConfigOption, { type: 'select' }> | undefined {
-  return options?.find(
-    (option): option is Extract<acp.SessionConfigOption, { type: 'select' }> =>
-      option.type === 'select' && normalizeAcpConfigOptionKey(option.category ?? '') === 'model',
-  )
+  return acpSelectOption(options, 'model')
 }
 
 /** Escape only the adapter's routing namespace, preserving existing ordinary model identities. */

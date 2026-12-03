@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type * as acp from '@agentclientprotocol/sdk'
 import {
   createAcpNativePermissionHandler,
+  withDshTeamPermissionPresentation,
   type AcpNativeApprovalService,
   type AcpPermissionAuditRecord,
 } from '../../../src/domain/policy/permissions.ts'
@@ -62,11 +63,16 @@ describe('native ACP permission bridge', () => {
         ...(locale === undefined ? {} : { locale }),
         getAgent: () => ({}),
       })
-      await handler(params([option('exact-id', 'Allow', 'allow_once')]))
+      const request = params([option('exact-id', 'Allow', 'allow_once')])
+      await handler(request)
+      const displayReason = {
+        en: 'Run command\nCommand: echo hello\nChoosing Reject cancels this request.',
+        zh: 'Run command\n命令: echo hello\n选择「拒绝」会取消本次请求。',
+      }
       expect(approval.request).toHaveBeenCalledWith(
         expect.objectContaining({
-          displayReason: { en: 'Run command\necho hello\nAllow once', zh: 'Run command\necho hello\n本次允许: Allow' },
-          reason: `Run command\necho hello\n${locale?.startsWith('zh') ? '本次允许: Allow' : 'Allow once'}`,
+          displayReason,
+          reason: locale?.startsWith('zh') ? displayReason.zh : displayReason.en,
         }),
       )
     },
@@ -146,8 +152,7 @@ describe('native ACP permission bridge', () => {
     expect(reason).not.toContain('"description"')
     expect(reason).toContain(command)
     expect(reason).toContain('/workspace/current')
-    expect(reason).toContain('/workspace/exact-target.txt')
-    expect(reason).toContain('"line": 19')
+    expect(reason).toContain('/workspace/exact-target.txt:19')
     expect(reason).toContain('"permissions"')
     expect(reason).toContain('"enabled": true')
     expect(reason).toContain('Allow once: Allow this operation')
@@ -176,7 +181,7 @@ describe('native ACP permission bridge', () => {
         },
       })
       expect(approval.request.mock.calls[0]![0].reason).toBe(
-        `Run command\n${command}\nAllow once: ${allowLabel}\nReject once: ${rejectLabel}`,
+        `Run command\nCommand: ${command}\nAllow once: ${allowLabel}\nReject once: ${rejectLabel}`,
       )
       expect(options).toEqual(original)
     },
@@ -197,6 +202,147 @@ describe('native ACP permission bridge', () => {
     expect(reason).toContain('"description"')
     expect(reason).toContain(typeof description === 'string' ? description : description.scope)
   })
+
+  it.each([
+    ['/work/project', '/work/project/notes/file.md', './notes/file.md'],
+    ['/work/project', '/work/project-other/file.md', '/work/project-other/file.md'],
+    ['/work/project', '/work/project/link/../file.md', '/work/project/link/../file.md'],
+    ['/work/project/link/../real', '/work/project/link/../real/file.md', '/work/project/link/../real/file.md'],
+    ['C:\\Work', 'C:\\Work\\logs\\app.txt', '.\\logs\\app.txt'],
+    ['C:\\Work', 'c:\\work\\logs\\app.txt', 'c:\\work\\logs\\app.txt'],
+    ['C:\\Work', 'D:\\Work\\logs\\app.txt', 'D:\\Work\\logs\\app.txt'],
+    ['C:\\Work', 'C:\\Work\\..\\private.txt', 'C:\\Work\\..\\private.txt'],
+  ])('uses the displayed working directory %s only for an exact lexical target %s', async (cwd, target, shown) => {
+    const approval = { request: vi.fn<AcpNativeApprovalService['request']>(async () => 'rejected') }
+    const handler = createAcpNativePermissionHandler({ approval, getAgent: () => ({}) })
+    const options = [option('allow-id', 'Allow once', 'allow_once'), option('reject-id', 'Reject', 'reject_once')]
+    const toolCall = {
+      ...params([]).toolCall,
+      rawInput: { command: 'review', cwd },
+      locations: [{ path: target, line: 3 }],
+    }
+    await expect(handler({ ...params(options), toolCall })).resolves.toEqual({
+      outcome: { outcome: 'selected', optionId: 'reject-id' },
+    })
+    expect(approval.request.mock.calls[0]![0]).toMatchObject({
+      displayReason: {
+        en: `Run command\nCommand: review\nWorking directory: ${cwd}\nLocations: ${shown}:3`,
+        zh: `Run command\n命令: review\n工作目录: ${cwd}\n位置: ${shown}:3`,
+      },
+      toolArgs: { command: 'review', cwd },
+    })
+  })
+
+  it('shows the complete file contents and overwrite behavior on a two-choice card without a detail viewer', async () => {
+    const approval = { request: vi.fn<AcpNativeApprovalService['request']>(async () => 'rejected') }
+    const handler = createAcpNativePermissionHandler({ approval, getAgent: () => ({}) })
+    const body = 'important line\n'.repeat(20) + 'final line'
+    const toolCall: acp.RequestPermissionRequest['toolCall'] = {
+      toolCallId: 'edit',
+      kind: 'edit',
+      name: 'write',
+      rawInput: { file_path: '/work/notes.txt', cwd: '/work', content: body, overwrite: true, extraScope: '/private' },
+      locations: [{ path: '/work/other', _meta: { network: 'required' } }],
+    }
+    const options = [option('a', 'Allow', 'allow_once'), option('r', 'Reject', 'reject_once')]
+    await handler({ ...params(options), toolCall })
+    const reason = approval.request.mock.calls[0]![0].displayReason!.zh
+    expect(reason).toContain('写入文件')
+    expect(reason).toContain('文件路径: ./notes.txt')
+    expect(reason).toContain('如果文件已存在，将覆盖原文件')
+    expect(reason).toContain('内容: ' + body)
+    expect(reason).toContain('"extraScope": "/private"')
+    expect(reason).toContain('{"path":"/work/other","_meta":{"network":"required"}}')
+    expect(reason).not.toMatch(/"(file_path|content|rawInput)"|本次允许|本次拒绝/)
+  })
+
+  it('explains a file overwrite without a supplied body and preserves conflicting path fields', async () => {
+    const { handler, ask } = bridge(undefined)
+    const options = [option('a', 'Allow for session', 'allow_always'), option('r', 'Reject', 'reject_once')]
+    const show = async (rawInput: Record<string, unknown>) => {
+      await handler({ ...params(options), toolCall: { toolCallId: 'edit', kind: 'edit', name: 'write', rawInput } })
+      return ask.mock.lastCall![0].questions[0]!
+    }
+    const single = await show({ file_path: '/work/notes.md', cwd: '/work', overwrite: true })
+    expect(single.question).toContain('File path: ./notes.md')
+    expect(single.question).toContain('Overwrite the file if it exists.')
+    expect(single.detail).toContain('"file_path": "/work/notes.md"')
+    expect(single.question).not.toContain('"overwrite"')
+    const conflict = await show({ file_path: 'base.md', target_file: 'destination.md', content: 'new text' })
+    expect(conflict.question).toContain('"file_path": "base.md"')
+    expect(conflict.question).toContain('"target_file": "destination.md"')
+  })
+
+  it('shortens paths on multi-choice cards only when the same working directory is shown, keeping the full source', async () => {
+    const { handler, ask } = bridge(undefined)
+    const cwd = '/workspace/project'
+    const file = cwd + '/notes.md'
+    const tool: acp.ToolCallUpdate = {
+      toolCallId: 'edit',
+      kind: 'edit',
+      name: 'write',
+      rawInput: { cwd, file_path: file, content: 'new text' },
+      locations: [{ path: file, line: 2 }],
+    }
+    const options = [option('a', 'Allow for session', 'allow_always'), option('r', 'Reject', 'reject_once')]
+    await handler({ ...params(options), toolCall: tool })
+    const card = ask.mock.calls[0]![0].questions[0]!
+    expect(card.question).toContain('Working directory: ' + cwd)
+    expect(card.question).toContain('File path: ./notes.md')
+    expect(card.question).toContain('Locations: ./notes.md:2')
+    expect(card.detail).toContain('"file_path": "' + file + '"')
+    expect(card.detail).toContain('"path": "' + file + '"')
+
+    // The verified team tool presents its own workspace; cwd can be a different directory.
+    const team = withDshTeamPermissionPresentation(
+      { ...tool, kind: 'other' as const, name: 'subagent', rawInput: { cwd, prompt: 'Review notes' } },
+      { tool: 'subagent', workspace: '/other' },
+    )
+    await handler({ ...params(options), toolCall: team })
+    const teamCard = ask.mock.calls[1]![0].questions[0]!
+    expect(teamCard.question).not.toContain('Working directory:')
+    expect(teamCard.question).toContain('Locations: ' + file + ':2')
+    expect(teamCard.detail).toContain(file)
+  })
+
+  it.each(['approval', 'question'] as const)(
+    'presents read paths once and preserves other scope on the %s',
+    async (surface) => {
+      const approval = { request: vi.fn<AcpNativeApprovalService['request']>(async () => 'rejected') }
+      const ask = vi.fn<AcpNativeUserQuestionService['ask']>(async () => ({ answers: [] }))
+      const handler = createAcpNativePermissionHandler({ approval, userQuestions: { ask }, getAgent: () => ({}) })
+      const options = [option('a', 'Allow', 'allow_once'), option('r', 'Reject', 'reject_once')]
+      if (surface === 'question') options.push(option('session', 'Allow for session', 'allow_always'))
+      const path = '/work/notes.md'
+      const cardFor = async (rawInput: Record<string, unknown>, locations: acp.ToolCallLocation[]) => {
+        await handler({ ...params(options), toolCall: { toolCallId: 'read', kind: 'read', rawInput, locations } })
+        return surface === 'question'
+          ? ask.mock.lastCall![0].questions[0]!.question
+          : approval.request.mock.lastCall![0].reason!
+      }
+      for (const key of ['path', 'file_path', 'AbsolutePath']) {
+        const text = await cardFor({ cwd: '/work', [key]: path }, [{ path }])
+        expect(text).toBe('Read restricted content\nWorking directory: /work\nFile path: ./notes.md')
+        if (surface === 'question') expect(ask.mock.lastCall![0].questions[0]!.detail).toContain(`"${key}": "${path}"`)
+      }
+      const text = await cardFor({ path, file_path: path, limit: 10, scope: { network: true } }, [
+        { path },
+        { path, line: 4 },
+        { path, _meta: { purpose: 'review' } },
+        { path: '/outside/file' },
+      ])
+      expect(text).toContain('File path: ' + path)
+      expect(text).toContain(path + ':4')
+      expect(text).toContain('{"path":"/work/notes.md","_meta":{"purpose":"review"}}')
+      expect(text).toContain('/outside/file')
+      expect(text).toContain('"limit": 10')
+      expect(text).toContain('"network": true')
+      const conflict = await cardFor({ path, AbsolutePath: '/private/conflict' }, [{ path }])
+      expect(conflict).toContain('"path": "' + path + '"')
+      expect(conflict).toContain('"AbsolutePath": "/private/conflict"')
+      expect(conflict).toContain('Locations: ' + path)
+    },
+  )
 
   it('shows execute description prose and retains its raw field in complete-choice request details', async () => {
     const { handler, ask } = bridge('Allow this session')
@@ -459,7 +605,9 @@ describe('native ACP permission bridge', () => {
       toolCall: { ...params([]).toolCall, kind: 'execute', title: command, rawInput: { CommandLine: command } },
       options: [option('allow', 'Allow once', 'allow_once')],
     })
-    expect(approval.request).toHaveBeenCalledWith(expect.objectContaining({ reason: `${command}\nAllow once` }))
+    expect(approval.request).toHaveBeenCalledWith(
+      expect.objectContaining({ reason: `Command: ${command}\nChoosing Reject cancels this request.` }),
+    )
   })
 
   it('keeps a distinct title and complete multiline execute command', async () => {
@@ -477,8 +625,25 @@ describe('native ACP permission bridge', () => {
       options: [option('allow', 'Allow once', 'allow_once')],
     })
     expect(approval.request).toHaveBeenCalledWith(
-      expect.objectContaining({ reason: `Run Antigravity command\n${command}\nAllow once` }),
+      expect.objectContaining({
+        reason: `Run Antigravity command\nCommand: ${command}\nChoosing Reject cancels this request.`,
+      }),
     )
+  })
+
+  it('preserves a title-only scope through its final target and separates multiple locations in the native sidebar', async () => {
+    const approval = { request: vi.fn<AcpNativeApprovalService['request']>(async () => 'rejected') }
+    const handler = createAcpNativePermissionHandler({ approval, getAgent: () => ({}) })
+    const title = 'Read ' + 'notes/'.repeat(36) + 'private.txt'
+    const options = [option('a', 'Allow', 'allow_once'), option('r', 'Reject', 'reject_once')]
+    await handler({
+      ...params(options),
+      toolCall: { toolCallId: 'read', kind: 'read', title, locations: [{ path: 'source.md' }, { path: 'notes.md' }] },
+    })
+    expect(approval.request.mock.calls[0]![0].displayReason).toEqual({
+      en: title + '\nLocations: source.md · notes.md',
+      zh: title + '\n位置: source.md · notes.md',
+    })
   })
 
   it('preserves exact Agent option ids and all four kinds through native questions', async () => {

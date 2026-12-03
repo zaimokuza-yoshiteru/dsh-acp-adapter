@@ -85,7 +85,7 @@ describe('client contribution', () => {
       remoteAccess: { source: () => ({ getSnapshot: () => mayReadChild }) },
       workspaces,
       uiWorkspace: { openSession },
-      sidebarRight: { mounted: { getSnapshot: () => 'source' } },
+      sidebarRight: { mounted: { getSnapshot: () => 'source', subscribe: () => () => {} } },
       effect: (fn: () => unknown) => {
         void fn()
       },

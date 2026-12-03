@@ -26,7 +26,11 @@ import {
   type AcpTerminalAuditData,
   type AcpSessionForkAuditData,
 } from '../domain/policy/events.ts'
-import { ACP_SNAPSHOT_TOTAL_BYTES, toOptionsSnapshotRecord, type AcpOptionsSnapshotRecord } from './options-snapshot.ts'
+import {
+  ACP_SNAPSHOT_TOTAL_CODE_UNITS,
+  toOptionsSnapshotRecord,
+  type AcpOptionsSnapshotRecord,
+} from './options-snapshot.ts'
 import { ACP_CONFIG_IDENTIFIER_MAX } from '../contract/config-options.ts'
 import { isAcpModelRouteWithinBounds } from '../contract/model-selection.ts'
 import { redactActivityValue, redactSecretText } from '../domain/observability/redaction.ts'
@@ -2973,9 +2977,9 @@ class SidecarStore implements AcpSidecar {
       )
     }
     const payload = stableStringify(validated)
-    if (payload.length > ACP_SNAPSHOT_TOTAL_BYTES) {
+    if (payload.length > ACP_SNAPSHOT_TOTAL_CODE_UNITS) {
       throw new TypeError(
-        `dsh-acp sidecar: option snapshot for session ${JSON.stringify(sessionId as string)} exceeds the ${String(ACP_SNAPSHOT_TOTAL_BYTES)}-byte bound (${String(payload.length)}); pass it through acpOptionsSnapshotOf first`,
+        `dsh-acp sidecar: option snapshot for session ${JSON.stringify(sessionId as string)} exceeds the ${String(ACP_SNAPSHOT_TOTAL_CODE_UNITS)} UTF-16 code unit limit (received ${String(payload.length)}); pass it through acpOptionsSnapshotOf first`,
       )
     }
     try {

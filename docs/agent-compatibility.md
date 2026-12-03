@@ -13,7 +13,9 @@
 
 CodeBuddy 的握手名称是 `codebuddy-code`。部分版本省略 `agentInfo`，此时适配器可以识别直接启动的 `codebuddy --acp` 或 `codebuddy-code --acp`。如果配置声明了 `runtime: codebuddy`，也可以识别目录中通过 `npx` 启动的 `@tencent-ai/codebuddy-code`。识别后，适配器会读取各模型的思考档位。
 
-CodeBuddy 确认取消后，下一条消息会重新加载原会话。这适用于声明了 `runtime: codebuddy` 的配置和可识别的直接启动命令。手动配置的命令如果在握手时报告为其他 Agent，则沿用该 Agent 的取消行为。取消和持久化由共享的会话运行时负责。
+取消后是否重新加载原会话取决于当前握手。企业启动脚本同样可以凭 `codebuddy-code` 握手触发重新加载。匿名连接沿用已配置的 CodeBuddy runtime 或可识别的启动命令；具名的其他 Agent 保留自己的取消行为。可参考[协议回归](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/0.2.3-alpha/test/unit/runtime/session-runtime-restore.spec.ts)。
+
+模型、思考档和模式的分类集中在 [config-options.ts](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/0.2.3-alpha/src/contract/config-options.ts)，由普通会话、Teams 和模型发现共用。分类时可以归一化，向 Agent 写入时使用它公布的原始 ID。
 
 `src/agents/` 中也有其他可参考的实现。按握手身份探测可参考 Qwen，探测参数可参考 Devin 和 Codex，通知扩展可参考 Claude，覆盖可执行文件路径可参考 Antigravity。
 
@@ -28,11 +30,11 @@ CodeBuddy 确认取消后，下一条消息会重新加载原会话。这适用�
 
 只有原先已支持的 Devin/Codex/Claude profile id 保留历史 runtime 回退；新 Agent 应显式绑定需要的行为。只涉及标准能力的 Agent 永远保持 generic。身份匹配必须精确，禁止通过命令子串或显示标题赋予权限。
 
-## 不移动的共享 owner
+## 会话与审批的共享职责
 
 可选 AI 审批的后端位于 `src/host/approval-review/`。Devin 管理自己的进程池，OpenCode 管理独立文本生成进程。两者复用相同的判断与隔离接口，共享审批流程在审计写入成功后使用原请求提供的单次允许或拒绝选项。
 
-进程所有权、超时取消、会话连续性、fork/recovery、pending settlement、DSH 工具目录代次、审批目标和持久化边界继续由现有 runtime/host/persistence owner 管理。Agent 模块不能直接注册 DSH 工具、改变审批策略、提交存储、重写历史绑定或持有 Host 服务。
+运行时、宿主和持久化模块统一处理进程退出、超时与取消、会话分叉与恢复、待确认的工具结果、工具目录版本、审批对象和数据写入。Agent 模块只返回当前连接的协议差异，由共享模块执行相应操作。
 
 Qwen 的主动轮次和心跳由协议层管理，Devin 和 Claude 的委派解析由领域层管理。迁移这些行为时，应一起迁移事件的生产者和消费者，并保留取消、停用、迟到通知和跨会话负例。
 

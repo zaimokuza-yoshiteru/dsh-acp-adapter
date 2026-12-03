@@ -459,7 +459,7 @@ it(
       await host.ctx.settings.replace('locale', { preference: 'zh' })
       await panel.getByRole('heading', { name: 'ACP 成员设置', exact: true }).waitFor()
       const approvals = page.locator('[data-acp-team-approvals]')
-      await approvals.getByText('需要你处理 · 2 个子会话', { exact: true }).waitFor()
+      await approvals.getByText('2 项待审批', { exact: true }).waitFor()
       await expect.poll(() => approvals.locator('[data-team-pending-member]').count()).toBe(2)
       expect(
         await page.locator('[data-slot="conversation.session.header.utilities"] [data-acp-team-management]').count(),

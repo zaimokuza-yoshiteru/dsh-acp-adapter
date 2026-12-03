@@ -105,6 +105,8 @@ it.each([
   { runtime: 'codebuddy', command: 'wrapper', peer: undefined, refresh: true, verifyModel: false },
   { runtime: 'codebuddy', command: 'wrapper', peer: undefined, refresh: true, verifyModel: true },
   { runtime: undefined, command: 'wrapper', peer: undefined, refresh: false, verifyModel: false },
+  { runtime: undefined, command: 'wrapper', peer: 'codebuddy-code', refresh: true, verifyModel: false },
+  { runtime: 'codebuddy', command: 'wrapper', peer: 'OpenCode', refresh: false, verifyModel: false },
   { runtime: undefined, command: '/opt/bin/codebuddy', peer: undefined, refresh: true, verifyModel: false },
   {
     runtime: undefined,

@@ -1,9 +1,10 @@
+import { selectSessionModel } from '../composition/session-model-selection.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ModelSelection } from '@deepseek-ai/dsh-agent'
 import type { AcpMemberModelSelection, AcpSidecar } from '../../persistence/sidecar.ts'
 import { modeIntentBindingKey } from '../../persistence/sidecar.ts'
 import type { AcpProfileAdapter } from '../composition/profile-adapter.ts'
-import { normalizeAcpConfigOptionKey } from '../../contract/config-options.ts'
+import { acpSelectOption } from '../../contract/config-options.ts'
 import {
   ACP_CURRENT_CONFIG_MODEL_ID,
   acpDeclaredModelRoute,
@@ -130,7 +131,7 @@ export function createMemberModels(ctx: Context, { sidecar, adapterFor }: Member
       return
     const selection = { provider, model: saved.model }
     const before = agent.session.seq
-    agent.model.select(selection)
+    selectSessionModel(agent, selection)
     // When select is a no-op, an earlier identical native selection may already be durable.
     const seq =
       agent.session.seq > before
@@ -146,15 +147,13 @@ export function createMemberModels(ctx: Context, { sidecar, adapterFor }: Member
     const child = ctx.get('agents', false)?.get(id as never)
     const adapter = adapterFor(provider)
     const snapshot = await adapter?.agentSessionSnapshot(id).catch(() => undefined)
-    const reported = snapshot?.configOptions?.find(
-      (option) => option.type === 'select' && normalizeAcpConfigOptionKey(option.category ?? '') === 'model',
-    )
+    const reported = acpSelectOption(snapshot?.configOptions, 'model')
     // Session snapshots expose Agent values, whereas member selectors consume
     // Host routes. Opaque option ids do not declare a model selector.
     const reportedModel =
       snapshot === undefined
         ? null
-        : reported?.type === 'select'
+        : reported !== undefined
           ? acpDeclaredModelRoute(reported.currentValue)
           : ACP_CURRENT_CONFIG_MODEL_ID
     const selected = await selectionFor(id, provider)
