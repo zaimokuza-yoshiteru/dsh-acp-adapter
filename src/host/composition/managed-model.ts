@@ -7,7 +7,7 @@ import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 
 import type { AcpAgentSessionSnapshotView } from '../../contract/remote.ts'
 import { acpModelConfigOption } from '../../contract/model-selection.ts'
-import { normalizeAcpConfigOptionKey } from '../../contract/config-options.ts'
+import { acpConfigOptionKind } from '../../contract/config-options.ts'
 import type { AcpStubAgentConfig } from '../../domain/session/agent-config.ts'
 import { acpLaunchFingerprintsCompatible } from '../../domain/session/launch-fingerprint.ts'
 import { sameSwitchableAgent, supportsAgentManagedModels } from '../../agents/compatibility.ts'
@@ -58,9 +58,7 @@ export async function managedModelSnapshot(
   const intent = named ? undefined : await sidecar.readManagedModelIntent(sessionId as never)
   if (!named && (!intent || intent.bindingKey !== modeIntentBindingKey(binding))) return snapshot
   const option = snapshot.configOptions?.find(
-    (item) =>
-      item.type === 'select' &&
-      (named ? normalizeAcpConfigOptionKey(item.category ?? '') === 'model' : item.id === intent?.optionId),
+    (item) => item.type === 'select' && (named ? acpConfigOptionKind(item) === 'model' : item.id === intent?.optionId),
   )
   const optionId = intent?.optionId ?? option?.id
   if (!optionId) return snapshot

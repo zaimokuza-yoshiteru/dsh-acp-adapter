@@ -198,7 +198,15 @@ function Loaded({
   const retryHealth = snapshot.health.status === 'unreachable' || snapshot.health.hostVersion !== undefined
 
   if (ids.length === 0 && editor?.mode !== 'add') {
-    children.push(h('p', { key: 'empty', className: css.hint }, t('emptyAgents')))
+    children.push(
+      h(
+        'ol',
+        { key: 'setup', className: css.setup },
+        h('li', null, t('setupInstall')),
+        h('li', null, t('setupAdd')),
+        h('li', null, t('setupSelect')),
+      ),
+    )
   }
 
   if (ids.length > 0) {

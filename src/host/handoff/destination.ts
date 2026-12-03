@@ -1,3 +1,4 @@
+import { selectSessionModel } from '../composition/session-model-selection.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
@@ -203,7 +204,7 @@ export async function createHandoffDestination(
       sessions.get(id) !== agent.session
     )
       throw changedSession()
-    agent.model.select(selected)
+    selectSessionModel(agent, selected)
     await sessions.flush(agent.session)
   })
   return id

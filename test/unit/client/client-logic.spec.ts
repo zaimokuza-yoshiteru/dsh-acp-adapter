@@ -166,21 +166,16 @@ describe('settings identifiers and catalog defaults', () => {
   })
 
   it('lists verified Agents first and builds valid drafts from the bundled registry', () => {
-    expect(ACP_CATALOG_ENTRIES.slice(0, 6).map((entry) => entry.id)).toEqual([
-      'devin',
-      'codebuddy-code',
-      'codex-acp',
-      'claude-acp',
-      'antigravity-acp',
-      'qwen-code',
-    ])
-    expect(ACP_CATALOG_ENTRIES.slice(0, 6).every((entry) => entry.verification === 'adapter-tested')).toBe(true)
-    expect(ACP_CATALOG_ENTRIES.slice(6).every((entry) => entry.verification === 'unverified')).toBe(true)
-    const testedIds = ACP_CATALOG_ENTRIES.slice(0, 6).map((entry) => entry.id)
+    const testedIds = ['devin', 'codebuddy-code', 'codex-acp', 'claude-acp', 'antigravity-acp', 'qwen-code', 'opencode']
+    const tested = ACP_CATALOG_ENTRIES.slice(0, testedIds.length)
+    const other = ACP_CATALOG_ENTRIES.slice(testedIds.length)
+    expect(tested.map((entry) => entry.id)).toEqual(testedIds)
+    expect(tested.every((entry) => entry.verification === 'adapter-tested')).toBe(true)
+    expect(other.every((entry) => entry.verification === 'unverified')).toBe(true)
     const otherIds = registrySnapshot.agents
       .map((agent) => agent.id)
       .filter((id) => id !== 'kimi' && id !== 'kimi-code' && !testedIds.includes(id))
-    expect(ACP_CATALOG_ENTRIES.slice(6).map((entry) => entry.id)).toEqual(otherIds)
+    expect(other.map((entry) => entry.id)).toEqual(otherIds)
     for (const entry of ACP_CATALOG_ENTRIES) {
       expect(ACP_AGENT_ID_PATTERN.test(entry.id), entry.id).toBe(true)
       const draft = draftFromCatalogEntry(entry.id)
@@ -198,6 +193,9 @@ describe('settings identifiers and catalog defaults', () => {
   })
 
   it('seeds distribution args/env only for new profiles and leaves platform commands manual', () => {
+    const openCode = draftFromCatalogEntry('opencode')
+    expect(openCode).toMatchObject({ command: 'opencode', argsText: 'acp' })
+    expect(openCode?.runtime).toBeUndefined()
     expect(draftFromCatalogEntry('minion-code')?.argsText).toBe('acp')
     expect(draftFromCatalogEntry('fast-agent')).toMatchObject({ argsText: '-x', envText: 'FAST_AGENT_MODEL=codexplan' })
     expect(draftFromCatalogEntry('vtcode')).toMatchObject({

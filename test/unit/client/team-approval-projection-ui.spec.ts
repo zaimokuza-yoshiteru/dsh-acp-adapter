@@ -77,6 +77,17 @@ function textContent(node: unknown): string[] {
   const element = node as { props?: { children?: unknown } }
   return textContent(element.props?.children)
 }
+type Element = { type: unknown; props: Record<string, unknown> }
+function elements(node: unknown): Element[] {
+  if (Array.isArray(node)) return node.flatMap(elements)
+  if (node === null || typeof node !== 'object' || !('props' in node)) return []
+  const element = node as Element
+  return [element, ...elements(element.props.children)]
+}
+function click(element: Element, doc = new EventTarget()) {
+  ;(element.props.onClick as (event: unknown) => void)({ currentTarget: { ownerDocument: doc } })
+}
+
 function renderApprovals(
   team: TeamProjection | undefined,
   statuses: SessionStatusSnapshot,
@@ -163,7 +174,7 @@ it.each([
     const content = textContent(tree)
     expect(content.filter((text) => text === 'teamAllowOnce')).toHaveLength(current)
     expect(content.filter((text) => text === 'teamReject')).toHaveLength(current)
-    expect(content.filter((text) => text === 'teamPendingOpen')).toHaveLength(current)
+    expect(content.filter((text) => text === 'teamViewRequest')).toHaveLength(current)
     for (const batchContent of ['teamAllowAll', 'teamRejectAll', 'teamBatchHint'])
       expect(content.includes(batchContent)).toBe(current > 1)
   })
@@ -186,13 +197,6 @@ it('shows compact, distinct nested identities while retaining full accessible id
   const statuses = statusSnapshot(ids.map((id) => [id, pending(id)] as const))
   const openMember = vi.fn(async () => {})
   const render = () => renderApprovals(undefined, statuses, true, { children, openMember })
-  type Element = { type: unknown; props: Record<string, unknown> }
-  function elements(node: unknown): Element[] {
-    if (Array.isArray(node)) return node.flatMap(elements)
-    if (node === null || typeof node !== 'object' || !('props' in node)) return []
-    const element = node as Element
-    return [element, ...elements(element.props.children)]
-  }
   render()
   for (const effect of hooks.effects.splice(0)) effect()
   await vi.waitFor(() => expect(textContent(render())).toContain('Reviewer · 87654321 › Worker · 12345678-a'))
@@ -205,8 +209,17 @@ it('shows compact, distinct nested identities while retaining full accessible id
     expect(textContent(tree).some((text) => text.includes(id))).toBe(false)
   }
   const open = elements(tree).filter((element) => element.props['aria-label'] === 'teamApprovalEntry')[0]!
-  ;(open.props.onClick as () => void)()
-  await vi.waitFor(() => expect(openMember).toHaveBeenCalledExactlyOnceWith(sid('lead'), children[0]))
+  const doc = new EventTarget()
+  click(open, doc)
+  await vi.waitFor(() =>
+    expect(openMember).toHaveBeenCalledExactlyOnceWith(
+      sid('lead'),
+      children[0],
+      statuses.get(sid(ids[0]!))!.pendingInteraction,
+      { ownerDocument: doc },
+      expect.any(AbortSignal),
+    ),
+  )
 })
 
 it('does not show another Team’s pending request on an ordinary ACP session with no Team projection', () => {
@@ -227,4 +240,99 @@ it('does not use unrelated pending requests to surface a failed Team projection'
   const team = projection('invalid persisted team record')
   const tree = renderApprovals(team, statusSnapshot([['other-team-member', pending('other-team-member')]]))
   expect(tree).toBeNull()
+})
+
+it('summarizes mixed pending kinds without offering to batch-answer questions', async () => {
+  hooks.active = true
+  const requests = [
+    pending('first'),
+    pending('second'),
+    { ...pending('third'), kind: 'question' },
+    { ...pending('fourth'), kind: 'external-request' },
+  ]
+  const statuses = statusSnapshot(requests.map((request) => [request.sessionId, request]))
+  const render = () => renderApprovals(undefined, statuses, true)
+  render()
+  for (const effect of hooks.effects.splice(0)) effect()
+  await vi.waitFor(() => expect(textContent(render())).toContain('teamApprovalMany · teamQuestionOne · teamOtherOne'))
+  const tree = render()
+  expect(textContent(tree).filter((label) => label === 'teamAllowOnce')).toHaveLength(2)
+  click(elements(tree).find((element) => element.props['aria-expanded'] === true)!)
+  expect(textContent(render())).not.toContain('teamAllowAll')
+  expect(textContent(render())).not.toContain('teamViewRequest')
+})
+
+it('opens the actionable parent row for a folded one-shot child without answering or navigating', async () => {
+  hooks.active = true
+  const request = pending('worker')
+  const statuses = statusSnapshot([['worker', request]])
+  const child = {
+    sessionId: 'worker',
+    parentSessionId: 'lead',
+    name: 'Worker',
+    mode: 'one-shot' as const,
+    path: [{ sessionId: 'worker', name: 'Worker' }],
+  }
+  const open = vi.fn(async () => {})
+  const render = () => renderApprovals(undefined, statuses, true, { children: [child], openMember: open })
+  render()
+  for (const effect of hooks.effects.splice(0)) effect()
+  await vi.waitFor(() => expect(textContent(render())).toContain('teamApprovalOne'))
+  click(elements(render()).find((element) => element.props['aria-expanded'] === true)!)
+  const quick = elements(render()).find((element) => element.props['aria-label'] === 'teamApprovalEntry')!
+  click(quick)
+  const row = elements(render()).find((element) => element.type === 'li')!
+  const element = { hasAttribute: () => true, focus: vi.fn(), scrollIntoView: vi.fn() }
+  ;(row.props.ref as (element: unknown) => void)(element)
+  expect(element.focus).toHaveBeenCalledOnce()
+  expect(textContent(row)).toContain('teamAllowOnce')
+  expect(open).not.toHaveBeenCalled()
+  expect(request.answer).not.toHaveBeenCalled()
+  // A detached button must not navigate to a later request from the same worker.
+  const stale = elements(row).find((el) => el.props['aria-label'] === 'teamViewSession')!
+  const mutable = statuses as Map<SessionId, unknown>
+  mutable.clear()
+  click(stale)
+  expect(open).not.toHaveBeenCalled()
+})
+
+it('keeps a folded request folded when its native carrier is replayed, and expands for a second approval on the same tool call', async () => {
+  hooks.active = true
+  const child = {
+    sessionId: 'worker',
+    parentSessionId: 'lead',
+    name: 'Worker',
+    mode: 'continuable' as const,
+    path: [{ sessionId: 'worker', name: 'Worker' }],
+    pendingApproval: { requestId: 'original', toolCallId: 'write:1' },
+  }
+  const children = [child]
+  let request = { ...pending('worker'), callId: 'write:1' }
+  let statuses = statusSnapshot([['worker', request]])
+  const open = vi.fn(async () => {})
+  const render = () => renderApprovals(undefined, statuses, true, { children, openMember: open })
+  const settled = async () => {
+    render()
+    for (const effect of hooks.effects.splice(0)) effect()
+    await vi.waitFor(() => expect(textContent(render())).toContain('teamApprovalOne'))
+  }
+  await settled()
+  const before = render()
+  click(elements(before).find((element) => element.props['aria-expanded'] === true)!)
+  expect(textContent(render())).not.toContain('teamAllowOnce')
+  request = { ...request, key: 'new-native-render', answer: vi.fn(async () => {}) }
+  statuses = statusSnapshot([['worker', request]])
+  await settled()
+  expect(textContent(render())).toContain('teamViewRequest')
+  expect(textContent(render())).not.toContain('teamAllowOnce')
+  expect(open).not.toHaveBeenCalled()
+  // The quick action uses the latest carrier after redelivery.
+  click(elements(render()).find((element) => element.props['aria-label'] === 'teamApprovalEntry')!)
+  expect(open.mock.calls[0]).toContain(request)
+  expect(request.answer).not.toHaveBeenCalled()
+  child.pendingApproval = { requestId: 'second', toolCallId: 'write:1' }
+  request = { ...request, key: 'second-native-render' }
+  statuses = statusSnapshot([['worker', request]])
+  await settled()
+  expect(textContent(render())).toContain('teamAllowOnce')
 })

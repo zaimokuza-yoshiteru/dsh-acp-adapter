@@ -1,25 +1,35 @@
 import { createElement as h, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import type { ReactNode } from 'react'
+import type { MouseEvent, ReactNode } from 'react'
 import css from './AcpTeamApprovals.module.css'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button, StateDot } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsLocale, PropsRuntime, HostObservable } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session-status/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { AcpApprovalChildView } from '../data/acp-remote.ts'
 import {
+  actionableChildRequest,
   answerTeamRequests,
+  childRequestDisplayKey,
+  childRequestKind,
   isStableTeamMemberReadError,
   readTeamMembersUntilAvailable,
   teamApproval,
   pendingChildCandidates,
 } from './team-approval-actions.ts'
+import { focusRequestSurface, nativeRequestAttribute } from './reveal-child-request.ts'
 import type { SessionPendingInteractionBase } from '@deepseek-ai/dsh-client-ui-session/client'
 
 export interface AcpTeamApprovalActions {
   readonly status: HostObservable<SessionStatusSnapshot>
   loadChildren(sessionId: SessionId): Promise<readonly AcpApprovalChildView[]>
   isCurrent(sessionId: SessionId): boolean
-  openMember(parent: SessionId, child: AcpApprovalChildView): Promise<void>
+  openMember(
+    parent: SessionId,
+    child: AcpApprovalChildView,
+    pending: SessionPendingInteractionBase,
+    button: HTMLButtonElement,
+    signal: AbortSignal,
+  ): Promise<void>
   resolveReason(reason: NonNullable<ReturnType<typeof teamApproval>>['displayReason']): string | undefined
 }
 
@@ -44,6 +54,8 @@ export function AcpTeamApprovals({
   const inFlight = useRef(new Set<SessionPendingInteractionBase>())
   const epoch = useRef(0)
   const runController = useRef<AbortController | undefined>(undefined)
+  const navigation = useRef<AbortController | undefined>(undefined)
+  const revealRow = useRef<SessionPendingInteractionBase | undefined>(undefined)
   const requestIdentity = useRef<{ ids: WeakMap<object, number>; next: number } | undefined>(undefined)
   if (requestIdentity.current === undefined) requestIdentity.current = { ids: new WeakMap(), next: 0 }
   const [busy, setBusy] = useState(false)
@@ -55,10 +67,12 @@ export function AcpTeamApprovals({
     setActionError(undefined)
     return () => {
       ++epoch.current
+      runController.current?.abort()
+      navigation.current?.abort()
+      revealRow.current = undefined
     }
   }, [sessionId])
-  const [expanded, setExpanded] = useState(true)
-  const seen = useRef(new Set<string>())
+  const [folded, setFolded] = useState<{ parent: SessionId; requests: ReadonlySet<string> }>()
   const snapshot = useSyncExternalStore(status.subscribe, status.getSnapshot)
   const summaries = useSessions((sessions) => sessions.byId)
   const projections = useSessions((sessions) => sessions.projectionsBySession)
@@ -141,21 +155,54 @@ export function AcpTeamApprovals({
     eligible.pendingKeys === pendingKeys
   const children = eligibleMatches && eligible !== undefined && 'children' in eligible ? eligible.children : undefined
   const sessionIds = Object.keys(summaries)
-  const waiting = (children ?? []).filter(
-    (member) =>
-      member.sessionId !== sessionId &&
-      candidates.includes(member.sessionId as SessionId) &&
-      snapshot.get(member.sessionId as SessionId)?.pendingInteraction !== undefined,
-  )
-  const keys = waiting.map((member) => snapshot.get(member.sessionId as SessionId)!.pendingInteraction!.key)
-  useEffect(() => {
-    if (keys.some((key) => !seen.current.has(key))) setExpanded(true)
-    seen.current = new Set(keys)
-  }, [keys.join('|')])
-  const approvals = waiting.flatMap((member) => {
-    const value = teamApproval(snapshot.get(member.sessionId as SessionId)!.pendingInteraction!)
+  const waiting = (children ?? []).flatMap((member) => {
+    const id = member.sessionId as SessionId
+    const request = snapshot.get(id)?.pendingInteraction
+    if (member.sessionId === sessionId || !candidates.includes(id) || !request) return []
+    return [{ member, request, key: childRequestDisplayKey(request, member), kind: childRequestKind(request) }]
+  })
+  // Keep a user's fold across temporary withdrawal or redelivery of the same verified request.
+  // Rows and decisions always use the current carrier, independently of this presentation key.
+  const expanded = folded?.parent !== sessionId || waiting.some((row) => !folded.requests.has(row.key))
+  const approvals = waiting.flatMap(({ request }) => {
+    const value = teamApproval(request)
     return value === undefined ? [] : [value]
   })
+  const visit = (event: MouseEvent<HTMLButtonElement>, row: (typeof waiting)[number], fromFold: boolean) => {
+    const { member, request } = row
+    if (
+      !isCurrent(sessionId) ||
+      status.getSnapshot().get(request.sessionId)?.pendingInteraction !== request ||
+      !actionableChildRequest(request)
+    )
+      return
+    navigation.current?.abort()
+    if (fromFold && (member.mode !== 'continuable' || !nativeRequestAttribute(request.kind))) {
+      revealRow.current = request
+      setFolded(undefined)
+      return
+    }
+    const controller = new AbortController()
+    navigation.current = controller
+    const button = event.currentTarget
+    const doc = button.ownerDocument
+    // An outstanding lookup must not steal focus from the user's next action.
+    const cancel = () => controller.abort()
+    doc.addEventListener('keydown', cancel, { capture: true, signal: controller.signal })
+    doc.addEventListener('pointerdown', cancel, { capture: true, signal: controller.signal })
+    void openMember(sessionId, member, request, button, controller.signal)
+      .catch(() => {
+        if (
+          !controller.signal.aborted &&
+          isCurrent(sessionId) &&
+          status.getSnapshot().get(request.sessionId)?.pendingInteraction === request
+        )
+          setActionError({ key: 'teamApprovalOpenFailed' })
+      })
+      .finally(() => {
+        controller.abort()
+      })
+  }
   const run = async (
     requests: readonly { pending: SessionPendingInteractionBase; answer: () => Promise<void> }[],
   ): Promise<void> => {
@@ -216,12 +263,26 @@ export function AcpTeamApprovals({
   const error = actionError === undefined ? undefined : t(actionError.key, actionError)
   const loading = pendingKeys !== '' && children === undefined
   if (!enabled || (waiting.length === 0 && error === undefined && !loading)) return null
+  const count = (
+    kind: (typeof waiting)[number]['kind'],
+    one: 'teamApprovalOne' | 'teamQuestionOne' | 'teamOtherOne',
+    many: 'teamApprovalMany' | 'teamQuestionMany' | 'teamOtherMany',
+  ) => {
+    const total = waiting.filter((row) => row.kind === kind).length
+    return total === 0 ? undefined : total === 1 ? t(one) : t(many, { count: total })
+  }
   const pendingTitle =
     pendingKeys !== '' && children === undefined
       ? eligibleMatches && eligible !== undefined && 'failed' in eligible
         ? t('teamPendingUncounted')
         : t('teamPendingLoading')
-      : t('teamPendingTitle', { count: waiting.length })
+      : [
+          count('approval', 'teamApprovalOne', 'teamApprovalMany'),
+          count('question', 'teamQuestionOne', 'teamQuestionMany'),
+          count('other', 'teamOtherOne', 'teamOtherMany'),
+        ]
+          .filter(Boolean)
+          .join(' · ') || t('teamPendingUncounted')
   return h(
     'section',
     {
@@ -233,9 +294,9 @@ export function AcpTeamApprovals({
     h(
       'div',
       { className: css.header },
-      h('span', { className: css.icon, 'aria-hidden': true }, '!'),
+      h(StateDot, { state: 'warning' }),
       h('strong', { role: 'status', 'aria-live': 'polite' }, pendingTitle),
-      approvals.length <= 1
+      !expanded || approvals.length <= 1
         ? null
         : h(
             'div',
@@ -243,9 +304,25 @@ export function AcpTeamApprovals({
             h(Button, { variant: 'outline', disabled: busy, onClick: () => batch('rejected') }, t('teamRejectAll')),
             h(Button, { variant: 'primary', disabled: busy, onClick: () => batch('allowed-once') }, t('teamAllowAll')),
           ),
+      !expanded && waiting.length === 1
+        ? h(
+            Button,
+            {
+              variant: 'outline',
+              'aria-label': t('teamApprovalEntry', { name: waiting[0]!.member.name }),
+              onClick: (event: MouseEvent<HTMLButtonElement>) => visit(event, waiting[0]!, true),
+            },
+            t('teamViewRequest'),
+          )
+        : null,
       h(
         Button,
-        { variant: 'ghost', 'aria-expanded': expanded, onClick: () => setExpanded(!expanded) },
+        {
+          variant: 'ghost',
+          'aria-expanded': expanded,
+          onClick: () =>
+            setFolded(expanded ? { parent: sessionId, requests: new Set(waiting.map((row) => row.key)) } : undefined),
+        },
         t(expanded ? 'teamPendingCollapse' : 'teamPendingExpand'),
       ),
     ),
@@ -253,22 +330,34 @@ export function AcpTeamApprovals({
       ? h(
           'div',
           { className: css.body },
-          h('p', { className: css.hint }, t('teamPendingHint')),
+          approvals.length > 0 ? h('p', { className: css.hint }, t('teamPendingHint')) : null,
           approvals.length <= 1
             ? null
             : h('p', { className: css.hint }, t('teamBatchHint', { count: approvals.length })),
           h(
             'ul',
             { className: css.members },
-            ...waiting.map((member) => {
-              const request = snapshot.get(member.sessionId as SessionId)!.pendingInteraction!
+            ...waiting.map((row) => {
+              const { member, request, kind } = row
               const approval = teamApproval(request)
-              const kind = request.kind
+              const locatable = member.mode === 'continuable' && nativeRequestAttribute(request.kind) !== undefined
               const source = member.path.map((part) => `${part.name} (${part.sessionId})`).join(' › ')
               return h(
                 'li',
                 {
-                  key: member.sessionId,
+                  key: row.key,
+                  tabIndex: -1,
+                  ref: (element: HTMLLIElement | null) => {
+                    if (element && revealRow.current === request) {
+                      revealRow.current = undefined
+                      if (
+                        isCurrent(sessionId) &&
+                        status.getSnapshot().get(request.sessionId)?.pendingInteraction === request &&
+                        actionableChildRequest(request)
+                      )
+                        focusRequestSurface(element)
+                    }
+                  },
                   className: css.member,
                   'data-team-pending-member': member.name,
                   'aria-label': source,
@@ -292,7 +381,7 @@ export function AcpTeamApprovals({
                       t(
                         kind === 'approval'
                           ? 'teamPendingApproval'
-                          : kind === 'question' || kind === 'plan-review'
+                          : kind === 'question'
                             ? 'teamPendingQuestion'
                             : 'teamPendingOther',
                       ),
@@ -301,14 +390,10 @@ export function AcpTeamApprovals({
                       Button,
                       {
                         variant: 'outline',
-                        'aria-label': t('teamApprovalEntry', { name: member.name }),
-                        onClick: () => {
-                          void openMember(sessionId, member).catch(() =>
-                            setActionError({ key: 'teamApprovalOpenFailed' }),
-                          )
-                        },
+                        'aria-label': t(locatable ? 'teamApprovalEntry' : 'teamViewSession', { name: member.name }),
+                        onClick: (event: MouseEvent<HTMLButtonElement>) => visit(event, row, false),
                       },
-                      t('teamPendingOpen'),
+                      t(locatable ? 'teamViewRequest' : 'teamPendingOpen'),
                     ),
                     approval === undefined
                       ? null

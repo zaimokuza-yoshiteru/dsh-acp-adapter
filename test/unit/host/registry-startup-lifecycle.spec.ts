@@ -2,10 +2,13 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
+import { SESSION_FORMAT_VERSION, SessionId } from '@deepseek-ai/dsh-session'
+import { JsonlSessionPersistence } from '@deepseek-ai/dsh-session-persistence-jsonl'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { installInstalledProfileRegistry } from '../../../src/host/composition/installed-profile-registry.ts'
+import * as History from '../../../src/host/composition/repair-hidden-sessions.ts'
 import * as Sidecar from '../../../src/persistence/sidecar.ts'
 
 const contexts: Context[] = []
@@ -37,10 +40,67 @@ async function fixture() {
         })
       },
     })
-  return { ctx, install, sidecar }
+  return { ctx, home, install, sidecar }
 }
 
 describe('ACP registry startup ownership', () => {
+  it('keeps startup nonblocking and finishes releasing the history repair writer before remount', async () => {
+    const { ctx, home, install } = await fixture()
+    const storage = new JsonlSessionPersistence(ctx, { root: home, compression: 'none' })
+    ctx.provide('sessionProjectionCache', {} as never)
+    ctx.provide('sessionController', {} as never)
+    const id = SessionId('old-acp-history')
+    const initial = await storage.create({
+      id,
+      version: SESSION_FORMAT_VERSION,
+      createdAt: 1,
+      cwd: home,
+      isSeeded: false,
+    })
+    await initial.flush()
+    await initial.close()
+
+    const acquired = Promise.withResolvers<void>()
+    const closing = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const repair = vi.spyOn(History, 'repairHiddenAcpSessions')
+    repair
+      .mockImplementationOnce(async (_ctx, _sidecar, signal) => {
+        const handle = await storage.open(id, 'write')
+        try {
+          acquired.resolve()
+          await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }))
+          closing.resolve()
+          await release.promise
+        } finally {
+          await handle.close()
+        }
+      })
+      .mockImplementationOnce(async () => {
+        const handle = await storage.open(id, 'write')
+        await handle.close()
+      })
+
+    const mounted = await install()
+    await acquired.promise
+    let stopped = false
+    const stop = mounted.dispose().then(() => {
+      stopped = true
+    })
+    try {
+      await closing.promise
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      expect(stopped).toBe(false)
+    } finally {
+      release.resolve()
+      await stop
+    }
+    const next = await install()
+    expect(repair).toHaveBeenCalledTimes(2)
+    await expect(repair.mock.results[1]!.value).resolves.toBeUndefined()
+    await next.dispose()
+  })
+
   it('does not acquire Sidecar when fork projection registration fails', async () => {
     const { ctx, install, sidecar } = await fixture()
     await ctx.sessionProjections.register({

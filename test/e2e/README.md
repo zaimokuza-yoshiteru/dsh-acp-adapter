@@ -35,10 +35,10 @@ DSH_E2E_ADAPTER_DIRECTORY=/absolute/path/to/archived-plugin \
 pnpm test:e2e test/e2e/fork-approval-contracts.e2e.ts
 ```
 
-`live-managed-approval.e2e.ts` 默认跳过，需要明确启用本机真实 Devin。两项测试均使用隔离 Host/workspace 和精确模型 `swe-2-high`，不回退其他模型。子会话测试使用脚本化原生父模型和真实 `devin acp` 子会话，关闭 Teams，要求通过 DSH MCP write 写入临时 marker，核对真实请求、父页面一次允许、文件内容及子会话原生 `never`；父模型不参与真实推理。根会话测试核对原始授权选项全部出现在原生问题卡中，选择一次授权后精确返回其 option ID，并检查文件内容。子会话实际发出多范围授权时，在父页面原生问题卡选择一次授权，并核对展示选项数量与原始请求一致，不将取消或缩减选项记作通过。Devin 使用本机已有认证并消耗模型用量；可通过 `DSH_E2E_LIVE_DEVIN_ENV_KEYS` 传入逗号分隔的显式环境变量名。
+`live-managed-approval.e2e.ts` 默认跳过，需要明确启用本机真实 Devin。两项测试均使用隔离 Host/workspace 和显式指定的 `DEVIN_TEST_MODEL`，不回退其他模型。子会话测试使用脚本化原生父模型和真实 `devin acp` 子会话，关闭 Teams，要求通过 DSH MCP write 写入临时 marker，核对真实请求、父页面一次允许、文件内容及子会话原生 `never`；父模型不参与真实推理。根会话测试核对原始授权选项全部出现在原生问题卡中，选择一次授权后精确返回其 option ID，并检查文件内容。子会话实际发出多范围授权时，在父页面原生问题卡选择一次授权，并核对展示选项数量与原始请求一致，不将取消或缩减选项记作通过。Devin 使用本机已有认证并消耗模型用量；可通过 `DSH_E2E_LIVE_DEVIN_ENV_KEYS` 传入逗号分隔的显式环境变量名。
 
 ```sh
-DSH_E2E_LIVE_MANAGED_APPROVAL=1 \
+DSH_E2E_LIVE_MANAGED_APPROVAL=1 DEVIN_TEST_MODEL="<已授权的精确模型 ID>" \
 pnpm test:e2e test/e2e/live-managed-approval.e2e.ts
 ```
 
@@ -53,10 +53,10 @@ DSH_E2E_ADAPTER_DIRECTORY=/absolute/path/to/archived-plugin \
 pnpm test:e2e test/e2e/parent-permission-options.e2e.ts
 ```
 
-`live-parent-permission.e2e.ts` 默认跳过，显式启用后使用本机 Devin、精确模型 `swe-2-high` 与隔离 marker 文件。原生父使用脚本化控制，子会话是真实 Devin；验证完整的人工审批选项、刷新与嵌套并发取消，并在临时项目配置中核验显式 Deny 不被转成批准或替代工具写入。项目 Deny 不是企业管理策略。测试不改变企业策略，也不能用非企业账号证明企业 Ask／Deny 已生效。
+`live-parent-permission.e2e.ts` 默认跳过，显式启用后使用本机 Devin、显式指定的 `DEVIN_TEST_MODEL` 与隔离 marker 文件。原生父使用脚本化控制，子会话是真实 Devin；验证完整的人工审批选项、刷新与嵌套并发取消，并在临时项目配置中核验显式 Deny 不被转成批准或替代工具写入。项目 Deny 不是企业管理策略。测试不改变企业策略，也不能用非企业账号证明企业 Ask／Deny 已生效。
 
 ```sh
-DSH_E2E_LIVE_PARENT_PERMISSION=1 \
+DSH_E2E_LIVE_PARENT_PERMISSION=1 DEVIN_TEST_MODEL="<已授权的精确模型 ID>" \
 pnpm test:e2e test/e2e/live-parent-permission.e2e.ts
 ```
 
@@ -114,7 +114,7 @@ CI 的产品命令以普通用户运行。Windows hosted runner 的管理员身�
 DSH_E2E_LIVE_CATALOG=antigravity DSH_E2E_LIVE_ANTIGRAVITY_MODEL="$AGY_TEST_MODEL" pnpm test:e2e test/e2e/live-catalog-onboarding.e2e.ts
 ```
 
-可选 `antigravity`（`agy acp`，Gemini 3.8 Flash / Low）、`codebuddy`（`hy4flash-free`）或 `devin`（`swe-2-high`）。用例从目录保存默认配置，等待自动检查，在隔离工作区发一条算术题，核对 DSH 请求、同一会话中 Agent 确认的模型及答案，再刷新确认答案仍在。模型缺失时结束。Devin 使用本机现有登录的临时凭据副本。可设置 `DSH_E2E_EVIDENCE_DIR` 保存添加、检查通过和回复画面。
+可选 `antigravity`（`agy acp`，Gemini 3.8 Flash / Low）、`codebuddy`（`hy4flash-free`）或 `devin`（`DEVIN_TEST_MODEL`）。用例从目录保存默认配置，等待自动检查，在隔离工作区发一条算术题，核对 DSH 请求、同一会话中 Agent 确认的模型及答案，再刷新确认答案仍在。模型缺失时结束。Devin 使用本机现有登录的临时凭据副本。可设置 `DSH_E2E_EVIDENCE_DIR` 保存添加、检查通过和回复画面。
 
 Antigravity 需要先把本次授权使用的目录模型 ID 赋给 `AGY_TEST_MODEL`。
 
@@ -132,14 +132,14 @@ Antigravity 需要先把本次授权使用的目录模型 ID 赋给 `AGY_TEST_MO
 DSH_E2E_LIVE=1 DSH_E2E_LIVE_PROFILES=codex pnpm test:e2e -t 'live ACP smoke'
 ```
 
-Claude 与 Codex 在未显式指定模型时分别从实际目录匹配 Haiku、Mini / Spark；也可用 `DSH_E2E_LIVE_<PROFILE>_MODEL` 指定精确 ID。Devin 必须明确设置 `DSH_E2E_LIVE_DEVIN_MODEL`，并在运行前核对认证目录、当前价格与授权额度；缺失、空值或目录中没有该模型均失败，不自动回退。模型名、代码中的默认常量或 Free 标签都不能证明本次请求免费或低价，别名仍使用该 Agent 已配置的服务路由。
+Claude 与 Codex 在未显式指定模型时分别从实际目录匹配 Haiku、Mini / Spark；也可用 `DSH_E2E_LIVE_<PROFILE>_MODEL` 指定精确 ID。所有 Devin 真实推理用例都要求设置 `DEVIN_TEST_MODEL`。本地旧变量 `DSH_E2E_LIVE_DEVIN_MODEL` 仍可用，两者同时设置时值须一致。发送前会核对本次登录的 ACP 模型目录和同一 CLI 的 `devin models list --format json`。默认仅接受本次标为 Free 的模型。若已授权具体付费报价，将 CLI 返回的完整 `cost_summary` 填入 `DEVIN_TEST_COST`。找不到模型、报价变化或无法读取报价都会停止。别名仍使用该 Agent 已配置的服务路由。
 
 使用已授权的本机 Devin 登录时，设置 `DEVIN_LIVE_AUTH=existing`。检查仅将官方 `credentials.toml` 复制到受限权限的临时数据目录，HOME、XDG 与 MCP 注册全部隔离；不复制用户配置和历史，也不改写原认证。若选择环境变量认证，则通过 `DSH_E2E_LIVE_DEVIN_ENV_KEYS=WINDSURF_API_KEY` 显式转发。此隔离适用于 `live-agents.e2e.ts` 的普通、Teams 与插话检查，其他专项各自保留文中描述的认证范围。
 
 ```sh
 DEVIN_LIVE_AUTH=existing \
 DSH_E2E_LIVE=1 DSH_E2E_LIVE_PROFILES=devin \
-DSH_E2E_LIVE_DEVIN_MODEL="<已核对价格且获授权的精确模型 ID>" \
+DEVIN_TEST_MODEL="<已核对价格且获授权的精确模型 ID>" \
 pnpm test:e2e -t 'live ACP smoke'
 ```
 
@@ -150,13 +150,13 @@ pnpm test:e2e -t 'live ACP smoke'
 独立的 `Real Devin integration` 工作流仅接受手动触发，并要求显式勾选 `allow_model_usage`；推送、合并和发布不会自动启动它。该专项会使用真实 Devin 创建两个 Lead 和两个 teammate，并验证消息往返及后续响应。普通 CI 中无凭据的 MCP 配置发现不调用模型，不属于这项带凭据验证。若本轮不使用 Devin 账号或额度，不触发该工作流，并显式设置其他 live 测试的 profile；未过滤的 `live ACP smoke` 会包含 Devin。要在本机运行 Devin 专项，先完成依赖安装与 `pnpm build`，再明确选择认证方式和模型；使用已授权现有登录的示例：
 
 ```sh
-DEVIN_LIVE_AUTH=existing DEVIN_TEST_MODEL="<已核对价格且获授权的精确模型 ID>" \
+DEVIN_LIVE_ALLOW_USAGE=1 DEVIN_LIVE_AUTH=existing DEVIN_TEST_MODEL="<已核对价格且获授权的精确模型 ID>" \
 node scripts/check-devin-live.ts "$(command -v devin)"
 ```
 
-未使用 `existing` 时，脚本要求当前 shell 临时提供 `WINDSURF_API_KEY`。`DEVIN_TEST_MODEL` 未设置时仍保留历史默认 `swe-2-high`（SWE-2），新运行应显式选择；此默认值不代表已获授权、免费或低价。显式空值或当前 Devin 模型目录中不存在的 ID 会在发送 prompt 前失败，不会回退到任意目录项。可用它指定目录中另一确切模型。真实运行会产生 Devin 服务用量，费用与可用额度按运行时账户套餐和当前计费条件为准；运行前请自行核对。脚本有专用的 16 次 Host 工具分发准入上限，角色违规或超限调用会在 Host 工具函数执行前拒绝并取消该轮；此预算只保护该测试，不限制模型 token 生成或 Devin 原生工具使用，也不是生产限额。4 分钟模型交互计时从首个 Lead prompt 发出前开始，到期会请求取消本地 ACP turns；远端已经开始的请求仍可能继续结算。单阶段等待最多 90 秒。启动准备和关闭时间不计入模型交互计时。脚本将 HOME、XDG 目录与 DSH profile 指向临时目录；`existing` 仅复制官方凭据文件，不复制原配置或历史，不改 Devin 的用户级配置。Actions 为 macOS 和 Windows 普通用户步骤固定同一模型；Windows 启动器会显式把该值传给凭据登录的普通用户进程。
+未使用 `existing` 时，脚本要求当前 shell 临时提供 `WINDSURF_API_KEY`。模型、当前报价及授权范围按上文核对。脚本有专用的 16 次 Host 工具分发准入上限，角色违规或超限调用会在 Host 工具函数执行前拒绝并取消该轮；此预算只保护该测试，不限制模型 token 生成或 Devin 原生工具使用，也不是生产限额。4 分钟模型交互计时从首个 Lead prompt 发出前开始，到期会请求取消本地 ACP turns；远端已经开始的请求仍可能继续结算。单阶段等待最多 90 秒。启动准备和关闭时间不计入模型交互计时。脚本将 HOME、XDG 目录与 DSH profile 指向临时目录；`existing` 仅复制官方凭据文件，不复制原配置或历史，不改 Devin 的用户级配置。手动运行 Actions 时填写模型及授权报价，两个平台使用同一组输入。
 
-真实双模型检查增加 `DSH_E2E_LIVE_TEAMS_MULTIMODEL=1 DSH_E2E_LIVE_PROFILES=devin`，必须同时显式提供两个不同的精确 ID：`DSH_E2E_LIVE_DEVIN_MODEL` 与 `DSH_E2E_LIVE_TEAMS_SECOND_MODEL`，首次 prompt 前均须在当前目录中找到。隔离 Host 的原生子代理模型设置只授权这两条路由；Lead 保持首模型，第二次为新的成员选择第二模型，不在已建立的 ACP 会话原地切模。须事先确认两种模型均在授权与额度范围内，名字不保证免费或低价。`DSH_E2E_RETAIN=1 DSH_E2E_BROWSER_CHANNEL=chrome` 打开并保留随窗口大小自适应的本机 Chrome；该模式要求只选一个 Agent，完成断言后暂停测试退出，不能作为 CI 完成信号。实例地址、重新打开所需的 `authenticatedUrl` 与专属停止文件写入仅当前用户可读写的 `.local/e2e-live-teams/review-instance.json`；其中登录链接仅供本地查看，不要分享。需要关闭时创建其中的 `stopFile`，才会清理对应宿主和浏览器。
+真实双模型检查增加 `DSH_E2E_LIVE_TEAMS_MULTIMODEL=1 DSH_E2E_LIVE_PROFILES=devin`，必须同时显式提供两个不同的精确 ID：`DSH_E2E_LIVE_DEVIN_MODEL` 与 `DSH_E2E_LIVE_TEAMS_SECOND_MODEL`，首次 prompt 前分别核对目录及报价。第二个模型使用独立的 `DSH_E2E_LIVE_TEAMS_SECOND_COST`，默认 Free。隔离 Host 的原生子代理模型设置只授权这两条路由；Lead 保持首模型，第二次为新的成员选择第二模型，不在已建立的 ACP 会话原地切模。须事先确认两种模型均在授权与额度范围内，名字不保证免费或低价。`DSH_E2E_RETAIN=1 DSH_E2E_BROWSER_CHANNEL=chrome` 打开并保留随窗口大小自适应的本机 Chrome；该模式要求只选一个 Agent，完成断言后暂停测试退出，不能作为 CI 完成信号。实例地址、重新打开所需的 `authenticatedUrl` 与专属停止文件写入仅当前用户可读写的 `.local/e2e-live-teams/review-instance.json`；其中登录链接仅供本地查看，不要分享。需要关闭时创建其中的 `stopFile`，才会清理对应宿主和浏览器。
 
 `DSH_E2E_LIVE_TEAMS_APPROVAL=1` 额外创建一个真实新成员，验证其初始 DSH 审批策略保留原生委派的 `never`。为了单独验证原生 DSH 工具的沙箱升权，测试夹具只在指定文件写入命令准入时显式设置原生 `ask` 与只读沙箱；这不是生产默认行为。测试直接在主会话的成员卡上点击“允许一次”，核对原生 `approval/asked` 与 `approval/decided` 均归属子会话，批准前无文件副作用、批准后产生临时文件，且页面始终停留在主会话。该夹具目前没有处理 Devin 在此之前提出的独立 ACP Ask，因此对 Devin 在启动 Host/模型前明确拒绝，不能将一直等待目标卡片算作产品失败。Devin 的 `DSH_E2E_LIVE_DEVIN_PERMISSIONS` 是另一条 ACP 权限专项，不覆盖本段原生沙箱升权；两项 flag 不能混用。
 
@@ -172,7 +172,7 @@ Devin 真实浏览器共享任务验收使用 `live-agents.e2e.ts`，显式设�
 
 更新 Devin CLI 后，可先在以上设置中加 `DSH_E2E_LIVE_DEVIN_PERMISSIONS=inspect`，观察首张真实子会话审批卡。驱动逐项核对原始选项与原生界面后，在子会话点击 Stop，并检查请求取消、没有派发和文件未创建。
 
-验证 Devin AI 审批可使用 [live-devin-ai-review.e2e.ts](live-devin-ai-review.e2e.ts)。设置 `DSH_E2E_LIVE_DEVIN_AI_APPROVAL=1` 和 `DSH_E2E_ADAPTER_DIRECTORY`（解包后的候选包目录），配合上述 Electron 和 RC.5 scaffold 运行该文件。它使用本机已有 Devin 登录，默认模型为 `swe-2-high`；可通过 `DSH_E2E_LIVE_DEVIN_MODEL` 指定当前 ACP 目录中的精确模型 ID。用例验证普通会话自动写入、Teams 成员高风险写入经刷新后人工拒绝，以及关闭 AI 审批后人工取消。最后停启整个插件，核对审计并在同一会话恢复写入。截图和审计保存在 `.local/devin-ai-review-desktop/`。
+验证 Devin AI 审批可使用 [live-devin-ai-review.e2e.ts](live-devin-ai-review.e2e.ts)。设置 `DSH_E2E_LIVE_DEVIN_AI_APPROVAL=1` 和 `DSH_E2E_ADAPTER_DIRECTORY`（解包后的候选包目录），配合上述 Electron 和 RC.5 scaffold 运行该文件。它复用本机 Devin 登录，由 `DEVIN_TEST_MODEL` 指定模型。用例验证普通会话自动写入、Teams 成员高风险写入经刷新后人工拒绝，以及关闭 AI 审批后人工取消。最后停启整个插件，核对审计并在同一会话恢复写入。截图和审计保存在 `.local/devin-ai-review-desktop/`。
 
 运行 `pnpm test:e2e test/e2e/review-version-settings.e2e.ts` 可验证 AI 审批的版本提示。该用例在临时工作区启动 OpenCode 协议夹具，核对探测成功、开关默认关闭、打开后的中英文说明及再次关闭后的状态，无需账户。宽屏英文和 390 px 中文截图写入 `.local/review-version-settings/`，可用 `DSH_E2E_EVIDENCE_DIR` 指定目录。
 
@@ -242,7 +242,7 @@ pnpm test:e2e test/e2e/live-mcp-continuation.e2e.ts
 | C：Ask 审批   | 在测试 workspace 使用唯一操作 ID 执行小写入，Lead 与成员各做 Allow once 和 Reject。核验审批归属、允许恰好一次写入、拒绝零副作用和同一 ACP session 后续交互。绑定及事件历史可观察不代表模型语义记忆正确。 |
 | D：中断与恢复 | 长任务中执行 Stop、刷新并排队输入；核验取消、会话状态、FIFO 及副作用。只有观测到 Host job settlement 才能签收该执行路径；provider-native 工具路径可能只能记为 partial。                                  |
 
-运行示例：`DSH_E2E_LIVE_LONG_TASK=1 DSH_E2E_LIVE_LONG_TASK_PROFILE=devin pnpm test:e2e test/e2e/live-long-task.e2e.ts`；CodeBuddy 将 profile 改为 `codebuddy`。默认执行 A–D。`DSH_E2E_LIVE_LONG_TASK_SCENARIOS=teams` 跳过 A 并执行 B–D；`teams-only` 仅运行 B，独立核验两个成员各自读取、任务、收件和 Lead 汇总，不重复已验收的 C/D；`controls` 只运行 Lead 的 C controls 与完整 D，C 为 partial；`stop-only` 只运行 D。`approvals` 跳过 A/B，通过官方 `subagents.startActivation` 建立一个 fresh 成员作为夹具前置，再运行原 C 的 Lead/member Allow/Reject 四格与 D；前置明确记录为 `setupRoute=host-service`，不认证 Agent 的 spawn 工具调用。跳过场景会明确记录为 `not-run`，不能将 partial 或跳过的结果当作全矩阵通过；未知选择在启动 Host 前失败。最多创建两个成员，场景串行执行。
+运行示例：`DSH_E2E_LIVE_LONG_TASK=1 DSH_E2E_LIVE_LONG_TASK_PROFILE=devin DEVIN_TEST_MODEL="<已授权的精确模型 ID>" pnpm test:e2e test/e2e/live-long-task.e2e.ts`；CodeBuddy 将 profile 改为 `codebuddy`。默认执行 A–D。`DSH_E2E_LIVE_LONG_TASK_SCENARIOS=teams` 跳过 A 并执行 B–D；`teams-only` 仅运行 B，独立核验两个成员各自读取、任务、收件和 Lead 汇总，不重复已验收的 C/D；`controls` 只运行 Lead 的 C controls 与完整 D，C 为 partial；`stop-only` 只运行 D。`approvals` 跳过 A/B，通过官方 `subagents.startActivation` 建立一个 fresh 成员作为夹具前置，再运行原 C 的 Lead/member Allow/Reject 四格与 D；前置明确记录为 `setupRoute=host-service`，不认证 Agent 的 spawn 工具调用。跳过场景会明确记录为 `not-run`，不能将 partial 或跳过的结果当作全矩阵通过；未知选择在启动 Host 前失败。最多创建两个成员，场景串行执行。
 
 runner 保存场景截图、Session 事件摘要、脱敏后的结构化 ACP trace 和本地私有的模型回答审查文件。公开源码测试证据可保存在本机；分享截图或事件摘要前先检查并脱敏，因为它们可能显示正文或其他敏感信息。测试 workspace 只是测试数据隔离，不是 OS 沙箱；Host guard 只在 DSH 工具 body 前生效，不能限制 CLI 自有工具，provider 活动计数是事后软停止信号。CLI 工具可能在取消前已执行；测试不限制模型 token/费用或远端已开始的请求。
 

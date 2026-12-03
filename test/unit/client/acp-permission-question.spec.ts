@@ -1,3 +1,4 @@
+import { isAcpPermissionQuestion } from '../../../src/client/ui/permission-question-carrier.ts'
 import { beforeEach, expect, it, vi } from 'vitest'
 
 const stateUpdates = vi.hoisted(() => ({
@@ -49,7 +50,6 @@ vi.mock('@deepseek-ai/dsh-client-store', () => ({
 import {
   AcpPermissionQuestion,
   createAcpPermissionQuestionStore,
-  isAcpPermissionQuestion,
 } from '../../../src/client/ui/acp-permission-question.ts'
 
 function candidate(id: string, overrides: Record<string, unknown> = {}) {

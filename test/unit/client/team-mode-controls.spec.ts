@@ -54,6 +54,25 @@ it('limits the menu to canonical modes, without model, reasoning or unrelated se
     },
   ])
 })
+it('uses the legacy member mode RPC when a separate setting named mode is categorized as a model', () => {
+  const view = snapshot({
+    configOptions: [
+      {
+        type: 'select',
+        category: 'model',
+        id: 'mode',
+        name: 'Model',
+        currentValue: 'small',
+        options: [{ value: 'small', name: 'Small' }],
+      },
+    ],
+  })
+  expect(teamModeLabel(view, 'Unknown')).toBe('Code')
+  expect(teamModeChoices(view).map(({ write }) => write)).toEqual([
+    { kind: 'mode', id: 'code' },
+    { kind: 'mode', id: 'plan' },
+  ])
+})
 it('labels pending modes first while preserving confirmed values outside the advertised roster', () => {
   expect(teamModeLabel(snapshot({ pendingModeId: 'plan' }), 'Unknown')).toBe('Plan')
   expect(teamModeLabel(snapshot({ pendingModeId: 'removed' }), 'Unknown')).toBe('Code')

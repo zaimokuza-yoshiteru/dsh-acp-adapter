@@ -1,3 +1,4 @@
+import { configuredDevinTestModel } from '../../scripts/devin-test-model.ts'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
@@ -5,7 +6,7 @@ import { expect, it, vi } from 'vitest'
 import { connectFreshWorkspace, writeComposerDraft } from '#host-support'
 import type { AcpRemoteService } from '../../src/remote/service.ts'
 import { launchBrowser, newEnglishPage, type TestBrowser } from './browser.ts'
-import { prepareLiveDevinEnvironment } from './live-devin-environment.ts'
+import { prepareLiveDevinEnvironment, verifyDesktopDevinTestModel } from './live-devin-environment.ts'
 import { openAcpPluginDetail } from './plugin-panel.helpers.ts'
 import { required } from './required.ts'
 import { launchAdapterWorld } from './scaffold.ts'
@@ -18,16 +19,17 @@ const cases = [
     model: process.env.DSH_E2E_LIVE_ANTIGRAVITY_MODEL,
   },
   { agent: 'codebuddy', id: 'codebuddy-code', label: 'Codebuddy Code', model: 'hy4flash-free' },
-  { agent: 'devin', id: 'devin', label: 'Devin', model: 'swe-2-high' },
+  { agent: 'devin', id: 'devin', label: 'Devin', model: undefined },
 ] as const
 const selected = process.env.DSH_E2E_LIVE_CATALOG
 if (selected !== undefined && !cases.some(({ agent }) => agent === selected))
   throw new Error('DSH_E2E_LIVE_CATALOG must select antigravity, codebuddy or devin')
 
-for (const { agent, id, label, model } of cases) {
+for (const { agent, id, label, model: presetModel } of cases) {
   it.skipIf(selected !== agent)(
     `adds ${label} from the catalog and completes a real first turn`,
     async () => {
+      const model = agent === 'devin' ? configuredDevinTestModel() : presetModel
       if (!model) throw new Error('Select an authorized catalog model with DSH_E2E_LIVE_ANTIGRAVITY_MODEL')
       const host = await launchAdapterWorld()
       let browser: TestBrowser | undefined
@@ -60,7 +62,17 @@ for (const { agent, id, label, model } of cases) {
         await capture('ready')
 
         const provider = `acp-${id}`
-        expect((await host.ctx.llm.listModels(provider)).some((entry) => entry.id === model)).toBe(true)
+        const models = await host.ctx.llm.listModels(provider)
+        if (agent === 'devin') {
+          const remote = host.ctx.get('dshAcp') as AcpRemoteService
+          const { command } = required(
+            (await remote.health({ agentId: id })).providers.find((entry) => entry.id === id),
+          )
+          await verifyDesktopDevinTestModel(host, models, model, {
+            command,
+            env: required(environment).env,
+          })
+        } else expect(models.some((entry) => entry.id === model)).toBe(true)
         await host.ctx.agentDefaultModel.saveSelection({
           provider,
           model,

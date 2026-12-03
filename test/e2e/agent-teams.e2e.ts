@@ -146,7 +146,8 @@ describe.each([
               event.data.source.form === 'snapshot',
           )
           expect(JSON.stringify(initial)).toContain('Approval prompts are disabled in this session')
-          expect(JSON.stringify(initial)).toContain('Your own Agent tools use your normal permission request mechanism')
+          expect(JSON.stringify(initial)).toContain('Agent <name> sent a message:')
+          expect(JSON.stringify(initial)).toContain('For your own Agent tools, request permission as usual')
           expect(JSON.stringify(initial)).not.toContain('operations that require approval are rejected automatically')
         })
         const child = required(host.ctx.agents.get(member.id))
@@ -163,7 +164,7 @@ describe.each([
           expect(readFileSync(log, 'utf8')).not.toContain('member elicitation ')
         } else
           await page
-            .getByRole('button', { name: 'calculator · Pending request', exact: true })
+            .getByRole('button', { name: 'View request · calculator', exact: true })
             .waitFor({ timeout: 20_000 })
         const panel = await openNativeMembers(page)
         await panel.locator('[data-team-task]').getByText('Compute fixture', { exact: true }).waitFor()
@@ -172,7 +173,7 @@ describe.each([
         await page.keyboard.press('Escape')
         await panel.waitFor({ state: 'hidden' })
         if (profile !== 'codex') {
-          await page.getByRole('button', { name: 'calculator · Pending request', exact: true }).click()
+          await page.getByRole('button', { name: 'View request · calculator', exact: true }).click()
           await page.locator('[data-acp-team-approvals]').waitFor()
         }
         await sidebar.waitFor()

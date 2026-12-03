@@ -10,7 +10,13 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { performance } from 'node:perf_hooks'
 import { safeLiveDiagnostic } from './live-diagnostics.ts'
 import type { SafeLiveDiagnostic } from './live-diagnostics.ts'
-import { assertDevinModelRoute, assertDevinTeamModelRoutes, selectDevinTestModel } from './devin-test-model.ts'
+import {
+  assertDevinModelRoute,
+  assertDevinTeamModelRoutes,
+  configuredDevinTestModel,
+  DevinModelPreflightError,
+  verifyDevinTestModel,
+} from './devin-test-model.ts'
 import { createDevinLiveToolBudget, devinLiveWaitCondition, recordDevinLiveToolAttempt } from './devin-live-budget.ts'
 import { classifyDevinWaitResult } from './devin-live-wait.ts'
 import { settleDevinLiveResult } from './devin-live-result.ts'
@@ -34,6 +40,9 @@ import type {} from '@deepseek-ai/dsh-permission-presets'
 import type {} from '@deepseek-ai/dsh-settings'
 import { projectToolSchema } from '@deepseek-ai/dsh-tools'
 
+if (process.env.DEVIN_LIVE_ALLOW_USAGE !== '1')
+  throw new Error('Explicitly set DEVIN_LIVE_ALLOW_USAGE=1 for real Devin inference')
+const authorizedModel = configuredDevinTestModel()
 const executable = process.argv[2]
 if (typeof executable !== 'string' || executable.length === 0) throw new Error('LIVE_CONFIG_EXECUTABLE_REQUIRED')
 const existingAuth = process.env.DEVIN_LIVE_AUTH === 'existing'
@@ -482,7 +491,11 @@ try {
   await wait(() => ctx.llm.listProviders().some((p) => p.id === 'acp-devin'), 'provider registration')
   traceEvent('phase/completed', { phaseCode: 'PROVIDER_REGISTERED' })
   const models = await ctx.llm.listModels('acp-devin')
-  const model = selectDevinTestModel(models, process.env.DEVIN_TEST_MODEL)
+  const model = await verifyDevinTestModel(models, authorizedModel, ctx.subprocess, {
+    command: executable,
+    cwd: workspace,
+    env,
+  })
   traceEvent('provider/ready', { provider: 'acp-devin' })
   traceEvent('model/selected', { provider: 'acp-devin', model: safeModel(model.id) })
   currentStage = 'RUN_TEAMS'
@@ -934,6 +947,7 @@ try {
   for (const { handle } of leads) await handle.dispose()
   finalTestResult = 'pass'
 } catch (error) {
+  if (error instanceof DevinModelPreflightError) console.error(error.message)
   traceEvent('test/fail', {
     phaseCode: 'LIVE_TEST_FAILED',
     stageCode: currentStage,

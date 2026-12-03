@@ -8,7 +8,7 @@
 /// <reference types="node" />
 
 import type { SessionConfigOption } from '@agentclientprotocol/sdk'
-import { ACP_CONFIG_IDENTIFIER_MAX } from '../contract/config-options.ts'
+import { ACP_CONFIG_IDENTIFIER_MAX, acpSelectOption } from '../contract/config-options.ts'
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -24,8 +24,8 @@ export const ACP_SNAPSHOT_FIELD_MAX = 128 as const
 export const ACP_SNAPSHOT_MODE_DESCRIPTION_MAX = 1024 as const
 /** 快照单选项的可选值条数硬上限（超出截断）。 */
 export const ACP_SNAPSHOT_VALUES_LIMIT = 64 as const
-/** 快照整体序列化字节数硬上限（超出先丢尾部非 model 类选项，再剥 values 列表）。 */
-export const ACP_SNAPSHOT_TOTAL_BYTES = 16384 as const
+/** The stored JSON budget is measured in UTF-16 code units, including for existing non-ASCII snapshots. */
+export const ACP_SNAPSHOT_TOTAL_CODE_UNITS = 16_384 as const
 
 /**
  * 标准化后的单个 config option 快照条目：只含展示与 allowed-values
@@ -180,16 +180,15 @@ function snapshotContextUsageOf(
   return { used: usage.used, size: usage.size, cost: safeCost }
 }
 
-/** model 类选项判定（category 优先、约定 id 兜底——与 agent.ts modelOfConfigOptions 同口径）。 */
-function isModelSnapshotOption(option: AcpOptionsSnapshotOption): boolean {
+/** Preserve the historical storage priority when the Agent advertises no model selector. */
+function isLegacyModelSnapshotOption(option: AcpOptionsSnapshotOption): boolean {
   return option.category === 'model' || option.id === 'model'
 }
 
 /**
- * 活体权威快照 → 标准化有界快照（的唯一构造点）。未知 type 跳过；
- * 超 {@link ACP_SNAPSHOT_TOTAL_BYTES} 时先丢尾部非 model 类选项（model 类是
- * Current filter 参考交集的唯一消费者，保底），再剥剩余选项的 values 列表
- * （当前值保留——只读展示仍成立）。
+ * Project live controls into a bounded cold snapshot. Reserve the selector used by
+ * the live model picker across both limits, retaining its current value even if the
+ * selectable values no longer fit. Other controls retain their advertised order.
  */
 export function acpOptionsSnapshotOf(
   configOptions: readonly SessionConfigOption[] | undefined,
@@ -198,11 +197,16 @@ export function acpOptionsSnapshotOf(
   updatedAt: number,
   extras?: Pick<AcpOptionsSnapshotRecord, 'contextUsage' | 'modes'>,
 ): AcpOptionsSnapshotRecord {
+  const model = acpSelectOption(configOptions, 'model')
+  let reservedModel = model && snapshotOptionOf(model)
   const options: AcpOptionsSnapshotOption[] = []
   for (const option of configOptions ?? []) {
     if (options.length >= ACP_SNAPSHOT_OPTION_LIMIT) break
-    const narrowed = snapshotOptionOf(option)
+    const narrowed = option === model ? reservedModel : snapshotOptionOf(option)
     if (narrowed !== undefined) options.push(narrowed)
+  }
+  if (options.length === ACP_SNAPSHOT_OPTION_LIMIT && reservedModel && !options.includes(reservedModel)) {
+    options[options.length - 1] = reservedModel
   }
   const normalizedModes = snapshotModesOf(extras?.modes)
   const normalizedUsage = snapshotContextUsageOf(extras?.contextUsage)
@@ -221,10 +225,11 @@ export function acpOptionsSnapshotOf(
     ...(modes === undefined ? {} : { modes }),
   })
   let record = build(options, normalizedModes, normalizedUsage)
-  while (JSON.stringify(record).length > ACP_SNAPSHOT_TOTAL_BYTES) {
+  while (JSON.stringify(record).length > ACP_SNAPSHOT_TOTAL_CODE_UNITS) {
     const list = [...record.options]
-    // Drop non-model options first; the model option remains the primary control snapshot.
-    const dropIndex = list.reduce((found, candidate, index) => (isModelSnapshotOption(candidate) ? found : index), -1)
+    const dropIndex = list.findLastIndex((option) =>
+      reservedModel ? option !== reservedModel : !isLegacyModelSnapshotOption(option),
+    )
     if (dropIndex >= 0) {
       list.splice(dropIndex, 1)
       record = build(list, record.modes, record.contextUsage)
@@ -232,7 +237,10 @@ export function acpOptionsSnapshotOf(
     }
     const valueIndex = list.findLastIndex((option) => option.values !== null && option.values.length > 0)
     if (valueIndex >= 0) {
-      list[valueIndex] = { ...list[valueIndex]!, values: null }
+      const option = list[valueIndex]!
+      const currentOnly = { ...option, values: null }
+      if (option === reservedModel) reservedModel = currentOnly
+      list[valueIndex] = currentOnly
       record = build(list, record.modes, record.contextUsage)
       continue
     }

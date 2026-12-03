@@ -12,6 +12,14 @@ function read(path: string): string {
   return readFileSync(new URL(path, root), 'utf8')
 }
 
+function documentationLinks(path: string): string[] {
+  const contents = read(path)
+  return [
+    ...[...contents.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)].map((match) => match[1]!),
+    ...[...contents.matchAll(/<(?:img|a)\b[^>]*\b(?:src|href)="([^"]+)"/g)].map((match) => match[1]!),
+  ]
+}
+
 function packedPaths(): Set<string> {
   const cache = mkdtempSync(resolve(tmpdir(), 'dsh-acp-doc-pack-'))
   try {
@@ -84,12 +92,7 @@ describe('public documentation contract', () => {
 
   it('keeps every local README link resolvable', () => {
     for (const path of ['README.md', 'README.en.md']) {
-      const contents = read(path)
-      const links = [
-        ...[...contents.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)].map((match) => match[1]!),
-        ...[...contents.matchAll(/<(?:img|a)\b[^>]*\b(?:src|href)="([^"]+)"/g)].map((match) => match[1]!),
-      ]
-      for (const link of links) {
+      for (const link of documentationLinks(path)) {
         const githubBlob = link.match(
           /^https:\/\/github\.com\/zaimokuza-yoshiteru\/dsh-acp-adapter\/blob\/main\/([^?#]+)/,
         )
@@ -105,15 +108,11 @@ describe('public documentation contract', () => {
     }
   })
 
-  it('keeps every relative README link available in the published tarball', () => {
+  it('keeps relative links from every shipped guide available in the published tarball', () => {
     const packed = packedPaths()
-    for (const path of ['README.md', 'README.en.md']) {
-      const contents = read(path)
-      const links = [
-        ...[...contents.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)].map((match) => match[1]!),
-        ...[...contents.matchAll(/<(?:img|a)\b[^>]*\b(?:src|href)="([^"]+)"/g)].map((match) => match[1]!),
-      ]
-      for (const link of links) {
+    for (const path of packed) {
+      if (!path.endsWith('.md')) continue
+      for (const link of documentationLinks(path)) {
         if (/^(?:https?:|mailto:|#)/.test(link)) continue
         const target = link.split('#', 1)[0]!
         const relative = resolve(dirname(resolve(rootPath, path)), target)

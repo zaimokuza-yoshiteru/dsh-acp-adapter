@@ -21,7 +21,7 @@ import type { AcpRemoteLike, AcpTeamMemberView, AcpAgentSessionSnapshotView } fr
 import { agentSessionStream } from '../data/agent-session-stream.ts'
 import { AgentSessionMenu } from './AgentSessionMenu.ts'
 import { agentControlLabel, type AgentControlGroup } from './agent-session-controls.ts'
-import { normalizeAcpConfigOptionKey } from '../../contract/config-options.ts'
+import { acpSelectOption } from '../../contract/config-options.ts'
 import { applyTeamMode, teamModeChoices, teamSessionMenuGroups } from './team-mode-controls.ts'
 import { teamModeLabel } from '../../contract/session-modes.ts'
 import { TeamMemberModelControl } from './TeamMemberModelControl.ts'
@@ -512,12 +512,8 @@ function ModeGroup({
         const modeNotice = snapshot?.pendingModeId
           ? t('teamModePending', { mode: teamModeLabel({ ...snapshot, pendingModeId: null }, t('teamModeUnknown')) })
           : null
-        const reported = snapshot?.configOptions?.find(
-          (option) =>
-            normalizeAcpConfigOptionKey(option.id) === 'model' ||
-            normalizeAcpConfigOptionKey(option.category ?? '') === 'model',
-        )
-        const model = member.model ?? (reported?.type === 'select' ? reported.currentValue : null)
+        const reported = acpSelectOption(snapshot?.configOptions, 'model')
+        const model = member.model ?? (reported !== undefined ? reported.currentValue : null)
         return h(
           'article',
           { key: member.sessionId, className: css.member, 'data-acp-managed-member': member.name },

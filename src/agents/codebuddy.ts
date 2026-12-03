@@ -9,10 +9,13 @@ export function codebuddySessionOptions(
   runtime: AcpAgentId | undefined,
   profile?: Pick<AcpStubAgentConfig, 'command' | 'args' | 'runtime'>,
 ): { refreshSessionAfterCancelledPrompt?: (agentName: string | undefined) => boolean } {
-  if (runtime === 'codebuddy') return { refreshSessionAfterCancelledPrompt: () => true }
-  if (runtime !== undefined || !isAnonymousCodeBuddyLaunch(profile)) return {}
+  if (runtime !== undefined && runtime !== 'codebuddy') return {}
+  if (!profile && !runtime) return {}
   return {
-    refreshSessionAfterCancelledPrompt: (agentName) => agentName === undefined || isCodeBuddyPeer(agentName),
+    // Older explicitly configured wrappers may omit agentInfo. This fallback is specific to restoring
+    // after Stop; model switching and tool interpretation still require a verified launch or named peer.
+    refreshSessionAfterCancelledPrompt: (agentName) =>
+      (agentName === undefined && runtime === 'codebuddy') || isCodeBuddyConnection(profile, agentName),
   }
 }
 
@@ -42,11 +45,11 @@ export function codeBuddyDeferredInput(
 }
 
 export function isCodeBuddyConnection(
-  profile: Pick<AcpStubAgentConfig, 'command' | 'args' | 'runtime'>,
+  profile: Pick<AcpStubAgentConfig, 'command' | 'args' | 'runtime'> | undefined,
   agentName: string | undefined,
 ): boolean {
   return (
-    (profile.runtime === undefined || profile.runtime === 'codebuddy') &&
+    (profile?.runtime === undefined || profile.runtime === 'codebuddy') &&
     (agentName === undefined ? isAnonymousCodeBuddyLaunch(profile) : isCodeBuddyPeer(agentName))
   )
 }

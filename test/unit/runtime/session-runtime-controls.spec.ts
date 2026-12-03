@@ -1,9 +1,10 @@
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { createHmac } from 'node:crypto'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { prepareAcpPrompt, type SkillRoute } from '../../../src/domain/session/prompt-content.ts'
 import type { ModelContextSnapshot } from '../../../src/domain/session/model-context-snapshots.ts'
 import { AcpSessionRuntime } from '../../../src/runtime/session/session-runtime.ts'
+import { AcpClientConnection } from '../../../src/protocol/v1/connection.ts'
 import type { AcpMcpLease } from '../../../src/runtime/session/mcp-lease.ts'
 import { createLiveDiagnosticTrace } from '../../../src/contract/live-diagnostic-trace.ts'
 import type { LiveDiagnosticEvent, LiveDiagnosticTrace } from '../../../src/contract/live-diagnostic-trace.ts'
@@ -236,6 +237,38 @@ it.each(['config', 'mode'])('finishes an admitted %s write before dispatching a 
   const writing = kind === 'config' ? runtime.setConfigOption('mode', 'plan') : runtime.setMode('plan')
   const prompting = runtime.prompt([{ type: 'text', text: 'test' }], () => {})
   await expect(Promise.all([writing, prompting])).resolves.toMatchObject([undefined, { stopReason: 'end_turn' }])
+})
+
+it('keeps the sent mode reply and withdraws the queued option on the same connection', async () => {
+  const runtime = await fixture()
+  const requested = new AbortController()
+  const observed = Promise.withResolvers<void>()
+  const original = AcpClientConnection.prototype.setMode
+  const mode = vi.spyOn(AcpClientConnection.prototype, 'setMode').mockImplementationOnce(function (
+    this: AcpClientConnection,
+    ...args
+  ) {
+    const reply = original.apply(this, args)
+    observed.resolve()
+    return reply
+  })
+  const option = vi.spyOn(AcpClientConnection.prototype, 'setConfigOption')
+  try {
+    const sent = runtime.setMode('plan', undefined, requested.signal)
+    const queued = runtime.setConfigOption('mode', 'plan', undefined, requested.signal)
+    await observed.promise
+    requested.abort()
+    await expect(sent).resolves.toBeUndefined()
+    await expect(queued).rejects.toMatchObject({ name: 'AbortError' })
+    expect(option).not.toHaveBeenCalled()
+    expect(runtime.currentModeId).toBe('plan')
+    await expect(runtime.prompt([{ type: 'text', text: 'continue' }], () => {})).resolves.toMatchObject({
+      stopReason: 'end_turn',
+    })
+  } finally {
+    option.mockRestore()
+    mode.mockRestore()
+  }
 })
 
 it('does not restart a closed runtime when a prompt was waiting for a configuration write', async () => {

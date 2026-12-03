@@ -3,6 +3,15 @@ name: Real Devin integration
 on:
   workflow_dispatch:
     inputs:
+      model:
+        description: Exact Devin model ID from the account's current ACP catalog
+        type: string
+        required: true
+      cost:
+        description: 'Free, or the exact current cost_summary from devin models list --format json'
+        type: string
+        required: true
+        default: Free
       allow_model_usage:
         description: Authorize this run to use the configured Devin account and model quota
         type: boolean
@@ -53,14 +62,17 @@ jobs:
         if: runner.os == 'macOS'
         env:
           WINDSURF_API_KEY: ${{ secrets.DEVIN_CLI_TOKEN }}
-          DEVIN_TEST_MODEL: swe-2-high
+          DEVIN_LIVE_ALLOW_USAGE: '1'
+          DEVIN_TEST_MODEL: ${{ inputs.model }}
+          DEVIN_TEST_COST: ${{ inputs.cost }}
           DEVIN_LIVE_TRACE_DIR: ${{ runner.temp }}/devin-live-diagnostics
         run: node scripts/check-devin-live.ts "$DEVIN_TEST_EXE"
       - name: Authenticated native DSH Teams (ordinary Windows user)
         if: runner.os == 'Windows'
         env:
           WINDSURF_API_KEY: ${{ secrets.DEVIN_CLI_TOKEN }}
-          DEVIN_TEST_MODEL: swe-2-high
+          DEVIN_TEST_MODEL: ${{ inputs.model }}
+          DEVIN_TEST_COST: ${{ inputs.cost }}
           DEVIN_LIVE_TRACE_DIR: ${{ runner.temp }}\devin-live-diagnostics
         shell: pwsh
         run: ./scripts/run-windows-user-ci.ps1 -Live

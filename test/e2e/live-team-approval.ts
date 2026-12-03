@@ -78,7 +78,7 @@ export async function verifyLiveTeamApproval({
     await writeComposerDraft(page, page.locator('[data-composer-input]').first(), prompt)
     await page.getByRole('button', { name: 'Send message', exact: true }).click()
     const card = page.locator('[data-acp-team-approvals]')
-    const pendingButton = card.getByRole('button', { name: 'permission-review · Pending request', exact: true })
+    const pendingButton = card.getByRole('button', { name: 'View request · permission-review', exact: true })
     // A completed member with no request is a failed precondition, not a reason
     // to wait another two minutes for a card the native policy never produced.
     await expect
@@ -130,7 +130,8 @@ export async function verifyLiveTeamApproval({
           event.type === 'user/message' && 'form' in event.data.source && event.data.source.form === 'snapshot',
       )
       expect(JSON.stringify(firstPrompt)).toContain('Approval prompts are disabled in this session')
-      expect(JSON.stringify(firstPrompt)).toContain('Your own Agent tools use your normal permission request mechanism')
+      expect(JSON.stringify(firstPrompt)).toContain('Agent <name> sent a message:')
+      expect(JSON.stringify(firstPrompt)).toContain('For your own Agent tools, request permission as usual')
       expect(JSON.stringify(firstPrompt)).not.toContain('operations that require approval are rejected automatically')
     } finally {
       await handle.close()

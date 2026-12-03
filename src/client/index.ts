@@ -1,4 +1,5 @@
 import { ConversationNavigation } from './coordinator/conversation-navigation.ts'
+import { approvalDraftRevision, createApprovalPreview } from './coordinator/approval-preview.ts'
 /** Native browser integration for ACP sessions and activity. */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
@@ -79,11 +80,10 @@ import { ManagedAcpRouteCatalog } from './data/managed-routes.ts'
 import { createAcpPanelStore } from './data/stores/panel-store.ts'
 import type { AcpPanelStoreActions } from './data/stores/panel-store.ts'
 import { AcpSection } from './ui/AcpSection.ts'
-import {
-  AcpPermissionQuestion,
-  createAcpPermissionQuestionStore,
-  isAcpPermissionQuestion,
-} from './ui/acp-permission-question.ts'
+import { AcpPermissionQuestion, createAcpPermissionQuestionStore } from './ui/acp-permission-question.ts'
+import { isAcpPermissionQuestion } from './ui/permission-question-carrier.ts'
+import { nativeRequestAttribute, revealChildRequest } from './ui/reveal-child-request.ts'
+import { actionableChildRequest } from './ui/team-approval-actions.ts'
 import type { AcpSectionWire, AcpTranslate } from './ui/AcpSection.ts'
 import { ACP_SETTINGS_NS } from './data/logic.ts'
 import type { AcpSettings } from './data/logic.ts'
@@ -535,6 +535,11 @@ async function registerUi(ctx: ClientContext): Promise<void> {
     )
   })
   ctx.inject(['uiSession', 'uiSession.sessionStatus'], (approvalCtx) => {
+    const preview = createApprovalPreview(ctx.sidebarRight, (child) => {
+      const binding = sessions.binding(child)
+      return approvalDraftRevision(binding && ctx.get('conversation')?.input.for(binding.ctx).state.getSnapshot())
+    })
+    approvalCtx.effect(() => () => preview.dispose(), 'dsh-acp: approval preview')
     const actions: AcpTeamApprovalActions = {
       status: approvalCtx.uiSession.sessionStatus,
       isCurrent: (sessionId) => isConversationRetained(sessions, sessionId),
@@ -543,8 +548,24 @@ async function registerUi(ctx: ClientContext): Promise<void> {
         if (!result.ok) throw Object.assign(new Error(result.error.message), { code: result.error.code })
         return result.value
       },
-      async openMember(parent, child) {
-        if (!isConversationRetained(sessions, parent)) return
+      async openMember(parent, child, pending, button, signal) {
+        // The root can be docked beside another main Session. Navigation belongs to
+        // the clicked occurrence; replacing either it or the main Session cancels the lookup.
+        const main = ctx.sidebarRight.mounted.getSnapshot()
+        const navigation = AbortSignal.any([signal, preview.signal])
+        const occurrence = button.closest<HTMLElement>('[data-conversation-session]')
+        const sourceVisible = () =>
+          occurrence?.dataset.conversationSession === parent &&
+          button.isConnected &&
+          button.checkVisibility({ visibilityProperty: true, opacityProperty: true })
+        const active = () =>
+          main !== undefined &&
+          !navigation.aborted &&
+          ctx.sidebarRight.mounted.getSnapshot() === main &&
+          isConversationRetained(sessions, parent) &&
+          actions.status.getSnapshot().get(pending.sessionId)?.pendingInteraction === pending &&
+          actionableChildRequest(pending)
+        if (!active() || !sourceVisible()) return
         const children = await actions.loadChildren(parent)
         const current = children.find(
           (entry) =>
@@ -552,12 +573,16 @@ async function registerUi(ctx: ClientContext): Promise<void> {
             entry.parentSessionId === child.parentSessionId &&
             entry.mode === child.mode,
         )
-        if (!isConversationRetained(sessions, parent) || current === undefined) return
-        openSubagentAside(ctx.sidebarRight, {
+        if (!active() || !sourceVisible() || current === undefined) return
+        const address = {
           parentSessionId: current.parentSessionId as SessionId,
           childSessionId: current.sessionId as SessionId,
           mode: current.mode,
-        })
+        }
+        if (current.mode === 'continuable' && nativeRequestAttribute(pending.kind)) {
+          preview.open(parent, address, button)
+          await revealChildRequest(button.ownerDocument, pending, active, navigation)
+        } else openSubagentAside(ctx.sidebarRight, address)
       },
       resolveReason: (reason) => (reason === undefined ? undefined : ctx.locale.resolveText(reason)),
     }

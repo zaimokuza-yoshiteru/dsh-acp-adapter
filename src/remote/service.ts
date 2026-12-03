@@ -1,43 +1,12 @@
 /**
- * dshAcp Remote service。
- *
- * 登录遵循 external-login-only：用户只在 Agent 自带 CLI 中登录，面板仅展示
- * 探针状态和 loginHint。ACP 会话的控制面只通过 host-owned recovery/session-control 方法暴露；模型选择、
- * 权限和 elicitation 仍由 DSH 原生面或 host handler 处理。公开方法为 health、
- * backendOf、boundSessions、audit/activity timeline、recovery 和 agent session controls。
- * 所有调用都走宿主 typed Remote，不保留手写 HTTP 写旁路。
- *
- * 边界形态：
- * - `AcpRemoteService extends TypertRemoteService`（`super(ctx, 'dshAcp')`），方法
- *   以 `@Remote` 标注；strict descriptor/zod codec 由构建期
- *   `scripts/gen-typert.ts` 生成（lib/typert.host.{js,d.ts} +
- *   lib/typert.remote-client.{js,d.ts}），host 侧经 typert-loader 自动注册进
- *   `ctx.typert`，client 侧 `ctx.remote.$mount(contribution)` 挂载。
- * - wire 类型全部来自 src/contract/remote.ts 的收窄 contract（SDK v1 类型的
- *   `_meta: Record<string, unknown>` 过不了 strict boundary，且 client 本就只
- *   消费收窄字段）；SDK → contract 的显式映射在本文件（数据最小化：auth 的
- *   vars/env 键名、config option 的 `_meta` 不过线）。
- * - 会话身份只使用 JSON `sessionId: string` 参数；backend/recovery 由 Host 的
- *   binding、request header 与 recovery store 提供，不暴露 Agent 控制对象。
- * - 错误纪律：业务失败统一映射为 `dsh-acp/*` `RemoteError`，保留稳定的
- *   category 以及 ACP kind/correlationId；参数错误使用 Gateway 公共
- *   `gateway/bad-request`。Gateway 将 typed code/details 原样送到 Client，
- *   不再把可判别的 ACP 失败折叠为 `gateway/internal`。
- *
- * Subprocess seam（不变）：两个缺省实现（可执行预检 / `<command> --version`）
- * 全经宿主公共 seam `ctx.subprocess` 的解析产物（deps.subprocess 注入）——
- * 本模块不触碰 `node:child_process`。seam 缺席时缺省实现 fail closed：
- * executable=false、version=null。
- *
- * 本包 tsconfig 用 `types: []`（不含 node 全局类型）；本文件是 host 侧
- * 子进程模块，经下方 triple-slash reference 显式引入 @types/node
- * （src/protocol/v1/connection.ts 同款先例），不改动共享 tsconfig。
+ * Typed Remote boundary for the ACP client. Host-owned sessions and bindings determine
+ * access. Project SDK data into the public contracts before returning it to the client.
  * @module @zaimokuza/dsh-acp-adapter/remote/service
  */
 
 /// <reference types="node" />
 
-import os from 'node:os'
+import { queryExecutableVersion } from '../runtime/process/executable-version.ts'
 import type { AcpCreatedAgentSession } from '../contract/created-agent-session.ts'
 import { AccountUsageService } from './account/service.ts'
 import type { AcpHandoffCommand, AcpHandoffTarget, AcpHandoffView } from '../contract/handoff.ts'
@@ -69,9 +38,7 @@ import { deriveAcpAgentState } from '../domain/session/agent-state.ts'
 import { acpCapabilityMatrix } from '../domain/policy/capability-matrix.ts'
 import type { AcpSessionContinuityState } from '../runtime/session/continuity.ts'
 import { ACP_SUBPROCESS_UNAVAILABLE_MESSAGE } from '../runtime/process/subprocess.ts'
-import { waitWithin } from '../runtime/process/timeout.ts'
-import { stopSubprocess } from '../runtime/process/cleanup.ts'
-import type { AcpSubprocessHandle, SubprocessSeam, SubprocessSeamResolution } from '../runtime/process/subprocess.ts'
+import type { SubprocessSeamResolution } from '../runtime/process/subprocess.ts'
 import { AcpClientError } from '../protocol/v1/errors.ts'
 import { AcpNativeForkError } from '../domain/session/native-fork-error.ts'
 import { matchesDiagnosticView } from '../contract/diagnostics.ts'
@@ -106,9 +73,6 @@ import type {
   AcpOwnedRoutesView,
   AcpProjectedSubagentsView,
 } from '../contract/remote.ts'
-
-/** `<command> --version` 尽力而为的短超时（毫秒）。 */
-const DEFAULT_VERSION_PROBE_TIMEOUT_MS = 3_000
 
 type AcpRemoteErrorCode = `dsh-acp/${AcpErrorCategory}`
 
@@ -349,9 +313,9 @@ export interface AcpRemoteServiceDeps {
   /** Exact Host version this adapter is built for versus the running one; absent when they agree or cannot be read. */
   hostVersion?: () => AcpHostVersionMismatchView | undefined
   /** 可执行存在性检查；缺省 `seam.resolveExecutable`（seam 缺席时恒 false）。 */
-  checkExecutable?: (command: string) => Promise<boolean>
+  checkExecutable?: (command: string, searchEnv: Record<string, string>, signal: AbortSignal) => Promise<boolean>
   /** 版本查询；缺省经 seam 的 `<command> --version` 尽力而为（seam 缺席时恒 null）。 */
-  queryVersion?: (command: string) => Promise<string | null>
+  queryVersion?: (command: string, searchEnv: Record<string, string>, signal: AbortSignal) => Promise<string | null>
   /**
    * 加载期解析的 subprocess seam（host composition 注入）。
    * 仅驱动两个缺省实现：ok 时 checkExecutable=resolveExecutable 预检、
@@ -464,69 +428,6 @@ export interface AcpRemoteServiceDeps {
   imageInputAvailable?: boolean
 }
 
-// ---------- 缺省实现：executable / version（全经宿主 subprocess seam） ----------
-
-/**
- * `<command> --version` 尽力而为：首行 stdout（空则 stderr 首行），截 200 字符；
- * 超时（terminate 升级，SIGKILL 必杀，不留孤儿）/spawn 失败/无输出 → null。
- * env 不传：provider 的 scrub 底座（去 credential 形名 + DSH_*，PATH/代理穿透）
- * 已够版本探针用，比旧「全量继承 process.env」更安全。
- */
-async function acpQueryVersion(
-  seam: SubprocessSeam,
-  command: string,
-  timeoutMs: number = DEFAULT_VERSION_PROBE_TIMEOUT_MS,
-): Promise<string | null> {
-  let handle: AcpSubprocessHandle
-  try {
-    handle = seam.spawn({
-      argv: [command, '--version'],
-      cwd: os.tmpdir(),
-      // 超时后 terminate 的升级间隔：版本探针求快死，不铺 2s 的会话级礼貌窗口
-      graceMs: VERSION_PROBE_TERM_GRACE_MS,
-    })
-  } catch {
-    return null
-  }
-  const done = handle.done.catch((): null => null)
-  const { stdin, stdout, stderr } = handle
-  if (stdin === undefined || stdout === undefined || stderr === undefined) {
-    // pipe/pipe/pipe 由窄化适配器固定；缺场 = 实现违约，收回进程按失败处理
-    await stopSubprocess(handle, { eofGraceMs: 0, exitWaitMs: VERSION_PROBE_TERM_GRACE_MS * 2 })
-    return null
-  }
-  stdin.on('error', () => {})
-  let out = ''
-  let err = ''
-  stdout.setEncoding('utf8')
-  stdout.on('data', (chunk: string) => {
-    out += chunk
-  })
-  stderr.setEncoding('utf8')
-  stderr.on('data', (chunk: string) => {
-    err += chunk
-  })
-  try {
-    stdin.end()
-  } catch {
-    // 对端抢跑退出不阻塞读取
-  }
-  const outcome = await waitWithin(done, timeoutMs)
-  const gone = await stopSubprocess(handle, { eofGraceMs: 0, exitWaitMs: VERSION_PROBE_TERM_GRACE_MS * 2 })
-  return !gone || outcome === undefined || outcome === null ? null : (firstLine(out) ?? firstLine(err))
-}
-
-/** 版本探针 terminate 的 SIGTERM → SIGKILL 升级间隔（毫秒）：探针求快死，不用会话级的 2s。 */
-const VERSION_PROBE_TERM_GRACE_MS = 500
-
-function firstLine(text: string): string | null {
-  for (const raw of text.split('\n')) {
-    const line = raw.trim()
-    if (line !== '') return line.length > 200 ? line.slice(0, 200) : line
-  }
-  return null
-}
-
 // ---------- Remote service ----------
 
 interface ResolvedDeps {
@@ -542,8 +443,8 @@ interface ResolvedDeps {
   readonly registry: AcpHealthRegistryLike
   readonly hostCompatible: () => boolean
   readonly hostVersion: () => AcpHostVersionMismatchView | undefined
-  readonly checkExecutable: (command: string) => Promise<boolean>
-  readonly queryVersion: (command: string) => Promise<string | null>
+  readonly checkExecutable: NonNullable<AcpRemoteServiceDeps['checkExecutable']>
+  readonly queryVersion: NonNullable<AcpRemoteServiceDeps['queryVersion']>
   /** 缺省 null（host 未接线时视图如实不带活体会话连续性清单）。 */
   readonly listLiveSessions:
     (() => readonly { readonly sessionId: string; readonly continuity: AcpSessionContinuityState }[]) | null
@@ -564,26 +465,13 @@ interface ResolvedDeps {
   readonly localAiReview: boolean
 }
 
-/**
- * dshAcp namespace 的 Remote service（构造即注册 cordis service，gateway 经
- * strict descriptor 找到实例并调用）。当前公开面：health/backendOf/boundSessions、
- * audit/activity timeline、recoverySnapshot/retryOriginal/rebindRecoveryBlank、
- * agentSessionSnapshot/setAgentSessionOption。
- * - `health()`                    ← GET /dsh-acp/health（provider 行 + 顶层
- *   健康快照；**密钥边界** 只回显 command/args/loginHint，
- * env 永不在响应里——钉版见 test/integration/host/health.spec.ts；每行携带五态
- *   `state`，派生规则见 src/domain/session/agent-state.ts）
- * - `recoverySnapshot(sessionId)` ←：读取 sidecar 的恢复闩锁，不解析旧 Agent
- * - `retryOriginal(sessionId)` ←：恢复原 ACP binding，不重发中断 prompt
- *
- * 全部依赖注入（{@link AcpRemoteServiceDeps}）；测试直接 new 实例驱动方法，
- * 不再经过 HTTP req/res 假件。
- */
 export class AcpRemoteService extends TypertRemoteService {
   private readonly createdSessions: AcpRemoteServiceDeps['createdSessions']
   private readonly accounts: AccountUsageService
   private readonly resolved: ResolvedDeps
   private readonly recoveryOperations = new Set<string>()
+  private readonly healthLifetime = new AbortController()
+  private readonly versionQueries = new Set<Promise<string | null>>()
 
   constructor(ctx: Context, deps: AcpRemoteServiceDeps) {
     super(ctx, 'dshAcp')
@@ -597,6 +485,10 @@ export class AcpRemoteService extends TypertRemoteService {
       deps.registry.registeredProviderGenerations,
     )
     ctx.effect(() => () => this.accounts.close())
+    ctx.effect(() => async () => {
+      this.healthLifetime.abort()
+      await Promise.allSettled(this.versionQueries)
+    })
     this.resolved = {
       nativeForkScope: deps.nativeForkScope,
       handoff: deps.handoff,
@@ -614,15 +506,17 @@ export class AcpRemoteService extends TypertRemoteService {
         deps.checkExecutable ??
         (subprocess.ok
           ? // `command -v` 等价物：宿主 seam 的 PATH 解析（Windows 含 PATHEXT 语义），零 spawn 副作用
-            (command: string) =>
-              subprocess.seam.resolveExecutable(command).then(
+            (command, searchEnv, signal) =>
+              subprocess.seam.resolveExecutable(command, searchEnv, signal).then(
                 () => true,
                 () => false,
               )
           : () => Promise.resolve(false)),
       queryVersion:
         deps.queryVersion ??
-        (subprocess.ok ? (command: string) => acpQueryVersion(subprocess.seam, command) : () => Promise.resolve(null)),
+        (subprocess.ok
+          ? (command, searchEnv, signal) => queryExecutableVersion(subprocess.seam, command, searchEnv, signal)
+          : () => Promise.resolve(null)),
       listLiveSessions: deps.listLiveSessions ?? null,
       backendFacts: deps.backendFacts ?? null,
       bindingFacts: deps.bindingFacts ?? null,
@@ -1253,6 +1147,16 @@ export class AcpRemoteService extends TypertRemoteService {
     )
   }
 
+  private async readExecutableVersion(command: string, searchEnv: Record<string, string>, signal: AbortSignal) {
+    const query = this.resolved.queryVersion(command, searchEnv, signal)
+    this.versionQueries.add(query)
+    try {
+      return await query
+    } finally {
+      this.versionQueries.delete(query)
+    }
+  }
+
   /**
    * 全部 provider 的健康行（executable/version/probe 快照收窄透传 + 五态
    * `state`）+ 沙箱/指标/活体会话连续性事实。`request.recheck === true` 时重探：
@@ -1262,6 +1166,8 @@ export class AcpRemoteService extends TypertRemoteService {
    */
   @Remote
   async health(request?: AcpHealthRequest): Promise<AcpHealthView> {
+    const signal = this.healthLifetime.signal
+    signal.throwIfAborted()
     const allEntries = [...this.resolved.registry.agents().entries()].sort(([left], [right]) =>
       left.localeCompare(right),
     )
@@ -1314,12 +1220,13 @@ export class AcpRemoteService extends TypertRemoteService {
             state: deriveAcpAgentState(hostCompatible, undefined),
           }
         }
-        if (recheck && (targetAgentId === undefined || targetAgentId === id)) {
+        if (recheck) {
           const routeId = acpRouteId(id)
           // A saved configuration and the model picker share the same keyed discovery.
           // A manual re-check also retries a still-fresh authentication failure.
           if (!request?.afterSave) probeCache.invalidateProbe(routeId)
           await probeCache.listModels(routeId).catch(() => undefined)
+          signal.throwIfAborted()
         }
         const snapshot = probeCache.probeSnapshot(acpRouteId(id))
         // Health is a last-explicit-check view, not the model catalogue's
@@ -1330,18 +1237,21 @@ export class AcpRemoteService extends TypertRemoteService {
         // side-effect free, while `--version` is a subprocess and therefore
         // belongs exclusively to an explicit recheck. Never make a panel
         // mount spawn an ACP process (or a version helper).
-        const executable = await this.resolved.checkExecutable(config.command)
-        const cachedAgentVersion =
-          matchingSnapshot?.result.kind === 'ok' && matchingSnapshot.result.agentInfo?.version !== undefined
-            ? matchingSnapshot.result.agentInfo.version
-            : null
-        const version = recheck && executable ? await this.resolved.queryVersion(config.command) : cachedAgentVersion
+        const searchEnv = Object.fromEntries(
+          Object.entries(config.env).filter(([name]) => /^(?:PATH|PATHEXT)$/i.test(name)),
+        )
+        const executable = await this.resolved.checkExecutable(config.command, searchEnv, signal)
+        signal.throwIfAborted()
+        const result = matchingSnapshot?.result
+        const cachedAgentVersion = result?.kind === 'ok' ? result.agentInfo?.version?.trim() || null : null
+        const version =
+          cachedAgentVersion ??
+          (recheck && executable ? await this.readExecutableVersion(config.command, searchEnv, signal) : null)
         // Readiness is the last explicit outcome for this exact configuration.
         // Runtime consumers independently re-probe after their bounded TTL.
         // 版本参考共用同一绑定事实：runtime 绑定 → catalogIdOf → 快照
         // version；普通 profile 按 agent id 直查。
         const referenceVersion = registryVersionOf(catalogIdOf(id, config))
-        const result = matchingSnapshot?.result
         const candidate = approvalReviewAgent(id, config)
         const reviewStatus =
           candidate && this.resolved.localAiReview && hostCompatible && executable && result?.kind === 'ok'
@@ -1374,6 +1284,7 @@ export class AcpRemoteService extends TypertRemoteService {
         }
       }),
     )
+    signal.throwIfAborted()
     if (recheck) this.resolved.registry.modelsChanged?.(entries.map(([id]) => id))
     const liveSessions: AcpLiveSessionContinuity[] | null =
       this.resolved.listLiveSessions === null

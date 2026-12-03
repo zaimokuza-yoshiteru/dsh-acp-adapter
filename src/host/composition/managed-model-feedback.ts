@@ -1,7 +1,7 @@
 import type * as acp from '@agentclientprotocol/sdk'
 import { LlmError } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import { openCodeInlineModelFacts } from '../../agents/opencode.ts'
+import { isOpenCodePeer, openCodeInlineModelFacts } from '../../agents/opencode.ts'
 import type { AcpContextUsageView } from '../../contract/remote.ts'
 import type { AcpStubAgentConfig } from '../../domain/session/agent-config.ts'
 import { acpLaunchFingerprint, acpLaunchFingerprintsCompatible } from '../../domain/session/launch-fingerprint.ts'
@@ -110,7 +110,7 @@ export async function clearManagedModelDeliveryFailure(
 
 function inlineModels(binding: AcpBindingData, profile: AcpStubAgentConfig | undefined, models: ReadonlySet<string>) {
   const raw = profile?.env.OPENCODE_CONFIG_CONTENT
-  if (binding.agent.name !== 'OpenCode' || !raw || raw.length > 1_048_576) return undefined
+  if (!isOpenCodePeer(binding.agent.name) || !raw || raw.length > 1_048_576) return undefined
   if (
     !profile ||
     !acpLaunchFingerprintsCompatible(

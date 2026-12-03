@@ -15,6 +15,7 @@ import { launchAdapterWorld, root } from './scaffold.ts'
 import { launchBrowser, newEnglishPage } from './browser.ts'
 import { required } from './required.ts'
 import { acpPermissionAudit } from './acp-permission-audit.ts'
+import { dockSessionBeside, openSessionPanel } from './session-panel.ts'
 
 const before = process.env.DSH_E2E_PARENT_APPROVAL_BASELINE === '1'
 const directory =
@@ -231,6 +232,7 @@ async function fixture(parentKind: 'native' | 'acp' = 'native', locale: 'en' | '
     return {
       ...host,
       parent,
+      browser,
       page,
       url,
       card,
@@ -676,6 +678,201 @@ it.each([
       expect(world.errors).toEqual([])
     } finally {
       await finish(world, key)
+    }
+  },
+  90_000,
+)
+
+it('tracks ordinary child approvals on the native parent through withdrawal and opens the original request without answering', async () => {
+  const world = await fixture('native', 'zh')
+  const { page } = world
+  const panel = page.locator('[data-acp-child-approvals]')
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    const notes = await world.spawn('binary-notes')
+    const summary = await world.spawn('binary-summary')
+    await panel.getByText('2 项待审批', { exact: true }).waitFor()
+    const noteFacts = panel.locator('[data-team-approval-reason]').filter({ hasText: 'binary-notes' })
+    const noteText = await noteFacts.innerText()
+    expect(noteText).toContain('write parent-permission-binary-notes.jsonl')
+    expect(noteText).not.toMatch(/"(?:rawInput|locations|command|cwd|path)"\s*:|本次允许:\s*Allow/)
+    expect(await page.locator('[data-sidebar-chat]:visible').count()).toBe(0)
+    await world.save('parent-expanded-zh')
+    await panel.getByRole('button', { name: '收起', exact: true }).click()
+    await panel.getByRole('button', { name: '展开', exact: true }).waitFor()
+    expect(await panel.getByRole('button', { name: '全部允许', exact: true }).count()).toBe(0)
+    await world.save('parent-collapsed-zh')
+
+    notes.child.cancel({ kind: 'user' })
+    await notes.activation.result
+    await panel.getByText('1 项待审批', { exact: true }).waitFor()
+    const open = panel.getByRole('button', { name: /^查看请求 · / })
+    await open.waitFor()
+    await world.save('parent-withdrawn-zh')
+    const beforeNavigation = acpPermissionAudit(world, 'decided').map((entry) => entry.data.requestId)
+    await open.focus()
+    await page.keyboard.press('Enter')
+    const original = page.locator('[data-sidebar-chat]:visible [data-approval-key]')
+    await expect
+      .poll(() => original.evaluateAll((nodes) => nodes.some((node) => node === document.activeElement)))
+      .toBe(true)
+    const originalText = await original.innerText()
+    expect(originalText).toContain('write parent-permission-binary-summary.jsonl')
+    expect(originalText).not.toMatch(/"(?:rawInput|locations|command|cwd|path)"\s*:|本次允许:\s*Allow/)
+    expect(originalText).toMatch(/\n工作目录[:：]/)
+    expect(world.effects('binary-summary')).toEqual([])
+    expect(acpPermissionAudit(world, 'decided').map((entry) => entry.data.requestId)).toEqual(beforeNavigation)
+    expect(page.url()).toBe(world.url)
+    await world.save('parent-original-card-zh')
+    await original.getByRole('button', { name: '拒绝', exact: true }).click()
+    await summary.activation.result
+    await expect.poll(() => panel.count()).toBe(0)
+    expect(world.effects('binary-summary')).toEqual([])
+  } finally {
+    await world.close()
+  }
+}, 90_000)
+
+it.skipIf(before)(
+  'withdraws a child approval in two owner windows and refocuses the live request from a docked parent after reconnect',
+  async () => {
+    const world = await fixture()
+    const observer = await newEnglishPage(world.browser)
+    try {
+      observer.setDefaultTimeout(15_000)
+      let generation = 0
+      const arrivals: { generation: number; child: string; event: string }[] = []
+      let disconnect: (() => Promise<void>) | undefined
+      // Forward every real frame. Drop only this owner's physical Gateway connection once.
+      await observer.routeWebSocket(/\/api\/remote\.mux(?:\?|$)/, (client) => {
+        const server = client.connectToServer()
+        const current = ++generation
+        server.onMessage((message) => {
+          client.send(message)
+          if (typeof message !== 'string') return
+          const frame = JSON.parse(message)
+          const event = frame.value
+          if (frame.type === 'item' && event?.type === 'waterfall' && event.event === 'approval/request')
+            arrivals.push({ generation: current, child: event.agentId, event: event.eventId })
+        })
+        disconnect = async () => {
+          await Promise.all([client.close({ code: 1000 }), server.close({ code: 1000 })])
+        }
+      })
+      await observer.goto(world.authenticatedUrl)
+      await observer.locator(`[data-row-key="session:${world.parent.id}"]`).click()
+      await observer.locator(`[data-conversation-session="${world.parent.id}"]:visible`).waitFor()
+      await observer.getByRole('button', { name: 'New session', exact: true }).last().click()
+      const main = observer.locator('[data-conversation-session]:visible').first()
+      await expect.poll(() => main.getAttribute('data-conversation-session')).not.toBe(world.parent.id)
+      const mainId = required(await main.getAttribute('data-conversation-session'))
+      const parentPane = await dockSessionBeside(observer, world.parent.id)
+      const cards = [
+        world.page.locator(`[data-conversation-session="${world.parent.id}"] [data-acp-child-approvals]`),
+        parentPane.locator('[data-acp-child-approvals]'),
+      ]
+      const previous = await world.spawn('binary-old')
+      const stale = await Promise.all(
+        cards.map(async (card) => {
+          const allow = card.getByRole('button', { name: 'Allow once', exact: true })
+          await allow.waitFor()
+          return required(await allow.elementHandle())
+        }),
+      )
+      // The regular member-catalog action belongs to the user. Visiting its
+      // approval and subsequently looking at a new one must preserve that tab.
+      const catalog = await openSessionPanel(world.page)
+      const memberRow = catalog.getByRole('treeitem', { name: /^Permission worker binary-old\b/ })
+      await memberRow.getByRole('button', { name: /sidebar/i }).click()
+      const manualTitle = world.page
+        .getByRole('tab')
+        .filter({ has: world.page.getByText('Permission worker binary-old', { exact: true }) })
+      await manualTitle.waitFor()
+      const manualTabId = required(await manualTitle.getAttribute('data-dockkit-tab'))
+      const oldOriginal = world.page.locator(
+        `[data-sidebar-chat] [data-conversation-session="${previous.child.id}"] [data-approval-key]`,
+      )
+      await cards[0]!.getByRole('button', { name: /^View request · / }).click()
+      await expect.poll(() => oldOriginal.evaluate((node) => node === document.activeElement)).toBe(true)
+      expect(acpPermissionAudit(world, 'decided')).toHaveLength(0)
+      previous.child.cancel({ kind: 'user' })
+      await previous.activation.result
+      for (const card of cards) await card.waitFor({ state: 'detached' })
+
+      const next = await world.spawn('binary-next')
+      for (const card of cards) await card.getByText('1 approval', { exact: true }).waitFor()
+      // Retained DOM handles refer to the withdrawn buttons, even though both windows
+      // now have a new Allow once in the same place.
+      for (const button of stale) {
+        expect(await button.evaluate((node) => node.isConnected)).toBe(false)
+        await button.evaluate((node) => (node as HTMLButtonElement).click())
+        await button.dispose()
+      }
+      const decided = () => acpPermissionAudit(world, 'decided')
+      expect(decided()).toMatchObject([{ sessionId: previous.child.id, data: { outcome: 'cancelled' } }])
+      await cards[0]!.getByRole('button', { name: /^View request · / }).click()
+      const nextOriginal = world.page.locator(
+        `[data-sidebar-chat] [data-conversation-session="${next.child.id}"] [data-approval-key]`,
+      )
+      await expect.poll(() => nextOriginal.evaluate((node) => node === document.activeElement)).toBe(true)
+      expect(await manualTitle.getAttribute('data-dockkit-tab')).toBe(manualTabId)
+      expect(await observer.locator(`[data-sidebar-chat] [data-conversation-session="${next.child.id}"]`).count()).toBe(
+        0,
+      )
+      expect(decided()).toHaveLength(1)
+      await world.save('parent-user-tab-with-approval-preview')
+      const sideCard = cards[1]!
+      await sideCard.getByRole('button', { name: 'Collapse', exact: true }).click()
+      const expand = sideCard.getByRole('button', { name: 'Expand', exact: true })
+      await expand.waitFor()
+      const oldGeneration = generation
+      const originalEvent = required(arrivals.find((entry) => entry.child === next.child.id)).event
+      await required(disconnect)()
+      await expect
+        .poll(
+          () =>
+            arrivals.some(
+              (entry) =>
+                entry.generation > oldGeneration && entry.child === next.child.id && entry.event === originalEvent,
+            ),
+          { timeout: 20_000 },
+        )
+        .toBe(true)
+      await expand.waitFor()
+      expect(acpPermissionAudit(world, 'asked')).toHaveLength(2)
+      expect(decided()).toHaveLength(1)
+      const visit = sideCard.getByRole('button').filter({ hasText: /^View request$/ })
+      await visit.focus()
+      await observer.keyboard.press('Enter')
+      const original = observer.locator(
+        `[data-sidebar-chat] [data-conversation-session="${next.child.id}"] [data-approval-key]:visible`,
+      )
+      await expect
+        .poll(() => original.evaluateAll((nodes) => nodes.some((node) => node === document.activeElement)))
+        .toBe(true)
+      expect(await main.getAttribute('data-conversation-session')).toBe(mainId)
+      expect(await parentPane.isVisible()).toBe(true)
+      expect(await original.innerText()).toContain('binary-next')
+      expect(decided()).toHaveLength(1)
+      await observer
+        .getByRole('button', { name: /^(Disconnected|Reconnecting), reconnect now$/ })
+        .waitFor({ state: 'hidden' })
+      await observer.getByRole('status', { name: 'Connected', exact: true }).waitFor({ state: 'hidden' })
+      await observer.screenshot({ path: join(directory, 'parent-two-windows-reconnected.png'), animations: 'disabled' })
+      await original.getByRole('button', { name: 'Reject', exact: true }).click()
+      await next.activation.result
+      for (const card of cards) await card.waitFor({ state: 'detached' })
+      const asked = acpPermissionAudit(world, 'asked')
+      expect(asked).toHaveLength(2)
+      expect(decided()).toMatchObject([
+        { sessionId: previous.child.id, data: { requestId: asked[0]!.data.requestId, outcome: 'cancelled' } },
+        { sessionId: next.child.id, data: { requestId: asked[1]!.data.requestId, optionId: 'reject_once' } },
+      ])
+      expect(world.effects('binary-old')).toEqual([])
+      expect(world.effects('binary-next')).toEqual([])
+    } finally {
+      await observer.close()
+      await world.close()
     }
   },
   90_000,

@@ -8,7 +8,7 @@
 /// <reference types="node" />
 
 import type * as acp from '@agentclientprotocol/sdk'
-import { isOpenCodeChildPermission } from '../../agents/opencode.ts'
+import { isOpenCodeChildPermission, isOpenCodePeer } from '../../agents/opencode.ts'
 import { AcpClientConnection, supportsFork } from '../../protocol/v1/connection.ts'
 import type { AcpConnectionSpec, AcpSpawnPlanView } from '../process/types.ts'
 import type { SubprocessSeam } from '../process/subprocess.ts'
@@ -1338,14 +1338,20 @@ export class AcpSessionRuntime {
     }
   }
 
-  /** Set one ACP option for this runtime's session; writes are serialized and never cross sessions. */
-  async setConfigOption(configId: string, value: string | boolean, signal?: AbortSignal): Promise<void> {
+  /** A caller can withdraw a queued change while leaving an already dispatched reply with the session owner. */
+  async setConfigOption(
+    configId: string,
+    value: string | boolean,
+    signal?: AbortSignal,
+    beforeDispatchSignal?: AbortSignal,
+  ): Promise<void> {
     if (this.agentTurnFailure !== undefined) throw this.agentTurnFailure.view.error
     if (this.promptClaimed) throw new Error('ACP_CONFIG_CHANGE_DURING_PROMPT')
     const connection = this.connection
     const sessionId = this.sessionId
     if (connection === undefined || sessionId === undefined) throw new Error('ACP session is not started')
     const run = this.configWrite.then(async () => {
+      beforeDispatchSignal?.throwIfAborted()
       signal?.throwIfAborted()
       if (connection !== this.connection || sessionId !== this.sessionId)
         throw new Error('ACP configuration connection changed')
@@ -1364,13 +1370,14 @@ export class AcpSessionRuntime {
   }
 
   /** Set a legacy ACP mode for this runtime's session. */
-  async setMode(modeId: string, signal?: AbortSignal): Promise<void> {
+  async setMode(modeId: string, signal?: AbortSignal, beforeDispatchSignal?: AbortSignal): Promise<void> {
     if (this.agentTurnFailure !== undefined) throw this.agentTurnFailure.view.error
     if (this.promptClaimed) throw new Error('ACP_CONFIG_CHANGE_DURING_PROMPT')
     const connection = this.connection
     const sessionId = this.sessionId
     if (connection === undefined || sessionId === undefined) throw new Error('ACP session is not started')
     const run = this.configWrite.then(async () => {
+      beforeDispatchSignal?.throwIfAborted()
       signal?.throwIfAborted()
       if (connection !== this.connection || sessionId !== this.sessionId)
         throw new Error('ACP configuration connection changed')
@@ -2398,7 +2405,7 @@ export class AcpSessionRuntime {
             this.activeReview?.reviewInput?.() !== input
           )
             return false
-          if (this.connection?.agentInfo?.name === 'OpenCode' && sessionModel !== input.model?.()) return false
+          if (isOpenCodePeer(this.connection?.agentInfo?.name) && sessionModel !== input.model?.()) return false
           const latest = snapshots?.get(request.toolCall.toolCallId)
           return latest !== undefined && this.reviewedOperations.get(latest) === request.toolCall
         },

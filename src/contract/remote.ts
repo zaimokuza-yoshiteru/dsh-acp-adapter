@@ -594,6 +594,8 @@ export interface AcpApprovalChildView {
   readonly parentSessionId: string
   readonly name: string
   readonly mode: 'continuable' | 'one-shot'
+  /** Optional display identity for the one live binary ACP approval. Never authorizes an answer. */
+  readonly pendingApproval?: { readonly requestId: string; readonly toolCallId: string }
   /** Direct-child to descendant path; never includes unrelated or inherited history. */
   readonly path: readonly { readonly sessionId: string; readonly name: string }[]
 }

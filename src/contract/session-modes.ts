@@ -1,14 +1,9 @@
 import type { AcpAgentSessionSnapshotView, AcpAgentSessionOptionWrite } from './remote.ts'
-import { normalizeAcpConfigOptionKey } from './config-options.ts'
+import { acpSelectOption } from './config-options.ts'
 
 export function teamModeChoices(snapshot: AcpAgentSessionSnapshotView) {
-  const option = snapshot.configOptions?.find(
-    (option) =>
-      normalizeAcpConfigOptionKey(option.id) === 'mode' ||
-      normalizeAcpConfigOptionKey(option.category ?? '') === 'mode',
-  )
+  const option = acpSelectOption(snapshot.configOptions, 'mode')
   if (option !== undefined) {
-    if (option.type !== 'select') return []
     return option.options
       .flatMap((entry) => ('options' in entry ? entry.options : [entry]))
       .map((value) => ({
@@ -36,11 +31,7 @@ export function teamModeLabel(snapshot: AcpAgentSessionSnapshotView, fallback: s
       ? undefined
       : choices.find((choice) => choice.id === snapshot.pendingModeId)) ?? choices.find((choice) => choice.current)
   if (selected !== undefined) return selected.name
-  const modeOption = snapshot.configOptions?.find(
-    (option) =>
-      normalizeAcpConfigOptionKey(option.id) === 'mode' ||
-      normalizeAcpConfigOptionKey(option.category ?? '') === 'mode',
-  )
-  if (modeOption?.type === 'select' && modeOption.currentValue !== '') return modeOption.currentValue
+  const modeOption = acpSelectOption(snapshot.configOptions, 'mode')
+  if (modeOption !== undefined && modeOption.currentValue !== '') return modeOption.currentValue
   return snapshot.currentModeId ?? fallback
 }

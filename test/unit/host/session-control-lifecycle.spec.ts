@@ -178,6 +178,36 @@ describe('session control owner lifecycle', () => {
     },
   )
 
+  it('retains a pending member mode after changing an unrelated vendor control also named mode', async () => {
+    const f = await fixture()
+    const id = 'controls' as never
+    const option = {
+      type: 'select' as const,
+      id: 'mode',
+      category: 'display',
+      name: 'Theme',
+      currentValue: 'dark',
+      options: [{ value: 'light', name: 'Light' }],
+    }
+    vi.spyOn(f.runtime, 'configOptions', 'get').mockImplementation(() => [option])
+    f.set.mockImplementation(async () => {
+      option.currentValue = 'light'
+    })
+    try {
+      const bound = await f.sidecar.readLatestBinding(id)
+      if (bound?.status !== 'ok') throw new Error('Expected a live fixture binding')
+      const pending = { bindingKey: modeIntentBindingKey(bound.binding), modeId: 'plan' }
+      await f.sidecar.writeModeIntent(id, pending)
+      await f.adapter.setAgentSessionOption(id, { kind: 'config', id: 'mode', value: 'light' })
+      expect((await f.sidecar.readOptionSnapshot(id))?.options).toContainEqual(
+        expect.objectContaining({ id: 'mode', value: 'light' }),
+      )
+      expect(await f.sidecar.readModeIntent(id)).toEqual(pending)
+    } finally {
+      await f.cleanup()
+    }
+  })
+
   it('keeps a pending member mode until the replacement choice is confirmed', async () => {
     const f = await fixture()
     const id = 'controls' as never
@@ -330,6 +360,35 @@ describe('session control owner lifecycle', () => {
       expect(f.runtime.setMode).not.toHaveBeenCalled()
     } finally {
       readFinish.resolve()
+      await f.cleanup()
+    }
+  })
+
+  it.each([
+    { kind: 'config' as const, id: 'auto_compact', value: true },
+    { kind: 'mode' as const, id: 'plan' },
+  ])('does not dispatch a withdrawn $kind setting after the preceding change finishes', async (choice) => {
+    const f = await fixture()
+    try {
+      const accepted = new AbortController()
+      const first = f.adapter.setAgentSessionOption(
+        'controls',
+        { kind: 'config', id: 'auto_compact', value: false },
+        undefined,
+        accepted.signal,
+      )
+      await f.entered.promise
+      const withdrawn = new AbortController()
+      const queued = f.adapter.setAgentSessionOption('controls', choice, undefined, withdrawn.signal)
+      accepted.abort()
+      withdrawn.abort()
+      f.finish.resolve()
+      await expect(queued).rejects.toMatchObject({ name: 'AbortError' })
+      await expect(first).resolves.toMatchObject({ configOptions: [{ currentValue: false }] })
+      expect(f.set).toHaveBeenCalledExactlyOnceWith('auto_compact', false, undefined, accepted.signal)
+      expect(f.runtime.setMode).not.toHaveBeenCalled()
+      expect((await f.sidecar.readOptionSnapshot('controls' as never))?.options[0]?.value).toBe(false)
+    } finally {
       await f.cleanup()
     }
   })

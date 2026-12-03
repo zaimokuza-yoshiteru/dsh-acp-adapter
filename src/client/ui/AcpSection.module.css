@@ -64,6 +64,11 @@
   line-height: 18px;
   color: var(--dsw-alias-state-error-primary);
 }
+.setup {
+  padding-inline-start: 1.5em;
+  list-style: decimal;
+}
+.setup,
 .hint {
   margin: 0;
   overflow-wrap: anywhere;

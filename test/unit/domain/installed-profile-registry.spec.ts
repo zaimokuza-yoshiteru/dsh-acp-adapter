@@ -717,10 +717,21 @@ describe('installInstalledProfileRegistry：注册/替换调用序列', () => {
     }))
     expect(result.contexts[0]).toEqual({
       name: 'dsh-acp:delegation',
-      text: expect.stringContaining('wait for the host decision before proceeding'),
+      text: expect.stringContaining('Agent <name> sent a message:'),
     })
     expect(result.contexts.slice(1, 3)).toEqual(original.contexts.slice(1))
     expect(result.contexts[3]).toMatchObject({ text: expect.stringContaining('applies only to DSH tools') })
+    for (const entry of original.contexts.slice(0, 2)) {
+      const onlyOne = await assemble('acp-devin', async () => ({
+        ...original,
+        contexts: [entry],
+        variables: { provider: 'acp-devin' },
+      }))
+      expect(onlyOne.contexts.filter(({ name }) => name === 'dsh-acp:tool-policy-scope')).toHaveLength(1)
+      expect(onlyOne.contexts.some(({ name }) => name === 'dsh-acp:delegation')).toBe(
+        entry.name === 'subagent:delegation',
+      )
+    }
     expect(original.contexts[0]!.text).toBe('native fixed delegation')
     expect(result.sections).toBe(original.sections)
     const suppressed = { ...original, variables: { provider: 'acp-devin' }, contexts: [] }

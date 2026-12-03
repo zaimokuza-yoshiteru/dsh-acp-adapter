@@ -11,6 +11,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { handoffWorkspaces } from '../../src/host/handoff/destination.ts'
 import { dockSessionBeside } from './session-panel.ts'
 import type { Page } from 'playwright'
+import { CREATOR_PLAN, type CreatorRecord } from '../mock-agent/creator-turn.ts'
 
 class HandoffSource extends LlmAdapter {
   summaries = 0
@@ -54,7 +55,13 @@ async function prepare(host: AdapterWorld, page: Page, scenario: string, browser
         name: 'Handoff target',
         command: process.execPath,
         args: [join(root, 'test/mock-agent/mock-agent.ts')],
-        env: { HOME: host.workspaceCwd, MOCK_PROFILE: 'codex', MOCK_SCENARIO: 'regression', MOCK_LOG: log },
+        env: {
+          HOME: host.workspaceCwd,
+          MOCK_PROFILE: 'codex',
+          MOCK_SCENARIO: 'regression',
+          MOCK_LOG: log,
+          ...(scenario === 'history' && { MOCK_CREATOR_RESULTS: join(host.workspaceCwd, 'history-reads.jsonl') }),
+        },
       },
     },
   })
@@ -99,8 +106,8 @@ async function prepare(host: AdapterWorld, page: Page, scenario: string, browser
     required(host.ctx.settings.describe({ redactSecrets: true }).find((entry) => entry.ns === 'agent-default-model'))
   const source = page.locator(`[data-conversation-session="${sourceId}"]:visible`)
   const active = page.locator('[data-conversation-session]:visible').first()
-  const dialog = page.getByRole('dialog', { name: 'Changing Agents requires an independent session', exact: true })
-  const blank = dialog.getByRole('button', { name: 'Start a blank session', exact: true })
+  const dialog = page.getByRole('dialog', { name: /^Switch to .*Mock Model B$/ })
+  const blank = dialog.getByRole('button', { name: 'Start blank', exact: true })
   const handoff = dialog.getByRole('button', { name: 'Hand off session', exact: true })
   const editor = page.locator('[data-acp-handoff-editor]')
   const documentField = editor.getByRole('textbox', { name: 'Handoff document', exact: true })
@@ -110,12 +117,21 @@ async function prepare(host: AdapterWorld, page: Page, scenario: string, browser
     await page.getByRole('menuitem', { name: /^Model/ }).click()
     await page.getByRole('menuitemradio', { name: 'Mock Model B', exact: true }).click()
     await blank.waitFor()
-    // The native picker saves its provisional default asynchronously. Wait for both
-    // that save and the restoration, so an early read of the old default cannot pass.
+    // The native picker and its compensation each save the profile and reconcile the Loader.
+    // A read between those two writes can still see either the initial or provisional default.
     await expect
-      .poll(() => defaultSettings().revision, { message: 'native model picker save and restoration' })
-      .toBeGreaterThanOrEqual(revision + 2)
-    expectOriginalDefault('after choosing the target in the source model menu')
+      .poll(
+        () => {
+          const saved = defaultSettings()
+          return {
+            bothWritesObserved: saved.revision >= revision + 2,
+            saved: saved.user,
+            active: host.ctx.agentDefaultModel.currentSelection(),
+          }
+        },
+        { timeout: 10_000, message: 'native model picker save and restoration' },
+      )
+      .toEqual({ bothWritesObserved: true, saved: originalDefault, active: originalDefault })
   }
   const expectOriginalDefault = (checkpoint: string) => {
     expect(defaultSettings().user, checkpoint).toEqual(originalDefault)
@@ -340,6 +356,7 @@ it('grants history access only after the handoff is explicitly sent', async () =
     'history',
     async ({
       host,
+      page,
       sourceId,
       choose,
       preview,
@@ -365,6 +382,28 @@ it('grants history access only after the handoff is explicitly sent', async () =
       expect(targetPrompts()[0]).not.toContain('My unsent source draft')
       expect(await hasHistoryTool(grantedId)).toBe(true)
       expectOriginalDefault('after delivering the handoff with history access')
+      const name = 'read_handoff_history'
+      const calls = [
+        { name, arguments: { query: 'source_only', role: 'user' } },
+        // The handoff summary was produced after the source cut, and an unsent draft is never a turn.
+        { name, arguments: { query: 'source_only', role: 'assistant' } },
+        { name, arguments: { query: 'unsent source draft' } },
+      ]
+      const plan = { label: 'history-search', fixtureAvailable: false, requiredTools: [name], calls }
+      const settled = host.whenTurnSettled()
+      await writeComposerDraft(page, active.locator('[data-composer-input]'), CREATOR_PLAN + JSON.stringify(plan))
+      await active.getByRole('button', { name: 'Send message', exact: true }).click()
+      expect(await settled).toBe(grantedId)
+      const reads: CreatorRecord[] = readFileSync(join(host.workspaceCwd, 'history-reads.jsonl'), 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line))
+      expect(reads.filter((row) => row.kind === 'failure')).toEqual([])
+      expect(reads.filter((row) => row.kind === 'call').map((row) => JSON.parse(row.text!))).toEqual([
+        { messages: [{ role: 'user', text: 'Please discuss SOURCE_ONLY.' }], nextCursor: null },
+        { messages: [], nextCursor: null },
+        { messages: [], nextCursor: null },
+      ])
       await backToSource()
     },
   )
@@ -434,9 +473,7 @@ it('shows the transfer choice only in the window that used the model picker', as
         await page.bringToFront()
         await choose()
         await sameSource.getByRole('button', { name: /^Select model, current source-model/ }).waitFor()
-        expect(
-          await observer.getByRole('dialog', { name: 'Changing Agents requires an independent session' }).count(),
-        ).toBe(0)
+        expect(await observer.getByRole('dialog', { name: /^Switch to / }).count()).toBe(0)
         expect(await dialog.isVisible()).toBe(true)
         await page.keyboard.press('Escape')
         await dialog.waitFor({ state: 'hidden' })
