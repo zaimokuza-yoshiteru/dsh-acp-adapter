@@ -6,41 +6,60 @@
 
 ## 安装
 
-DSH `0.2.3-alpha.3` 对应插件 `0.2.3-alpha.3.3`。使用同系列的 alpha.1 或 alpha.2 时，请先把 DSH 升至 alpha.3。旧版 DSH [0.2.2-rc.5](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.5.7) 和 [0.2.2-rc.4](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.4.1) 各有对应插件版本。
+在 DSH 桌面端的「关于」中查看版本。打开 **插件 → 添加插件**，粘贴对应的完整包名并安装。若提示启用，选择 **立即启用**。也可以在创造模式中请 DSH 安装并启用该包。
 
-**推荐：** 在 DSH 创造模式中发送：
+**[DSH 0.2.2-rc.5](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.2-rc.5)** · [macOS（Apple 芯片）](https://download.deepseek.com/dsh-desk/bin/mac-arm64/deepseek-harness-0.2.2-rc.5-mac-arm64.dmg) · [Windows x64](https://download.deepseek.com/dsh-desk/bin/win-x64/deepseek-harness-0.2.2-rc.5-win-x64.exe) · [插件发行说明](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.5.7)
 
-> 请安装并启用 ACP 插件：`@zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.3`。
-
-按提示确认安装。也可打开 **插件 → 添加插件**，粘贴 `@zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.3`。如果安装完成后提示启用，选择 **立即启用**。
-
-<details>
-<summary>其他安装方式：命令行、Git 与压缩包</summary>
-
-命令行：Desktop 使用其自带的 `dsh` 命令；Web 使用 `npx` 运行官方 DSH CLI npm 包，无需全局安装。
-
-使用 Desktop CLI 前先完全退出应用，执行后重新打开。更新时将包名后的版本号替换为目标版本，再运行对应命令，无需先卸载。
-
-```bash
-# Desktop
-dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.3
-
-# Web
-npx @deepseek-ai/dsh@0.2.3-alpha.3 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.3
+```text
+@zaimokuza/dsh-acp-adapter@0.2.2-rc.5.7
 ```
 
-使用 Git 或压缩包安装时，将下表的 Git 地址或 .tgz 下载地址粘贴到插件管理器。从 Git 安装需要本地构建，DSH 可能会提示授权运行构建脚本。
+**[DSH 0.2.3-alpha.3](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.3)** · [macOS（Apple 芯片）](https://download.deepseek.com/dsh-desk/bin/mac-arm64/deepseek-harness-0.2.3-alpha.3-mac-arm64.dmg) · [Windows x64](https://download.deepseek.com/dsh-desk/bin/win-x64/deepseek-harness-0.2.3-alpha.3-win-x64.exe) · [插件发行说明](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.3-alpha.3.4)
 
-| 来源              | 示例                                                                                                                                                            |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Git               | `git+https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter.git#v0.2.3-alpha.3.3`                                                                               |
-| 预构建插件包 .tgz | [下载 0.2.3-alpha.3.3](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/download/v0.2.3-alpha.3.3/zaimokuza-dsh-acp-adapter-0.2.3-alpha.3.3.tgz) |
+```text
+@zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.4
+```
 
-此包包含编译产物，与 npm 发布包一致。GitHub 自动生成的 Source code ZIP/TAR.GZ 是源码归档，不是构建后的插件包；未缓存的依赖仍需联网安装。
+下文介绍 Alpha 版的功能。DSH `0.2.3-alpha.1` 或 `alpha.2` 需要先升级到 `0.2.3-alpha.3` 才能使用此 Alpha 插件。仍在使用 DSH `0.2.2-rc.4` 的用户可安装[插件 0.2.2-rc.4.1](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.4.1)。
+
+<details>
+<summary>通过命令行、Git 或压缩包安装</summary>
+
+按 DSH 版本选择对应命令。桌面版先从应用菜单的「管理 dsh 命令…」安装命令，完全退出应用后，在新终端执行桌面命令，再打开应用。Web 版需要 pnpm 和 Node.js。RC.5 要求 Node.js 24.9.0 及以上，Alpha.3 要求 24.x 中的 24.22.3 及以上，或 26.13.1 及以上。
+
+**DSH 0.2.2-rc.5**
+
+桌面版
+
+```bash
+dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.2.2-rc.5.7 --save-exact
+```
+
+Web
+
+```bash
+npx @deepseek-ai/dsh@0.2.2-rc.5 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.2.2-rc.5.7 --save-exact
+```
+
+**DSH 0.2.3-alpha.3**
+
+桌面版
+
+```bash
+dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.4 --save-exact
+```
+
+Web
+
+```bash
+npx @deepseek-ai/dsh@0.2.3-alpha.3 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.4 --save-exact
+```
+
+如需预构建插件包，在对应的插件发行说明中复制 `.tgz` 附件地址，粘贴到「添加插件」。该附件与 npm 发布包一致，未缓存的依赖仍需联网安装。也可粘贴固定标签的 Git 地址，如 `git+https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter.git#v0.2.3-alpha.3.4`。从 Git 安装需要本地构建，DSH 可能会提示授权运行构建脚本。
 
 </details>
 
-更新时，在插件管理器中选择与 DSH 匹配的版本。预发布版本需手动选择。若提示需要重启，等当前任务结束后重启 DSH 桌面应用，或重启 Web 服务并刷新页面。卸载插件会保留 Agent CLI 及其登录状态。
+更新时在插件管理器中手动选择与 DSH 匹配的预发布版本。若提示重启，等当前任务结束后重启桌面应用，或重启 Web 服务并刷新页面。卸载插件会保留 Agent CLI 及其登录状态。
 
 ## 连接 Agent
 
@@ -72,7 +91,7 @@ Agent 设置菜单只列出当前 Agent 提供的选项。首条消息发送前�
 
 **在会话中切换模型**。在模型菜单里直接选择 CodeBuddy 或 OpenCode 的具体模型。插件会在发送前向 Agent 核对所选模型。同一个 Agent 的主会话可以换模型接着聊。
 
-切换到另一个 Agent，或在 ACP 与 DSH 原生模型之间切换时，默认在原模式下新建空白会话。原对话和未发送的草稿留在原会话。要让新模型继续之前的工作，选择「交接会话」。原模型会起草摘要，你可以预览、编辑或取消，也可以决定新模型能否查阅交接前已完成轮次的用户和助手消息。点击「发送」后，新模型才会收到摘要。
+切换到另一个 Agent，或在 ACP 与 DSH 原生模型之间切换时，默认在原模式下新建空白会话。原对话和未发送的草稿留在原会话。要让新模型继续之前的工作，选择「交接会话」。原模型会起草摘要，你可以预览、编辑或取消，也可以决定是否允许新模型查阅交接前已完成轮次的用户和助手消息。允许后，新模型可按关键词或发言者查找原文。点击「发送」后，新模型才会收到摘要。
 
 你也可以在主会话让 Agent 用指定模型另开会话。`create_agent_session` 支持已安装的 Agent 和具名模型，传入任务后会在新会话启动首轮。你可以从原会话打开新会话。独立会话没有原会话的历史读取权。
 

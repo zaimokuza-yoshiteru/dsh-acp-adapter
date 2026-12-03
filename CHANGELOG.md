@@ -4,6 +4,24 @@
 
 Find installation commands, release dates, and package checksums on [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases).
 
+## 0.2.3-alpha.3.4
+
+### 中文
+
+- 父会话分别显示子 Agent 和 Teams 成员的待审批操作与待回答问题。依次点「查看请求」时，不同成员共用一个临时侧栏标签。手动打开或已有草稿的成员会话会保留。
+- 审批卡分行列出命令、工作目录和目标文件，写入可能覆盖文件时会明确提示。Agent 自定义的授权范围仍可核对。
+- 交接会话时，如果你允许读取历史，新模型可以按关键词或发言者查找交接前已完成的对话。跨 Agent 切换仍默认新建空白会话。取消切换时，即使另一个窗口也在选模型，插件也会保留你设置的默认模型。
+- 从 Agent 目录添加 OpenCode 时会预填本机 CLI 命令。通过自定义启动脚本运行的 CodeBuddy 在报告其身份后，也能在停止回复后重新连接原会话。普通会话和 Teams 会按 Agent 公布的类别区分工作模式、模型和思考档。
+- 插件详情只在尚未配置 Agent 时显示连接步骤。AI 审批不可用时，设置页会提示原因。会话里的审查状态也可以用键盘查看。
+
+### English
+
+- The parent chat counts pending approvals and questions separately for subagents and Teams members. **View request** reuses a temporary sidebar tab as you move between members. Member chats you opened yourself or have a draft in stay open.
+- Approval cards list the command, working directory and target files on separate lines and call out possible overwrites. Agent-specific permission scopes remain visible.
+- When you grant history access during a handoff, the new model can search completed turns by keyword or speaker. Switching Agents still defaults to a blank chat. Cancelling a switch preserves your default model even when another window is also choosing a model.
+- Adding OpenCode from the Agent catalog now fills in the local CLI command. CodeBuddy launched through a custom wrapper can reconnect to its original session after you stop a reply when it identifies itself at startup. Chats and Teams use the Agent’s declared categories to distinguish work mode, model and reasoning level.
+- Plugin details show setup instructions only while the Agent list is empty. AI approval settings explain why review is unavailable, and the review status in the composer is accessible by keyboard.
+
 ## 0.2.3-alpha.3.3
 
 ### 中文
