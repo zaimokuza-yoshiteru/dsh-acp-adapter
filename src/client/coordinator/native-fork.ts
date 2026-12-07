@@ -4,7 +4,8 @@ import type { AcpNativeForkRejection } from '../../contract/remote.ts'
 import type { AcpRemoteLike } from '../data/acp-remote.ts'
 import { NativeForkJournalError, type NativeForkJournal } from './native-fork-journal.ts'
 
-export type NativeForkFailure = 'workspace-attach' | 'storage' | 'access-denied' | AcpNativeForkRejection
+export type NativeForkFailure =
+  'workspace-attach' | 'storage' | 'access-denied' | 'fork-unsupported' | AcpNativeForkRejection
 
 export interface NativeForkRecovery {
   readonly kind: 'unknown' | 'abandoned' | 'cleanup'
@@ -18,6 +19,7 @@ export interface NativeForkRecovery {
 interface NativeForkDependencies {
   readonly sessions: Pick<ISessions, 'fork'>
   readonly scope: AcpRemoteLike['nativeForkScope']
+  readonly unsupported: AcpRemoteLike['nativeForkUnsupported']
   readonly register: AcpRemoteLike['registerNativeFork']
   readonly journal: (scope: string, source: string, atSeq: number) => NativeForkJournal
   readonly open: (child: SessionId) => void
@@ -140,6 +142,25 @@ export class AcpNativeForkCoordinator {
         return
       }
       if (child === undefined) {
+        const check = await this.deps.unsupported(source, atSeq, scope.value).catch(() => undefined)
+        if (this.disposed) return
+        // A recovered child or an unresolved creation always takes precedence,
+        // including when another coordinator updated this tab during the query.
+        if (journal.read()?.phase !== intent?.phase) return this.perform(source, atSeq, restartScope)
+        if (check?.ok && check.value) {
+          failed('fork-unsupported')
+          return
+        }
+        if (check?.ok === false && check.error.code === 'dsh-acp/native-fork-scope-unavailable') {
+          failed('unavailable')
+          return
+        }
+        if (check?.ok === false && check.error.code === 'dsh-acp/user-rejected') {
+          failed('access-denied')
+          return
+        }
+        // Missing evidence (including a peer without this optional read grant)
+        // leaves native admission in charge of the operation and its permissions.
         // A lost native response cannot be retried as another creation. Persist
         // uncertainty before dispatch, then refine it as soon as Native names a child.
         journal.write({ phase: 'creating' })

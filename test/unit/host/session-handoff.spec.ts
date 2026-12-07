@@ -2,6 +2,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import { scopeTarget } from '@deepseek-ai/dsh-scope'
 import { Context } from '@deepseek-ai/cordis'
 import { createUserMessage, HarnessError, type UserMessage } from '@deepseek-ai/dsh-llm'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -73,7 +75,7 @@ function conversation(id: string, selected: AcpHandoffTarget, established: boole
   return { agent, append, finish, events }
 }
 
-function fixture() {
+function fixture(history = () => true) {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-handoff-'))
   const source = conversation('original', { provider: 'native', model: 'default' }, true)
   const sessions = new Map([[source.agent.id, source]])
@@ -128,7 +130,7 @@ function fixture() {
       llm: { listModels, prepareCall, resolveCallConfig: async () => ({}) },
     }
     for (const [key, value] of Object.entries(services)) root.provide(key, value)
-    return new AcpHandoffs(root, store, (p) => profiles.get(p) ?? null)
+    return new AcpHandoffs(root, store, (p) => profiles.get(p) ?? null, history)
   }
   cleanups.push(async () => {
     await Promise.all(roots.map((root) => root.fiber.dispose()))
@@ -140,6 +142,7 @@ function fixture() {
   const allow = vi.fn()
   const begin = () => service.action('original', { kind: 'begin', id, target, locale: 'en' }, allow)
   return {
+    root: roots[0]!,
     store: stores[0]!,
     id,
     source,
@@ -191,8 +194,72 @@ it('does not advance a previous automatic transfer when a reconnected client pol
   expect(await reconnected.historyFor(saved.requestedDestinationId)).toBeUndefined()
 })
 
+it('delivers an edited handoff without history when a stale client grants it after the setting is disabled', async () => {
+  let enabled = true
+  const f = fixture(() => enabled)
+  await f.begin()
+  f.source.finish('source summary')
+  const draft = (await f.service.action('original', { kind: 'status' }, f.allow))!
+  const destination = draft.destinationSessionId!
+  const edits = { id: f.id, document: 'edited summary', instruction: '', allowHistory: true }
+  enabled = false
+  const saved = await f.service.action(destination, { kind: 'save', revision: draft.revision, ...edits }, f.allow)
+  expect(saved).toMatchObject({ historyToolDisabled: true, allowHistory: false })
+  await f.service.action(destination, { kind: 'send', revision: saved!.revision, ...edits }, f.allow)
+  const message = f.sessions.get(destination)!.agent.followup.mock.calls[0]![0]
+  expect(JSON.stringify(message.content)).toContain('edited summary')
+  expect(JSON.stringify(message.content)).not.toContain('read_handoff_history')
+  enabled = true
+  expect(await f.mount().historyFor(destination)).toBeUndefined()
+})
+
+it('omits the history tool hint when a queued delivery is admitted after withdrawal', async () => {
+  let enabled = true
+  const f = fixture(() => enabled)
+  await f.begin()
+  f.source.finish('summary')
+  const draft = (await f.service.action('original', { kind: 'status' }, f.allow))!
+  const id = draft.destinationSessionId!
+  const agent = f.sessions.get(id)!.agent
+  await f.service.action(
+    id,
+    {
+      kind: 'send',
+      id: f.id,
+      revision: draft.revision,
+      document: 'edited summary',
+      instruction: 'continue',
+      allowHistory: true,
+    },
+    f.allow,
+  )
+  const queued = agent.followup.mock.calls[0]![0]
+  expect(JSON.stringify(queued.content)).toContain('read_handoff_history')
+  enabled = false
+  const destination = agent as unknown as Agent
+  const admitted = await f.root.waterfall(
+    scopeTarget(destination, undefined),
+    'agent/pre-step',
+    {
+      agent: destination,
+      messages: [queued],
+      turn: 1,
+      step: 1,
+      signal: new AbortController().signal,
+      modelSelection: f.target,
+    },
+    async () => ({ kind: 'enter' as const, messages: [queued] }),
+  )
+  expect(admitted).toMatchObject({
+    kind: 'enter',
+    messages: [{ id: queued.id, content: [{ text: expect.stringContaining('edited summary') }] }],
+  })
+  expect(JSON.stringify(admitted)).not.toContain('read_handoff_history')
+})
+
 it('recovers one editable draft and delivers only its edited text to the selected destination once', async () => {
-  const f = fixture()
+  let enabled = true
+  const f = fixture(() => enabled)
   await Promise.all([f.begin(), f.begin()])
   expect(f.source.agent.followup).toHaveBeenCalledTimes(1)
   f.source.finish('original summary with private detail')
@@ -228,6 +295,10 @@ it('recovers one editable draft and delivers only its edited text to the selecte
   expect(candidate?.isCurrent()).toBe(false)
   await destination.agent.model.select(f.target)
   expect(candidate?.isCurrent()).toBe(true)
+  enabled = false
+  expect(candidate?.isCurrent()).toBe(false)
+  expect(await recovered.historyFor(id)).toBeUndefined()
+  enabled = true
   expect(await recovered.historyFor(id)).toBeDefined()
   f.profiles.set('acp-other', 'replacement-cli')
   expect(candidate?.isCurrent()).toBe(false)

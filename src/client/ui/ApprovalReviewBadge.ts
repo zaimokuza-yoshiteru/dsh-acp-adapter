@@ -1,4 +1,4 @@
-import { createElement as h, type HTMLAttributes, type ReactElement } from 'react'
+import { createElement as h, type ButtonHTMLAttributes, type ReactElement } from 'react'
 import { IconInfoOutlineRegular, IconShieldOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { AcpSessionApprovalReviewView } from '../../contract/remote.ts'
 import type { AgentControlTranslate } from './agent-session-controls.ts'
@@ -20,11 +20,12 @@ export function ApprovalReviewBadge({
     side: 'top',
     delayMs: 500,
     portal: true,
-    children: h<HTMLAttributes<HTMLSpanElement> & { 'data-acp-review-state': string }>(
-      'span',
+    openOnClick: true,
+    children: h<ButtonHTMLAttributes<HTMLButtonElement> & { 'data-acp-review-state': string }>(
+      'button',
       {
         className: css.reviewBadge,
-        role: 'img',
+        type: 'button',
         'aria-label': label,
         'data-acp-review-state': view.state,
       },

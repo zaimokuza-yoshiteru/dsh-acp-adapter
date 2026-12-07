@@ -1,4 +1,5 @@
 /** Four optional live desktop pairings. Both the actor and the reviewer must use actual inference. */
+import { configuredDevinTestModel } from '../../scripts/devin-test-model.ts'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -8,7 +9,7 @@ import { expect, it, vi } from 'vitest'
 import type { AcpRemoteService } from '../../src/remote/service.ts'
 import { acpPermissionAudit } from './acp-permission-audit.ts'
 import { launchBrowser, newEnglishPage, type TestBrowser } from './browser.ts'
-import { prepareLiveDevinEnvironment } from './live-devin-environment.ts'
+import { prepareLiveDevinEnvironment, verifyDesktopDevinTestModel } from './live-devin-environment.ts'
 import { required } from './required.ts'
 import { launchAdapterWorld, root } from './scaffold.ts'
 
@@ -22,6 +23,13 @@ for (const actor of agents)
     it.skipIf(!enabled || (pairFilter !== undefined && pairFilter !== pair))(
       'reviews native ' + actor + ' requests with a separately verified ' + reviewer + ' reviewer',
       async () => {
+        const openCodeModel = process.env.DSH_E2E_GLOBAL_OPENCODE_MODEL ?? 'qwen'
+        const modelFor = (id: typeof actor) => (id === 'devin' ? configuredDevinTestModel() : 'local/' + openCodeModel)
+        const zenModel = actor === 'opencode' ? process.env.DSH_E2E_GLOBAL_OPENCODE_FREE_ACTOR : undefined
+        if (zenModel && !/^opencode\/[a-z0-9.-]+-free$/.test(zenModel))
+          throw Error('Select a free OpenCode Zen actor model')
+        const actorModel = zenModel ?? modelFor(actor)
+        const reviewModel = modelFor(reviewer)
         const candidate = resolve(required(process.env.DSH_E2E_ADAPTER_DIRECTORY))
         const output = join(
           process.env.DSH_E2E_EVIDENCE_DIR ?? join(root, '.local/global-approval-results'),
@@ -40,14 +48,6 @@ for (const actor of agents)
             mode: 0o600,
           })
         }
-        const devinModel = process.env.DSH_E2E_LIVE_DEVIN_MODEL ?? 'swe-2-flash-medium'
-        const openCodeModel = process.env.DSH_E2E_GLOBAL_OPENCODE_MODEL ?? 'qwen'
-        const reviewModels = { devin: devinModel, opencode: 'local/' + openCodeModel }
-        const zenModel = actor === 'opencode' ? process.env.DSH_E2E_GLOBAL_OPENCODE_FREE_ACTOR : undefined
-        if (zenModel && !/^opencode\/[a-z0-9.-]+-free$/.test(zenModel))
-          throw Error('Select a free OpenCode Zen actor model')
-        const actorModel = zenModel ?? reviewModels[actor]
-        const reviewModel = reviewModels[reviewer]
         try {
           checkpoint('configure')
           const profiles: Record<
@@ -114,7 +114,7 @@ for (const actor of agents)
             writeFileSync(
               join(config, 'opencode.json'),
               JSON.stringify({
-                model: zenModel ?? reviewModels.opencode,
+                model: zenModel ?? modelFor('opencode'),
                 update: 'disable',
                 providers: url && {
                   local: {
@@ -157,7 +157,12 @@ for (const actor of agents)
             }
             checkpoint('probe-' + id)
             if (id === reviewer) identity = required(row.reviewIdentity)
-            const catalog = (await host.ctx.llm.listModels('acp-' + id)).map((m) => m.id)
+            const models = await host.ctx.llm.listModels('acp-' + id)
+            if (id === 'devin') {
+              const { command, env } = required(profiles.devin)
+              await verifyDesktopDevinTestModel(host, models, id === actor ? actorModel : reviewModel, { command, env })
+            }
+            const catalog = models.map((m) => m.id)
             if (id === actor) expect(catalog).toContain(actorModel)
             if (id === reviewer) expect(catalog).toContain(reviewModel)
           }

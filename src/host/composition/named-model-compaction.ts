@@ -15,7 +15,7 @@ interface AdmittedSwitch {
   readonly agent: Agent
   readonly turn: number
   readonly step: number
-  selection?: { config: LlmCallConfig; bindingKey: string; confirm: () => Promise<void>; refused: () => void }
+  selection?: { config: LlmCallConfig; confirm: () => Promise<string>; refused: () => void }
 }
 
 export interface ConfirmedNamedModelSwitch {
@@ -331,9 +331,9 @@ export function installNamedModelCompaction(
               throw unavailable()
             }
             payload.signal.throwIfAborted()
-            await admission.selection.confirm()
+            const confirmedKey = await admission.selection.confirm()
             payload.signal.throwIfAborted()
-            frame.bindingKey = admission.selection.bindingKey
+            frame.bindingKey = confirmedKey
             return config
           } finally {
             admitted.delete(payload.signal)

@@ -51,7 +51,7 @@ export async function checkNativeModeControls(
     ).toBe(true)
     if (preset === 'standard') {
       await host.ctx.settings.replace('locale', { preference: 'zh' })
-      await main.getByRole('img', { name: 'AI 审批可用' }).waitFor()
+      await main.getByRole('button', { name: 'AI 审批可用' }).waitFor()
       await mode.click()
       const dshPermissions = page.getByRole('menuitem', { name: 'DSH 工具权限', exact: true })
       await dshPermissions.waitFor()

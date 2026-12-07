@@ -1,6 +1,12 @@
 /** Agent configuration and connection health on the DSH plugin detail page. */
 
 import { createElement as h, useEffect, useRef, useState } from 'react'
+import {
+  delegationInteractions,
+  nativeFileToolNames,
+  isDelegationInteraction,
+  type DelegationInteraction,
+} from '../../contract/delegation.ts'
 import type { ReactNode } from 'react'
 import {
   Button,
@@ -32,6 +38,7 @@ import type { AcpPanelSnapshot, HealthState } from '../data/stores/panel-store.t
 import css from './AcpSection.module.css'
 import { accountUsageLinks, accountUsageProvider, type AcpAccountUsageView } from '../../contract/account-usage.ts'
 import { acpProbeConfigKey } from '../../contract/agent-config.ts'
+import { supportsOpenCodeProjectTools } from '../../contract/opencode-project-tools.ts'
 import type { ApprovalReviewSelection, ReviewHighRiskAction } from '../../contract/approval-review.ts'
 import { ApprovalReviewPreference } from './ApprovalReviewPreference.ts'
 import { AccountUsageRow } from './AccountUsageRow.ts'
@@ -52,6 +59,9 @@ export interface AcpSectionWire {
   deleteAgent(id: string): Promise<string | undefined>
   notifyOutcome?(outcome: 'saved' | 'save-failed' | 'deleted' | 'delete-failed'): void
   defaultAgentPreset(): Promise<string | undefined>
+  setSessionTool(name: 'createAgentSessionTool' | 'handoffHistoryTool', enabled: boolean): Promise<string | undefined>
+  setDelegationInteraction(value: DelegationInteraction): Promise<string | undefined>
+  setFollowParentMode(value: boolean): Promise<string | undefined>
   setExpandAgentSettings(enabled: boolean): Promise<string | undefined>
   setLegacyAcpPreset(enabled: boolean | undefined): Promise<string | undefined>
   setAiApproval(enabled: boolean): Promise<string | undefined>
@@ -73,6 +83,12 @@ interface AcpSectionProps {
 
 /** Which editor card is open; the add flow carries its seed draft (empty or a one-click template). */
 type EditorState = { readonly key: number } & ({ mode: 'add'; seed: AgentDraft } | { mode: 'edit'; id: string })
+
+const delegationLabels = {
+  members: 'delegationMembers',
+  interactive: 'delegationInteractive',
+  team: 'delegationTeam',
+} as const
 
 interface InputEvent {
   target: { value: string }
@@ -98,6 +114,7 @@ function Loaded({
   const editorKey = useRef(0)
   // Delegate placement, scrolling, focus and keyboard interaction to the native Menu.
   const [defaultModeConflict, setDefaultModeConflict] = useState(false)
+  const [savingTool, setSavingTool] = useState(false)
   const [savingLayout, setSavingLayout] = useState(false)
   const [savingPreset, setSavingPreset] = useState(false)
   const [addMenuOpen, setAddMenuOpen] = useState(false)
@@ -198,7 +215,15 @@ function Loaded({
   const retryHealth = snapshot.health.status === 'unreachable' || snapshot.health.hostVersion !== undefined
 
   if (ids.length === 0 && editor?.mode !== 'add') {
-    children.push(h('p', { key: 'empty', className: css.hint }, t('emptyAgents')))
+    children.push(
+      h(
+        'ol',
+        { key: 'setup', className: css.setup },
+        h('li', null, t('setupInstall')),
+        h('li', null, t('setupAdd')),
+        h('li', null, t('setupSelect')),
+      ),
+    )
   }
 
   if (ids.length > 0) {
@@ -377,11 +402,87 @@ function Loaded({
       }),
     ),
   )
+  children.push(
+    h(
+      'details',
+      { key: 'session-tools', className: css.preferenceDetails },
+      h('summary', null, t('sessionTools')),
+      ...(['createAgentSessionTool', 'handoffHistoryTool'] as const).map((name) =>
+        h(
+          'div',
+          { key: name, className: css.preferenceRow },
+          h('span', null, t(name)),
+          h(Switch, {
+            label: t(name),
+            checked: settings[name] !== false,
+            disabled: readOnly || savingTool,
+            onChange: async (enabled: boolean) => {
+              setSavingTool(true)
+              try {
+                if ((await panel.setSessionTool(name, enabled)) !== undefined) panel.notifyOutcome?.('save-failed')
+              } finally {
+                setSavingTool(false)
+              }
+            },
+          }),
+        ),
+      ),
+    ),
+  )
+  children.push(
+    h(
+      'details',
+      { key: 'delegation', className: css.preferenceDetails },
+      h('summary', null, t('delegationSettings')),
+      h(
+        'label',
+        { className: css.preferenceRow },
+        t('delegationInput'),
+        h(
+          'select',
+          {
+            value: settings.delegationInteraction ?? 'members',
+            disabled: readOnly || savingTool,
+            onChange: async (event: InputEvent) => {
+              const value = event.target.value
+              if (!isDelegationInteraction(value)) return
+              setSavingTool(true)
+              try {
+                if ((await panel.setDelegationInteraction(value)) !== undefined) panel.notifyOutcome?.('save-failed')
+              } finally {
+                setSavingTool(false)
+              }
+            },
+          },
+          ...delegationInteractions.map((mode) => h('option', { key: mode, value: mode }, t(delegationLabels[mode]))),
+        ),
+      ),
+      h('p', { className: css.hint }, t('delegationInputHint')),
+      h(
+        'div',
+        { className: css.preferenceRow },
+        h('span', null, t('delegationFollowMode')),
+        h(Switch, {
+          label: t('delegationFollowMode'),
+          checked: settings.followParentMode === true,
+          disabled: readOnly || savingTool,
+          onChange: async (enabled: boolean) => {
+            setSavingTool(true)
+            try {
+              if ((await panel.setFollowParentMode(enabled)) !== undefined) panel.notifyOutcome?.('save-failed')
+            } finally {
+              setSavingTool(false)
+            }
+          },
+        }),
+      ),
+    ),
+  )
   children.push(h(ApprovalReviewPreference, { key: 'ai-approval', t, snapshot, panel, readOnly }))
   children.push(
     h(
       'details',
-      { key: 'legacy-preset', className: css.legacyPreset },
+      { key: 'legacy-preset', className: css.preferenceDetails },
       h('summary', null, t('legacySessions')),
       h(
         'label',
@@ -715,6 +816,8 @@ function AgentForm(props: {
     () => props.initial.runtime === undefined || props.initial.command.trim() === '',
   )
   const [optionsOpen, setOptionsOpen] = useState(false)
+  const executionPreferences = useRef<HTMLDetailsElement>(null)
+  const projectPermissions = useRef<HTMLDetailsElement>(null)
   const disabled = props.readOnly || busy
   const validation = validateAgentDraft(draft, props.agents, props.editingId)
   const scope = props.editingId ?? 'new'
@@ -728,6 +831,8 @@ function AgentForm(props: {
       setInvalidSubmissions((count) => count + 1)
       if (validation.id !== undefined || validation.command !== undefined) setAdvancedOpen(true)
       if (validation.env !== undefined) setOptionsOpen(true)
+      if (validation.nativeFileWorkspaces && executionPreferences.current) executionPreferences.current.open = true
+      if (validation.openCodeProjectTools && projectPermissions.current) projectPermissions.current.open = true
       return
     }
     setBusy(true)
@@ -763,6 +868,13 @@ function AgentForm(props: {
   const loginHint = agentLoginHint(draft.id, { ...draft, args: parseArgsText(draft.argsText) })
   const envCount =
     draft.envText.split('\n').filter((line) => line.trim()).length + Object.keys(draft.maskedEnv ?? {}).length
+  const projectTools = draft.openCodeProjectTools ?? []
+  const directOpenCode = supportsOpenCodeProjectTools(draft.id.trim(), {
+    ...draft,
+    command: draft.command.trim(),
+    args: parseArgsText(draft.argsText),
+  })
+  const projectError = validation.openCodeProjectTools
 
   return h(
     'div',
@@ -866,6 +978,124 @@ function AgentForm(props: {
             'p',
             { className: css.hint },
             loginHint === undefined ? t('loginGenericInstruction') : t('loginSetupInstruction', { hint: loginHint }),
+          ),
+        )
+      : null,
+    h(
+      'details',
+      { ref: executionPreferences, className: css.preferenceDetails },
+      h('summary', null, t('profileExecutionPreferences')),
+      h(
+        'div',
+        { className: css.advancedFields },
+        textField({
+          t,
+          id: `dsh-acp-${scope}-delegated-mode`,
+          label: t('delegatedNativeMode'),
+          hint: t('delegatedNativeModeHint'),
+          value: draft.delegatedMode ?? '',
+          disabled,
+          onChange: (value) => edit({ delegatedMode: value }),
+        }),
+        h(
+          'fieldset',
+          { className: css.field, disabled },
+          h('legend', { className: css.fieldLabel }, t('nativeFileTools')),
+          ...nativeFileToolNames.map((name) =>
+            h(
+              'label',
+              { key: name },
+              h('input', {
+                type: 'checkbox',
+                checked: draft.nativeFileTools?.includes(name) === true,
+                onChange: (e: { target: { checked: boolean } }) =>
+                  edit({
+                    nativeFileTools: nativeFileToolNames.filter((tool) =>
+                      tool === name ? e.target.checked : draft.nativeFileTools?.includes(tool),
+                    ),
+                  }),
+              }),
+              name,
+            ),
+          ),
+        ),
+        textField({
+          t,
+          id: `dsh-acp-${scope}-native-file-workspaces`,
+          label: t('nativeFileWorkspaces'),
+          hint: t('nativeFileWorkspacesHint'),
+          value: draft.nativeFileWorkspacesText ?? '',
+          error: validation.nativeFileWorkspaces,
+          disabled,
+          multiline: true,
+          onChange: (value) => edit({ nativeFileWorkspacesText: value }),
+        }),
+      ),
+    ),
+    directOpenCode || projectTools.length > 0
+      ? h(
+          'details',
+          { ref: projectPermissions, className: css.preferenceDetails },
+          h('summary', null, t('openCodeProjectPermissions')),
+          h(
+            'div',
+            { className: css.advancedFields },
+            h('p', { className: css.hint }, t('openCodeProjectPermissionsHint')),
+            projectError?.key === 'errorOpenCodeProjectLauncher'
+              ? h('p', { className: css.error, role: 'alert' }, t(projectError.key))
+              : null,
+            ...projectTools.map((row, index) =>
+              h(
+                'div',
+                { key: index, className: css.field },
+                ...(['directory', 'tool'] as const).map((field) => {
+                  const directory = field === 'directory'
+                  const error =
+                    projectError?.params?.row === index + 1 &&
+                    projectError.key === (directory ? 'errorOpenCodeProjectDirectory' : 'errorOpenCodeProjectTool')
+                      ? shown(projectError, row[field])
+                      : undefined
+                  return textField({
+                    t,
+                    id: `dsh-acp-${scope}-project-${index}-${field}`,
+                    label: t(directory ? 'openCodeProjectDirectory' : 'openCodeProjectTool', { row: index + 1 }),
+                    value: row[field],
+                    disabled,
+                    error,
+                    placeholder: directory ? '/path/to/project' : 'todo_write',
+                    onChange: (value) =>
+                      edit({
+                        openCodeProjectTools: projectTools.map((entry, position) =>
+                          position === index ? { ...entry, [field]: value } : entry,
+                        ),
+                      }),
+                  })
+                }),
+                h(
+                  Button,
+                  {
+                    variant: 'outline',
+                    size: 'sm',
+                    disabled,
+                    onClick: () =>
+                      edit({ openCodeProjectTools: projectTools.filter((_, position) => position !== index) }),
+                  },
+                  t('removeOpenCodeProjectTool', { row: index + 1 }),
+                ),
+              ),
+            ),
+            directOpenCode
+              ? h(
+                  Button,
+                  {
+                    variant: 'outline',
+                    size: 'sm',
+                    disabled,
+                    onClick: () => edit({ openCodeProjectTools: [...projectTools, { directory: '', tool: '' }] }),
+                  },
+                  t('addOpenCodeProjectTool'),
+                )
+              : null,
           ),
         )
       : null,
@@ -996,7 +1226,7 @@ function textField(props: {
   t: AcpTranslate
   id: string
   label: string
-  hint: string
+  hint?: string
   value: string
   disabled: boolean
   onChange(value: string): void
@@ -1005,7 +1235,8 @@ function textField(props: {
   placeholder?: string
 }): ReactNode {
   const invalid = props.error !== undefined
-  const descriptionId = `${props.id}-description`
+  const hasDescription = invalid || Boolean(props.hint)
+  const descriptionId = hasDescription ? `${props.id}-description` : undefined
   const control =
     props.multiline === true
       ? h('textarea', {
@@ -1036,13 +1267,14 @@ function textField(props: {
         })
   return h(
     'div',
-    { className: css.field },
+    { key: props.id, className: css.field },
     h('label', { className: css.fieldLabel, htmlFor: props.id }, props.label),
     control,
-    h(
-      'p',
-      { id: descriptionId, className: invalid ? css.error : css.hint },
-      props.error !== undefined ? props.t(props.error.key, props.error.params) : props.hint,
-    ),
+    hasDescription &&
+      h(
+        'p',
+        { id: descriptionId, className: invalid ? css.error : css.hint },
+        props.error !== undefined ? props.t(props.error.key, props.error.params) : props.hint,
+      ),
   )
 }

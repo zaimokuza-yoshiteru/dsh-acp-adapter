@@ -72,6 +72,7 @@ async function fixture() {
   try {
     await host.ctx.settings.replace('locale', { preference: 'en' })
     await host.ctx.settings.replace('dsh-acp-adapter', {
+      delegationInteraction: 'interactive',
       agents: {
         'policy-fixture': {
           name: 'External policy fixture',

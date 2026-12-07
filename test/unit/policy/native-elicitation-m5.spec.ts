@@ -250,6 +250,92 @@ describe('native ACP form elicitation bridge (M5c)', () => {
     expect(second).toEqual({ action: 'accept', content: { value: 'second' } })
     expect(service.ask).toHaveBeenCalledTimes(2)
   })
+  describe('opt-in Codex MCP form policy', () => {
+    const request = (scopes = ['once', 'session', 'always']) => ({
+      ...form({ persist: { type: 'string', enum: scopes } }),
+      _meta: { codex_approval_kind: 'mcp_tool_call' },
+    })
+    const agent = { id: 'test' }
+    const ask = vi.fn(async () => ({ answers: [{ id: 'persist', selected: ['Allow for this session'] }] }))
+    it.each([
+      ['allow-once', { action: 'accept', content: { persist: 'once' } }],
+      ['deny-once', { action: 'decline' }],
+      ['failed', { action: 'cancel' }],
+      ['cancelled', { action: 'cancel' }],
+    ] as const)('delivers the %s answer without a human or persistent grant', async (decision, expected) => {
+      ask.mockClear()
+      const evaluateOnce = vi.fn(async () => decision)
+      const handler = createAcpNativeElicitationHandler({
+        getAgent: () => agent,
+        hostToolName: 'list_subagent_models',
+        userQuestions: { ask },
+        evaluateOnce,
+        humanQuestionAllowed: () => false,
+      })
+      expect(await handler(request())).toEqual(expected)
+      expect(evaluateOnce).toHaveBeenCalledExactlyOnceWith(agent)
+      expect(ask).not.toHaveBeenCalled()
+    })
+    it.each(['absent', 'no-once', 'free-text', 'extra-field', 'unverified', 'deferred', 'unattended'] as const)(
+      'preserves native human and delegation boundaries (%s)',
+      async (scenario) => {
+        ask.mockClear()
+        const evaluateOnce = vi.fn(async () => 'not-applicable' as const)
+        const handler = createAcpNativeElicitationHandler({
+          getAgent: () => agent,
+          userQuestions: { ask },
+          ...(scenario !== 'unverified' && { hostToolName: 'list_subagent_models' }),
+          ...(scenario !== 'absent' && { evaluateOnce }),
+          humanQuestionAllowed: () => scenario !== 'unattended',
+        })
+        const params = request(scenario === 'no-once' ? ['session', 'always'] : undefined)
+        const fields =
+          scenario === 'free-text'
+            ? { persist: { type: 'string' } }
+            : scenario === 'extra-field'
+              ? { persist: { type: 'string', enum: ['once', 'session'] }, other: { type: 'string' } }
+              : undefined
+        const result = await handler(fields ? { ...form(fields), _meta: params._meta } : params)
+        expect(evaluateOnce).toHaveBeenCalledTimes(scenario === 'deferred' || scenario === 'unattended' ? 1 : 0)
+        expect(ask).toHaveBeenCalledTimes(scenario === 'unattended' ? 0 : 1)
+        if (scenario === 'unattended') expect(result.action).toBe('cancel')
+        if (scenario === 'deferred') expect(result).toEqual({ action: 'accept', content: { persist: 'session' } })
+      },
+    )
+    it('keeps policy errors out of the delegated human-question fallback', async () => {
+      const approveDelegatedOnce = vi.fn(async () => true)
+      const handler = createAcpNativeElicitationHandler({
+        getAgent: () => agent,
+        hostToolName: 'test',
+        userQuestions: { ask },
+        evaluateOnce: async () => {
+          throw Object.assign(new Error('policy interrupted'), { code: 'DELEGATED_CALLER' })
+        },
+        approveDelegatedOnce,
+      })
+      expect(await handler(request(['once']))).toEqual({ action: 'cancel' })
+      expect(approveDelegatedOnce).not.toHaveBeenCalled()
+    })
+    it('withdraws a pending policy grant after request cancellation', async () => {
+      const abort = new AbortController()
+      const asked = Promise.withResolvers<void>()
+      const policy = Promise.withResolvers<'allow-once'>()
+      const handler = createAcpNativeElicitationHandler({
+        getAgent: () => agent,
+        hostToolName: 'test',
+        userQuestions: { ask },
+        evaluateOnce: async () => {
+          asked.resolve()
+          return policy.promise
+        },
+      })
+      const response = handler(request(), abort.signal)
+      await asked.promise
+      abort.abort()
+      policy.resolve('allow-once')
+      expect(await response).toEqual({ action: 'cancel' })
+    })
+  })
   it.each(['zh-CN', 'en'])(
     'normalizes Codex scope labels in %s and returns the exact selected scope',
     async (locale) => {

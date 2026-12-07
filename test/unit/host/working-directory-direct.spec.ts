@@ -13,6 +13,7 @@ import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
 import { AcpProfileAdapter, type AcpProfileRuntime } from '../../../src/host/composition/profile-adapter.ts'
 import { AcpSessionFacts, acpSessionView } from '../../../src/host/composition/session-facts.ts'
 import { createAcpSidecar } from '../../../src/persistence/sidecar.ts'
+import { installWorkingDirectoryGuard } from '../../../src/host/composition/working-directory-guard.ts'
 
 async function drain(stream: AsyncIterable<StreamChunk>) {
   const chunks: StreamChunk[] = []
@@ -20,7 +21,7 @@ async function drain(stream: AsyncIterable<StreamChunk>) {
   return chunks
 }
 
-async function fixture(fork: boolean, duringPrompt: boolean) {
+async function fixture(fork: boolean, duringPrompt: boolean, connected = true) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'acp-direct-directory-')))
   const original = path.join(root, 'project')
   const target = path.join(root, 'checkout')
@@ -40,6 +41,8 @@ async function fixture(fork: boolean, duringPrompt: boolean) {
     id: session.id,
     session,
     ctx,
+    status: 'idle',
+    options: { provider: 'acp-direct' },
     inject: (notice: unknown) => {
       notices.push(notice)
     },
@@ -66,11 +69,18 @@ async function fixture(fork: boolean, duringPrompt: boolean) {
         },
         agentInfo: { name: 'fixture', version: '1' },
         agentCapabilities: { sessionCapabilities: { resume: {}, ...(fork ? { fork: {} } : {}) } },
+        get liveAgentCapabilities() {
+          return connected ? this.agentCapabilities : undefined
+        },
         protocolVersion: 1,
         start: async () => {
           calls.push({ kind: 'new', cwd: launch.cwd })
         },
-        restore: async () => 'reused',
+        restore: async (binding) => {
+          id = binding.agentSessionId
+          calls.push({ kind: 'restore', cwd: launch.cwd, parent: id })
+          return 'reused'
+        },
         close: async () => {
           calls.push({ kind: 'close', cwd: launch.cwd })
         },
@@ -141,7 +151,7 @@ describe('native workingDirectory.set without a tool call', () => {
           binding: { agentSessionId: 'forked-agent', canonicalCwd: h.target },
         })
       } else {
-        await expect(result).rejects.toThrow('cannot fork its conversation')
+        await expect(result).rejects.toThrow('session/fork')
         expect(await h.sidecar.readRecoveryState(h.session.id)).toMatchObject({
           kind: 'reconciliation-required',
           cause: 'cwd-changed',
@@ -153,6 +163,50 @@ describe('native workingDirectory.set without a tool call', () => {
       expect(h.calls.filter((call) => call.kind === 'prompt')).toHaveLength(1)
       expect(h.ctx.workingDirectory.get(h.session)).toBe(h.target)
       expect(h.notices).toHaveLength(1)
+    } finally {
+      await h.close()
+    }
+  })
+
+  it.each([true, false])('only explains a missing fork declaration for the live owner (connected=%s)', async (live) => {
+    const h = await fixture(false, false, live)
+    try {
+      const denial = (owner: object) => h.adapter.workingDirectoryChangeDenial(h.session.id, owner)
+      expect(denial(h.session)).toContain('cannot confirm')
+      await drain(h.adapter.stream(h.request(1)))
+      expect(denial(h.session)).toContain(live ? 'session/fork' : 'cannot confirm')
+      expect(denial({})).toContain('cannot confirm')
+      expect(denial(h.session)).toContain('Continue in the current working directory.')
+    } finally {
+      await h.close()
+    }
+  })
+
+  it('returns to the saved directory through native admission and reconnects the same Agent session', async () => {
+    const h = await fixture(false, true)
+    try {
+      await expect(drain(h.adapter.stream(h.request(1)))).rejects.toThrow(
+        'Switch back to the original working directory',
+      )
+      await h.ctx.plugin((scope) =>
+        installWorkingDirectoryGuard(
+          scope,
+          () => h.adapter,
+          () => false,
+        ),
+      )
+      expect(await h.adapter.canReturnToBoundDirectory(h.session.id, {}, h.original)).toBe(false)
+      expect(await h.adapter.canReturnToBoundDirectory(h.session.id, h.session, h.target)).toBe(false)
+      await expect(h.adapter.retryOriginal(h.session.id)).rejects.toMatchObject({ code: 'ACP_RECONCILIATION_REQUIRED' })
+      await expect(h.ctx.workingDirectory.set(h.agent, h.original)).resolves.toBe(h.original)
+      expect(await h.sidecar.readRecoveryState(h.session.id)).toMatchObject({ cause: 'cwd-changed' })
+      await h.adapter.retryOriginal(h.session.id)
+      expect(h.calls.at(-1)).toMatchObject({ kind: 'restore', cwd: h.original, parent: 'original-agent' })
+      expect(await h.sidecar.readRecoveryState(h.session.id)).toMatchObject({ kind: 'healthy' })
+      expect(h.calls.filter((call) => call.kind === 'new' || call.kind === 'prompt')).toHaveLength(2)
+      await drain(h.adapter.stream(h.request(2)))
+      expect(h.calls.filter((call) => call.kind === 'new')).toHaveLength(1)
+      expect(h.calls.filter((call) => call.kind === 'prompt').map((call) => call.cwd)).toEqual([h.original, h.original])
     } finally {
       await h.close()
     }

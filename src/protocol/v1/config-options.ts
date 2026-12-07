@@ -2,10 +2,9 @@
 import type * as acp from '@agentclientprotocol/sdk'
 import {
   ACP_CONFIG_IDENTIFIER_MAX,
-  isAcpModelOrReasoningOption,
+  acpConfigOptionKind,
   normalizeAcpConfigOptionKey,
 } from '../../contract/config-options.ts'
-import { acpModelConfigOption } from '../../contract/model-selection.ts'
 
 const MAX_SELECTABLE_VALUES = 4_096
 const MAX_ID = ACP_CONFIG_IDENTIFIER_MAX
@@ -75,7 +74,7 @@ export function acpConfigOptionsSnapshot(
 }
 
 export function isModelConfigOption(option: acp.SessionConfigOption): boolean {
-  return acpModelConfigOption([option]) !== undefined
+  return acpConfigOptionKind(option) === 'model'
 }
 
 export function advertisesIndependentModelControls(options: readonly acp.SessionConfigOption[] | undefined): boolean {
@@ -83,7 +82,7 @@ export function advertisesIndependentModelControls(options: readonly acp.Session
     options?.some((option) => {
       if (option.type !== 'select') return false
       const category = normalizeAcpConfigOptionKey(option.category ?? '')
-      return category === 'model_config' || (isAcpModelOrReasoningOption(option) && !isModelConfigOption(option))
+      return category === 'model_config' || acpConfigOptionKind(option) === 'reasoning'
     }) ?? false
   )
 }

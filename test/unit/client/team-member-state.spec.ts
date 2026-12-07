@@ -50,6 +50,7 @@ import {
   AcpTeamManagement,
   AcpTeamManagementAction,
   AcpTeamManagementOverlay,
+  TeamInteractionSetting,
 } from '../../../src/client/ui/AcpTeamManagement.ts'
 import { projectionRevision } from '../../../src/client/ui/team-projection.ts'
 import type { AcpTeamMemberView } from '../../../src/client/data/acp-remote.ts'
@@ -248,11 +249,59 @@ it('offers settings for ACP descendants under a native root without a Team enabl
   expect(loadMembers).toHaveBeenCalledExactlyOnceWith('native-root')
 })
 
+it('loads the root preference before any members and rechecks its write permission on change', async () => {
+  const view = { interaction: null, defaultInteraction: 'members', availableBeforeMembers: true }
+  const remote = {
+    teamInteraction: vi.fn(async () => ({ ok: true, value: view })),
+    setTeamInteraction: vi.fn(async (_id: string, interaction: string | null) => ({
+      ok: true,
+      value: { ...view, interaction },
+    })),
+  }
+  let writable = true
+  const read = () => {
+    hooks.active = true
+    hooks.index = 0
+    return flatten(
+      TeamInteractionSetting({
+        sessionId: 'lead',
+        remote,
+        isCurrent: () => true,
+        useSessionAccess: () => true,
+        sessionAccessSource: (_id: string, action: string) => ({
+          getSnapshot: () => action === 'dshAcp/teamInteraction' || writable,
+        }),
+        refresh: 0,
+        t: (key: string) => key,
+      } as never),
+    ).find((node) => node.type === 'select')
+  }
+  read()
+  hooks.effects.shift()!()
+  await vi.waitFor(() => expect(hooks.values[0]).toEqual(view))
+  const menu = read()!
+  expect(menu.props.value).toBe('')
+  const select = menu.props.onChange as (event: { currentTarget: { value: string } }) => void
+  writable = false
+  select({ currentTarget: { value: 'team' } })
+  expect(remote.setTeamInteraction).not.toHaveBeenCalled()
+  writable = true
+  select({ currentTarget: { value: 'interactive' } })
+  await vi.waitFor(() => expect(hooks.values[0]).toMatchObject({ interaction: 'interactive' }))
+  ;(read()!.props.onChange as typeof select)({ currentTarget: { value: '' } })
+  await vi.waitFor(() => expect(hooks.values[0]).toEqual(view))
+  expect(remote.setTeamInteraction.mock.calls).toEqual([
+    ['lead', 'interactive'],
+    ['lead', null],
+  ])
+})
+
 it.each([
   ['native-only', undefined, false],
+  ['configured root before first member', undefined, true],
   ['restricted', 'remote-access/denied', false],
   ['catalog unavailable', 'gateway/internal-error', true],
-] as const)('offers a catalog retry only for a recoverable read: %s', async (_label, code, visible) => {
+] as const)('offers team settings only for a relevant root or a recoverable read: %s', async (label, code, visible) => {
   hooks.active = true
   AcpTeamManagementAction({
     sessionId: 'lead',
@@ -262,6 +311,7 @@ it.each([
       if (code !== undefined) throw Object.assign(new Error('read failed'), { code })
       return []
     },
+    preferenceAvailable: async () => label === 'configured root before first member',
     openManagement: vi.fn(),
     t: (key: string) => key,
   } as never)

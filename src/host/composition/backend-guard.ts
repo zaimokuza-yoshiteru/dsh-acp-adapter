@@ -33,7 +33,7 @@ export interface AcpBackendGuardOptions {
     target: LlmCallConfig,
     signal: AbortSignal,
     requireKnownAgent: boolean,
-  ) => Promise<void>
+  ) => Promise<string | void>
 }
 
 function transitionError(
@@ -229,7 +229,7 @@ export function installAcpBackendGuard(ctx: Context, options: AcpBackendGuardOpt
         const confirmModelSwitch = options.confirmModelSwitch
         const confirm = async () => {
           try {
-            await confirmModelSwitch(
+            const confirmedKey = await confirmModelSwitch(
               targetProfile,
               String(session.id),
               session,
@@ -239,6 +239,7 @@ export function installAcpBackendGuard(ctx: Context, options: AcpBackendGuardOpt
               !stableManaged && ordinary,
             )
             payload.signal.throwIfAborted()
+            return confirmedKey ?? modeIntentBindingKey(lookup.binding)
           } catch (error) {
             refused()
             throw error
@@ -246,7 +247,7 @@ export function installAcpBackendGuard(ctx: Context, options: AcpBackendGuardOpt
         }
         const admission = namedSwitches?.get(payload.signal)
         if (admission?.agent === payload.agent && admission.turn === payload.turn && admission.step === payload.step)
-          admission.selection = { config: resolved, bindingKey: modeIntentBindingKey(lookup.binding), confirm, refused }
+          admission.selection = { config: resolved, confirm, refused }
         else if (!stableManaged && options.namedSteps && session.header.origin !== 'subagent') {
           refused()
           throw transitionError(

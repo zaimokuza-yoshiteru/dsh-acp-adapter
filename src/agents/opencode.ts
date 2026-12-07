@@ -1,10 +1,19 @@
 import type * as acp from '@agentclientprotocol/sdk'
 import { isDeepStrictEqual } from 'node:util'
 import { ACP_CONFIG_IDENTIFIER_MAX } from '../contract/config-options.ts'
+import { openCodeProjectToolsVersion } from '../contract/opencode-project-tools.ts'
 
 interface OpenCodeDeclaredModel {
   readonly context?: number
   readonly imageInput?: boolean
+}
+
+export function isOpenCodePeer(agentName: string | undefined): boolean {
+  return agentName === 'OpenCode'
+}
+
+export function isOpenCodeProjectToolsPeer(info: acp.Implementation | null | undefined): boolean {
+  return isOpenCodePeer(info?.name) && info?.version === openCodeProjectToolsVersion
 }
 
 /** A member can mark the request envelope or any update of the same tool call. */
@@ -13,7 +22,7 @@ export function isOpenCodeChildPermission(
   ...metadata: (Record<string, unknown> | null | undefined)[]
 ): boolean {
   return (
-    agentName === 'OpenCode' && metadata.some((meta) => meta != null && Object.hasOwn(meta, 'opencode/child-session'))
+    isOpenCodePeer(agentName) && metadata.some((meta) => meta != null && Object.hasOwn(meta, 'opencode/child-session'))
   )
 }
 
@@ -65,7 +74,7 @@ export function isOpenCodeQuestion(
   tool: acp.ToolCallUpdate | undefined,
 ): boolean {
   if (
-    agentName !== 'OpenCode' ||
+    !isOpenCodePeer(agentName) ||
     request.mode !== 'form' ||
     request._meta?.codex_approval_kind !== undefined ||
     !('toolCallId' in request) ||

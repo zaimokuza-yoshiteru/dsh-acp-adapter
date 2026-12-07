@@ -8,24 +8,37 @@ export function normalizeAcpConfigOptionKey(value: string): string {
   return value.trim().toLowerCase().replaceAll('-', '_')
 }
 
-/**
- * Model and reasoning controls remain owned by the stock DSH model picker.
- * An absent or unknown category does not make an opaque id a model selector.
- * Reasoning retains the existing recognized-id compatibility when no category is supplied.
- */
-export function isAcpModelOrReasoningOption(option: {
+interface OptionKey {
   readonly id: string
   readonly category?: string | null
   readonly type?: string
-}): boolean {
-  if (option.type !== undefined && option.type !== 'select') return false
-  const id = normalizeAcpConfigOptionKey(option.id)
-  const category =
-    option.category === undefined || option.category === null ? '' : normalizeAcpConfigOptionKey(option.category)
-  return (
-    category === 'model' ||
-    category === 'thought_level' ||
-    category === 'reasoning_effort' ||
-    (category === '' && (id === 'thought_level' || id === 'reasoning_effort'))
+}
+
+type ControlKind = 'mode' | 'model' | 'reasoning'
+
+/** These hints affect presentation only. A vendor category takes precedence over its opaque id. */
+export function acpConfigOptionKind(option: OptionKey): ControlKind | undefined {
+  if (option.type !== undefined && option.type !== 'select') return undefined
+  const category = normalizeAcpConfigOptionKey(option.category ?? '')
+  if (category === 'model') return 'model'
+  const key = category || normalizeAcpConfigOptionKey(option.id)
+  if (key === 'mode') return 'mode'
+  if (key === 'thought_level' || key === 'reasoning_effort') return 'reasoning'
+  return undefined
+}
+
+/** Find the actual advertised option; writes must retain its exact id and value. */
+export function acpSelectOption<T extends OptionKey>(
+  options: readonly T[] | null | undefined,
+  kind: ControlKind,
+): Extract<T, { type: 'select' }> | undefined {
+  return options?.find(
+    (option): option is Extract<T, { type: 'select' }> =>
+      option.type === 'select' && acpConfigOptionKind(option) === kind,
   )
+}
+
+export function isAcpModelOrReasoningOption(option: OptionKey): boolean {
+  const kind = acpConfigOptionKind(option)
+  return kind === 'model' || kind === 'reasoning'
 }

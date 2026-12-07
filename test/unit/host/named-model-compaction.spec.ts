@@ -124,7 +124,7 @@ async function arrange(
       ...(await inner()),
       reasoningEffort: ReasoningEffortId('unexpected'),
     }))
-  const confirmed = vi.fn()
+  const confirmed = vi.fn(async () => 'the original binding')
   const refused = vi.fn()
   await root.plugin((ctx) => {
     const frames = installNamedModelCompaction(
@@ -136,7 +136,7 @@ async function arrange(
     ctx.on('agent/request', async ({ signal }, inner) => {
       const config = await inner()
       const frame = frames.get(signal)
-      if (frame) frame.selection = { config, bindingKey: 'the original binding', confirm: confirmed, refused }
+      if (frame) frame.selection = { config, confirm: confirmed, refused }
       return config
     })
   })

@@ -1,10 +1,12 @@
 /** Live ACP routes derived from native volatile plugin configuration. */
 /// <reference types="node" />
 
+import { localProfileFileTools, openCodeProjectToolSelection } from './local-profile-file-tools.ts'
 import { installCreateAgentSession } from '../tools/create-agent-session.ts'
 import { currentHostVersionMismatch } from './host-version.ts'
 import { hostLocale } from './host-locale.ts'
 import { installInheritedModelSelection } from './inherited-model-selection.ts'
+import { installDelegationPolicy } from './delegation-policy.ts'
 import { resolveTerminalJobs } from './terminal-jobs.ts'
 import { resolveQwenTaskJobs } from './qwen-task-jobs.ts'
 import { Context } from '@deepseek-ai/cordis'
@@ -20,7 +22,7 @@ import { acpAgentIdFromRoute, acpRouteId, retiredAgentReason } from '../../domai
 import type { AcpAgentConfig, AcpResolvedAgent } from '../../domain/session/agent-config.ts'
 import { createTeamManagement } from '../teams/management.ts'
 import { ApprovalReviewIntents } from '../subagent/approval-intent.ts'
-import { createApprovalChildrenReader } from '../subagent/approval-children.ts'
+import { createApprovalChildrenReader, PendingChildApprovals } from '../subagent/approval-children.ts'
 import { createAcpLogger } from '../../domain/observability/logging.ts'
 import { installExternalAgentContext } from './external-agent-context.ts'
 import { externalAgentApproval } from './external-agent-approval.ts'
@@ -29,7 +31,7 @@ import { AcpProfileAdapter } from './profile-adapter.ts'
 import { installWorkingDirectoryGuard } from './working-directory-guard.ts'
 import { installAcpForkTools } from './fork-tools.ts'
 import { repairHiddenAcpSessions } from './repair-hidden-sessions.ts'
-import { profileLaunchIdentityHash } from '../../domain/session/launch-fingerprint.ts'
+import { ACP_PROFILE_INSTANCE, profileLaunchIdentityHash } from '../../domain/session/launch-fingerprint.ts'
 import type { SubprocessSeamResolution } from '../../runtime/process/subprocess.ts'
 import { installAcpSidecar } from '../../persistence/sidecar.ts'
 import type { AcpSidecar } from '../../persistence/sidecar.ts'
@@ -272,6 +274,7 @@ export async function installInstalledProfileRegistry(
   }
   const isForeignProvider = (provider: string): boolean =>
     !ownsProvider(provider) && ctx.llm.listProviders().some((row) => row.id === provider)
+  const delegationPolicy = installDelegationPolicy(ctx, config, ownsProvider)
   await installAcpForkTools(ctx, ownsProvider)
   ctx.fiber.assertActive()
   const readFacts = sessionFactsReader(ctx)
@@ -284,9 +287,12 @@ export async function installInstalledProfileRegistry(
     sidecar &&
     ctx.inject(['sessionPersistence', 'sessionProjectionCache', 'sessionController'], (scope) => {
       const lifetime = new AbortController()
-      scope.effect(() => () => lifetime.abort())
-      void repairHiddenAcpSessions(scope, sidecar, lifetime.signal).catch(() => {
+      const repair = repairHiddenAcpSessions(scope, sidecar, lifetime.signal).catch(() => {
         if (!lifetime.signal.aborted) scope.logger.warn('Could not check historical ACP sessions for the session list.')
+      })
+      scope.effect(() => () => {
+        lifetime.abort()
+        return repair
       })
     })
   const stopCreates =
@@ -296,6 +302,7 @@ export async function installInstalledProfileRegistry(
       sidecar.independentSessions,
       () => [...registrations.keys()],
       (id) => routeGenerations.get(acpRouteId(id))?.identity,
+      () => config.createAgentSessionTool?.get() !== false,
     )
   const profileAdapters = new Map<string, AcpProfileAdapter>()
   const namedSteps = new NamedModelSteps()
@@ -313,7 +320,7 @@ export async function installInstalledProfileRegistry(
       confirmModelSwitch: async (profileId, sessionId, owner, binding, target, signal, requireKnownAgent) => {
         const adapter = profileAdapters.get(profileId)
         if (adapter === undefined) throw new Error('The selected ACP Agent is no longer available.')
-        await adapter.confirmModelSwitch(sessionId, owner, binding, target, signal, requireKnownAgent)
+        return await adapter.confirmModelSwitch(sessionId, owner, binding, target, signal, requireKnownAgent)
       },
     })
   // The additive composition has no AgentLoop constructor to hand this seam
@@ -396,6 +403,7 @@ export async function installInstalledProfileRegistry(
   // Resolve these host-owned services lazily. The provider composition can be
   // mounted before userQuestions/agents, and a live Agent must be looked up for
   // every interactive request so DSH remains the lifecycle and audit owner.
+  const pendingChildApprovals = new PendingChildApprovals()
   const resolveNativeQuestions = (dshSessionId: string): AcpNativeQuestionBinding | undefined => {
     let userQuestions: AcpNativeUserQuestionService | undefined
     let approval: import('../../domain/policy/permissions.ts').AcpNativeApprovalService | undefined
@@ -426,30 +434,28 @@ export async function installInstalledProfileRegistry(
     } catch {
       /* optional seam */
     }
-    if (
-      (userQuestions === undefined && approval === undefined) ||
-      agents === undefined ||
-      agents.get(dshSessionId) === undefined
-    )
-      return undefined
+    if (agents === undefined || agents.get(dshSessionId) === undefined) return undefined
     const locale = hostLocale(ctx)
     const requestOwner = agents.get(dshSessionId) as Agent
+    const getAgent = () => (agents?.get(dshSessionId) === requestOwner ? requestOwner : undefined)
+    const isUnattended = () => getAgent() !== undefined && delegationPolicy.unattended(requestOwner)
+    if (userQuestions === undefined && approval === undefined && !isUnattended()) return undefined
     return {
+      isUnattended,
+      observeNativeBlocks: (receive) => delegationPolicy.observeNativeBlocks(requestOwner, receive),
+      reportBlockedToLead: (text, signal) => delegationPolicy.reportBlockedToLead(requestOwner, text, signal),
       ...(userQuestions === undefined
         ? {}
         : {
             userQuestions,
-            permissionQuestions: externalAgentPermissionQuestions(
-              ctx,
-              () => agents?.get(dshSessionId) as Agent | undefined,
-              userQuestions,
-              locale,
-            ),
+            permissionQuestions: externalAgentPermissionQuestions(ctx, getAgent, userQuestions, locale),
           }),
       ...(approval === undefined
         ? {}
-        : { approval: externalAgentApproval(ctx, () => agents?.get(dshSessionId) as Agent | undefined) }),
-      getAgent: () => agents?.get(dshSessionId),
+        : {
+            approval: externalAgentApproval(ctx, getAgent, pendingChildApprovals),
+          }),
+      getAgent,
       onUnavailable: (issue) => {
         if (agents?.get(dshSessionId) !== requestOwner || requestOwner.status !== 'running') return
         ctx.emit('api-session/error', requestOwner.id, `${issue.message} (${issue.code})`)
@@ -550,9 +556,16 @@ export async function installInstalledProfileRegistry(
       ctx,
       sidecar,
       (provider) => routeGenerations.get(provider)?.identity ?? null,
+      () => config.handoffHistoryTool?.get() !== false,
     ))
     const pickerDefault = new HandoffPickerDefault(ctx, ownsProvider)
-    const registrar = (nativeForkRegistrar = createNativeForkRegistrar(ctx, sidecar))
+    const registrar = (nativeForkRegistrar = createNativeForkRegistrar(
+      ctx,
+      sidecar,
+      (id, owner, binding) =>
+        ownsProvider(binding.provider) &&
+        profileAdapters.get(binding.profileId)?.liveReplyForkUnsupported(id, owner, binding) === true,
+    ))
     let nativeForkScope:
       { readonly ok: true; readonly value: string } | { readonly ok: false; readonly error: unknown } | undefined
     initializeNativeForkScope = () => {
@@ -596,6 +609,7 @@ export async function installInstalledProfileRegistry(
         if (!nativeForkScope.ok) throw nativeForkScope.error
         return nativeForkScope.value
       },
+      nativeForkUnsupported: registrar.unsupported,
       nativeFork: (sessionId, sourceSessionId, atSeq) =>
         registrar.register({ dshSessionId: sessionId, sourceSessionId, atSeq }),
       registry: {
@@ -624,7 +638,7 @@ export async function installInstalledProfileRegistry(
       // with executable=false/version=null in the Settings panel.
       subprocess,
       hostVersion: currentHostVersionMismatch,
-      approvalChildren: createApprovalChildrenReader(ctx, ownsProvider),
+      approvalChildren: createApprovalChildrenReader(ctx, ownsProvider, pendingChildApprovals),
       teamManagement: createTeamManagement(
         ctx,
         ownsProvider,
@@ -777,6 +791,17 @@ export async function installInstalledProfileRegistry(
         if (config === undefined) continue
         let routeAdapter = profileAdapters.get(id)
         if (routeAdapter === undefined) {
+          const sessionCwd = (sessionId: string) => {
+            const session = sessionStore?.get(sessionId)
+            return session && ctx.get('workingDirectory', false)?.get(session)
+          }
+          const projectTools = (sessionId: string) =>
+            openCodeProjectToolSelection(id, activeAgents[id], subprocess, sessionCwd(sessionId))
+          const nativeFiles = (sessionId: string) => {
+            const profile = activeAgents[id]
+            if (!profile?.nativeFileTools?.length || !profile.nativeFileWorkspaces?.length) return undefined
+            return localProfileFileTools(id, profile, subprocess, sessionCwd(sessionId))
+          }
           routeAdapter = new AcpProfileAdapter(
             id,
             () => activeAgents[id],
@@ -816,8 +841,25 @@ export async function installInstalledProfileRegistry(
             (message, fields) => log.warn(message, fields ?? { operation: 'claude-draft-subagent-capability' }),
             (sessionId) => resolveTerminalJobs(ctx, sessionId),
             (sessionId, capabilities, wireProfile, schemas) =>
-              createDshToolBridge(ctx, sessionId, capabilities, wireProfile, schemas, readToolAdmission, reviewIntents),
-            (sessionId, schemas) => toolBridgeKey(ctx, sessionId, schemas),
+              createDshToolBridge(
+                ctx,
+                sessionId,
+                capabilities,
+                wireProfile,
+                schemas,
+                readToolAdmission,
+                reviewIntents,
+                () => nativeFiles(sessionId),
+                () => projectTools(sessionId),
+              ),
+            (sessionId, schemas) =>
+              toolBridgeKey(
+                ctx,
+                sessionId,
+                schemas,
+                () => nativeFiles(sessionId),
+                () => projectTools(sessionId),
+              ),
             controlsChanged,
             ctx[Context.root],
             (sessionId) => resolveQwenTaskJobs(ctx, sessionId),
@@ -968,9 +1010,21 @@ export async function installInstalledProfileRegistry(
   // This setup is synchronous; Remote reads never create or replace the scope.
   initializeNativeForkScope?.()
 
+  let registeredProfileIds: string | undefined
+  let profileInstances: ReadonlyMap<string, string> = new Map()
   const refreshConfig = (): void => {
     if (disposed) return
-    agents = structuredClone(config.agents.get())
+    const snapshot = structuredClone(config.agents.get())
+    const ids = Object.keys(snapshot).sort()
+    const profileList = JSON.stringify(ids)
+    if (profileList !== registeredProfileIds) {
+      profileInstances = sidecar?.syncProfileInstances(ids) ?? new Map()
+      registeredProfileIds = profileList
+    }
+    for (const [id, instance] of profileInstances) {
+      if (snapshot[id]) Object.assign(snapshot[id], { [ACP_PROFILE_INSTANCE]: instance })
+    }
+    agents = snapshot
     onSettingsChange()
     const reviewEnabled = config.aiApproval.get()
     // A running review without an explicit high-risk preference predates automatic denials.

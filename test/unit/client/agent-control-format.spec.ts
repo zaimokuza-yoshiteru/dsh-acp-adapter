@@ -58,7 +58,11 @@ describe('ACP Agent control presentation', () => {
       ['reconnect', copy.reviewBadgeUnavailable],
     ] as const) {
       const badge = ApprovalReviewBadge({ view: { state: 'manual', reason }, t: (key) => copy[key] })
-      expect(badge.props).toMatchObject({ label, children: { props: { role: 'img', 'aria-label': label } } })
+      expect(badge.props).toMatchObject({
+        label,
+        openOnClick: true,
+        children: { type: 'button', props: { type: 'button', 'aria-label': label } },
+      })
     }
   })
 
@@ -173,6 +177,18 @@ describe('ACP Agent control presentation', () => {
       ),
     ).toBeUndefined()
   })
+  it('retains the advertised legacy modes when a different option uses the id mode', () => {
+    const unrelated = [
+      { id: 'mode', category: 'model', type: 'select' as const, name: 'Model', currentValue: 'm', options: [] },
+      { id: 'mode', category: 'display', type: 'boolean' as const, name: 'Show details', currentValue: false },
+    ]
+    for (const option of unrelated) {
+      const groups = agentControlMenuGroups(snapshot({ configOptions: [option] }), t)
+      expect(primaryAgentControlGroup(groups)).toMatchObject({ id: 'mode', current: 'Plan' })
+      expect(groups.map((group) => group.kind)).toEqual(option.type === 'boolean' ? ['mode', 'config'] : ['mode'])
+    }
+  })
+
   it('leaves model and reasoning in the native picker, including on old Agent-managed conversations', () => {
     const value = snapshot({
       managedModel: { optionId: 'engine', confirmed: 'large' },

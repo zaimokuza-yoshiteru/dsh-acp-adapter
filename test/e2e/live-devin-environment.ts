@@ -1,3 +1,5 @@
+import { verifyDevinTestModel, type DevinCatalogModel } from '../../scripts/devin-test-model.ts'
+import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -7,6 +9,19 @@ import type { DevinManualApprovalContext } from './live-devin-team-approval.ts'
 
 export interface DevinLiveFixtureContext extends DevinManualApprovalContext {
   readonly tempDirectory: string
+}
+
+/** Use the same project directory that the desktop adopts when it opens the workspace. */
+export async function verifyDesktopDevinTestModel(
+  host: { workspaceCwd: string; ctx: { subprocess: SubprocessRuntime } },
+  models: readonly DevinCatalogModel[],
+  modelId: string,
+  profile: { command: string; env: Record<string, string> },
+  authorizedCost?: string,
+): Promise<void> {
+  const cwd = join(host.workspaceCwd, 'workspace')
+  await mkdir(cwd, { recursive: true })
+  await verifyDevinTestModel(models, modelId, host.ctx.subprocess, { ...profile, cwd }, authorizedCost)
 }
 
 /** Isolate credentials, native configuration and history; DSH MCP belongs to each ACP session. */

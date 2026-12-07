@@ -46,7 +46,8 @@ it('preserves real Agent model names even when a wire model collides with the cu
 })
 
 it.each([
-  [null, 'crossBackendNewModelSession'],
+  [null, 'handoffBlank'],
+  ['create-unknown', 'independentCheckCreated'],
   ['preset-unavailable', 'independentUseDefault'],
   ['ungrouped-destination', 'unroutedHistoryOpen'],
 ] as const)('offers the correct destination action after %s', (phase, actionLabel) => {
@@ -74,14 +75,13 @@ it.each([
   } as never) as {
     props: {
       title: string
-      description: string
+      description?: string
       onClose(): void
       footer: { props: { children: { props: { children: string; onClick(): void } }[] } }
     }
   }
-  expect(modal.props.title).toBe('crossBackendModelSwitchTitle')
-  expect(modal.props.description).toContain('My Agent')
-  expect(modal.props.description).not.toContain(selection.provider)
+  expect(modal.props.title).toBe(t('crossBackendTitle', { target: 'My Agent · new-model' }))
+  expect(modal.props.description).toBe(phase === null ? 'crossBackendDescription' : undefined)
   const [keep, create] = modal.props.footer.props.children
   expect(keep!.props.children).toBe('crossBackendKeepModel')
   expect(create!.props.children).toBe(actionLabel)
@@ -92,7 +92,10 @@ it.each([
   expect(confirm).toHaveBeenCalledExactlyOnceWith('change', phase === 'preset-unavailable')
 })
 
-it('explains that the original Agent must be restored to continue a retired session', () => {
+it.each([
+  [true, 'crossBackendSourceUnavailable'],
+  [false, 'crossBackendExistingHistory'],
+] as const)('explains how to continue without a confirmed source model (removed: %s)', (sourceUnavailable, hint) => {
   const modal = CrossBackendModal({
     coordinator: {
       getSnapshot: () => ({
@@ -101,7 +104,7 @@ it('explains that the original Agent must be restored to continue a retired sess
           confirmable: true,
           busy: false,
           failure: null,
-          ticket: { key: 'retired', sourceUnavailable: true, targetSelection: selection },
+          ticket: { key: 'unknown-source', sourceUnavailable, targetSelection: selection },
         },
       }),
       subscribe: () => () => {},
@@ -110,7 +113,7 @@ it('explains that the original Agent must be restored to continue a retired sess
     profileName: () => undefined,
     t,
   } as never) as { props: { description: string } }
-  expect(modal.props.description).toBe('crossBackendSourceUnavailable')
+  expect(modal.props.description).toBe(hint)
 })
 
 it.each([undefined, 'handoffSourceBusy'] as const)(
@@ -148,6 +151,8 @@ it.each([undefined, 'handoffSourceBusy'] as const)(
       sessionAccessSource: () => ({ getSnapshot: () => granted, subscribe: () => () => {} }),
     } as never) as {
       props: {
+        title: string
+        description: string
         footer: {
           props: {
             children: [
@@ -165,6 +170,8 @@ it.each([undefined, 'handoffSourceBusy'] as const)(
       }
     }
     const [, handoff, blank] = modal.props.footer.props.children
+    expect(modal.props.title).toBe(t('crossBackendTitle', { target: 'My Agent · internal-model-id' }))
+    expect(modal.props.description).toBe('crossBackendDescription')
     expect(blank.props).toMatchObject({ variant: 'primary', 'data-modal-autofocus': '' })
     expect(blank.props.children).toBe('handoffBlank')
     blank.props.onClick()

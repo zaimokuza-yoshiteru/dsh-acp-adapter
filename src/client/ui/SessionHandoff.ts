@@ -17,6 +17,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { useSessionActionAccess, type SessionAccessSource } from './session-action-access.ts'
 import type { AcpHandoffView } from '../../contract/handoff.ts'
 import type { HandoffFields, SessionHandoffClient } from '../coordinator/session-handoff.ts'
+import type { AcpScopeSnapshot } from '../data/logic.ts'
 import type { AcpLocaleKey } from './locales.ts'
 import css from './SessionHandoff.module.css'
 
@@ -201,6 +202,7 @@ export function HandoffDock({
 }
 
 type EditorProps = HandoffProps & {
+  useAgentSettings(select: (snapshot: AcpScopeSnapshot) => boolean): boolean
   loadModelCatalog(): Promise<ModelCatalog | null>
   profileName(provider: string): string | undefined
 }
@@ -218,6 +220,7 @@ function Draft({
   t,
   loadModelCatalog,
   profileName,
+  useAgentSettings,
 }: EditorProps & { record: AcpHandoffView }): ReactNode {
   const [catalog, setCatalog] = useState<ModelCatalog | null>(null)
   useEffect(() => {
@@ -232,6 +235,9 @@ function Draft({
       current = false
     }
   }, [loadModelCatalog])
+  const historyAvailable = useAgentSettings((state) =>
+    state.status === 'ready' && state.value ? state.value.handoffHistoryTool !== false : !record.historyToolDisabled,
+  )
   const targetName = crossBackendSelectionLabel(record.target, catalog, profileName(record.target.provider), t)
   const [fields, setFields] = useState<HandoffFields>(() => ({
     document: record.document,
@@ -254,7 +260,17 @@ function Draft({
     const number = ++saving.current
     if (alive.current) setError(undefined)
     try {
-      await client.change(sessionId, { kind: 'save', id: record.id, revision: revision.current, ...edits }, revision)
+      await client.change(
+        sessionId,
+        {
+          kind: 'save',
+          id: record.id,
+          revision: revision.current,
+          ...edits,
+          allowHistory: historyAvailable && edits.allowHistory,
+        },
+        revision,
+      )
       if (pending.current === edits) pending.current = null
       return true
     } catch (err) {
@@ -286,7 +302,17 @@ function Draft({
     clearTimeout(timer.current)
     try {
       if (kind === 'send')
-        await client.change(sessionId, { kind, id: record.id, revision: revision.current, ...fields }, revision)
+        await client.change(
+          sessionId,
+          {
+            kind,
+            id: record.id,
+            revision: revision.current,
+            ...fields,
+            allowHistory: historyAvailable && fields.allowHistory,
+          },
+          revision,
+        )
       else await client.change(sessionId, { kind, id: record.id, revision: revision.current }, revision)
       pending.current = null
     } catch (err) {
@@ -352,17 +378,18 @@ function Draft({
         onChange: (e: ChangeEvent<HTMLTextAreaElement>) => edit({ instruction: e.target.value }),
       }),
     ),
-    h(
-      'label',
-      { className: css.history },
-      h('input', {
-        type: 'checkbox',
-        checked: fields.allowHistory,
-        disabled: busy,
-        onChange: (e: ChangeEvent<HTMLInputElement>) => edit({ allowHistory: e.target.checked }),
-      }),
-      t('handoffAllowHistory'),
-    ),
+    historyAvailable &&
+      h(
+        'label',
+        { className: css.history },
+        h('input', {
+          type: 'checkbox',
+          checked: fields.allowHistory,
+          disabled: busy,
+          onChange: (e: ChangeEvent<HTMLInputElement>) => edit({ allowHistory: e.target.checked }),
+        }),
+        t('handoffAllowHistory'),
+      ),
 
     error &&
       h(

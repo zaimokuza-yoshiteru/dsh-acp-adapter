@@ -158,6 +158,11 @@ export class QwenBackgroundTasks {
 
   constructor(private readonly deps: QwenBackgroundDeps) {}
 
+  /** Session migration must hand off only after observed native jobs have settled. */
+  get hasPendingWork(): boolean {
+    return this.refreshing !== undefined || [...this.tasks.values()].some((task) => !task.settled)
+  }
+
   /** Mirror running tasks and collect explicit cancelled-task outcomes. Never throws. */
   async refresh(): Promise<void> {
     if (this.closed || this.closing) return

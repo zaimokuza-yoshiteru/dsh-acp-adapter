@@ -8,9 +8,13 @@
 /// <reference types="node" />
 
 import type * as acp from '@agentclientprotocol/sdk'
-import { isOpenCodeChildPermission } from '../../agents/opencode.ts'
+import { isOpenCodeChildPermission, isOpenCodePeer, isOpenCodeProjectToolsPeer } from '../../agents/opencode.ts'
+import { codexElicitationPolicyAvailable } from '../../agents/codex.ts'
+import { devinPermissionIdentity } from '../../agents/devin.ts'
+import { qwenPermissionIdentity } from '../../agents/qwen.ts'
 import { AcpClientConnection, supportsFork } from '../../protocol/v1/connection.ts'
 import type { AcpConnectionSpec, AcpSpawnPlanView } from '../process/types.ts'
+import type { OpenCodeProjectPermissionLease } from '../process/opencode-project-permissions.ts'
 import type { SubprocessSeam } from '../process/subprocess.ts'
 import type { AgyPreToolUseInput, AgyPreToolUseReply } from '../process/agy-pre-tool-use.ts'
 import { AgyPreToolCalls } from './agy-pre-tool.ts'
@@ -107,6 +111,15 @@ export interface AcpRuntimeBindingRef {
   readonly agent?: { readonly name?: string }
   readonly protocolVersion?: number
   readonly requireFreshConfig?: boolean
+  /** Request full history replay when the caller explicitly needs it. */
+  readonly requireReplay?: boolean
+}
+
+export class AcpRestoreUnsupportedError extends Error {
+  constructor() {
+    super('ACP agent does not advertise session/resume or session/load')
+    this.name = 'AcpRestoreUnsupportedError'
+  }
 }
 
 function assertBoundAgent(
@@ -130,6 +143,7 @@ export interface AcpRuntimeLaunch {
   readonly argv: readonly string[]
   readonly env: Record<string, string>
   readonly spawnPlan: AcpSpawnPlanView
+  readonly openCodeProjectPermissions?: OpenCodeProjectPermissionLease
   /** Release per-process customizations. Concurrent shutdown paths share the same result. */
   readonly close?: () => Promise<void>
 }
@@ -176,8 +190,11 @@ export interface AcpSessionRuntimeOptions {
     signal?: AbortSignal,
     onPolicyDenial?: (feedback: AcpPermissionFeedback) => void,
     reviewContext?: AcpPermissionReviewContext,
+    verifiedToolName?: string,
   ) => Promise<acp.RequestPermissionResponse>
   readonly onPermissionCheck?: (check: AcpPermissionCheck, request: acp.RequestPermissionRequest) => Promise<void>
+  /** A live unattended owner can decline a form or question which requires human input. */
+  readonly unattendedQuestionReason?: (hostToolName?: string) => string | undefined
   readonly hasAgyPreToolPolicy?: () => boolean
   readonly onAgyPreToolUse?: (
     sessionId: string,
@@ -191,6 +208,7 @@ export interface AcpSessionRuntimeOptions {
     hostToolName?: string,
     hostToolCall?: acp.ToolCallUpdate,
     agentTool?: { readonly agentName: string; readonly toolCall: acp.ToolCallUpdate },
+    humanQuestionAllowed?: () => boolean,
   ) => Promise<acp.CreateElicitationResponse>
   /** One-shot diagnostic for optional private capability degradation. */
   readonly onCapabilityDegraded?: (message: string) => void
@@ -274,6 +292,7 @@ export interface AcpPermissionReviewContext {
 
 /** Options for one `prompt()` call. */
 export interface AcpPromptOptions {
+  readonly onDelegationBlocked?: (reason: string) => void
   /** A locally committed one-time refusal from this prompt, after all permission reply guards. */
   readonly onReviewDecline?: (decline: DeliveredReviewDecline) => void
   /** Identity changes when the Host admits new steering input in the same ACP prompt. */
@@ -508,6 +527,10 @@ export class AcpSessionRuntime {
   private connection: AcpClientConnection | undefined
   private mcpLease: AcpMcpLease | undefined
   private mcpKey: unknown
+  /** Present from launch verification through durable adoption of this exact transport. */
+  private launchRestore:
+    { readonly originalId: string; connection?: AcpClientConnection; mayStartReplacement: boolean } | undefined
+  private readonly unconfirmedExits = new Set<AcpClientConnection>()
   private sessionId: string | undefined
   private starting: RuntimeStartup | undefined
   /** Keep restore/new initialization behind process teardown. Lease shutdown is
@@ -550,7 +573,7 @@ export class AcpSessionRuntime {
   private refreshBindingSessionId: string | undefined
   private lastRestoreRefreshedCancelledSessionValue = false
   private promptActive = false
-  private activeReview: Pick<AcpPromptOptions, 'reviewInput' | 'onReviewDecline'> | undefined
+  private activeReview: Pick<AcpPromptOptions, 'reviewInput' | 'onReviewDecline' | 'onDelegationBlocked'> | undefined
   /** One map per active prompt. Tool call ids are only meaningful inside this
    * lifetime for permission enrichment and must never leak into another turn. */
   private promptToolSnapshots: Map<string, acp.ToolCallUpdate> | undefined
@@ -579,8 +602,8 @@ export class AcpSessionRuntime {
   get agentCapabilities(): acp.AgentCapabilities | undefined {
     return (this.connection ?? this.agentTurnFailure?.turn.connection)?.agentCapabilities
   }
-  /** Positive image-input proof belongs to the current live connection only. */
-  get inputImageSupported(): boolean | undefined {
+  /** Negotiation facts for the current usable connection, excluding retained failed turns. */
+  get liveAgentCapabilities(): acp.AgentCapabilities | undefined {
     if (
       this.connection === undefined ||
       !this.connection.isTransportAvailable ||
@@ -590,7 +613,11 @@ export class AcpSessionRuntime {
       this.mcpKey !== this.options.mcpKey?.()
     )
       return undefined
-    return this.connection.agentCapabilities?.promptCapabilities?.image
+    // The capability object is optional even in a successful initialize response.
+    return this.connection.protocolVersion === undefined ? undefined : (this.connection.agentCapabilities ?? {})
+  }
+  get inputImageSupported(): boolean | undefined {
+    return this.liveAgentCapabilities?.promptCapabilities?.image
   }
   get agentInfo(): acp.Implementation | null | undefined {
     return (this.connection ?? this.agentTurnFailure?.turn.connection)?.agentInfo
@@ -736,7 +763,19 @@ export class AcpSessionRuntime {
   }
 
   async start(signal?: AbortSignal): Promise<void> {
-    await this.initialize(signal)
+    const candidate = this.launchRestore
+    if (candidate) {
+      // A peer without native restore may create a replacement on the same gated connection.
+      if (
+        !candidate.mayStartReplacement ||
+        !candidate.connection ||
+        candidate.connection !== this.connection ||
+        this.connectionNeedsRefresh()
+      )
+        throw new Error('ACP launch restore has not been committed')
+    } else {
+      await this.initialize(signal)
+    }
     if (this.agentTurnFailure !== undefined) return
     if (this.sessionId !== undefined) return
     const starting = this.starting ?? this.beginStartup((owner) => this.createSession(owner, signal))
@@ -791,6 +830,49 @@ export class AcpSessionRuntime {
     return owner
   }
 
+  /** Negotiate and restore on the runtime that will own the next turn.
+   * Host callbacks and prompt delivery stay gated until the sidecar commits the binding. */
+  async restoreForLaunchEdit(
+    binding: AcpRuntimeBindingRef,
+    signal?: AbortSignal,
+    beforeRestore?: () => void,
+  ): Promise<'resumed' | 'loaded'> {
+    if (
+      this.launchRestore ||
+      this.sessionId ||
+      this.promptClaimed ||
+      this.agentTurnFailure ||
+      this.refreshBeforeRestore
+    )
+      throw new Error('ACP launch restore needs an unbound runtime')
+    this.launchRestore = { originalId: binding.agentSessionId, mayStartReplacement: false }
+    const result = await this.restoreCold(binding, signal, undefined, beforeRestore)
+    signal?.throwIfAborted()
+    this.assertLaunchRestoreCurrent()
+    return result
+  }
+
+  commitLaunchRestore(): void {
+    this.assertLaunchRestoreCurrent()
+    this.launchRestore = undefined
+  }
+
+  private assertLaunchRestoreCurrent(): void {
+    const candidate = this.launchRestore
+    if (
+      !candidate?.connection ||
+      candidate.connection !== this.connection ||
+      this.closing !== undefined ||
+      this.connectionAbort?.signal.aborted ||
+      this.connectionNeedsRefresh() ||
+      this.sessionId === undefined ||
+      (candidate.mayStartReplacement
+        ? this.sessionId === candidate.originalId
+        : this.sessionId !== candidate.originalId)
+    )
+      throw new Error('ACP candidate no longer owns the restored session')
+  }
+
   /**
    * Restore an already-bound ACP session. `session/resume` is preferred because
    * it does not replay presentation history. `session/load` is an explicit
@@ -802,6 +884,7 @@ export class AcpSessionRuntime {
     signal?: AbortSignal,
     onReplay?: (notification: AcpSessionNotification) => void,
   ): Promise<'reused' | 'resumed' | 'loaded'> {
+    if (this.launchRestore) throw new Error('ACP launch restore has not been committed')
     this.lastRestoreRefreshedCancelledSessionValue = false
     if (this.promptClaimed) throw new Error('ACP_PROMPT_ALREADY_ACTIVE')
     if (this.agentTurnFailure !== undefined) {
@@ -889,11 +972,13 @@ export class AcpSessionRuntime {
     binding: AcpRuntimeBindingRef,
     signal?: AbortSignal,
     onReplay?: (notification: AcpSessionNotification) => void,
+    beforeRestore?: () => void,
   ): Promise<'resumed' | 'loaded'> {
     await this.initialize(signal)
     const connection = this.connection
     if (connection === undefined) throw new Error('ACP connection is not started')
     assertBoundAgent(binding, connection.agentInfo, connection.protocolVersion)
+    if (this.launchRestore) this.launchRestore.connection = connection
     const caps = connection.agentCapabilities
     const mcpServers = this.mcpLease?.servers ?? []
     const rpcOptions = signal === undefined ? {} : { signal }
@@ -901,33 +986,46 @@ export class AcpSessionRuntime {
     this.restoringSessionId = binding.agentSessionId
     // A cancelled runtime may retain its last controls for passive display.
     // Only this load's response or same-session updates can confirm a switch.
-    if (binding.requireFreshConfig) this.configSnapshot = undefined
+    if (binding.requireFreshConfig) {
+      this.configSnapshot = undefined
+      this.modeSnapshot = undefined
+      this.currentMode = undefined
+    }
     try {
-      if (caps?.sessionCapabilities?.resume != null) {
+      beforeRestore?.()
+      if (!binding.requireReplay && caps?.sessionCapabilities?.resume != null) {
         const response = await connection.resumeSession(
           binding.agentSessionId,
           { cwd: this.options.cwd, mcpServers },
           rpcOptions,
         )
-        this.applySessionSnapshot(response)
-        this.sessionId = binding.agentSessionId
+        this.acceptRestoredSession(binding.agentSessionId, response)
         return 'resumed'
       }
       if (caps?.loadSession !== true) {
-        throw new Error('ACP agent does not advertise session/resume or session/load')
+        if (caps?.sessionCapabilities?.resume != null) throw new Error('ACP agent does not support the required replay')
+        if (this.launchRestore) this.launchRestore.mayStartReplacement = true
+        throw new AcpRestoreUnsupportedError()
       }
       const response = await connection.loadSession(
         binding.agentSessionId,
         { cwd: this.options.cwd, mcpServers },
         rpcOptions,
       )
-      this.applySessionSnapshot(response)
-      this.sessionId = binding.agentSessionId
+      this.acceptRestoredSession(binding.agentSessionId, response)
       return 'loaded'
     } finally {
       this.replayHandler = undefined
       this.restoringSessionId = undefined
     }
+  }
+
+  private acceptRestoredSession(id: string, response: acp.LoadSessionResponse | acp.ResumeSessionResponse): void {
+    // ACP permits an empty result. A peer that explicitly returns a contradictory ID cannot own this binding.
+    if ('sessionId' in response && response.sessionId !== id)
+      throw new Error('ACP restore response does not match the requested session ID')
+    this.applySessionSnapshot(response)
+    this.sessionId = id
   }
 
   /**
@@ -956,13 +1054,13 @@ export class AcpSessionRuntime {
     if (connection === undefined) throw new Error('ACP connection is not started')
     const mcpServers = this.mcpLease?.servers ?? []
     try {
-      if (!supportsFork(connection.agentCapabilities)) throw new AcpForkPreDispatchError('ACP_FORK_UNSUPPORTED')
       if (expected?.protocolVersion !== undefined && connection.protocolVersion !== expected.protocolVersion)
         throw new AcpForkPreDispatchError('ACP_FORK_PRECONDITION_FAILED')
       if (expected?.agent?.name !== undefined && connection.agentInfo?.name !== expected.agent.name)
         throw new AcpForkPreDispatchError('ACP_FORK_PRECONDITION_FAILED')
       if (expected?.agent?.version !== undefined && connection.agentInfo?.version !== expected.agent.version)
         throw new AcpForkPreDispatchError('ACP_FORK_PRECONDITION_FAILED')
+      if (!supportsFork(connection.agentCapabilities)) throw new AcpForkPreDispatchError('ACP_FORK_UNSUPPORTED')
       try {
         await beforeDispatch?.()
       } catch (error) {
@@ -1000,6 +1098,7 @@ export class AcpSessionRuntime {
     onSuccessfulToolResult?: () => void,
     promptOptions: AcpPromptOptions = {},
   ): Promise<acp.PromptResponse> {
+    if (this.launchRestore) throw new AcpPromptNotDispatchedError()
     if (this.promptClaimed) throw new Error('ACP_PROMPT_ALREADY_ACTIVE')
     // Claim synchronously before the asynchronous local feedback flush. Without
     // this ordering, two callers can both pass the initial check and dispatch
@@ -1338,14 +1437,20 @@ export class AcpSessionRuntime {
     }
   }
 
-  /** Set one ACP option for this runtime's session; writes are serialized and never cross sessions. */
-  async setConfigOption(configId: string, value: string | boolean, signal?: AbortSignal): Promise<void> {
+  /** A caller can withdraw a queued change while leaving an already dispatched reply with the session owner. */
+  async setConfigOption(
+    configId: string,
+    value: string | boolean,
+    signal?: AbortSignal,
+    beforeDispatchSignal?: AbortSignal,
+  ): Promise<void> {
     if (this.agentTurnFailure !== undefined) throw this.agentTurnFailure.view.error
     if (this.promptClaimed) throw new Error('ACP_CONFIG_CHANGE_DURING_PROMPT')
     const connection = this.connection
     const sessionId = this.sessionId
     if (connection === undefined || sessionId === undefined) throw new Error('ACP session is not started')
     const run = this.configWrite.then(async () => {
+      beforeDispatchSignal?.throwIfAborted()
       signal?.throwIfAborted()
       if (connection !== this.connection || sessionId !== this.sessionId)
         throw new Error('ACP configuration connection changed')
@@ -1364,13 +1469,14 @@ export class AcpSessionRuntime {
   }
 
   /** Set a legacy ACP mode for this runtime's session. */
-  async setMode(modeId: string, signal?: AbortSignal): Promise<void> {
+  async setMode(modeId: string, signal?: AbortSignal, beforeDispatchSignal?: AbortSignal): Promise<void> {
     if (this.agentTurnFailure !== undefined) throw this.agentTurnFailure.view.error
     if (this.promptClaimed) throw new Error('ACP_CONFIG_CHANGE_DURING_PROMPT')
     const connection = this.connection
     const sessionId = this.sessionId
     if (connection === undefined || sessionId === undefined) throw new Error('ACP session is not started')
     const run = this.configWrite.then(async () => {
+      beforeDispatchSignal?.throwIfAborted()
       signal?.throwIfAborted()
       if (connection !== this.connection || sessionId !== this.sessionId)
         throw new Error('ACP configuration connection changed')
@@ -1381,6 +1487,29 @@ export class AcpSessionRuntime {
     })
     this.configWrite = run.catch(() => undefined)
     await run
+  }
+
+  /** Wait for positive managed-range exit evidence before giving an exclusive native ID to another process. */
+  async closeForReplacement(): Promise<void> {
+    await this.configWrite
+    if (
+      this.promptClaimed ||
+      this.agentTurnFailure ||
+      this.agentTurns.length > 0 ||
+      (this.connection?.isTransportAvailable && this.qwenTasks?.hasPendingWork) ||
+      this.pendingQuestions > 0 ||
+      this.hostSettlementPendingValue ||
+      this.hasPendingHostCalls() ||
+      this.hasRetainedHostFeedback() ||
+      this.hasUncommittedHostFeedback()
+    )
+      throw new AcpHostSettlementError('ACP_HOST_GENERATION_STILL_ACTIVE')
+    const previouslyClosed = [...this.unconfirmedExits]
+    await this.close()
+    for (const connection of previouslyClosed) {
+      if (await connection.confirmExit()) this.unconfirmedExits.delete(connection)
+    }
+    if (this.unconfirmedExits.size) throw new Error('ACP previous process exit was not confirmed')
   }
 
   /** Cancel initialization and await acquired resources and late setup cleanup before reuse. */
@@ -1462,6 +1591,7 @@ export class AcpSessionRuntime {
     const results = await Promise.allSettled([leaseClose, connectionClose, launch?.close?.()])
     // A close request does not prove the Agent's private work has stopped.
     // Release native job waiters only after cleanup reports its actual result.
+    if (connection && !connection.isCleanupConfirmed) this.unconfirmedExits.add(connection)
     qwenTasks?.close(connection?.isCleanupConfirmed === true)
     if (this.qwenTasks === qwenTasks) this.qwenTasks = undefined
 
@@ -1537,6 +1667,8 @@ export class AcpSessionRuntime {
         this.connectionAbort !== connectionAbort
       )
         throw new Error('ACP session creation generation changed')
+      if (this.launchRestore?.mayStartReplacement && session.sessionId === this.launchRestore.originalId)
+        throw new Error('ACP replacement returned the previous native session ID')
       const staged = creation.updates.get(session.sessionId)
       if (staged?.configOptions !== undefined) this.configSnapshot = staged.configOptions
       if (staged?.currentModeId !== undefined) this.currentMode = staged.currentModeId
@@ -1639,6 +1771,7 @@ export class AcpSessionRuntime {
     const fileSystemHandlers = this.options.createFileSystemHandlers?.({ cwd: this.options.cwd, env: launch.env })
     const terminalHandlers = this.options.createTerminalHandlers?.({ cwd: this.options.cwd, env: launch.env })
     const connection = new AcpClientConnection(spec, {
+      hostOperationsAllowed: () => this.launchRestore === undefined && !connectionAbort.signal.aborted,
       ...(this.options.onProcessWarn === undefined ? {} : { onProcessWarn: this.options.onProcessWarn }),
       ...(this.options.enableClaudeDraftSubagents === true ? { enableClaudeDraftSubagents: true } : {}),
       ...(this.options.onCapabilityDegraded === undefined
@@ -1679,22 +1812,30 @@ export class AcpSessionRuntime {
                 const targetSignal = lease?.elicitationSignal?.(params, toolCall)
                 if (targetSignal !== undefined)
                   signal = AbortSignal.any(signal === undefined ? [targetSignal] : [signal, targetSignal])
+                const hostToolName = lease?.elicitationToolName?.(params, toolCall)
                 const decisionCurrent = () =>
                   !isAborted(signal) &&
                   lease === this.mcpLease &&
+                  (hostToolName === undefined ||
+                    (toolCall !== undefined && this.promptToolSnapshots?.get(toolCall.toolCallId) === toolCall)) &&
                   lease?.signal.aborted !== true &&
                   lease?.validateElicitationDecision?.(params, toolCall) !== false
                 if (!decisionCurrent()) return { action: 'cancel' }
-                const hostToolName = this.mcpLease?.elicitationToolName?.(params, toolCall)
+                const policyForm =
+                  hostToolName !== undefined &&
+                  toolCall !== undefined &&
+                  codexElicitationPolicyAvailable(connection.agentInfo?.name, params, toolCall)
+                if (!policyForm && this.declineUnattendedQuestion(hostToolName)) return { action: 'cancel' }
                 const response = await raceAbort(
                   this.options.onElicitationRequest!(
                     params,
                     signal,
                     hostToolName,
                     hostToolName === undefined ? undefined : toolCall,
-                    hostToolName === undefined && connection.agentInfo != null && toolCall !== undefined
+                    connection.agentInfo != null && toolCall !== undefined
                       ? { agentName: connection.agentInfo.name, toolCall }
                       : undefined,
+                    policyForm ? () => !this.declineUnattendedQuestion(hostToolName) : undefined,
                   ),
                   signal,
                   () => ({ action: 'cancel' as const }),
@@ -1717,6 +1858,12 @@ export class AcpSessionRuntime {
       onSessionUpdate: (notification) => {
         if (connectionAbort.signal.aborted) return
         this.stageSessionCreationUpdate(connection, connectionAbort, notification)
+        if (this.launchRestore) {
+          const kind = notification.update.sessionUpdate
+          if (kind === 'current_mode_update' || kind === 'config_option_update' || kind === 'usage_update')
+            this.applyUpdate(notification)
+          return
+        }
         this.routeAgentTurnUpdate(notification)
         this.applyUpdate(notification)
         this.replayHandler?.(notification)
@@ -1736,6 +1883,31 @@ export class AcpSessionRuntime {
       setupSignal.throwIfAborted()
       this.mcpKey = this.options.mcpKey?.()
       this.mcpLease = await this.options.createMcpLease?.(connection.agentCapabilities)
+      const permissions = launch.openCodeProjectPermissions
+      const bridge = this.mcpLease
+      if (permissions && bridge && isOpenCodeProjectToolsPeer(connection.agentInfo)) {
+        // This connection binds its new private lease once. Failed publication
+        // leaves it unbound. Keep the plugin entry available for native lazy
+        // loading until the normal process-close hook releases the workspace.
+        try {
+          const [server] = bridge.servers
+          const tools = bridge.openCodeProjectToolNames?.()
+          if (
+            bridge.servers.length === 1 &&
+            server &&
+            'type' in server &&
+            server.type === 'http' &&
+            !server.headers.length &&
+            tools?.length
+          ) {
+            await permissions.bind({ serverName: server.name, url: server.url, tools })
+          }
+        } catch {
+          processWarningReporter(this.options.onProcessWarn)(
+            'OpenCode project tool permissions unavailable. Continuing with native permissions.',
+          )
+        }
+      }
       setupSignal.throwIfAborted()
       this.connection = connection
       this.verifiedReviewConnection = verifiedOrigin ? connection : undefined
@@ -1751,6 +1923,7 @@ export class AcpSessionRuntime {
       }
     } catch (error) {
       await connection.close().catch(() => undefined)
+      if (!connection.isCleanupConfirmed) this.unconfirmedExits.add(connection)
       await this.mcpLease?.close().catch(() => undefined)
       this.mcpLease = undefined
       this.launch = undefined
@@ -2286,6 +2459,13 @@ export class AcpSessionRuntime {
     return this.preToolCalls.decide(input, snapshots, signal, evaluate)
   }
 
+  private declineUnattendedQuestion(hostToolName?: string): boolean {
+    const reason = this.options.unattendedQuestionReason?.(hostToolName)
+    if (reason === undefined) return false
+    this.activeReview?.onDelegationBlocked?.(reason)
+    return true
+  }
+
   private async handlePermissionRequest(params: acp.RequestPermissionRequest): Promise<acp.RequestPermissionResponse> {
     const cancelled = (): acp.RequestPermissionResponse => ({ outcome: { outcome: 'cancelled' } })
     // A Qwen-initiated turn may ask before the woken host turn has adopted it.
@@ -2297,6 +2477,7 @@ export class AcpSessionRuntime {
     const signal = this.permissionSignal()
     if (isAborted(signal)) return cancelled()
     if (this.connection?.agentInfo?.name === QWEN_AGENT_NAME && isQwenUserQuestion(params)) {
+      if (this.declineUnattendedQuestion()) return cancelled()
       // User questions need an actual answer, even when AI approval is enabled.
       const ask = this.options.onQwenQuestion
       if (ask === undefined) return cancelled()
@@ -2315,7 +2496,15 @@ export class AcpSessionRuntime {
       this.reviewedOperations.set(previous, request.toolCall)
     }
     const lease = this.mcpLease
-    const inspectPromise = Promise.resolve(lease?.inspectPermission?.(request))
+    const currentPeerIdentity = () => {
+      const previous = snapshots?.get(params.toolCall.toolCallId)
+      const peer = this.connection?.agentInfo
+      return (
+        devinPermissionIdentity(peer, previous, params.toolCall) ??
+        qwenPermissionIdentity(peer?.name, previous, params.toolCall)
+      )
+    }
+    const inspectPromise = Promise.resolve(lease?.inspectPermission?.(request, currentPeerIdentity()))
     const targetSignal = lease?.permissionSignal?.(request)
     const inspectionSignal =
       targetSignal === undefined
@@ -2352,7 +2541,7 @@ export class AcpSessionRuntime {
     const ownedByBridge = inspected?.reason !== 'identity-unmatched' || inspected.titleMatchesCurrentTool === true
     const decisionRevoked = () =>
       (targetSignal !== undefined || inspected?.reason === 'approval-required') &&
-      lease?.validatePermissionDecision?.(request) === false
+      lease?.validatePermissionDecision?.(request, currentPeerIdentity()) === false
     if (
       isAborted(inspectionSignal) ||
       inspected?.reason === 'inactive-connection' ||
@@ -2398,7 +2587,7 @@ export class AcpSessionRuntime {
             this.activeReview?.reviewInput?.() !== input
           )
             return false
-          if (this.connection?.agentInfo?.name === 'OpenCode' && sessionModel !== input.model?.()) return false
+          if (isOpenCodePeer(this.connection?.agentInfo?.name) && sessionModel !== input.model?.()) return false
           const latest = snapshots?.get(request.toolCall.toolCallId)
           return latest !== undefined && this.reviewedOperations.get(latest) === request.toolCall
         },
@@ -2415,6 +2604,7 @@ export class AcpSessionRuntime {
             inspected.reason !== 'identity-unmatched' &&
             inspected.reason !== 'approval-required'),
       },
+      inspected?.reason === 'approval-required' && targetSignal !== undefined ? inspected.verifiedToolName : undefined,
     )
     // Recheck after the race, even when the answer resolved in the same microtask as cancellation.
     const response = await raceAbort(pending, approvalSignal, cancelled)
@@ -2438,6 +2628,7 @@ export class AcpSessionRuntime {
       // Keep only recent context if an Agent makes many denied calls in one turn.
       if (this.policyFeedback.length === POLICY_FEEDBACK_MAX) this.policyFeedback.shift()
       this.policyFeedback.push({ sessionId: request.sessionId, feedback: denial })
+      if (denial.unattended) review?.onDelegationBlocked?.(denial.text)
       if (denial.reviewDecline) {
         try {
           review?.onReviewDecline?.(denial.reviewDecline)

@@ -6,6 +6,7 @@ import type { UserMessage } from '@deepseek-ai/dsh-session'
 import { currentModelContextSnapshots, type ModelContextSnapshot } from './model-context-snapshots.ts'
 import {
   generatedContextBlock,
+  hostInstructionsLead,
   generatedContextSeparator,
   type AcpPromptProjection,
 } from '../../runtime/text-block-boundary.ts'
@@ -327,9 +328,7 @@ export async function prepareAcpPrompt(
     blocks.unshift({
       type: 'text',
       text: generatedContextBlock(
-        'Current host instructions (replace earlier host instructions for this request). ' +
-          'Use only tools available in your agent; these instructions do not add tools or grant permissions.\n\n' +
-          (options.system || 'No additional host instructions.'),
+        hostInstructionsLead + '\n\n' + (options.system || 'No additional host instructions.'),
       ),
     })
   }

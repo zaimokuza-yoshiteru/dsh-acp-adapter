@@ -1,3 +1,5 @@
+import { verifyDesktopDevinTestModel } from './live-devin-environment.ts'
+import { configuredDevinTestModel } from '../../scripts/devin-test-model.ts'
 import { projectToolSchema } from '@deepseek-ai/dsh-tools'
 /** Explicit opt-in: real Devin inference and tools in an isolated temporary workspace. */
 import { LlmAdapter } from '@deepseek-ai/dsh-llm'
@@ -40,6 +42,7 @@ class NativeOwner extends LlmAdapter {
 it.skipIf(process.env.DSH_E2E_LIVE_MANAGED_APPROVAL !== '1')(
   'handles a real Devin child permission from its native parent with Teams disabled',
   async () => {
+    const model = configuredDevinTestModel()
     const host = await launchAdapterWorld()
     let browser: TestBrowser | undefined
     let activation: SubagentActivation | undefined
@@ -54,7 +57,7 @@ it.skipIf(process.env.DSH_E2E_LIVE_MANAGED_APPROVAL !== '1')(
       platform: process.platform,
       parentInference: 'scripted native LlmAdapter control',
       childInference: 'real Devin',
-      model: 'swe-2-high',
+      model,
       teams: false,
       status: 'running',
     }
@@ -70,16 +73,14 @@ it.skipIf(process.env.DSH_E2E_LIVE_MANAGED_APPROVAL !== '1')(
         }),
       )
       await host.ctx.settings.replace('dsh-acp-adapter', {
+        delegationInteraction: 'interactive',
         agents: {
           devin: { name: 'Devin live managed approval', command: 'devin', args: ['acp'], env },
         },
       })
       await vi.waitFor(() => expect(host.ctx.llm.listProviders().some((p) => p.id === 'acp-devin')).toBe(true))
       const models = await host.ctx.llm.listModels('acp-devin')
-      expect(
-        models.some((m) => m.id === 'swe-2-high'),
-        'Use only the user-authorized exact model',
-      ).toBe(true)
+      await verifyDesktopDevinTestModel(host, models, model, { command: 'devin', env })
       await host.ctx.agentDefaultModel.saveSelection({ provider: 'live-native-owner', model: 'fixture' })
       browser = await launchBrowser({ headless: true })
       const page = await newEnglishPage(browser)
@@ -106,7 +107,7 @@ it.skipIf(process.env.DSH_E2E_LIVE_MANAGED_APPROVAL !== '1')(
         label: 'Devin approval verification',
         delivery: 'caller',
         parent,
-        agentOptions: { provider: 'acp-devin', model: 'swe-2-high' },
+        agentOptions: { provider: 'acp-devin', model },
         prompt: [
           {
             type: 'text',
@@ -207,6 +208,7 @@ it.skipIf(process.env.DSH_E2E_LIVE_MANAGED_APPROVAL !== '1')(
 it.skipIf(process.env.DSH_E2E_LIVE_MANAGED_APPROVAL !== '1')(
   'preserves all real Devin root permission options and executes only the selected one-time grant',
   async () => {
+    const model = configuredDevinTestModel()
     const host = await launchAdapterWorld()
     let browser: TestBrowser | undefined
     const id = randomUUID()
@@ -218,7 +220,7 @@ it.skipIf(process.env.DSH_E2E_LIVE_MANAGED_APPROVAL !== '1')(
       id,
       platform: process.platform,
       inference: 'real Devin',
-      model: 'swe-2-high',
+      model,
       status: 'running',
     }
     try {
@@ -232,14 +234,15 @@ it.skipIf(process.env.DSH_E2E_LIVE_MANAGED_APPROVAL !== '1')(
         }),
       )
       await host.ctx.settings.replace('dsh-acp-adapter', {
+        delegationInteraction: 'interactive',
         agents: {
           devin: { name: 'Devin live root approval', command: 'devin', args: ['acp'], env },
         },
       })
       await vi.waitFor(() => expect(host.ctx.llm.listProviders().some((p) => p.id === 'acp-devin')).toBe(true))
       const models = await host.ctx.llm.listModels('acp-devin')
-      expect(models.some((m) => m.id === 'swe-2-high')).toBe(true)
-      await host.ctx.agentDefaultModel.saveSelection({ provider: 'acp-devin', model: 'swe-2-high' })
+      await verifyDesktopDevinTestModel(host, models, model, { command: 'devin', env })
+      await host.ctx.agentDefaultModel.saveSelection({ provider: 'acp-devin', model })
       browser = await launchBrowser({ headless: true })
       const page = await newEnglishPage(browser)
       page.setDefaultTimeout(15_000)

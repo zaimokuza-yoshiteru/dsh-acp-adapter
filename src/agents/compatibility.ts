@@ -7,6 +7,7 @@ import { isCodeBuddyPeer, codebuddySessionOptions } from './codebuddy.ts'
 import { isAnonymousCodeBuddyLaunch } from '../contract/codebuddy-profile.ts'
 import { codexModelProbeOptions } from './codex.ts'
 import { devinModelProbeOptions, devinToolDiscoveryInstructions } from './devin.ts'
+import { isOpenCodePeer } from './opencode.ts'
 import { qwenHasModelSpecificConfiguration } from './qwen.ts'
 
 export { isOpenCodeQuestion } from './opencode.ts'
@@ -45,14 +46,21 @@ export function hasModelSpecificConfiguration(agentName: string | undefined): bo
   return isCodeBuddyPeer(agentName) || qwenHasModelSpecificConfiguration(agentName)
 }
 
-/** Peers verified to report their selected model on both session creation and restoration. */
+/** Named peers report their model on creation and restoration. Only verified launches qualify anonymously. */
+function switchablePeer(
+  agentName: string | undefined,
+  profile?: Pick<AcpStubAgentConfig, 'command' | 'args' | 'runtime'>,
+): 'opencode' | 'codebuddy' | undefined {
+  if (isOpenCodePeer(agentName)) return 'opencode'
+  if (agentName === undefined ? isAnonymousCodeBuddyLaunch(profile) : isCodeBuddyPeer(agentName)) return 'codebuddy'
+  return undefined
+}
+
 export function supportsAgentManagedModels(
   agentName: string | undefined,
   profile?: Pick<AcpStubAgentConfig, 'command' | 'args' | 'runtime'>,
 ): boolean {
-  return agentName === undefined
-    ? isAnonymousCodeBuddyLaunch(profile)
-    : isCodeBuddyPeer(agentName) || agentName === 'OpenCode'
+  return switchablePeer(agentName, profile) !== undefined
 }
 
 /** An anonymous CodeBuddy handshake can become named across versions; it cannot become OpenCode. */
@@ -61,11 +69,8 @@ export function sameSwitchableAgent(
   live: string | undefined,
   profile: Pick<AcpStubAgentConfig, 'command' | 'args' | 'runtime'>,
 ): boolean {
-  return (
-    supportsAgentManagedModels(saved, profile) &&
-    supportsAgentManagedModels(live, profile) &&
-    (saved === 'OpenCode') === (live === 'OpenCode')
-  )
+  const previous = switchablePeer(saved, profile)
+  return previous !== undefined && previous === switchablePeer(live, profile)
 }
 
 export function sessionCompatibilityOptions(

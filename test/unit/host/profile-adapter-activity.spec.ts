@@ -2623,6 +2623,79 @@ describe('provider activity bridge', () => {
     })
   })
 
+  it.each([
+    [false, false],
+    [true, false],
+    [true, true],
+  ])(
+    'includes the verified unattended blocker in the delegated result (partial answer=%s, reported=%s)',
+    async (partial, reported) => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-delegated-result-'))
+      roots.push(root)
+      const sidecar = testSidecar(root)
+      const message = user('Read the notes and run the optional tool.')
+      const sessionId = 'session-delegated'
+      const currentSession = session(message)
+      const reason = 'DSH withheld approval for the optional tool.'
+      const reportBlockedToLead = vi.fn(async () => {})
+      let nativeBlock: ((reason: string) => void) | undefined
+      const stopObserving = vi.fn()
+      const adapter = new AcpProfileAdapter(
+        'delegated',
+        profile,
+        seam(),
+        (id) => (id === sessionId ? currentSession : undefined),
+        ledgerFor(sidecar),
+        undefined,
+        () => ({
+          acpSessionId: 'acp-child',
+          agentInfo: { name: 'delegated-agent', version: '1' },
+          agentCapabilities: {},
+          protocolVersion: 1,
+          start: async () => {},
+          close: async () => {},
+          prompt: async (_content, onUpdate, _signal, report, _concluded, _success, options) => {
+            if (reported) nativeBlock?.(reason)
+            else options?.onDelegationBlocked?.(reason)
+            if (reported) report?.()
+            if (partial)
+              onUpdate({
+                sessionId: 'acp-child',
+                update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Read the notes.' } },
+              } as never)
+            return { stopReason: 'end_turn' }
+          },
+        }),
+        sidecar,
+        undefined,
+        () => ({
+          getAgent: () => currentSession,
+          reportBlockedToLead,
+          observeNativeBlocks: (receive) => {
+            nativeBlock = receive
+            return stopObserving
+          },
+        }),
+      )
+      try {
+        const chunks = []
+        for await (const chunk of adapter.stream(request(sessionId, message))) chunks.push(chunk)
+        const text = chunks.flatMap((chunk) => (chunk.type === 'text-delta' ? [chunk.text] : [])).join('')
+        expect(text).toBe(partial ? 'Read the notes.\n\n' + reason : reason)
+        expect(reportBlockedToLead).toHaveBeenCalledTimes(reported ? 1 : 0)
+        expect(stopObserving).toHaveBeenCalledOnce()
+        expect(chunks.at(-1)).toMatchObject({
+          type: 'finish',
+          reason: partial
+            ? { kind: 'stop' }
+            : { kind: 'error', failure: { code: 'ACP_DELEGATED_INPUT_REQUIRED', message: reason } },
+        })
+      } finally {
+        await adapter.close()
+      }
+    },
+  )
+
   it('accepts a prompt-scoped successful terminal-tool callback as evidence for an empty end_turn', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-terminal-tool-'))
     roots.push(root)

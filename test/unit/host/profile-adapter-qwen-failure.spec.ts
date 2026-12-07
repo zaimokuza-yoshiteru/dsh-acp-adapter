@@ -263,14 +263,15 @@ describe('Qwen automatic failure through the Host durable owner', () => {
       await expect(
         consume(h.adapter.stream(h.request(user('do not send into changed context')))),
       ).rejects.toMatchObject({
-        code: 'ACP_RECONCILIATION_REQUIRED',
+        code: change === 'directory' ? 'ACP_RECONCILIATION_REQUIRED' : 'ACP_RECOVERY_REQUIRED',
       })
       expect(h.prompt).toHaveBeenCalledTimes(1)
       expect(h.dispatches).toHaveLength(1)
-      expect(await h.sidecar.readRecoveryState('qwen-host-owner' as never)).toMatchObject({
-        kind: 'reconciliation-required',
-        cause: change === 'directory' ? 'cwd-changed' : 'profile-changed',
-      })
+      expect(await h.sidecar.readRecoveryState('qwen-host-owner' as never)).toMatchObject(
+        change === 'directory'
+          ? { kind: 'reconciliation-required', cause: 'cwd-changed' }
+          : { kind: 'outcome-unknown', cause: 'load-failed' },
+      )
       await h.adapter.close()
       const nextPrompt = vi.fn<AcpProfileRuntime['prompt']>(async (...args) => h.runtime.prompt(...args))
       const next = h.create({ ...h.runtime, pendingAgentTurnFailure: undefined, prompt: nextPrompt })

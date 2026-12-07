@@ -14,6 +14,7 @@ export interface DispatchProvenance {
   readonly anchorMessageId: string
   readonly acceptedMessageIds: readonly string[]
   /** Absent on dispatch rows written before bounded filtering provenance. */
+  readonly historyBindingKey?: string
   readonly projectionFiltered?: boolean
   /** Model confirmed on this ACP prompt's final lease before the dispatch attempt. */
   readonly confirmedAgentModel?: string

@@ -59,15 +59,24 @@ export async function confirmFirstTurnOptions(
   signal?: AbortSignal,
 ): Promise<() => void> {
   if (selection.generation !== generation) throw preselectionUnavailable()
+  return confirmSessionOptions(runtime, selection.choices, signal)
+}
+
+/** Apply choices to this established ACP session and recheck them immediately before dispatch. */
+export async function confirmSessionOptions(
+  runtime: OptionWriter,
+  choices: readonly AcpAgentSessionOptionWrite[],
+  signal?: AbortSignal,
+): Promise<() => void> {
   const verify = () => {
     signal?.throwIfAborted()
-    if (!selection.choices.every((choice) => confirmsAgentOption(runtime, choice)))
+    if (!choices.every((choice) => confirmsAgentOption(runtime, choice)))
       throw LlmError.fromFailure({
         code: 'ACP_CONFIG_SYNC_FAILED',
         message: 'The Agent did not confirm the selected settings. No message was sent.',
       })
   }
-  for (const choice of selection.choices) {
+  for (const choice of choices) {
     signal?.throwIfAborted()
     if (!offersFirstTurnOption(runtime, choice)) throw preselectionUnavailable()
     if (current(runtime, choice)) continue

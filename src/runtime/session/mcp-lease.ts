@@ -1,6 +1,13 @@
+import type { CorrelatedMcpIdentity } from '../../agents/mcp-tool.ts'
 import type * as acp from '@agentclientprotocol/sdk'
 import type { AcpPermissionCheck } from '../../domain/policy/permission-check.ts'
 import type { AcpHostToolControlOutcome } from '../../contract/tool-control-outcome.ts'
+
+interface PermissionInspection extends AcpPermissionCheck {
+  /** Only a live definition with matching structured MCP identity qualifies. */
+  readonly verifiedToolName?: string
+  readonly response?: acp.RequestPermissionResponse
+}
 
 export type AcpHostSettlementFailure =
   | 'ACP_HOST_TOOL_RECONCILIATION_REQUIRED'
@@ -34,6 +41,8 @@ export interface AcpMcpLease {
   readonly diagnosticLeaseId?: string
   readonly instructions?: string
   readonly servers: readonly acp.McpServer[]
+  /** Current, unambiguous Host definitions covered by this project's explicit OpenCode choices. */
+  openCodeProjectToolNames?(): readonly string[]
   /** A withdrawn directory must be rebuilt between prompts, even if the same names return. */
   needsRefresh?(): boolean
   /** Host-only evidence callback for a successful native teammate report in this prompt. */
@@ -60,13 +69,12 @@ export interface AcpMcpLease {
   waitForCallsSettled?(): Promise<void>
   inspectPermission?(
     request: acp.RequestPermissionRequest,
-  ):
-    | Promise<AcpPermissionCheck & { readonly response?: acp.RequestPermissionResponse }>
-    | (AcpPermissionCheck & { readonly response?: acp.RequestPermissionResponse })
+    peerIdentity?: CorrelatedMcpIdentity,
+  ): Promise<PermissionInspection> | PermissionInspection
   /** Captured target/prompt lifetime while an approval decision is pending. */
   permissionSignal?(request: acp.RequestPermissionRequest): AbortSignal | undefined
   /** Revalidate the captured target after audit or a manual answer. */
-  validatePermissionDecision?(request: acp.RequestPermissionRequest): boolean
+  validatePermissionDecision?(request: acp.RequestPermissionRequest, peerIdentity?: CorrelatedMcpIdentity): boolean
   /** Capture the target, prompt, and Host admission of a Codex tool approval once. */
   elicitationSignal?(
     request: acp.CreateElicitationRequest,

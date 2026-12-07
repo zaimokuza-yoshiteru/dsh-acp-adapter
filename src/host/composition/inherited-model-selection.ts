@@ -1,3 +1,4 @@
+import { selectSessionModel } from './session-model-selection.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-session-projection'
@@ -54,7 +55,8 @@ export function installInheritedModelSelection(
       if (result?.kind !== 'ok') return
       const advertised = acpModelConfigOption(result.configOptions)?.currentValue
       const target = existing ? previous : advertised === undefined ? undefined : acpDeclaredModelRoute(advertised)
-      if (target && rows.some((row) => row.id === target) && current()) agent.model.select({ provider, model: target })
+      if (target && rows.some((row) => row.id === target) && current())
+        selectSessionModel(agent, { provider, model: target })
     }
     child.on('agent/created', async ({ agent, signal }) => {
       await apply(agent, signal)

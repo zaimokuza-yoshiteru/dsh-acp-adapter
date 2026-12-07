@@ -47,7 +47,7 @@ it('reuses the exact blank left by an inherited preset failing during model hand
     await page.getByRole('menuitem', { name: /^Model/ }).click()
     await page.getByRole('searchbox', { name: 'Search models…' }).fill('Mock Model B')
     await page.getByRole('menuitemradio', { name: 'Mock Model B', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: 'Use this model in a new session' })
+    const dialog = page.getByRole('dialog', { name: /^Switch to .*Mock Model B$/ })
     await dialog.waitFor()
     // Change the real registry after the user's confirmation and any client-side roster check.
     let requested: SessionId | undefined
@@ -60,7 +60,7 @@ it('reuses the exact blank left by an inherited preset failing during model hand
       disposePreset = await ctx.agentPresets.register({ id: preset, plugins: [{ name: '' }] })
       return create(request)
     })
-    await dialog.getByRole('button', { name: 'Create an independent session with this model' }).click()
+    await dialog.getByRole('button', { name: 'Start blank', exact: true }).click()
     const fallback = dialog.getByRole('button', { name: 'Create with the default mode', exact: true })
     await fallback.waitFor()
     const child = required(requested)

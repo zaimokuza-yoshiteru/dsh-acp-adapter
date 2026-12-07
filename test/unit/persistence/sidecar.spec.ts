@@ -11,7 +11,7 @@ import {
   ACP_SNAPSHOT_FIELD_MAX,
   ACP_SNAPSHOT_MODE_DESCRIPTION_MAX,
   ACP_SNAPSHOT_OPTION_LIMIT,
-  ACP_SNAPSHOT_TOTAL_BYTES,
+  ACP_SNAPSHOT_TOTAL_CODE_UNITS,
   ACP_SNAPSHOT_VALUES_LIMIT,
   acpOptionsSnapshotOf,
   toOptionsSnapshotRecord,
@@ -546,11 +546,26 @@ describe('createAcpSidecar 基本读写（v2 envelope 契约）', () => {
       acpSessionId: BINDING_A.agentSessionId,
       generation: BINDING_A.generation,
       disconnectedDispatchKey: previous.key,
+      imDisconnect: { scope: 'a'.repeat(64), seq: 5, at: TIME_BASE },
       updatedAt: TIME_BASE,
     }
     await store.beginDispatch(previous)
     await store.writeRecoveryState(recovery)
     const next = { ...previous, key: 'next' }
+    const editedLaunch = { ...BINDING_A.launchFingerprint, args: ['--verbose'] }
+    await expect(
+      store.commitVerifiedLaunch(id, BINDING_A, editedLaunch, undefined, 'resumed', 'wrong-key'),
+    ).rejects.toThrow()
+    const migrated = await store.commitVerifiedLaunch(id, BINDING_A, editedLaunch, undefined, 'resumed', previous.key)
+    expect(migrated.bindingEpoch).toBe(BINDING_A.bindingEpoch + 1)
+    expect(await store.readDispatch(id, previous.key)).toEqual(previous)
+    expect(await store.readRecoveryState(id)).toEqual(recovery)
+    expect(await store.list(id)).toContainEqual(
+      expect.objectContaining({
+        kind: 'replay-assessment',
+        data: expect.objectContaining({ method: 'resumed', status: 'not-compared' }),
+      }),
+    )
     await expect(store.beginDispatch(next, 'outdated')).rejects.toThrow('ACP_RECOVERY_REQUIRED')
     await expect(store.beginDispatch(previous, previous.key)).rejects.toThrow('ACP_RECOVERY_REQUIRED')
     expect(await store.readRecoveryState(id)).toEqual(recovery)
@@ -564,6 +579,30 @@ describe('createAcpSidecar 基本读写（v2 envelope 契约）', () => {
     expect(await store.readRecoveryState(id)).toMatchObject({ kind: 'healthy', generation: BINDING_A.generation })
     expect(await store.readDispatch(id, previous.key)).toBeUndefined()
     expect(await store.readDispatch(id, next.key)).toMatchObject({ state: 'dispatch-uncertain' })
+
+    // If the verified continuation loses its lease before the wire, the interrupted
+    // turn stays unknown. Its exact receipt and cutoff must survive a sidecar restart.
+    await store.dispose()
+    store = createAcpSidecar({ root, now: () => TIME_BASE + 1 })
+    await store.clearDispatch(id, next.key)
+    expect(await store.readDispatch(id, next.key)).toBeUndefined()
+    expect(await store.readDispatch(id, previous.key)).toEqual(previous)
+    expect(await store.readRecoveryState(id)).toEqual({ ...recovery, kind: 'reconnect-required', cause: 'load-failed' })
+    await store.beginDispatch(next, previous.key)
+    await store.settleDispatch(id, next.key)
+    await store.clearDispatch(id, next.key)
+    expect(await store.readDispatch(id, previous.key)).toBeUndefined()
+  })
+
+  it('persists profile reinstallation identity across registry refreshes and host restarts', async () => {
+    expect(store.syncProfileInstances(['a', 'b']).size).toBe(0)
+    store.syncProfileInstances(['b'])
+    await store.dispose()
+    store = createAcpSidecar({ root })
+    const instances = store.syncProfileInstances(['a', 'b'])
+    expect(instances.get('a')).toMatch(/^[\da-f-]{36}$/)
+    expect(instances.has('b')).toBe(false)
+    expect(store.syncProfileInstances(['a', 'b'])).toEqual(instances)
   })
 
   it('atomically writes explicit healthy recovery with dispatch clearing and rolls both back on delete failure', async () => {
@@ -610,6 +649,27 @@ describe('createAcpSidecar 基本读写（v2 envelope 契约）', () => {
     await expect(store.readDispatch(recovering, 'uncertain')).resolves.toMatchObject({ state: 'dispatch-uncertain' })
     await expect(store.readRecoveryState(other)).resolves.toMatchObject({ kind: 'outcome-unknown' })
     await expect(store.readDispatch(other, 'uncertain')).resolves.toMatchObject({ state: 'dispatch-uncertain' })
+  })
+
+  it('leaves the later dispatch and recovery state untouched when a manual reconnect finishes late', async () => {
+    const id = SessionId('late-original-reconnect')
+    await store.append(id, { kind: 'binding', data: BINDING_A })
+    const prior = await store.readRecoveryState(id)
+    const guard = await store.readUncertainDispatchKey(id)
+    await store.beginDispatch({
+      key: 'now-running',
+      dshSessionId: id,
+      provider: BINDING_A.provider,
+      model: 'm',
+      state: 'dispatch-uncertain',
+      createdAt: TIME_BASE,
+    })
+    await expect(store.commitOriginalReconnect(id, BINDING_A, prior, guard, 'loaded')).rejects.toThrow(
+      'dispatch changed',
+    )
+    expect(await store.readRecoveryState(id)).toEqual(prior)
+    expect(await store.readUncertainDispatchKey(id)).toBe('now-running')
+    expect((await store.list(id)).some((record) => record.kind === 'replay-assessment')).toBe(false)
   })
 
   it('keeps at most one settled dispatch row per DSH session', async () => {
@@ -1819,7 +1879,7 @@ describe(' option 快照（acpOptionsSnapshotOf 有界标准化 + option_snapsho
     expect(record.currentModeId).toBeNull()
   })
 
-  it('preserves exact 511/512-character identifiers within the existing 16 KiB storage budget', () => {
+  it('preserves exact 511/512-character identifiers within the existing serialized snapshot budget', () => {
     const id511 = 'a'.repeat(ACP_CONFIG_IDENTIFIER_MAX - 1)
     const id512 = 'b'.repeat(ACP_CONFIG_IDENTIFIER_MAX)
     const id513 = 'c'.repeat(ACP_CONFIG_IDENTIFIER_MAX + 1)
@@ -1867,11 +1927,11 @@ describe(' option 快照（acpOptionsSnapshotOf 有界标准化 + option_snapsho
       [id512, id512, [id512]],
     ])
     expect(record.currentModeId).toBe(id512)
-    expect(JSON.stringify(record).length).toBeLessThanOrEqual(ACP_SNAPSHOT_TOTAL_BYTES)
+    expect(JSON.stringify(record).length).toBeLessThanOrEqual(ACP_SNAPSHOT_TOTAL_CODE_UNITS)
     expect(toOptionsSnapshotRecord(record)).toEqual(record)
   })
 
-  it('总字节超限：先丢尾部非 model 类选项（model 保底），再剥 values；产物恒 ≤ 16384 字节', () => {
+  it('没有声明模型选择器时，超出预算继续优先保留旧式 model 项', () => {
     const fat = (id: string) =>
       ({
         type: 'select',
@@ -1884,10 +1944,72 @@ describe(' option 快照（acpOptionsSnapshotOf 有界标准化 + option_snapsho
         })),
       }) as never
     const record = acpOptionsSnapshotOf([fat('model'), fat('a'), fat('b'), fat('c')], undefined, 'fp-3', TIME_BASE)
-    expect(JSON.stringify(record).length).toBeLessThanOrEqual(ACP_SNAPSHOT_TOTAL_BYTES)
+    expect(JSON.stringify(record).length).toBeLessThanOrEqual(ACP_SNAPSHOT_TOTAL_CODE_UNITS)
     // model 类保底保留
     expect(record.options.some((option) => option.id === 'model')).toBe(true)
     expect(record.options.length).toBeLessThan(4)
+  })
+
+  it.each([false, true])(
+    'keeps the live model control after the option limit, including under size pressure (%s)',
+    async (oversized) => {
+      const ordinary = Array.from({ length: ACP_SNAPSHOT_OPTION_LIMIT - 1 }, (_, index) => ({
+        type: 'boolean' as const,
+        id: `setting-${index}`,
+        name: `Setting ${index}`,
+        currentValue: false,
+      }))
+      const vendor = {
+        type: 'select' as const,
+        id: 'model',
+        category: 'vendor',
+        name: 'Vendor control',
+        currentValue: 'small',
+        options: [{ value: 'small', name: 'Small' }],
+      }
+      const values = oversized
+        ? Array.from({ length: ACP_SNAPSHOT_VALUES_LIMIT }, (_, index) => `${index}-${'v'.repeat(300)}`)
+        : ['chosen', 'other']
+      const model = {
+        type: 'select' as const,
+        id: 'agent-model-picker',
+        category: 'Model',
+        name: 'Model',
+        currentValue: 'chosen',
+        options: values.map((value) => ({ name: value, value })),
+      }
+      const snapshot = acpOptionsSnapshotOf([vendor, ...ordinary, model], undefined, 'fp', TIME_BASE)
+      const id = SessionId('late-model')
+      await store.writeOptionSnapshot(id, snapshot)
+      const persisted = await store.readOptionSnapshot(id)
+      expect(persisted?.options.map((option) => option.id)).toEqual(
+        oversized ? [model.id] : [vendor.id, ...ordinary.slice(0, -1).map((option) => option.id), model.id],
+      )
+      expect(persisted?.options.at(-1)).toMatchObject({
+        id: model.id,
+        value: model.currentValue,
+        values: oversized ? null : values,
+      })
+    },
+  )
+
+  it('preserves multibyte snapshots within the existing UTF-16 budget across a database reopen', async () => {
+    const modes = Array.from({ length: 10 }, (_, index) => ({
+      id: `mode-${index}`,
+      name: '模式',
+      description: '说'.repeat(ACP_SNAPSHOT_MODE_DESCRIPTION_MAX),
+    }))
+    const snapshot = acpOptionsSnapshotOf([], 'mode-0', 'fp', TIME_BASE, {
+      modes: { currentModeId: 'mode-0', availableModes: modes },
+    })
+    const serialized = JSON.stringify(snapshot)
+    expect(serialized.length).toBeLessThanOrEqual(ACP_SNAPSHOT_TOTAL_CODE_UNITS)
+    expect(Buffer.byteLength(serialized)).toBeGreaterThan(ACP_SNAPSHOT_TOTAL_CODE_UNITS)
+    const id = SessionId('unicode')
+    await store.writeOptionSnapshot(id, snapshot)
+    await store.dispose()
+    store = createAcpSidecar({ root })
+    expect((await store.readOptionSnapshot(id))?.modes?.availableModes).toEqual(modes)
   })
 
   it('写路径语义门槛：畸形快照 / 绕过 acpOptionsSnapshotOf 的超界快照 → TypeError，不落行', async () => {
@@ -1900,7 +2022,7 @@ describe(' option 快照（acpOptionsSnapshotOf 有界标准化 + option_snapsho
         fingerprint: 'fp',
       } as AcpOptionsSnapshotRecord),
     ).toThrow(TypeError)
-    // 字段/条数均在语义上限内、但整体超字节界：32 选项 × 64 值 × 128 字符 ≈ 270KB
+    // 字段/条数均在语义上限内、但整体超出序列化长度限制
     const oversized: AcpOptionsSnapshotRecord = {
       options: Array.from({ length: ACP_SNAPSHOT_OPTION_LIMIT }, (_, index) => ({
         id: `opt-${String(index)}`,
@@ -2068,7 +2190,7 @@ describe(' option 快照（acpOptionsSnapshotOf 有界标准化 + option_snapsho
       modes: { currentModeId: 'mode-0', availableModes: modes },
       contextUsage: { used: 100, size: 1000, cost: { amount: 0.2, currency: 'USD' } },
     })
-    expect(JSON.stringify(record).length).toBeLessThanOrEqual(ACP_SNAPSHOT_TOTAL_BYTES)
+    expect(JSON.stringify(record).length).toBeLessThanOrEqual(ACP_SNAPSHOT_TOTAL_CODE_UNITS)
     expect(record.options.some((option) => option.id === 'model')).toBe(true)
     expect(toOptionsSnapshotRecord(record)).toEqual(record)
     await store.writeOptionSnapshot(SessionId('sess-total-with-modes'), record)
@@ -2081,10 +2203,12 @@ describe('bound managed model selection', () => {
     const id = SessionId('managed-blank')
     const intent = { bindingKey: 'old', optionId: 'model', target: 'b', confirmed: true }
     await store.changeManagedModelIntent(id, intent)
-    await store.writeRecoveryState(
-      { dshSessionId: id, kind: 'healthy', lastUserAction: 'retry-original', updatedAt: TIME_BASE },
-      { clearDispatch: true },
-    )
+    expect(() =>
+      store.writeRecoveryState(
+        { dshSessionId: id, kind: 'healthy', lastUserAction: 'retry-original', updatedAt: TIME_BASE },
+        { clearDispatch: true },
+      ),
+    ).toThrow('explicit blank rebind')
     expect(await store.readManagedModelIntent(id)).toMatchObject(intent)
     await store.writeRecoveryState(
       { dshSessionId: id, kind: 'healthy', lastUserAction: 'rebind-blank', updatedAt: TIME_BASE },

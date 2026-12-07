@@ -5,6 +5,7 @@ import { acpReplayPayloadOf, acpReplayPayloadSchema } from './acp-replay-payload
 import type { ModelContextSnapshot } from './model-context-snapshots.ts'
 import { EXTERNAL_SUBAGENT_DESCRIPTOR_PROVIDER } from '../../contract/external-subagent.ts'
 import { firstTurnOptionsRecord, firstTurnOptionsSchema } from './first-turn-options.ts'
+import { delegationInteractionRecord, delegationInteractions } from '../../contract/delegation.ts'
 import { unsentModelSwitchRecord, unsentModelSwitchSchema } from './unsent-model-switch.ts'
 
 export interface SessionEventLike {
@@ -43,6 +44,7 @@ export const sessionFactsSchema = z.object({
   /** Sequence of the latest choice made by this session, excluding fork-inherited choices. */
   lastModelSelectionSeq: z.number().int().nonnegative().optional(),
   firstTurnOptions: firstTurnOptionsSchema.optional(),
+  delegationInteraction: z.enum(delegationInteractions).nullable().optional(),
   preselectionRevision: z.number().int().positive().optional(),
   unsentModelSwitch: unsentModelSwitchSchema.extend({ failureSeq: z.number().int().nonnegative() }).optional(),
 })
@@ -77,6 +79,12 @@ function withFirstTurnOptions(
 /** One committed event; unrelated events retain identity and no transcript is cached. */
 export function applySessionFact(previous: SessionFacts, event: SessionEventLike): SessionFacts {
   let state = previous
+  if (event.type === delegationInteractionRecord && event.ignorable === true && state.inheritedRemaining === 0) {
+    const result = sessionFactsSchema.shape.delegationInteraction.safeParse(
+      (event.data as { interaction?: unknown } | null)?.interaction,
+    )
+    if (result.success && result.data !== undefined) return { ...state, delegationInteraction: result.data }
+  }
   if (event.type === firstTurnOptionsRecord && event.ignorable === true && !state.inheritedRemaining) {
     const parsed = firstTurnOptionsSchema.safeParse(event.data)
     if (parsed.success) return withFirstTurnOptions(state, event.seq, parsed.data.consumed ? undefined : parsed.data)
@@ -189,6 +197,18 @@ export function applySessionFact(previous: SessionFacts, event: SessionEventLike
 export interface SessionLike {
   /** Current external tool execution location. Read again at transport dispatch. */
   readonly transferLocation?: { readonly workspaceId: string | null; readonly cwd: string } | undefined
+  /** Validate completed, visible source messages against the live DSH surface; recheck before delivery. */
+  historyContinuationGuard?(
+    reply: {
+      replyId: string
+      replyText: string
+      markerHash: string
+      userId?: string
+      currentIds: readonly string[]
+      stepStartSeq: number
+    },
+    signal?: AbortSignal,
+  ): Promise<(() => boolean) | undefined>
   firstTurnAcpRoute?(provider: string): boolean
   writeFirstTurnOptions?(options: z.infer<typeof firstTurnOptionsSchema>): void
   readCommittedModelRetry?(

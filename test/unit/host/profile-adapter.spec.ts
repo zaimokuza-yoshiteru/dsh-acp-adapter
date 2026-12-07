@@ -1,5 +1,7 @@
 import { withSessionFacts } from '../../support/session-facts.ts'
 import { describe, expect, it } from 'vitest'
+import { tmpdir } from 'node:os'
+import { sharedTestSubprocess } from '../../fixtures/subprocess-seam-testing.ts'
 import { BlockAssembler, createUserMessage, markAgentLoopRequest } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, UserMessage } from '@deepseek-ai/dsh-llm'
 import { Context } from '@deepseek-ai/cordis'
@@ -251,6 +253,92 @@ describe('AcpProfileAdapter generation and dispatch boundaries', () => {
     await expect(adapter.listModels('acp-shared')).resolves.toEqual(models)
     expect(spawns).toBe(2)
   })
+
+  it.each([
+    { cached: 'absent', currentVersion: 'opencode v2.3.2', selected: true, module: true },
+    { cached: 'expired', currentVersion: 'opencode v2.3.2', selected: true, module: true },
+    { cached: 'verified', currentVersion: 'opencode v2.3.1', selected: true, module: false },
+    { cached: 'verified', currentVersion: 'unknown', selected: true, module: false },
+    { cached: 'absent', currentVersion: '2.3.2', selected: true, module: false },
+    { cached: 'absent', currentVersion: 'opencode v2.3.2', selected: false, module: false },
+  ])(
+    'prepares a project launch with $cached discovery, current "$currentVersion", selected=$selected',
+    async (test) => {
+      const directory = tmpdir()
+      const originalConfig = '{"permission":{"bash":"ask"}}'
+      const config = {
+        ...profile('opencode', { OPENCODE_CONFIG_CONTENT: originalConfig }),
+        openCodeProjectTools: test.selected ? [{ directory, tool: 'todo_write' }] : [],
+      }
+      const { seam: local } = await sharedTestSubprocess()
+      const observed: string[][] = []
+      const message = user('normal request')
+      const input = session(message)
+      input.header.cwd = directory
+      let prompts = 0
+      let injected: boolean | undefined
+      const adapter = new AcpProfileAdapter(
+        'test',
+        () => config,
+        {
+          ok: true,
+          seam: {
+            ...local,
+            localExecution: true,
+            resolveExecutable: async () => process.execPath,
+            spawn(spec) {
+              observed.push([...spec.argv])
+              return local.spawn({ ...spec, argv: [process.execPath, '-p', JSON.stringify(test.currentVersion)] })
+            },
+          },
+        },
+        () => input,
+        new Ledger(),
+        () => ({
+          listModels: async () => [],
+          probeSnapshot: () =>
+            test.cached === 'absent'
+              ? undefined
+              : ({
+                  key: acpProbeConfigKey(config),
+                  at: test.cached === 'expired' ? 0 : Date.now(),
+                  result: { kind: 'ok', models: [], agentInfo: { name: 'OpenCode', version: '2.3.2' } },
+                } as never),
+        }),
+        (options) => ({
+          acpSessionId: 'project-launch',
+          start: async () => {
+            const launch = await options.prepareLaunch(options.config, options.cwd)
+            try {
+              injected = !!launch.openCodeProjectPermissions
+              expect(launch.env.OPENCODE_CONFIG_CONTENT).toBe(originalConfig)
+              if (injected) {
+                expect(launch.spawnPlan?.argv[0]).toBe(process.execPath)
+                expect(JSON.parse(launch.spawnPlan!.env.OPENCODE_CONFIG_CONTENT!).plugins).toHaveLength(1)
+              } else {
+                expect(launch.spawnPlan?.argv).toEqual(['opencode', 'acp'])
+                expect(launch.spawnPlan?.env.OPENCODE_CONFIG_CONTENT).toBe(originalConfig)
+              }
+            } finally {
+              await launch.close?.()
+            }
+          },
+          prompt: async () => {
+            prompts++
+            return { stopReason: 'end_turn' }
+          },
+          close: async () => {},
+        }),
+        durableSidecar,
+      )
+      for await (const _chunk of adapter.stream(request('project-launch', [message]))) {
+        /* drain */
+      }
+      expect(injected).toBe(test.module)
+      expect(observed).toEqual(test.selected ? [[process.execPath, '--version']] : [])
+      expect(prompts).toBe(1)
+    },
+  )
 
   it('forwards the V3 host system message while admitting only the current input', async () => {
     const message = user('current')
@@ -823,7 +911,11 @@ describe('AcpProfileAdapter generation and dispatch boundaries', () => {
           close: async () => undefined,
         }
       },
-      durableSidecar,
+      {
+        ...durableSidecar,
+        hasUncertainDispatch: async (sessionId) =>
+          ledger.records.some((record) => record.dshSessionId === sessionId && record.state === 'dispatch-uncertain'),
+      },
     )
     for await (const _chunk of adapter.stream(request('old-session', [first]))) {
       /* drain */

@@ -418,7 +418,9 @@ describe('AcpSessionRuntime prompt-scoped permission snapshots', () => {
       const shown = Promise.withResolvers<AbortSignal | undefined>()
       const answer = Promise.withResolvers<acp.RequestPermissionResponse>()
       const runtime = createRuntime(
-        (_request, signal) => {
+        (_request, signal, _feedback, review, verifiedToolName) => {
+          expect(review).toBeUndefined()
+          expect(verifiedToolName).toBe('present')
           shown.resolve(signal)
           return answer.promise
         },

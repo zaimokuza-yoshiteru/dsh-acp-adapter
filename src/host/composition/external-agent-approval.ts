@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
+import { createTeamToolContext } from '../teams/tool-context.ts'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-user-approval'
 import {
@@ -8,29 +9,54 @@ import {
   type AcpNativeApprovalService,
 } from '../../domain/policy/permissions.ts'
 import type {} from './external-permission-policy.ts'
+import type { PendingChildApprovals } from '../subagent/approval-children.ts'
 
 /**
  * ACP owns these requests and their durable audit. Reuse the public native
  * answerer chain and pending card, without changing the Session policy that
  * DSH tools execute under. This is never installed as the Host approval service.
  */
-export function externalAgentApproval(ctx: Context, getAgent: () => Agent | undefined): AcpNativeApprovalService {
-  const evaluate = async (request: AcpExternalPermissionPolicyRequest, binary: boolean) => {
+export function externalAgentApproval(
+  ctx: Context,
+  getAgent: () => Agent | undefined,
+  pending?: PendingChildApprovals,
+): AcpNativeApprovalService {
+  type FormRequest = Parameters<NonNullable<AcpNativeApprovalService['evaluateElicitation']>>[0]
+  const evaluate = async (request: AcpExternalPermissionPolicyRequest | FormRequest, binary: boolean) => {
     const agent = getAgent()
     if (agent === undefined || request.agent !== agent || agent.status !== 'running' || request.signal?.aborted)
       return 'cancelled'
     const policy = ctx.get('acpPermissionPolicy')
-    if (policy === undefined || (binary && policy.evaluateBinary === undefined)) return NO_EXTERNAL_POLICY
-    const input = { ...request, agent }
+    if (!policy || (binary && !policy.evaluateBinary) || ('toolCall' in request && !policy.evaluateElicitation))
+      return NO_EXTERNAL_POLICY
+    const tree = request.dshTool && createTeamToolContext(ctx, agent)
+    const membership = tree?.membership()
+    const team =
+      membership && (membership.role === 'teammate' || ctx.get('agentTeams', false)?.isEnabled?.(agent))
+        ? { rootSessionId: membership.id, role: membership.role }
+        : undefined
+    const dshTool = request.dshTool && { name: request.dshTool.name, ...(team && { team }) }
     let reachedEnd = false
     const onChainEnd = () => {
       reachedEnd = true
     }
-    const outcome = binary ? await policy.evaluateBinary(input, onChainEnd) : await policy.evaluate(input, onChainEnd)
+    const outcome =
+      'toolCall' in request
+        ? await policy.evaluateElicitation(
+            { ...request, agent, dshTool: { name: request.dshTool.name, ...(team && { team }) } },
+            onChainEnd,
+          )
+        : await policy[binary ? 'evaluateBinary' : 'evaluate'](
+            { ...request, agent, ...(dshTool && { dshTool }) },
+            onChainEnd,
+          )
     if (request.signal?.aborted || getAgent() !== agent || agent.status !== 'running') return 'cancelled'
+    if (team && (!tree?.isLive() || (team.role === 'lead' && ctx.get('agentTeams', false)?.isEnabled(agent) !== true)))
+      return 'cancelled'
     return reachedEnd && outcome === 'not-applicable' ? NO_EXTERNAL_POLICY : outcome
   }
   return {
+    evaluateElicitation: (request) => evaluate(request, false),
     evaluateExternal: (request) => evaluate(request, false),
     evaluateBinary: (request) => evaluate(request, true),
     async request(request) {
@@ -39,53 +65,47 @@ export function externalAgentApproval(ctx: Context, getAgent: () => Agent | unde
       if (request.signal?.aborted) return 'cancelled'
       const native = ctx.get('approval')
       if (native === undefined) return 'unavailable'
-      // Preserve native audit for sessions where its policy admits the request.
-      // Delegation's `never` still governs every DSH tool, but cannot stand in
-      // for the independent external Agent's own permission decision.
-      if ((native.overrideOf(agent.session) ?? native.config.policy ?? 'ask') !== 'never') {
-        const result = await native.request({
-          agent,
-          toolName: request.toolName,
-          ...(request.reason === undefined ? {} : { reason: request.reason }),
-          ...(request.displayReason === undefined ? {} : { displayReason: request.displayReason }),
-          ...(request.signal === undefined ? {} : { signal: request.signal }),
-          ...(request.callId === undefined ? {} : { callId: request.callId as ToolCallId }),
-          // ACP has no native tool-call record for an answerer to resolve.
-          // Keep these local facts additive; native UI and audit retain their
-          // published fields, ownership and decision vocabulary.
-          ...(request.toolArgs === undefined ? {} : { toolArgs: request.toolArgs }),
-          ...(request.commandLine === undefined ? {} : { commandLine: request.commandLine }),
-        })
-        return request.signal?.aborted || getAgent() !== agent ? 'cancelled' : result
-      }
       const signal = request.signal
-      const { promise: cancelled, resolve: cancel } = Promise.withResolvers<'cancelled'>()
-      const onAbort = () => cancel('cancelled')
-      signal?.addEventListener('abort', onAbort, { once: true })
+      // ACP calls lack a native tool record. Forward the same operation facts to either native answerer.
+      const operation = {
+        toolName: request.toolName,
+        ...(request.callId === undefined ? {} : { callId: request.callId as ToolCallId }),
+        ...(request.reason === undefined ? {} : { reason: request.reason }),
+        ...(request.displayReason === undefined ? {} : { displayReason: request.displayReason }),
+        ...(request.toolArgs === undefined ? {} : { toolArgs: request.toolArgs }),
+        ...(request.commandLine === undefined ? {} : { commandLine: request.commandLine }),
+        ...(signal === undefined ? {} : { signal }),
+      }
+      const release =
+        pending && request.requestId && typeof request.callId === 'string' && agent.session.header.origin === 'subagent'
+          ? pending.open(agent, { requestId: request.requestId, toolCallId: request.callId }, request.signal)
+          : undefined
       try {
-        const answer = Promise.resolve()
-          .then(() => {
-            if (signal?.aborted || getAgent() !== agent) return 'cancelled' as const
-            return agentEvents(ctx, agent).waterfall(
-              'approval/request',
-              {
-                toolName: request.toolName,
-                ...(request.callId === undefined ? {} : { callId: request.callId as ToolCallId }),
-                ...(request.reason === undefined ? {} : { reason: request.reason }),
-                ...(request.displayReason === undefined ? {} : { displayReason: request.displayReason }),
-                ...(signal === undefined ? {} : { signal }),
-                ...(request.toolArgs === undefined ? {} : { toolArgs: request.toolArgs }),
-                ...(request.commandLine === undefined ? {} : { commandLine: request.commandLine }),
-              },
-              async () => 'unavailable',
-            )
-          })
-          .catch(() => 'unavailable' as const)
-        const result = await Promise.race([answer, cancelled])
-        if (signal?.aborted || getAgent() !== agent) return 'cancelled'
-        return result === 'allowed-once' || result === 'rejected' || result === 'cancelled' ? result : 'unavailable'
+        // Preserve native audit for sessions where its policy admits the request.
+        // Delegation's `never` still governs every DSH tool, but cannot stand in
+        // for the independent external Agent's own permission decision.
+        if ((native.overrideOf(agent.session) ?? native.config.policy ?? 'ask') !== 'never') {
+          const result = await native.request({ agent, ...operation })
+          return signal?.aborted || getAgent() !== agent ? 'cancelled' : result
+        }
+        const { promise: cancelled, resolve: cancel } = Promise.withResolvers<'cancelled'>()
+        const onAbort = () => cancel('cancelled')
+        signal?.addEventListener('abort', onAbort, { once: true })
+        try {
+          const answer = Promise.resolve()
+            .then(() => {
+              if (signal?.aborted || getAgent() !== agent) return 'cancelled' as const
+              return agentEvents(ctx, agent).waterfall('approval/request', operation, async () => 'unavailable')
+            })
+            .catch(() => 'unavailable' as const)
+          const result = await Promise.race([answer, cancelled])
+          if (signal?.aborted || getAgent() !== agent) return 'cancelled'
+          return result === 'allowed-once' || result === 'rejected' || result === 'cancelled' ? result : 'unavailable'
+        } finally {
+          signal?.removeEventListener('abort', onAbort)
+        }
       } finally {
-        signal?.removeEventListener('abort', onAbort)
+        release?.()
       }
     },
   }

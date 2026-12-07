@@ -717,10 +717,21 @@ describe('installInstalledProfileRegistry：注册/替换调用序列', () => {
     }))
     expect(result.contexts[0]).toEqual({
       name: 'dsh-acp:delegation',
-      text: expect.stringContaining('wait for the host decision before proceeding'),
+      text: expect.stringContaining('Agent <name> sent a message:'),
     })
     expect(result.contexts.slice(1, 3)).toEqual(original.contexts.slice(1))
     expect(result.contexts[3]).toMatchObject({ text: expect.stringContaining('applies only to DSH tools') })
+    for (const entry of original.contexts.slice(0, 2)) {
+      const onlyOne = await assemble('acp-devin', async () => ({
+        ...original,
+        contexts: [entry],
+        variables: { provider: 'acp-devin' },
+      }))
+      expect(onlyOne.contexts.filter(({ name }) => name === 'dsh-acp:tool-policy-scope')).toHaveLength(1)
+      expect(onlyOne.contexts.some(({ name }) => name === 'dsh-acp:delegation')).toBe(
+        entry.name === 'subagent:delegation',
+      )
+    }
     expect(original.contexts[0]!.text).toBe('native fixed delegation')
     expect(result.sections).toBe(original.sections)
     const suppressed = { ...original, variables: { provider: 'acp-devin' }, contexts: [] }
@@ -933,4 +944,41 @@ it('treats catalog identity as metadata while preserving host schema validation'
   expect(effectiveRuntimeOf('custom', config)).toBeUndefined()
   expect(acpProbeConfigKey(config)).toBe(acpProbeConfigKey({ ...config, catalogId: 'future-agent' }))
   expect(() => acpSettingsSchema({ agents: { custom: { ...config, catalogId: '../codex' } } })).toThrow('catalogId')
+})
+
+it('validates and preserves delegation and exact-workspace options on the installed Host settings path', () => {
+  const profile = { name: 'OpenCode', command: 'opencode', args: ['acp'], env: {} }
+  const options = { delegatedMode: 'build', nativeFileTools: ['read', 'grep'], nativeFileWorkspaces: ['/project'] }
+  const raw = { agents: { oc: { ...profile, ...options } }, followParentMode: true, delegationInteraction: 'team' }
+  expect(Config(raw).agents.get().oc).toMatchObject(options)
+  expect(Config(raw).delegationInteraction?.get()).toBe('team')
+  expect(Config(raw).followParentMode?.get()).toBe(true)
+  for (const patch of [{ nativeFileWorkspaces: ['.'] }, { nativeFileTools: ['delete'] }, { delegatedMode: 1 }])
+    expect(() => Config({ agents: { oc: { ...profile, ...patch } } })).toThrow()
+  expect(() => Config({ ...raw, delegationInteraction: 'allow' })).toThrow()
+})
+
+it('stores exact project tool grants only for direct OpenCode profiles', () => {
+  const profile = { name: 'OpenCode', command: '/opt/bin/opencode', args: ['acp'], env: {} }
+  const rows = [
+    { directory: '/tmp/a b', tool: 'todo_write' },
+    { directory: 'C:\\work', tool: 'my-tool' },
+  ]
+  const settings = (patch: object) => Config({ agents: { oc: { ...profile, ...patch } } }).agents.get().oc
+  expect(settings({})).not.toHaveProperty('openCodeProjectTools')
+  expect(settings({ openCodeProjectTools: rows })).toMatchObject({ openCodeProjectTools: rows })
+  expect(settings({ openCodeProjectTools: [] })).not.toHaveProperty('openCodeProjectTools')
+  for (const row of [
+    null,
+    { directory: 'relative', tool: 'todo_write' },
+    ...['*', 'foo/bar', 'a'.repeat(129)].map((tool) => ({ directory: '/tmp', tool })),
+  ])
+    expect(() => settings({ openCodeProjectTools: [row] })).toThrow()
+  for (const patch of [
+    { command: 'wrapper' },
+    { command: './tools/opencode' },
+    { args: ['run'] },
+    { runtime: 'devin' },
+  ])
+    expect(() => settings({ ...patch, openCodeProjectTools: rows })).toThrow()
 })

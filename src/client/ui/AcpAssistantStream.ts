@@ -34,6 +34,8 @@ import {
 } from './AcpActivityNode.ts'
 import type { ActivityNodeProps, ActivityPresentationRow } from './AcpActivityNode.ts'
 import { composeNativeSlot, type EntryProps } from './native-tool-renderer.ts'
+import { forkDisplayCopy } from '../../contract/fork-messages.ts'
+import { createForkToolDisplay } from './fork-tool-display.ts'
 import { nativeHeaderViewRegistration, ownsNativeHeaderViews } from './native-header-views.ts'
 import type { AcpAuditViewVisibility } from './audit-view-visibility.ts'
 export { uniqueViewTabs } from './native-header-views.ts'
@@ -508,6 +510,9 @@ function NormalizedChatFlow({ Native, props }: { Native: ComponentType<EntryProp
 }
 
 export function installAcpAssistantStream(ctx: Context, dependencies: Dependencies): void {
+  const localizeForkTool = createForkToolDisplay(() =>
+    ctx.locale.resolveText({ en: 'en', zh: 'zh' }) === 'zh' ? 'zh' : 'en',
+  )
   if (dependencies.auditVisibility !== undefined) {
     composeNativeSlot(
       ctx,
@@ -543,6 +548,19 @@ export function installAcpAssistantStream(ctx: Context, dependencies: Dependenci
     (Native, props) => h(Native, props),
     (entry) => nativeHeaderViewRegistration(entry, dependencies.auditVisibility),
   )
+  // A shared Host persists a single message. Resolve its ACP copy in the viewer's
+  // locale whenever DSH renders the failure, including when reopening a side chat.
+  composeNativeSlot(
+    ctx,
+    'conversation.chat.node',
+    (entry) => entry.options.key === 'turn-error',
+    (Native, props) => {
+      const { node } = props as unknown as ChatNodeViewProps<'turn-error'>
+      const copy = forkDisplayCopy(node.data.code, node.data.message)
+      if (copy === undefined) return h(Native, props)
+      return h(Native, { ...props, node: { ...node, data: { ...node.data, message: ctx.locale.resolveText(copy) } } })
+    },
+  )
   // Native tool nodes still use the native Tool tree. Only their sidecar detail
   // loader/inspector and external-child navigation belong to ACP.
   composeNativeSlot(
@@ -552,15 +570,17 @@ export function installAcpAssistantStream(ctx: Context, dependencies: Dependenci
     (Native, props) => {
       const owner = props as unknown as ChatNodeViewProps<'tool-call'> & PropsRenderFactories
       const row = (owner.node.data as { acpActivity?: ActivityPresentationRow }).acpActivity
-      return row === undefined
-        ? h(Native, props)
-        : h(ActivityRow, {
-            ...dependencies,
-            row,
-            openFile: owner.openFile,
-            useDisclosure: owner.useDisclosure,
-            renderTool: (full) => renderNativeActivityTool(owner, full, dependencies.t),
-          })
+      if (row !== undefined)
+        return h(ActivityRow, {
+          ...dependencies,
+          row,
+          openFile: owner.openFile,
+          useDisclosure: owner.useDisclosure,
+          renderTool: (full) => renderNativeActivityTool(owner, full, dependencies.t),
+        })
+      const { node } = owner
+      const root = localizeForkTool(node.data.root)
+      return h(Native, root === node.data.root ? props : { ...props, node: { ...node, data: { ...node.data, root } } })
     },
   )
   ctx.slots.inject('conversation.chat.node', () =>

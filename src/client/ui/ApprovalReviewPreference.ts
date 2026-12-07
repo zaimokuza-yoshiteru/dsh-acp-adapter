@@ -78,6 +78,13 @@ export function ApprovalReviewPreference({
         ]
       : [],
   )
+  const unavailableHint = health.localReviewUnavailable
+    ? t('aiApprovalUnavailable')
+    : unavailable && !versionNotices.length && (!saved || !settings.aiApproval)
+      ? t(saved ? 'reviewModelMissing' : 'reviewCatalogEmpty')
+      : undefined
+  const showUnavailable =
+    !settings.aiApproval && (unavailableHint !== undefined || (unavailable && versionNotices.length > 0))
   return h(
     'section',
     {
@@ -101,13 +108,22 @@ export function ApprovalReviewPreference({
       }),
     ),
     h(
-      'p',
-      { id: 'dsh-acp-approval-help', className: css.hint },
-      h('span', null, t('aiApprovalHelp')),
-      ' ',
-      h('span', null, t(askBeforeDecline ? 'reviewAskOnDecline' : 'reviewDenyOnDecline')),
+      'div',
+      { id: 'dsh-acp-approval-help' },
+      !showUnavailable &&
+        h(
+          'p',
+          { className: css.hint },
+          h('span', null, t('aiApprovalHelp')),
+          settings.aiApproval && [
+            ' ',
+            h('span', { key: 'policy' }, t(askBeforeDecline ? 'reviewAskOnDecline' : 'reviewDenyOnDecline')),
+          ],
+        ),
+      unavailableHint && h('p', { className: css.hint }, unavailableHint),
+      !health.localReviewUnavailable && (settings.aiApproval || unavailable) ? versionNotices : null,
     ),
-    (settings.aiApproval || choices.length > 0 || saved) &&
+    (settings.aiApproval || choices.length > 0) &&
       h(
         'div',
         { className: css.field },
@@ -152,7 +168,9 @@ export function ApprovalReviewPreference({
           ),
         }),
       ),
-    saved && !current && health.status === 'ready' ? h('p', { className: css.notice }, t('reviewModelMissing')) : null,
+    settings.aiApproval && saved && !current && health.status === 'ready'
+      ? h('p', { className: css.notice }, t('reviewModelMissing'))
+      : null,
     settings.aiApproval
       ? h(
           'div',
@@ -166,12 +184,6 @@ export function ApprovalReviewPreference({
           }),
         )
       : null,
-    health.localReviewUnavailable
-      ? h('p', { className: css.notice }, t('aiApprovalUnavailable'))
-      : unavailable && !versionNotices.length && !saved
-        ? h('p', { className: css.hint }, t('reviewCatalogEmpty'))
-        : null,
-    ...(settings.aiApproval || unavailable ? versionNotices : []),
     failed ? h('p', { className: css.error, role: 'alert' }, t('reviewSaveFailed')) : null,
   )
 }

@@ -113,7 +113,9 @@ export async function repairHiddenAcpSessions(
   if (repaired.size === 0 || signal.aborted) return
   const listed = await ctx.sessionController.list({}, signal)
   for (const summary of listed.items) {
+    if (signal.aborted) return
     // The native visibility event upserts the actual list row and checks Session access per recipient.
-    if (!summary.blank && repaired.has(summary.sessionId)) ctx.emit('api-session/added', summary)
+    if (!summary.blank && repaired.has(summary.sessionId) && !workspaces.archivedSessionIds.includes(summary.sessionId))
+      ctx.emit('api-session/added', summary)
   }
 }

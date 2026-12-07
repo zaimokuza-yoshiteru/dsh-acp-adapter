@@ -15,6 +15,7 @@ function fixture() {
   })
   const register = vi.fn(async () => ({ ok: true as const, value: undefined }))
   const scope = vi.fn(async () => ({ ok: true as const, value: '11111111-1111-4111-8111-111111111111' }))
+  const unsupported = vi.fn(async () => ({ ok: true as const, value: false }))
   const records = new Map<string, string>()
   const storage = {
     getItem: vi.fn((key: string) => records.get(key) ?? null),
@@ -30,11 +31,12 @@ function fixture() {
   const open = vi.fn(),
     failed = vi.fn()
   const createCoordinator = () =>
-    new AcpNativeForkCoordinator({ sessions: { fork }, register, scope, journal, open, failed })
+    new AcpNativeForkCoordinator({ sessions: { fork }, register, scope, unsupported, journal, open, failed })
   return {
     child,
     fork,
     register,
+    unsupported,
     open,
     failed,
     scope,
@@ -47,6 +49,52 @@ function fixture() {
 }
 
 describe('ACP native fork coordinator', () => {
+  it('reports the current Agent capability without creating an empty child or a recovery intent', async () => {
+    const h = fixture()
+    h.unsupported.mockResolvedValue({ ok: true, value: true })
+    await h.coordinator.fork(SessionId('source'), 8)
+    expect(h.failed).toHaveBeenCalledExactlyOnceWith('source', undefined, 'fork-unsupported')
+    expect(h.fork).not.toHaveBeenCalled()
+    expect(h.records.size).toBe(0)
+  })
+
+  it('resumes a journaled operation even when the current Agent cannot fork', async () => {
+    const h = fixture()
+    h.unsupported.mockResolvedValue({ ok: true, value: true })
+    const journal = h.journal('11111111-1111-4111-8111-111111111111', 'source', 8)
+    journal.write({ phase: 'creating' })
+    await h.coordinator.fork(SessionId('source'), 8)
+    expect(h.coordinator.getSnapshot()?.kind).toBe('unknown')
+    journal.write({ phase: 'created', child: 'child' })
+    await h.coordinator.fork(SessionId('source'), 8)
+    expect(h.unsupported).not.toHaveBeenCalled()
+    expect(h.open).toHaveBeenCalledExactlyOnceWith('child')
+    expect(h.fork).not.toHaveBeenCalled()
+  })
+
+  it('rechecks the journal after delayed evidence and lets native permissions handle an unavailable read', async () => {
+    const h = fixture()
+    h.unsupported.mockImplementationOnce(async () => {
+      h.journal('11111111-1111-4111-8111-111111111111', 'source', 8).write({ phase: 'created', child: 'child' })
+      return { ok: true, value: true }
+    })
+    await h.coordinator.fork(SessionId('source'), 8)
+    expect(h.fork).not.toHaveBeenCalled()
+    expect(h.open).toHaveBeenCalledExactlyOnceWith('child')
+    h.unsupported.mockResolvedValueOnce({
+      ok: false,
+      error: new RemoteError('remote-access/denied', 'read', {
+        action: 'dshAcp/nativeForkUnsupported',
+        reason: 'forbidden',
+      }),
+    } as never)
+    await h.coordinator.fork(SessionId('source'), 8)
+    expect(h.fork).toHaveBeenCalledOnce()
+    h.unsupported.mockRejectedValueOnce(new Error('advisory read disconnected'))
+    await h.coordinator.fork(SessionId('source'), 8)
+    expect(h.fork).toHaveBeenCalledTimes(2)
+  })
+
   it('reports completed navigation separately from cleanup failure and retries only cleanup', async () => {
     const h = fixture()
     h.storage.removeItem.mockImplementationOnce(() => {

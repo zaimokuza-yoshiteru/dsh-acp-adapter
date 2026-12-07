@@ -15,7 +15,7 @@ import type { SessionRequestId } from '@deepseek-ai/dsh-api-session-controller'
 import { required } from './required.ts'
 import { launchBrowser, newEnglishPage } from './browser.ts'
 import type { ObservedEvent } from './types.ts'
-import { writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { LlmAdapter, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { expect, it, vi } from 'vitest'
@@ -65,6 +65,7 @@ async function setup(teams: boolean, native = false, mockLog?: string) {
     },
   })
   await host.ctx.settings.replace('dsh-acp-adapter', {
+    delegationInteraction: 'interactive',
     agents: { devin: profile('devin'), codex: profile('codex') },
   })
   await vi.waitFor(() => expect(host.ctx.llm.listProviders().some((item) => item.id === 'acp-devin')).toBe(true))
@@ -122,6 +123,13 @@ it('keeps ordinary subagents available while native Team task mode is off', asyn
 it('keeps one ACP Agent across multiple models, isolates approvals and prevents cross-Agent teams', async (context) => {
   const diagnostics = teamBoundaryDiagnostics(join(root, '.local/teams-review'), context.signal)
   const { host, browser, page, send } = await setup(true, false, diagnostics.logPath)
+  const screenshot = async (name: string) => {
+    const directory = process.env.DSH_E2E_EVIDENCE_DIR
+    if (directory) {
+      mkdirSync(directory, { recursive: true })
+      await page.screenshot({ path: join(directory, name + '.png'), animations: 'disabled' })
+    }
+  }
   const drivers: ReturnType<typeof installTeamFixtureApprovals>[] = []
   const setupDecisions = (options: Parameters<typeof installTeamFixtureApprovals>[1]) => {
     const driver = installTeamFixtureApprovals(host, options)
@@ -196,7 +204,9 @@ it('keeps one ACP Agent across multiple models, isolates approvals and prevents 
     expect(await page.getByRole('dialog').count()).toBe(0)
     const pendingCard = page.locator('[data-acp-team-approvals]')
     await pendingCard.getByRole('button', { name: 'Collapse', exact: true }).click()
-    expect(await pendingCard.getByRole('button', { name: 'calculator · Pending request', exact: true }).count()).toBe(0)
+    await pendingCard.getByRole('button', { name: 'View request · calculator', exact: true }).waitFor()
+    expect(await pendingCard.locator('[data-team-pending-member]').count()).toBe(0)
+    expect(memberAudit('decided')).toHaveLength(0)
     // A waiting child must not disable the lead, and ordinary messages must not approve it.
     const siblingSetup = setupDecisions({
       root: lead,
@@ -240,28 +250,40 @@ it('keeps one ACP Agent across multiple models, isolates approvals and prevents 
       provider: 'acp-devin',
       model: 'mock-model-a',
     })
-    await page.getByRole('button', { name: 'calculator · Pending request', exact: true }).waitFor()
-    await page.getByRole('button', { name: 'calculator-b · Pending request', exact: true }).waitFor()
+    await page.getByRole('button', { name: 'View request · calculator', exact: true }).waitFor()
+    await page.getByRole('button', { name: 'View request · calculator-b', exact: true }).waitFor()
     expect(await pendingCard.locator('[data-team-pending-member]').count()).toBe(2)
     expect(await pendingCard.getByRole('button', { name: 'Collapse', exact: true }).getAttribute('aria-expanded')).toBe(
       'true',
     )
+    const approvalIds = async () => {
+      const service = host.ctx.get('dshAcp') as AcpRemoteService
+      return (await service.approvalChildren(lead.id))
+        .flatMap((child) => (child.pendingApproval ? [child.pendingApproval.requestId] : []))
+        .sort()
+    }
+    const wireIds = memberAudit('asked')
+      .map((entry) => entry.data.requestId)
+      .sort()
+    // Both members can reuse the same tool call id. Each original ask keeps its own receipt.
+    expect(wireIds).toHaveLength(2)
+    expect(new Set(wireIds).size).toBe(2)
+    expect(await approvalIds()).toEqual(wireIds)
     expect(memberAudit('decided')).toHaveLength(0)
     const cardBox = required(await pendingCard.boundingBox())
     const composerBox = required(await page.locator('[data-composer-input]').first().boundingBox())
     expect(cardBox.y + cardBox.height).toBeLessThanOrEqual(composerBox.y + 1)
     await page.reload()
     diagnostics.stage('reload-pending')
-    await pendingCard.getByRole('button', { name: 'calculator-b · Pending request', exact: true }).waitFor()
+    await pendingCard.getByRole('button', { name: 'View request · calculator-b', exact: true }).waitFor()
     expect(await pendingCard.locator('[data-team-pending-member]').count()).toBe(2)
+    expect(await approvalIds()).toEqual(wireIds)
     await host.ctx.settings.replace('locale', { preference: 'zh' })
     diagnostics.stage('locale-zh-pending')
-    // The locale-bound translate function causes the component to revalidate
-    // member eligibility, briefly removing rows while its fresh read settles.
     await expect
       .poll(async () => {
         const [title, approvals, members] = await Promise.all([
-          pendingCard.getByText('需要你处理 · 2 个子会话', { exact: true }).count(),
+          pendingCard.getByText('2 项待审批', { exact: true }).count(),
           pendingCard.getByText('等待审批', { exact: true }).count(),
           pendingCard.locator('[data-team-pending-member]').count(),
         ])
@@ -269,6 +291,21 @@ it('keeps one ACP Agent across multiple models, isolates approvals and prevents 
       })
       .toEqual({ title: 1, approvals: 2, members: 2 })
     diagnostics.stage('locale-zh-layout')
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await screenshot('teams-expanded-zh')
+    await pendingCard.getByRole('button', { name: '收起', exact: true }).click()
+    await pendingCard.getByRole('button', { name: '展开', exact: true }).waitFor()
+    expect(await pendingCard.getByText('2 项待审批', { exact: true }).count()).toBe(1)
+    expect(await pendingCard.getByRole('button', { name: '全部允许', exact: true }).count()).toBe(0)
+    await screenshot('teams-collapsed-zh')
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.locator('[data-sidebar-collapsed="true"]').waitFor()
+    await host.ctx.settings.replace('ui-theme', { preference: 'dark' })
+    await expect.poll(() => page.evaluate(() => document.documentElement.style.colorScheme)).toBe('dark')
+    expect(await pendingCard.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await screenshot('teams-collapsed-390-zh-dark')
+    await host.ctx.settings.replace('ui-theme', { preference: 'light' })
+    await pendingCard.getByRole('button', { name: '展开', exact: true }).click()
     await page.setViewportSize({ width: 680, height: 720 })
     const narrow = required(await pendingCard.boundingBox())
     expect(narrow.x).toBeGreaterThanOrEqual(0)
@@ -280,20 +317,47 @@ it('keeps one ACP Agent across multiple models, isolates approvals and prevents 
     await host.ctx.settings.replace('locale', { preference: 'en' })
     diagnostics.stage('locale-en-restored')
     const leadUrl = page.url()
+    const viewRequest = (member: string) =>
+      pendingCard.getByRole('button', { name: `View request · ${member}`, exact: true }).click()
+    const memberTabFor = (member: string) =>
+      page.getByRole('tab').filter({
+        has: page.getByText(member === 'calculator' ? 'Compute fixture' : 'Model B member', { exact: true }),
+      })
+    await viewRequest('calculator')
+    const firstMemberCard = page.locator(
+      `[data-sidebar-chat] [data-conversation-session="${childAId}"] [data-approval-key]`,
+    )
+    await expect.poll(() => firstMemberCard.evaluate((el) => el === document.activeElement)).toBe(true)
+    const previewTabs = await page.locator('[data-dockkit-tab]').count()
+    const previewPanes = await page.locator('[data-dockkit-pane]').count()
+    const memberDraft = 'Check the rounding before sending the result.'
+    expect(memberAudit('decided')).toHaveLength(0)
+    await screenshot('teams-approval-preview-first-en')
     for (const name of ['calculator-b', 'calculator']) {
       diagnostics.stage(`${name}-open-approval`)
-      await page.getByRole('button', { name: `${name} · Pending request`, exact: true }).click()
-      // The native sidebar can keep both children visible in separate panes.
-      // Resolve the member's own conversation, including after approval settles.
-      const description = name === 'calculator' ? 'Compute fixture' : 'Model B member'
-      const memberTab = page
-        .getByRole('tab', { selected: true })
-        .filter({ has: page.getByText(description, { exact: true }) })
+      await viewRequest(name)
+      const memberTab = memberTabFor(name).and(page.getByRole('tab', { selected: true }))
       const sidebar = page
         .locator('[data-dockkit-pane]')
         .filter({ has: memberTab })
         .locator('[data-sidebar-chat]:visible')
-      await sidebar.locator('[data-approval-key]').waitFor()
+      const originalCard = sidebar.locator('[data-approval-key]')
+      await originalCard.waitFor()
+      await expect.poll(() => originalCard.evaluate((el) => el === document.activeElement)).toBe(true)
+      if (name === 'calculator-b') {
+        await memberTabFor('calculator').waitFor({ state: 'detached' })
+        expect(await page.locator('[data-dockkit-tab]').count()).toBe(previewTabs)
+        expect(await page.locator('[data-dockkit-pane]').count()).toBe(previewPanes)
+        await screenshot('teams-approval-preview-next-en')
+      } else {
+        await memberTabFor('calculator-b').waitFor()
+      }
+      const tabsBefore = await page.locator('[data-dockkit-tab]').count()
+      await viewRequest(name)
+      await expect.poll(() => originalCard.evaluate((el) => el === document.activeElement)).toBe(true)
+      expect(await page.locator('[data-dockkit-tab]').count()).toBe(tabsBefore)
+      expect(memberAudit('decided')).toHaveLength(name === 'calculator-b' ? 0 : 1)
+      await screenshot(name === 'calculator-b' ? 'teams-original-card-en' : 'teams-two-members-en')
       expect(await sidebar.getByRole('button', { name: /^Select model/ }).count()).toBe(0)
       expect(page.url()).toBe(leadUrl)
       const id = name === 'calculator' ? childAId : childBId
@@ -326,12 +390,20 @@ it('keeps one ACP Agent across multiple models, isolates approvals and prevents 
       completion.finish()
       expect(page.url()).toBe(leadUrl)
       if (name === 'calculator-b') {
-        await page.getByRole('button', { name: 'calculator · Pending request', exact: true }).waitFor()
+        await writeComposerDraft(page, sidebar.locator('[data-composer-input]'), memberDraft)
+        await page.getByRole('button', { name: 'View request · calculator', exact: true }).waitFor()
         expect(events.some((event) => event.sessionId === childAId && event.type === 'turn/end')).toBe(false)
       }
     }
     diagnostics.stage('all-members-idle')
     await vi.waitFor(async () => expect(await pendingCard.count()).toBe(0))
+    await memberTabFor('calculator-b').click()
+    const savedDraft = page.locator(
+      `[data-sidebar-chat] [data-conversation-session="${childBId}"] [data-composer-input]:visible`,
+    )
+    expect(await savedDraft.innerText()).toBe(memberDraft)
+    await screenshot('teams-kept-member-draft-en')
+    await memberTabFor('calculator').click()
     await vi.waitFor(
       async () =>
         expect(
@@ -396,7 +468,7 @@ it('keeps one ACP Agent across multiple models, isolates approvals and prevents 
       .click()
     const dialog = page.getByRole('dialog').last()
     try {
-      await dialog.getByText('Changing Agents requires an independent session', { exact: true }).waitFor()
+      await dialog.getByRole('heading', { name: /^Switch to .*Mock Model B$/ }).waitFor()
       await host.ctx.settings.replace('locale', { preference: 'zh' })
       await expect.poll(() => dialog.getByText('无法恢复当前会话原先使用的模型', { exact: true }).count()).toBe(1)
       expect(await dialog.locator('pre').count()).toBe(0)
@@ -431,7 +503,7 @@ it('keeps one ACP Agent across multiple models, isolates approvals and prevents 
       .getByLabel('Fixture codex · ACP', { exact: true })
       .getByRole('menuitemradio', { name: 'Mock Model B', exact: true })
       .click()
-    await dialog.getByRole('button', { name: 'Start a blank session', exact: true }).click()
+    await dialog.getByRole('button', { name: 'Start blank', exact: true }).click()
     await send('E2E_MESSAGE')
     diagnostics.stage('cross-agent-new-session-done')
     await page.getByText('E2E_DONE mock-model-b', { exact: true }).waitFor()
@@ -491,7 +563,7 @@ it('keeps one ACP Agent across multiple models, isolates approvals and prevents 
   }
 }, 120_000)
 
-it('shows ACP member settings for a mixed team only after a native lead gains a bound ACP child', async () => {
+it('offers team preferences at the native lead and adds member controls when an ACP child is bound', async () => {
   const { host, browser, page, send } = await setup(true, true)
   try {
     const ready = host.whenTurnSettled(30_000)
@@ -515,7 +587,7 @@ it('shows ACP member settings for a mixed team only after a native lead gains a 
     const catalog = await openNativeMembers(page)
     await catalog.getByRole('treeitem', { name: 'native-reviewer' }).first().waitFor()
     expect(await service.teamMembers(lead.id)).toEqual([])
-    expect(await catalog.locator('[data-acp-team-management]').count()).toBe(0)
+    await catalog.locator('[data-acp-team-management]').getByRole('button').waitFor()
 
     const acp = await spawn('acp-reviewer', 'acp-devin', 'mock-model-a')
     expect((await acp.result).stopReason).toBe('completed')

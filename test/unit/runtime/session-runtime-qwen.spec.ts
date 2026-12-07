@@ -160,6 +160,26 @@ function recordingJobs(): { starter: QwenTaskJobStarter; jobs: RecordedJob[]; ne
 }
 
 describe('Qwen Code ask_user_question', () => {
+  it('returns a wire cancellation and reports the unanswered step without opening the card', async () => {
+    const onQwenQuestion = vi.fn()
+    const onDelegationBlocked = vi.fn()
+    const runtime = createRuntime({ onQwenQuestion, unattendedQuestionReason: () => 'Human input required' })
+    const updates: AcpSessionNotification[] = []
+    const response = await runtime.prompt(
+      [{ type: 'text', text: 'ask' }],
+      (update) => updates.push(update),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { onDelegationBlocked },
+    )
+    expect(response.stopReason).toBe('end_turn')
+    expect(texts(updates)).toContain('answers:null outcome:{"outcome":"cancelled"}')
+    expect(onDelegationBlocked).toHaveBeenCalledWith('Human input required')
+    expect(onQwenQuestion).not.toHaveBeenCalled()
+  })
+
   it('leaves an ordinary Agent question and background-shaped content on the generic paths', async () => {
     let approvals = 0
     const runtime = createRuntime(
@@ -1309,6 +1329,7 @@ describe('Qwen Code background tasks', () => {
     const mirrored = jobs.next()
     await runtime.prompt([{ type: 'text', text: 'hello' }], () => undefined)
     const job = await mirrored
+    await expect(runtime.closeForReplacement()).rejects.toMatchObject({ code: 'ACP_HOST_GENERATION_STILL_ACTIVE' })
     job.hooks.cancel()
     await expect(wirePhase(job.outcome)).resolves.toMatchObject({ status: 'killed', silent: true })
   })

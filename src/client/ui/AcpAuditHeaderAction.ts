@@ -184,6 +184,7 @@ const summaryKeys: Record<AcpAuditSummaryCode, AcpLocaleKey> = {
   'restore.reused': 'auditSummaryRestoreReused',
   'restore.resumed': 'auditSummaryRestoreResumed',
   'restore.loaded': 'auditSummaryRestoreLoaded',
+  'restore.history': 'auditSummaryRestoreHistory',
   'replay.unavailable': 'auditSummaryReplayUnavailable',
   'degradation.recorded': 'auditSummaryDegradation',
   'filesystem.operation': 'auditSummaryFilesystem',
@@ -707,7 +708,9 @@ function AcpAuditLoadedView(props: LoadedAcpAuditViewProps): ReactNode {
               'div',
               { key: selected.seq, className: css.detailsBody, 'data-audit-detail-scroll': true },
               h('p', { className: css.detailsSummary }, auditSummaryOf(t, selected)),
-              selectedCause ? h('p', { className: css.detailsSummary }, selectedCause) : null,
+              selectedCause && !(selected.summaryCode === 'session-fork.completed' && selected.status === selectedCause)
+                ? h('p', { className: css.detailsSummary }, selectedCause)
+                : null,
               selected.status === 'exit-unverified'
                 ? h('p', { className: css.detailsSummary }, t('auditLegacyExitExplanation'))
                 : null,

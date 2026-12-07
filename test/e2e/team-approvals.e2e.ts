@@ -43,6 +43,7 @@ it.each(['devin', 'codex'].flatMap((profile) => ['allow', 'reject'].map((decisio
     host.ctx.on('session/event', (session, event) => events.push({ sessionId: session.id, ...event }))
     try {
       await host.ctx.settings.replace('dsh-acp-adapter', {
+        delegationInteraction: 'interactive',
         agents: {
           [profile]: {
             name: `Fixture ${profile}`,
@@ -215,7 +216,7 @@ it.each(['devin', 'codex'].flatMap((profile) => ['allow', 'reject'].map((decisio
       expect(await card.locator('strong[role="status"]').count()).toBe(1)
       expect(await card.locator('p[role="status"]').count()).toBe(0)
       expect(await card.locator('[data-team-pending-member]').count()).toBe(0)
-      expect(await card.innerText()).not.toContain('Child sessions needing your attention · 0')
+      expect(await card.locator('strong[role="status"]').innerText()).not.toMatch(/\b0\b/)
       const collapseLoading = card.getByRole('button', { name: 'Collapse', exact: true })
       await collapseLoading.click()
       const expandLoading = card.getByRole('button', { name: 'Expand', exact: true })

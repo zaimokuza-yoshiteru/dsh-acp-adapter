@@ -85,23 +85,18 @@ export function antigravityCliLoginHint(command?: string, args?: readonly string
   return [executable, ANTIGRAVITY_CLI.subcommand, ANTIGRAVITY_CLI.loginFlag].join(' ')
 }
 
-/** Known installed CLI names for binary distributions; never archive paths. */
-const INSTALLED_BINARY_COMMANDS: Readonly<Record<string, string>> = {
-  devin: 'devin',
-  'claude-acp': 'claude-agent-acp',
-}
-
-/** Curated adapter regression/live-smoke coverage, not certification of registry versions.
- * Keep this explicit: adding a runtime binding does not establish verification.
- */
-const VERIFIED_ADAPTER_IDS: readonly string[] = [
-  'devin',
-  'codebuddy-code',
-  'codex-acp',
-  'claude-acp',
-  'antigravity-acp',
-  'qwen-code',
-]
+/** Adapter-tested catalog entries in menu order. An installed CLI name can fill a binary distribution's PATH command. */
+const testedAdapters = new Map(
+  [
+    { id: 'devin', binaryCommand: 'devin' },
+    { id: 'codebuddy-code' },
+    { id: 'codex-acp' },
+    { id: 'claude-acp', binaryCommand: 'claude-agent-acp' },
+    { id: 'antigravity-acp' },
+    { id: 'qwen-code' },
+    { id: 'opencode', binaryCommand: 'opencode' },
+  ].map(({ id, binaryCommand }, rank) => [id, { rank, binaryCommand }] as const),
+)
 
 // ---------- catalog 合成 ----------
 
@@ -146,7 +141,11 @@ function installHintOf(agent: RegistryAgent): string {
   return agent.website ?? agent.id
 }
 
-function launchDefaultsOf(agent: RegistryAgent, executable: ExecutableEntry | undefined) {
+function launchDefaultsOf(
+  agent: RegistryAgent,
+  executable: ExecutableEntry | undefined,
+  binaryCommand: string | undefined,
+) {
   // Google's registry binary is a separate ACP server with its own version, flags and sign-in.
   if (agent.id === 'antigravity-acp') {
     return {
@@ -158,10 +157,7 @@ function launchDefaultsOf(agent: RegistryAgent, executable: ExecutableEntry | un
     }
   }
   return {
-    command:
-      executable?.kind === 'binary'
-        ? (INSTALLED_BINARY_COMMANDS[agent.id] ?? executable.command)
-        : (executable?.command ?? ''),
+    command: executable?.kind === 'binary' ? (binaryCommand ?? executable.command) : (executable?.command ?? ''),
     args: [...(executable?.args ?? [])],
     env: { ...executable?.env },
     version: executable?.version ?? agent.version,
@@ -184,26 +180,21 @@ export function buildCatalogEntries(
     // Keep the official snapshot intact while excluding the retired preset.
     if (agent.id === 'kimi' || agent.id === 'kimi-code') continue
     const runtime = runtimeForCatalogId(agent.id)
-    const launch = launchDefaultsOf(agent, executableEntries[agent.id])
+    const tested = testedAdapters.get(agent.id)
+    const launch = launchDefaultsOf(agent, executableEntries[agent.id], tested?.binaryCommand)
     entries.push({
       id: agent.id,
       name: agent.name,
       ...launch,
-      verification: VERIFIED_ADAPTER_IDS.includes(agent.id) ? 'adapter-tested' : 'unverified',
+      verification: tested ? 'adapter-tested' : 'unverified',
       requiresCommand: launch.command === '',
       ...(runtime === undefined
         ? {}
         : { runtime, ...(LOGIN_HINTS[runtime] === undefined ? {} : { loginHint: LOGIN_HINTS[runtime] }) }),
     })
   }
-  entries.sort((left, right) => {
-    const leftRank = VERIFIED_ADAPTER_IDS.indexOf(left.id)
-    const rightRank = VERIFIED_ADAPTER_IDS.indexOf(right.id)
-    return (
-      (leftRank < 0 ? VERIFIED_ADAPTER_IDS.length : leftRank) -
-      (rightRank < 0 ? VERIFIED_ADAPTER_IDS.length : rightRank)
-    )
-  })
+  const rank = (entry: AcpCatalogEntry) => testedAdapters.get(entry.id)?.rank ?? testedAdapters.size
+  entries.sort((left, right) => rank(left) - rank(right))
   return entries
 }
 

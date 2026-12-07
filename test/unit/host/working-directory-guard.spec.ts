@@ -36,9 +36,8 @@ function harness(denial: string | undefined = 'ACP_WORKING_DIRECTORY_UNSUPPORTED
   contexts.push(ctx)
   const guards = new Set<ToolGuard>()
   const workingDirectoryChangeDenial = vi.fn((): string | undefined => denial)
-  const adapterFor = vi.fn((): { workingDirectoryChangeDenial: typeof workingDirectoryChangeDenial } | undefined => ({
-    workingDirectoryChangeDenial,
-  }))
+  const adapter = { workingDirectoryChangeDenial, canReturnToBoundDirectory: vi.fn(async () => false) }
+  const adapterFor = vi.fn((): typeof adapter | undefined => adapter)
   installWorkingDirectoryGuard(ctx, adapterFor, (route) => route === 'acp-thirdparty')
   return {
     ctx,

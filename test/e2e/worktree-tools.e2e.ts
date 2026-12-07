@@ -210,6 +210,7 @@ it('rejects native worktree and cd before side effects when the ACP Agent cannot
     for (const name of ['enter_worktree', 'exit_worktree']) {
       expect(callResult(result, name).isError).toBe(true)
       expect(callResult(result, name).text).toContain('ACP_WORKING_DIRECTORY_UNSUPPORTED')
+      expect(callResult(result, name).text).toContain('session/fork')
     }
     expect(await world.ctx.workingDirectory.ensure(owner)).toBe(originalCwd)
     expect(git(originalCwd, 'branch', '--list', 'must-not-create')).toBe('')
@@ -217,6 +218,7 @@ it('rejects native worktree and cd before side effects when the ACP Agent cannot
     expect(lifecycle(originalCwd).filter((event) => event.kind === 'session/fork')).toEqual([])
     await expect(world.ctx.workingDirectory.set(owner, alternate)).rejects.toMatchObject({
       code: 'ACP_WORKING_DIRECTORY_UNSUPPORTED',
+      message: expect.stringContaining('session/fork'),
     })
     expect(lifecycle(originalCwd).filter((event) => event.kind === 'error')).toEqual([])
   } finally {

@@ -6,15 +6,42 @@ import {
   recoveryText,
 } from '../../../src/client/ui/AcpRecoveryDock.ts'
 import type { AcpRecoveryView } from '../../../src/contract/remote.ts'
+import { acpDirectoryForkMessage } from '../../../src/contract/fork-messages.ts'
 
 describe('ACP recovery dock projection gate', () => {
+  it.each(['zh', 'en'])(
+    'explains a directory change and localizes a confirmed missing fork recorded in %s',
+    (locale) => {
+      const state = {
+        kind: 'reconciliation-required',
+        cause: 'cwd-changed',
+        acpSessionId: 'original',
+      } as AcpRecoveryView
+      expect(recoveryText((key) => key, state)).toBe('recoveryDirectoryChanged')
+      expect(
+        recoveryText((key) => key, { ...state, detail: acpDirectoryForkMessage(locale, 'restoreDirectory', true) }),
+      ).toBe('recoveryDirectoryForkUnsupported')
+    },
+  )
   it.each([
     ['session-lost', 'id-not-found', 'recoverySessionLost'],
     ['reconnect-required', 'load-failed', 'recoveryReconnectRequired'],
     ['reconciliation-required', 'capability-missing', 'recoveryUnsupported'],
+    ['reconciliation-required', 'profile-changed', 'recoveryLaunchChanged'],
     ['reconciliation-required', 'history-mismatch', 'recoveryHistoryMismatch'],
   ] as const)('explains %s/%s using its own recovery reason', (kind, cause, key) => {
     expect(recoveryText((value) => value, { kind, cause } as AcpRecoveryView)).toBe(key)
+  })
+  it.each([
+    ['dispatch-unconfirmed', 'retry-original', 'recoveryReconnected'],
+    ['transport-disconnected', 'retry-original', 'recoveryReconnected'],
+    ['transport-disconnected', null, 'recoveryContinueOnSend'],
+    ['dispatch-unconfirmed', null, 'recoveryOutcomeUnknown'],
+    ['auth-required', 'retry-original', 'recoveryOutcomeUnknown'],
+  ])('shows the next action for %s after %s', (cause, lastUserAction, expected) => {
+    expect(recoveryText((key) => key, { kind: 'outcome-unknown', cause, lastUserAction } as AcpRecoveryView)).toBe(
+      expected,
+    )
   })
   it('only reads recovery state for an ACP selection', () => {
     const owns = (provider: string | undefined): boolean => provider === 'acp-generic' || provider === 'acp-codex'

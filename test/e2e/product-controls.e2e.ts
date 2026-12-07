@@ -10,6 +10,7 @@ import { treeMembers } from './subagent-tree.ts'
 import { basename, dirname, join } from 'node:path'
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { expect, it, vi } from 'vitest'
+import type { Page } from 'playwright'
 import { connectFreshWorkspace, writeComposerDraft } from '#host-support'
 import { launchAdapterWorld, root } from './scaffold.ts'
 import { launchBrowser, newEnglishPage } from './browser.ts'
@@ -19,6 +20,16 @@ import type {} from '@deepseek-ai/dsh-plugin-manager'
 import { required } from './required.ts'
 import { acpPermissionAudit } from './acp-permission-audit.ts'
 import { installTeamFixtureApprovals, teamMemberSetupSteps, teamStartSteps } from './team-fixture-approval.ts'
+
+/** An ACP root exposes one member settings entry in the native panel, including before its first member. */
+async function expectRootMemberSettings(page: Page): Promise<void> {
+  const catalog = await openNativeMembers(page)
+  const row = catalog.locator('[data-acp-team-management]')
+  const button = row.getByRole('button', { name: 'ACP member settings', exact: true })
+  await button.waitFor()
+  expect(await button.isEnabled()).toBe(true)
+  expect(await page.locator('[data-acp-team-management]').count()).toBe(1)
+}
 
 /** Native subagent creation returning does not mean the independent child has finished setup. */
 async function waitForMemberSetup(gate: string, deadlineAt: number): Promise<void> {
@@ -54,6 +65,7 @@ it('refreshes member controls during a running lead, retries metadata failures a
     )
   try {
     await host.ctx.settings.replace('dsh-acp-adapter', {
+      delegationInteraction: 'interactive',
       agents: {
         devin: {
           name: 'ACP controls',
@@ -84,8 +96,8 @@ it('refreshes member controls during a running lead, retries metadata failures a
     const leadControl = page.locator(
       `[data-conversation-session="${lead.id}"] [data-composer-card] [data-acp-agent-menu-trigger]`,
     )
-    await expect.poll(() => page.locator('[data-acp-team-management]').count()).toBe(0)
-    // An empty team contributes no visible section to the native panel.
+    // The ACP root can configure future members before the native catalog has any rows.
+    await expectRootMemberSettings(page)
     const plugins = await host.ctx.pluginManager.listPlugins()
     const nativeTeamUi = required(plugins.find((entry) => entry.moduleName === '@deepseek-ai/dsh-client-ui-agent-team'))
     const adapterEntry = required(plugins.find((entry) => entry.moduleName === '@zaimokuza/dsh-acp-adapter'))
@@ -97,7 +109,7 @@ it('refreshes member controls during a running lead, retries metadata failures a
     await leadControl.waitFor()
     const emptyCatalog = await openNativeMembers(page)
     expect(await emptyCatalog.locator('[data-subagents-section]').count()).toBe(0)
-    expect(await emptyCatalog.locator('[data-acp-team-management]').count()).toBe(0)
+    await emptyCatalog.locator('[data-acp-team-management]').getByRole('button').waitFor()
     const styles = page.locator('head style[data-plugin="@zaimokuza/dsh-acp-adapter"][data-path]')
     const activeStyles = await styles.evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-path')).sort())
     expect(activeStyles).toContain('src/client/ui/AcpTeamManagement.module.css')
@@ -243,6 +255,7 @@ it('keeps ACP child controls and approvals across Team mode changes and native c
   const errors: string[] = []
   try {
     await host.ctx.settings.replace('dsh-acp-adapter', {
+      delegationInteraction: 'interactive',
       agents: {
         devin: {
           name: 'ACP Teams lifecycle',
@@ -276,7 +289,7 @@ it('keeps ACP child controls and approvals across Team mode changes and native c
     const lead = required(host.ctx.agents.get(leadId))
     const url = page.url()
     expect(host.ctx.agentTeams.isEnabled(lead)).toBe(false)
-    expect(await page.locator('[data-acp-team-management]').count()).toBe(0)
+    await expectRootMemberSettings(page)
     await host.ctx.agentTeams.setEnabled(lead, true)
     const steps = [...teamStartSteps(host), ...teamMemberSetupSteps('calculator')]
     setup = installTeamFixtureApprovals(host, { root: lead, entries: steps })

@@ -294,10 +294,11 @@ export function independentSessionNavigation(
  * mount another Conversation implementation. Both direct-parent identity and mode
  * are required so a restored tab cannot turn a read-only projection into a live child.
  */
-export function openSubagentAside(sidebar: ISidebarRight, address: SubagentAddress): void {
+export function subagentResourceAddress(address: SubagentAddress): string {
   const query = new URLSearchParams({ parent: address.parentSessionId, mode: address.mode })
-  sidebar.openResource(`dsh-resource://subagentchat/session/${encodeURIComponent(address.childSessionId)}?${query}`, {
-    kind: 'subagentchat',
-    preferNewPane: true,
-  })
+  return `dsh-resource://subagentchat/session/${encodeURIComponent(address.childSessionId)}?${query}`
+}
+
+export function openSubagentAside(sidebar: ISidebarRight, address: SubagentAddress): void {
+  sidebar.openResource(subagentResourceAddress(address), { kind: 'subagentchat', preferNewPane: true })
 }

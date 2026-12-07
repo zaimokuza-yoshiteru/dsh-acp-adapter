@@ -94,6 +94,28 @@ describe('recovering historical ACP sessions hidden by an old blank checkpoint',
     expect(h.ctx.emit).not.toHaveBeenCalled()
   })
 
+  it.each(['disabled', 'archived'])(
+    'does not publish a stale row when %s as the final list resolves',
+    async (change) => {
+      const h = history()
+      const abort = new AbortController()
+      const list = h.ctx.sessionController.list.getMockImplementation()!
+      h.ctx.sessionController.list.mockImplementationOnce(async () => {
+        const rows = await list()
+        if (change === 'disabled') abort.abort()
+        else h.ctx.workspaceRegistry.archivedSessionIds.push(h.summary.sessionId)
+        return rows
+      })
+      const running = h.run(abort.signal)
+      await vi.waitFor(() => expect(h.ctx.sessionProjectionCache.coldSnapshot).toHaveBeenCalledOnce())
+      h.ctx.sessionProjectionCache.cachedSnapshot.mockReturnValue(h.final)
+      h.notify(h.record.header.id)
+      await running
+      expect(h.lease.close).toHaveBeenCalledOnce()
+      expect(h.ctx.emit).not.toHaveBeenCalled()
+    },
+  )
+
   it('leaves unbound, visible, active and migration-requiring sessions unopened', async () => {
     for (const reason of ['unbound', 'visible', 'active', 'archived', 'old-format', 'foreign-jsonl']) {
       const h = history()

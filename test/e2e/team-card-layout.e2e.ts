@@ -38,6 +38,7 @@ it('keeps ACP member settings readable in native dialogs, with localized failure
     setStage('host launched')
     setStage('configure fixture')
     await host.ctx.settings.replace('dsh-acp-adapter', {
+      delegationInteraction: 'interactive',
       agents: {
         devin: {
           name: 'Layout fixture',

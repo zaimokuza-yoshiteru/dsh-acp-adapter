@@ -313,6 +313,7 @@ export type AcpAuditSummaryCode =
   | 'restore.reused'
   | 'restore.resumed'
   | 'restore.loaded'
+  | 'restore.history'
   | 'replay.unavailable'
   | 'degradation.recorded'
   | 'filesystem.operation'
@@ -594,8 +595,17 @@ export interface AcpApprovalChildView {
   readonly parentSessionId: string
   readonly name: string
   readonly mode: 'continuable' | 'one-shot'
+  /** Optional display identity for the one live binary ACP approval. Never authorizes an answer. */
+  readonly pendingApproval?: { readonly requestId: string; readonly toolCallId: string }
   /** Direct-child to descendant path; never includes unrelated or inherited history. */
   readonly path: readonly { readonly sessionId: string; readonly name: string }[]
+}
+
+export type { DelegationInteraction } from './delegation.ts'
+export interface AcpTeamInteractionView {
+  readonly interaction: import('./delegation.ts').DelegationInteraction | null
+  readonly defaultInteraction: import('./delegation.ts').DelegationInteraction
+  readonly availableBeforeMembers: boolean
 }
 
 /** ACP team management facts; unknown model state is explicit, never inherited from the Lead. */

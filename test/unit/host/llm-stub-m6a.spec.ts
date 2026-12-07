@@ -45,7 +45,7 @@ describe('ACP catalog reasoning metadata', () => {
   })
 
   it('maps a proven generic reasoning_effort id without translating Agent labels', () => {
-    const info = reasoningInfoFromConfigOptions([effortOption(undefined, 'max', 'reasoning_effort')])
+    const info = reasoningInfoFromConfigOptions([effortOption('', 'max', ' reasoning-effort ')])
     expect(info?.defaultEffort).toBe('max')
     expect(info?.efforts.map((effort) => effort.name)).toEqual(['Low', 'High', 'Max'])
   })

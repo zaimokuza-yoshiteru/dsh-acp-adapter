@@ -44,7 +44,10 @@ function renderPanel(snapshot: AcpPanelSnapshot, locale = en) {
     setAiApproval: vi.fn(),
     defaultAgentPreset: vi.fn(),
     setLegacyAcpPreset: vi.fn(),
+    setDelegationInteraction: vi.fn(),
+    setFollowParentMode: vi.fn(),
     setExpandAgentSettings: vi.fn(),
+    setSessionTool: vi.fn(),
     setHighRiskAction: vi.fn(),
     selectReviewModel: vi.fn(),
     countBoundSessions: vi.fn(),
@@ -106,7 +109,12 @@ it.each([zh, en])(
     expect(switches).toHaveLength(1)
     expect(switches[0]!.props).toMatchObject({ checked: false, label: locale.aiApproval })
     expect(text(off.tree)).toContain(locale.aiApprovalHelp)
-    expect(text(off.tree)).toContain(locale.reviewDenyOnDecline)
+    expect(text(off.tree)).not.toContain(locale.reviewDenyOnDecline)
+    const firstVisit = renderPanel({ ...snapshot, settings: { ...snapshot.settings, agents: {} } }, locale)
+    for (const step of [locale.setupInstall, locale.setupAdd, locale.setupSelect]) {
+      expect(text(firstVisit.tree)).toContain(step)
+      expect(text(off.tree)).not.toContain(step)
+    }
     const reviewMenu = (tree: unknown) =>
       nodes(tree).find(
         (node) =>
@@ -190,7 +198,11 @@ it.each([zh, en])(
       ],
     }
     const notice = locale.reviewVersionUnsupported.replace('{name}', config.name).replace('{version}', '3000.14.30822')
-    expect(text(renderPanel({ ...snapshot, health: mismatch }, locale).tree)).toContain(notice)
+    const unsupportedVersion = text(renderPanel({ ...snapshot, health: mismatch }, locale).tree)
+    expect(unsupportedVersion).toContain(notice)
+    expect(unsupportedVersion).not.toContain(locale.aiApprovalHelp)
+    expect(unsupportedVersion).not.toContain(locale.reviewDenyOnDecline)
+    expect(unsupportedVersion).not.toContain(locale.reviewCatalogEmpty)
     expect(
       text(renderPanel({ settings: { ...snapshot.settings, aiApproval: true }, health: mismatch }, locale).tree),
     ).toContain(notice)

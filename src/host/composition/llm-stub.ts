@@ -33,7 +33,7 @@ import type {
 } from '../../protocol/v1/types.ts'
 import type { AcpSpawnPlanView } from '../../runtime/process/types.ts'
 import type { SubprocessSeamResolution } from '../../runtime/process/subprocess.ts'
-import { normalizeAcpConfigOptionKey } from '../../contract/config-options.ts'
+import { acpSelectOption } from '../../contract/config-options.ts'
 import {
   ACP_CURRENT_CONFIG_MODEL_ID,
   acpDeclaredModelRoute,
@@ -161,17 +161,8 @@ type AcpVerifiedModelCatalog = Pick<
 export function reasoningInfoFromConfigOptions(
   configOptions: readonly acp.SessionConfigOption[] | undefined,
 ): LlmModelReasoningInfo | undefined {
-  const option = configOptions?.find((candidate) => {
-    if (candidate.type !== 'select') return false
-    const id = candidate.id.toLowerCase().replaceAll('-', '_')
-    const category = normalizeAcpConfigOptionKey(candidate.category ?? '')
-    return (
-      category === 'thought_level' ||
-      category === 'reasoning_effort' ||
-      (category === '' && (id === 'thought_level' || id === 'reasoning_effort'))
-    )
-  })
-  if (option === undefined || option.type !== 'select') return undefined
+  const option = acpSelectOption(configOptions, 'reasoning')
+  if (!option) return undefined
   const seen = new Set<string>()
   const efforts = option.options
     .flatMap((entry) => ('options' in entry ? entry.options : [entry]))

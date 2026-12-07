@@ -166,21 +166,16 @@ describe('settings identifiers and catalog defaults', () => {
   })
 
   it('lists verified Agents first and builds valid drafts from the bundled registry', () => {
-    expect(ACP_CATALOG_ENTRIES.slice(0, 6).map((entry) => entry.id)).toEqual([
-      'devin',
-      'codebuddy-code',
-      'codex-acp',
-      'claude-acp',
-      'antigravity-acp',
-      'qwen-code',
-    ])
-    expect(ACP_CATALOG_ENTRIES.slice(0, 6).every((entry) => entry.verification === 'adapter-tested')).toBe(true)
-    expect(ACP_CATALOG_ENTRIES.slice(6).every((entry) => entry.verification === 'unverified')).toBe(true)
-    const testedIds = ACP_CATALOG_ENTRIES.slice(0, 6).map((entry) => entry.id)
+    const testedIds = ['devin', 'codebuddy-code', 'codex-acp', 'claude-acp', 'antigravity-acp', 'qwen-code', 'opencode']
+    const tested = ACP_CATALOG_ENTRIES.slice(0, testedIds.length)
+    const other = ACP_CATALOG_ENTRIES.slice(testedIds.length)
+    expect(tested.map((entry) => entry.id)).toEqual(testedIds)
+    expect(tested.every((entry) => entry.verification === 'adapter-tested')).toBe(true)
+    expect(other.every((entry) => entry.verification === 'unverified')).toBe(true)
     const otherIds = registrySnapshot.agents
       .map((agent) => agent.id)
       .filter((id) => id !== 'kimi' && id !== 'kimi-code' && !testedIds.includes(id))
-    expect(ACP_CATALOG_ENTRIES.slice(6).map((entry) => entry.id)).toEqual(otherIds)
+    expect(other.map((entry) => entry.id)).toEqual(otherIds)
     for (const entry of ACP_CATALOG_ENTRIES) {
       expect(ACP_AGENT_ID_PATTERN.test(entry.id), entry.id).toBe(true)
       const draft = draftFromCatalogEntry(entry.id)
@@ -198,6 +193,9 @@ describe('settings identifiers and catalog defaults', () => {
   })
 
   it('seeds distribution args/env only for new profiles and leaves platform commands manual', () => {
+    const openCode = draftFromCatalogEntry('opencode')
+    expect(openCode).toMatchObject({ command: 'opencode', argsText: 'acp' })
+    expect(openCode?.runtime).toBeUndefined()
     expect(draftFromCatalogEntry('minion-code')?.argsText).toBe('acp')
     expect(draftFromCatalogEntry('fast-agent')).toMatchObject({ argsText: '-x', envText: 'FAST_AGENT_MODEL=codexplan' })
     expect(draftFromCatalogEntry('vtcode')).toMatchObject({
@@ -1016,4 +1014,48 @@ describe('catalog identity survives profile customization', () => {
     }
     expect(effectiveRuntimeOf('my-custom', copiedKnownCatalog)).toBeUndefined()
   })
+})
+
+it('round trips native file and member settings through the editor and validates exact workspace paths', () => {
+  const original = {
+    ...devinConfig,
+    delegatedMode: 'smart',
+    nativeFileTools: ['read', 'edit'] as const,
+    nativeFileWorkspaces: ['/tmp/acp project'],
+  }
+  const draft = draftFromAgent('devin', original)
+  expect(validateAgentDraft(draft, { devin: original }, 'devin').config).toMatchObject(original)
+  expect(validateAgentDraft({ ...draft, nativeFileWorkspacesText: 'project' }, {}, 'devin')).toMatchObject({
+    nativeFileWorkspaces: { key: 'errorNativeFileWorkspace' },
+  })
+  const cleared = validateAgentDraft(
+    { ...draft, delegatedMode: '', nativeFileTools: [], nativeFileWorkspacesText: '' },
+    {},
+    'devin',
+  )
+  expect(cleared.config).toBeDefined()
+  for (const key of ['delegatedMode', 'nativeFileTools', 'nativeFileWorkspaces'])
+    expect(cleared.config).not.toHaveProperty(key)
+})
+
+it('keeps project tool grants editable when a launcher changes and removes the last rule on save', () => {
+  const base = { name: 'OpenCode', command: 'opencode', args: ['acp'], env: {} }
+  const rows = [
+    { directory: '/project', tool: 'todo_write' },
+    { directory: '/other', tool: 'grep' },
+  ]
+  const draft = draftFromAgent('oc', { ...base, openCodeProjectTools: rows })
+  const validate = (patch: Partial<typeof draft>) => validateAgentDraft({ ...draft, ...patch }, {}, 'oc')
+  expect(validate({}).config).toMatchObject({ openCodeProjectTools: rows })
+  expect(validate({ command: 'custom-wrapper' }).openCodeProjectTools?.key).toBe('errorOpenCodeProjectLauncher')
+  expect(validate({ openCodeProjectTools: [{ directory: '/project', tool: 'a*' }] }).openCodeProjectTools?.key).toBe(
+    'errorOpenCodeProjectTool',
+  )
+  expect(validate({ openCodeProjectTools: [rows[0]!, { directory: '.', tool: 'grep' }] }).openCodeProjectTools).toEqual(
+    {
+      key: 'errorOpenCodeProjectDirectory',
+      params: { row: 2 },
+    },
+  )
+  expect(validate({ command: 'opencode', openCodeProjectTools: [] }).config).toEqual(base)
 })

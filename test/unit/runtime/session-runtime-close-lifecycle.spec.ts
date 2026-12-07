@@ -173,3 +173,37 @@ it('bounds a hanging lease independently while still awaiting connection teardow
     await runtime.close().catch(() => undefined)
   }
 })
+
+it('requires the old managed range to exit and can recheck its original handle on a later retry', async () => {
+  const base = (await sharedTestSubprocess()).seam
+  let reportExit = false
+  let processes = 0
+  const runtime = createRuntime(
+    {
+      ...base,
+      spawn(spec) {
+        processes++
+        const handle = base.spawn(spec)
+        return new Proxy(handle, {
+          get(target, property, receiver) {
+            if (property === 'waitForExit')
+              return (signal?: AbortSignal) => (reportExit ? handle.waitForExit(signal) : Promise.resolve(false))
+            return Reflect.get(target, property, receiver) as unknown
+          },
+        })
+      },
+    },
+    { cancelGraceMs: 50 },
+  )
+  try {
+    await runtime.start()
+    await expect(runtime.closeForReplacement()).rejects.toThrow('exit was not confirmed')
+    await expect(runtime.closeForReplacement()).rejects.toThrow('exit was not confirmed')
+    reportExit = true
+    await expect(runtime.closeForReplacement()).resolves.toBeUndefined()
+    expect(processes).toBe(1)
+  } finally {
+    reportExit = true
+    await runtime.closeForReplacement()
+  }
+})

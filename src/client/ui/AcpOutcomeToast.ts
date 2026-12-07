@@ -20,6 +20,7 @@ const copy: Record<AcpUiOutcome, AcpLocaleKey> = {
   'fork-storage-failed': 'nativeForkStorageFailed',
   'fork-access-denied': 'nativeForkAccessDenied',
   'fork-unavailable': 'nativeForkUnavailable',
+  'fork-unsupported': 'auditForkUnsupported',
   'fork-invalid-seed': 'nativeForkInvalidSeed',
   'fork-source-conflict': 'nativeForkSourceConflict',
   'fork-child-bound': 'nativeForkChildBound',

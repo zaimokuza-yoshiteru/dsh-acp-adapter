@@ -11,7 +11,7 @@ import {
   defaultRedactStderrLine,
 } from './stderr.ts'
 import type { AcpSubprocessHandle, SubprocessSeam } from './subprocess.ts'
-import { stopSubprocess } from './cleanup.ts'
+import { observeSubprocessExit, stopSubprocess } from './cleanup.ts'
 import { processWarningReporter } from './warnings.ts'
 import { isSubprocessLaunchFailure } from './subprocess.ts'
 import { waitWithin } from './timeout.ts'
@@ -197,6 +197,15 @@ export class AcpAgentProcess {
 
   /** True only after the provider confirms that the entire managed range exited. */
   get isCleanupConfirmed(): boolean {
+    return this.cleanupConfirmed
+  }
+
+  /** Recheck the same provider-owned range after an inconclusive teardown. */
+  async confirmExit(): Promise<boolean> {
+    if (!this.closePromise) return false
+    await this.closePromise
+    if (!this.handle || this.cleanupConfirmed) return true
+    this.cleanupConfirmed = await observeSubprocessExit(this.handle, this.exitWaitMs)
     return this.cleanupConfirmed
   }
 

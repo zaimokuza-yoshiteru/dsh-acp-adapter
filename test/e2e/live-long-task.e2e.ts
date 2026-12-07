@@ -1,3 +1,5 @@
+import { verifyDesktopDevinTestModel } from './live-devin-environment.ts'
+import { configuredDevinTestModel } from '../../scripts/devin-test-model.ts'
 import { treeMember, treeMembers } from './subagent-tree.ts'
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
@@ -79,7 +81,6 @@ const agentProfiles = {
     provider: 'acp-devin',
     command: 'devin',
     args: ['acp'],
-    model: 'swe-2-high',
     versionArgs: ['--version'],
   },
   codebuddy: {
@@ -260,7 +261,10 @@ describe.skipIf(process.env.DSH_E2E_LIVE_LONG_TASK !== '1')('opt-in live ACP lon
     async () => {
       const profileName = explicitProfile()
       const scenarios = selectedScenarios()
-      const profile = agentProfiles[profileName]
+      const profile =
+        profileName === 'devin'
+          ? { ...agentProfiles.devin, model: configuredDevinTestModel() }
+          : agentProfiles[profileName]
       const runId = randomUUID()
       const evidenceDir = join(root, '.local', 'live-long-task', profileName, runId)
       mkdirSync(evidenceDir, { recursive: true, mode: 0o700 })
@@ -1211,6 +1215,11 @@ describe.skipIf(process.env.DSH_E2E_LIVE_LONG_TASK !== '1')('opt-in live ACP lon
           expect(host.ctx.llm.listProviders().some((entry) => entry.id === profile.provider)).toBe(true),
         )
         const models = await host.ctx.llm.listModels(profile.provider)
+        if (profile.id === 'devin')
+          await verifyDesktopDevinTestModel(host, models, profile.model, {
+            command: profile.command,
+            env,
+          })
         expect(
           models.some((entry) => entry.id === profile.model),
           `Exact candidate ${profile.model} is absent from live catalog`,

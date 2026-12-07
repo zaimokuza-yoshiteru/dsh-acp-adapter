@@ -13,7 +13,12 @@ import {
   registerNativeFork,
 } from '../../../src/host/composition/native-fork.ts'
 import { AcpNativeForkError } from '../../../src/domain/session/native-fork-error.ts'
-import { createAcpSidecar, ACP_SIDECAR_DB_FILENAME, type AcpSidecar } from '../../../src/persistence/sidecar.ts'
+import {
+  acpCanonicalHash16,
+  createAcpSidecar,
+  ACP_SIDECAR_DB_FILENAME,
+  type AcpSidecar,
+} from '../../../src/persistence/sidecar.ts'
 
 const roots: string[] = []
 const stores: AcpSidecar[] = []
@@ -42,6 +47,80 @@ function snapshots() {
 }
 
 describe('explicit ordinary native fork provenance', () => {
+  it('uses the latest completed reply and falls back for stale bindings, recovery, and an older cut', async () => {
+    const ctx = new Context()
+    const binding = {
+      profileId: 'test',
+      provider: 'acp-test',
+      generation: 2,
+      agentSessionId: 'agent-session',
+      bindingEpoch: 2,
+      committedPromptOrdinal: 3,
+      launchFingerprint: {},
+    }
+    const payload = {
+      kind: 'dsh-acp',
+      version: 1,
+      ownerDshSessionId: 'source',
+      profileId: 'test',
+      profileGeneration: 2,
+      agentSessionId: 'agent-session',
+      bindingEpoch: 2,
+      committedPromptOrdinal: 3,
+      committedActivitySeq: 0,
+      launchFingerprint: acpCanonicalHash16(binding.launchFingerprint),
+    }
+    const events = [
+      { type: 'turn/start', seq: 0, data: {} },
+      { type: 'assistant/message', seq: 1, data: { message: { source: { replayState: { response: payload } } } } },
+      { type: 'turn/end', seq: 2, data: {} },
+      { type: 'session/title', seq: 3, data: {} },
+    ]
+    const source = {
+      get seq() {
+        return events.length
+      },
+      requestHeader: () => ({ config: { provider: 'acp-test' } }),
+    }
+    const release = vi.fn()
+    ctx.provide('sessions', { get: () => source } as never)
+    ctx.provide('sessionQuery', {
+      observeSession: async () => ({
+        source: 'live',
+        inheritedEventCount: 0,
+        events,
+        [Symbol.dispose]: release,
+      }),
+    } as never)
+    const recovery = vi.fn(async (): Promise<{ kind: string } | undefined> => undefined)
+    let registrar!: ReturnType<typeof createNativeForkRegistrar>
+    await ctx.plugin((scope) => {
+      registrar = createNativeForkRegistrar(
+        scope,
+        {
+          readLatestBinding: async () => ({ status: 'ok', binding }),
+          readRecoveryState: recovery,
+          hasUncertainDispatch: async () => false,
+        } as unknown as AcpSidecar,
+        (_id, owner) => owner === source,
+      )
+    })
+    try {
+      expect(await registrar.unsupported('source', 2)).toBe(true)
+      recovery.mockResolvedValueOnce({ kind: 'reconnect-required' })
+      expect(await registrar.unsupported('source', 2)).toBe(false)
+      binding.committedPromptOrdinal++
+      expect(await registrar.unsupported('source', 2)).toBe(false)
+      binding.committedPromptOrdinal--
+      events.push({ type: 'turn/start', seq: 4, data: {} }, { type: 'turn/end', seq: 5, data: {} })
+      expect(await registrar.unsupported('source', 2)).toBe(false)
+      expect(await registrar.unsupported('source', 5)).toBe(false)
+      expect(release).toHaveBeenCalledTimes(5)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it.each(['owner', 'query-provider'])(
     'drains accepted verification during %s removal before releasing dependencies',
     async (target) => {

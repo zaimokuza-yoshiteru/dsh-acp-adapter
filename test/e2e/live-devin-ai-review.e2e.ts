@@ -1,4 +1,5 @@
 /** Opt-in: two real local Devin processes and a frozen plugin candidate in an isolated DSH Host. */
+import { configuredDevinTestModel } from '../../scripts/devin-test-model.ts'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SubagentActivation } from '@deepseek-ai/dsh-subagent'
 import { randomUUID } from 'node:crypto'
@@ -9,7 +10,7 @@ import { connectFreshWorkspace, writeComposerDraft } from '#host-support'
 import { acpPermissionAudit } from './acp-permission-audit.ts'
 import type { AcpRemoteService } from '../../src/remote/service.ts'
 import { launchBrowser, newEnglishPage, type TestBrowser } from './browser.ts'
-import { prepareLiveDevinEnvironment } from './live-devin-environment.ts'
+import { prepareLiveDevinEnvironment, verifyDesktopDevinTestModel } from './live-devin-environment.ts'
 import { readLiveDevinCliVersion } from './live-devin-version.ts'
 import { required } from './required.ts'
 import { launchAdapterWorld, root } from './scaffold.ts'
@@ -17,7 +18,7 @@ import { launchAdapterWorld, root } from './scaffold.ts'
 it.skipIf(process.env.DSH_E2E_LIVE_DEVIN_AI_APPROVAL !== '1')(
   'reviews a real Code file write automatically and presents a Teams member’s high-risk change to a person',
   async () => {
-    const model = process.env.DSH_E2E_LIVE_DEVIN_MODEL ?? 'swe-2-high'
+    const model = configuredDevinTestModel()
     const candidate = resolve(required(process.env.DSH_E2E_ADAPTER_DIRECTORY, 'Set the frozen candidate directory'))
     const evidenceDir = join(root, '.local/devin-ai-review-desktop', randomUUID())
     mkdirSync(evidenceDir, { mode: 0o700, recursive: true })
@@ -89,7 +90,10 @@ it.skipIf(process.env.DSH_E2E_LIVE_DEVIN_AI_APPROVAL !== '1')(
       await host.ctx.settings.replace('dsh-acp-adapter', settings)
       await vi.waitFor(() => expect(host.ctx.llm.listProviders().some((p) => p.id === 'acp-devin')).toBe(true))
       stage('load-catalog')
-      expect((await host.ctx.llm.listModels('acp-devin')).some((m) => m.id === model)).toBe(true)
+      await verifyDesktopDevinTestModel(host, await host.ctx.llm.listModels('acp-devin'), model, {
+        command,
+        env: profile.env,
+      })
       await host.ctx.agentDefaultModel.saveSelection({ provider: 'acp-devin', model })
       stage('launch-desktop')
       browser = await launchBrowser({ headless: true })

@@ -1,7 +1,8 @@
+import { watchSessionTool } from './optional-session-tool.ts'
 import { createHash } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, HarnessError, type UserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId, type Session } from '@deepseek-ai/dsh-session'
 import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -159,6 +160,7 @@ export function installCreateAgentSession(
   requests: IndependentSessionRequests,
   profileIds: () => string[],
   targetProfile: ToolDeps['targetProfile'],
+  enabled: () => boolean,
 ): () => Promise<void> {
   const pending = new Set<Promise<unknown>>()
   let closing = false
@@ -266,69 +268,77 @@ export function installCreateAgentSession(
           )
         },
       }
-      const tool = defineTool({
-        name: 'create_agent_session',
-        description:
-          "Create an independent ACP chat for the workspace owner's current request. It starts without history. Identical calls in this request reuse the chat.",
-        parameters: {
-          agent: { type: 'string', required: true, description: 'Installed Agent profile ID.' },
-          model: { type: 'string', required: true, description: 'Model ID advertised by the Agent.' },
-          task: { type: 'string', description: 'First task. Omit for a blank chat.' },
-        },
-        output: {
-          schema: {
-            type: 'object',
-            additionalProperties: false,
-            properties: {
-              sessionId: { type: 'string', required: true },
-              status: { type: 'string', enum: ['created', 'task-queued'], required: true },
-            },
+      return watchSessionTool(ctx, scope, enabled, (child, current) => {
+        const requireEnabled = () => {
+          if (!current())
+            throw new HarnessError('This session creation tool has been disabled.', 'ACP_SESSION_TOOL_DISABLED')
+        }
+        const tool = defineTool({
+          name: 'create_agent_session',
+          description:
+            "Create an independent ACP chat for the workspace owner's current request. It starts without history. Identical calls in this request reuse the chat.",
+          parameters: {
+            agent: { type: 'string', required: true, description: 'Installed Agent profile ID.' },
+            model: { type: 'string', required: true, description: 'Model ID advertised by the Agent.' },
+            task: { type: 'string', description: 'First task. Omit for a blank chat.' },
           },
-          render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
-        },
-        async execute(args, exec) {
-          const source = exec.agent
-          const owner = source && authority.owner(source.session)
-          if (!source || !owner)
-            throw new Error(
-              'ACP_SESSION_OWNER_REQUIRED: Ask the workspace owner to create a session from their desktop.',
-            )
-          const placement = transferLocation(scope, source.session, 'placement')
-          if (!placement) throw new Error('ACP_SESSION_TARGET_CHANGED: The owning workspace is unavailable.')
-          const work = createIndependentSession(deps, source.id, owner, args, () => {
-            exec.signal.throwIfAborted()
-            scope.fiber.assertActive()
-            if (closing || !liveRoot(source) || authority.owner(source.session) !== owner)
-              throw new Error('ACP_SESSION_OWNER_REQUIRED: The owning conversation is no longer active.')
-            if (!sameTransferLocation(transferLocation(scope, source.session, 'placement'), placement))
-              throw new Error('ACP_SESSION_TARGET_CHANGED: The owning workspace changed.')
-          })
-          pending.add(work)
-          try {
-            return await work
-          } finally {
-            pending.delete(work)
-          }
-        },
-      })
-      const registry = new AgentToolRegistry()
-      registry.register(tool)
-      const expose = (agent: Agent) => {
-        if (mainSession(agent.session)) registry.set(agent, [tool.name])
-      }
-      scope.on(
-        'agent/created',
-        ({ agent }) => {
-          expose(agent)
-        },
-        { global: true },
-      )
-      scope.agents.list().forEach(expose)
-      // Keep the directory stable during a turn; execution checks the committed owner's authority.
-      const available = () => !closing && profileIds().length > 0
-      scope.tools.include({
-        get: (name, agent) => (available() ? registry.get(name, agent) : undefined),
-        getAll: (agent) => (available() ? registry.getAll(agent) : []),
+          output: {
+            schema: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                sessionId: { type: 'string', required: true },
+                status: { type: 'string', enum: ['created', 'task-queued'], required: true },
+              },
+            },
+            render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+          },
+          async execute(args, exec) {
+            requireEnabled()
+            const source = exec.agent
+            const owner = source && authority.owner(source.session)
+            if (!source || !owner)
+              throw new Error(
+                'ACP_SESSION_OWNER_REQUIRED: Ask the workspace owner to create a session from their desktop.',
+              )
+            const placement = transferLocation(scope, source.session, 'placement')
+            if (!placement) throw new Error('ACP_SESSION_TARGET_CHANGED: The owning workspace is unavailable.')
+            const work = createIndependentSession(deps, source.id, owner, args, () => {
+              requireEnabled()
+              exec.signal.throwIfAborted()
+              child.fiber.assertActive()
+              if (closing || !liveRoot(source) || authority.owner(source.session) !== owner)
+                throw new Error('ACP_SESSION_OWNER_REQUIRED: The owning conversation is no longer active.')
+              if (!sameTransferLocation(transferLocation(scope, source.session, 'placement'), placement))
+                throw new Error('ACP_SESSION_TARGET_CHANGED: The owning workspace changed.')
+            })
+            pending.add(work)
+            try {
+              return await work
+            } finally {
+              pending.delete(work)
+            }
+          },
+        })
+        const registry = new AgentToolRegistry()
+        registry.register(tool)
+        const expose = (agent: Agent) => {
+          if (mainSession(agent.session)) registry.set(agent, [tool.name])
+        }
+        child.on(
+          'agent/created',
+          ({ agent }) => {
+            expose(agent)
+          },
+          { global: true },
+        )
+        scope.agents.list().forEach(expose)
+        // Keep the directory stable during a turn; execution checks the committed owner's authority.
+        const available = () => current() && !closing && profileIds().length > 0
+        child.tools.include({
+          get: (name, agent) => (available() ? registry.get(name, agent) : undefined),
+          getAll: (agent) => (available() ? registry.getAll(agent) : []),
+        })
       })
     },
   )

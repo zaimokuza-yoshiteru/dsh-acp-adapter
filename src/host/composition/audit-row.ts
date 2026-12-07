@@ -33,6 +33,12 @@ export function auditTimelineRowOf(entry: AcpSidecarEntry): AcpAuditTimelineEntr
       subject = boundedAuditSubject(data['profileId'] ?? data['provider'] ?? data['agentSessionId'])
       break
     case 'permission': {
+      if (data['phase'] === 'elicitation-policy') {
+        summaryCode = 'permission.decided'
+        subject = boundedAuditSubject(data['toolName'])
+        status = boundedAuditSubject(data['decision'])
+        break
+      }
       if (data['phase'] === 'codebuddy-review') {
         summaryCode = 'permission.codebuddy-review'
         subject = boundedAuditSubject(data['toolName'])
@@ -135,7 +141,10 @@ export function auditTimelineRowOf(entry: AcpSidecarEntry): AcpAuditTimelineEntr
       } else summaryCode = 'replay.unavailable'
       if (
         data['status'] === 'not-compared' &&
-        (data['method'] === 'reused' || data['method'] === 'resumed' || data['method'] === 'loaded')
+        (data['method'] === 'reused' ||
+          data['method'] === 'resumed' ||
+          data['method'] === 'loaded' ||
+          data['method'] === 'history')
       ) {
         summaryCode = `restore.${data['method']}`
       }

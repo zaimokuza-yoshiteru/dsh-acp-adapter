@@ -26,7 +26,11 @@ import {
   type AcpTerminalAuditData,
   type AcpSessionForkAuditData,
 } from '../domain/policy/events.ts'
-import { ACP_SNAPSHOT_TOTAL_BYTES, toOptionsSnapshotRecord, type AcpOptionsSnapshotRecord } from './options-snapshot.ts'
+import {
+  ACP_SNAPSHOT_TOTAL_CODE_UNITS,
+  toOptionsSnapshotRecord,
+  type AcpOptionsSnapshotRecord,
+} from './options-snapshot.ts'
 import { ACP_CONFIG_IDENTIFIER_MAX } from '../contract/config-options.ts'
 import { isAcpModelRouteWithinBounds } from '../contract/model-selection.ts'
 import { redactActivityValue, redactSecretText } from '../domain/observability/redaction.ts'
@@ -70,6 +74,7 @@ export interface AcpDispatchRecord {
     readonly anchorMessageId: string
     readonly acceptedMessageIds: readonly string[]
     /** Absent on rows written by older pre-release builds. */
+    readonly historyBindingKey?: string
     readonly projectionFiltered?: boolean
     /** Pre-dispatch ACP selection on a managed route, independent of completion and usage. */
     readonly confirmedAgentModel?: string
@@ -134,6 +139,8 @@ export interface AcpLaunchFingerprint {
   readonly explicitEnv?: readonly { readonly key: string; readonly hash16: string }[]
   /** 边界：注册表 profile id。 */
   readonly profileId?: string | null
+  /** Assigned after an observed deletion, so a reinstalled route cannot inherit an earlier binding. */
+  readonly profileInstance?: string
   /** 历史字段名：存储 runtime 绑定 id；普通 profile 记 null，重构不改写旧绑定。 */
   readonly descriptorId?: string | null
   /** 边界：历史 descriptor 钉版字段（versionPolicy 已移除，新指纹恒 null；保留以兼容旧 binding 形状）。 */
@@ -198,6 +205,20 @@ export interface AcpMemberModelSelection {
 
 const ACP_MEMBER_BINDING_KEY_MAX = 8192
 
+/** Reference the last settled reply without duplicating its content in the sidecar. */
+export function continuationSourceKey(owner: string, binding: AcpBindingData): string | undefined {
+  if (!binding.committedPromptOrdinal) return binding.historyContinuationSource
+  return acpCanonicalHash16([
+    owner,
+    binding.profileId,
+    binding.generation,
+    binding.agentSessionId,
+    binding.bindingEpoch,
+    acpCanonicalHash16(binding.launchFingerprint),
+    binding.committedPromptOrdinal,
+  ])
+}
+
 export function modeIntentBindingKey(binding: AcpBindingData): string {
   return stableStringify([
     binding.provider,
@@ -243,6 +264,13 @@ export interface AcpBindingData {
   readonly bindingEpoch: number
   /** Number of successfully committed ACP prompts represented by this binding. */
   readonly committedPromptOrdinal: number
+  /** Last settled reply used to seed a replacement. No transcript is stored here. */
+  readonly historyContinuationSource?: string
+  readonly historyControlKey?: string
+  /** Project membership observed when the original Session was bound. */
+  readonly workspaceId?: string | null
+  /** The published Host attests local execution; other subprocess providers expose no durable world identity. */
+  readonly executionHost?: 'local' | 'unidentified'
   /** 本代际可见历史的起始 seq（含；见类型注释）。 */
   readonly historyBaseSeq: number
   /** 建立时间（epoch 毫秒）。 */
@@ -307,6 +335,13 @@ export type AcpRecoveryStateKind =
   | 'local-history-damaged'
   | 'resumed-unverified'
 
+/** Last IM sequence visible when the previous ACP dispatch disconnected, scoped to one admitted conversation. */
+export interface AcpImDisconnect {
+  readonly scope: string
+  readonly seq: number
+  readonly at: number
+}
+
 export interface AcpRecoveryState {
   readonly dshSessionId: string
   readonly kind: AcpRecoveryStateKind
@@ -315,6 +350,7 @@ export interface AcpRecoveryState {
   readonly provider?: string
   readonly acpSessionId?: string
   readonly generation?: number
+  readonly imDisconnect?: AcpImDisconnect
   readonly disconnectedDispatchKey?: string
   readonly interruptedTurnId?: string
   /** Known, settled cwd handoff deferred by User Stop; never an uncertain fork. */
@@ -326,12 +362,45 @@ export interface AcpRecoveryState {
   readonly updatedAt: number
 }
 
+/** A launch edit cannot acknowledge an uncertain dispatch or supersede another recovery decision. */
+export function permitsLaunchVerification(
+  state: AcpRecoveryState | undefined,
+  id: string,
+  binding: AcpBindingData,
+  disconnectedDispatchKey?: string,
+): boolean {
+  if (state === undefined) return disconnectedDispatchKey === undefined
+  if (state.dshSessionId !== id || state.lastUserAction === 'rebind-blank') return false
+  if (disconnectedDispatchKey !== undefined)
+    return (
+      hasReconnectableDispatch(state) &&
+      state.disconnectedDispatchKey === disconnectedDispatchKey &&
+      state.provider === binding.provider &&
+      state.acpSessionId === binding.agentSessionId &&
+      state.generation === binding.generation
+    )
+  if (state.disconnectedDispatchKey) return false
+  if (
+    state.kind !== 'healthy' &&
+    !(state.kind === 'reconnect-required' && state.cause === 'load-failed') &&
+    !(state.kind === 'reconciliation-required' && state.cause === 'profile-changed')
+  )
+    return false
+  return (
+    (state.acpSessionId === undefined || state.acpSessionId === binding.agentSessionId) &&
+    (state.provider === undefined || state.provider === binding.provider) &&
+    (state.generation === undefined || state.generation === binding.generation)
+  )
+}
+
 export function hasReconnectableDispatch(
   state: AcpRecoveryState | undefined,
 ): state is AcpRecoveryState & { readonly disconnectedDispatchKey: string } {
   return Boolean(
     state?.disconnectedDispatchKey &&
-    ((state.kind === 'outcome-unknown' && state.cause === 'transport-disconnected') ||
+    ((state.kind === 'outcome-unknown' &&
+      (state.cause === 'transport-disconnected' ||
+        (state.cause === 'dispatch-unconfirmed' && state.lastUserAction === 'retry-original'))) ||
       (state.kind === 'reconnect-required' && state.cause === 'load-failed')),
   )
 }
@@ -351,7 +420,7 @@ export interface AcpReconciliationData {
 /** Non-blocking result of comparing a session/load replay with DSH-visible history. */
 export interface AcpReplayAssessmentData {
   /** Absent on historical records whose restore mechanism was not recorded. */
-  readonly method?: 'reused' | 'resumed' | 'loaded'
+  readonly method?: 'reused' | 'resumed' | 'loaded' | 'history'
   readonly status: 'matched' | 'different' | 'overflow' | 'not-compared' | 'unavailable'
   readonly detail?: string
   readonly acpSessionId?: string
@@ -499,6 +568,7 @@ type StampedEntry = {
  * SQLite 要么库损坏要么不损坏；库无法打开时 open 即 fail loud。
  */
 export interface AcpSidecar {
+  syncProfileInstances(profileIds: readonly string[]): ReadonlyMap<string, string>
   readonly independentSessions?: IndependentSessionRequests
   /** 存储根目录（`<dshHome>/dsh-acp`）。 */
   readonly root: string
@@ -520,6 +590,15 @@ export interface AcpSidecar {
    * @param entry - 待落盘记录；`time` 缺省时由 store 时钟补齐。
    */
   append(sessionId: SessionId, entry: AcpSidecarEntryInput): Promise<void>
+  commitHistoryContinuation(sessionId: SessionId, previous: AcpBindingData, replacement: AcpBindingData): Promise<void>
+  /** Record read-only recovery of the original native session without settling or deleting any input. */
+  commitOriginalReconnect(
+    sessionId: SessionId,
+    binding: AcpBindingData,
+    previous: AcpRecoveryState | undefined,
+    pendingKey: string | undefined,
+    method: 'reused' | 'resumed' | 'loaded',
+  ): Promise<void>
   /** Commit a confirmed cwd fork against its exact durable parent and fork intent. */
   commitDirectoryFork(
     sessionId: SessionId,
@@ -527,6 +606,15 @@ export interface AcpSidecar {
     replacement: AcpBindingData,
     model?: { readonly id: string; readonly value: string },
   ): Promise<void>
+  /** Adopt the new launch of the restored original session without settling any disconnected input. */
+  commitVerifiedLaunch(
+    sessionId: SessionId,
+    previous: AcpBindingData,
+    launch: AcpLaunchFingerprint,
+    model?: { readonly id: string; readonly value: string },
+    method?: 'loaded' | 'resumed',
+    disconnectedDispatchKey?: string,
+  ): Promise<AcpBindingData>
   /** Persist the dispatch uncertainty before crossing the ACP process boundary. */
   beginDispatch(record: AcpDispatchRecord, interruptedDispatchKey?: string): Promise<void>
   /** Mark a previously durable dispatch complete; idempotent for settled rows. */
@@ -534,6 +622,7 @@ export interface AcpSidecar {
   /** Read a dispatch ledger row after restart. */
   readDispatch(sessionId: SessionId, key: string): Promise<AcpDispatchRecord | undefined>
   hasUncertainDispatch(sessionId: SessionId): Promise<boolean>
+  readUncertainDispatchKey(sessionId: SessionId): Promise<string | undefined>
   /** Clear a user-reviewed dispatch, or an exact key proven not to have crossed the RPC boundary. */
   clearDispatch(sessionId: SessionId, key?: string): Promise<void>
   recordManagedModelTurn(sessionId: SessionId, bindingKey: string, turn: AcpManagedModelTurn): Promise<void>
@@ -694,6 +783,18 @@ function toRecoveryState(raw: unknown): AcpRecoveryState | undefined {
   ]
   if (typeof raw.kind !== 'string' || !kinds.includes(raw.kind)) return undefined
   if (typeof raw.updatedAt !== 'number' || !Number.isFinite(raw.updatedAt)) return undefined
+  const im = raw.imDisconnect
+  if (
+    im !== undefined &&
+    (!isPlainObject(im) ||
+      typeof im.scope !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(im.scope) ||
+      !Number.isSafeInteger(im.seq) ||
+      Number(im.seq) < 1 ||
+      !Number.isSafeInteger(im.at) ||
+      Number(im.at) < 1)
+  )
+    return undefined
   for (const key of [
     'cause',
     'detail',
@@ -917,6 +1018,11 @@ CREATE TABLE IF NOT EXISTS managed_model_failure_acknowledgements (
   PRIMARY KEY (dsh_session_id, binding_key)
 ) STRICT;
 CREATE UNIQUE INDEX IF NOT EXISTS audit_session_dedupe ON audit(dsh_session_id, dedupe_key) WHERE dedupe_key IS NOT NULL;
+CREATE TABLE IF NOT EXISTS profile_instances (
+  profile_id TEXT PRIMARY KEY,
+  present INTEGER NOT NULL,
+  incarnation TEXT
+) STRICT;
 CREATE TABLE IF NOT EXISTS bindings (
   dsh_session_id TEXT PRIMARY KEY,
   time INTEGER NOT NULL,
@@ -971,6 +1077,7 @@ CREATE TABLE IF NOT EXISTS dispatch_ledger (
   created_at INTEGER NOT NULL,
   settled_at INTEGER,
   provenance TEXT,
+  previous_guard TEXT,
   PRIMARY KEY (dsh_session_id, dispatch_key)
 ) STRICT;
 CREATE TABLE IF NOT EXISTS activity_journal (
@@ -1199,7 +1306,7 @@ class SidecarStore implements AcpSidecar {
       // v2 databases predate the recovery columns/table. Migrate by schema
       // inspection so an old sidecar remains readable without a reset.
       ensureColumns(db, 'recovery_states', { last_attempt_at: 'INTEGER', last_user_action: 'TEXT' })
-      ensureColumns(db, 'dispatch_ledger', { provenance: 'TEXT' })
+      ensureColumns(db, 'dispatch_ledger', { provenance: 'TEXT', previous_guard: 'TEXT' })
       ensureColumns(db, 'managed_model_intents', { revision: 'INTEGER NOT NULL DEFAULT 1' })
       ensureColumns(db, 'managed_model_turns', { cancelled_ordinal: 'INTEGER' })
       // Only RC.5 stored pending teammate choices here. New databases use the Host's durable selection.
@@ -1331,10 +1438,10 @@ class SidecarStore implements AcpSidecar {
     )
     this.stmtGetDispatch = db.prepare('SELECT * FROM dispatch_ledger WHERE dsh_session_id = ? AND dispatch_key = ?')
     this.stmtInsertDispatch = db.prepare(
-      'INSERT INTO dispatch_ledger (dsh_session_id, dispatch_key, provider, model, state, created_at, settled_at, provenance) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)',
+      'INSERT INTO dispatch_ledger (dsh_session_id, dispatch_key, provider, model, state, created_at, settled_at, provenance, previous_guard) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?)',
     )
     this.stmtSettleDispatch = db.prepare(
-      'UPDATE dispatch_ledger SET state = ?, settled_at = ? WHERE dsh_session_id = ? AND dispatch_key = ? AND state = ?',
+      'UPDATE dispatch_ledger SET state = ?, settled_at = ?, previous_guard = NULL WHERE dsh_session_id = ? AND dispatch_key = ? AND state = ?',
     )
     this.stmtClearDispatch = db.prepare('DELETE FROM dispatch_ledger WHERE dsh_session_id = ? AND dispatch_key = ?')
     this.stmtDeleteDispatch = db.prepare('DELETE FROM dispatch_ledger WHERE dsh_session_id = ?')
@@ -1412,12 +1519,13 @@ class SidecarStore implements AcpSidecar {
     return (row?.max_seq ?? 0) + 1
   }
 
-  private transaction(write: () => void): void {
+  private transaction<T>(write: () => T): T {
     const db = this.ensureDb()
     db.exec('BEGIN IMMEDIATE')
     try {
-      write()
+      const result = write()
       db.exec('COMMIT')
+      return result
     } catch (error) {
       try {
         db.exec('ROLLBACK')
@@ -1498,12 +1606,17 @@ class SidecarStore implements AcpSidecar {
   }
 
   /** Allocate audit identities and update the binding index under the caller's SQLite write lock. */
-  private insertInTransaction(sessionId: string, entry: StampedEntry, directoryForkParent?: AcpBindingData): void {
+  private insertInTransaction(
+    sessionId: string,
+    entry: StampedEntry,
+    directoryForkParent?: AcpBindingData,
+    verifiedLaunch = false,
+  ): void {
     const dedupeKey = permissionDedupeKeyOf(entry.kind, entry.data)
     const deduplicate = entry.kind === 'permission' && dedupeKey !== undefined
     if (deduplicate && this.stmtHasDedupe?.get(sessionId, dedupeKey)) return
     if (entry.kind === 'binding') {
-      if (directoryForkParent === undefined) this.assertBindingTransition(sessionId, entry)
+      if (directoryForkParent === undefined) this.assertBindingTransition(sessionId, entry, verifiedLaunch)
       else this.assertDirectoryForkTransition(sessionId, entry, directoryForkParent)
     }
     const ids = deriveAcpIds(entry.kind, entry.data)
@@ -1552,7 +1665,11 @@ class SidecarStore implements AcpSidecar {
    * 校验与 upsert 位于同一个
    * `BEGIN IMMEDIATE` 事务内，因此并发进程也不能 last-writer-wins。
    */
-  private assertBindingTransition(sessionId: string, entry: Extract<StampedEntry, { kind: 'binding' }>): void {
+  private assertBindingTransition(
+    sessionId: string,
+    entry: Extract<StampedEntry, { kind: 'binding' }>,
+    verifiedLaunch: boolean,
+  ): void {
     const next = toBindingRecord(entry.time, entry.data)
     const row = this.stmtGetBinding?.get(sessionId) as BindingRow | undefined
     // 首条旧形状 binding 仍可被读取为 outdated，保留明确的恢复诊断；但一旦
@@ -1579,6 +1696,15 @@ class SidecarStore implements AcpSidecar {
       throw new Error(`dsh-acp sidecar: refusing to change the ACP profile for session ${JSON.stringify(sessionId)}`)
     }
     if (next.generation === current.generation) {
+      if (
+        current.workspaceId !== next.workspaceId ||
+        current.executionHost !== next.executionHost ||
+        current.historyContinuationSource !== next.historyContinuationSource ||
+        current.historyControlKey !== next.historyControlKey
+      )
+        throw new Error('dsh-acp sidecar: refusing to change the history owner of an existing binding')
+      if (next.bindingEpoch !== current.bindingEpoch + (verifiedLaunch ? 1 : 0))
+        throw new Error('dsh-acp sidecar: refusing a stale or unverified binding epoch')
       if (next.agentSessionId !== current.agentSessionId) {
         throw new Error(
           `dsh-acp sidecar: refusing to change the Agent session id without a new generation for session ${JSON.stringify(sessionId)}`,
@@ -1784,6 +1910,167 @@ class SidecarStore implements AcpSidecar {
     }
   }
 
+  async commitOriginalReconnect(
+    sessionId: SessionId,
+    binding: AcpBindingData,
+    previous: AcpRecoveryState | undefined,
+    pendingKey: string | undefined,
+    method: 'reused' | 'resumed' | 'loaded',
+  ): Promise<void> {
+    assertSafeSessionId(sessionId)
+    this.drainQueue()
+    const time = this.now()
+    this.transaction(() => {
+      const row = this.stmtGetBinding?.get(sessionId) as BindingRow | undefined
+      const current = row && this.parseBindingRow(row)
+      const saved = this.stmtGetRecoveryState?.get(sessionId) as { payload: string } | undefined
+      if (
+        !current ||
+        stableStringify({ ...current, time: 0 }) !== stableStringify(toBindingRecord(0, binding)) ||
+        stableStringify(saved && JSON.parse(saved.payload)) !== stableStringify(previous) ||
+        previous?.lastUserAction === 'rebind-blank'
+      )
+        throw new Error('The ACP binding or recovery decision changed during reconnect')
+      const pending = this.ensureDb()
+        .prepare(
+          "SELECT dispatch_key, provider FROM dispatch_ledger WHERE dsh_session_id=? AND state='dispatch-uncertain'",
+        )
+        .all(sessionId)
+      const guard = pending[0]
+      if (
+        pending.length > 1 ||
+        guard?.dispatch_key !== pendingKey ||
+        (guard && (guard.provider !== binding.provider || typeof guard.dispatch_key !== 'string')) ||
+        (previous?.disconnectedDispatchKey && guard?.dispatch_key !== previous.disconnectedDispatchKey)
+      )
+        throw new Error('The ACP dispatch changed during reconnect')
+      let state: AcpRecoveryState = {
+        dshSessionId: sessionId,
+        kind: 'healthy',
+        provider: binding.provider,
+        acpSessionId: binding.agentSessionId,
+        generation: binding.generation,
+        lastUserAction: 'retry-original',
+        updatedAt: time,
+      }
+      if (guard) {
+        if (
+          (previous?.provider && previous.provider !== binding.provider) ||
+          (previous?.acpSessionId && previous.acpSessionId !== binding.agentSessionId) ||
+          (previous?.generation !== undefined && previous.generation !== binding.generation)
+        )
+          throw new Error('The interrupted ACP dispatch belongs to another binding')
+        // A read-only reconnect settles neither a dispatched prompt nor a pending Host tool.
+        // Only a separately admitted new input can supersede a native prompt's send guard.
+        const originalPrompt =
+          previous?.provider === binding.provider &&
+          previous.acpSessionId === binding.agentSessionId &&
+          (hasReconnectableDispatch(previous) ||
+            (previous.kind === 'outcome-unknown' &&
+              (previous.cause === 'load-failed' || previous.cause === 'auth-required')) ||
+            (previous.kind === 'session-lost' && previous.cause === 'id-not-found') ||
+            (previous.kind === 'reconnect-required' && previous.cause === 'load-failed'))
+        if (previous && previous.kind !== 'healthy' && !originalPrompt)
+          state = { ...previous, lastUserAction: 'retry-original', updatedAt: time }
+        else
+          state = {
+            ...state,
+            kind: 'outcome-unknown',
+            cause: previous?.cause === 'transport-disconnected' ? previous.cause : 'dispatch-unconfirmed',
+            disconnectedDispatchKey: String(guard.dispatch_key),
+            ...(previous?.imDisconnect &&
+              previous.disconnectedDispatchKey === guard.dispatch_key && {
+                imDisconnect: previous.imDisconnect,
+              }),
+          }
+      }
+      this.insertInTransaction(sessionId, {
+        kind: 'replay-assessment',
+        time,
+        data: { method, status: 'not-compared', acpSessionId: binding.agentSessionId, generation: binding.generation },
+      })
+      this.upsertRecoveryState(state)
+    })
+  }
+
+  async commitHistoryContinuation(
+    sessionId: SessionId,
+    previous: AcpBindingData,
+    replacement: AcpBindingData,
+  ): Promise<void> {
+    assertSafeSessionId(sessionId)
+    this.drainQueue()
+    const time = this.now()
+    this.transaction(() => {
+      const row = this.stmtGetBinding?.get(sessionId) as BindingRow | undefined
+      const current = row && this.parseBindingRow(row)
+      const recoveryRow = this.stmtGetRecoveryState?.get(sessionId) as { payload: string } | undefined
+      const state = recoveryRow && toRecoveryState(JSON.parse(recoveryRow.payload))
+      if (
+        !current ||
+        stableStringify({ ...current, time: 0 }) !== stableStringify(toBindingRecord(0, previous)) ||
+        !replacement.historyControlKey ||
+        !replacement.historyContinuationSource ||
+        replacement.historyContinuationSource !== continuationSourceKey(sessionId, current) ||
+        replacement.agentSessionId === current.agentSessionId ||
+        current.executionHost !== 'local' ||
+        replacement.executionHost !== 'local' ||
+        current.workspaceId === undefined ||
+        current.workspaceId !== replacement.workspaceId ||
+        replacement.canonicalCwd !== current.canonicalCwd ||
+        replacement.generation !== current.generation + 1 ||
+        replacement.bindingEpoch !== current.bindingEpoch + 1 ||
+        replacement.committedPromptOrdinal !== 0 ||
+        (recoveryRow &&
+          (!state ||
+            state.dshSessionId !== sessionId ||
+            state.lastUserAction === 'rebind-blank' ||
+            state.disconnectedDispatchKey ||
+            state.provider !== previous.provider ||
+            state.generation !== previous.generation ||
+            state.acpSessionId !== previous.agentSessionId ||
+            (state.kind !== 'healthy' &&
+              !(
+                state.kind === 'reconciliation-required' &&
+                (state.cause === 'capability-missing' || state.cause === 'profile-changed')
+              )))) ||
+        this.ensureDb()
+          .prepare("SELECT 1 FROM dispatch_ledger WHERE dsh_session_id=? AND state='dispatch-uncertain' LIMIT 1")
+          .get(sessionId)
+      )
+        throw new Error('The source of the ACP history continuation changed')
+      this.insertInTransaction(sessionId, { kind: 'binding', time, data: replacement })
+      // A still-pending user mode belongs to the same receiver. The normal mode controller verifies it before the prompt.
+      this.ensureDb()
+        .prepare('UPDATE mode_intents SET binding_key=? WHERE dsh_session_id=? AND binding_key=?')
+        .run(modeIntentBindingKey(replacement), sessionId, modeIntentBindingKey(previous))
+      // The same confirmed model selection must be re-applied and verified on the new session before delivery.
+      this.ensureDb()
+        .prepare(
+          'UPDATE managed_model_intents SET binding_key=?, revision=revision+1 WHERE dsh_session_id=? AND binding_key=? AND confirmed=1',
+        )
+        .run(modeIntentBindingKey(replacement), sessionId, modeIntentBindingKey(previous))
+      this.insertInTransaction(sessionId, {
+        kind: 'replay-assessment',
+        time,
+        data: {
+          method: 'history',
+          status: 'not-compared',
+          acpSessionId: replacement.agentSessionId,
+          generation: replacement.generation,
+        },
+      })
+      this.upsertRecoveryState({
+        dshSessionId: sessionId,
+        kind: 'healthy',
+        provider: replacement.provider,
+        acpSessionId: replacement.agentSessionId,
+        generation: replacement.generation,
+        updatedAt: time,
+      })
+    })
+  }
+
   async commitDirectoryFork(
     sessionId: SessionId,
     parent: AcpBindingData,
@@ -1832,6 +2119,106 @@ class SidecarStore implements AcpSidecar {
     })
   }
 
+  syncProfileInstances(profileIds: readonly string[]): ReadonlyMap<string, string> {
+    const ids = new Set(profileIds)
+    const db = this.ensureDb()
+    return this.transaction(() => {
+      const rows = db.prepare('SELECT profile_id, present, incarnation FROM profile_instances').all() as Array<{
+        profile_id: string
+        present: number
+        incarnation: string | null
+      }>
+      const current = new Map<string, string>()
+      for (const row of rows) {
+        if (ids.delete(row.profile_id)) {
+          if (!row.present) db.prepare('UPDATE profile_instances SET present=1 WHERE profile_id=?').run(row.profile_id)
+          if (row.incarnation !== null) current.set(row.profile_id, row.incarnation)
+        } else if (row.present) {
+          db.prepare('UPDATE profile_instances SET present=0, incarnation=? WHERE profile_id=?').run(
+            randomUUID(),
+            row.profile_id,
+          )
+        }
+      }
+      for (const id of ids) db.prepare('INSERT INTO profile_instances (profile_id, present) VALUES (?, 1)').run(id)
+      return current
+    })
+  }
+
+  async commitVerifiedLaunch(
+    sessionId: SessionId,
+    previous: AcpBindingData,
+    launch: AcpLaunchFingerprint,
+    model?: { readonly id: string; readonly value: string },
+    method: 'loaded' | 'resumed' = 'loaded',
+    disconnectedDispatchKey?: string,
+  ): Promise<AcpBindingData> {
+    assertSafeSessionId(sessionId)
+    this.drainQueue()
+    const time = this.now()
+    return this.transaction(() => {
+      const row = this.stmtGetBinding?.get(sessionId) as BindingRow | undefined
+      const current = row && this.parseBindingRow(row)
+      const old = toBindingRecord(0, previous)
+      if (!old || !current || stableStringify({ ...current, time: 0 }) !== stableStringify(old))
+        throw new Error('ACP binding changed during launch verification')
+      const recoveryRow = this.stmtGetRecoveryState?.get(sessionId) as { payload: string } | undefined
+      const recovery = recoveryRow && toRecoveryState(JSON.parse(recoveryRow.payload))
+      const uncertain = this.ensureDb()
+        .prepare("SELECT dispatch_key FROM dispatch_ledger WHERE dsh_session_id=? AND state='dispatch-uncertain'")
+        .all(sessionId)
+      if (
+        (recoveryRow && !recovery) ||
+        !permitsLaunchVerification(recovery, sessionId, current, disconnectedDispatchKey) ||
+        (disconnectedDispatchKey === undefined
+          ? uncertain.length !== 0
+          : uncertain.length !== 1 || uncertain[0]!.dispatch_key !== disconnectedDispatchKey)
+      )
+        throw new Error('ACP recovery or dispatch changed during launch verification')
+      const { time: _readTime, ...data } = current
+      const replacement: AcpBindingData = {
+        ...data,
+        launchFingerprint: launch,
+        bindingEpoch: current.bindingEpoch + 1,
+        configHash: acpCanonicalHash16({
+          profileId: current.profileId,
+          command: launch.command,
+          args: launch.args,
+          envKeys: launch.envKeys,
+        }),
+      }
+      this.insertInTransaction(sessionId, { kind: 'binding', time, data: replacement }, undefined, true)
+      if (model) {
+        // A model preference can survive only when the reloaded original explicitly reports that exact selection.
+        this.ensureDb()
+          .prepare(
+            'UPDATE managed_model_intents SET binding_key=?, revision=revision+1 WHERE dsh_session_id=? AND binding_key=? AND confirmed=1 AND option_id=? AND target=?',
+          )
+          .run(modeIntentBindingKey(replacement), sessionId, modeIntentBindingKey(current), model.id, model.value)
+      }
+      this.insertInTransaction(sessionId, {
+        kind: 'replay-assessment',
+        time,
+        data: {
+          status: 'not-compared',
+          method,
+          acpSessionId: current.agentSessionId,
+          generation: current.generation,
+        },
+      })
+      if (disconnectedDispatchKey === undefined)
+        this.upsertRecoveryState({
+          dshSessionId: sessionId,
+          kind: 'healthy',
+          provider: current.provider,
+          acpSessionId: current.agentSessionId,
+          generation: current.generation,
+          updatedAt: time,
+        })
+      return replacement
+    })
+  }
+
   async beginDispatch(record: AcpDispatchRecord, interruptedDispatchKey?: string): Promise<void> {
     assertSafeSessionId(record.dshSessionId)
     if (record.state !== 'dispatch-uncertain')
@@ -1855,6 +2242,25 @@ class SidecarStore implements AcpSidecar {
       const existing = db
         .prepare('SELECT dispatch_key, state FROM dispatch_ledger WHERE dsh_session_id = ?')
         .all(record.dshSessionId) as Array<{ dispatch_key?: unknown; state?: unknown }>
+      const expectedHistory = record.provenance?.historyBindingKey
+      if (expectedHistory !== undefined) {
+        const row = this.stmtGetBinding?.get(record.dshSessionId) as BindingRow | undefined
+        const current = row && this.parseBindingRow(row)
+        const recoveryRow = this.stmtGetRecoveryState?.get(record.dshSessionId) as { payload: string } | undefined
+        const state = recoveryRow && toRecoveryState(JSON.parse(recoveryRow.payload))
+        if (
+          !current?.historyContinuationSource ||
+          current.committedPromptOrdinal !== 0 ||
+          acpCanonicalHash16(modeIntentBindingKey(current)) !== expectedHistory ||
+          state?.kind !== 'healthy' ||
+          state.provider !== record.provider ||
+          state.acpSessionId !== current.agentSessionId ||
+          state.generation !== current.generation ||
+          state.lastUserAction === 'rebind-blank'
+        )
+          throw new Error('ACP_RECOVERY_REQUIRED: the history continuation changed before dispatch')
+      }
+      let previousGuard: string | null = null
       if (interruptedDispatchKey !== undefined) {
         const row = this.stmtGetRecoveryState?.get(record.dshSessionId) as { payload: string } | undefined
         const recovery = row && toRecoveryState(JSON.parse(row.payload))
@@ -1873,6 +2279,13 @@ class SidecarStore implements AcpSidecar {
           existing[0]?.state !== 'dispatch-uncertain'
         )
           throw new Error('ACP_RECOVERY_REQUIRED: the interrupted dispatch changed before continuation')
+        const prior = this.stmtGetDispatch!.get(record.dshSessionId, interruptedDispatchKey)!
+        previousGuard = JSON.stringify({
+          recovery,
+          model: prior.model,
+          createdAt: prior.created_at,
+          provenance: prior.provenance,
+        })
         // Restore did not establish the previous turn's outcome. Only replace its
         // send guard when the new, separately admitted prompt receives its own guard.
         this.upsertRecoveryState({
@@ -1899,6 +2312,7 @@ class SidecarStore implements AcpSidecar {
         'dispatch-uncertain',
         record.createdAt,
         provenance,
+        previousGuard,
       )
       db.exec('COMMIT')
     } catch (error) {
@@ -1936,12 +2350,17 @@ class SidecarStore implements AcpSidecar {
   }
 
   async hasUncertainDispatch(sessionId: SessionId): Promise<boolean> {
+    return (await this.readUncertainDispatchKey(sessionId)) !== undefined
+  }
+
+  async readUncertainDispatchKey(sessionId: SessionId): Promise<string | undefined> {
     assertSafeSessionId(sessionId)
-    return (
-      this.openIfExists()
-        ?.prepare("SELECT 1 FROM dispatch_ledger WHERE dsh_session_id = ? AND state = 'dispatch-uncertain' LIMIT 1")
-        .get(sessionId) !== undefined
-    )
+    const row = this.openIfExists()
+      ?.prepare(
+        "SELECT dispatch_key FROM dispatch_ledger WHERE dsh_session_id = ? AND state = 'dispatch-uncertain' LIMIT 1",
+      )
+      .get(sessionId)
+    return row && String(row.dispatch_key)
   }
 
   readDispatch(dshSessionId: SessionId, key: string): Promise<AcpDispatchRecord | undefined> {
@@ -2010,7 +2429,47 @@ class SidecarStore implements AcpSidecar {
     db.exec('BEGIN IMMEDIATE')
     try {
       if (key === undefined) this.stmtDeleteDispatch?.run(dshSessionId)
-      else this.stmtClearDispatch?.run(dshSessionId, key)
+      else {
+        const row = this.stmtGetDispatch?.get(dshSessionId, key)
+        this.stmtClearDispatch?.run(dshSessionId, key)
+        // The new input provably never crossed the wire. Roll back its claim on the
+        // preceding unknown dispatch in the same transaction, even after a hot restart.
+        if (typeof row?.previous_guard === 'string') {
+          const prior = JSON.parse(row.previous_guard)
+          const recovery = toRecoveryState(prior.recovery)
+          const current = this.stmtGetRecoveryState?.get(dshSessionId)
+          const currentRecovery = typeof current?.payload === 'string' && toRecoveryState(JSON.parse(current.payload))
+          const bound = this.stmtGetBinding?.get(dshSessionId) as BindingRow | undefined
+          const binding = bound && this.parseBindingRow(bound)
+          if (
+            !hasReconnectableDispatch(recovery) ||
+            recovery.dshSessionId !== dshSessionId ||
+            !currentRecovery ||
+            currentRecovery.kind !== 'healthy' ||
+            currentRecovery.lastUserAction !== undefined ||
+            currentRecovery.updatedAt !== row.created_at ||
+            currentRecovery.generation !== recovery.generation ||
+            currentRecovery.acpSessionId !== recovery.acpSessionId ||
+            currentRecovery.provider !== recovery.provider ||
+            !binding ||
+            binding.generation !== recovery.generation ||
+            binding.agentSessionId !== recovery.acpSessionId ||
+            binding.provider !== recovery.provider
+          )
+            throw new Error('ACP_RECOVERY_REQUIRED: the cancelled continuation no longer owns its original binding')
+          this.stmtInsertDispatch!.run(
+            dshSessionId,
+            recovery.disconnectedDispatchKey,
+            binding.provider,
+            prior.model,
+            'dispatch-uncertain',
+            prior.createdAt,
+            prior.provenance,
+            null,
+          )
+          this.upsertRecoveryState(recovery)
+        }
+      }
       db.exec('COMMIT')
     } catch (error) {
       try {
@@ -2546,19 +3005,17 @@ class SidecarStore implements AcpSidecar {
       throw new TypeError(`dsh-acp sidecar: malformed recovery state for session ${JSON.stringify(state.dshSessionId)}`)
     if (
       options?.clearDispatch === true &&
-      (validated.kind !== 'healthy' ||
-        (validated.lastUserAction !== 'retry-original' && validated.lastUserAction !== 'rebind-blank'))
+      (validated.kind !== 'healthy' || validated.lastUserAction !== 'rebind-blank')
     )
-      throw new TypeError('dsh-acp sidecar: dispatch can only be cleared with an explicit healthy recovery action')
+      throw new TypeError('dsh-acp sidecar: dispatch can only be cleared by an explicit blank rebind')
     try {
       this.transaction(() => {
         this.upsertRecoveryState(validated)
         if (options?.clearDispatch === true) {
           this.stmtDeleteDispatch?.run(validated.dshSessionId)
-          if (validated.lastUserAction === 'rebind-blank')
-            this.ensureDb()
-              .prepare('DELETE FROM managed_model_intents WHERE dsh_session_id=?')
-              .run(validated.dshSessionId)
+          this.ensureDb()
+            .prepare('DELETE FROM managed_model_intents WHERE dsh_session_id=?')
+            .run(validated.dshSessionId)
         }
       })
       return Promise.resolve()
@@ -2973,9 +3430,9 @@ class SidecarStore implements AcpSidecar {
       )
     }
     const payload = stableStringify(validated)
-    if (payload.length > ACP_SNAPSHOT_TOTAL_BYTES) {
+    if (payload.length > ACP_SNAPSHOT_TOTAL_CODE_UNITS) {
       throw new TypeError(
-        `dsh-acp sidecar: option snapshot for session ${JSON.stringify(sessionId as string)} exceeds the ${String(ACP_SNAPSHOT_TOTAL_BYTES)}-byte bound (${String(payload.length)}); pass it through acpOptionsSnapshotOf first`,
+        `dsh-acp sidecar: option snapshot for session ${JSON.stringify(sessionId as string)} exceeds the ${String(ACP_SNAPSHOT_TOTAL_CODE_UNITS)} UTF-16 code unit limit (received ${String(payload.length)}); pass it through acpOptionsSnapshotOf first`,
       )
     }
     try {
@@ -3256,6 +3713,12 @@ function toBindingRecord(time: number, raw: unknown): AcpBindingRecord | undefin
   if (typeof profileId !== 'string' || profileId.length === 0) return undefined
   if (typeof canonicalCwd !== 'string' || canonicalCwd.length === 0) return undefined
   if (!isPlainObject(launchFingerprint)) return undefined
+  if (
+    launchFingerprint.profileInstance !== undefined &&
+    (typeof launchFingerprint.profileInstance !== 'string' ||
+      !/^[\da-f-]{36}$/i.test(launchFingerprint.profileInstance))
+  )
+    return undefined
   if (typeof launchFingerprint.command !== 'string' || launchFingerprint.command.length === 0) return undefined
   if (!Array.isArray(launchFingerprint.args) || !launchFingerprint.args.every((arg) => typeof arg === 'string'))
     return undefined
@@ -3318,7 +3781,20 @@ function toBindingRecord(time: number, raw: unknown): AcpBindingRecord | undefin
   if (typeof historyBaseSeq !== 'number' || !Number.isInteger(historyBaseSeq) || historyBaseSeq < 0) return undefined
   if (typeof establishedAt !== 'number' || !Number.isFinite(establishedAt)) return undefined
   if (typeof dshCommittedSeq !== 'number' || !Number.isInteger(dshCommittedSeq) || dshCommittedSeq < 0) return undefined
+  if (raw.workspaceId !== undefined && raw.workspaceId !== null && typeof raw.workspaceId !== 'string') return undefined
+  if (raw.executionHost !== undefined && raw.executionHost !== 'local' && raw.executionHost !== 'unidentified')
+    return undefined
+  const historyControl = raw.historyControlKey
+  if (historyControl !== undefined && (typeof historyControl !== 'string' || !/^[0-9a-f]{16}$/.test(historyControl)))
+    return undefined
+  const historySource = raw.historyContinuationSource
+  if (historySource !== undefined && (typeof historySource !== 'string' || !/^[0-9a-f]{16}$/.test(historySource)))
+    return undefined
   return {
+    ...(raw.workspaceId !== undefined && { workspaceId: raw.workspaceId }),
+    ...(raw.executionHost !== undefined && { executionHost: raw.executionHost }),
+    ...(historySource !== undefined && { historyContinuationSource: historySource }),
+    ...(historyControl !== undefined && { historyControlKey: historyControl }),
     time,
     provider,
     agentSessionId,

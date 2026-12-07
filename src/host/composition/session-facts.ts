@@ -13,6 +13,8 @@ import {
   type SessionFacts,
   type SessionLike,
 } from '../../domain/session/session-facts.ts'
+import { acpReplayPayloadOf } from '../../domain/session/acp-replay-payload.ts'
+import { acpCanonicalHash16 } from '../../persistence/sidecar.ts'
 import { currentTool } from '../tools/current-tool.ts'
 import { hasPtcSkillDeclaration } from '../../domain/session/host-system-prompt.ts'
 import { currentModelContextSnapshots } from '../../domain/session/model-context-snapshots.ts'
@@ -40,7 +42,7 @@ const unroutedHistoryView: AcpExecutionView = { externalSubagent: false, complet
 
 const acpExecutionProjection = {
   key: 'acpExecution',
-  stateVersion: 10,
+  stateVersion: 11,
   stateSchema: sessionFactsSchema,
   init: (_header, inheritedEventCount) => initialSessionFacts(inheritedEventCount),
   apply: applySessionFact,
@@ -113,6 +115,56 @@ export function acpSessionView(
   const factsOf = readFacts ?? sessionFactsReader(ctx)
   return {
     identity: session,
+    historyContinuationGuard: async (reply, signal) => {
+      const query = ctx.get('sessionQuery', false)
+      if (!query) return
+      using cut = await query.observeSession(session.id, { projectionMode: 'none', ...(signal && { signal }) })
+      if (
+        cut.source !== 'live' ||
+        cut.events.some(
+          (e) =>
+            e.seq < reply.stepStartSeq &&
+            e.type === 'user/message' &&
+            (e.data.source.kind === 'user' || String(e.data.source.kind) === 'im') &&
+            reply.currentIds.includes(e.data.id),
+        )
+      )
+        return
+      const event = cut.events.findLast((e) => e.type === 'assistant/message' && e.data.message.id === reply.replyId)
+      if (
+        event?.type !== 'assistant/message' ||
+        event.data.interrupted ||
+        acpCanonicalHash16(acpReplayPayloadOf(event) ?? null) !== reply.markerHash ||
+        !cut.events.some(
+          (e) => e.type === 'turn/end' && e.data.turn === event.data.turn && e.data.reason.kind === 'completed',
+        )
+      )
+        return
+      const visible = session.deriveMessages()
+      const answer = visible.find((m) => m.role === 'assistant' && m.id === reply.replyId)
+      const original = reply.userId && visible.find((m) => m.role === 'user' && m.id === reply.userId)
+      if (
+        !answer ||
+        (reply.userId && !original) ||
+        answer.content
+          .filter((b) => b.type === 'text')
+          .map((b) => b.text)
+          .join('\n') !== reply.replyText ||
+        event.data.message.content
+          .filter((b) => b.type === 'text')
+          .map((b) => b.text)
+          .join('\n') !== reply.replyText
+      )
+        return
+      return () => {
+        const current = session.deriveMessages()
+        return (
+          ctx.get('sessions', false)?.get(session.id) === session &&
+          current.includes(answer) &&
+          (!original || current.includes(original))
+        )
+      }
+    },
     readCommittedModelRetry: (seq, signal) => readCommittedModelRetry(ctx, session, seq, signal),
     recordUndispatchedModelInput: (ticket) => {
       const agent = ctx.get('agents', false)?.get(session.id)

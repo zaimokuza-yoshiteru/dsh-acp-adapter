@@ -165,7 +165,10 @@ export function mountNativeEntry(
   const factory = ctx.slots.registerFactory.bind(ctx.slots) as unknown as Register
   const sourceEntries = (name: string) => ctx.slots.entriesOfSlot(name as never)
   const semanticAliases = new Map<string, string>()
-  const anchors = typeof document === 'undefined' ? undefined : observeNativeSlotAnchors(document, semanticAliases)
+  const anchors =
+    typeof document !== 'undefined' && Object.keys(entry.children ?? {}).length > 0
+      ? observeNativeSlotAnchors(document, semanticAliases)
+      : undefined
   const mount = (entry: StoredEntry, destination: string, root: boolean): (() => void) => {
     const aliases = new Map(
       Object.keys(entry.children ?? {}).map((key) => [key, `acp.native.${mountId}.${++generation}.${key}`]),

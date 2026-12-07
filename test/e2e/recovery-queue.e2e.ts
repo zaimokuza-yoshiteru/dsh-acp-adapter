@@ -46,10 +46,7 @@ it('keeps native queued input operable across ACP crash recovery and closes pend
     ;(factSnapshot.events as unknown[]).push({
       name,
       visibleText: await page.locator('body').innerText(),
-      queueText: await page
-        .locator('[data-queue-dock]')
-        .innerText()
-        .catch(() => ''),
+      queueText: (await page.locator('[data-queue-dock]').allTextContents()).join(' '),
       sessionEvents: events,
       agentLog: existsSync(agentLog) ? readFileSync(agentLog, 'utf8') : '',
     })

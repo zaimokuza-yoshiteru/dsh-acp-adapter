@@ -61,4 +61,5 @@ export interface AcpHandoffView {
   readonly document: string
   readonly instruction: string
   readonly allowHistory: boolean
+  readonly historyToolDisabled?: true
 }

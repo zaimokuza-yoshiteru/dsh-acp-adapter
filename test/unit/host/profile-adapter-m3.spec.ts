@@ -1,10 +1,13 @@
+import { imContinuationFixture } from '../../support/im-continuation.ts'
 import { withSessionFacts } from '../../support/session-facts.ts'
 import { describe, expect, it, vi } from 'vitest'
 import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
+import { RequestError } from '@agentclientprotocol/sdk'
 import type * as acp from '@agentclientprotocol/sdk'
-import { createUserMessage, LlmError, markAgentLoopRequest } from '@deepseek-ai/dsh-llm'
+import { createAssistantMessage, createUserMessage, markAgentLoopRequest } from '@deepseek-ai/dsh-llm'
+import { AssistantStreamAccumulator } from '@deepseek-ai/dsh-llm/assistant-stream'
 import type { GenerateOptions, UserMessage } from '@deepseek-ai/dsh-llm'
 import { AcpProfileAdapter } from '../../../src/host/composition/profile-adapter.ts'
 import type { AcpAgentConfig } from '../../../src/domain/session/agent-config.ts'
@@ -15,11 +18,15 @@ import type { DispatchLedgerStore, DispatchRecord } from '../../../src/runtime/s
 import { profileLaunchIdentityHash, acpLaunchFingerprint } from '../../../src/domain/session/launch-fingerprint.ts'
 import { acpCanonicalHash16 } from '../../../src/persistence/sidecar.ts'
 import { AcpClientError, AcpDisconnectedError } from '../../../src/protocol/v1/errors.ts'
+import {
+  AcpPromptNotDispatchedError,
+  AcpRestoreUnsupportedError,
+} from '../../../src/runtime/session/session-runtime.ts'
 import { AcpHostContinuity } from '../../../src/host/composition/host-continuity.ts'
 
 const profile = (): AcpAgentConfig => ({ name: 'Test', command: 'agent', args: ['acp'], env: {} })
 const user = (text: string) => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
-const session = (message: ReturnType<typeof user>) => {
+const session = (message: UserMessage) => {
   const events = [
     { type: 'step/start', seq: 1, data: { turn: 1, step: 0 } },
     { type: 'user/message', seq: 2, data: message },
@@ -31,7 +38,7 @@ const session = (message: ReturnType<typeof user>) => {
     snapshotEvents: () => [...events],
   })
 }
-const request = (id: string, message: ReturnType<typeof user>): GenerateOptions =>
+const request = (id: string, message: UserMessage): GenerateOptions =>
   markAgentLoopRequest({ provider: 'acp-test', model: 'model-a', sessionId: id as never, messages: [message] })
 const seam = (): { ok: true; seam: never } => ({ ok: true, seam: undefined as never })
 
@@ -96,6 +103,49 @@ async function drain(iterable: AsyncIterable<unknown>): Promise<void> {
 }
 
 describe('M3a binding-first ACP provider', () => {
+  it('delivers a handoff without an undefined user digest in its durable finish chunk', async () => {
+    const { sidecar, root } = sidecarAt()
+    const location = { workspaceId: 'handoff-workspace', cwd: os.tmpdir() }
+    const message = createUserMessage({
+      source: {
+        kind: 'acp-handoff',
+        operationId: 'handoff',
+        part: 'delivery',
+        launchIdentity: profileLaunchIdentityHash('test', profile()),
+        launchScope: location,
+      },
+      content: [{ type: 'text', text: 'The user approved this handoff document.' }],
+    })
+    const live = Object.assign(session(message), { transferLocation: location })
+    const adapter = new AcpProfileAdapter(
+      'test',
+      profile,
+      seam(),
+      () => live,
+      ledgerFor(sidecar),
+      undefined,
+      runtimeFactory({ starts: 0, restores: 0, prompts: 0 }),
+      sidecar,
+    )
+    try {
+      const stream = new AssistantStreamAccumulator()
+      let received = false
+      for await (const chunk of adapter.stream(request('handoff-receipt', message))) {
+        stream.push({ time: Date.now(), chunk })
+        if (chunk.type === 'finish') {
+          expect(chunk.replayState).toMatchObject({ response: { kind: 'dsh-acp', committedPromptOrdinal: 1 } })
+          expect(chunk.replayState).not.toHaveProperty('response.directTextDigest')
+          received = true
+        }
+      }
+      expect(received).toBe(true)
+    } finally {
+      await adapter.close()
+      await sidecar.dispose()
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it('binds to the effective directory and blocks continuation or retry after cd without changing the project', async () => {
     const { sidecar, root } = sidecarAt()
     const origin = path.join(root, 'project')
@@ -822,42 +872,233 @@ describe('M3a binding-first ACP provider', () => {
     }
   })
 
-  it('classifies a definitive ACP auth rejection as reconnect-required', async () => {
-    const { sidecar, root } = sidecarAt()
-    try {
-      const message = user('hello')
-      const adapter = new AcpProfileAdapter(
-        'test',
-        profile,
-        seam(),
-        () => session(message),
-        ledgerFor(sidecar),
-        undefined,
-        () => ({
-          acpSessionId: 'agent-session-1',
-          agentInfo: { name: 'fake-agent', version: '1' },
-          protocolVersion: 1,
-          start: async () => undefined,
-          prompt: async () => {
-            throw new AcpClientError('auth_required', 'agent login required')
-          },
-          close: async () => undefined,
-        }),
-        sidecar,
-      )
+  it.each(['disconnect', 'locked', 'sign-in'] as const)(
+    'retries the same idle binding on the next send after cold restore fails with %s',
+    async (mode) => {
+      const { sidecar, root } = sidecarAt()
+      const id = 'recover-idle' as never
+      const first = user('completed work')
+      const unsent = user('input while unavailable')
+      const next = user('input after recovery')
+      const live = session(first)
+      let events = live.events
+      live.snapshotEvents = () => [...events]
+      let available = true
+      const calls: unknown[] = []
+      const lookup: string[] = []
+      const counts = { starts: 0, prompts: 0, restores: 0 }
+      const makeAdapter = () =>
+        new AcpProfileAdapter(
+          'test',
+          profile,
+          seam(),
+          () => live,
+          ledgerFor(sidecar),
+          undefined,
+          () => ({
+            ...runtimeFactory(counts)(undefined),
+            restore: async (bound) => {
+              lookup.push(bound.agentSessionId)
+              if (available) return 'resumed'
+              if (mode === 'disconnect') throw new AcpDisconnectedError({})
+              if (mode === 'sign-in') throw new AcpClientError('auth_required', 'Sign in to the Agent')
+              throw new AcpClientError('protocol-error', 'Failed to open the session', {
+                cause: new RequestError(-32015, 'Session is already open', {
+                  'cognition.ai/errorKind': 'session_locked',
+                  'cognition.ai/retryable': true,
+                }),
+              })
+            },
+            prompt: async (input) => {
+              calls.push(input)
+              return { stopReason: 'end_turn' } as never
+            },
+          }),
+          sidecar,
+        )
+      let adapter = makeAdapter()
+      try {
+        await drain(adapter.stream(request(id, first)))
+        await adapter.close()
+        adapter = makeAdapter()
+        const saved = await sidecar.readLatestBinding(id)
+        const recovery = await sidecar.readRecoveryState(id)
+        events = [
+          ...events,
+          { type: 'step/start', seq: 3, data: { turn: 2, step: 0 } },
+          { type: 'user/message', seq: 4, data: unsent },
+        ]
+        available = false
+        await expect(drain(adapter.stream(request(id, unsent)))).rejects.toMatchObject({
+          code: mode === 'sign-in' ? 'ACP_AUTH_REQUIRED' : 'ACP_RECONNECT_REQUIRED',
+          message: expect.stringContaining(
+            {
+              'sign-in': 'The Agent requires sign-in.',
+              locked: 'Another Agent client has the original session open.',
+              disconnect: 'The connection to the original Agent session was interrupted.',
+            }[mode],
+          ),
+        })
+        expect(await sidecar.readLatestBinding(id)).toEqual(saved)
+        expect(await sidecar.readRecoveryState(id)).toEqual(recovery)
+        expect(await sidecar.hasUncertainDispatch(id)).toBe(false)
+        expect(calls).toHaveLength(1)
+        available = true
+        events = [
+          ...events,
+          { type: 'step/start', seq: 5, data: { turn: 3, step: 0 } },
+          { type: 'user/message', seq: 6, data: next },
+        ]
+        await drain(adapter.stream(request(id, next)))
+        expect(lookup).toEqual(['agent-session-1', 'agent-session-1'])
+        expect(counts.starts).toBe(1)
+        expect(calls).toHaveLength(2)
+        expect(calls[1]).toContainEqual({ type: 'text', text: 'input after recovery' })
+        expect(calls[1]).not.toContainEqual({ type: 'text', text: 'input while unavailable' })
+      } finally {
+        await adapter.close()
+        await sidecar.dispose()
+        fs.rmSync(root, { recursive: true, force: true })
+      }
+    },
+  )
 
-      const failure = await drain(adapter.stream(request('auth-rejected', message))).catch((error: unknown) => error)
-      expect(failure).toBeInstanceOf(LlmError)
-      expect(failure).toMatchObject({ code: 'ACP_AUTH_REQUIRED' })
-      await expect(sidecar.readRecoveryState('auth-rejected' as never)).resolves.toMatchObject({
-        kind: 'reconnect-required',
-        cause: 'auth-required',
-      })
+  it('keeps a silent side effect guarded when a dispatched prompt returns auth_required', async () => {
+    const { sidecar, root } = sidecarAt()
+    const id = 'auth-rejected' as never
+    const first = user('perform the append')
+    const live = session(first)
+    const effect = path.join(root, 'effects.txt')
+    const counts = { starts: 0, restores: 0, prompts: 0 }
+    const adapter = new AcpProfileAdapter(
+      'test',
+      profile,
+      seam(),
+      () => live,
+      ledgerFor(sidecar),
+      undefined,
+      () => ({
+        ...runtimeFactory(counts)(undefined),
+        prompt: async () => {
+          fs.appendFileSync(effect, 'append\n')
+          throw new AcpClientError('auth_required', 'Agent login required')
+        },
+      }),
+      sidecar,
+    )
+    try {
+      await expect(drain(adapter.stream(request(id, first)))).rejects.toMatchObject({ code: 'ACP_AUTH_REQUIRED' })
+      expect(await sidecar.readRecoveryState(id)).toMatchObject({ kind: 'outcome-unknown', cause: 'auth-required' })
+      expect(await sidecar.hasUncertainDispatch(id)).toBe(true)
+      await expect(drain(adapter.stream(request(id, first)))).rejects.toMatchObject({ code: 'ACP_RECOVERY_REQUIRED' })
+      expect(fs.readFileSync(effect, 'utf8')).toBe('append\n')
     } finally {
+      await adapter.close()
       await sidecar.dispose()
       fs.rmSync(root, { recursive: true, force: true })
     }
   })
+
+  it.each(['send', 'revoke-before-wire', 'cancel-before-wire'] as const)(
+    'recovers a new admitted IM delivery after restart: %s',
+    async (outcome) => {
+      let im = imContinuationFixture()
+      im.changeTrigger()
+      const id = im.sessionId as never
+      let events = session(im.originalInput).events
+      const live = withSessionFacts({
+        header: { cwd: os.tmpdir() },
+        inheritedEventCount: 0,
+        snapshotEvents: () => [...events],
+      })
+      const initial = sidecarAt()
+      const root = initial.root
+      let sidecar = initial.sidecar
+      let continuity = new AcpHostContinuity()
+      const calls: unknown[] = []
+      const restored: string[] = []
+      const counters = { starts: 0, prompts: 0, restores: 0 }
+      const createAdapter = () =>
+        new AcpProfileAdapter(
+          'test',
+          profile,
+          seam(),
+          () => live,
+          ledgerFor(sidecar),
+          undefined,
+          () => ({
+            ...runtimeFactory(counters)({}),
+            restore: async (binding) => {
+              restored.push(binding.agentSessionId)
+              return 'resumed'
+            },
+            prompt: async (content, _update, _signal, _teamReport, _conclusion, _toolResult, options) => {
+              if (calls.length && outcome === 'revoke-before-wire') im.loseReceipt()
+              if (calls.length && outcome === 'cancel-before-wire') throw new AcpPromptNotDispatchedError(true)
+              options?.beforeDispatch?.()
+              calls.push(content)
+              if (calls.length === 1) throw new AcpDisconnectedError({})
+              return { stopReason: 'end_turn' } as never
+            },
+          }),
+          sidecar,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          im.ctx,
+          undefined,
+          continuity,
+        )
+      let adapter = createAdapter()
+      try {
+        await expect(drain(adapter.stream(request(id, im.originalInput)))).rejects.toMatchObject({ code: 'ACP_CRASH' })
+        const interrupted = await sidecar.readRecoveryState(id)
+        expect(interrupted?.imDisconnect).toMatchObject({ seq: 2 })
+        await adapter.close()
+        await continuity.close()
+        await sidecar.dispose()
+        im = imContinuationFixture()
+        continuity = new AcpHostContinuity()
+        sidecar = createAcpSidecar({ root })
+        adapter = createAdapter()
+        expect(await sidecar.readRecoveryState(id)).toEqual(interrupted)
+        im.nextTrigger()
+        im.received.receivedAt = interrupted!.imDisconnect!.at + 1
+        events = [
+          ...events,
+          { type: 'step/start', seq: 3, data: { turn: 2, step: 0 } },
+          { type: 'user/message', seq: 4, data: im.input },
+        ]
+        const sending = drain(adapter.stream({ ...request(id, im.input), messages: [im.originalInput, im.input] }))
+        if (outcome === 'send') {
+          await sending
+          expect(calls).toHaveLength(2)
+          expect(calls[1]).toContainEqual({ type: 'text', text: im.next.key })
+          expect(calls[1]).not.toContainEqual({ type: 'text', text: im.first.key })
+        } else {
+          if (outcome === 'cancel-before-wire') await sending
+          else await expect(sending).rejects.toMatchObject({ code: 'ACP_PROMPT_NOT_DISPATCHED' })
+          expect(calls).toHaveLength(1)
+          expect(await sidecar.readRecoveryState(id)).toEqual(interrupted)
+          expect(await sidecar.readDispatch(id, interrupted!.disconnectedDispatchKey!)).toMatchObject({
+            state: 'dispatch-uncertain',
+          })
+        }
+        expect(restored).toEqual(['agent-session-1'])
+        expect(counters.starts).toBe(1)
+      } finally {
+        await adapter.close()
+        await continuity.close()
+        await sidecar.dispose()
+        fs.rmSync(root, { recursive: true, force: true })
+      }
+    },
+  )
 
   it.each([
     'resumed',
@@ -1004,7 +1245,11 @@ describe('M3a binding-first ACP provider', () => {
         await adapter.retryOriginal(id)
         expect(restoredIds).toEqual([originalId, originalId, originalId])
         expect(inputs).toHaveLength(1)
-        expect(await sidecar.readRecoveryState(id)).toMatchObject({ kind: 'healthy', acpSessionId: originalId })
+        expect(await sidecar.readRecoveryState(id)).toMatchObject({
+          kind: 'outcome-unknown',
+          acpSessionId: originalId,
+          disconnectedDispatchKey: key,
+        })
       }
       expect(records.starts).toBe(1)
     } finally {
@@ -1140,57 +1385,85 @@ describe('M3a binding-first ACP provider', () => {
     },
   )
 
-  it('retryOriginal restores the same ACP session and clears only the reviewed dispatch guard', async () => {
-    const { sidecar, root } = sidecarAt()
-    try {
-      const message = user('hello')
-      const live = session(message)
-      let mode: 'fail' | 'restore' = 'fail'
-      let prompts = 0
-      const adapter = new AcpProfileAdapter(
-        'test',
-        profile,
-        seam(),
-        () => live,
-        ledgerFor(sidecar),
-        undefined,
-        () => ({
-          acpSessionId: 'agent-session-1',
-          agentInfo: { name: 'fake-agent', version: '1' },
-          agentCapabilities: { sessionCapabilities: { resume: {} } },
-          protocolVersion: 1,
-          start: async () => undefined,
-          restore: async () => {
-            if (mode !== 'restore') throw new Error('not used')
-            return 'resumed'
-          },
-          prompt: async () => {
-            prompts += 1
-            if (mode === 'fail') throw new Error('transport closed')
-            return { stopReason: 'end_turn' } as never
-          },
-          close: async () => undefined,
-        }),
-        sidecar,
-      )
-      await expect(drain(adapter.stream(request('retry-session', message)))).rejects.toThrow('transport closed')
-      const dispatchKey = acpCanonicalHash16({
-        provider: 'acp-test',
-        model: 'model-a',
-        generation: profileLaunchIdentityHash('test', profile()),
-        acceptedMessageIds: [String(message.id)],
-      })
-      expect((await sidecar.readDispatch('retry-session' as never, dispatchKey))?.state).toBe('dispatch-uncertain')
-      mode = 'restore'
-      await adapter.retryOriginal('retry-session')
-      expect(prompts).toBe(1)
-      expect((await sidecar.readRecoveryState('retry-session' as never))?.kind).toBe('healthy')
-      expect(await sidecar.readDispatch('retry-session' as never, dispatchKey)).toBeUndefined()
-    } finally {
-      await sidecar.dispose()
-      fs.rmSync(root, { recursive: true, force: true })
-    }
-  })
+  it.each(['live', 'reopened'] as const)(
+    'keeps the original send guard after a read-only manual reconnect and admits an independent input (%s)',
+    async (mode) => {
+      const fixture = sidecarAt()
+      let sidecar = fixture.sidecar
+      const id = 'manual-reconnect' as never
+      const first = user('perform once')
+      const next = user('check the result')
+      let events = session(first).events
+      const live = withSessionFacts({ id, header: { cwd: os.tmpdir() }, snapshotEvents: () => [...events] })
+      const inputs: unknown[] = []
+      const records = { starts: 0, restores: 0, prompts: 0 }
+      const createAdapter = () =>
+        new AcpProfileAdapter(
+          'test',
+          profile,
+          seam(),
+          () => live,
+          ledgerFor(sidecar),
+          undefined,
+          () => ({
+            ...runtimeFactory(records)(undefined),
+            prompt: async (content) => {
+              inputs.push(content)
+              if (inputs.length === 1) throw new Error('transport closed')
+              return { stopReason: 'end_turn' } as never
+            },
+          }),
+          sidecar,
+        )
+      let adapter = createAdapter()
+      const keyOf = (message: UserMessage) =>
+        acpCanonicalHash16({
+          provider: 'acp-test',
+          model: 'model-a',
+          generation: profileLaunchIdentityHash('test', profile()),
+          acceptedMessageIds: [String(message.id)],
+        })
+      try {
+        await expect(drain(adapter.stream(request(id, first)))).rejects.toThrow('transport closed')
+        const original = await sidecar.readDispatch(id, keyOf(first))
+        expect(original?.state).toBe('dispatch-uncertain')
+        await adapter.retryOriginal(id)
+        expect(inputs).toHaveLength(1)
+        if (mode === 'reopened') {
+          await adapter.close()
+          await sidecar.dispose()
+          sidecar = createAcpSidecar({ root: fixture.root })
+          adapter = createAdapter()
+        }
+        expect(await sidecar.readRecoveryState(id)).toMatchObject({
+          kind: 'outcome-unknown',
+          disconnectedDispatchKey: keyOf(first),
+          lastUserAction: 'retry-original',
+        })
+        expect(await sidecar.readDispatch(id, keyOf(first))).toEqual(original)
+        await expect(drain(adapter.stream(request(id, first)))).rejects.toMatchObject({ code: 'ACP_RECOVERY_REQUIRED' })
+        expect(inputs).toHaveLength(1)
+        events = [
+          ...events,
+          { type: 'step/start', seq: 3, data: { turn: 2, step: 0 } },
+          { type: 'user/message', seq: 4, data: next },
+        ]
+        await drain(adapter.stream({ ...request(id, next), messages: [first, next] }))
+        expect(inputs).toHaveLength(2)
+        expect(inputs[1]).toContainEqual({ type: 'text', text: 'check the result' })
+        expect(inputs[1]).not.toContainEqual({ type: 'text', text: 'perform once' })
+        expect(await sidecar.readRecoveryState(id)).toMatchObject({ kind: 'healthy' })
+        await adapter.retryOriginal(id)
+        expect(await sidecar.readDispatch(id, keyOf(next))).toMatchObject({ state: 'settled' })
+        await expect(drain(adapter.stream({ ...request(id, next), messages: [first, next] }))).rejects.toThrow()
+        expect(inputs).toHaveLength(2)
+      } finally {
+        await adapter.close()
+        await sidecar.dispose()
+        fs.rmSync(fixture.root, { recursive: true, force: true })
+      }
+    },
+  )
 
   it('requires the original profile generation, then retries the original binding after the setting is restored', async () => {
     const { sidecar, root } = sidecarAt()
@@ -1297,7 +1570,7 @@ describe('M3a binding-first ACP provider', () => {
       snapshotEvents: () => [...events],
     })
     let turn = 1
-    const enter = (message: ReturnType<typeof user>) => {
+    const enter = (message: UserMessage) => {
       events.push(
         { type: 'step/end', data: { turn, step: 0 } },
         { type: 'turn/end', data: { turn } },
@@ -1507,7 +1780,7 @@ describe('runtime failure and host disposal ownership', () => {
           code: 'ACP_RECONCILIATION_REQUIRED',
         })
         expect(records).toEqual({ starts: 0, prompts: 0, restores: 0 })
-        expect(close).toHaveBeenCalledOnce()
+        expect(close).not.toHaveBeenCalled() // A different target is rejected before any process is created.
         expect((await sidecar.readRecoveryState('drift' as never))?.cause).toBe('profile-changed')
         expect(await sidecar.readLatestBinding('drift' as never)).toEqual(saved)
       } finally {
@@ -1797,17 +2070,25 @@ describe('recovery operation ownership', () => {
       const fixture = await setup()
       const entered = Promise.withResolvers<void>()
       const resume = Promise.withResolvers<void>()
-      const write = fixture.sidecar.writeRecoveryState.bind(fixture.sidecar)
       if (outcome === 'failed')
         fixture.runtime.restore = async () => {
           throw new Error('restore disconnected')
         }
-      vi.spyOn(fixture.sidecar, 'writeRecoveryState').mockImplementationOnce(async (state, options) => {
-        if (outcome === 'healthy') await write(state, options)
+      const waitForReplacement = async () => {
         entered.resolve()
         await resume.promise
-        if (outcome === 'failed') throw new Error('storage unavailable')
-      })
+      }
+      const commit = fixture.sidecar.commitOriginalReconnect.bind(fixture.sidecar)
+      const write =
+        outcome === 'healthy'
+          ? vi.spyOn(fixture.sidecar, 'commitOriginalReconnect').mockImplementationOnce(async (...args) => {
+              await commit(...args)
+              await waitForReplacement()
+            })
+          : vi.spyOn(fixture.sidecar, 'writeRecoveryState').mockImplementationOnce(async () => {
+              await waitForReplacement()
+              throw new Error('storage unavailable')
+            })
       try {
         const recovery = expect(fixture.subject.retryOriginal(fixture.live.id)).rejects.toMatchObject({
           code: 'ACP_RECOVERY_REQUIRED',
@@ -1826,7 +2107,7 @@ describe('recovery operation ownership', () => {
         await recovery
         expect(fixture.continuity.executionOwners.getRecoveryFallback(fixture.live.id)).toBe(replacement)
         expect(fixture.subject.recoveryStateFallback(fixture.live.id)).toBe(replacement)
-        expect(fixture.sidecar.writeRecoveryState).toHaveBeenCalledOnce()
+        expect(write).toHaveBeenCalledOnce()
       } finally {
         resume.resolve()
         await fixture.close()
@@ -2050,4 +2331,209 @@ describe('durable Team member modes', () => {
       }
     },
   )
+})
+
+describe('DSH history continuation on the ordinary send path', () => {
+  it.each([
+    'continue',
+    'changed-workspace',
+    'filtered-history',
+    'deleted-after-check',
+    'previous-unknown',
+    'provider-not-found',
+    'changed-controls',
+    'cancelled-before-send',
+    'concurrent-uncertainty',
+    'same-im',
+    'another-im-thread',
+    'same-child',
+    'unidentified-host',
+    'restart-after-binding',
+  ] as const)('handles %s without replaying earlier commands', async (scenario) => {
+    const { sidecar, root } = sidecarAt()
+    const im = ['same-im', 'another-im-thread'].includes(scenario) ? imContinuationFixture() : undefined
+    const continuity = new AcpHostContinuity()
+    im?.changeTrigger()
+    const sid = im?.sessionId ?? 'history-continuation'
+    let project = 'project-a'
+    const previous = im?.originalInput ?? user('The old user fact was comet-35.')
+    const next = im?.input ?? user('What did we learn?')
+    const events: { type: string; seq: number; data: unknown }[] = [
+      { type: 'step/start', seq: 1, data: { turn: 1, step: 0 } },
+      { type: 'user/message', seq: 2, data: previous },
+      { type: 'request/header', seq: 3, data: { header: { config: { provider: 'acp-test' } } } },
+    ]
+    let visible = true
+    const live = withSessionFacts({
+      header: { id: sid, cwd: root, ...(scenario === 'same-child' && { origin: 'subagent' }) },
+      inheritedEventCount: 0,
+      snapshotEvents: () => events,
+      get transferLocation() {
+        return { workspaceId: project, cwd: root }
+      },
+      historyContinuationGuard: async () => () => visible,
+    })
+    const build = (factory: () => AcpProfileRuntime) =>
+      new AcpProfileAdapter(
+        'test',
+        profile,
+        { ok: true, seam: { localExecution: scenario !== 'unidentified-host' } as never },
+        () => live,
+        ledgerFor(sidecar),
+        undefined,
+        factory,
+        sidecar,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        im?.ctx,
+        undefined,
+        continuity,
+      )
+    const first = build(() => ({
+      ...runtimeFactory({ starts: 0, prompts: 0, restores: 0 })({}),
+      prompt: async (_content, update) => {
+        update({
+          sessionId: 'agent-session-1',
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Confirmed fact 42.' } },
+        })
+        return { stopReason: 'end_turn' }
+      },
+    }))
+    let candidate: AcpProfileAdapter | undefined
+    try {
+      let receipt: unknown
+      const stream = new AssistantStreamAccumulator()
+      for await (const chunk of first.stream(request(sid, previous))) {
+        stream.push({ time: Date.now(), chunk })
+        if (chunk.type === 'finish') receipt = chunk.replayState
+      }
+      expect(receipt).toBeDefined()
+      await first.close()
+      im?.nextTrigger()
+      if (im && scenario === 'another-im-thread') im.next.thread.id = 'another-thread'
+      const answer = createAssistantMessage({
+        source: { provider: 'acp-test', model: 'model-a', replayState: receipt },
+        content: [{ type: 'text', text: 'Confirmed fact 42.' }],
+      })
+      events.push(
+        { type: 'assistant/message', seq: 4, data: { message: answer, turn: 1 } },
+        { type: 'turn/end', seq: 5, data: { turn: 1, reason: { kind: 'completed' } } },
+        { type: 'step/start', seq: 6, data: { turn: 2, step: 0 } },
+        { type: 'user/message', seq: 7, data: next },
+      )
+      let id: string | undefined
+      const sent: string[] = []
+      let firstAttempt = true
+      const prepare = vi.fn(async () => {
+        throw new AcpRestoreUnsupportedError()
+      })
+      let newSessions = 0
+      const start = vi.fn(async () => {
+        newSessions++
+        id = 'new-session-' + newSessions
+      })
+      const commit = vi.fn()
+      const replacement = (): AcpProfileRuntime => ({
+        initialize: async () => {},
+        start,
+        restoreForLaunchEdit: prepare,
+        commitLaunchRestore: commit,
+        get acpSessionId() {
+          return id
+        },
+        agentInfo: { name: 'fake-agent', version: '1' },
+        protocolVersion: 1,
+        ...(scenario === 'changed-controls' && { currentModeId: 'unattended' }),
+        liveAgentCapabilities: scenario === 'provider-not-found' ? { loadSession: true } : {},
+        restore: async () => {
+          if (!id) throw new Error('session not found')
+          return 'reused'
+        },
+        prompt: async (content, _update, _signal, _reported, _concluded, _result, promptOptions) => {
+          if (scenario === 'deleted-after-check') visible = false
+          if (['cancelled-before-send', 'restart-after-binding'].includes(scenario) && firstAttempt) {
+            firstAttempt = false
+            throw new AcpPromptNotDispatchedError()
+          }
+          promptOptions?.beforeDispatch?.()
+          sent.push(JSON.stringify(content))
+          return { stopReason: 'end_turn' }
+        },
+        close: async () => {},
+      })
+      candidate = build(replacement)
+      if (scenario === 'concurrent-uncertainty') {
+        const commitSource = sidecar.commitHistoryContinuation.bind(sidecar)
+        vi.spyOn(sidecar, 'commitHistoryContinuation').mockImplementation(async (...args) => {
+          await sidecar.beginDispatch({
+            dshSessionId: sid,
+            key: 'changed',
+            provider: 'acp-test',
+            model: 'model-a',
+            state: 'dispatch-uncertain',
+            createdAt: 1,
+          })
+          await commitSource(...args)
+        })
+      }
+      if (scenario === 'changed-workspace') project = 'project-b'
+      if (scenario === 'previous-unknown')
+        await sidecar.beginDispatch({
+          dshSessionId: sid,
+          key: 'outstanding',
+          provider: 'acp-test',
+          model: 'model-a',
+          state: 'dispatch-uncertain',
+          createdAt: 1,
+        })
+      const discarded = user('NEVER-FORWARD-UNRECEIPTED')
+      const projection = scenario === 'filtered-history' ? [next] : [previous, discarded, answer, next]
+      const send = () => drain(candidate!.stream({ ...request(sid, next), messages: projection }))
+      if (['cancelled-before-send', 'restart-after-binding'].includes(scenario)) {
+        await expect(send()).rejects.toThrow()
+        expect(sent).toHaveLength(0)
+        if (scenario === 'restart-after-binding') {
+          await candidate.close()
+          id = undefined
+          candidate = build(replacement)
+        }
+      } else if (!['continue', 'same-im', 'same-child'].includes(scenario)) {
+        await expect(send()).rejects.toThrow()
+        expect(sent).toEqual([])
+        if (!['deleted-after-check', 'changed-controls', 'concurrent-uncertainty'].includes(scenario))
+          expect(start).not.toHaveBeenCalled()
+        if (['changed-controls', 'concurrent-uncertainty'].includes(scenario))
+          expect(await sidecar.readLatestBinding(sid as never)).toMatchObject({
+            binding: { generation: 1, agentSessionId: 'agent-session-1' },
+          })
+        return
+      }
+      await send()
+      const creations = scenario === 'restart-after-binding' ? 2 : 1
+      expect(start).toHaveBeenCalledTimes(creations)
+      expect(commit).toHaveBeenCalledTimes(creations)
+      expect(sent).toHaveLength(1)
+      expect(sent[0]).toContain('Confirmed fact 42.')
+      if (!im) expect(sent[0]).toContain('comet-35')
+      expect(sent[0]).toContain(im ? 'bot|next' : 'What did we learn?')
+      expect(sent[0]).not.toContain('NEVER-FORWARD-UNRECEIPTED')
+      expect(await sidecar.readLatestBinding(sid as never)).toMatchObject({
+        binding: { agentSessionId: 'new-session-' + creations, generation: 1 + creations, committedPromptOrdinal: 1 },
+      })
+      await expect(send()).rejects.toThrow()
+      expect(sent).toHaveLength(1)
+    } finally {
+      await candidate?.close()
+      await first.close()
+      await continuity.close()
+      await sidecar.dispose()
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
 })
