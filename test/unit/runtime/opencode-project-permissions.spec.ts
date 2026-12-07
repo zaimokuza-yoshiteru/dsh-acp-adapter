@@ -153,7 +153,11 @@ describe('OpenCode native project tool permissions', () => {
         $ErrorActionPreference = 'Stop'
         $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
         foreach ($path in (ConvertFrom-Json $env:DSH_TEST_LEASE_PATHS)) {
-          $acl = Get-Acl -LiteralPath $path
+          $acl = if ([IO.Directory]::Exists($path)) {
+            [IO.Directory]::GetAccessControl($path)
+          } else {
+            [IO.File]::GetAccessControl($path)
+          }
           $rules = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
           if ($rules.Count -eq 0) { throw "Missing access rules: $path" }
           foreach ($rule in $rules) {
