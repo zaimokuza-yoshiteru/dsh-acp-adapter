@@ -1,6 +1,7 @@
+import { execFileSync } from 'node:child_process'
 import { mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   prepareOpenCodeProjectPermissions,
@@ -118,6 +119,17 @@ describe('OpenCode native project tool permissions', () => {
       plugins: [{ package: 'other', options: { n: 1 } }],
       permissions: [{ action: '*', resource: '*', effect: 'ask' }],
     }
+    // Use a per-user TEMP on Windows. CI otherwise supplies a runner-owned shared scratch directory.
+    if (process.platform === 'win32') {
+      const sid = execFileSync(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-Command', '[Security.Principal.WindowsIdentity]::GetCurrent().User.Value'],
+        { encoding: 'utf8' },
+      ).trim()
+      expect(sid).toMatch(/^S-1-[\d-]+$/u)
+      execFileSync('icacls.exe', [directory, '/grant:r', `*${sid}:(OI)(CI)F`, '/inheritance:r'])
+      vi.stubEnv('TEMP', directory)
+    }
     const launch = await open({
       OPENCODE_CONFIG_CONTENT: JSON.stringify(config),
       XDG_CONFIG_HOME: 'existing',
@@ -128,13 +140,36 @@ describe('OpenCode native project tool permissions', () => {
     expect({ ...merged, plugins: merged.plugins.slice(0, -1) }).toEqual(config)
     expect(launch.env.XDG_CONFIG_HOME).toBe('existing')
     expect(launch.env.XDG_DATA_HOME).toBe('account')
-    expect((await stat(entry.package)).mode & 0o777).toBe(0o700)
-    expect((await stat(join(entry.package, 'index.js'))).mode & 0o777).toBe(0o600)
     await launch.bind(bound)
     const text = await readFile(entry.options.file, 'utf8')
     expect(text).toContain(serverName)
     expect(text).not.toContain(url)
-    expect((await stat(entry.options.file)).mode & 0o777).toBe(0o600)
+    const modulePath = join(entry.package, 'index.js')
+    expect(await realpath(dirname(entry.package))).toBe(await realpath(tmpdir()))
+    if (process.platform === 'win32') {
+      // Check the effective directory, loader module and bound lease inherit the user-only DACL.
+      const paths = [entry.package, modulePath, entry.options.file]
+      const verifyAcl = `
+        $ErrorActionPreference = 'Stop'
+        $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        foreach ($path in (ConvertFrom-Json $env:DSH_TEST_LEASE_PATHS)) {
+          $acl = Get-Acl -LiteralPath $path
+          $rules = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
+          if ($rules.Count -eq 0) { throw "Missing access rules: $path" }
+          foreach ($rule in $rules) {
+            if (!$rule.IsInherited -or $rule.IdentityReference.Value -ne $sid -or $rule.AccessControlType -ne 'Allow') {
+              throw "Unexpected access rule: $path"
+            }
+          }
+        }`
+      execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', verifyAcl], {
+        env: { ...process.env, DSH_TEST_LEASE_PATHS: JSON.stringify(paths) },
+      })
+    } else {
+      expect((await stat(entry.package)).mode & 0o777).toBe(0o700)
+      expect((await stat(modulePath)).mode & 0o777).toBe(0o600)
+      expect((await stat(entry.options.file)).mode & 0o777).toBe(0o600)
+    }
     await launch.bind({ ...bound, tools: [] })
     await expect(stat(entry.options.file)).rejects.toThrow()
     await launch.bind({ ...bound, tools: ['*'] })

@@ -147,7 +147,7 @@ Local file routing changes the DSH MCP directory. Native Agent operations use th
 
 Edit the local OpenCode profile in the plugin settings and open **OpenCode project tool permissions**. Add the absolute project directory and the exact DSH MCP tool name, such as `todo_write`. Remove that row and save to revoke the grant. For a direct `opencode acp` 2.3.2 launch in Build mode, the adapter generates an exact rule for the current connection. Existing user, project and agent Ask or Deny rules take precedence. DSH still checks the arguments and execution. Build already permits many MCP actions by default. If a deployment removes Build’s default allow and no other rule matches, OpenCode asks. A project grant can remove that prompt for the selected tool.
 
-DSH stores the choices in the Agent profile and loads them through a process-private OpenCode configuration. The adapter leaves existing OpenCode files intact. SSH sessions, other directories, modes and versions use their native permissions. The project grant also requires compatible inline configuration and a verifiable connection, server and tool.
+DSH stores the choices in the Agent profile and loads them through a process-private OpenCode configuration. The adapter leaves existing OpenCode files intact. On Windows, the generated files inherit access permissions from the account’s temporary directory. Use a per-user temporary directory for project grants. SSH sessions, other directories, modes and versions use their native permissions. The project grant also requires compatible inline configuration and a verifiable connection, server and tool.
 
 ## AI approval
 
