@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots'
+import { acpForkMessage } from '../../../src/contract/fork-messages.ts'
 import {
   normalizeAcpChatNodes,
   activityData,
@@ -32,7 +33,7 @@ describe('native assistant renderer composition', () => {
         promptAnchorMessageId: 'prompt',
         profileId: 'codex',
         agentSessionId: 'agent',
-        committedActivitySeq: phase === 'request' ? 0 : 4,
+        committedActivitySeq: phase === 'request' ? 0 : 6,
         ...(phase === 'request' ? {} : { settled: true }),
       }
       const location = {
@@ -91,6 +92,8 @@ describe('native assistant renderer composition', () => {
             presentation: 'Only reading was requested.',
             contentIndex: 0,
           },
+          { activityId: 'prompt:history-continuation', kind: 'other', status: 'completed', contentIndex: 0 },
+          { activityId: 'other:history-continuation', kind: 'other', status: 'completed', contentIndex: 0 },
         ] as const
       ).map((row, index) => ({
         ...row,
@@ -120,6 +123,8 @@ describe('native assistant renderer composition', () => {
       const declines = cold.filter((node) => node.kind === 'acp-inline-activity' && node.data === rows[3])
       expect(declines).toHaveLength(1)
       expect(declines[0]!.groupTree).toBe('turn')
+      expect(cold.find((node) => node.data === rows[4])?.groupTree).toBe('turn')
+      expect(cold.find((node) => node.data === rows[5])!.groupTree).toBeUndefined()
       const warm = normalizeAcpChatNodes(input, windows, cache, new Map(cold.map((node) => [node.key, node])))
       expect(warm.find((node) => node.key === unknown.key)).toBe(unknown)
       // Reloaded history must retain the same honest outcome and native layout.
@@ -517,6 +522,108 @@ describe('native assistant renderer composition', () => {
     expect(slots.entriesOfSlot(child)).toEqual([])
     expect(slots.entriesOfSlot(nodes)).toEqual([])
     root()
+  })
+
+  it('renders stored fork errors in each viewer’s language without rewriting the event or unrelated tool output', () => {
+    const slots = new SlotCore()
+    const releases = [
+      slots.register(
+        { name: 'root', children: { 'conversation.chat.node': { kind: 'keyed', scope: 'session' } } } as never,
+        (() => null) as never,
+      ),
+    ]
+    let language: 'en' | 'zh' = 'zh'
+    for (const key of ['turn-error', 'tool-call'])
+      releases.push(slots.register({ name: 'conversation.chat.node', key } as never, (() => null) as never))
+    installAcpAssistantStream(
+      {
+        locale: { resolveText: (value: { zh: string; en: string }) => value[language] },
+        slots: {
+          entries: slots.entries.bind(slots),
+          entriesOfSlot: slots.entriesOfSlot.bind(slots),
+          subscribe: slots.subscribe.bind(slots),
+          register: slots.register.bind(slots),
+          registerFactory: slots.registerFactory,
+          inject: (name: string, setup: () => () => void) => {
+            if (name === 'conversation.chat.node') releases.push(setup())
+          },
+        },
+      } as never,
+      {} as never,
+    )
+    const render = <T>(key: string, data: T): T => {
+      const entry = slots
+        .entries('conversation.chat.node')
+        .find((e) => e.options.key === key && e.registrant === 'acp-chat-normalization')!
+      const element = (entry.component as (props: unknown) => { props: { node: { data: T } } })({ node: { data } })
+      return element.props.node.data
+    }
+    try {
+      const data = Object.freeze({ code: 'ACP_FORK_UNAVAILABLE', message: acpForkMessage('en', 'side') })
+      expect(render('turn-error', data)).toEqual({ ...data, message: acpForkMessage('zh', 'side') })
+      language = 'en'
+      expect(render('turn-error', data)).toEqual(data)
+      const unrelated = { ...data, code: 'UNRELATED' }
+      expect(render('turn-error', unrelated)).toBe(unrelated)
+      const unknown = { code: data.code, message: 'other diagnostic' }
+      expect(render('turn-error', unknown)).toBe(unknown)
+      const recovery = { code: 'ACP_RECOVERY_REQUIRED', message: data.message }
+      expect(render('turn-error', recovery)).toBe(recovery)
+      language = 'zh'
+      for (const key of ['restoreDirectory', 'unverifiedRestoreDirectory'] as const) {
+        const saved = { code: recovery.code, message: acpForkMessage('en', key) }
+        expect(render('turn-error', saved).message).toBe(acpForkMessage('zh', key))
+      }
+      const text = 'Error: ACP_WORKING_DIRECTORY_UNSUPPORTED: ' + acpForkMessage('en', 'keepDirectory')
+      const root = {
+        kind: 'tool-result',
+        isError: true,
+        error: { code: 'ACP_WORKING_DIRECTORY_UNSUPPORTED' },
+        content: [{ type: 'text', text }],
+        subCalls: [],
+      }
+      expect(render('tool-call', { root }).root.content[0]?.text).toBe(acpForkMessage('zh', 'keepDirectory'))
+      for (const [key, code] of [
+        ['directoryIdle', 'ACP_WORKING_DIRECTORY_UNSUPPORTED'],
+        ['directoryRouteUnavailable', 'ACP_WORKING_DIRECTORY_UNAVAILABLE'],
+        ['directoryOwnerChanged', 'ACP_WORKING_DIRECTORY_UNAVAILABLE'],
+        ['directoryStateUnavailable', 'ACP_WORKING_DIRECTORY_UNAVAILABLE'],
+      ] as const) {
+        const saved = {
+          ...root,
+          error: { code },
+          content: [{ type: 'text', text: 'Error: ' + acpForkMessage('en', key) }],
+        }
+        expect(render('tool-call', { root: saved }).root.content[0]?.text).toBe(acpForkMessage('zh', key))
+      }
+      const archived = {
+        ...root,
+        error: { code: 'ACP_WORKING_DIRECTORY_UNAVAILABLE' },
+        content: [
+          {
+            type: 'text',
+            text: 'Error: ACP_WORKING_DIRECTORY_UNAVAILABLE: The ACP route is unavailable; the working directory was not changed.',
+          },
+        ],
+      }
+      expect(render('tool-call', { root: archived }).root.content[0]?.text).toBe(
+        acpForkMessage('zh', 'directoryRouteUnavailable'),
+      )
+      expect(root.content[0]?.text).toBe(text)
+      const userOutput = { root: { ...root, error: { code: 'OTHER' } } }
+      expect(render('tool-call', userOutput)).toBe(userOutput)
+      const program = { root: { name: 'run_code', subCalls: [userOutput.root, root] } }
+      const translated = render('tool-call', program)
+      expect(translated.root.subCalls[0]).toBe(userOutput.root)
+      expect(translated.root.subCalls[1]?.content[0]?.text).toBe(acpForkMessage('zh', 'keepDirectory'))
+      expect(render('tool-call', program).root).toBe(translated.root)
+      language = 'en'
+      expect(render('tool-call', program).root.subCalls[1]?.content[0]?.text).toBe(
+        acpForkMessage('en', 'keepDirectory'),
+      )
+    } finally {
+      releases.reverse().forEach((release) => release())
+    }
   })
 
   it('normalizes interleaved tools into native nodes, preserves ordinary nodes and falls back on journal errors', () => {

@@ -5,6 +5,11 @@ import { acpLaunchEnvironment } from '../../domain/session/launch-fingerprint.ts
 import { buildAcpSpawnPlan } from '../../domain/policy/sandbox.ts'
 import type { AcpRuntimeLaunch } from '../../runtime/session/session-runtime.ts'
 import { prepareAgyPreToolUseLaunch } from '../../runtime/process/agy-pre-tool-use.ts'
+import { prepareOpenCodeProjectPermissions } from '../../runtime/process/opencode-project-permissions.ts'
+import { isAbsolute } from 'node:path'
+import { openCodeProjectToolsVersion } from '../../contract/opencode-project-tools.ts'
+import { queryExecutableVersion } from '../../runtime/process/executable-version.ts'
+import type { SubprocessSeam } from '../../runtime/process/subprocess.ts'
 
 /** Python falls back to OS proxy settings only when no environment proxy wins. */
 function hasExplicitProxyEnvironment(env: Record<string, string>): boolean {
@@ -44,6 +49,7 @@ export async function prepareAgentLaunch(
   runtime: AcpAgentId | undefined,
   config: AcpStubAgentConfig,
   hook?: Pick<Parameters<typeof prepareAgyPreToolUseLaunch>[0], 'cwd' | 'onPreToolUse' | 'resolveExecutable'>,
+  openCodeProject?: { directory: string; subprocess: SubprocessSeam; signal: AbortSignal },
 ): Promise<AcpRuntimeLaunch> {
   let env = await acpLaunchEnvironment({ config })
   // Discovery can initialize this process before MCP tools become available;
@@ -66,6 +72,26 @@ export async function prepareAgentLaunch(
     // Only the verified CLI receives the private hook endpoint. Host terminals
     // and filesystem handlers still inherit the profile's original environment.
     if (launch !== undefined) return { argv: plan.argv, env: plan.env, spawnPlan: launch, close: launch.close }
+  }
+  if (openCodeProject) {
+    const { directory, subprocess, signal } = openCodeProject
+    // The plugin configuration is parsed before ACP initialize. Check this
+    // executable even on a cold reconnect with no model-catalog snapshot.
+    const exe = await subprocess.resolveExecutable(config.command, plan.env, signal).catch(() => undefined)
+    if (exe && isAbsolute(exe)) {
+      const version = await queryExecutableVersion(subprocess, exe, plan.env, signal)
+      if (version === `opencode v${openCodeProjectToolsVersion}`) {
+        const permissions = await prepareOpenCodeProjectPermissions({ env: plan.env, directory })
+        if (permissions)
+          return {
+            argv: plan.argv,
+            env: plan.env,
+            spawnPlan: { ...plan, argv: [exe, ...config.args], env: permissions.env },
+            openCodeProjectPermissions: permissions,
+            close: () => permissions.close(),
+          }
+      }
+    }
   }
   return { argv: plan.argv, env: plan.env, spawnPlan: plan }
 }

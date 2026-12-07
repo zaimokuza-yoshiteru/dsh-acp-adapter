@@ -21,6 +21,7 @@ import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/clie
 import { resolveCrossBackendLocation } from '../data/cross-backend-controller.ts'
 import { acpModelSelection, isAcpAgentManagedModel } from '../../contract/model-selection.ts'
 import { ManagedModelRecovery } from './ManagedModelRecovery.ts'
+import { acpDirectoryForkMessage } from '../../contract/fork-messages.ts'
 
 type RecoveryDockProps = PropsRuntime<'conversation.input.dock'> &
   PropsLocale<'acpActivity'> & {
@@ -51,14 +52,29 @@ export function projectionIsAcp(value: unknown, ownsRoute: OwnsAcpRoute): boolea
   return ownsRoute(providerOf(record.lastUsed)) || ownsRoute(providerOf(record.next))
 }
 
-function reconnectsOnNextMessage(recovery: AcpRecoveryView): boolean {
-  return recovery.kind === 'outcome-unknown' && recovery.cause === 'transport-disconnected'
+function continuationNotice(recovery: AcpRecoveryView): AcpLocaleKey | undefined {
+  if (recovery.kind !== 'outcome-unknown') return
+  if (
+    recovery.lastUserAction === 'retry-original' &&
+    (recovery.cause === 'transport-disconnected' || recovery.cause === 'dispatch-unconfirmed')
+  )
+    return 'recoveryReconnected'
+  if (recovery.cause === 'transport-disconnected') return 'recoveryContinueOnSend'
 }
 
 export function recoveryText(t: Translate, recovery: AcpRecoveryView): string {
-  if (reconnectsOnNextMessage(recovery)) return t('recoveryContinueOnSend')
+  const notice = continuationNotice(recovery)
+  if (notice) return t(notice)
+  if (recovery.kind === 'reconciliation-required' && recovery.cause === 'profile-changed')
+    return t('recoveryLaunchChanged')
   if (recovery.kind === 'reconciliation-required' && recovery.cause === 'capability-missing')
     return t('recoveryUnsupported')
+  if (recovery.kind === 'reconciliation-required' && recovery.cause === 'cwd-changed' && recovery.acpSessionId) {
+    const unsupported = ['en', 'zh'].some(
+      (locale) => recovery.detail === acpDirectoryForkMessage(locale, 'restoreDirectory', true),
+    )
+    return t(unsupported ? 'recoveryDirectoryForkUnsupported' : 'recoveryDirectoryChanged')
+  }
   const key: Record<AcpRecoveryView['kind'], AcpLocaleKey> = {
     healthy: 'recoveryGeneric',
     'reconnect-required': 'recoveryReconnectRequired',
@@ -277,7 +293,8 @@ export function AcpRecoveryDock({
       : null
   }
 
-  const notice = reconnectsOnNextMessage(recovery) ? t('recoveryContinueOnSend') : localSettlementText(t, recovery)
+  const nextMessage = continuationNotice(recovery)
+  const notice = nextMessage ? t(nextMessage) : localSettlementText(t, recovery)
   if (notice !== null) {
     return h(
       'div',
@@ -308,7 +325,7 @@ export function AcpRecoveryDock({
       publishRecoveryActionResult(result.value, isCurrent, (snapshot) => {
         setUnavailable(false)
         setRecovery(visibleRecovery(snapshot))
-        if (snapshot.kind === 'healthy') setOpen(false)
+        if (snapshot.kind === 'healthy' || continuationNotice(snapshot)) setOpen(false)
       })
     } catch (error) {
       if (isCurrent())

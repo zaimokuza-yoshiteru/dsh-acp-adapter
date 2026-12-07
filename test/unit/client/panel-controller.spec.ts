@@ -91,6 +91,7 @@ it.each([
     args: ['acp'],
     env: { LANG: 'en_US.UTF-8', API_KEY: 'previous' },
     openCodeReviewModel: 'local/private-review',
+    openCodeProjectTools: [{ directory: '/projects/demo', tool: 'todo_write' }],
   }
   publishAgent('work', profile)
   const edited = { ...profile, env: { ...profile.env, [key]: value } }

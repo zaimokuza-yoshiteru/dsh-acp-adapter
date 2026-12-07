@@ -2,6 +2,7 @@ import { Context, Service } from '@deepseek-ai/cordis'
 import { agentCarrier } from '@deepseek-ai/dsh-agent'
 import {
   readExternalPolicyDecision,
+  type AcpElicitationPolicyRequest,
   type AcpExternalPolicyDecision,
   type AcpExternalPolicyRequest,
   type AcpPreToolPolicyDecision,
@@ -9,6 +10,7 @@ import {
 } from '../../contract/permission-policy.ts'
 
 export type {
+  AcpElicitationPolicyRequest,
   AcpExternalPolicyDecision,
   AcpExternalPolicyRequest,
   AcpPermissionFacts,
@@ -21,6 +23,12 @@ declare module '@deepseek-ai/cordis' {
     acpPermissionPolicy: AcpPermissionPolicy
   }
   interface Events {
+    /** Explicit opt-in for a verified Codex MCP approval form offering a one-time grant. */
+    'dsh-acp/elicitation-permission-policy'(
+      this: ReturnType<typeof agentCarrier>,
+      request: AcpElicitationPolicyRequest,
+      next: () => Promise<AcpExternalPolicyDecision>,
+    ): Promise<AcpExternalPolicyDecision>
     /** Optional machine denial for an agy native command, before ACP offers permission choices. */
     'dsh-acp/pre-tool-policy'(
       this: ReturnType<typeof agentCarrier>,
@@ -99,6 +107,33 @@ export default class AcpPermissionPolicy extends Service {
     return this.dispatch('dsh-acp/binary-permission-policy', request, onChainEnd)
   }
 
+  evaluateElicitation(
+    request: AcpElicitationPolicyRequest,
+    onChainEnd?: () => void,
+  ): Promise<AcpExternalPolicyDecision> {
+    return this.run(request.signal, (signal) => {
+      const input = Object.freeze({
+        agent: request.agent,
+        profile: request.profile,
+        requestId: request.requestId,
+        dshTool: snapshot(request.dshTool),
+        params: snapshot(request.params),
+        toolCall: snapshot(request.toolCall),
+        signal,
+      })
+      return () =>
+        this.ctx.waterfall(
+          agentCarrier(input.agent),
+          'dsh-acp/elicitation-permission-policy',
+          input,
+          async (): Promise<AcpExternalPolicyDecision> => {
+            onChainEnd?.()
+            return 'not-applicable'
+          },
+        )
+    })
+  }
+
   hasPreToolPolicy(agent: AcpPreToolPolicyRequest['agent']): boolean {
     return (
       this.accepting &&
@@ -141,6 +176,12 @@ export default class AcpPermissionPolicy extends Service {
         agent: request.agent,
         requestId: request.requestId,
         profile: request.profile,
+        ...(request.dshTool && {
+          dshTool: Object.freeze({
+            name: request.dshTool.name,
+            ...(request.dshTool.team && { team: Object.freeze({ ...request.dshTool.team }) }),
+          }),
+        }),
         params: snapshot(request.params),
         signal,
       })

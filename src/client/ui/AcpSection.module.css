@@ -337,17 +337,17 @@
   flex-direction: column;
   gap: 6px;
 }
-.legacyPreset {
+.preferenceDetails {
   font-size: 13px;
 }
-.legacyPreset summary {
+.preferenceDetails summary {
   color: var(--dsw-alias-label-secondary);
   cursor: pointer;
 }
-.legacyPreset label {
+.preferenceDetails .preferenceRow {
   margin-block: 10px 6px;
 }
-.legacyPreset select {
+.preferenceDetails select {
   max-width: 60%;
   border: 0.5px solid var(--dsw-alias-border-l2);
   border-radius: var(--dsw-radius-sm);

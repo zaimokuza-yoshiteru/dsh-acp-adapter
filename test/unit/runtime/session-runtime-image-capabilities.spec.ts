@@ -26,7 +26,7 @@ async function fixture(
     require('node:readline').createInterface({input:process.stdin}).on('line', line => {
       const request = JSON.parse(line);
       const reply = result => send({jsonrpc:'2.0',id:request.id,result});
-      if(request.method==='initialize') reply({protocolVersion:1,agentCapabilities:${JSON.stringify(image === undefined ? {} : { promptCapabilities: { image } })}});
+      if(request.method==='initialize') reply(${JSON.stringify({ protocolVersion: 1, ...(image !== undefined && { agentCapabilities: { promptCapabilities: { image } } }) })});
       if(request.method==='session/new') reply({sessionId:'image-fixture'});
       if(request.method==='session/prompt') {
         if(!${options.waitForCancel === true}) process.exit(0);
@@ -56,10 +56,13 @@ async function fixture(
 describe('live ACP input-image proof', () => {
   it.each([true, false, undefined])('uses the real initialize handshake (%s) only while connected', async (image) => {
     const runtime = await fixture(image)
+    expect(runtime.liveAgentCapabilities).toBeUndefined()
     expect(runtime.inputImageSupported).toBeUndefined()
     await runtime.start()
+    expect(runtime.liveAgentCapabilities).toBeDefined()
     expect(runtime.inputImageSupported).toBe(image)
     const closing = runtime.close()
+    expect(runtime.liveAgentCapabilities).toBeUndefined()
     expect(runtime.inputImageSupported).toBeUndefined()
     await closing
     expect(runtime.inputImageSupported).toBeUndefined()

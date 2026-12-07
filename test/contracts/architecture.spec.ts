@@ -187,6 +187,12 @@ const ALLOWED_SRC_ESCAPES: Readonly<Record<string, readonly string[]>> = {
 const ALLOWED_CROSS_FILE_EDGES = new Set([
   // Only protocol facts cross these boundaries; approval ownership stays with the common runtime.
   'runtime/session/session-runtime.ts->agents/opencode.ts',
+  // Decode the peer’s own correlated MCP request or elicitation; the runtime still owns the prompt and lease.
+  'runtime/session/session-runtime.ts->agents/codex.ts',
+  'runtime/session/session-runtime.ts->agents/devin.ts',
+  'runtime/session/session-runtime.ts->agents/qwen.ts',
+  // Type-only evidence passed to the Host’s tool directory for initial inspection and revalidation.
+  'runtime/session/mcp-lease.ts->agents/mcp-tool.ts',
   'domain/policy/permissions.ts->agents/antigravity.ts',
   'protocol/v1/connection.ts->contract/redaction.ts',
   'domain/observability/redaction.ts->contract/redaction.ts',

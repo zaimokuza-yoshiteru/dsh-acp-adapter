@@ -2,6 +2,8 @@ import { firstTurnOptionsRecord, type FirstTurnOptions } from '../../../src/doma
 import type { SessionEventLike, SessionLike } from '../../../src/domain/session/session-facts.ts'
 import { withSessionFacts } from '../../support/session-facts.ts'
 import { describe, expect, it } from 'vitest'
+import type { Context } from '@deepseek-ai/cordis'
+import { AcpHostContinuity } from '../../../src/host/composition/host-continuity.ts'
 import {
   HarnessError,
   LlmError,
@@ -17,6 +19,7 @@ import type { AcpProfileRuntime } from '../../../src/host/composition/profile-ad
 import { unsentModelSwitchRecord } from '../../../src/domain/session/unsent-model-switch.ts'
 import { managedModelRetryNotice } from '../../../src/host/composition/managed-model-resend.ts'
 import type { AcpBindingRecord, AcpSidecar } from '../../../src/persistence/sidecar.ts'
+import { modeIntentBindingKey } from '../../../src/persistence/sidecar.ts'
 import type { DispatchLedgerStore, DispatchRecord } from '../../../src/runtime/session/dispatch-ledger.ts'
 import { ACP_CURRENT_CONFIG_MODEL_ID, acpDeclaredModelRoute } from '../../../src/contract/model-selection.ts'
 
@@ -145,6 +148,182 @@ async function drain(iterable: AsyncIterable<unknown>): Promise<void> {
 }
 
 describe('ACP M6a session configuration convergence', () => {
+  it.each([
+    'profile',
+    'inherit',
+    'cross-provider',
+    'different-agent',
+    'parent-unselected',
+    'child-override',
+    'missing',
+    'wrong-ack',
+    'owner-change',
+    'repeat',
+    'off',
+  ] as const)('checks a delegated permission mode before the member session/prompt (%s)', async (scenario) => {
+    const childHeader = { cwd: '/workspace', origin: 'subagent', parentSession: 'parent' }
+    let parentProvider = 'acp-test'
+    const agent = (id: string, header: typeof childHeader | { cwd: string }) => ({
+      id,
+      session: { header, requestHeader: () => ({ config: { provider: 'acp-test' } }), isOwnSeq: () => true },
+      model: { current: () => ({ provider: id === 'parent' ? parentProvider : 'acp-test' }) },
+    })
+    const parent = agent('parent', { cwd: '/workspace' })
+    const child = agent('child', childHeader)
+    let liveChild = child
+    const history: SessionEventLike[] = [
+      { type: 'step/start', seq: 1, data: { turn: 1, step: 0 } },
+      { type: 'user/message', seq: 2, data: message },
+    ]
+    const hostSession = (owner: typeof parent) =>
+      withSessionFacts({
+        identity: owner.session,
+        header: owner.session.header,
+        inheritedEventCount: 0,
+        snapshotEvents: () => history,
+      })
+    const host = { child: hostSession(child), parent: hostSession(parent) }
+    let configuredMode = scenario === 'missing' ? 'undocumented' : 'plan'
+    const services = {
+      agents: { get: (id: string) => (id === 'child' ? liveChild : parent) },
+      subagents: { rootOf: () => parent },
+      sessionProjections: { snapshot: () => ({ values: { subagent: { seq: 0 } } }) },
+      acpDelegationPolicy: {
+        modeFor: () => ({
+          followParent: [
+            'inherit',
+            'cross-provider',
+            'different-agent',
+            'parent-unselected',
+            'child-override',
+          ].includes(scenario),
+          ...(scenario !== 'off' && { modeId: configuredMode }),
+        }),
+      },
+    }
+    const ctx = { get: (key: keyof typeof services) => services[key] } as unknown as Context
+    const continuity = new AcpHostContinuity()
+    const ledger = new Ledger()
+    const bindings = new Map<string, AcpBindingRecord>()
+    const store = {
+      ...sidecar,
+      append: async (...[id, entry]: Parameters<AcpSidecar['append']>) => {
+        if (entry.kind === 'binding') bindings.set(id, { ...entry.data, time: 1 })
+      },
+      readLatestBinding: async (id: string) => {
+        const binding = bindings.get(id)
+        return binding && { status: 'ok' as const, binding }
+      },
+      readModeIntent: async (id: string) => {
+        const binding = bindings.get(id)
+        return scenario === 'child-override' && id === 'child' && binding
+          ? { modeId: 'ask', bindingKey: modeIntentBindingKey(binding) }
+          : undefined
+      },
+      clearModeIntent: async () => {},
+      readDispatch: async (id: string, key: string) => ledger.read(id, key),
+      clearDispatch: async (_id: string, key?: string) => {
+        ledger.records = ledger.records.filter((record) => record.key !== key)
+      },
+    }
+    const mode = {
+      type: 'select' as const,
+      category: 'mode',
+      id: 'work-style',
+      name: 'Workflow',
+      currentValue: 'ask',
+      options: ['ask', 'plan', 'review'].map((value) => ({ value, name: value })),
+    }
+    const childWrites: Array<[string, string | boolean]> = []
+    const sent = { value: 0 }
+    const parentRuntime = runtimeFor([], [mode], { value: 0 })
+    const childRuntime = runtimeFor(childWrites, [...options(), mode], sent, { confirm: scenario !== 'wrong-ack' })
+    for (const [id, runtime] of [
+      ['parent', parentRuntime],
+      ['child', childRuntime],
+    ] as const) {
+      Object.assign(runtime, {
+        acpSessionId: id + '-acp',
+        agentInfo: { name: id === 'child' && scenario === 'different-agent' ? 'Other' : 'Demo', version: '1' },
+        liveAgentCapabilities: {},
+      })
+    }
+    const prompt = childRuntime.prompt.bind(childRuntime)
+    childRuntime.prompt = async (...args) => {
+      if (scenario === 'owner-change') liveChild = { ...child }
+      args[6]?.beforeDispatch?.()
+      return prompt(...args)
+    }
+    const adapter = new AcpProfileAdapter(
+      'test',
+      () => profile,
+      seam(),
+      (id) => host[id as keyof typeof host],
+      ledger,
+      undefined,
+      (opts) => (opts.diagnosticDshSessionId === 'parent' ? parentRuntime : childRuntime),
+      store,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      ctx,
+      undefined,
+      continuity,
+    )
+    try {
+      if (services.acpDelegationPolicy.modeFor().followParent) {
+        await drain(adapter.stream(request('parent', { model: ACP_CURRENT_CONFIG_MODEL_ID })))
+        if (scenario === 'parent-unselected') await parentRuntime.setConfigOption!(mode.id, 'review')
+        else await adapter.setAgentSessionOption('parent', { kind: 'config', id: mode.id, value: 'review' })
+        if (scenario === 'cross-provider') parentProvider = 'acp-other'
+      }
+      const running = drain(adapter.stream(request('child', { model: ACP_CURRENT_CONFIG_MODEL_ID })))
+      if (['missing', 'wrong-ack', 'owner-change'].includes(scenario)) {
+        await expect(running).rejects.toMatchObject({
+          code:
+            scenario === 'missing'
+              ? 'ACP_CONFIG_UNSUPPORTED'
+              : scenario === 'wrong-ack'
+                ? 'ACP_CONFIG_SYNC_FAILED'
+                : 'ACP_PROMPT_NOT_DISPATCHED',
+        })
+        expect(sent.value).toBe(0)
+      } else {
+        await running
+        expect(sent.value).toBe(1)
+        expect(childWrites).toEqual(
+          ['off', 'child-override'].includes(scenario) ? [] : [[mode.id, scenario === 'inherit' ? 'review' : 'plan']],
+        )
+        expect(childRuntime.configOptions?.find((o) => o.id === 'model')?.currentValue).toBe('old-model')
+        if (scenario === 'repeat') {
+          expect(bindings.get('child')?.committedPromptOrdinal).toBe(1)
+          configuredMode = 'removed-mode'
+          childRuntime.restore = async () => 'reused'
+          const next = createUserMessage({
+            source: { kind: 'user' },
+            content: [{ type: 'text', text: 'another task' }],
+          })
+          history.push(
+            { type: 'turn/end', seq: 3, data: { reason: { kind: 'completed' } } },
+            { type: 'turn/start', seq: 4, data: { turn: 2 } },
+            { type: 'step/start', seq: 5, data: { turn: 2, step: 0 } },
+            { type: 'user/message', seq: 6, data: next },
+          )
+          await drain(adapter.stream(request('child', { model: ACP_CURRENT_CONFIG_MODEL_ID, messages: [next] })))
+          expect(sent.value).toBe(2)
+          expect(childWrites).toEqual([[mode.id, 'plan']])
+        }
+      }
+    } finally {
+      await adapter.close()
+      await continuity.close()
+    }
+  })
   it.each([
     { id: 'kimi', config: profile },
     { id: 'saved-agent', config: { ...profile, runtime: 'kimi' as const } },

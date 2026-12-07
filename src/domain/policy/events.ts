@@ -380,6 +380,7 @@ export interface AcpPermissionDecidedAuditData {
     | 'native-question'
     | 'native-approval'
     | 'external-policy'
+    | 'unattended-delegation'
     | 'devin-ai'
     | 'opencode-ai'
   readonly presentation?: AcpPermissionPresentation
@@ -405,6 +406,15 @@ export type AcpPermissionAuditData =
     }
   | AcpPermissionCheckAuditData
   | AcpPreToolDenialAuditData
+  | {
+      readonly phase: 'elicitation-policy'
+      readonly requestId: string
+      readonly agentSessionId: string
+      readonly toolCallId: string
+      readonly toolName: string
+      /** The policy answer before the final prompt/lease delivery check. */
+      readonly decision: import('../../contract/permission-policy.ts').AcpExternalPolicyOutcome
+    }
   | AcpCodeBuddyReviewAuditData
   | AcpAiReviewAuditData
 

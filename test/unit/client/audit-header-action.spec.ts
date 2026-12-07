@@ -336,5 +336,12 @@ describe('ACP audit header utility behavior', () => {
     expect(auditSummaryOf((key) => en[key], fallback)).toBe(
       'Session fork result recorded · Agent context not inherited · Fork point is not the latest semantic boundary',
     )
+    const unsupported = { ...fallback, status: 'agent-does-not-advertise-fork' }
+    expect(auditSummaryOf((key) => zh[key], unsupported)).toContain(
+      '当前 Agent 的 ACP 接口未声明会话分叉能力（session/fork）。',
+    )
+    expect(auditSummaryOf((key) => en[key], unsupported)).toContain(
+      'This Agent’s ACP interface does not advertise session forking (session/fork).',
+    )
   })
 })

@@ -36,6 +36,14 @@ it('ignores unrelated catalogs and Team task selection, and terminates malformed
   expect(
     projectionRevision(
       sid('lead'),
+      snapshots({
+        lead: { ...lead, values: { ...lead.values, agentTeam: { enabled: true, tasks: [] } } },
+      }),
+    ),
+  ).not.toBe(before)
+  expect(
+    projectionRevision(
+      sid('lead'),
       snapshots({ lead: { ...lead, values: { ...lead.values, agentTeam: { enabled: false, tasks: [] } } } }),
     ),
   ).toBe(before)

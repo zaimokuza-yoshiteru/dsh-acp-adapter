@@ -12,6 +12,7 @@ export type AcpUiOutcome =
   | 'fork-storage-failed'
   | 'fork-access-denied'
   | 'fork-unavailable'
+  | 'fork-unsupported'
   | 'fork-invalid-seed'
   | 'fork-source-conflict'
   | 'fork-child-bound'

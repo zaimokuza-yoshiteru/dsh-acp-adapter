@@ -1,0 +1,102 @@
+import { createHash } from 'node:crypto'
+import type { Context } from '@deepseek-ai/cordis'
+import type { UserMessage } from '@deepseek-ai/dsh-llm'
+import { captureImDisconnect, imInputKey, proveImContinuation } from '../../src/host/composition/im-continuation.ts'
+
+const sessionId = 'im-session'
+const chat = { key: 'bot|group', source: 'work', bot: 'bot', ref: { id: 'group' } }
+function message(key: string, seq: number) {
+  return {
+    key,
+    seq,
+    chat: { ...chat },
+    thread: { id: 'topic' },
+    via: 'platform',
+    sender: { self: false, id: 'member' },
+    addressed: true,
+  }
+}
+function inbox(key: string): UserMessage {
+  const id =
+    'im-' +
+    createHash('sha256')
+      .update(sessionId + '|' + key)
+      .digest('hex')
+      .slice(0, 32)
+  return {
+    id,
+    role: 'user',
+    source: { kind: 'im', form: 'relay' },
+    content: [{ type: 'text', text: key }],
+  } as unknown as UserMessage
+}
+export function imContinuationFixture() {
+  const first = message('bot|first', 1)
+  const next = message('bot|next', 3)
+  const input = inbox(next.key)
+  const inputs = [input]
+  const session = {
+    owner: 'dispatcher',
+    key: 'im:dispatcher',
+    generation: 0,
+    sessionId,
+    bindings: [
+      { chat: chat.key, writable: true },
+      { chat: 'bot|other', writable: true },
+    ],
+  }
+  let trigger = first
+  let receiptSession: string | undefined = sessionId
+  const received = { message: next.key, receivedAt: Date.now() + 1_000 }
+  const inboxEvent = { type: 'agent/inbox/spliced', data: { inserted: [structuredClone(input)] } }
+  const nativeEvents = [inboxEvent, { type: 'user/message', data: input }]
+  const routed = { dispatch: 'done', outcome: { kind: 'handled', by: 'dispatcher', sessions: [sessionId] } }
+  const sources = [{ id: 'work', bot: 'bot', users: ['member'], chats: ['group'], writable: true }]
+  const services: Record<string, unknown> = {
+    im: {
+      config: { sources },
+      dispatcher: {},
+      store: { state: () => routed },
+      sessions: { get: () => session, trigger: () => trigger, deliveredTo: () => receiptSession },
+      history: {
+        get: (key: string) => [first, next].find((m) => m.key === key),
+        latest: () => message('bot|already-queued', 2),
+      },
+      chat: (key: string) => [first.chat, next.chat].find((c) => c.key === key),
+    },
+    storageDomain: { get: () => ({ table: () => new Map([['bot|different-platform-event-id', received]]) }) },
+    sessionQuery: { observeSession: async () => ({ events: nativeEvents, [Symbol.dispose]() {} }) },
+  }
+  const ctx = { get: (name: string) => services[name] } as unknown as Context
+  const originalKey = imInputKey(ctx, sessionId, [inbox(first.key)])
+  trigger = next // May change while the old prompt is still running.
+  const fence = captureImDisconnect(ctx, sessionId, originalKey)!
+  return {
+    ctx,
+    sessionId,
+    originalInput: inbox(first.key),
+    nextTrigger: () => {
+      trigger = next
+    },
+    input,
+    inputs,
+    session,
+    first,
+    next,
+    received,
+    fence,
+    nativeEvents,
+    inboxEvent,
+    services,
+    routed,
+    sources,
+    check: async () => (await proveImContinuation(ctx, sessionId, inputs, fence))?.(fence) ?? false,
+    proof: () => proveImContinuation(ctx, sessionId, inputs, fence),
+    changeTrigger: () => {
+      trigger = first
+    },
+    loseReceipt: () => {
+      receiptSession = undefined
+    },
+  }
+}

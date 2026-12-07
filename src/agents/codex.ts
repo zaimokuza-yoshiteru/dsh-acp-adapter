@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import type { ToolCallUpdate, CreateElicitationRequest } from '@agentclientprotocol/sdk'
 import { plainToolRecord } from './mcp-tool.ts'
 
@@ -28,7 +29,39 @@ export function codexElicitationTool(
     call.toolCallId !== form.toolCallId
   )
     return undefined
-  return codexMcpInput(call, serverName)?.tool
+  const tool = codexMcpInput(call, serverName)?.tool
+  if (!tool || (call.name != null && call.name !== tool && call.name !== `mcp__${serverName}__${tool}`))
+    return undefined
+  if (call._meta?.claudeCode != null || call._meta?.['cognition.ai/toolName'] != null || call._meta?.mcp != null)
+    return undefined
+  return tool
+}
+
+/** Additional approval context, e.g. a connector or mandated reviewer, stays with the native form. */
+export function codexElicitationPolicyAvailable(
+  peer: string | undefined,
+  params: CreateElicitationRequest,
+  call: ToolCallUpdate,
+): boolean {
+  if (peer !== '@agentclientprotocol/codex-acp' || call.status === 'completed' || call.status === 'failed') return false
+  if (!call._meta || Object.keys(call._meta).some((key) => key !== 'is_mcp_tool_call')) return false
+  const meta = params._meta
+  if (!meta || meta.codex_approval_kind !== 'mcp_tool_call') return false
+  const recognized = [
+    'codex_approval_kind',
+    'persist',
+    'tool_title',
+    'tool_description',
+    'tool_params',
+    'tool_params_display',
+  ]
+  if (Object.keys(meta).some((key) => !recognized.includes(key))) return false
+  const input = plainToolRecord(call.rawInput)
+  return (
+    input !== undefined &&
+    call._meta.is_mcp_tool_call === true &&
+    (!Object.hasOwn(meta, 'tool_params') || isDeepStrictEqual(meta.tool_params, input.arguments))
+  )
 }
 
 export function codexConflictsWithTool(call: ToolCallUpdate, serverName: string, tool: string): boolean {

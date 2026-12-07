@@ -3,9 +3,11 @@ import baseline from '../../fixtures/launch-identity-before-descriptor-removal.j
 import type { AcpLaunchFingerprintInput } from '../../../src/domain/session/launch-fingerprint.ts'
 import type { AcpStubAgentConfig } from '../../../src/domain/session/agent-config.ts'
 import {
+  ACP_PROFILE_INSTANCE,
   acpLaunchEnvironment,
   acpLaunchFingerprint,
   acpLaunchFingerprintsCompatible,
+  acpSessionLaunchCanContinue,
   profileLaunchIdentityHash,
 } from '../../../src/domain/session/launch-fingerprint.ts'
 import { acpCanonicalHash16 } from '../../../src/persistence/sidecar.ts'
@@ -169,6 +171,28 @@ describe('effective launch environment identity', () => {
 })
 
 describe('registry reference upgrade continuity', () => {
+  it('permits ordinary launcher maintenance only for the same installed session destination', () => {
+    const input = baseInput()
+    const before = acpLaunchFingerprint(input)
+    const after = acpLaunchFingerprint({
+      ...input,
+      config: { ...input.config, command: '/opt/wrapper', args: ['--verbose'], env: { LOG_LEVEL: 'debug' } },
+    })
+    expect(acpSessionLaunchCanContinue(before, after)).toBe(true)
+    expect(acpLaunchFingerprintsCompatible(before, after)).toBe(false)
+    for (const config of [
+      { ...input.config, [ACP_PROFILE_INSTANCE]: 'new-install' },
+      { ...input.config, runtime: 'claude' as const },
+      { ...input.config, env: { CODEX_HOME: '/other' } },
+      { ...input.config, env: { OPENAI_BASE_URL: 'https://other.example' } },
+      { ...input.config, env: { ANTHROPIC_API_KEY: 'different-key' } },
+      { ...input.config, args: ['--account', 'work'] },
+      { ...input.config, command: 'ssh', args: ['other', 'agent'] },
+    ])
+      expect(acpSessionLaunchCanContinue(before, acpLaunchFingerprint({ ...input, config }))).toBe(false)
+    expect(acpSessionLaunchCanContinue({ ...before, nativeStateEnv: null }, after)).toBe(false)
+  })
+
   it('ignores retired reference versions, retaining execution identity fields', () => {
     const current = acpLaunchFingerprint(baseInput())
     const old = { ...current, adapterVersion: '1.6.2', wrappedCliVersion: '0.36.1' }

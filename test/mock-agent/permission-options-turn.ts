@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { MockPeer, MockSession, PromptMessage } from './types.ts'
 import { parentPermissionOptionsTurn } from './parent-permission-options-turn.ts'
@@ -11,6 +11,10 @@ export async function permissionOptionsTurn(session: MockSession, msg: PromptMes
     .map((block) => block.text)
     .join('\n')
   if (!text.includes('E2E_EXACT_PERMISSION_OPTIONS')) return false
+  if (text.includes('INDEPENDENT_FIXTURE_READ')) {
+    const model = session.configOptions?.find((option) => option.id === 'model')?.currentValue
+    peer.log(`independent-first-prompt mode=${session.modes?.currentModeId} model=${model}`)
+  }
   const cancelled = Promise.withResolvers<null>()
   const turn = (session.turn = {
     cancelled: false,
@@ -41,6 +45,20 @@ export async function permissionOptionsTurn(session: MockSession, msg: PromptMes
     peer.log(`exact-options-answer=${JSON.stringify(answer)}`)
     const option = answer?.outcome.optionId
     if (option !== undefined && option !== 'reject') writeFileSync(join(session.cwd, 'exact-option.txt'), option)
+    if (!turn.cancelled && text.includes('INDEPENDENT_FIXTURE_READ')) {
+      const independent = await peer.sendAgentRequest('session/request_permission', {
+        sessionId: session.id,
+        toolCall: { toolCallId: 'independent-fixture-read', kind: 'read', title: 'Read public fixture' },
+        options: [
+          { optionId: 'read-once', kind: 'allow_once', name: 'Allow once' },
+          { optionId: 'skip', kind: 'reject_once', name: 'Skip' },
+        ],
+      })
+      if (independent.outcome.optionId === 'read-once') {
+        const content = readFileSync(join(session.cwd, 'independent.txt'), 'utf8')
+        peer.sendUpdate(session.id, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: content } })
+      }
+    }
     if (!turn.cancelled)
       peer.sendUpdate(session.id, {
         sessionUpdate: 'agent_message_chunk',

@@ -81,7 +81,8 @@ describe('runtime fork dispatch classification', () => {
   it.each([{ protocolVersion: 2 }, { agent: { name: 'other-agent' } }, { agent: { version: '2' } }])(
     'rejects a parent identity mismatch %j before intent persistence',
     async (expected) => {
-      const world = await fixture()
+      // A replacement CLI may also lack fork. Its identity takes precedence.
+      const world = await fixture({ supported: false })
       let intentCalls = 0
       await expect(
         world.runtime.fork('agent-parent', undefined, expected, async () => {

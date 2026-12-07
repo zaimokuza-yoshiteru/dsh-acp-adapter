@@ -1,5 +1,5 @@
 import { createElement as h, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import type { ReactNode } from 'react'
+import type { ChangeEvent, ReactNode } from 'react'
 import {
   Button,
   Modal,
@@ -31,6 +31,8 @@ import { teamActionSummary } from './team-action-summary.ts'
 import { projectionRevision } from './team-projection.ts'
 import css from './AcpTeamManagement.module.css'
 import { useSessionActionAccess, type SessionAccessSource } from './session-action-access.ts'
+import { delegationInteractions, isDelegationInteraction } from '../../contract/delegation.ts'
+import type { AcpTeamInteractionView } from '../../contract/remote.ts'
 
 type Copy = PropsLocale<'acpActivity'>['t']
 type AcpTeamManagementActions = {
@@ -50,12 +52,14 @@ export function AcpTeamManagementAction({
   sessionId,
   useSessions,
   loadMembers,
+  preferenceAvailable,
   status,
   openManagement,
   t,
 }: PropsRuntime<'conversation.session.panel.section'> &
   PropsLocale<'acpActivity'> & {
     loadMembers: AcpTeamManagementActions['loadMembers']
+    preferenceAvailable(sessionId: SessionId): Promise<boolean>
     status: AcpTeamManagementActions['status']
     openManagement(sessionId: SessionId): void
   }): ReactNode {
@@ -69,18 +73,20 @@ export function AcpTeamManagementAction({
   const [available, setAvailable] = useState<{ sessionId: SessionId; visible: boolean } | null>(null)
   useEffect(() => {
     let cancelled = false
-    void loadMembers(sessionId).then(
-      (members) => {
-        if (!cancelled) setAvailable({ sessionId, visible: members.length > 0 })
-      },
-      (error: unknown) => {
-        if (!cancelled) setAvailable({ sessionId, visible: !isStableTeamMemberReadError(error) })
-      },
-    )
+    void loadMembers(sessionId)
+      .then(async (members) => members.length > 0 || (await preferenceAvailable(sessionId)))
+      .then(
+        (visible) => {
+          if (!cancelled) setAvailable({ sessionId, visible })
+        },
+        (error: unknown) => {
+          if (!cancelled) setAvailable({ sessionId, visible: !isStableTeamMemberReadError(error) })
+        },
+      )
     return () => {
       cancelled = true
     }
-  }, [sessionId, revision, loadMembers])
+  }, [sessionId, revision, loadMembers, preferenceAvailable])
   if (available === null || available.sessionId !== sessionId || !available.visible) return null
   return h(
     'div',
@@ -318,6 +324,15 @@ export function AcpTeamManagement({
     h(
       'div',
       { 'data-acp-team-panel': '' },
+      h(TeamInteractionSetting, {
+        sessionId,
+        remote: actions.remote,
+        isCurrent: actions.isCurrent,
+        useSessionAccess,
+        sessionAccessSource: actions.sessionAccessSource,
+        refresh,
+        t,
+      }),
       metadataLoading ? h('p', { role: 'status', className: css.hint }, t('teamMetadataLoading')) : null,
       error ? h('p', { role: 'alert', className: css.error }, t('teamManageError')) : null,
       !metadataLoading && !error && members.length === 0
@@ -336,6 +351,108 @@ export function AcpTeamManagement({
         }),
       ),
     ),
+  )
+}
+
+const interactionLabels = {
+  members: 'delegationMembers',
+  interactive: 'delegationInteractive',
+  team: 'delegationTeam',
+} as const
+
+export function TeamInteractionSetting({
+  sessionId,
+  remote,
+  isCurrent,
+  useSessionAccess,
+  sessionAccessSource,
+  refresh,
+  t,
+}: Pick<AcpTeamManagementActions, 'remote' | 'isCurrent' | 'sessionAccessSource'> & {
+  sessionId: SessionId
+  useSessionAccess: GlobalStandardProps['useSessionAccess']
+  refresh: number
+  t: Copy
+}): ReactNode {
+  const canRead = useSessionAccess(sessionId, 'dshAcp/teamInteraction')
+  const canWrite = useSessionAccess(sessionId, 'dshAcp/setTeamInteraction')
+  const [view, setView] = useState<AcpTeamInteractionView | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const epoch = useRef(0)
+  const writing = useRef(false)
+  useEffect(() => {
+    const revision = ++epoch.current
+    setView(null)
+    setFailed(false)
+    setSaving(false)
+    if (!canRead) return
+    void remote.teamInteraction(sessionId).then(
+      (result) => {
+        if (epoch.current !== revision) return
+        if (result.ok) setView(result.value)
+        else setFailed(true)
+      },
+      () => {
+        if (epoch.current === revision) setFailed(true)
+      },
+    )
+    return () => {
+      epoch.current++
+    }
+  }, [sessionId, remote, canRead, refresh])
+  if (!canRead) return null
+  const save = async (value: string) => {
+    if (
+      !view ||
+      writing.current ||
+      !isCurrent(sessionId) ||
+      sessionAccessSource(sessionId, 'dshAcp/teamInteraction')?.getSnapshot() !== true ||
+      sessionAccessSource(sessionId, 'dshAcp/setTeamInteraction')?.getSnapshot() !== true ||
+      (value !== '' && !isDelegationInteraction(value))
+    )
+      return
+    const revision = ++epoch.current
+    writing.current = true
+    setSaving(true)
+    setFailed(false)
+    try {
+      const result = await remote.setTeamInteraction(sessionId, value === '' ? null : value)
+      if (epoch.current !== revision || !isCurrent(sessionId)) return
+      if (result.ok) setView(result.value)
+      else setFailed(true)
+    } catch {
+      if (epoch.current === revision) setFailed(true)
+    } finally {
+      writing.current = false
+      if (epoch.current === revision) setSaving(false)
+    }
+  }
+  return h(
+    'div',
+    null,
+    view &&
+      h(
+        'label',
+        { className: css.settingRow },
+        h('span', { className: css.settingLabel }, t('delegationInput')),
+        h(
+          'select',
+          {
+            value: view.interaction ?? '',
+            disabled: !canWrite || saving,
+            onChange: (event: ChangeEvent<HTMLSelectElement>) => void save(event.currentTarget.value),
+          },
+          h(
+            'option',
+            { value: '' },
+            t('teamInteractionDefault', { mode: t(interactionLabels[view.defaultInteraction]) }),
+          ),
+          ...delegationInteractions.map((mode) => h('option', { key: mode, value: mode }, t(interactionLabels[mode]))),
+        ),
+      ),
+    view && h('p', { className: css.hint }, t('delegationInputHint')),
+    failed && h('p', { role: 'alert', className: css.error }, t('teamInteractionFailed')),
   )
 }
 

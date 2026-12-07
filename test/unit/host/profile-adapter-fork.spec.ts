@@ -180,10 +180,53 @@ function sidecarProxy(
 }
 
 describe('provider adapter ACP fork boundary', () => {
+  it('attributes a missing fork capability only to the bound idle connection and current launch configuration', async () => {
+    const { root, sidecar } = await harness()
+    const message = user('parent')
+    const source = makeSession(message)
+    let currentProfile = profile()
+    let live: AcpProfileRuntime['liveAgentCapabilities'] = {}
+    const runtime = runtimeFactory({ starts: 0, forks: 0, prompts: 0 })({})
+    Object.defineProperty(runtime, 'liveAgentCapabilities', { get: () => live })
+    const adapter = new AcpProfileAdapter(
+      'test',
+      () => currentProfile,
+      seam(),
+      () => source,
+      ledgerFor(sidecar),
+      undefined,
+      () => runtime,
+      sidecar,
+    )
+    try {
+      await drain(adapter.stream(request('parent', message)))
+      const lookup = await sidecar.readLatestBinding('parent' as never)
+      if (lookup?.status !== 'ok') throw new Error('Missing parent binding')
+      const { binding } = lookup
+      const missing = () => adapter.liveReplyForkUnsupported('parent', source, binding)
+      expect(missing()).toBe(true)
+      expect(adapter.liveReplyForkUnsupported('parent', {}, binding)).toBe(false)
+      expect(
+        adapter.liveReplyForkUnsupported('parent', source, { ...binding, bindingEpoch: binding.bindingEpoch + 1 }),
+      ).toBe(false)
+      live = undefined
+      expect(missing()).toBe(false)
+      live = { sessionCapabilities: { fork: {} } }
+      expect(missing()).toBe(false)
+      live = {}
+      currentProfile = { ...currentProfile, command: 'new-agent' }
+      expect(missing()).toBe(false)
+    } finally {
+      await adapter.close()
+      await sidecar.dispose()
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it.each([
-    ['ACP_FORK_UNSUPPORTED', 'agent-does-not-advertise-fork'],
-    ['ACP_FORK_PRECONDITION_FAILED', 'parent-binding-mismatch'],
-  ] as const)('uses a typed %s failure to reject a seeded fork', async (code, _reason) => {
+    ['ACP_FORK_UNSUPPORTED', /does not advertise session forking \(session\/fork\)/],
+    ['ACP_FORK_PRECONDITION_FAILED', /source of this branch could not be verified/],
+  ] as const)('uses a typed %s failure to explain why a seeded fork was refused', async (code, reason) => {
     const { root, sidecar } = await harness()
     try {
       const sessions = new Map<string, FixtureSession>()
@@ -220,7 +263,7 @@ describe('provider adapter ACP fork boundary', () => {
             sidecar,
           ).stream(request('child', childMessage)),
         ),
-      ).rejects.toMatchObject({ code: 'ACP_FORK_UNAVAILABLE' })
+      ).rejects.toMatchObject({ code: 'ACP_FORK_UNAVAILABLE', message: expect.stringMatching(reason) })
       expect(counts).toEqual({ starts: 0, forks: 0, prompts: 0 })
       expect(await sidecar.readLatestBinding('child' as never)).toBeUndefined()
       expect(await sidecar.readRecoveryState('child' as never)).toBeUndefined()
@@ -408,7 +451,7 @@ describe('provider adapter ACP fork boundary', () => {
     },
   )
 
-  it('rejects a seeded fork when the capability is unavailable', async () => {
+  it('keeps an unavailable local fork implementation distinct from a negotiated capability refusal', async () => {
     const { root, sidecar } = await harness()
     try {
       const sessions = new Map<string, FixtureSession>()
@@ -446,7 +489,10 @@ describe('provider adapter ACP fork boundary', () => {
             sidecar,
           ).stream(request('child', childMessage)),
         ),
-      ).rejects.toMatchObject({ code: 'ACP_FORK_UNAVAILABLE' })
+      ).rejects.toMatchObject({
+        code: 'ACP_FORK_UNAVAILABLE',
+        message: expect.stringContaining('cannot be branched right now'),
+      })
       expect(childCounts).toEqual({ starts: 0, forks: 0, prompts: 0 })
       expect(await sidecar.readLatestBinding('child' as never)).toBeUndefined()
     } finally {
@@ -934,6 +980,9 @@ describe('delegated fork history contract', () => {
       )
       await expect(drain(adapter.stream(request('child', message)))).rejects.toMatchObject({
         code: 'ACP_DELEGATED_FORK_UNAVAILABLE',
+        ...(scenario === 'pre-dispatch-unsupported' && {
+          message: expect.stringContaining('Create an independent subtask with a self-contained task description.'),
+        }),
       })
       expect(counts).toEqual({ starts: 0, forks: 0, prompts: 0 })
       expect(await sidecar.readLatestBinding('child' as never)).toBeUndefined()

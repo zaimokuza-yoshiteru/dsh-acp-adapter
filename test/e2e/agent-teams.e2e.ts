@@ -69,6 +69,7 @@ describe.each([
         const policyGate = join(host.workspaceCwd, 'teams-policy-ready')
         const provider = `acp-${profile}`
         await host.ctx.settings.replace('dsh-acp-adapter', {
+          delegationInteraction: 'interactive',
           agents: {
             [profile]: {
               name: `Fixture ${profile}`,

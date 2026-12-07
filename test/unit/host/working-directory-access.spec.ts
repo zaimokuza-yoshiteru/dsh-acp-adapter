@@ -1,3 +1,4 @@
+import { acpForkMessage } from '../../../src/contract/fork-messages.ts'
 import { mkdtemp, mkdir, realpath, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -55,9 +56,8 @@ async function fixture({ requested = true, provider = 'acp-demo' } = {}) {
   const workingDirectoryChangeDenial = vi.fn(
     (): string | undefined => 'ACP_WORKING_DIRECTORY_UNSUPPORTED: fork is unavailable',
   )
-  const adapterFor = vi.fn((): { workingDirectoryChangeDenial: typeof workingDirectoryChangeDenial } | undefined => ({
-    workingDirectoryChangeDenial,
-  }))
+  const adapter = { workingDirectoryChangeDenial, canReturnToBoundDirectory: vi.fn(async () => false) }
+  const adapterFor = vi.fn((): typeof adapter | undefined => adapter)
   const readBinding = vi.fn(async (): Promise<unknown | undefined> => (requested ? { status: 'ok' } : undefined))
   const guard = await ctx.plugin((scope) =>
     installWorkingDirectoryGuard(scope, adapterFor, (route) => route === 'acp-thirdparty', readBinding),
@@ -73,6 +73,7 @@ async function fixture({ requested = true, provider = 'acp-demo' } = {}) {
     guard,
     adapterFor,
     workingDirectoryChangeDenial,
+    canReturnToBoundDirectory: adapter.canReturnToBoundDirectory,
     readBinding,
     idle: () => {
       status = 'idle'
@@ -139,6 +140,28 @@ describe('native working-directory/access admission', () => {
       expect(f.notices).toEqual([])
     },
   )
+
+  it('reports idle and storage refusals in the explicit Host locale and keeps the original directory', async () => {
+    const f = await fixture()
+    f.ctx.provide('settings', { describe: () => [{ ns: 'locale', value: { preference: 'zh-CN' } }] } as never)
+    f.idle()
+    f.workingDirectoryChangeDenial.mockReturnValue(undefined)
+    const change = () => f.ctx.workingDirectory.set(f.agent, f.target)
+    await expect(change()).rejects.toMatchObject({
+      code: 'ACP_WORKING_DIRECTORY_UNSUPPORTED',
+      message: acpForkMessage('zh', 'directoryIdle'),
+    })
+    const cause = new Error('fixture unreadable')
+    f.canReturnToBoundDirectory.mockRejectedValueOnce(cause)
+    await expect(change()).rejects.toMatchObject({
+      code: 'ACP_WORKING_DIRECTORY_UNAVAILABLE',
+      message: acpForkMessage('zh', 'directoryStateUnavailable'),
+      cause,
+    })
+    expect(f.ctx.workingDirectory.get(f.session)).toBe(f.origin)
+    expect(f.changes()).toEqual([])
+    expect(f.notices).toEqual([])
+  })
 
   it('rejects idle bound transitions even when a live runtime advertises fork', async () => {
     const f = await fixture()

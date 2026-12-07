@@ -2,14 +2,18 @@
 import { LlmAdapter, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SubagentActivation } from '@deepseek-ai/dsh-subagent'
+import type { AcpRemoteService } from '../../src/remote/service.ts'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { expect, it, vi } from 'vitest'
 import { connectFreshWorkspace, writeComposerDraft } from '#host-support'
 import { launchAdapterWorld, root, type AdapterWorld } from './scaffold.ts'
 import { launchBrowser, newEnglishPage, type TestBrowser } from './browser.ts'
 import { required } from './required.ts'
 import { acpPermissionAudit } from './acp-permission-audit.ts'
+import { openMemberSettings, closeMemberSettings, closeNativeMembers } from './native-team-ui.ts'
 
 const before = process.env.DSH_E2E_FORK_APPROVAL_BASELINE === '1'
 const directory = join(root, '.local/fork-approval-fix-20261021', before ? 'before' : 'after')
@@ -32,14 +36,16 @@ class NativeParent extends LlmAdapter {
   }
 }
 
-async function fixture(supportsFork = false) {
+async function fixture(supportsFork = false, interaction: 'interactive' | 'default' = 'interactive') {
   const host = await launchAdapterWorld({ adapterDirectory })
   const log = join(host.workspaceCwd, 'fork-approval-wire.log')
   try {
     await host.ctx.settings.replace('dsh-acp-adapter', {
+      ...(interaction === 'interactive' && { delegationInteraction: interaction }),
       agents: {
         contract: {
           name: 'Fork and approval contract',
+          ...(interaction === 'default' && { delegatedMode: 'plan' }),
           command: process.execPath,
           args: [join(root, 'test/mock-agent/mock-agent.ts')],
           env: {
@@ -71,6 +77,157 @@ async function fixture(supportsFork = false) {
 function send(agent: Agent, text: string) {
   agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }))
 }
+
+it.skipIf(before)(
+  'reports a blocked background step to the lead, finishes an authorized read, and saves the team override in the browser',
+  async () => {
+    const host = await fixture(false, 'default')
+    let browser: TestBrowser | undefined
+    let activation: SubagentActivation | undefined
+    try {
+      await host.ctx.settings.replace('locale', { preference: 'en' })
+      await host.ctx.agentDefaultModel.saveSelection({ provider: 'acp-contract', model: 'mock-model-a' })
+      browser = await launchBrowser({ headless: true })
+      const page = await newEnglishPage(browser)
+      const pageErrors: string[] = []
+      page.on('pageerror', (error) => pageErrors.push(error.name + ': ' + error.message))
+      page.on('console', (message) => {
+        if (message.type() === 'error') pageErrors.push(message.text())
+      })
+      await page.goto(host.authenticatedUrl)
+      await connectFreshWorkspace(page, host.workspaceCwd)
+      const sendInBrowser = async (value: string) => {
+        await writeComposerDraft(page, page.locator('[data-composer-input]').first(), value)
+        await page.getByRole('button', { name: 'Send message', exact: true }).click()
+      }
+      const first = host.whenTurnSettled(30_000)
+      await sendInBrowser('E2E_MESSAGE')
+      const lead = required(host.ctx.agents.get(await first))
+      const service = host.ctx.get('dshAcp', false) as AcpRemoteService | undefined
+      const failure = (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) })
+      const preferenceView = await service?.teamInteraction(lead.id).catch(failure)
+      const preflight = {
+        candidate: adapterDirectory,
+        leadId: lead.id,
+        hasRemoteService: service !== undefined,
+        hasPolicy: host.ctx.get('acpDelegationPolicy', false) !== undefined,
+        route: lead.session.requestHeader()?.config.provider,
+        selectedProvider: lead.model.current()?.provider,
+        teamEnabled: host.ctx.agentTeams.isEnabled(lead),
+        rootIsLead: host.ctx.subagents.rootOf(lead) === lead,
+        members: await service?.teamMembers(lead.id).catch(failure),
+        preferenceView,
+      }
+      host.save('unattended-first-member', preflight)
+      expect(preflight).toMatchObject({
+        route: 'acp-contract',
+        rootIsLead: true,
+        members: [],
+        preferenceView: { interaction: null, defaultInteraction: 'members', availableBeforeMembers: true },
+      })
+      const dialog = await openMemberSettings(page).catch(async (error: unknown) => {
+        host.save('unattended-browser-mount', {
+          ...preflight,
+          panel: await page.locator('[data-session-panel]:visible').allTextContents(),
+          visibleText: (await page.locator('body').innerText()).slice(0, 4000),
+          adapterStyles: await page
+            .locator('head style[data-plugin="@zaimokuza/dsh-acp-adapter"][data-path]')
+            .evaluateAll((styles) => styles.map((node) => node.getAttribute('data-path'))),
+          errors: pageErrors.map((message) => message.replace(/([?&](?:token|key)=)[^&#\s]+/gi, '$1…')),
+        })
+        throw error
+      })
+      const preference = dialog.getByRole('combobox', { name: /When human input is needed/ })
+      await preference.waitFor()
+      expect(await preference.inputValue()).toBe('')
+      expect(await dialog.locator('[data-acp-managed-member]').count()).toBe(0)
+      await closeMemberSettings(page)
+      await closeNativeMembers(page)
+      const cwd = required(lead.session.header.cwd)
+      const permitted = 'INDEPENDENT_READ_FINISHED'
+      writeFileSync(join(cwd, 'independent.txt'), permitted)
+      const policyEntry = createRequire(join(adapterDirectory, 'package.json')).resolve(
+        '@zaimokuza/dsh-acp-adapter/permission-policy',
+      )
+      const { default: Policy } = await host.ctx.loader.import(pathToFileURL(policyEntry).href)
+      await host.ctx.plugin(Policy)
+      expect(host.ctx.get('acpPermissionPolicy')).toBeDefined()
+      host.ctx.on('dsh-acp/binary-permission-policy', (request, next) =>
+        request.params.toolCall.toolCallId === 'independent-fixture-read' &&
+        request.agent.session.header.parentSession === lead.id
+          ? Promise.resolve('allow-once')
+          : next(),
+      )
+      activation = await host.ctx.subagents.startActivation({
+        provider: 'spawn',
+        name: 'background-member',
+        label: 'Background member',
+        delivery: 'parent',
+        parent: lead,
+        prompt: [{ type: 'text', text: 'E2E_EXACT_PERMISSION_OPTIONS INDEPENDENT_FIXTURE_READ' }],
+        agentOptions: { provider: 'acp-contract', model: 'mock-model-b' },
+        signal: new AbortController().signal,
+      })
+      const childId = activation.childId
+      const child = await activation.result
+      expect(host.wire()).toContain('independent-first-prompt mode=plan model=mock-model-b')
+      expect(JSON.stringify(child.output)).toContain(permitted)
+      expect(JSON.stringify(child.output)).toContain('required a human decision')
+      await expect
+        .poll(
+          () =>
+            lead.session
+              .snapshotEvents()
+              .some(
+                (e) =>
+                  e.type === 'user/message' &&
+                  e.data.source.kind === 'subagent-settled' &&
+                  e.data.source.senderSessionId === childId &&
+                  JSON.stringify(e.data.content).includes('required a human decision'),
+              ),
+          { timeout: 30_000 },
+        )
+        .toBe(true)
+      const decisions = () => acpPermissionAudit(host, 'decided')
+      expect(
+        decisions()
+          .filter((row) => row.sessionId === childId)
+          .map((row) => row.data),
+      ).toMatchObject([
+        { decisionVia: 'unattended-delegation', optionId: 'reject' },
+        { decisionVia: 'external-policy', optionId: 'read-once' },
+      ])
+      expect(existsSync(join(cwd, 'exact-option.txt'))).toBe(false)
+      await lead.whenIdle()
+      await openMemberSettings(page)
+      await preference.selectOption('team')
+      await expect.poll(() => preference.inputValue()).toBe('team')
+      await closeMemberSettings(page)
+      await closeNativeMembers(page)
+      await page.reload()
+      await openMemberSettings(page)
+      expect(await preference.inputValue()).toBe('team')
+      await closeMemberSettings(page)
+      await closeNativeMembers(page)
+      const next = host.whenTurnSettled(30_000)
+      await sendInBrowser('E2E_EXACT_PERMISSION_OPTIONS')
+      await next
+      expect(
+        decisions()
+          .filter((row) => row.sessionId === lead.id)
+          .map((row) => row.data),
+      ).toMatchObject([{ decisionVia: 'unattended-delegation', optionId: 'reject' }])
+      expect(existsSync(join(cwd, 'exact-option.txt'))).toBe(false)
+      expect(await page.locator('[data-question-key], [data-approval-key], [data-team-pending-member]').count()).toBe(0)
+      host.save('unattended-team-override', { childId, decisions: decisions(), child: child.output })
+    } finally {
+      await activation?.dispose()
+      await browser?.close()
+      await host.close()
+    }
+  },
+  120_000,
+)
 async function complete(agent: Agent, turns = 0) {
   await vi.waitFor(
     () => expect(agent.session.snapshotEvents().filter((e) => e.type === 'turn/end').length).toBeGreaterThan(turns),

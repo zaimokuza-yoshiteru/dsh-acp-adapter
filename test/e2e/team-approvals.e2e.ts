@@ -43,6 +43,7 @@ it.each(['devin', 'codex'].flatMap((profile) => ['allow', 'reject'].map((decisio
     host.ctx.on('session/event', (session, event) => events.push({ sessionId: session.id, ...event }))
     try {
       await host.ctx.settings.replace('dsh-acp-adapter', {
+        delegationInteraction: 'interactive',
         agents: {
           [profile]: {
             name: `Fixture ${profile}`,

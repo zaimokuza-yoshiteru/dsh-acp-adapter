@@ -4,15 +4,107 @@ import { SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import { buildForkSeed } from '@deepseek-ai/dsh-session/fork'
 import type { SessionLogSnapshot } from '@deepseek-ai/dsh-session-query'
 import type {} from '@deepseek-ai/dsh-session-query'
-import type { AcpSidecar } from '../../persistence/sidecar.ts'
+import { acpCanonicalHash16, type AcpBindingData, type AcpSidecar } from '../../persistence/sidecar.ts'
+import { acpReplayPayloadOf, type AcpReplayPayloadV1 } from '../../domain/session/acp-replay-payload.ts'
 import type { AcpNativeForkSource } from '../../persistence/native-fork-source.ts'
 import { AcpNativeForkError } from '../../domain/session/native-fork-error.ts'
+import { acpForkMessage } from '../../contract/fork-messages.ts'
+import type { AcpSessionForkReason } from '../../domain/policy/events.ts'
+
+export function forkSourceHint(locale: string | undefined): string {
+  return acpForkMessage(locale, 'source')
+}
+
+export function inheritedForkMessage(
+  locale: string | undefined,
+  reason: AcpSessionForkReason | undefined,
+  origin: string | undefined,
+): string {
+  switch (reason) {
+    case 'agent-does-not-advertise-fork':
+      return acpForkMessage(locale, origin === 'subagent' || origin === 'side' ? origin : 'conversation')
+    case 'parent-not-idle':
+    case 'seed-not-latest-semantic-boundary':
+    case 'parent-recovery-required':
+      return acpForkMessage(locale, reason)
+    case 'parent-binding-mismatch':
+    case 'parent-binding-unavailable':
+      return forkSourceHint(locale)
+    default:
+      return acpForkMessage(locale, 'unavailable')
+  }
+}
+
+/** Both the reply footer and the seeded child must address the same committed ACP reply. */
+export function forkReplayMatchesBinding(
+  payload: AcpReplayPayloadV1 | null | undefined,
+  source: string,
+  binding: AcpBindingData,
+): boolean {
+  return (
+    payload != null &&
+    payload.ownerDshSessionId === source &&
+    payload.profileId === binding.profileId &&
+    payload.profileGeneration === binding.generation &&
+    payload.agentSessionId === binding.agentSessionId &&
+    payload.bindingEpoch === binding.bindingEpoch &&
+    payload.launchFingerprint === acpCanonicalHash16(binding.launchFingerprint) &&
+    payload.committedPromptOrdinal === binding.committedPromptOrdinal
+  )
+}
+
+type LiveForkUnsupported = (session: string, owner: object, binding: AcpBindingData) => boolean
+
+async function replyForkUnsupported(
+  ctx: Context,
+  sidecar: AcpSidecar,
+  liveUnsupported: LiveForkUnsupported,
+  sessionId: string,
+  atSeq: number,
+): Promise<boolean> {
+  const id = SessionId(sessionId)
+  const source = ctx.sessions.get(id)
+  if (!source) return false
+  using cut = await ctx.sessionQuery.observeSession(id, { projectionMode: 'none' })
+  if (cut.source !== 'live') return false
+  const [lookup, recovery, uncertain] = await Promise.all([
+    sidecar.readLatestBinding(id),
+    sidecar.readRecoveryState(id),
+    sidecar.hasUncertainDispatch(id),
+  ])
+  if (lookup?.status !== 'ok' || uncertain || (recovery && recovery.kind !== 'healthy')) return false
+  const binding = lookup.binding
+  if (
+    ctx.sessions.get(id) !== source ||
+    source.requestHeader()?.config.provider !== binding.provider ||
+    !liveUnsupported(sessionId, source, binding) ||
+    cut.events.length !== source.seq ||
+    cut.events[atSeq]?.type !== 'turn/end' ||
+    cut.events.findLast((event) => event.type === 'turn/end' || event.type === 'turn/start')?.seq !== atSeq
+  )
+    return false
+  for (let seq = atSeq - 1; seq >= cut.inheritedEventCount; seq--) {
+    const event = cut.events[seq]!
+    if (event.type === 'turn/start') break
+    if (event.type === 'assistant/message')
+      return forkReplayMatchesBinding(acpReplayPayloadOf(event), sessionId, binding)
+  }
+  return false
+}
 
 /** Optional query ownership must not make every headless adapter depend on it. */
-export function createNativeForkRegistrar(ctx: Context, sidecar: AcpSidecar) {
+export function createNativeForkRegistrar(ctx: Context, sidecar: AcpSidecar, liveUnsupported?: LiveForkUnsupported) {
   let owner: Context | undefined
   let closed = false
-  const pending = new Set<Promise<void>>()
+  const pending = new Set<Promise<unknown>>()
+  function track<T>(operation: Promise<T>): Promise<T> {
+    pending.add(operation)
+    const settled = () => {
+      pending.delete(operation)
+    }
+    void operation.then(settled, settled)
+    return operation
+  }
   const queryOwner = ctx.inject(['sessionQuery', 'sessions'], (scope) => {
     owner = scope
     scope.effect(() => async () => {
@@ -21,16 +113,19 @@ export function createNativeForkRegistrar(ctx: Context, sidecar: AcpSidecar) {
     })
   })
   return {
+    unsupported(sessionId: string, atSeq: number): Promise<boolean> {
+      if (closed || !owner || !liveUnsupported) return Promise.resolve(false)
+      const scope = owner
+      return track(
+        replyForkUnsupported(scope, sidecar, liveUnsupported, sessionId, atSeq).then(
+          (result) => !closed && owner === scope && result,
+        ),
+      )
+    },
     register(source: AcpNativeForkSource): Promise<void> {
       if (closed || owner === undefined)
         return Promise.reject(new AcpNativeForkError('unavailable', 'Native ACP fork verification is unavailable'))
-      const operation = registerNativeFork(owner, sidecar, source)
-      pending.add(operation)
-      const settled = () => {
-        pending.delete(operation)
-      }
-      void operation.then(settled, settled)
-      return operation
+      return track(registerNativeFork(owner, sidecar, source))
     },
     /** Yield this exact disposer after Sidecar cleanup and before the drain. */
     releaseQuery: queryOwner.dispose,

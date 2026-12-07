@@ -58,6 +58,7 @@ it(
     let setupAnswers: ReturnType<typeof installTeamFixtureApprovals> | undefined
     try {
       await host.ctx.settings.replace('dsh-acp-adapter', {
+        delegationInteraction: 'interactive',
         agents: {
           devin: {
             name: 'ACP demo',
@@ -683,7 +684,12 @@ it(
         await nativeComposer.waitFor()
         expect(await nativeComposer.locator('[data-acp-agent-menu-trigger]').count()).toBe(0)
         expect(host.ctx.agentTeams.isEnabled(nativeLead)).toBe(true)
-        expect(await page.locator('[data-acp-team-management]').count()).toBe(0)
+        const nativeSettings = await openMemberSettings(page)
+        const inputPreference = nativeSettings.getByRole('combobox', { name: /When human input is needed/ })
+        await inputPreference.waitFor()
+        expect(await inputPreference.inputValue()).toBe('')
+        expect(await nativeSettings.locator('[data-acp-managed-member]').count()).toBe(0)
+        await closeMemberSettings(page)
       }
       if (retain) {
         await closeMemberSettings(page)

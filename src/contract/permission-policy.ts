@@ -41,8 +41,22 @@ export interface AcpExternalPolicyRequest {
   readonly requestId: string
   /** Adapter-resolved runtime profile, or generic when unavailable; not a configured profile ID. */
   readonly profile: string
+  /** Definition on the current DSH bridge, verified for this request. */
+  readonly dshTool?: {
+    readonly name: string
+    /** Live DSH membership, when the executor belongs to a team or a local subagent tree. */
+    readonly team?: { readonly rootSessionId: string; readonly role: 'lead' | 'teammate' }
+  }
   readonly params: AcpPermissionFacts<acp.RequestPermissionRequest>
   readonly signal?: AbortSignal
+}
+
+/** Unmodified Codex approval form and its live, same-ID tool announcement. */
+export interface AcpElicitationPolicyRequest extends Omit<AcpExternalPolicyRequest, 'profile' | 'params' | 'dshTool'> {
+  readonly profile: 'codex'
+  readonly dshTool: NonNullable<AcpExternalPolicyRequest['dshTool']>
+  readonly params: AcpPermissionFacts<acp.CreateElicitationRequest>
+  readonly toolCall: AcpPermissionFacts<acp.ToolCallUpdate>
 }
 
 /** The official agy CLI reports the operation before creating an ACP permission request. */

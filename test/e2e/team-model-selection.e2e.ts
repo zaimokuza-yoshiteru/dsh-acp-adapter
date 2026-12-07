@@ -88,6 +88,7 @@ it('rejects unsupported teammate model changes without disturbing approvals, wak
   })
   try {
     await host.ctx.settings.replace('dsh-acp-adapter', {
+      delegationInteraction: 'interactive',
       agents: {
         devin: {
           name: 'ACP model fixture',

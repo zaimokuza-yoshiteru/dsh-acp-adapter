@@ -141,7 +141,12 @@ describe('history handed to an independent session', () => {
     expect(() => handoffHistoryPage(events, through, { query: 'a'.repeat(257) })).toThrow('256')
   })
 
-  function historyFixture(restored?: 'authorized' | 'other-provider' | 'blank', shared = true, text = 'A') {
+  function historyFixture(
+    restored?: 'authorized' | 'other-provider' | 'blank',
+    shared = true,
+    text = 'A',
+    current = () => true,
+  ) {
     const { session, cut } = transcript(text)
     const source = SessionId('source'),
       dest = SessionId('destination')
@@ -200,6 +205,7 @@ describe('history handed to an independent session', () => {
     }
     const liveAgent = vi.fn((): unknown => exec.agent)
     const scope = {
+      fiber: { uid: 1 },
       on,
       logger: { warn: vi.fn() },
       tools: { include },
@@ -209,9 +215,12 @@ describe('history handed to an independent session', () => {
       get: (key: keyof typeof services) => services[key],
     }
     let mounted: Promise<void>
-    installHandoffHistory({
-      inject: (_names: string[], mount: (ctx: unknown) => Promise<void>) => (mounted = mount(scope)),
-    } as unknown as Context)
+    installHandoffHistory(
+      {
+        inject: (_names: string[], mount: (ctx: unknown) => Promise<void>) => (mounted = mount(scope)),
+      } as unknown as Context,
+      current,
+    )
     const [registry] = include.mock.calls[0]!
     const tool = registry.get('read_handoff_history')
     const offered = async () => {
@@ -253,6 +262,16 @@ describe('history handed to an independent session', () => {
       session,
     }
   }
+
+  it('returns no source text when this tool registration is withdrawn during a read', async () => {
+    let live = true
+    const f = historyFixture('authorized', false, 'private reference', () => live)
+    await f.mounted
+    f.duringRead.mockImplementation(() => {
+      live = false
+    })
+    await expect(f.tool.execute({}, f.exec)).rejects.toMatchObject({ code: 'ACP_HANDOFF_HISTORY_UNAVAILABLE' })
+  })
 
   it('restores the very first ToolStep after reloading on another provider and immediately switching back', async () => {
     const first = historyFixture('authorized', false)

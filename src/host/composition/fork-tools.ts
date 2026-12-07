@@ -1,4 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
+import { registerNonFileGuard } from '../tools/native-file-routing.ts'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 import type {} from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
@@ -31,7 +32,7 @@ export async function installAcpForkTools(ctx: Context, ownsProvider: (provider:
   const projection = await ctx.sessionProjections.register(forkTurnProjection)
   ctx.fiber.assertActive()
   ctx.inject(['tools'], (child) => {
-    child.tools.guard((exec) => {
+    registerNonFileGuard(child, (exec) => {
       if (exec.agent === undefined || exec.name !== 'subagent_fork') return
       const args = exec.arguments
       if (

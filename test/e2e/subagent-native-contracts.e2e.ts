@@ -35,7 +35,7 @@ class NativeParent extends LlmAdapter {
   }
 }
 
-async function fixture(teams: boolean) {
+async function fixture(teams: boolean, interaction?: 'interactive') {
   const host = await launchAdapterWorld({
     teams,
   })
@@ -43,6 +43,7 @@ async function fixture(teams: boolean) {
     const log = join(host.workspaceCwd, 'subagent-protocol.log')
     const recordsPath = join(host.workspaceCwd, 'subagent-mcp.jsonl')
     await host.ctx.settings.replace('dsh-acp-adapter', {
+      ...(interaction && { delegationInteraction: interaction }),
       agents: {
         'subagent-fixture': {
           name: 'Native subagent contract fixture',
@@ -123,7 +124,8 @@ function start(host: AdapterWorld, parent: Agent, provider: string, text: string
 it.each([false, true])(
   'preserves independent native child tools, approvals and directory with Teams=%s',
   async (teams) => {
-    const host = await fixture(teams)
+    // This contract exercises parent-visible approvals for an independent child.
+    const host = await fixture(teams, 'interactive')
     let activation: SubagentActivation | undefined
     let child: Agent | undefined
     let liveIdentity: { child: Agent; root: Agent; name: string; teamsEnabled: boolean } | undefined

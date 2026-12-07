@@ -239,13 +239,23 @@ export class AcpPanelController {
     // invalidate the catalog, but must not silently select another reviewer.
     if (previous?.openCodeReviewModel !== undefined)
       validation.config.openCodeReviewModel = previous.openCodeReviewModel
+    const { args, nativeFileTools, nativeFileWorkspaces, openCodeProjectTools, ...profile } = validation.config
+    const value = {
+      ...profile,
+      args: [...args],
+      ...(nativeFileTools && { nativeFileTools: [...nativeFileTools] }),
+      ...(nativeFileWorkspaces && { nativeFileWorkspaces: [...nativeFileWorkspaces] }),
+      ...(openCodeProjectTools && {
+        openCodeProjectTools: openCodeProjectTools.map(({ directory, tool }) => ({ directory, tool })),
+      }),
+    }
     const ops: AcpSettingsOp[] =
       editingId !== undefined && editingId !== id
         ? [
             { op: 'unset', path: ['agents', editingId] },
-            { op: 'set', path: ['agents', id], value: { ...validation.config, args: [...validation.config.args] } },
+            { op: 'set', path: ['agents', id], value },
           ]
-        : [{ op: 'set', path: ['agents', id], value: { ...validation.config, args: [...validation.config.args] } }]
+        : [{ op: 'set', path: ['agents', id], value }]
     const failure = await this.mutate(ops)
     if (failure === undefined && !this.disposed) {
       if (editingId !== undefined && editingId !== id) {
@@ -273,6 +283,23 @@ export class AcpPanelController {
       this.sink?.resync(this.project())
     }
     return failure
+  }
+
+  async setSessionTool(
+    name: 'createAgentSessionTool' | 'handoffHistoryTool',
+    enabled: boolean,
+  ): Promise<string | undefined> {
+    return this.mutate([{ op: 'set', path: [name], value: enabled }])
+  }
+
+  async setDelegationInteraction(
+    value: import('../../contract/delegation.ts').DelegationInteraction,
+  ): Promise<string | undefined> {
+    return this.mutate([{ op: 'set', path: ['delegationInteraction'], value }])
+  }
+
+  async setFollowParentMode(value: boolean): Promise<string | undefined> {
+    return this.mutate([{ op: 'set', path: ['followParentMode'], value }])
   }
 
   async setExpandAgentSettings(enabled: boolean): Promise<string | undefined> {

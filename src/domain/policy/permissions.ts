@@ -4,6 +4,7 @@ import { Buffer } from 'node:buffer'
 import type * as acp from '@agentclientprotocol/sdk'
 import {
   readExternalPolicyDecision,
+  type AcpElicitationPolicyRequest,
   type AcpExternalPolicyDecision,
   type AcpExternalPolicyExplanation,
   type AcpExternalPolicyRequest,
@@ -24,6 +25,7 @@ import {
   createPermissionDecidedAudit,
   redactSecretText,
   type AcpPermissionAuditData,
+  type AcpPermissionDecidedAuditData,
   type AcpPermissionPresentation,
 } from './events.ts'
 
@@ -65,6 +67,9 @@ export interface AcpExternalPermissionPolicyRequest extends Omit<AcpExternalPoli
 /** Private absence of an answerer; a public policy returning null is malformed. */
 export const NO_EXTERNAL_POLICY = Symbol('no-external-approval-policy')
 export interface AcpNativeApprovalService {
+  evaluateElicitation?(
+    request: Omit<AcpElicitationPolicyRequest, 'agent'> & { readonly agent: unknown },
+  ): Promise<AcpExternalPolicyDecision | typeof NO_EXTERNAL_POLICY>
   evaluateExternal?(
     request: AcpExternalPermissionPolicyRequest,
   ): Promise<AcpExternalPolicyDecision | typeof NO_EXTERNAL_POLICY>
@@ -96,12 +101,15 @@ export interface DeliveredReviewDecline {
 /** Ephemeral context for an independently admitted prompt on the same ACP connection. */
 export interface AcpPermissionFeedback {
   readonly text: string
+  readonly unattended?: true
   readonly isCurrentOwner: () => boolean
   /** An AI refusal must survive all delivery guards before its explanation becomes prompt context. */
   readonly selectedOptionId?: string
   readonly reviewDecline?: DeliveredReviewDecline
 }
 export interface AcpNativePermissionBridgeDeps {
+  readonly isUnattended?: () => boolean
+  readonly verifiedToolName?: string
   readonly onPolicyDenial?: (feedback: AcpPermissionFeedback) => void
   /** Local elicitation can also use the approval card, but its synthetic choices are not an ACP request. */
   readonly syntheticApproval?: boolean
@@ -605,7 +613,7 @@ export function createAcpNativePermissionHandler(
         params.options.some((option) => option.kind === 'allow_once' && devinChangesPermissionMode(option.optionId))
       )
         humanCard = true
-      if (!nativeInteractionCall && !deps.syntheticApproval && deps.permissionProfile !== 'devin') {
+      if (!nativeInteractionCall && !deps.syntheticApproval && (!realDevin || deps.verifiedToolName !== undefined)) {
         evaluate =
           binaryApprovalOptions(params.options) === undefined
             ? deps.approval?.evaluateExternal
@@ -683,8 +691,7 @@ export function createAcpNativePermissionHandler(
         readonly selectedOptionKind?: acp.PermissionOption['kind']
         readonly note?: string
       },
-      decisionVia:
-        'native-question' | 'native-approval' | 'external-policy' | 'devin-ai' | 'opencode-ai' = 'native-question',
+      decisionVia: NonNullable<AcpPermissionDecidedAuditData['decisionVia']> = 'native-question',
       writeFailure: 'cancel' | 'ask' = 'cancel',
     ): Promise<acp.RequestPermissionResponse> => {
       const ok = await append(
@@ -745,6 +752,7 @@ export function createAcpNativePermissionHandler(
           agent,
           requestId: id,
           profile: deps.permissionProfile ?? 'generic',
+          ...(deps.verifiedToolName !== undefined && { dshTool: { name: deps.verifiedToolName } }),
           params,
           ...(signal === undefined ? {} : { signal }),
         })
@@ -838,6 +846,27 @@ export function createAcpNativePermissionHandler(
       } else humanPolicyReason = outcome.reason
     }
 
+    if (deps.isUnattended?.()) {
+      const reject = nativeInteractionCall ? undefined : automaticOnceOption(params.options, 'reject_once', realDevin)
+      const response = await decide(
+        reject
+          ? { outcome: 'selected', optionId: reject.optionId, selectedOptionKind: 'reject_once' }
+          : { outcome: 'cancelled' },
+        'unattended-delegation',
+      )
+      if (!signal?.aborted && (!guardsOwner || current())) {
+        const name = params.toolCall.name
+        const tool =
+          deps.verifiedToolName ?? (name && /^[\w.-]{1,80}$/.test(name) ? name : (params.toolCall.kind ?? copy.acpTool))
+        deps.onPolicyDenial?.({
+          text: nativeInteractionCall ? copy.unattendedQuestion : copy.unattendedPermission(tool),
+          unattended: true,
+          ...(reject && { selectedOptionId: reject.optionId }),
+          isCurrentOwner: () => deps.getAgent() === agent,
+        })
+      }
+      return response
+    }
     if (!humanCard && !nativeInteractionQuestion && deps.approval !== undefined && binary !== undefined) {
       try {
         const commandLine = params.toolCall.kind === 'execute' ? commandOf(params.toolCall) : undefined

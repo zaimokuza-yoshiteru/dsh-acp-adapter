@@ -8,17 +8,29 @@ Find installation commands, release dates, and package checksums on [GitHub Rele
 
 ### 中文
 
-- 父会话分别显示子 Agent 和 Teams 成员的待审批操作与待回答问题。依次点「查看请求」时，不同成员共用一个临时侧栏标签。手动打开或已有草稿的成员会话会保留。
+- 成员可以向你询问时，父会话分别显示子 Agent 和 Teams 成员的待审批操作与待回答问题。依次点「查看请求」时，不同成员共用一个临时侧栏标签。手动打开或已有草稿的成员会话会保留。
 - 审批卡分行列出命令、工作目录和目标文件，写入可能覆盖文件时会明确提示。Agent 自定义的授权范围仍可核对。
+- ACP 子成员默认在后台工作，Lead 可以询问。成员遇到必须人工处理的步骤时会拒绝或取消该步并回报原因。可在插件详情或当前团队改为全员可询问或全员后台。也可让同一 Agent 配置下的新成员沿用上级已确认的原生模式。
+- 本机直启 OpenCode 2.3.2 时，可在插件详情为 Build 模式指定一个项目目录和一个 DSH MCP 工具。OpenCode 原本会因缺少匹配规则而询问时，这项授权可省一次确认。已有 Ask、Deny 和 DSH 执行检查仍生效。[项目工具授权](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/v0.2.3-alpha.3.4/docs/permission-policy.md#opencode-项目工具授权)
+- 自定义审批策略可按当前连接中已核验的 DSH 工具名处理单次请求。Devin、CodeBuddy、Claude 和 Qwen 的受测请求走 ACP 权限事件，Codex 的工具审批表单有独立事件。Antigravity 1.5.25 的动态 MCP 请求和 OpenCode 2.3.2 的合成动作缺少可核验的身份，继续使用原生规则与选项。[策略接入](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/v0.2.3-alpha.3.4/docs/permission-policy.md)
+- 修改同一本地 Agent 的普通启动参数、包装脚本路径或环境变量后，可在原聊天直接发送下一条消息。插件优先接回原生会话，再发送新消息。Agent 明确缺少冷恢复能力且历史授权可核实时，插件可在原聊天中用获准的已完成问答续聊，并在时间线提示。结果未知的旧请求不会自动重发。
+- 默认 IM 分派器断线后，同一聊天和线程的新授权消息可以接回原会话。从回复分叉时，如果已知 Agent 缺少分叉能力，按钮会在原页说明原因。
 - 交接会话时，如果你允许读取历史，新模型可以按关键词或发言者查找交接前已完成的对话。跨 Agent 切换仍默认新建空白会话。取消切换时，即使另一个窗口也在选模型，插件也会保留你设置的默认模型。
+- 插件详情可分别关闭模型新建会话和查阅交接历史。关闭历史工具后，先前已获准的接收会话也会失去该工具，新的交接仍可发送摘要。
 - 从 Agent 目录添加 OpenCode 时会预填本机 CLI 命令。通过自定义启动脚本运行的 CodeBuddy 在报告其身份后，也能在停止回复后重新连接原会话。普通会话和 Teams 会按 Agent 公布的类别区分工作模式、模型和思考档。
 - 插件详情只在尚未配置 Agent 时显示连接步骤。AI 审批不可用时，设置页会提示原因。会话里的审查状态也可以用键盘查看。
 
 ### English
 
-- The parent chat counts pending approvals and questions separately for subagents and Teams members. **View request** reuses a temporary sidebar tab as you move between members. Member chats you opened yourself or have a draft in stay open.
+- When members can ask for your input, the parent chat counts pending approvals and questions separately for subagents and Teams members. **View request** reuses a temporary sidebar tab as you move between members. Member chats you opened yourself or have a draft in stay open.
 - Approval cards list the command, working directory and target files on separate lines and call out possible overwrites. Agent-specific permission scopes remain visible.
+- ACP members now work in the background by default, while the lead can ask you questions. A member declines or cancels a step that needs a person and reports why it stopped. In plugin details or the current team's settings, you can let everyone ask or run the whole team in the background. New members using the same Agent profile can also inherit the parent's confirmed native mode.
+- With a locally launched OpenCode 2.3.2 CLI, you can grant Build mode access to one DSH MCP tool in one project directory. This saves a confirmation where OpenCode would ask because no rule matched. Existing Ask and Deny rules and DSH execution checks still apply. [Project tool permissions](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/v0.2.3-alpha.3.4/docs/permission-policy.en.md#opencode-project-tool-permissions)
+- Custom approval policies can handle individual requests using a DSH tool name verified on the current connection. Tested Devin, CodeBuddy, Claude and Qwen requests use ACP permission events. Codex tool approval forms have a separate event. Antigravity 1.5.25's dynamic MCP requests and OpenCode 2.3.2's synthesized actions retain their native rules and options when the tool identity cannot be verified. [Policy integration](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/v0.2.3-alpha.3.4/docs/permission-policy.en.md)
+- After changing ordinary launch arguments, a wrapper path or an environment variable for the same local Agent, send your next message in the original chat. The adapter tries to restore the native session before sending it. If the Agent explicitly lacks cold restore support and history access can be verified, the chat can continue from permitted completed exchanges and shows this in the timeline. Requests with an unknown outcome are never automatically resent.
+- After a disconnect, a new authorized message in the same IM chat and thread can reconnect the default dispatcher to the original session. When you fork from a reply, the button explains in place if the Agent is known to lack fork support.
 - When you grant history access during a handoff, the new model can search completed turns by keyword or speaker. Switching Agents still defaults to a blank chat. Cancelling a switch preserves your default model even when another window is also choosing a model.
+- Plugin details now let you turn off chat creation and handoff history lookup independently. Turning off history lookup removes the tool from previously authorized receiving chats. New handoffs can still deliver a summary.
 - Adding OpenCode from the Agent catalog now fills in the local CLI command. CodeBuddy launched through a custom wrapper can reconnect to its original session after you stop a reply when it identifies itself at startup. Chats and Teams use the Agent’s declared categories to distinguish work mode, model and reasoning level.
 - Plugin details show setup instructions only while the Agent list is empty. AI approval settings explain why review is unavailable, and the review status in the composer is accessible by keyboard.
 

@@ -127,8 +127,9 @@ function historyAuthority(scope: Context) {
 }
 
 /** The Host supplies both session identities and rechecks the grant for every page. */
-export function installHandoffHistory(ctx: Context): void {
+export function installHandoffHistory(ctx: Context, currentActivation: () => boolean = () => true): void {
   ctx.inject(['agents', 'tools', 'sessionQuery', 'workspaceRegistry', 'acpHandoffs'], async (scope) => {
+    const active = () => scope.fiber.uid !== null && currentActivation()
     const requireAuthority = historyAuthority(scope)
     let reportedReadFailure = false
     const registry = new AgentToolRegistry()
@@ -147,7 +148,7 @@ export function installHandoffHistory(ctx: Context): void {
       output: { schema: { type: 'string' }, render: (_, value) => [{ type: 'text', text: value }] },
       isConcurrencySafe: () => true,
       execute: async (read, { agent, signal }) => {
-        if (!agent || scope.agents.get(agent.id) !== agent) throw unavailable()
+        if (!active() || !agent || scope.agents.get(agent.id) !== agent) throw unavailable()
         const grant = await scope.acpHandoffs.historyFor(agent.id)
         if (!grant) throw unavailable()
         await requireAuthority(agent, grant.sourceSessionId, signal, true)
@@ -169,6 +170,7 @@ export function installHandoffHistory(ctx: Context): void {
         signal.throwIfAborted()
         if (
           scope.agents.get(agent.id) !== agent ||
+          !active() ||
           !current.isCurrent() ||
           source.header.id !== grant.sourceSessionId ||
           !sharesLocation(scope, agent.session, current.grant, source)
@@ -208,7 +210,7 @@ export function installHandoffHistory(ctx: Context): void {
           reportedReadFailure = true
         }
       }
-      if (latest.get(agent) !== generation) return
+      if (!active() || latest.get(agent) !== generation) return
       const live = !signal.aborted && scope.agents.get(agent.id) === agent
       if (live && canOffer) confirmed.set(agent, canOffer)
       else confirmed.delete(agent)

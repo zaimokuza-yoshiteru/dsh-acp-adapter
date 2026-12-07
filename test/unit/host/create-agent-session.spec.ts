@@ -1,9 +1,21 @@
+import { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import ToolRuntime from '@deepseek-ai/dsh-tools'
+import { NativeToolRegistry, ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
+import { PtcToolRegistry } from '@deepseek-ai/dsh-tool-registry-ptc'
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '@deepseek-ai/dsh-session'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
-import { CreateSessionAuthority, createIndependentSession } from '../../../src/host/tools/create-agent-session.ts'
+import {
+  CreateSessionAuthority,
+  createIndependentSession,
+  installCreateAgentSession,
+} from '../../../src/host/tools/create-agent-session.ts'
 import { IndependentSessionRequests, independentSessionSchema } from '../../../src/persistence/independent-session.ts'
 
 describe('independent Agent sessions', () => {
@@ -32,6 +44,55 @@ describe('independent Agent sessions', () => {
     }
     return { deps, requests }
   }
+  it.each(['native', 'ptc'] as const)('withdraws and readmits the optional tool in the %s registry', async (mode) => {
+    const ctx = new Context()
+    try {
+      await ctx.plugin(SessionStore)
+      await ctx.plugin(SessionProjectionRegistry)
+      await ctx.plugin(SystemPrompt, {})
+      await ctx.plugin(ToolRuntime)
+      const ptc = mode === 'ptc' ? new PtcToolRegistry(ctx, { name: 'run_code' }) : undefined
+      ctx.tools.setRoot(ptc ?? new NativeToolRegistry())
+      const session = ctx.sessions.create(SessionId('owner'))
+      const agent = { id: session.id, session, status: 'running' } as Agent
+      ctx.provide('agents', { list: () => [agent], get: () => agent })
+      for (const name of ['llm', 'sessionQuery', 'sessionController', 'sessionPersistence', 'workspaceRegistry']) {
+        ctx.provide(name, {})
+      }
+      let enabled = false
+      const installed = setup()
+      const shutdown = installCreateAgentSession(
+        ctx,
+        installed.requests,
+        () => ['devin'],
+        () => 'verified',
+        () => enabled,
+      )
+      const step = () => ToolStep.capture(ctx.tools, agent)
+      const definition = () =>
+        (ptc?.bindings(agent, step()) ?? step().declarations).find((t) => t.name === 'create_agent_session')
+      expect(definition()).toBeUndefined()
+      enabled = true
+      await ctx.parallel('loader/volatile-update', [])
+      await expect.poll(definition).toBeDefined()
+      const original = definition()!
+      const originalStep = step()
+      enabled = false
+      await ctx.parallel('loader/volatile-update', [])
+      expect(definition()).toBeUndefined()
+      enabled = true
+      await ctx.parallel('loader/volatile-update', [])
+      expect(definition()).toBeDefined()
+      expect(definition()).not.toBe(original)
+      await expect(
+        original.execute(selected, { agent, signal: new AbortController().signal } as never),
+      ).rejects.toMatchObject({ code: 'ACP_SESSION_TOOL_DISABLED' })
+      if (!ptc) expect(originalStep.declares(definition()!)).toBe(false)
+      await shutdown()
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
   it('creates one independent destination per owner input and task even when the bridge changes its call id', async () => {
     const { deps, requests } = setup()
     const create = (owner: string, args: typeof selected & { task?: string }) =>

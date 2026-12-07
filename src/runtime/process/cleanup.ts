@@ -3,6 +3,16 @@ import { deadline } from '@deepseek-ai/dsh-timeout'
 import type { AcpSubprocessHandle } from './subprocess.ts'
 import { waitWithin } from './timeout.ts'
 
+export async function observeSubprocessExit(
+  handle: AcpSubprocessHandle,
+  ms: number,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  // Zero means the next timer tick in ACP; zero disables the host deadline.
+  using budget = deadline(signal, Math.max(1, ms), 'ACP_PROCESS_EXIT_TIMEOUT')
+  return (await waitWithin(handle.waitForExit(budget.signal), Math.max(1, ms))) === true
+}
+
 export async function stopSubprocess(
   handle: AcpSubprocessHandle,
   options: {
@@ -17,18 +27,13 @@ export async function stopSubprocess(
     ((message: string) => {
       console.warn(message)
     })
-  const observe = async (ms: number): Promise<boolean> => {
-    // Zero means the next timer tick in ACP; zero disables the host deadline.
-    using budget = deadline(options.signal, Math.max(1, ms), 'ACP_PROCESS_EXIT_TIMEOUT')
-    return (await waitWithin(handle.waitForExit(budget.signal), Math.max(1, ms))) === true
-  }
   try {
     handle.stdin?.end()
   } catch {
     /* Continue cleanup after a broken pipe. */
   }
   try {
-    if (await observe(options.eofGraceMs)) return true
+    if (await observeSubprocessExit(handle, options.eofGraceMs, options.signal)) return true
   } catch {
     warn('dsh-acp: subprocess exit observation failed; attempting managed-range termination')
   }
@@ -38,7 +43,7 @@ export async function stopSubprocess(
     warn('dsh-acp: subprocess termination request failed; checking managed-range exit')
   }
   try {
-    if (await observe(options.exitWaitMs)) return true
+    if (await observeSubprocessExit(handle, options.exitWaitMs, options.signal)) return true
   } catch {
     warn('dsh-acp: subprocess provider could not observe managed-range exit')
   }

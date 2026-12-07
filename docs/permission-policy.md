@@ -57,6 +57,7 @@ export async function apply(ctx: Context): Promise<void> {
 | `agent`     | 原始执行子会话或主会话的真实 DSH `Agent` 对象，不是显示审批卡的父会话。对象身份保持不变；它不是克隆或冻结的 Agent 快照。                              |
 | `requestId` | 当前适配器权限请求的标识，与既有 asked/decided 审计对应。不要只用外部 `toolCallId` 缓存决定。                                                         |
 | `profile`   | 适配器解析的 runtime 分类，例如 `antigravity`、`devin`、`qwen`，不可用时为 `generic`。它不是用户配置的 profile ID 或名称，也不能由请求 `_meta` 改写。 |
+| `dshTool`   | 可选。工具的协议身份与当前 DSH 桥中有效的定义匹配时，`name` 为该定义的名称。原生工具、其他 MCP 服务及仅有显示标题的请求均无此字段。                   |
 | `params`    | 深度只读的完整 ACP 请求，包括原始选项 ID、kind 和名称。服务在第一次异步让出前克隆并冻结 JSON 事实，策略不能修改原请求或后续回复选项。                 |
 | `signal`    | 当前请求和服务生命周期的合并取消信号。策略必须配合取消；不能凭时间经过推断授权成功。                                                                  |
 
@@ -88,6 +89,12 @@ ctx.on('dsh-acp/pre-tool-policy', async (request, next) => {
 
 事件提供执行操作的 Agent、ACP 会话、工具调用和取消信号。公开类型为 `AcpPreToolPolicyRequest` 和 `AcpPreToolPolicyDecision`。规则可以附公开理由拒绝本次调用、调用 `next()` 交给下一条规则，或返回 `not-applicable` 交回 CLI。拒绝决定单独写入 `phase: 'pre-tool'` 的权限审计，关联真实工具调用 ID，Antigravity 在当前轮就能收到理由。规则交回 CLI 后，原有规则继续生效，需要人工确认时仍显示原始选项。已有策略插件可以单独接入这个事件，保留自己的 ACP 审批处理器。
 
+### Antigravity 的项目命令授权
+
+对官方 agy 1.5.25 的本机 ACP 测试中，Default 为 `npm test` 提供了允许一次和拒绝一次。配置 Global Allow 后仍出现请求，Auto 下同一命令可直接完成。测试没有确认在原生 `/permissions` 中保存的 Project 规则会在 DSH 会话生效。零请求也无法说明 Agent 是否消耗 token 做过审查。插件按 Agent 提供的选项响应，一次性选项只对本次有效。[ACP v1 工具审批规范](https://agentclientprotocol.com/protocol/v1/tool-calls)
+
+此外，`mcp__dsh__…` 调用把操作交给 DSH 工具桥。给本机命令保存的规则与 MCP 工具的规则分别由 Agent 匹配。DSH 在实际执行时还会检查这一步允许的工具、调用者及参数。
+
 ## 多策略顺序与生命周期
 
 事件沿用 Cordis waterfall，而不是汇总投票：
@@ -105,9 +112,42 @@ ctx.on('dsh-acp/pre-tool-policy', async (request, next) => {
 - DSH 工具桥校验当前会话的工具身份和目录。匹配目录本身不授予权限；真正执行时仍需通过宿主的 `tools.execute` 检查。
 - 父页面只代呈原子会话的审批；回复、执行身份和审计仍归原子会话。取消、实例替换和迟到决定不能授予已失效请求。
 - 两个 ACP 授权事件处理 Agent 实际发来的请求。上述 Antigravity 执行前事件覆盖它的原生命令工具。ACP 客户端提供的文件和终端操作仍有各自独立的控制路径。
-- 需要人工确认且无人在线时会等待，浏览器连接状态不能当作自动允许的条件。不能承诺普遍无人值守或 Host 崩溃后恢复未完成的机器策略调用。
+- 需要人工确认时，允许询问的会话会等待回答，即使暂时无人在线。后台成员会拒绝或取消这一步，并向上级回报原因。浏览器连接状态不能当作自动允许的条件。不能承诺普遍无人值守或 Host 崩溃后恢复未完成的机器策略调用。
 
 接入方需要验证自己的规则和部署顺序。
+
+Agent 按自己的模式决定是否就 MCP 工具发起审批。它直接调用工具时，这两个策略事件不会触发；DSH 仍在执行时检查该会话的工具权限。`request.dshTool?.name` 可供自定义规则识别工具来源。规则还可核对操作参数和会话范围。
+
+官方 Antigravity CLI 1.5.25 的动态 MCP 审批只报告一个合成工具名。OpenCode 2.3.2 在 Code Mode 下询问外层 `execute`，在直连模式下将服务器和工具合并成可能重名的动作名。这些请求中的 `dshTool` 留空；按 DSH 工具清单授权的规则应当调用 `next()`。若部署要求始终人工确认，应在适用的原生权限和规则中保留这种要求。
+
+### Codex 的 MCP 审批表单
+
+策略插件可显式订阅第三个事件 `dsh-acp/elicitation-permission-policy`。公开类型为 `AcpElicitationPolicyRequest`。`request.params` 是 Codex 的原始 `elicitation/create` 表单，`request.toolCall` 是同一提示、同一调用 ID 的工具声明。这两份协议数据均为只读快照。`request.dshTool.name` 来自当前连接已公布且仍有效的 DSH 工具定义。规则可同时核对当前调用者、工具参数和已配置的会话策略。
+
+```ts
+ctx.on('dsh-acp/elicitation-permission-policy', async (request, next) => {
+  if (request.dshTool.name !== 'list_subagent_models') return next()
+  return policyForSession(request.agent, request.toolCall.rawInput, request.signal)
+})
+```
+
+例中的 `policyForSession` 是部署方提供的规则。仅当表单只询问 `persist` 且明确提供 `once` 时，规则才有机会作答。`allow-once` 仅回复本次允许，`deny-once` 拒绝本次请求，失败或取消会停止请求。未接入服务、策略链无人处理、身份或范围无法核验时，交给原生表单处理，用户可选择 Codex 实际提供的全部范围。人工作答仍遵从原有委派规则。
+
+## 团队范围与后台运行
+
+已核验的 DSH 工具可附带 `request.dshTool.team`。其中 `rootSessionId` 来自宿主当前的子会话树，`role` 为 `lead` 或 `teammate`。审批展示在谁的页面不影响实际执行者 `request.agent`。只有启用 Teams 的 Lead 或已识别的本地成员才带此字段。Agent 上报的工具参数仍需按工具自身的 schema 解释。
+
+例如，策略插件可在已获授权的团队上把任务板读取限为准确的 `team_task_list`。在上述两个事件共用的规则里，先匹配 `request.dshTool?.name`、`team.rootSessionId`、实际执行者和部署方登记的工具定义，再检查已登记的用户或组织规则是否允许机器回答本次操作。规则明确要求人工时返回 `not-applicable` 结束策略链，未知来源不得推断为已授权。改变任务归属、发送消息和中断成员应分别核验实际目标、权限和参数。在工具真正执行时通过 DSH 的工具守卫再次核对执行者与参数。这里的审批仅适用于当前 ACP 请求，执行端的权限检查仍然有效。
+
+后台成员和全后台 Lead 在剩余请求需要人回答时，返回一次拒绝或取消，结果交回上级。已启用且适用于本次调用的独立机器策略和审查仍可能消耗审查 token。通用的 DSH `approval/request` 回答器没有统一的机器或人工来源标记；后台模式在该人工入口关闭操作。需要旧版回答器或需人作答的任务可选择交互模式，再重试被拒的步骤。原生 Agent 内部创建的成员受该 Agent 自身的委派规则管理。
+
+本机文件分流只改变通过 DSH MCP 公布的工具目录。Agent 原生读写受 Agent 规则管理，DSH 的工具中间件只处理发送给 DSH 的调用。要求在 DSH 观察、快照或审查所有文件操作的项目应使用相应的 DSH 文件入口，并在 Agent 端配置组织所需的限制。此功能不会在 Agent 权限文件中添加规则。
+
+## OpenCode 项目工具授权
+
+在插件详情编辑本机 OpenCode 配置，展开「OpenCode 项目工具授权」，添加项目的绝对目录和 DSH MCP 工具原名，例如 `todo_write`。每条规则只适用于该目录和该工具。移除该行并保存即可撤销。直接启动的 `opencode acp` 2.3.2 会为 Build 模式生成本次连接的精确规则。用户、项目和 Agent 已有的 Ask、Deny 优先，宿主对参数和实际执行的检查仍生效。普通 Build 默认已允许许多 MCP 动作，这些调用原本就不会询问。当部署移除了 Build 对普通工具的默认允许，且没有其他规则匹配时，OpenCode 会询问。此时只给本项目的一个工具授权，就可以省去该工具的确认。
+
+规则保存在 DSH 的 Agent 配置里，OpenCode 通过本进程的私有配置读取，真实 OpenCode 配置文件不会被改写。SSH、不同目录、其他模式或版本使用原生权限。现有内联配置无法安全合并，或连接、服务名与工具身份无法核实时，插件不会授予该项目权限。
 
 ## AI 审批
 
@@ -125,11 +165,11 @@ AI 拒绝的操作会在当轮对话里显示理由，有可行的替代办法�
 
 CodeBuddy 的普通写入和规则强制确认可能提供完全相同的一组 ACP 选项。插件保留这些选项供你决定。实测 CodeBuddy 2.185.0 在原生 `auto` 下执行过配置了 `permissions.ask` 的写入，DSH 没有收到审批请求。需要人工确认的工作流应使用经验证的 `default` 配置。
 
-会话连接就绪后，输入区的小图标表示当前能否使用 AI 审批。普通子 Agent 和 Teams 成员仍通过父会话的原审批卡请求确认。审查模型可以参考当前任务中已核实来源的父委派与用户目标。同伴消息只作为参考。
+会话连接就绪后，输入区的小图标表示当前能否使用 AI 审批。普通子 Agent 和 Teams 成员在允许询问时通过父会话的原审批卡等待确认。后台成员遇到仍需人工确认的操作时会拒绝或取消该步，并向上级回报原因。审查模型可以参考当前任务中已核实来源的父委派与用户目标。同伴消息只作为参考。
 
 ### Devin
 
-支持官方 CLI `3000.14.30821`。升级前的默认审查模型为 `swe-2-high`。固定模型不可用时，本次由你确认，也可以在详情页另选模型。第三方策略不代答 Devin 的请求。选用 Devin 审查时，若组织强制加载扩展，或无法核实独立审查进程没有扩展和 MCP 服务，请求转人工。业务会话可以继续使用自己的 MCP 和 Teams 工具。Devin 请求使用 DSH 工具时，若工具桥已核对工具身份及其在当前会话目录中的注册，AI 可仅允许或拒绝这一次请求。实际执行工具时，DSH 仍按当前会话的工具规则检查，可以拒绝调用。
+支持官方 CLI `3000.14.30821`。升级前的默认审查模型为 `swe-2-high`。固定模型不可用时，本次由你确认，也可以在详情页另选模型。第三方策略可以订阅工具桥已核实的 DSH 工具请求，并选择本次允许、本次拒绝或交回人工。Devin 自带工具继续沿用原有审批流程。选用 Devin 审查时，若组织强制加载扩展，或无法核实独立审查进程没有扩展和 MCP 服务，请求转人工。业务会话可以继续使用自己的 MCP 和 Teams 工具。Devin 请求使用 DSH 工具时，若工具桥已核对工具身份及其在当前会话目录中的注册，AI 可仅允许或拒绝这一次请求。实际执行工具时，DSH 仍按当前会话的工具规则检查，可以拒绝调用。
 
 ### OpenCode
 

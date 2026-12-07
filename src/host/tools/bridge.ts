@@ -14,6 +14,8 @@ import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline'
 import type { ApprovalReviewIntents } from '../subagent/approval-intent.ts'
 import type { ReadStepToolAdmission } from './step-tool-admissions.ts'
 import { currentTool } from './current-tool.ts'
+import { nativeFileRoutes, type ReadNativeFileTools } from './native-file-routing.ts'
+import { nativeFileToolNames } from '../../contract/delegation.ts'
 import { ToolDirectoryOwner } from './tool-directory-owner.ts'
 import type { ToolSchema } from '@deepseek-ai/dsh-llm'
 import type * as acp from '@agentclientprotocol/sdk'
@@ -29,10 +31,11 @@ import {
   antigravityTitledTool,
   antigravityPresentationTool,
 } from '../../agents/antigravity.ts'
-import { codeBuddyDeferredInput } from '../../agents/codebuddy.ts'
+import { codeBuddyConflictsWithTool, codeBuddyDeferredInput } from '../../agents/codebuddy.ts'
 import { codexMcpInput, codexElicitationTool, codexConflictsWithTool } from '../../agents/codex.ts'
 import { devinTitledTool, devinToolTitleHint } from '../../agents/devin.ts'
 import { qualifiedMcpTool } from '../../agents/mcp-tool.ts'
+import type { CorrelatedMcpIdentity } from '../../agents/mcp-tool.ts'
 import { toolContent } from './tool-content.ts'
 import { generatedContextBlock } from '../../runtime/text-block-boundary.ts'
 import { ToolExecutionScheduler } from './tool-execution-scheduler.ts'
@@ -50,6 +53,7 @@ import { createTeamToolContext } from '../teams/tool-context.ts'
 import { DEFERRED_WAIT_TEXT, DeferredWaitReceipts } from './deferred-wait-receipts.ts'
 import { redactSecretText } from '../../contract/redaction.ts'
 import { createAcpLogger } from '../../domain/observability/logging.ts'
+import { uniqueOpenCodeProjectTools } from '../../runtime/process/opencode-project-permissions.ts'
 import { toolDiscoveryInstructions } from '../../agents/compatibility.ts'
 
 const TEAM_TOOLS = [
@@ -381,6 +385,7 @@ function bridgeDefinitions(
   sessionId: string,
   schemas: readonly ToolSchema[] | undefined,
   readAdmission?: ReadStepToolAdmission,
+  readNativeFileTools?: ReadNativeFileTools,
 ) {
   if (schemas === undefined) return undefined
   const agent = ctx.get('agents', false)?.get(sessionId as never)
@@ -404,7 +409,13 @@ function bridgeDefinitions(
       definitions.set(name, definition)
     }
   }
-  return definitions.size === 0 ? undefined : { agent, tools, teamContext, definitions, visible }
+  if (definitions.size === 0) return undefined
+  const readRoutes = (selected = readNativeFileTools?.()) =>
+    nativeFileRoutes(ctx, agent, definitions, readAdmission?.(agent), selected)
+  const routed = readRoutes()
+  const advertised = new Map(definitions)
+  for (const name of routed) advertised.delete(name)
+  return { agent, tools, teamContext, definitions: advertised, visible, routed, readRoutes }
 }
 
 /** Registry-owned identity keys track scoped tool and visible schema changes. */
@@ -419,12 +430,20 @@ export function createDshToolBridgeKey(readAdmission?: ReadStepToolAdmission) {
     }
     return id
   }
-  return (ctx: Context, sessionId: string, schemas?: readonly ToolSchema[]): unknown => {
-    const bridge = bridgeDefinitions(ctx, sessionId, schemas, readAdmission)
+  return (
+    ctx: Context,
+    sessionId: string,
+    schemas?: readonly ToolSchema[],
+    readNativeFileTools?: ReadNativeFileTools,
+    readOpenCodeProjectTools?: () => readonly string[],
+  ): unknown => {
+    const bridge = bridgeDefinitions(ctx, sessionId, schemas, readAdmission, readNativeFileTools)
     return bridge === undefined
       ? undefined
       : JSON.stringify([
           identity(bridge.agent),
+          [...bridge.routed].sort(),
+          ...(readOpenCodeProjectTools ? [readOpenCodeProjectTools()] : []),
           schemaValueKey([...bridge.definitions.keys()].map((name) => bridge.visible.get(name)!)),
           ...[...bridge.definitions].map(([name, definition]) => [name, identity(definition)]),
         ])
@@ -455,6 +474,8 @@ export async function createDshToolBridge(
   schemas?: readonly ToolSchema[],
   readAdmission?: ReadStepToolAdmission,
   reviewIntents?: ApprovalReviewIntents,
+  readNativeFileTools?: ReadNativeFileTools,
+  readOpenCodeProjectTools?: () => readonly string[],
 ): Promise<AcpMcpLease | undefined> {
   const trace = ctx.get('acpLiveDiagnostics', false)
   const liveDiagnosticTraceEnabled = () => trace?.enabled() === true
@@ -463,16 +484,29 @@ export async function createDshToolBridge(
   const collectLiveDiagnostic = <T>(factory: () => T): T | undefined => trace?.collect(factory)
   const emitLiveDiagnostic = (event: Parameters<LiveDiagnosticTrace['emit']>[0]) => trace?.emit(event)
   const agents = ctx.get('agents', false)
-  const bridge = bridgeDefinitions(ctx, sessionId, schemas, readAdmission)
+  const bridge = bridgeDefinitions(ctx, sessionId, schemas, readAdmission, readNativeFileTools)
   if (bridge === undefined || agents === undefined) return undefined
   const { tools, agent, teamContext, definitions, visible } = bridge
   const hasTeams = teamContext !== undefined
   const lifetime = new AbortController()
+  const projectGrants = uniqueOpenCodeProjectTools(readOpenCodeProjectTools?.() ?? [], definitions)
   const directory = new ToolDirectoryOwner({
     agent,
     tools,
     definitions,
     lifetime: lifetime.signal,
+    ...(projectGrants.size > 0 && {
+      isProjectGrantWithdrawn: (name: string) =>
+        projectGrants.has(name) && !readOpenCodeProjectTools?.().includes(name),
+    }),
+    ...(readNativeFileTools && {
+      isRoutedToAgent: (definition: ToolDefinition) => {
+        const name = nativeFileToolNames.find((candidate) => candidate === definition.name)
+        return (
+          name !== undefined && readNativeFileTools()?.includes(name) === true && bridge.readRoutes([name]).has(name)
+        )
+      },
+    }),
     ...(readAdmission === undefined ? {} : { readAdmission }),
     // Cordis service lookup proxies do not establish actual owner identity.
     isConnectionAvailable: () =>
@@ -579,12 +613,21 @@ export async function createDshToolBridge(
   const path = `/${randomBytes(32).toString('hex')}`
   // The connection owns caller identity. Keep native tool names intact so
   // upstream prompts, descriptions and plugin instructions share one contract.
-  const scopedInstructions = bridgeInstructions(definitions)
+  const scopedInstructions =
+    bridgeInstructions(definitions) +
+    (bridge.routed.size === 0
+      ? ''
+      : ` For this workspace, the user selected Agent-native file operations for ${[...bridge.routed].sort().join(', ')}. Use an available native equivalent under its existing permissions. Respect explicit approval requirements and report unavailable operations.`)
   const presented = new Map<string, string>()
-  const identityOf = (call: acp.ToolCallUpdate): { tool?: string; source?: AcpPermissionCheck['identitySource'] } => {
+  const identityOf = (
+    call: acp.ToolCallUpdate,
+    peerIdentity?: CorrelatedMcpIdentity,
+  ): { tool?: string; source?: AcpPermissionCheck['identitySource'] } => {
     if (wireProfile === 'antigravity') return antigravityToolIdentity(call, serverName)
     const meta = call._meta?.claudeCode as { toolName?: unknown } | undefined
     const candidates: Array<{ tool: string | undefined; source: AcpPermissionCheck['identitySource'] }> = []
+    if (peerIdentity)
+      candidates.push({ tool: qualifiedMcpTool(serverName, peerIdentity.qualifiedName), source: peerIdentity.source })
     const deferred = wireProfile === 'codebuddy' ? codeBuddyDeferredInput(call, serverName) : undefined
     if (deferred) candidates.push({ tool: deferred.tool, source: 'codebuddy-deferred-input' })
     if (wireProfile === 'codex' || wireProfile === 'codebuddy') {
@@ -627,20 +670,20 @@ export async function createDshToolBridge(
       return { source: first.source }
     return { tool: first.tool, source: first.source }
   }
-  const definitionOf = (call: acp.ToolCallUpdate): ToolDefinition | undefined => {
-    const tool = identityOf(call).tool
+  const definitionOf = (call: acp.ToolCallUpdate, peerIdentity?: CorrelatedMcpIdentity): ToolDefinition | undefined => {
+    const tool = identityOf(call, peerIdentity).tool
     return tool === undefined ? undefined : definitions.get(tool)
   }
   const elicitationTarget = (request: acp.CreateElicitationRequest, call: acp.ToolCallUpdate | undefined) => {
     const tool = wireProfile === 'codex' ? codexElicitationTool(request, call, serverName) : undefined
     return tool === undefined ? undefined : definitions.get(tool)
   }
-  const inspectPermission: NonNullable<AcpMcpLease['inspectPermission']> = async (request) => {
+  const inspectPermission: NonNullable<AcpMcpLease['inspectPermission']> = async (request, peerIdentity) => {
     directory.clearPermission(request)
     const captured = directory.capturePrompt()
     const capturedPrompt = captured.signal
     const call = request.toolCall
-    const identity = identityOf(call)
+    const identity = identityOf(call, peerIdentity)
     const meta = call._meta?.claudeCode as { toolName?: unknown } | undefined
     const source = identity.source
     const titleName =
@@ -657,7 +700,8 @@ export async function createDshToolBridge(
         call._meta?.['cognition.ai/toolName'] != null ||
         source === 'codex-input' ||
         source === 'codebuddy-deferred-input' ||
-        source === 'antigravity-meta',
+        source === 'antigravity-meta' ||
+        source === 'qwen-meta',
       titleMatchesCurrentTool: titleName !== undefined && definitions.has(titleName),
     }
     // This lease owns only its advertised DSH tools. A native Agent tool has
@@ -693,7 +737,18 @@ export async function createDshToolBridge(
         response: rejectPermissionOnce(request),
       }
     captureFence(definition)
-    return { ...facts, toolName: definition.name, reason: 'approval-required' }
+    const verified =
+      source !== undefined &&
+      source !== 'devin-title' &&
+      source !== 'antigravity-title' &&
+      !(wireProfile === 'codebuddy' && codeBuddyConflictsWithTool(call, serverName, definition.name)) &&
+      !(wireProfile === 'codex' && codexConflictsWithTool(call, serverName, definition.name))
+    return {
+      ...facts,
+      toolName: definition.name,
+      reason: 'approval-required',
+      ...(verified && { verifiedToolName: definition.name }),
+    }
   }
   const sessions = new Set<Server>()
   const calls = new Set<Promise<unknown>>()
@@ -1329,7 +1384,16 @@ export async function createDshToolBridge(
   const listeners: Array<() => unknown> = []
   const lease: AcpMcpLease = {
     signal: lifetime.signal,
-    needsRefresh: () => directory.needsRefresh(),
+    ...(projectGrants.size > 0 && {
+      openCodeProjectToolNames: () =>
+        [...projectGrants].filter((name) => directory.isDefinitionLive(definitions.get(name)!, false)),
+    }),
+    needsRefresh: () => {
+      if (directory.needsRefresh()) return true
+      if (readNativeFileTools === undefined) return false
+      const current = bridge.readRoutes()
+      return current.size !== bridge.routed.size || [...bridge.routed].some((name) => !current.has(name))
+    },
     instructions: `Current DSH tools connection: MCP server ${serverName}. ${toolDiscoveryInstructions(wireProfile)} ${scopedInstructions} Keep this address and caller identity within this session.${hasTeams ? ' Agent names resolve within the caller’s subagent tree.' : ''} To yield, give a brief progress update and end your response to receive pending DSH messages.`,
     servers,
     ...(diagnosticLeaseId === undefined ? {} : { diagnosticLeaseId }),
@@ -1592,8 +1656,8 @@ export async function createDshToolBridge(
     permissionSignal(request) {
       return directory.permissionSignal(request)
     },
-    validatePermissionDecision(request) {
-      return directory.validatePermission(request, () => definitionOf(request.toolCall))
+    validatePermissionDecision(request, peerIdentity) {
+      return directory.validatePermission(request, () => definitionOf(request.toolCall, peerIdentity))
     },
     elicitationSignal(request, toolCall) {
       const existing = directory.permissionSignal(request)
@@ -1673,6 +1737,8 @@ export async function createDshToolBridge(
     cancelWithdrawnToolCalls()
   }
   listeners.push(ctx.on('tools/change', refreshDirectory))
+  if (readNativeFileTools !== undefined || projectGrants.size > 0)
+    listeners.push(ctx.on('loader/volatile-update', refreshDirectory))
   listeners.push(
     ctx.on('agent/disposed', ({ agent: disposed }) => {
       if (disposed === agent) void lease.close()

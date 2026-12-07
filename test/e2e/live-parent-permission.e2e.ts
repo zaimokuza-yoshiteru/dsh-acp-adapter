@@ -59,6 +59,7 @@ async function configure(host: AdapterWorld, model: string) {
   )
   host.ctx.effect(() => host.ctx.llm.registerAdapter(['parent-permission-native'], new NativeOwner()))
   await host.ctx.settings.replace('dsh-acp-adapter', {
+    delegationInteraction: 'interactive',
     agents: { devin: { name: 'Devin approval regression', command: 'devin', args: ['acp'], env } },
   })
   await vi.waitFor(() => expect(host.ctx.llm.listProviders().some((p) => p.id === 'acp-devin')).toBe(true))

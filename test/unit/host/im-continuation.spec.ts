@@ -1,0 +1,118 @@
+import { describe, expect, it } from 'vitest'
+import { imContinuationFixture } from '../../support/im-continuation.ts'
+
+describe('IM continuation after an interrupted ACP prompt', () => {
+  it('matches only the separately admitted delivery in the original group/thread after the stored and intake boundaries', async () => {
+    const { fence, check } = imContinuationFixture()
+    expect(fence).toMatchObject({ seq: 2, scope: expect.stringMatching(/^[a-f0-9]{64}$/) })
+    expect(await check()).toBe(true)
+  })
+  it('rechecks live receipt ownership and scope immediately before sending', async () => {
+    const f = imContinuationFixture()
+    const verify = await f.proof()
+    expect(verify?.(f.fence)).toBe(true)
+    expect(verify?.({ ...f.fence, seq: f.fence.seq + 1 })).toBe(false)
+    f.changeTrigger()
+    expect(verify?.(f.fence)).toBe(false)
+  })
+  it('refuses a replacement IM service even when it exposes the same retained records', async () => {
+    const f = imContinuationFixture()
+    const verify = await f.proof()
+    expect(verify?.(f.fence)).toBe(true)
+    f.services.im = Object.assign({}, f.services.im)
+    expect(verify?.(f.fence)).toBe(false)
+  })
+  const cases: Record<string, (f: ReturnType<typeof imContinuationFixture>) => void> = {
+    'already queued': (f) => {
+      f.next.seq = f.fence.seq
+    },
+    'platform read finished late': (f) => {
+      f.received.receivedAt = f.fence.at - 1
+    },
+    'ambiguous arrival in same millisecond': (f) => {
+      f.received.receivedAt = f.fence.at
+    },
+    'retained message after source removed': (f) => {
+      f.sources.splice(0)
+    },
+    'source now excludes sender': (f) => {
+      f.sources[0]!.users = ['other']
+    },
+    'source now excludes chat': (f) => {
+      f.sources[0]!.chats = ['other']
+    },
+    'source now excludes bot': (f) => {
+      f.sources[0]!.bot = 'other'
+    },
+    'different rule now matches first': (f) => {
+      f.sources.unshift({ ...f.sources[0]!, id: 'other' })
+    },
+    'current write grant disagrees with binding': (f) => {
+      f.sources[0]!.writable = false
+    },
+    'different IM strategy delivering under the native platform ID': (f) => {
+      f.routed.outcome.by = 'another-strategy'
+    },
+    'delivery handled by multiple sessions': (f) => {
+      f.routed.outcome.sessions.push('other')
+    },
+    'pending platform waterfall': (f) => {
+      f.routed.dispatch = 'pending'
+    },
+    'receipt missing': (f) => f.loseReceipt(),
+    'other chat of the same dispatcher': (f) => {
+      f.next.chat.key = 'bot|other'
+    },
+    'other thread': (f) => {
+      f.next.thread.id = 'other'
+    },
+    'changed source rule': (f) => {
+      f.first.chat.source = f.next.chat.source = 'other'
+    },
+    'retired generation': (f) => {
+      f.session.generation++
+    },
+    'different session': (f) => {
+      f.session.sessionId = 'other'
+    },
+    'removed chat binding': (f) => {
+      f.session.bindings.shift()
+    },
+    'different delivery owner': (f) => {
+      f.session.owner = 'other'
+    },
+    'no longer current trigger': (f) => f.changeTrigger(),
+    'own event': (f) => {
+      f.next.sender.self = true
+    },
+    unaddressed: (f) => {
+      f.next.addressed = false
+    },
+    'receipt for another message': (f) => {
+      f.received.message = f.first.key
+    },
+    'forged input under a genuine delivery ID': (f) => {
+      f.inputs[0] = { ...f.input, content: [{ type: 'text', text: 'forged' }] }
+    },
+    'forged extra input in current step': (f) => {
+      f.inputs.push(f.originalInput)
+    },
+    'reinserted input': (f) => {
+      f.nativeEvents.push(f.inboxEvent)
+    },
+    'reconsumed input': (f) => {
+      f.nativeEvents.push({ type: 'user/message', data: f.input })
+    },
+    'no official IM service': (f) => {
+      delete f.services.im
+    },
+    'receipt history unavailable': (f) => {
+      delete f.services.storageDomain
+    },
+  }
+  it.each(Object.entries(cases))('does not authorize %s', async (_name, change) => {
+    const f = imContinuationFixture()
+    change(f)
+    expect(await f.check()).toBe(false)
+  })
+})

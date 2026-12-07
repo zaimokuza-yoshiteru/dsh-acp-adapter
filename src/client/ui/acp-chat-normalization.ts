@@ -147,6 +147,10 @@ function projectActivityRow(
   // survive the move from the admitted request to that assistant's content.
   const key = JSON.stringify(['acp-activity', windowKey, row.activityId])
   const nativeTool = usesNativeActivityToolProjection(row)
+  const historyContinuation =
+    row.kind === 'other' &&
+    row.status === 'completed' &&
+    row.activityId === `${row.promptAnchorMessageId}:history-continuation`
   return {
     ...owner,
     key,
@@ -157,8 +161,8 @@ function projectActivityRow(
     // otherwise label it "Analysis completed". Keep its existing warning in
     // the turn's process disclosure, outside those completed step groups.
     ...(row.kind === 'tool' && row.status === 'unfinished' ? { groupTree: 'process' as const } : {}),
-    // Show the refusal beside its turn even if DSH folds the tool's attempted call.
-    ...(row.kind === 'review-decline' ? { groupTree: 'turn' as const } : {}),
+    // A text-only turn has no expandable process. Keep these notices beside its reply.
+    ...(row.kind === 'review-decline' || historyContinuation ? { groupTree: 'turn' as const } : {}),
   } as ChatConversationViewNode
 }
 

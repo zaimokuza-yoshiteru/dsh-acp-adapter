@@ -16,7 +16,14 @@ export function projectionRevision(
     visited.add(id)
     const projection = projections[id]
     const catalog = projection?.values.subagentCatalog
-    revisions.push([id, projection?.state, catalog, projection?.values.modelSelection, runtime?.(id)])
+    revisions.push([
+      id,
+      projection?.state,
+      catalog,
+      projection?.values.modelSelection,
+      runtime?.(id),
+      ...(id === root && projection?.values.agentTeam?.enabled ? [true] : []),
+    ])
     for (const child of catalog ?? []) if (child.mode === 'continuable') visit(child.id)
   }
   visit(root)

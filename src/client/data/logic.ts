@@ -7,10 +7,20 @@
  * @module @zaimokuza/dsh-acp-adapter/client/logic
  */
 
+import {
+  isNativeFileWorkspace,
+  type DelegationInteraction,
+  type NativeFileToolName,
+} from '../../contract/delegation.ts'
 import type { ApprovalReviewSelection, ReviewHighRiskAction } from '../../contract/approval-review.ts'
 import { antigravityCliLoginHint, catalogEntryOf } from './catalog.ts'
 import { DEFAULT_DEVIN_REVIEW_MODEL, isDevinReviewModel } from '../../contract/devin-review.ts'
 import { isOpenCodeReviewModel } from '../../contract/opencode-review.ts'
+import {
+  isOpenCodeProjectToolName,
+  supportsOpenCodeProjectTools,
+  type OpenCodeProjectTool,
+} from '../../contract/opencode-project-tools.ts'
 
 // Shared profile shape and runtime binding rules; no imports of host implementations.
 
@@ -26,6 +36,10 @@ export type { AcpAgentConfigState } from '../../contract/remote.ts'
 export interface AcpSettings {
   agents: Record<string, AcpAgentConfig>
   aiApproval?: boolean
+  delegationInteraction?: DelegationInteraction
+  followParentMode?: boolean
+  createAgentSessionTool?: boolean
+  handoffHistoryTool?: boolean
   expandAgentSettings?: boolean
   legacyAcpPreset?: boolean
   highRiskAction?: ReviewHighRiskAction
@@ -54,6 +68,10 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 /** The agent editor's staged text: what is on screen is exactly what a save parses. */
 export interface AgentDraft {
+  openCodeProjectTools?: OpenCodeProjectTool[]
+  delegatedMode?: string
+  nativeFileTools?: NativeFileToolName[]
+  nativeFileWorkspacesText?: string
   id: string
   name: string
   command: string
@@ -133,6 +151,12 @@ export function draftFromAgent(id: string, config: AcpAgentConfig): AgentDraft {
     (effectiveRuntimeOf(id, config) !== undefined || catalogEntryOf(id) === undefined)
       ? {}
       : { catalogId: catalogIdOf(id, config) }),
+    ...(config.delegatedMode && { delegatedMode: config.delegatedMode }),
+    ...(config.nativeFileTools?.length && { nativeFileTools: [...config.nativeFileTools] }),
+    ...(config.openCodeProjectTools?.length && {
+      openCodeProjectTools: config.openCodeProjectTools.map((row) => ({ ...row })),
+    }),
+    ...(config.nativeFileWorkspaces?.length && { nativeFileWorkspacesText: config.nativeFileWorkspaces.join('\n') }),
     command: config.command,
     argsText: formatArgsText(config.args),
     envText: formatEnvText(visibleEnv),
@@ -216,6 +240,10 @@ export type DraftErrorKey =
   | 'errorCommandRequired'
   | 'errorEnvKey'
   | 'errorEnvDuplicate'
+  | 'errorNativeFileWorkspace'
+  | 'errorOpenCodeProjectDirectory'
+  | 'errorOpenCodeProjectTool'
+  | 'errorOpenCodeProjectLauncher'
   | 'errorRuntimeTaken'
 
 /** One validation failure: locale key plus template params (e.g. the env line number). */
@@ -226,6 +254,7 @@ export interface DraftError {
 
 /** Per-field validation outcome; `config` is present exactly when nothing failed. */
 export interface DraftValidation {
+  readonly openCodeProjectTools?: DraftError
   readonly id?: DraftError
   readonly name?: DraftError
   readonly command?: DraftError
@@ -235,6 +264,7 @@ export interface DraftValidation {
    * 存量 profile 绑定。params 携带 `{runtime, id, name}` 点名已有 profile——
    * UI 据此展示「打开已有配置」出口，不自动覆盖/删除。
    */
+  readonly nativeFileWorkspaces?: DraftError
   readonly runtime?: DraftError
   /** The parsed, storage-ready config; undefined while any error stands. */
   readonly config?: AcpAgentConfig
@@ -259,12 +289,15 @@ export function validateAgentDraft(
   const id = draft.id.trim()
   const name = draft.name.trim()
   const command = draft.command.trim()
+  const args = parseArgsText(draft.argsText)
   const loginHint = draft.loginHint.trim()
   const validation: {
     id?: DraftError
     name?: DraftError
     command?: DraftError
     env?: DraftError
+    nativeFileWorkspaces?: DraftError
+    openCodeProjectTools?: DraftError
     runtime?: DraftError
   } = {}
   if (id === '') validation.id = { key: 'errorIdRequired' }
@@ -273,6 +306,28 @@ export function validateAgentDraft(
   if (name === '') validation.name = { key: 'errorNameRequired' }
   if (command === '') validation.command = { key: 'errorCommandRequired' }
   const parsedEnv = parseEnvText(draft.envText)
+  const nativeFileWorkspaces = (draft.nativeFileWorkspacesText ?? '')
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter(Boolean)
+  if (!nativeFileWorkspaces.every(isNativeFileWorkspace))
+    validation.nativeFileWorkspaces = { key: 'errorNativeFileWorkspace' }
+  const projectTools = draft.openCodeProjectTools ?? []
+  if (projectTools.length && !supportsOpenCodeProjectTools(id, { ...draft, command, args })) {
+    validation.openCodeProjectTools = { key: 'errorOpenCodeProjectLauncher' }
+  } else {
+    for (const [index, row] of projectTools.entries()) {
+      const key = !isNativeFileWorkspace(row.directory)
+        ? 'errorOpenCodeProjectDirectory'
+        : !isOpenCodeProjectToolName(row.tool)
+          ? 'errorOpenCodeProjectTool'
+          : undefined
+      if (key) {
+        validation.openCodeProjectTools = { key, params: { row: index + 1 } }
+        break
+      }
+    }
+  }
   if (!parsedEnv.ok) {
     const key: DraftErrorKey = parsedEnv.failure.reason === 'key' ? 'errorEnvKey' : 'errorEnvDuplicate'
     validation.env = { key, params: { line: parsedEnv.failure.line } }
@@ -297,6 +352,8 @@ export function validateAgentDraft(
     validation.command !== undefined ||
     validation.env !== undefined ||
     validation.runtime !== undefined ||
+    validation.nativeFileWorkspaces !== undefined ||
+    validation.openCodeProjectTools !== undefined ||
     !parsedEnv.ok
   ) {
     return validation
@@ -306,7 +363,13 @@ export function validateAgentDraft(
     config: {
       name,
       command,
-      args: parseArgsText(draft.argsText),
+      args,
+      ...(projectTools.length && {
+        openCodeProjectTools: projectTools.map(({ directory, tool }) => ({ directory, tool })),
+      }),
+      ...(draft.delegatedMode?.trim() && { delegatedMode: draft.delegatedMode.trim() }),
+      ...(draft.nativeFileTools?.length && { nativeFileTools: [...draft.nativeFileTools] }),
+      ...(nativeFileWorkspaces.length && { nativeFileWorkspaces: [...new Set(nativeFileWorkspaces)] }),
       // 掩码键原样合回（用户同名重填的显式行优先 = 轮换值）
       env: { ...draft.maskedEnv, ...parsedEnv.env },
       ...(loginHint === '' ? {} : { loginHint }),
@@ -345,6 +408,10 @@ export interface PanelSettingsState {
   writable: boolean
   agents: Record<string, AcpAgentConfig>
   aiApproval: boolean
+  delegationInteraction?: DelegationInteraction
+  followParentMode?: boolean
+  createAgentSessionTool?: boolean
+  handoffHistoryTool?: boolean
   expandAgentSettings?: boolean
   legacyAcpPreset?: boolean
   highRiskAction?: ReviewHighRiskAction
@@ -366,8 +433,14 @@ export function panelSettingsOf(snapshot: AcpScopeSnapshot): PanelSettingsState 
   return {
     status,
     writable: snapshot.writable,
+    ...(snapshot.value?.delegationInteraction && { delegationInteraction: snapshot.value.delegationInteraction }),
+    ...(snapshot.value?.followParentMode !== undefined && { followParentMode: snapshot.value.followParentMode }),
     agents: snapshot.value?.agents ?? {},
     aiApproval: snapshot.value?.aiApproval === true,
+    ...(snapshot.value?.createAgentSessionTool !== undefined && {
+      createAgentSessionTool: snapshot.value.createAgentSessionTool,
+    }),
+    ...(snapshot.value?.handoffHistoryTool !== undefined && { handoffHistoryTool: snapshot.value.handoffHistoryTool }),
     ...(snapshot.value?.expandAgentSettings !== undefined && {
       expandAgentSettings: snapshot.value.expandAgentSettings,
     }),

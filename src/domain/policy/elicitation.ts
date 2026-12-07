@@ -7,6 +7,7 @@
 import type { AcpQuestionItem } from '../../contract/permission-question.ts'
 import type * as acp from '@agentclientprotocol/sdk'
 import { permissionCopy } from './permission-copy.ts'
+import type { AcpExternalPolicyOutcome } from '../../contract/permission-policy.ts'
 import type { AcpPermissionPresentation } from './events.ts'
 
 const SENSITIVE_FIELD =
@@ -395,6 +396,9 @@ export interface AcpNativeElicitationDeps {
   readonly locale?: string
   /** Supplied only by the live host bridge after exact request/call correlation. */
   readonly hostToolName?: string
+  /** Available only for the verified Codex MCP carrier, against the captured DSH lease. */
+  readonly humanQuestionAllowed?: () => boolean
+  readonly evaluateOnce?: (agent: unknown) => Promise<AcpExternalPolicyOutcome>
   /** Native child approval for an exactly correlated DSH tool; never answers arbitrary forms. */
   readonly approveDelegatedOnce?: (signal?: AbortSignal) => Promise<boolean>
   readonly log?: (message: string) => void
@@ -499,6 +503,32 @@ export function createAcpNativeElicitationHandler(
       const agent = deps.getAgent()
       if (agent === undefined) return { action: 'cancel' }
       const scope = schema.fields[0]
+      if (
+        deps.evaluateOnce &&
+        deps.hostToolName &&
+        params._meta?.codex_approval_kind === 'mcp_tool_call' &&
+        schema.fields.length === 1 &&
+        scope?.name === 'persist' &&
+        scope.type === 'string' &&
+        scope.options?.some((option) => option.value === 'once') &&
+        scope.options.every((option) => Object.hasOwn(scopeTitles, option.value))
+      ) {
+        const once = validateValues(params, [{ name: 'persist', value: 'once' }])
+        if (once !== undefined) {
+          let decision: AcpExternalPolicyOutcome
+          try {
+            decision = await deps.evaluateOnce(agent)
+          } catch {
+            // Only the native question service may signal a delegated presentation fallback.
+            return { action: 'cancel' }
+          }
+          if (signal?.aborted || deps.getAgent() !== agent) return { action: 'cancel' }
+          if (decision === 'allow-once') return { action: 'accept', content: once }
+          if (decision === 'deny-once') return { action: 'decline' }
+          if (decision !== 'not-applicable') return { action: 'cancel' }
+        }
+      }
+      if (deps.humanQuestionAllowed?.() === false) return { action: 'cancel' }
       const permissionScope =
         deps.hostToolName !== undefined &&
         params._meta?.codex_approval_kind === 'mcp_tool_call' &&

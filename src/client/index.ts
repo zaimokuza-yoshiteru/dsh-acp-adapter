@@ -127,6 +127,7 @@ const forkOutcomes: Readonly<Record<NativeForkFailure, AcpUiOutcome>> = {
   storage: 'fork-storage-failed',
   'access-denied': 'fork-access-denied',
   unavailable: 'fork-unavailable',
+  'fork-unsupported': 'fork-unsupported',
   'invalid-seed': 'fork-invalid-seed',
   'source-conflict': 'fork-source-conflict',
   'child-bound': 'fork-child-bound',
@@ -201,6 +202,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
   const nativeFork = new AcpNativeForkCoordinator({
     sessions,
     scope: (source) => acpRemote.nativeForkScope(source),
+    unsupported: (source, atSeq, scope) => acpRemote.nativeForkUnsupported(source, atSeq, scope),
     journal: (scope, source, atSeq) => createNativeForkJournal(() => sessionStorage, scope, source, atSeq),
     register: (child, source, atSeq) => acpRemote.registerNativeFork(child, source, atSeq),
     open: (child) => ctx.uiWorkspace.openSession(child),
@@ -240,6 +242,9 @@ async function registerUi(ctx: ClientContext): Promise<void> {
     deleteAgent: (id) => panelController.deleteAgent(id),
     notifyOutcome: feedback.report,
     defaultAgentPreset: () => readDefaultAgentPreset(ctx),
+    setSessionTool: (name, enabled) => panelController.setSessionTool(name, enabled),
+    setDelegationInteraction: (value) => panelController.setDelegationInteraction(value),
+    setFollowParentMode: (enabled) => panelController.setFollowParentMode(enabled),
     setExpandAgentSettings: (enabled) => panelController.setExpandAgentSettings(enabled),
     setLegacyAcpPreset: (enabled) => panelController.setLegacyAcpPreset(enabled),
     setAiApproval: (enabled) => panelController.setAiApproval(enabled),
@@ -453,7 +458,11 @@ async function registerUi(ctx: ClientContext): Promise<void> {
                   locale: 'acpActivity',
                   select: (owner: ComposerChainProps) =>
                     owner.sessionId === id && !owner.pendingInteraction ? true : null,
-                  inject: () => ({ client: handoffs, ...transitionModelLabels }),
+                  inject: () => ({
+                    client: handoffs,
+                    ...transitionModelLabels,
+                    hooks: { agentSettings: settingsScope },
+                  }),
                 },
                 HandoffComposer,
               ),
@@ -476,6 +485,10 @@ async function registerUi(ctx: ClientContext): Promise<void> {
       const result = await acpRemote.teamMembers(sessionId)
       if (!result.ok) throw Object.assign(new Error(result.error.message), { code: result.error.code })
       return result.value
+    }
+    const preferenceAvailable = async (sessionId: SessionId) => {
+      const result = await acpRemote.teamInteraction(sessionId)
+      return result.ok && result.value?.availableBeforeMembers === true
     }
     teamCtx.effect(
       () =>
@@ -519,6 +532,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
                   locale: 'acpActivity',
                   inject: () => ({
                     loadMembers,
+                    preferenceAvailable,
                     status: teamCtx.uiSession.sessionStatus,
                     openManagement: (sessionId: SessionId) => request.set(sessionId),
                   }),

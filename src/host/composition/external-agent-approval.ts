@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
+import { createTeamToolContext } from '../teams/tool-context.ts'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-user-approval'
 import {
@@ -20,22 +21,42 @@ export function externalAgentApproval(
   getAgent: () => Agent | undefined,
   pending?: PendingChildApprovals,
 ): AcpNativeApprovalService {
-  const evaluate = async (request: AcpExternalPermissionPolicyRequest, binary: boolean) => {
+  type FormRequest = Parameters<NonNullable<AcpNativeApprovalService['evaluateElicitation']>>[0]
+  const evaluate = async (request: AcpExternalPermissionPolicyRequest | FormRequest, binary: boolean) => {
     const agent = getAgent()
     if (agent === undefined || request.agent !== agent || agent.status !== 'running' || request.signal?.aborted)
       return 'cancelled'
     const policy = ctx.get('acpPermissionPolicy')
-    if (policy === undefined || (binary && policy.evaluateBinary === undefined)) return NO_EXTERNAL_POLICY
-    const input = { ...request, agent }
+    if (!policy || (binary && !policy.evaluateBinary) || ('toolCall' in request && !policy.evaluateElicitation))
+      return NO_EXTERNAL_POLICY
+    const tree = request.dshTool && createTeamToolContext(ctx, agent)
+    const membership = tree?.membership()
+    const team =
+      membership && (membership.role === 'teammate' || ctx.get('agentTeams', false)?.isEnabled?.(agent))
+        ? { rootSessionId: membership.id, role: membership.role }
+        : undefined
+    const dshTool = request.dshTool && { name: request.dshTool.name, ...(team && { team }) }
     let reachedEnd = false
     const onChainEnd = () => {
       reachedEnd = true
     }
-    const outcome = binary ? await policy.evaluateBinary(input, onChainEnd) : await policy.evaluate(input, onChainEnd)
+    const outcome =
+      'toolCall' in request
+        ? await policy.evaluateElicitation(
+            { ...request, agent, dshTool: { name: request.dshTool.name, ...(team && { team }) } },
+            onChainEnd,
+          )
+        : await policy[binary ? 'evaluateBinary' : 'evaluate'](
+            { ...request, agent, ...(dshTool && { dshTool }) },
+            onChainEnd,
+          )
     if (request.signal?.aborted || getAgent() !== agent || agent.status !== 'running') return 'cancelled'
+    if (team && (!tree?.isLive() || (team.role === 'lead' && ctx.get('agentTeams', false)?.isEnabled(agent) !== true)))
+      return 'cancelled'
     return reachedEnd && outcome === 'not-applicable' ? NO_EXTERNAL_POLICY : outcome
   }
   return {
+    evaluateElicitation: (request) => evaluate(request, false),
     evaluateExternal: (request) => evaluate(request, false),
     evaluateBinary: (request) => evaluate(request, true),
     async request(request) {

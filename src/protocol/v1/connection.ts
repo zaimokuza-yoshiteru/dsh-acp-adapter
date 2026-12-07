@@ -533,6 +533,7 @@ export class AcpClientConnection {
   private readonly onElicitationRequest: ElicitationRequestHandler | undefined
   private readonly fileSystemHandlers: AcpConnectionOptions['fileSystemHandlers']
   private readonly terminalHandlers: AcpConnectionOptions['terminalHandlers']
+  private readonly hostOperationsAllowed: () => boolean
   private readonly enableClaudeDraftSubagents: boolean
   private readonly onCapabilityDegraded: AcpConnectionOptions['onCapabilityDegraded']
   private readonly onQwenTurnStart: AcpConnectionOptions['onQwenTurnStart']
@@ -613,6 +614,7 @@ export class AcpClientConnection {
     this.onElicitationRequest = options.onElicitationRequest
     this.fileSystemHandlers = options.fileSystemHandlers
     this.terminalHandlers = options.terminalHandlers
+    this.hostOperationsAllowed = options.hostOperationsAllowed ?? (() => true)
     this.enableClaudeDraftSubagents = options.enableClaudeDraftSubagents === true
     this.onCapabilityDegraded = options.onCapabilityDegraded
     this.onQwenTurnStart = options.onQwenTurnStart
@@ -689,6 +691,10 @@ export class AcpClientConnection {
   /** Managed-range exit evidence, separate from merely starting close(). */
   get isCleanupConfirmed(): boolean {
     return this.process.isCleanupConfirmed
+  }
+
+  async confirmExit(): Promise<boolean> {
+    return await this.process.confirmExit()
   }
 
   /** close 是否已发起。 */
@@ -1317,7 +1323,8 @@ export class AcpClientConnection {
         '_qwencode/start_turn',
         (params: unknown) => qwenTurnStartParams(params),
         async ({ params }) => {
-          if (params === undefined || !this.activeSessionIds.has(params.sessionId)) return { accepted: false }
+          if (params === undefined || !this.hostOperationsAllowed() || !this.activeSessionIds.has(params.sessionId))
+            return { accepted: false }
           try {
             return { accepted: (await turnStart(params)).accepted === true }
           } catch (error) {
@@ -1335,6 +1342,7 @@ export class AcpClientConnection {
         ({ params }) => {
           if (
             params === undefined ||
+            !this.hostOperationsAllowed() ||
             this.isClosed ||
             this.qwenActiveWorkIntervalMs === undefined ||
             params.seq <= (this.qwenWorkSnapshot?.seq ?? 0)
@@ -1352,6 +1360,7 @@ export class AcpClientConnection {
           // channel. Fail closed for initialize/idle requests and for a session
           // id that this connection does not own.
           if (
+            !this.hostOperationsAllowed() ||
             !this.activeSessionIds.has(params.sessionId) ||
             (!this.activePromptSessionIds.has(params.sessionId) && !this.agentTurnSessionIds.has(params.sessionId))
           ) {
@@ -1372,14 +1381,16 @@ export class AcpClientConnection {
           // request-scoped variants (requestId only) remain eligible for the
           // currently bound connection.
           const sessionId = 'sessionId' in params && typeof params.sessionId === 'string' ? params.sessionId : undefined
-          if (sessionId !== undefined && !this.activeSessionIds.has(sessionId)) return { action: 'decline' }
+          if (!this.hostOperationsAllowed() || (sessionId !== undefined && !this.activeSessionIds.has(sessionId)))
+            return { action: 'decline' }
           const handler = this.onElicitationRequest
           if (handler === undefined) return { action: 'decline' }
           return handler(params)
         })
         .onRequest('fs/read_text_file', ({ params }) => {
           const handler = this.fileSystemHandlers?.readTextFile
-          if (handler === undefined) throw new Error('ACP fs/read_text_file is not available')
+          if (!this.hostOperationsAllowed() || handler === undefined)
+            throw new Error('ACP fs/read_text_file is not available')
           const staging = this.stagingSessionIds.has(params.sessionId)
           if (
             (!this.activeSessionIds.has(params.sessionId) && !staging) ||
@@ -1392,7 +1403,8 @@ export class AcpClientConnection {
         })
         .onRequest('fs/write_text_file', ({ params }) => {
           const handler = this.fileSystemHandlers?.writeTextFile
-          if (handler === undefined) throw new Error('ACP fs/write_text_file is not available')
+          if (!this.hostOperationsAllowed() || handler === undefined)
+            throw new Error('ACP fs/write_text_file is not available')
           const staging = this.stagingSessionIds.has(params.sessionId)
           if (
             (!this.activeSessionIds.has(params.sessionId) && !staging) ||
@@ -1406,7 +1418,8 @@ export class AcpClientConnection {
         })
         .onRequest('terminal/create', ({ params }) => {
           const handler = this.terminalHandlers?.createTerminal
-          if (handler === undefined) throw new Error('ACP terminal/create is not available')
+          if (!this.hostOperationsAllowed() || handler === undefined)
+            throw new Error('ACP terminal/create is not available')
           if (
             this.stagingSessionIds.has(params.sessionId) ||
             !this.activeSessionIds.has(params.sessionId) ||
@@ -1417,14 +1430,16 @@ export class AcpClientConnection {
         })
         .onRequest('terminal/output', ({ params }) => {
           const handler = this.terminalHandlers?.terminalOutput
-          if (handler === undefined) throw new Error('ACP terminal/output is not available')
+          if (!this.hostOperationsAllowed() || handler === undefined)
+            throw new Error('ACP terminal/output is not available')
           if (!this.activeSessionIds.has(params.sessionId))
             throw new Error(`ACP terminal/output rejected: session ${params.sessionId} is not owned by this connection`)
           return handler(params)
         })
         .onRequest('terminal/wait_for_exit', ({ params }) => {
           const handler = this.terminalHandlers?.waitForExit
-          if (handler === undefined) throw new Error('ACP terminal/wait_for_exit is not available')
+          if (!this.hostOperationsAllowed() || handler === undefined)
+            throw new Error('ACP terminal/wait_for_exit is not available')
           if (!this.activeSessionIds.has(params.sessionId))
             throw new Error(
               `ACP terminal/wait_for_exit rejected: session ${params.sessionId} is not owned by this connection`,
@@ -1433,14 +1448,16 @@ export class AcpClientConnection {
         })
         .onRequest('terminal/kill', ({ params }) => {
           const handler = this.terminalHandlers?.killTerminal
-          if (handler === undefined) throw new Error('ACP terminal/kill is not available')
+          if (!this.hostOperationsAllowed() || handler === undefined)
+            throw new Error('ACP terminal/kill is not available')
           if (!this.activeSessionIds.has(params.sessionId))
             throw new Error(`ACP terminal/kill rejected: session ${params.sessionId} is not owned by this connection`)
           return handler(params)
         })
         .onRequest('terminal/release', ({ params }) => {
           const handler = this.terminalHandlers?.releaseTerminal
-          if (handler === undefined) throw new Error('ACP terminal/release is not available')
+          if (!this.hostOperationsAllowed() || handler === undefined)
+            throw new Error('ACP terminal/release is not available')
           if (!this.activeSessionIds.has(params.sessionId))
             throw new Error(
               `ACP terminal/release rejected: session ${params.sessionId} is not owned by this connection`,

@@ -10,6 +10,7 @@ import { required } from './required.ts'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { handoffWorkspaces } from '../../src/host/handoff/destination.ts'
 import { dockSessionBeside } from './session-panel.ts'
+import { openAcpPluginDetail, returnToConversation } from './plugin-panel.helpers.ts'
 import type { Page } from 'playwright'
 import { CREATOR_PLAN, type CreatorRecord } from '../mock-agent/creator-turn.ts'
 
@@ -350,6 +351,51 @@ it('sends only the edited handoff once when history access is off, including aft
     },
   )
 })
+
+it('changes optional tools from plugin details and hands off only the summary', async () => {
+  await withHandoff('optional-tools', async (f) => {
+    const { host, page, editor } = f
+    const sourceAgent = required(host.ctx.agents.get(SessionId(f.sourceId)))
+    const canCreate = () => Boolean(host.ctx.tools.get('create_agent_session', sourceAgent))
+    const detail = await openAcpPluginDetail(page)
+    await detail.getByText('Session tools', { exact: true }).click()
+    const create = detail.getByRole('switch', { name: 'Allow models to start Agent chats' })
+    const history = detail.getByRole('switch', { name: 'Allow handoff recipients to read the original chat' })
+    expect(await create.getAttribute('aria-checked')).toBe('true')
+    expect(await history.getAttribute('aria-checked')).toBe('true')
+    expect(canCreate()).toBe(true)
+    await create.click()
+    await expect.poll(canCreate).toBe(false)
+    expect(await history.getAttribute('aria-checked')).toBe('true')
+    await history.click()
+    await expect.poll(() => history.getAttribute('aria-checked')).toBe('false')
+    if (f.evidence)
+      await page.screenshot({ path: join(f.evidence, 'optional-session-tools.png'), animations: 'disabled' })
+
+    await returnToConversation(page, f.sourceId)
+    await f.choose()
+    await f.handoff.click()
+    await expect.poll(() => f.documentField.inputValue()).toBe('Generated brief containing SOURCE_ONLY')
+    expect(await editor.getByRole('checkbox').count()).toBe(0)
+    const targetId = required(await f.active.getAttribute('data-conversation-session'))
+    await editor.getByRole('button', { name: 'Send', exact: true }).click()
+    await f.active.getByText('E2E_DONE mock-model-b', { exact: true }).waitFor()
+    expect(f.targetPrompts()).toHaveLength(1)
+    expect(f.targetPrompts()[0]).toContain('Generated brief containing SOURCE_ONLY')
+    expect(f.targetPrompts()[0]).not.toContain('read_handoff_history')
+    expect(await f.hasHistoryTool(targetId)).toBe(false)
+
+    const settings = await openAcpPluginDetail(page)
+    const heading = settings.getByText('Session tools', { exact: true })
+    await heading.waitFor()
+    if (!(await create.isVisible())) await heading.click()
+    await create.click()
+    await expect.poll(canCreate).toBe(true)
+    await history.click()
+    await expect.poll(() => history.getAttribute('aria-checked')).toBe('true')
+    expect(await f.hasHistoryTool(targetId)).toBe(false)
+  })
+}, 120000)
 
 it('grants history access only after the handoff is explicitly sent', async () => {
   await withHandoff(

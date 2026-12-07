@@ -5,13 +5,14 @@ import path from 'node:path'
 import { createUserMessage, markAgentLoopRequest } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { AcpProfileAdapter, type AcpProfileRuntime } from '../../../src/host/composition/profile-adapter.ts'
+import { AcpForkPreDispatchError } from '../../../src/runtime/session/session-runtime.ts'
 import { createAcpSidecar } from '../../../src/persistence/sidecar.ts'
 import { withSessionFacts } from '../../support/session-facts.ts'
 
 async function fixture(
   options: {
     fork?: boolean
-    forkFailure?: 'before' | 'after'
+    forkFailure?: 'before' | 'after' | 'unsupported'
     stop?: boolean
     stopDuringFork?: boolean
     stopAfterIntent?: boolean
@@ -80,6 +81,9 @@ async function fixture(
         },
         agentInfo: { name: 'fixture', version: '1' },
         agentCapabilities: { sessionCapabilities: { resume: {}, ...(options.fork === false ? {} : { fork: {} }) } },
+        get liveAgentCapabilities() {
+          return this.agentCapabilities
+        },
         protocolVersion: 1,
         start: async () => {
           calls.push({ kind: 'new', cwd: launch.cwd })
@@ -90,6 +94,7 @@ async function fixture(
         },
         fork: async (parent, signal, _expected, beforeDispatch, validateBeforeDispatch) => {
           if (options.forkFailure === 'before') throw new Error('ACP_FORK_UNSUPPORTED')
+          if (options.forkFailure === 'unsupported') throw new AcpForkPreDispatchError('ACP_FORK_UNSUPPORTED')
           if (options.stopDuringFork && !stoppedDuringFork) {
             stoppedDuringFork = true
             controller.abort(new Error('User Stop before fork dispatch'))
@@ -368,12 +373,27 @@ describe('ACP working-directory handoff', () => {
   it('interrupts an out-of-band directory change even when the Agent cannot fork', async () => {
     const world = await fixture({ fork: false })
     try {
-      await expect(drain(world.adapter.stream(world.request))).rejects.toThrow('cannot fork its conversation')
+      await expect(drain(world.adapter.stream(world.request))).rejects.toThrow('session/fork')
       expect(world.calls.filter((call) => call.kind === 'fork')).toHaveLength(0)
       expect(await world.sidecar.readRecoveryState('s' as never)).toMatchObject({
         kind: 'reconciliation-required',
         cause: 'cwd-changed',
       })
+    } finally {
+      await world.close()
+    }
+  })
+
+  it('explains a missing fork declaration discovered on the replacement connection', async () => {
+    const world = await fixture({ forkFailure: 'unsupported' })
+    try {
+      await expect(drain(world.adapter.stream(world.request))).rejects.toThrow('session/fork')
+      expect(await world.sidecar.readRecoveryState('s' as never)).toMatchObject({
+        kind: 'reconciliation-required',
+        cause: 'cwd-changed',
+        detail: expect.stringContaining('session/fork'),
+      })
+      expect(world.calls.some((call) => call.kind === 'fork')).toBe(false)
     } finally {
       await world.close()
     }
@@ -413,6 +433,7 @@ describe('ACP working-directory handoff', () => {
       await drain(world.adapter.stream(world.request))
       const recovery = await world.sidecar.readRecoveryState('s' as never)
       expect(recovery).toMatchObject({ kind: 'reconciliation-required', cause: 'cwd-changed' })
+      expect(recovery?.detail).toContain('session/fork')
       expect(recovery?.targetCwd).toBeUndefined()
       if (recovery === undefined) throw new Error('missing unsupported directory recovery state')
       expect(await world.adapter.isAutomaticDirectoryHandoff('s', recovery)).toBe(false)

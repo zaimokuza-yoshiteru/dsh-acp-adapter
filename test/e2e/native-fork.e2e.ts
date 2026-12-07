@@ -250,3 +250,44 @@ it('forks from the native ACP footer without parentSession and restores its inde
     await host.close()
   }
 }, 120_000)
+
+it('keeps the original conversation open when its live Agent does not advertise session/fork', async () => {
+  const host = await launchOptionalToolWorld([], {
+    profile: 'unsupported-fork-fixture',
+    script: join(root, 'test/e2e/fixtures/worktree/agent.ts'),
+    env: { WORKTREE_FIXTURE_FORK: '0' },
+  })
+  let browser: TestBrowser | undefined
+  try {
+    browser = await launchBrowser({ headless: true })
+    const page = await newEnglishPage(browser)
+    await page.goto(host.authenticatedUrl)
+    await connectFreshWorkspace(page, host.workspaceCwd)
+    const plan: WorktreePlan = { label: 'reply-no-fork', calls: [] }
+    await writeComposerDraft(
+      page,
+      page.locator('[data-composer-input]').first(),
+      `${OPTIONAL_TOOL_PLAN}${JSON.stringify(plan)}`,
+    )
+    const settled = host.whenTurnSettled(30_000)
+    void settled.catch(() => {})
+    await page.getByRole('button', { name: 'Send message', exact: true }).click()
+    const parentId = await settled
+    await page.getByText('E2E_OPTIONAL_DONE reply-no-fork', { exact: true }).waitFor()
+    const nativeFork = vi.spyOn(host.ctx.sessionController, 'fork')
+    try {
+      await page.getByRole('button', { name: 'Branch into a new conversation', exact: true }).last().click()
+      await page.getByText(/ACP interface does not advertise session forking/).waitFor()
+      expect(nativeFork).not.toHaveBeenCalled()
+      await page.locator(`[data-conversation-session="${parentId}"] [data-composer-input]`).waitFor()
+      expect(
+        await page.evaluate(() => Object.keys(sessionStorage).some((key) => key.startsWith('dsh.acp.native-fork.v1:'))),
+      ).toBe(false)
+    } finally {
+      nativeFork.mockRestore()
+    }
+  } finally {
+    await browser?.close()
+    await host.close()
+  }
+}, 120_000)

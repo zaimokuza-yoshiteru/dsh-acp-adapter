@@ -5,6 +5,8 @@ import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import SessionStore, { appendPluginRecord, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type { Session } from '@deepseek-ai/dsh-session'
+import SessionQueryEngine from '@deepseek-ai/dsh-session-query'
+import { acpCanonicalHash16 } from '../../../src/persistence/sidecar.ts'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { snapshotJsonValue } from '@deepseek-ai/dsh-util-values'
 import { z } from 'zod'
@@ -640,5 +642,46 @@ describe('ACP execution owner readiness', () => {
     await ctx.plugin(AcpSessionFacts)
     appendUserStep(session, 1, 1, 'after replacement')
     expect(readSessionFacts(ctx, session).hasSemanticHistory).toBe(true)
+  })
+})
+
+describe('live DSH history continuation guard', () => {
+  it('requires a completed source turn and the current visible messages through delivery', async () => {
+    const ctx = await harness()
+    class LiveQuery extends SessionQueryEngine {
+      override async searchSessions(): Promise<never> {
+        throw new Error('Search is outside this fixture')
+      }
+      override async searchEvents(): Promise<never> {
+        throw new Error('Search is outside this fixture')
+      }
+    }
+    await ctx.plugin(LiveQuery)
+    const id = SessionId('source-history')
+    const session = ctx.sessions.create(id)
+    const marker = replay(id)
+    const first = appendUserStep(session, 1, 0, 'first retained question')
+    const response = appendReplay(session, 1, 0, marker)
+    const input = {
+      currentIds: ['new-input'],
+      stepStartSeq: session.seq,
+      replyId: response.data.message.id,
+      replyText: 'answer must not enter the projection',
+      markerHash: acpCanonicalHash16(marker),
+      userId: first.data.id,
+    }
+    const guard = acpSessionView(ctx, session)!.historyContinuationGuard!
+    expect(await guard(input)).toBeUndefined()
+    closeStep(session, 1, 0)
+    expect(await guard({ ...input, markerHash: 'unrelated' })).toBeUndefined()
+    expect(await guard({ ...input, currentIds: [first.data.id] })).toBeUndefined()
+    const check = await guard(input)
+    expect(check?.()).toBe(true)
+    session.append('user/message', user('replacement'), {
+      surfaceOp: { op: 'replace', startSeq: first.seq, endSeq: first.seq },
+      sourceEventSeqs: [first.seq],
+    })
+    expect(check?.()).toBe(false)
+    expect(await guard(input)).toBeUndefined()
   })
 })

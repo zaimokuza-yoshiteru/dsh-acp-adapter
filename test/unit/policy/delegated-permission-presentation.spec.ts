@@ -5,6 +5,71 @@ import { createAcpNativeElicitationHandler } from '../../../src/domain/policy/el
 
 const delegated = () => Object.assign(new Error('owned children cannot ask directly'), { code: 'DELEGATED_CALLER' })
 
+it.each(['allow-once', 'deny-once', 'not-applicable'] as const)(
+  'evaluates a prior %s decision before unattended fallback and never asks a human',
+  async (decision) => {
+    const agent = { id: 'child' }
+    const feedback = vi.fn()
+    const append = vi.fn(async () => {})
+    const ask = vi.fn()
+    const evaluateBinary = vi.fn(async () => decision)
+    const handler = createAcpNativePermissionHandler({
+      getAgent: () => agent,
+      isUnattended: () => true,
+      userQuestions: { ask },
+      approval: { evaluateBinary, request: ask },
+      permissionQuestions: { ask },
+      audit: { append },
+      onPolicyDenial: feedback,
+    })
+    const response = await handler({
+      sessionId: 'child',
+      toolCall: { toolCallId: 'call', kind: 'execute' },
+      options: [
+        { optionId: 'yes', kind: 'allow_once', name: 'Allow once' },
+        { optionId: 'no', kind: 'reject_once', name: 'Reject once' },
+      ],
+    })
+    expect(response.outcome).toEqual({ outcome: 'selected', optionId: decision === 'allow-once' ? 'yes' : 'no' })
+    expect(evaluateBinary).toHaveBeenCalledOnce()
+    expect(ask).not.toHaveBeenCalled()
+    expect(append).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          phase: 'decided',
+          decisionVia: decision === 'not-applicable' ? 'unattended-delegation' : 'external-policy',
+        }),
+      }),
+    )
+    if (decision === 'not-applicable')
+      expect(feedback).toHaveBeenCalledWith(expect.objectContaining({ unattended: true, selectedOptionId: 'no' }))
+    else expect(feedback).not.toHaveBeenCalled()
+  },
+)
+
+it.each([false, true])(
+  'cancels without a presenter or unambiguous reject-once choice (duplicate=%s)',
+  async (duplicate) => {
+    const options: acp.PermissionOption[] = [
+      { optionId: 'all', kind: 'allow_always', name: 'Always allow' },
+      { optionId: 'never', kind: 'reject_always', name: 'Always reject' },
+    ]
+    if (duplicate) for (const id of ['a', 'b']) options.push({ optionId: id, kind: 'reject_once', name: id })
+    const feedback = vi.fn()
+    const agent = { id: 'child' }
+    const handler = createAcpNativePermissionHandler({
+      getAgent: () => agent,
+      isUnattended: () => true,
+      onPolicyDenial: feedback,
+    })
+    expect(await handler({ sessionId: 'child', toolCall: { toolCallId: 'call' }, options })).toEqual({
+      outcome: { outcome: 'cancelled' },
+    })
+    expect(feedback).toHaveBeenCalledWith(expect.objectContaining({ unattended: true }))
+    expect(feedback.mock.calls[0]![0]).not.toHaveProperty('selectedOptionId')
+  },
+)
+
 it('uses the dedicated permission presenter without dropping persistent or ambiguous choices', async () => {
   const direct = vi.fn(async () => {
     throw delegated()

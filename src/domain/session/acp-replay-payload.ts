@@ -13,6 +13,17 @@ export const acpReplayPayloadSchema = z.object({
   committedPromptOrdinal: z.number(),
   committedActivitySeq: z.number(),
   activityAnchorMessageId: z.string().optional(),
+  imDelivery: z
+    .object({
+      scope: z.string().regex(/^[a-f0-9]{64}$/),
+      seq: z.number().int().positive(),
+      at: z.number().int().nonnegative(),
+    })
+    .optional(),
+  directTextDigest: z
+    .string()
+    .regex(/^[0-9a-f]{16}$/)
+    .optional(),
 })
 export type AcpReplayPayloadV1 = z.infer<typeof acpReplayPayloadSchema>
 

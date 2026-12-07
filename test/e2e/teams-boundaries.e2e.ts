@@ -65,6 +65,7 @@ async function setup(teams: boolean, native = false, mockLog?: string) {
     },
   })
   await host.ctx.settings.replace('dsh-acp-adapter', {
+    delegationInteraction: 'interactive',
     agents: { devin: profile('devin'), codex: profile('codex') },
   })
   await vi.waitFor(() => expect(host.ctx.llm.listProviders().some((item) => item.id === 'acp-devin')).toBe(true))
@@ -562,7 +563,7 @@ it('keeps one ACP Agent across multiple models, isolates approvals and prevents 
   }
 }, 120_000)
 
-it('shows ACP member settings for a mixed team only after a native lead gains a bound ACP child', async () => {
+it('offers team preferences at the native lead and adds member controls when an ACP child is bound', async () => {
   const { host, browser, page, send } = await setup(true, true)
   try {
     const ready = host.whenTurnSettled(30_000)
@@ -586,7 +587,7 @@ it('shows ACP member settings for a mixed team only after a native lead gains a 
     const catalog = await openNativeMembers(page)
     await catalog.getByRole('treeitem', { name: 'native-reviewer' }).first().waitFor()
     expect(await service.teamMembers(lead.id)).toEqual([])
-    expect(await catalog.locator('[data-acp-team-management]').count()).toBe(0)
+    await catalog.locator('[data-acp-team-management]').getByRole('button').waitFor()
 
     const acp = await spawn('acp-reviewer', 'acp-devin', 'mock-model-a')
     expect((await acp.result).stopReason).toBe('completed')

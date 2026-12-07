@@ -32,9 +32,13 @@ it('publishes a rehydratable form while keeping host-only Agent validation', asy
   const { default: z } = await import('@deepseek-ai/schemastery')
   const { Config } = await import('../../../src/host/composition/config.ts')
   const schema = new z(JSON.parse(JSON.stringify(Config.toJSON())))
+  delete schema.dict!.delegationInteraction!.meta.volatile
+  delete schema.dict!.followParentMode!.meta.volatile
   delete schema.dict!.agents!.meta.volatile
   delete schema.dict!.expandAgentSettings!.meta.volatile
   delete schema.dict!.legacyAcpPreset!.meta.volatile
+  delete schema.dict!.createAgentSessionTool!.meta.volatile
+  delete schema.dict!.handoffHistoryTool!.meta.volatile
   delete schema.dict!.aiApproval!.meta.volatile
   delete schema.dict!.reviewSelection!.meta.volatile
   delete schema.dict!.highRiskAction!.meta.volatile
@@ -43,9 +47,16 @@ it('publishes a rehydratable form while keeping host-only Agent validation', asy
   expect(schema({ ...value, searchableModelPicker: true })).toEqual({
     ...value,
     searchableModelPicker: true,
+    createAgentSessionTool: true,
+    handoffHistoryTool: true,
     aiApproval: false,
     devinReviewModel: 'swe-2-high',
   })
+  for (const key of ['createAgentSessionTool', 'handoffHistoryTool'] as const) {
+    expect(Config(value)[key]?.get()).toBe(true)
+    expect(Config({ ...value, [key]: false })[key]?.get()).toBe(false)
+    expect(() => Config({ ...value, [key]: 'false' })).toThrow('must be a boolean')
+  }
   expect(Config(value).agents.get()).toEqual(value.agents)
   expect(Config({ ...value, searchableModelPicker: true }).agents.get()).toEqual(value.agents)
   expect(() =>

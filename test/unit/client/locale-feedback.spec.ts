@@ -240,7 +240,10 @@ it.each(['save', 'delete'] as const)(
       setAiApproval: vi.fn(),
       defaultAgentPreset: vi.fn(),
       setLegacyAcpPreset: vi.fn(),
+      setDelegationInteraction: vi.fn(),
+      setFollowParentMode: vi.fn(),
       setExpandAgentSettings: vi.fn(),
+      setSessionTool: vi.fn(),
       setHighRiskAction: vi.fn(),
       selectReviewModel: vi.fn(),
     }

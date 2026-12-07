@@ -1,4 +1,6 @@
 /** Browser-safe profile contract and identity rules. */
+import type { NativeFileToolName } from './delegation.ts'
+import type { OpenCodeProjectTool } from './opencode-project-tools.ts'
 /**
  * Settings namespace storing the ACP agent list.
  * 当前设置区段与包名一致。旧 `dsh-acp` settings 由
@@ -52,6 +54,13 @@ export interface AcpStubAgentConfig {
   catalogId?: string
   /** Optional review model when AI approval is enabled. By default, use the confirmed session model. */
   openCodeReviewModel?: string
+  /** DSH tools explicitly allowed for the listed local OpenCode projects. */
+  openCodeProjectTools?: readonly OpenCodeProjectTool[]
+  /** Exact native mode ID requested for fresh delegated sessions of this profile. */
+  delegatedMode?: string
+  nativeFileTools?: readonly NativeFileToolName[]
+  /** Exact local workspace directories whose native file operations the user enabled. */
+  nativeFileWorkspaces?: readonly string[]
 }
 
 /** One ACP agent's stored configuration (the `dsh-acp-adapter` settings per-id value). */

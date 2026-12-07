@@ -12,7 +12,7 @@ import { modeIntentBindingKey } from '../../persistence/sidecar.ts'
 import type { AcpBindingData, AcpBindingLookup, AcpModeIntent, AcpRecoveryState } from '../../persistence/sidecar.ts'
 import type { AcpOptionsSnapshotRecord } from '../../persistence/options-snapshot.ts'
 import type { AcpRuntimeContextUsage, AcpSessionRuntime } from '../../runtime/session/session-runtime.ts'
-import { confirmsAgentOption } from './first-turn-options.ts'
+import { confirmsAgentOption, preselectionUnavailable } from './first-turn-options.ts'
 
 /** The control owner may inspect and configure an established runtime, never start a prompt. */
 interface SessionControlRuntime {
@@ -73,6 +73,39 @@ export class SessionControls<Runtime extends SessionControlRuntime> {
     private readonly profileId: string,
     private readonly access: SessionControlAccess<Runtime>,
   ) {}
+
+  /** Retain the identity of an explicit choice only while this owner and live ACP binding still confirm it. */
+  confirmedNativeMode(sessionId: string, runtime: Runtime, binding: AcpBindingData, ownMemberChoice: boolean) {
+    const choice = this.confirmedModes.get(sessionId)
+    if (
+      !choice ||
+      choice.needsRestore ||
+      binding.profileId !== this.profileId ||
+      binding.provider !== `acp-${this.profileId}` ||
+      choice.bindingKey !== modeIntentBindingKey(binding) ||
+      choice.agentSessionId !== binding.agentSessionId ||
+      this.access.runtime(sessionId) !== runtime ||
+      this.access.owner(runtime) !== choice.owner ||
+      this.access.sessionOwner(sessionId) !== choice.owner ||
+      !this.admitsOwner(choice.owner)
+    )
+      return undefined
+    const id = choice.kind === 'legacy' ? choice.id : choice.value
+    const offered = this.nativeModeChoice(sessionId, runtime, id)
+    if (
+      !offered?.current ||
+      (choice.kind === 'config' && (offered.write.kind !== 'config' || offered.write.id !== choice.id)) ||
+      (choice.kind === 'legacy' && offered.write.kind !== 'mode')
+    ) {
+      if (ownMemberChoice) throw preselectionUnavailable()
+      return undefined
+    }
+    return { id: offered.id, selection: choice }
+  }
+
+  nativeModeChoice(sessionId: string, runtime: Runtime, id: unknown) {
+    return teamModeChoices(this.liveAgentSessionSnapshot(sessionId, runtime)).find((candidate) => candidate.id === id)
+  }
 
   /** Narrow session-scoped control/read surface for the additive Agent dock. */
   async agentSessionSnapshot(sessionId: string): Promise<AgentSessionSnapshotView> {
@@ -173,9 +206,7 @@ export class SessionControls<Runtime extends SessionControlRuntime> {
       await this.access.storage?.clearModeIntent(sessionId, intent)
       return
     }
-    const choice = teamModeChoices(this.liveAgentSessionSnapshot(sessionId, runtime)).find(
-      (choice) => choice.id === intent.modeId,
-    )
+    const choice = this.nativeModeChoice(sessionId, runtime, intent.modeId)
     if (choice === undefined)
       throw LlmError.fromFailure({
         message: 'The saved member mode is no longer supported; choose another mode before continuing',

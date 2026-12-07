@@ -546,11 +546,26 @@ describe('createAcpSidecar 基本读写（v2 envelope 契约）', () => {
       acpSessionId: BINDING_A.agentSessionId,
       generation: BINDING_A.generation,
       disconnectedDispatchKey: previous.key,
+      imDisconnect: { scope: 'a'.repeat(64), seq: 5, at: TIME_BASE },
       updatedAt: TIME_BASE,
     }
     await store.beginDispatch(previous)
     await store.writeRecoveryState(recovery)
     const next = { ...previous, key: 'next' }
+    const editedLaunch = { ...BINDING_A.launchFingerprint, args: ['--verbose'] }
+    await expect(
+      store.commitVerifiedLaunch(id, BINDING_A, editedLaunch, undefined, 'resumed', 'wrong-key'),
+    ).rejects.toThrow()
+    const migrated = await store.commitVerifiedLaunch(id, BINDING_A, editedLaunch, undefined, 'resumed', previous.key)
+    expect(migrated.bindingEpoch).toBe(BINDING_A.bindingEpoch + 1)
+    expect(await store.readDispatch(id, previous.key)).toEqual(previous)
+    expect(await store.readRecoveryState(id)).toEqual(recovery)
+    expect(await store.list(id)).toContainEqual(
+      expect.objectContaining({
+        kind: 'replay-assessment',
+        data: expect.objectContaining({ method: 'resumed', status: 'not-compared' }),
+      }),
+    )
     await expect(store.beginDispatch(next, 'outdated')).rejects.toThrow('ACP_RECOVERY_REQUIRED')
     await expect(store.beginDispatch(previous, previous.key)).rejects.toThrow('ACP_RECOVERY_REQUIRED')
     expect(await store.readRecoveryState(id)).toEqual(recovery)
@@ -564,6 +579,30 @@ describe('createAcpSidecar 基本读写（v2 envelope 契约）', () => {
     expect(await store.readRecoveryState(id)).toMatchObject({ kind: 'healthy', generation: BINDING_A.generation })
     expect(await store.readDispatch(id, previous.key)).toBeUndefined()
     expect(await store.readDispatch(id, next.key)).toMatchObject({ state: 'dispatch-uncertain' })
+
+    // If the verified continuation loses its lease before the wire, the interrupted
+    // turn stays unknown. Its exact receipt and cutoff must survive a sidecar restart.
+    await store.dispose()
+    store = createAcpSidecar({ root, now: () => TIME_BASE + 1 })
+    await store.clearDispatch(id, next.key)
+    expect(await store.readDispatch(id, next.key)).toBeUndefined()
+    expect(await store.readDispatch(id, previous.key)).toEqual(previous)
+    expect(await store.readRecoveryState(id)).toEqual({ ...recovery, kind: 'reconnect-required', cause: 'load-failed' })
+    await store.beginDispatch(next, previous.key)
+    await store.settleDispatch(id, next.key)
+    await store.clearDispatch(id, next.key)
+    expect(await store.readDispatch(id, previous.key)).toBeUndefined()
+  })
+
+  it('persists profile reinstallation identity across registry refreshes and host restarts', async () => {
+    expect(store.syncProfileInstances(['a', 'b']).size).toBe(0)
+    store.syncProfileInstances(['b'])
+    await store.dispose()
+    store = createAcpSidecar({ root })
+    const instances = store.syncProfileInstances(['a', 'b'])
+    expect(instances.get('a')).toMatch(/^[\da-f-]{36}$/)
+    expect(instances.has('b')).toBe(false)
+    expect(store.syncProfileInstances(['a', 'b'])).toEqual(instances)
   })
 
   it('atomically writes explicit healthy recovery with dispatch clearing and rolls both back on delete failure', async () => {
@@ -610,6 +649,27 @@ describe('createAcpSidecar 基本读写（v2 envelope 契约）', () => {
     await expect(store.readDispatch(recovering, 'uncertain')).resolves.toMatchObject({ state: 'dispatch-uncertain' })
     await expect(store.readRecoveryState(other)).resolves.toMatchObject({ kind: 'outcome-unknown' })
     await expect(store.readDispatch(other, 'uncertain')).resolves.toMatchObject({ state: 'dispatch-uncertain' })
+  })
+
+  it('leaves the later dispatch and recovery state untouched when a manual reconnect finishes late', async () => {
+    const id = SessionId('late-original-reconnect')
+    await store.append(id, { kind: 'binding', data: BINDING_A })
+    const prior = await store.readRecoveryState(id)
+    const guard = await store.readUncertainDispatchKey(id)
+    await store.beginDispatch({
+      key: 'now-running',
+      dshSessionId: id,
+      provider: BINDING_A.provider,
+      model: 'm',
+      state: 'dispatch-uncertain',
+      createdAt: TIME_BASE,
+    })
+    await expect(store.commitOriginalReconnect(id, BINDING_A, prior, guard, 'loaded')).rejects.toThrow(
+      'dispatch changed',
+    )
+    expect(await store.readRecoveryState(id)).toEqual(prior)
+    expect(await store.readUncertainDispatchKey(id)).toBe('now-running')
+    expect((await store.list(id)).some((record) => record.kind === 'replay-assessment')).toBe(false)
   })
 
   it('keeps at most one settled dispatch row per DSH session', async () => {
@@ -2143,10 +2203,12 @@ describe('bound managed model selection', () => {
     const id = SessionId('managed-blank')
     const intent = { bindingKey: 'old', optionId: 'model', target: 'b', confirmed: true }
     await store.changeManagedModelIntent(id, intent)
-    await store.writeRecoveryState(
-      { dshSessionId: id, kind: 'healthy', lastUserAction: 'retry-original', updatedAt: TIME_BASE },
-      { clearDispatch: true },
-    )
+    expect(() =>
+      store.writeRecoveryState(
+        { dshSessionId: id, kind: 'healthy', lastUserAction: 'retry-original', updatedAt: TIME_BASE },
+        { clearDispatch: true },
+      ),
+    ).toThrow('explicit blank rebind')
     expect(await store.readManagedModelIntent(id)).toMatchObject(intent)
     await store.writeRecoveryState(
       { dshSessionId: id, kind: 'healthy', lastUserAction: 'rebind-blank', updatedAt: TIME_BASE },

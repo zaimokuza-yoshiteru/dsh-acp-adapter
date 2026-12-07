@@ -1,4 +1,5 @@
 import { symbols, type Context } from '@deepseek-ai/cordis'
+import { registerNonFileGuard } from '../tools/native-file-routing.ts'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
@@ -6,6 +7,8 @@ import type {} from '@deepseek-ai/dsh-fs'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import type {} from './session-facts.ts'
+import { acpForkMessage } from '../../contract/fork-messages.ts'
+import { hostLocale } from './host-locale.ts'
 import { acpAgentIdFromRoute } from '../../domain/session/agent-config.ts'
 
 /** Guard Git effects early and use native directory admission for every direct caller. */
@@ -14,6 +17,7 @@ export function installWorkingDirectoryGuard(
   adapterFor: (profileId: string) =>
     | {
         workingDirectoryChangeDenial(sessionId: string, owner: object): string | undefined
+        canReturnToBoundDirectory(sessionId: string, owner: object, target: string): Promise<boolean>
       }
     | undefined,
   isForeignProvider: (provider: string) => boolean,
@@ -40,21 +44,18 @@ export function installWorkingDirectoryGuard(
     const adapter = adapterFor(profileId)
     if (adapter === undefined)
       return new HarnessError(
-        'ACP_WORKING_DIRECTORY_UNAVAILABLE: The ACP route is unavailable; the working directory was not changed.',
+        `ACP_WORKING_DIRECTORY_UNAVAILABLE: ${acpForkMessage(hostLocale(ctx), 'directoryRouteUnavailable')}`,
         'ACP_WORKING_DIRECTORY_UNAVAILABLE',
       )
     const denial = adapter.workingDirectoryChangeDenial(agent.id, agent.session)
     if (denial !== undefined) return new HarnessError(denial, 'ACP_WORKING_DIRECTORY_UNSUPPORTED')
     // A settled Session has no active ACP stream to own the existing fork handoff.
     if (requireRunning && agent.status !== 'running')
-      return new HarnessError(
-        'This ACP conversation cannot change its working directory while idle. Open a separate session in the target directory.',
-        'ACP_WORKING_DIRECTORY_UNSUPPORTED',
-      )
+      return new HarnessError(acpForkMessage(hostLocale(ctx), 'directoryIdle'), 'ACP_WORKING_DIRECTORY_UNSUPPORTED')
     return undefined
   }
   ctx.inject(['tools'], (child) =>
-    child.tools.guard((exec) => {
+    registerNonFileGuard(child, (exec) => {
       if (exec.agent === undefined) return
       if (exec.name !== 'enter_worktree' && exec.name !== 'exit_worktree') return
       const denial = denialFor(exec.agent, true)
@@ -86,9 +87,17 @@ export function installWorkingDirectoryGuard(
           (registry !== undefined && registered !== agent && !unpublished)
         )
           throw new HarnessError(
-            'The ACP session owner changed; the working directory was not changed.',
+            acpForkMessage(hostLocale(child), 'directoryOwnerChanged'),
             'ACP_WORKING_DIRECTORY_UNAVAILABLE',
           )
+      }
+      const stateUnavailable = (cause: unknown) => {
+        assertOwner(true)
+        return new HarnessError(
+          acpForkMessage(hostLocale(child), 'directoryStateUnavailable'),
+          'ACP_WORKING_DIRECTORY_UNAVAILABLE',
+          { cause },
+        )
       }
       const current = child.workingDirectory.get(agent.session)
       const original = agent.session.header.cwd ?? child.workingDirectory.defaultDirectory
@@ -115,18 +124,25 @@ export function installWorkingDirectoryGuard(
         try {
           binding = await readBinding(agent.id)
         } catch (cause) {
-          throw new HarnessError(
-            'The ACP conversation state could not be checked; the working directory was not changed.',
-            'ACP_WORKING_DIRECTORY_UNAVAILABLE',
-            { cause },
-          )
+          throw stateUnavailable(cause)
         }
         assertOwner(true)
         if (binding === undefined && beforeOwnRequest(agent)) return next()
       }
       assertOwner()
       const denial = denialFor(agent, true)
-      if (denial !== undefined) throw denial
+      if (denial !== undefined) {
+        const adapter = adapterFor(profileId)
+        if (!adapter || agent.status !== 'idle') throw denial
+        let canReturn: boolean
+        try {
+          canReturn = await adapter.canReturnToBoundDirectory(agent.id, agent.session, child.fs.processPath(target))
+        } catch (cause) {
+          throw stateUnavailable(cause)
+        }
+        assertOwner()
+        if (!canReturn || adapterFor(profileId) !== adapter || agent.status !== 'idle') throw denial
+      }
       return next()
     })
   })

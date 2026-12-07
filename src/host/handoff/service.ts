@@ -67,6 +67,7 @@ export class AcpHandoffs extends Service {
     ctx: Context,
     private readonly store: Pick<AcpSidecar, 'readHandoff' | 'writeHandoff'>,
     private readonly profileIdentity: (provider: string) => string | null,
+    private readonly historyEnabled: () => boolean = () => true,
   ) {
     super(ctx, 'acpHandoffs')
     // A picker in another window can change the route after the user clicks Send.
@@ -77,24 +78,30 @@ export class AcpHandoffs extends Service {
         const decision = await next()
         if (decision.kind !== 'enter' || !decision.messages.some((m) => m.source.kind === 'acp-handoff'))
           return decision
-        const messages = decision.messages.filter((m) => {
-          if (m.source.kind !== 'acp-handoff') return true
+        const messages = decision.messages.flatMap<(typeof decision.messages)[number]>((m) => {
+          if (m.source.kind !== 'acp-handoff') return [m]
           const record = this.store.readHandoff(agent.id, m.source.operationId)
-          if (!record || record.automatic || this.closed || !this.sameProfiles(record)) return false
+          if (!record || record.automatic || this.closed || !this.sameProfiles(record)) return []
           if (
             m.source.launchScope &&
             !sameTransferLocation(transferLocation(ctx, agent.session, 'execution'), m.source.launchScope)
           )
-            return false
-          return m.source.part === 'summary'
-            ? record.phase === 'summarizing' &&
+            return []
+          const matches =
+            m.source.part === 'summary'
+              ? record.phase === 'summarizing' &&
                 record.sourceSessionId === agent.id &&
                 record.sourceProvider === modelSelection.provider &&
                 record.sourceModel === modelSelection.model
-            : record.phase === 'queued' &&
+              : record.phase === 'queued' &&
                 record.destinationSessionId === agent.id &&
                 record.target.provider === modelSelection.provider &&
                 record.target.model === modelSelection.model
+          if (!matches) return []
+          // Settings may have changed since delivery was queued. Leave the committed transcript intact.
+          if (m.source.part === 'delivery' && record.allowHistory && !this.historyEnabled())
+            return [{ ...m, content: [{ type: 'text', text: deliveryPrompt({ ...record, allowHistory: false }) }] }]
+          return [m]
         })
         return messages.length ? { ...decision, messages } : { kind: 'reject' }
       },
@@ -189,11 +196,12 @@ export class AcpHandoffs extends Service {
         }
         if (command.kind === 'save' || command.kind === 'send') {
           if (current.phase !== 'draft') return current
+          const allowHistory = this.historyEnabled() && command.allowHistory
           if (current.revision !== command.revision) {
             if (
               command.kind === 'save' &&
               current.document === command.document &&
-              current.allowHistory === command.allowHistory &&
+              current.allowHistory === allowHistory &&
               current.instruction === command.instruction
             )
               return current
@@ -203,7 +211,7 @@ export class AcpHandoffs extends Service {
             ...current,
             document: command.document,
             instruction: command.instruction,
-            allowHistory: command.allowHistory,
+            allowHistory,
           }
           return command.kind === 'save' ? this.store.writeHandoff(edited) : this.send(edited, allowed, principal)
         }
@@ -216,7 +224,8 @@ export class AcpHandoffs extends Service {
       authorize(record.sourceSessionId)
       // An edited draft can contain private input from the destination even after it disappears.
       if (record.destinationSessionId) authorize(record.destinationSessionId)
-      return view(record)
+      const result = view(record)
+      return this.historyEnabled() ? result : { ...result, allowHistory: false, historyToolDisabled: true }
     } finally {
       if (this.requests.get(key) === operation) this.requests.delete(key)
     }
@@ -288,7 +297,7 @@ export class AcpHandoffs extends Service {
         document: '',
         instruction: '',
         locale: command.locale,
-        allowHistory: true,
+        allowHistory: this.historyEnabled(),
         revision: 0,
       })
       agent.followup(
@@ -476,6 +485,7 @@ export class AcpHandoffs extends Service {
         observed.events.some((e) => e.type === 'turn/start')
       )
         throw changedSession()
+      if (!this.historyEnabled()) record = { ...record, allowHistory: false }
       const delivery = deliveryPrompt(record)
       if (inputBudget !== undefined && Buffer.byteLength(delivery) > inputBudget) {
         // Send can beat the editor's debounced save. Keep the exact edits durable for retry.
@@ -516,7 +526,7 @@ export class AcpHandoffs extends Service {
 
   /** Verify delivery even when a restored destination currently uses another provider. */
   async historyCandidateFor(destinationId: string) {
-    if (this.closed) return undefined
+    if (this.closed || !this.historyEnabled()) return undefined
     const record = this.store.readHandoff(destinationId, undefined, true)
     if (
       !record?.allowHistory ||
@@ -545,7 +555,8 @@ export class AcpHandoffs extends Service {
       // The delivery receipt is durable. Check everything that can change before
       // reusing it, including a revised/withdrawn grant and a replaced Agent CLI.
       isCurrent: () => {
-        if (this.closed || this.ctx.get('agents', false)?.get(agent.id) !== agent) return false
+        if (this.closed || !this.historyEnabled() || this.ctx.get('agents', false)?.get(agent.id) !== agent)
+          return false
         const current = this.store.readHandoff(destinationId, undefined, true)
         return (
           current?.id === id &&

@@ -1,8 +1,6 @@
 /**
- * launch fingerprint 的组装真源（resume 预检②的 blocking 指纹）。
- * 由 profile adapter 在每次会话建立/续接时计算一次，写入 binding
- * 并与既有 binding 做 canonical 哈希预检；只忽略已移除的目录版本参考字段，
- * 其他启动身份变化仍以 'profile-changed' 阻断。
+ * The complete fingerprint identifies a launch for process reuse and authority.
+ * Ordinary session continuation compares the destination separately.
  *
  * 分量清单（全部 secret-free）：
  * - `command`/`args`/`envKeys`： 既有分量（profile config 原文 + 排序键名）。
@@ -23,17 +21,22 @@
 /// <reference types="node" />
 
 import { createHash } from 'node:crypto'
+import { basename } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { effectiveRuntimeOf, type AcpStubAgentConfig } from './agent-config.ts'
 import { executableOverrideEnvFor } from '../../agents/compatibility.ts'
 import { ACP_NATIVE_XDG_ENV_KEYS } from '../policy/sandbox.ts'
 import { acpCanonicalHash16, type AcpLaunchFingerprint } from '../../persistence/sidecar.ts'
+
+/** Local registration metadata. Never accepted from the editable profile or sent over ACP. */
+export const ACP_PROFILE_INSTANCE = Symbol('ACP profile installation')
 
 /** {@link acpLaunchFingerprint} 的输入。 */
 export interface AcpLaunchFingerprintInput {
   /** 注册表 profile id（路由 `acp-<id>` 的 `<id>` 部分）。 */
   readonly profileId: string
   /** 该 profile 的当前配置。 */
-  readonly config: AcpStubAgentConfig
+  readonly config: AcpStubAgentConfig & { readonly [ACP_PROFILE_INSTANCE]?: string }
   /** Stable parent environment; profile overrides are applied before hashing. Defaults to process.env. */
   readonly env?: Record<string, string | undefined>
 }
@@ -119,6 +122,9 @@ export function acpLaunchFingerprint(input: AcpLaunchFingerprintInput): AcpLaunc
       .sort(([left], [right]) => left.localeCompare(right))
       .map(([key, value]) => ({ key, hash16: createHash('sha256').update(value).digest('hex').slice(0, 16) })),
     profileId: input.profileId,
+    ...(input.config[ACP_PROFILE_INSTANCE] && {
+      profileInstance: input.config[ACP_PROFILE_INSTANCE],
+    }),
     // Preserve the persisted field name and values for existing bindings.
     descriptorId: runtime ?? null,
     // descriptor 钉版已随 versionPolicy 移除：上游版本参考移交 registry 快照
@@ -145,4 +151,48 @@ export function acpLaunchFingerprintsCompatible(saved: AcpLaunchFingerprint, cur
     mcpFingerprint: null,
   })
   return acpCanonicalHash16(normalize(saved)) === acpCanonicalHash16(normalize(current))
+}
+
+// Only routing, credential and state selectors affect where an old native ID is sent.
+// Unknown local wrappers are trusted to honor the configured profile, like its first launch.
+const targetEnvironment =
+  /(?:^|_)(?:ACCOUNT(?:_ID)?|TENANT(?:_ID)?|ORG(?:ANIZATION)?(?:_ID)?|PROJECT(?:_ID)?|PROFILE|REGION|ENDPOINT(?:_URL)?|API_(?:BASE|URL)|BASE_URL|HOST|SERVER(?:_URL)?|PROXY|CONFIG(?:_CONTENT|_DIR|_FILE|_PATH)?|HOME|DATA_DIR|STATE_DIR|TOKEN|SECRET|PASSWORD|CREDENTIALS?(?:_FILE)?|API_KEY|ACCESS_KEY_ID|PRIVATE_KEY)$/i
+const targetOption =
+  /^--(?:account|tenant|org(?:anization)?|project|profile|region|endpoint|(?:base|api|server)-url|api-base|host|server|config(?:-dir)?|data-dir|state-dir|home|cwd|workspace|api-key|token)(?:=|$)/i
+
+function launchDestination(launch: AcpLaunchFingerprint) {
+  const command = basename(launch.command.replaceAll('\\', '/'))
+    .replace(/\.(?:exe|cmd)$/i, '')
+    .toLowerCase()
+  const selectors: string[] = []
+  for (let i = 0; i < launch.args.length; i++) {
+    const arg = launch.args[i]!
+    if (!targetOption.test(arg)) continue
+    const equals = arg.indexOf('=')
+    if (equals >= 0) selectors.push(arg.slice(0, equals), arg.slice(equals + 1))
+    else selectors.push(arg, launch.args[++i] ?? '')
+  }
+  // The positional arguments of an execution transport can name a different host/container.
+  const transport = ['ssh', 'docker', 'podman', 'kubectl', 'wsl'].includes(command)
+  return {
+    profile: launch.profileId,
+    instance: launch.profileInstance,
+    runtime: launch.descriptorId,
+    state: launch.nativeStateEnv,
+    refs: launch.envRefs,
+    env: launch.explicitEnv?.filter(({ key }) => targetEnvironment.test(key)),
+    selectors,
+    transport: transport ? [command, ...launch.args] : null,
+  }
+}
+
+/** Ordinary session restore only. Reviewer consent, handoffs and tasks retain the complete identity. */
+export function acpSessionLaunchCanContinue(saved: AcpLaunchFingerprint, current: AcpLaunchFingerprint): boolean {
+  return Boolean(
+    saved.profileId &&
+    saved.descriptorId !== undefined &&
+    saved.nativeStateEnv?.length &&
+    saved.explicitEnv &&
+    isDeepStrictEqual(launchDestination(saved), launchDestination(current)),
+  )
 }

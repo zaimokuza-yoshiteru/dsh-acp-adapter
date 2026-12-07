@@ -1,0 +1,259 @@
+import { createHash } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
+import { symbols, type Context } from '@deepseek-ai/cordis'
+import type { UserMessage } from '@deepseek-ai/dsh-llm'
+import type { AcpImDisconnect } from '../../persistence/sidecar.ts'
+
+// Only the installed default IM dispatcher owns this key and the delivery-ID convention below.
+// The experimental bundle stays optional. Read its live service on each check, including after restore.
+interface StoredMessage {
+  key: string
+  seq: number
+  chat: { key: string; source: string; bot: string; ref: { id: string } }
+  thread?: { id: string }
+  via: string
+  addressed: boolean
+  sender: { self: boolean; id: string }
+}
+
+interface ImSource {
+  id: string
+  bot: string
+  chats?: readonly string[]
+  users?: readonly string[]
+  writable: boolean
+}
+
+interface ImService {
+  config: { sources: readonly ImSource[] }
+  dispatcher?: object
+  sessions: {
+    get(id: string):
+      | {
+          key: string
+          sessionId: string
+          owner: string
+          generation: number
+          bindings: { chat: string; thread?: string; writable: boolean }[]
+        }
+      | undefined
+    trigger(id: string): StoredMessage | undefined
+    deliveredTo(key: string, delivery: string): string | undefined
+  }
+  history: { get(key: string): StoredMessage | undefined; latest(chat: string): StoredMessage | undefined }
+  store: {
+    state(
+      key: string,
+    ): { dispatch: string; outcome?: { kind: string; by?: string; sessions?: readonly string[] } } | undefined
+  }
+  chat(key: string): StoredMessage['chat'] | undefined
+}
+
+function digest(value: string): string {
+  return createHash('sha256').update(value).digest('hex')
+}
+
+export function isImInput(message: UserMessage): boolean {
+  return String(message.source.kind) === 'im'
+}
+
+function imInput(messages: readonly UserMessage[]): UserMessage | undefined {
+  const inputs = messages.filter(
+    ({ source }) => !['skill-catalog', 'runtime-context', 'agent-instructions'].includes(source.kind),
+  )
+  const [input] = inputs
+  return inputs.length === 1 && input && isImInput(input) && 'form' in input.source && input.source.form === 'relay'
+    ? input
+    : undefined
+}
+
+/** Capture the original trigger as a lookup hint before another chat can replace it. */
+export function imInputKey(
+  ctx: Context | undefined,
+  sessionId: string,
+  messages: readonly UserMessage[],
+): string | undefined {
+  const input = imInput(messages)
+  if (!input) return
+  try {
+    const im: ImService | undefined = ctx?.get('im', false)
+    const key = im?.sessions.trigger(sessionId)?.key
+    if (key && input.id === 'im-' + digest(sessionId + '|' + key).slice(0, 32)) return key
+  } catch {
+    // An optional service can be removed or restarted during a turn.
+  }
+}
+
+function admittedDelivery(ctx: Context, sessionId: string, key: string) {
+  const im: ImService | undefined = ctx.get('im', false)
+  const session = im?.sessions.get(sessionId)
+  const msg = im?.history.get(key)
+  const binding =
+    msg &&
+    session?.bindings.find((b) => b.chat === msg.chat.key && (b.thread === undefined || b.thread === msg.thread?.id))
+  // The stored chat survives settings changes. Alpha.3's intake admits by the first
+  // matching bot, chat and sender rule. Recheck today's settings before resuming.
+  const allows = (list: readonly string[] | undefined, id: string) =>
+    list === undefined || list.length === 0 || list.includes(id)
+  const source =
+    msg &&
+    im?.config.sources.find(
+      (rule) =>
+        (rule.bot === '*' || rule.bot === msg.chat.bot) &&
+        allows(rule.chats, msg.chat.ref.id) &&
+        allows(rule.users, msg.sender.id),
+    )
+  const routed = im?.store.state(key)
+  // Another IM strategy can call sessions.deliver with the same canonical ID.
+  // Only the completed platform waterfall attests who handled that message.
+  if (
+    !im ||
+    !im.dispatcher ||
+    session?.sessionId !== sessionId ||
+    session.key !== 'im:dispatcher' ||
+    session.owner !== 'dispatcher' ||
+    routed?.dispatch !== 'done' ||
+    routed.outcome?.kind !== 'handled' ||
+    routed.outcome.by !== 'dispatcher' ||
+    routed.outcome.sessions?.length !== 1 ||
+    routed.outcome.sessions[0] !== sessionId ||
+    !msg ||
+    msg.key !== key ||
+    msg.via !== 'platform' ||
+    msg.sender.self !== false ||
+    msg.addressed !== true ||
+    !Number.isSafeInteger(msg.seq) ||
+    msg.seq < 1 ||
+    !Number.isSafeInteger(session.generation) ||
+    !msg.chat.source ||
+    im.chat(msg.chat.key)?.source !== msg.chat.source ||
+    !binding ||
+    !source ||
+    source.id !== msg.chat.source ||
+    source.writable !== binding.writable ||
+    im.sessions.deliveredTo(session.key, key) !== sessionId
+  )
+    return
+  const scope = digest(
+    JSON.stringify([
+      sessionId,
+      session.generation,
+      msg.chat.key,
+      msg.chat.source,
+      msg.thread?.id ?? null,
+      binding.thread ?? null,
+      binding.writable,
+    ]),
+  )
+  return { im, msg, scope, owner: Reflect.get(im, symbols.original) ?? im }
+}
+
+export function captureImDisconnect(
+  ctx: Context | undefined,
+  sessionId: string,
+  key: string | undefined,
+): AcpImDisconnect | undefined {
+  if (!ctx || !key) return
+  try {
+    const delivery = admittedDelivery(ctx, sessionId, key)
+    if (!delivery) return
+    const latest = delivery.im.history.latest(delivery.msg.chat.key)
+    if (
+      latest &&
+      latest.chat.key === delivery.msg.chat.key &&
+      Number.isSafeInteger(latest.seq) &&
+      latest.seq >= delivery.msg.seq
+    )
+      return { scope: delivery.scope, seq: latest.seq, at: Date.now() }
+  } catch {
+    // Missing receipt, unavailable store or stale generation leaves the normal recovery guard in place.
+  }
+}
+
+/** Read the durable intake receipt and native inbox once, only for recovery. The returned
+ * check revalidates the exact receipt, live binding and trigger immediately before dispatch. */
+export async function proveImContinuation(
+  ctx: Context | undefined,
+  sessionId: string,
+  messages: readonly UserMessage[],
+  fence: AcpImDisconnect,
+  signal?: AbortSignal,
+): Promise<((current: AcpImDisconnect) => boolean) | undefined> {
+  if (!ctx) return
+  try {
+    const key = imInputKey(ctx, sessionId, messages)
+    if (!key) return
+    const delivery = admittedDelivery(ctx, sessionId, key)
+    if (!delivery || delivery.scope !== fence.scope || delivery.msg.seq <= fence.seq) return
+
+    // IM assigns seq after asynchronous media reads. A pre-disconnect frame can therefore
+    // have a newer seq. Only intake's own receivedAt establishes arrival order.
+    const receipts = () => ctx.get('storageDomain', false)?.get('im_messages')?.table('events')
+    const events = receipts()
+    if (!events) return
+    let receiptKey: string | undefined
+    for (const [id, receipt] of events.entries()) {
+      if (!receipt || typeof receipt !== 'object' || !('message' in receipt) || receipt.message !== key) continue
+      if (!newReceipt(receipt, key, fence.at)) return
+      receiptKey ??= id // Platform event IDs need not equal their message IDs.
+    }
+    if (receiptKey === undefined) return
+
+    // A second insertion with a real delivery ID must not authorize edited or replayed input.
+    const input = imInput(messages)!
+    const query = ctx.get('sessionQuery', false)
+    if (!query) return
+    using observation = await query.observeSession(sessionId as never, {
+      projectionMode: 'none',
+      ...(signal && { signal }),
+    })
+    let insertions = 0
+    let consumptions = 0
+    for (const event of observation.events) {
+      if (event.type === 'agent/inbox/spliced') {
+        for (const item of event.data.inserted) {
+          if (item.id !== input.id) continue
+          if (!isDeepStrictEqual(item.source, input.source) || !isDeepStrictEqual(item.content, input.content)) return
+          insertions++
+        }
+      } else if (event.type === 'user/message' && event.data.id === input.id) {
+        consumptions++
+      }
+    }
+    if (insertions !== 1 || consumptions !== 1) return
+    return (current) => {
+      try {
+        const liveKey = imInputKey(ctx, sessionId, messages)
+        const live = liveKey === key && admittedDelivery(ctx, sessionId, key)
+        return (
+          !!live &&
+          live.owner === delivery.owner &&
+          live.scope === current.scope &&
+          current.scope === fence.scope &&
+          current.seq === fence.seq &&
+          current.at === fence.at &&
+          live.msg.seq === delivery.msg.seq &&
+          newReceipt(receipts()?.get(receiptKey), key, current.at)
+        )
+      } catch {
+        return false
+      }
+    }
+  } catch (error) {
+    if (signal?.aborted) throw signal.reason ?? error
+    return
+  }
+}
+
+function newReceipt(receipt: unknown, key: string, after: number): boolean {
+  return (
+    !!receipt &&
+    typeof receipt === 'object' &&
+    'message' in receipt &&
+    receipt.message === key &&
+    'receivedAt' in receipt &&
+    typeof receipt.receivedAt === 'number' &&
+    Number.isSafeInteger(receipt.receivedAt) &&
+    receipt.receivedAt > after
+  )
+}

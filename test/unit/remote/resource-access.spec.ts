@@ -40,6 +40,8 @@ afterEach(async () => {
 
 const actions: readonly RemoteAccessAction[] = [
   'dshAcp/teamMembers',
+  'dshAcp/teamInteraction',
+  'dshAcp/setTeamInteraction',
   'dshAcp/approvalChildren',
   'dshAcp/createdAgentSessions',
   'dshAcp/teamMemberModels',
@@ -52,6 +54,7 @@ const actions: readonly RemoteAccessAction[] = [
   'dshAcp/backendOf',
   'dshAcp/registerNativeFork',
   'dshAcp/nativeForkScope',
+  'dshAcp/nativeForkUnsupported',
   'dshAcp/retryModelSwitchInput',
 ]
 
@@ -96,6 +99,7 @@ async function fixture(
     authorize('destination')
     return null
   })
+  const nativeForkUnsupported = vi.fn(async () => true)
   const nativeForkScope = vi.fn(() => '11111111-1111-4111-8111-111111111111')
   const approvalChildren = vi.fn(async (): Promise<readonly AcpApprovalChildView[]> => [
     {
@@ -124,6 +128,7 @@ async function fixture(
     retryModelSwitchInput,
     handoff,
     nativeForkScope,
+    nativeForkUnsupported,
     ...(options.agentSessionControl && { agentSessionControl: options.agentSessionControl }),
     checkExecutable: async () => true,
     queryVersion: async () => null,
@@ -174,10 +179,36 @@ async function fixture(
     handoff,
     nativeFork,
     nativeForkScope,
+    nativeForkUnsupported,
   }
 }
 
 describe('ACP resources through the published Gateway and Peer', () => {
+  it('scopes the team interaction preference to the root and its write action before any member exists', async () => {
+    const view = { interaction: null, defaultInteraction: 'members' as const, availableBeforeMembers: true }
+    const readInteraction = vi.fn(() => view)
+    const setInteraction = vi.fn(async () => ({ ...view, interaction: 'interactive' as const }))
+    const h = await fixture({ management: () => ({ members: async () => [], readInteraction, setInteraction }) })
+    h.hold(['lead'], false, ['dshAcp/teamInteraction'])
+    await expect(h.call(h.restricted, 'teamInteraction', { lead: 'lead' })).resolves.toEqual(view)
+    await expect(h.call(h.restricted, 'teamInteraction', { lead: 'other' })).rejects.toMatchObject({
+      code: 'remote-access/denied',
+    })
+    const change = { lead: 'lead', interaction: 'interactive' }
+    await expect(h.call(h.restricted, 'setTeamInteraction', change)).rejects.toMatchObject({
+      code: 'remote-access/denied',
+    })
+    expect(setInteraction).not.toHaveBeenCalled()
+    h.hold(['lead'])
+    await expect(h.call(h.restricted, 'setTeamInteraction', change)).resolves.toMatchObject({
+      interaction: change.interaction,
+    })
+    await expect(
+      h.call(h.restricted, 'setTeamInteraction', { lead: 'other', interaction: null }),
+    ).rejects.toMatchObject({ code: 'remote-access/denied' })
+    await expect(h.call(h.restricted, 'setTeamInteraction', { lead: 'lead', interaction: 'all' })).rejects.toBeDefined()
+    expect(setInteraction).toHaveBeenCalledExactlyOnceWith('lead', 'interactive')
+  })
   it('keeps local account information behind global Host settings management', async () => {
     const h = await fixture()
     const args = { agentId: 'devin' }
@@ -456,6 +487,27 @@ describe('ACP resources through the published Gateway and Peer', () => {
       code: 'dsh-acp/native-fork-scope-unavailable',
       details: { sessionId: 'source' },
     })
+  })
+
+  it('consults live fork evidence only for an authorized native fork and rechecks a withdrawn grant', async () => {
+    const h = await fixture()
+    const args = { sessionId: 'source', atSeq: 8, scope: '11111111-1111-4111-8111-111111111111' }
+    const check = () => h.call(h.restricted, 'nativeForkUnsupported', args)
+    h.hold(['another-session'], false, [...actions, 'session/fork'])
+    await expect(check()).rejects.toMatchObject({ code: 'remote-access/denied' })
+    h.hold(['source'])
+    await expect(check()).rejects.toMatchObject({ code: 'dsh-acp/user-rejected' })
+    expect(h.nativeForkUnsupported).not.toHaveBeenCalled()
+    h.hold(['source'], false, [...actions, 'session/fork'])
+    await expect(check()).resolves.toBe(true)
+    h.nativeForkUnsupported.mockImplementationOnce(async () => {
+      h.hold(['source'])
+      return true
+    })
+    await expect(check()).rejects.toMatchObject({ code: 'dsh-acp/user-rejected' })
+    h.hold(['source'], false, [...actions, 'session/fork'])
+    h.nativeForkScope.mockReturnValue('22222222-2222-4222-8222-222222222222')
+    await expect(check()).rejects.toMatchObject({ code: 'dsh-acp/native-fork-scope-unavailable' })
   })
 
   it('preserves typed fork refusal details through the real Gateway', async () => {

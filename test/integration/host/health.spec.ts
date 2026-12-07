@@ -654,6 +654,7 @@ describe('AcpRemoteService current public surface', () => {
       'handoff',
       'health',
       'nativeForkScope',
+      'nativeForkUnsupported',
       'ownedProviderRoutes',
       'projectedSubagentIds',
       'rebindRecoveryBlank',
@@ -665,8 +666,10 @@ describe('AcpRemoteService current public surface', () => {
       'retryOriginal',
       'selectBlankSessionModel',
       'setAgentSessionOption',
+      'setTeamInteraction',
       'setTeamMemberMode',
       'setTeamMemberModel',
+      'teamInteraction',
       'teamMemberModels',
       'teamMembers',
     ])

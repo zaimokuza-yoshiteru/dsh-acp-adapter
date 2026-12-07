@@ -45,6 +45,8 @@ import { matchesDiagnosticView } from '../contract/diagnostics.ts'
 import type {
   AcpApprovalChildView,
   AcpTeamMemberView,
+  AcpTeamInteractionView,
+  DelegationInteraction,
   AcpTeamMemberModelsView,
   AcpAuthMethod,
   AcpBackendState,
@@ -73,6 +75,7 @@ import type {
   AcpOwnedRoutesView,
   AcpProjectedSubagentsView,
 } from '../contract/remote.ts'
+import { isDelegationInteraction } from '../contract/delegation.ts'
 
 type AcpRemoteErrorCode = `dsh-acp/${AcpErrorCategory}`
 
@@ -273,6 +276,7 @@ export interface AcpRemoteServiceDeps {
   ) => Promise<void>
   /** Read the identity initialized by the Sidecar owner; this callback never writes it. */
   nativeForkScope?: () => string
+  nativeForkUnsupported?: (sessionId: string, atSeq: number) => Promise<boolean>
   handoff?: (
     sessionId: string,
     command: AcpHandoffCommand,
@@ -292,6 +296,8 @@ export interface AcpRemoteServiceDeps {
   /** Live runtime ownership; deliberately accepts native as well as ACP parents. */
   approvalChildren?: (parent: string) => readonly AcpApprovalChildView[] | Promise<readonly AcpApprovalChildView[]>
   teamManagement?: {
+    readInteraction?(lead: string): AcpTeamInteractionView | null
+    setInteraction?(lead: string, interaction: DelegationInteraction | null): Promise<AcpTeamInteractionView>
     /** Internal resource ancestry; Remote filters it before exposing each member. */
     members(
       lead: string,
@@ -432,6 +438,7 @@ export interface AcpRemoteServiceDeps {
 
 interface ResolvedDeps {
   readonly nativeForkScope: AcpRemoteServiceDeps['nativeForkScope']
+  readonly nativeForkUnsupported: AcpRemoteServiceDeps['nativeForkUnsupported']
   readonly handoff: AcpRemoteServiceDeps['handoff']
   readonly selectBlankSessionModel: AcpRemoteServiceDeps['selectBlankSessionModel']
   readonly restoreHandoffSource: AcpRemoteServiceDeps['restoreHandoffSource']
@@ -491,6 +498,7 @@ export class AcpRemoteService extends TypertRemoteService {
     })
     this.resolved = {
       nativeForkScope: deps.nativeForkScope,
+      nativeForkUnsupported: deps.nativeForkUnsupported,
       handoff: deps.handoff,
       selectBlankSessionModel: deps.selectBlankSessionModel,
       restoreHandoffSource: deps.restoreHandoffSource,
@@ -663,6 +671,23 @@ export class AcpRemoteService extends TypertRemoteService {
         { cause: error },
       )
     }
+  }
+
+  /** A proven refusal for a new reply-footer fork, scoped to this journal and caller. */
+  @Remote({ resources: { session: (sessionId) => SessionId(sessionId) } })
+  async nativeForkUnsupported(sessionId: string, atSeq: number, scope: string): Promise<boolean> {
+    if (!Number.isSafeInteger(atSeq) || atSeq < 0) throw badRequest('Invalid fork boundary')
+    const principal = principalOf(this.ctx.invocation)
+    const authorize = () => {
+      if (!this.sessionActionAllowed(sessionId, principal, 'session/fork'))
+        throw acpRemoteFailure('user-rejected', 'Forking this session is not authorized')
+      if (scope !== this.nativeForkScope(sessionId))
+        throw new RemoteError('dsh-acp/native-fork-scope-unavailable', 'The fork journal owner changed', { sessionId })
+    }
+    authorize()
+    const unsupported = await this.resolved.nativeForkUnsupported?.(sessionId, atSeq).catch(() => false)
+    authorize()
+    return unsupported === true
   }
 
   /** Preserve native ordinary-fork provenance without introducing a parent relationship. */
@@ -1023,6 +1048,23 @@ export class AcpRemoteService extends TypertRemoteService {
       .map(({ resourcePath: _resourcePath, ...member }) => member)
   }
 
+  @Remote({ resources: { session: (lead) => SessionId(lead) } })
+  async teamInteraction(lead: string): Promise<AcpTeamInteractionView | null> {
+    validateActivitySessionId(lead)
+    return this.resolved.teamManagement?.readInteraction?.(lead) ?? null
+  }
+
+  @Remote({ resources: { session: (lead) => SessionId(lead) } })
+  async setTeamInteraction(lead: string, interaction: DelegationInteraction | null): Promise<AcpTeamInteractionView> {
+    validateActivitySessionId(lead)
+    if (interaction !== null && !isDelegationInteraction(interaction)) throw badRequest('Invalid team interaction')
+    const write = this.resolved.teamManagement?.setInteraction
+    if (!write) throw badRequest('Team interaction settings are unavailable')
+    if (!this.sessionActionAllowed(lead, principalOf(this.ctx.invocation), 'dshAcp/setTeamInteraction'))
+      throw acpRemoteFailure('user-rejected', 'Changing team interaction requires write access to this session.')
+    return await preserveAcpFailure(() => write(lead, interaction))
+  }
+
   /** Authoritative eligible descendants; no approval is recreated or answered here. */
   @Remote({ resources: { session: (parent) => SessionId(parent) } })
   async approvalChildren(parent: string): Promise<readonly AcpApprovalChildView[]> {
@@ -1116,10 +1158,12 @@ export class AcpRemoteService extends TypertRemoteService {
     principal: Principal | undefined,
     action:
       | 'session/prompt'
+      | 'session/fork'
       | 'session/events'
       | 'session/selectModel'
       | 'dshAcp/setAgentSessionOption'
       | 'dshAcp/setTeamMemberModel'
+      | 'dshAcp/setTeamInteraction'
       | 'subagents/selectModelByUser'
       | 'dshAcp/clearAgentPreselection',
   ): boolean {

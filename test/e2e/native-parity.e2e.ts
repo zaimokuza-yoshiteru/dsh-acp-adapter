@@ -1719,7 +1719,46 @@ describe.each(profiles)('native product parity: %s protocol fixture', (profile) 
         rmSync(marker, { force: true })
       }
       await retry.click()
+      // Reopening the original Agent session cannot acknowledge the interrupted operation.
       await trigger.waitFor({ state: 'hidden' })
+      await page
+        .getByText(
+          'Reconnected to the original Agent session. You can send a new message. The previous request’s outcome is still unknown.',
+          { exact: true },
+        )
+        .waitFor()
+      const sidecar = createAcpSidecar({ root: required(host.ctx.dshHomePath)('dsh-acp') })
+      try {
+        const recovery = required(await sidecar.readRecoveryState(owner))
+        expect(recovery).toMatchObject({ kind: 'outcome-unknown', lastUserAction: 'retry-original' })
+        const interrupted = required(recovery.disconnectedDispatchKey)
+        const wal = await sidecar.readDispatch(owner, interrupted)
+        expect(wal).toMatchObject({ state: 'dispatch-uncertain' })
+        const evidence = process.env.DSH_ACP_UI_EVIDENCE
+        if (evidence) {
+          mkdirSync(evidence, { recursive: true })
+          writeFileSync(
+            join(evidence, 'reconnected-before-new-send.json'),
+            JSON.stringify(
+              {
+                owner,
+                acpSessionId: recovery.acpSessionId,
+                lastUserAction: recovery.lastUserAction,
+                outcome: recovery.kind,
+                interruptedDispatchKey: interrupted,
+                dispatchState: wal?.state,
+                recoveryButtons: await trigger.count(),
+                body: await page.locator('body').innerText(),
+              },
+              null,
+              2,
+            ),
+          )
+          await page.screenshot({ path: join(evidence, 'reconnected-before-new-send.png'), fullPage: true })
+        }
+      } finally {
+        await sidecar.dispose()
+      }
       const next = await send('E2E_RECOVERED')
       expect(await next.settled).toBe(owner)
       await page.getByText('E2E_RECOVERED_DONE', { exact: true }).waitFor()

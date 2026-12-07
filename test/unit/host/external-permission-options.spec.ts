@@ -112,6 +112,52 @@ async function fixture({ service = true, profile = 'antigravity', policy = 'ask'
 }
 
 describe('complete ACP options with an explicitly installed machine policy', () => {
+  it.each([false, true])('offers only Host-verified bridge identity to the policy (binary %s)', async (binary) => {
+    const f = await fixture()
+    const seen: AcpExternalPolicyRequest[] = []
+    const rule = async (input: AcpExternalPolicyRequest) => {
+      seen.push(input)
+      return input.dshTool?.name === 'present' ? ('allow-once' as const) : ('deny-once' as const)
+    }
+    f.ctx.on('dsh-acp/permission-policy', rule)
+    f.ctx.on('dsh-acp/binary-permission-policy', rule)
+    const params = request()
+    if (binary) params.options = params.options.filter((option) => option.kind !== 'allow_always')
+    params.toolCall.name = 'present'
+    params.toolCall._meta = { dshTool: { name: 'present' } }
+    expect(await f.handle(params)).toEqual(selected('deny'))
+    expect(await createAcpNativePermissionHandler({ ...f.deps, verifiedToolName: 'present' })(params)).toEqual(
+      selected('once'),
+    )
+    expect(seen).toHaveLength(2)
+    expect(seen[0]).not.toHaveProperty('dshTool')
+    expect(seen[1]?.dshTool).toEqual({ name: 'present' })
+    expect(Object.isFrozen(seen[1]?.dshTool)).toBe(true)
+    expect(f.ask).not.toHaveBeenCalled()
+  })
+  it('scopes verified board reads to the live DSH root and withdraws the answer if Teams is disabled', async () => {
+    const f = await fixture()
+    let enabled = true
+    f.ctx.provide('agents', {
+      get: (id: string) => (id === f.agent.id ? f.agent : undefined),
+    } as unknown as Context['agents'])
+    f.ctx.provide('subagents', { rootOf: () => f.agent } as unknown as Context['subagents'])
+    f.ctx.provide('agentTeams', { isEnabled: () => enabled } as unknown as Context['agentTeams'])
+    const seen: AcpExternalPolicyRequest[] = []
+    f.ctx.on('dsh-acp/permission-policy', async (input) => {
+      seen.push(input)
+      enabled = false
+      return 'allow-once'
+    })
+    const params = request()
+    params.toolCall._meta = { team: { rootSessionId: 'foreign', role: 'teammate' } }
+    const handle = createAcpNativePermissionHandler({ ...f.deps, verifiedToolName: 'team_task_list' })
+    expect(await handle(params)).toEqual(cancelled)
+    expect(seen[0]?.dshTool).toEqual({ name: 'team_task_list', team: { rootSessionId: f.agent.id, role: 'lead' } })
+    expect(Object.isFrozen(seen[0]?.dshTool?.team)).toBe(true)
+    expect(f.ask).not.toHaveBeenCalled()
+  })
+
   it.each(['empty', 'next', 'human', 'malformed'] as const)(
     'preserves OpenCode review and explicit human decisions when a mounted policy chain is %s',
     async (step) => {
@@ -286,6 +332,26 @@ describe('complete ACP options with an explicitly installed machine policy', () 
     expect(provider).not.toHaveBeenCalled()
     expect(f.ask).toHaveBeenCalledOnce()
   })
+
+  it.each(['binary', 'rich'] as const)(
+    'offers only bridge-verified Devin tools to the opt-in %s policy',
+    async (surface) => {
+      const f = await fixture({ profile: 'devin' })
+      const input = request()
+      if (surface === 'binary') input.options = [input.options[0]!, input.options[2]!]
+      const event = surface === 'rich' ? 'dsh-acp/permission-policy' : 'dsh-acp/binary-permission-policy'
+      const provider = vi.fn(async () => 'allow-once' as const)
+      f.ctx.on(event, provider)
+      const handler = createAcpNativePermissionHandler({ ...f.deps, verifiedToolName: 'read' })
+      expect(await handler(input)).toEqual(selected('once'))
+      expect(provider).toHaveBeenCalledWith(
+        expect.objectContaining({ dshTool: { name: 'read' } }),
+        expect.any(Function),
+      )
+      expect(f.ask).not.toHaveBeenCalled()
+      expect(decided(f.records).decisionVia).toBe('external-policy')
+    },
+  )
 
   it('keeps ordinary binary approval on its native chain', async () => {
     const f = await fixture()

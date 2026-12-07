@@ -73,6 +73,7 @@ it.skipIf(process.env.DSH_E2E_LIVE_MANAGED_APPROVAL !== '1')(
         }),
       )
       await host.ctx.settings.replace('dsh-acp-adapter', {
+        delegationInteraction: 'interactive',
         agents: {
           devin: { name: 'Devin live managed approval', command: 'devin', args: ['acp'], env },
         },
@@ -233,6 +234,7 @@ it.skipIf(process.env.DSH_E2E_LIVE_MANAGED_APPROVAL !== '1')(
         }),
       )
       await host.ctx.settings.replace('dsh-acp-adapter', {
+        delegationInteraction: 'interactive',
         agents: {
           devin: { name: 'Devin live root approval', command: 'devin', args: ['acp'], env },
         },
