@@ -91,7 +91,7 @@ Launch and sign-in commands for common Agents:
 
 | Agent                                                      | ACP command        | Authentication                |
 | ---------------------------------------------------------- | ------------------ | ----------------------------- |
-| Devin (3000.14.30821+)                                     | `devin acp`        | `devin auth login`            |
+| Devin (tested in CI with 3000.14.30821)                    | `devin acp`        | `devin auth login`            |
 | CodeBuddy CLI (WorkBuddy Code CLI)                         | `codebuddy --acp`  | `codebuddy`                   |
 | OpenCode                                                   | `opencode acp`     | Configure your model provider |
 | [Antigravity CLI](https://antigravity.google/docs/cli/acp) | `agy acp`          | `agy acp --login`             |
@@ -127,11 +127,11 @@ Members keep their own model. To reuse a parent’s explicitly selected native m
 
 Advanced options also let you select native file capabilities for exact local project directories. Select only tools you have verified on that Agent. An unrecognized launcher, filesystem, tool or Host guard keeps the corresponding DSH entry. The standard sandbox retains DSH writes. Teams, task boards, worktrees, attachments and third-party tools continue through DSH. [Execution and policy details](docs/permission-policy.en.md)
 
-For local OpenCode 2.3.2 in Build mode, **OpenCode project tool permissions** lets you select one DSH tool such as `todo_write` for an exact project directory. Existing native permissions and DSH execution checks still apply.
+For a local OpenCode Build session, **OpenCode project tool permissions** lets you select one DSH tool such as `todo_write` for an exact project directory. The adapter verifies the installed CLI’s permission behavior and the tool’s origin. If either check fails, native approval applies. Existing Ask and Deny rules and DSH execution checks still apply.
 
 ## Working in a session
 
-- **AI approval.** Choose a review model in plugin details for supported Devin and OpenCode sessions. When first enabled, it allows a safe, authorized action once or declines the individual request with an explanation. You can choose to review refusals yourself. Requests with insufficient evidence still come to you. [Supported configurations](docs/permission-policy.en.md#ai-approval)
+- **AI approval.** Choose a detected model in plugin details to review eligible requests from Devin and OpenCode sessions. The adapter checks the current tool, model and isolated reviewer after a CLI upgrade as well. When first enabled, it allows a safe, authorized action once or declines the individual request with an explanation. You can choose to review refusals yourself. Requests with insufficient evidence still come to you. [Supported configurations](docs/permission-policy.en.md#ai-approval)
 - **CodeBuddy security review.** The session audit shows security outcomes CodeBuddy reports for tools in this session, including blocked calls, results, and sandbox requests, and sensitive data protection. Use CodeBuddy’s Default permission mode when writes need individual confirmation.
 - **Queue and stop.** Press Enter during a turn to queue the next message. Agents that support continuation handle it in the same session. **Stop** cancels the current turn. Agents are responsible for stopping their own tools. Tools without a reported result stay unfinished.
 - **Members and tasks.** View subagent progress and handle member approvals in the main session. To share tasks, turn on **Agent Teams** in that session.

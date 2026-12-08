@@ -7,6 +7,7 @@ import { openAgyHookWorkspace } from '../../../src/runtime/process/agy-hook-work
 import { HOOK_KEY_ENV, HOOK_SOCKET_ENV, HOOK_UNAVAILABLE } from '../../../src/runtime/process/agy-hook-wire.ts'
 import type { AgyPreToolUseInput, AgyPreToolUseReply } from '../../../src/runtime/process/agy-hook-wire.ts'
 import { prepareAgyPreToolUseLaunch } from '../../../src/runtime/process/agy-pre-tool-use.ts'
+import { prepareAgentLaunch } from '../../../src/host/composition/agent-launch.ts'
 
 const payload = {
   hookEventName: 'PreToolUse',
@@ -59,7 +60,7 @@ describe('official agy PreToolUse bridge', () => {
     expect(resolveExecutable).not.toHaveBeenCalled()
   })
 
-  it('keeps a differently built executable on the native path', async () => {
+  it('withholds the private hook from an unverified executable', async () => {
     const resolveExecutable = vi.fn(async () => process.execPath)
     await expect(
       prepareAgyPreToolUseLaunch({
@@ -71,6 +72,17 @@ describe('official agy PreToolUse bridge', () => {
       }),
     ).resolves.toBeUndefined()
     if (process.platform === 'darwin' && process.arch === 'arm64') expect(resolveExecutable).toHaveBeenCalledOnce()
+  })
+
+  it('requires a verified hook only when the session has a pre-tool policy', async () => {
+    const config = { name: 'Antigravity', command: 'agy', args: ['acp'], env: {} }
+    const hook = { cwd: process.cwd(), resolveExecutable: async () => process.execPath, onPreToolUse: vi.fn() }
+    await expect(prepareAgentLaunch('antigravity', config, hook)).rejects.toMatchObject({
+      code: 'ACP_CONFIG_UNSUPPORTED',
+    })
+    const ordinary = await prepareAgentLaunch('antigravity', config)
+    expect(ordinary.spawnPlan?.argv).toEqual(['agy', 'acp'])
+    expect(ordinary.spawnPlan?.env).not.toHaveProperty(HOOK_KEY_ENV)
   })
 
   it.skipIf(process.platform === 'win32')(

@@ -91,7 +91,7 @@ npx @deepseek-ai/dsh@0.2.3-alpha.3 plugin --profile web add @zaimokuza/dsh-acp-a
 
 | Agent                                                      | ACP 命令           | 认证                 |
 | ---------------------------------------------------------- | ------------------ | -------------------- |
-| Devin（3000.14.30821+）                                    | `devin acp`        | `devin auth login`   |
+| Devin（CI 实测 3000.14.30821）                             | `devin acp`        | `devin auth login`   |
 | CodeBuddy CLI（WorkBuddy Code CLI）                        | `codebuddy --acp`  | `codebuddy`          |
 | OpenCode                                                   | `opencode acp`     | 按所选模型服务商配置 |
 | [Antigravity CLI](https://antigravity.google/docs/cli/acp) | `agy acp`          | `agy acp --login`    |
@@ -127,11 +127,11 @@ Agent 设置菜单只列出当前 Agent 提供的选项。首条消息发送前�
 
 高级选项还可按**准确的项目目录和工具名**启用本机 Agent 的文件工具。请勾选已经验证的原生能力。识别不了启动器、文件后端、工具定义或 DSH 守卫时，DSH 保留自己的入口；标准沙箱也保留 DSH 写入。团队管理、任务板、工作树、附件和其他插件工具继续按 DSH 的会话规则执行。[执行边界与策略接入](docs/permission-policy.md)
 
-本机 OpenCode 2.3.2 的 Build 模式可在「OpenCode 项目工具授权」中为项目目录添加单个 DSH 工具，例如 `todo_write`。已有原生权限和 DSH 执行审批继续生效。
+在「OpenCode 项目工具授权」中可以给本机 Build 模式选定项目目录和单个 DSH 工具，例如 `todo_write`。插件会验证本机 OpenCode 的权限行为和该工具的来源。无法核实时沿用原生审批，已有 Ask、Deny 和 DSH 执行检查继续生效。
 
 ## 使用会话
 
-- **AI 审批**。在插件详情页选一个模型，可为支持的 Devin 和 OpenCode 会话审查工具请求。首次启用后，安全且符合任务的操作仅允许一次。AI 判定应拒绝时会拒绝本次操作并说明原因，也可以设置为先由你确认。信息不足时仍由你决定。[支持范围](docs/permission-policy.md#ai-审批)
+- **AI 审批**。在插件详情页选择已探测到的模型，可为符合条件的 Devin 和 OpenCode 会话审查工具请求。插件会核对当前工具、模型和独立审查环境。CLI 升级后也按这些条件判断。首次启用后，安全且符合任务的操作仅允许一次。AI 判定应拒绝时会拒绝本次操作并说明原因，也可以设置为先由你确认。信息不足时仍由你决定。[支持范围](docs/permission-policy.md#ai-审批)
 - **CodeBuddy 安全审查**。会话审计会显示 CodeBuddy 对本会话工具报告的安全结果，包括拦截工具调用、工具结果或沙箱权限请求，以及保护敏感数据。需要逐次确认时，请使用 CodeBuddy 的 Default 权限模式。
 - **排队与停止**。运行中按 Enter 可将下一条消息加入队列，支持续聊的 Agent 会在同一会话处理。点击停止按钮可取消当前轮次。Agent 负责停止其自带工具，未报告结果的工具会保留为未完成。
 - **成员与任务**。在主会话中可查看子代理进度并处理成员审批。需要共享任务时，打开本会话的 **Agent Teams** 开关。

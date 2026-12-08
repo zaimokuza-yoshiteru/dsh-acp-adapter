@@ -1,6 +1,7 @@
 import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { withSessionFacts } from '../../support/session-facts.ts'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import * as projectProbe from '../../../src/host/composition/opencode-project-probe.ts'
 import { tmpdir } from 'node:os'
 import { sharedTestSubprocess } from '../../fixtures/subprocess-seam-testing.ts'
 import { BlockAssembler, createUserMessage, markAgentLoopRequest } from '@deepseek-ai/dsh-llm'
@@ -257,90 +258,84 @@ describe('AcpProfileAdapter generation and dispatch boundaries', () => {
   })
 
   it.each([
-    { cached: 'absent', currentVersion: 'opencode v2.3.2', selected: true, module: true },
-    { cached: 'expired', currentVersion: 'opencode v2.3.2', selected: true, module: true },
-    { cached: 'verified', currentVersion: 'opencode v2.3.1', selected: true, module: false },
-    { cached: 'verified', currentVersion: 'unknown', selected: true, module: false },
-    { cached: 'absent', currentVersion: '2.3.2', selected: true, module: false },
-    { cached: 'absent', currentVersion: 'opencode v2.3.2', selected: false, module: false },
-  ])(
-    'prepares a project launch with $cached discovery, current "$currentVersion", selected=$selected',
-    async (test) => {
-      const directory = tmpdir()
-      const originalConfig = '{"permission":{"bash":"ask"}}'
-      const config = {
-        ...profile('opencode', { OPENCODE_CONFIG_CONTENT: originalConfig }),
-        openCodeProjectTools: test.selected ? [{ directory, tool: 'todo_write' }] : [],
-      }
-      const { seam: local } = await sharedTestSubprocess()
-      const observed: string[][] = []
-      const message = user('normal request')
-      const input = session(message)
-      input.header.cwd = directory
-      let prompts = 0
-      let injected: boolean | undefined
-      const adapter = new AcpProfileAdapter(
-        'test',
-        () => config,
-        {
-          ok: true,
-          seam: {
-            ...local,
-            localExecution: true,
-            resolveExecutable: async () => process.execPath,
-            spawn(spec) {
-              observed.push([...spec.argv])
-              return local.spawn({ ...spec, argv: [process.execPath, '-p', JSON.stringify(test.currentVersion)] })
-            },
-          },
+    { cached: 'absent', measured: true, selected: true, module: true },
+    { cached: 'expired', measured: true, selected: true, module: true },
+    { cached: 'verified', measured: false, selected: true, module: false },
+    { cached: 'absent', measured: false, selected: true, module: false },
+    { cached: 'absent', measured: true, selected: false, module: false },
+  ])('prepares a project launch with $cached discovery, measured=$measured, selected=$selected', async (test) => {
+    using probe = vi
+      .spyOn(projectProbe, 'probeOpenCodeProjectPermissions')
+      .mockResolvedValue(test.measured ? { binary: process.execPath, identity: 'a'.repeat(64) } : undefined)
+    const directory = tmpdir()
+    const originalConfig = '{"permission":{"bash":"ask"}}'
+    const config = {
+      ...profile('opencode', { OPENCODE_CONFIG_CONTENT: originalConfig }),
+      openCodeProjectTools: test.selected ? [{ directory, tool: 'todo_write' }] : [],
+    }
+    const { seam: local } = await sharedTestSubprocess()
+    const message = user('normal request')
+    const input = session(message)
+    input.header.cwd = directory
+    let prompts = 0
+    let injected: boolean | undefined
+    const adapter = new AcpProfileAdapter(
+      'test',
+      () => config,
+      {
+        ok: true,
+        seam: {
+          ...local,
+          localExecution: true,
+          resolveExecutable: async () => process.execPath,
         },
-        () => input,
-        new Ledger(),
-        () => ({
-          listModels: async () => [],
-          probeSnapshot: () =>
-            test.cached === 'absent'
-              ? undefined
-              : ({
-                  key: acpProbeConfigKey(config),
-                  at: test.cached === 'expired' ? 0 : Date.now(),
-                  result: { kind: 'ok', models: [], agentInfo: { name: 'OpenCode', version: '2.3.2' } },
-                } as never),
-        }),
-        (options) => ({
-          acpSessionId: 'project-launch',
-          start: async () => {
-            const launch = await options.prepareLaunch(options.config, options.cwd)
-            try {
-              injected = !!launch.openCodeProjectPermissions
-              expect(launch.env.OPENCODE_CONFIG_CONTENT).toBe(originalConfig)
-              if (injected) {
-                expect(launch.spawnPlan?.argv[0]).toBe(process.execPath)
-                expect(JSON.parse(launch.spawnPlan!.env.OPENCODE_CONFIG_CONTENT!).plugins).toHaveLength(1)
-              } else {
-                expect(launch.spawnPlan?.argv).toEqual(['opencode', 'acp'])
-                expect(launch.spawnPlan?.env.OPENCODE_CONFIG_CONTENT).toBe(originalConfig)
-              }
-            } finally {
-              await launch.close?.()
+      },
+      () => input,
+      new Ledger(),
+      () => ({
+        listModels: async () => [],
+        probeSnapshot: () =>
+          test.cached === 'absent'
+            ? undefined
+            : ({
+                key: acpProbeConfigKey(config),
+                at: test.cached === 'expired' ? 0 : Date.now(),
+                result: { kind: 'ok', models: [], agentInfo: { name: 'OpenCode', version: 'nightly' } },
+              } as never),
+      }),
+      (options) => ({
+        acpSessionId: 'project-launch',
+        start: async () => {
+          const launch = await options.prepareLaunch(options.config, options.cwd)
+          try {
+            injected = !!launch.openCodeProjectPermissions
+            expect(launch.env.OPENCODE_CONFIG_CONTENT).toBe(originalConfig)
+            if (injected) {
+              expect(launch.spawnPlan?.argv[0]).toBe(process.execPath)
+              expect(JSON.parse(launch.spawnPlan!.env.OPENCODE_CONFIG_CONTENT!).plugins).toHaveLength(1)
+            } else {
+              expect(launch.spawnPlan?.argv).toEqual(['opencode', 'acp'])
+              expect(launch.spawnPlan?.env.OPENCODE_CONFIG_CONTENT).toBe(originalConfig)
             }
-          },
-          prompt: async () => {
-            prompts++
-            return { stopReason: 'end_turn' }
-          },
-          close: async () => {},
-        }),
-        durableSidecar,
-      )
-      for await (const _chunk of adapter.stream(request('project-launch', [message]))) {
-        /* drain */
-      }
-      expect(injected).toBe(test.module)
-      expect(observed).toEqual(test.selected ? [[process.execPath, '--version']] : [])
-      expect(prompts).toBe(1)
-    },
-  )
+          } finally {
+            await launch.close?.()
+          }
+        },
+        prompt: async () => {
+          prompts++
+          return { stopReason: 'end_turn' }
+        },
+        close: async () => {},
+      }),
+      durableSidecar,
+    )
+    for await (const _chunk of adapter.stream(request('project-launch', [message]))) {
+      /* drain */
+    }
+    expect(injected).toBe(test.module)
+    expect(probe).toHaveBeenCalledTimes(test.selected ? 1 : 0)
+    expect(prompts).toBe(1)
+  })
 
   it('forwards the V3 host system message while admitting only the current input', async () => {
     const message = user('current')

@@ -42,6 +42,8 @@ function createRuntime(
     | 'renamed-tool'
     | 'reverted-input'
     | 'devin-mcp-bare-name'
+    | 'devin-mcp-uncorrelated'
+    | 'devin-mcp-verified'
     | 'bridge-tool' = 'raw-input',
   previousStatus: 'in_progress' | 'completed' = 'in_progress',
   mcpLease?: AcpMcpLease,
@@ -52,8 +54,12 @@ function createRuntime(
 ): AcpSessionRuntime {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-runtime-permission-snapshot-'))
   roots.push(root)
+  const devin = mode.startsWith('devin-mcp-')
+  const peer = devin
+    ? { name: 'affogato', title: 'Devin Agent', version: '3000.16.16' }
+    : { name: mode === 'opencode-child' ? 'OpenCode' : 'permission-snapshot', version: '1' }
   const initialInput =
-    mode === 'raw-input' || mode === 'reverted-input' || mode === 'devin-mcp-bare-name' || mode === 'bridge-tool'
+    mode === 'raw-input' || mode === 'reverted-input' || devin || mode === 'bridge-tool'
       ? `rawInput:{command:'printf SNAPSHOT_OK'},`
       : `content:[{type:'content',content:{type:'text',text:'{\\"command\\":\\"printf SNAPSHOT_OK\\"}'}}],`
   const permissionCallId =
@@ -62,18 +68,28 @@ function createRuntime(
       : mode === 'content-json-unrelated'
         ? 'permission-only-id'
         : 'shared-call'
-  const child =
-    mode === 'opencode-child' ? ",_meta:{'opencode/child-session':{id:'child',parentID:'root',depth:1}}" : ''
+  const permissionMeta =
+    mode === 'opencode-child'
+      ? ",_meta:{'opencode/child-session':{id:'child',parentID:'root',depth:1}}"
+      : mode === 'devin-mcp-uncorrelated' || mode === 'devin-mcp-verified'
+        ? ",_meta:{'cognition.ai/permissionRule':'mcp__dsh__present'}"
+        : ''
+  const updateMeta =
+    mode === 'devin-mcp-verified'
+      ? ",_meta:{'cognition.ai/toolName':'mcp__dsh__present','cognition.ai/eventType':'mcp_tool_call'}"
+      : ''
   const permissionKind = mode === 'raw-input' ? '' : `,kind:'execute'`
   const updateSessionId = 'permission-snapshot-session'
-  const updateTitle = mode === 'devin-mcp-bare-name' ? 'Calling jira_get_issue from dsh' : 'Run visible command'
+  const updateTitle = mode === 'devin-mcp-bare-name' ? 'Calling present from dsh' : 'Run visible command'
   const updateName =
     mode === 'devin-mcp-bare-name'
-      ? 'jira_get_issue'
-      : mode === 'bridge-tool'
-        ? `mcp__${mcpLease!.servers[0]!.name}__present`
-        : 'terminal'
-  const updates = `send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'${updateSessionId}',update:{sessionUpdate:'tool_call',toolCallId:'shared-call',title:'${updateTitle}',name:'${updateName}',kind:'execute',status:'pending',${initialInput}locations:[{path:'/tmp/snapshot'}]}}});send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'${updateSessionId}',update:{sessionUpdate:'tool_call_update',toolCallId:'shared-call',title:null,status:'${previousStatus}',rawOutput:{phase:'awaiting-permission'}}}});`
+      ? 'present'
+      : mode === 'devin-mcp-verified'
+        ? 'mcp__dsh__present'
+        : mode === 'bridge-tool'
+          ? `mcp__${mcpLease!.servers[0]!.name}__present`
+          : 'terminal'
+  const updates = `send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'${updateSessionId}',update:{sessionUpdate:'tool_call',toolCallId:'shared-call',title:'${updateTitle}',name:'${updateName}',kind:'execute',status:'pending'${updateMeta},${initialInput}locations:[{path:'/tmp/snapshot'}]}}});send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'${updateSessionId}',update:{sessionUpdate:'tool_call_update',toolCallId:'shared-call',title:null,status:'${previousStatus}',rawOutput:{phase:'awaiting-permission'}}}});`
   const firstPrompt =
     mode === 'content-json-late'
       ? `permission(permissionId);setTimeout(()=>{${updates}},40);`
@@ -112,7 +128,7 @@ function createRuntime(
     const send = m => process.stdout.write(JSON.stringify(m) + '\\n')
     const permission = (id, callId = '${permissionCallId}') => send({
       jsonrpc: '2.0', id, method: 'session/request_permission',
-      params: { sessionId: 'permission-snapshot-session', toolCall: {toolCallId: callId${permissionKind}${requestContent}${child}},
+      params: { sessionId: 'permission-snapshot-session', toolCall: {toolCallId: callId${permissionKind}${requestContent}${permissionMeta}},
         options: [{optionId:'allow',name:'Allow',kind:'allow_once'}${denyOption}] }
     })
     process.stdin.on('data', d => {
@@ -124,7 +140,7 @@ function createRuntime(
         if (!line.trim()) continue
         const m = JSON.parse(line)
         if (m.method === 'initialize')
-          send({jsonrpc:'2.0',id:m.id,result:{protocolVersion:1,agentInfo:{name:'${mode === 'opencode-child' ? 'OpenCode' : 'permission-snapshot'}',version:'1'},agentCapabilities:{}}})
+          send({jsonrpc:'2.0',id:m.id,result:{protocolVersion:1,agentInfo:${JSON.stringify(peer)},agentCapabilities:{}}})
         else if (m.method === 'session/new') send({jsonrpc:'2.0',id:m.id,result:{sessionId:'permission-snapshot-session'}})
         else if (m.method === 'session/prompt') {
           ${capturePrompt}
@@ -163,7 +179,7 @@ function createRuntime(
   return runtime
 }
 
-async function permissionBridge() {
+async function permissionBridge(profile?: 'devin') {
   const agent = { id: 'permission-snapshot-session', inbox: { nextStep: [], nextTurn: [] }, inject: vi.fn() }
   const definitions = new Map(
     ['present', 'todo_write'].map((name) => [
@@ -194,7 +210,7 @@ async function permissionBridge() {
       return () => listeners.delete(name)
     },
   } as unknown as Context
-  const lease = (await createDshToolBridge(ctx, agent.id, { mcpCapabilities: { http: true } }, undefined, [
+  const lease = (await createDshToolBridge(ctx, agent.id, { mcpCapabilities: { http: true } }, profile, [
     ...definitions.values(),
   ]))!
   bridgeCleanups.push(() => lease.close())
@@ -1035,45 +1051,42 @@ describe('AcpSessionRuntime prompt-scoped permission snapshots', () => {
     })
   })
 
-  it('preserves Devin bare native name plus complete DSH title when enriching an id-only permission request', async () => {
-    const checked: acp.ToolCallUpdate[] = []
-    let nativeRequests = 0
-    const lease: AcpMcpLease = {
-      signal: new AbortController().signal,
-      servers: [],
-      beginPrompt() {},
-      endPrompt() {},
-      async close() {},
-      inspectPermission(request) {
-        checked.push(request.toolCall)
-        return {
-          reason: 'approval-required',
-          toolName: 'jira_get_issue',
-          identitySource: 'devin-title',
-        }
-      },
-    }
-    const runtime = createRuntime(
-      async () => {
-        nativeRequests++
-        return { outcome: { outcome: 'cancelled' } }
-      },
-      'devin-mcp-bare-name',
-      'in_progress',
-      lease,
-    )
-
-    await runtime.prompt(PROMPT, () => undefined)
-
-    expect(nativeRequests).toBe(1)
-    expect(checked[0]).toMatchObject({
-      toolCallId: 'shared-call',
-      name: 'jira_get_issue',
-      title: 'Calling jira_get_issue from dsh',
-      kind: 'execute',
-      rawInput: { command: 'printf SNAPSHOT_OK' },
-    })
-  })
+  it.each([
+    ['devin-mcp-bare-name', 'live'],
+    ['devin-mcp-bare-name', 'absent'],
+    ['devin-mcp-uncorrelated', 'live'],
+    ['devin-mcp-verified', 'absent'],
+    ['devin-mcp-verified', 'without-inspection'],
+    ['devin-mcp-verified', 'live'],
+  ] as const)(
+    'requires current bridge evidence before AI review on the same Devin release (%s, %s)',
+    async (mode, bridgeState) => {
+      const lease = bridgeState === 'absent' ? undefined : (await permissionBridge('devin')).lease
+      if (lease && bridgeState === 'without-inspection') delete lease.inspectPermission
+      const handler = vi.fn<NonNullable<AcpSessionRuntimeOptions['onPermissionRequest']>>(async () => ({
+        outcome: { outcome: 'cancelled' },
+      }))
+      const runtime = createRuntime(handler, mode, 'in_progress', lease)
+      const input = { task: () => 'Review this document' }
+      await runtime.prompt(PROMPT, () => undefined, undefined, undefined, undefined, undefined, {
+        reviewInput: () => input,
+      })
+      expect(handler).toHaveBeenCalledOnce()
+      const [, , , review, verifiedToolName] = handler.mock.calls[0]!
+      expect(review?.agent).toMatchObject({ name: 'affogato', title: 'Devin Agent', version: '3000.16.16' })
+      const verified = mode === 'devin-mcp-verified' && bridgeState === 'live'
+      expect(review?.humanOnly).toBe(!verified)
+      expect(verifiedToolName).toBe(verified ? 'present' : undefined)
+      if (mode === 'devin-mcp-bare-name')
+        expect(review?.toolCall).toMatchObject({
+          toolCallId: 'shared-call',
+          name: 'present',
+          title: 'Calling present from dsh',
+          kind: 'execute',
+          rawInput: { command: 'printf SNAPSHOT_OK' },
+        })
+    },
+  )
   it('enriches an id-only permission from sparse current-prompt updates without leaking into the next prompt', async () => {
     const requests: acp.RequestPermissionRequest[] = []
     const runtime = createRuntime(async (params) => {

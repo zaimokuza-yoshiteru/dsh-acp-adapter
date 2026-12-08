@@ -1,5 +1,6 @@
+import { matchesAgentPeer } from '../../../src/contract/agent-peer.ts'
 import { expect, it } from 'vitest'
-import { isDevinReviewerAgent, isLocalDevinReviewProfile } from '../../../src/contract/devin-review.ts'
+import { isLocalDevinReviewProfile } from '../../../src/contract/devin-review.ts'
 
 it('matches the local Devin ACP entrypoint without treating a wrapper or Cloud session as local', () => {
   expect(isLocalDevinReviewProfile({ command: '/opt/local/bin/devin', args: ['acp'] })).toBe(true)
@@ -21,10 +22,13 @@ it('matches the local Devin ACP entrypoint without treating a wrapper or Cloud s
     expect(isLocalDevinReviewProfile(profile)).toBe(false)
 })
 
-it('identifies only the build with verified extension resolution timing', () => {
+it('identifies Devin by both ACP identity fields across release and custom builds', () => {
   const info = { name: 'affogato', title: 'Devin Agent', version: '3000.14.30821' }
-  expect(isDevinReviewerAgent(info)).toBe(true)
-  expect(isDevinReviewerAgent({ ...info, version: '3000.14.30820' })).toBe(false)
-  expect(isDevinReviewerAgent({ ...info, version: '3000.14.30822' })).toBe(false)
-  expect(isDevinReviewerAgent({ ...info, name: 'custom' })).toBe(false)
+  expect(matchesAgentPeer('devin', info)).toBe(true)
+  for (const version of ['3000.14.30820', '3000.16.16', '2026.12.08+local', 'unknown', ''])
+    expect(matchesAgentPeer('devin', { ...info, version })).toBe(true)
+  expect(matchesAgentPeer('devin', { ...info, title: 'Other Agent' })).toBe(false)
+  expect(matchesAgentPeer('devin', { name: info.name, version: info.version })).toBe(false)
+  expect(matchesAgentPeer('devin', undefined)).toBe(false)
+  expect(matchesAgentPeer('devin', { ...info, name: 'custom' })).toBe(false)
 })

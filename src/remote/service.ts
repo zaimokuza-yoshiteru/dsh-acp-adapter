@@ -35,7 +35,7 @@ import { ACP_CONFIG_IDENTIFIER_MAX } from '../contract/config-options.ts'
 import { isDevinReviewModel } from '../contract/devin-review.ts'
 import { isOpenCodeReviewModel } from '../contract/opencode-review.ts'
 import { approvalReviewAgent, supportsLocalApprovalReview } from '../contract/approval-review.ts'
-import { reviewPeerStatus } from '../contract/review-peer.ts'
+import { matchesAgentPeer } from '../contract/agent-peer.ts'
 import { acpModelSelection, isAcpModelRouteWithinBounds } from '../contract/model-selection.ts'
 import { profileLaunchIdentityHash } from '../domain/session/launch-fingerprint.ts'
 import { acpProbeConfigKey, catalogIdOf } from '../domain/session/agent-config.ts'
@@ -1238,12 +1238,13 @@ export class AcpRemoteService extends TypertRemoteService {
         // version；普通 profile 按 agent id 直查。
         const referenceVersion = registryVersionOf(catalogIdOf(id, config))
         const candidate = approvalReviewAgent(id, config)
-        const reviewStatus =
-          candidate && this.resolved.localAiReview && hostCompatible && executable && result?.kind === 'ok'
-            ? reviewPeerStatus(candidate, result.agentInfo)
-            : undefined
         const reviewModels =
-          reviewStatus === 'verified' && result?.kind === 'ok'
+          candidate &&
+          this.resolved.localAiReview &&
+          hostCompatible &&
+          executable &&
+          result?.kind === 'ok' &&
+          matchesAgentPeer(candidate, result.agentInfo)
             ? result.models.flatMap((model) => {
                 const selected = acpModelSelection(model.id)
                 const validModel = candidate === 'devin' ? isDevinReviewModel : isOpenCodeReviewModel
@@ -1261,7 +1262,6 @@ export class AcpRemoteService extends TypertRemoteService {
           executable,
           version,
           probe: probeRow(matchingSnapshot, referenceVersion, this.resolved.imageInputAvailable),
-          ...(reviewStatus === 'unsupported-version' ? { reviewVersionUnsupported: true as const } : {}),
           ...(reviewModels?.length ? { reviewIdentity: profileLaunchIdentityHash(id, config) } : {}),
           ...(reviewModels && candidate === 'devin' ? { devinReviewModels: reviewModels } : {}),
           ...(reviewModels && candidate === 'opencode' ? { openCodeReviewModels: reviewModels } : {}),

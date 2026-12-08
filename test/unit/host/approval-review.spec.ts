@@ -16,7 +16,7 @@ const profile = { name: 'Devin', command: 'devin', args: ['acp'], env: {} }
 const context: AcpPermissionReviewContext = {
   task: () => 'Fix a typo',
   toolCall: { toolCallId: 'actual', rawInput: { path: 'README.md' } },
-  agent: { name: 'affogato', title: 'Devin Agent', version: '3000.14.30821' },
+  agent: { name: 'affogato', title: 'Devin Agent', version: '3000.16.16' },
   humanOnly: false,
   current: () => true,
 }
@@ -297,7 +297,7 @@ it.skipIf(process.platform === 'win32')(
     const signal = new AbortController().signal
     const request = {
       ...context,
-      agent: { name: 'OpenCode', version: '2.3.2' },
+      agent: { name: 'OpenCode', version: '2.4.5' },
       toolCall: { ...context.toolCall, name: 'read' },
       verifiedActorCwd: process.cwd(),
       sessionModel: 'private/fast',
@@ -308,7 +308,7 @@ it.skipIf(process.platform === 'win32')(
         { ...request, verifiedActorCwd: undefined },
         { ...request, sessionModel: '' },
         { ...request, sessionModel: 'unqualified' },
-        { ...request, agent: { name: 'OpenCode', version: '2.3.1' } },
+        { ...request, agent: { name: 'Unrecognized', version: request.agent.version } },
         { ...request, toolCall: { ...request.toolCall, name: 'question' } },
         { ...request, humanOnly: true },
       ]) {

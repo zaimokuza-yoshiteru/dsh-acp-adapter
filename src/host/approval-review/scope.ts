@@ -1,4 +1,4 @@
-import { reviewPeerStatus } from '../../contract/review-peer.ts'
+import { matchesAgentPeer } from '../../contract/agent-peer.ts'
 import type * as acp from '@agentclientprotocol/sdk'
 import { APPROVAL_REVIEW_POLICY_VERSION } from './decision.ts'
 import { DevinReviewer } from './devin/reviewer.ts'
@@ -172,7 +172,7 @@ export class ApprovalReviewScope {
       !supportsLocalApprovalReview(process.platform) ||
       profileLaunchIdentityHash(this.id, profile) !== active.actorIdentity ||
       !model ||
-      reviewPeerStatus(active.actor, context.agent) !== 'verified' ||
+      !matchesAgentPeer(active.actor, context.agent) ||
       (active.actor === 'opencode' && !context.verifiedActorCwd)
     )
       return respond({ humanReviewOnly: 'review-unavailable' })

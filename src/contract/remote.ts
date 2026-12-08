@@ -191,7 +191,7 @@ export type AcpProbePhaseView = 'initialize' | 'session'
  * **密钥边界** 只回显 command/args/loginHint，env 永不在响应里（钉版）。
  */
 export interface AcpProviderHealth {
-  /** A successful probe identified a local review candidate with an unsupported CLI version. */
+  /** @deprecated Older Hosts may report a version-specific restriction. */
   readonly reviewVersionUnsupported?: true
   /** Verified launch configuration for an explicit review selection. Settings managers only. */
   readonly reviewIdentity?: string
@@ -535,6 +535,7 @@ export interface AcpSessionControlsTarget {
 export type AcpSessionApprovalReviewView =
   | { readonly state: 'ready' | 'reviewing'; readonly model: string }
   | { readonly state: 'manual'; readonly reason: 'agent' | 'environment' | 'reconnect' }
+  /** @deprecated Earlier Hosts reported fixed-version restrictions here. */
   | { readonly state: 'manual'; readonly reason: 'version'; readonly version: string }
   | { readonly state: 'model-unavailable' }
 

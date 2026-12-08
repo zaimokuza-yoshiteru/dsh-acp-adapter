@@ -505,7 +505,6 @@ export type AcpProbePhase = 'initialize' | 'session'
 
 /** One provider row of the dshAcp Remote `health` view (src/contract/remote.ts). */
 export interface AcpProviderHealth {
-  reviewVersionUnsupported?: true
   reviewIdentity?: string
   openCodeReviewModels?: readonly { id: string; name: string }[]
   devinReviewModels?: readonly { id: string; name: string }[]
@@ -592,8 +591,6 @@ function decodeHealthRow(raw: unknown): AcpProviderHealth | undefined {
     choices === undefined ||
     (Array.isArray(choices) &&
       choices.every((choice) => isPlainObject(choice) && valid(choice['id']) && typeof choice['name'] === 'string'))
-  const reviewVersionUnsupported = raw['reviewVersionUnsupported']
-  if (reviewVersionUnsupported !== undefined && reviewVersionUnsupported !== true) return undefined
   const reviewIdentity = raw['reviewIdentity']
   if (reviewIdentity !== undefined && (typeof reviewIdentity !== 'string' || !/^[a-f0-9]{16}$/.test(reviewIdentity)))
     return undefined
@@ -612,7 +609,6 @@ function decodeHealthRow(raw: unknown): AcpProviderHealth | undefined {
     state: state as AcpAgentConfigState,
     probe: probeRow,
     ...(reviewIdentity && { reviewIdentity }),
-    ...(reviewVersionUnsupported ? { reviewVersionUnsupported } : {}),
     ...(choices === undefined ? {} : { devinReviewModels: choices }),
     ...(openCodeChoices === undefined ? {} : { openCodeReviewModels: openCodeChoices }),
     ...(unavailableReason === undefined ? {} : { unavailableReason }),

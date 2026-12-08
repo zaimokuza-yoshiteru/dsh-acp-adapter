@@ -780,6 +780,11 @@ describe('panelSettingsOf', () => {
 })
 
 describe('decodeHealthResponse', () => {
+  it('reads older health rows without making their CLI version a source of review models', () => {
+    const priorHost = { ...okRow, reviewVersionUnsupported: true }
+    expect(decodeHealthResponse({ providers: [priorHost] })).toEqual([okRow])
+  })
+
   it('preserves the typed retirement diagnostic without inventing a failed probe', () => {
     const retired = { ...neverRow, state: 'unavailable', unavailableReason: 'agent-retired' }
     expect(decodeHealthResponse({ providers: [retired] })).toEqual([retired])

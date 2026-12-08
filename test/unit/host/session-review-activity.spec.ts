@@ -3,7 +3,7 @@ import { SessionReviewActivity } from '../../../src/host/approval-review/session
 
 import { approvalReviewAgent } from '../../../src/contract/approval-review.ts'
 
-const connected = { peer: { name: 'OpenCode', version: '2.3.2' }, originVerified: true }
+const connected = { peer: { name: 'OpenCode', version: 'custom-build' }, originVerified: true }
 
 it('separates a manual-only actor and an unavailable reviewer from a ready connection', () => {
   const activity = new SessionReviewActivity(vi.fn())
@@ -24,7 +24,7 @@ it('separates a manual-only actor and an unavailable reviewer from a ready conne
   expect(
     activity.snapshot(
       'one',
-      { ...connected, peer: { name: 'OpenCode', version: '0.1.0' } },
+      { ...connected, peer: { name: 'Other Agent', version: '2.3.2' } },
       'opencode',
       true,
       'local/model',
@@ -32,8 +32,7 @@ it('separates a manual-only actor and an unavailable reviewer from a ready conne
     ),
   ).toEqual({
     state: 'manual',
-    reason: 'version',
-    version: '0.1.0',
+    reason: 'agent',
   })
 })
 

@@ -1,3 +1,4 @@
+import { matchesAgentPeer } from '../../../src/contract/agent-peer.ts'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -6,16 +7,13 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { verifyOpenCodeActorOrigin } from '../../../src/host/approval-review/opencode/review-config.ts'
 import { OpenCodeReviewer } from '../../../src/host/approval-review/opencode/reviewer.ts'
-import {
-  isLocalOpenCodeReviewProfile,
-  isOpenCodeReviewModel,
-  isOpenCodeReviewerAgent,
-} from '../../../src/contract/opencode-review.ts'
+import { isLocalOpenCodeReviewProfile, isOpenCodeReviewModel } from '../../../src/contract/opencode-review.ts'
 import { sharedTestSubprocess } from '../../fixtures/subprocess-seam-testing.ts'
 
-it('recognizes only the verified native command, version and explicit model', () => {
-  expect(isOpenCodeReviewerAgent({ name: 'OpenCode', version: '2.3.2' })).toBe(true)
-  expect(isOpenCodeReviewerAgent({ name: 'OpenCode', version: '1.19.4' })).toBe(false)
+it('recognizes the native Agent identity, local command and explicit model', () => {
+  expect(matchesAgentPeer('opencode', { name: 'OpenCode', version: '2.3.2' })).toBe(true)
+  expect(matchesAgentPeer('opencode', { name: 'OpenCode', version: '1.19.4' })).toBe(true)
+  expect(matchesAgentPeer('opencode', { name: 'Unknown', version: '2.3.2' })).toBe(false)
   expect(isLocalOpenCodeReviewProfile({ command: '/bin/opencode', args: ['acp'] })).toBe(true)
   expect(isLocalOpenCodeReviewProfile({ command: 'ssh', args: ['host', 'opencode', 'acp'] })).toBe(false)
   expect(isLocalOpenCodeReviewProfile({ command: 'opencode', args: ['acp', '--auto'] })).toBe(false)
@@ -33,6 +31,7 @@ const dir = process.env.HOME,
   log = (r) => fs.appendFileSync(path.join(dir, 'calls'), JSON.stringify(r) + '\\n')
 const base = fs.realpathSync(process.env.OPENCODE_CONFIG_DIR || path.join(dir, '.config/opencode'))
 let checked = 0
+let modelReads = 0
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1')
   if (
@@ -51,8 +50,22 @@ const server = http.createServer(async (req, res) => {
     body: raw ? JSON.parse(raw) : undefined,
   })
   const send = (o) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(o))
-  if (url.pathname === '/api/info') send({ version: mode === 'old' ? '1.19.4' : '2.3.2', urls: [origin] })
-  else if (url.pathname === '/api/model') send({ location: { directory: base }, data: [{providerID:'local', id:mode==='missing-model' ? 'other':'example', package:mode==='agent-model'?'claude-agent':'@opencode/ai/providers/openai-compatible'}] })
+  if (url.pathname === '/api/info') send({ version: mode === 'changed-release' ? '3.0.0' : '2.3.2', urls: [origin] })
+  else if (url.pathname === '/openapi.json') {
+    const closed = properties => ({type:'object',properties,required:Object.keys(properties),additionalProperties:false})
+    const json = schema => ({content:{'application/json':{schema}}})
+    const payload = closed({model:{anyOf:[{$ref:'#/components/schemas/Model.Ref'},{type:'null'}]},prompt:{type:'string'}})
+    if (mode === 'agent-api') payload.properties.tools = {type:'array'}
+    const path = '/api/experimental/generate/text'
+    send({
+      paths: mode === 'missing-api' ? {} : {[path]: {post: {
+        operationId:'experimental.generate.text', requestBody:json(payload),
+        responses:{200:json({$ref:'#/components/schemas/GenerateTextResponse'})}
+      }}},
+      components:{schemas:{'Model.Ref':closed({providerID:{type:'string'},id:{type:'string'}}),GenerateTextResponse:closed({data:closed({text:{type:'string'}})})}}
+    })
+  }
+  else if (url.pathname === '/api/model') send({ location: { directory: base }, data: mode==='loading' && ++modelReads === 1 ? [] : [{providerID:'local', id:mode==='missing-model' ? 'other':'example', package:mode==='agent-model'?'claude-agent':'@opencode/ai/providers/openai-compatible'}] })
   else if (['/api/mcp', '/api/plugin'].includes(url.pathname)) {
     if (url.searchParams.get('location[directory]') !== base) throw Error('wrong location')
     ++checked
@@ -73,6 +86,7 @@ const server = http.createServer(async (req, res) => {
     send({
       data: {
         text: mode === 'invalid' ? 'invalid' : JSON.stringify({ effect: 'routine', authorization: 'within_scope', reason: 'Test only' }),
+        ...(mode === 'tool-output' ? {toolCalls:[]} : {}),
       },
     })
 })
@@ -134,17 +148,40 @@ describe.skipIf(!['linux', 'darwin'].includes(process.platform))('OpenCode state
     expect(generate.argv).not.toContainEqual(expect.stringContaining('secret task'))
     expect(existsSync(generate.cwd)).toBe(false)
   })
-  it.each(['plugin', 'mcp', 'old', 'location', 'missing-model', 'agent-model', 'invalid', 'late', 'change-origin'])(
-    'hands %s off to manual review',
-    async (mode) => {
-      const code =
-        mode === 'invalid' ? 'invalid-response' : mode === 'missing-model' ? 'model-unavailable' : 'unverified-reviewer'
-      await expect(request(mode)).rejects.toMatchObject({ code })
-      const calls = await records()
-      expect(calls.some((c) => c.body)).toBe(['invalid', 'late', 'change-origin'].includes(mode))
-      expect(existsSync(calls[0].cwd)).toBe(false)
-    },
-  )
+  it('uses a changed release when its running worker has the same isolated text API', async () => {
+    expect((await request('changed-release')).risk).toBe('not_high')
+    expect((await records()).filter((c) => c.body)).toHaveLength(1)
+  })
+  it('waits for the isolated provider to appear before sending the approval prompt once', async () => {
+    expect((await request('loading')).risk).toBe('not_high')
+    const calls = await records()
+    expect(calls.filter((c) => c.path === '/api/model')).toHaveLength(2)
+    expect(calls.filter((c) => c.body)).toHaveLength(1)
+  })
+  it.each([
+    'plugin',
+    'mcp',
+    'missing-api',
+    'agent-api',
+    'location',
+    'missing-model',
+    'agent-model',
+    'invalid',
+    'tool-output',
+    'late',
+    'change-origin',
+  ])('hands %s off to manual review', async (mode) => {
+    const code =
+      mode === 'invalid' || mode === 'tool-output'
+        ? 'invalid-response'
+        : mode === 'missing-model'
+          ? 'model-unavailable'
+          : 'unverified-reviewer'
+    await expect(request(mode)).rejects.toMatchObject({ code })
+    const calls = await records()
+    expect(calls.some((c) => c.body)).toBe(['invalid', 'tool-output', 'late', 'change-origin'].includes(mode))
+    expect(existsSync(calls[0].cwd)).toBe(false)
+  })
   it('stops an in-flight HTTP generation on disposal', async () => {
     const result = request('wait')
     void result.catch(() => {})

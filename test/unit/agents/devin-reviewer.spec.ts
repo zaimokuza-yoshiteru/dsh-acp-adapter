@@ -37,7 +37,7 @@ rl.createInterface({input:process.stdin}).on('line',line=>{
  record(m.method,m.params)
  const emit=(update)=>send({method:'session/update',params:{sessionId:m.params.sessionId,update}})
  switch(m.method){
-  case 'initialize':send({id:m.id,result:{protocolVersion:1,agentInfo:{name:'affogato',title:'Devin Agent',version:'3000.14.30821'},agentCapabilities:{sessionCapabilities:process.env.TEST_RETIRE==='1'?{}:{close:{}}}}});break
+  case 'initialize':send({id:m.id,result:{protocolVersion:1,agentInfo:{name:'affogato',title:'Devin Agent',version:'3000.16.16'},agentCapabilities:{sessionCapabilities:process.env.TEST_RETIRE==='1'?{}:{close:{}}}}});break
   case 'session/new':writeRegistry();send({id:m.id,result:{sessionId:'r'+ ++sessions,configOptions:[{id:'model',category:'model',name:'Model',type:'select',currentValue:process.env.TEST_MODEL,options:[]}]}});break
   case 'session/prompt':{
    const text=m.params.prompt[0].text
@@ -49,6 +49,8 @@ rl.createInterface({input:process.stdin}).on('line',line=>{
    if(text.includes('fixture-wait'))return
    if(source==='during')fs.writeFileSync(path.join(reg,'installed.json'),'{"requirements":[{}]}')
    if(text.includes('fixture-tool'))emit({sessionUpdate:'tool_call',kind:'read',title:'Read unexpected file',toolCallId:'bad'})
+   if(text.includes('fixture-missing-control'))emit({sessionUpdate:'config_option_update',configOptions:[]})
+   if(text.includes('fixture-child-tool'))send({method:'session/update',params:{sessionId:'child',update:{sessionUpdate:'tool_call',toolCallId:'child-read',kind:'read',title:'Unexpected child tool'}}})
    const json=text.includes('fixture-fenced-high')?'{"effect":"expands_access","authorization":"conflicts","reason":"Anonymous access","alternative":"Keep the document private."}':'{"reason":"A local change","effect":"routine","authorization":"within_scope"}'
    const fence=String.fromCharCode(96).repeat(3)
    const answer=text.includes('fixture-summary')?'<summary>Pending</summary>':text.includes('fixture-fenced')?[fence+'json',json,fence].join('\\n'):json
@@ -66,6 +68,8 @@ describe.skipIf(!supportsLocalApprovalReview(process.platform))('real ACP transp
   let reviewer: DevinReviewer
   let returnedModel: string
   let extensions: string
+  let roleHelp: string
+  let helpSpawns: AcpSubprocessSpawnSpec[]
   let spawns: AcpSubprocessSpawnSpec[]
   let retirement: ((handle: AcpSubprocessHandle, signal?: AbortSignal) => Promise<boolean>) | undefined
   const call = (task: string, signal = new AbortController().signal) =>
@@ -85,6 +89,8 @@ describe.skipIf(!supportsLocalApprovalReview(process.platform))('real ACP transp
     await writeFile(join(root, 'login', 'devin', 'credentials.toml'), 'temporary fixture only')
     const { seam } = await sharedTestSubprocess()
     spawns = []
+    helpSpawns = []
+    roleHelp = '--agent-type <AGENT_TYPE>\n  - summarizer: A summarizer agent with no tools.'
     returnedModel = model
     extensions = 'empty'
     retirement = undefined
@@ -93,6 +99,13 @@ describe.skipIf(!supportsLocalApprovalReview(process.platform))('real ACP transp
       localExecution: true,
       resolveExecutable: async () => process.execPath,
       spawn(spec) {
+        if (spec.argv.at(-1) === '--help') {
+          helpSpawns.push(spec)
+          return seam.spawn({
+            ...spec,
+            argv: [process.execPath, '-e', 'process.stdout.write(process.argv[1])', '--', roleHelp],
+          })
+        }
         spawns.push(spec)
         const handle = seam.spawn({
           ...spec,
@@ -137,6 +150,7 @@ describe.skipIf(!supportsLocalApprovalReview(process.platform))('real ACP transp
     })
     expect(spawns).toHaveLength(1)
     const spec = spawns[0]!
+    expect(helpSpawns.map((spec) => spec.argv)).toEqual([[spec.argv[0], 'acp', '--help']])
     expect(spec.argv.slice(3)).toEqual([
       'acp',
       '--agent-type',
@@ -168,6 +182,15 @@ describe.skipIf(!supportsLocalApprovalReview(process.platform))('real ACP transp
     const bare = await call('Correct a typo')
     await expect(call('Correct a typo. fixture-fenced-low')).resolves.toEqual(bare)
     expect(bare.risk).toBe('not_high')
+  })
+
+  it('withholds the task if the declared summarizer role can use tools', async () => {
+    roleHelp =
+      '--agent-type <AGENT_TYPE>\n  - summarizer: A summarizer agent with tools.\n  - other: A summarizer agent with no tools.'
+    await expect(call('Fix a typo')).rejects.toMatchObject({ code: 'unverified-reviewer' })
+    expect(helpSpawns).toHaveLength(1)
+    expect(spawns).toHaveLength(0)
+    expect(await records()).toEqual([])
   })
 
   it('never dispatches when the model differs or the business profile uses Devin Cloud', async () => {
@@ -252,10 +275,13 @@ describe.skipIf(!supportsLocalApprovalReview(process.platform))('real ACP transp
     expect(existsSync(live)).toBe(true)
   })
 
-  it.each(['fixture-summary', 'fixture-tool'])('discards the process and declines %s output', async (task) => {
-    await expect(call(task)).rejects.toThrow()
-    expect(existsSync(dirname(spawns[0]!.cwd))).toBe(false)
-  })
+  it.each(['fixture-summary', 'fixture-tool', 'fixture-missing-control', 'fixture-child-tool'])(
+    'discards the process and declines %s output',
+    async (task) => {
+      await expect(call(task)).rejects.toThrow()
+      expect(existsSync(dirname(spawns[0]!.cwd))).toBe(false)
+    },
+  )
 
   it('stopping one in-flight request preserves another, disposal drains and prevents reopening', async () => {
     const cancel = new AbortController()

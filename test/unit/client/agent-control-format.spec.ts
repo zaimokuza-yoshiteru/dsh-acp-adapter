@@ -52,12 +52,13 @@ describe('ACP Agent control presentation', () => {
     expect(expandedAgentControlGroups([{ ...first!, choices: [] }, ...settings.slice(1, 2)])).toEqual([])
   })
   it.each([en, zh])('distinguishes unsupported sessions from a temporarily unavailable reviewer', (copy) => {
-    for (const [reason, label] of [
-      ['agent', copy.reviewBadgeUnsupported],
-      ['environment', copy.reviewBadgeUnsupported],
-      ['reconnect', copy.reviewBadgeUnavailable],
+    for (const [view, label] of [
+      [{ state: 'manual', reason: 'agent' }, copy.reviewBadgeUnsupported],
+      [{ state: 'manual', reason: 'environment' }, copy.reviewBadgeUnsupported],
+      [{ state: 'manual', reason: 'reconnect' }, copy.reviewBadgeUnavailable],
+      [{ state: 'manual', reason: 'version', version: '2.99.0' }, copy.reviewBadgeUnavailable],
     ] as const) {
-      const badge = ApprovalReviewBadge({ view: { state: 'manual', reason }, t: (key) => copy[key] })
+      const badge = ApprovalReviewBadge({ view, t: (key) => copy[key] })
       expect(badge.props).toMatchObject({
         label,
         openOnClick: true,

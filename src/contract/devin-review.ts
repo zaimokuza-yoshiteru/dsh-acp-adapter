@@ -1,4 +1,3 @@
-import { reviewPeerStatus } from './review-peer.ts'
 import type { AcpAgentConfig } from './agent-config.ts'
 import { ACP_CONFIG_IDENTIFIER_MAX } from './config-options.ts'
 
@@ -33,11 +32,6 @@ export function isLocalDevinReviewProfile(config: Pick<AcpAgentConfig, 'command'
     return false
   }
   return acp
-}
-
-/** Only this CLI build's extension-registry layout and session/new timing have been verified. */
-export function isDevinReviewerAgent(info: Parameters<typeof reviewPeerStatus>[1]): boolean {
-  return reviewPeerStatus('devin', info) === 'verified'
 }
 
 /** A plan-exit choice can change the session's future permission mode despite its wire kind. */

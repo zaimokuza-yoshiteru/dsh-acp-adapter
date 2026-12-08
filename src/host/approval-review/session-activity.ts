@@ -1,5 +1,4 @@
-import { reviewPeerStatus } from '../../contract/review-peer.ts'
-import type { ReviewAgent } from '../../contract/review-peer.ts'
+import { matchesAgentPeer, type ReviewAgent } from '../../contract/agent-peer.ts'
 import type { AcpSessionApprovalReviewView } from '../../contract/remote.ts'
 import type { Implementation } from '@agentclientprotocol/sdk'
 
@@ -60,10 +59,7 @@ export class SessionReviewActivity {
   ): AcpSessionApprovalReviewView {
     if (!local) return { state: 'manual', reason: 'environment' }
     if (!actor) return { state: 'manual', reason: 'agent' }
-    const peer = reviewPeerStatus(actor, connection.peer)
-    if (peer === 'unsupported-version' && connection.peer)
-      return { state: 'manual', reason: 'version', version: connection.peer.version }
-    if (peer !== 'verified') return { state: 'manual', reason: 'agent' }
+    if (!matchesAgentPeer(actor, connection.peer)) return { state: 'manual', reason: 'agent' }
     if (actor === 'opencode' && !connection.originVerified) return { state: 'manual', reason: 'reconnect' }
     if (reviewerUnavailable || !model) return { state: 'model-unavailable' }
     if (this.active.has(sessionId)) return { state: 'reviewing', model }

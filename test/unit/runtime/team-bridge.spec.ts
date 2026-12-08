@@ -1,7 +1,7 @@
 import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
 import { Session as SessionStoreEntry } from '@deepseek-ai/dsh-session-store'
 import { detachedSession } from '../../support/session.ts'
-import { devinPermissionIdentity } from '../../../src/agents/devin.ts'
+import { devinPermissionIdentity, isDevinMcpRequest } from '../../../src/agents/devin.ts'
 import { qwenPermissionIdentity } from '../../../src/agents/qwen.ts'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -2125,7 +2125,7 @@ describe('session-owned native Teams MCP bridge', () => {
   it('correlates Devin’s permission rule with its active MCP event and rechecks it on delivery', async () => {
     const { lease, permission } = await setup('devin', ['read'], false)
     lease.beginPrompt(new AbortController().signal)
-    const peer = { name: 'affogato', title: 'Devin Agent', version: '3000.14.30821' }
+    const peer = { name: 'affogato', title: 'Devin Agent', version: '3000.16.16' }
     const rule = 'mcp__dsh__read'
     const previous = {
       toolCallId: 'call1',
@@ -2137,6 +2137,14 @@ describe('session-owned native Teams MCP bridge', () => {
       },
     }
     const wire = { toolCallId: 'call1', _meta: { 'cognition.ai/permissionRule': rule } }
+    expect(isDevinMcpRequest(peer, wire)).toBe(true)
+    expect(
+      isDevinMcpRequest(peer, {
+        toolCallId: 'native-write',
+        name: 'Write',
+        _meta: { 'cognition.ai/permissionRule': 'Write(README.md)' },
+      }),
+    ).toBe(false)
     const request = { ...permission(), toolCall: { ...wire, title: previous.title } }
     const identity = devinPermissionIdentity(peer, previous, wire)
     expect(await lease.inspectPermission!(request, identity)).toMatchObject({
@@ -2161,6 +2169,7 @@ describe('session-owned native Teams MCP bridge', () => {
       expect((await lease.inspectPermission!({ ...request }, invalid)).verifiedToolName).toBeUndefined()
     }
     expect(devinPermissionIdentity({ ...peer, name: 'other' }, previous, wire)).toBeUndefined()
+    expect(devinPermissionIdentity({ ...peer, title: 'Other Agent' }, previous, wire)).toBeUndefined()
     expect((await lease.inspectPermission!(request)).verifiedToolName).toBeUndefined()
   })
 

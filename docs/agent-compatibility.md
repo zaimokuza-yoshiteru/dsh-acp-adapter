@@ -44,9 +44,9 @@ Qwen 的主动轮次和心跳由协议层管理，Devin 和 Claude 的委派解�
 
 官方 Registry 快照原样保留，在目录合成时过滤退休条目。持久化 launch fingerprint 保留原有 `KIMI_CODE_HOME` 序列化槽及顺序，避免改变所有已有 Agent 的身份 hash；它不提供访问权限或启动环境覆盖。历史兼容只读，不放宽 binding 比较，也不迁写用户历史。
 
-## Devin 版本要求
+## Devin 工具桥与测试版本
 
-本分支支持 Devin CLI `3000.14.30821` 起的版本，CI 固定该版本检查会话工具桥。使用旧版时，请先升级到[最新稳定版](https://docs.devin.ai/cli/changelog/stable)，用 `devin --version` 确认。工具桥经标准 ACP 会话级 `mcpServers` 传入。HTTP 回环地址沿用现有代理排除项，只追加 `127.0.0.1`。
+CI 固定使用 Devin CLI `3000.14.30821` 检查会话工具桥。运行时按 CLI 实际声明的传输能力，经标准 ACP 会话级 `mcpServers` 传入工具桥。CLI 版本号可用于定位问题。客户端在建立会话前还会核对协商的 ACP 协议版本，目前实现 ACP v1。HTTP 回环地址沿用现有代理排除项，只追加 `127.0.0.1`。
 
 此前安装留下的用户 MCP 配置和启动器不会被自动删除。新版会话直接提供自己的工具桥；通用 stdio 传输仍为不支持 HTTP 的 Agent 保留。Devin 默认由用户审批。本地官方 CLI 可使用插件详情的 [AI 审批](permission-policy.md#ai-审批)。
 

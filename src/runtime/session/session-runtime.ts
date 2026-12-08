@@ -8,9 +8,9 @@
 /// <reference types="node" />
 
 import type * as acp from '@agentclientprotocol/sdk'
-import { isOpenCodeChildPermission, isOpenCodePeer, isOpenCodeProjectToolsPeer } from '../../agents/opencode.ts'
+import { isOpenCodeChildPermission, isOpenCodePeer } from '../../agents/opencode.ts'
 import { codexElicitationPolicyAvailable } from '../../agents/codex.ts'
-import { devinPermissionIdentity } from '../../agents/devin.ts'
+import { devinPermissionIdentity, isDevinMcpRequest } from '../../agents/devin.ts'
 import { qwenPermissionIdentity } from '../../agents/qwen.ts'
 import { AcpClientConnection, supportsFork } from '../../protocol/v1/connection.ts'
 import type { AcpConnectionSpec, AcpSpawnPlanView } from '../process/types.ts'
@@ -1885,7 +1885,7 @@ export class AcpSessionRuntime {
       this.mcpLease = await this.options.createMcpLease?.(connection.agentCapabilities)
       const permissions = launch.openCodeProjectPermissions
       const bridge = this.mcpLease
-      if (permissions && bridge && isOpenCodeProjectToolsPeer(connection.agentInfo)) {
+      if (permissions && bridge && isOpenCodePeer(connection.agentInfo?.name)) {
         // This connection binds its new private lease once. Failed publication
         // leaves it unbound. Keep the plugin entry available for native lazy
         // loading until the normal process-close hook releases the workspace.
@@ -2444,7 +2444,8 @@ export class AcpSessionRuntime {
     const snapshots = this.promptToolSnapshots
     const evaluate = this.options.onAgyPreToolUse
     if (input.toolName !== 'run_command') return { decision: 'delegate' }
-    if (!evaluate || info?.name !== 'Antigravity ACP Server' || info.version !== '1.5.12') return HOOK_UNAVAILABLE
+    // Only the verified executable receives this endpoint. Correlate its call, not its display version.
+    if (!evaluate || info?.name !== 'Antigravity ACP Server') return HOOK_UNAVAILABLE
     const promptSignal = this.permissionSignal()
     if (!this.promptActive || !snapshots || !promptSignal || input.sessionId !== this.sessionId || !input.cwd)
       return HOOK_UNAVAILABLE
@@ -2561,6 +2562,8 @@ export class AcpSessionRuntime {
       ownedByBridge && lease !== undefined
         ? AbortSignal.any(inspectionSignal === undefined ? [lease.signal] : [inspectionSignal, lease.signal])
         : inspectionSignal
+    const verifiedToolName =
+      inspected?.reason === 'approval-required' && targetSignal !== undefined ? inspected.verifiedToolName : undefined
     const sessionModel = input?.model?.()
     const intent = input?.capture?.()
     let denial: AcpPermissionFeedback | undefined
@@ -2599,12 +2602,13 @@ export class AcpSessionRuntime {
             request.toolCall._meta,
             snapshots?.get(request.toolCall.toolCallId)?._meta,
           ) ||
-          (inspected?.reason === 'identity-unmatched' && inspected.titleMatchesCurrentTool === true) ||
+          (verifiedToolName === undefined && isDevinMcpRequest(this.connection?.agentInfo, request.toolCall)) ||
           (inspected !== undefined &&
-            inspected.reason !== 'identity-unmatched' &&
-            inspected.reason !== 'approval-required'),
+            (inspected.reason === 'identity-unmatched'
+              ? inspected.titleMatchesCurrentTool === true
+              : !verifiedToolName)),
       },
-      inspected?.reason === 'approval-required' && targetSignal !== undefined ? inspected.verifiedToolName : undefined,
+      verifiedToolName,
     )
     // Recheck after the race, even when the answer resolved in the same microtask as cancellation.
     const response = await raceAbort(pending, approvalSignal, cancelled)

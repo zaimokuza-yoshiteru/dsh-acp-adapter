@@ -13,7 +13,7 @@ export function ApprovalReviewBadge({
   t: AgentControlTranslate
 }): ReactElement {
   const available = view.state === 'ready' || view.state === 'reviewing'
-  const unsupported = view.state === 'manual' && view.reason !== 'reconnect'
+  const unsupported = view.state === 'manual' && (view.reason === 'agent' || view.reason === 'environment')
   const label = t(available ? 'reviewBadgeReady' : unsupported ? 'reviewBadgeUnsupported' : 'reviewBadgeUnavailable')
   return h(Tooltip, {
     label,

@@ -2,9 +2,6 @@ import { effectiveRuntimeOf, retiredAgentReason, type AcpAgentConfig } from './a
 import { isNativeFileWorkspace } from './delegation.ts'
 import { isLocalOpenCodeReviewProfile } from './opencode-review.ts'
 
-/** Native plugin API and permission ordering verified for this standalone release. */
-export const openCodeProjectToolsVersion = '2.3.2'
-
 /** One user-selected DSH tool in one local project's directory. */
 export interface OpenCodeProjectTool {
   readonly directory: string

@@ -1,5 +1,5 @@
 import type { Implementation, ToolCallUpdate } from '@agentclientprotocol/sdk'
-import { isDevinReviewerAgent } from '../contract/devin-review.ts'
+import { matchesAgentPeer } from '../contract/agent-peer.ts'
 import type { CorrelatedMcpIdentity } from './mcp-tool.ts'
 
 /** Devin's MCP notification identifies the operation. Its separate approval names the
@@ -10,7 +10,7 @@ export function devinPermissionIdentity(
   request: ToolCallUpdate,
 ): CorrelatedMcpIdentity | undefined {
   const rule = request._meta?.['cognition.ai/permissionRule']
-  if (!isDevinReviewerAgent(peer) || typeof rule !== 'string' || !rule.startsWith('mcp__')) return
+  if (!matchesAgentPeer('devin', peer) || typeof rule !== 'string' || !rule.startsWith('mcp__')) return
   const meta = previous?._meta
   const matches =
     previous?.toolCallId === request.toolCallId &&
@@ -28,6 +28,22 @@ export function devinPermissionIdentity(
     (request._meta?.['cognition.ai/eventType'] === undefined ||
       request._meta['cognition.ai/eventType'] === 'mcp_tool_call')
   return matches ? { source: 'devin-meta', qualifiedName: rule } : { source: 'devin-meta' }
+}
+
+/** A reported MCP action needs a registered Host tool before AI can answer for it. */
+export function isDevinMcpRequest(peer: Implementation | null | undefined, call: ToolCallUpdate): boolean {
+  if (!matchesAgentPeer('devin', peer)) return false
+  const meta = call._meta
+  return (
+    meta?.['cognition.ai/eventType'] === 'mcp_tool_call' ||
+    devinTitledTool(call.title) !== undefined ||
+    [
+      call.name,
+      meta?.['cognition.ai/permissionRule'],
+      meta?.['cognition.ai/toolName'],
+      meta?.['cognition.ai/inferenceToolName'],
+    ].some((name) => typeof name === 'string' && name.startsWith('mcp__'))
+  )
 }
 
 /** Devin's separate model sessions permit bounded parallel discovery. */

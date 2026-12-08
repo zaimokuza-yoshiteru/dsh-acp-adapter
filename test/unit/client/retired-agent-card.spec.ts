@@ -174,39 +174,14 @@ it.each([zh, en])(
     expect(offlineChoice.props).toMatchObject({ checked: true, disabled: false })
     ;(offlineChoice.props.onChange as (next: boolean) => void)(false)
     expect(missing.panel.setHighRiskAction).toHaveBeenCalledWith('deny')
-    const mismatch: AcpPanelSnapshot['health'] = {
-      ...snapshot.health,
-      rows: [
-        {
-          ...row,
-          devinReviewModels: [],
-          reviewVersionUnsupported: true,
-          probe: {
-            status: 'ok',
-            at: 1,
-            modelCount: 1,
-            authMethods: [],
-            agentInfo: { name: 'affogato', version: '3000.14.30822' },
-            capabilities: null,
-            cleanup: null,
-            capabilityHash: null,
-            protocolVersion: 1,
-            versionCompatibility: null,
-            matrix: [],
-          },
-        },
-      ],
-    }
-    const notice = locale.reviewVersionUnsupported.replace('{name}', config.name).replace('{version}', '3000.14.30822')
-    const unsupportedVersion = text(renderPanel({ ...snapshot, health: mismatch }, locale).tree)
-    expect(unsupportedVersion).toContain(notice)
-    expect(unsupportedVersion).not.toContain(locale.aiApprovalHelp)
-    expect(unsupportedVersion).not.toContain(locale.reviewDenyOnDecline)
-    expect(unsupportedVersion).not.toContain(locale.reviewCatalogEmpty)
+    const emptyCatalog = { ...snapshot.health, rows: [{ ...row, devinReviewModels: [] }] }
+    const noModels = renderPanel({ ...snapshot, health: emptyCatalog }, locale)
+    expect(text(noModels.tree)).toContain(locale.reviewNoModels)
     expect(
-      text(renderPanel({ settings: { ...snapshot.settings, aiApproval: true }, health: mismatch }, locale).tree),
-    ).toContain(notice)
-    expect(text(missing.tree)).not.toContain(notice)
+      nodes(noModels.tree).find((node) => node.type === 'Switch' && node.props.label === locale.aiApproval)?.props
+        .disabled,
+    ).toBe(true)
+    expect(text(noModels.tree)).not.toContain(locale.reviewCatalogEmpty)
     const unsupported = { ...snapshot.health, rows: [], localReviewUnavailable: true as const }
     expect(text(renderPanel({ ...snapshot, health: unsupported }, locale).tree)).toContain(locale.aiApprovalUnavailable)
     expect(

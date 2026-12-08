@@ -1,5 +1,64 @@
 import { request } from 'node:http'
 import type { Readable } from 'node:stream'
+import { z } from 'zod'
+import { ApprovalReviewError } from '../../../contract/approval-review.ts'
+
+export const textGenerationPath = '/api/experimental/generate/text'
+
+function field(value: unknown, ...keys: string[]): unknown {
+  for (const key of keys) {
+    if (!value || typeof value !== 'object' || !Object.hasOwn(value, key)) return undefined
+    value = (value as Record<string, unknown>)[key]
+  }
+  return value
+}
+
+/** Only resolve local schema references from the bounded document returned by this worker. */
+function localSchema(document: unknown, schema: unknown): unknown {
+  const ref = field(schema, '$ref')
+  if (ref === undefined) return schema
+  const name = typeof ref === 'string' && /^#\/components\/schemas\/([^/~]+)$/.exec(ref)?.[1]
+  return name ? field(document, 'components', 'schemas', name) : undefined
+}
+
+function hasClosedFields(schema: unknown, ...keys: string[]): boolean {
+  const properties = field(schema, 'properties')
+  return (
+    field(schema, 'type') === 'object' &&
+    field(schema, 'additionalProperties') === false &&
+    properties !== null &&
+    typeof properties === 'object' &&
+    Object.keys(properties).length === keys.length &&
+    keys.every((key) => Object.hasOwn(properties, key))
+  )
+}
+
+/** Verify the running worker advertises a stateless, text-only operation before sending approval data. */
+export function verifyTextGenerationApi(document: unknown): void {
+  const route = ['paths', textGenerationPath, 'post']
+  const json = ['content', 'application/json', 'schema']
+  const request = localSchema(document, field(document, ...route, 'requestBody', ...json))
+  const response = localSchema(document, field(document, ...route, 'responses', '200', ...json))
+  const data = localSchema(document, field(response, 'properties', 'data'))
+  const model = field(request, 'properties', 'model')
+  const variants = field(model, 'anyOf')
+  const models = Array.isArray(variants) ? variants.filter((item) => field(item, 'type') !== 'null') : [model]
+  const ref = models.length === 1 && localSchema(document, models[0])
+  if (
+    field(document, ...route, 'operationId') !== 'experimental.generate.text' ||
+    !hasClosedFields(request, 'model', 'prompt') ||
+    field(request, 'properties', 'prompt', 'type') !== 'string' ||
+    field(ref, 'type') !== 'object' ||
+    field(localSchema(document, field(ref, 'properties', 'providerID')), 'type') !== 'string' ||
+    field(localSchema(document, field(ref, 'properties', 'id')), 'type') !== 'string' ||
+    !hasClosedFields(response, 'data') ||
+    !hasClosedFields(data, 'text') ||
+    field(data, 'properties', 'text', 'type') !== 'string'
+  )
+    throw new ApprovalReviewError('unverified-reviewer')
+}
+
+export const textGenerationResult = z.strictObject({ data: z.strictObject({ text: z.string() }) })
 
 /** The only permitted destination comes from the just-spawned CLI over its private stdout. */
 export function readServerEndpoint(stdout: Readable | undefined, signal: AbortSignal): Promise<string> {

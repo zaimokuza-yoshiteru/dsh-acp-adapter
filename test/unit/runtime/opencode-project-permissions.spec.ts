@@ -20,6 +20,7 @@ type Event = Parameters<Parameters<Native['permission']['hook']>[1]>[0]
 type Servers = ReturnType<Parameters<Parameters<Native['mcp']['transform']>[0]>[0]['list']>
 const serverName = 'dshteam_abcdef0123456789'
 const url = 'http://127.0.0.1:3210/' + '1'.repeat(64)
+const executableIdentity = 'a'.repeat(64)
 const action = serverName + '_todo_write'
 const bound = { serverName, url, tools: ['todo_write'] }
 const endpoint = { type: 'remote', url, oauth: false, headers: {} }
@@ -38,17 +39,21 @@ afterEach(async () => {
 })
 
 async function open(env: Record<string, string> = {}) {
-  lease = await prepareOpenCodeProjectPermissions({ env, directory })
+  lease = await prepareOpenCodeProjectPermissions({ env, directory, executableIdentity })
   expect(lease).toBeDefined()
   return lease!
 }
 
-async function native(location = directory, platform: NodeJS.Platform = process.platform) {
+async function native(
+  location = directory,
+  platform: NodeJS.Platform = process.platform,
+  existing: Agent['permissions'] = [],
+) {
   const launch = await open()
   await launch.bind(bound)
   const { options } = JSON.parse(launch.env.OPENCODE_CONFIG_CONTENT!).plugins.at(-1)
   const baseline = { action: '*', resource: '*', effect: 'allow' as const }
-  const rules = [baseline, { action: 'question', resource: '*', effect: 'allow' as const }]
+  const rules = [...existing, baseline, { action: 'question', resource: '*', effect: 'allow' as const }]
   let servers: Servers = [[serverName, endpoint]]
   let agent: Agent
   let transform: Parameters<Native['agent']['transform']>[0]
@@ -94,6 +99,7 @@ async function native(location = directory, platform: NodeJS.Platform = process.
       },
     },
     platform,
+    () => executableIdentity,
   )
   return {
     launch,
@@ -203,12 +209,30 @@ describe('OpenCode native project tool permissions', () => {
 
   it('defers to native launch for inherited or ambiguous inline settings', async () => {
     vi.stubEnv('OPENCODE_CONFIG_CONTENT', 'parent setting')
-    expect(await prepareOpenCodeProjectPermissions({ env: {}, directory })).toBeUndefined()
+    expect(await prepareOpenCodeProjectPermissions({ env: {}, directory, executableIdentity })).toBeUndefined()
     for (const raw of ['{//comment\n}', '{"plugin":["-*"]}', '{"plugins":false}', '{"model":"{env:MY_MODEL}"}']) {
       expect(
-        await prepareOpenCodeProjectPermissions({ env: { OPENCODE_CONFIG_CONTENT: raw }, directory }),
+        await prepareOpenCodeProjectPermissions({
+          env: { OPENCODE_CONFIG_CONTENT: raw },
+          directory,
+          executableIdentity,
+        }),
       ).toBeUndefined()
     }
+  })
+
+  it.each([action, 'dshteam_*', '*'])(
+    'leaves a pre-existing %s restriction to the native evaluator',
+    async (pattern) => {
+      const n = await native(directory, process.platform, [{ action: pattern, resource: 'private', effect: 'ask' }])
+      expect(n.rules.filter((rule) => rule.action === action && rule.effect === 'allow')).toEqual([])
+    },
+  )
+
+  it('leaves a different or unidentifiable native executable untouched', async () => {
+    const context = { options: { executableIdentity } } as Native
+    await expect(setupProjectPermissions(context, process.platform, () => 'b'.repeat(64))).resolves.toBeUndefined()
+    await expect(setupProjectPermissions(context, process.platform, () => undefined)).resolves.toBeUndefined()
   })
 
   it('registers only the chosen rule before existing restrictions without upgrading a native decision', async () => {
