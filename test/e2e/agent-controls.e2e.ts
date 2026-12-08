@@ -87,7 +87,13 @@ describe.each(profiles)('Agent controls: %s', (profile) => {
         expect(await page.getByRole('button', { name: 'DSH tool approval', exact: true }).count()).toBe(0)
         const badge = page.locator('[data-acp-review-state]')
         expect(await badge.count()).toBe(0)
-        const composer = page.locator('[data-composer-card]').first()
+        const conversation = page
+          .locator('[data-conversation-session]:visible')
+          .filter({
+            has: page.locator('[data-composer-card]'),
+          })
+          .first()
+        const composer = conversation.locator('[data-composer-card]').first()
         const controls = () => composer.locator('[data-acp-agent-menu-trigger]')
         const expectFreshControls = async () => {
           if (delivery === 'response') {
@@ -101,6 +107,18 @@ describe.each(profiles)('Agent controls: %s', (profile) => {
               .waitFor({ state: 'hidden' })
             expect(await controls().count()).toBe(0)
           }
+        }
+        const openFreshSession = async () => {
+          const previous = required(await conversation.getAttribute('data-conversation-session'))
+          await page.getByRole('button', { name: 'New session', exact: true }).last().click()
+          // The native permission control is hidden in both ACP conversations. Wait for DSH to mount the new owner.
+          await expect
+            .poll(async () => {
+              const current = await conversation.getAttribute('data-conversation-session')
+              return Boolean(current && current !== previous)
+            })
+            .toBe(true)
+          await expectFreshControls()
         }
         await expectFreshControls()
         if (profile === 'codex' && delivery === 'response') {
@@ -258,8 +276,7 @@ describe.each(profiles)('Agent controls: %s', (profile) => {
         await page.getByText('E2E_CONTROLS_UPDATED', { exact: false }).waitFor()
         await expect.poll(() => controls().innerText()).toMatch(/plan/i)
         // Leaving an active conversation must detach its subscription without stopping the Agent.
-        await page.getByRole('button', { name: 'New session', exact: true }).last().click()
-        await expectFreshControls()
+        await openFreshSession()
         await page.getByText('E2E_CONTROLS_WAIT', { exact: true }).click()
         await expect.poll(() => controls().innerText()).toMatch(/plan/i)
         phase = 'running options'
@@ -330,8 +347,7 @@ describe.each(profiles)('Agent controls: %s', (profile) => {
         if (profile === 'codex' && delivery === 'response') expect(await page.getByRole('alert').count()).toBe(0)
         // A blank conversation cannot inherit the previous session's options.
         phase = 'new session'
-        await page.getByRole('button', { name: 'New session', exact: true }).last().click()
-        await expectFreshControls()
+        await openFreshSession()
         const next = host.whenTurnSettled(30000)
         await send('E2E_MESSAGE')
         await next
