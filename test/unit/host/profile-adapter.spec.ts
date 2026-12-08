@@ -1,3 +1,4 @@
+import { user } from '../../support/profile-adapter.ts'
 import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { withSessionFacts } from '../../support/session-facts.ts'
 import { describe, expect, it, vi } from 'vitest'
@@ -30,7 +31,6 @@ const profile = (command = 'agent', env: Record<string, string> = {}): AcpAgentC
   args: ['acp'],
   env,
 })
-const user = (text: string) => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
 const request = (sessionId: string, messages: GenerateOptions['messages']) =>
   markAgentLoopRequest({ provider: 'acp-test', model: 'model-a', sessionId: sessionId as never, messages })
 const session = (message: UserMessage, seq = 2) =>

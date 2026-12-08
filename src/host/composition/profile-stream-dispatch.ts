@@ -1,0 +1,243 @@
+import { isDeepStrictEqual } from 'node:util'
+import { LlmError, type GenerateOptions, type StreamChunk, type ToolSchema } from '@deepseek-ai/dsh-llm'
+import type { SessionLike } from '../../domain/session/current-step-admission.ts'
+import type { ConfirmedNamedModelSwitch } from './named-model-compaction.ts'
+import type { ProfileGeneration } from './profile-models.ts'
+import type { AcpLocalSettlementSink } from './profile-binding-settlement.ts'
+import { AcpLocalSettlementError, type LocalSettlementOwner } from './local-settlement.ts'
+import type { ProfileRecovery } from './profile-recovery.ts'
+import { StreamHandoff } from './stream-handoff.ts'
+
+export interface HandoffOwner {
+  stream: StreamHandoff
+  generation: ProfileGeneration | undefined
+  options: GenerateOptions
+  toolDirectoryKey: unknown
+  waitingForLaunchControls?: boolean
+  off?: () => void
+}
+
+export class SteeringFailure extends Error {
+  constructor(
+    override readonly cause: unknown,
+    readonly remoteRequestSent: boolean,
+  ) {
+    super(cause instanceof Error ? cause.message : String(cause))
+    this.name = 'SteeringFailure'
+  }
+}
+
+export function abortReason(signal: AbortSignal): unknown {
+  return signal.reason ?? new DOMException('Aborted', 'AbortError')
+}
+
+export async function awaitWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  let onAbort: (() => void) | undefined
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => reject(abortReason(signal))
+    signal.addEventListener('abort', onAbort, { once: true })
+    if (signal.aborted) onAbort()
+  })
+  try {
+    return await Promise.race([promise, aborted])
+  } finally {
+    if (onAbort !== undefined) signal.removeEventListener('abort', onAbort)
+  }
+}
+
+export async function waitForBindingSettlement(
+  settlements: LocalSettlementOwner,
+  sink: AcpLocalSettlementSink,
+  profileId: string,
+  sessionId: string,
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted()
+  const existing = settlements.settlePending(sessionId, sink, profileId)
+  try {
+    await awaitWithSignal(existing, signal)
+  } catch (error) {
+    signal.throwIfAborted()
+    if (!(error instanceof AcpLocalSettlementError)) throw error
+    await settlements.wait(sessionId, signal)
+  }
+  signal.throwIfAborted()
+}
+
+interface StreamHost {
+  session(id: string): SessionLike | undefined
+  settle(id: string, owner: object | undefined, signal: AbortSignal | undefined): Promise<void>
+  execute(
+    options: GenerateOptions,
+    generation: ProfileGeneration | undefined,
+    handoff: StreamHandoff,
+    offset: number,
+    confirmedSwitch?: ConfirmedNamedModelSwitch,
+  ): AsyncIterable<StreamChunk>
+  mcpKey: ((sessionId: string, schemas?: readonly ToolSchema[]) => unknown) | undefined
+  log: ((message: string) => void) | undefined
+}
+
+/** One active stream per session. Drain or resume its exact owner before admitting another segment. */
+export class ProfileStreamDispatch {
+  constructor(
+    private readonly handoffs: Map<string, HandoffOwner>,
+    private readonly recovery: ProfileRecovery,
+    private readonly host: StreamHost,
+  ) {}
+
+  async *stream(
+    options: GenerateOptions,
+    generation: ProfileGeneration | undefined,
+    confirmedSwitch?: ConfirmedNamedModelSwitch,
+  ): AsyncGenerator<StreamChunk> {
+    if (options.purpose !== undefined)
+      throw LlmError.fromFailure({
+        message: 'ACP does not execute auxiliary title or compaction requests',
+        code: 'ACP_AUXILIARY_CALL',
+      })
+    const key = String(options.sessionId ?? '')
+    if (key.length > 0) {
+      const session = this.host.session(key)
+      const sessionOwner = session === undefined ? undefined : (session.identity ?? session)
+      await this.host.settle(key, sessionOwner, options.signal)
+    }
+    this.recovery.assertDispatchable(key)
+    const carry: StreamChunk[] = []
+    let owner = this.handoffs.get(key)
+    const retire = async (candidate: HandoffOwner, collectRemainder = false): Promise<void> => {
+      try {
+        await candidate.stream.drain()
+        if (collectRemainder) carry.push(...candidate.stream.takeRemainder())
+      } finally {
+        this.detach(key, candidate)
+      }
+    }
+    if (owner?.stream.closing) {
+      await retire(owner)
+      owner = undefined
+    }
+    if (owner !== undefined) {
+      if (!owner.stream.suspended)
+        throw LlmError.fromFailure({ message: 'ACP stream is already active', code: 'ACP_PROMPT_ALREADY_ACTIVE' })
+      const sameToolDirectory =
+        isDeepStrictEqual(owner.options.tools, options.tools) &&
+        owner.toolDirectoryKey === this.host.mcpKey?.(key, options.tools)
+      const compatible =
+        owner.generation === generation &&
+        owner.options.provider === options.provider &&
+        owner.options.model === options.model &&
+        owner.options.reasoningEffort === options.reasoningEffort &&
+        sameToolDirectory &&
+        owner.options.signal?.aborted !== true &&
+        options.signal?.aborted !== true &&
+        options.purpose === undefined
+      let resumed = false
+      try {
+        resumed = compatible && (await owner.stream.resume?.(options)) === true
+      } catch (error) {
+        const localFailure = error instanceof SteeringFailure && !error.remoteRequestSent
+        const remoteRequestSent = !localFailure
+        if (remoteRequestSent) {
+          await this.recovery.unconfirmedSteering(key, options.provider)
+          await retire(owner).catch(() => undefined)
+        }
+        throw LlmError.fromFailure(
+          { message: error instanceof Error ? error.message : String(error), code: 'ACP_STEERING_FAILED' },
+          {
+            cause: error,
+          },
+        )
+      }
+      if (!resumed) {
+        await retire(owner, true)
+        owner = undefined
+      }
+    }
+    if (owner === undefined) {
+      const stream = new StreamHandoff()
+      // Capture admission identity now: resolving both keys after a reload
+      // would compare the new registrations to themselves and permit stale steering.
+      owner = {
+        stream,
+        generation,
+        options,
+        waitingForLaunchControls: true,
+        toolDirectoryKey: this.host.mcpKey?.(key, options.tools),
+      }
+      const indices = new Map<number, number>()
+      for (const chunk of carry) {
+        if (chunk.type === 'finish') {
+          // Cancellation is expected when replacing an idle/changed route.
+          // Provider failures and limits must never become a successful retry.
+          if (chunk.reason.kind === 'stop' || chunk.reason.kind === 'aborted') continue
+          yield chunk
+          return
+        }
+        if ('index' in chunk) {
+          if (!indices.has(chunk.index)) indices.set(chunk.index, indices.size)
+          yield { ...chunk, index: indices.get(chunk.index)! }
+        } else yield chunk
+      }
+      stream.attach(this.host.execute(options, generation, stream, indices.size, confirmedSwitch))
+      this.handoffs.set(key, owner)
+      const captured = owner
+      const cleanup = async (abandonSettlementWait = false): Promise<void> => {
+        if (this.handoffs.get(key) !== captured || !stream.suspended) return
+        try {
+          if (abandonSettlementWait) await stream.drainAfterAbandon()
+          else await stream.drain()
+        } finally {
+          this.detach(key, captured)
+        }
+      }
+      const view = this.host.session(key)
+      const offEnd = view?.watchTurnEnd?.(() => {
+        void cleanup(true).catch(() => {
+          try {
+            this.host.log?.('ACP suspended stream cleanup failed')
+          } catch {
+            /* cleanup diagnostics are best effort */
+          }
+        })
+      })
+      const offRoute = view?.watchRouteChange?.(options.provider, () => cleanup(true))
+      owner.off = () => {
+        try {
+          offEnd?.()
+        } finally {
+          offRoute?.()
+        }
+      }
+    }
+    const segment = owner.stream.segment()[Symbol.asyncIterator]()
+    try {
+      for (;;) {
+        const next = await segment.next()
+        if (next.done) break
+        yield next.value
+        if (next.value.type === 'finish') await owner.stream.acknowledgeTerminalFinish()
+      }
+    } finally {
+      try {
+        await segment.return?.(undefined)
+      } finally {
+        if (!owner.stream.suspended) this.detach(key, owner)
+      }
+    }
+  }
+
+  detach(key: string, owner: HandoffOwner): void {
+    try {
+      owner.off?.()
+    } catch {
+      try {
+        this.host.log?.('ACP stream listener cleanup failed')
+      } catch {
+        /* listener cleanup diagnostics must not block owner retirement */
+      }
+    } finally {
+      if (this.handoffs.get(key) === owner) this.handoffs.delete(key)
+    }
+  }
+}

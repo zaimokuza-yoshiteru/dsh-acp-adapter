@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import { composerSelection, selectedAgentProvider } from '../../../src/client/ui/composer-provider.ts'
-import { isNativePermissionSeat } from '../../../src/client/ui/AcpAgentControl.ts'
 import { AcpUiFeedback } from '../../../src/client/data/feedback.ts'
 import { AcpOutcomeToast } from '../../../src/client/ui/AcpOutcomeToast.ts'
 import { en, zh } from '../../../src/client/ui/locales.ts'
@@ -15,21 +14,6 @@ describe('ACP Agent control route selection', () => {
     expect(composerSelection({ lastUsed: original, next: selected }, fallback)).toEqual(selected)
     expect(composerSelection({ lastUsed: null, next: null }, fallback)).toEqual(fallback)
   })
-  it('leaves an unconfirmed or competing permission owner visible, including an equal-priority entry using the native locale', () => {
-    const stock = {
-      component: function PermissionSelect() {},
-      registrant: 'owner',
-      locale: 'permission.access',
-      options: {},
-    }
-    const peer = { ...stock, component: function AnotherPermissionSelect() {} }
-    expect(isNativePermissionSeat(stock, [stock], 'owner')).toBe(true)
-    expect(isNativePermissionSeat(stock, [stock], undefined)).toBe(false)
-    expect(isNativePermissionSeat(stock, [stock], 'another-owner')).toBe(false)
-    expect(isNativePermissionSeat(peer, [peer], 'owner')).toBe(false)
-    expect(isNativePermissionSeat(stock, [stock, peer], 'owner')).toBe(false)
-  })
-
   it('uses the pending next selection as the current route', () => {
     expect(selectedAgentProvider({ lastUsed: { provider: 'acp-devin' }, next: { provider: 'native' } })).toBe('native')
     expect(selectedAgentProvider({ lastUsed: { provider: 'native' }, next: { provider: 'acp-devin' } })).toBe(

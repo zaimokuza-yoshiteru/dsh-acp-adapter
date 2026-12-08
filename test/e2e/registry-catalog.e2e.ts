@@ -372,9 +372,21 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
         .count(),
     ).toBe(0)
     const profile = page.locator('[data-dsh-acp-agent="my-fast"]')
-    await profile.getByRole('button', { name: 'Delete', exact: true }).first().click()
+    await profile.getByRole('button', { name: 'Delete', exact: true }).click()
     await profile.getByText(/^Delete Agent ".+"\? It will no longer be available in the model menu\.$/).waitFor()
-    await profile.getByRole('button', { name: 'Delete', exact: true }).last().click()
+    expect(
+      await profile
+        .getByRole('button', { name: 'Cancel', exact: true })
+        .evaluate((button) => button === button.ownerDocument.activeElement),
+    ).toBe(true)
+    await page.keyboard.press('Escape')
+    expect(
+      await profile
+        .getByRole('button', { name: 'Delete', exact: true })
+        .evaluate((button) => button === button.ownerDocument.activeElement),
+    ).toBe(true)
+    await page.keyboard.press('Enter')
+    await profile.getByRole('button', { name: 'Confirm deletion', exact: true }).click()
     await page.getByRole('alert').filter({ hasText: 'Deleted' }).waitFor()
     await backToPluginList(detail)
     await page.getByRole('alert').filter({ hasText: 'Deleted' }).waitFor()

@@ -13,6 +13,7 @@ export type ReviewerFailure = 'model-unavailable' | 'unverified-reviewer' | 'rev
 export class SessionReviewActivity {
   private readonly active = new Map<string, Set<symbol>>()
   private readonly unavailable = new Set<string>()
+  private readonly historyRevisions = new Map<string, number>()
 
   constructor(private readonly changed: (sessionId: string) => void) {}
 
@@ -39,12 +40,23 @@ export class SessionReviewActivity {
     return { finish }
   }
 
+  recorded(sessionId: string): void {
+    this.historyRevisions.set(sessionId, (this.historyRevisions.get(sessionId) ?? 0) + 1)
+    this.changed(sessionId)
+  }
+
+  historyRevision(sessionId: string): number | undefined {
+    return this.historyRevisions.get(sessionId)
+  }
+
   forget(sessionId: string): void {
+    this.historyRevisions.delete(sessionId)
     this.active.delete(sessionId)
     this.unavailable.delete(sessionId)
   }
 
   reset(): void {
+    this.historyRevisions.clear()
     this.active.clear()
     this.unavailable.clear()
   }

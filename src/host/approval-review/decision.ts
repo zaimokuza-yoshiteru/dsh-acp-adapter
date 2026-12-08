@@ -7,7 +7,7 @@ import {
 } from '../../contract/approval-review.ts'
 import { createSensitiveFieldMatcher } from '../../contract/redaction.ts'
 import { permissionOperationEvidence, redactSecretText } from '../../domain/policy/events.ts'
-import { commandOf } from '../../domain/policy/permissions.ts'
+import { commandArgumentsOf, commandOf } from '../../domain/policy/permissions.ts'
 
 /** Audit version of the review prompt, evidence selection and decision schema. */
 export const APPROVAL_REVIEW_POLICY_VERSION = '8'
@@ -21,14 +21,7 @@ function hasOperationDetails(call: ToolCallUpdate): boolean {
   const raw = call.rawInput
   const input = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : undefined
   if (name === 'shell' || name === 'bash' || (!name && call.kind === 'execute')) {
-    const argv = Array.isArray(raw) ? raw : input?.argv
-    return (
-      !!commandOf(call)?.trim() ||
-      (Array.isArray(argv) &&
-        typeof argv[0] === 'string' &&
-        !!argv[0].trim() &&
-        argv.every((v) => typeof v === 'string'))
-    )
+    return !!commandOf(call)?.trim() || commandArgumentsOf(raw) !== undefined
   }
   const textOperand = (value: unknown) => typeof value === 'string' && !!value.trim()
   const located = !!call.locations?.length && call.locations.every((loc) => !!loc.path.trim())

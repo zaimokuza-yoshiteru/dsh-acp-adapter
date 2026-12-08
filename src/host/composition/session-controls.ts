@@ -6,6 +6,7 @@ import type {
   AcpAgentSessionOptionWrite as AgentSessionOptionWrite,
   AcpAgentModeView as AgentSessionModeView,
 } from '../../contract/remote.ts'
+import { memberModeError } from './delegated-member-mode.ts'
 import { teamModeChoices } from '../../contract/session-modes.ts'
 import { acpConfigOptionKind, isAcpModelOrReasoningOption } from '../../contract/config-options.ts'
 import { modeIntentBindingKey } from '../../persistence/sidecar.ts'
@@ -37,6 +38,7 @@ interface SessionControlStorage {
 }
 
 interface SessionControlAccess<Runtime extends SessionControlRuntime> {
+  locale?(): string | undefined
   readonly storage?: SessionControlStorage
   runtime(sessionId: string): Runtime | undefined
   owner(runtime: Runtime): object | undefined
@@ -207,20 +209,14 @@ export class SessionControls<Runtime extends SessionControlRuntime> {
       return
     }
     const choice = this.nativeModeChoice(sessionId, runtime, intent.modeId)
-    if (choice === undefined)
-      throw LlmError.fromFailure({
-        message: 'The saved member mode is no longer supported; choose another mode before continuing',
-        code: 'ACP_CONFIG_UNSUPPORTED',
-      })
+    if (choice === undefined) throw memberModeError(this.access.locale?.(), 'unsupported')
     this.assertRuntimeOwner(sessionId, runtime)
     if (!choice.current) {
       if (choice.write.kind === 'mode') {
-        if (!runtime.setMode)
-          throw LlmError.fromFailure({ message: 'Agent mode control is unavailable', code: 'ACP_CONFIG_UNSUPPORTED' })
+        if (!runtime.setMode) throw memberModeError(this.access.locale?.(), 'controlUnavailable')
         await runtime.setMode(choice.write.id)
       } else {
-        if (!runtime.setConfigOption)
-          throw LlmError.fromFailure({ message: 'Agent mode control is unavailable', code: 'ACP_CONFIG_UNSUPPORTED' })
+        if (!runtime.setConfigOption) throw memberModeError(this.access.locale?.(), 'controlUnavailable')
         await runtime.setConfigOption(choice.write.id, choice.write.value)
       }
       if (
@@ -228,10 +224,7 @@ export class SessionControls<Runtime extends SessionControlRuntime> {
           (choice) => choice.id === intent.modeId && choice.current,
         )
       )
-        throw LlmError.fromFailure({
-          message: 'Agent did not confirm the saved member mode',
-          code: 'ACP_CONFIG_SYNC_FAILED',
-        })
+        throw memberModeError(this.access.locale?.(), 'settingUnconfirmed')
     }
     this.assertRuntimeOwner(sessionId, runtime)
     await this.access.persistSnapshot(sessionId, runtime)

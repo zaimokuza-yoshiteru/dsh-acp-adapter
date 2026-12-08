@@ -1,3 +1,4 @@
+import { memberModeError } from '../../../src/host/composition/delegated-member-mode.ts'
 import { forkLiveSession } from '../../support/session.ts'
 import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -182,4 +183,14 @@ it('delivers an additional Host notice only from a still-owned local child to it
   const detached = { ...child } as Agent
   await f.policy.reportBlockedToLead(detached, 'stale', signal)
   expect(f.sendMessage).toHaveBeenCalledTimes(1)
+})
+
+it.each([
+  ['zh-CN', '无法确认成员 Agent 的模式'],
+  ['en', 'The delegated Agent mode could not be confirmed'],
+  [undefined, 'The delegated Agent mode could not be confirmed'],
+] as const)('localizes the delegated member turn failure with a stable code for %s', (locale, text) => {
+  const error = memberModeError(locale, 'unconfirmed')
+  expect(error.failure.code).toBe('ACP_CONFIG_UNSUPPORTED')
+  expect(error.failure.message).toContain(text)
 })

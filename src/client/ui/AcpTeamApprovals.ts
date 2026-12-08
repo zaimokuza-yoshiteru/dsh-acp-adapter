@@ -1,7 +1,7 @@
 import { createElement as h, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { MouseEvent, ReactNode } from 'react'
 import css from './AcpTeamApprovals.module.css'
-import { Button, StateDot } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button, Modal, StateDot } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsLocale, PropsRuntime, HostObservable } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session-status/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -15,6 +15,7 @@ import {
   readTeamMembersUntilAvailable,
   teamApproval,
   type teamRequestSource,
+  type TeamApproval,
 } from './team-approval-actions.ts'
 import { focusRequestSurface, nativeRequestAttribute } from './reveal-child-request.ts'
 import type { SessionPendingInteractionBase } from '@deepseek-ai/dsh-client-ui-session/client'
@@ -62,11 +63,16 @@ export function AcpTeamApprovals({
   const requestIdentity = useRef<{ ids: WeakMap<object, number>; next: number } | undefined>(undefined)
   if (requestIdentity.current === undefined) requestIdentity.current = { ids: new WeakMap(), next: 0 }
   const [busy, setBusy] = useState(false)
+  const [batchReview, setBatchReview] = useState<{
+    parent: SessionId
+    entries: readonly { member: string; request: TeamApproval }[]
+  }>()
   useEffect(() => {
     ++epoch.current
     runController.current?.abort()
     runController.current = undefined
     setBusy(false)
+    setBatchReview(undefined)
     setActionError(undefined)
     return () => {
       ++epoch.current
@@ -162,9 +168,18 @@ export function AcpTeamApprovals({
   // Keep a user's fold across temporary withdrawal or redelivery of the same verified request.
   // Rows and decisions always use the current carrier, independently of this presentation key.
   const expanded = folded?.parent !== sessionId || waiting.some((row) => !folded.requests.has(row.key))
-  const approvals = waiting.flatMap(({ request }) => {
+  const approvals = waiting.flatMap(({ member, request }) => {
     const value = teamApproval(request)
-    return value === undefined ? [] : [value]
+    return value === undefined
+      ? []
+      : [
+          {
+            member: member.path
+              .map((part) => `${part.name} · ${shortSessionId(part.sessionId, sessionIds)}`)
+              .join(' › '),
+            request: value,
+          },
+        ]
   })
   const visit = (event: MouseEvent<HTMLButtonElement>, row: (typeof waiting)[number], fromFold: boolean) => {
     const { member, request } = row
@@ -255,12 +270,21 @@ export function AcpTeamApprovals({
       }
     }
   }
-  const batch = (outcome: 'allowed-once' | 'rejected'): void => {
-    void run(approvals.map((request) => ({ pending: request, answer: () => request.answer(outcome) })))
+  const review = batchReview?.parent === sessionId ? batchReview : undefined
+  const scopeChanged = review?.entries.some(
+    ({ request }) =>
+      status.getSnapshot().get(request.sessionId)?.pendingInteraction !== request ||
+      !pendingCarriers.some((row) => row.pending === request) ||
+      !actionableChildRequest(request),
+  )
+  const confirmBatch = () => {
+    if (!review || scopeChanged || busy || !isCurrent(sessionId)) return
+    setBatchReview(undefined)
+    void run(review.entries.map(({ request }) => ({ pending: request, answer: () => request.answer('allowed-once') })))
   }
   const error = actionError === undefined ? undefined : t(actionError.key, actionError)
   const loading = pendingKeys !== '' && children === undefined
-  if (!enabled || (waiting.length === 0 && error === undefined && !loading)) return null
+  if (!enabled || (waiting.length === 0 && error === undefined && !loading && !review)) return null
   const count = (
     kind: (typeof waiting)[number]['kind'],
     one: 'teamApprovalOne' | 'teamQuestionOne' | 'teamOtherOne',
@@ -299,8 +323,28 @@ export function AcpTeamApprovals({
         : h(
             'div',
             { className: css.actions },
-            h(Button, { variant: 'outline', disabled: busy, onClick: () => batch('rejected') }, t('teamRejectAll')),
-            h(Button, { variant: 'primary', disabled: busy, onClick: () => batch('allowed-once') }, t('teamAllowAll')),
+            h(
+              Button,
+              {
+                variant: 'outline',
+                disabled: busy,
+                onClick: () =>
+                  void run(
+                    approvals.map(({ request }) => ({ pending: request, answer: () => request.answer('rejected') })),
+                  ),
+              },
+              t('teamRejectAll'),
+            ),
+            h(
+              Button,
+              {
+                variant: 'primary',
+                disabled: busy,
+                'aria-haspopup': 'dialog',
+                onClick: () => setBatchReview({ parent: sessionId, entries: approvals }),
+              },
+              t('teamAllowAll'),
+            ),
           ),
       !expanded && waiting.length === 1
         ? h(
@@ -433,6 +477,49 @@ export function AcpTeamApprovals({
           ),
         )
       : null,
+    review &&
+      h(
+        Modal,
+        {
+          open: true,
+          title: t('teamReviewBatch', { count: review.entries.length }),
+          description: t('teamBatchHint', { count: review.entries.length }),
+          closeLabel: t('teamManageClose'),
+          onClose: () => setBatchReview(undefined),
+          footer: h(
+            'div',
+            { className: css.actions },
+            h(
+              Button,
+              { variant: 'outline', ...{ 'data-modal-autofocus': '' }, onClick: () => setBatchReview(undefined) },
+              t('cancel'),
+            ),
+            h(
+              Button,
+              { variant: 'primary', disabled: busy || scopeChanged === true, onClick: confirmBatch },
+              t('teamConfirmBatch', { count: review.entries.length }),
+            ),
+          ),
+        },
+        h(
+          'ul',
+          { className: css.batchScope, tabIndex: 0, 'aria-label': t('teamBatchScope') },
+          review.entries.map(({ member, request }) =>
+            h(
+              'li',
+              { key: JSON.stringify([request.sessionId, request.key]), className: css.member },
+              h('div', { className: css.name }, member),
+              h('div', null, request.toolName),
+              h(
+                'div',
+                { className: css.batchReason },
+                resolveReason(request.displayReason)?.trim() || request.reason?.trim() || t('teamBatchNoDetail'),
+              ),
+            ),
+          ),
+        ),
+        scopeChanged ? h('p', { role: 'status', className: css.hint }, t('teamBatchChanged')) : null,
+      ),
     error === undefined ? null : h('p', { role: 'status', className: css.error }, error),
   )
 }

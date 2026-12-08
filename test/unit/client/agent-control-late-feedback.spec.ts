@@ -13,6 +13,7 @@ const runtime = vi.hoisted(() => ({
   agentReadFailed: undefined as (() => void) | undefined,
   managed: false,
   withdrawn: false,
+  initialReadFails: false,
   beforeFirstTurn: false,
 }))
 
@@ -105,6 +106,7 @@ vi.mock('../../../src/client/data/agent-session-stream.ts', () => ({
       const sessionId = typeof target === 'string' ? target : target.sessionId
       runtime.streamEvents.push(`agent:start:${sessionId}`)
       runtime.agentReadFailed = failed
+      if (runtime.initialReadFails) return failed()
       const snapshot = agentSnapshot(sessionId)
       changed(
         !runtime.beforeFirstTurn
@@ -139,7 +141,6 @@ type Menu = {
     footer: readonly { text: string }[]
     groups: readonly { choices: readonly AgentControlChoice[] }[]
     actions: readonly { id: string; run(anchor: HTMLElement | null): void }[]
-    replacesPermission: boolean
     onSelect(choice: AgentControlChoice): void
   }
 }
@@ -203,8 +204,6 @@ function setup(beforeFirstTurn = false) {
     streamFactory: {},
     useAgentSettings: () => false,
     publishReview: () => () => {},
-    useNativePermissionSeat: () => true,
-    isNativePermissionSeatCurrent: () => true,
     nativeStopLabel: () => 'Stop',
     useRouteOwnership: (select: (value: AcpOwnedRoutesView) => unknown) =>
       select({ providers: ['acp-codex'], historicalProviders: [] }),
@@ -238,6 +237,7 @@ beforeEach(() => {
   runtime.agentReadFailed = undefined
   runtime.managed = false
   runtime.withdrawn = false
+  runtime.initialReadFails = false
 })
 afterEach(() => {
   for (const cleanup of runtime.cleanups.values()) cleanup()
@@ -282,11 +282,10 @@ it('selects a reported choice even when another settings group and an action use
   expect(run).not.toHaveBeenCalled()
 })
 
-it('leaves a withdrawn first-turn choice clearable without hiding DSH permissions and rechecks access on click', () => {
+it('leaves a withdrawn first-turn choice clearable and rechecks access on click', () => {
   runtime.withdrawn = true
   const fixture = setup(true)
   const menu = render(fixture.props)
-  expect(menu.props.replacesPermission).toBe(false)
   expect(menu.props.groups).toEqual([])
   const clear = menu.props.actions.find((action) => action.id === 'agent-defaults')!
   clear.run(null)
@@ -384,6 +383,23 @@ describe('late session option write feedback', () => {
     expect(fixture.remote.setAgentSessionOption).not.toHaveBeenCalled()
     expect(fixture.report).not.toHaveBeenCalled()
   })
+})
+
+it.each([
+  ['en', english, en],
+  ['zh', chinese, zh],
+] as const)('shows an actionable reconnect label after the first read fails in %s', (_lang, t, copy) => {
+  runtime.initialReadFails = true
+  const props = { ...setup().props, t }
+  render(props)
+  runtime.cursor = 0
+  const retry = AcpAgentControl(props) as { type: string; props: { children: readonly unknown[]; onClick(): void } }
+  expect(retry.type).toBe('button')
+  expect(retry.props.children).toContain(copy.agentControlUnavailable)
+  expect(retry.props.children).toContain(copy.agentControlRetry)
+  runtime.initialReadFails = false
+  retry.props.onClick()
+  expect(render(props).props.groups.length).toBeGreaterThan(0)
 })
 
 it('translates open control errors through a stable native translator without reconnecting the remote stream', () => {

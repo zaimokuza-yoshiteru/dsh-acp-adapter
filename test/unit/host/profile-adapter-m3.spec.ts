@@ -1,3 +1,4 @@
+import { drain, request, seam, user } from '../../support/profile-adapter.ts'
 import { imContinuationFixture } from '../../support/im-continuation.ts'
 import { withSessionFacts } from '../../support/session-facts.ts'
 import { describe, expect, it, vi } from 'vitest'
@@ -25,7 +26,6 @@ import {
 import { AcpHostContinuity } from '../../../src/host/composition/host-continuity.ts'
 
 const profile = (): AcpAgentConfig => ({ name: 'Test', command: 'agent', args: ['acp'], env: {} })
-const user = (text: string) => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
 const session = (message: UserMessage) => {
   const events = [
     { type: 'step/start', seq: 1, data: { turn: 1, step: 0 } },
@@ -38,9 +38,6 @@ const session = (message: UserMessage) => {
     snapshotEvents: () => [...events],
   })
 }
-const request = (id: string, message: UserMessage): GenerateOptions =>
-  markAgentLoopRequest({ provider: 'acp-test', model: 'model-a', sessionId: id as never, messages: [message] })
-const seam = (): { ok: true; seam: never } => ({ ok: true, seam: undefined as never })
 
 class Ledger implements DispatchLedgerStore {
   records: DispatchRecord[] = []
@@ -93,12 +90,6 @@ function ledgerFor(sidecar: AcpSidecar): DispatchLedgerStore {
     begin: (record, interrupted) => sidecar.beginDispatch(record as never, interrupted),
     settle: (sessionId, key) => sidecar.settleDispatch(sessionId as never, key),
     read: (sessionId, key) => sidecar.readDispatch(sessionId as never, key),
-  }
-}
-
-async function drain(iterable: AsyncIterable<unknown>): Promise<void> {
-  for await (const _ of iterable) {
-    /* consume */
   }
 }
 

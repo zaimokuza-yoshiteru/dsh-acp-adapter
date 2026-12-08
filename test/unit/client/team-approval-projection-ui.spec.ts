@@ -384,3 +384,58 @@ it('keeps a folded request folded when its native carrier is replayed, and expan
   await settled()
   expect(textContent(render())).toContain('teamAllowOnce')
 })
+
+it.each(['confirm', 'dismiss', 'replace'] as const)(
+  'retains the reviewed scope on %s while a new approval arrives',
+  async (action) => {
+    hooks.active = true
+    const one = { ...pending('one'), reason: 'Write report.md' }
+    const two = pending('two')
+    const late = pending('late')
+    const replaced = pending('one')
+    let statuses = statusSnapshot([
+      ['one', one],
+      ['two', two],
+    ])
+    const render = () => renderApprovals(undefined, statuses, true)
+    render()
+    for (const effect of hooks.effects.splice(0)) effect()
+    let tree: unknown = await vi.waitFor(() => {
+      const tree = render()
+      expect(textContent(tree)).toContain('teamAllowAll')
+      return tree
+    })
+    click(elements(tree).find((node) => node.props['aria-haspopup'] === 'dialog')!)
+    expect(one.answer).not.toHaveBeenCalled()
+    statuses = statusSnapshot([
+      ['one', action === 'replace' ? replaced : one],
+      ['two', two],
+      ['late', late],
+    ])
+    tree = render()
+    const dialog = elements(tree).find((node) => node.props.title === 'teamReviewBatch')!
+    expect(textContent(dialog)).toEqual(expect.arrayContaining(['Write report.md', 'bash', 'teamBatchNoDetail']))
+    expect(elements(dialog).filter((node) => node.type === 'li')).toHaveLength(2)
+    expect(textContent(dialog).some((value) => value.includes('late'))).toBe(false)
+    const confirm = elements(dialog.props.footer).find(
+      (node) => textContent(node).includes('teamConfirmBatch') && 'onClick' in node.props,
+    )!
+    if (action === 'dismiss') (dialog.props.onClose as () => void)()
+    else click(confirm)
+    if (action === 'confirm') {
+      await vi.waitFor(() => expect(two.answer).toHaveBeenCalledExactlyOnceWith('allowed-once'))
+      expect(one.answer).toHaveBeenCalledExactlyOnceWith('allowed-once')
+    } else {
+      expect(one.answer).not.toHaveBeenCalled()
+      expect(two.answer).not.toHaveBeenCalled()
+    }
+    if (action === 'replace') {
+      expect(confirm.props.disabled).toBe(true)
+      expect(textContent(dialog)).toContain('teamBatchChanged')
+    } else {
+      expect(elements(render()).some((node) => node.props.title === 'teamReviewBatch')).toBe(false)
+    }
+    expect(replaced.answer).not.toHaveBeenCalled()
+    expect(late.answer).not.toHaveBeenCalled()
+  },
+)

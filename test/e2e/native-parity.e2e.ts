@@ -483,6 +483,52 @@ describe.each(profiles)('native product parity: %s protocol fixture', (profile) 
     }
   })
 
+  it('reopens one native disclosure per AI reply and keeps withdrawn choices out of the allowed count', async () => {
+    const { settled } = await send('E2E_RICH')
+    const id = await settled
+    const sidecar = createAcpSidecar({ root: required(host.ctx.dshHomePath)('dsh-acp') })
+    try {
+      const latest = required((await sidecar.activitySnapshot(id, 200)).at(-1))
+      const anchor = latest.promptAnchorMessageId
+      const record = (requestId: string, reply: 'allow_once' | 'reject_once' | 'withdrawn') =>
+        sidecar.upsertActivity({
+          dshSessionId: id,
+          ownerDshSessionId: id,
+          promptAnchorMessageId: anchor,
+          activityId: `${anchor}:review-decision:${requestId}`,
+          kind: 'review-decision',
+          time: Date.now(),
+          status: reply === 'withdrawn' ? 'cancelled' : 'completed',
+          presentation: reply,
+          rawDetail: JSON.stringify({
+            judgment: 'not_high',
+            scope: reply === 'reject_once' ? 'conflicts' : 'within_scope',
+          }),
+        })
+      await record('accepted', 'allow_once')
+      await record('declined', 'reject_once')
+      await record('revoked', 'allow_once')
+      await record('revoked', 'withdrawn')
+      await sidecar.flush()
+    } finally {
+      await sidecar.dispose()
+    }
+    for (let read = 0; read < 2; read++) {
+      await page.reload()
+      const allowed = page.locator('[data-acp-review-reply="allow_once"]')
+      const refused = page.locator('[data-acp-review-reply="reject_once"]')
+      const revoked = page.locator('[data-acp-review-reply="withdrawn"]')
+      await revoked.getByText('AI approval withdrawn', { exact: true }).waitFor()
+      expect(await page.locator('[data-acp-review-reply]').count()).toBe(3)
+      expect(await allowed.count()).toBe(1)
+      await refused.getByRole('button', { expanded: false }).click()
+      await refused.getByText('Model judgment · Not high risk', { exact: true }).waitFor()
+      await refused.getByText('Final response · Rejected this operation', { exact: true }).waitFor()
+      await refused.getByRole('button', { expanded: true }).click()
+      await refused.getByText('Final response · Rejected this operation', { exact: true }).waitFor({ state: 'hidden' })
+    }
+  })
+
   it('keeps the audit ledger and wrapped details in the native trajectory viewport', async () => {
     page.setDefaultTimeout(10_000)
     const { settled } = await send('E2E_JOB_OTHER')

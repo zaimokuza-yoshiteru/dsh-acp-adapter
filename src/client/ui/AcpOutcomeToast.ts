@@ -15,6 +15,7 @@ const copy: Record<AcpUiOutcome, AcpLocaleKey> = {
   'member-model-check-failed': 'teamModelSaveFailed',
   'member-model-unavailable': 'teamModelKeepCurrent',
   'session-option-failed': 'actionSaveFailed',
+  'agent-permission-mode': 'agentPermissionModeNotice',
   'fork-failed': 'nativeForkFailed',
   'fork-workspace-attach-failed': 'nativeForkWorkspaceAttachFailed',
   'fork-storage-failed': 'nativeForkStorageFailed',
@@ -34,6 +35,7 @@ export function AcpOutcomeToast({
 }: PropsLocale<'acpActivity'> & { readonly feedback: AcpUiFeedback }): ReactNode {
   const snapshot = useSyncExternalStore(feedback.subscribe, feedback.getSnapshot, feedback.getSnapshot)
   if (snapshot === null) return null
+  const info = snapshot.outcome === 'agent-permission-mode'
   const success = snapshot.outcome === 'saved' || snapshot.outcome === 'deleted'
   const message =
     snapshot.outcome === 'delegated-question-unavailable'
@@ -54,13 +56,14 @@ export function AcpOutcomeToast({
             message,
             session: sessionLabel!,
           }),
-    ...(success
-      ? { tone: 'success' as const }
-      : {
-          icon: h(IconWarningOutlineRegular, {
-            className: snapshot.sourceSession === undefined ? undefined : css.sourceSessionToast,
-          }),
-        }),
+    ...(!info &&
+      (success
+        ? { tone: 'success' as const }
+        : {
+            icon: h(IconWarningOutlineRegular, {
+              className: snapshot.sourceSession === undefined ? undefined : css.sourceSessionToast,
+            }),
+          })),
     onDone: () => feedback.dismiss(snapshot.sequence),
   })
 }

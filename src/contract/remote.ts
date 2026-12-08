@@ -14,6 +14,7 @@
  */
 
 export type AcpAccountProvider = 'codex' | 'devin' | 'antigravity'
+export type { AcpReviewHistoryEntry, AcpReviewHistoryResponse } from './review-history.ts'
 export type { AcpCreatedAgentSession } from './created-agent-session.ts'
 export type { AcpHandoffCommand, AcpHandoffTarget, AcpHandoffView } from './handoff.ts'
 
@@ -357,7 +358,7 @@ export interface AcpAuditTimelinePage {
 /** Host-projected ACP activity journal row. This is not a DSH tool call and
  * never authorizes execution; it is an observable Agent activity record. */
 export type AcpActivityKindView =
-  'tool' | 'plan' | 'terminal' | 'diff' | 'resource' | 'delegated' | 'review-decline' | 'other'
+  'tool' | 'plan' | 'terminal' | 'diff' | 'resource' | 'delegated' | 'review-decline' | 'review-decision' | 'other'
 export type AcpActivityStatusView = 'running' | 'completed' | 'failed' | 'cancelled' | 'unfinished'
 export interface AcpActivityView {
   /** Large detail is fetched on expansion, at this exact revision. */
@@ -532,12 +533,17 @@ export interface AcpSessionControlsTarget {
 }
 
 /** Current eligibility and activity for this connection, independent of past audit events. */
-export type AcpSessionApprovalReviewView =
+type ReviewAvailability =
   | { readonly state: 'ready' | 'reviewing'; readonly model: string }
   | { readonly state: 'manual'; readonly reason: 'agent' | 'environment' | 'reconnect' }
   /** @deprecated Earlier Hosts reported fixed-version restrictions here. */
   | { readonly state: 'manual'; readonly reason: 'version'; readonly version: string }
   | { readonly state: 'model-unavailable' }
+
+export type AcpSessionApprovalReviewView = ReviewAvailability & {
+  /** Session-local invalidation for committed review facts. Open views reread the durable ledger. */
+  readonly historyRevision?: number
+}
 
 export interface AcpAgentSessionSnapshotView {
   readonly approvalReview?: AcpSessionApprovalReviewView

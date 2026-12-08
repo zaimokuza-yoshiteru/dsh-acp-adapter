@@ -1,10 +1,11 @@
+import { seam, user } from '../../support/profile-adapter.ts'
 import { withSessionFacts } from '../../support/session-facts.ts'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { createUserMessage, markAgentLoopRequest } from '@deepseek-ai/dsh-llm'
+import { markAgentLoopRequest } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 import { AcpProfileAdapter } from '../../../src/host/composition/profile-adapter.ts'
 import type { AcpProfileRuntime } from '../../../src/host/composition/profile-adapter.ts'
@@ -32,7 +33,6 @@ function tempSidecar(): { readonly root: string; readonly sidecar: AcpSidecar } 
 }
 
 const profile = (): AcpAgentConfig => ({ name: 'Settlement test', command: 'agent', args: [], env: {} })
-const user = (text: string) => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
 const session = (message: ReturnType<typeof user>, turn: number): SessionLike =>
   withSessionFacts({
     header: { cwd: os.tmpdir() },
@@ -42,7 +42,6 @@ const session = (message: ReturnType<typeof user>, turn: number): SessionLike =>
       { type: 'user/message', seq: turn * 10 + 2, data: message },
     ],
   })
-const seam = (): { ok: true; seam: never } => ({ ok: true, seam: undefined as never })
 const request = (id: string, message: ReturnType<typeof user>, signal?: AbortSignal): GenerateOptions =>
   markAgentLoopRequest({
     provider: 'acp-settlement',

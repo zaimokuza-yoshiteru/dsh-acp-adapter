@@ -226,16 +226,39 @@ async function permissionBridge(profile?: 'devin') {
 describe('AcpSessionRuntime prompt-scoped permission snapshots', () => {
   it('reports a peer-cancelled first turn only after its exact AI rejection, and drops the prompt feedback', async () => {
     const explanation = 'Leave the document unchanged.'
-    const decline = { requestId: 'permission-1', toolCallId: 'shared-call', reason: explanation }
     const terminal = vi.fn()
     let count = 0
     const runtime = createRuntime(
-      async (_request, _signal, feedback) => {
+      async (request, _signal, feedback, context) => {
         count++
+        const ids = {
+          requestId: 'permission-1',
+          toolCallId: request.toolCall.toolCallId,
+          agentSessionId: request.sessionId,
+        }
+        context?.onRecorded?.({
+          ...ids,
+          phase: 'ai-review-result',
+          attemptId: 'attempt',
+          model: 'fixture',
+          policyVersion: 'test',
+          operationHash: 'hash',
+          durationMs: 50,
+          status: 'not_high',
+          taskScope: 'conflicts',
+          reason: explanation,
+        })
+        context?.onRecorded?.({
+          ...ids,
+          phase: 'decided',
+          decisionVia: 'devin-ai',
+          optionId: 'deny',
+          outcome: 'selected',
+          selectedOptionKind: 'reject_once',
+        })
         feedback?.({
           selectedOptionId: 'deny',
           text: explanation,
-          reviewDecline: decline,
           isCurrentOwner: () => true,
         })
         return { outcome: { outcome: 'selected', optionId: count === 1 ? 'deny' : 'allow' } }
@@ -248,9 +271,14 @@ describe('AcpSessionRuntime prompt-scoped permission snapshots', () => {
       'cancel-on-deny',
     )
     const send = () =>
-      runtime.prompt(PROMPT, () => {}, undefined, undefined, undefined, undefined, { onReviewDecline: terminal })
+      runtime.prompt(PROMPT, () => {}, undefined, undefined, undefined, undefined, {
+        onReviewReply: terminal,
+        reviewInput: () => ({ task: () => 'Inspect only.' }),
+      })
     expect(await send()).toMatchObject({ stopReason: 'cancelled' })
-    expect(terminal).toHaveBeenCalledExactlyOnceWith(decline)
+    expect(terminal).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ reply: 'reject_once', reason: explanation }),
+    )
     expect(await send()).toMatchObject({ stopReason: 'end_turn' })
     expect(terminal).toHaveBeenCalledTimes(1)
   })
@@ -281,6 +309,7 @@ describe('AcpSessionRuntime prompt-scoped permission snapshots', () => {
             audit: {
               append: async ({ data }) => {
                 results.push(data.phase)
+                context.onRecorded?.(data)
               },
             },
             riskReviewer: {
@@ -314,14 +343,14 @@ describe('AcpSessionRuntime prompt-scoped permission snapshots', () => {
       )
       await runtime.prompt(PROMPT, () => {}, controller.signal, undefined, undefined, undefined, {
         reviewInput: () => input,
-        onReviewDecline: visible,
+        onReviewReply: visible,
       })
       const delivered = delivery === 'selected' || delivery === 'owner-changed' || delivery === 'closed'
       if (delivered) {
         expect(visible).toHaveBeenCalledExactlyOnceWith(
           expect.objectContaining({ reason: 'The task is read-only.', alternative, toolCallId: 'shared-call' }),
         )
-      } else expect(visible).not.toHaveBeenCalled()
+      } else expect(visible).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ reply: 'withdrawn' }))
       if (delivery === 'closed') await runtime.close()
       if (delivery === 'owner-changed') owner = {}
       // The Agent's retry in the selected case receives no extra user message.

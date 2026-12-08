@@ -1,8 +1,10 @@
 import {
   createElement as h,
   useId,
+  useEffect,
   useLayoutEffect,
   useRef,
+  useState,
   type CSSProperties,
   type ComponentProps,
   type KeyboardEvent,
@@ -15,12 +17,14 @@ import {
   IconGaugeOutlineMedium,
   MenuSurface,
   Tooltip,
+  useDismissOnOutsidePointer,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { accountUsageLinks, accountUsageProvider } from '../../contract/account-usage.ts'
 import { acpAgentIdFromRoute, acpProbeConfigKey } from '../../contract/agent-config.ts'
 import type { AcpScopeSnapshot } from '../data/logic.ts'
 import { includesRoute, type UseRouteOwnership } from '../data/managed-routes.ts'
 import { composerSelection, useComposerDefault, type ComposerDefaultProvider } from './composer-provider.ts'
+import { ApprovalReviewHistory, type ReadApprovalReviews } from './ApprovalReviewHistory.ts'
 import { ApprovalReviewBadge } from './ApprovalReviewBadge.ts'
 import type { ComposerReviewStatus } from '../data/stores/composer-review.ts'
 import { AccountUsageRow } from './AccountUsageRow.ts'
@@ -37,12 +41,14 @@ type Props = PropsRuntime<'conversation.input.right'> &
     useReviewStatus: SnapshotSelectorHook<ComposerReviewStatus | null>
     setOpen(open: boolean): void
     read: AcpSectionWire['accountUsage']
+    readReviews: ReadApprovalReviews
   }
 
 /** Session-scoped review eligibility and a user-opened plan panel beside the model selector. */
 export function AccountPlanControl({
   sessionId,
   useProjection,
+  useAccess,
   useRemoteAccess,
   useAccountSettings,
   useDocumentPortal,
@@ -53,6 +59,7 @@ export function AccountPlanControl({
   useReviewStatus,
   setOpen,
   read,
+  readReviews,
   t,
 }: Props) {
   const Portal = useDocumentPortal()
@@ -64,6 +71,8 @@ export function AccountPlanControl({
   const config = useAccountSettings((snapshot) =>
     id && snapshot.status === 'ready' && snapshot.writable ? snapshot.value?.agents?.[id] : undefined,
   )
+  const canReadReview = useAccess('dshAcp/recentApprovalReviews') === true
+  const [reviewSession, setReviewSession] = useState<string | undefined>()
   const mayRead = useRemoteAccess('dshAcp/accountUsage')
   const mayManage = useRemoteAccess('settings/mutate')
   const permitted = mayRead && mayManage
@@ -73,6 +82,8 @@ export function AccountPlanControl({
   const open = usePlanOpen((value) => value)
   const target = Boolean(queries || links.length)
   const anchor = useRef<HTMLButtonElement>(null)
+  const surface = useRef<HTMLDivElement>(null)
+  useDismissOnOutsidePointer(anchor, open, setOpen, surface)
   const closeButton = useRef<HTMLButtonElement>(null)
   const keyboardOpen = useRef(false)
   const instanceId = useId()
@@ -87,6 +98,11 @@ export function AccountPlanControl({
       keyboardOpen.current = false
     }
   }, [permitted, open, setOpen])
+  useEffect(() => {
+    if (reviewSession !== undefined && (reviewSession !== sessionId || !canReadReview || !owned))
+      setReviewSession(undefined)
+  }, [canReadReview, owned, reviewSession, sessionId])
+  const reviewOpen = Boolean(review && canReadReview && reviewSession === sessionId)
   const showPlan = permitted && (target || open)
   if (!showPlan && !review) return null
   const close = () => {
@@ -100,7 +116,24 @@ export function AccountPlanControl({
       'data-dsh-acp-indicators': sessionId,
       'data-dsh-acp-plan-control': showPlan ? sessionId : undefined,
     },
-    review && h(ApprovalReviewBadge, { view: review, t }),
+    review &&
+      h(ApprovalReviewBadge, {
+        view: review,
+        t,
+        open: reviewOpen,
+        onOpen: canReadReview ? () => setReviewSession(sessionId) : undefined,
+      }),
+    reviewOpen &&
+      review &&
+      h(ApprovalReviewHistory, {
+        key: sessionId,
+        sessionId,
+        current: review.state,
+        revision: review.historyRevision,
+        read: readReviews,
+        close: () => setReviewSession(undefined),
+        t,
+      }),
     showPlan &&
       h(Tooltip, {
         label: t('accountCheck'),
@@ -141,6 +174,7 @@ export function AccountPlanControl({
             MenuSurface,
             {
               id: panelId,
+              ref: surface,
               role: 'region',
               className: css.panel,
               style: anchorStyle,

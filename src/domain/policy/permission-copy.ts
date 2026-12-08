@@ -30,6 +30,7 @@ const en = {
   policyDenial: (tool: string, callId: string, reason: string) =>
     `Approval rule declined the earlier request for ${tool} (${callId}). ${reason}`,
   command: 'Command',
+  commandArguments: 'Command arguments',
   directory: 'Working directory',
   backgroundWait: (milliseconds: number) => `Wait before backgrounding: ${milliseconds} ms`,
   filePath: 'File path',
@@ -100,6 +101,7 @@ const zh: typeof en = {
   policyReason: (reason) => `审批规则：${reason}`,
   policyDenial: (tool, callId, reason) => `审批规则未授权先前的「${tool}」请求（${callId}）。${reason}`,
   command: '命令',
+  commandArguments: '命令参数',
   directory: '工作目录',
   backgroundWait: (milliseconds) => `转入后台前等待: ${milliseconds} 毫秒`,
   filePath: '文件路径',

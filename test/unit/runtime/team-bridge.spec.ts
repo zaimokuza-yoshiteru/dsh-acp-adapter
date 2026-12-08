@@ -420,6 +420,8 @@ async function rawMcp(server: { url: string }, message: Record<string, unknown>,
   })
 }
 
+const livePermissionAgent = { id: 'live-agent' }
+
 describe('session-owned native Teams MCP bridge', () => {
   it.each(['subagent', 'send_message'] as const)(
     'keeps verified %s approval facts readable and its complete task in request details',
@@ -456,7 +458,7 @@ describe('session-owned native Teams MCP bridge', () => {
         const question = questions[0]!
         return { answers: [{ id: question.id, selected: [question.options![1]!.label] }] }
       })
-      const handler = createAcpNativePermissionHandler({ getAgent: () => ({}), userQuestions: { ask } })
+      const handler = createAcpNativePermissionHandler({ getAgent: () => livePermissionAgent, userQuestions: { ask } })
       expect(await handler({ ...request, toolCall: lease.presentTool!(request.toolCall) })).toEqual({
         outcome: { outcome: 'selected', optionId: 'session' },
       })
@@ -474,7 +476,11 @@ describe('session-owned native Teams MCP bridge', () => {
         expect(question.question).toContain('/unrecognized-argument')
         expect(question.question).not.toContain('Directory: /unrecognized-argument')
         cwd.current = '/workspace/shared'
-        const chinese = createAcpNativePermissionHandler({ getAgent: () => ({}), locale: 'zh', userQuestions: { ask } })
+        const chinese = createAcpNativePermissionHandler({
+          getAgent: () => livePermissionAgent,
+          locale: 'zh',
+          userQuestions: { ask },
+        })
         await chinese({ ...request, toolCall: lease.presentTool!(request.toolCall) })
         const returned = ask.mock.calls.at(-1)![0].questions[0]!
         expect(returned.question).toContain('共享工作目录: /workspace/shared')
@@ -513,7 +519,7 @@ describe('session-owned native Teams MCP bridge', () => {
       const ask = vi.fn(async ({ questions }: Parameters<AcpNativeUserQuestionService['ask']>[0]) => ({
         answers: [{ id: questions[0]!.id, selected: [questions[0]!.options![0]!.label] }],
       }))
-      const handler = createAcpNativePermissionHandler({ getAgent: () => ({}), userQuestions: { ask } })
+      const handler = createAcpNativePermissionHandler({ getAgent: () => livePermissionAgent, userQuestions: { ask } })
       await handler({ ...f.permission(), toolCall: f.lease.presentTool!(call) })
       const question = ask.mock.calls[0]![0].questions[0]!
       expect(question.question).toContain(original.rawInput.prompt)

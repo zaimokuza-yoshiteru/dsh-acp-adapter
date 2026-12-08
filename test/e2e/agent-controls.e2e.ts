@@ -92,8 +92,10 @@ describe.each(profiles)('Agent controls: %s', (profile) => {
             expect(await controls().isEnabled()).toBe(true)
           } else {
             // This peer reports only its model selector until the first prompt's live update.
-            await composer.locator('[data-slot="conversation.input.permission"] button').first().waitFor()
-            expect(await composer.locator('[data-acp-permission-replacement]').count()).toBe(0)
+            await composer
+              .locator('[data-slot="conversation.input.permission"] button')
+              .first()
+              .waitFor({ state: 'hidden' })
             expect(await controls().count()).toBe(0)
           }
         }
@@ -160,8 +162,10 @@ describe.each(profiles)('Agent controls: %s', (profile) => {
             await badge.waitFor({ state: 'hidden' })
           }
         } else {
-          await composer.locator('[data-slot="conversation.input.permission"] button').first().waitFor()
-          expect(await composer.locator('[data-acp-permission-replacement]').count()).toBe(0)
+          await composer
+            .locator('[data-slot="conversation.input.permission"] button')
+            .first()
+            .waitFor({ state: 'hidden' })
         }
         writeFileSync(readyFile, 'ready')
         await page.getByText('E2E_CONTROLS_UPDATED', { exact: false }).waitFor()

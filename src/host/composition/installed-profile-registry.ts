@@ -45,6 +45,7 @@ import { AcpRemoteService } from '../../remote/service.ts'
 import { AcpHandoffs } from '../handoff/service.ts'
 import { HandoffPickerDefault } from '../handoff/picker-default.ts'
 import { auditTimelineRowOf } from './audit-row.ts'
+import { projectApprovalReviews } from './review-history.ts'
 import { installAcpBackendGuard } from './backend-guard.ts'
 import { NamedModelSteps } from './named-model-compaction.ts'
 import { retryModelSwitchInput } from './retry-model-switch-input.ts'
@@ -670,6 +671,7 @@ export async function installInstalledProfileRegistry(
         },
         listBoundProviders: () => sidecar.listBoundProviders(),
       },
+      recentApprovalReviews: (sessionId) => sidecar.readPermissionHistory(sessionId as never, projectApprovalReviews),
       auditTimeline: {
         list: async (sessionId, afterSeq, limit, throughSeq) => {
           const rows = await sidecar.listPage(sessionId as never, afterSeq, limit, throughSeq)

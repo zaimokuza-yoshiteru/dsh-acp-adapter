@@ -2,11 +2,10 @@ import { selectedAgentProvider, useComposerDefault, type ComposerDefaultProvider
 import { createElement as h, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
 import type { ViewerPageTarget } from '@deepseek-ai/dsh-experimental-liveshare-protocol'
-import type { PropsLocale, PropsRuntime, StoredEntry } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { AcpRemoteLike, AcpAgentSessionSnapshotView } from '../data/acp-remote.ts'
 import { includesRoute, type UseRouteOwnership } from '../data/managed-routes.ts'
 import css from './AcpAgentControl.module.css'
-import { openNativeToolPermissions } from './native-tool-permissions.ts'
 import { AgentSessionMenu } from './AgentSessionMenu.ts'
 import type { AcpSessionApprovalReviewView } from '../../contract/remote.ts'
 import type { AcpScopeSnapshot } from '../data/logic.ts'
@@ -42,31 +41,10 @@ type AgentControlProps = PropsRuntime<'conversation.input.left'> &
     readonly publishReview: (provider: string, view: AcpSessionApprovalReviewView) => () => void
     readonly useAgentSettings: (select: (snapshot: AcpScopeSnapshot) => boolean) => boolean
     readonly useRouteOwnership: UseRouteOwnership
-    readonly useNativePermissionSeat: (select: (native: boolean) => boolean) => boolean
-    readonly isNativePermissionSeatCurrent: () => boolean
     readonly nativeStopLabel: () => string
     readonly feedback: Pick<AcpUiFeedback, 'report'>
     readonly sessionAccessSource: SessionAccessSource
   }
-
-/** The native permission package inherits its Loader fiber's name. Match the stock
- * export and its uncontested native priority as well as that diagnostic stamp. */
-export function isNativePermissionSeat(
-  winner: StoredEntry | undefined,
-  candidates: readonly StoredEntry[],
-  owner: string | undefined,
-): boolean {
-  return (
-    !!winner &&
-    owner !== undefined &&
-    winner.registrant === owner &&
-    winner.locale === 'permission.access' &&
-    (winner.options.priority ?? 0) === 0 &&
-    typeof winner.component === 'function' &&
-    winner.component.name === 'PermissionSelect' &&
-    !candidates.some((other) => other !== winner && (other.options.priority ?? 0) === 0)
-  )
-}
 
 /** The renderer owns the composer document even when this package runs in a separate iframe. */
 export function MountedAcpAgentControl(props: AgentControlProps): ReactNode {
@@ -93,8 +71,6 @@ export function AcpAgentControl({
   useRouteOwnership,
   useAgentSettings,
   publishReview,
-  useNativePermissionSeat,
-  isNativePermissionSeatCurrent,
   nativeStopLabel,
   getDefaultProvider,
   watchDefaultProvider,
@@ -104,8 +80,6 @@ export function AcpAgentControl({
   const projection = useProjection('modelSelection')
   const supportsPreselection = supportsAcpSessionControls(useProjection('agentPreset'))
   const expanded = useAgentSettings((state) => state.status === 'ready' && state.value?.expandAgentSettings === true)
-  const nativePermissions = useProjection('permissions')
-  const nativePermissionSeat = useNativePermissionSeat((native) => native)
   const sessionTitle = useProjection('title')
   const running = useSession((state) => state.running)
   const optionWriteAllowed = useAccess('dshAcp/setAgentSessionOption')
@@ -205,9 +179,10 @@ export function AcpAgentControl({
         type: 'button',
         className: `${css.trigger} ${css.retryTrigger}`,
         onClick: () => setRetry((value) => value + 1),
-        title: t('agentControlRetry'),
       },
       error ? localizedDiagnostic(t, error.key, error.detail) : t('agentControlChooseSetting'),
+      ' · ',
+      t('agentControlRetry'),
     )
   }
   // The native running projection also locks the small interval before ACP prompt begins.
@@ -221,12 +196,6 @@ export function AcpAgentControl({
   }
   const groups = agentControlMenuGroups(visibleSnapshot, t)
   const primary = supportsPreselection ? primaryAgentControlGroup(groups) : undefined
-  const replacePermission =
-    primary !== undefined &&
-    nativePermissionSeat &&
-    nativePermissions !== undefined &&
-    !readFailed &&
-    (snapshot.freshness === 'live' || snapshot.preselection === true)
   const label = primary
     ? (primary.choices.find((choice) => choice.current)?.label ?? primary.name)
     : agentControlLabel(snapshot, t)
@@ -319,29 +288,10 @@ export function AcpAgentControl({
       },
     })
   }
-  if (replacePermission) {
-    actions.push({
-      id: 'dsh-permissions',
-      label: t('agentControlDshPermissions'),
-      run: (trigger: HTMLButtonElement | null) => {
-        if (!isNativePermissionSeatCurrent()) return
-        const signal = viewSignal.current?.signal
-        if (signal)
-          void openNativeToolPermissions(trigger, signal)
-            .then((opened) => {
-              if (!opened && !signal.aborted) setError({ key: 'agentControlUnavailable' })
-            })
-            .catch(() => {
-              if (!signal.aborted) setError({ key: 'agentControlUnavailable' })
-            })
-      },
-    })
-  }
   return h(AgentSessionMenu, {
     groups,
     expanded,
     primaryGroup: primary,
-    replacesPermission: replacePermission,
     pendingIntent: intent !== null,
     actions,
     footer,

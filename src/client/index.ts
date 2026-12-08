@@ -34,6 +34,7 @@ import {
   createAcpEffectiveRouteDefinition,
   followAcpActivityDefinitions,
 } from './ui/activity-definitions.ts'
+import { installNativePermissionControl } from './ui/native-permission-control.ts'
 import { installMemberModelPickerGuard } from './ui/member-model-picker.ts'
 import { installNativeToolRenderer } from './ui/native-tool-renderer.ts'
 import { installAcpAssistantStream } from './ui/AcpAssistantStream.ts'
@@ -56,7 +57,7 @@ import { AcpRecoveryDock, DeliveryStatusAction } from './ui/AcpRecoveryDock.ts'
 import { AcpNativeForkRecovery } from './ui/AcpNativeForkRecovery.ts'
 import { AccountPlanControl } from './ui/AccountPlanControl.ts'
 import { createComposerReview, createComposerSnapshot } from './data/stores/composer-review.ts'
-import { MountedAcpAgentControl, isNativePermissionSeat } from './ui/AcpAgentControl.ts'
+import { MountedAcpAgentControl } from './ui/AcpAgentControl.ts'
 import {
   AcpExternalSubagentComposer,
   followExternalSubagentRecords,
@@ -838,25 +839,18 @@ async function registerUi(ctx: ClientContext): Promise<void> {
             },
             setOpen: planOpen.set,
             read: panelWire.accountUsage,
+            readReviews: async (id: string) => {
+              const result = await acpRemote.recentApprovalReviews(id)
+              if (!result.ok) throw result.error
+              return result.value
+            },
           }
         },
       },
       AccountPlanControl,
     ),
   )
-  // Scoped package CSS cannot replace the sibling DSH control. Keep its native entry in that layout.
-  const scopedAgentStyles = ctx.modules.loadCache.get('@zaimokuza/dsh-acp-adapter')?.isolation.style
-  const nativePermissionSeat = {
-    getSnapshot: () => {
-      const slot = 'conversation.input.permission'
-      if (scopedAgentStyles) return false
-      const official = Array.from(ctx.get('loader')?.entries() ?? []).find(
-        (entry) => entry.options.name === '@deepseek-ai/dsh-client-ui-permission-presets',
-      )
-      return isNativePermissionSeat(ctx.slots.entriesOfSlot(slot)[0], ctx.slots.entries(slot), official?.fiber?.name)
-    },
-    subscribe: (changed: () => void) => ctx.slots.subscribe('conversation.input.permission', changed),
-  }
+  installNativePermissionControl(ctx, managedRoutes, composerDefault, () => feedback.report('agent-permission-mode'))
   ctx.slots.inject('conversation.input.left', () =>
     ctx.slots.register(
       {
@@ -872,9 +866,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
           hooks: {
             routeOwnership: managedRoutes.store,
             agentSettings: settingsScope,
-            nativePermissionSeat,
           },
-          isNativePermissionSeatCurrent: nativePermissionSeat.getSnapshot,
           nativeStopLabel: () => ctx.locale.bind('conversation')('input.stop'),
           feedback,
           ...composerDefault,

@@ -53,11 +53,19 @@ describe('ACP Agent control presentation', () => {
   })
   it.each([en, zh])('distinguishes unsupported sessions from a temporarily unavailable reviewer', (copy) => {
     for (const [view, label] of [
+      [{ state: 'ready', model: 'test' }, copy.reviewBadgeReady],
+      [{ state: 'reviewing', model: 'test' }, copy.reviewBadgeReviewing],
       [{ state: 'manual', reason: 'agent' }, copy.reviewBadgeUnsupported],
       [{ state: 'manual', reason: 'environment' }, copy.reviewBadgeUnsupported],
       [{ state: 'manual', reason: 'reconnect' }, copy.reviewBadgeUnavailable],
       [{ state: 'manual', reason: 'version', version: '2.99.0' }, copy.reviewBadgeUnavailable],
     ] as const) {
+      const action = () => {}
+      const interactive = ApprovalReviewBadge({ view, t: (key) => copy[key], onOpen: action })
+      expect(interactive.props).toMatchObject({
+        openOnClick: false,
+        children: { props: { 'aria-haspopup': 'dialog', onClick: action } },
+      })
       const badge = ApprovalReviewBadge({ view, t: (key) => copy[key] })
       expect(badge.props).toMatchObject({
         label,

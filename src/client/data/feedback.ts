@@ -5,6 +5,7 @@ export type AcpUiOutcome =
   | 'deleted'
   | 'delete-failed'
   | 'session-option-failed'
+  | 'agent-permission-mode'
   | 'member-model-unavailable'
   | 'member-model-check-failed'
   | 'fork-failed'

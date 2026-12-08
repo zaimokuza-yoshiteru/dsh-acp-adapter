@@ -83,3 +83,15 @@ it.each([
     )
   },
 )
+
+it('signals a history reread only for the session with newly committed facts', () => {
+  const changed = vi.fn()
+  const activity = new SessionReviewActivity(changed)
+  activity.recorded('child')
+  activity.recorded('child')
+  expect(changed.mock.calls).toEqual([['child'], ['child']])
+  expect(activity.historyRevision('child')).toBe(2)
+  expect(activity.historyRevision('lead')).toBeUndefined()
+  activity.forget('child')
+  expect(activity.historyRevision('child')).toBeUndefined()
+})

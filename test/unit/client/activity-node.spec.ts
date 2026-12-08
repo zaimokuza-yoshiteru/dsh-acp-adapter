@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   activityJournalSessionId,
   activityRowElement,
+  reviewActivityElement,
   ActivityRow,
   completedProjectedChild,
   nativeActivityToolBlock,
@@ -1924,3 +1925,47 @@ describe('ACP activity conversation node', () => {
     expect(activityJournalSessionId({ ownerDshSessionId: child })).toBe(child)
   })
 })
+
+it.each(['zh', 'en'] as const)(
+  'keeps review receipts in the originating session and discloses only the recorded facts (%s)',
+  (language) => {
+    const row: AcpActivityView = {
+      dshSessionId: 'owner',
+      ownerDshSessionId: 'owner',
+      promptAnchorMessageId: 'anchor',
+      activityId: 'receipt',
+      activitySeq: 5,
+      revisionSeq: 6,
+      time: 300,
+      kind: 'review-decision',
+      status: 'completed',
+      presentation: 'allow_once',
+      rawDetail: JSON.stringify({
+        judgment: 'not_high',
+        scope: 'within_scope',
+        reason: 'secret reason',
+        alternative: 'secret alternative',
+        rawInput: { token: 'secret token' },
+      }),
+    }
+    const t = activityTranslate(language)
+    const tree = (item: AcpActivityView, open: boolean) => JSON.stringify(reviewActivityElement(item, t, open, vi.fn()))
+    expect(visibleActivityRows([row], 'unrelated')).toEqual([])
+    expect(visibleActivityRows([row], 'owner')).toEqual([row])
+    expect(tree(row, false)).toContain(t('reviewAllowedInChat'))
+    expect(tree(row, false)).not.toContain(t('reviewFinalReply'))
+    const open = tree(row, true)
+    expect(open).toContain(t('reviewFinalReply'))
+    expect(open).toContain(t('auditRiskNotHigh'))
+    expect(open).toContain(t('auditAllowOnce'))
+    expect(open).not.toContain('secret')
+    const withdrawn = tree({ ...row, presentation: 'withdrawn' }, true)
+    expect(withdrawn).toContain(t('reviewWithdrawnInChat'))
+    expect(withdrawn).not.toContain(t('reviewAllowedInChat'))
+    expect(withdrawn).not.toContain('secret')
+    const old = { ...row, kind: 'review-decline' as const, presentation: 'Legacy reason' }
+    expect(tree(old, false)).toContain(t('reviewDeclinedInChat'))
+    expect(tree(old, true)).toContain('Legacy reason')
+    expect(visibleActivityRows([old], 'other')).toEqual([])
+  },
+)

@@ -657,6 +657,7 @@ describe('AcpRemoteService current public surface', () => {
       'ownedProviderRoutes',
       'projectedSubagentIds',
       'rebindRecoveryBlank',
+      'recentApprovalReviews',
       'recoveryFollow',
       'recoverySnapshot',
       'registerNativeFork',

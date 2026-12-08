@@ -1,3 +1,4 @@
+import { drain, seam } from '../../support/profile-adapter.ts'
 import { firstTurnOptionsRecord, type FirstTurnOptions } from '../../../src/domain/session/first-turn-options.ts'
 import type { SessionEventLike, SessionLike } from '../../../src/domain/session/session-facts.ts'
 import { withSessionFacts } from '../../support/session-facts.ts'
@@ -56,7 +57,6 @@ const sidecar = {
   writeOptionSnapshot: async () => undefined,
 } as unknown as AcpSidecar
 
-const seam = (): { ok: true; seam: never } => ({ ok: true, seam: undefined as never })
 const session = () =>
   withSessionFacts({
     header: { cwd: '/workspace' },
@@ -139,12 +139,6 @@ function options(): NonNullable<AcpProfileRuntime['configOptions']> {
       ],
     },
   ]
-}
-
-async function drain(iterable: AsyncIterable<unknown>): Promise<void> {
-  for await (const _ of iterable) {
-    /* drain */
-  }
 }
 
 describe('ACP M6a session configuration convergence', () => {
