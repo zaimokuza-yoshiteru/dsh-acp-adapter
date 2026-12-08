@@ -33,7 +33,12 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-agent-team'
 import type {} from '@deepseek-ai/dsh-subagent'
 import { requireDevinLiveMember } from './devin-live-members.ts'
-import { copyDevinLiveCredentials, devinCredentialsPath } from './devin-live-auth.ts'
+import {
+  copyDevinLiveCredentials,
+  devinCredentialsPath,
+  devinLiveEnvironment,
+  writeDevinLiveCredentials,
+} from './devin-live-auth.ts'
 import { DEVIN_LIVE_BUNDLES, devinLiveProfilePatch } from './devin-live-profile.ts'
 import { assertDevinLiveCatalog } from './devin-live-catalog.ts'
 import type {} from '@deepseek-ai/dsh-permission-presets'
@@ -52,6 +57,7 @@ if (!existingAuth && (typeof process.env.WINDSURF_API_KEY !== 'string' || proces
 if (process.platform === 'win32')
   if (userInfo().username !== 'dsh-acp-ci') throw new Error('LIVE_CONFIG_WINDOWS_USER_INVALID')
 const token = process.env.WINDSURF_API_KEY ?? ''
+delete process.env.WINDSURF_API_KEY
 const originalCwd = process.cwd()
 const root = await mkdtemp(join(tmpdir(), 'dsh-devin-live-'))
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -83,6 +89,7 @@ const requireHost = createRequire(installAnchor)
 const home = join(root, 'home')
 const workspace = join(root, 'workspace')
 const profileDir = join(home, 'profiles', 'devin-e2e')
+let removeTokenFile: (() => Promise<void>) | undefined
 let host: Awaited<ReturnType<typeof runProfile>> | undefined
 let diagnosticTrace: LiveDiagnosticTrace | undefined
 let removeTraceObserver: (() => Promise<void>) | undefined
@@ -340,7 +347,14 @@ try {
   if (trace.writeFailed || traceWriteFailure) throw new Error('LIVE_TRACE_UNAVAILABLE')
   await mkdir(workspace, { recursive: true })
   await mkdir(profileDir, { recursive: true })
+  const env = devinLiveEnvironment(
+    root,
+    process.platform === 'win32' && !existingAuth
+      ? { username: userInfo().username, home: userInfo().homedir, appData: process.env.APPDATA }
+      : undefined,
+  )
   if (existingAuth) await copyDevinLiveCredentials(devinCredentialsPath(process.platform, homedir(), process.env), root)
+  else removeTokenFile = await writeDevinLiveCredentials(devinCredentialsPath(process.platform, env.HOME, env), token)
   process.env.DSH_HOME = home
   process.env.DSH_TELEMETRY_DISABLED = '1'
   process.env.DSH_SKILL_ROOTS = join(root, 'skills')
@@ -478,13 +492,6 @@ try {
     }
     return 'LIVE_TOOL_BUDGET'
   })
-  const env = {
-    ...(!existingAuth ? { WINDSURF_API_KEY: token } : {}),
-    HOME: join(root, 'native-home'),
-    XDG_CONFIG_HOME: join(root, 'native-config'),
-    XDG_DATA_HOME: join(root, 'native-data'),
-    XDG_CACHE_HOME: join(root, 'native-cache'),
-  }
   await ctx.settings.replace('dsh-acp-adapter', {
     agents: { devin: { name: 'Devin CI', command: executable, args: ['acp'], env } },
   })
@@ -973,6 +980,13 @@ try {
       })
     }
   } finally {
+    try {
+      await removeTokenFile?.()
+    } catch {
+      finalTestResult = 'fail'
+      process.exitCode = 1
+      traceEvent('test/fail', { stageCode: 'CLEANUP', errorCode: 'unavailable', errorSource: 'cleanup' })
+    }
     stopLiveBudget()
     try {
       removeLiveToolGuard?.()
