@@ -16,6 +16,7 @@ import { matchesAgentPeer } from '../../../contract/agent-peer.ts'
 import type { SubprocessSeam } from '../../../runtime/process/subprocess.ts'
 import type { ApprovalReviewBackend, ApprovalReviewRequest } from '../backend.ts'
 import { MAX_REVIEW_OUTPUT_BYTES, readReviewDecision, reviewPrompt } from '../decision.ts'
+import { reviewDeadline } from '../deadline.ts'
 import { privateReviewSubprocess } from '../subprocess.ts'
 import { assertEmptyReviewRegistry } from './review-extensions.ts'
 import { openReviewWorkspace } from './review-workspace.ts'
@@ -109,24 +110,28 @@ export class DevinReviewer implements ApprovalReviewBackend {
       !isDevinReviewModel(model)
     )
       throw new ApprovalReviewError('review-unavailable')
-    const deadline = AbortSignal.any([signal, this.lifetime.signal, AbortSignal.timeout(15_000)])
-    deadline.throwIfAborted()
+    signal.throwIfAborted()
+    this.lifetime.signal.throwIfAborted()
     const prompt = reviewPrompt(task, toolCall, locale)
     const env = { ...profile.env }
     const key = createHash('sha256')
       .update(JSON.stringify([profile.command, model, Object.entries(env).sort(([a], [b]) => a.localeCompare(b))]))
       .digest('hex')
-    const work = this.run(profile.command, env, key, model, prompt, deadline, beforeInference)
+    const deadline = reviewDeadline(signal, this.lifetime.signal, 15_000)
+    const work = this.run(profile.command, env, key, model, prompt, deadline.signal, () =>
+      deadline.beforeInference(beforeInference),
+    )
     this.active.add(work)
     try {
       const decision = await work
-      deadline.throwIfAborted()
+      deadline.signal.throwIfAborted()
       return decision
     } catch (error) {
-      deadline.throwIfAborted()
+      deadline.signal.throwIfAborted()
       // Server errors can quote approval data or include private authentication diagnostics.
       throw error instanceof ApprovalReviewError ? error : new ApprovalReviewError('review-unavailable')
     } finally {
+      deadline.close()
       this.active.delete(work)
     }
   }

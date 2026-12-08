@@ -11,7 +11,23 @@ it('matches the local Devin ACP entrypoint without treating a wrapper or Cloud s
       args: ['--permission-mode', 'auto', 'acp', '--process-model', 'in-process', '--model', 'swe-2-high'],
     }),
   ).toBe(true)
+  for (const mode of ['normal', 'auto', 'accept-edits', 'smart', 'dangerous', 'yolo', 'bypass', 'autonomous']) {
+    for (const flag of [['--permission-mode', mode], [`--permission-mode=${mode}`]]) {
+      expect(
+        isLocalDevinReviewProfile({
+          command: 'devin',
+          args: [...flag, '--sandbox', 'acp', '--process-model=in-process', '--model=swe-2-high'],
+        }),
+      ).toBe(true)
+    }
+  }
   for (const profile of [
+    { command: 'devin', args: ['acp', '--permission-mode=normal'] },
+    { command: 'devin', args: ['--permission-mode=ask', 'acp'] },
+    { command: 'devin', args: ['--permission-mode=plan', 'acp'] },
+    { command: 'devin', args: ['--permission-mode=', 'acp'] },
+    { command: 'devin', args: ['acp', 'acp'] },
+    { command: 'devin', args: ['--model=acp'] },
     { command: 'devin', args: ['acp', '--cloud'] },
     { command: 'devin', args: ['acp', '--agent-type', 'review'] },
     { command: 'devin', args: ['--config', '/other/config', 'acp'] },

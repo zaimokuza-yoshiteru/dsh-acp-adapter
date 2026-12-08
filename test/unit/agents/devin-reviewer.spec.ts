@@ -202,15 +202,13 @@ describe.skipIf(!supportsLocalApprovalReview(process.platform))('real ACP transp
     expect(spawns).toHaveLength(1)
   })
 
-  it('discards a completed decision when the deadline expires during mandatory retirement', async () => {
+  it('discards a completed decision when the caller deadline expires during mandatory retirement', async () => {
     const deadline = new AbortController()
-    const original = AbortSignal.timeout.bind(AbortSignal)
-    vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => (ms === 15_000 ? deadline.signal : original(ms)))
     retirement = async (handle, signal) => {
       deadline.abort(new DOMException('Review deadline', 'TimeoutError'))
       return handle.waitForExit(signal)
     }
-    await expect(call('Fix a typo')).rejects.toMatchObject({ name: 'TimeoutError' })
+    await expect(call('Fix a typo', deadline.signal)).rejects.toMatchObject({ name: 'TimeoutError' })
     expect((await records()).filter((m) => m.method === 'session/prompt')).toHaveLength(2)
   })
 

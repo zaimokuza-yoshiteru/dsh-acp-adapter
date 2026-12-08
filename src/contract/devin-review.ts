@@ -14,21 +14,35 @@ export function isDevinReviewModel(value: unknown): value is string {
   )
 }
 
+// These are CLI startup spellings. The ACP session advertises its own mode IDs.
+const devinStartupModes = new Set([
+  'normal',
+  'auto',
+  'accept-edits',
+  'smart',
+  'dangerous',
+  'yolo',
+  'bypass',
+  'autonomous',
+])
+
 /** Only explicit local ACP invocations can create an independent tool-free Devin. */
 export function isLocalDevinReviewProfile(config: Pick<AcpAgentConfig, 'command' | 'args'>): boolean {
   if (!/^devin(?:\.exe)?$/i.test(config.command.split(/[\\/]/).at(-1) ?? '')) return false
   let acp = false
   for (let i = 0; i < config.args.length; i++) {
-    const flag = config.args[i]
-    if (flag === 'acp' && !acp) {
+    const arg = config.args[i]!
+    if (arg === 'acp' && !acp) {
       acp = true
       continue
     }
-    const value = config.args[++i]
+    if (arg === '--sandbox' && !acp) continue
+    const separator = arg.indexOf('=')
+    const flag = separator < 0 ? arg : arg.slice(0, separator)
+    const value = separator < 0 ? config.args[++i] : arg.slice(separator + 1)
     if (flag === '--model' && isDevinReviewModel(value)) continue
     if (flag === '--process-model' && (value === 'daemon' || value === 'in-process')) continue
-    if (flag === '--permission-mode' && !acp && value && ['auto', 'accept-edits', 'smart', 'dangerous'].includes(value))
-      continue
+    if (flag === '--permission-mode' && !acp && value && devinStartupModes.has(value)) continue
     return false
   }
   return acp

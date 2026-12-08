@@ -13,6 +13,7 @@ import { stopSubprocess } from '../../../runtime/process/cleanup.ts'
 import type { SubprocessSeam } from '../../../runtime/process/subprocess.ts'
 import type { ApprovalReviewBackend, ApprovalReviewRequest } from '../backend.ts'
 import { MAX_REVIEW_OUTPUT_BYTES, readReviewDecision, reviewPrompt } from '../decision.ts'
+import { reviewDeadline } from '../deadline.ts'
 import { privateReviewSubprocess } from '../subprocess.ts'
 import {
   localReviewApi,
@@ -55,19 +56,21 @@ export class OpenCodeReviewer implements ApprovalReviewBackend {
       !isOpenCodeReviewModel(model)
     )
       throw new ApprovalReviewError('review-unavailable')
-    const deadline = AbortSignal.any([signal, this.lifetime.signal, AbortSignal.timeout(20_000)])
-    deadline.throwIfAborted()
+    signal.throwIfAborted()
+    this.lifetime.signal.throwIfAborted()
     const prompt = reviewPrompt(task, toolCall, locale)
-    const work = this.run(profile, model, prompt, deadline, beforeInference)
+    const deadline = reviewDeadline(signal, this.lifetime.signal, 20_000)
+    const work = this.run(profile, model, prompt, deadline.signal, () => deadline.beforeInference(beforeInference))
     this.active.add(work)
     try {
       const decision = await work
-      deadline.throwIfAborted()
+      deadline.signal.throwIfAborted()
       return decision
     } catch (error) {
-      deadline.throwIfAborted()
+      deadline.signal.throwIfAborted()
       throw error instanceof ApprovalReviewError ? error : new ApprovalReviewError('review-unavailable')
     } finally {
+      deadline.close()
       this.active.delete(work)
     }
   }

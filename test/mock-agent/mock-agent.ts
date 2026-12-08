@@ -164,7 +164,7 @@ const advertisesDelete = () => fullCaps() && state.scenario !== 'no-delete'
 const advertisesClose = () => state.scenario === 'cleanup-close-delete'
 
 // ---------- 固定脚本数据（对齐 reference/agent-client-protocol/schema/v1/schema.json） ----------
-// mode 集合固定自 Devin 3000.4.25 的历史实测：id accept-edits（显示名 "Code"）等 5 项，
+// mode 集合固定自 Devin 3000.4.25 的 ACP 模式（3000.14.30821 和 3000.16.16 复核）：id accept-edits（显示名 "Code"）等 5 项，
 // modes 与 configOptions.mode 一一对应双发。
 const MODE_ENTRIES = [
   { id: 'accept-edits', name: 'Code', description: 'Write and edit code' },
