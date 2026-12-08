@@ -15,7 +15,9 @@ describe('read-only approval history', () => {
       taskScope: 'conflicts',
       reviewAgent: 'opencode',
       model: 'local/review',
-      reason: 'PRIVATE reason',
+      reason: 'The recursive deletion conflicts with this task.',
+      alternative: 'List the target first.',
+      durationMs: 25,
     })
     const records = [
       row(1, 'one', 'asked', {
@@ -37,23 +39,49 @@ describe('read-only approval history', () => {
         selectedOptionKind: 'allow_once',
       }),
     ]
+    expect(projectApprovalReviews(records.slice(0, 4))[0]).toMatchObject({
+      judgment: 'high',
+      scope: 'conflicts',
+      reply: 'allow_once',
+      source: 'approval',
+    })
     const history = projectApprovalReviews(records)
     expect(history).toEqual([
+      { seq: 4, reviewSeq: 4, reviewTime: 4, time: 4, judgment: 'unrecorded', reply: 'unrecorded', reviewer: 'devin' },
       {
+        reviewSeq: 2,
+        reviewTime: 2,
+        reason: 'The recursive deletion conflicts with this task.',
+        alternative: 'List the target first.',
+        durationMs: 25,
         seq: 5,
         time: 5,
         judgment: 'high',
         scope: 'conflicts',
         reply: 'withdrawn',
+        withdrawnReply: 'allow_once',
         source: 'approval',
         operation: 'execute',
         model: 'local/review',
         reviewer: 'opencode',
       },
-      { seq: 4, time: 4, judgment: 'unrecorded', reply: 'unrecorded', reviewer: 'devin' },
     ])
     expect(JSON.stringify(history)).not.toContain('PRIVATE')
     expect(projectApprovalReviews(records, 1)).toEqual(history.slice(0, 1))
+  })
+
+  it('keeps generic legacy selections and never reconstructs a missing selection or withdrawal actor', () => {
+    const history = projectApprovalReviews([
+      row(1, 'legacy', 'decided', { outcome: 'selected', decisionVia: 'devin-ai' }),
+      row(2, 'legacy', 'decision-withdrawn'),
+      row(3, 'legacy', 'decision-withdrawn'),
+      row(4, 'missing', 'ai-review-result', { status: 'high' }),
+      row(5, 'missing', 'decision-withdrawn'),
+    ])
+    expect(history[0]).toMatchObject({ reply: 'withdrawn', judgment: 'high' })
+    expect(history[0]).not.toHaveProperty('withdrawnReply')
+    expect(history[0]).not.toHaveProperty('source')
+    expect(history[1]).toMatchObject({ reply: 'withdrawn', withdrawnReply: 'selected', source: 'ai' })
   })
 
   it('recognizes durable AI replies from older rows and never infers one from risk', () => {

@@ -85,6 +85,7 @@ import { handoffRecordSchema, type HandoffRecord } from './handoff.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import {
+  redactLegacyPermissionInput,
   type AcpDegradationAuditData,
   type AcpPermissionAuditData,
   type AcpTerminalAuditData,
@@ -341,8 +342,12 @@ export interface AcpSidecar {
   listBoundProviders(): Promise<readonly string[]>
   /** 该 sessionId 全量合法 entry（按 seq 升序；行级校验失败者跳过并 warn）；库不存在 → 空数组。 */
   list(sessionId: SessionId): Promise<readonly AcpSidecarEntry[]>
-  /** Project bounded chronological facts for the most recently updated AI-reviewed requests in this session. */
-  readPermissionHistory<T>(sessionId: SessionId, project: (rows: Iterable<PermissionReviewFact>) => T): Promise<T>
+  /** Read up to one page and a lookahead, ordered by the immutable sequence of each request’s first review fact. */
+  readPermissionHistory<T>(
+    sessionId: SessionId,
+    project: (rows: Iterable<PermissionReviewFact>) => T,
+    beforeSeq?: number,
+  ): Promise<T>
   /** Cursor-paged audit read. Only the requested bounded window is decoded. */
   listPage(
     sessionId: SessionId,
@@ -782,7 +787,10 @@ class SidecarStore implements AcpSidecar {
       else this.assertDirectoryForkTransition(sessionId, entry, directoryForkParent)
     }
     const ids = deriveAcpIds(entry.kind, entry.data)
-    const payload = stableStringify(entry.data)
+    const review =
+      entry.kind === 'permission' &&
+      (entry.data.phase === 'ai-review-started' || entry.data.phase === 'ai-review-result')
+    const payload = stableStringify(review ? redactLegacyPermissionInput({ ...entry.data }) : entry.data)
     const { seq, recordId } = this.nextAuditIdentity(sessionId, entry)
     const statement = deduplicate ? this.stmtInsertIgnore : this.stmtInsert
     const result = statement!.run(
@@ -1956,8 +1964,12 @@ class SidecarStore implements AcpSidecar {
     }
   }
 
-  readPermissionHistory<T>(sessionId: SessionId, project: (rows: Iterable<PermissionReviewFact>) => T): Promise<T> {
-    return this.audit.readPermissionHistory(sessionId, project)
+  readPermissionHistory<T>(
+    sessionId: SessionId,
+    project: (rows: Iterable<PermissionReviewFact>) => T,
+    beforeSeq?: number,
+  ): Promise<T> {
+    return this.audit.readPermissionHistory(sessionId, project, beforeSeq)
   }
 
   list(sessionId: SessionId): Promise<readonly AcpSidecarEntry[]> {

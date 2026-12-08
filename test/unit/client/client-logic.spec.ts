@@ -418,6 +418,15 @@ describe('validateAgentDraft', () => {
     })
   })
 
+  it.each(['my-agent --acp', '"C:\\Agent Tools\\agent.exe"', 'agent\n--acp', 'agent|other'])(
+    'rejects an invalid executable in the command field before saving: %j',
+    (command) => {
+      const validation = validateAgentDraft(validDraft({ command }), {}, undefined)
+      expect(validation).toMatchObject({ command: { key: 'errorCommandFormat' } })
+      expect(validation.config).toBeUndefined()
+    },
+  )
+
   it.each([
     String.raw`C:\Program Files\Agent Tools\agent.exe`,
     String.raw`\\server\Agent Tools\agent.exe`,

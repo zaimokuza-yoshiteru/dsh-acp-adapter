@@ -24,7 +24,12 @@ import {
 
 // Shared profile shape and runtime binding rules; no imports of host implementations.
 
-import { ACP_AGENT_ID_PATTERN, effectiveRuntimeOf, catalogIdOf } from '../../contract/agent-config.ts'
+import {
+  ACP_AGENT_ID_PATTERN,
+  effectiveRuntimeOf,
+  catalogIdOf,
+  validExecutableCommand,
+} from '../../contract/agent-config.ts'
 import type { AcpAgentConfig, AcpConfiguredRuntime } from '../../contract/agent-config.ts'
 import { ACP_AGENT_CONFIG_STATES } from '../../contract/remote.ts'
 import type { AcpAgentConfigState } from '../../contract/remote.ts'
@@ -238,6 +243,7 @@ export type DraftErrorKey =
   | 'errorIdTaken'
   | 'errorNameRequired'
   | 'errorCommandRequired'
+  | 'errorCommandFormat'
   | 'errorEnvKey'
   | 'errorEnvDuplicate'
   | 'errorNativeFileWorkspace'
@@ -305,6 +311,7 @@ export function validateAgentDraft(
   else if (id !== editingId && Object.hasOwn(agents, id)) validation.id = { key: 'errorIdTaken' }
   if (name === '') validation.name = { key: 'errorNameRequired' }
   if (command === '') validation.command = { key: 'errorCommandRequired' }
+  else if (!validExecutableCommand(command)) validation.command = { key: 'errorCommandFormat' }
   const parsedEnv = parseEnvText(draft.envText)
   const nativeFileWorkspaces = (draft.nativeFileWorkspacesText ?? '')
     .split(/\r?\n/u)

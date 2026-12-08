@@ -2,6 +2,8 @@ import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, createElement as h, type ComponentType } from 'react'
+import { createRoot } from 'react-dom/client'
 import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { mountNativeEntry, observeNativeSlotAnchors } from '../../src/client/ui/native-tool-renderer.ts'
 
@@ -47,6 +49,54 @@ describe('native semantic anchors in private ACP slot compositions', () => {
     expect(seat.matches(':has(> [data-slot="conversation.chat.node"]:empty)')).toBe(true)
     expect(seat.children).toHaveLength(1)
     expect(unrelated.getAttribute('data-slot')).toBe('other.node')
+  })
+
+  it('normalizes the actual render document without adding a child and releases it with its last occurrence', async () => {
+    const registrationPage = documentFixture()
+    vi.stubGlobal('window', registrationPage.defaultView)
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    const rendered = new JSDOM('<!doctype html><body></body>')
+    const page = rendered.window.document
+    cleanups.push(() => rendered.window.close())
+    const slots = new SlotCore()
+    const rootSlot = slots.register(
+      { name: 'root', children: { owner: { kind: 'single', scope: 'session' } } } as never,
+      (() => null) as never,
+    )
+    const source = slots.register(
+      { name: 'owner', children: { 'conversation.chat.node': { kind: 'single', scope: 'session' } } } as never,
+      (({ renderSlot }: Props) => h('article', null, renderSlot('conversation.chat.node', {}))) as never,
+    )
+    const dispose = mountNativeEntry({ slots } as never, slots.entries('owner')[0]!, 'acp.test-second-document', {
+      factory: true,
+    })
+    cleanups.push(rootSlot, source, dispose)
+    type Props = { renderSlot(key: string, owner: unknown): ReturnType<typeof h> }
+    const entry = slots.factory('acp.test-second-document')!
+    const alias = Object.keys(entry.children!)[0]!
+    const Component = entry.component as unknown as ComponentType<Props>
+    async function renderOccurrence() {
+      const container = page.createElement('section')
+      page.body.append(container)
+      const root = createRoot(container)
+      await act(async () => root.render(h(Component, { renderSlot: (key) => h('div', { 'data-slot': key }) })))
+      const article = container.querySelector('article')!
+      expect(article.children).toHaveLength(1)
+      expect(article.matches(':has(> [data-slot="conversation.chat.node"]:empty)')).toBe(true)
+      return () => act(async () => root.unmount())
+    }
+    const first = await renderOccurrence()
+    const second = await renderOccurrence()
+    await first()
+    const late = addSlot(page, alias)
+    await Promise.resolve()
+    expect(late.getAttribute('data-slot')).toBe('conversation.chat.node')
+    await second()
+    const retired = addSlot(page, alias)
+    const primary = addSlot(registrationPage, alias)
+    await Promise.resolve()
+    expect(retired.getAttribute('data-slot')).toBe(alias)
+    expect(primary.getAttribute('data-slot')).toBe('conversation.chat.node')
   })
 
   it('corrects late subtrees, empty outlets and later data-slot assignments', async () => {

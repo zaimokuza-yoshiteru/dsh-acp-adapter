@@ -1,13 +1,16 @@
+import { readReviewOperationDetail, safeReviewExplanation } from '../../contract/review-operation-detail.ts'
 import type * as acp from '@agentclientprotocol/sdk'
 import type { AcpPermissionAuditData } from '../../domain/policy/events.ts'
 
 type ReviewResult = Extract<AcpPermissionAuditData, { phase: 'ai-review-result' }>
 type CompletedReview = Extract<ReviewResult, { reason: string }>
 
-/** A prompt-local presentation receipt. No input, command, path, credentials or raw response is copied. */
+/** A prompt-local receipt containing only the bounded operation evidence from this review. */
 export interface ReviewReplyActivity {
   readonly requestId: string
   readonly toolCallId: string
+  readonly operation?: NonNullable<ReviewResult['operation']>
+  readonly detail?: NonNullable<ReviewResult['detail']>
   readonly judgment: ReviewResult['status']
   readonly scope?: CompletedReview['taskScope']
   readonly reply: 'allow_once' | 'reject_once' | 'withdrawn'
@@ -25,16 +28,20 @@ export function observeReviewReply(publish: (receipt: ReviewReplyActivity) => vo
     if (!review || published === reply || published === 'withdrawn') return
     published = reply
     try {
+      const detail = readReviewOperationDetail(review.detail)
+      const reason = reply === 'reject_once' && 'reason' in review && safeReviewExplanation(review.reason)
+      const alternative =
+        reply === 'reject_once' && 'alternative' in review && safeReviewExplanation(review.alternative)
       publish({
         requestId: review.requestId,
         toolCallId: review.toolCallId,
+        ...(review.operation && { operation: review.operation }),
+        ...(detail && { detail }),
         judgment: review.status,
         ...('taskScope' in review && review.taskScope && { scope: review.taskScope }),
         reply,
-        ...(reply === 'reject_once' && 'reason' in review && { reason: review.reason }),
-        ...(reply === 'reject_once' &&
-          'alternative' in review &&
-          review.alternative && { alternative: review.alternative }),
+        ...(reason && { reason }),
+        ...(alternative && { alternative }),
       })
     } catch {
       // A retired presentation must not change the reply or a committed withdrawal.

@@ -180,6 +180,7 @@ export function AgentCard(props: {
         id,
         t,
         read: accountProvider ? panel.accountUsage : undefined,
+        locale: panel.formatLocale?.(),
         links: accountLinks,
       }),
     )

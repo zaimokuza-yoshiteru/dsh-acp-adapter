@@ -34,6 +34,17 @@ export function uiCopyIssues(
   filename = resolve(filename)
   const sources = new Map([...related].map(([name, text]) => [resolve(name), text]))
   sources.set(filename, source)
+  return scanCopyFile(copyProgram(sources, [filename]), filename)
+}
+
+/** Resolve shared modules once when checking the whole UI. Each file keeps its own display sinks. */
+export function uiCorpusCopyIssues(sources: ReadonlyMap<string, string>): UiCopyIssue[] {
+  const filenames = [...sources.keys()]
+  const program = copyProgram(sources, filenames)
+  return filenames.flatMap((filename) => scanCopyFile(program, filename))
+}
+
+function copyProgram(sources: ReadonlyMap<string, string>, filenames: string[]) {
   const options: ts.CompilerOptions = { noLib: true, allowImportingTsExtensions: true, noEmit: true }
   const host = ts.createCompilerHost(options)
   host.getSourceFile = (name) => {
@@ -58,7 +69,10 @@ export function uiCopyIssues(
         ? undefined
         : { resolvedFileName: found, extension: found.endsWith('.tsx') ? ts.Extension.Tsx : ts.Extension.Ts }
     })
-  const program = ts.createProgram([filename], options, host)
+  return ts.createProgram(filenames, options, host)
+}
+
+function scanCopyFile(program: ts.Program, filename: string): UiCopyIssue[] {
   const file = program.getSourceFile(filename)!
   if (program.getSyntacticDiagnostics(file).length > 0) throw new Error(`Cannot scan invalid UI source: ${filename}`)
   const checker = program.getTypeChecker()

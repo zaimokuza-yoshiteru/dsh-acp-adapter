@@ -52,10 +52,11 @@ export class AuditReader {
   async readPermissionHistory<T>(
     sessionId: SessionId,
     project: (rows: Iterable<PermissionReviewFact>) => T,
+    beforeSeq?: number,
   ): Promise<T> {
     assertSafeSessionId(sessionId)
     const db = this.openAudit(sessionId)
-    return project(db ? readReviewFacts(db, sessionId) : [])
+    return project(db ? readReviewFacts(db, sessionId, beforeSeq) : [])
   }
 
   list(sessionId: SessionId): Promise<readonly AcpSidecarEntry[]> {

@@ -1,5 +1,5 @@
 /** Host services available to the ACP Remote endpoints. */
-import type { AcpReviewHistoryEntry } from '../contract/review-history.ts'
+import type { AcpReviewHistoryPage } from '../contract/review-history.ts'
 import type { AcpCreatedAgentSession } from '../contract/created-agent-session.ts'
 import type { AcpProbeSnapshotLike } from './provider-health.ts'
 import type { AcpHandoffCommand, AcpHandoffTarget, AcpHandoffView } from '../contract/handoff.ts'
@@ -66,7 +66,7 @@ export interface AcpAgentSessionControlLike {
 
 export interface AcpRemoteServiceDeps {
   /** Returns only allowlisted review facts from the current session’s durable ledger. */
-  recentApprovalReviews?: (sessionId: string) => Promise<readonly AcpReviewHistoryEntry[]>
+  recentApprovalReviews?: (sessionId: string, beforeSeq?: number) => Promise<AcpReviewHistoryPage>
   createdSessions?: (source: string) => readonly AcpCreatedAgentSession[]
   selectBlankSessionModel?: (id: string, target: AcpHandoffTarget, authorize: () => void) => Promise<void>
   restoreHandoffSource?: (

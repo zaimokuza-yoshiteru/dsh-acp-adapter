@@ -18,6 +18,14 @@ const ACP_ROUTE_PREFIX = 'acp-'
  */
 export const ACP_AGENT_ID_PATTERN = /^[a-z][a-z0-9-]*$/
 
+/** An executable is passed as a single argv[0]. POSIX and Windows paths can contain spaces and punctuation. */
+export function validExecutableCommand(command: string): boolean {
+  if (!command || /[\u0000-\u001f\u007f]/.test(command)) return false
+  // Rooted POSIX, Windows (drive or UNC), and explicit ./ or ../ paths may be entered from either client OS.
+  if (/^(?:[\\/]|[a-zA-Z]:[\\/]|\.{1,2}[\\/])/.test(command)) return true
+  return !/[\s|&;<>()$`"']/.test(command)
+}
+
 /** Derive the LLM route id for one agent id. */
 export function acpRouteId(agentId: string): string {
   return `${ACP_ROUTE_PREFIX}${agentId}`

@@ -11,6 +11,57 @@ import { launchAdapterWorld, root } from './scaffold.ts'
 import { expectCatalogMenuFits } from './catalog-menu.helpers.ts'
 import { backToPluginList, openAcpPluginDetail, openNativeSettings } from './plugin-panel.helpers.ts'
 
+it('focuses the invalid executable and explains where to put arguments in both narrow-screen locales', async () => {
+  const host = await launchAdapterWorld()
+  let browser: TestBrowser | undefined
+  try {
+    browser = await launchBrowser({ headless: true, channel: process.env.DSH_E2E_BROWSER_CHANNEL })
+    const page = await newEnglishPage(browser)
+    await page.goto(host.authenticatedUrl)
+    await connectFreshWorkspace(page, host.workspaceCwd)
+    const detail = await openAcpPluginDetail(page)
+    await page.setViewportSize({ width: 390, height: 844 })
+    for (const [locale, add, settings, save, cancel, error] of [
+      ['en', 'Add Agent', 'Connection settings', 'Save', 'Cancel', 'Enter each argument on its own line in Arguments.'],
+      ['zh', '添加 Agent', '连接设置', '保存', '取消', '在“启动参数”中每行填写一个参数。'],
+    ] as const) {
+      await host.ctx.settings.replace('locale', { preference: locale })
+      await detail.getByRole('button', { name: add, exact: true }).click()
+      await page
+        .getByRole('menuitem', { name: /^Codex/ })
+        .first()
+        .click()
+      const advanced = detail.getByRole('button', { name: settings, exact: true })
+      const executable = detail.locator('#dsh-acp-new-command')
+      await advanced.click()
+      await executable.fill('my-agent --acp')
+      await advanced.click()
+      await detail.getByRole('button', { name: save, exact: true }).click()
+      await expect.poll(() => executable.evaluate((node) => node === document.activeElement)).toBe(true)
+      expect(await advanced.getAttribute('aria-expanded')).toBe('true')
+      expect(await executable.getAttribute('aria-invalid')).toBe('true')
+      const description = required(await executable.getAttribute('aria-describedby'))
+      expect(await detail.locator(`[id="${description}"]`).innerText()).toContain(error)
+      const box = required(await executable.boundingBox())
+      expect(box.y).toBeGreaterThanOrEqual(0)
+      expect(box.y + box.height).toBeLessThanOrEqual(844)
+      if (process.env.DSH_E2E_SCREENSHOTS) {
+        mkdirSync(process.env.DSH_E2E_SCREENSHOTS, { recursive: true })
+        await page.screenshot({
+          path: join(process.env.DSH_E2E_SCREENSHOTS, `command-error-390-${locale}.png`),
+          animations: 'disabled',
+        })
+      }
+      await executable.fill('/opt/My Agent/bin/agent')
+      await expect.poll(() => executable.getAttribute('aria-invalid')).toBe(null)
+      await detail.getByRole('button', { name: cancel, exact: true }).click()
+    }
+  } finally {
+    await browser?.close()
+    await host.close()
+  }
+})
+
 it('adds catalog presets, preserves edited defaults, and runs a generic Agent through native UI', async () => {
   const host = await launchAdapterWorld()
   let browser!: TestBrowser

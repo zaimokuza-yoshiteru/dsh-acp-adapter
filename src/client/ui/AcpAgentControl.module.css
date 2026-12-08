@@ -109,3 +109,10 @@
   font-size: 12px;
   color: var(--dsw-alias-label-caption);
 }
+
+/* Forced colors suppress box shadows, including the usual keyboard focus ring. */
+@media (forced-colors: active) {
+  .trigger:focus-visible {
+    outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  }
+}

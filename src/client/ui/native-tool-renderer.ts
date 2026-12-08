@@ -1,5 +1,6 @@
-import { createContext, createElement as h, useContext, useLayoutEffect, useMemo } from 'react'
-import type { ComponentType, ReactNode } from 'react'
+import { createContext, createElement as h, Fragment, useContext, useLayoutEffect, useMemo } from 'react'
+import type { ComponentType, FragmentInstance, ReactNode } from 'react'
+import type {} from 'react-dom' // supplies the DOM methods on React's FragmentInstance
 import type { Context } from '@deepseek-ai/cordis'
 import type {
   ChatNodeViewProps,
@@ -89,7 +90,8 @@ export function observeNativeSlotAnchors(document: Document, aliases: ReadonlyMa
       else for (const node of record.addedNodes) correctSubtree(node)
     }
   }
-  const observer = new MutationObserver(correct)
+  const Observer = document.defaultView?.MutationObserver ?? MutationObserver
+  const observer = new Observer(correct)
   observer.observe(document.documentElement, {
     childList: true,
     subtree: true,
@@ -167,10 +169,40 @@ export function mountNativeEntry(
   const factory = ctx.slots.registerFactory.bind(ctx.slots) as unknown as Register
   const sourceEntries = (name: string) => ctx.slots.entriesOfSlot(name as never)
   const semanticAliases = new Map<string, string>()
-  const anchors =
-    typeof document !== 'undefined' && Object.keys(entry.children ?? {}).length > 0
-      ? observeNativeSlotAnchors(document, semanticAliases)
-      : undefined
+  const page = typeof document !== 'undefined' && Object.keys(entry.children ?? {}).length ? document : undefined
+  const anchors = page && observeNativeSlotAnchors(page, semanticAliases)
+  const renderedPages = new Map<Document, { anchors: ReturnType<typeof observeNativeSlotAnchors>; uses: number }>()
+  let active = true
+  // A script-isolated registration and its rendered outlet may live in different documents.
+  // React's Fragment ref identifies the committed mount without a DOM child that would break :empty.
+  const bindRenderedPage = (fragment: FragmentInstance | null) => {
+    const root = fragment?.getRootNode()
+    if (!active || !root || !('nodeType' in root) || root.nodeType !== 9 || root === page) return
+    const owner = root as Document
+    let binding = renderedPages.get(owner)
+    if (!binding) {
+      binding = { anchors: observeNativeSlotAnchors(owner, semanticAliases), uses: 0 }
+      renderedPages.set(owner, binding)
+    }
+    binding.uses++
+    binding.anchors.flush()
+    return () => {
+      if (--binding.uses === 0) {
+        binding.anchors.dispose()
+        renderedPages.delete(owner)
+      }
+    }
+  }
+  const flushAnchors = () => {
+    anchors?.flush()
+    for (const binding of renderedPages.values()) binding.anchors.flush()
+  }
+  const retireAnchors = () => {
+    active = false
+    anchors?.dispose()
+    for (const binding of renderedPages.values()) binding.anchors.dispose()
+    renderedPages.clear()
+  }
   const mount = (entry: StoredEntry, destination: string, root: boolean): (() => void) => {
     const aliases = new Map(
       Object.keys(entry.children ?? {}).map((key) => [key, `acp.native.${mountId}.${++generation}.${key}`]),
@@ -178,7 +210,7 @@ export function mountNativeEntry(
     for (const [name, alias] of aliases) semanticAliases.set(alias, name)
     const Native = entry.component as ComponentType<EntryProps>
     const Component = (props: EntryProps): ReactNode => {
-      useLayoutEffect(() => anchors?.flush())
+      useLayoutEffect(flushAnchors)
       const outputNotice = useContext(NativeTerminalOutputNotice)
       const sourceTranslate = props.t
       const translate = useMemo(
@@ -209,7 +241,7 @@ export function mountNativeEntry(
         root && options.wrap !== undefined
           ? options.wrap
           : (component: ComponentType<EntryProps>, value: EntryProps) => h(component, value)
-      return render(Native, {
+      const node = render(Native, {
         ...props,
         ...(translate === sourceTranslate ? {} : { t: translate }),
         ...(renderSlot === undefined
@@ -223,6 +255,7 @@ export function mountNativeEntry(
               renderSlotChain,
             }),
       })
+      return root && page ? h(Fragment, { ref: bindRenderedPage }, node) : node
     }
     const registration = {
       name: destination,
@@ -263,7 +296,7 @@ export function mountNativeEntry(
       }
     })
     return () => {
-      anchors?.flush()
+      flushAnchors()
       children.forEach((release) => release())
       dispose()
       for (const alias of aliases.values()) semanticAliases.delete(alias)
@@ -273,11 +306,11 @@ export function mountNativeEntry(
   try {
     release = mount(entry, destination, true)
   } catch (error) {
-    anchors?.dispose()
+    retireAnchors()
     throw error
   }
   return () => {
-    anchors?.dispose()
+    retireAnchors()
     semanticAliases.clear()
     release()
   }

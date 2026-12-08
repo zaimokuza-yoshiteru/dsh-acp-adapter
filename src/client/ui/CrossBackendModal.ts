@@ -1,12 +1,7 @@
 import { createElement as h, Fragment, useEffect, useState, useSyncExternalStore } from 'react'
 import type { HTMLAttributes, ReactNode } from 'react'
-import {
-  Button,
-  DisclosureRow,
-  IconInfoOutlineMedium,
-  Modal,
-  Tooltip,
-} from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button, DisclosureRow, IconInfoOutlineMedium, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { ScopedModal } from './ScopedModal.ts'
 import type { CrossBackendPhase } from '../data/cross-backend-controller.ts'
 import type { CrossBackendModelSelection } from '../data/cross-backend-controller.ts'
 import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types'
@@ -146,7 +141,7 @@ export function CrossBackendModal({
           ? t(pending.handoffError)
           : null
   return h(
-    Modal,
+    ScopedModal,
     {
       open: true,
       onClose: () => {

@@ -13,6 +13,8 @@ const audit = {
   policyVersion: 'policy',
   operationHash: 'secret-hash',
   durationMs: 300,
+  operation: 'execute',
+  detail: { argv: ['git', 'status', '--', 'README.md'] },
   reason: 'internal explanation',
   alternative: 'internal recommendation',
 } as const
@@ -44,6 +46,8 @@ it('publishes the actual local AI reply once, separately from the model judgment
   expect(publish).toHaveBeenCalledExactlyOnceWith({
     requestId: 'req',
     toolCallId: 'call',
+    operation: 'execute',
+    detail: audit.detail,
     judgment: 'not_high',
     scope: 'within_scope',
     reply: 'allow_once',
@@ -63,6 +67,8 @@ it('keeps a withdrawn choice terminal, never relabels it as a delivered denial a
   expect(publish).toHaveBeenCalledExactlyOnceWith({
     requestId: 'req',
     toolCallId: 'call',
+    operation: 'execute',
+    detail: audit.detail,
     judgment: 'not_high',
     scope: 'conflicts',
     reply: 'withdrawn',

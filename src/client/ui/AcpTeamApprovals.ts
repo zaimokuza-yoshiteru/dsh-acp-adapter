@@ -1,7 +1,8 @@
 import { createElement as h, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { MouseEvent, ReactNode } from 'react'
 import css from './AcpTeamApprovals.module.css'
-import { Button, Modal, StateDot } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button, StateDot } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { ScopedModal } from './ScopedModal.ts'
 import type { PropsLocale, PropsRuntime, HostObservable } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session-status/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -479,10 +480,12 @@ export function AcpTeamApprovals({
       : null,
     review &&
       h(
-        Modal,
+        ScopedModal,
         {
           open: true,
           title: t('teamReviewBatch', { count: review.entries.length }),
+          className: css.batchDialog!,
+          contentClassName: css.batchContent!,
           description: t('teamBatchHint', { count: review.entries.length }),
           closeLabel: t('teamManageClose'),
           onClose: () => setBatchReview(undefined),
@@ -507,9 +510,8 @@ export function AcpTeamApprovals({
           review.entries.map(({ member, request }) =>
             h(
               'li',
-              { key: JSON.stringify([request.sessionId, request.key]), className: css.member },
-              h('div', { className: css.name }, member),
-              h('div', null, request.toolName),
+              { key: JSON.stringify([request.sessionId, request.key]), className: css.batchEntry },
+              h('div', { className: css.batchHeading }, h('strong', null, member), h('code', null, request.toolName)),
               h(
                 'div',
                 { className: css.batchReason },

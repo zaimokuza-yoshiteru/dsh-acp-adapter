@@ -1943,6 +1943,8 @@ it.each(['zh', 'en'] as const)(
       rawDetail: JSON.stringify({
         judgment: 'not_high',
         scope: 'within_scope',
+        operation: 'execute',
+        detail: { argv: ['git', 'status', 'docs/user guide.md', ''], paths: ['docs/user guide.md', 'README.md'] },
         reason: 'secret reason',
         alternative: 'secret alternative',
         rawInput: { token: 'secret token' },
@@ -1952,20 +1954,37 @@ it.each(['zh', 'en'] as const)(
     const tree = (item: AcpActivityView, open: boolean) => JSON.stringify(reviewActivityElement(item, t, open, vi.fn()))
     expect(visibleActivityRows([row], 'unrelated')).toEqual([])
     expect(visibleActivityRows([row], 'owner')).toEqual([row])
-    expect(tree(row, false)).toContain(t('reviewAllowedInChat'))
-    expect(tree(row, false)).not.toContain(t('reviewFinalReply'))
+    expect(tree(row, false)).toContain(t('reviewChatAllowed'))
+    const preview = tree(row, false)
+    expect(preview).toContain(JSON.stringify('git status "docs/user guide.md" ""').slice(1, -1))
+    expect(preview).not.toContain('README.md')
     const open = tree(row, true)
-    expect(open).toContain(t('reviewFinalReply'))
+    expect(open).not.toContain(t('reviewFinalReply'))
+    expect(open).toContain('README.md')
     expect(open).toContain(t('auditRiskNotHigh'))
-    expect(open).toContain(t('auditAllowOnce'))
+    expect(open).toContain(t('auditScopeAuthorized'))
     expect(open).not.toContain('secret')
     const withdrawn = tree({ ...row, presentation: 'withdrawn' }, true)
     expect(withdrawn).toContain(t('reviewWithdrawnInChat'))
     expect(withdrawn).not.toContain(t('reviewAllowedInChat'))
     expect(withdrawn).not.toContain('secret')
     const old = { ...row, kind: 'review-decline' as const, presentation: 'Legacy reason' }
-    expect(tree(old, false)).toContain(t('reviewDeclinedInChat'))
+    expect(tree({ ...old, rawDetail: '{}' }, false)).toContain(t('reviewDeclinedInChat'))
     expect(tree(old, true)).toContain('Legacy reason')
+    expect(tree({ ...row, rawDetail: 'invalid JSON' }, false)).toContain('"expandable":false')
+    const declined = {
+      ...row,
+      presentation: 'reject_once',
+      rawDetail: JSON.stringify({
+        reason: 'Access exceeds the task.',
+        alternative: 'Read the guide first.',
+        detail: { command: 'git status', token: 'secret token' },
+      }),
+    }
+    expect(tree(declined, false)).not.toContain('Access exceeds')
+    expect(tree(declined, true)).toContain(t('reviewChatReason'))
+    expect(tree(declined, true)).toContain('Read the guide first.')
+    expect(tree(declined, true)).not.toContain('secret token')
     expect(visibleActivityRows([old], 'other')).toEqual([])
   },
 )

@@ -11,7 +11,7 @@ import type { RemoteAccessAction, RemoteAccessBinding } from '@deepseek-ai/dsh-a
 import type {} from '@deepseek-ai/dsh-api-gateway'
 import { createTeamManagement } from '../../../src/host/teams/management.ts'
 import { createAcpSidecar } from '../../../src/persistence/sidecar.ts'
-import { projectApprovalReviews } from '../../../src/host/composition/review-history.ts'
+import { projectApprovalReviewPage } from '../../../src/host/composition/review-history.ts'
 import { AcpRemoteService, type AcpRemoteServiceDeps } from '../../../src/remote/service.ts'
 import type { AcpApprovalChildView, AcpTeamMemberView } from '../../../src/contract/remote.ts'
 import { AcpNativeForkError } from '../../../src/domain/session/native-fork-error.ts'
@@ -207,15 +207,16 @@ describe('ACP resources through the published Gateway and Peer', () => {
             operationHash: 'hash',
             durationMs: 12,
             status: 'not_high',
-            reason: 'private'.repeat(1000),
+            reason: 'Writes outside the requested directory.',
+            detail: { paths: ['docs/draft.md'] },
             taskScope: 'within_scope',
           },
         })
       }
       let owned = true
       let afterRead = () => {}
-      const read = vi.fn(async (id: string) => {
-        const reviews = await sidecar.readPermissionHistory(SessionId(id), projectApprovalReviews)
+      const read = vi.fn(async (id: string, beforeSeq?: number) => {
+        const reviews = await sidecar.readPermissionHistory(SessionId(id), projectApprovalReviewPage, beforeSeq)
         afterRead()
         return reviews
       })
@@ -227,7 +228,12 @@ describe('ACP resources through the published Gateway and Peer', () => {
         reviews: [
           {
             seq: 1,
+            reviewSeq: 1,
+            reviewTime: 1,
             time: 1,
+            reason: 'Writes outside the requested directory.',
+            detail: { paths: ['docs/draft.md'] },
+            durationMs: 12,
             reviewer: 'devin',
             model: 'lead/review',
             judgment: 'not_high',
@@ -239,9 +245,14 @@ describe('ACP resources through the published Gateway and Peer', () => {
       await expect(call('empty')).resolves.toEqual({ sessionId: 'empty', reviews: [] })
       await expect(call('other')).rejects.toMatchObject({ code: 'remote-access/denied' })
       expect(read).toHaveBeenCalledTimes(2)
+      const page = (beforeSeq: number) =>
+        h.call(h.restricted, 'recentApprovalReviews', { sessionId: 'lead', beforeSeq })
+      await expect(page(0)).rejects.toMatchObject({ code: 'gateway/bad-request' })
+      await expect(page(1)).resolves.toEqual({ sessionId: 'lead', reviews: [] })
+      expect(read).toHaveBeenLastCalledWith('lead', 1)
       owned = false
       await expect(call('lead')).rejects.toMatchObject({ code: 'dsh-acp/user-rejected' })
-      expect(read).toHaveBeenCalledTimes(2)
+      expect(read).toHaveBeenCalledTimes(3)
       owned = true
       afterRead = () => h.hold([])
       await expect(call('lead')).rejects.toMatchObject({ code: 'dsh-acp/user-rejected' })

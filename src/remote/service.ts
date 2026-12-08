@@ -1,6 +1,6 @@
 /** Typed Remote entry points for the ACP client. */
 import type {} from '@deepseek-ai/dsh-api-remote-access'
-import type { AcpReviewHistoryResponse } from '../contract/review-history.ts'
+import type { AcpReviewHistoryPage, AcpReviewHistoryResponse } from '../contract/review-history.ts'
 import type {
   AcpRemoteServiceDeps,
   AcpAgentSessionControlLike,
@@ -778,7 +778,7 @@ export class AcpRemoteService extends TypertRemoteService {
 
   /** Recent independent review facts from this session's ledger, projected before crossing the Remote boundary. */
   @Remote({ resources: { session: (sessionId) => SessionId(sessionId) } })
-  async recentApprovalReviews(sessionId: string): Promise<AcpReviewHistoryResponse> {
+  async recentApprovalReviews(sessionId: string, beforeSeq?: number): Promise<AcpReviewHistoryResponse> {
     const access = this.access
     const principal = principalOf(this.ctx.invocation)
     const authorize = async () => {
@@ -788,14 +788,16 @@ export class AcpRemoteService extends TypertRemoteService {
     }
     await authorize()
     if (!this.recentReviews) throw acpRemoteFailure('config', 'ACP approval history is unavailable on this host')
-    let reviews: AcpReviewHistoryResponse['reviews']
+    if (beforeSeq !== undefined && (!Number.isSafeInteger(beforeSeq) || beforeSeq < 1))
+      throw badRequest('ACP approval history cursor must be a positive safe integer')
+    let page: AcpReviewHistoryPage
     try {
-      reviews = await this.recentReviews(sessionId)
+      page = await this.recentReviews(sessionId, beforeSeq)
     } catch (cause) {
       throw acpRemoteFailure('config', 'ACP approval history could not be read', cause)
     }
     await authorize()
-    return { sessionId, reviews }
+    return { sessionId, ...page }
   }
 }
 

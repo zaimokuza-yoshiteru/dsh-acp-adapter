@@ -228,7 +228,12 @@ async function registerUi(ctx: ClientContext): Promise<void> {
     'dsh-acp: child question limitation feedback',
   )
   const jsonStringWrapping = createAcpJsonStringWrapping()
+  const formatLocale = () => {
+    const { active } = ctx.locale.getLocale()
+    return active === 'zh' ? 'zh-CN' : active
+  }
   const panelWire: AcpSectionWire = {
+    formatLocale,
     accountUsage: async (id, refresh) => {
       const result = await acpRemote.accountUsage(id, refresh)
       if (!result.ok) throw new Error('Account information unavailable')
@@ -839,8 +844,9 @@ async function registerUi(ctx: ClientContext): Promise<void> {
             },
             setOpen: planOpen.set,
             read: panelWire.accountUsage,
-            readReviews: async (id: string) => {
-              const result = await acpRemote.recentApprovalReviews(id)
+            formatLocale,
+            readReviews: async (id: string, beforeSeq?: number) => {
+              const result = await acpRemote.recentApprovalReviews(id, beforeSeq)
               if (!result.ok) throw result.error
               return result.value
             },

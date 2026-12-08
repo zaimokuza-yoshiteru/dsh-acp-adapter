@@ -33,7 +33,8 @@ export {
 } from './activity-definitions.ts'
 export type { AcpActivityNodeData } from './activity-definitions.ts'
 import { AcpActivityJournalHub, type ActivityJournalFeedback } from '../data/activity-journal.ts'
-import { reviewJudgmentLabel, reviewReplyLabel, reviewScopeLabel } from './review-history-labels.ts'
+import { reviewActivityElement } from './ReviewReplyActivityNode.ts'
+export { reviewActivityElement } from './ReviewReplyActivityNode.ts'
 import css from './AcpActivityNode.module.css'
 import { nativeOwner, NativeTerminalOutputNotice, type NativeToolOwner } from './native-tool-renderer.ts'
 import type { AcpLocaleKey } from './locales.ts'
@@ -650,9 +651,6 @@ export function ActivityRow(props: {
     current,
     attempt,
   ])
-  if (row.kind === 'review-decline' || row.kind === 'review-decision') {
-    return reviewActivityElement(current ?? row, props.t, open, toggle)
-  }
   if (row.detailDeferred === true && current === undefined) {
     const pendingDetail = open
       ? h(
@@ -674,6 +672,8 @@ export function ActivityRow(props: {
             : null,
         )
       : null
+    if (row.kind === 'review-decline' || row.kind === 'review-decision')
+      return reviewActivityElement(row, props.t, open, toggle, pendingDetail)
     if (usesNativeActivityToolProjection(row))
       return h(
         'div',
@@ -716,6 +716,8 @@ export function ActivityRow(props: {
     )
   }
   const full = current ?? row
+  if (full.kind === 'review-decline' || full.kind === 'review-decision')
+    return reviewActivityElement(full, props.t, open, toggle)
   if (full.kind === 'plan') return planRowElement(full, props.t, open, toggle)
   if (usesNativeActivityToolProjection(full))
     return h(
@@ -738,64 +740,6 @@ export function ActivityRow(props: {
           ),
     )
   return activityRowElement({ ...props, row: full, open, onToggle: toggle })
-}
-
-function knownLabel<T extends Record<string, AcpLocaleKey>>(labels: T, key: unknown): AcpLocaleKey | undefined {
-  return typeof key === 'string' && Object.hasOwn(labels, key) ? labels[key] : undefined
-}
-
-/** Render only the bounded receipt fields. The raw activity and original tool arguments never enter chat. */
-export function reviewActivityElement(
-  row: AcpActivityView,
-  t: ActivityNodeProps['t'],
-  open: boolean,
-  toggle: () => void,
-): ReactNode {
-  const legacy = row.kind === 'review-decline'
-  const reply = legacy ? 'reject_once' : row.presentation
-  if (reply !== 'allow_once' && reply !== 'reject_once' && reply !== 'withdrawn') return null
-  const raw = detailValue(row)
-  const detail = record(raw) ? raw : {}
-  const riskLabel = knownLabel(reviewJudgmentLabel, detail.judgment)
-  const scopeLabel = knownLabel(reviewScopeLabel, detail.scope)
-  const reason = reply === 'reject_once' ? (legacy ? row.presentation : detail.reason) : undefined
-  return h(
-    'div',
-    {
-      'data-acp-review-reply': reply,
-      ...(reply === 'reject_once' && { 'data-acp-review-decline': true }),
-    },
-    h(
-      DisclosureRow,
-      {
-        className: css.row,
-        icon: h(StateDot, { state: reply === 'allow_once' ? 'done' : 'idle' }),
-        title: t(
-          reply === 'allow_once'
-            ? 'reviewAllowedInChat'
-            : reply === 'reject_once'
-              ? 'reviewDeclinedInChat'
-              : 'reviewWithdrawnInChat',
-        ),
-        open,
-        expandable: true,
-        expandOnRowClick: true,
-        onToggle: toggle,
-      },
-      open &&
-        h(
-          'div',
-          { className: css.body },
-          riskLabel && h('p', null, t('reviewJudgment'), ' · ', t(riskLabel)),
-          scopeLabel && h('p', null, t(scopeLabel)),
-          h('p', null, t('reviewFinalReply'), ' · ', t(reviewReplyLabel[reply])),
-          typeof reason === 'string' ? h('p', null, reason) : null,
-          reply === 'reject_once' && typeof detail.alternative === 'string'
-            ? h('p', null, t('auditReviewAlternative'), ' · ', detail.alternative)
-            : null,
-        ),
-    ),
-  )
 }
 
 /** Historical ACP plan snapshot. The current plan is also projected into DSH's native todo dock. */

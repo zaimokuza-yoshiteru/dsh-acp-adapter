@@ -1,0 +1,64 @@
+/* Keep the native 24px process row, with the focus target around the visible receipt. */
+.toggle[data-disclosure-row] {
+  flex: 0 1 auto;
+  max-width: 100%;
+  padding-inline-end: 4px;
+  border-radius: 4px;
+}
+.toggle:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 1px;
+}
+[data-acp-review-reply='allow_once'] .title {
+  color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 55%, var(--dsw-alias-label-primary));
+}
+[data-acp-review-reply='reject_once'] .title {
+  color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 55%, var(--dsw-alias-label-primary));
+}
+.title {
+  color: var(--dsw-alias-label-secondary);
+}
+.content {
+  min-width: 0;
+  max-width: 100%;
+}
+.preview {
+  margin-inline-start: 8px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: calc(20px + var(--dsh-content-font-delta-secondary, 0px));
+}
+.details {
+  display: grid;
+  grid-template-columns: fit-content(36%) minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 4px 0 6px calc(22px + var(--dsh-content-font-delta, 0px));
+  padding: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: calc(20px + var(--dsh-content-font-delta-secondary, 0px));
+}
+.field {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+  min-width: 0;
+}
+.field dt {
+  color: var(--dsw-alias-label-tertiary);
+  overflow-wrap: anywhere;
+}
+.field dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.field code {
+  display: block;
+  white-space: pre-wrap;
+  font-size: inherit;
+}

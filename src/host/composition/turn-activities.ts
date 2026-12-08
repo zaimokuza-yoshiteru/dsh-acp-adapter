@@ -341,6 +341,8 @@ export function turnActivities(host: TurnActivityHost) {
     judgment,
     scope,
     reply: decision,
+    operation,
+    detail,
     reason,
     alternative,
   }) => {
@@ -355,7 +357,7 @@ export function turnActivities(host: TurnActivityHost) {
         kind: 'review-decision',
         status: decision === 'withdrawn' ? 'cancelled' : 'completed',
         presentation: decision,
-        rawDetail: JSON.stringify({ judgment, scope, reason, alternative }),
+        rawDetail: JSON.stringify({ judgment, scope, operation, detail, reason, alternative }),
       })
     })
   }

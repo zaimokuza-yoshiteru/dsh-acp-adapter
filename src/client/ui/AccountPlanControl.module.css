@@ -98,34 +98,3 @@
 .close {
   flex: 0 0 28px;
 }
-
-.history {
-  display: grid;
-  gap: 12px;
-  max-height: min(55dvh, 480px);
-  overflow-y: auto;
-  padding: 0 6px 0 0;
-  margin: 0;
-  list-style: none;
-  overscroll-behavior: contain;
-}
-.history li {
-  padding-block: 8px;
-  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
-}
-.history time,
-.history dt {
-  color: var(--dsw-alias-label-secondary);
-}
-.history dl {
-  margin: 4px 0 0;
-}
-.history dl div {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
-  gap: 8px;
-}
-.history dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-}

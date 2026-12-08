@@ -1,0 +1,228 @@
+/* The native modal owns the frame insets, focus trap, header and footer. */
+.dialog[role='dialog'] {
+  width: min(880px, 100%);
+  max-height: 100%;
+}
+.content {
+  min-height: 0;
+  overflow: auto;
+}
+.region {
+  max-height: min(60dvh, 540px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  container: approval-history / inline-size;
+}
+.table {
+  width: 100%;
+  border-spacing: 0;
+  table-layout: fixed;
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-xxs-12);
+  line-height: 1.5;
+}
+.table th,
+.table td {
+  box-sizing: border-box;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+  text-align: start;
+}
+.table th {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  padding: 7px 8px;
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-secondary);
+  font-weight: 500;
+}
+.table th.actionCol {
+  padding-inline-start: 24px;
+}
+.resultCol {
+  width: 112px;
+}
+.toolCol {
+  width: 84px;
+}
+.sourceCol {
+  width: 102px;
+}
+.toolCol:lang(en) {
+  width: 105px;
+}
+.sourceCol:lang(en) {
+  width: 125px;
+}
+.timeCol {
+  width: 112px;
+  font-variant-numeric: tabular-nums;
+}
+.summary {
+  cursor: pointer;
+}
+.summary td {
+  padding: 0 8px;
+  overflow-wrap: anywhere;
+}
+.summary td:first-child {
+  padding: 0;
+}
+.action {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 38px;
+  gap: 6px;
+  padding: 5px 4px;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  text-align: start;
+}
+.actionText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.compactTool {
+  display: none;
+}
+.chevron {
+  flex: none;
+  color: var(--dsw-alias-label-secondary);
+}
+.action[aria-expanded='true'] .chevron {
+  transform: rotate(90deg);
+}
+.action:focus-visible {
+  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
+}
+.summary:has(.action[aria-expanded='true']) {
+  background: var(--dsw-alias-interactive-bg-active);
+}
+@media (hover: hover) {
+  .summary:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+.summary .timeCol,
+.summary .toolCol,
+.summary .sourceCol {
+  color: var(--dsw-alias-label-secondary);
+}
+.result {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.result::before {
+  content: '';
+  flex: none;
+  align-self: center;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--dsw-alias-label-tertiary);
+}
+.result[data-reply^='allow']::before {
+  background: var(--dsw-alias-state-success-primary);
+}
+.result[data-reply^='reject']::before {
+  background: var(--dsw-alias-state-error-primary);
+}
+.details {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding: 12px 18px 16px 24px;
+}
+.details > div {
+  display: grid;
+  grid-template-columns: minmax(88px, 8rem) minmax(0, 1fr);
+  align-items: baseline;
+  gap: 12px;
+}
+.details dt {
+  color: var(--dsw-alias-label-secondary);
+}
+.details dd {
+  min-width: 0;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.details code {
+  font-family: var(--ds-font-family-code, ui-monospace, monospace);
+}
+.paths {
+  display: grid;
+  gap: 3px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.pagination {
+  padding: 8px 0;
+  text-align: center;
+}
+.pagination p,
+.empty {
+  color: var(--dsw-alias-label-secondary);
+}
+.empty {
+  margin: 8px 0;
+}
+@container approval-history (max-width: 680px) {
+  .sourceCol {
+    display: none;
+  }
+}
+@container approval-history (max-width: 560px) {
+  .compactTool {
+    display: inline;
+  }
+  .toolCol {
+    display: none;
+  }
+  .resultCol {
+    width: 92px;
+  }
+  .timeCol {
+    width: 100px;
+  }
+}
+@container approval-history (max-width: 400px) {
+  .timeCol {
+    display: none;
+  }
+  .resultCol {
+    width: 84px;
+  }
+  .table th,
+  .summary td {
+    padding-inline: 4px;
+  }
+  .summary td:first-child {
+    padding: 0;
+  }
+  .details {
+    padding-inline: 6px;
+  }
+  .details > div {
+    grid-template-columns: minmax(60px, 30%) minmax(0, 1fr);
+    gap: 8px;
+  }
+}
+@media (pointer: coarse) {
+  .action {
+    min-height: 44px;
+  }
+}

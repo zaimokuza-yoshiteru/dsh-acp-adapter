@@ -89,7 +89,14 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
     })
     await mainPanel.getByText('Beta team', { exact: true }).waitFor()
     expect(await mainPanel.getByText('24,226.05', { exact: true }).count()).toBe(1)
-    expect(await mainPanel.getByRole('progressbar', { name: '5-hour', exact: true }).getAttribute('value')).toBe('72')
+    const quota = mainPanel.getByRole('progressbar', { name: '5-hour', exact: true })
+    expect(await quota.getAttribute('value')).toBe('72')
+    await page.emulateMedia({ forcedColors: 'active' })
+    try {
+      expect(await quota.evaluate((element) => getComputedStyle(element).appearance)).not.toBe('none')
+    } finally {
+      await page.emulateMedia({ forcedColors: null })
+    }
     expect(await mainPanel.getByRole('button', { name: 'Refresh account information', exact: true }).count()).toBe(0)
     const assertButtonAnchor = async () => {
       // A responsive layout can move both elements between two DevTools calls.

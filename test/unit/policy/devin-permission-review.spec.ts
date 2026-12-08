@@ -289,6 +289,32 @@ it('fingerprints and evaluates the same frozen wire diff, independent of the nat
   expect(f.records[1]?.data).toMatchObject({ operationHash: expected })
 })
 
+it('records the reviewed wire command and refusal using only safe operation fields', async () => {
+  const f = fixture()
+  Object.assign(f.reviewer, { highRiskAction: 'deny' })
+  const marker = 'mock-private-label'
+  const params = request()
+  params.toolCall.rawInput = { argv: ['inspect', '--token', marker, 'docs'], env: { LABEL: marker }, prompt: marker }
+  f.review.mockResolvedValue({
+    risk: 'high',
+    authorization: 'conflicts',
+    reason: `Would disclose credentials. token=${marker}`,
+    alternative: 'Inspect the local directory.',
+  })
+  await expect(f.handle(params)).resolves.toMatchObject({ outcome: { optionId: 'deny-original-id' } })
+  const [start, result] = f.records.slice(1, 3).map(({ data }) => data)
+  for (const row of [start, result]) {
+    expect(row).toMatchObject({ operation: 'execute', detail: { argv: ['inspect', '--token', '<redacted>', 'docs'] } })
+    expect(JSON.stringify(row)).not.toContain(marker)
+  }
+  expect(result).toMatchObject({
+    phase: 'ai-review-result',
+    reason: expect.stringContaining('Would disclose credentials.'),
+    alternative: 'Inspect the local directory.',
+    durationMs: expect.any(Number),
+  })
+})
+
 it('versions the audit fingerprint and includes reviewed text without persisting its body', async () => {
   const f = fixture()
   const params = request()

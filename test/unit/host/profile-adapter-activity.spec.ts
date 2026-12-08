@@ -1004,6 +1004,8 @@ describe('provider activity bridge', () => {
       const decline = {
         requestId: 'request-1',
         toolCallId: 'edit-1',
+        operation: 'edit' as const,
+        detail: { paths: ['docs/README.md'] },
         reason: 'The document is read-only.',
         alternative: 'Read the document without changing it.',
       }
@@ -1041,6 +1043,8 @@ describe('provider activity bridge', () => {
           rawDetail: JSON.stringify({
             judgment: 'not_high',
             scope: 'conflicts',
+            operation: decline.operation,
+            detail: decline.detail,
             reason: decline.reason,
             alternative: decline.alternative,
           }),

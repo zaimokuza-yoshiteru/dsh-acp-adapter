@@ -42,6 +42,7 @@ type Props = PropsRuntime<'conversation.input.right'> &
     setOpen(open: boolean): void
     read: AcpSectionWire['accountUsage']
     readReviews: ReadApprovalReviews
+    formatLocale?(): string
   }
 
 /** Session-scoped review eligibility and a user-opened plan panel beside the model selector. */
@@ -60,6 +61,7 @@ export function AccountPlanControl({
   setOpen,
   read,
   readReviews,
+  formatLocale,
   t,
 }: Props) {
   const Portal = useDocumentPortal()
@@ -131,6 +133,7 @@ export function AccountPlanControl({
         current: review.state,
         revision: review.historyRevision,
         read: readReviews,
+        locale: formatLocale?.(),
         close: () => setReviewSession(undefined),
         t,
       }),
@@ -208,6 +211,7 @@ export function AccountPlanControl({
             ),
             target && config && id
               ? h(AccountUsageRow, {
+                  locale: formatLocale?.(),
                   key: `${id}:${acpProbeConfigKey(config)}`,
                   id,
                   read: queries ? read : undefined,
