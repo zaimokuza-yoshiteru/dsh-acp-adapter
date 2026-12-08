@@ -26,9 +26,7 @@ npm install --prefix $manager --ignore-scripts --no-audit --no-fund pnpm@10.7.0
 # Keep TypeScript declaration paths under node_modules. A Windows hardlink can
 # resolve to its extensionless content-store path during Typert analysis.
 pnpm install --frozen-lockfile --package-import-method=copy --store-dir (Join-Path $AuditRoot 'pnpm-store')
-pnpm typecheck
-pnpm test --no-file-parallelism
-pnpm build
+pnpm ci:published
 }
 # Test actual session-supplied MCP discovery without login or model calls.
 $devinExe = node scripts/install-ci-devin.mjs $AuditRoot
