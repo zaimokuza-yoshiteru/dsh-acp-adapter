@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
+import { recordLeadObservation, signals } from './observe-tool-start.ts'
 import { mkdtemp, mkdir, writeFile, rm, symlink } from 'node:fs/promises'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -733,6 +734,8 @@ try {
         .map((c) => c.text)
         .join('')
       const phase = phases.get(_session.id) ?? 'unknown'
+      if (phase === 'initial' && safeRole(sessionId) === 'lead')
+        console.log('DEVIN_CI_REPLY ' + JSON.stringify({ role: safeActorLabel(sessionId), ...signals(text) }))
       if (phase === 'mailbox' || phase === 'followup') {
         traceEvent('session/event', {
           ...eventFields,
@@ -964,6 +967,21 @@ try {
   process.exitCode = 1
 } finally {
   const scenarioResult = finalTestResult
+  const service = host?.ctx.get('dshAcp', false)
+  if (historySidecarPath) {
+    console.log(
+      'DEVIN_CI_SERVICES ' +
+        JSON.stringify({ nativeUserQuestions: !!host?.ctx.get('userQuestions', false), activity: !!service }),
+    )
+    for (const [id, role] of roles) {
+      if (role !== 'lead-0' && role !== 'lead-1') continue
+      try {
+        await recordLeadObservation(service, historySidecarPath, id, role === 'lead-0' ? 0 : 1)
+      } catch {
+        console.log('DEVIN_CI_OBSERVATION_UNAVAILABLE')
+      }
+    }
+  }
   traceEvent('cleanup/start', { exitCode: process.exitCode ?? 0 })
   try {
     if (process.exitCode === 1) cancelActiveDevinAgents('LIVE_TEST_CLEANUP')
