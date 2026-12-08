@@ -112,7 +112,11 @@ it.each(isolationModes)('keeps ACP preset controls scoped with %s isolation', as
       await menu.waitFor({ state: 'hidden' })
     }
     await page.setViewportSize({ width: 1440, height: 1000 })
-    const card = page.locator('[data-conversation-session]').first()
+    const mainComposer = page
+      .locator('[data-conversation-session]')
+      .filter({ has: page.getByRole('button', { name: 'ACP', exact: true }) })
+    const mainId = SessionId((await mainComposer.getAttribute('data-conversation-session'))!)
+    const card = page.locator(`[data-conversation-session="${mainId}"]`)
     const nativePermission = card.locator('[data-slot="conversation.input.permission"] button').first()
     const agentMode = card.getByRole('button', { name: /^(Code|Plan|Confirm Agent setting)$/ })
     if (isolated) {
@@ -169,7 +173,17 @@ it.each(isolationModes)('keeps ACP preset controls scoped with %s isolation', as
     const companionId = SessionId(
       (await companion.locator('[data-conversation-session]').getAttribute('data-conversation-session'))!,
     )
+    expect(companionId).not.toBe(mainId)
+    // Selecting a model also changes DSH's default for blank conversations.
+    // Pin this conversation before selecting a different model in its neighbor.
+    await host.ctx.sessionController.selectModel({ sessionId: mainId, provider: 'acp-codex', model: 'mock-model-a' })
     await host.ctx.sessionController.selectModel({ sessionId: companionId, provider: 'native-permission', model: 'a' })
+    await vi.waitFor(() =>
+      expect(host.ctx.agentDefaultModel.currentSelection()).toMatchObject({
+        provider: 'native-permission',
+        model: 'a',
+      }),
+    )
     const otherPermission = companion.locator('[data-slot="conversation.input.permission"] button').first()
     await otherPermission.click()
     const accessPicker = page.getByRole('menuitem', { name: /Full access/i })
@@ -182,6 +196,7 @@ it.each(isolationModes)('keeps ACP preset controls scoped with %s isolation', as
     expect(await risk.getByRole('button', { name: 'Enable Full access', exact: true }).isDisabled()).toBe(true)
     await risk.getByRole('button', { name: 'Cancel', exact: true }).click()
     expect(await otherPermission.getAttribute('aria-label')).not.toMatch(/Full access/i)
+    expect(await agentMode.innerText()).toBe('Code')
     expect(await nativePermission.count()).toBe(0)
     await host.ctx.sessionController.selectModel({
       sessionId: companionId,
@@ -231,10 +246,9 @@ it.each(isolationModes)('keeps ACP preset controls scoped with %s isolation', as
     await card.locator('[data-acp-intent-pending]').waitFor({ state: 'hidden' })
     // The option was appended, but neither the write reply nor the live stream
     // may release this composer's Send until the Host durability checkpoint settles.
-    const acpId = SessionId((await card.getAttribute('data-conversation-session'))!)
     const checkpoint = vi.fn()
     const offCheckpoint = host.ctx.on('session/flush', async (owner) => {
-      if (owner.id !== acpId) return
+      if (owner.id !== mainId) return
       checkpoint()
       await durable.promise
     })
@@ -249,7 +263,7 @@ it.each(isolationModes)('keeps ACP preset controls scoped with %s isolation', as
     durable.resolve()
     offCheckpoint()
     await card.locator('[data-acp-intent-pending]').waitFor({ state: 'hidden' })
-    const stored = await host.ctx.sessionPersistence.open(acpId, 'read')
+    const stored = await host.ctx.sessionPersistence.open(mainId, 'read')
     try {
       const record = (await stored.read()).events
         .map(pluginRecordOf)

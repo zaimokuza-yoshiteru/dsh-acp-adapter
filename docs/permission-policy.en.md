@@ -10,6 +10,8 @@ This does not automatically migrate plugins listening to `approval/request`. Tha
 
 When you select an ACP model, the composer shows the modes and settings that the connected Agent advertises. The DSH preset picker stays hidden while the Agent connects, when it offers no modes, and for read-only viewers. Switching back to a native model restores the DSH permission control for that conversation. Opening `/permission` in an ACP conversation points you to the Agent controls. Other conversations keep their own native preset pickers.
 
+DSH saves an explicit model selection on that session and updates the global default when the default setting is writable. Other blank sessions that still inherit the default can follow that change. Sessions with an explicit selection keep their own model.
+
 | Action                                      | Scope                                                                                                                                                                           |
 | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Choose an advertised mode in the Agent menu | The Agent decides which of its own tools can run and when to request ACP permission. The available choices depend on the live connection and the caller’s write access.         |

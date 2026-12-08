@@ -42,7 +42,9 @@ export function ApprovalReviewBadge({
     side: 'top',
     delayMs: 500,
     portal: true,
-    openOnClick: onOpen === undefined,
+    // The native explanation supports Escape and outside dismissal in this mode.
+    // Opening the audit disables the tooltip for the lifetime of the dialog.
+    openOnClick: true,
     disabled: open,
     children: h<ButtonHTMLAttributes<HTMLButtonElement> & { 'data-acp-review-state': string }>(
       'button',

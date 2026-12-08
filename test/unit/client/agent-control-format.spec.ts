@@ -63,7 +63,7 @@ describe('ACP Agent control presentation', () => {
       const action = () => {}
       const interactive = ApprovalReviewBadge({ view, t: (key) => copy[key], onOpen: action })
       expect(interactive.props).toMatchObject({
-        openOnClick: false,
+        openOnClick: true,
         children: { props: { 'aria-haspopup': 'dialog', onClick: action } },
       })
       const badge = ApprovalReviewBadge({ view, t: (key) => copy[key] })

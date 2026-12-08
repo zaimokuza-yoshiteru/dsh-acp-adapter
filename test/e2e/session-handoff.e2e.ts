@@ -471,14 +471,20 @@ it('rechecks an issued history cursor after the native workspace archive action'
   await withHandoff('history-archive', async ({ host, page, active, sourceId, choose, preview, editor, evidence }) => {
     const registry = required(handoffWorkspaces(host.ctx))
     const project = required(registry.list().find((row) => row.sessionIds.includes(SessionId(sourceId))))
-    const send = async (text: string) => {
-      const settled = host.whenTurnSettled()
-      await writeComposerDraft(page, active.locator('[data-composer-input]'), text)
-      await active.getByRole('button', { name: 'Send message', exact: true }).click()
-      return settled
+    const composer = active.locator('[data-composer-input]')
+    const sendButton = active.getByRole('button', { name: 'Send message', exact: true })
+    const send = async (text: string, continuation = '') => {
+      await writeComposerDraft(page, composer, text)
+      if (continuation) {
+        // The prefix establishes Lexical's selection; insert the pagination fixture in one edit.
+        await page.keyboard.insertText(continuation)
+        expect(await composer.innerText()).toBe(text + continuation)
+      }
+      const [sessionId] = await Promise.all([host.whenTurnSettled(), sendButton.click()])
+      return sessionId
     }
     const tail = 'ARCHIVE_SECOND_PAGE'
-    expect(await send('ARCHIVE_FIRST_PAGE ' + 'a'.repeat(9000) + tail)).toBe(sourceId)
+    expect(await send('ARCHIVE_FIRST_PAGE ', 'a'.repeat(9000) + tail)).toBe(sourceId)
     await choose()
     const target = await preview()
     await editor.getByRole('button', { name: 'Send', exact: true }).click()
@@ -508,15 +514,19 @@ it('rechecks an issued history cursor after the native workspace archive action'
       await page.locator(`[data-row-key="workspace:${project.id}"]`).click({ button: 'right' })
       await page.getByRole('menuitem', { name: 'Archive all sessions', exact: true }).click()
     }
-    const running = send('E2E_STOP')
+    await writeComposerDraft(page, composer, 'E2E_STOP')
+    await sendButton.click()
     await active.getByText('E2E_RUNNING', { exact: true }).waitFor()
     await archive()
     await page.getByText('1 session is still running. Stop it and try again.', { exact: true }).waitFor()
     expect(registry.archivedSessionIds).not.toContain(SessionId(sourceId))
     expect(registry.archivedSessionIds).not.toContain(SessionId(target))
     if (evidence) await page.screenshot({ path: join(evidence, 'archive-active.png'), animations: 'disabled' })
-    await page.getByRole('button', { name: 'Stop generating', exact: true }).click()
-    expect(await running).toBe(target)
+    const [stoppedId] = await Promise.all([
+      host.whenTurnSettled(),
+      page.getByRole('button', { name: 'Stop generating', exact: true }).click(),
+    ])
+    expect(stoppedId).toBe(target)
     await archive()
     await expect.poll(() => registry.archivedSessionIds).toEqual(expect.arrayContaining([sourceId, target]))
     if (evidence) await page.screenshot({ path: join(evidence, 'archive-idle.png'), animations: 'disabled' })
