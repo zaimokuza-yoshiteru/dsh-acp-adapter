@@ -6,32 +6,25 @@ Use ACP Agents in DSH with native sessions, tool approvals, and team collaborati
 
 ## Install
 
-Check your DSH Desktop version under **About**. Open **Plugins → Add plugin**, paste the matching package name below, and install it. If prompted, select **Enable now**. You can also ask DSH to install and enable the package in Creator mode.
+Check **About** in DSH, then paste the full package spec from the matching row into **Plugins → Add plugin**. Select **Enable now** when prompted. In Creator mode you can ask DSH to install and enable the exact spec. Desktop uses its bundled runtime. The table lists the Node.js requirement for the Web CLI.
 
-**[DSH 0.2.2-rc.5](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.2-rc.5)** · [macOS (Apple silicon)](https://download.deepseek.com/dsh-desk/bin/mac-arm64/deepseek-harness-0.2.2-rc.5-mac-arm64.dmg) · [Windows x64](https://download.deepseek.com/dsh-desk/bin/win-x64/deepseek-harness-0.2.2-rc.5-win-x64.exe) · [Plugin release notes](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.5.7)
+| DSH Host                                                                                         | Plugin spec to paste                         | Node.js for Web          | Plugin npm channel | Plugin release                                                                                           |
+| ------------------------------------------------------------------------------------------------ | -------------------------------------------- | ------------------------ | ------------------ | -------------------------------------------------------------------------------------------------------- |
+| [0.2.3-alpha.4](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.4) | `@zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.1` | 24.22.3–24.x or ≥26.13.1 | `alpha`            | [v0.2.3-alpha.4.1](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.3-alpha.4.1) |
+| [0.2.3-alpha.3](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.3) | `@zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.4` | 24.22.3–24.x or ≥26.13.1 | Historical alpha   | [v0.2.3-alpha.3.4](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.3-alpha.3.4) |
+| [0.2.2-rc.5](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.2-rc.5)       | `@zaimokuza/dsh-acp-adapter@0.2.2-rc.5.7`    | `>=24.9.0`               | `next`             | [v0.2.2-rc.5.7](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.5.7)       |
+| [0.2.2-rc.4](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.2-rc.4)       | `@zaimokuza/dsh-acp-adapter@0.2.2-rc.4.1`    | `>=24.9.0`               | Historical RC      | [v0.2.2-rc.4.1](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.4.1)       |
 
-```text
-@zaimokuza/dsh-acp-adapter@0.2.2-rc.5.7
-```
+**Use the exact plugin version.** As of December 8, 2026, DSH's `latest` and `next` both point to `0.2.2-rc.5`, and its `alpha` points to `0.2.3-alpha.4`. The plugin's `next` and `alpha` have matching releases. Installing the bare plugin package name selects its own `latest`, `0.1.0-rc.10`. DSH `0.2.3-alpha.4` can install that package but cannot activate its Agent loop. If it is already installed, select the matching version in the plugin manager or run the exact CLI command below, then restart the Host. The registry lists no adapter declaring DSH `0.2.3-alpha.1` or `0.2.3-alpha.2` as its target. Earlier releases list their target under `engines.dsh` where available. [Plugin registry](https://registry.npmjs.org/@zaimokuza%2fdsh-acp-adapter) · [DSH registry](https://registry.npmjs.org/@deepseek-ai%2fdsh)
 
-**[DSH 0.2.3-alpha.4](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.4)** uses `@zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.1`. Once this version is published to npm, paste that exact package name into **Add plugin**. Before publication, run `pnpm pack` in the adapter checkout and install the resulting local archive with the matching DSH host.
+The table pairs the published packages by the adapter’s `engines.dsh`. This branch targets DSH `0.2.3-alpha.4`. Its npm compatibility CI uses Ubuntu, macOS and Windows. Historical rows describe the released package pair. [Compatibility workflow](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/0.2.3-alpha/.github/workflows/ci.yml)
 
-```sh
-dsh plugin --profile desktop add ./zaimokuza-dsh-acp-adapter-0.2.3-alpha.4.1.tgz --save-exact
-```
-
-**[DSH 0.2.3-alpha.3](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.3)** · [macOS (Apple silicon)](https://download.deepseek.com/dsh-desk/bin/mac-arm64/deepseek-harness-0.2.3-alpha.3-mac-arm64.dmg) · [Windows x64](https://download.deepseek.com/dsh-desk/bin/win-x64/deepseek-harness-0.2.3-alpha.3-win-x64.exe) · [Plugin release notes](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.3-alpha.3.4)
-
-```text
-@zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.4
-```
-
-The rest of this guide covers DSH `0.2.3-alpha.4`. From `alpha.1` or `alpha.2`, upgrade to `alpha.4` to use the `0.2.3-alpha.4.1` package above. If you stay on `alpha.3`, use adapter `0.2.3-alpha.3.4`. For DSH `0.2.2-rc.4`, use [plugin 0.2.2-rc.4.1](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.4.1).
+The rest of this guide covers DSH `0.2.3-alpha.4`. For a prebuilt desktop app, choose the package for your platform from the matching Host release. [macOS Apple silicon (RC.5)](https://download.deepseek.com/dsh-desk/bin/mac-arm64/deepseek-harness-0.2.2-rc.5-mac-arm64.dmg) · [Windows x64 (RC.5)](https://download.deepseek.com/dsh-desk/bin/win-x64/deepseek-harness-0.2.2-rc.5-win-x64.exe) · [Alpha.3 for macOS Apple silicon](https://download.deepseek.com/dsh-desk/bin/mac-arm64/deepseek-harness-0.2.3-alpha.3-mac-arm64.dmg) · [Alpha.3 for Windows x64](https://download.deepseek.com/dsh-desk/bin/win-x64/deepseek-harness-0.2.3-alpha.3-win-x64.exe)
 
 <details>
 <summary>Install via the CLI, Git, or a package archive</summary>
 
-Choose the command for your DSH version. For Desktop, install the command from **Manage dsh Command…** in the application menu, quit the app, run the desktop command in a new terminal, and reopen the app. Web requires pnpm and Node.js. Use Node.js 24.9.0 or later for RC.5. For Alpha.3 and Alpha.4, use 24.22.3 or later in the 24.x line, or 26.13.1 or later.
+For Desktop, install the CLI from the app’s **Manage dsh command…** menu, quit the app, and run the command in a new terminal. For Web, put pnpm on PATH. The four Host release tags above pin pnpm 11.28.5 for upstream development. This adapter source uses pnpm 10.7.0 to build and pack. [Host toolchain](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.3-alpha.4/package.json) · [Adapter toolchain](package.json)
 
 **DSH 0.2.2-rc.5**
 
@@ -47,7 +40,7 @@ Web
 npx @deepseek-ai/dsh@0.2.2-rc.5 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.2.2-rc.5.7 --save-exact
 ```
 
-**DSH 0.2.3-alpha.4 (after the adapter is published to npm)**
+**DSH 0.2.3-alpha.4**
 
 Desktop
 
@@ -76,6 +69,8 @@ npx @deepseek-ai/dsh@0.2.3-alpha.3 plugin --profile web add @zaimokuza/dsh-acp-a
 ```
 
 For a prebuilt plugin, copy the `.tgz` asset URL from the matching plugin release and paste it into **Add plugin**. The archive matches the npm package. Installing uncached dependencies still requires network access. You can also paste a Git URL pinned to a release tag, such as `git+https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter.git#v0.2.3-alpha.3.4`. Git installations build locally and DSH may ask you to approve the build scripts.
+
+For an unreleased checkout, run `pnpm pack` in the adapter repository, then run `dsh plugin --profile web add ./<archive>.tgz --save-exact` with the Host version in `engines.dsh`.
 
 </details>
 
@@ -131,7 +126,7 @@ For a local OpenCode Build session, **OpenCode project tool permissions** lets y
 
 ## Working in a session
 
-- **AI approval.** Choose a detected model in plugin details to review eligible requests from Devin and OpenCode sessions. The adapter checks the current tool, model and isolated reviewer after a CLI upgrade as well. When first enabled, it allows a safe, authorized action once or declines the individual request with an explanation. You can choose to review refusals yourself. Requests with insufficient evidence still come to you. [Supported configurations](docs/permission-policy.en.md#ai-approval)
+- **AI approval.** Choose a detected model in plugin details to review eligible requests from Devin and OpenCode sessions. The adapter checks the current tool, model and isolated reviewer after a CLI upgrade as well. When first enabled, it allows a safe, authorized action once or declines the individual request with an explanation. You can choose to review refusals yourself. Requests with insufficient evidence follow the approval settings for the Agent and session. Open the composer badge to compare recent model judgments with final responses in this chat. Expand an AI approval, refusal or withdrawal in the conversation for details. [Supported configurations](docs/permission-policy.en.md#ai-approval)
 - **CodeBuddy security review.** The session audit shows security outcomes CodeBuddy reports for tools in this session, including blocked calls, results, and sandbox requests, and sensitive data protection. Use CodeBuddy’s Default permission mode when writes need individual confirmation.
 - **Queue and stop.** Press Enter during a turn to queue the next message. Agents that support continuation handle it in the same session. **Stop** cancels the current turn. Agents are responsible for stopping their own tools. Tools without a reported result stay unfinished.
 - **Members and tasks.** View subagent progress and handle member approvals in the main session. To share tasks, turn on **Agent Teams** in that session.

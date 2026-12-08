@@ -78,15 +78,27 @@ describe('public documentation contract', () => {
       expect(zh).toContain(token)
       expect(en).toContain(token)
     }
+    for (const guide of [zh, en]) {
+      expect(guide).toContain('`latest`')
+      expect(guide).not.toMatch(/\badd\s+@zaimokuza\/dsh-acp-adapter(?:\s|$)/m)
+    }
   })
 
   it('ships localized in-app guidance independently of the repository README', () => {
     const packed = packedPaths()
+    const pkg = JSON.parse(read('package.json')) as { name: string; version: string; engines: { dsh: string } }
     for (const language of ['zh', 'en']) {
       const metadata = JSON.parse(read(`locale/${language}.json`)) as { meta: { detail: string } }
       expect(metadata.meta.detail).not.toMatch(/^README/)
       expect(packed.has(metadata.meta.detail), `${language} detail must ship with the plugin`).toBe(true)
-      expect(read(metadata.meta.detail).trim()).not.toBe('')
+      const readme = language === 'zh' ? 'README.md' : 'README.en.md'
+      const anchor = language === 'zh' ? '连接-agent' : 'connect-an-agent'
+      const packageSpec = `${pkg.name}@${pkg.version}`
+      for (const guide of [read(metadata.meta.detail), read(readme)]) expect(guide).toContain(packageSpec)
+      expect(read(metadata.meta.detail)).toContain(pkg.engines.dsh)
+      expect(documentationLinks(metadata.meta.detail).filter((link) => link.includes(`/${readme}#`))).toEqual([
+        `https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/v${pkg.version}/${readme}#${anchor}`,
+      ])
     }
   }, 45_000)
 

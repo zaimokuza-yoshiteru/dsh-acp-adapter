@@ -6,6 +6,18 @@ Policy plugins can handle external Agent permission requests through two Host-lo
 
 This does not automatically migrate plugins listening to `approval/request`. That event combines machine responses with the native binary human prompt, so it cannot serve as a machine-only policy query. Its `unavailable` result also means more than absence of a rule. Providers must explicitly integrate with the new event.
 
+## Agent modes and DSH tool permissions in a conversation
+
+When you select an ACP model, the composer shows the modes and settings that the connected Agent advertises. The DSH preset picker stays hidden while the Agent connects, when it offers no modes, and for read-only viewers. Switching back to a native model restores the DSH permission control for that conversation. Opening `/permission` in an ACP conversation points you to the Agent controls. Other conversations keep their own native preset pickers.
+
+| Action                                      | Scope                                                                                                                                                                           |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Choose an advertised mode in the Agent menu | The Agent decides which of its own tools can run and when to request ACP permission. The available choices depend on the live connection and the caller’s write access.         |
+| Change the DSH permission preset            | Changes this conversation’s sandbox and approval policy for DSH tools. Authorized users can explicitly run the DSH command `/permission <preset>`. The Agent mode is preserved. |
+| Allow one ACP request                       | Replies to that request. A subsequent DSH tool call through the bridge still passes the DSH tool directory, sandbox and execution checks.                                       |
+
+The DSH native approval service defaults to `ask`. A session or deployment can select `never`, which immediately rejects operations that request native approval. The native `danger-full-access` preset pairs a permissive sandbox with `never`. Operations that need no approval remain subject to that sandbox. Delegated child sessions can also have their own `never` policy. Selecting an ACP model preserves the session’s existing DSH preset and the default for future conversations. The external Agent supplies its own initial mode and ACP permission choices.
+
 ## Installation and public entry
 
 Import public types from `@zaimokuza/dsh-acp-adapter/permission-policy`. This Host ESM entry exports `AcpExternalPolicyRequest`, `AcpExternalPolicyDecision`, and `AcpPermissionFacts<T>`, including Cordis service and event declarations. Its default export is the policy service class for explicit mounting. The main adapter plugin does not install it by default; registering a listener without mounting the service does not activate machine policy. The adapter still initiates authorization calls, so providers should not call `evaluate()` to replace that flow.
@@ -161,13 +173,19 @@ The model identifies the effect of the action and assesses whether the user auth
 
 When AI declines an action, the conversation shows the reason in that turn and a suggested alternative when available. The assessment and final answer remain in the session audit. The ACP permission reply carries the original option ID. On the same connection, the adapter includes its explanation in the next independently submitted prompt. OpenCode may end the current turn after a refusal. You can continue in the same conversation. Unclear authorization, a failed assessment or a missing unique one-time option requires a human answer. Windows and SSH execution use manual approval.
 
+Worker verification and model inference have separate budgets. Each phase has up to 15 seconds for Devin or 20 seconds for OpenCode. Stopping the turn or losing its session cancels the wait. If review times out or is unavailable, the session follows its manual or unattended approval policy.
+
 For a hand-written configuration, set `highRiskAction: deny` or `highRiskAction: ask`. An existing configuration with only `aiApproval: true` retains manual review of refusals.
 
 The audit masks credentials such as cookies. When you view older records, input summaries that cannot be safely redacted are hidden. The original session can still resume. Existing database records and backups retain their original contents.
 
 CodeBuddy can send identical ACP choices for an ordinary write and a rule that explicitly requires a person. The plugin presents those choices to you. In a test with CodeBuddy 2.185.0, native `auto` executed a write covered by `permissions.ask` without sending DSH a permission request. Use a verified `default` configuration for workflows that require human confirmation.
 
-Once the Agent connects, a small icon in the composer shows whether AI approval is available. Subagents and Teams members that can ask wait for confirmation through the approval card in the parent session. A background member declines or cancels a step that still requires a person and reports the reason to the lead. The reviewer can use the direct assignment and user goal when their origin is verified for the current task. Messages from peers provide context only.
+After the Agent connects, the shield in the composer means AI approval is available. A clock means a review is in progress. If you have audit access to this chat, open the badge to see **Recent AI approvals**. The panel shows up to 20 recent reviews, with the model judgment, task authorization, final response and response source listed separately. For example, a model may report high risk and DSH approval may still allow the action once. The panel marks withdrawn decisions and requests without a recorded final response. It loads on open and refreshes when a judgment, response or withdrawal is recorded. You can also refresh it manually.
+
+When AI allows or refuses an action once, expand the approval entry in the conversation where the request ran. Refusals can include a recorded reason and suggested alternative. Reopening the chat restores the same entry. Main sessions, subagents and Teams members each keep their own records. Open a member’s chat to see its decisions. Older decisions captured only in the approval ledger remain available from the badge. The panel receives the time, review model, tool kind, judgment and response facts. Its data excludes prompts, commands, file paths and raw tool arguments.
+
+Subagents and Teams members that can ask wait for confirmation through the approval card in the parent session. A background member declines or cancels a step that still requires a person and reports the reason to the lead. The reviewer can use the direct assignment and user goal when their origin is verified for the current task. Messages from peers provide context only.
 
 ### Devin
 
