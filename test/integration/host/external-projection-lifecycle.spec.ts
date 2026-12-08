@@ -1,10 +1,11 @@
+import { detachedSession } from '../../support/session.ts'
 import { afterEach, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { Context, type Fiber } from '@deepseek-ai/cordis'
-import { Session, SessionId, SessionLogOffset, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import { SessionId, SessionLogOffset, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
 import type { SessionHeader, SessionEvent } from '@deepseek-ai/dsh-session'
 import { SessionAlreadyExistsError, type SessionHandle } from '@deepseek-ai/dsh-session-persistence'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
@@ -40,7 +41,7 @@ async function fixture(repair = false, catalogBarrier = false) {
   const ctx = new Context()
   contexts.push(ctx)
   await ctx.plugin(SessionProjectionRegistry)
-  const parent = Session.create(SessionId('parent'), [], {
+  const parent = detachedSession(SessionId('parent'), [], {
     version: SESSION_FORMAT_VERSION,
     id: SessionId('parent'),
     createdAt: 1,
@@ -99,6 +100,11 @@ async function fixture(repair = false, catalogBarrier = false) {
             order.push(`released:${owner}`)
           })
           yield scope.provide('sessionPersistence', {
+            stat: async (id: string) => {
+              check(owner)
+              const record = records.get(id)
+              return record && { header: record.header, revision: 'fixture' }
+            },
             create: async (header: SessionHeader) => {
               check(owner)
               if (repair) {
@@ -113,6 +119,7 @@ async function fixture(repair = false, catalogBarrier = false) {
             },
             open: async (id: string, access: 'read' | 'write') => {
               check(owner)
+              order.push(`${access}:${owner}:${id}`)
               return handle(id, owner, access)
             },
           } as never)
@@ -161,6 +168,7 @@ async function fixture(repair = false, catalogBarrier = false) {
     try {
       const projector = new ExternalSubagentProjector(
         {
+          stat: async () => undefined,
           create: async () => {
             throw new Error('unused')
           },
@@ -295,7 +303,8 @@ it('retains the original persistence instance through provider withdrawal and re
   expect(f.records.get(child!)!.events.at(-1)?.type).toBe('turn/end')
   await expect(f.start()).rejects.toThrow('PERSISTENCE_UNAVAILABLE')
   await f.mountPersistence()
-  await vi.waitFor(() => expect(f.order).toContain('create:2'))
+  await vi.waitFor(() => expect(f.order).toContain(`read:2:${child}`))
+  expect(f.order).not.toContain('create:2')
   expect(f.order.filter((event) => event === 'create:1')).toHaveLength(2)
   await f.adapter.dispose()
   expect((f.sidecar as Sidecar.AcpSidecar & { db?: DatabaseSync }).db).toBeUndefined()

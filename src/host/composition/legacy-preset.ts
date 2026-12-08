@@ -9,7 +9,11 @@ const presetKeys = ['agentPreset', 'sessionListMetadata'] as const
 
 // A fork's inherited log can include earlier mode selections. The registry folds those
 // records too. Read through that prefix and stop once the child's own first turn locks its mode.
-async function recordedPreset(handle: SessionHandle, signal: AbortSignal): Promise<string | undefined> {
+async function recordedPreset(
+  handle: SessionHandle,
+  signal: AbortSignal,
+  onExtendedScan?: () => void,
+): Promise<string | undefined> {
   let preset = handle.header.agentPreset
   for (let offset = 0; ;) {
     const { events } = await handle.read(offset, 16, { signal })
@@ -18,17 +22,24 @@ async function recordedPreset(handle: SessionHandle, signal: AbortSignal): Promi
       if (event.type === 'agent-preset/selected') preset = event.data.agentPreset
       if (event.type === 'turn/start' && event.seq >= handle.inheritedEventCount) return preset
     }
+    if (offset === 0 && events.length === 16) onExtendedScan?.()
     offset = events.at(-1)!.seq + 1
   }
 }
 
 /** Prefer current live state and locked checkpoints. Read a cold pre-turn prefix only when needed. */
-export async function hasLegacyPresetSession(ctx: Context, signal: AbortSignal): Promise<boolean> {
+export async function hasLegacyPresetSession(
+  ctx: Context,
+  signal: AbortSignal,
+  onExtendedScan?: () => void,
+): Promise<boolean> {
   const sessions = ctx.sessions
-  if (sessions.list().some((session) => ctx.agentPresets.presetForSession(session) === legacyId)) return true
+  const liveLegacy = () => sessions.list().some((session) => ctx.agentPresets.presetForSession(session) === legacyId)
+  if (liveLegacy()) return true
   const storage = ctx.sessionPersistence
   const records = await storage.list({ signal })
   const cache = ctx.get('sessionProjectionCache', false)
+  let coldEntries = 0
   for (const { header, eventCount, formatStatus, location } of records) {
     signal.throwIfAborted()
     if (sessions.get(header.id)) continue
@@ -53,17 +64,23 @@ export async function hasLegacyPresetSession(ctx: Context, signal: AbortSignal):
       const { JsonlSessionPersistence } = await import('@deepseek-ai/dsh-session-persistence-jsonl')
       if (!(storage instanceof JsonlSessionPersistence)) return true
     }
+    // JSONL listings omit eventCount even on short histories. Only defer for
+    // actual cold reads, so a short native history never exposes a legacy mode.
+    if (++coldEntries === 5) onExtendedScan?.()
     await using handle = await storage.open(header.id, 'read', { signal })
-    if ((await recordedPreset(handle, signal)) === legacyId) return true
+    if ((await recordedPreset(handle, signal, onExtendedScan)) === legacyId) return true
   }
-  return false
+  return liveLegacy()
 }
 
 /** Publish only the dependency of the old preset. Its stock Loader row owns registration and user overrides. */
 export function installLegacyPreset(ctx: Context, config: Config): void {
   ctx.inject(['agentPresets', 'sessionPersistence', 'sessions'], async (scope) => {
     const abort = new AbortController()
-    scope.effect(() => () => abort.abort())
+    scope.effect(() => async () => {
+      abort.abort()
+      await checked
+    })
     let legacy = false
     let checked: Promise<void> | undefined
     let release: (() => void) | undefined
@@ -76,23 +93,34 @@ export function installLegacyPreset(ctx: Context, config: Config): void {
         release = undefined
       }
     }
-    const refresh = async () => {
+    const ready = Promise.withResolvers<void>()
+    const refresh = () => {
       apply()
       if (config.legacyAcpPreset?.get() !== undefined || scope.agentPresets.defaultId === legacyId) return
-      checked ??= hasLegacyPresetSession(scope, abort.signal)
+      checked ??= hasLegacyPresetSession(scope, abort.signal, () => {
+        if (legacy || abort.signal.aborted) return
+        legacy = true
+        apply()
+        ready.resolve()
+      })
         .then((found) => {
           legacy = found
         })
         .catch(() => {
           if (abort.signal.aborted) return
-          // Unknown history cannot safely withdraw an already running preset.
           scope.logger.warn('Could not check historical ACP presets. Legacy mode is available for recovery.')
           legacy = true
         })
-      await checked
-      apply()
+        .then(() => {
+          apply()
+          ready.resolve()
+        })
+        .catch((error: unknown) => {
+          ready.reject(error)
+          scope.logger.warn('Could not update the historical ACP preset registration.')
+        })
+      return ready.promise
     }
-    // Loader delivers volatile changes to the exact fiber that owns the adapter config.
     scope.effect(() => ctx.on('loader/volatile-update', refresh))
     await refresh()
   })

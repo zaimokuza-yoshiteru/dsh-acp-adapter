@@ -1,3 +1,4 @@
+import * as atomic from '@deepseek-ai/dsh-atomic-write'
 import { execFileSync } from 'node:child_process'
 import { mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -9,6 +10,8 @@ import {
   uniqueOpenCodeProjectTools,
   type OpenCodeProjectPermissionLease,
 } from '../../../src/runtime/process/opencode-project-permissions.ts'
+
+vi.mock('@deepseek-ai/dsh-atomic-write', { spy: true })
 
 type Native = Parameters<typeof setupProjectPermissions>[0]
 type AgentEditor = Parameters<Parameters<Native['agent']['transform']>[0]>[0]
@@ -113,6 +116,21 @@ async function native(location = directory, platform: NodeJS.Platform = process.
 }
 
 describe('OpenCode native project tool permissions', () => {
+  it('revokes the old rule before publication and permits a later successful bind after an I/O failure', async () => {
+    const launch = await open()
+    const file = JSON.parse(launch.env.OPENCODE_CONFIG_CONTENT!).plugins.at(-1).options.file
+    await launch.bind(bound)
+    const failure = vi.mocked(atomic.writeFileAtomic).mockRejectedValueOnce(new Error('temporary I/O failure'))
+    try {
+      await expect(launch.bind({ ...bound, tools: ['other'] })).rejects.toThrow('temporary I/O failure')
+      await expect(stat(file)).rejects.toMatchObject({ code: 'ENOENT' })
+      await launch.bind(bound)
+      expect(JSON.parse(await readFile(file, 'utf8')).tools).toEqual(bound.tools)
+    } finally {
+      failure.mockRestore()
+    }
+  })
+
   it('preserves config, isolates one lease and removes its private files on close', async () => {
     const config = {
       plugin: ['first'],

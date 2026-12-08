@@ -1,8 +1,9 @@
 // OpenCode 2.3.2 standalone ACP. The caller verifies the peer, local executable,
 // project selection and current MCP inventory before binding its private HTTP lease.
+import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { createHash } from 'node:crypto'
 import { readFileSync, realpathSync } from 'node:fs'
-import { mkdtemp, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
@@ -133,8 +134,7 @@ export async function prepareOpenCodeProjectPermissions(input: {
           }
           // The plugin reads only 'lease.json'. Complete the write before the
           // single atomic publication so failed writes cannot grant a permission.
-          await writeFile(file + '.new', JSON.stringify(lease), { mode: 0o600, flag: 'wx' })
-          await rename(file + '.new', file)
+          await writeFileAtomic(file, JSON.stringify(lease), { mode: 0o600, dirMode: 0o700 })
         })
       },
       close() {

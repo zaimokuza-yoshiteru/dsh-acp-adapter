@@ -83,6 +83,33 @@ describe('recovering historical ACP sessions hidden by an old blank checkpoint',
     expect(h.ctx.emit.mock.calls).toEqual([['api-session/added', h.summary]])
   })
 
+  it('continues to the next repaired session if an announcement listener fails', async () => {
+    const h = history()
+    const other = { ...h.summary, sessionId: 'second-history' }
+    h.sidecar.listBindings.mockResolvedValue([h.summary, other].map(({ sessionId }) => ({ dshSessionId: sessionId })))
+    h.ctx.sessionController.list.mockResolvedValue({ items: [h.summary, other] })
+    const old = h.ctx.sessionProjectionCache.cachedSnapshot.getMockImplementation()!
+    let committed = false
+    h.ctx.sessionPersistence.stat.mockImplementation(async () => h.record)
+    h.ctx.sessionProjectionCache.cachedSnapshot.mockImplementation(() => (committed ? h.final : old()))
+    h.ctx.sessionProjectionCache.coldSnapshot.mockImplementation(() => {
+      committed = true
+      return h.final
+    })
+    h.lease.close.mockImplementation(() => {
+      committed = false
+    })
+    h.ctx.emit.mockImplementationOnce(() => {
+      throw new AggregateError([new Error('listener unavailable')])
+    })
+    await h.run()
+    expect(h.ctx.emit.mock.calls).toEqual([
+      ['api-session/added', h.summary],
+      ['api-session/added', other],
+    ])
+    expect(h.ctx.logger.warn).toHaveBeenCalledOnce()
+  })
+
   it('releases listeners and native ownership if the plugin stops before persistence confirms', async () => {
     const h = history(),
       abort = new AbortController()

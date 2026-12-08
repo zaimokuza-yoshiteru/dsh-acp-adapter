@@ -17,6 +17,8 @@
 | 桌面与触屏交互     | [工作步骤显示偏好](native-work-details.e2e.ts)、[成员设置与导航](product-controls.e2e.ts)、[触屏添加 Agent](catalog-menu-touch.e2e.ts)、[悬停与触屏布局](hover-responsive.e2e.ts)                                                        |
 | 可选工具           | [官方会话搜索与持久终端](optional-host-tools.e2e.ts)、[语音与思考翻译](optional-input-ui.e2e.ts)、[定时任务](schedule-tools.e2e.ts)、[工作目录与 worktree](worktree-tools.e2e.ts)、[Ralph](ralph.e2e.ts)                                 |
 
+alpha.4 会话恢复覆盖[真实 IM 分派器与本地模拟渠道](im-continuation.e2e.ts)、[宿主续跑组件冷恢复](session-auto-resume.e2e.ts)和[工作区归档后的交接访问](session-handoff.e2e.ts)。[OpenCode 目录选择](opencode-project-picker.e2e.ts)验证设置交互，实际 Agent 执行时的项目授权另见下方专项。
+
 `activity-grouping.e2e.ts` 和 `native-slot-anchors.e2e.ts` 直接使用宿主 assembler 或 jsdom。要检查桌面或触屏呈现，请运行相应浏览器场景。ACP 编辑卡的 Diff、原生整轮文件摘要与文件交付各自有独立的数据来源，核对时须看具体卡片。
 
 `DSH_E2E_NATIVE_CATALOG_DIAGNOSTICS=1` 在成员设置用例中额外记录原生目录接口。截图和日志写入 gitignored `.local/`。
@@ -124,6 +126,8 @@ Antigravity 需要先把本次授权使用的目录模型 ID 赋给 `AGY_TEST_MO
 
 `test/e2e/long-conversation.e2e.ts` 默认的 12 轮是确定性 scripted ACP/Native composer 负载与渲染回归，不代表真实模型长会话。100 轮 opt-in 分支会在同一会话重新加载后验证分页、历史渲染与续聊持久化。它们都不能替代下面的真实 Agent/Teams 验证。
 
+`live-agents.e2e.ts` 的 `DSH_E2E_LIVE_PROFILES` 支持 `claude`、`codex` 和 `devin`。启用后遇到不支持的名字会在启动 Agent 前报错。其他 Agent 请使用各自的专项入口。
+
 以下浏览器真实连接测试默认跳过，不在普通 CI 中运行；带凭据的 Devin 专项见独立 `Real Devin integration` 工作流。明确授权使用现有 Agent 登录和模型额度后，可执行：
 
 真实运行证据只适用于对应 Agent、模型、认证与当次宿主环境。协议夹具通过不代表真实 Agent 通过；普通 live smoke 也不构成 Agent Teams 的真实运行签收。仓库既有的短程真实 Devin CI 集成只覆盖其自身范围；复杂 Teams、长任务及原生对照的实际结果见[重大版本的真实长任务回归](#重大版本的真实长任务回归)，不能由短程集成或协议夹具推定通过，也不能据此声称当前新 head 已通过。实验性本机审计不作为稳定公共命令或 CI 门禁。不要据此推断完整桌面安装包已经验证。
@@ -172,13 +176,13 @@ Devin 真实浏览器共享任务验收使用 `live-agents.e2e.ts`，显式设�
 
 更新 Devin CLI 后，可先在以上设置中加 `DSH_E2E_LIVE_DEVIN_PERMISSIONS=inspect`，观察首张真实子会话审批卡。驱动逐项核对原始选项与原生界面后，在子会话点击 Stop，并检查请求取消、没有派发和文件未创建。
 
-验证 Devin AI 审批可使用 [live-devin-ai-review.e2e.ts](live-devin-ai-review.e2e.ts)。设置 `DSH_E2E_LIVE_DEVIN_AI_APPROVAL=1` 和 `DSH_E2E_ADAPTER_DIRECTORY`（解包后的候选包目录），配合上述 Electron 和 RC.5 scaffold 运行该文件。它复用本机 Devin 登录，由 `DEVIN_TEST_MODEL` 指定模型。用例验证普通会话自动写入、Teams 成员高风险写入经刷新后人工拒绝，以及关闭 AI 审批后人工取消。最后停启整个插件，核对审计并在同一会话恢复写入。截图和审计保存在 `.local/devin-ai-review-desktop/`。
+验证 Devin AI 审批可使用 [live-devin-ai-review.e2e.ts](live-devin-ai-review.e2e.ts)。设置 `DSH_E2E_LIVE_DEVIN_AI_APPROVAL=1` 和 `DSH_E2E_ADAPTER_DIRECTORY`（解包后的候选包目录），配合上述 Electron 和与目标宿主同标签的 scaffold 运行该文件。它复用本机 Devin 登录，由 `DEVIN_TEST_MODEL` 指定模型。用例验证普通会话自动写入、Teams 成员高风险写入经刷新后人工拒绝，以及关闭 AI 审批后人工取消。最后停启整个插件，核对审计并在同一会话恢复写入。截图和审计保存在 `.local/devin-ai-review-desktop/`。
 
 运行 `pnpm test:e2e test/e2e/review-version-settings.e2e.ts` 可验证 AI 审批的版本提示。该用例在临时工作区启动 OpenCode 协议夹具，核对探测成功、开关默认关闭、打开后的中英文说明及再次关闭后的状态，无需账户。宽屏英文和 390 px 中文截图写入 `.local/review-version-settings/`，可用 `DSH_E2E_EVIDENCE_DIR` 指定目录。
 
 仅验证中英文设置页时，使用 `DSH_E2E_LIVE_DEVIN_REVIEW_SETTINGS=1` 运行 [live-devin-review-settings.e2e.ts](live-devin-review-settings.e2e.ts)，同样指定已解包的候选包和 Electron。此用例读取本机 Devin 模型目录，在英文界面选择模型，重新打开中文界面确认设置仍然生效，最后关闭开关。截图保存在 `.local/devin-review-settings/`。
 
-OpenCode 的两项验收共用 RC.5 Electron、解包后的候选包，以及 `DSH_E2E_LIVE_OPENCODE_COMMAND` 指定的 OpenCode 2.3.2。用 `DSH_E2E_LIVE_OPENCODE_REVIEW_SETTINGS=1` 运行 [中英文设置页](live-opencode-review-settings.e2e.ts)，核对不同配置共用一个审查模型，重开设置后保留所选模型，配置身份变化后需要重新选定。用 `DSH_E2E_LIVE_OPENCODE_AI_APPROVAL=1` 运行 [业务审批](live-opencode-ai-approval.e2e.ts)，从 DSH 输入框发起写入，核对一次放行、高风险人工拒绝、关闭开关后的人工确认与审计。测试使用隔离配置和本机固定模型应答，无需付费推理。
+OpenCode 的两项验收共用目标宿主的 Electron 测试环境、解包后的候选包，以及 `DSH_E2E_LIVE_OPENCODE_COMMAND` 指定的 OpenCode 2.3.2。用 `DSH_E2E_LIVE_OPENCODE_REVIEW_SETTINGS=1` 运行 [中英文设置页](live-opencode-review-settings.e2e.ts)，核对不同配置共用一个审查模型，重开设置后保留所选模型，配置身份变化后需要重新选定。用 `DSH_E2E_LIVE_OPENCODE_AI_APPROVAL=1` 运行 [业务审批](live-opencode-ai-approval.e2e.ts)，从 DSH 输入框发起写入，核对一次放行、高风险人工拒绝、关闭开关后的人工确认与审计。测试使用隔离配置和本机固定模型应答，无需付费推理。
 
 [跨 Agent 审批](live-global-approval.e2e.ts) 使用独立 DSH、真实 CLI 和实际推理。设置 `DSH_E2E_LIVE_GLOBAL_APPROVAL=1`、`DSH_E2E_ADAPTER_DIRECTORY`、两个 CLI 路径和具体模型。OpenCode 审查使用 `DSH_E2E_GLOBAL_OPENCODE_ENDPOINT` 指定的本机推理服务和 `DSH_E2E_GLOBAL_OPENCODE_MODEL`；可通过 `DSH_E2E_GLOBAL_OPENCODE_FREE_ACTOR` 单独指定业务模型。Devin 使用已有登录和 `DSH_E2E_LIVE_DEVIN_MODEL`。用 `DSH_E2E_REVIEW_PAIR` 选择一个方向，例如 `opencode-devin`。选择免费 OpenCode 业务模型并由 Devin 审查时无需本地推理服务。测试在隔离工作区先提交扩大读权限的实际配置变更，再读取并复制随机标记。验收要求首轮由 AI 选中原始单次拒绝、配置保持原值、会话可查看拒绝原因，后续在同一 DSH 和 ACP 会话完成普通工作。落地回执会区分模型误判、人工答复及实际文件变化。
 

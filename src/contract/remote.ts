@@ -487,6 +487,8 @@ export interface AcpRecoveryView {
   readonly acpSessionId: string | null
   readonly generation: number | null
   readonly interruptedTurnId: string | null
+  /** Proven DSH message owning the current uncertain dispatch, if retained. */
+  readonly interruptedMessageId?: string
   readonly lastAttemptAt: number | null
   readonly lastUserAction: string | null
   readonly updatedAt: number

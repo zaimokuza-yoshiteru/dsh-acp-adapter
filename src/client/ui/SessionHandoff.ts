@@ -11,7 +11,7 @@ import {
 } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { ModelCatalog } from '@deepseek-ai/dsh-api-session-controller/types'
+import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types'
 import { crossBackendSelectionLabel } from './CrossBackendModal.ts'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { useSessionActionAccess, type SessionAccessSource } from './session-action-access.ts'

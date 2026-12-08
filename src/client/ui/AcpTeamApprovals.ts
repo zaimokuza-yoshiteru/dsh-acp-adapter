@@ -14,7 +14,7 @@ import {
   isStableTeamMemberReadError,
   readTeamMembersUntilAvailable,
   teamApproval,
-  pendingChildCandidates,
+  type teamRequestSource,
 } from './team-approval-actions.ts'
 import { focusRequestSurface, nativeRequestAttribute } from './reveal-child-request.ts'
 import type { SessionPendingInteractionBase } from '@deepseek-ai/dsh-client-ui-session/client'
@@ -50,7 +50,10 @@ export function AcpTeamApprovals({
   openMember,
   isCurrent,
   resolveReason,
-}: PropsRuntime<'conversation.input.dock'> & PropsLocale<'acpActivity'> & AcpTeamApprovalActions): ReactNode {
+  requests,
+}: PropsRuntime<'conversation.input.dock'> &
+  PropsLocale<'acpActivity'> &
+  AcpTeamApprovalActions & { requests: ReturnType<typeof teamRequestSource> }): ReactNode {
   const inFlight = useRef(new Set<SessionPendingInteractionBase>())
   const epoch = useRef(0)
   const runController = useRef<AbortController | undefined>(undefined)
@@ -73,23 +76,15 @@ export function AcpTeamApprovals({
     }
   }, [sessionId])
   const [folded, setFolded] = useState<{ parent: SessionId; requests: ReadonlySet<string> }>()
-  const snapshot = useSyncExternalStore(status.subscribe, status.getSnapshot)
-  const summaries = useSessions((sessions) => sessions.byId)
-  const projections = useSessions((sessions) => sessions.projectionsBySession)
-  const readOnly = new Set(
-    Object.entries(projections)
-      .filter(([, projection]) => projection.values.acpExecution?.externalSubagent === true)
-      .map(([id]) => id as SessionId),
-  )
-  const enabled = isCurrent(sessionId) && !readOnly.has(sessionId)
-  const candidates = pendingChildCandidates(sessionId, summaries, snapshot, readOnly)
-  const revision = JSON.stringify(candidates.map((id) => [id, summaries[id]?.parentId]))
+  const pendingCarriers = useSyncExternalStore(requests.subscribe, requests.getSnapshot)
+  const enabled = isCurrent(sessionId)
+  const candidates = pendingCarriers.map((row) => row.sessionId)
+  const revision = JSON.stringify(pendingCarriers.map((row) => [row.sessionId, row.parentId]))
   const [actionError, setActionError] = useState<
     | { key: 'teamApprovalLoadFailed' | 'teamApprovalRechecking' | 'teamApprovalOpenFailed' }
     | { key: 'teamAnswerFailed'; count: number }
     | undefined
   >(undefined)
-  const pendingCarriers = candidates.map((id) => ({ sessionId: id, pending: snapshot.get(id)!.pendingInteraction! }))
   const pendingKeys = pendingCarriers
     .map(({ sessionId: memberId, pending }) => {
       const identity = requestIdentity.current!
@@ -154,10 +149,13 @@ export function AcpTeamApprovals({
     eligible.revision === revision &&
     eligible.pendingKeys === pendingKeys
   const children = eligibleMatches && eligible !== undefined && 'children' in eligible ? eligible.children : undefined
-  const sessionIds = Object.keys(summaries)
+  const sessionIds = useSessions(
+    (state) => (pendingCarriers.length ? Object.keys(state.byId) : []),
+    (left, right) => left.length === right.length && left.every((id, i) => id === right[i]),
+  )
   const waiting = (children ?? []).flatMap((member) => {
     const id = member.sessionId as SessionId
-    const request = snapshot.get(id)?.pendingInteraction
+    const request = pendingCarriers.find((row) => row.sessionId === id)?.pending
     if (member.sessionId === sessionId || !candidates.includes(id) || !request) return []
     return [{ member, request, key: childRequestDisplayKey(request, member), kind: childRequestKind(request) }]
   })

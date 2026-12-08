@@ -207,7 +207,10 @@ it('settles a rejected session/new without waiting on its own startup task', asy
     prepareLaunch: async () => ({ argv, env: {}, spawnPlan: { argv, env: {} } }),
   })
   try {
-    await expect(runtime.start()).rejects.toThrow('session setup refused')
+    await expect(runtime.start()).rejects.toMatchObject({
+      code: 'ACP_PROTOCOL_ERROR',
+      cause: { code: -32603, message: 'session setup refused' },
+    })
     await expect(tracked.handles[0]!.done).resolves.toEqual({ exitCode: 0, signal: null })
     await expect(tracked.handles[0]!.waitForExit()).resolves.toBe(true)
     expect(runtime.acpSessionId).toBeUndefined()

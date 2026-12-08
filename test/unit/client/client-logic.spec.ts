@@ -29,7 +29,7 @@ import {
   type AgentDraft,
 } from '../../../src/client/data/logic.ts'
 import registrySnapshot from '../../../assets/registry/registry.json' with { type: 'json' }
-import { ACP_CATALOG_ENTRIES, catalogEntryOf } from '../../../src/client/data/catalog.ts'
+import { catalogEntries, catalogEntryOf } from '../../../src/client/data/catalog.ts'
 
 const devinConfig: AcpAgentConfig = {
   name: 'Devin',
@@ -167,8 +167,8 @@ describe('settings identifiers and catalog defaults', () => {
 
   it('lists verified Agents first and builds valid drafts from the bundled registry', () => {
     const testedIds = ['devin', 'codebuddy-code', 'codex-acp', 'claude-acp', 'antigravity-acp', 'qwen-code', 'opencode']
-    const tested = ACP_CATALOG_ENTRIES.slice(0, testedIds.length)
-    const other = ACP_CATALOG_ENTRIES.slice(testedIds.length)
+    const tested = catalogEntries().slice(0, testedIds.length)
+    const other = catalogEntries().slice(testedIds.length)
     expect(tested.map((entry) => entry.id)).toEqual(testedIds)
     expect(tested.every((entry) => entry.verification === 'adapter-tested')).toBe(true)
     expect(other.every((entry) => entry.verification === 'unverified')).toBe(true)
@@ -176,7 +176,7 @@ describe('settings identifiers and catalog defaults', () => {
       .map((agent) => agent.id)
       .filter((id) => id !== 'kimi' && id !== 'kimi-code' && !testedIds.includes(id))
     expect(other.map((entry) => entry.id)).toEqual(otherIds)
-    for (const entry of ACP_CATALOG_ENTRIES) {
+    for (const entry of catalogEntries()) {
       expect(ACP_AGENT_ID_PATTERN.test(entry.id), entry.id).toBe(true)
       const draft = draftFromCatalogEntry(entry.id)
       expect(draft, entry.id).toBeDefined()
@@ -235,7 +235,7 @@ describe('settings identifiers and catalog defaults', () => {
 
   it('uses bare catalog commands and keeps Anthropic credential names out of launch arguments', () => {
     const forbidden = /[\s|&;<>()$`"'\\]/
-    for (const entry of ACP_CATALOG_ENTRIES) {
+    for (const entry of catalogEntries()) {
       expect(forbidden.test(entry.command), `${entry.id}: ${entry.command}`).toBe(false)
       expect(entry.command.startsWith('npx') || entry.command.startsWith('uvx'), entry.id).toBe(false)
       expect(JSON.stringify(entry.args), entry.id).not.toContain('ANTHROPIC_AUTH_TOKEN')
@@ -536,7 +536,7 @@ describe('草稿种子：emptyDraft / draftFromCatalogEntry / draftFromAgent', (
   )
 
   it('draftFromCatalogEntry 普通条目：sidecar 预填 command/args、无 runtime、无 loginHint', () => {
-    const entry = ACP_CATALOG_ENTRIES.find((candidate) => candidate.runtime === undefined)
+    const entry = catalogEntries().find((candidate) => candidate.runtime === undefined)
     expect(entry).toBeDefined()
     if (entry === undefined) return
     const draft = draftFromCatalogEntry(entry.id)

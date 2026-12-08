@@ -153,7 +153,10 @@ process.stdin.on('data', (d) => {
     if (msg.method === 'initialize') {
       process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1 } }) + '\\n');
     } else if (msg.method === 'session/prompt') {
-      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: failure }) + '\\n');
+      const reply = msg.params.prompt[0].text === 'next independent input'
+        ? { result: { stopReason: 'end_turn' } }
+        : { error: failure };
+      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, ...reply }) + '\\n');
     }
   }
 });
@@ -825,6 +828,42 @@ describe('错误分类', () => {
     const acpErr = err as AcpClientError
     expect(acpErr.kind).toBe('auth_required')
     expect(acpErr.message).toContain('requires authentication')
+  })
+
+  it.each(['ACP connection closed', 'previous ACP connection closed: Bearer synthetic-example'])(
+    'keeps a healthy peer after an RPC rejection mentions a closed connection (%s)',
+    async (reason) => {
+      const conn = connectPromptError({ code: -32603, message: reason })
+      await conn.initialize()
+      const err = await expectReject(conn.prompt('session-1', PROMPT_BLOCKS))
+      expect(err).toMatchObject({ kind: 'protocol-error', cause: { code: -32603 } })
+      expect((err as Error).message).toContain('JSON-RPC code -32603')
+      expect((err as Error).message).not.toContain(reason)
+      expect(conn.isTransportAvailable).toBe(true)
+      await expect(conn.prompt('session-1', [{ type: 'text', text: 'next independent input' }])).resolves.toMatchObject(
+        {
+          stopReason: 'end_turn',
+        },
+      )
+    },
+  )
+
+  it.each([
+    { code: -32015, kind: 'session_locked', retryable: true, visible: true },
+    { code: -32015, kind: 'session_locked', retryable: false, visible: false },
+    { code: -32015, kind: 'another_error', retryable: true, visible: false },
+    { code: -32603, kind: 'session_locked', retryable: true, visible: false },
+  ])('publishes the session lock only for its structured retryable error ($code, $kind, $retryable)', async (row) => {
+    const conn = connectPromptError({
+      code: row.code,
+      message: 'session_locked private provider detail',
+      data: { 'cognition.ai/errorKind': row.kind, 'cognition.ai/retryable': row.retryable },
+    })
+    await conn.initialize()
+    const err = (await expectReject(conn.prompt('session-1', PROMPT_BLOCKS))) as Error
+    expect(err.message.includes('session_locked')).toBe(row.visible)
+    expect(err.message).not.toContain('private provider detail')
+    expect(conn.isTransportAvailable).toBe(true)
   })
 
   it('resource exhaustion requires Devin code plus the structured vendor errorKind and preserves a redacted reason', async () => {

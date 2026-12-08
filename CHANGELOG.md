@@ -4,6 +4,30 @@
 
 Find installation commands, release dates, and package checksums on [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases).
 
+## 0.2.3-alpha.4.1
+
+### 中文
+
+- 适配 DSH `0.2.3-alpha.4`。模型选择和跨 Agent 交接使用新版模型目录，ACP 工具调用沿用宿主的工具行与折叠展示。会话恢复、分叉检查与子 Agent 历史读取已迁移到新版会话接口。
+- 启用 DSH 的 Environment 插件时，面向所选主机的文件工具保留在 DSH MCP 中。本机 OpenCode 2.3.2 可按项目记住单项 DSH 工具，例如 `todo_write`。2.4.5 支持续聊，工具调用沿用 OpenCode 原生审批。切换主机和面向远端的文件调用继续走各自的权限规则。
+
+- 通过新版 IM 来源与线程核对断线后的新消息。选择 SSH 环境后也可以读取获准的交接历史，或在所属工作区创建独立 Agent 会话。首任务使用新 Agent 的执行环境。
+- 在 OpenCode 设置中可选择授权项目的目录。局域网 HTTP 可以完成会话交接与分叉恢复；在有送达凭据的原消息上可查看中断状态。DSH 程序调用带回有效收据时可展开原生子步骤。
+- 优化有大量外部子会话的启动与恢复、Teams 审批状态订阅和终端输出保留。健康状态共享保护启动参数和主动重探，外部协议错误保留诊断码并限制对用户公开的内容。
+
+使用 Claude ACP 0.115.1 时，默认随包的 Claude Code 已验证可用。手动设置 `CLAUDE_CODE_EXECUTABLE` 时需要 Claude Code 2.1.328 或更新版，旧版无法创建带 DSH MCP 的会话。
+
+### English
+
+- Targets DSH `0.2.3-alpha.4`. Model selection and cross-agent handoff use the new model catalog. ACP tool calls use the host's native tool rows and disclosure controls. Session recovery, fork checks and child-agent history use the updated session APIs.
+- With the DSH Environment plugin enabled, file tools targeting the selected host stay available through DSH MCP. Local OpenCode 2.3.2 supports per-project grants for individual DSH tools such as `todo_write`. OpenCode 2.4.5 can resume chats and uses its native tool permissions. Host selection and remote file tools use their own permission rules.
+
+- IM continuation rechecks the current source and thread. With SSH selected, authorized users can read handoff history or create an independent Agent session in its owning workspace. The first task uses the new Agent's execution environment.
+- OpenCode settings offer a project directory picker. Session handoff and fork recovery work on LAN HTTP. The affected message can open its delivery status, and DSH program calls can display their native subcalls when the peer returns a matching receipt.
+- Reduced work during external child-session recovery, Teams approval updates and terminal output retention. Shared health views protect launch settings and active probes. Public ACP errors preserve diagnostic codes and limit external diagnostic text.
+
+With Claude ACP 0.115.1, the bundled Claude Code works with DSH. If you set `CLAUDE_CODE_EXECUTABLE`, select Claude Code 2.1.328 or newer. Older executables cannot start a session with DSH MCP.
+
 ## 0.2.3-alpha.3.4
 
 ### 中文

@@ -36,6 +36,7 @@ import { codexMcpInput, codexElicitationTool, codexConflictsWithTool } from '../
 import { devinTitledTool, devinToolTitleHint } from '../../agents/devin.ts'
 import { qualifiedMcpTool } from '../../agents/mcp-tool.ts'
 import type { CorrelatedMcpIdentity } from '../../agents/mcp-tool.ts'
+import { hostProgramCalls, ProgramCallReceipts } from './program-call-receipts.ts'
 import { toolContent } from './tool-content.ts'
 import { generatedContextBlock } from '../../runtime/text-block-boundary.ts'
 import { ToolExecutionScheduler } from './tool-execution-scheduler.ts'
@@ -489,7 +490,12 @@ export async function createDshToolBridge(
   const { tools, agent, teamContext, definitions, visible } = bridge
   const hasTeams = teamContext !== undefined
   const lifetime = new AbortController()
-  const projectGrants = uniqueOpenCodeProjectTools(readOpenCodeProjectTools?.() ?? [], definitions)
+  // OpenCode grants the MCP action by name before DSH resolves the target for each call.
+  const localProjectTools = readOpenCodeProjectTools?.().filter((name) => {
+    const tool = definitions.get(name)
+    return tool && tool.environment !== 'explicit' && !(tool.environment === 'bound' && tool.resolveEnvironment)
+  })
+  const projectGrants = uniqueOpenCodeProjectTools(localProjectTools ?? [], definitions)
   const directory = new ToolDirectoryOwner({
     agent,
     tools,
@@ -514,6 +520,7 @@ export async function createDshToolBridge(
       ctx.get('agents', false)?.get(sessionId as never) === agent &&
       (teamContext?.isLive() ?? true),
   })
+  const programCallReceipts = new ProgramCallReceipts()
   const deferredWaitReceipts = new DeferredWaitReceipts(sessionId)
   const identifiedWaitCalls = new Set<string>()
   const waitCallsWithOtherContent = new Set<string>()
@@ -1107,6 +1114,8 @@ export async function createDshToolBridge(
             bodySignal.addEventListener('abort', onDispatchAbort, { once: true })
             if (bodySignal.aborted) onDispatchAbort()
           }
+          // Only the Host program scope can produce DSH PTC child events.
+          const programStart = definition.name === RUN_CODE_NAME && callAdmission ? agent.session.seq : undefined
           let result: ToolExecutionResult
           let batch: ToolBatchResult
           try {
@@ -1307,7 +1316,17 @@ export async function createDshToolBridge(
                 resultStatus: handlerIsError ? 'error' : 'success',
               })
             })
-          return { content, isError: result.isError }
+          // PTC already committed its children to the DSH session. Writing a root
+          // tool/result here would also insert an unmatched tool response into
+          // model history. Send only an opaque receipt, and let the existing
+          // ACP display row own these children if the peer echoes the receipt.
+          const programEvents =
+            programStart === undefined ? undefined : await agent.session.readEvents(programStart).catch(() => undefined)
+          const programMeta =
+            programEvents && directory.prompt === executedPrompt && sameAdmission()
+              ? programCallReceipts.issue(hostCallId, programEvents)
+              : undefined
+          return { content, isError: result.isError, ...(programMeta && { _meta: programMeta }) }
         } finally {
           releaseExecution?.()
         }
@@ -1409,6 +1428,7 @@ export async function createDshToolBridge(
       if (liveDiagnosticTraceEnabled()) leasePromptOrdinal++
       adapterPromptOrdinal = promptOrdinal
       presented.clear()
+      programCallReceipts.clear()
       deferredWaitReceipts.clear()
       identifiedWaitCalls.clear()
       waitCallsWithOtherContent.clear()
@@ -1548,6 +1568,20 @@ export async function createDshToolBridge(
     presentTool(call) {
       if (wireProfile === 'antigravity' && isAntigravityInteractionCall(call)) return call
       const identity = identityOf(call)
+      const previousName = presented.get(call.toolCallId)
+      const reportedTool = identity.tool ?? previousName
+      const program =
+        (identity.source !== undefined &&
+          identity.tool === undefined &&
+          !(identity.source === 'name' && call.name === RUN_CODE_NAME)) ||
+        (reportedTool !== undefined && reportedTool !== RUN_CODE_NAME)
+          ? undefined
+          : programCallReceipts.claim(call.toolCallId, call.rawOutput)
+      if (program !== undefined) {
+        presented.set(call.toolCallId, RUN_CODE_NAME)
+        // The Host consumer reads this symbol after the presentation callback.
+        return Object.assign({ ...call, name: RUN_CODE_NAME, title: RUN_CODE_NAME }, { [hostProgramCalls]: program })
+      }
       const deferred = wireProfile === 'codebuddy' ? codeBuddyDeferredInput(call, serverName) : undefined
       const acceptedDeferred =
         deferred?.tool !== undefined &&

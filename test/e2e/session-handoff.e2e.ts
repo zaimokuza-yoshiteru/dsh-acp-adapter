@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { LlmAdapter, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { connectFreshWorkspace, writeComposerDraft } from '#host-support'
-import { launchBrowser, newEnglishPage, type TestBrowser } from './browser.ts'
+import { lanBrowserOptions, launchBrowser, newEnglishPage, type TestBrowser } from './browser.ts'
 import { launchAdapterWorld, root, type AdapterWorld } from './scaffold.ts'
 import { required } from './required.ts'
 import { SessionId } from '@deepseek-ai/dsh-session'
@@ -61,7 +61,9 @@ async function prepare(host: AdapterWorld, page: Page, scenario: string, browser
           MOCK_PROFILE: 'codex',
           MOCK_SCENARIO: 'regression',
           MOCK_LOG: log,
-          ...(scenario === 'history' && { MOCK_CREATOR_RESULTS: join(host.workspaceCwd, 'history-reads.jsonl') }),
+          ...(scenario.startsWith('history') && {
+            MOCK_CREATOR_RESULTS: join(host.workspaceCwd, 'history-reads.jsonl'),
+          }),
         },
       },
     },
@@ -206,12 +208,22 @@ async function enterSourceCheckout(host: AdapterWorld, sourceId: string) {
 }
 
 async function withHandoff(scenario: string, run: (fixture: Awaited<ReturnType<typeof prepare>>) => Promise<void>) {
-  const host = await launchAdapterWorld()
+  const remoteAuthority = scenario === 'blank' && !process.env.DSH_E2E_ELECTRON ? 'acp-lan.test' : undefined
+  const host = await launchAdapterWorld({ remoteAuthority })
   let browser: TestBrowser | undefined
   try {
-    browser = await launchBrowser({ headless: true })
+    browser = await launchBrowser({
+      headless: true,
+      ...lanBrowserOptions(remoteAuthority),
+    })
     const page = await newEnglishPage(browser)
-    await run(await prepare(host, page, scenario, browser))
+    const fixture = await prepare(host, page, scenario, browser)
+    if (remoteAuthority)
+      expect(await page.evaluate(() => [window.isSecureContext, typeof window.crypto.randomUUID])).toEqual([
+        false,
+        'undefined',
+      ])
+    await run(fixture)
   } finally {
     await browser?.close()
     await host.close()
@@ -453,6 +465,92 @@ it('grants history access only after the handoff is explicitly sent', async () =
       await backToSource()
     },
   )
+})
+
+it('rechecks an issued history cursor after the native workspace archive action', async () => {
+  await withHandoff('history-archive', async ({ host, page, active, sourceId, choose, preview, editor, evidence }) => {
+    const registry = required(handoffWorkspaces(host.ctx))
+    const project = required(registry.list().find((row) => row.sessionIds.includes(SessionId(sourceId))))
+    const send = async (text: string) => {
+      const settled = host.whenTurnSettled()
+      await writeComposerDraft(page, active.locator('[data-composer-input]'), text)
+      await active.getByRole('button', { name: 'Send message', exact: true }).click()
+      return settled
+    }
+    const tail = 'ARCHIVE_SECOND_PAGE'
+    expect(await send('ARCHIVE_FIRST_PAGE ' + 'a'.repeat(9000) + tail)).toBe(sourceId)
+    await choose()
+    const target = await preview()
+    await editor.getByRole('button', { name: 'Send', exact: true }).click()
+    await active.getByText('E2E_DONE mock-model-b', { exact: true }).waitFor()
+
+    const history = 'read_handoff_history'
+    const read = async (label: string, args: Record<string, unknown>) => {
+      const plan = { label, fixtureAvailable: false, requiredTools: [], calls: [{ name: history, arguments: args }] }
+      expect(await send(CREATOR_PLAN + JSON.stringify(plan))).toBe(target)
+      const records: CreatorRecord[] = readFileSync(join(host.workspaceCwd, 'history-reads.jsonl'), 'utf8')
+        .trim()
+        .split('\n')
+        .map((row) => JSON.parse(row))
+      return records.filter((row) => row.label === label)
+    }
+    const first = await read('first', { role: 'user' })
+    expect(first.find((row) => row.kind === 'complete')).toBeDefined()
+    const firstText = required(first.find((row) => row.kind === 'call')?.text)
+    expect(firstText).toContain('ARCHIVE_FIRST_PAGE')
+    expect(firstText).not.toContain(tail)
+    const cursor = JSON.parse(firstText).nextCursor
+    expect(typeof cursor).toBe('string')
+    const access = await read('before-archive', { cursor })
+    expect(access.find((row) => row.kind === 'call')?.text).toContain(tail)
+
+    const archive = async () => {
+      await page.locator(`[data-row-key="workspace:${project.id}"]`).click({ button: 'right' })
+      await page.getByRole('menuitem', { name: 'Archive all sessions', exact: true }).click()
+    }
+    const running = send('E2E_STOP')
+    await active.getByText('E2E_RUNNING', { exact: true }).waitFor()
+    await archive()
+    await page.getByText('1 session is still running. Stop it and try again.', { exact: true }).waitFor()
+    expect(registry.archivedSessionIds).not.toContain(SessionId(sourceId))
+    expect(registry.archivedSessionIds).not.toContain(SessionId(target))
+    if (evidence) await page.screenshot({ path: join(evidence, 'archive-active.png'), animations: 'disabled' })
+    await page.getByRole('button', { name: 'Stop generating', exact: true }).click()
+    expect(await running).toBe(target)
+    await archive()
+    await expect.poll(() => registry.archivedSessionIds).toEqual(expect.arrayContaining([sourceId, target]))
+    if (evidence) await page.screenshot({ path: join(evidence, 'archive-idle.png'), animations: 'disabled' })
+
+    // Reopen only the recipient so it can actually present the same cursor over MCP.
+    await host.ctx.workspaceController.unarchiveSession({ sessionId: SessionId(target) })
+    await page.locator(`[data-row-key="session:${target}"]`).click()
+    expect(registry.archivedSessionIds).toContain(SessionId(sourceId))
+    const firstPageDenied = await read('after-archive-first-page', { role: 'user' })
+    const nextPageDenied = await read('after-archive-next-page', { cursor })
+    for (const refused of [firstPageDenied, nextPageDenied]) {
+      expect(refused.find((row) => row.kind === 'directory')?.names).not.toContain(history)
+      expect(refused.find((row) => row.kind === 'call')?.text).toBe('ACP_TEAM_TOOL_UNAVAILABLE')
+      expect(refused.find((row) => row.kind === 'failure')).toBeDefined()
+      expect(refused.find((row) => row.kind === 'complete')).toBeUndefined()
+    }
+    if (evidence)
+      writeFileSync(
+        join(evidence, 'archive-handoff.json'),
+        JSON.stringify(
+          {
+            sourceId,
+            target,
+            cursor,
+            secondPageContainedTailBeforeArchive: true,
+            sourceRemainsArchived: true,
+            firstPageDenied,
+            nextPageDenied,
+          },
+          null,
+          2,
+        ),
+      )
+  })
 })
 
 it.each(['blank', 'handoff'] as const)(

@@ -14,18 +14,24 @@
 @zaimokuza/dsh-acp-adapter@0.2.2-rc.5.7
 ```
 
+**[DSH 0.2.3-alpha.4](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.4)** 对应 `@zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.1`。该版本发布到 npm 后，可在「添加插件」中粘贴这个完整包名安装。发布前可在适配器仓库执行 `pnpm pack`，然后用对应版本的 DSH 安装本地包。
+
+```sh
+dsh plugin --profile desktop add ./zaimokuza-dsh-acp-adapter-0.2.3-alpha.4.1.tgz --save-exact
+```
+
 **[DSH 0.2.3-alpha.3](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.3)** · [macOS（Apple 芯片）](https://download.deepseek.com/dsh-desk/bin/mac-arm64/deepseek-harness-0.2.3-alpha.3-mac-arm64.dmg) · [Windows x64](https://download.deepseek.com/dsh-desk/bin/win-x64/deepseek-harness-0.2.3-alpha.3-win-x64.exe) · [插件发行说明](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.3-alpha.3.4)
 
 ```text
 @zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.4
 ```
 
-下文介绍 Alpha 版的功能。DSH `0.2.3-alpha.1` 或 `alpha.2` 需要先升级到 `0.2.3-alpha.3` 才能使用此 Alpha 插件。仍在使用 DSH `0.2.2-rc.4` 的用户可安装[插件 0.2.2-rc.4.1](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.4.1)。
+下文介绍 DSH `0.2.3-alpha.4` 的适配。使用 `alpha.1` 或 `alpha.2` 的用户可升级到 `alpha.4`，搭配本页的 `0.2.3-alpha.4.1` 插件包。继续使用 `alpha.3` 时，请选 `0.2.3-alpha.3.4`。仍在使用 DSH `0.2.2-rc.4` 的用户可安装[插件 0.2.2-rc.4.1](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.4.1)。
 
 <details>
 <summary>通过命令行、Git 或压缩包安装</summary>
 
-按 DSH 版本选择对应命令。桌面版先从应用菜单的「管理 dsh 命令…」安装命令，完全退出应用后，在新终端执行桌面命令，再打开应用。Web 版需要 pnpm 和 Node.js。RC.5 要求 Node.js 24.9.0 及以上，Alpha.3 要求 24.x 中的 24.22.3 及以上，或 26.13.1 及以上。
+按 DSH 版本选择对应命令。桌面版先从应用菜单的「管理 dsh 命令…」安装命令，完全退出应用后，在新终端执行桌面命令，再打开应用。Web 版需要 pnpm 和 Node.js。RC.5 要求 Node.js 24.9.0 及以上，Alpha.3 与 Alpha.4 要求 24.x 中的 24.22.3 及以上，或 26.13.1 及以上。
 
 **DSH 0.2.2-rc.5**
 
@@ -39,6 +45,20 @@ Web
 
 ```bash
 npx @deepseek-ai/dsh@0.2.2-rc.5 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.2.2-rc.5.7 --save-exact
+```
+
+**DSH 0.2.3-alpha.4（插件发布到 npm 后）**
+
+桌面版
+
+```bash
+dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.1 --save-exact
+```
+
+Web
+
+```bash
+npx @deepseek-ai/dsh@0.2.3-alpha.4 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.1 --save-exact
 ```
 
 **DSH 0.2.3-alpha.3**
@@ -72,14 +92,16 @@ npx @deepseek-ai/dsh@0.2.3-alpha.3 plugin --profile web add @zaimokuza/dsh-acp-a
 | Agent                                                      | ACP 命令           | 认证                 |
 | ---------------------------------------------------------- | ------------------ | -------------------- |
 | Devin（3000.14.30821+）                                    | `devin acp`        | `devin auth login`   |
-| CodeBuddy CLI（WorkBuddy）                                 | `codebuddy --acp`  | `codebuddy`          |
+| CodeBuddy CLI（WorkBuddy Code CLI）                        | `codebuddy --acp`  | `codebuddy`          |
 | OpenCode                                                   | `opencode acp`     | 按所选模型服务商配置 |
 | [Antigravity CLI](https://antigravity.google/docs/cli/acp) | `agy acp`          | `agy acp --login`    |
 | Claude                                                     | `claude-agent-acp` | `claude`             |
 | Codex                                                      | `codex-acp`        | `codex login`        |
 | Qwen Code                                                  | `qwen --acp`       | `qwen`               |
 
-点击模型选择器旁的仪表图标可刷新当前 Agent 的账户信息。编辑消息时可以保持面板打开，再点图标或关闭按钮即可收起。Codex 分别显示套餐、点数和各周期剩余额度，Devin 显示套餐，macOS 上的 Antigravity 显示配额，并在 CLI 提供时显示套餐名称。插件详情也有相同入口。CodeBuddy（含 WorkBuddy）、Claude、Qwen、OpenCode 和 GitHub Copilot 提供官方用量指南。
+腾讯的 WorkBuddy Code CLI 使用公开命令 `codebuddy --acp`。本插件已用该命令验证会话。WorkBuddy 桌面内置进程及云任务未单独验证。[腾讯 ACP 文档](https://www.codebuddy.cn/docs/cli/acp)
+
+点击模型选择器旁的仪表图标可刷新当前 Agent 的账户信息。编辑消息时可以保持面板打开，再点图标或关闭按钮即可收起。Codex 分别显示套餐、点数和各周期剩余额度，Devin 显示套餐，macOS 上的 Antigravity 显示配额，并在 CLI 提供时显示套餐名称。插件详情也有相同入口。CodeBuddy CLI、Claude、Qwen、OpenCode 和 GitHub Copilot 提供官方用量指南。
 
 ## 选择模式
 
@@ -129,7 +151,7 @@ Agent 设置菜单只列出当前 Agent 提供的选项。首条消息发送前�
 
 ## DSH 实验性功能与 ACP
 
-适用于 DSH `0.2.3-alpha.3`。调用工具还需要当前模式开放该工具，并且 Agent 可以使用它。[官方实验性插件清单](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.3-alpha.3/packages/util/official-bundles/src/plugin-manager.ts)
+适用于 DSH `0.2.3-alpha.4`。调用工具还需要当前模式开放该工具，并且 Agent 可以使用它。[官方实验性插件清单](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.3-alpha.4/packages/util/official-bundles/src/plugin-manager.ts)
 
 | DSH 功能              | ACP 支持情况         | 使用范围                                                                                                                                              |
 | --------------------- | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -159,7 +181,8 @@ Agent 设置菜单只列出当前 Agent 提供的选项。首条消息发送前�
 
 | 功能                                           | ACP 支持范围                                                                                                                                                                                           |
 | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `/side` 侧聊                                   | 从最近已完成轮次打开侧聊。若 Agent 未声明 `session/fork`，侧聊首次发送时会说明原因，原对话可继续。回复下方的分叉按钮在能确认能力时会直接提示。                                                         |
+| `/side` 侧聊                                   | DSH 在当前进度打开侧聊。从侧聊用 ACP 续发时，Agent 须支持 `session/fork`，父会话须空闲，且分支点与最近一条已提交的 ACP 回复一致。                                                                      |
+| 会话续跑                                       | 启用后，宿主可在重启后为中断的普通会话发送一条新的继续消息。子代理由父会话管理。先前 ACP 操作的执行结果仍按原有记录核对。                                                                              |
 | IM 即时通讯                                    | 飞书/Lark 或显式启用的 QQ 需配置机器人及来源权限。匹配的聊天默认共用分派会话。默认分派器在运行中断线后，可用同一聊天和线程的新授权消息接回原 Agent 会话。旧请求不会重发。向平台回发需允许 `im_reply`。 |
 | GitHub Webhook                                 | 已验证签名投递可按规则创建 ACP 会话并在 DSH 中获得回复。向 GitHub 回帖需要单独配置。                                                                                                                   |
 | 本地与 SSH 执行环境                            | 接入该服务的 DSH 工具可在所选机器执行。选择 SSH 不会迁移本地 Agent 的进程、登录或会话。                                                                                                                |
@@ -171,11 +194,15 @@ Agent 设置菜单只列出当前 Agent 提供的选项。首条消息发送前�
 
 **哪些 Agent 可以分叉？** OpenCode 2.3.2 和 Claude Agent ACP 0.70.0 已在 DSH 桌面跑通侧聊，子会话继承了父会话的上下文，重载后仍能续聊。受测的 CodeBuddy 2.161.2 / 2.185.0、Devin 3000.14.30821、Antigravity 1.5.21、Codex ACP 1.6.2、Qwen 0.25.2 和 GitHub Copilot 1.0.101 的 ACP 接口未声明 `session/fork`，因此无法将原会话的上下文复制到分支。恢复原会话和创建空白会话不要求分叉。
 
-[alpha.3 实验组件目录](https://github.com/deepseek-ai/deepseek-harness/tree/dsh-v0.2.3-alpha.3/packages/experimental)
+[alpha.4 实验组件目录](https://github.com/deepseek-ai/deepseek-harness/tree/dsh-v0.2.3-alpha.4/packages/experimental)
 
 </details>
 
 ## 排障与反馈
+
+如果 DSH 能将未确认的投递对应到原消息，该消息下方会显示「查看送达状态」。点击可查看原会话的恢复详情。
+
+升级 DSH 后如果插件入口消失，可以在 DSH 原生 Creator 会话中请它使用 `dsh-upgrade-plugin` 检查插件。Creator 会检查整包和单个插件的状态。若某一行显示停用，请一并提供 DSH 启动日志，以便区分用户主动关闭和宿主因版本不兼容停用。请安装与当前 DSH 精确对应的适配器版本。
 
 | 现象                 | 先检查                                                                                                           |
 | -------------------- | ---------------------------------------------------------------------------------------------------------------- |

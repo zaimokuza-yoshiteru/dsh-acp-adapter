@@ -9,14 +9,22 @@
 import { queryExecutableVersion } from '../runtime/process/executable-version.ts'
 import type { AcpCreatedAgentSession } from '../contract/created-agent-session.ts'
 import { AccountUsageService } from './account/service.ts'
+import { probeRow, sharedProviderStatus, type AcpProbeSnapshotLike } from './provider-health.ts'
+export type { AcpProbeSnapshotLike } from './provider-health.ts'
 import type { AcpHandoffCommand, AcpHandoffTarget, AcpHandoffView } from '../contract/handoff.ts'
 import type { AcpAccountUsageView } from '../contract/account-usage.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import { LlmError } from '@deepseek-ai/dsh-llm'
-import { Remote, RemoteError, TypertRemoteService, principalOf, type Principal } from '@deepseek-ai/dsh-typert-protocol'
+import {
+  Remote,
+  RemoteError,
+  TypertRemoteService,
+  principalOf,
+  remoteErrorOf,
+  type Principal,
+} from '@deepseek-ai/dsh-typert-protocol'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-api-remote-access'
-import type * as acp from '@agentclientprotocol/sdk'
 import {
   acpAgentIdFromRoute,
   acpRouteId,
@@ -30,16 +38,15 @@ import { approvalReviewAgent, supportsLocalApprovalReview } from '../contract/ap
 import { reviewPeerStatus } from '../contract/review-peer.ts'
 import { acpModelSelection, isAcpModelRouteWithinBounds } from '../contract/model-selection.ts'
 import { profileLaunchIdentityHash } from '../domain/session/launch-fingerprint.ts'
-import { acpProbeConfigKey, acpVersionCompatibility, catalogIdOf } from '../domain/session/agent-config.ts'
+import { acpProbeConfigKey, catalogIdOf } from '../domain/session/agent-config.ts'
 import { registryVersionOf } from '../domain/session/registry-versions.ts'
 import type { AcpAgentConfig } from '../domain/session/agent-config.ts'
 import type { AcpErrorCategory } from '../protocol/v1/types.ts'
 import { deriveAcpAgentState } from '../domain/session/agent-state.ts'
-import { acpCapabilityMatrix } from '../domain/policy/capability-matrix.ts'
 import type { AcpSessionContinuityState } from '../runtime/session/continuity.ts'
 import { ACP_SUBPROCESS_UNAVAILABLE_MESSAGE } from '../runtime/process/subprocess.ts'
 import type { SubprocessSeamResolution } from '../runtime/process/subprocess.ts'
-import { AcpClientError } from '../protocol/v1/errors.ts'
+import { AcpClientError, publicAcpErrorMessage } from '../protocol/v1/errors.ts'
 import { AcpNativeForkError } from '../domain/session/native-fork-error.ts'
 import { matchesDiagnosticView } from '../contract/diagnostics.ts'
 import type {
@@ -48,17 +55,14 @@ import type {
   AcpTeamInteractionView,
   DelegationInteraction,
   AcpTeamMemberModelsView,
-  AcpAuthMethod,
   AcpBackendState,
   AcpBoundSessionsView,
-  AcpCapabilityFacts,
   AcpRecoveryView,
   AcpRecoveryFrame,
   AcpHealthView,
   AcpHostVersionMismatchView,
   AcpHealthRequest,
   AcpLiveSessionContinuity,
-  AcpProbeCleanupView,
   AcpProviderHealth,
   AcpAuditTimelinePage,
   AcpAuditTimelineEntry,
@@ -98,7 +102,7 @@ function acpRemoteFailure(
 ): RemoteError<AcpRemoteErrorCode> {
   return new RemoteError(
     `dsh-acp/${category}`,
-    message,
+    publicAcpErrorMessage(message),
     {
       kind: null,
       correlationId: null,
@@ -108,7 +112,7 @@ function acpRemoteFailure(
 }
 
 function badRequest(message: string): RemoteError<'gateway/bad-request'> {
-  return new RemoteError('gateway/bad-request', message, {})
+  return new RemoteError('gateway/bad-request', publicAcpErrorMessage(message), {})
 }
 
 async function preserveAcpFailure<T>(operation: () => Promise<T>): Promise<T> {
@@ -119,41 +123,12 @@ async function preserveAcpFailure<T>(operation: () => Promise<T>): Promise<T> {
     if (error instanceof LlmError && error.code === 'ACP_MODEL_SWITCH_UNAVAILABLE')
       throw new RemoteError(
         'dsh-acp/model-switch-unavailable',
-        error.message,
+        publicAcpErrorMessage(error.message),
         { reason: 'existing-session' },
         { cause: error },
       )
-    throw error
-  }
-}
-
-// ---------- SDK → contract 收窄映射（数据最小化； strict boundary 前提） ----------
-
-/**
- * 把 initialize 响应的 `AgentCapabilities` 实际值归一化为展示事实；
- * 未握手/未广告（undefined/null）归 null（UI 显示「未知」，绝不编造）。
- */
-function capabilityFactsOf(caps: acp.AgentCapabilities | null | undefined): AcpCapabilityFacts | null {
-  if (caps === undefined || caps === null) return null
-  return {
-    loadSession: caps.loadSession === true,
-    sessionList: caps.sessionCapabilities?.list != null,
-    sessionClose: caps.sessionCapabilities?.close != null,
-    sessionDelete: caps.sessionCapabilities?.delete != null,
-    promptImage: caps.promptCapabilities?.image === true,
-    promptAudio: caps.promptCapabilities?.audio === true,
-    promptEmbeddedContext: caps.promptCapabilities?.embeddedContext === true,
-    mcpHttp: caps.mcpCapabilities?.http === true,
-    mcpSse: caps.mcpCapabilities?.sse === true,
-  }
-}
-
-/** AuthMethod → 收窄三键（每个变体都有 id/name/description；vars/args/env/_meta 不过线）。 */
-function contractAuthMethodOf(method: acp.AuthMethod): AcpAuthMethod {
-  return {
-    id: method.id,
-    name: method.name,
-    ...(method.description === undefined ? {} : { description: method.description }),
+    if (remoteErrorOf(error)) throw error
+    throw new RemoteError('gateway/internal', 'The ACP operation failed.', {}, { cause: error })
   }
 }
 
@@ -187,43 +162,6 @@ export interface AcpProbeCacheLike {
   invalidateProbe(routeId: string): void
   /** 触发一次重探（结果落缓存）；reject = 探测失败（失败条目已落缓存）。 */
   listModels(routeId: string): Promise<unknown>
-}
-
-/**
- * llm-stub 探针缓存条目的结构面（key 配置哈希 + at 时间戳 + 成功/失败分支；
- * SDK 原值，出栈前收窄）。设置页只接受 key 与当前配置的
- * `acpProbeConfigKey` 相等的最后一次明确结果；这里不套模型目录缓存 TTL，
- * 避免把“上次检查成功”在 10 分钟后错误降成“从未探测”。模型目录仍由
- * llm-stub 的 `acpProbeFresh` 执行 ok 10min / error 30s 的运行时缓存策略。
- * ok 分支的 cleanup/capabilityHash 是
- * 新增——旧条目（或测试夹具）缺席时 health 行如实归 null。
- */
-export interface AcpProbeSnapshotLike {
-  readonly key: string
-  readonly at: number
-  readonly result:
-    | {
-        readonly kind: 'ok'
-        readonly models: readonly { readonly id: string; readonly name?: string }[]
-        readonly authMethods?: readonly acp.AuthMethod[]
-        /** initialize 握手原值（现在随缓存保留；缺失时 health 行归 null）。 */
-        readonly agentInfo?: acp.Implementation | null | undefined
-        readonly agentCapabilities?: acp.AgentCapabilities | undefined
-        /** probe 会话清理事实（缺席时 health 行归 null）。 */
-        readonly cleanup?:
-          { readonly close: string; readonly delete: string; readonly message?: string | undefined } | undefined
-        /** initialize 握手能力的 sha256-16（缺席时 health 行归 null）。 */
-        readonly capabilityHash?: string | undefined
-        /** initialize 协商的协议版本（边界；缺席时 health 行归 null）。 */
-        readonly protocolVersion?: number | undefined
-      }
-    | {
-        readonly kind: 'error'
-        readonly failureKind: string
-        readonly error: { readonly message: string }
-        /** probe 失败阶段（未标记时 health 行归 null）。 */
-        readonly probePhase?: 'initialize' | 'session' | undefined
-      }
 }
 
 /** Registry face: agent 列表 + probe 缓存（快照/刷新）。 */
@@ -605,8 +543,7 @@ export class AcpRemoteService extends TypertRemoteService {
     await this.resolved.restoreHandoffSource(id, source, target, authorize)
   }
 
-  private canSelectReviewModel(): boolean {
-    const principal = principalOf(this.ctx.invocation)
+  private canManageSettings(principal: Principal | undefined): boolean {
     return (
       principal === undefined ||
       this.ctx.get('remoteAccess')?.decide({ principal, action: 'settings/mutate', resources: [{ kind: 'global' }] })
@@ -619,11 +556,7 @@ export class AcpRemoteService extends TypertRemoteService {
   async accountUsage(agentId: string, refresh?: boolean): Promise<AcpAccountUsageView> {
     const principal = principalOf(this.ctx.invocation)
     const requireSettingsAccess = () => {
-      if (
-        principal !== undefined &&
-        this.ctx.get('remoteAccess')?.decide({ principal, action: 'settings/mutate', resources: [{ kind: 'global' }] })
-          .kind !== 'allow'
-      )
+      if (!this.canManageSettings(principal))
         throw acpRemoteFailure('user-rejected', 'Host settings access is required to view account usage')
     }
     requireSettingsAccess()
@@ -707,7 +640,7 @@ export class AcpRemoteService extends TypertRemoteService {
       if (error instanceof AcpNativeForkError)
         throw new RemoteError(
           'dsh-acp/native-fork-rejected',
-          error.message,
+          publicAcpErrorMessage(error.message),
           { sessionId, sourceSessionId, atSeq, reason: error.reason },
           { cause: error },
         )
@@ -1218,6 +1151,12 @@ export class AcpRemoteService extends TypertRemoteService {
     // 五态派生的宿主结构门输入（每行共享同一事实；deps 缺省恒 true）
     const hostCompatible = this.resolved.hostCompatible()
     const recheck = request?.recheck === true
+    const principal = principalOf(this.ctx.invocation)
+    const authorizeRecheck = () => {
+      if (recheck && !this.canManageSettings(principal))
+        throw acpRemoteFailure('user-rejected', 'Host settings access is required to recheck an Agent.')
+    }
+    authorizeRecheck()
     const targetAgentId = request?.agentId
     if (request?.afterSave && (!recheck || targetAgentId === undefined))
       throw badRequest('dsh-acp: afterSave requires a targeted Agent check')
@@ -1271,6 +1210,7 @@ export class AcpRemoteService extends TypertRemoteService {
           if (!request?.afterSave) probeCache.invalidateProbe(routeId)
           await probeCache.listModels(routeId).catch(() => undefined)
           signal.throwIfAborted()
+          authorizeRecheck()
         }
         const snapshot = probeCache.probeSnapshot(acpRouteId(id))
         // Health is a last-explicit-check view, not the model catalogue's
@@ -1286,6 +1226,7 @@ export class AcpRemoteService extends TypertRemoteService {
         )
         const executable = await this.resolved.checkExecutable(config.command, searchEnv, signal)
         signal.throwIfAborted()
+        authorizeRecheck()
         const result = matchingSnapshot?.result
         const cachedAgentVersion = result?.kind === 'ok' ? result.agentInfo?.version?.trim() || null : null
         const version =
@@ -1329,6 +1270,7 @@ export class AcpRemoteService extends TypertRemoteService {
       }),
     )
     signal.throwIfAborted()
+    authorizeRecheck()
     if (recheck) this.resolved.registry.modelsChanged?.(entries.map(([id]) => id))
     const liveSessions: AcpLiveSessionContinuity[] | null =
       this.resolved.listLiveSessions === null
@@ -1339,7 +1281,7 @@ export class AcpRemoteService extends TypertRemoteService {
             .map((entry) => ({ sessionId: entry.sessionId, continuity: entry.continuity }))
     const hostVersion = this.resolved.hostVersion()
     return {
-      providers: this.canSelectReviewModel() ? providers : providers.map(({ reviewIdentity: _private, ...row }) => row),
+      providers: this.canManageSettings(principal) ? providers : providers.map(sharedProviderStatus),
       liveSessions,
       ...(this.resolved.localAiReview ? {} : { localReviewUnavailable: true as const }),
       ...(hostVersion === undefined
@@ -1637,8 +1579,8 @@ export class AcpRemoteService extends TypertRemoteService {
       throw acpRemoteError(
         new AcpClientError(
           'protocol-error',
-          `dsh-acp: cannot determine the execution backend of session "${sessionId}": the session does not exist or its log is unreadable (${error instanceof Error ? error.message : String(error)})`,
-          { category: 'config' },
+          `dsh-acp: cannot determine the execution backend of session "${sessionId}": the session does not exist or its log is unreadable`,
+          { category: 'config', cause: error },
         ),
       )
     }
@@ -1701,56 +1643,6 @@ function validateActivityReadRequest(limit: number, filter: AcpActivityFilterVie
       throw badRequest(`ACP activity filter field is invalid: ${key}`)
     if (value !== undefined && (typeof value !== 'string' || value.length === 0 || value.length > 256))
       throw badRequest('ACP activity filter value is invalid')
-  }
-}
-
-/** cleanup 三态词表收窄（结构面按 string 进；词表外值诚实归 null，不猜测）。 */
-function contractCleanupOf(
-  cleanup: { readonly close: string; readonly delete: string; readonly message?: string | undefined } | undefined,
-): AcpProbeCleanupView | null {
-  if (cleanup === undefined) return null
-  const steps = ['done', 'not-advertised', 'failed'] as const
-  const close = steps.find((step) => step === cleanup.close)
-  const del = steps.find((step) => step === cleanup.delete)
-  if (close === undefined || del === undefined) return null
-  return { close, delete: del, message: cleanup.message ?? null }
-}
-
-function probeRow(
-  snapshot: AcpProbeSnapshotLike | undefined,
-  referenceVersion: string | undefined,
-  imageInputAvailable: boolean,
-): AcpProviderHealth['probe'] {
-  if (snapshot === undefined) return { status: 'never', at: null }
-  const { result, at } = snapshot
-  if (result.kind === 'ok') {
-    const capabilities = capabilityFactsOf(result.agentCapabilities)
-    return {
-      status: 'ok',
-      at,
-      modelCount: result.models.filter((model) => acpModelSelection(model.id).kind === 'declared-model').length,
-      authMethods: result.authMethods === undefined ? null : result.authMethods.map(contractAuthMethodOf),
-      agentInfo: result.agentInfo == null ? null : { name: result.agentInfo.name, version: result.agentInfo.version },
-      capabilities,
-      cleanup: contractCleanupOf(result.cleanup),
-      capabilityHash: result.capabilityHash ?? null,
-      // readiness：协议版本 / 兼容状态（兼容状态由 agent-config.ts
-      // 纯函数派生，比对握手 agentInfo.version 与 registry 快照版本参考）
-      protocolVersion: result.protocolVersion ?? null,
-      versionCompatibility: acpVersionCompatibility(referenceVersion, result.agentInfo?.version),
-      // 端到端能力矩阵（广告 × adapter path；纯函数
-      // 直通，形状与 contract `AcpCapabilityMatrixRow` 结构一致，无映射）
-      matrix: acpCapabilityMatrix(capabilities, {
-        imageInput: imageInputAvailable,
-      }),
-    }
-  }
-  return {
-    status: 'error',
-    at,
-    failureKind: result.failureKind,
-    message: result.error.message,
-    phase: result.probePhase ?? null,
   }
 }
 

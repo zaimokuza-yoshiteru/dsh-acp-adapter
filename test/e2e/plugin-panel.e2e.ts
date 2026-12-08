@@ -10,7 +10,7 @@ import type { Page } from 'playwright'
 import { launchBrowser, newEnglishPage } from './browser.ts'
 import type { TestBrowser } from './browser.ts'
 import { connectFreshWorkspace } from '#host-support'
-import { launchAdapterWorld, root } from './scaffold.ts'
+import { launchAdapterWorld, installedAdapterDirectory, root } from './scaffold.ts'
 import { backToPluginList, openAcpPluginDetail, openNativeSettings } from './plugin-panel.helpers.ts'
 
 function waitForBoundSessionsCount(page: Page, agentId: string, count: number) {
@@ -134,7 +134,7 @@ it('hosts ACP configuration on the native bundle detail page', async () => {
     expect(await panel.getByRole('button', { name: 'Check all Agents', exact: true }).count()).toBe(0)
     expect(await detail.getByRole('heading', { name: 'ACP adapter', exact: true }).count()).toBe(1)
     expect(await panel.getByRole('heading', { name: 'ACP adapter', exact: true }).count()).toBe(0)
-    const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version as string
+    const version = JSON.parse(readFileSync(join(installedAdapterDirectory, 'package.json'), 'utf8')).version as string
     expect(await detail.getByText(`v${version}`, { exact: true }).count()).toBe(1)
     expect(await panel.getByText(`v${version}`, { exact: true }).count()).toBe(0)
     await panel.getByText(en.delegationSettings, { exact: true }).click()

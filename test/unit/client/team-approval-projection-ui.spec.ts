@@ -39,6 +39,7 @@ vi.mock('react', () => ({
   useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot(),
 }))
 
+import { teamRequestSource } from '../../../src/client/ui/team-approval-actions.ts'
 import { AcpTeamApprovals } from '../../../src/client/ui/AcpTeamApprovals.ts'
 import type { AcpApprovalChildView } from '../../../src/client/data/acp-remote.ts'
 import type { TeamProjection } from '@deepseek-ai/dsh-agent-team/client'
@@ -141,8 +142,55 @@ function renderApprovals(
     openMember: options.openMember ?? (async () => {}),
     resolveReason: () => undefined,
   }
-  return AcpTeamApprovals(props as never)
+  const requests = teamRequestSource(
+    sid('lead'),
+    {
+      getSnapshot: () => props.useSessions((value) => value) as never,
+      subscribe: () => () => {},
+    },
+    {
+      getSnapshot: () => new Map([...statuses].map(([id, row]) => [id, row.pendingInteraction!])),
+      subscribe: () => () => {},
+    },
+  )
+  return AcpTeamApprovals({ ...props, requests } as never)
 }
+
+it('retains the selected carrier across unrelated changes and observes replacement, withdrawal, and reparenting', () => {
+  const member = sid('member')
+  const other = sid('unrelated')
+  const lead = sid('lead')
+  let sessions = {
+    byId: { [member]: { origin: 'subagent', parentId: lead } },
+    projectionsBySession: {},
+  }
+  const first = pending(member)
+  let requests = new Map([[member, first]])
+  const source = teamRequestSource(
+    lead,
+    {
+      getSnapshot: () => sessions as never,
+      subscribe: () => () => {},
+    },
+    { getSnapshot: () => requests as never, subscribe: () => () => {} },
+  )
+  const initial = source.getSnapshot()
+  expect(initial.map((row) => row.sessionId)).toEqual([member])
+  requests = new Map(requests).set(other, pending(other))
+  sessions = { ...sessions }
+  expect(source.getSnapshot()).toBe(initial)
+  const replacement = pending(member)
+  requests = new Map(requests).set(member, replacement)
+  const replaced = source.getSnapshot()
+  expect(replaced).not.toBe(initial)
+  expect(replaced[0]?.pending).toBe(replacement)
+  requests = new Map([[other, pending(other)]])
+  expect(source.getSnapshot()).toEqual([])
+  requests = new Map([[member, replacement]])
+  expect(source.getSnapshot()).toHaveLength(1)
+  sessions = { ...sessions, byId: { [member]: { origin: 'subagent', parentId: other } } }
+  expect(source.getSnapshot()).toEqual([])
+})
 
 it('does not hide a managed child request because its parent uses a native model and Teams is absent', () => {
   const tree = renderApprovals(undefined, statusSnapshot([['member', pending('member')]]), true)

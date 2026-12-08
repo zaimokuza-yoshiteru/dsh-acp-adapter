@@ -25,6 +25,7 @@ import { acpDirectoryForkMessage } from '../../contract/fork-messages.ts'
 
 type RecoveryDockProps = PropsRuntime<'conversation.input.dock'> &
   PropsLocale<'acpActivity'> & {
+    readonly publishDelivery?: (view: AcpRecoveryView) => () => void
     readonly remote: AcpRemoteLike
     readonly streamFactory: RemoteStreamFactory
     readonly createNewSession: ReturnType<typeof independentSessionNavigation>
@@ -113,6 +114,48 @@ export function publishRecoveryActionResult(
   return true
 }
 
+/** Read the dock's already authorized stream. Opening a message never submits or retries it. */
+export function DeliveryStatusAction({
+  sessionId,
+  messageId,
+  useDelivery,
+  useAccess,
+  t,
+}: PropsRuntime<'conversation.chat.user-actions'> &
+  PropsLocale<'acpActivity'> & {
+    messageId: string
+    useDelivery: <S>(select: (view: AcpRecoveryView | null) => S) => S
+  }): ReactNode {
+  const allowed = useAccess('dshAcp/recoveryFollow')
+  const view = useDelivery((value) =>
+    allowed && value?.dshSessionId === sessionId && value.interruptedMessageId === messageId ? value : null,
+  )
+  const [opened, setOpened] = useState<AcpRecoveryView | null>(null)
+  if (!view) return null
+  return h(
+    'span',
+    null,
+    h(Button, { variant: 'ghost', size: 'sm', onClick: () => setOpened(view) }, t('deliveryStatus')),
+    h(
+      Modal,
+      {
+        open: opened === view,
+        onClose: () => setOpened(null),
+        title: t('deliveryStatus'),
+        closeLabel: t('recoveryClose'),
+        description: recoveryText(t, view),
+      },
+      view.detail &&
+        h(
+          'details',
+          { className: css.diagnostics },
+          h('summary', null, t('recoveryDiagnostics')),
+          h('pre', { className: css.raw }, view.detail),
+        ),
+    ),
+  )
+}
+
 export function AcpRecoveryDock({
   sessionId,
   useSession,
@@ -128,6 +171,7 @@ export function AcpRecoveryDock({
   createNewSession,
   useRouteOwnership,
   sessionAccessSource,
+  publishDelivery,
 }: RecoveryDockProps): ReactNode {
   const reconnectAllowed = useAccess('dshAcp/retryOriginal')
   const rebindAllowed = useAccess('dshAcp/rebindRecoveryBlank')
@@ -157,6 +201,10 @@ export function AcpRecoveryDock({
   // Model/reasoning updates within one provider do not discard the open recovery choice.
   const projectionProviderKey = `${providerOf(projectionRecord?.lastUsed) ?? ''}|${providerOf(projectionRecord?.next) ?? ''}`
   const [recovery, setRecovery] = useState<AcpRecoveryView | null>(null)
+  useEffect(() => {
+    if (ownership && recovery?.interruptedMessageId && recovery.dshSessionId === sessionId)
+      return publishDelivery?.(recovery)
+  }, [ownership, publishDelivery, recovery, sessionId])
   const [open, setOpen] = useState(false)
   const [busyAction, setBusyAction] = useState<RecoveryAction | null>(null)
   const [actionError, setActionError] = useState<{ action: RecoveryAction; detail: string } | null>(null)

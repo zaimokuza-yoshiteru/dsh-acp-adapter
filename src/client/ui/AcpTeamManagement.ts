@@ -47,6 +47,31 @@ type AcpTeamManagementActions = {
 type ManagedMember = AcpTeamMemberView & { readonly runtimeKnown: boolean }
 type InterruptFeedback = Awaited<ReturnType<typeof interruptTeam>> | 'unavailable'
 
+/** Ignore status changes outside the native descendant catalog. */
+function useTeamRevision(
+  root: SessionId,
+  useSessions: GlobalStandardProps['useSessions'],
+  status: HostObservable<SessionStatusSnapshot>,
+): string {
+  const projection = useSessions(
+    (state) => {
+      const ids: SessionId[] = []
+      const revision = projectionRevision(root, state.projectionsBySession, (id) => {
+        ids.push(id)
+      })
+      return { revision, ids }
+    },
+    (a, b) => a.revision === b.revision,
+  )
+  const runtime = useSyncExternalStore(status.subscribe, () => {
+    const current = status.getSnapshot()
+    return JSON.stringify(
+      projection.ids.map((id) => [current.get(id)?.running, current.get(id)?.pendingInteraction?.key]),
+    )
+  })
+  return JSON.stringify([projection.revision, runtime])
+}
+
 /** ACP settings extend the native catalog; the native owner keeps member navigation. */
 export function AcpTeamManagementAction({
   sessionId,
@@ -63,13 +88,7 @@ export function AcpTeamManagementAction({
     status: AcpTeamManagementActions['status']
     openManagement(sessionId: SessionId): void
   }): ReactNode {
-  const statuses = useSyncExternalStore(status.subscribe, status.getSnapshot)
-  const revision = useSessions((state) =>
-    projectionRevision(sessionId, state.projectionsBySession, (id) => {
-      const current = statuses.get(id)
-      return [current?.running, current?.pendingInteraction?.key]
-    }),
-  )
+  const revision = useTeamRevision(sessionId, useSessions, status)
   const [available, setAvailable] = useState<{ sessionId: SessionId; visible: boolean } | null>(null)
   useEffect(() => {
     let cancelled = false
@@ -135,13 +154,7 @@ export function AcpTeamManagement({
       observer.dispose()
     }
   }, [])
-  const statusSnapshot = useSyncExternalStore(actions.status.subscribe, actions.status.getSnapshot)
-  const revision = useSessions((state) =>
-    projectionRevision(sessionId, state.projectionsBySession, (id) => {
-      const current = statusSnapshot.get(id)
-      return [current?.running, current?.pendingInteraction?.key]
-    }),
-  )
+  const revision = useTeamRevision(sessionId, useSessions, actions.status)
   const [refresh, setRefresh] = useState(0)
   const [view, setView] = useState<{
     revision: string
@@ -163,13 +176,13 @@ export function AcpTeamManagement({
       typeof running === 'boolean' ? running : undefined,
     ]),
   )
-  const runtimeRevision = JSON.stringify([
-    runtimeFacts,
-    ...(view?.members ?? []).map((member) => [
-      member.sessionId,
-      statusSnapshot.get(member.sessionId as SessionId)?.running,
-    ]),
-  ])
+  const runtimeRevision = useSyncExternalStore(actions.status.subscribe, () => {
+    const current = actions.status.getSnapshot()
+    return JSON.stringify([
+      runtimeFacts,
+      ...(view?.members ?? []).map((member) => [member.sessionId, current.get(member.sessionId as SessionId)?.running]),
+    ])
+  })
   const [error, setError] = useState(false)
   const [metadataLoading, setMetadataLoading] = useState(true)
   const [interrupting, setInterrupting] = useState(false)
@@ -206,7 +219,8 @@ export function AcpTeamManagement({
   const metadataReady =
     !error && !metadataLoading && view?.revision === revision && view.runtimeRevision === runtimeRevision
   const members: ManagedMember[] = (view?.members ?? []).map((member) => {
-    const running = statusSnapshot.get(member.sessionId as SessionId)?.running ?? runtimeById.get(member.sessionId)
+    const running =
+      actions.status.getSnapshot().get(member.sessionId as SessionId)?.running ?? runtimeById.get(member.sessionId)
     return {
       ...member,
       status: running === undefined ? member.status : running ? 'running' : 'inactive',

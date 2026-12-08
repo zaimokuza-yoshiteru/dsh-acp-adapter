@@ -5,6 +5,7 @@
 /// <reference types="node" />
 
 import os from 'node:os'
+import { errorMessage } from '@deepseek-ai/dsh-error'
 import { acpRouteNames, disambiguateModelLabels } from '../../contract/model-labels.ts'
 import { LlmAdapter, LlmError, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type {
@@ -314,7 +315,11 @@ function acpProbeFailure(
         )
     }
   }
-  const message = error instanceof Error ? error.message : String(error)
+  const message =
+    typeof error === 'string' ||
+    (typeof error === 'object' && error !== null && 'message' in error && typeof error.message === 'string')
+      ? errorMessage(error)
+      : ''
   return wrap(
     'protocol-error',
     `ACP agent probe for "${config.command}" failed: ${boundedProbeDiagnostic(message) || 'invalid ACP response'}`,

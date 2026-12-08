@@ -5,7 +5,7 @@ import {
   ACP_CURRENT_CONFIG_MODEL_ID,
   acpDeclaredModelRoute,
 } from '../../../src/contract/model-selection.ts'
-import type { ModelCatalog } from '@deepseek-ai/dsh-api-session-controller/types'
+import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types'
 
 const t = (key: string, params?: Record<string, string | number>): string =>
   `${key}${params === undefined ? '' : JSON.stringify(params)}`

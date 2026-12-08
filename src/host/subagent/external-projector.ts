@@ -2,13 +2,13 @@
 import { createHash } from 'node:crypto'
 import {
   SESSION_FORMAT_VERSION,
-  Session,
   SessionId,
   SessionLogOffset,
   SessionSeq,
   type SessionEvent,
   type SessionHeader,
 } from '@deepseek-ai/dsh-session'
+import { foldSurface, validateSessionLog } from '@deepseek-ai/dsh-session-store'
 import { createSessionFormatCatalogWithChildren } from '@deepseek-ai/dsh-session-format-catalog'
 import { releasedV3SessionFormatCodec } from '@deepseek-ai/dsh-session-format-v3-to-v4'
 import { foldSubagentDescriptor, SUBAGENT_DESCRIPTOR_VERSION } from '@deepseek-ai/dsh-subagent'
@@ -24,10 +24,15 @@ import {
   type ExternalDelegationObservation,
 } from '../../domain/subagent/external-delegation.ts'
 import { redactSecretText } from '../../domain/observability/redaction.ts'
-import { EXTERNAL_SUBAGENT_DESCRIPTOR_PROVIDER } from '../../contract/external-subagent.ts'
+import {
+  EXTERNAL_SUBAGENT_DESCRIPTOR_PROVIDER,
+  EXTERNAL_SUBAGENT_ACTIVITY_ANCHOR,
+} from '../../contract/external-subagent.ts'
 
-export const EXTERNAL_SUBAGENT_ACTIVITY_ANCHOR = 'external-subagent-record'
-export { EXTERNAL_SUBAGENT_DESCRIPTOR_PROVIDER } from '../../contract/external-subagent.ts'
+export {
+  EXTERNAL_SUBAGENT_ACTIVITY_ANCHOR,
+  EXTERNAL_SUBAGENT_DESCRIPTOR_PROVIDER,
+} from '../../contract/external-subagent.ts'
 
 export interface ExternalProjectionContext {
   readonly profileId: string
@@ -231,8 +236,8 @@ function transcriptLog(
   if (foldSubagentDescriptor(events)?.mode !== 'one-shot')
     throw new Error('ACP_SUBAGENT_TRANSCRIPT_INVALID: projected child must remain read-only')
   if (header.version === SESSION_FORMAT_VERSION) {
-    const validated = Session.fromRestore(header.id, events, header, SessionLogOffset(0), 'detached')
-    if (validated.deriveMessages().length !== 2)
+    validateSessionLog(header, events, SessionLogOffset(0))
+    if (foldSurface(events).nodes.length !== 2)
       throw new Error('ACP_SUBAGENT_TRANSCRIPT_INVALID: projected task/result were not admitted')
   }
   return { header, events }
@@ -408,7 +413,7 @@ export class ExternalSubagentProjector {
   }
 
   constructor(
-    private readonly persistence: Pick<SessionPersistence, 'create' | 'open'>,
+    private readonly persistence: Pick<SessionPersistence, 'create' | 'open' | 'stat'>,
     private readonly sidecar: Pick<AcpSidecar, 'upsertActivity'> &
       Partial<Pick<AcpSidecar, 'listProjectedSubagentActivities'>>,
     private readonly publishChild?: (header: SessionHeader, label: string) => Promise<void>,
@@ -429,21 +434,17 @@ export class ExternalSubagentProjector {
     return this.run(() => operation((observation, context) => this.projectAccepted(observation, context)))
   }
 
-  private async inspect(
-    id: string,
-  ): Promise<{ readonly meta: SessionHeader; readonly events: readonly SessionEvent[] } | undefined> {
-    let handle: SessionHandle
-    try {
-      handle = await this.persistence.open(SessionId(id), 'read')
-    } catch (error) {
-      if (error instanceof SessionPersistenceNotFoundError) return undefined
-      throw error
+  private async commit(expected: ReturnType<typeof projectionLog>, alreadyPublished = false): Promise<boolean> {
+    // A published child has already crossed a flush barrier. Verify its contents
+    // without taking write ownership. Missing and partial children still converge.
+    if (alreadyPublished) {
+      try {
+        await using reader = await this.persistence.open(expected.header.id, 'read')
+        if (sameProjection({ meta: reader.header, events: (await reader.read()).events }, expected)) return false
+      } catch (error) {
+        if (!(error instanceof SessionPersistenceNotFoundError)) throw error
+      }
     }
-    await using reader = handle
-    return { meta: reader.header, events: (await reader.read()).events }
-  }
-
-  private async commit(expected: ReturnType<typeof projectionLog>): Promise<boolean> {
     let handle: SessionHandle
     let created = false
     try {
@@ -468,6 +469,7 @@ export class ExternalSubagentProjector {
   }
 
   private async setProjectionStatus(row: AcpActivityRecord, status: 'completed' | 'failed'): Promise<void> {
+    if (row.status === status) return
     await this.sidecar.upsertActivity({
       dshSessionId: row.dshSessionId,
       ownerDshSessionId: row.ownerDshSessionId,
@@ -489,6 +491,7 @@ export class ExternalSubagentProjector {
 
   private async repairAccepted(): Promise<ExternalProjectionRepairSummary> {
     const rows = (await this.sidecar.listProjectedSubagentActivities?.()) ?? []
+    const parents = new Map<string, SessionHeader | undefined>()
     let committed = 0
     let repaired = 0
     let conflicted = 0
@@ -506,15 +509,17 @@ export class ExternalSubagentProjector {
         continue
       }
       try {
-        const parent = await this.inspect(stored.detail.parentDshSessionId)
+        const parentId = stored.detail.parentDshSessionId
+        if (!parents.has(parentId)) parents.set(parentId, (await this.persistence.stat(SessionId(parentId)))?.header)
+        const parent = parents.get(parentId)
         if (
           parent === undefined ||
-          parent.meta.id !== stored.expected.header.parentSession ||
-          parent.meta.cwd !== stored.expected.header.cwd
+          parent.id !== stored.expected.header.parentSession ||
+          parent.cwd !== stored.expected.header.cwd
         ) {
           throw new Error(`ACP_SUBAGENT_PARENT_NOT_DURABLE: ${stored.detail.parentDshSessionId}`)
         }
-        const created = await this.commit(stored.expected)
+        const created = await this.commit(stored.expected, row.status === 'completed')
         await this.publishChild?.(stored.expected.header, stored.detail.projectionLabel)
         await this.setProjectionStatus(row, 'completed')
         committed += 1

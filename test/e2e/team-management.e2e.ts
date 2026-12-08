@@ -576,14 +576,16 @@ it(
         await panel.getByRole('button', { name: '批量调整模式', exact: true }).click()
         await enterMode()
         await modeMenu.getByRole('menuitem', { name: /^plan(?:\s|$)/i }).click()
+        // The batch performs separate membership, snapshot and write RPCs for each dormant member.
+        await group
+          .getByRole('status')
+          .filter({ hasText: /^已保存 2 位成员的模式。$/ })
+          .waitFor({ timeout: 15_000 })
         await expect.poll(() => panel.locator('[data-member-pending-mode]').count()).toBe(2)
         expect(await panel.locator('[data-member-pending-mode]').allTextContents()).toEqual([
           '下次请求生效；当前：Code',
           '下次请求生效；当前：Code',
         ])
-        expect(await group.getByRole('status').filter({ hasText: '已保存' }).innerText()).toBe(
-          '已保存 2 位成员的模式。',
-        )
         expect(await group.getByText('查看各成员结果', { exact: true }).count()).toBe(0)
         await expect.poll(() => panel.getByRole('button', { name: /^(?:Session|会话) · Plan$/ }).count()).toBe(2)
         await page.screenshot({ path: join(root, '.local/team-management/mode-pending.zh.png') })

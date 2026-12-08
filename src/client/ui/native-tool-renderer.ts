@@ -9,7 +9,7 @@ import type {
 import type { StoredEntry } from '@deepseek-ai/dsh-client-ui-slots/client'
 
 type NativeOwner = ChatNodeOwnerProps &
-  Pick<ChatNodeViewProps, 'useDisclosure' | 'useGroupAction'> & {
+  Pick<ChatNodeViewProps, 'useDisclosure' | 'useGroupAction' | 'usePresentation'> & {
     node: ChatConversationViewNode
   }
 export type NativeToolOwner = NativeOwner & { node: ChatNodeViewProps<'tool-call'>['node'] }
@@ -20,6 +20,7 @@ export function nativeOwner(props: NativeOwner): NativeOwner {
   const {
     useDisclosure,
     useGroupAction,
+    usePresentation,
     groupPart,
     cwd,
     openFile,
@@ -33,6 +34,7 @@ export function nativeOwner(props: NativeOwner): NativeOwner {
   return {
     useDisclosure,
     useGroupAction,
+    usePresentation,
     ...(groupPart === undefined ? {} : { groupPart }),
     cwd,
     openFile,

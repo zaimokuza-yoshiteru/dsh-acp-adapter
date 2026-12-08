@@ -1,3 +1,4 @@
+import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 export type NativeForkIntent =
   | { readonly phase: 'creating' | 'abandoned' }
   | { readonly phase: 'created' | 'workspace-attach'; readonly child: string }
@@ -82,7 +83,7 @@ export function createNativeForkJournal(
           Object.keys(intent).length !== 1
         )
           throw new Error('Fork creation is no longer unknown')
-        const archivedKey = `${key}:abandoned:${crypto.randomUUID()}`
+        const archivedKey = `${key}:abandoned:${randomUUID()}`
         storage.setItem(archivedKey, raw)
         if (storage.getItem(archivedKey) !== raw) throw new Error('Unknown fork outcome was not retained')
         const abandoned = JSON.stringify({ phase: 'abandoned' })

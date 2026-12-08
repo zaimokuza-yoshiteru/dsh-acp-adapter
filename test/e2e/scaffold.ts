@@ -1,5 +1,6 @@
 import type {} from '@deepseek-ai/dsh-permission-presets'
 import type {} from '@deepseek-ai/dsh-api-terminal-controller'
+import type {} from '@deepseek-ai/dsh-api-settings-controller'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
@@ -10,6 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { launchWebScaffold } from '#host-scaffold'
 
 export const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
+export const installedAdapterDirectory = process.env.DSH_E2E_ADAPTER_DIRECTORY ?? root
 type NativeScaffoldOptions = NonNullable<Parameters<typeof launchWebScaffold>[0]>
 
 /** Names from the pinned Host's optional bundle inventory, resolved from its npm installation. */
@@ -22,6 +24,7 @@ export type OptionalBundle =
   | 'cot-translation-bundle'
   | 'terminal-bundle'
   | 'session-search'
+  | 'session-auto-resume'
   | 'session-titles-bundle'
   | 'badge-skill-bundle'
   | 'ralph-bundle'
@@ -30,8 +33,8 @@ function optionalBundleDirectory(bundle: OptionalBundle): string {
   const requireAdapter = createRequire(join(root, 'package.json'))
   const requireHost = createRequire(requireAdapter.resolve('@deepseek-ai/dsh/package.json'))
   const packageName =
-    bundle === 'deepseek-chat-import'
-      ? '@deepseek-ai/dsh-deepseek-chat-import'
+    bundle === 'deepseek-chat-import' || bundle === 'session-auto-resume'
+      ? `@deepseek-ai/dsh-${bundle}`
       : `@deepseek-ai/dsh-experimental-${bundle}`
   const manifestPath = requireHost.resolve(`${packageName}/package.json`)
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
@@ -46,7 +49,7 @@ function optionalBundleDirectory(bundle: OptionalBundle): string {
 
 /** Install through real profile bundles so ConfigEditor owns writable configuration. */
 export async function launchAdapterWorld({
-  adapterDirectory = process.env.DSH_E2E_ADAPTER_DIRECTORY ?? root,
+  adapterDirectory = installedAdapterDirectory,
   packageManager,
   teams = false,
   actionCards,
@@ -54,6 +57,7 @@ export async function launchAdapterWorld({
   teamMembers,
   terminalShell,
   renderProbe = false,
+  remoteAuthority,
   replayFixture,
   replayProviders,
   replayProvidersOnly,
@@ -69,6 +73,7 @@ export async function launchAdapterWorld({
   teamMembers?: number
   terminalShell?: { path: string; name: string; args: string[] }
   renderProbe?: boolean
+  remoteAuthority?: string | undefined
   /** Official catalog-only fixtures for zero-inference native UI checks. */
   replayFixture?: NativeScaffoldOptions['replayFixture']
   replayProviders?: NativeScaffoldOptions['replayProviders']
@@ -100,6 +105,7 @@ export async function launchAdapterWorld({
     const extraOverlayPath = join(directory, 'test.patch.yml')
     writeFileSync(extraOverlayPath, patches.length === 0 ? '[]\n' : patches.join('\n'))
     const host = await launchWebScaffold({
+      ...(remoteAuthority && { remoteAuthority }),
       ...(actionCards !== undefined && { actionCards }),
       profile: { packages, ...(packageManager !== undefined && { packageManager }) },
       extraOverlayPath,

@@ -17,6 +17,8 @@ const requiredPackages = [
   'packages/api/settings-controller/package.json',
   'packages/api/workspace-controller/package.json',
   'packages/client/store/package.json',
+  'packages/core/session-data/package.json',
+  'packages/core/session-store/package.json',
 ]
 const platformSource = 'packages/client/web/src/platform.ts'
 // The clean-install gate invokes the bundled CLI (not the TypeScript source)
@@ -79,5 +81,10 @@ if (typeof llm.AssistantStreamAccumulator !== 'function') {
 const session = await import(pathToFileURL(join(reference, 'packages/core/session/lib/index.js')).href)
 if (session.SESSION_FORMAT_VERSION !== 4) {
   throw new Error('DSH reference has stale pre-v4 Session artifacts; rebuild the exact source tag')
+}
+const store = await import(pathToFileURL(join(reference, 'packages/core/session-store/lib/index.js')).href)
+const data = await import(pathToFileURL(join(reference, 'packages/core/session-data/lib/index.js')).href)
+if (typeof store.Session?.fromData !== 'function' || typeof data.ArraySessionData !== 'function') {
+  throw new Error('DSH reference is missing the Session Store/Data runtime; rebuild the exact source tag')
 }
 console.log(`DSH source reference verified: ${expectedTag}`)

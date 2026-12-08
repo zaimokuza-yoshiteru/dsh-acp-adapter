@@ -8,6 +8,7 @@
 /// <reference types="node" />
 
 import { randomBytes } from 'node:crypto'
+import { redactSecretText } from '../../contract/redaction.ts'
 import type { AcpProcessExit } from '../../runtime/process/types.ts'
 import type { AcpClientErrorDetails, AcpErrorCategory, AcpErrorKind, AcpProbePhase } from './types.ts'
 
@@ -42,6 +43,14 @@ export function newAcpCorrelationId(now: Date = new Date(), random: Buffer = ran
   return `acperr-${stamp}-${random.toString('hex')}`
 }
 
+/** Only bounded display text crosses into session history, provider status or Remote errors.
+ * Discard oversized inputs whole to avoid publishing a truncated credential or scanning a large frame. */
+export function publicAcpErrorMessage(message: string): string {
+  if (message.length > 8_192) return 'The Agent returned an oversized diagnostic.'
+  const safe = redactSecretText(message)
+  return safe.length > 1_024 ? safe.slice(0, 1_023) + '…' : safe
+}
+
 export class AcpClientError extends Error {
   readonly kind: AcpErrorKind
   /** 稳定 code（`ACP_*`；kind → code 的唯一映射表 {@link ACP_ERROR_CODES}）。 */
@@ -56,7 +65,7 @@ export class AcpClientError extends Error {
   readonly probePhase: AcpProbePhase | undefined
 
   constructor(kind: AcpErrorKind, message: string, details: AcpClientErrorDetails = {}) {
-    super(message, details.cause !== undefined ? { cause: details.cause } : undefined)
+    super(publicAcpErrorMessage(message), details.cause !== undefined ? { cause: details.cause } : undefined)
     this.name = 'AcpClientError'
     this.kind = kind
     this.code = ACP_ERROR_CODES[kind]

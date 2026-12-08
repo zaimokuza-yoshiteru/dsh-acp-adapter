@@ -1,5 +1,5 @@
-// Exercise published and candidate tarballs on the same durable Host and ACP session.
-// Usage: node scripts/verify-legacy-preset-upgrade.mjs RELEASED.tgz CANDIDATE.tgz
+// Exercise published and candidate tarballs on the same durable profile and ACP session.
+// RELEASED_PROJECT supplies the previous Host's installed dependencies for a cross-Host upgrade.
 import assert from 'node:assert/strict'
 import { spawnSync, execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
@@ -14,8 +14,9 @@ import {
   existsSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const script = fileURLToPath(import.meta.url)
 const repo = resolve(dirname(script), '..')
@@ -60,10 +61,11 @@ async function turn(ctx, id, text) {
   }
 }
 
-async function worker(phase, directory) {
+async function worker(phase, directory, hostProject) {
   assert.equal(process.env.DSH_HOME, join(directory, 'home'))
-  const { runProfile } = await import('@deepseek-ai/dsh/profile-boot')
-  const { loadLayeredEnv } = await import('@deepseek-ai/dsh-app-boot')
+  const host = createRequire(join(hostProject, 'package.json'))
+  const { runProfile } = await import(pathToFileURL(host.resolve('@deepseek-ai/dsh/profile-boot')).href)
+  const { loadLayeredEnv } = await import(pathToFileURL(host.resolve('@deepseek-ai/dsh-app-boot')).href)
   const overlay = join(directory, 'phase.patch.yml')
   const { ctx, shutdown } = await runProfile({
     environment: loadLayeredEnv('dsh'),
@@ -149,23 +151,30 @@ function trace(directory) {
     .map((line) => JSON.parse(line))
 }
 
-function verify(released, candidate) {
+function verify(released, candidate, releasedProject) {
   const sha = (file) => createHash('sha256').update(readFileSync(file)).digest('hex')
   assert.equal(sha(released), releaseSha, 'expected the published 0.2.3-alpha.3.2 tarball')
   assert.notEqual(sha(candidate), releaseSha, 'candidate must differ from the published package')
   const sandbox = mkdtempSync(join(tmpdir(), 'dsh-acp-preset-upgrade-'))
   try {
-    const unpack = (file, name) => {
+    const unpack = (file, name, hostProject) => {
       const dest = join(sandbox, name)
       mkdirSync(dest)
       execFileSync('tar', ['-xzf', file, '-C', dest])
       const bundle = join(dest, 'package')
-      assert.equal(json(join(bundle, 'package.json')).name, adapter)
-      symlinkSync(join(repo, 'node_modules'), join(bundle, 'node_modules'), 'junction')
+      const manifest = json(join(bundle, 'package.json'))
+      const modules = join(hostProject, 'node_modules')
+      assert.equal(manifest.name, adapter)
+      assert.equal(
+        json(join(modules, '@deepseek-ai/dsh/package.json')).version,
+        manifest.engines.dsh,
+        `Expected DSH ${manifest.engines.dsh} in ${hostProject} for ${name}`,
+      )
+      symlinkSync(modules, join(bundle, 'node_modules'), 'junction')
       return bundle
     }
-    const oldBundle = unpack(released, 'release')
-    const newBundle = unpack(candidate, 'candidate')
+    const oldBundle = unpack(released, 'release', releasedProject)
+    const newBundle = unpack(candidate, 'candidate', repo)
     for (const [group, phases] of [
       ['fresh', ['fresh']],
       ['upgrade', ['seed-session', 'resume', 'explicit-off']],
@@ -181,7 +190,8 @@ function verify(released, candidate) {
       mkdirSync(workspace)
       writeFileSync(join(directory, 'fault'), 'none')
       for (const phase of phases) {
-        const bundle = phase.startsWith('seed-') ? oldBundle : newBundle
+        const seeding = phase.startsWith('seed-')
+        const bundle = seeding ? oldBundle : newBundle
         if (existsSync(link)) unlinkSync(link)
         symlinkSync(bundle, link, 'junction')
         writeFileSync(
@@ -208,7 +218,8 @@ function verify(released, candidate) {
           DSH_TELEMETRY_DISABLED: '1',
           ...(process.platform === 'win32' && { SYSTEMROOT: process.env.SYSTEMROOT, ComSpec: process.env.ComSpec }),
         }
-        const run = spawnSync(process.execPath, [script, '--worker', phase, directory], {
+        const hostProject = seeding ? releasedProject : repo
+        const run = spawnSync(process.execPath, [script, '--worker', phase, directory, hostProject], {
           cwd: workspace,
           env,
           encoding: 'utf8',
@@ -229,12 +240,11 @@ function verify(released, candidate) {
   }
 }
 
-if (process.argv[2] === '--worker') await worker(process.argv[3], process.argv[4])
+if (process.argv[2] === '--worker') await worker(process.argv[3], process.argv[4], process.argv[5])
 else {
-  assert.equal(
-    process.argv.length,
-    4,
-    'usage: node scripts/verify-legacy-preset-upgrade.mjs RELEASED.tgz CANDIDATE.tgz',
+  assert(
+    process.argv.length === 4 || process.argv.length === 5,
+    'usage: node scripts/verify-legacy-preset-upgrade.mjs RELEASED.tgz CANDIDATE.tgz [RELEASED_PROJECT]',
   )
-  verify(resolve(process.argv[2]), resolve(process.argv[3]))
+  verify(resolve(process.argv[2]), resolve(process.argv[3]), resolve(process.argv[4] ?? repo))
 }

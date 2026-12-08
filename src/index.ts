@@ -3,4 +3,6 @@
  * @module @zaimokuza/dsh-acp-adapter
  */
 
-export * from './host/composition/index.ts'
+export { apply, Config, inject, name } from './host/composition/index.ts'
+/** @deprecated Mount the Host plugin through Cordis so its services follow the plugin lifetime. */
+export { installInstalledProfileRegistry } from './host/composition/index.ts'

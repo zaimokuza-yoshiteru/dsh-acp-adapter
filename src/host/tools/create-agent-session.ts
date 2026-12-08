@@ -275,12 +275,16 @@ export function installCreateAgentSession(
         }
         const tool = defineTool({
           name: 'create_agent_session',
+          environment: 'independent',
           description:
             "Create an independent ACP chat for the workspace owner's current request. It starts without history. Identical calls in this request reuse the chat.",
           parameters: {
             agent: { type: 'string', required: true, description: 'Installed Agent profile ID.' },
             model: { type: 'string', required: true, description: 'Model ID advertised by the Agent.' },
-            task: { type: 'string', description: 'First task. Omit for a blank chat.' },
+            task: {
+              type: 'string',
+              description: 'First task in the new Agent’s configured environment. Omit for a blank chat.',
+            },
           },
           output: {
             schema: {

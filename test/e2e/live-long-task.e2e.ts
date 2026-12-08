@@ -20,7 +20,7 @@ import type { TestBrowser } from './browser.ts'
 import { launchBrowser, newEnglishPage } from './browser.ts'
 import { required } from './required.ts'
 import { observeLiveExternalApprovals, type ExternalApprovalObservation } from './live-external-approval-observer.ts'
-import { launchAdapterWorld, root } from './scaffold.ts'
+import { launchAdapterWorld, installedAdapterDirectory, root } from './scaffold.ts'
 import type { AdapterWorld } from './scaffold.ts'
 import type { LongTaskBudget, LongTaskScene } from './live-long-task-budget.ts'
 import {
@@ -1005,7 +1005,7 @@ describe.skipIf(process.env.DSH_E2E_LIVE_LONG_TASK !== '1')('opt-in live ACP lon
         }
         if (nativeLoader.internal === undefined) throw new Error('LONG_TASK_NATIVE_LOADER_UNAVAILABLE')
         const runtimeModule = (await nativeLoader.import(
-          pathToFileURL(resolve(root, 'lib/runtime/session/session-runtime.js')).href,
+          pathToFileURL(resolve(installedAdapterDirectory, 'lib/runtime/session/session-runtime.js')).href,
         )) as NativeRuntimeModule
         nativeDiagnosticTrace = host.ctx.get('acpLiveDiagnostics')
         if (nativeDiagnosticTrace === undefined) throw new Error('LONG_TASK_DIAGNOSTIC_OWNER_UNAVAILABLE')
@@ -1688,7 +1688,9 @@ describe.skipIf(process.env.DSH_E2E_LIVE_LONG_TASK !== '1')('opt-in live ACP lon
           relativePath: file.path,
           content: readFileSync(sourcePathFor(join(host.workspaceCwd, 'workspace'), file.path), 'utf8'),
         }))
-        const packageJson = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { version: string }
+        const packageJson = JSON.parse(readFileSync(join(installedAdapterDirectory, 'package.json'), 'utf8')) as {
+          version: string
+        }
         const browserOptions = {
           headless: process.env.DSH_E2E_RETAIN !== '1',
           ...(process.env.DSH_E2E_BROWSER_CHANNEL ? { channel: process.env.DSH_E2E_BROWSER_CHANNEL } : {}),

@@ -1,3 +1,4 @@
+import type { AcpTerminalAuditData } from '../../../src/domain/policy/events.ts'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -612,6 +613,79 @@ describe('ACP terminal native job lifecycle', () => {
     )
     await terminals.dispose()
   })
+
+  it.each([0, 2, 8, 2500])(
+    'preserves the byte suffix and audit size across growth and wrap at %i bytes',
+    async (limit) => {
+      const command = Promise.withResolvers<{ exitCode: number; signal: null }>()
+      const stdout = new PassThrough()
+      const audits: AcpTerminalAuditData[] = []
+      const terminals = createAcpTerminalHandlers({
+        subprocess: {
+          ...subprocess,
+          spawn: () => ({
+            stdin: new PassThrough(),
+            stdout,
+            stderr: new PassThrough(),
+            done: command.promise,
+            waitForExit: async () => true,
+            terminate() {},
+          }),
+        },
+        profileId: 'acp',
+        dshSessionId: 'owner',
+        cwd: root,
+        env: {},
+        audit: async (event) => {
+          audits.push(event)
+        },
+      })
+      const { terminalId } = await terminals.createTerminal({
+        sessionId: 'acp',
+        command: 'fixture',
+        outputByteLimit: limit,
+      })
+      let retained = Buffer.alloc(0)
+      let truncated = false
+      try {
+        for (const chunk of [
+          Buffer.from('\uFEFFa'),
+          Buffer.from([0x61, 0x80, 0x80]),
+          Buffer.from([0x81]),
+          Buffer.alloc(513, 65),
+          Buffer.alloc(1024, 66),
+          Buffer.alloc(1001, 67),
+          Buffer.from('😀'),
+          Buffer.from([0xe4, 0xb8]),
+          Buffer.from([0xad]),
+          Buffer.alloc(3000, 68),
+        ]) {
+          stdout.write(chunk)
+          retained = Buffer.concat([retained, chunk])
+          if (retained.length > limit) {
+            truncated = true
+            let start = retained.length - limit
+            while (start < retained.length && (retained[start]! & 0xc0) === 0x80) start++
+            retained = retained.subarray(start)
+          }
+          await expect(terminals.terminalOutput({ sessionId: 'acp', terminalId })).resolves.toMatchObject({
+            output: retained.toString('utf8'),
+            truncated,
+          })
+        }
+        command.resolve({ exitCode: 0, signal: null })
+        await terminals.waitForExit({ sessionId: 'acp', terminalId })
+        await terminals.releaseTerminal({ sessionId: 'acp', terminalId })
+        expect(audits.findLast((event) => event.operation === 'output-summary')).toMatchObject({
+          outputBytes: retained.length,
+          truncated,
+        })
+      } finally {
+        command.resolve({ exitCode: 0, signal: null })
+        await terminals.dispose()
+      }
+    },
+  )
 
   it('streams both decoded pipes independently of ACP snapshot reads and its byte limit', async () => {
     const command = Promise.withResolvers<{ exitCode: number; signal: null }>()

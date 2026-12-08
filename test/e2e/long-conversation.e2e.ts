@@ -39,7 +39,7 @@ const NativeRegistry = requireBuilt(
 const DEBUG_TURNS = 12
 const LONG_MODE = process.env.DSH_E2E_LONG_FLOW === '1'
 const TURN_COUNT = LONG_MODE ? LONG_CONVERSATION_TURNS : DEBUG_TURNS
-const EVIDENCE = join(root, '.local/long-flow-comparison-2026-10-03')
+const EVIDENCE = process.env.DSH_E2E_LONG_FLOW_EVIDENCE ?? join(root, '.local/long-flow-comparison-2026-10-03')
 const MOCK_LOG = join(EVIDENCE, 'acp-agent.log')
 const NATIVE_RELEASE = join(EVIDENCE, 'native-control-release-last')
 const ACP_RELEASE = join(EVIDENCE, 'acp-devin-release-last')
@@ -547,6 +547,7 @@ describe('long conversation native renderer comparison', () => {
     const renderDuringTail: RunEvidence['renderDuringTail'] = {}
     const tailStreamingBaseline: Record<string, { mounted: boolean; count: number }> = {}
     let recentHistoryKey: string | undefined
+    let verifyProgramRow: ((tag: string) => Promise<void>) | undefined
     const toolKinds: RunEvidence['toolKinds'] = {}
     const limitations: string[] = []
     const performanceBaseline: RunEvidence['performanceBaseline'] = await (async () => {
@@ -588,6 +589,7 @@ describe('long conversation native renderer comparison', () => {
     }
 
     for (let index = 1; index <= turnCount; index++) {
+      const turnEventOffset = allEvents.length
       reportPhase(index, 'draft')
       const spec = longTurnSpec(index, turnCount)
       if (spec.kind === 'run-code') {
@@ -829,6 +831,29 @@ describe('long conversation native renderer comparison', () => {
         if (spec.kind === 'run-code') {
           const bytes = readFileSync(join(workspace, LONG_FLOW_FILE), 'utf8')
           expect(bytes).toContain('LONG_FLOW_008_PTC_EDITED')
+          const children = allEvents.slice(turnEventOffset).filter((event) => event.type === 'tool/ptc-dispatch')
+          expect(children.map((event) => event.data.name)).toEqual(['read', 'edit'])
+          expect(new Set(children.map((event) => event.data.rootCallId)).size).toBe(1)
+          verifyProgramRow = async (tag) => {
+            if ((await turnToggle.count()) && (await turnToggle.getAttribute('aria-expanded')) === 'false')
+              await turnToggle.click()
+            if ((await processToggle.count()) && (await processToggle.getAttribute('aria-expanded')) === 'false')
+              await processToggle.click()
+            const header = row.locator('[data-program-call] [data-disclosure-row]').first()
+            await expect.poll(() => header.textContent()).toContain('×2')
+            const expand = (await header.getAttribute('aria-expanded')) === 'false'
+            if (expand) await header.click()
+            const ids = () =>
+              row
+                .locator('[data-subcalls] [data-chat-call-id]')
+                .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-chat-call-id')))
+            await expect.poll(ids).toEqual(children.map((event) => event.data.subCallId))
+            await row.scrollIntoViewIfNeeded()
+            await capture(tag)
+            if (expand) await header.click()
+            expect(await row.count()).toBe(1)
+          }
+          await verifyProgramRow('ptc-expanded')
         }
       }
 
@@ -877,10 +902,6 @@ describe('long conversation native renderer comparison', () => {
       limitations.push(
         'Native run_code executed without a tool/ptc-dispatch or tool/ptc-dispatch-start Session event; PTC subcall visibility remains a Host-side gap.',
       )
-    if (provider === acpProvider && toolKinds['run-code']?.visible === true)
-      limitations.push(
-        'ACP run_code returned through the real MCP bridge, but nested tool/ptc-dispatch Session events are unavailable on this ACP activity path.',
-      )
     if (
       provider === acpProvider &&
       !sessionEvents.some((event) => event.type === 'tool/call' || event.type === 'tool/result')
@@ -908,11 +929,7 @@ describe('long conversation native renderer comparison', () => {
       events: sessionEvents,
       performanceBaseline,
     }
-    if (turnCount < LONG_CONVERSATION_TURNS) {
-      await page.evaluate(() => window.__LONG_FLOW_METRICS__?.observer?.disconnect())
-      return artifacts
-    }
-
+    if (!verifyProgramRow) throw new Error('The PTC turn did not record a verifiable program row')
     reportPhase(turnCount, 'history-reload')
     await page.reload({ waitUntil: 'load' })
     await expect.poll(() => conversation.count(), { timeout: 30_000 }).toBe(1)
@@ -922,6 +939,10 @@ describe('long conversation native renderer comparison', () => {
       .last()
       .waitFor({ timeout: 30_000 })
 
+    if (turnCount < LONG_CONVERSATION_TURNS) {
+      await verifyProgramRow('ptc-reloaded')
+      return artifacts
+    }
     reportPhase(turnCount, 'history-pagination')
     await page.getByRole('button', { name: 'Load earlier', exact: true }).waitFor()
     let previous = await page.locator('[data-chat-flow-kind="user"]').count()
@@ -934,6 +955,7 @@ describe('long conversation native renderer comparison', () => {
       previous = await page.locator('[data-chat-flow-kind="user"]').count()
     }
     expect(previous).toBe(turnCount)
+    await verifyProgramRow('ptc-reloaded')
     reportPhase(turnCount, 'history-navigation')
     const navigation = page.getByRole('navigation', { name: 'Turn navigation', exact: true })
     const railScroller = navigation.locator(':scope > div').first()

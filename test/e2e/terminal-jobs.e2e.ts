@@ -81,12 +81,12 @@ describe.each(['claude', 'codex', 'devin'])('native terminal jobs: %s', (profile
       const fixture = latestFixture()
       await expect.poll(() => existsSync(fixture.readyFile)).toBe(true)
       expect(first.owner).toBe(id)
-      const running = page.locator('[data-session-panel-toggle] [data-jobs-running]')
+      const running = page.getByRole('button', { name: 'Session panel Background jobs 1', exact: true })
       const list = page.locator('[data-session-panel]:visible [data-jobs-section]')
       const waitForRunning = async () => {
         await closeSessionPanel(page)
         await expect.poll(() => host.ctx.jobs.get(first.id, owner).status).toBe('running')
-        await expect.poll(() => running.textContent()).toContain('Background jobs running: 1')
+        await running.waitFor()
       }
       await waitForRunning()
       await openSessionPanel(page)
@@ -121,7 +121,9 @@ describe.each(['claude', 'codex', 'devin'])('native terminal jobs: %s', (profile
         expect(host.ctx.jobs.list(otherId)).toEqual([])
         expect(() => host.ctx.jobs.kill(first.id, otherId)).toThrow()
         await openSessionPanel(otherPage)
-        expect(await otherPage.locator('[data-jobs-section], [data-jobs-running]').count()).toBe(0)
+        expect(await otherPage.locator('[data-jobs-section], [data-session-panel-toggle][data-running]').count()).toBe(
+          0,
+        )
       } finally {
         await otherPage.close()
       }

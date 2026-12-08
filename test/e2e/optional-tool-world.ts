@@ -17,10 +17,11 @@ export async function launchOptionalToolWorld(
   fixture: {
     profile?: string
     script?: string
+    remoteAuthority?: string | undefined
     env?: Record<string, string>
   } = {},
 ) {
-  const host = await launchAdapterWorld({ optionalBundles })
+  const host = await launchAdapterWorld({ optionalBundles, remoteAuthority: fixture.remoteAuthority })
   try {
     const resultsPath = join(host.workspaceCwd, 'optional-tools-results.jsonl')
     const agentLog = join(host.workspaceCwd, 'optional-agent.log')

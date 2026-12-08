@@ -91,7 +91,7 @@ it('keeps working ACP routes after a refused profile update and supports repair 
     await prompt()
     await host.ctx.settings.replace('dsh-acp-adapter', { agents: {} })
     await vi.waitFor(() => expect(provider()).toBeUndefined())
-    expect((await host.ctx.sessionController.modelCatalog()).routableProviders).not.toContain('acp-devin')
+    expect((await host.ctx.modelController.catalog()).routableProviders).not.toContain('acp-devin')
   } finally {
     await host.close()
   }

@@ -91,6 +91,8 @@ import {
   sessionCompatibilityOptions,
   supportsAgentManagedModels,
 } from '../../agents/compatibility.ts'
+import { hostProgramCalls } from '../tools/program-call-receipts.ts'
+import type { AcpProgramCalls } from '../../contract/program-calls.ts'
 import { captureImDisconnect, imInputKey, isImInput, proveImContinuation } from './im-continuation.ts'
 import { isTemporaryDisconnect, originalSessionSetup } from './original-session-setup.ts'
 import { DispatchLedger } from '../../runtime/session/dispatch-ledger.ts'
@@ -191,7 +193,7 @@ import { forkReplayMatchesBinding, forkSourceHint, inheritedForkMessage } from '
 import { AcpClientError, AcpDisconnectedError } from '../../protocol/v1/errors.ts'
 import { AcpHostContinuity, ensureHostContinuity } from './host-continuity.ts'
 import { AcpHostSettlementError } from '../../runtime/session/mcp-lease.ts'
-import { AcpSteeringRequestError, supportsFork } from '../../protocol/v1/connection.ts'
+import { AcpSteeringRequestError, isRetryableAcpSessionLock, supportsFork } from '../../protocol/v1/connection.ts'
 import type { AcpSessionNotification } from '../../protocol/v1/types.ts'
 import { ReplySegments } from './reply-segments.ts'
 import { AcpToolCallReducer } from './tool-call-reducer.ts'
@@ -365,18 +367,7 @@ function retryableRestoreReason(error: unknown): 'disconnect' | 'auth' | 'locked
   if (isTemporaryDisconnect(error)) return 'disconnect'
   if (!(error instanceof AcpClientError)) return
   if (error.kind === 'auth_required') return 'auth'
-  const rpc = error.cause
-  if (!(rpc instanceof RequestError) || rpc.code !== -32015) return
-  const data = rpc.data
-  if (
-    typeof data === 'object' &&
-    data !== null &&
-    'cognition.ai/errorKind' in data &&
-    data['cognition.ai/errorKind'] === 'session_locked' &&
-    'cognition.ai/retryable' in data &&
-    data['cognition.ai/retryable'] === true
-  )
-    return 'locked'
+  if (isRetryableAcpSessionLock(error.cause)) return 'locked'
 }
 
 /** Only use during setup, before session/prompt. A later auth error can follow silent remote work. */
@@ -3909,6 +3900,7 @@ export class AcpProfileAdapter extends LlmAdapter {
               : `fallback:${String(activityFallbackSeq + 1)}`
           let toolCall: AcpToolCallSnapshot | undefined
           if (isToolUpdate) {
+            const program = (update as typeof update & { [hostProgramCalls]?: AcpProgramCalls })[hostProgramCalls]
             const patch: AcpToolCallPatch = {
               callId: toolId,
               ...(update.title === undefined ? {} : { title: update.title }),
@@ -3924,6 +3916,7 @@ export class AcpProfileAdapter extends LlmAdapter {
                   }),
               ...(update.rawInput === undefined ? {} : { rawInput: update.rawInput }),
               ...(update.rawOutput === undefined ? {} : { rawOutput: update.rawOutput }),
+              ...(program !== undefined || update.rawOutput !== undefined ? { hostProgramCalls: program ?? null } : {}),
               ...(update.locations === undefined ? {} : { locations: update.locations }),
               ...(update.content === undefined ? {} : { content: update.content }),
             }

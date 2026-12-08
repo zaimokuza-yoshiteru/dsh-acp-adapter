@@ -50,14 +50,16 @@ it('limits an absent-output label to one ACP context without changing native pay
   }
 })
 
-it('forwards the native viewport group action with the node disclosure hook', () => {
+it('forwards the native viewport, presentation and disclosure controls to the tool renderer', () => {
   const useDisclosure = () => ({ open: true, toggle() {} })
   const useGroupAction = () => ({ current: null })
+  const usePresentation = vi.fn()
   const node = { key: 'tool' }
   const loadImage = vi.fn(async () => 'session-authorized-image-url')
   const owner = nativeOwner({
     useDisclosure,
     useGroupAction,
+    usePresentation,
     node,
     loadImage,
     // An older caller must not reintroduce removed cross-domain callbacks.
@@ -67,6 +69,7 @@ it('forwards the native viewport group action with the node disclosure hook', ()
   } as never)
   expect(owner.useDisclosure).toBe(useDisclosure)
   expect(owner.useGroupAction).toBe(useGroupAction)
+  expect(owner.usePresentation).toBe(usePresentation)
   expect(owner.node).toBe(node)
   expect(owner.loadImage).toBe(loadImage)
   expect(owner).not.toHaveProperty('openSkill')

@@ -12,7 +12,7 @@
  */
 
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -461,8 +461,16 @@ async function main() {
   const evidence = join(tempRoot, 'result.json')
   let keep = false
   try {
-    const tgz = args.spec === undefined ? (args.tgz ?? packLocalTarball(tempRoot)) : undefined
-    if (tgz !== undefined && !existsSync(tgz)) fail(`tarball does not exist: ${tgz}`)
+    let tgz: string | undefined
+    if (args.tgz !== undefined) {
+      if (!existsSync(args.tgz)) fail(`tarball does not exist: ${args.tgz}`)
+      // pnpm includes a local file spec in its store index filename. Keep the
+      // path short and validate the same private copy that DSH will install.
+      tgz = join(tempRoot, 'adapter.tgz')
+      copyFileSync(args.tgz, tgz)
+    } else if (args.spec === undefined) {
+      tgz = packLocalTarball(tempRoot)
+    }
     const entries = tgz === undefined ? undefined : tarEntries(tgz)
     if (entries !== undefined) assertTarballEntries(entries)
     const env = {
@@ -567,7 +575,7 @@ async function main() {
         {
           packageName,
           sourceKind: args.spec === undefined ? 'tgz' : 'spec',
-          ...(tgz === undefined ? {} : { tarball: basename(tgz) }),
+          ...(tgz === undefined ? {} : { tarball: basename(args.tgz ?? tgz) }),
           ...(entries === undefined ? {} : { files: entries.length }),
           ...(update === undefined ? {} : { update }),
           boot,

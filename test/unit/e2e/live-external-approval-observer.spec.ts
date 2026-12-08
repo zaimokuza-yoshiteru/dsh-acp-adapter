@@ -1,6 +1,7 @@
+import { detachedSession } from '../../support/session.ts'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import ApprovalService, { setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -26,7 +27,7 @@ it.each(['allowed-once', 'rejected', 'cancelled'] as const)(
       await ctx.plugin(SessionProjectionRegistry)
       await ctx.plugin(ApprovalService, { policy: 'ask' })
       ctx.provide('dshHomePath', (() => root) as never)
-      const session = Session.create(SessionId('child'))
+      const session = detachedSession(SessionId('child'))
       session.append('turn/start', { turn: 1 })
       setApprovalPolicy(session, 'never')
       const agent = { id: session.id, session, ctx, status: 'running' } as Agent
