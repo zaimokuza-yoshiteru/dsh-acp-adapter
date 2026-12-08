@@ -1,6 +1,6 @@
 {
   "name": "@zaimokuza/dsh-acp-adapter",
-  "version": "0.2.3-alpha.4.1",
+  "version": "0.2.3-alpha.4.2",
   "description": "Use AI agents from the DSH session UI.",
   "icon": "./icon.svg",
   "keywords": [
@@ -95,6 +95,7 @@
     "gen:typert": "node scripts/check-toolchain.mjs && node scripts/verify-dev-dependencies.ts && node scripts/gen-typert.ts",
     "clean": "node scripts/clean.mjs",
     "build": "node scripts/check-toolchain.mjs && node scripts/verify-dev-dependencies.ts && node scripts/clean.mjs && node scripts/gen-typert.ts && tsc -p tsconfig.json && tsdown && node scripts/verify-bundle.ts",
+    "ci:published": "pnpm build && tsc --noEmit -p tsconfig.test.json && tsc -p tsconfig.tools.json && vitest run --no-file-parallelism",
     "typecheck": "node scripts/check-toolchain.mjs && node scripts/verify-dev-dependencies.ts && node scripts/gen-typert.ts && tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json && tsc -p tsconfig.tools.json",
     "test": "node scripts/check-toolchain.mjs && node scripts/verify-dev-dependencies.ts && node scripts/gen-typert.ts && vitest run",
     "verify": "node scripts/verify-bundle.ts",

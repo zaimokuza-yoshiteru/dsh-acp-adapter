@@ -162,7 +162,9 @@ function projectActivityRow(
     // the turn's process disclosure, outside those completed step groups.
     ...(row.kind === 'tool' && row.status === 'unfinished' ? { groupTree: 'process' as const } : {}),
     // A text-only turn has no expandable process. Keep these notices beside its reply.
-    ...(row.kind === 'review-decline' || historyContinuation ? { groupTree: 'turn' as const } : {}),
+    ...(row.kind === 'review-decline' || row.kind === 'review-decision' || historyContinuation
+      ? { groupTree: 'turn' as const }
+      : {}),
   } as ChatConversationViewNode
 }
 

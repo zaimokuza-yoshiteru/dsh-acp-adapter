@@ -54,3 +54,72 @@ export function devinPeerMessageOf(value: unknown): DevinPeerMessage | undefined
     .join('')
   return { kind, id, senderId, text }
 }
+
+const relayStages = ['queued', 'claimed', 'accepted'] as const
+type RelayStage = (typeof relayStages)[number]
+type RelayKind = 'assignment' | 'report' | 'unexpected'
+interface RelayObservation {
+  id?: string
+  stageCount: number
+}
+interface RegisteredTeam {
+  leadId: string
+  prompt: string
+  marker: string
+  assignment: RelayObservation
+  report: RelayObservation
+}
+
+/** Identify the native assignment and report for each direct child of this live Teams test. */
+export class DevinLiveTeamRelays {
+  readonly #teams = new Map<string, RegisteredTeam>()
+  readonly #issuedIds = new Set<string>()
+  unexpected = 0
+
+  register(memberId: string, leadId: string, prompt: string, marker: string): void {
+    if (this.#teams.has(memberId)) throw new Error('LIVE_TEAM_RELAY_MISMATCH')
+    this.#teams.set(memberId, { leadId, prompt, marker, assignment: { stageCount: 0 }, report: { stageCount: 0 } })
+  }
+
+  observe(stage: RelayStage, targetId: string, message: unknown, peer: DevinPeerMessage): RelayKind {
+    const member = this.#teams.get(peer.senderId)
+    const recipient = this.#teams.get(targetId)
+    // Native subagent adds the sender frame and may append automatic result-delivery guidance.
+    // Its public tool result exposes the activation name. Match the exact delegated prompt
+    // block and bind its issued inbox ID to the child identified by subagent/start.
+    const task = record(message) && Array.isArray(message.content) ? message.content[1] : undefined
+    let kind: RelayKind = 'unexpected'
+    let observation: RelayObservation | undefined
+    if (peer.kind === 'agent-message') {
+      if (
+        recipient?.leadId === peer.senderId &&
+        record(task) &&
+        task.type === 'text' &&
+        task.text === recipient.prompt
+      ) {
+        kind = 'assignment'
+        observation = recipient.assignment
+      } else if (member?.leadId === targetId && member.marker === peer.text) {
+        kind = 'report'
+        observation = member.report
+      }
+    }
+    if (observation !== undefined && stage === relayStages[observation.stageCount]) {
+      if (stage === 'queued' && !this.#issuedIds.has(peer.id)) {
+        this.#issuedIds.add(peer.id)
+        observation.id = peer.id
+      }
+      if (observation.id === peer.id) {
+        observation.stageCount += 1
+        return kind
+      }
+    }
+    this.unexpected += 1
+    return 'unexpected'
+  }
+
+  complete(memberId: string): boolean {
+    const team = this.#teams.get(memberId)
+    return team?.assignment.stageCount === relayStages.length && team.report.stageCount === relayStages.length
+  }
+}

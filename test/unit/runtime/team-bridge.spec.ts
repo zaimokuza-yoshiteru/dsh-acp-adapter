@@ -1,7 +1,7 @@
 import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
 import { Session as SessionStoreEntry } from '@deepseek-ai/dsh-session-store'
 import { detachedSession } from '../../support/session.ts'
-import { devinPermissionIdentity } from '../../../src/agents/devin.ts'
+import { devinPermissionIdentity, isDevinMcpRequest } from '../../../src/agents/devin.ts'
 import { qwenPermissionIdentity } from '../../../src/agents/qwen.ts'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -420,6 +420,8 @@ async function rawMcp(server: { url: string }, message: Record<string, unknown>,
   })
 }
 
+const livePermissionAgent = { id: 'live-agent' }
+
 describe('session-owned native Teams MCP bridge', () => {
   it.each(['subagent', 'send_message'] as const)(
     'keeps verified %s approval facts readable and its complete task in request details',
@@ -456,7 +458,7 @@ describe('session-owned native Teams MCP bridge', () => {
         const question = questions[0]!
         return { answers: [{ id: question.id, selected: [question.options![1]!.label] }] }
       })
-      const handler = createAcpNativePermissionHandler({ getAgent: () => ({}), userQuestions: { ask } })
+      const handler = createAcpNativePermissionHandler({ getAgent: () => livePermissionAgent, userQuestions: { ask } })
       expect(await handler({ ...request, toolCall: lease.presentTool!(request.toolCall) })).toEqual({
         outcome: { outcome: 'selected', optionId: 'session' },
       })
@@ -474,7 +476,11 @@ describe('session-owned native Teams MCP bridge', () => {
         expect(question.question).toContain('/unrecognized-argument')
         expect(question.question).not.toContain('Directory: /unrecognized-argument')
         cwd.current = '/workspace/shared'
-        const chinese = createAcpNativePermissionHandler({ getAgent: () => ({}), locale: 'zh', userQuestions: { ask } })
+        const chinese = createAcpNativePermissionHandler({
+          getAgent: () => livePermissionAgent,
+          locale: 'zh',
+          userQuestions: { ask },
+        })
         await chinese({ ...request, toolCall: lease.presentTool!(request.toolCall) })
         const returned = ask.mock.calls.at(-1)![0].questions[0]!
         expect(returned.question).toContain('共享工作目录: /workspace/shared')
@@ -513,7 +519,7 @@ describe('session-owned native Teams MCP bridge', () => {
       const ask = vi.fn(async ({ questions }: Parameters<AcpNativeUserQuestionService['ask']>[0]) => ({
         answers: [{ id: questions[0]!.id, selected: [questions[0]!.options![0]!.label] }],
       }))
-      const handler = createAcpNativePermissionHandler({ getAgent: () => ({}), userQuestions: { ask } })
+      const handler = createAcpNativePermissionHandler({ getAgent: () => livePermissionAgent, userQuestions: { ask } })
       await handler({ ...f.permission(), toolCall: f.lease.presentTool!(call) })
       const question = ask.mock.calls[0]![0].questions[0]!
       expect(question.question).toContain(original.rawInput.prompt)
@@ -2125,7 +2131,7 @@ describe('session-owned native Teams MCP bridge', () => {
   it('correlates Devin’s permission rule with its active MCP event and rechecks it on delivery', async () => {
     const { lease, permission } = await setup('devin', ['read'], false)
     lease.beginPrompt(new AbortController().signal)
-    const peer = { name: 'affogato', title: 'Devin Agent', version: '3000.14.30821' }
+    const peer = { name: 'affogato', title: 'Devin Agent', version: '3000.16.16' }
     const rule = 'mcp__dsh__read'
     const previous = {
       toolCallId: 'call1',
@@ -2137,6 +2143,14 @@ describe('session-owned native Teams MCP bridge', () => {
       },
     }
     const wire = { toolCallId: 'call1', _meta: { 'cognition.ai/permissionRule': rule } }
+    expect(isDevinMcpRequest(peer, wire)).toBe(true)
+    expect(
+      isDevinMcpRequest(peer, {
+        toolCallId: 'native-write',
+        name: 'Write',
+        _meta: { 'cognition.ai/permissionRule': 'Write(README.md)' },
+      }),
+    ).toBe(false)
     const request = { ...permission(), toolCall: { ...wire, title: previous.title } }
     const identity = devinPermissionIdentity(peer, previous, wire)
     expect(await lease.inspectPermission!(request, identity)).toMatchObject({
@@ -2161,6 +2175,7 @@ describe('session-owned native Teams MCP bridge', () => {
       expect((await lease.inspectPermission!({ ...request }, invalid)).verifiedToolName).toBeUndefined()
     }
     expect(devinPermissionIdentity({ ...peer, name: 'other' }, previous, wire)).toBeUndefined()
+    expect(devinPermissionIdentity({ ...peer, title: 'Other Agent' }, previous, wire)).toBeUndefined()
     expect((await lease.inspectPermission!(request)).verifiedToolName).toBeUndefined()
   })
 

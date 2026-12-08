@@ -12,6 +12,8 @@ import {
 import { summarizeRawInputForAudit } from '../../../src/domain/policy/events.ts'
 import { normalizeAntigravityPresentation } from '../../../src/host/tools/antigravity.ts'
 
+const livePermissionAgent = { id: 'live-agent' }
+
 const option = (optionId: string, name: string, kind: acp.PermissionOption['kind']): acp.PermissionOption => ({
   optionId,
   name,
@@ -43,7 +45,7 @@ describe('complete ACP permission choices', () => {
         }))
         const response = await createAcpNativePermissionHandler({
           userQuestions: { ask },
-          getAgent: () => ({}),
+          getAgent: () => livePermissionAgent,
           locale,
           nativeQuestionProfile: 'antigravity',
           audit: {
@@ -99,7 +101,7 @@ describe('complete ACP permission choices', () => {
       const ask = vi.fn<AcpNativeUserQuestionService['ask']>(async () => ({ answers: [] }))
       await createAcpNativePermissionHandler({
         userQuestions: { ask },
-        getAgent: () => ({}),
+        getAgent: () => livePermissionAgent,
         locale,
         nativeQuestionProfile: 'antigravity',
       })({
@@ -124,7 +126,7 @@ describe('complete ACP permission choices', () => {
       const ask = vi.fn<AcpNativeUserQuestionService['ask']>(async () => ({ answers: [] }))
       await createAcpNativePermissionHandler({
         userQuestions: { ask },
-        getAgent: () => ({}),
+        getAgent: () => livePermissionAgent,
         nativeQuestionProfile: 'antigravity',
       })({
         ...request([option('once', 'Allow once', 'allow_once')]),
@@ -148,7 +150,7 @@ describe('complete ACP permission choices', () => {
     const ask = vi.fn<AcpNativeUserQuestionService['ask']>(async () => ({ answers: [] }))
     await createAcpNativePermissionHandler({
       userQuestions: { ask },
-      getAgent: () => ({}),
+      getAgent: () => livePermissionAgent,
       nativeQuestionProfile: 'antigravity',
     })({
       ...request([option('once', 'Allow once', 'allow_once')]),
@@ -174,7 +176,7 @@ describe('complete ACP permission choices', () => {
       const ask = vi.fn<AcpNativeUserQuestionService['ask']>(async () => ({ answers: [] }))
       await createAcpNativePermissionHandler({
         userQuestions: { ask },
-        getAgent: () => ({}),
+        getAgent: () => livePermissionAgent,
         ...(scope === 'non-execute' ? { nativeQuestionProfile: 'antigravity' as const } : {}),
       })({
         ...request([option('once', 'Allow once', 'allow_once')]),
@@ -199,7 +201,7 @@ describe('complete ACP permission choices', () => {
       unknown_scope: { network: ['internal.example'] },
     }
     const ask = vi.fn<AcpNativeUserQuestionService['ask']>(async () => ({ answers: [] }))
-    await createAcpNativePermissionHandler({ getAgent: () => ({}), userQuestions: { ask } })({
+    await createAcpNativePermissionHandler({ getAgent: () => livePermissionAgent, userQuestions: { ask } })({
       ...request([
         option('once', 'Allow Once', 'allow_once'),
         option('always', 'Always Allow', 'allow_always'),
@@ -222,7 +224,11 @@ describe('complete ACP permission choices', () => {
     const rejectName = 'Continue without granting access'
     const approval = { request: vi.fn<AcpNativeApprovalService['request']>(async () => 'allowed-once') }
     const ask = vi.fn<AcpNativeUserQuestionService['ask']>()
-    const handler = createAcpNativePermissionHandler({ approval, userQuestions: { ask }, getAgent: () => ({}) })
+    const handler = createAcpNativePermissionHandler({
+      approval,
+      userQuestions: { ask },
+      getAgent: () => livePermissionAgent,
+    })
     expect(
       await handler(
         request([
@@ -307,7 +313,11 @@ describe('complete ACP permission choices', () => {
     const ask = vi.fn<AcpNativeUserQuestionService['ask']>(async ({ questions }) => {
       return { answers: [{ id: questions[0]!.id, selected: [second] }] }
     })
-    const handler = createAcpNativePermissionHandler({ approval, userQuestions: { ask }, getAgent: () => ({}) })
+    const handler = createAcpNativePermissionHandler({
+      approval,
+      userQuestions: { ask },
+      getAgent: () => livePermissionAgent,
+    })
     await expect(
       handler({
         ...request([option('turn', first, 'allow_once'), option('persistent', second, 'allow_always')]),
@@ -342,7 +352,11 @@ describe('complete ACP permission choices', () => {
     const ask = vi.fn<AcpNativeUserQuestionService['ask']>(async ({ questions }) => ({
       answers: [{ id: questions[0]!.id, selected: [questions[0]!.options![0]!.label] }],
     }))
-    const handler = createAcpNativePermissionHandler({ approval, userQuestions: { ask }, getAgent: () => ({}) })
+    const handler = createAcpNativePermissionHandler({
+      approval,
+      userQuestions: { ask },
+      getAgent: () => livePermissionAgent,
+    })
     const options = [option('once', 'Allow once', 'allow_once')]
     if (surface === 'native-question') options.push(option('session', 'Allow for this session', 'allow_always'))
     await expect(
@@ -372,7 +386,11 @@ describe('complete ACP permission choices', () => {
     const command = `printf 'Authorization: Bearer exact-value'\nprintf '${'x'.repeat(220)}'\u001b[31m`
     const title = `Run ${'the explicitly named operation '.repeat(10)}`
     const ask = vi.fn<AcpNativeUserQuestionService['ask']>(async () => ({ answers: [] }))
-    const handler = createAcpNativePermissionHandler({ userQuestions: { ask }, locale: 'zh', getAgent: () => ({}) })
+    const handler = createAcpNativePermissionHandler({
+      userQuestions: { ask },
+      locale: 'zh',
+      getAgent: () => livePermissionAgent,
+    })
     await handler({
       ...request([option('once', 'Allow once', 'allow_once')]),
       toolCall: {
@@ -395,12 +413,12 @@ describe('complete ACP permission choices', () => {
   })
 
   it.each([
-    { kind: 'execute' as const, input: { argv: ['sh', '-c', 'cat /private/input'] } },
+    { kind: 'execute' as const, input: { argv: ['sh', 7] } },
     { kind: 'other' as const, input: { permissions: { network: { domains: ['example.test'] } } } },
     { kind: 'other' as const, input: ['scope-a', { scope: 'scope-b' }] },
   ])('does not hide an unrecognized $kind input behind raw details', async ({ kind, input }) => {
     const ask = vi.fn<AcpNativeUserQuestionService['ask']>(async () => ({ answers: [] }))
-    await createAcpNativePermissionHandler({ userQuestions: { ask }, getAgent: () => ({}) })({
+    await createAcpNativePermissionHandler({ userQuestions: { ask }, getAgent: () => livePermissionAgent })({
       ...request([option('once', 'Allow once', 'allow_once')]),
       toolCall: { toolCallId: 'unknown-input', kind, rawInput: input },
     })
@@ -419,7 +437,7 @@ describe('complete ACP permission choices', () => {
         permissions: { network: true },
       }
       const ask = vi.fn<AcpNativeUserQuestionService['ask']>(async () => ({ answers: [] }))
-      await createAcpNativePermissionHandler({ userQuestions: { ask }, getAgent: () => ({}), locale })({
+      await createAcpNativePermissionHandler({ userQuestions: { ask }, getAgent: () => livePermissionAgent, locale })({
         ...request([option('once', 'Allow once', 'allow_once')]),
         toolCall: { toolCallId: 'file-facts', title: 'write', kind: 'other', rawInput: input },
       })
@@ -455,7 +473,7 @@ describe('complete ACP permission choices', () => {
       await createAcpNativePermissionHandler({
         permissionProfile,
         locale,
-        getAgent: () => ({}),
+        getAgent: () => livePermissionAgent,
         userQuestions: { ask },
         audit: { append },
       })({
@@ -485,28 +503,30 @@ describe('complete ACP permission choices', () => {
       const ask = vi.fn<AcpNativeUserQuestionService['ask']>(async ({ questions: [question] }) => ({
         answers: [{ id: question!.id, selected: ['Reject'] }],
       }))
-      const response = await createAcpNativePermissionHandler({ userQuestions: { ask }, getAgent: () => ({}), locale })(
-        {
-          ...request([
-            option('one', 'Allow', 'allow_once'),
-            option('many', 'Always', 'allow_always'),
-            option('no', 'Reject', 'reject_once'),
-          ]),
-          toolCall: {
-            toolCallId: 'long-file',
-            kind: 'edit',
-            name,
-            ...(name === 'edit' ? { title: 'Update the reviewer’s draft' } : {}),
-            rawInput: {
-              [pathKey]: path,
-              [bodyKey]: body,
-              ...(name === 'edit' ? { old_string: 'old text' } : {}),
-              overwrite: name !== 'edit',
-            },
-            locations: [{ path: '/workspace/second', line: 5 }],
+      const response = await createAcpNativePermissionHandler({
+        userQuestions: { ask },
+        getAgent: () => livePermissionAgent,
+        locale,
+      })({
+        ...request([
+          option('one', 'Allow', 'allow_once'),
+          option('many', 'Always', 'allow_always'),
+          option('no', 'Reject', 'reject_once'),
+        ]),
+        toolCall: {
+          toolCallId: 'long-file',
+          kind: 'edit',
+          name,
+          ...(name === 'edit' ? { title: 'Update the reviewer’s draft' } : {}),
+          rawInput: {
+            [pathKey]: path,
+            [bodyKey]: body,
+            ...(name === 'edit' ? { old_string: 'old text' } : {}),
+            overwrite: name !== 'edit',
           },
+          locations: [{ path: '/workspace/second', line: 5 }],
         },
-      )
+      })
       const card = ask.mock.calls[0]![0].questions[0]!
       expect(response.outcome).toEqual({ outcome: 'selected', optionId: 'no' })
       expect(card.question).toContain(path)
@@ -542,7 +562,7 @@ describe('complete ACP permission choices', () => {
       '+last',
       '*** End Patch',
     ].join('\n')
-    const handler = createAcpNativePermissionHandler({ userQuestions: { ask }, getAgent: () => ({}) })
+    const handler = createAcpNativePermissionHandler({ userQuestions: { ask }, getAgent: () => livePermissionAgent })
     const requestPatch = (patch: string) =>
       handler({
         ...request([option('one', 'Allow', 'allow_once')]),
@@ -559,7 +579,7 @@ describe('complete ACP permission choices', () => {
 
   it('preserves null input without fabricating a location or a line number', async () => {
     const ask = vi.fn<AcpNativeUserQuestionService['ask']>(async () => ({ answers: [] }))
-    const handler = createAcpNativePermissionHandler({ userQuestions: { ask }, getAgent: () => ({}) })
+    const handler = createAcpNativePermissionHandler({ userQuestions: { ask }, getAgent: () => livePermissionAgent })
     for (const locations of [null, [{ path: '/workspace/file', line: null }]]) {
       await handler({
         ...request([option('once', 'Allow once', 'allow_once')]),
@@ -585,7 +605,7 @@ describe('complete ACP permission choices', () => {
       const handler = createAcpNativePermissionHandler({
         approval,
         userQuestions: { ask },
-        getAgent: () => ({}),
+        getAgent: () => livePermissionAgent,
         locale,
         onUnavailable,
         audit: { append: async (record) => void audit.push(record) },
@@ -613,7 +633,7 @@ describe('complete ACP permission choices', () => {
     const approveDelegatedOnce = vi.fn(async () => true)
     const onUnavailable = vi.fn()
     const handler = createAcpNativeElicitationHandler({
-      getAgent: () => ({}),
+      getAgent: () => livePermissionAgent,
       hostToolName: 'bash',
       approveDelegatedOnce,
       onUnavailable,
@@ -653,7 +673,7 @@ describe('complete ACP permission choices', () => {
         controller.abort()
         throw Object.assign(new Error('owned child'), { code: 'DELEGATED_CALLER' })
       })
-      const common = { getAgent: () => ({}), userQuestions: { ask }, onUnavailable }
+      const common = { getAgent: () => livePermissionAgent, userQuestions: { ask }, onUnavailable }
       if (kind === 'permission') {
         const audit: AcpPermissionAuditRecord[] = []
         const handler = createAcpNativePermissionHandler({
@@ -693,7 +713,7 @@ describe('complete ACP permission choices', () => {
       })
       const log = vi.fn()
       const common = {
-        getAgent: () => ({}),
+        getAgent: () => livePermissionAgent,
         onUnavailable,
         log,
         userQuestions: {

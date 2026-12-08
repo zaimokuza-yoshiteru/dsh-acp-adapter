@@ -1,14 +1,3 @@
-/* ACP settings panel stylesheet。
- *
- * Compiled by the bundle's dsh-css-modules-inline plugin (lightningcss,
- * hashed locals) and injected as one `<style data-plugin="@zaimokuza/dsh-acp-adapter">`
- * tag at factory execution — the reference preset's virtual-module mechanism;
- * the loader removes plugin-owned tags on unload. Every color resolves
- * through a `--dsw-alias-*` token (ModelsSection.module.css vocabulary);
- * `--ds-font-family-code` is the theme-owned code-font scale (ui-theme
- * base.css, same token upstream markdown code uses). No literal colors.
- */
-
 .section {
   display: flex;
   flex-direction: column;
@@ -46,6 +35,9 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  min-width: 0;
+  font: var(--dsw-font-xs-13);
+  overflow-wrap: anywhere;
 }
 .reviewModelValue {
   min-width: 0;
@@ -88,7 +80,7 @@
 }
 .addMenu {
   flex: 1 1 0;
-  min-width: 180px;
+  min-width: min(180px, 100%);
 }
 .catalogEntry {
   display: flex;
@@ -254,24 +246,29 @@
 }
 .quotaWindows progress {
   display: block;
-  appearance: none;
   width: 100%;
-  height: 5px;
   margin: 4px 0 2px;
-  border: 0;
-  border-radius: var(--dsw-radius-sm);
-  overflow: hidden;
-  background: var(--dsw-alias-interactive-bg-active);
-  color: var(--dsw-alias-state-business-primary);
 }
-.quotaWindows progress::-webkit-progress-bar {
-  background: var(--dsw-alias-interactive-bg-active);
-}
-.quotaWindows progress::-webkit-progress-value {
-  background: currentColor;
-}
-.quotaWindows progress::-moz-progress-bar {
-  background: currentColor;
+/* Native progress paints its track and fill in the user’s high-contrast palette. */
+@media not (forced-colors: active) {
+  .quotaWindows progress {
+    appearance: none;
+    height: 5px;
+    border: 0;
+    border-radius: var(--dsw-radius-sm);
+    overflow: hidden;
+    background: var(--dsw-alias-interactive-bg-active);
+    color: var(--dsw-alias-state-business-primary);
+  }
+  .quotaWindows progress::-webkit-progress-bar {
+    background: var(--dsw-alias-interactive-bg-active);
+  }
+  .quotaWindows progress::-webkit-progress-value {
+    background: currentColor;
+  }
+  .quotaWindows progress::-moz-progress-bar {
+    background: currentColor;
+  }
 }
 .rowIdentity {
   display: inline-flex;
@@ -427,7 +424,8 @@
 }
 @media (pointer: coarse) {
   .input input,
-  .textarea {
+  .textarea,
+  .preferenceDetails select {
     font-size: 16px;
   }
 }
@@ -459,4 +457,13 @@
   font-size: 12px;
   line-height: 18px;
   color: var(--dsw-alias-state-error-primary);
+}
+
+/* Forced colors suppress box shadows, including the usual keyboard focus ring. */
+@media (forced-colors: active) {
+  .addButton:focus-visible,
+  .approvalButton:focus-visible,
+  .advancedToggle:focus-visible {
+    outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  }
 }

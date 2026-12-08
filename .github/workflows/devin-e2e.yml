@@ -31,7 +31,7 @@ jobs:
   real-devin:
     if: github.event_name == 'workflow_dispatch' && inputs.allow_model_usage == true && github.repository == 'zaimokuza-yoshiteru/dsh-acp-adapter'
     environment: devin-e2e
-    timeout-minutes: 20
+    timeout-minutes: ${{ matrix.os == 'windows-2022' && 30 || 20 }}
     strategy:
       fail-fast: false
       matrix:
@@ -68,6 +68,7 @@ jobs:
           DEVIN_LIVE_TRACE_DIR: ${{ runner.temp }}/devin-live-diagnostics
         run: node scripts/check-devin-live.ts "$DEVIN_TEST_EXE"
       - name: Authenticated native DSH Teams (ordinary Windows user)
+        timeout-minutes: 15
         if: runner.os == 'Windows'
         env:
           WINDSURF_API_KEY: ${{ secrets.DEVIN_CLI_TOKEN }}

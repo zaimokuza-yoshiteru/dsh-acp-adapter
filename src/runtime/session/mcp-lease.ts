@@ -3,7 +3,7 @@ import type * as acp from '@agentclientprotocol/sdk'
 import type { AcpPermissionCheck } from '../../domain/policy/permission-check.ts'
 import type { AcpHostToolControlOutcome } from '../../contract/tool-control-outcome.ts'
 
-interface PermissionInspection extends AcpPermissionCheck {
+export interface PermissionInspection extends AcpPermissionCheck {
   /** Only a live definition with matching structured MCP identity qualifies. */
   readonly verifiedToolName?: string
   readonly response?: acp.RequestPermissionResponse

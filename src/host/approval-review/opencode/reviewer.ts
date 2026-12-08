@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import {
   ApprovalReviewError,
   supportsLocalApprovalReview,
@@ -12,8 +13,15 @@ import { stopSubprocess } from '../../../runtime/process/cleanup.ts'
 import type { SubprocessSeam } from '../../../runtime/process/subprocess.ts'
 import type { ApprovalReviewBackend, ApprovalReviewRequest } from '../backend.ts'
 import { MAX_REVIEW_OUTPUT_BYTES, readReviewDecision, reviewPrompt } from '../decision.ts'
+import { reviewDeadline } from '../deadline.ts'
 import { privateReviewSubprocess } from '../subprocess.ts'
-import { localReviewApi, readServerEndpoint } from './review-api.ts'
+import {
+  localReviewApi,
+  readServerEndpoint,
+  textGenerationPath,
+  textGenerationResult,
+  verifyTextGenerationApi,
+} from './review-api.ts'
 import { verifyOpenCodeReviewBase, verifyOpenCodeReviewModel } from './review-config.ts'
 
 function isBundledPlugin(value: unknown): boolean {
@@ -48,19 +56,21 @@ export class OpenCodeReviewer implements ApprovalReviewBackend {
       !isOpenCodeReviewModel(model)
     )
       throw new ApprovalReviewError('review-unavailable')
-    const deadline = AbortSignal.any([signal, this.lifetime.signal, AbortSignal.timeout(20_000)])
-    deadline.throwIfAborted()
+    signal.throwIfAborted()
+    this.lifetime.signal.throwIfAborted()
     const prompt = reviewPrompt(task, toolCall, locale)
-    const work = this.run(profile, model, prompt, deadline, beforeInference)
+    const deadline = reviewDeadline(signal, this.lifetime.signal, 20_000)
+    const work = this.run(profile, model, prompt, deadline.signal, () => deadline.beforeInference(beforeInference))
     this.active.add(work)
     try {
       const decision = await work
-      deadline.throwIfAborted()
+      deadline.signal.throwIfAborted()
       return decision
     } catch (error) {
-      deadline.throwIfAborted()
+      deadline.signal.throwIfAborted()
       throw error instanceof ApprovalReviewError ? error : new ApprovalReviewError('review-unavailable')
     } finally {
+      deadline.close()
       this.active.delete(work)
     }
   }
@@ -98,20 +108,29 @@ export class OpenCodeReviewer implements ApprovalReviewBackend {
         const url = await readServerEndpoint(handle.stdout, signal)
         const api = localReviewApi(url, password, signal)
         const info = await api('/api/info')
-        if (info.version !== '2.3.2' || !Array.isArray(info.urls) || !info.urls.includes(url))
-          throw new ApprovalReviewError('unverified-reviewer')
+        if (!Array.isArray(info.urls) || !info.urls.includes(url)) throw new ApprovalReviewError('unverified-reviewer')
+        verifyTextGenerationApi(await api('/openapi.json', undefined, 4 * 1024 * 1024))
         // Generate binds to global.config, not the process cwd or the business ACP session's directory.
         const base = await realpath(location)
         const scope = `?location%5Bdirectory%5D=${encodeURIComponent(base)}`
         const slash = model.indexOf('/')
         const selected = { providerID: model.slice(0, slash), id: model.slice(slash + 1) }
-        // Unlike plugin.list, model.list awaits activation. Check the resolved transport before submitting the prompt.
-        const models = await api('/api/model' + scope, undefined, 4 * 1024 * 1024)
-        if ((models.location as { directory?: unknown } | null)?.directory !== base || !Array.isArray(models.data))
-          throw new ApprovalReviewError('unverified-reviewer')
-        const matches = models.data.filter((m) => m?.providerID === selected.providerID && m?.id === selected.id)
-        if (matches.length !== 1) throw new ApprovalReviewError('model-unavailable')
-        verifyOpenCodeReviewModel(matches[0])
+        // A cold server can publish a partial catalog while its providers activate.
+        // Retry only the read; no approval data is sent until one exact model has a verified transport.
+        const backoff = [100, 250, 500, 1000]
+        for (let attempt = 0; ; attempt++) {
+          const models = await api('/api/model' + scope, undefined, 4 * 1024 * 1024)
+          if ((models.location as { directory?: unknown } | null)?.directory !== base || !Array.isArray(models.data))
+            throw new ApprovalReviewError('unverified-reviewer')
+          const matches = models.data.filter((m) => m?.providerID === selected.providerID && m?.id === selected.id)
+          if (matches.length === 1) {
+            verifyOpenCodeReviewModel(matches[0])
+            break
+          }
+          const wait = backoff[attempt]
+          if (matches.length || wait === undefined) throw new ApprovalReviewError('model-unavailable')
+          await delay(wait, undefined, { signal })
+        }
         const emptyInventory = async () => {
           for (const path of ['/api/plugin', '/api/mcp']) {
             const list = await api(path + scope)
@@ -128,18 +147,18 @@ export class OpenCodeReviewer implements ApprovalReviewBackend {
         await emptyInventory()
         await beforeInference?.()
         signal.throwIfAborted()
-        const output = await api('/api/experimental/generate/text', {
+        const output = await api(textGenerationPath, {
           model: selected,
           prompt,
         })
-        const decision = (output.data as { text?: unknown } | null)?.text
-        if (typeof decision !== 'string' || Buffer.byteLength(decision) > MAX_REVIEW_OUTPUT_BYTES)
+        const result = textGenerationResult.safeParse(output)
+        if (!result.success || Buffer.byteLength(result.data.data.text) > MAX_REVIEW_OUTPUT_BYTES)
           throw new ApprovalReviewError('invalid-response')
         await emptyInventory()
         signal.throwIfAborted()
         await verifyOpenCodeReviewBase(profile.env)
         signal.throwIfAborted()
-        return readReviewDecision(decision)
+        return readReviewDecision(result.data.data.text)
       } finally {
         if (!(await stopSubprocess(handle, { eofGraceMs: 300, exitWaitMs: 2000, warn: this.warn })))
           throw new ApprovalReviewError('unverified-reviewer')

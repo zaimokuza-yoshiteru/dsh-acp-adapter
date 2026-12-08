@@ -1,14 +1,14 @@
 /** Prepare native Agent process arguments and environment; MCP is negotiated after initialize. */
 /// <reference types="node" />
 import type { AcpAgentId, AcpStubAgentConfig } from '../../contract/agent-config.ts'
+import { LlmError } from '@deepseek-ai/dsh-llm'
 import { acpLaunchEnvironment } from '../../domain/session/launch-fingerprint.ts'
 import { buildAcpSpawnPlan } from '../../domain/policy/sandbox.ts'
 import type { AcpRuntimeLaunch } from '../../runtime/session/session-runtime.ts'
 import { prepareAgyPreToolUseLaunch } from '../../runtime/process/agy-pre-tool-use.ts'
 import { prepareOpenCodeProjectPermissions } from '../../runtime/process/opencode-project-permissions.ts'
 import { isAbsolute } from 'node:path'
-import { openCodeProjectToolsVersion } from '../../contract/opencode-project-tools.ts'
-import { queryExecutableVersion } from '../../runtime/process/executable-version.ts'
+import { probeOpenCodeProjectPermissions } from './opencode-project-probe.ts'
 import type { SubprocessSeam } from '../../runtime/process/subprocess.ts'
 
 /** Python falls back to OS proxy settings only when no environment proxy wins. */
@@ -69,9 +69,15 @@ export async function prepareAgentLaunch(
   })
   if (hook !== undefined) {
     const launch = await prepareAgyPreToolUseLaunch({ ...hook, argv: plan.argv, env: plan.env })
+    if (launch === undefined)
+      throw LlmError.fromFailure({
+        code: 'ACP_CONFIG_UNSUPPORTED',
+        message:
+          'This session requires the Antigravity pre-tool policy. Its hook could not be verified for this executable. Restore a verified executable and retry.',
+      })
     // Only the verified CLI receives the private hook endpoint. Host terminals
     // and filesystem handlers still inherit the profile's original environment.
-    if (launch !== undefined) return { argv: plan.argv, env: plan.env, spawnPlan: launch, close: launch.close }
+    return { argv: plan.argv, env: plan.env, spawnPlan: launch, close: launch.close }
   }
   if (openCodeProject) {
     const { directory, subprocess, signal } = openCodeProject
@@ -79,14 +85,20 @@ export async function prepareAgentLaunch(
     // executable even on a cold reconnect with no model-catalog snapshot.
     const exe = await subprocess.resolveExecutable(config.command, plan.env, signal).catch(() => undefined)
     if (exe && isAbsolute(exe)) {
-      const version = await queryExecutableVersion(subprocess, exe, plan.env, signal)
-      if (version === `opencode v${openCodeProjectToolsVersion}`) {
-        const permissions = await prepareOpenCodeProjectPermissions({ env: plan.env, directory })
+      // Probe only explicitly selected project grants; failed or unavailable checks keep native permissions.
+      const proof = await probeOpenCodeProjectPermissions(subprocess, exe, signal, directory).catch(() => undefined)
+      signal.throwIfAborted()
+      if (proof) {
+        const permissions = await prepareOpenCodeProjectPermissions({
+          env: plan.env,
+          directory,
+          executableIdentity: proof.identity,
+        })
         if (permissions)
           return {
             argv: plan.argv,
             env: plan.env,
-            spawnPlan: { ...plan, argv: [exe, ...config.args], env: permissions.env },
+            spawnPlan: { ...plan, argv: [proof.binary, ...config.args], env: permissions.env },
             openCodeProjectPermissions: permissions,
             close: () => permissions.close(),
           }

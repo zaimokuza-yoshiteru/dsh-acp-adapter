@@ -1,3 +1,5 @@
+import { reviewOperationDetail, safeReviewExplanation } from '../../contract/review-operation-detail.ts'
+import { reviewOperation } from '../../contract/review-history.ts'
 import { randomUUID } from 'node:crypto'
 import { devinChangesPermissionMode } from '../../contract/devin-review.ts'
 import type { RequestPermissionRequest, ToolCallUpdate } from '@agentclientprotocol/sdk'
@@ -68,7 +70,11 @@ export async function reviewPermissionRisk(
   if (highRiskAction === 'deny' && !reject) return { kind: 'human', reason: (copy) => copy.reviewNoRejectOnce }
   const auditUnavailable: Outcome = { kind: 'human', reason: (copy) => copy.reviewAuditUnavailable }
   if (!append) return auditUnavailable
+  const operation = reviewOperation(toolCall.kind)
+  const detail = reviewOperationDetail(toolCall)
   const attempt = {
+    ...(operation && { operation }),
+    ...(detail && { detail }),
     requestId,
     attemptId: randomUUID(),
     agentSessionId: params.sessionId,
@@ -92,9 +98,9 @@ export async function reviewPermissionRisk(
   if (current()) {
     try {
       const review = await reviewer.review(toolCall, signal)
-      const reason = typeof review?.reason === 'string' ? reviewText(review.reason) : ''
+      const reason = safeReviewExplanation(review?.reason)
       const taskScope = review?.authorization
-      const alternative = typeof review?.alternative === 'string' ? reviewText(review.alternative) : undefined
+      const alternative = safeReviewExplanation(review?.alternative)
       result =
         reason &&
         (taskScope === 'within_scope' || taskScope === 'conflicts' || taskScope === 'unclear') &&

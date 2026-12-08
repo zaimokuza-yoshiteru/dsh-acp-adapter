@@ -1,7 +1,6 @@
 import type * as acp from '@agentclientprotocol/sdk'
 import { isDeepStrictEqual } from 'node:util'
 import { ACP_CONFIG_IDENTIFIER_MAX } from '../contract/config-options.ts'
-import { openCodeProjectToolsVersion } from '../contract/opencode-project-tools.ts'
 
 interface OpenCodeDeclaredModel {
   readonly context?: number
@@ -10,10 +9,6 @@ interface OpenCodeDeclaredModel {
 
 export function isOpenCodePeer(agentName: string | undefined): boolean {
   return agentName === 'OpenCode'
-}
-
-export function isOpenCodeProjectToolsPeer(info: acp.Implementation | null | undefined): boolean {
-  return isOpenCodePeer(info?.name) && info?.version === openCodeProjectToolsVersion
 }
 
 /** A member can mark the request envelope or any update of the same tool call. */

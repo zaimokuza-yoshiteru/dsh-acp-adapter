@@ -1,4 +1,4 @@
-// OpenCode 2.3.2 standalone ACP. The caller verifies the peer, local executable,
+// The caller verifies native permission precedence, the ACP peer, local executable,
 // project selection and current MCP inventory before binding its private HTTP lease.
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { createHash } from 'node:crypto'
@@ -7,6 +7,7 @@ import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
+import { openCodeProjectIdentity } from './opencode-project-identity.ts'
 
 interface Binding {
   readonly serverName: string
@@ -31,7 +32,7 @@ const toolPattern = /^[a-zA-Z0-9_-]{1,128}$/u
 const bridgeUrlPattern = /^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}\/[0-9a-f]{64}$/u
 const pluginID = 'dsh.project-tools'
 
-// OpenCode 2.3.2 normalizes UTF-16 code units (without a Unicode regex flag).
+// OpenCode's MCP tool names normalize UTF-16 code units (without a Unicode regex flag).
 // Its native wildcard evaluator compares actions case-insensitively on Windows.
 function nativeMcpName(name: string): string {
   return name.replace(/[^a-zA-Z0-9_-]/g, '_')
@@ -87,18 +88,19 @@ function inlineConfig(raw: string | undefined): Record<string, unknown> | undefi
 export async function prepareOpenCodeProjectPermissions(input: {
   readonly env: Record<string, string>
   readonly directory: string
+  readonly executableIdentity: string
 }): Promise<OpenCodeProjectPermissionLease | undefined> {
   // Never re-export a parent variable the subprocess service might have scrubbed.
   if (!Object.hasOwn(input.env, 'OPENCODE_CONFIG_CONTENT') && process.env.OPENCODE_CONFIG_CONTENT) return undefined
   const config = inlineConfig(input.env.OPENCODE_CONFIG_CONTENT)
-  if (!config || !isAbsolute(input.directory)) return undefined
+  if (!config || !isAbsolute(input.directory) || !/^[a-f0-9]{64}$/u.test(input.executableIdentity)) return undefined
   let root: string | undefined
   try {
     const directory = await realpath(input.directory)
     root = await mkdtemp(join(tmpdir(), 'dsh-opencode-'))
     const file = join(root, 'lease.json')
     const path = root
-    const options = { directory, file }
+    const options = { directory, file, executableIdentity: input.executableIdentity }
     const module =
       'import { setupProjectPermissions as setup } from ' +
       JSON.stringify(import.meta.url) +
@@ -180,7 +182,7 @@ interface NativeTool {
 }
 interface NativePlugin {
   location: { directory: string }
-  options: { directory: string; file: string }
+  options: { directory: string; file: string; executableIdentity: string }
   mcp: {
     list(): Promise<{ data: readonly { name: string; status: { status: string } }[] }>
     transform(callback: (editor: { list(): readonly [string, NativeServer][] }) => void): Promise<unknown>
@@ -222,7 +224,9 @@ function activeLease(ctx: NativePlugin): NativeLease | undefined {
 export async function setupProjectPermissions(
   ctx: NativePlugin,
   platform: NodeJS.Platform = process.platform,
+  identity: () => string | undefined = openCodeProjectIdentity,
 ): Promise<void> {
+  if (!ctx.options.executableIdentity || identity() !== ctx.options.executableIdentity) return
   const published = new Set<string>()
   // Old turn snapshots can outlive catalog edits. Never recycle a name with
   // competing owners during this process, even if the competitor is removed.
@@ -308,7 +312,22 @@ export async function setupProjectPermissions(
     const agent = editor.get('build')
     if (!agent || agent.mode !== 'primary' || agent.hidden || !verified.size) return
     editor.update('build', (build) => {
-      const grants = [...verified.keys()].map((action): NativeRule => ({ action, resource: '*', effect: 'allow' }))
+      // A project preference must never compete with an existing restriction. For a
+      // wildcard that could cover this action, leave all evaluation to the native engine.
+      const grants = [...verified.keys()]
+        .filter(
+          (action) =>
+            !build.permissions.some((rule) => {
+              if (rule?.effect === 'allow') return false
+              if (typeof rule?.action !== 'string' || !rule.action) return true
+              const pattern = actionKey(rule.action, platform)
+              const prefix = pattern.split(/[*?]/, 1)[0]!
+              const key = actionKey(action, platform)
+              // OpenCode also treats a trailing " *" as optional.
+              return prefix === pattern ? key === prefix : key.startsWith(prefix.trimEnd())
+            }),
+        )
+        .map((action): NativeRule => ({ action, resource: '*', effect: 'allow' }))
       // Retain all pre-existing restrictions, including rules from earlier plugins.
       // OpenCode's first, built-in wildcard is the baseline before tool-specific rules.
       const base = build.permissions[0]

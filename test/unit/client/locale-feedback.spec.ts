@@ -261,9 +261,14 @@ it.each(['save', 'delete'] as const)(
         (node) => text(node) === en.remove && typeof node.props.onClick === 'function',
       )!
       ;(remove.props.onClick as () => void)()
-      const confirm = elements(current())
-        .filter((node) => text(node) === en.remove && typeof node.props.onClick === 'function')
-        .at(-1)!
+      const confirmation = elements(current())
+      expect(
+        confirmation.find((node) => text(node) === en.remove && typeof node.props.onClick === 'function')?.props
+          .disabled,
+      ).toBe(true)
+      const confirm = confirmation.find(
+        (node) => text(node) === en.confirmRemoveAgent && typeof node.props.onClick === 'function',
+      )!
       ;(confirm.props.onClick as () => void)()
     } else {
       const edited = { ...agent.props, editing: true }

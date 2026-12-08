@@ -10,7 +10,7 @@ import { openAcpPluginDetail } from './plugin-panel.helpers.ts'
 import { launchAdapterWorld, root } from './scaffold.ts'
 
 it.skipIf(!supportsLocalApprovalReview(process.platform))(
-  'shows incompatible CLI versions and persists the one-time rejection preference after a compatible upgrade',
+  'offers review after the same CLI reports an eligible model and persists its high-risk preference',
   async () => {
     const host = await launchAdapterWorld()
     let browser: TestBrowser | undefined
@@ -38,6 +38,7 @@ it.skipIf(!supportsLocalApprovalReview(process.platform))(
             env: {
               HOME: host.workspaceCwd,
               MOCK_AGENT_NAME: 'OpenCode',
+              MOCK_AGENT_VERSION: '2.99.0',
               MOCK_SCENARIO: 'regression',
             },
           },
@@ -57,9 +58,7 @@ it.skipIf(!supportsLocalApprovalReview(process.platform))(
       const card = english.locator('[data-dsh-acp-agent="local"]')
       await card.getByRole('button', { name: 'Re-check', exact: true }).click()
       await card.getByText('Check passed', { exact: true }).waitFor()
-      const message = (locale: typeof en) =>
-        locale.reviewVersionUnsupported.replace('{name}', name).replace('{version}', '1.0.0')
-      const notice = englishRegion.getByText(message(en), { exact: true })
+      const notice = englishRegion.getByText(en.reviewNoModels, { exact: true })
       expect(await toggle.isDisabled()).toBe(true)
       await notice.waitFor()
       expect(await englishRegion.getByRole('button', { name: en.reviewModel }).count()).toBe(0)
@@ -71,7 +70,7 @@ it.skipIf(!supportsLocalApprovalReview(process.platform))(
       await page.reload()
       const chinese = await openAcpPluginDetail(page, 'zh')
       const chineseRegion = chinese.getByRole('region', { name: zh.aiApproval, exact: true })
-      const chineseNotice = chineseRegion.getByText(message(zh), { exact: true })
+      const chineseNotice = chineseRegion.getByText(zh.reviewNoModels, { exact: true })
       await chineseNotice.waitFor()
       await chineseNotice.scrollIntoViewIfNeeded()
       expect(await chineseRegion.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
@@ -81,7 +80,6 @@ it.skipIf(!supportsLocalApprovalReview(process.platform))(
 
       // Only the catalog and settings are exercised. No request is sent to this protocol fixture for review.
       await host.ctx.settings.mutate('dsh-acp-adapter', [
-        { op: 'set', path: ['agents', 'local', 'env', 'MOCK_AGENT_VERSION'], value: '2.3.2' },
         {
           op: 'set',
           path: ['agents', 'local', 'env', 'MOCK_MODEL_OPTIONS'],
@@ -91,7 +89,6 @@ it.skipIf(!supportsLocalApprovalReview(process.platform))(
       const chineseCard = chinese.locator('[data-dsh-acp-agent="local"]')
       await chineseCard.getByRole('button', { name: zh.refresh, exact: true }).click()
       const enabled = chineseRegion.getByRole('switch', { name: zh.aiApproval, exact: true })
-      // The compatible version comes from a fresh CLI process. Playwright waits for the enabled switch before clicking.
       await enabled.click()
       const disposition = chineseRegion.getByRole('switch', { name: zh.reviewAskHighRisk, exact: true })
       await expect.poll(() => disposition.getAttribute('aria-checked')).toBe('false')

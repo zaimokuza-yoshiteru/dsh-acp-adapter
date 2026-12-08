@@ -111,8 +111,6 @@ describe('AcpRemoteService current public surface', () => {
       { ...snap, key: 'another-profile' },
       { ...snap, result: { kind: 'error', failureKind: 'auth-required', error: { message: 'Check login' } } },
       { ...snap, result: { kind: 'ok', models: snap.result.models } },
-      { ...snap, result: { ...snap.result, agentInfo: { ...handshake, version: '' } } },
-      { ...snap, result: { ...snap.result, agentInfo: { ...handshake, version: 'unknown' } } },
       { ...snap, result: { ...snap.result, agentInfo: { ...handshake, title: 'Other', version: '1.0.0' } } },
       { ...snap, result: { ...snap.result, agentInfo: { ...handshake, name: 'unrecognized' } } },
     ]
@@ -121,13 +119,14 @@ describe('AcpRemoteService current public surface', () => {
       expect(row?.devinReviewModels).toBeUndefined()
       expect(row?.reviewVersionUnsupported).toBeUndefined()
     }
-    for (const version of ['3000.14.30820', '3000.14.30822']) {
-      const mismatch = { ...snap, result: { ...snap.result, agentInfo: { ...handshake, version } } }
-      const row = (await check(mismatch, true).health()).providers[0]
+    for (const version of ['3000.14.30820', '3000.16.16', 'unknown', '']) {
+      const samePeer = { ...snap, result: { ...snap.result, agentInfo: { ...handshake, version } } }
+      const row = (await check(samePeer, true).health()).providers[0]
       expect(row?.probe.status).toBe('ok')
-      expect(row?.devinReviewModels).toBeUndefined()
-      expect(row?.reviewVersionUnsupported).toBe(supportsLocalApprovalReview(process.platform) ? true : undefined)
-      expect((await check(mismatch, false).health()).providers[0]?.reviewVersionUnsupported).toBeUndefined()
+      expect(row?.devinReviewModels).toEqual(local.devinReviewModels)
+      expect(row?.reviewIdentity).toEqual(local.reviewIdentity)
+      expect(row?.reviewVersionUnsupported).toBeUndefined()
+      expect((await check(samePeer, false).health()).providers[0]?.devinReviewModels).toBeUndefined()
     }
     const empty = { ...snap, result: { ...snap.result, models: [{ id: ACP_CURRENT_CONFIG_MODEL_ID }] } }
     expect((await check(empty, true).health()).providers[0]?.devinReviewModels).toEqual(
@@ -179,8 +178,8 @@ describe('AcpRemoteService current public surface', () => {
       supportsLocalApprovalReview(process.platform) ? [{ id: 'work/fast', name: 'work/fast' }] : undefined,
     )
     expect(one?.reviewVersionUnsupported).toBeUndefined()
-    expect(two?.reviewVersionUnsupported).toBe(supportsLocalApprovalReview(process.platform) ? true : undefined)
-    expect(two?.openCodeReviewModels).toBeUndefined()
+    expect(two?.reviewVersionUnsupported).toBeUndefined()
+    expect(two?.openCodeReviewModels).toEqual(one?.openCodeReviewModels)
     expect(one?.devinReviewModels).toBeUndefined()
     expect(JSON.stringify([one, two])).not.toContain('test-secret')
     expect(seam.resolveExecutable).toHaveBeenCalledWith('opencode', searchEnv, expect.any(AbortSignal))
@@ -658,6 +657,7 @@ describe('AcpRemoteService current public surface', () => {
       'ownedProviderRoutes',
       'projectedSubagentIds',
       'rebindRecoveryBlank',
+      'recentApprovalReviews',
       'recoveryFollow',
       'recoverySnapshot',
       'registerNativeFork',

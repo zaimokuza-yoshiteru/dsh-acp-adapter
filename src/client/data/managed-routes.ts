@@ -21,6 +21,10 @@ export class ManagedAcpRouteCatalog {
 
   owns = (provider: string | undefined): boolean => includesRoute(this.store.getSnapshot().providers, provider)
 
+  hasSnapshot(): boolean {
+    return this.store.getSnapshot() !== emptyRoutes
+  }
+
   refresh(): Promise<void> {
     clearTimeout(this.retry)
     return this.readRoutes(++this.revision, 0)

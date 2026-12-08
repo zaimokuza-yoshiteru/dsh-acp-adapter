@@ -18,6 +18,12 @@
  * @module @zaimokuza/dsh-acp-adapter/domain/policy/events
  */
 
+import {
+  readReviewOperationDetail,
+  safeReviewExplanation,
+  type AcpReviewOperationDetail,
+} from '../../contract/review-operation-detail.ts'
+import type { AcpReviewHistoryEntry } from '../../contract/review-history.ts'
 import { createHash } from 'node:crypto'
 import type { ApprovalReviewDecision, ApprovalReviewFailureCode } from '../../contract/approval-review.ts'
 import type { AcpPermissionCheck } from './permission-check.ts'
@@ -258,14 +264,44 @@ function redactStoredField(value: unknown, key: string): unknown {
   return { ...value, [key]: redactSecretText(value[key]) }
 }
 
+// Preserve correlators needed by the audit ledger. Unknown provider payloads and nested
+// values are never part of an independent review fact, including when reading an old database.
+const reviewFactStrings = [
+  'phase',
+  'requestId',
+  'attemptId',
+  'agentSessionId',
+  'toolCallId',
+  'actorAgent',
+  'actorProfileId',
+  'actorIdentity',
+  'reviewAgent',
+  'reviewProfileId',
+  'reviewIdentity',
+  'model',
+  'policyVersion',
+  'highRiskAction',
+  'operation',
+  'operationHash',
+  'status',
+  'effect',
+  'taskScope',
+  'failureCode',
+] as const
+
 /** Old snapshots may contain a full input, a clipped JSON prefix or credentials in a display label. */
 export function redactLegacyPermissionInput(payload: Record<string, unknown>): Record<string, unknown> {
-  if (payload.phase === 'ai-review-result')
-    return {
-      ...payload,
-      ...(typeof payload.reason === 'string' && { reason: redactSecretText(payload.reason) }),
-      ...(typeof payload.alternative === 'string' && { alternative: redactSecretText(payload.alternative) }),
-    }
+  if (payload.phase === 'ai-review-started' || payload.phase === 'ai-review-result') {
+    const facts: Record<string, unknown> = {}
+    for (const key of reviewFactStrings) if (typeof payload[key] === 'string') facts[key] = payload[key]
+    for (const key of ['operationHashVersion', 'durationMs'])
+      if (typeof payload[key] === 'number' && Number.isSafeInteger(payload[key]) && payload[key] >= 0)
+        facts[key] = payload[key]
+    const detail = readReviewOperationDetail(payload.detail)
+    const reason = safeReviewExplanation(payload.reason)
+    const alternative = safeReviewExplanation(payload.alternative)
+    return { ...facts, ...(detail && { detail }), ...(reason && { reason }), ...(alternative && { alternative }) }
+  }
   if (payload.phase !== 'asked' || !isPlainObjectValue(payload.toolCall)) return payload
   const { rawInput, rawInputSummary, rawInputSummaryVersion, ...snapshot } = payload.toolCall
   if (rawInput === undefined && rawInputSummaryVersion === RAW_INPUT_SUMMARY_VERSION) return payload
@@ -443,7 +479,7 @@ export type AiReviewOutcome =
   | { readonly status: 'timeout' }
   | { readonly status: 'error'; readonly failureCode?: ApprovalReviewFailureCode }
 
-/** All phases share the original asked record, which owns the operation summary and its hash. */
+/** The independent review uses the original wire operation, even if the approval UI changes its presentation. */
 export type AcpAiReviewAuditData = {
   readonly requestId: string
   readonly attemptId: string
@@ -460,6 +496,8 @@ export type AcpAiReviewAuditData = {
   readonly model: string
   readonly policyVersion: string
   readonly highRiskAction?: 'ask' | 'deny'
+  readonly operation?: NonNullable<AcpReviewHistoryEntry['operation']>
+  readonly detail?: AcpReviewOperationDetail
   /** Digest of the reviewed operation, including file deltas received without rawInput. */
   readonly operationHash: string
   /** Absent in the original fingerprint, which included diffs but omitted tool content text. */

@@ -20,9 +20,8 @@ type Props = {
   readonly primaryGroup?: AgentControlGroup | undefined
   readonly expanded?: boolean
   readonly inlineSetting?: string
-  readonly replacesPermission?: boolean
   readonly pendingIntent?: boolean
-  readonly actions?: readonly { id: string; label: string; run(trigger: HTMLButtonElement | null): void }[]
+  readonly actions?: readonly { id: string; label: string; run(): void }[]
   readonly t: AgentControlTranslate
   readonly open: boolean
   readonly disabled?: boolean
@@ -43,7 +42,6 @@ export function AgentSessionMenu({
   primaryGroup,
   expanded,
   inlineSetting,
-  replacesPermission,
   pendingIntent,
   actions,
   t,
@@ -172,7 +170,6 @@ export function AgentSessionMenu({
           }
         : undefined,
       'data-acp-settings-container': inlineSetting === undefined ? '' : undefined,
-      'data-acp-permission-replacement': replacesPermission || undefined,
       'data-acp-intent-pending': pendingIntent || undefined,
     },
     h(Menu, {
@@ -193,7 +190,7 @@ export function AgentSessionMenu({
         const action = atRoot ? actions?.find((candidate) => `action:${candidate.id}` === id) : undefined
         if (action !== undefined) {
           onOpenChange(false)
-          action.run(anchor.current)
+          action.run()
           return
         }
         const setting = atRoot ? groups.find((candidate) => `setting:${candidate.id}` === id) : undefined

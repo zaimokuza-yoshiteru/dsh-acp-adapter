@@ -19,7 +19,7 @@ import type * as acp from '@agentclientprotocol/sdk'
 import { acpProbeConfigKey, acpProbeFresh } from '../../domain/session/agent-config.ts'
 import type { AcpStubAgentConfig } from '../../domain/session/agent-config.ts'
 import { effectiveRuntimeOf, retiredAgentReason } from '../../contract/agent-config.ts'
-import { reviewPeerStatus, type ReviewAgent } from '../../contract/review-peer.ts'
+import { matchesAgentPeer, type ReviewAgent } from '../../contract/agent-peer.ts'
 import { modelProbeOptions, supportsAgentManagedModels } from '../../agents/compatibility.ts'
 import { acpConfigOptionsSnapshot } from '../../domain/session/acp-config-options.ts'
 import { acpCanonicalHash16 } from '../../persistence/sidecar.ts'
@@ -219,7 +219,7 @@ export function checkedReviewModels(
 ) {
   if (
     snapshot?.result.kind === 'ok' &&
-    reviewPeerStatus(agent, snapshot.result.agentInfo) === 'verified' &&
+    matchesAgentPeer(agent, snapshot.result.agentInfo) &&
     acpProbeFresh(snapshot, acpProbeConfigKey(profile), Date.now())
   )
     return snapshot.result.models

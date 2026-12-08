@@ -1,6 +1,9 @@
 param([switch]$Live)
 # CI bootstrap only. All package commands run in the unprivileged child account.
 $ErrorActionPreference = 'Stop'
+$liveToken = $env:WINDSURF_API_KEY
+Remove-Item Env:WINDSURF_API_KEY -ErrorAction SilentlyContinue
+if ($Live -and !$liveToken) { throw 'Missing DEVIN_CLI_TOKEN Secret' }
 if ($Live -and $env:DEVIN_TEST_MODEL -cnotmatch '\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\z') { throw 'Live Windows CI requires the configured Devin test model' }
 if ($Live -and ($env:GITHUB_RUN_ID -notmatch '^\d{1,15}$' -or $env:GITHUB_RUN_ATTEMPT -notmatch '^\d{1,15}$')) { throw 'Live Windows CI requires numeric workflow run metadata' }
 $auditUser = 'dsh-acp-ci'
@@ -11,6 +14,8 @@ $developerKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock'
 $developerProperty = 'AllowDevelopmentWithoutDevLicense'
 $previousDeveloperMode = Get-ItemPropertyValue -Path $developerKey -Name $developerProperty -ErrorAction SilentlyContinue
 $createdUser = $false
+$createdProfileSid = $null
+$child = $null
 $grantedWorkspace = $false
 $traceCopyFailed = $false
 $traceRunSucceeded = $false
@@ -38,6 +43,11 @@ try {
   $auditPassword = ConvertTo-SecureString ('Aa1!' + [guid]::NewGuid().ToString('N')) -AsPlainText -Force
   $account = New-LocalUser -Name $auditUser -Password $auditPassword -AccountNeverExpires -PasswordNeverExpires
   $createdUser = $true
+  if ($Live) {
+    $sid = $account.SID.Value
+    if (Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$sid'") { throw 'CI requires a fresh ordinary-user profile' }
+    $createdProfileSid = $sid
+  }
   $usersGroup = Get-LocalGroup -SID 'S-1-5-32-545'
   if (!(Get-LocalGroupMember -Group $usersGroup | Where-Object { $_.SID -eq $account.SID })) {
     Add-LocalGroupMember -Group $usersGroup -Member $account
@@ -63,8 +73,16 @@ try {
     $costBase64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($env:DEVIN_TEST_COST))
     $arguments += ' -Live -DevinTestModel ' + $env:DEVIN_TEST_MODEL + ' -DevinTestCostBase64 ' + $costBase64 + ' -WorkflowRunId ' + $env:GITHUB_RUN_ID + ' -WorkflowRunAttempt ' + $env:GITHUB_RUN_ATTEMPT
   }
-  $child = Start-Process -FilePath (Get-Command pwsh).Source -ArgumentList $arguments -WorkingDirectory $workspace -Credential $credentials -LoadUserProfile -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
-  if (!$child.WaitForExit(1800000)) { $child.Kill(); throw 'Ordinary-user CI timed out' }
+  $childEnvironment = @{}
+  if ($Live) { $childEnvironment.WINDSURF_API_KEY = $liveToken }
+  $liveToken = $null
+  try {
+    $child = Start-Process -FilePath (Get-Command pwsh).Source -ArgumentList $arguments -WorkingDirectory $workspace -Credential $credentials -LoadUserProfile -RedirectStandardOutput $stdout -RedirectStandardError $stderr -Environment $childEnvironment -PassThru
+  } finally {
+    $childEnvironment.Clear()
+  }
+  $timeoutMs = if ($Live) { 9 * 60000 } else { 30 * 60000 }
+  if (!$child.WaitForExit($timeoutMs)) { throw 'Ordinary-user CI timed out' }
   $child.WaitForExit()
   Write-Host "Ordinary-user CI exit code: $($child.ExitCode)"
   Get-Content $stdout
@@ -78,6 +96,18 @@ try {
 } catch {
   $primaryFailure = $_
 } finally {
+  if ($child) {
+    Invoke-AuditCleanup 'ordinary-user process' {
+      try {
+        if (!$child.HasExited) {
+          $child.Kill($true)
+          if (!$child.WaitForExit(10000)) { throw 'Ordinary-user process did not exit' }
+        }
+      } finally {
+        $child.Dispose()
+      }
+    }
+  }
   if ($Live) {
     try {
       $childTraceDirectory = Join-Path $auditRoot 'devin-live-diagnostics'
@@ -113,7 +143,27 @@ try {
       if ($remaining) { throw 'Audit account still has a workspace access entry after revocation' }
     }
   }
-  if ($createdUser) { Invoke-AuditCleanup 'ordinary-user account' { Remove-LocalUser -Name $auditUser } }
+  if ($createdProfileSid) {
+    # The CLI can resolve Known Folders even after its parent is killed. Remove only the profile created by this run.
+    Invoke-AuditCleanup 'ordinary-user profile' {
+      $filter = "SID='$createdProfileSid'"
+      $deadline = [DateTime]::UtcNow.AddSeconds(30)
+      do {
+        $ownedProfile = Get-CimInstance -ClassName Win32_UserProfile -Filter $filter
+        if (!$ownedProfile) { break }
+        if ($ownedProfile.SID -ne $createdProfileSid -or $ownedProfile.Special) { throw 'Unexpected CI profile owner' }
+        if (!$ownedProfile.Loaded) {
+          $profileDirectory = $ownedProfile.LocalPath
+          Remove-CimInstance -InputObject $ownedProfile
+          if ((Get-CimInstance -ClassName Win32_UserProfile -Filter $filter) -or (Test-Path -LiteralPath $profileDirectory)) { throw 'CI profile still exists' }
+          break
+        }
+        if ([DateTime]::UtcNow -ge $deadline) { throw 'CI profile still loaded' }
+        Start-Sleep -Milliseconds 500
+      } while ($true)
+    }
+  }
+  if ($createdUser) { Invoke-AuditCleanup 'ordinary-user account' { Remove-LocalUser -SID $account.SID } }
   Invoke-AuditCleanup 'audit directory' {
     # Windows can briefly report ENOTEMPTY or a sharing violation as handles close.
     # Use the runner's Node so the cleanup process itself is outside the audit directory.

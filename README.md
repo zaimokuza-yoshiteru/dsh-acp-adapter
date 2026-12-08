@@ -6,32 +6,25 @@
 
 ## 安装
 
-在 DSH 桌面端的「关于」中查看版本。打开 **插件 → 添加插件**，粘贴对应的完整包名并安装。若提示启用，选择 **立即启用**。也可以在创造模式中请 DSH 安装并启用该包。
+在 DSH 桌面端的「关于」中查看版本。在 **插件 → 添加插件** 中粘贴同一行的完整包名，出现提示时选择 **立即启用**。也可以在创造模式中请 DSH 安装并启用表中的完整包名。表中的 Node.js 要求适用于 Web 命令行；桌面版使用内置运行时。
 
-**[DSH 0.2.2-rc.5](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.2-rc.5)** · [macOS（Apple 芯片）](https://download.deepseek.com/dsh-desk/bin/mac-arm64/deepseek-harness-0.2.2-rc.5-mac-arm64.dmg) · [Windows x64](https://download.deepseek.com/dsh-desk/bin/win-x64/deepseek-harness-0.2.2-rc.5-win-x64.exe) · [插件发行说明](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.5.7)
+| DSH 宿主                                                                                         | 可直接粘贴的插件包名                         | Web 所需 Node.js         | 插件 npm 渠道 | 插件发行说明                                                                                             |
+| ------------------------------------------------------------------------------------------------ | -------------------------------------------- | ------------------------ | ------------- | -------------------------------------------------------------------------------------------------------- |
+| [0.2.3-alpha.4](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.4) | `@zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.2` | 24.22.3–24.x 或 ≥26.13.1 | `alpha`       | [v0.2.3-alpha.4.2](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.3-alpha.4.2) |
+| [0.2.3-alpha.3](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.3) | `@zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.4` | 24.22.3–24.x 或 ≥26.13.1 | 历史 alpha    | [v0.2.3-alpha.3.4](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.3-alpha.3.4) |
+| [0.2.2-rc.5](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.2-rc.5)       | `@zaimokuza/dsh-acp-adapter@0.2.2-rc.5.7`    | `>=24.9.0`               | `next`        | [v0.2.2-rc.5.7](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.5.7)       |
+| [0.2.2-rc.4](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.2-rc.4)       | `@zaimokuza/dsh-acp-adapter@0.2.2-rc.4.1`    | `>=24.9.0`               | 历史 RC       | [v0.2.2-rc.4.1](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.4.1)       |
 
-```text
-@zaimokuza/dsh-acp-adapter@0.2.2-rc.5.7
-```
+**安装时请写全插件版本号。** 截至 2026 年 12 月 8 日，DSH 的 `latest` 和 `next` 都指向 `0.2.2-rc.5`，`alpha` 指向 `0.2.3-alpha.4`。插件的 `next` 和 `alpha` 有对应发行版，仅填写插件包名却会选中它自己的 `latest`，即 `0.1.0-rc.10`。DSH `0.2.3-alpha.4` 能安装这个包，但启动时无法激活它的 Agent 循环。已经安装旧版时，在插件管理器的版本列表选择匹配版本，或执行下方的精确版本命令，然后重启宿主。注册表中没有声明适配 DSH `0.2.3-alpha.1` 或 `0.2.3-alpha.2` 的插件版本。更早的发行版可查插件包的 `engines.dsh` 字段。[插件注册表](https://registry.npmjs.org/@zaimokuza%2fdsh-acp-adapter) · [DSH 注册表](https://registry.npmjs.org/@deepseek-ai%2fdsh)
 
-**[DSH 0.2.3-alpha.4](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.4)** 对应 `@zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.1`。该版本发布到 npm 后，可在「添加插件」中粘贴这个完整包名安装。发布前可在适配器仓库执行 `pnpm pack`，然后用对应版本的 DSH 安装本地包。
+表中配对来自已发布适配包的 `engines.dsh`。本分支面向 DSH `0.2.3-alpha.4`，npm 兼容性 CI 覆盖 Ubuntu、macOS 和 Windows。历史行列出对应发行包。[兼容性工作流](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/0.2.3-alpha/.github/workflows/ci.yml)
 
-```sh
-dsh plugin --profile desktop add ./zaimokuza-dsh-acp-adapter-0.2.3-alpha.4.1.tgz --save-exact
-```
-
-**[DSH 0.2.3-alpha.3](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.3)** · [macOS（Apple 芯片）](https://download.deepseek.com/dsh-desk/bin/mac-arm64/deepseek-harness-0.2.3-alpha.3-mac-arm64.dmg) · [Windows x64](https://download.deepseek.com/dsh-desk/bin/win-x64/deepseek-harness-0.2.3-alpha.3-win-x64.exe) · [插件发行说明](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.3-alpha.3.4)
-
-```text
-@zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.4
-```
-
-下文介绍 DSH `0.2.3-alpha.4` 的适配。使用 `alpha.1` 或 `alpha.2` 的用户可升级到 `alpha.4`，搭配本页的 `0.2.3-alpha.4.1` 插件包。继续使用 `alpha.3` 时，请选 `0.2.3-alpha.3.4`。仍在使用 DSH `0.2.2-rc.4` 的用户可安装[插件 0.2.2-rc.4.1](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.4.1)。
+下文介绍 DSH `0.2.3-alpha.4`。安装桌面客户端时，可从对应宿主的发行页面选择当前平台。[macOS Apple 芯片（RC.5）](https://download.deepseek.com/dsh-desk/bin/mac-arm64/deepseek-harness-0.2.2-rc.5-mac-arm64.dmg) · [Windows x64（RC.5）](https://download.deepseek.com/dsh-desk/bin/win-x64/deepseek-harness-0.2.2-rc.5-win-x64.exe) · [Alpha.3 macOS Apple 芯片](https://download.deepseek.com/dsh-desk/bin/mac-arm64/deepseek-harness-0.2.3-alpha.3-mac-arm64.dmg) · [Alpha.3 Windows x64](https://download.deepseek.com/dsh-desk/bin/win-x64/deepseek-harness-0.2.3-alpha.3-win-x64.exe)
 
 <details>
 <summary>通过命令行、Git 或压缩包安装</summary>
 
-按 DSH 版本选择对应命令。桌面版先从应用菜单的「管理 dsh 命令…」安装命令，完全退出应用后，在新终端执行桌面命令，再打开应用。Web 版需要 pnpm 和 Node.js。RC.5 要求 Node.js 24.9.0 及以上，Alpha.3 与 Alpha.4 要求 24.x 中的 24.22.3 及以上，或 26.13.1 及以上。
+桌面版先从应用菜单的「管理 dsh 命令…」安装命令，退出应用后在新终端执行，完成后重新打开应用。Web 版请将 pnpm 加入 PATH。表中四个宿主发行标签的源码使用 pnpm 11.28.5，本插件源码构建和打包使用 pnpm 10.7.0。[宿主工具链](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.3-alpha.4/package.json) · [插件工具链](package.json)
 
 **DSH 0.2.2-rc.5**
 
@@ -47,18 +40,18 @@ Web
 npx @deepseek-ai/dsh@0.2.2-rc.5 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.2.2-rc.5.7 --save-exact
 ```
 
-**DSH 0.2.3-alpha.4（插件发布到 npm 后）**
+**DSH 0.2.3-alpha.4**
 
 桌面版
 
 ```bash
-dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.1 --save-exact
+dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.2 --save-exact
 ```
 
 Web
 
 ```bash
-npx @deepseek-ai/dsh@0.2.3-alpha.4 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.1 --save-exact
+npx @deepseek-ai/dsh@0.2.3-alpha.4 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.2 --save-exact
 ```
 
 **DSH 0.2.3-alpha.3**
@@ -77,6 +70,8 @@ npx @deepseek-ai/dsh@0.2.3-alpha.3 plugin --profile web add @zaimokuza/dsh-acp-a
 
 如需预构建插件包，在对应的插件发行说明中复制 `.tgz` 附件地址，粘贴到「添加插件」。该附件与 npm 发布包一致，未缓存的依赖仍需联网安装。也可粘贴固定标签的 Git 地址，如 `git+https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter.git#v0.2.3-alpha.3.4`。从 Git 安装需要本地构建，DSH 可能会提示授权运行构建脚本。
 
+开发分支可在插件仓库运行 `pnpm pack`，再用 `engines.dsh` 对应的宿主执行 `dsh plugin --profile web add ./<压缩包名>.tgz --save-exact`。
+
 </details>
 
 更新时在插件管理器中手动选择与 DSH 匹配的预发布版本。若提示重启，等当前任务结束后重启桌面应用，或重启 Web 服务并刷新页面。卸载插件会保留 Agent CLI 及其登录状态。
@@ -91,7 +86,7 @@ npx @deepseek-ai/dsh@0.2.3-alpha.3 plugin --profile web add @zaimokuza/dsh-acp-a
 
 | Agent                                                      | ACP 命令           | 认证                 |
 | ---------------------------------------------------------- | ------------------ | -------------------- |
-| Devin（3000.14.30821+）                                    | `devin acp`        | `devin auth login`   |
+| Devin（CI 实测 3000.14.30821）                             | `devin acp`        | `devin auth login`   |
 | CodeBuddy CLI（WorkBuddy Code CLI）                        | `codebuddy --acp`  | `codebuddy`          |
 | OpenCode                                                   | `opencode acp`     | 按所选模型服务商配置 |
 | [Antigravity CLI](https://antigravity.google/docs/cli/acp) | `agy acp`          | `agy acp --login`    |
@@ -127,11 +122,11 @@ Agent 设置菜单只列出当前 Agent 提供的选项。首条消息发送前�
 
 高级选项还可按**准确的项目目录和工具名**启用本机 Agent 的文件工具。请勾选已经验证的原生能力。识别不了启动器、文件后端、工具定义或 DSH 守卫时，DSH 保留自己的入口；标准沙箱也保留 DSH 写入。团队管理、任务板、工作树、附件和其他插件工具继续按 DSH 的会话规则执行。[执行边界与策略接入](docs/permission-policy.md)
 
-本机 OpenCode 2.3.2 的 Build 模式可在「OpenCode 项目工具授权」中为项目目录添加单个 DSH 工具，例如 `todo_write`。已有原生权限和 DSH 执行审批继续生效。
+在「OpenCode 项目工具授权」中可以给本机 Build 模式选定项目目录和单个 DSH 工具，例如 `todo_write`。插件会验证本机 OpenCode 的权限行为和该工具的来源。无法核实时沿用原生审批，已有 Ask、Deny 和 DSH 执行检查继续生效。
 
 ## 使用会话
 
-- **AI 审批**。在插件详情页选一个模型，可为支持的 Devin 和 OpenCode 会话审查工具请求。首次启用后，安全且符合任务的操作仅允许一次。AI 判定应拒绝时会拒绝本次操作并说明原因，也可以设置为先由你确认。信息不足时仍由你决定。[支持范围](docs/permission-policy.md#ai-审批)
+- **AI 审批**。在插件详情页选择已探测到的模型，可为符合条件的 Devin 和 OpenCode 会话审查工具请求。插件会核对当前工具、模型和独立审查环境。CLI 升级后也按这些条件判断。首次启用后，安全且符合任务的操作仅允许一次。AI 判定应拒绝时会拒绝本次操作并说明原因，也可以设置为先由你确认。信息不足时按 Agent 和会话的审批设置处理。点击输入区的审批徽章，可按行查看当前会话获准或被拒的具体命令与文件操作。展开一行可查看脱敏参数、模型判断、最终答复和拒绝原因。聊天中可展开 AI 允许、拒绝或撤回的记录。[支持范围](docs/permission-policy.md#ai-审批)
 - **CodeBuddy 安全审查**。会话审计会显示 CodeBuddy 对本会话工具报告的安全结果，包括拦截工具调用、工具结果或沙箱权限请求，以及保护敏感数据。需要逐次确认时，请使用 CodeBuddy 的 Default 权限模式。
 - **排队与停止**。运行中按 Enter 可将下一条消息加入队列，支持续聊的 Agent 会在同一会话处理。点击停止按钮可取消当前轮次。Agent 负责停止其自带工具，未报告结果的工具会保留为未完成。
 - **成员与任务**。在主会话中可查看子代理进度并处理成员审批。需要共享任务时，打开本会话的 **Agent Teams** 开关。

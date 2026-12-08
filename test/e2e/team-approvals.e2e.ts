@@ -256,6 +256,20 @@ it.each(['devin', 'codex'].flatMap((profile) => ['allow', 'reject'].map((decisio
       expect(await card.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
       await host.ctx.settings.replace('locale', { preference: 'zh' })
       await card.getByRole('button', { name: decision === 'allow' ? '全部允许' : '全部拒绝', exact: true }).click()
+      if (decision === 'allow') {
+        const confirmation = page.getByRole('dialog', { name: '核对 7 项审批' })
+        await confirmation.waitFor()
+        expect(await confirmation.getByRole('listitem').count()).toBe(7)
+        expect(
+          await confirmation
+            .getByRole('button', { name: '取消', exact: true })
+            .evaluate((button) => button === document.activeElement),
+        ).toBe(true)
+        expect(memberAudit('decided')).toHaveLength(1)
+        await page.keyboard.press('Escape')
+        await card.getByRole('button', { name: '全部允许', exact: true }).press('Enter')
+        await confirmation.getByRole('button', { name: '确认逐项允许一次（7 项）', exact: true }).click()
+      }
       await expect.poll(() => memberAudit('decided').length).toBe(8)
       expect(memberAudit('decided').every((event) => event.data.selectedOptionKind === outcome)).toBe(true)
       expect(new Set(memberAudit('decided').map((event) => event.sessionId)).size).toBe(8)

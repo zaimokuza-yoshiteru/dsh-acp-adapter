@@ -24,7 +24,12 @@ import {
 
 // Shared profile shape and runtime binding rules; no imports of host implementations.
 
-import { ACP_AGENT_ID_PATTERN, effectiveRuntimeOf, catalogIdOf } from '../../contract/agent-config.ts'
+import {
+  ACP_AGENT_ID_PATTERN,
+  effectiveRuntimeOf,
+  catalogIdOf,
+  validExecutableCommand,
+} from '../../contract/agent-config.ts'
 import type { AcpAgentConfig, AcpConfiguredRuntime } from '../../contract/agent-config.ts'
 import { ACP_AGENT_CONFIG_STATES } from '../../contract/remote.ts'
 import type { AcpAgentConfigState } from '../../contract/remote.ts'
@@ -238,6 +243,7 @@ export type DraftErrorKey =
   | 'errorIdTaken'
   | 'errorNameRequired'
   | 'errorCommandRequired'
+  | 'errorCommandFormat'
   | 'errorEnvKey'
   | 'errorEnvDuplicate'
   | 'errorNativeFileWorkspace'
@@ -305,6 +311,7 @@ export function validateAgentDraft(
   else if (id !== editingId && Object.hasOwn(agents, id)) validation.id = { key: 'errorIdTaken' }
   if (name === '') validation.name = { key: 'errorNameRequired' }
   if (command === '') validation.command = { key: 'errorCommandRequired' }
+  else if (!validExecutableCommand(command)) validation.command = { key: 'errorCommandFormat' }
   const parsedEnv = parseEnvText(draft.envText)
   const nativeFileWorkspaces = (draft.nativeFileWorkspacesText ?? '')
     .split(/\r?\n/u)
@@ -505,7 +512,6 @@ export type AcpProbePhase = 'initialize' | 'session'
 
 /** One provider row of the dshAcp Remote `health` view (src/contract/remote.ts). */
 export interface AcpProviderHealth {
-  reviewVersionUnsupported?: true
   reviewIdentity?: string
   openCodeReviewModels?: readonly { id: string; name: string }[]
   devinReviewModels?: readonly { id: string; name: string }[]
@@ -592,8 +598,6 @@ function decodeHealthRow(raw: unknown): AcpProviderHealth | undefined {
     choices === undefined ||
     (Array.isArray(choices) &&
       choices.every((choice) => isPlainObject(choice) && valid(choice['id']) && typeof choice['name'] === 'string'))
-  const reviewVersionUnsupported = raw['reviewVersionUnsupported']
-  if (reviewVersionUnsupported !== undefined && reviewVersionUnsupported !== true) return undefined
   const reviewIdentity = raw['reviewIdentity']
   if (reviewIdentity !== undefined && (typeof reviewIdentity !== 'string' || !/^[a-f0-9]{16}$/.test(reviewIdentity)))
     return undefined
@@ -612,7 +616,6 @@ function decodeHealthRow(raw: unknown): AcpProviderHealth | undefined {
     state: state as AcpAgentConfigState,
     probe: probeRow,
     ...(reviewIdentity && { reviewIdentity }),
-    ...(reviewVersionUnsupported ? { reviewVersionUnsupported } : {}),
     ...(choices === undefined ? {} : { devinReviewModels: choices }),
     ...(openCodeChoices === undefined ? {} : { openCodeReviewModels: openCodeChoices }),
     ...(unavailableReason === undefined ? {} : { unavailableReason }),

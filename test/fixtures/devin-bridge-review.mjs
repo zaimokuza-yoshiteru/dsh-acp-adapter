@@ -19,7 +19,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         id: frame.id,
         result: {
           protocolVersion: 1,
-          agentInfo: { name: 'affogato', title: 'Devin Agent', version: '3000.14.30821' },
+          agentInfo: { name: 'affogato', title: 'Devin Agent', version: '3000.16.16' },
           agentCapabilities: { mcpCapabilities: { http: true } },
         },
       })
@@ -28,12 +28,14 @@ for await (const line of createInterface({ input: process.stdin })) {
       server = frame.params.mcpServers.find((server) => server.name === 'dsh')
       send({ id: frame.id, result: { sessionId } })
       break
-    case 'session/prompt':
+    case 'session/prompt': {
       promptId = frame.id
+      const qualifiedName = `mcp__${server.name}__${name}`
       update({
         sessionUpdate: 'tool_call',
         toolCallId,
-        name,
+        name: qualifiedName,
+        _meta: { 'cognition.ai/eventType': 'mcp_tool_call', 'cognition.ai/toolName': qualifiedName },
         title: 'Calling ticket_title from dsh',
         kind: 'read',
         status: 'pending',
@@ -44,7 +46,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         method: 'session/request_permission',
         params: {
           sessionId,
-          toolCall: { toolCallId },
+          toolCall: { toolCallId, _meta: { 'cognition.ai/permissionRule': qualifiedName } },
           options: [
             { optionId: 'this-call', kind: 'allow_once', name: 'Allow once' },
             { optionId: 'all-calls', kind: 'allow_always', name: 'Always allow' },
@@ -53,6 +55,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         },
       })
       break
+    }
     default: {
       if (frame.id !== 'permission') break
       const permission = frame.result?.outcome

@@ -139,8 +139,6 @@ function setup(owner = false) {
     useSession: (select: (value: object) => unknown) => select({ running: false, openState: 'ready' }),
     useProjection: () => ({ lastUsed: { provider: 'acp-codex' }, next: { provider: 'acp-codex' } }),
     t: (key: string) => key,
-    useNativePermissionSeat: () => true,
-    isNativePermissionSeatCurrent: () => true,
     useAgentSettings: () => false,
     publishReview: () => () => {},
     nativeStopLabel: () => 'Stop',

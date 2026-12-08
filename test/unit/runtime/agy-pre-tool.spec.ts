@@ -54,9 +54,13 @@ it('coalesces pending duplicates and withholds a stale result after cancellation
   expect(await repeat).toBe(HOOK_UNAVAILABLE)
 })
 
-it.each(['1.5.12', 'unverified'])(
-  'binds the hook to the negotiated version %s, directory and original prompt lifetime',
-  async (version) => {
+it.each([
+  ['Antigravity ACP Server', '1.5.12', true],
+  ['Antigravity ACP Server', 'future-build', true],
+  ['Different ACP Server', '1.5.12', false],
+] as const)(
+  'binds the hook to the negotiated peer %s (%s), directory and original prompt lifetime',
+  async (name, version, matchesPeer) => {
     const cwd = process.cwd()
     const script = `
     const lines = require('node:readline').createInterface({input:process.stdin})
@@ -64,14 +68,14 @@ it.each(['1.5.12', 'unverified'])(
     let prompt
     lines.on('line', line => {
       const msg = JSON.parse(line)
-      if(msg.method==='initialize') send({id:msg.id,result:{protocolVersion:1,agentCapabilities:{},agentInfo:{name:'Antigravity ACP Server',version:process.argv[1]}}})
+      if(msg.method==='initialize') send({id:msg.id,result:{protocolVersion:1,agentCapabilities:{},agentInfo:{name:process.argv[1],version:process.argv[2]}}})
       else if(msg.method==='session/new') send({id:msg.id,result:{sessionId:'remote'}})
       else if(msg.method==='session/prompt'){
         prompt=msg.id
         send({method:'session/update',params:{sessionId:'remote',update:{sessionUpdate:'tool_call',title:'Print sample',...${JSON.stringify(call)}}}})
       } else if(msg.method==='session/cancel') send({id:prompt,result:{stopReason:'cancelled'}})
     })`
-    const argv = [process.execPath, '-e', script, version]
+    const argv = [process.execPath, '-e', script, name, version]
     const evaluate = vi.fn(async (): Promise<AgyPreToolUseReply> => ({ decision: 'deny', reason: 'receipt' }))
     type Hook = NonNullable<Parameters<AcpSessionRuntimeOptions['prepareLaunch']>[2]>
     let callback: Hook | undefined
@@ -104,11 +108,11 @@ it.each(['1.5.12', 'unverified'])(
       await updated.promise
       expect(await invoke({ ...facts, sessionId: 'another' })).toEqual(HOOK_UNAVAILABLE)
       expect(await invoke({ ...facts, cwd: '/dsh-hook-fixture-missing-directory' })).toEqual(HOOK_UNAVAILABLE)
-      expect(await invoke()).toEqual(version === '1.5.12' ? { decision: 'deny', reason: 'receipt' } : HOOK_UNAVAILABLE)
+      expect(await invoke()).toEqual(matchesPeer ? { decision: 'deny', reason: 'receipt' } : HOOK_UNAVAILABLE)
       controller.abort()
       expect((await turn).stopReason).toBe('cancelled')
       expect(await invoke()).toEqual(HOOK_UNAVAILABLE)
-      expect(evaluate).toHaveBeenCalledTimes(version === '1.5.12' ? 1 : 0)
+      expect(evaluate).toHaveBeenCalledTimes(matchesPeer ? 1 : 0)
     } finally {
       controller.abort()
       await runtime.close()

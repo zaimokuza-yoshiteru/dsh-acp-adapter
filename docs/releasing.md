@@ -11,6 +11,8 @@
 3. 标签触发 [publish 工作流](../.github/workflows/publish.yml)：它冻结本次 Registry 输入，执行测试、构建、打包及独立安装检查，再经现有 `npm-publish` 环境保护发布 CI tarball。手动运行也必须选择对应标签。
 4. npm 发布成功后，独立的 `github-release` job 核对精确版本和 tarball 校验值，创建或复用 GitHub Release，并附加**同一份**包；它不重新打包，也不覆盖内容不同的同名资产。alpha、RC、稳定版分别使用 npm `alpha`、`next`、`latest` 通道。
 
+准备新版本时，同步更新中英文 README 的安装配对，以及 `docs/plugin-detail*.md` 中的宿主版本、完整包名和 `blob/v<插件版本>/README…` 链接。打包测试会对照当前 manifest 核对详情页。发布后可用 `npm view @zaimokuza/dsh-acp-adapter dist-tags --json` 检查各渠道的实际指向。只填写包名会读取 `latest`，DSH 查到的版本不一定适合当前宿主。
+
 发布后核对 npm 上的实际版本、integrity 和下载地址，再核对 GitHub Release 资产。下游清单应使用已发布包的校验值；本地 pnpm 打包与 CI npm 包可能因 manifest 元数据而不同。GitHub 自动生成的 Source code ZIP/TAR 是源码归档，不是预构建插件包。
 
 ```sh

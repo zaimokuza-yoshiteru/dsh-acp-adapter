@@ -443,3 +443,16 @@
     border-left: 0;
   }
 }
+
+/* Forced colors suppress box shadows, including the usual keyboard focus ring. */
+@media (forced-colors: active) {
+  .filter:focus-visible,
+  .filterActive:focus-visible,
+  .refresh:focus-visible,
+  .more:focus-visible,
+  .close:focus-visible,
+  .table tr:focus-visible {
+    outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+    outline-offset: -2px;
+  }
+}

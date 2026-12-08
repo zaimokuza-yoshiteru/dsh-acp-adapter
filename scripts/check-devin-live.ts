@@ -21,8 +21,12 @@ import { createDevinLiveToolBudget, devinLiveWaitCondition, recordDevinLiveToolA
 import { classifyDevinWaitResult } from './devin-live-wait.ts'
 import { settleDevinLiveResult } from './devin-live-result.ts'
 import type { DevinLiveActorRole, DevinLivePhase, DevinLiveToolKind } from './devin-live-budget.ts'
+import { installDevinLiveTeamApprovals } from './devin-live-team-approvals.ts'
+import { assertDevinSessionMcpIsolation } from './devin-live-mcp-config.ts'
+import { readLiveDevinCliVersion } from './devin-live-version.ts'
+import { DevinLiveReplies } from './devin-live-replies.ts'
 import { DevinLiveTrace } from './devin-live-trace.ts'
-import { devinPeerMessageOf } from './devin-live-messages.ts'
+import { DevinLiveTeamRelays, devinPeerMessageOf } from './devin-live-messages.ts'
 import { collectDevinHistory, devinHistoryLocations, emitDevinHistory } from './devin-live-history.ts'
 import type { LiveDiagnosticTrace } from '../src/contract/live-diagnostic-trace.ts'
 import type {} from '../src/host/composition/live-diagnostics.ts'
@@ -33,7 +37,12 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-agent-team'
 import type {} from '@deepseek-ai/dsh-subagent'
 import { requireDevinLiveMember } from './devin-live-members.ts'
-import { copyDevinLiveCredentials, devinCredentialsPath } from './devin-live-auth.ts'
+import {
+  copyDevinLiveCredentials,
+  devinCredentialsPath,
+  devinLiveEnvironment,
+  writeDevinLiveCredentials,
+} from './devin-live-auth.ts'
 import { DEVIN_LIVE_BUNDLES, devinLiveProfilePatch } from './devin-live-profile.ts'
 import { assertDevinLiveCatalog } from './devin-live-catalog.ts'
 import type {} from '@deepseek-ai/dsh-permission-presets'
@@ -52,6 +61,7 @@ if (!existingAuth && (typeof process.env.WINDSURF_API_KEY !== 'string' || proces
 if (process.platform === 'win32')
   if (userInfo().username !== 'dsh-acp-ci') throw new Error('LIVE_CONFIG_WINDOWS_USER_INVALID')
 const token = process.env.WINDSURF_API_KEY ?? ''
+delete process.env.WINDSURF_API_KEY
 const originalCwd = process.cwd()
 const root = await mkdtemp(join(tmpdir(), 'dsh-devin-live-'))
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -83,11 +93,13 @@ const requireHost = createRequire(installAnchor)
 const home = join(root, 'home')
 const workspace = join(root, 'workspace')
 const profileDir = join(home, 'profiles', 'devin-e2e')
+let removeTokenFile: (() => Promise<void>) | undefined
 let host: Awaited<ReturnType<typeof runProfile>> | undefined
 let diagnosticTrace: LiveDiagnosticTrace | undefined
 let removeTraceObserver: (() => Promise<void>) | undefined
 let historySidecarPath: string | undefined
 let historyCaptureComplete = false
+let teamApprovals: ReturnType<typeof installDevinLiveTeamApprovals> | undefined
 let removeLiveToolGuard: (() => void) | undefined
 let liveDeadlineAt: number | undefined
 let liveDeadlineTimer: ReturnType<typeof setTimeout> | undefined
@@ -98,10 +110,21 @@ const executions: Array<{
   success: boolean
   diagnostic?: SafeLiveDiagnostic
 }> = []
-const received: Array<{ id: string; senderId: string; targetId: string; text: string }> = []
-const receipts = new Map<string, { sessionId: string; seq: number }>()
+interface RelayEvent {
+  readonly id: string
+  readonly senderId: string
+  readonly targetId: string
+  readonly text: string
+}
+const sentMessages: Array<{ id: string; senderId: string; target: string; text: string }> = []
+const teamRelays = new DevinLiveTeamRelays()
+const queuedRelays: RelayEvent[] = []
+const claimedRelays: Array<RelayEvent & { turn: number }> = []
+const received: Array<RelayEvent & { seq: number }> = []
+const followupInputs = new Map<string, { sessionId: string; turn?: number; seq?: number }>()
 const expectedReplyMarkers = new Map<string, Set<string>>()
-const replyEvidence = new Map<string, Map<string, { echoSeq?: number; exactSeq?: number; exactTurn?: number }>>()
+const followupMarkers = new Map<string, string>()
+const replies = new DevinLiveReplies()
 const phases = new Map<string, DevinLivePhase>()
 const toolBudget = createDevinLiveToolBudget()
 const lastSendBySession = new Map<string, { agent: unknown; message: string }>()
@@ -111,9 +134,6 @@ const queuedMessageIds = new Set<string>()
 const acceptedMessageIds = new Set<string>()
 const receiptMessageIds = new Set<string>()
 const deliveredMessageIds = new Set<string>()
-const receiptMarkerMessageIds = new Set<string>()
-const messageRolePairs = new Map<string, number>()
-const receiptRolePairs = new Map<string, number>()
 const created = new Map<string, string>()
 const modelRoutes = new Map<
   string,
@@ -145,10 +165,10 @@ const safeActorLabel = (sessionId: string): string => {
   return role !== undefined && /^(lead|member)-[01]$/.test(role) ? role : 'unknown'
 }
 const safeModel = (modelId: string | undefined): string =>
-  modelId === 'swe-2-high' || modelId === 'swe-1-6-fast' ? modelId : 'other'
+  modelId === 'swe-2-high' || modelId === 'swe-1-6-fast' || modelId === 'swe-2-flash-medium' ? modelId : 'other'
 const safeWaitName = (label: string): string => {
   const match =
-    /^(?:lead|team) (0|1) (spawn|real call|exact delivery|consumes teammate message and replies|idle|explicit follow-up)$/.exec(
+    /^(?:lead|team|teammate) (0|1) (spawn|real call|exact delivery|consumes teammate message and replies|idle|explicit follow-up)$/.exec(
       label,
     )
   if (match === null) return label === 'provider registration' ? 'provider-registration' : 'unknown'
@@ -186,9 +206,15 @@ const safeErrorCode = (error: unknown): string => {
       'LIVE_LEAD_SPAWN_BUDGET_EXCEEDED',
       'LIVE_TEAMMATE_MESSAGE_BUDGET_EXCEEDED',
       'LIVE_TIME_BUDGET_EXCEEDED',
+      'LIVE_TEAM_APPROVAL_MISMATCH',
+      'LIVE_TEAM_MESSAGE_COUNT_MISMATCH',
+      'LIVE_TEAM_MESSAGE_ID_REUSED',
+      'LIVE_TEAM_RELAY_MISMATCH',
       'LIVE_HISTORY_CAPTURE_UNAVAILABLE',
     ])
-    return typeof message === 'string' && fixedMessages.has(message) ? message : 'unavailable'
+    if (typeof message !== 'string') return 'unavailable'
+    const label = code === 'ERR_ASSERTION' ? message.split('\n', 1)[0] : message
+    return label !== undefined && fixedMessages.has(label) ? label : 'unavailable'
   } catch {
     return 'unavailable'
   }
@@ -242,10 +268,6 @@ const spawnArgumentPresence = (args: Record<string, unknown> | undefined) => ({
   descriptionNonblank: typeof args?.description === 'string' && args.description.trim().length > 0,
   promptNonblank: typeof args?.prompt === 'string' && args.prompt.trim().length > 0,
 })
-const countRolePair = (counts: Map<string, number>, from: DevinLiveActorRole, to: DevinLiveActorRole): void => {
-  const key = `${from}->${to}`
-  counts.set(key, (counts.get(key) ?? 0) + 1)
-}
 const cancelActiveDevinAgents = (reason: string): void => {
   if (host === undefined) return
   try {
@@ -340,7 +362,14 @@ try {
   if (trace.writeFailed || traceWriteFailure) throw new Error('LIVE_TRACE_UNAVAILABLE')
   await mkdir(workspace, { recursive: true })
   await mkdir(profileDir, { recursive: true })
+  const env = devinLiveEnvironment(
+    root,
+    process.platform === 'win32' && !existingAuth
+      ? { username: userInfo().username, home: userInfo().homedir, appData: process.env.APPDATA }
+      : undefined,
+  )
   if (existingAuth) await copyDevinLiveCredentials(devinCredentialsPath(process.platform, homedir(), process.env), root)
+  else removeTokenFile = await writeDevinLiveCredentials(devinCredentialsPath(process.platform, env.HOME, env), token)
   process.env.DSH_HOME = home
   process.env.DSH_TELEMETRY_DISABLED = '1'
   process.env.DSH_SKILL_ROOTS = join(root, 'skills')
@@ -391,6 +420,14 @@ try {
       execution.name === 'wait_agent'
         ? execution.name
         : 'other'
+    let approvalSource: ReturnType<NonNullable<typeof teamApprovals>['assertDispatch']> | undefined
+    if (toolBudget.violation === undefined && teamApprovals !== undefined) {
+      try {
+        approvalSource = teamApprovals.assertDispatch(sessionId, execution.name, execution.arguments)
+      } catch {
+        toolBudget.violation ??= 'LIVE_TEAM_APPROVAL_MISMATCH'
+      }
+    }
     const violation = recordDevinLiveToolAttempt(toolBudget, { sessionKey: sessionId, role, phase, tool })
     const args = isRecord(execution.arguments) ? execution.arguments : undefined
     const sendTarget = args?.agent === 'lead' ? 'lead' : args?.agent === 'checker' ? 'checker' : 'unknown'
@@ -438,6 +475,7 @@ try {
       actorLabel: safeActorLabel(sessionId),
       phase,
       tool,
+      approvalSource,
       dispatchAttempt: toolBudget.dispatchAttempts,
       admission: violation === undefined ? 'admitted' : 'denied',
       allowed: violation === undefined,
@@ -478,14 +516,8 @@ try {
     }
     return 'LIVE_TOOL_BUDGET'
   })
-  const env = {
-    ...(!existingAuth ? { WINDSURF_API_KEY: token } : {}),
-    HOME: join(root, 'native-home'),
-    XDG_CONFIG_HOME: join(root, 'native-config'),
-    XDG_DATA_HOME: join(root, 'native-data'),
-    XDG_CACHE_HOME: join(root, 'native-cache'),
-  }
   await ctx.settings.replace('dsh-acp-adapter', {
+    delegationInteraction: 'interactive',
     agents: { devin: { name: 'Devin CI', command: executable, args: ['acp'], env } },
   })
   await wait(() => ctx.llm.listProviders().some((p) => p.id === 'acp-devin'), 'provider registration')
@@ -499,6 +531,23 @@ try {
   traceEvent('provider/ready', { provider: 'acp-devin' })
   traceEvent('model/selected', { provider: 'acp-devin', model: safeModel(model.id) })
   currentStage = 'RUN_TEAMS'
+  const teamMarkers = new Map<string, string>()
+  const teamPrompts = new Map<string, string>()
+  teamApprovals = installDevinLiveTeamApprovals({
+    ctx,
+    sidecarPath: historySidecarPath,
+    cliVersion: await readLiveDevinCliVersion(executable, workspace, env),
+    assertIsolatedSessionMcp: async (cwd) => {
+      assert.equal(cwd, workspace, 'The native permission must belong to the temporary test workspace')
+      await assertDevinSessionMcpIsolation(cwd, process.platform === 'win32' ? env.APPDATA : env.XDG_CONFIG_HOME)
+    },
+    onFailure: (code) => {
+      console.error(code)
+      toolBudget.violation ??= 'LIVE_TEAM_APPROVAL_MISMATCH'
+      queueMicrotask(() => cancelActiveDevinAgents('LIVE_TEAM_APPROVAL_MISMATCH'))
+    },
+  })
+  const approvals = teamApprovals
   ctx.on('subagent/start', (info) => {
     const agent = ctx.agents.get(info.id)
     if (agent?.options.provider !== 'acp-devin') return
@@ -510,6 +559,16 @@ try {
     assertDevinModelRoute('teammate', model.id, agent.options.model)
     roles.set(agent.id, `member-${rootRole.slice('lead-'.length)}`)
     phases.set(agent.id, 'initial')
+    const marker = teamMarkers.get(root.id)
+    const prompt = teamPrompts.get(root.id)
+    assert.ok(marker && prompt, 'The child must have a registered team task and marker')
+    teamRelays.register(agent.id, info.parentSessionId, prompt, marker)
+    approvals.register({
+      sessionId: agent.id,
+      rootId: root.id,
+      role: 'member',
+      expectedArgs: { agent: 'lead', message: marker },
+    })
     traceEvent('agent/created', {
       actorId: trace.id('dsh-session', agent.id),
       actorRole: safeRole(agent.id),
@@ -568,6 +627,9 @@ try {
         tool === 'send_message' && typeof argumentsRecord?.message === 'string'
           ? trace.fingerprint('team-message-body', argumentsRecord.message)
           : undefined
+      if (tool === 'send_message' && messageId !== undefined && typeof argumentsRecord?.message === 'string') {
+        sentMessages.push({ id: messageId, senderId: sessionId, target: sendTarget, text: argumentsRecord.message })
+      }
       if (messageId !== undefined) {
         const body = messageFingerprint ?? { hmac: 'unavailable', bytes: null, complete: false }
         bodyFingerprintsByMessageId.set(messageId, body)
@@ -677,28 +739,35 @@ try {
       eventFields.requestModelOrdinal = ordinal
       eventFields.model = safeModel(event.data.header.config.model)
     }
+    if (event.type === 'user/message') {
+      const followup = followupInputs.get(event.data.id)
+      if (followup?.sessionId === sessionId) {
+        followup.seq = event.seq
+        traceEvent('session/event', {
+          ...eventFields,
+          messageId: trace.id('team-message', event.data.id),
+          turn: followup.turn,
+        })
+      }
+    }
     const peer = event.type === 'user/message' ? devinPeerMessageOf(event.data) : undefined
     if (peer !== undefined) {
-      // Native user/message is target-side accepted input. It does not prove
-      // model processing; the later assistant event/sequence assertion does.
-      if (peer.kind === 'agent-message' && !acceptedMessageIds.has(peer.id)) {
+      // alpha.4 persists user/message when assembling the recipient's model request.
+      const relayKind = teamRelays.observe('accepted', sessionId, event.data, peer)
+      if (relayKind === 'report') {
         acceptedMessageIds.add(peer.id)
-        received.push({ id: peer.id, senderId: peer.senderId, targetId: _session.id, text: peer.text })
-        bodyFingerprintsByMessageId.set(peer.id, trace.fingerprint('team-message-body', peer.text))
-        countRolePair(messageRolePairs, safeRole(peer.senderId), safeRole(_session.id))
+        receiptMessageIds.add(peer.id)
+        received.push({ id: peer.id, senderId: peer.senderId, targetId: sessionId, text: peer.text, seq: event.seq })
       }
-      receipts.set(peer.id, { sessionId: _session.id, seq: event.seq })
-      receiptMessageIds.add(peer.id)
+      bodyFingerprintsByMessageId.set(peer.id, trace.fingerprint('team-message-body', peer.text))
       const senderRole = safeRole(peer.senderId)
-      const targetRole = safeRole(_session.id)
-      countRolePair(receiptRolePairs, senderRole, targetRole)
-      const message = received.find((candidate) => candidate.id === peer.id)
-      const exactExpectedMarker = message === undefined ? false : hasExactMarker(message.text)
-      if (exactExpectedMarker) receiptMarkerMessageIds.add(peer.id)
-      if (targetRole !== 'unknown') phases.set(_session.id, 'mailbox')
+      const targetRole = safeRole(sessionId)
+      const exactExpectedMarker = expectedReplyMarkers.get(sessionId)?.has(peer.text) ?? false
+      if (relayKind === 'report' && phases.get(sessionId) !== 'followup') phases.set(sessionId, 'mailbox')
       const bodyFingerprint = bodyFingerprintsByMessageId.get(peer.id)
       traceEvent(peer.kind === 'agent-message' ? 'agent-message/accepted' : 'team-message/receipt', {
         ...eventFields,
+        relayKind,
         messageId: trace.id('team-message', peer.id),
         senderId: trace.id('dsh-session', peer.senderId),
         targetId: trace.id('dsh-session', _session.id),
@@ -727,30 +796,16 @@ try {
         .join('')
       const phase = phases.get(_session.id) ?? 'unknown'
       if (phase === 'mailbox' || phase === 'followup') {
+        const expected = phase === 'followup' ? followupMarkers.get(sessionId) : teamMarkers.get(sessionId)
         traceEvent('session/event', {
           ...eventFields,
           hostEvent: 'assistant/message',
-          exactExpectedMarker: hasExactMarker(text),
-          exactMessageMatch: [...(expectedReplyMarkers.get(_session.id) ?? [])].some(
-            (marker) => text.trim() === marker,
-          ),
+          exactExpectedMarker: expected !== undefined && text.includes(expected),
+          exactMessageMatch: expected !== undefined && text.trim() === expected,
           mcpRequestIdStatus: 'unavailable',
         })
       }
-      for (const marker of expectedReplyMarkers.get(_session.id) ?? []) {
-        if (!text.includes(marker)) continue
-        const byMarker =
-          replyEvidence.get(_session.id) ??
-          new Map<string, { echoSeq?: number; exactSeq?: number; exactTurn?: number }>()
-        const evidence = byMarker.get(marker) ?? {}
-        evidence.echoSeq = event.seq
-        if (text.trim() === marker) {
-          evidence.exactSeq = event.seq
-          evidence.exactTurn = event.data.turn
-        }
-        byMarker.set(marker, evidence)
-        replyEvidence.set(_session.id, byMarker)
-      }
+      replies.observe(sessionId, event.data.turn, event.seq, text, expectedReplyMarkers.get(sessionId) ?? [])
     }
     if (event.type === 'turn/end') {
       const actorRole = safeRole(_session.id)
@@ -773,11 +828,45 @@ try {
     if (event.type !== 'assistant/message' && event.type !== 'turn/end' && event.type !== 'user/message')
       traceEvent('session/event', eventFields)
   })
+  ctx.on('agent/inbox/inserted', ({ agent, message }) => {
+    const peer = devinPeerMessageOf(message)
+    if (peer?.kind === 'agent-message') {
+      const relayKind = teamRelays.observe('queued', agent.id, message, peer)
+      if (relayKind === 'report') {
+        queuedMessageIds.add(peer.id)
+        queuedRelays.push({ id: peer.id, senderId: peer.senderId, targetId: agent.id, text: peer.text })
+      }
+      traceEvent('team/message/queued', {
+        relayKind,
+        senderLabel: safeActorLabel(peer.senderId),
+        targetLabel: safeActorLabel(agent.id),
+        messageId: trace.id('team-message', peer.id),
+        senderId: trace.id('dsh-session', peer.senderId),
+        targetId: trace.id('dsh-session', agent.id),
+        exactExpectedMarker: teamMarkers.get(agent.id) === peer.text,
+      })
+    }
+  })
   ctx.on('agent/inbox/claimed', ({ agent, message, turn }) => {
-    const peer = diagnosticTrace?.collect(() => devinPeerMessageOf(message))
-    const rawMessageId = peer?.id
-    const bodyFingerprint = rawMessageId === undefined ? undefined : bodyFingerprintsByMessageId.get(rawMessageId)
+    const followup = followupInputs.get(message.id)
+    if (followup?.sessionId === agent.id) followup.turn = turn
+    const peer = devinPeerMessageOf(message)
+    const relayKind = peer === undefined ? undefined : teamRelays.observe('claimed', agent.id, message, peer)
+    if (peer !== undefined && relayKind === 'report') {
+      deliveredMessageIds.add(peer.id)
+      claimedRelays.push({ id: peer.id, senderId: peer.senderId, targetId: agent.id, text: peer.text, turn })
+    }
+    const rawMessageId = peer?.id ?? (followup?.sessionId === agent.id ? message.id : undefined)
+    const bodyFingerprint = peer === undefined ? undefined : trace.fingerprint('team-message-body', peer.text)
     traceEvent('agent/inbox/claimed', {
+      ...(peer === undefined
+        ? {}
+        : {
+            relayKind,
+            senderLabel: safeActorLabel(peer.senderId),
+            targetLabel: safeActorLabel(agent.id),
+            targetId: trace.id('dsh-session', agent.id),
+          }),
       actorId: trace.id('dsh-session', agent.id),
       sessionId: trace.id('dsh-session', agent.id),
       actorRole: safeRole(agent.id),
@@ -823,14 +912,33 @@ try {
   }
   traceEvent('phase/completed', { phaseCode: 'NATIVE_CATALOG_VERIFIED' })
   const membersByLead = new Map<SessionId, SessionId>()
+  const relayFor = (member: string, lead: string, marker: string) => {
+    const fromMember = sentMessages.filter((row) => row.senderId === member)
+    const valid = (row: RelayEvent) => row.senderId === member && row.targetId === lead && row.text === marker
+    const send = fromMember[0]
+    if (!send || send.target !== 'lead' || send.text !== marker) return undefined
+    const inserted = queuedRelays.find((row) => row.id === send.id && valid(row))
+    const claim = claimedRelays.find((row) => row.id === send.id && valid(row))
+    const receipt = received.find((row) => row.id === send.id && valid(row))
+    return inserted && claim && receipt ? { claim, receipt } : undefined
+  }
+
   startLiveBudget()
   for (const { handle, marker } of leads) {
     assertLiveBudget()
     const memberPrompt = `Call send_message exactly once with agent "lead" and message "${marker}". Then stop. Do not call any more tools, send any other messages, or do extra work.`
-    const spawnArguments = JSON.stringify({
+    teamMarkers.set(handle.agent.id, marker)
+    teamPrompts.set(handle.agent.id, memberPrompt)
+    const spawnArguments = {
       name: 'checker',
       description: 'Report the exact marker to the Lead and stop.',
       prompt: memberPrompt,
+    }
+    approvals.register({
+      sessionId: handle.agent.id,
+      rootId: handle.agent.id,
+      role: 'lead',
+      expectedArgs: spawnArguments,
     })
     handle.agent.followup(
       createUserMessage({
@@ -838,7 +946,7 @@ try {
         content: [
           {
             type: 'text',
-            text: `This is an explicitly authorized DSH Agent Teams test. Use only the DSH MCP server named dsh. Call subagent exactly once with this exact JSON argument object: ${spawnArguments}. Do not use send_message yourself. Do not use shell, files, web, or native subagent tools. After creating the teammate, end your response so DSH can deliver its reply. When the teammate's exact marker arrives, echo ${marker} as your response and stop; do not call any more tools or send any team messages.`,
+            text: `This is an explicitly authorized DSH Agent Teams test. Use only the DSH MCP server named dsh. Call subagent exactly once with this exact JSON argument object: ${JSON.stringify(spawnArguments)}. Do not use send_message yourself. Do not use shell, files, web, or native subagent tools. After creating the teammate, end your response so DSH can deliver its reply. When the teammate's exact marker arrives, echo ${marker} as your response and stop; do not call any more tools or send any team messages.`,
           },
         ],
       }),
@@ -859,29 +967,15 @@ try {
       () => executions.some((e) => e.sessionId === member.id && e.name === 'send_message' && e.success),
       `teammate ${index} real call`,
     )
-    await wait(
-      () => received.some((m) => m.senderId === member.id && m.targetId === lead.id && m.text.includes(marker)),
-      `team ${index} exact delivery`,
-    )
-    // A teammate reply can enter the Lead's next step before its first turn
-    // closes. Verify target-side consumption and a subsequent reply, not a
-    // timing-dependent requirement that delivery creates a second turn.
-    await wait(
-      () =>
-        received.some((message) => {
-          const receipt = receipts.get(message.id)
-          const answer = replyEvidence.get(lead.id)?.get(marker)
-          return (
-            message.senderId === member.id &&
-            message.targetId === lead.id &&
-            message.text.includes(marker) &&
-            receipt?.sessionId === lead.id &&
-            answer?.echoSeq !== undefined &&
-            answer.echoSeq > receipt.seq
-          )
-        }),
-      `lead ${index} consumes teammate message and replies`,
-    )
+    await wait(() => relayFor(member.id, lead.id, marker) !== undefined, `team ${index} exact delivery`)
+    await wait(() => {
+      const relay = relayFor(member.id, lead.id, marker)
+      return (
+        relay !== undefined &&
+        completedTurnIds.get(lead.id)?.has(relay.claim.turn) === true &&
+        replies.hasReply(lead.id, marker, relay.claim.turn, relay.receipt.seq, false)
+      )
+    }, `lead ${index} consumes teammate message and replies`)
     await wait(
       () =>
         lead.status === 'idle' &&
@@ -905,30 +999,39 @@ try {
       assert.ok(before >= 1, 'Initial Lead turn must have completed')
       const marker = `FOLLOWUP_${index}_${randomUUID().slice(0, 8)}`
       expectReplyMarker(handle.agent.id, marker)
+      followupMarkers.set(handle.agent.id, marker)
       assertLiveBudget()
-      handle.agent.followup(
-        createUserMessage({
-          source: { kind: 'user' },
-          content: [
-            { type: 'text', text: `Reply with exactly ${marker}. Do not call any tools or send any team messages.` },
-          ],
-        }),
-      )
+      const input = createUserMessage({
+        source: { kind: 'user' },
+        content: [
+          { type: 'text', text: `Reply with exactly ${marker}. Do not call any tools or send any team messages.` },
+        ],
+      })
+      const boundary: { sessionId: string; turn?: number; seq?: number } = { sessionId: handle.agent.id }
+      followupInputs.set(input.id, boundary)
+      handle.agent.followup(input)
       await wait(() => {
-        const reply = replyEvidence.get(handle.agent.id)?.get(marker)
         return (
           (completedTurns.get(handle.agent.id) ?? 0) > before &&
-          reply?.exactSeq !== undefined &&
-          reply.exactTurn !== undefined &&
-          completedTurnIds.get(handle.agent.id)?.has(reply.exactTurn) === true
+          boundary.seq !== undefined &&
+          boundary.turn !== undefined &&
+          completedTurnIds.get(handle.agent.id)?.has(boundary.turn) === true &&
+          replies.hasReply(handle.agent.id, marker, boundary.turn, boundary.seq, true)
         )
       }, `lead ${index} explicit follow-up`)
     }),
   )
-  for (const { handle, index } of leads) {
+  // Startup assignments and member reports must each follow their own native inbox ID.
+  assert.equal(teamRelays.unexpected, 0, 'LIVE_TEAM_RELAY_MISMATCH')
+  for (const observations of [sentMessages, queuedRelays, claimedRelays, received]) {
+    assert.equal(observations.length, leads.length, 'LIVE_TEAM_MESSAGE_COUNT_MISMATCH')
+    assert.equal(new Set(observations.map((message) => message.id)).size, leads.length, 'LIVE_TEAM_MESSAGE_ID_REUSED')
+  }
+  for (const { handle, index, marker } of leads) {
     const lead = handle.agent
     const member = requireDevinLiveMember(await ctx.subagents.listDescendants(lead.id), lead.id)
     assert.equal(member.id, membersByLead.get(lead.id))
+    assert.ok(teamRelays.complete(member.id) && relayFor(member.id, lead.id, marker), 'LIVE_TEAM_RELAY_MISMATCH')
     assert.ok(
       !received.some((message) => message.senderId === member.id && message.targetId !== lead.id),
       `Teammate ${index} must not message another Team`,
@@ -973,8 +1076,16 @@ try {
       })
     }
   } finally {
+    try {
+      await removeTokenFile?.()
+    } catch {
+      finalTestResult = 'fail'
+      process.exitCode = 1
+      traceEvent('test/fail', { stageCode: 'CLEANUP', errorCode: 'unavailable', errorSource: 'cleanup' })
+    }
     stopLiveBudget()
     try {
+      teamApprovals?.dispose()
       removeLiveToolGuard?.()
     } catch {
       finalTestResult = 'fail'
@@ -1083,6 +1194,8 @@ try {
       observedToolResults,
       historyCaptureComplete,
       budgetViolation: toolBudget.violation ?? 'none',
+      messageCountScope: 'member-reports',
+      unexpectedRelayEvents: teamRelays.unexpected,
       queuedMessages: queuedMessageIds.size,
       acceptedMessages: acceptedMessageIds.size,
       deliveredMessages: deliveredMessageIds.size,

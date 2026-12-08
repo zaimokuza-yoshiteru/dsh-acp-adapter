@@ -2,7 +2,12 @@ import { mkdtemp, mkdir, readFile, readdir, rm, stat, symlink, writeFile } from 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
-import { copyDevinLiveCredentials, devinCredentialsPath } from '../../../scripts/devin-live-auth.ts'
+import {
+  copyDevinLiveCredentials,
+  devinCredentialsPath,
+  devinLiveEnvironment,
+  writeDevinLiveCredentials,
+} from '../../../scripts/devin-live-auth.ts'
 
 const roots: string[] = []
 afterEach(async () => {
@@ -53,4 +58,37 @@ it.skipIf(process.platform === 'win32')('refuses indirect credential sources', a
   const link = join(root, 'link.toml')
   await symlink(source, link)
   await expect(copyDevinLiveCredentials(link, join(root, 'isolated'))).rejects.toThrow('LIVE_AUTH_FILE_INVALID')
+})
+
+it("uses only the disposable Windows user's native credential location and removes its own private file", async () => {
+  const root = await mkdtemp(join(tmpdir(), 'devin-live-token-'))
+  roots.push(root)
+  const home = join(root, 'ordinary-user')
+  const appData = join(home, 'AppData', 'Roaming')
+  const windowsAccount = { username: 'dsh-acp-ci', home, appData }
+  const env = devinLiveEnvironment(join(root, 'run'), windowsAccount)
+  expect(env.USERPROFILE).toBe(home)
+  expect(env.APPDATA).toBe(appData)
+  const file = devinCredentialsPath('win32', env.HOME, env)
+  const token = 'synthetic-token-"quoted"\\slash'
+  const dispose = await writeDevinLiveCredentials(file, token)
+  const contents = await readFile(file, 'utf8')
+  expect(contents).toBe(`windsurf_api_key = ${JSON.stringify(token)}\n`)
+  expect(await readdir(join(appData, 'devin'))).toEqual(['credentials.toml'])
+  if (process.platform !== 'win32') {
+    expect((await stat(file)).mode & 0o777).toBe(0o600)
+    expect((await stat(join(appData, 'devin'))).mode & 0o777).toBe(0o700)
+  }
+  await expect(writeDevinLiveCredentials(file, 'other')).rejects.toMatchObject({ code: 'EEXIST' })
+  expect(await readFile(file, 'utf8')).toBe(contents)
+  await dispose()
+  await expect(stat(file)).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(() => devinLiveEnvironment(root, { ...windowsAccount, username: 'ordinary' })).toThrow(
+    'LIVE_CONFIG_WINDOWS_USER_INVALID',
+  )
+  expect(() => devinLiveEnvironment(root, { ...windowsAccount, appData: root })).toThrow(
+    'LIVE_CONFIG_WINDOWS_USER_INVALID',
+  )
+  await expect(writeDevinLiveCredentials(file, 'invalid\nkey')).rejects.toThrow('LIVE_CONFIG_TOKEN_INVALID')
+  await expect(stat(file)).rejects.toMatchObject({ code: 'ENOENT' })
 })

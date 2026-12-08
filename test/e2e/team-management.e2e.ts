@@ -122,6 +122,12 @@ it(
       const row = panel.locator('[data-acp-managed-member="calculator"]')
       const managementPanel = memberSettingsDialog(page)
       await row.waitFor()
+      // The frame itself, as well as its contents, must remain inside the adapter's CSS scope.
+      expect(
+        await managementPanel.evaluate((card) =>
+          card.parentElement?.closest('[data-plugin]')?.getAttribute('data-plugin'),
+        ),
+      ).toBe('@zaimokuza/dsh-acp-adapter')
       await panel.getByRole('heading', { name: 'ACP member settings', exact: true }).click()
       await expect.poll(() => managementPanel.count()).toBe(1)
       await closeMemberSettings(page)

@@ -48,6 +48,7 @@ it('edits and removes exact OpenCode project tool permissions in native settings
     const readSettings = () => host.ctx.settings.describe().find((row) => row.ns === 'dsh-acp-adapter')?.value
     const rowOne = detail.getByLabel('DSH MCP tool name (rule 1)', { exact: true })
     await open()
+    await detail.getByText(/OpenCode keeps its native permissions/).waitFor()
     expect(await rowOne.count()).toBe(0)
     await detail.getByRole('button', { name: en.addOpenCodeProjectTool }).click()
     await detail.getByLabel('Project directory (rule 1)', { exact: true }).fill(host.workspaceCwd)

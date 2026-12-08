@@ -4,6 +4,20 @@
 
 Find installation commands, release dates, and package checksums on [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases).
 
+## 0.2.3-alpha.4.2
+
+### 中文
+
+- 在 ACP 会话中从 Agent 菜单选择它提供的模式。切回 DSH 原生模型后可继续使用该会话的 DSH 权限预设。有审计权限的用户可从会话输入框查看最近的 AI 审批，展开具体命令、路径、审查理由和最终答复。旧记录缺少的字段会标为不可用。
+- 直接启动本机 OpenCode 时，适配器先在隔离配置中检查该 CLI 如何处理权限，再为指定项目和单个 DSH 工具生成 Build 规则。已有的明确 Ask 和 Deny 优先，能力检查失败时使用原生审批。该检查无需调用模型。
+- Devin 和 OpenCode 会分别验证独立审查进程的能力。工作进程检查和模型推理分别计时，停止会话会取消等待。连接使用不受支持的 ACP 协议版本时，在初始化阶段即可看到错误。
+
+### English
+
+- In an ACP chat, choose a mode from the connected Agent's menu. Switching back to a native DSH model restores that chat's DSH permission preset. Users with audit access can open recent AI approvals from the composer and expand the command, paths, review rationale and final response. Older records identify unavailable details.
+- For a directly launched local OpenCode CLI, the adapter checks permission behavior in an isolated configuration before generating a Build rule for one project and one DSH tool. Explicit Ask and Deny rules take precedence. If verification fails, OpenCode uses native approval. The check makes no model calls.
+- Devin and OpenCode verify the capabilities of their separate review processes. Worker verification and model inference have independent deadlines, and stopping the session cancels the wait. Connections using an unsupported ACP protocol version now report an error during initialization.
+
 ## 0.2.3-alpha.4.1
 
 ### 中文

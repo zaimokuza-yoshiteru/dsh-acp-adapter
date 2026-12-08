@@ -418,6 +418,15 @@ describe('validateAgentDraft', () => {
     })
   })
 
+  it.each(['my-agent --acp', '"C:\\Agent Tools\\agent.exe"', 'agent\n--acp', 'agent|other'])(
+    'rejects an invalid executable in the command field before saving: %j',
+    (command) => {
+      const validation = validateAgentDraft(validDraft({ command }), {}, undefined)
+      expect(validation).toMatchObject({ command: { key: 'errorCommandFormat' } })
+      expect(validation.config).toBeUndefined()
+    },
+  )
+
   it.each([
     String.raw`C:\Program Files\Agent Tools\agent.exe`,
     String.raw`\\server\Agent Tools\agent.exe`,
@@ -780,6 +789,11 @@ describe('panelSettingsOf', () => {
 })
 
 describe('decodeHealthResponse', () => {
+  it('reads older health rows without making their CLI version a source of review models', () => {
+    const priorHost = { ...okRow, reviewVersionUnsupported: true }
+    expect(decodeHealthResponse({ providers: [priorHost] })).toEqual([okRow])
+  })
+
   it('preserves the typed retirement diagnostic without inventing a failed probe', () => {
     const retired = { ...neverRow, state: 'unavailable', unavailableReason: 'agent-retired' }
     expect(decodeHealthResponse({ providers: [retired] })).toEqual([retired])

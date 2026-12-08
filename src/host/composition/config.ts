@@ -1,7 +1,6 @@
 /** Validated Agent configuration shared by Loader and the ACP settings editor. */
 import z from '@deepseek-ai/schemastery'
 import type { Volatile } from '@deepseek-ai/cordis'
-import { posix, win32 } from 'node:path'
 import {
   ACP_AGENT_IDS,
   ACP_AGENT_ID_PATTERN,
@@ -10,6 +9,7 @@ import {
 } from '../../domain/session/agent-config.ts'
 import type { AcpAgentConfig, AcpAgentId, AcpConfiguredRuntime } from '../../domain/session/agent-config.ts'
 import { DEFAULT_DEVIN_REVIEW_MODEL, isDevinReviewModel } from '../../contract/devin-review.ts'
+import { validExecutableCommand } from '../../contract/agent-config.ts'
 import { ACP_CONFIG_IDENTIFIER_MAX } from '../../contract/config-options.ts'
 import {
   isNativeFileWorkspace,
@@ -52,16 +52,6 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
   const proto: unknown = Object.getPrototypeOf(value)
   return proto === Object.prototype || proto === null
-}
-
-/** Paths are passed literally as argv[0], including spaces and shell punctuation.
- * Recognize both platforms because the client and Agent host may differ.
- * Bare commands still reject likely pasted command lines; arguments belong in args.
- */
-function validExecutableCommand(command: string): boolean {
-  if (/[\u0000-\u001f\u007f]/.test(command)) return false
-  if (posix.isAbsolute(command) || win32.isAbsolute(command) || /^\.{1,2}[\\/]/.test(command)) return true
-  return !/[\s|&;<>()$`"']/.test(command)
 }
 
 /** Validate one agent entry; unknown keys are dropped (schemastery strip semantics). */

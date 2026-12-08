@@ -52,7 +52,7 @@ jobs:
         run: pnpm format:check
       - name: Verify npm compatibility
         if: runner.os != 'Windows'
-        run: pnpm typecheck && pnpm test --no-file-parallelism && pnpm build
+        run: pnpm ci:published
       - name: Real Devin session MCP discovery (macOS, no credentials)
         if: runner.os == 'macOS'
         shell: bash
@@ -154,8 +154,11 @@ jobs:
           key: plugin-store-${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-pnpm10.7.0-${{ hashFiles('dsh-acp-adapter/pnpm-lock.yaml') }}
       - name: Build plugin with npm dependencies
         run: pnpm install --frozen-lockfile --store-dir "$RUNNER_TEMP/pnpm-store-plugin" && pnpm build
+      - name: Typecheck all native UI fixtures against the selected scaffold
+        if: matrix.shard == 1
+        run: pnpm typecheck:e2e
       - name: Native UI parity (keyless ACP protocol fixtures)
-        run: pnpm test:e2e --ci-shard "${{ matrix.shard }}/3"
+        run: node scripts/test-e2e.mjs --ci-shard "${{ matrix.shard }}/3"
       - name: Upload native UI failure evidence
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

@@ -66,6 +66,7 @@ const PINNED_REMOTE_METHODS: readonly string[] = [
   'agentSessionSnapshot',
   'approvalChildren',
   'auditTimeline',
+  'recentApprovalReviews',
   'backendOf',
   'boundSessions',
   'clearAgentPreselection',

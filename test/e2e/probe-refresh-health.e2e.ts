@@ -41,7 +41,7 @@ it('rechecks the edited Agent exactly once under its new ID in plugin details', 
     const detail = await openAcpPluginDetail(page)
     const oldRow = detail.locator(`[data-dsh-acp-agent="${oldId}"]`)
     await oldRow.getByRole('button', { name: 'Re-check', exact: true }).click()
-    await oldRow.getByText('last check failed', { exact: true }).waitFor()
+    await oldRow.getByText('Last check failed', { exact: true }).waitFor()
     await oldRow.getByRole('alert').filter({ hasText: 'not signed in' }).waitFor()
     // The Host may queue the health RPC behind reconfiguration. Count the
     // user's request at the transport boundary before releasing the probe.
@@ -152,7 +152,7 @@ it('keeps a verified catalog and live session usable while reporting failed refr
     await expect.poll(async () => /Check passed|not signed in/.test(await row.innerText())).toBe(true)
     const failedText = await row.innerText()
     // A failed check is labelled as such, distinct from an Agent that was never checked.
-    expect(failedText).toContain('last check failed')
+    expect(failedText).toContain('Last check failed')
     expect(failedText).not.toContain('Not checked')
     await page.screenshot({ path: join(evidence, 'refresh-failed.png'), fullPage: true })
     writeFileSync(join(evidence, 'refresh-failed.txt'), failedText)

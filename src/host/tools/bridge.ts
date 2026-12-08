@@ -14,7 +14,7 @@ import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline'
 import type { ApprovalReviewIntents } from '../subagent/approval-intent.ts'
 import type { ReadStepToolAdmission } from './step-tool-admissions.ts'
 import { currentTool } from './current-tool.ts'
-import { nativeFileRoutes, type ReadNativeFileTools } from './native-file-routing.ts'
+import type { ReadNativeFileTools } from './native-file-routing.ts'
 import { nativeFileToolNames } from '../../contract/delegation.ts'
 import { ToolDirectoryOwner } from './tool-directory-owner.ts'
 import type { ToolSchema } from '@deepseek-ai/dsh-llm'
@@ -23,19 +23,11 @@ import { Server } from '@modelcontextprotocol/server'
 import { NodeStreamableHTTPServerTransport } from '@modelcontextprotocol/node'
 import { AcpHostSettlementError } from '../../runtime/session/mcp-lease.ts'
 import type { AcpMcpLease } from '../../runtime/session/mcp-lease.ts'
-import type { AcpPermissionCheck } from '../../domain/policy/permission-check.ts'
-import { rejectPermissionOnce, withDshTeamPermissionPresentation } from '../../domain/policy/permissions.ts'
-import {
-  isAntigravityInteractionCall,
-  antigravityToolIdentity,
-  antigravityTitledTool,
-  antigravityPresentationTool,
-} from '../../agents/antigravity.ts'
-import { codeBuddyConflictsWithTool, codeBuddyDeferredInput } from '../../agents/codebuddy.ts'
-import { codexMcpInput, codexElicitationTool, codexConflictsWithTool } from '../../agents/codex.ts'
-import { devinTitledTool, devinToolTitleHint } from '../../agents/devin.ts'
-import { qualifiedMcpTool } from '../../agents/mcp-tool.ts'
-import type { CorrelatedMcpIdentity } from '../../agents/mcp-tool.ts'
+import { bridgeToolIdentity } from './bridge-tool-identity.ts'
+import { withDshTeamPermissionPresentation } from '../../domain/policy/permissions.ts'
+import { isAntigravityInteractionCall, antigravityPresentationTool } from '../../agents/antigravity.ts'
+import { codeBuddyDeferredInput } from '../../agents/codebuddy.ts'
+import { codexConflictsWithTool } from '../../agents/codex.ts'
 import { hostProgramCalls, ProgramCallReceipts } from './program-call-receipts.ts'
 import { toolContent } from './tool-content.ts'
 import { generatedContextBlock } from '../../runtime/text-block-boundary.ts'
@@ -50,7 +42,8 @@ import type {
 } from '../../contract/live-diagnostic-trace.ts'
 import { performance } from 'node:perf_hooks'
 import { normalizeAntigravityPresentation, resolveAntigravityNativeTool } from './antigravity.ts'
-import { createTeamToolContext } from '../teams/tool-context.ts'
+import { bridgeDefinitions, bridgeInstructions } from './bridge-catalog.ts'
+export { createDshToolBridgeKey } from './bridge-catalog.ts'
 import { DEFERRED_WAIT_TEXT, DeferredWaitReceipts } from './deferred-wait-receipts.ts'
 import { redactSecretText } from '../../contract/redaction.ts'
 import { createAcpLogger } from '../../domain/observability/logging.ts'
@@ -70,14 +63,6 @@ const TEAM_TOOLS = [
   'team_task_get',
   'team_task_update',
 ] as const
-function bridgeInstructions(names: ReadonlyMap<string, ToolSchema>): string {
-  const skillRoute = names.has('skill')
-    ? 'Load DSH catalog skills with the listed "skill" tool.'
-    : names.has(RUN_CODE_NAME)
-      ? `Use a DSH skill only if declared in the host SDK, through "${RUN_CODE_NAME}" as documented.`
-      : 'If asked for a DSH skill, explain that this connection has no skill loader.'
-  return `Use this server's listed names and schemas for DSH tools and skills. DSH sandbox and approval rules apply here; Agent-native tools keep their own rules. Never invoke DSH skills through native skill tools or copy them into native skill directories. ${skillRoute}`
-}
 const diagnosticTools = new Set<string>(TEAM_TOOLS)
 const diagnosticErrorKinds = new Set<LiveDiagnosticErrorKind>([
   'ACP_PROTOCOL_ERROR',
@@ -367,90 +352,6 @@ function observeFeedbackAcceptance(
   }
 }
 
-function schemaValueKey(schemas: readonly ToolSchema[]): string {
-  const stable = (value: unknown): unknown => {
-    if (Array.isArray(value)) return value.map(stable)
-    if (value === null || typeof value !== 'object') return value
-    return Object.fromEntries(
-      Object.entries(value)
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([key, item]) => [key, stable(item)]),
-    )
-  }
-  // The directory has already ordered and deduplicated tool names.
-  return JSON.stringify(schemas.map(stable))
-}
-
-function bridgeDefinitions(
-  ctx: Context,
-  sessionId: string,
-  schemas: readonly ToolSchema[] | undefined,
-  readAdmission?: ReadStepToolAdmission,
-  readNativeFileTools?: ReadNativeFileTools,
-) {
-  if (schemas === undefined) return undefined
-  const agent = ctx.get('agents', false)?.get(sessionId as never)
-  const tools = ctx.get('tools', false)
-  if (agent === undefined || tools === undefined) return undefined
-  const admission = readAdmission?.(agent)
-  if (readAdmission !== undefined && admission === undefined) return undefined
-  const teamContext = createTeamToolContext(ctx, agent)
-  const visible = new Map<string, ToolSchema>()
-  const duplicates = new Set<string>()
-  for (const schema of schemas) {
-    if (visible.has(schema.name)) duplicates.add(schema.name)
-    else visible.set(schema.name, schema)
-  }
-  const definitions = new Map<string, ToolDefinition>()
-  // The selected root owns every callable entry, including PTC's run_code transport.
-  for (const name of [...visible.keys()].sort()) {
-    if (duplicates.has(name)) continue
-    const definition = currentTool(tools, name, agent)
-    if (definition !== undefined && (admission === undefined || admission.toolStep.declares(definition))) {
-      definitions.set(name, definition)
-    }
-  }
-  if (definitions.size === 0) return undefined
-  const readRoutes = (selected = readNativeFileTools?.()) =>
-    nativeFileRoutes(ctx, agent, definitions, readAdmission?.(agent), selected)
-  const routed = readRoutes()
-  const advertised = new Map(definitions)
-  for (const name of routed) advertised.delete(name)
-  return { agent, tools, teamContext, definitions: advertised, visible, routed, readRoutes }
-}
-
-/** Registry-owned identity keys track scoped tool and visible schema changes. */
-export function createDshToolBridgeKey(readAdmission?: ReadStepToolAdmission) {
-  const identities = new WeakMap<object, number>()
-  let nextIdentity = 0
-  const identity = (value: object): number => {
-    let id = identities.get(value)
-    if (id === undefined) {
-      id = ++nextIdentity
-      identities.set(value, id)
-    }
-    return id
-  }
-  return (
-    ctx: Context,
-    sessionId: string,
-    schemas?: readonly ToolSchema[],
-    readNativeFileTools?: ReadNativeFileTools,
-    readOpenCodeProjectTools?: () => readonly string[],
-  ): unknown => {
-    const bridge = bridgeDefinitions(ctx, sessionId, schemas, readAdmission, readNativeFileTools)
-    return bridge === undefined
-      ? undefined
-      : JSON.stringify([
-          identity(bridge.agent),
-          [...bridge.routed].sort(),
-          ...(readOpenCodeProjectTools ? [readOpenCodeProjectTools()] : []),
-          schemaValueKey([...bridge.definitions.keys()].map((name) => bridge.visible.get(name)!)),
-          ...[...bridge.definitions].map(([name, definition]) => [name, identity(definition)]),
-        ])
-  }
-}
-
 const TOOL_FAILURE_DETAIL_MAX = 1_000
 
 /** Report a batch failure by its cause; the wrapper message alone cannot be diagnosed. */
@@ -626,137 +527,12 @@ export async function createDshToolBridge(
       ? ''
       : ` For this workspace, the user selected Agent-native file operations for ${[...bridge.routed].sort().join(', ')}. Use an available native equivalent under its existing permissions. Respect explicit approval requirements and report unavailable operations.`)
   const presented = new Map<string, string>()
-  const identityOf = (
-    call: acp.ToolCallUpdate,
-    peerIdentity?: CorrelatedMcpIdentity,
-  ): { tool?: string; source?: AcpPermissionCheck['identitySource'] } => {
-    if (wireProfile === 'antigravity') return antigravityToolIdentity(call, serverName)
-    const meta = call._meta?.claudeCode as { toolName?: unknown } | undefined
-    const candidates: Array<{ tool: string | undefined; source: AcpPermissionCheck['identitySource'] }> = []
-    if (peerIdentity)
-      candidates.push({ tool: qualifiedMcpTool(serverName, peerIdentity.qualifiedName), source: peerIdentity.source })
-    const deferred = wireProfile === 'codebuddy' ? codeBuddyDeferredInput(call, serverName) : undefined
-    if (deferred) candidates.push({ tool: deferred.tool, source: 'codebuddy-deferred-input' })
-    if (wireProfile === 'codex' || wireProfile === 'codebuddy') {
-      const input = codexMcpInput(call, serverName)
-      if (input) candidates.push({ tool: input.tool, source: 'codex-input' })
-    }
-    if (meta?.toolName != null)
-      candidates.push({ tool: qualifiedMcpTool(serverName, meta.toolName), source: 'claude-meta' })
-    if (call._meta?.['cognition.ai/toolName'] != null)
-      candidates.push({ tool: qualifiedMcpTool(serverName, call._meta['cognition.ai/toolName']), source: 'devin-meta' })
-    if (typeof call.name === 'string' && call.name.startsWith('mcp__'))
-      candidates.push({ tool: qualifiedMcpTool(serverName, call.name), source: 'name' })
-    // Only runtime-specific, complete labels identify a server. A bare native
-    // name alone never grants approval; Devin may also repeat the exact native
-    // name alongside its complete server label, which must agree byte-for-byte.
-    if (candidates.length === 0 && wireProfile === 'devin') {
-      const title = devinTitledTool(call.title)
-      if (title !== undefined && (call.name == null || call.name === title))
-        candidates.push({ tool: title, source: 'devin-title' })
-    }
-    const first = candidates[0]
-    if (first === undefined) return call.name == null ? {} : { source: 'name' }
-    // A CodeBuddy connection may also send ordinary ACP-qualified calls; keep
-    // that pre-existing exact-name path. Codex metadata alone is not a
-    // substitute for CodeBuddy's deferred envelope on this runtime.
-    if (
-      wireProfile === 'codebuddy' &&
-      deferred === undefined &&
-      !candidates.some((candidate) => candidate.source === 'name')
-    )
-      return { source: first.source }
-    if (
-      first.tool === undefined ||
-      candidates.some((candidate) => candidate.tool !== first.tool) ||
-      (call.name != null &&
-        call.name !== first.tool &&
-        qualifiedMcpTool(serverName, call.name) !== first.tool &&
-        !(wireProfile === 'codebuddy' && deferred !== undefined && call.name === 'DeferExecuteTool'))
-    )
-      return { source: first.source }
-    return { tool: first.tool, source: first.source }
-  }
-  const definitionOf = (call: acp.ToolCallUpdate, peerIdentity?: CorrelatedMcpIdentity): ToolDefinition | undefined => {
-    const tool = identityOf(call, peerIdentity).tool
-    return tool === undefined ? undefined : definitions.get(tool)
-  }
-  const elicitationTarget = (request: acp.CreateElicitationRequest, call: acp.ToolCallUpdate | undefined) => {
-    const tool = wireProfile === 'codex' ? codexElicitationTool(request, call, serverName) : undefined
-    return tool === undefined ? undefined : definitions.get(tool)
-  }
-  const inspectPermission: NonNullable<AcpMcpLease['inspectPermission']> = async (request, peerIdentity) => {
-    directory.clearPermission(request)
-    const captured = directory.capturePrompt()
-    const capturedPrompt = captured.signal
-    const call = request.toolCall
-    const identity = identityOf(call, peerIdentity)
-    const meta = call._meta?.claudeCode as { toolName?: unknown } | undefined
-    const source = identity.source
-    const titleName =
-      wireProfile === 'devin'
-        ? devinToolTitleHint(call.title)
-        : wireProfile === 'antigravity'
-          ? antigravityTitledTool(call.title, serverName)
-          : undefined
-    const facts: Omit<AcpPermissionCheck, 'reason'> = {
-      ...(source === undefined ? {} : { identitySource: source }),
-      structuredIdentityPresent:
-        call.name != null ||
-        meta?.toolName != null ||
-        call._meta?.['cognition.ai/toolName'] != null ||
-        source === 'codex-input' ||
-        source === 'codebuddy-deferred-input' ||
-        source === 'antigravity-meta' ||
-        source === 'qwen-meta',
-      titleMatchesCurrentTool: titleName !== undefined && definitions.has(titleName),
-    }
-    // This lease owns only its advertised DSH tools. A native Agent tool has
-    // the ACP prompt/connection lifetime even when an unrelated Host tool
-    // registration has retired this bridge. A matching DSH title remains
-    // ambiguous evidence and must not bypass the bridge's liveness fence.
-    if (identity.tool === undefined && !facts.titleMatchesCurrentTool) return { ...facts, reason: 'identity-unmatched' }
-    if (!directory.isLive()) return { ...facts, reason: 'inactive-connection' }
-    if (capturedPrompt === undefined || capturedPrompt.aborted) return { ...facts, reason: 'inactive-prompt' }
-    const captureFence = (definition: ToolDefinition, revocationOnly = false): AbortSignal =>
-      directory.capturePermission(request, captured, definition, revocationOnly)
-    const definition = identity.tool === undefined ? undefined : definitions.get(identity.tool)
-    if (definition === undefined) {
-      // An identified call to our own server with an unknown name cannot
-      // execute, even after approval. Do not ask a user to repair a protocol
-      // error, and never strip markup or guess arguments to make it runnable.
-      if (identity.tool !== undefined)
-        return { ...facts, reason: 'invalid-tool-name', response: rejectPermissionOnce(request) }
-      // A matching title alone cannot authorize execution. It only
-      // keeps this ambiguous manual question revocable with its advertised target.
-      const titleTarget = titleName === undefined ? undefined : definitions.get(titleName)
-      if (titleTarget !== undefined) captureFence(titleTarget, true)
-      return { ...facts, reason: 'identity-unmatched' }
-    }
-    // The tool was replaced or revoked after this connection advertised it.
-    // Approval could not make it executable, so refuse this one request and
-    // leave the connection's remaining tools usable.
-    if (!directory.isDefinitionLive(definition))
-      return {
-        ...facts,
-        toolName: definition.name,
-        reason: 'invalid-tool-name',
-        response: rejectPermissionOnce(request),
-      }
-    captureFence(definition)
-    const verified =
-      source !== undefined &&
-      source !== 'devin-title' &&
-      source !== 'antigravity-title' &&
-      !(wireProfile === 'codebuddy' && codeBuddyConflictsWithTool(call, serverName, definition.name)) &&
-      !(wireProfile === 'codex' && codexConflictsWithTool(call, serverName, definition.name))
-    return {
-      ...facts,
-      toolName: definition.name,
-      reason: 'approval-required',
-      ...(verified && { verifiedToolName: definition.name }),
-    }
-  }
+  const { identityOf, definitionOf, elicitationTarget, inspectPermission } = bridgeToolIdentity(
+    wireProfile,
+    serverName,
+    definitions,
+    directory,
+  )
   const sessions = new Set<Server>()
   const calls = new Set<Promise<unknown>>()
   const waitForAcceptedCalls = async (): Promise<void> => {

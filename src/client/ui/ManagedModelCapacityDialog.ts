@@ -1,5 +1,6 @@
 import { createElement as h, type ReactNode } from 'react'
-import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { ScopedModal } from './ScopedModal.ts'
 import type { AgentControlTranslate } from './agent-session-controls.ts'
 import css from './AcpAgentControl.module.css'
 
@@ -28,7 +29,7 @@ export function ManagedModelCapacityDialog({
   cancel: () => void
   confirm: () => void
 }): ReactNode {
-  return h(Modal, {
+  return h(ScopedModal, {
     open: true,
     title: t('managedModelSmallWindow', { model }),
     description: managedModelCapacityText(risk, t),

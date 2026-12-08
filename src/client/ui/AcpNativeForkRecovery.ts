@@ -1,6 +1,7 @@
 import { createElement as h, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
-import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { ScopedModal } from './ScopedModal.ts'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { AcpNativeForkCoordinator } from '../coordinator/native-fork.ts'
 import css from './CrossBackendModal.module.css'
@@ -15,7 +16,7 @@ export function AcpNativeForkRecovery({
   const cleanup = state.kind === 'cleanup'
   const abandoned = state.kind === 'abandoned'
   return h(
-    Modal,
+    ScopedModal,
     {
       open: true,
       onClose: coordinator.dismissRecovery,

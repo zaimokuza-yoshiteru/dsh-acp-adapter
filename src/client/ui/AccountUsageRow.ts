@@ -70,11 +70,13 @@ export function AccountUsageRow({
   read,
   links,
   expanded = false,
+  locale = 'en',
   t,
 }: {
   id: string
   read?: ((id: string, refresh: boolean) => Promise<AcpAccountUsageView>) | undefined
   links?: ReturnType<typeof accountUsageLinks>
+  locale?: string | undefined
   expanded?: boolean
   t: AcpTranslate
 }) {
@@ -135,7 +137,6 @@ export function AccountUsageRow({
       websites,
     )
   }
-  const locale = typeof document === 'undefined' ? 'en' : document.documentElement.lang || navigator.language
   const usage = view ? accountUsageSummary(view, t, locale) : null
   const unavailable = failed || view?.status === 'unavailable'
   return h(

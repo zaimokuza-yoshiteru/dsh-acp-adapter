@@ -23,7 +23,7 @@ export function ApprovalReviewPreference({
   const candidates = health.rows.flatMap((row) => {
     const identity = row.reviewIdentity
     const profile = settings.agents[row.id]
-    if (!identity || !profile || row.reviewVersionUnsupported) return []
+    if (!identity || !profile) return []
     return (row.devinReviewModels ?? row.openCodeReviewModels ?? []).map((model) => ({
       selection: { profileId: row.id, model: model.id, identity } satisfies ApprovalReviewSelection,
       id: JSON.stringify([row.id, model.id]),
@@ -67,24 +67,14 @@ export function ApprovalReviewPreference({
       setSaving(false)
     }
   }
-  const versionNotices = health.rows.flatMap((row) =>
-    row.reviewVersionUnsupported && row.probe.status === 'ok' && row.probe.agentInfo
-      ? [
-          h(
-            'p',
-            { key: row.id, className: css.notice },
-            t('reviewVersionUnsupported', { name: row.name, version: row.probe.agentInfo.version }),
-          ),
-        ]
-      : [],
+  const catalogReported = health.rows.some(
+    (row) => row.devinReviewModels !== undefined || row.openCodeReviewModels !== undefined,
   )
-  const unavailableHint = health.localReviewUnavailable
-    ? t('aiApprovalUnavailable')
-    : unavailable && !versionNotices.length && (!saved || !settings.aiApproval)
-      ? t(saved ? 'reviewModelMissing' : 'reviewCatalogEmpty')
-      : undefined
-  const showUnavailable =
-    !settings.aiApproval && (unavailableHint !== undefined || (unavailable && versionNotices.length > 0))
+  let unavailableHint: string | undefined
+  if (health.localReviewUnavailable) unavailableHint = t('aiApprovalUnavailable')
+  else if (unavailable && (!saved || !settings.aiApproval)) {
+    unavailableHint = t(saved ? 'reviewModelMissing' : catalogReported ? 'reviewNoModels' : 'reviewCatalogEmpty')
+  }
   return h(
     'section',
     {
@@ -110,7 +100,7 @@ export function ApprovalReviewPreference({
     h(
       'div',
       { id: 'dsh-acp-approval-help' },
-      !showUnavailable &&
+      (settings.aiApproval || !unavailableHint) &&
         h(
           'p',
           { className: css.hint },
@@ -121,7 +111,6 @@ export function ApprovalReviewPreference({
           ],
         ),
       unavailableHint && h('p', { className: css.hint }, unavailableHint),
-      !health.localReviewUnavailable && (settings.aiApproval || unavailable) ? versionNotices : null,
     ),
     (settings.aiApproval || choices.length > 0) &&
       h(

@@ -313,7 +313,7 @@ function NormalizedChat({
         const rows = handle.snapshot()
         setWindows((current) => {
           const nextWindow = {
-            rows: visibleActivityRows(rows),
+            rows: visibleActivityRows(rows, props.sessionId),
             unavailable: !handle.ready() || handle.error() !== undefined,
           }
           const previous = current.get(key)

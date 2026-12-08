@@ -7,8 +7,8 @@ import {
   DisclosureRow,
   focusWithoutRing,
   IconWarningTriangleOutlineRegular,
-  Modal,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { ScopedModal } from './ScopedModal.ts'
 import type { AcpRecoveryView, AcpRemoteLike } from '../data/acp-remote.ts'
 import { recoveringRecoveryStream } from '../data/recovery-stream.ts'
 import { includesRoute, type UseRouteOwnership } from '../data/managed-routes.ts'
@@ -137,7 +137,7 @@ export function DeliveryStatusAction({
     null,
     h(Button, { variant: 'ghost', size: 'sm', onClick: () => setOpened(view) }, t('deliveryStatus')),
     h(
-      Modal,
+      ScopedModal,
       {
         open: opened === view,
         onClose: () => setOpened(null),
@@ -436,7 +436,7 @@ export function AcpRecoveryDock({
       ),
     ),
     confirmRebind
-      ? h(Modal, {
+      ? h(ScopedModal, {
           open,
           title: t('recoveryRebindConfirmTitle'),
           description: t('recoveryRebindConfirmDescription'),
@@ -478,7 +478,7 @@ export function AcpRecoveryDock({
           ),
         })
       : h(
-          Modal,
+          ScopedModal,
           {
             open,
             onClose: () => {

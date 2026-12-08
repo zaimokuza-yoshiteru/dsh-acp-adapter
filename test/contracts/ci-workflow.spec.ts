@@ -37,8 +37,13 @@ describe('CI coverage and isolation', () => {
     expect(evidence.with.name).toBe(
       'native-ui-failures-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}',
     )
-    expect(shards.steps.find((step: { run?: string }) => step.run?.startsWith('pnpm test:e2e')).run).toBe(
-      'pnpm test:e2e --ci-shard "${{ matrix.shard }}/3"',
+    expect(shards.steps.filter((step: { run?: string }) => step.run === 'pnpm typecheck:e2e')).toMatchObject([
+      { if: 'matrix.shard == 1' },
+    ])
+    expect(shards.steps).toContainEqual(
+      expect.objectContaining({
+        run: 'node scripts/test-e2e.mjs --ci-shard "${{ matrix.shard }}/3"',
+      }),
     )
     const required = workflow.jobs['native-ui']
     expect(required.name).toBe('Native UI parity (exact source scaffold)')

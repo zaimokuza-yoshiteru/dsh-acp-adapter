@@ -11,6 +11,7 @@ import type { RemoteAccessAction, RemoteAccessBinding } from '@deepseek-ai/dsh-a
 import type {} from '@deepseek-ai/dsh-api-gateway'
 import { createTeamManagement } from '../../../src/host/teams/management.ts'
 import { createAcpSidecar } from '../../../src/persistence/sidecar.ts'
+import { projectApprovalReviewPage } from '../../../src/host/composition/review-history.ts'
 import { AcpRemoteService, type AcpRemoteServiceDeps } from '../../../src/remote/service.ts'
 import type { AcpApprovalChildView, AcpTeamMemberView } from '../../../src/contract/remote.ts'
 import { AcpNativeForkError } from '../../../src/domain/session/native-fork-error.ts'
@@ -49,6 +50,7 @@ const actions: readonly RemoteAccessAction[] = [
   'subagents/selectModelByUser',
   'dshAcp/health',
   'dshAcp/accountUsage',
+  'dshAcp/recentApprovalReviews',
   'dshAcp/handoff',
   'dshAcp/projectedSubagentIds',
   'dshAcp/backendOf',
@@ -71,6 +73,7 @@ async function fixture(
   options: {
     reviewer?: Pick<AcpRemoteServiceDeps, 'registry' | 'subprocess'>
     ownedSessionReadGate?: AcpRemoteServiceDeps['ownedSessionReadGate']
+    recentApprovalReviews?: AcpRemoteServiceDeps['recentApprovalReviews']
     agentSessionControl?: AcpRemoteServiceDeps['agentSessionControl']
     management?: (ctx: Context) => NonNullable<AcpRemoteServiceDeps['teamManagement']>
   } = {},
@@ -130,6 +133,7 @@ async function fixture(
     nativeForkScope,
     nativeForkUnsupported,
     ...(options.agentSessionControl && { agentSessionControl: options.agentSessionControl }),
+    ...(options.recentApprovalReviews && { recentApprovalReviews: options.recentApprovalReviews }),
     checkExecutable: async () => true,
     queryVersion: async () => null,
     ownedSessionReadGate: options.ownedSessionReadGate ?? (async () => true),
@@ -184,6 +188,89 @@ async function fixture(
 }
 
 describe('ACP resources through the published Gateway and Peer', () => {
+  it('returns safe permission history from the requested SQLite session and rechecks ownership and grants', async () => {
+    using folder = mkdtempDisposableSync(join(tmpdir(), 'dsh-acp-review-history-'))
+    const sidecar = createAcpSidecar({ root: folder.path })
+    try {
+      for (const id of ['lead', 'other']) {
+        await sidecar.append(SessionId(id), {
+          kind: 'permission',
+          time: 1,
+          data: {
+            phase: 'ai-review-result',
+            requestId: 'request',
+            attemptId: 'attempt',
+            agentSessionId: 'agent',
+            toolCallId: 'call',
+            model: id + '/review',
+            policyVersion: '1',
+            operationHash: 'hash',
+            durationMs: 12,
+            status: 'not_high',
+            reason: 'Writes outside the requested directory.',
+            detail: { paths: ['docs/draft.md'] },
+            taskScope: 'within_scope',
+          },
+        })
+      }
+      let owned = true
+      let afterRead = () => {}
+      const read = vi.fn(async (id: string, beforeSeq?: number) => {
+        const reviews = await sidecar.readPermissionHistory(SessionId(id), projectApprovalReviewPage, beforeSeq)
+        afterRead()
+        return reviews
+      })
+      const h = await fixture({ ownedSessionReadGate: () => owned, recentApprovalReviews: read })
+      const call = (id: string) => h.call(h.restricted, 'recentApprovalReviews', { sessionId: id })
+      h.hold(['lead', 'empty'])
+      await expect(call('lead')).resolves.toEqual({
+        sessionId: 'lead',
+        reviews: [
+          {
+            seq: 1,
+            reviewSeq: 1,
+            reviewTime: 1,
+            time: 1,
+            reason: 'Writes outside the requested directory.',
+            detail: { paths: ['docs/draft.md'] },
+            durationMs: 12,
+            reviewer: 'devin',
+            model: 'lead/review',
+            judgment: 'not_high',
+            scope: 'within_scope',
+            reply: 'unrecorded',
+          },
+        ],
+      })
+      await expect(call('empty')).resolves.toEqual({ sessionId: 'empty', reviews: [] })
+      await expect(call('other')).rejects.toMatchObject({ code: 'remote-access/denied' })
+      expect(read).toHaveBeenCalledTimes(2)
+      const page = (beforeSeq: number) =>
+        h.call(h.restricted, 'recentApprovalReviews', { sessionId: 'lead', beforeSeq })
+      await expect(page(0)).rejects.toMatchObject({ code: 'gateway/bad-request' })
+      await expect(page(1)).resolves.toEqual({ sessionId: 'lead', reviews: [] })
+      expect(read).toHaveBeenLastCalledWith('lead', 1)
+      owned = false
+      await expect(call('lead')).rejects.toMatchObject({ code: 'dsh-acp/user-rejected' })
+      expect(read).toHaveBeenCalledTimes(3)
+      owned = true
+      afterRead = () => h.hold([])
+      await expect(call('lead')).rejects.toMatchObject({ code: 'dsh-acp/user-rejected' })
+      h.hold(['lead'])
+      afterRead = () => {
+        owned = false
+      }
+      await expect(call('lead')).rejects.toMatchObject({ code: 'dsh-acp/user-rejected' })
+      owned = true
+      read.mockRejectedValueOnce(new Error('audit database unavailable'))
+      await expect(call('lead')).rejects.toMatchObject({
+        code: 'dsh-acp/config',
+        message: 'ACP approval history could not be read',
+      })
+    } finally {
+      await sidecar.dispose()
+    }
+  })
   it('scopes the team interaction preference to the root and its write action before any member exists', async () => {
     const view = { interaction: null, defaultInteraction: 'members' as const, availableBeforeMembers: true }
     const readInteraction = vi.fn(() => view)

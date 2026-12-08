@@ -5,8 +5,15 @@ export function classifyDevinCliTool(name: unknown, target: unknown, server: unk
   if (name === 'mcp__dsh__subagent') return 'dsh-subagent'
   if (name === 'mcp__dsh__send_message') return 'dsh-send-message'
   if (typeof name === 'string' && name.startsWith('mcp__dsh__')) return 'dsh-other'
-  if (name === 'list_mcp_tools' || name === 'search_mcp_tools' || name === 'get_mcp_tool') return 'mcp-discovery'
-  if (name === 'call_mcp_tool') {
+  if (
+    name === 'mcp_list_servers' ||
+    name === 'mcp_list_tools' ||
+    name === 'list_mcp_tools' ||
+    name === 'search_mcp_tools' ||
+    name === 'get_mcp_tool'
+  )
+    return 'mcp-discovery'
+  if (name === 'mcp_call_tool' || name === 'call_mcp_tool') {
     if (server === 'dsh' && target === 'subagent') return 'dsh-subagent'
     if (server === 'dsh' && target === 'send_message') return 'dsh-send-message'
     return 'mcp-dispatch'

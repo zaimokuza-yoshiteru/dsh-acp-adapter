@@ -236,8 +236,8 @@ describe('Host admission reaches the MCP executor', () => {
       expect(inspect).toHaveBeenCalledWith(
         expect.objectContaining({
           reason: 'approval-required',
-          identitySource: 'devin-title',
-          toolName: 'ticket_title',
+          identitySource: 'devin-meta',
+          verifiedToolName: 'ticket_title',
         }),
         expect.anything(),
       )

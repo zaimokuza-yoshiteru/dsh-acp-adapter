@@ -1,3 +1,4 @@
+import { user } from '../../support/profile-adapter.ts'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -16,7 +17,6 @@ afterEach(async () => {
   for (const close of cleanup.splice(0).reverse()) await close()
 })
 
-const user = (text: string) => createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] })
 async function consume(stream: AsyncIterable<StreamChunk>, chunks: StreamChunk[] = []): Promise<void> {
   for await (const chunk of stream) chunks.push(chunk)
 }

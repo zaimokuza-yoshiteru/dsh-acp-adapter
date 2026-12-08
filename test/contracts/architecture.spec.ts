@@ -187,10 +187,11 @@ const ALLOWED_SRC_ESCAPES: Readonly<Record<string, readonly string[]>> = {
 const ALLOWED_CROSS_FILE_EDGES = new Set([
   // Only protocol facts cross these boundaries; approval ownership stays with the common runtime.
   'runtime/session/session-runtime.ts->agents/opencode.ts',
+  'runtime/session/prompt-permission.ts->agents/opencode.ts',
   // Decode the peer’s own correlated MCP request or elicitation; the runtime still owns the prompt and lease.
   'runtime/session/session-runtime.ts->agents/codex.ts',
-  'runtime/session/session-runtime.ts->agents/devin.ts',
-  'runtime/session/session-runtime.ts->agents/qwen.ts',
+  'runtime/session/prompt-permission.ts->agents/devin.ts',
+  'runtime/session/prompt-permission.ts->agents/qwen.ts',
   // Type-only evidence passed to the Host’s tool directory for initial inspection and revalidation.
   'runtime/session/mcp-lease.ts->agents/mcp-tool.ts',
   'domain/policy/permissions.ts->agents/antigravity.ts',
@@ -199,9 +200,16 @@ const ALLOWED_CROSS_FILE_EDGES = new Set([
   // also use one unambiguous anchor across recovery, lookup, and SQLite migration.
   'runtime/session/dispatch-ledger.ts->contract/dispatch.ts',
   'persistence/sidecar.ts->contract/dispatch.ts',
-  'persistence/sidecar.ts->contract/external-subagent.ts',
+  'persistence/sidecar-schema.ts->contract/external-subagent.ts',
+  'persistence/activity-journal.ts->contract/external-subagent.ts',
+  // Both the legacy SQLite decoder and live chat receipts apply the same display-evidence redaction.
+  'persistence/review-history-reader.ts->contract/review-operation-detail.ts',
+  'runtime/session/review-reply-activity.ts->contract/review-operation-detail.ts',
+  // The SQLite reader requests one extra row beyond the shared review page size to determine the next cursor.
+  'persistence/review-history-reader.ts->contract/review-history.ts',
   'domain/observability/redaction.ts->contract/redaction.ts',
   'runtime/session/session-runtime.ts->contract/live-diagnostic-trace.ts',
+  'runtime/session/prompt-lifecycle.ts->contract/live-diagnostic-trace.ts',
   // The MCP lease passes Host-owned non-execution evidence through the runtime.
   // This is a type-only shared leaf, not a runtime dependency on Host policy/UI.
   'runtime/session/mcp-lease.ts->contract/tool-control-outcome.ts',

@@ -1,10 +1,9 @@
+import { drain, ledgerFor, request, seam, user } from '../../support/profile-adapter.ts'
 import { withSessionFacts } from '../../support/session-facts.ts'
 import { describe, expect, it } from 'vitest'
 import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
-import { createUserMessage, markAgentLoopRequest } from '@deepseek-ai/dsh-llm'
-import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 import { AcpProfileAdapter } from '../../../src/host/composition/profile-adapter.ts'
 import { AcpForkPreDispatchError } from '../../../src/runtime/session/session-runtime.ts'
 import type { AcpAgentConfig } from '../../../src/domain/session/agent-config.ts'
@@ -17,7 +16,6 @@ import { acpCanonicalHash16 } from '../../../src/persistence/sidecar.ts'
 type FixtureSession = SessionLike & { snapshotEvents(): readonly SessionEventLike[] }
 
 const profile = (): AcpAgentConfig => ({ name: 'Fork test', command: 'agent', args: ['acp'], env: {} })
-const user = (text: string) => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
 const makeSession = (
   message: ReturnType<typeof user>,
   extra: { parentSession?: string; inheritedEventCount?: number } = {},
@@ -30,22 +28,6 @@ const makeSession = (
       { type: 'user/message', seq: 2, data: message },
     ],
   })
-const request = (id: string, message: ReturnType<typeof user>): GenerateOptions =>
-  markAgentLoopRequest({
-    provider: 'acp-test',
-    model: 'model-a',
-    sessionId: id as never,
-    messages: [message],
-  })
-const seam = (): { ok: true; seam: never } => ({ ok: true, seam: undefined as never })
-
-function ledgerFor(sidecar: AcpSidecar) {
-  return {
-    begin: (record: Parameters<NonNullable<AcpSidecar['beginDispatch']>>[0]) => sidecar.beginDispatch(record),
-    settle: (sessionId: string, key: string) => sidecar.settleDispatch(sessionId as never, key),
-    read: (sessionId: string, key: string) => sidecar.readDispatch(sessionId as never, key),
-  }
-}
 
 function runtimeFactory(
   counts: { starts: number; forks: number; prompts: number },
@@ -90,12 +72,6 @@ function runtimeFactory(
       }
     }
     return runtime
-  }
-}
-
-async function drain(iterable: AsyncIterable<unknown>): Promise<void> {
-  for await (const _ of iterable) {
-    /* consume */
   }
 }
 

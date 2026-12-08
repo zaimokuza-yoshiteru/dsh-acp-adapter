@@ -1,57 +1,6 @@
-import { devinCiRelease } from '../../scripts/devin-ci-release.ts'
-import type { PermissionOption } from '@agentclientprotocol/sdk'
 import { summarizeRawInputForAudit } from '../../src/domain/policy/events.ts'
-import type { AcpPermissionAskedAuditData, AcpPermissionCheckAuditData } from '../../src/domain/policy/events.ts'
 
-/** Only the pinned test binary and an exact native question can enter the isolated fixture's manual UI path. */
-export function matchesPinnedDevinManualRequest(
-  cliVersion: string,
-  asked: AcpPermissionAskedAuditData,
-  bridge: AcpPermissionCheckAuditData,
-): boolean {
-  const tool = bridge.toolName
-  if (
-    cliVersion !== devinCiRelease.version ||
-    tool === undefined ||
-    !/^[a-z_]+$/.test(tool) ||
-    bridge.reason !== 'approval-required' ||
-    bridge.identitySource !== 'devin-title' ||
-    bridge.structuredIdentityPresent !== false ||
-    bridge.titleMatchesCurrentTool !== true ||
-    asked.toolCall.title !== tool ||
-    asked.optionCount !== 7 ||
-    (asked.omittedOptionCount ?? 0) !== 0
-  )
-    return false
-  const expected: readonly PermissionOption[] = [
-    { optionId: 'allow_once', kind: 'allow_once', name: 'Allow' },
-    {
-      optionId: 'allow_session',
-      kind: 'allow_always',
-      name: `Yes, allow calling ${tool} on the dsh MCP server (this session)`,
-    },
-    { optionId: 'allow_always', kind: 'allow_always', name: `Yes, always allow calling ${tool} on the dsh MCP server` },
-    {
-      optionId: 'allow_server_session',
-      kind: 'allow_always',
-      name: 'Yes, allow calling all tools on the dsh MCP server (this session)',
-    },
-    {
-      optionId: 'allow_server_always',
-      kind: 'allow_always',
-      name: 'Yes, always allow calling tools on the dsh MCP server',
-    },
-    { optionId: 'switch_bypass', kind: 'allow_always', name: 'Yes, switch to bypass mode' },
-    { optionId: 'reject_once', kind: 'reject_once', name: 'Reject' },
-  ]
-  return (
-    asked.options.length === expected.length &&
-    asked.options.every((option, index) => {
-      const original = expected[index]!
-      return option.optionId === original.optionId && option.kind === original.kind && option.name === original.name
-    })
-  )
-}
+export { exactOnceOption, matchesPinnedDevinManualRequest } from '../../scripts/devin-live-team-approvals.ts'
 
 interface Task {
   readonly id: string
@@ -120,20 +69,6 @@ export function intactPermissionInput(summary: string | undefined, hash: string 
     return envelope.rawInput
   }
   throw new Error(summaryFailure)
-}
-
-/** Select one original once option; ambiguous labels or identities must never fall back to a broader grant. */
-export function exactOnceOption(options: readonly PermissionOption[]): PermissionOption {
-  const once = options.filter((option) => option.kind === 'allow_once')
-  if (
-    once.length !== 1 ||
-    new Set(options.map((option) => option.optionId)).size !== options.length ||
-    new Set(options.map((option) => option.name)).size !== options.length ||
-    options.some((option) => !text(option.name) || !text(option.optionId)) ||
-    /\b(?:session|always|all tools|bypass)\b/i.test(once[0]?.name ?? '')
-  )
-    throw new Error('LIVE_TEAM_PERMISSION_ONCE_AMBIGUOUS')
-  return once[0]!
 }
 
 /** Authorization for this synthetic two-task calculation only; not a product permission policy. */

@@ -1301,6 +1301,11 @@ export class AcpClientConnection {
         options.signal,
         timeoutMs,
       )
+      if (response.protocolVersion !== acp.PROTOCOL_VERSION)
+        throw new AcpClientError(
+          'protocol-error',
+          `Unsupported ACP protocol version ${response.protocolVersion}. This client supports ${acp.PROTOCOL_VERSION}.`,
+        )
       this.negotiated = response
       return response
     } catch (error: unknown) {

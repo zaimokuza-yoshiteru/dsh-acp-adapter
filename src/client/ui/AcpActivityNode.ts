@@ -33,6 +33,8 @@ export {
 } from './activity-definitions.ts'
 export type { AcpActivityNodeData } from './activity-definitions.ts'
 import { AcpActivityJournalHub, type ActivityJournalFeedback } from '../data/activity-journal.ts'
+import { reviewActivityElement } from './ReviewReplyActivityNode.ts'
+export { reviewActivityElement } from './ReviewReplyActivityNode.ts'
 import css from './AcpActivityNode.module.css'
 import { nativeOwner, NativeTerminalOutputNotice, type NativeToolOwner } from './native-tool-renderer.ts'
 import type { AcpLocaleKey } from './locales.ts'
@@ -381,7 +383,10 @@ function activityTitle(row: AcpActivityView, t: ActivityNodeProps['t']): string 
  * the link-only sidecar row, and suppress the content children already folded
  * into the source call. This leaves exactly one visible row per ACP Tool call.
  */
-export function visibleActivityRows(rows: readonly AcpActivityView[]): readonly ActivityPresentationRow[] {
+export function visibleActivityRows(
+  rows: readonly AcpActivityView[],
+  currentSessionId?: string,
+): readonly ActivityPresentationRow[] {
   const projectionRows = rows.filter((row) => projectionMetadata(detailValue(row)))
   const delegationWindows = projectionRows.flatMap((projectionRow) => {
     const detail = detailValue(projectionRow)
@@ -410,6 +415,12 @@ export function visibleActivityRows(rows: readonly AcpActivityView[]): readonly 
       // Devin can publish an id-only child lifecycle row before the actual
       // delegation evidence arrives. It has no user-visible operation or data;
       // showing the adapter's fallback title would create a transient duplicate.
+      if (
+        (row.kind === 'review-decision' || row.kind === 'review-decline') &&
+        currentSessionId !== undefined &&
+        (row.dshSessionId !== currentSessionId || row.ownerDshSessionId !== currentSessionId)
+      )
+        return false
       if (emptyToolPlaceholder(row)) return false
       if (projectionRows.includes(row)) return false
       const contentIdentity = row.kind === 'tool' ? undefined : toolContentIdentity(row)
@@ -640,18 +651,6 @@ export function ActivityRow(props: {
     current,
     attempt,
   ])
-  if (row.kind === 'review-decline') {
-    const detail = detailValue(row)
-    return h(
-      'aside',
-      { className: css.reviewDecline, 'data-acp-review-decline': true },
-      h('strong', null, props.t('reviewDeclinedInChat')),
-      h('p', null, row.presentation),
-      record(detail) && typeof detail.alternative === 'string'
-        ? h('p', null, props.t('auditReviewAlternative') + ' · ' + detail.alternative)
-        : null,
-    )
-  }
   if (row.detailDeferred === true && current === undefined) {
     const pendingDetail = open
       ? h(
@@ -673,6 +672,8 @@ export function ActivityRow(props: {
             : null,
         )
       : null
+    if (row.kind === 'review-decline' || row.kind === 'review-decision')
+      return reviewActivityElement(row, props.t, open, toggle, pendingDetail)
     if (usesNativeActivityToolProjection(row))
       return h(
         'div',
@@ -715,6 +716,8 @@ export function ActivityRow(props: {
     )
   }
   const full = current ?? row
+  if (full.kind === 'review-decline' || full.kind === 'review-decision')
+    return reviewActivityElement(full, props.t, open, toggle)
   if (full.kind === 'plan') return planRowElement(full, props.t, open, toggle)
   if (usesNativeActivityToolProjection(full))
     return h(
@@ -840,7 +843,7 @@ function AcpActivityContent({
     let handle!: ReturnType<AcpActivityJournalHub['acquire']>
     const publish = (): void => {
       const all = handle.snapshot()
-      const next = visibleActivityRows(all)
+      const next = visibleActivityRows(all, sessionId)
       setRows(next)
       setRetrying(handle.retrying())
       setCanRetry(handle.canRetry())

@@ -48,7 +48,7 @@ export async function prepareAgyPreToolUseLaunch(options: {
       await file.close()
     }
   } catch {
-    // Discovery, wrappers and unverified builds keep their ordinary native ACP launch.
+    // The caller decides whether a session can start without a verified hook.
     return undefined
   }
   return openAgyHookWorkspace([path, ...argv.slice(1)], env, options.onPreToolUse)

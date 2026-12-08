@@ -66,6 +66,16 @@ async function checkKeyboardFocus(page: Page, target: Locator): Promise<void> {
     return style.boxShadow !== 'none' || (style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0)
   })
   expect(visibleRing).toBe(true)
+  await page.emulateMedia({ forcedColors: 'active' })
+  try {
+    const outline = await target.evaluate((element) => {
+      const style = getComputedStyle(element)
+      return style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0
+    })
+    expect(outline).toBe(true)
+  } finally {
+    await page.emulateMedia({ forcedColors: null })
+  }
 }
 
 /** Every visible toolbar control must fit and own its hit target before tapping. */

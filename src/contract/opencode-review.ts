@@ -1,4 +1,3 @@
-import { reviewPeerStatus } from './review-peer.ts'
 import type { AcpAgentConfig } from './agent-config.ts'
 import { ACP_CONFIG_IDENTIFIER_MAX } from './config-options.ts'
 
@@ -15,10 +14,6 @@ export function isLocalOpenCodeReviewProfile(profile: Pick<AcpAgentConfig, 'comm
     profile.args.length === 1 &&
     profile.args[0] === 'acp'
   )
-}
-
-export function isOpenCodeReviewerAgent(info: Parameters<typeof reviewPeerStatus>[1]): boolean {
-  return reviewPeerStatus('opencode', info) === 'verified'
 }
 
 /** A model explicitly chosen from the native catalog; OpenRouter IDs may include another slash. */

@@ -2,8 +2,8 @@ import { effectiveRuntimeOf, type AcpAgentConfig } from './agent-config.ts'
 import { isLocalDevinReviewProfile } from './devin-review.ts'
 import { isLocalOpenCodeReviewProfile } from './opencode-review.ts'
 
-import type { ReviewAgent } from './review-peer.ts'
-export type { ReviewAgent } from './review-peer.ts'
+import type { ReviewAgent } from './agent-peer.ts'
+export type { ReviewAgent } from './agent-peer.ts'
 
 export type ReviewHighRiskAction = 'deny' | 'ask'
 

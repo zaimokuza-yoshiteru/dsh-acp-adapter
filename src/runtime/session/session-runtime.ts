@@ -8,10 +8,10 @@
 /// <reference types="node" />
 
 import type * as acp from '@agentclientprotocol/sdk'
-import { isOpenCodeChildPermission, isOpenCodePeer, isOpenCodeProjectToolsPeer } from '../../agents/opencode.ts'
+import type { observeReviewReply, ReviewReplyActivity } from './review-reply-activity.ts'
+import { isOpenCodePeer } from '../../agents/opencode.ts'
 import { codexElicitationPolicyAvailable } from '../../agents/codex.ts'
-import { devinPermissionIdentity } from '../../agents/devin.ts'
-import { qwenPermissionIdentity } from '../../agents/qwen.ts'
+import { mergeToolCallSnapshot, raceAbort, resolvePromptPermission } from './prompt-permission.ts'
 import { AcpClientConnection, supportsFork } from '../../protocol/v1/connection.ts'
 import type { AcpConnectionSpec, AcpSpawnPlanView } from '../process/types.ts'
 import type { OpenCodeProjectPermissionLease } from '../process/opencode-project-permissions.ts'
@@ -28,16 +28,11 @@ import type { AcpSessionNotification, AcpTerminalHandlers } from '../../protocol
 import { waitWithin } from '../process/timeout.ts'
 import { AcpHostSettlementError } from './mcp-lease.ts'
 import type { AcpMcpLease } from './mcp-lease.ts'
-import {
-  discardPermissionResponse,
-  permissionResponseCurrent,
-  type AcpPermissionFeedback,
-  type DeliveredReviewDecline,
-} from '../../domain/policy/permissions.ts'
+import { type AcpPermissionFeedback } from '../../domain/policy/permissions.ts'
 import type { AcpPermissionCheck } from '../../domain/policy/permission-check.ts'
 import type { LiveDiagnosticTrace } from '../../contract/live-diagnostic-trace.ts'
 import { AcpClientError } from '../../protocol/v1/errors.ts'
-import { performance } from 'node:perf_hooks'
+import { startPromptTrace, watchPromptCancellation } from './prompt-lifecycle.ts'
 import { generatedContextBlock, type AcpPromptProjection } from '../text-block-boundary.ts'
 import { ACP_CONFIG_IDENTIFIER_MAX } from '../../contract/config-options.ts'
 import { isQwenUserQuestion } from '../../domain/policy/qwen-question.ts'
@@ -50,61 +45,6 @@ import {
   type QwenTaskJobStarter,
 } from './qwen-background.ts'
 
-const safeAcpErrorCodes = new Set([
-  'ACP_ABORTED',
-  'ACP_AUTH_REQUIRED',
-  'ACP_BINDING_PERSIST_FAILED',
-  'ACP_CRASH',
-  'ACP_CONFIG_CHANGE_DURING_PROMPT',
-  'ACP_PROTOCOL_ERROR',
-  'ACP_RESOURCE_EXHAUSTED',
-  'ACP_SPAWN_FAILURE',
-  'ACP_TIMEOUT',
-  'ACP_STEERING_OUTCOME_UNKNOWN',
-  'ACP_STEERING_FAILED',
-  'ACP_TEAM_TOOL_FAILED',
-  'ACP_HOST_GENERATION_STILL_ACTIVE',
-  'ACP_HOST_TOOL_NOT_DISPATCHED',
-  'ACP_HOST_FEEDBACK_COMMIT_FAILED',
-  'ACP_HOST_TOOL_RECONCILIATION_REQUIRED',
-])
-
-function structuredAcpErrorCode(error: unknown): string {
-  try {
-    if (typeof error !== 'object' || error === null || !('code' in error)) return 'unavailable'
-    const code = (error as { readonly code?: unknown }).code
-    return typeof code === 'string' && safeAcpErrorCodes.has(code) ? code : 'unavailable'
-  } catch {
-    return 'unavailable'
-  }
-}
-
-function structuredJsonRpcCode(error: unknown): number | null {
-  try {
-    if (typeof error !== 'object' || error === null) return null
-    const cause = (error as { readonly cause?: unknown }).cause
-    if (typeof cause !== 'object' || cause === null || !('code' in cause)) return null
-    const code = (cause as { readonly code?: unknown }).code
-    return typeof code === 'number' && Number.isSafeInteger(code) ? code : null
-  } catch {
-    return null
-  }
-}
-
-function structuredProviderErrorKind(error: unknown): 'resource_exhausted' | 'unavailable' {
-  try {
-    if (error instanceof AcpClientError && error.kind === 'resource-exhausted') return 'resource_exhausted'
-    if (typeof error !== 'object' || error === null || !('cause' in error)) return 'unavailable'
-    const cause = (error as { readonly cause?: unknown }).cause
-    if (typeof cause !== 'object' || cause === null || !('data' in cause)) return 'unavailable'
-    const data = (cause as { readonly data?: unknown }).data
-    return typeof data === 'object' && data !== null && 'errorKind' in data && data.errorKind === 'resource_exhausted'
-      ? 'resource_exhausted'
-      : 'unavailable'
-  } catch {
-    return 'unavailable'
-  }
-}
 /** Deliberately protocol-local: runtime restoration does not own persistence. */
 export interface AcpRuntimeBindingRef {
   readonly agentSessionId: string
@@ -278,6 +218,8 @@ export class AcpPromptNotDispatchedError extends Error {
 
 /** Detached wire evidence owned by this prompt, before display normalization. */
 export interface AcpPermissionReviewContext {
+  readonly onRecorded?: ReturnType<typeof observeReviewReply>['recorded']
+
   readonly agent: acp.Implementation | null | undefined
   readonly task: () => string | undefined
   readonly toolCall: acp.ToolCallUpdate
@@ -292,9 +234,8 @@ export interface AcpPermissionReviewContext {
 
 /** Options for one `prompt()` call. */
 export interface AcpPromptOptions {
+  readonly onReviewReply?: (receipt: ReviewReplyActivity) => void
   readonly onDelegationBlocked?: (reason: string) => void
-  /** A locally committed one-time refusal from this prompt, after all permission reply guards. */
-  readonly onReviewDecline?: (decline: DeliveredReviewDecline) => void
   /** Identity changes when the Host admits new steering input in the same ACP prompt. */
   readonly reviewInput?: () => Pick<AcpPermissionReviewContext, 'task'> & {
     model?: () => string | undefined
@@ -475,51 +416,6 @@ function isTransientSessionRefreshFailure(error: unknown): boolean {
   return error instanceof AcpClientError && (error.kind === 'crash' || error.kind === 'timeout')
 }
 
-/** ACP tool updates are top-level patches. Keep the detached fields that can
- * make a later id-only permission request understandable to the user. */
-function mergeToolCallSnapshot(
-  previous: acp.ToolCallUpdate | undefined,
-  patch: acp.ToolCallUpdate,
-): acp.ToolCallUpdate {
-  const next: acp.ToolCallUpdate = { ...(previous ?? {}), toolCallId: patch.toolCallId }
-  if (patch.kind !== undefined) next.kind = patch.kind
-  if (patch.status !== undefined) next.status = patch.status
-  // ACP explicitly treats `name: null` as unchanged. A created tool call has
-  // a required title, so retain that useful title across nullable updates too.
-  if (patch.title !== undefined && patch.title !== null) next.title = patch.title
-  if (patch.name !== undefined && patch.name !== null) next.name = patch.name
-  if (patch.content !== undefined) next.content = patch.content
-  if (patch.locations !== undefined) next.locations = patch.locations
-  if (patch.rawInput !== undefined) next.rawInput = patch.rawInput
-  if (patch.rawOutput !== undefined) next.rawOutput = patch.rawOutput
-  if (patch._meta !== undefined) next._meta = patch._meta
-  return structuredClone(next)
-}
-
-/** Permission requests may omit details already published for the same opaque call id. */
-function permissionToolCall(
-  snapshots: ReadonlyMap<string, acp.ToolCallUpdate> | undefined,
-  request: acp.ToolCallUpdate,
-): acp.ToolCallUpdate {
-  const prior = snapshots?.get(request.toolCallId)
-  return prior === undefined ? structuredClone(request) : mergeToolCallSnapshot(prior, request)
-}
-
-async function raceAbort<T>(pending: Promise<T>, signal: AbortSignal | undefined, onAbort: () => T): Promise<T> {
-  if (signal === undefined) return await pending
-  let listener: (() => void) | undefined
-  const aborted = new Promise<T>((resolve) => {
-    listener = () => resolve(onAbort())
-    if (signal.aborted) listener()
-    else signal.addEventListener('abort', listener, { once: true })
-  })
-  try {
-    return await Promise.race([pending, aborted])
-  } finally {
-    if (listener !== undefined) signal.removeEventListener('abort', listener)
-  }
-}
-
 /** A bounded, detached ACP session configuration snapshot. */
 /** One reusable ACP connection/session, lazily started on the first prompt. */
 export class AcpSessionRuntime {
@@ -573,7 +469,7 @@ export class AcpSessionRuntime {
   private refreshBindingSessionId: string | undefined
   private lastRestoreRefreshedCancelledSessionValue = false
   private promptActive = false
-  private activeReview: Pick<AcpPromptOptions, 'reviewInput' | 'onReviewDecline' | 'onDelegationBlocked'> | undefined
+  private activeReview: Pick<AcpPromptOptions, 'reviewInput' | 'onReviewReply' | 'onDelegationBlocked'> | undefined
   /** One map per active prompt. Tool call ids are only meaningful inside this
    * lifetime for permission enrichment and must never leak into another turn. */
   private promptToolSnapshots: Map<string, acp.ToolCallUpdate> | undefined
@@ -1151,24 +1047,18 @@ export class AcpSessionRuntime {
       let phaseAbort = new AbortController()
       this.promptPhaseAbort = phaseAbort
       this.promptSignal = signal
-      const diagnosticsEnabled = this.options.diagnosticTrace?.enabled() === true
-      const promptOrdinal = diagnosticsEnabled ? ++this.promptOrdinal : undefined
-      const promptStartedAt = diagnosticsEnabled ? performance.now() : 0
-      const diagnosticLeaseId = diagnosticsEnabled ? this.mcpLease?.diagnosticLeaseId : undefined
-      const diagnosticSessionId = diagnosticsEnabled
-        ? (this.options.diagnosticTrace?.id('dsh-session', this.options.diagnosticDshSessionId) ?? 'unavailable')
-        : 'unavailable'
-      const diagnosticAcpSessionId = diagnosticsEnabled
-        ? (this.options.diagnosticTrace?.id('acp-session', sessionId) ?? 'unavailable')
-        : undefined
-      if (diagnosticsEnabled)
-        this.options.diagnosticTrace?.emit({
-          type: 'adapter-prompt/start',
-          sessionId: diagnosticSessionId,
-          ...(diagnosticAcpSessionId === undefined ? {} : { acpSessionId: diagnosticAcpSessionId }),
-          promptOrdinal: promptOrdinal!,
-          ...(diagnosticLeaseId === undefined ? {} : { leaseId: diagnosticLeaseId }),
-        })
+      const trace = this.options.diagnosticTrace
+      const promptOrdinal = trace?.enabled() ? ++this.promptOrdinal : undefined
+      const finishTrace =
+        trace && promptOrdinal !== undefined
+          ? startPromptTrace(
+              trace,
+              this.options.diagnosticDshSessionId,
+              sessionId,
+              this.mcpLease?.diagnosticLeaseId,
+              promptOrdinal,
+            )
+          : undefined
       const beginLease = (): void =>
         this.mcpLease?.beginPrompt(
           this.permissionSignal() ?? promptAbort.signal,
@@ -1298,33 +1188,15 @@ export class AcpSessionRuntime {
         // turn. Its own response determines whether that input completed.
         return await wirePrompt(followup, promptOptions.followupProjection)
       })()
-      let settled = false
-      void prompting.then(
-        () => {
-          settled = true
-        },
-        () => {
-          settled = true
-        },
+      const stopWatching = watchPromptCancellation(
+        prompting,
+        signal,
+        connection,
+        sessionId,
+        this.cancelGraceMs,
+        () => remoteTurnMayHaveStarted,
+        () => this.connection === connection,
       )
-      const onAbort = (): void => {
-        if (settled || !remoteTurnMayHaveStarted) return
-        void connection.cancel(sessionId).catch(() => undefined)
-        void waitWithin(prompting, this.cancelGraceMs).then(
-          (response) => {
-            if (response !== undefined || settled || this.connection !== connection || connection.isClosed) return
-            // The remote outcome is now unknown. Closing the connection rejects
-            // the still-pending prompt, allowing the adapter's existing recovery
-            // guard to take over instead of hanging the DSH turn indefinitely.
-            void connection.close().catch(() => undefined)
-          },
-          () => {
-            /* prompt failed inside the grace period; no escalation needed */
-          },
-        )
-      }
-      signal?.addEventListener('abort', onAbort, { once: true })
-      if (isAborted(signal)) onAbort()
       let promptResponse: acp.PromptResponse | undefined
       let promptError: unknown
       try {
@@ -1335,7 +1207,7 @@ export class AcpSessionRuntime {
         throw error
       } finally {
         this.wirePromptActive = false
-        signal?.removeEventListener('abort', onAbort)
+        stopWatching()
         if (adoptedTurn !== undefined) this.releaseAgentTurn(connection, sessionId, adoptedTurn)
         void this.ensureQwenTasks()?.refresh()
         // Permission requests are scoped to this prompt, not merely to the
@@ -1391,33 +1263,7 @@ export class AcpSessionRuntime {
         }
         const structuredFailureError =
           feedbackCommitFailure && promptError !== undefined ? promptError : (drainError ?? promptError)
-        const structuredFailure =
-          diagnosticsEnabled && structuredFailureError !== undefined
-            ? this.options.diagnosticTrace?.collect(() => ({
-                operation: 'session/prompt' as const,
-                errorCode: structuredAcpErrorCode(structuredFailureError),
-                providerErrorKind: structuredProviderErrorKind(structuredFailureError),
-                jsonRpcCode: structuredJsonRpcCode(structuredFailureError),
-              }))
-            : undefined
-        if (diagnosticsEnabled)
-          this.options.diagnosticTrace?.emit({
-            type: 'adapter-prompt/end',
-            sessionId: diagnosticSessionId,
-            ...(diagnosticAcpSessionId === undefined ? {} : { acpSessionId: diagnosticAcpSessionId }),
-            promptOrdinal: promptOrdinal!,
-            ...(diagnosticLeaseId === undefined ? {} : { leaseId: diagnosticLeaseId }),
-            durationMs: Math.max(0, Math.round(performance.now() - promptStartedAt)),
-            stopReason:
-              promptResponse?.stopReason === 'end_turn' ||
-              promptResponse?.stopReason === 'max_tokens' ||
-              promptResponse?.stopReason === 'cancelled' ||
-              promptResponse?.stopReason === 'refusal' ||
-              promptResponse?.stopReason === 'max_turn_requests'
-                ? promptResponse.stopReason
-                : 'unknown',
-            ...(structuredFailure ?? {}),
-          })
+        finishTrace?.(promptResponse, structuredFailureError)
         if (this.promptAbort === promptAbort) {
           promptToolSnapshots.clear()
           if (this.promptToolSnapshots === promptToolSnapshots) this.promptToolSnapshots = undefined
@@ -1885,7 +1731,7 @@ export class AcpSessionRuntime {
       this.mcpLease = await this.options.createMcpLease?.(connection.agentCapabilities)
       const permissions = launch.openCodeProjectPermissions
       const bridge = this.mcpLease
-      if (permissions && bridge && isOpenCodeProjectToolsPeer(connection.agentInfo)) {
+      if (permissions && bridge && isOpenCodePeer(connection.agentInfo?.name)) {
         // This connection binds its new private lease once. Failed publication
         // leaves it unbound. Keep the plugin entry available for native lazy
         // loading until the normal process-close hook releases the workspace.
@@ -2444,7 +2290,8 @@ export class AcpSessionRuntime {
     const snapshots = this.promptToolSnapshots
     const evaluate = this.options.onAgyPreToolUse
     if (input.toolName !== 'run_command') return { decision: 'delegate' }
-    if (!evaluate || info?.name !== 'Antigravity ACP Server' || info.version !== '1.5.12') return HOOK_UNAVAILABLE
+    // Only the verified executable receives this endpoint. Correlate its call, not its display version.
+    if (!evaluate || info?.name !== 'Antigravity ACP Server') return HOOK_UNAVAILABLE
     const promptSignal = this.permissionSignal()
     if (!this.promptActive || !snapshots || !promptSignal || input.sessionId !== this.sessionId || !input.cwd)
       return HOOK_UNAVAILABLE
@@ -2484,159 +2331,26 @@ export class AcpSessionRuntime {
       return await raceAbort(ask(params, signal), signal, cancelled)
     }
     const snapshots = this.promptToolSnapshots
-    const request = {
-      ...params,
-      toolCall: permissionToolCall(snapshots, params.toolCall),
-    }
-    const review = this.activeReview
-    const input = review?.reviewInput?.()
-    if (input && snapshots && request.toolCall.status !== 'completed' && request.toolCall.status !== 'failed') {
-      const previous = snapshots.get(request.toolCall.toolCallId) ?? { toolCallId: request.toolCall.toolCallId }
-      snapshots.set(request.toolCall.toolCallId, previous)
-      this.reviewedOperations.set(previous, request.toolCall)
-    }
-    const lease = this.mcpLease
-    const currentPeerIdentity = () => {
-      const previous = snapshots?.get(params.toolCall.toolCallId)
-      const peer = this.connection?.agentInfo
-      return (
-        devinPermissionIdentity(peer, previous, params.toolCall) ??
-        qwenPermissionIdentity(peer?.name, previous, params.toolCall)
-      )
-    }
-    const inspectPromise = Promise.resolve(lease?.inspectPermission?.(request, currentPeerIdentity()))
-    const targetSignal = lease?.permissionSignal?.(request)
-    const inspectionSignal =
-      targetSignal === undefined
-        ? signal
-        : AbortSignal.any(signal === undefined ? [targetSignal] : [signal, targetSignal])
-    let inspected: Awaited<typeof inspectPromise>
-    if (inspectionSignal === undefined) inspected = await inspectPromise
-    else {
-      const abortToken = Symbol('permission-abort')
-      let onAbort: (() => void) | undefined
-      const aborted = new Promise<typeof abortToken>((resolve) => {
-        onAbort = () => resolve(abortToken)
-        if (isAborted(inspectionSignal)) onAbort()
-        else inspectionSignal.addEventListener('abort', onAbort, { once: true })
-      })
-      try {
-        const result = await Promise.race([inspectPromise, aborted])
-        if (result === abortToken) return cancelled()
-        inspected = result
-      } finally {
-        if (onAbort !== undefined) inspectionSignal.removeEventListener('abort', onAbort)
-      }
-    }
-    if (this.options.onPermissionCheck !== undefined) {
-      // Audit stores only the bounded decision facts, never capability names or addresses.
-      try {
-        await this.options.onPermissionCheck(inspected ?? { reason: 'bridge-unavailable' }, request)
-      } catch {
-        return cancelled()
-      }
-    }
-    // A matching DSH title alone does not establish identity, but it
-    // is ambiguous ownership and must retain the bridge's revocation fence.
-    const ownedByBridge = inspected?.reason !== 'identity-unmatched' || inspected.titleMatchesCurrentTool === true
-    const decisionRevoked = () =>
-      (targetSignal !== undefined || inspected?.reason === 'approval-required') &&
-      lease?.validatePermissionDecision?.(request, currentPeerIdentity()) === false
-    if (
-      isAborted(inspectionSignal) ||
-      inspected?.reason === 'inactive-connection' ||
-      inspected?.reason === 'inactive-prompt' ||
-      (ownedByBridge && (lease !== this.mcpLease || lease?.signal.aborted)) ||
-      decisionRevoked()
-    )
-      return cancelled()
-    // Reuse the checked identity and revocation decision recorded in the audit.
-    if (inspected?.reason === 'invalid-tool-name') return inspected.response ?? cancelled()
-    // Resolve bridge decisions against the original wire identity first; normalize
-    // only the request shown by the native approval surface.
-    // Native Agent permissions outlive an unrelated MCP bridge. A permission
-    // for this bridge instead remains revocable while the user is answering;
-    // a late answer cannot authorize a retired capability.
-    const approvalSignal =
-      ownedByBridge && lease !== undefined
-        ? AbortSignal.any(inspectionSignal === undefined ? [lease.signal] : [inspectionSignal, lease.signal])
-        : inspectionSignal
-    const sessionModel = input?.model?.()
-    const intent = input?.capture?.()
-    let denial: AcpPermissionFeedback | undefined
-    const pending = handler(
-      { ...request, toolCall: lease?.presentTool?.(request.toolCall) ?? request.toolCall },
-      approvalSignal,
-      (feedback) => {
-        denial = feedback
+    return resolvePromptPermission(params, {
+      snapshots,
+      signal,
+      handler,
+      review: this.activeReview,
+      reviewedOperations: this.reviewedOperations,
+      onPermissionCheck: this.options.onPermissionCheck,
+      lease: () => this.mcpLease,
+      agent: () => this.connection?.agentInfo,
+      verifiedCwd: () =>
+        this.verifiedReviewConnection && this.connection === this.verifiedReviewConnection
+          ? this.options.cwd
+          : undefined,
+      isCurrent: (input) =>
+        this.promptActive && this.promptToolSnapshots === snapshots && this.activeReview?.reviewInput?.() === input,
+      rememberFeedback: (feedback) => {
+        // Keep only recent context if an Agent makes many denied calls in one turn.
+        if (this.policyFeedback.length === POLICY_FEEDBACK_MAX) this.policyFeedback.shift()
+        this.policyFeedback.push({ sessionId: params.sessionId, feedback })
       },
-      input && {
-        task: intent?.task ?? input.task,
-        ...(intent && { intentCurrent: intent.current }),
-        sessionModel,
-        verifiedActorCwd:
-          this.verifiedReviewConnection && this.connection === this.verifiedReviewConnection
-            ? this.options.cwd
-            : undefined,
-        agent: this.connection?.agentInfo,
-        toolCall: request.toolCall,
-        current: () => {
-          if (
-            !this.promptActive ||
-            this.promptToolSnapshots !== snapshots ||
-            this.activeReview?.reviewInput?.() !== input
-          )
-            return false
-          if (isOpenCodePeer(this.connection?.agentInfo?.name) && sessionModel !== input.model?.()) return false
-          const latest = snapshots?.get(request.toolCall.toolCallId)
-          return latest !== undefined && this.reviewedOperations.get(latest) === request.toolCall
-        },
-        humanOnly:
-          isOpenCodeChildPermission(
-            this.connection?.agentInfo?.name,
-            params._meta,
-            params.toolCall._meta,
-            request.toolCall._meta,
-            snapshots?.get(request.toolCall.toolCallId)?._meta,
-          ) ||
-          (inspected?.reason === 'identity-unmatched' && inspected.titleMatchesCurrentTool === true) ||
-          (inspected !== undefined &&
-            inspected.reason !== 'identity-unmatched' &&
-            inspected.reason !== 'approval-required'),
-      },
-      inspected?.reason === 'approval-required' && targetSignal !== undefined ? inspected.verifiedToolName : undefined,
-    )
-    // Recheck after the race, even when the answer resolved in the same microtask as cancellation.
-    const response = await raceAbort(pending, approvalSignal, cancelled)
-    if (
-      isAborted(approvalSignal) ||
-      (ownedByBridge && lease !== this.mcpLease) ||
-      decisionRevoked() ||
-      !permissionResponseCurrent(response)
-    ) {
-      // If cancellation won the race, the review scope still owns any outstanding audit write.
-      // A selected answer that arrives after this point must also carry its withdrawal.
-      if (response.outcome.outcome === 'cancelled') void pending.then(discardPermissionResponse).catch(() => {})
-      return discardPermissionResponse(response)
-    }
-    if (
-      denial !== undefined &&
-      denial.isCurrentOwner() &&
-      (denial.selectedOptionId === undefined ||
-        (response.outcome.outcome === 'selected' && response.outcome.optionId === denial.selectedOptionId))
-    ) {
-      // Keep only recent context if an Agent makes many denied calls in one turn.
-      if (this.policyFeedback.length === POLICY_FEEDBACK_MAX) this.policyFeedback.shift()
-      this.policyFeedback.push({ sessionId: request.sessionId, feedback: denial })
-      if (denial.unattended) review?.onDelegationBlocked?.(denial.text)
-      if (denial.reviewDecline) {
-        try {
-          review?.onReviewDecline?.(denial.reviewDecline)
-        } catch {
-          // Presentation is additive; a closed view cannot change an audited permission reply.
-        }
-      }
-    }
-    return response
+    })
   }
 }

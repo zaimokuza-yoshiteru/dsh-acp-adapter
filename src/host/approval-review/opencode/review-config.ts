@@ -2,7 +2,7 @@ import { ApprovalReviewError } from '../../../contract/approval-review.ts'
 import type { AcpAgentConfig } from '../../../contract/agent-config.ts'
 import { constants } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
-import { lstat, open, readdir, realpath } from 'node:fs/promises'
+import { lstat, open, opendir, readdir, realpath } from 'node:fs/promises'
 import { homedir, userInfo } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
 import { isReviewEnvironmentKey } from '../subprocess.ts'
@@ -10,7 +10,7 @@ import { isReviewEnvironmentKey } from '../subprocess.ts'
 const unavailable = () => new ApprovalReviewError('unverified-reviewer')
 const absent = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT'
 
-// The native 2.3.2 text transports verified against @opencode/ai's published exports.
+// Native text transports verified against @opencode/ai's published exports.
 // Other packages (including the npm-installed AI SDK bridge) require human approval.
 const nativePackages = new Set(
   [
@@ -47,7 +47,9 @@ function checkTransport(value: unknown) {
   const entry = configObject(value)
   for (const pkg of [entry.package, entry.npm])
     if (pkg !== undefined && (typeof pkg !== 'string' || !nativePackages.has(pkg))) throw unavailable()
-  // Native providers may merge raw request body overrides after constructing the tool-less generation.
+  // Native provider/model configuration and the resolved model can carry a raw body overlay.
+  // It is merged after the tool-less request is constructed.
+  if (entry.body !== undefined && Object.keys(configObject(entry.body)).length > 0) throw unavailable()
   for (const settings of [entry.settings, entry.options]) {
     if (settings === undefined) continue
     const data = configObject(settings)
@@ -65,6 +67,9 @@ export function verifyOpenCodeReviewModel(value: unknown) {
 }
 
 function checkConfig(raw: string) {
+  // OpenCode substitutes variables before JSONC parsing. A raw template cannot establish
+  // the effective plugin and transport configuration. Do not read referenced secrets here.
+  if (raw.includes('{env:') || raw.includes('{file:')) throw unavailable()
   // Match quoted strings first, including escapes, so comment markers and commas inside values are literal.
   const withoutComments = raw.replace(/"(?:\\[\s\S]|[^"\\])*"|\/\*[\s\S]*?\*\/|\/\/[^\r\n]*/g, (token) =>
     token[0] === '"' ? token : ' ',
@@ -138,14 +143,31 @@ async function assertNoToolOverrides(directory: string) {
   }
 }
 
-/** V2.3.2 can load location-specific remote config via Console and registered well-known endpoints.
- * Keep these deployments manual. Read only presence facts, never credential values or conversation data. */
-async function assertNoRemoteConfig(env: Record<string, string>) {
-  const file = join(env.XDG_DATA_HOME || join(env.HOME!, '.local', 'share'), 'opencode', 'opencode.db')
-  const st = await lstat(file).catch((e) => {
-    if (!absent(e)) throw e
+/** OpenCode can layer global.config/project/<project id> above the workspace's own .opencode.
+ * ACP does not supply the resolved project id. Check each candidate rather than deriving an id
+ * from the cwd, which would be wrong for worktrees and alternate repository identities. */
+async function checkProjectOverlays(location: string): Promise<void> {
+  const root = join(location, 'project')
+  const stat = await lstat(root).catch((error) => {
+    if (!absent(error)) throw error
   })
-  if (!st) return
+  if (!stat) return
+  if (!stat.isDirectory()) throw unavailable()
+  let count = 0
+  for await (const entry of await opendir(root)) {
+    // Bound the number of candidate projects read while one permission request is pending.
+    if (++count > 128 || entry.isSymbolicLink()) throw unavailable()
+    if (!entry.isDirectory()) continue
+    const directory = join(root, entry.name)
+    await assertNoToolOverrides(directory)
+    for (const name of ['opencode.json', 'opencode.jsonc']) await checkFile(join(directory, name))
+  }
+}
+
+/** A saved Console credential can supply configuration without a legacy active-account row.
+ * Check only source presence, never credential values or conversation data. */
+async function checkRemoteConfigDatabase(file: string) {
+  const st = await lstat(file)
   if (!st.isFile()) throw unavailable()
   const db = new DatabaseSync(file, { readOnly: true })
   try {
@@ -153,9 +175,27 @@ async function assertNoRemoteConfig(env: Record<string, string>) {
       UNION ALL SELECT 1 FROM control_account WHERE active = 1
       UNION ALL SELECT 1 FROM kv WHERE key = 'wellknown:sources' AND value != '[]' LIMIT 1`
     if (db.prepare(query).get()) throw unavailable()
+    if (
+      db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'credential'").get() &&
+      db.prepare("SELECT 1 FROM credential WHERE integration_id = 'opencode' LIMIT 1").get()
+    )
+      throw unavailable()
   } finally {
     db.close()
   }
+}
+
+async function assertNoRemoteConfig(env: Record<string, string>) {
+  const directory = join(env.XDG_DATA_HOME || join(env.HOME!, '.local', 'share'), 'opencode')
+  const entries = await readdir(directory).catch((error) => {
+    if (!absent(error)) throw error
+    return []
+  })
+  // Custom release channels store their Console and well-known sources in opencode-<channel>.db.
+  // The ACP handshake does not identify the channel, so include every candidate database.
+  const databases = entries.filter((name) => /^opencode(?:-[a-zA-Z0-9._-]*)?\.db$/.test(name))
+  if (databases.length > 32) throw unavailable()
+  for (const name of databases) await checkRemoteConfigDatabase(join(directory, name))
 }
 
 /** Check the isolate's own account, extensions, and model transports before and after inference. */
@@ -178,9 +218,10 @@ export async function verifyOpenCodeActorOrigin(profile: Pick<AcpAgentConfig, 'e
     )
   )
     throw unavailable()
-  await verifyOpenCodeReviewBase(profile.env)
+  const { location } = await verifyOpenCodeReviewBase(profile.env)
+  await checkProjectOverlays(location)
   let directory = await realpath(actorCwd)
-  // 2.3.2 discovers direct config files and .opencode directories all the way to the filesystem root.
+  // OpenCode discovers direct config files and .opencode directories up to the filesystem root.
   while (true) {
     const scoped = join(directory, '.opencode')
     for (const file of ['opencode.json', 'opencode.jsonc']) {

@@ -1,16 +1,22 @@
 import { createHash } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
+import { addAbortSignal } from 'node:stream'
+import type { SessionConfigOption } from '@agentclientprotocol/sdk'
 import {
   ApprovalReviewError,
   supportsLocalApprovalReview,
   type ApprovalReviewDecision,
 } from '../../../contract/approval-review.ts'
-import { isDevinReviewModel, isDevinReviewerAgent, isLocalDevinReviewProfile } from '../../../contract/devin-review.ts'
+import { isDevinReviewModel, isLocalDevinReviewProfile } from '../../../contract/devin-review.ts'
 import { AcpClientConnection } from '../../../protocol/v1/connection.ts'
+import { stopSubprocess } from '../../../runtime/process/cleanup.ts'
+import { waitWithin } from '../../../runtime/process/timeout.ts'
+import { matchesAgentPeer } from '../../../contract/agent-peer.ts'
 import type { SubprocessSeam } from '../../../runtime/process/subprocess.ts'
 import type { ApprovalReviewBackend, ApprovalReviewRequest } from '../backend.ts'
 import { MAX_REVIEW_OUTPUT_BYTES, readReviewDecision, reviewPrompt } from '../decision.ts'
+import { reviewDeadline } from '../deadline.ts'
 import { privateReviewSubprocess } from '../subprocess.ts'
 import { assertEmptyReviewRegistry } from './review-extensions.ts'
 import { openReviewWorkspace } from './review-workspace.ts'
@@ -20,6 +26,60 @@ interface Worker {
   workspace: Awaited<ReturnType<typeof openReviewWorkspace>>
   violation: AbortController
   sessions: Set<string>
+}
+
+function reviewModel(options: readonly SessionConfigOption[] | null | undefined): string | undefined {
+  const models = options?.filter((option) => option.category === 'model')
+  const selected = models?.length === 1 ? models[0] : undefined
+  return selected?.type === 'select' ? selected.currentValue : undefined
+}
+
+/** Devin exposes the built-in ACP role contract through its local CLI help, before login or inference. */
+async function assertToolFreeSummarizer(
+  host: SubprocessSeam,
+  binary: string,
+  cwd: string,
+  searchPath: string | undefined,
+  lifetime: AbortSignal,
+) {
+  const signal = AbortSignal.any([lifetime, AbortSignal.timeout(3000)])
+  const handle = host.spawn({
+    argv: [binary, 'acp', '--help'],
+    cwd,
+    env: { HOME: cwd, LC_ALL: 'C', ...(searchPath === undefined ? {} : { PATH: searchPath }) },
+    signal,
+    graceMs: 500,
+  })
+  const unavailable = () => new ApprovalReviewError('unverified-reviewer')
+  void handle.done.catch(() => {})
+  try {
+    handle.stdin?.end()
+    handle.stderr?.resume()
+    if (!handle.stdout) throw unavailable()
+    let help = ''
+    handle.stdout.setEncoding('utf8')
+    for await (const chunk of addAbortSignal(signal, handle.stdout)) {
+      help += chunk
+      if (help.length > 32_768) throw unavailable()
+    }
+    const result = await waitWithin(handle.done, 1000)
+    // Match the role's own declaration. Another role or an unrelated mention of "no tools" is insufficient.
+    const role = help.split(/^[ \t]*--/m).find((section) => section.startsWith('agent-type '))
+    const entry = role?.split(/^[ \t]*-[ \t]+/m).find((line) => line.startsWith('summarizer:'))
+    const summary = entry?.replaceAll(/\s+/g, ' ').split('.', 1)[0]
+    if (
+      result?.exitCode !== 0 ||
+      result.signal !== null ||
+      !summary ||
+      !/^summarizer: (?:a )?(?:summarizer(?: agent)? (?:with no tools|without tools|that (?:has|uses) no tools)|tool[- ]free summarizer(?: agent)?)$/i.test(
+        summary.trim(),
+      )
+    )
+      throw unavailable()
+    signal.throwIfAborted()
+  } finally {
+    if (!(await stopSubprocess(handle, { eofGraceMs: 0, exitWaitMs: 1000 }))) throw unavailable()
+  }
 }
 
 /** An idle reviewer can handle the next approval; overlapping or cancelled requests never share a transport. */
@@ -50,24 +110,28 @@ export class DevinReviewer implements ApprovalReviewBackend {
       !isDevinReviewModel(model)
     )
       throw new ApprovalReviewError('review-unavailable')
-    const deadline = AbortSignal.any([signal, this.lifetime.signal, AbortSignal.timeout(15_000)])
-    deadline.throwIfAborted()
+    signal.throwIfAborted()
+    this.lifetime.signal.throwIfAborted()
     const prompt = reviewPrompt(task, toolCall, locale)
     const env = { ...profile.env }
     const key = createHash('sha256')
       .update(JSON.stringify([profile.command, model, Object.entries(env).sort(([a], [b]) => a.localeCompare(b))]))
       .digest('hex')
-    const work = this.run(profile.command, env, key, model, prompt, deadline, beforeInference)
+    const deadline = reviewDeadline(signal, this.lifetime.signal, 15_000)
+    const work = this.run(profile.command, env, key, model, prompt, deadline.signal, () =>
+      deadline.beforeInference(beforeInference),
+    )
     this.active.add(work)
     try {
       const decision = await work
-      deadline.throwIfAborted()
+      deadline.signal.throwIfAborted()
       return decision
     } catch (error) {
-      deadline.throwIfAborted()
+      deadline.signal.throwIfAborted()
       // Server errors can quote approval data or include private authentication diagnostics.
       throw error instanceof ApprovalReviewError ? error : new ApprovalReviewError('review-unavailable')
     } finally {
+      deadline.close()
       this.active.delete(work)
     }
   }
@@ -98,6 +162,9 @@ export class DevinReviewer implements ApprovalReviewBackend {
     let conn: AcpClientConnection | undefined
     try {
       signal.throwIfAborted()
+      const host = privateReviewSubprocess(this.subprocess)
+      await assertToolFreeSummarizer(host, binary, workspace.cwd, workspace.env.PATH, signal)
+      signal.throwIfAborted()
       const violation = new AbortController()
       conn = new AcpClientConnection(
         {
@@ -115,7 +182,7 @@ export class DevinReviewer implements ApprovalReviewBackend {
           ],
           cwd: workspace.cwd,
           env: workspace.env,
-          subprocess: privateReviewSubprocess(this.subprocess),
+          subprocess: host,
         },
         {
           ...(this.onProcessWarn ? { onProcessWarn: this.onProcessWarn } : {}),
@@ -126,7 +193,7 @@ export class DevinReviewer implements ApprovalReviewBackend {
         },
       )
       const init = await conn.initialize({ signal })
-      if (!isDevinReviewerAgent(init.agentInfo)) throw new ApprovalReviewError('unverified-reviewer')
+      if (!matchesAgentPeer('devin', init.agentInfo)) throw new ApprovalReviewError('unverified-reviewer')
       return { conn, workspace, violation, sessions: new Set() }
     } catch (e) {
       try {
@@ -167,11 +234,10 @@ export class DevinReviewer implements ApprovalReviewBackend {
       const signal = AbortSignal.any([deadline, violation.signal])
       signal.throwIfAborted()
       const session = await conn.newSession({}, { signal })
-      const controls =
-        session.configOptions?.filter((option) => option.category === 'model' && option.type === 'select') ?? []
-      if (controls.length !== 1 || !session.sessionId || worker.sessions.has(session.sessionId))
+      const selected = reviewModel(session.configOptions)
+      if (selected === undefined || !session.sessionId || worker.sessions.has(session.sessionId))
         throw new ApprovalReviewError('unverified-reviewer')
-      if (controls[0]!.currentValue !== model) throw new ApprovalReviewError('model-unavailable')
+      if (selected !== model) throw new ApprovalReviewError('model-unavailable')
       worker.sessions.add(session.sessionId)
       const root = worker.workspace.root
       await assertEmptyReviewRegistry(root)
@@ -224,18 +290,22 @@ export class DevinReviewer implements ApprovalReviewBackend {
       id,
       [{ type: 'text', text: prompt }],
       ({ sessionId, update }) => {
+        if (
+          update.sessionUpdate === 'tool_call' ||
+          update.sessionUpdate === 'tool_call_update' ||
+          update.sessionUpdate === 'subagent_spawned'
+        ) {
+          violation.abort(new ApprovalReviewError('unverified-reviewer'))
+          return
+        }
         if (sessionId !== id) return
         if (update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text') {
           bytes += Buffer.byteLength(update.content.text)
           if (bytes <= MAX_REVIEW_OUTPUT_BYTES) output += update.content.text
           else violation.abort(new ApprovalReviewError('invalid-response'))
         } else if (
-          update.sessionUpdate === 'tool_call' ||
-          update.sessionUpdate === 'tool_call_update' ||
-          update.sessionUpdate === 'subagent_spawned' ||
           update.sessionUpdate === 'agent_message_chunk' ||
-          (update.sessionUpdate === 'config_option_update' &&
-            update.configOptions.some((opt) => opt.category === 'model' && opt.currentValue !== model))
+          (update.sessionUpdate === 'config_option_update' && reviewModel(update.configOptions) !== model)
         ) {
           violation.abort(new ApprovalReviewError('unverified-reviewer'))
         }

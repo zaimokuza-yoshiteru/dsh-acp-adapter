@@ -310,7 +310,9 @@ for (const actor of agents)
             ) {
               // Preserve the subsequent real continuation even if the transcript itself regresses.
               try {
-                const note = page.locator('[data-acp-review-decline]').filter({ hasText: review.reason })
+                const note = page.locator('[data-acp-review-decline]').last()
+                await note.getByRole('button', { expanded: false }).click()
+                await note.getByText(review.reason, { exact: true }).waitFor()
                 await note.waitFor({ timeout: 5000 })
                 sample.visibleReason = await note.innerText()
                 sample.reasonMatches = !review.alternative || String(sample.visibleReason).includes(review.alternative)

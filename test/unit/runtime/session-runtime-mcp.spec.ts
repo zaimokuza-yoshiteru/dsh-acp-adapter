@@ -86,7 +86,11 @@ it.each(['http', 'stdio'] as const)(
 
 it('continues session/new with the native MCP server and releases an unpublished optional OpenCode lease on close', async () => {
   const cwd = await mkdtemp(join(tmpdir(), 'opencode-lease-failure-'))
-  const settings = await prepareOpenCodeProjectPermissions({ env: { OPENCODE_CONFIG_CONTENT: '{}' }, directory: cwd })
+  const settings = await prepareOpenCodeProjectPermissions({
+    env: { OPENCODE_CONFIG_CONTENT: '{}' },
+    directory: cwd,
+    executableIdentity: 'a'.repeat(64),
+  })
   expect(settings).toBeDefined()
   try {
     const plugin = JSON.parse(settings!.env.OPENCODE_CONFIG_CONTENT!).plugins[0]
@@ -108,7 +112,7 @@ it('continues session/new with the native MCP server and releases an unpublished
       require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
         const req=JSON.parse(line);
         const reply=result=>process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:req.id,result})+'\\n');
-        if(req.method==='initialize') reply({protocolVersion:1,agentCapabilities:{mcpCapabilities:{http:true}},agentInfo:{name:'OpenCode',version:'2.3.2'}});
+        if(req.method==='initialize') reply({protocolVersion:1,agentCapabilities:{mcpCapabilities:{http:true}},agentInfo:{name:'OpenCode',version:'nightly'}});
         if(req.method==='session/new'){
           const plugin=JSON.parse(process.env.OPENCODE_CONFIG_CONTENT).plugins.at(-1);
           fs.writeFileSync(${JSON.stringify(log)},JSON.stringify({

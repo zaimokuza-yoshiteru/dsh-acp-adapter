@@ -1,5 +1,4 @@
-import { reviewPeerStatus } from '../../contract/review-peer.ts'
-import type { ReviewAgent } from '../../contract/review-peer.ts'
+import { matchesAgentPeer, type ReviewAgent } from '../../contract/agent-peer.ts'
 import type { AcpSessionApprovalReviewView } from '../../contract/remote.ts'
 import type { Implementation } from '@agentclientprotocol/sdk'
 
@@ -14,6 +13,7 @@ export type ReviewerFailure = 'model-unavailable' | 'unverified-reviewer' | 'rev
 export class SessionReviewActivity {
   private readonly active = new Map<string, Set<symbol>>()
   private readonly unavailable = new Set<string>()
+  private readonly historyRevisions = new Map<string, number>()
 
   constructor(private readonly changed: (sessionId: string) => void) {}
 
@@ -40,12 +40,23 @@ export class SessionReviewActivity {
     return { finish }
   }
 
+  recorded(sessionId: string): void {
+    this.historyRevisions.set(sessionId, (this.historyRevisions.get(sessionId) ?? 0) + 1)
+    this.changed(sessionId)
+  }
+
+  historyRevision(sessionId: string): number | undefined {
+    return this.historyRevisions.get(sessionId)
+  }
+
   forget(sessionId: string): void {
+    this.historyRevisions.delete(sessionId)
     this.active.delete(sessionId)
     this.unavailable.delete(sessionId)
   }
 
   reset(): void {
+    this.historyRevisions.clear()
     this.active.clear()
     this.unavailable.clear()
   }
@@ -60,10 +71,7 @@ export class SessionReviewActivity {
   ): AcpSessionApprovalReviewView {
     if (!local) return { state: 'manual', reason: 'environment' }
     if (!actor) return { state: 'manual', reason: 'agent' }
-    const peer = reviewPeerStatus(actor, connection.peer)
-    if (peer === 'unsupported-version' && connection.peer)
-      return { state: 'manual', reason: 'version', version: connection.peer.version }
-    if (peer !== 'verified') return { state: 'manual', reason: 'agent' }
+    if (!matchesAgentPeer(actor, connection.peer)) return { state: 'manual', reason: 'agent' }
     if (actor === 'opencode' && !connection.originVerified) return { state: 'manual', reason: 'reconnect' }
     if (reviewerUnavailable || !model) return { state: 'model-unavailable' }
     if (this.active.has(sessionId)) return { state: 'reviewing', model }

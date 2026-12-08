@@ -1,12 +1,7 @@
 import { createElement as h, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ChangeEvent, ReactNode } from 'react'
-import {
-  Button,
-  Modal,
-  StateDot,
-  closeTopModal,
-  observeComposition,
-} from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button, StateDot, closeTopModal, observeComposition } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { ScopedModal } from './ScopedModal.ts'
 import type {
   GlobalStandardProps,
   HostObservable,
@@ -269,7 +264,7 @@ export function AcpTeamManagement({
   const interruptError = interruptFeedback === 'unavailable' || (interruptFeedback?.failed ?? 0) > 0
   const groups = Map.groupBy(members, (member) => member.profileId)
   return h(
-    Modal,
+    ScopedModal,
     {
       open: true,
       title: t('teamManage'),

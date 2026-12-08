@@ -96,16 +96,6 @@
   min-width: 0;
   max-width: 100%;
 }
-/* DSH exposes one permission seat for the whole client. Address the stock
-   occupant only in the composer whose dedicated Agent control is present. */
-:global([data-composer-card]):has(.menuAnchor[data-acp-permission-replacement]:not([data-acp-native-permissions-open]))
-  :global([data-slot='conversation.input.permission'])
-  > * {
-  display: none;
-}
-.menuAnchor[data-acp-native-permissions-open] {
-  display: none;
-}
 .menuAnchor [data-acp-expanded-setting] {
   max-width: 112px;
 }
@@ -118,4 +108,11 @@
 .choiceDescription {
   font-size: 12px;
   color: var(--dsw-alias-label-caption);
+}
+
+/* Forced colors suppress box shadows, including the usual keyboard focus ring. */
+@media (forced-colors: active) {
+  .trigger:focus-visible {
+    outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  }
 }

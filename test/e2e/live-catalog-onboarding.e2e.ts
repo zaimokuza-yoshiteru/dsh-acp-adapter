@@ -99,7 +99,7 @@ for (const { agent, id, label, model: presetModel } of cases) {
             .toContain('acp-adapter')
           await page.getByRole('button', { name: 'Standard mode', exact: true }).click()
           await page.getByRole('menuitem', { name: /^ACP\b/ }).click()
-          const selector = page.locator('[data-acp-permission-replacement] button').first()
+          const selector = page.locator('[data-acp-agent-menu-trigger]').first()
           await selector.click()
           await page.getByRole('menuitem', { name: /^Accept Edits\b/ }).click()
           await expect.poll(() => selector.innerText()).toBe('Accept Edits')

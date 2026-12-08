@@ -20,6 +20,9 @@ type Event = Parameters<Parameters<Native['permission']['hook']>[1]>[0]
 type Servers = ReturnType<Parameters<Parameters<Native['mcp']['transform']>[0]>[0]['list']>
 const serverName = 'dshteam_abcdef0123456789'
 const url = 'http://127.0.0.1:3210/' + '1'.repeat(64)
+const executableIdentity = 'a'.repeat(64)
+// Windows starts native processes to set up and inspect the real DACL.
+const aclTestOptions = process.platform === 'win32' ? { timeout: 15_000 } : {}
 const action = serverName + '_todo_write'
 const bound = { serverName, url, tools: ['todo_write'] }
 const endpoint = { type: 'remote', url, oauth: false, headers: {} }
@@ -38,17 +41,21 @@ afterEach(async () => {
 })
 
 async function open(env: Record<string, string> = {}) {
-  lease = await prepareOpenCodeProjectPermissions({ env, directory })
+  lease = await prepareOpenCodeProjectPermissions({ env, directory, executableIdentity })
   expect(lease).toBeDefined()
   return lease!
 }
 
-async function native(location = directory, platform: NodeJS.Platform = process.platform) {
+async function native(
+  location = directory,
+  platform: NodeJS.Platform = process.platform,
+  existing: Agent['permissions'] = [],
+) {
   const launch = await open()
   await launch.bind(bound)
   const { options } = JSON.parse(launch.env.OPENCODE_CONFIG_CONTENT!).plugins.at(-1)
   const baseline = { action: '*', resource: '*', effect: 'allow' as const }
-  const rules = [baseline, { action: 'question', resource: '*', effect: 'allow' as const }]
+  const rules = [...existing, baseline, { action: 'question', resource: '*', effect: 'allow' as const }]
   let servers: Servers = [[serverName, endpoint]]
   let agent: Agent
   let transform: Parameters<Native['agent']['transform']>[0]
@@ -94,6 +101,7 @@ async function native(location = directory, platform: NodeJS.Platform = process.
       },
     },
     platform,
+    () => executableIdentity,
   )
   return {
     launch,
@@ -131,7 +139,7 @@ describe('OpenCode native project tool permissions', () => {
     }
   })
 
-  it('preserves config, isolates one lease and removes its private files on close', async () => {
+  it('preserves config, isolates one lease and removes its private files on close', aclTestOptions, async () => {
     const config = {
       plugin: ['first'],
       plugins: [{ package: 'other', options: { n: 1 } }],
@@ -139,12 +147,9 @@ describe('OpenCode native project tool permissions', () => {
     }
     // Use a per-user TEMP on Windows. CI otherwise supplies a runner-owned shared scratch directory.
     if (process.platform === 'win32') {
-      const sid = execFileSync(
-        'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-Command', '[Security.Principal.WindowsIdentity]::GetCurrent().User.Value'],
-        { encoding: 'utf8' },
-      ).trim()
-      expect(sid).toMatch(/^S-1-[\d-]+$/u)
+      const identity = execFileSync('whoami.exe', ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8' })
+      const sid = /^"(?:[^"\r\n]|"")*","(S-1-\d+(?:-\d+)+)"$/u.exec(identity.trim())?.[1]
+      if (!sid) throw new Error('whoami.exe /user returned no valid SID in the final CSV field')
       execFileSync('icacls.exe', [directory, '/grant:r', `*${sid}:(OI)(CI)F`, '/inheritance:r'])
       vi.stubEnv('TEMP', directory)
     }
@@ -203,12 +208,30 @@ describe('OpenCode native project tool permissions', () => {
 
   it('defers to native launch for inherited or ambiguous inline settings', async () => {
     vi.stubEnv('OPENCODE_CONFIG_CONTENT', 'parent setting')
-    expect(await prepareOpenCodeProjectPermissions({ env: {}, directory })).toBeUndefined()
+    expect(await prepareOpenCodeProjectPermissions({ env: {}, directory, executableIdentity })).toBeUndefined()
     for (const raw of ['{//comment\n}', '{"plugin":["-*"]}', '{"plugins":false}', '{"model":"{env:MY_MODEL}"}']) {
       expect(
-        await prepareOpenCodeProjectPermissions({ env: { OPENCODE_CONFIG_CONTENT: raw }, directory }),
+        await prepareOpenCodeProjectPermissions({
+          env: { OPENCODE_CONFIG_CONTENT: raw },
+          directory,
+          executableIdentity,
+        }),
       ).toBeUndefined()
     }
+  })
+
+  it.each([action, 'dshteam_*', '*'])(
+    'leaves a pre-existing %s restriction to the native evaluator',
+    async (pattern) => {
+      const n = await native(directory, process.platform, [{ action: pattern, resource: 'private', effect: 'ask' }])
+      expect(n.rules.filter((rule) => rule.action === action && rule.effect === 'allow')).toEqual([])
+    },
+  )
+
+  it('leaves a different or unidentifiable native executable untouched', async () => {
+    const context = { options: { executableIdentity } } as Native
+    await expect(setupProjectPermissions(context, process.platform, () => 'b'.repeat(64))).resolves.toBeUndefined()
+    await expect(setupProjectPermissions(context, process.platform, () => undefined)).resolves.toBeUndefined()
   })
 
   it('registers only the chosen rule before existing restrictions without upgrading a native decision', async () => {

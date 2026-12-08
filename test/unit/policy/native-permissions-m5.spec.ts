@@ -8,6 +8,8 @@ import {
 } from '../../../src/domain/policy/permissions.ts'
 import type { AcpNativeUserQuestionService } from '../../../src/domain/policy/elicitation.ts'
 
+const livePermissionAgent = { id: 'live-agent' }
+
 const params = (options: acp.PermissionOption[]): acp.RequestPermissionRequest => ({
   sessionId: 'acp-session',
   toolCall: {
@@ -48,12 +50,42 @@ function bridge(
     ],
   }))
   return {
-    handler: createAcpNativePermissionHandler({ userQuestions: { ask }, getAgent: () => ({ id: 'live-agent' }) }),
+    handler: createAcpNativePermissionHandler({ userQuestions: { ask }, getAgent: () => livePermissionAgent }),
     ask,
   }
 }
 
 describe('native ACP permission bridge', () => {
+  it('withdraws an ordinary native approval when the requesting Agent retires during the decision write', async () => {
+    const writing = Promise.withResolvers<void>()
+    const durable = Promise.withResolvers<void>()
+    const records: AcpPermissionAuditRecord[] = []
+    let owner = livePermissionAgent
+    const approval = { request: vi.fn(async () => 'allowed-once' as const) }
+    const handler = createAcpNativePermissionHandler({
+      approval,
+      getAgent: () => owner,
+      audit: {
+        append: async (record) => {
+          records.push(record)
+          if (record.data.phase === 'decided') {
+            writing.resolve()
+            await durable.promise
+          }
+        },
+      },
+    })
+    const answer = handler(
+      params([option('once', 'Allow once', 'allow_once'), option('no', 'Reject once', 'reject_once')]),
+    )
+    await writing.promise
+    owner = { id: livePermissionAgent.id }
+    durable.resolve()
+    await expect(answer).resolves.toEqual({ outcome: { outcome: 'cancelled' } })
+    expect(approval.request).toHaveBeenCalledOnce()
+    expect(records.map((record) => record.data.phase)).toEqual(['asked', 'decided', 'decision-withdrawn'])
+  })
+
   it.each([undefined, 'en', 'zh', 'zh-CN'])(
     'preserves operation and choice facts in the native approval reason for locale %s',
     async (locale) => {
@@ -61,7 +93,7 @@ describe('native ACP permission bridge', () => {
       const handler = createAcpNativePermissionHandler({
         approval,
         ...(locale === undefined ? {} : { locale }),
-        getAgent: () => ({}),
+        getAgent: () => livePermissionAgent,
       })
       const request = params([option('exact-id', 'Allow', 'allow_once')])
       await handler(request)
@@ -82,7 +114,11 @@ describe('native ACP permission bridge', () => {
     const ask = vi.fn<AcpNativeUserQuestionService['ask']>(async ({ questions }) => ({
       answers: [{ id: questions[0]!.id, selected: ['Same · 选项 2'] }],
     }))
-    const handler = createAcpNativePermissionHandler({ userQuestions: { ask }, locale: 'zh', getAgent: () => ({}) })
+    const handler = createAcpNativePermissionHandler({
+      userQuestions: { ask },
+      locale: 'zh',
+      getAgent: () => livePermissionAgent,
+    })
     await expect(
       handler(params([option('a', 'Same', 'allow_always'), option('r', 'Same', 'reject_once')])),
     ).resolves.toEqual({ outcome: { outcome: 'selected', optionId: 'r' } })
@@ -94,9 +130,31 @@ describe('native ACP permission bridge', () => {
     })
   })
 
+  it.each(['en', 'zh'] as const)('preserves argument boundaries on the native approval card (%s)', async (locale) => {
+    const argv = ['printf', 'space here', '', 'quotes" and newline\n', '&&']
+    const agent = {}
+    for (const rawInput of [argv, { argv, cwd: '/work', extraScope: { paths: ['out'] } }]) {
+      const approval = { request: vi.fn<AcpNativeApprovalService['request']>(async () => 'rejected') }
+      const handler = createAcpNativePermissionHandler({ approval, locale, getAgent: () => agent })
+      await handler({
+        ...params([option('once', 'Allow', 'allow_once')]),
+        toolCall: { toolCallId: 'arguments', kind: 'execute', rawInput },
+      })
+      const card = approval.request.mock.calls[0]![0]
+      expect(card.reason).toContain(`${locale === 'zh' ? '命令参数' : 'Command arguments'}: ${JSON.stringify(argv)}`)
+      expect(card.reason).not.toMatch(/未提供命令详情|Command details were not provided/)
+      expect(card.commandLine).toBeUndefined()
+      expect(card.toolArgs).toEqual(rawInput)
+      if (!Array.isArray(rawInput)) {
+        expect(card.reason).toContain('/work')
+        expect(card.reason).toContain('"extraScope"')
+      }
+    }
+  })
+
   it('makes missing command details explicit on the native approval card', async () => {
     const approval = { request: vi.fn(async () => 'rejected' as const) }
-    const handler = createAcpNativePermissionHandler({ approval, getAgent: () => ({}) })
+    const handler = createAcpNativePermissionHandler({ approval, getAgent: () => livePermissionAgent })
     await handler({
       ...params([option('a', 'Allow', 'allow_once')]),
       toolCall: { toolCallId: 'unknown', kind: 'execute' },
@@ -113,7 +171,7 @@ describe('native ACP permission bridge', () => {
     const handler = createAcpNativePermissionHandler({
       approval,
       userQuestions: { ask },
-      getAgent: () => ({ id: 'live-agent' }),
+      getAgent: () => livePermissionAgent,
     })
     await expect(
       handler({
@@ -133,7 +191,7 @@ describe('native ACP permission bridge', () => {
 
   it('presents execute descriptions as text while retaining the complete command, targets and unknown scope', async () => {
     const approval = { request: vi.fn<AcpNativeApprovalService['request']>(async () => 'allowed-once') }
-    const handler = createAcpNativePermissionHandler({ approval, getAgent: () => ({}) })
+    const handler = createAcpNativePermissionHandler({ approval, getAgent: () => livePermissionAgent })
     const command = `printf '${'x'.repeat(600)}'\nprintf 'Authorization: Bearer exact-value'`
     const description = 'Verify native command approval\nKeep the full requested operation visible'
     const toolCall: acp.RequestPermissionRequest['toolCall'] = {
@@ -163,7 +221,7 @@ describe('native ACP permission bridge', () => {
     'compacts binary fact separators without changing multiline commands, original choice labels or %s scope',
     async (outcome) => {
       const approval = { request: vi.fn<AcpNativeApprovalService['request']>(async () => outcome) }
-      const handler = createAcpNativePermissionHandler({ approval, getAgent: () => ({}) })
+      const handler = createAcpNativePermissionHandler({ approval, getAgent: () => livePermissionAgent })
       const command = 'printf first\n\nprintf second'
       const allowLabel = 'Permit this operation\n\nOnly the requested files'
       const rejectLabel = 'Decline this operation\nKeep the current state'
@@ -192,7 +250,7 @@ describe('native ACP permission bridge', () => {
     ['execute', { scope: '/workspace/extra-target' }],
   ] as const)('keeps unrecognized %s description facts in the native approval detail', async (kind, description) => {
     const approval = { request: vi.fn<AcpNativeApprovalService['request']>(async () => 'rejected') }
-    const handler = createAcpNativePermissionHandler({ approval, getAgent: () => ({}) })
+    const handler = createAcpNativePermissionHandler({ approval, getAgent: () => livePermissionAgent })
     const rawInput = { command: 'printf exact-command', description }
     await handler({
       ...params([option('once', 'Allow', 'allow_once')]),
@@ -214,7 +272,7 @@ describe('native ACP permission bridge', () => {
     ['C:\\Work', 'C:\\Work\\..\\private.txt', 'C:\\Work\\..\\private.txt'],
   ])('uses the displayed working directory %s only for an exact lexical target %s', async (cwd, target, shown) => {
     const approval = { request: vi.fn<AcpNativeApprovalService['request']>(async () => 'rejected') }
-    const handler = createAcpNativePermissionHandler({ approval, getAgent: () => ({}) })
+    const handler = createAcpNativePermissionHandler({ approval, getAgent: () => livePermissionAgent })
     const options = [option('allow-id', 'Allow once', 'allow_once'), option('reject-id', 'Reject', 'reject_once')]
     const toolCall = {
       ...params([]).toolCall,
@@ -235,7 +293,7 @@ describe('native ACP permission bridge', () => {
 
   it('shows the complete file contents and overwrite behavior on a two-choice card without a detail viewer', async () => {
     const approval = { request: vi.fn<AcpNativeApprovalService['request']>(async () => 'rejected') }
-    const handler = createAcpNativePermissionHandler({ approval, getAgent: () => ({}) })
+    const handler = createAcpNativePermissionHandler({ approval, getAgent: () => livePermissionAgent })
     const body = 'important line\n'.repeat(20) + 'final line'
     const toolCall: acp.RequestPermissionRequest['toolCall'] = {
       toolCallId: 'edit',
@@ -310,7 +368,11 @@ describe('native ACP permission bridge', () => {
     async (surface) => {
       const approval = { request: vi.fn<AcpNativeApprovalService['request']>(async () => 'rejected') }
       const ask = vi.fn<AcpNativeUserQuestionService['ask']>(async () => ({ answers: [] }))
-      const handler = createAcpNativePermissionHandler({ approval, userQuestions: { ask }, getAgent: () => ({}) })
+      const handler = createAcpNativePermissionHandler({
+        approval,
+        userQuestions: { ask },
+        getAgent: () => livePermissionAgent,
+      })
       const options = [option('a', 'Allow', 'allow_once'), option('r', 'Reject', 'reject_once')]
       if (surface === 'question') options.push(option('session', 'Allow for session', 'allow_always'))
       const path = '/work/notes.md'
@@ -384,7 +446,11 @@ describe('native ACP permission bridge', () => {
         },
       },
     }
-    const handler = createAcpNativePermissionHandler({ approval, userQuestions: { ask }, getAgent: () => ({}) })
+    const handler = createAcpNativePermissionHandler({
+      approval,
+      userQuestions: { ask },
+      getAgent: () => livePermissionAgent,
+    })
 
     await expect(handler(request)).resolves.toEqual({ outcome: { outcome: 'selected', optionId: 'turn-strict' } })
     expect(approvalRequest).not.toHaveBeenCalled()
@@ -408,7 +474,7 @@ describe('native ACP permission bridge', () => {
       nativeQuestionProfile: 'antigravity',
       approval,
       userQuestions: { ask: question },
-      getAgent: () => ({ id: 'live-agent' }),
+      getAgent: () => livePermissionAgent,
       audit: { append: async (record) => void records.push(record) },
     })
 
@@ -439,7 +505,7 @@ describe('native ACP permission bridge', () => {
       nativeQuestionProfile: 'antigravity',
       approval,
       userQuestions: { ask: askOne },
-      getAgent: () => ({}),
+      getAgent: () => livePermissionAgent,
     })
     await expect(
       oneAllowOnce(antigravityInteractionQuestion([option('yes', 'Proceed', 'allow_once')])),
@@ -452,7 +518,7 @@ describe('native ACP permission bridge', () => {
     const duplicateLabels = createAcpNativePermissionHandler({
       nativeQuestionProfile: 'antigravity',
       userQuestions: { ask: askDuplicate },
-      getAgent: () => ({}),
+      getAgent: () => livePermissionAgent,
     })
     await expect(
       duplicateLabels(
@@ -475,7 +541,7 @@ describe('native ACP permission bridge', () => {
       nativeQuestionProfile: 'antigravity',
       approval: { request: approvalRequest },
       userQuestions: { ask },
-      getAgent: () => ({ id: 'live-agent' }),
+      getAgent: () => livePermissionAgent,
     })
     const request = antigravityInteractionQuestion([
       option('trust', 'Trust', 'allow_once'),
@@ -490,7 +556,7 @@ describe('native ACP permission bridge', () => {
     const noApproval = createAcpNativePermissionHandler({
       nativeQuestionProfile: 'antigravity',
       userQuestions: { ask: askWithoutApproval },
-      getAgent: () => ({ id: 'live-agent' }),
+      getAgent: () => livePermissionAgent,
     })
     await expect(noApproval(request)).resolves.toEqual({ outcome: { outcome: 'cancelled' } })
     expect(askWithoutApproval).not.toHaveBeenCalled()
@@ -504,7 +570,7 @@ describe('native ACP permission bridge', () => {
         },
       },
       userQuestions: { ask: askAfterApprovalError },
-      getAgent: () => ({ id: 'live-agent' }),
+      getAgent: () => livePermissionAgent,
     })
     await expect(failedApproval(request)).resolves.toEqual({ outcome: { outcome: 'cancelled' } })
     expect(askAfterApprovalError).not.toHaveBeenCalled()
@@ -517,7 +583,7 @@ describe('native ACP permission bridge', () => {
       nativeQuestionProfile: 'antigravity',
       approval,
       userQuestions: { ask },
-      getAgent: () => ({}),
+      getAgent: () => livePermissionAgent,
     })
     await expect(handler(antigravityInteractionQuestion([option('1', 'ALPHA', 'allow_once')]))).resolves.toEqual({
       outcome: { outcome: 'cancelled' },
@@ -536,7 +602,7 @@ describe('native ACP permission bridge', () => {
     const genericProfile = createAcpNativePermissionHandler({
       approval,
       userQuestions: { ask },
-      getAgent: () => ({}),
+      getAgent: () => livePermissionAgent,
     })
     await genericProfile(exactPayload)
     expect(approval.request).toHaveBeenCalledOnce()
@@ -547,7 +613,7 @@ describe('native ACP permission bridge', () => {
       nativeQuestionProfile: 'antigravity',
       approval,
       userQuestions: { ask },
-      getAgent: () => ({}),
+      getAgent: () => livePermissionAgent,
     })
     const impostors: acp.RequestPermissionRequest[] = [
       {
@@ -575,7 +641,7 @@ describe('native ACP permission bridge', () => {
     const approval = { request: vi.fn(async () => 'allowed-once' as const) }
     const handler = createAcpNativePermissionHandler({
       approval,
-      getAgent: () => ({ id: 'live-agent' }),
+      getAgent: () => livePermissionAgent,
     })
     await handler({
       ...params([]),
@@ -599,7 +665,7 @@ describe('native ACP permission bridge', () => {
   it('omits an exactly duplicated execute title while keeping the complete command', async () => {
     const approval = { request: vi.fn(async () => 'allowed-once' as const) }
     const command = 'printf ANTIGRAVITY_ALLOW_ONCE_MARKER'
-    const handler = createAcpNativePermissionHandler({ approval, getAgent: () => ({ id: 'live-agent' }) })
+    const handler = createAcpNativePermissionHandler({ approval, getAgent: () => livePermissionAgent })
     await handler({
       ...params([]),
       toolCall: { ...params([]).toolCall, kind: 'execute', title: command, rawInput: { CommandLine: command } },
@@ -613,7 +679,7 @@ describe('native ACP permission bridge', () => {
   it('keeps a distinct title and complete multiline execute command', async () => {
     const approval = { request: vi.fn(async () => 'allowed-once' as const) }
     const command = 'printf first\nprintf second'
-    const handler = createAcpNativePermissionHandler({ approval, getAgent: () => ({ id: 'live-agent' }) })
+    const handler = createAcpNativePermissionHandler({ approval, getAgent: () => livePermissionAgent })
     await handler({
       ...params([]),
       toolCall: {
@@ -633,7 +699,7 @@ describe('native ACP permission bridge', () => {
 
   it('preserves a title-only scope through its final target and separates multiple locations in the native sidebar', async () => {
     const approval = { request: vi.fn<AcpNativeApprovalService['request']>(async () => 'rejected') }
-    const handler = createAcpNativePermissionHandler({ approval, getAgent: () => ({}) })
+    const handler = createAcpNativePermissionHandler({ approval, getAgent: () => livePermissionAgent })
     const title = 'Read ' + 'notes/'.repeat(36) + 'private.txt'
     const options = [option('a', 'Allow', 'allow_once'), option('r', 'Reject', 'reject_once')]
     await handler({
@@ -677,7 +743,7 @@ describe('native ACP permission bridge', () => {
     }
     const real = createAcpNativePermissionHandler({
       userQuestions: question,
-      getAgent: () => ({}),
+      getAgent: () => livePermissionAgent,
       audit: {
         append: async (record) => {
           records.push(record)
@@ -703,13 +769,15 @@ describe('native ACP permission bridge', () => {
       outcome: { outcome: 'cancelled' },
     })
     await expect(
-      createAcpNativePermissionHandler({ getAgent: () => ({}) })(params([option('a', 'Allow', 'allow_once')])),
+      createAcpNativePermissionHandler({ getAgent: () => livePermissionAgent })(
+        params([option('a', 'Allow', 'allow_once')]),
+      ),
     ).resolves.toEqual({ outcome: { outcome: 'cancelled' } })
   })
 
   it('rejects oversized or duplicate identities before opening native UI', async () => {
     const ask = vi.fn<AcpNativeUserQuestionService['ask']>(async () => ({ answers: [] }))
-    const handler = createAcpNativePermissionHandler({ userQuestions: { ask }, getAgent: () => ({}) })
+    const handler = createAcpNativePermissionHandler({ userQuestions: { ask }, getAgent: () => livePermissionAgent })
     await expect(handler(params([option('', 'Allow', 'allow_once')]))).resolves.toEqual({
       outcome: { outcome: 'cancelled' },
     })
@@ -751,7 +819,11 @@ describe('native ACP permission bridge', () => {
         const index = selectedIndex++
         return { answers: [{ id: questions[0]!.id, selected: [labels[index]!] }] }
       })
-      const handler = createAcpNativePermissionHandler({ userQuestions: { ask }, getAgent: () => ({}), locale })
+      const handler = createAcpNativePermissionHandler({
+        userQuestions: { ask },
+        getAgent: () => livePermissionAgent,
+        locale,
+      })
       for (const candidate of options) {
         await expect(handler(params(options))).resolves.toEqual({
           outcome: { outcome: 'selected', optionId: candidate.optionId },
@@ -782,14 +854,16 @@ describe('native ACP permission bridge', () => {
       const ask = vi.fn<AcpNativeUserQuestionService['ask']>(async ({ questions }) => ({
         answers: [{ id: questions[0]!.id, selected }],
       }))
-      const handler = createAcpNativePermissionHandler({ userQuestions: { ask }, getAgent: () => ({}) })
+      const handler = createAcpNativePermissionHandler({ userQuestions: { ask }, getAgent: () => livePermissionAgent })
       await expect(handler(params(options))).resolves.toEqual({ outcome: { outcome: 'cancelled' } })
     }
     const custom = vi.fn<AcpNativeUserQuestionService['ask']>(async ({ questions }) => ({
       answers: [{ id: questions[0]!.id, selected: ['Run · option 1'], custom: 'Allow' }],
     }))
     await expect(
-      createAcpNativePermissionHandler({ userQuestions: { ask: custom }, getAgent: () => ({}) })(params(options)),
+      createAcpNativePermissionHandler({ userQuestions: { ask: custom }, getAgent: () => livePermissionAgent })(
+        params(options),
+      ),
     ).resolves.toEqual({ outcome: { outcome: 'cancelled' } })
   })
 
@@ -822,7 +896,7 @@ it.each([
   const handler = createAcpNativePermissionHandler({
     approval: { request: approvalRequest },
     userQuestions: { ask },
-    getAgent: () => ({}),
+    getAgent: () => livePermissionAgent,
     audit: {
       append: async (record) => {
         records.push(record)

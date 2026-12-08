@@ -70,6 +70,8 @@ it.each([false, true])(
   },
 )
 
+const liveChild = { id: 'child' }
+
 it('uses the dedicated permission presenter without dropping persistent or ambiguous choices', async () => {
   const direct = vi.fn(async () => {
     throw delegated()
@@ -82,7 +84,7 @@ it('uses the dedicated permission presenter without dropping persistent or ambig
   const deps = {
     userQuestions: { ask: direct },
     permissionQuestions: { ask: present },
-    getAgent: () => ({ id: 'child' }),
+    getAgent: () => liveChild,
   }
   const response = await createAcpNativePermissionHandler(deps)({
     sessionId: 'external-child',
@@ -112,7 +114,7 @@ it('uses the dedicated presenter for a verified Codex authorization scope withou
     userQuestions: { ask: direct },
     permissionQuestions: { ask: present },
     hostToolName: 'bash',
-    getAgent: () => ({ id: 'child' }),
+    getAgent: () => liveChild,
   }
   const request = {
     requestId: 'scope-request',
@@ -143,7 +145,7 @@ it.each(['unverified', 'ordinary-form', 'additional-field', 'free-text-scope'] a
     const deps = {
       userQuestions: { ask: direct },
       permissionQuestions: { ask: present },
-      getAgent: () => ({ id: 'child' }),
+      getAgent: () => liveChild,
       ...(kind === 'unverified' ? {} : { hostToolName: 'bash' }),
     }
     const request = {
@@ -175,7 +177,7 @@ it('preserves the existing singleton-once Codex approval carrier', async () => {
   const handler = createAcpNativeElicitationHandler({
     userQuestions: { ask: direct },
     permissionQuestions: { ask: present },
-    getAgent: () => ({ id: 'child' }),
+    getAgent: () => liveChild,
     hostToolName: 'bash',
     approveDelegatedOnce,
   })
@@ -204,7 +206,7 @@ it('keeps an ordinary Antigravity interaction on the original native question bo
   const handler = createAcpNativePermissionHandler({
     userQuestions: { ask: direct },
     permissionQuestions: { ask: present },
-    getAgent: () => ({ id: 'child' }),
+    getAgent: () => liveChild,
     nativeQuestionProfile: 'antigravity',
   })
   expect(

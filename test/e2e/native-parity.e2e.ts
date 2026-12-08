@@ -483,6 +483,104 @@ describe.each(profiles)('native product parity: %s protocol fixture', (profile) 
     }
   })
 
+  it('reopens one native disclosure per AI reply and keeps withdrawn choices out of the allowed count', async () => {
+    const reason = 'Changing access exceeds the document review.'
+    const alternative = 'Read the document with the existing permissions.'
+    const { settled } = await send('E2E_RICH')
+    const id = await settled
+    const sidecar = createAcpSidecar({ root: required(host.ctx.dshHomePath)('dsh-acp') })
+    try {
+      const latest = required((await sidecar.activitySnapshot(id, 200)).at(-1))
+      const anchor = latest.promptAnchorMessageId
+      const record = (requestId: string, reply: 'allow_once' | 'reject_once' | 'withdrawn') =>
+        sidecar.upsertActivity({
+          dshSessionId: id,
+          ownerDshSessionId: id,
+          promptAnchorMessageId: anchor,
+          activityId: `${anchor}:review-decision:${requestId}`,
+          kind: 'review-decision',
+          time: Date.now(),
+          status: reply === 'withdrawn' ? 'cancelled' : 'completed',
+          presentation: reply,
+          rawDetail: JSON.stringify({
+            judgment: 'not_high',
+            scope: reply === 'reject_once' ? 'conflicts' : 'within_scope',
+            ...(reply === 'reject_once' && {
+              operation: 'execute',
+              detail: { argv: ['chmod', '+x', 'docs/review guide.md'] },
+              reason,
+              alternative,
+            }),
+          }),
+        })
+      await record('accepted', 'allow_once')
+      await record('declined', 'reject_once')
+      await record('revoked', 'allow_once')
+      await record('revoked', 'withdrawn')
+      await sidecar.flush()
+    } finally {
+      await sidecar.dispose()
+    }
+    const originalScheme = await page.evaluate(() => document.documentElement.style.colorScheme)
+    try {
+      for (let read = 0; read < 2; read++) {
+        const theme = read === 0 ? 'light' : 'dark'
+        await host.ctx.settings.replace('ui-theme', { preference: theme })
+        await page.reload()
+        await expect.poll(() => page.evaluate(() => document.documentElement.style.colorScheme)).toBe(theme)
+        const allowed = page.locator('[data-acp-review-reply="allow_once"]')
+        const refused = page.locator('[data-acp-review-reply="reject_once"]')
+        const revoked = page.locator('[data-acp-review-reply="withdrawn"]')
+        await revoked.getByText('AI approval withdrawn', { exact: true }).waitFor()
+        expect(await page.locator('[data-acp-review-reply]').count()).toBe(3)
+        expect(await allowed.count()).toBe(1)
+        const command = 'chmod +x "docs/review guide.md"'
+        if (read === 1) await page.setViewportSize({ width: 390, height: 844 })
+        const header = refused.getByRole('button')
+        await refused.getByText(command, { exact: true }).waitFor()
+        expect(await refused.getByText(reason).count()).toBe(0)
+        if (process.env.DSH_E2E_SCREENSHOTS) {
+          mkdirSync(process.env.DSH_E2E_SCREENSHOTS, { recursive: true })
+          await refused.screenshot({
+            path: join(process.env.DSH_E2E_SCREENSHOTS, `${profile}-approval-summary-${theme}.png`),
+          })
+        }
+        await header.focus()
+        await header.press('Enter')
+        await refused.getByText(command, { exact: true }).waitFor()
+        await refused.getByText(reason, { exact: true }).waitFor()
+        await refused.getByText(alternative, { exact: true }).waitFor()
+        expect(await header.getAttribute('aria-expanded')).toBe('true')
+        expect(
+          await header.evaluate(
+            (node) => document.activeElement === node && getComputedStyle(node).outlineStyle !== 'none',
+          ),
+        ).toBe(true)
+        const details = refused.locator('dl')
+        const geometry = await details.evaluate((node) => {
+          const groups = [...node.children].map((element) => element.getBoundingClientRect())
+          return {
+            right: node.getBoundingClientRect().right,
+            viewport: document.documentElement.clientWidth,
+            gaps: groups.slice(1).map((box, i) => box.top - groups[i]!.bottom),
+          }
+        })
+        expect(geometry.right).toBeLessThanOrEqual(geometry.viewport)
+        expect(geometry.gaps.every((gap) => gap >= 0 && gap <= 8)).toBe(true)
+        if (process.env.DSH_E2E_SCREENSHOTS) {
+          mkdirSync(process.env.DSH_E2E_SCREENSHOTS, { recursive: true })
+          await refused.screenshot({
+            path: join(process.env.DSH_E2E_SCREENSHOTS, `${profile}-approval-receipt-${theme}.png`),
+          })
+        }
+        await header.press('Space')
+        await refused.getByText(reason, { exact: true }).waitFor({ state: 'hidden' })
+      }
+    } finally {
+      await host.ctx.settings.replace('ui-theme', { preference: originalScheme })
+    }
+  })
+
   it('keeps the audit ledger and wrapped details in the native trajectory viewport', async () => {
     page.setDefaultTimeout(10_000)
     const { settled } = await send('E2E_JOB_OTHER')

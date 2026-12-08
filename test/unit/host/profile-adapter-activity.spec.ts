@@ -1,3 +1,4 @@
+import { drain, ledgerFor, request, seam, user } from '../../support/profile-adapter.ts'
 import { withSessionFacts } from '../../support/session-facts.ts'
 import fs from 'node:fs'
 import { replayCodeBuddyBash } from '../../mock-agent/codebuddy-bash-replay.ts'
@@ -5,8 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createUserMessage, markAgentLoopRequest } from '@deepseek-ai/dsh-llm'
-import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
+import { markAgentLoopRequest } from '@deepseek-ai/dsh-llm'
 import type * as acp from '@agentclientprotocol/sdk'
 import { Context } from '@deepseek-ai/cordis'
 import { AcpProfileAdapter } from '../../../src/host/composition/profile-adapter.ts'
@@ -29,7 +29,13 @@ afterEach(async () => {
   for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
-function testSidecar(root: string): AcpSidecar {
+function activitySidecar(prefix: string) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+  roots.push(root)
+  return { root, sidecar: openTestSidecar(root) }
+}
+
+function openTestSidecar(root: string) {
   const sidecar = createAcpSidecar({ root })
   sidecars.push(sidecar)
   return sidecar
@@ -43,7 +49,6 @@ const claudeProfile = (): AcpAgentConfig => ({
   env: {},
   runtime: 'claude',
 })
-const user = (text: string) => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
 const session = (message: ReturnType<typeof user>): SessionLike =>
   withSessionFacts({
     header: { cwd: os.tmpdir() },
@@ -53,29 +58,10 @@ const session = (message: ReturnType<typeof user>): SessionLike =>
       { type: 'user/message', seq: 2, data: message },
     ],
   })
-const seam = (): { ok: true; seam: never } => ({ ok: true, seam: undefined as never })
-const request = (id: string, message: ReturnType<typeof user>): GenerateOptions =>
-  markAgentLoopRequest({ provider: 'acp-test', model: 'model-a', sessionId: id as never, messages: [message] })
-
-function ledgerFor(sidecar: AcpSidecar) {
-  return {
-    begin: (record: Parameters<NonNullable<AcpSidecar['beginDispatch']>>[0]) => sidecar.beginDispatch(record),
-    settle: (sessionId: string, key: string) => sidecar.settleDispatch(sessionId as never, key),
-    read: (sessionId: string, key: string) => sidecar.readDispatch(sessionId as never, key),
-  }
-}
-
-async function drain(iterable: AsyncIterable<unknown>): Promise<void> {
-  for await (const _chunk of iterable) {
-    // Consume the stream through its terminal settlement.
-  }
-}
 
 describe('provider activity bridge', () => {
   it('records owned CodeBuddy security notifications once across repeated broadcasts and discards late writes after close', async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-codebuddy-review-'))
-    roots.push(root)
-    const sidecar = testSidecar(root)
+    const { sidecar } = activitySidecar('dsh-acp-codebuddy-review-')
     const message = user('read a document')
     let notify: NonNullable<AcpSessionRuntimeOptions['onSessionUpdate']> = () => {}
     const adapter = new AcpProfileAdapter(
@@ -160,9 +146,7 @@ describe('provider activity bridge', () => {
   ] as const)(
     'projects %s Bash exit %i as %s after terminal evidence arrives',
     async (name, exitCode, expectedStatus) => {
-      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-bash-tape-'))
-      roots.push(root)
-      const sidecar = testSidecar(root)
+      const { sidecar } = activitySidecar('dsh-acp-bash-tape-')
       const message = user('Run the command')
       const reached = Promise.withResolvers<void>()
       const release = Promise.withResolvers<void>()
@@ -225,9 +209,7 @@ describe('provider activity bridge', () => {
   ])(
     'records fallback-title provenance without interpreting an Agent title ($fallback)',
     async ({ title, name, fallback }) => {
-      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-title-provenance-'))
-      roots.push(root)
-      const sidecar = testSidecar(root)
+      const { sidecar } = activitySidecar('dsh-acp-title-provenance-')
       const message = user('Observe tool presentation')
       const adapter = new AcpProfileAdapter(
         'test',
@@ -279,9 +261,7 @@ describe('provider activity bridge', () => {
   it.each([false, true])(
     'persists control provenance only from the Host runtime, not provider metadata (Host=%s)',
     async (hostConfirmed) => {
-      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-control-provenance-'))
-      roots.push(root)
-      const sidecar = testSidecar(root)
+      const { sidecar } = activitySidecar('dsh-acp-control-provenance-')
       const message = user('Observe a deferred wait')
       const dshSessionId = 'control-projection'
       const hostProof: AcpHostToolControlOutcome = {
@@ -358,9 +338,7 @@ describe('provider activity bridge', () => {
     'exit-with-pending-audit',
     'detail-at-budget',
   ] as const)('persists only the explicitly owned Host terminal outcome (%s)', async (scenario) => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-host-terminal-'))
-    roots.push(root)
-    const sidecar = testSidecar(root)
+    const { root, sidecar } = activitySidecar('dsh-acp-host-terminal-')
     const auditEntered = Promise.withResolvers<void>()
     const releaseAudit = Promise.withResolvers<void>()
     let pendingOutput: Promise<unknown> | undefined
@@ -529,9 +507,7 @@ describe('provider activity bridge', () => {
     ['config', 'user-stop'],
     ['legacy', 'user-stop'],
   ] as const)('handles explicitly selected %s mode after cancellation (%s)', async (modeKind, scenario) => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), `dsh-acp-mode-refresh-${modeKind}-`))
-    roots.push(root)
-    const sidecar = testSidecar(root)
+    const { sidecar } = activitySidecar(`dsh-acp-mode-refresh-${modeKind}-`)
     const sessionId = `mode-refresh-${modeKind}`
     const messages = [user('first'), user('cancel'), user('continue')]
     let events = [
@@ -799,9 +775,7 @@ describe('provider activity bridge', () => {
   })
 
   it('keeps CodeBuddy controls after retiring a cancelled runtime and restores the same binding only on write', async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-codebuddy-controls-refresh-'))
-    roots.push(root)
-    const sidecar = testSidecar(root)
+    const { sidecar } = activitySidecar('dsh-acp-codebuddy-controls-refresh-')
     const sessionId = 'codebuddy-controls-refresh'
     const firstMessage = user('continue the existing CodeBuddy session')
     const nextMessage = user('continue after changing the mode')
@@ -1021,9 +995,7 @@ describe('provider activity bridge', () => {
   it.each(['peer', 'user'] as const)(
     'keeps a first-turn refusal in its own journal only for a delivered refusal (%s cancellation)',
     async (source) => {
-      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-remote-decline-'))
-      roots.push(root)
-      const sidecar = testSidecar(root)
+      const { sidecar } = activitySidecar('dsh-acp-remote-decline-')
       const sessionId = 'first-review'
       const message = user('Only inspect the document')
       const owner = {}
@@ -1032,6 +1004,8 @@ describe('provider activity bridge', () => {
       const decline = {
         requestId: 'request-1',
         toolCallId: 'edit-1',
+        operation: 'edit' as const,
+        detail: { paths: ['docs/README.md'] },
         reason: 'The document is read-only.',
         alternative: 'Read the document without changing it.',
       }
@@ -1040,7 +1014,7 @@ describe('provider activity bridge', () => {
         start: async () => undefined,
         prompt: async (_content, _update, _signal, _report, _conclusion, _result, options) => {
           if (source === 'user') signal.abort()
-          else options?.onReviewDecline?.(decline)
+          else options?.onReviewReply?.({ ...decline, judgment: 'not_high', scope: 'conflicts', reply: 'reject_once' })
           return { stopReason: 'cancelled' }
         },
         close: async () => {},
@@ -1063,10 +1037,17 @@ describe('provider activity bridge', () => {
       else {
         expect(rows).toHaveLength(1)
         expect(rows[0]).toMatchObject({
-          kind: 'review-decline',
+          kind: 'review-decision',
           dshSessionId: sessionId,
-          presentation: decline.reason,
-          rawDetail: JSON.stringify({ alternative: decline.alternative }),
+          presentation: 'reject_once',
+          rawDetail: JSON.stringify({
+            judgment: 'not_high',
+            scope: 'conflicts',
+            operation: decline.operation,
+            detail: decline.detail,
+            reason: decline.reason,
+            alternative: decline.alternative,
+          }),
         })
         expect(await sidecar.activitySnapshot('different' as never)).toHaveLength(0)
       }
@@ -1077,9 +1058,7 @@ describe('provider activity bridge', () => {
   it.each(['end_turn', 'refusal', 'max_tokens', 'max_turn_requests', 'cancelled'] as const)(
     'keeps a tool without a reported terminal state unfinished after %s',
     async (stopReason) => {
-      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-unfinished-tool-'))
-      roots.push(root)
-      const sidecar = testSidecar(root)
+      const { sidecar } = activitySidecar('dsh-acp-unfinished-tool-')
       const message = user('run a tool and report back')
       const sessionId = `unfinished-${stopReason}`
       const sessions = new Map<string, SessionLike>([[sessionId, session(message)]])
@@ -1138,9 +1117,7 @@ describe('provider activity bridge', () => {
   it.each(['cancelled', 'transport-error'] as const)(
     'does not infer an executing tool stopped from user Stop followed by %s',
     async (outcome) => {
-      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-stop-unconfirmed-tool-'))
-      roots.push(root)
-      const sidecar = testSidecar(root)
+      const { sidecar } = activitySidecar('dsh-acp-stop-unconfirmed-tool-')
       const sessionId = `stop-unconfirmed-${outcome}`
       const message = user('run the owned command')
       const controller = new AbortController()
@@ -1206,9 +1183,7 @@ describe('provider activity bridge', () => {
   )
 
   it('allows a later request after an unfinished tool and preserves a reported terminal status', async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-unfinished-next-request-'))
-    roots.push(root)
-    const sidecar = testSidecar(root)
+    const { sidecar } = activitySidecar('dsh-acp-unfinished-next-request-')
     const sessionId = 'unfinished-next-request'
     const firstMessage = user('start the first tool')
     const sessions = new Map<string, SessionLike>([[sessionId, session(firstMessage)]])
@@ -1299,9 +1274,7 @@ describe('provider activity bridge', () => {
   })
 
   it('keeps a confirmed prompt settled and the runtime usable when response projection fails', async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-response-projection-failure-'))
-    roots.push(root)
-    const sidecar = testSidecar(root)
+    const { sidecar } = activitySidecar('dsh-acp-response-projection-failure-')
     const sessionId = 'response-projection-failure'
     const beginDispatch = vi.spyOn(sidecar, 'beginDispatch')
     const firstMessage = user('return an image and finish')
@@ -1402,9 +1375,7 @@ describe('provider activity bridge', () => {
   })
 
   it('retains local settlement when Stop races with a failed response projection', async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-projection-stop-settlement-'))
-    roots.push(root)
-    const sidecar = testSidecar(root)
+    const { sidecar } = activitySidecar('dsh-acp-projection-stop-settlement-')
     const sessionId = 'projection-stop-settlement'
     const firstMessage = user('return a plan and finish')
     const secondMessage = user('continue after the saved result')
@@ -1498,9 +1469,7 @@ describe('provider activity bridge', () => {
   })
 
   it('ignores ACP available commands instead of registering stock slash commands', async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-command-wiring-'))
-    roots.push(root)
-    const sidecar = testSidecar(root)
+    const { sidecar } = activitySidecar('dsh-acp-command-wiring-')
     const message = user('discover commands')
     const sessions = new Map<string, SessionLike>([['command-session', session(message)]])
     const register = vi.fn(() => vi.fn())
@@ -1550,9 +1519,7 @@ describe('provider activity bridge', () => {
   })
 
   it('stores ACP assistant images as native DSH blocks without reordering content', async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-native-image-'))
-    roots.push(root)
-    const sidecar = testSidecar(root)
+    const { sidecar } = activitySidecar('dsh-acp-native-image-')
     const message = user('show the image')
     const sessions = new Map<string, SessionLike>([['native-image-session', session(message)]])
     const imageRef = {
@@ -1652,9 +1619,7 @@ describe('provider activity bridge', () => {
   })
 
   it('uses bounded visible fallbacks when non-text ACP output cannot be rendered', async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-nontext-fallback-'))
-    roots.push(root)
-    const sidecar = testSidecar(root)
+    const { sidecar } = activitySidecar('dsh-acp-nontext-fallback-')
     const message = user('return resources')
     const sessions = new Map<string, SessionLike>([['nontext-session', session(message)]])
     const saveImages = vi.fn(async (_inputs: readonly { mediaType: string; data: Uint8Array }[]) => {
@@ -1767,9 +1732,7 @@ describe('provider activity bridge', () => {
   })
 
   it('projects visible fallbacks for a non-text Claude native child without leaking them into the root answer', async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-claude-child-'))
-    roots.push(root)
-    const sidecar = testSidecar(root)
+    const { sidecar } = activitySidecar('dsh-acp-claude-child-')
     const message = user('delegate this work')
     const sessions = new Map<string, SessionLike>([['claude-root', session(message)]])
     const projected: unknown[] = []
@@ -1904,9 +1867,7 @@ describe('provider activity bridge', () => {
     'conflicting-tool-name',
     'conflicting-tool-kind',
   ])('marks Claude display provenance only for %s producer', async (producer) => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-claude-presentation-'))
-    roots.push(root)
-    const sidecar = testSidecar(root)
+    const { sidecar } = activitySidecar('dsh-acp-claude-presentation-')
     const message = user('inspect')
     const tool = producer === 'verified-edit' ? 'Edit' : producer === 'verified-write' ? 'Write' : 'Bash'
     const output = tool === 'Bash' ? 'exact output\n' : '<tool_use_error>File operation failed.</tool_use_error>'
@@ -1973,9 +1934,7 @@ describe('provider activity bridge', () => {
   })
 
   it('journals ACP tool/content updates without creating DSH tool chunks', async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-activity-adapter-'))
-    roots.push(root)
-    const sidecar = testSidecar(root)
+    const { sidecar } = activitySidecar('dsh-acp-activity-adapter-')
     const message = user('inspect the project')
     const sessions = new Map<string, SessionLike>([['session-1', session(message)]])
     const runtimeFactory = (): AcpProfileRuntime => {
@@ -2097,9 +2056,7 @@ describe('provider activity bridge', () => {
   it.each([false, true])(
     'keeps tool IDs distinct from normalized content IDs when collision-first=%s',
     async (collisionFirst) => {
-      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-content-identity-'))
-      roots.push(root)
-      const sidecar = testSidecar(root)
+      const { sidecar } = activitySidecar('dsh-acp-content-identity-')
       const message = user('inspect tool output')
       const sessions = new Map<string, SessionLike>([['content-identity-session', session(message)]])
       const runtimeFactory = (): AcpProfileRuntime => ({
@@ -2174,9 +2131,7 @@ describe('provider activity bridge', () => {
   )
 
   it('shows Devin external child identity on its source tool row while the child is held', async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-live-external-child-'))
-    roots.push(root)
-    const sidecar = testSidecar(root)
+    const { sidecar } = activitySidecar('dsh-acp-live-external-child-')
     const message = user('delegate this work')
     const sessions = new Map<string, SessionLike>([['external-live-session', session(message)]])
     const childStarted = Promise.withResolvers<void>()
@@ -2332,9 +2287,7 @@ describe('provider activity bridge', () => {
   })
 
   it('settles replaced tool details after their queued first update', async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-detail-order-'))
-    roots.push(root)
-    const sidecar = testSidecar(root)
+    const { sidecar } = activitySidecar('dsh-acp-detail-order-')
     const message = user('inspect replacements')
     const sessions = new Map<string, SessionLike>([['session-details', session(message)]])
     const runtimeFactory = (): AcpProfileRuntime => ({
@@ -2388,9 +2341,7 @@ describe('provider activity bridge', () => {
   })
 
   it('uses a readable fallback for unknown ACP updates and does not block the turn', async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-activity-unknown-'))
-    roots.push(root)
-    const sidecar = testSidecar(root)
+    const { sidecar } = activitySidecar('dsh-acp-activity-unknown-')
     const message = user('continue')
     const sessions = new Map<string, SessionLike>([['session-2', session(message)]])
     const runtimeFactory = (): AcpProfileRuntime => ({
@@ -2435,9 +2386,7 @@ describe('provider activity bridge', () => {
   it.each(['unrecognized-end-reason', 'missing-terminal', 'incomplete-turn'] as const)(
     'keeps a Qwen automatic turn with partial output and %s behind a durable recovery gate',
     async (reason) => {
-      const root = fs.mkdtempSync(path.join(os.tmpdir(), `dsh-acp-qwen-unknown-${reason}-`))
-      roots.push(root)
-      const sidecar = testSidecar(root)
+      const { root, sidecar } = activitySidecar(`dsh-acp-qwen-unknown-${reason}-`)
       const sessionId = `qwen-unknown-${reason}`
       const agentSessionId = `agent-${sessionId}`
       const firstMessage = user('Continue the background task.')
@@ -2492,7 +2441,7 @@ describe('provider activity bridge', () => {
         // Reopen the actual SQLite store and replace the adapter, so this proves
         // a durable gate rather than the first adapter's in-memory failure state.
         await sidecar.flush()
-        const reopened = testSidecar(root)
+        const reopened = openTestSidecar(root)
         const reopenedBeginDispatch = vi.spyOn(reopened, 'beginDispatch')
         expect(await reopened.readRecoveryState(sessionId as never)).toMatchObject({
           kind: 'outcome-unknown',
@@ -2524,9 +2473,7 @@ describe('provider activity bridge', () => {
   )
 
   it('settles an explicitly successful Qwen terminal with visible output normally', async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-qwen-known-terminal-'))
-    roots.push(root)
-    const sidecar = testSidecar(root)
+    const { sidecar } = activitySidecar('dsh-acp-qwen-known-terminal-')
     const sessionId = 'qwen-known-terminal'
     const message = user('Continue the background task.')
     const beginDispatch = vi.spyOn(sidecar, 'beginDispatch')
@@ -2566,9 +2513,7 @@ describe('provider activity bridge', () => {
   })
 
   it('fails a successful ACP turn that emitted reasoning but no visible answer', async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-reasoning-only-'))
-    roots.push(root)
-    const sidecar = testSidecar(root)
+    const { sidecar } = activitySidecar('dsh-acp-reasoning-only-')
     const message = user('Reply exactly RESPONSE_OK.')
     const sessions = new Map<string, SessionLike>([['session-reasoning-only', session(message)]])
     const runtimeFactory = (): AcpProfileRuntime => ({
@@ -2630,9 +2575,7 @@ describe('provider activity bridge', () => {
   ])(
     'includes the verified unattended blocker in the delegated result (partial answer=%s, reported=%s)',
     async (partial, reported) => {
-      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-delegated-result-'))
-      roots.push(root)
-      const sidecar = testSidecar(root)
+      const { sidecar } = activitySidecar('dsh-acp-delegated-result-')
       const message = user('Read the notes and run the optional tool.')
       const sessionId = 'session-delegated'
       const currentSession = session(message)
@@ -2697,9 +2640,7 @@ describe('provider activity bridge', () => {
   )
 
   it('accepts a prompt-scoped successful terminal-tool callback as evidence for an empty end_turn', async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-terminal-tool-'))
-    roots.push(root)
-    const sidecar = testSidecar(root)
+    const { sidecar } = activitySidecar('dsh-acp-terminal-tool-')
     const message = user('Return the requested structured result.')
     const sessions = new Map<string, SessionLike>([['session-terminal-tool', session(message)]])
     const runtimeFactory = (): AcpProfileRuntime => ({
@@ -2733,9 +2674,7 @@ describe('provider activity bridge', () => {
   })
 
   it('accepts an empty end_turn after a successful prompt-scoped Host tool result', async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-successful-tool-only-'))
-    roots.push(root)
-    const sidecar = testSidecar(root)
+    const { sidecar } = activitySidecar('dsh-acp-successful-tool-only-')
     const message = user('Create the requested teammate.')
     const sessions = new Map<string, SessionLike>([['session-successful-tool-only', session(message)]])
     const runtimeFactory = (): AcpProfileRuntime => ({
@@ -2773,9 +2712,7 @@ describe('provider activity bridge', () => {
     ['max_tokens', 'max-tokens', undefined],
     ['max_turn_requests', 'error', 'ACP_MAX_TURN_REQUESTS'],
   ] as const)('preserves %s even when a Host tool result succeeded', async (stopReason, expectedKind, code) => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), `dsh-acp-tool-result-${stopReason}-`))
-    roots.push(root)
-    const sidecar = testSidecar(root)
+    const { sidecar } = activitySidecar(`dsh-acp-tool-result-${stopReason}-`)
     const message = user('Use the requested tool.')
     const sessionId = `session-tool-result-${stopReason}`
     const sessions = new Map<string, SessionLike>([[sessionId, session(message)]])
@@ -2812,9 +2749,7 @@ describe('provider activity bridge', () => {
   })
 
   it('keeps non-text ACP thought content as safe reasoning and audits the degradation without showing an answer', async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-nontext-thought-'))
-    roots.push(root)
-    const sidecar = testSidecar(root)
+    const { sidecar } = activitySidecar('dsh-acp-nontext-thought-')
     const message = user('Continue safely')
     const sessions = new Map<string, SessionLike>([['session-nontext-thought', session(message)]])
     const runtimeFactory = (): AcpProfileRuntime => ({
@@ -2878,9 +2813,7 @@ describe('provider activity bridge', () => {
   })
 
   it('does not treat whitespace-only assistant chunks as a visible answer', async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-whitespace-response-'))
-    roots.push(root)
-    const sidecar = testSidecar(root)
+    const { sidecar } = activitySidecar('dsh-acp-whitespace-response-')
     const message = user('Reply exactly RESPONSE_OK.')
     const sessions = new Map<string, SessionLike>([['session-whitespace', session(message)]])
     const runtimeFactory = (): AcpProfileRuntime => ({
@@ -2931,9 +2864,7 @@ describe('provider activity bridge', () => {
   })
 
   it('ignores standard control frames and closes known children when terminal update has no content', async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-activity-controls-'))
-    roots.push(root)
-    const sidecar = testSidecar(root)
+    const { sidecar } = activitySidecar('dsh-acp-activity-controls-')
     const message = user('run')
     const sessions = new Map<string, SessionLike>([['session-3', session(message)]])
     const runtimeFactory = (): AcpProfileRuntime => ({
@@ -2989,9 +2920,7 @@ describe('provider activity bridge', () => {
   })
 
   it('does not turn an activity-head read failure into recovery or a missing finish', async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-activity-head-'))
-    roots.push(root)
-    const sidecar = testSidecar(root)
+    const { sidecar } = activitySidecar('dsh-acp-activity-head-')
     const failingSidecar = Object.create(sidecar) as AcpSidecar
     sidecars.push(failingSidecar)
     const append = vi.fn(sidecar.append.bind(sidecar))
@@ -3045,9 +2974,7 @@ describe('provider activity bridge', () => {
   })
 
   it('audits unsupported assistant content without persisting its payload or changing a successful finish', async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-answer-content-'))
-    roots.push(root)
-    const sidecar = testSidecar(root)
+    const { sidecar } = activitySidecar('dsh-acp-answer-content-')
     const message = user('describe this')
     const sessions = new Map<string, SessionLike>([['answer-content', session(message)]])
     const secretBytes = 'base64-private-payload'
@@ -3090,9 +3017,7 @@ describe('provider activity bridge', () => {
   })
 
   it('settles a definitely undispatched Host tool without creating a recovery gate', async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-tool-not-dispatched-'))
-    roots.push(root)
-    const sidecar = testSidecar(root)
+    const { sidecar } = activitySidecar('dsh-acp-tool-not-dispatched-')
     const sessionId = 'not-dispatched-session'
     const message = user('run the tool')
     const sessions = new Map<string, SessionLike>([[sessionId, session(message)]])
@@ -3173,9 +3098,7 @@ describe('provider activity bridge', () => {
   })
 
   it('retains an explicit CodeBuddy runtime for a later same-binding refresh after transient pre-dispatch failure', async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-codebuddy-refresh-retry-'))
-    roots.push(root)
-    const sidecar = testSidecar(root)
+    const { sidecar } = activitySidecar('dsh-acp-codebuddy-refresh-retry-')
     const sessionId = 'codebuddy-refresh-session'
     const firstMessage = user('continue the existing CodeBuddy session')
     const sessions = new Map<string, SessionLike>([[sessionId, session(firstMessage)]])
@@ -3282,9 +3205,7 @@ describe('provider activity bridge', () => {
   })
 
   it('shares quarantined Host owners and WAL fallback across adapter replacement until explicit recovery', async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-host-owner-adapter-'))
-    roots.push(root)
-    const sidecar = testSidecar(root)
+    const { sidecar } = activitySidecar('dsh-acp-host-owner-adapter-')
     const hostRoot = new Context()
     const sessionId = 'host-owner-session'
     const message = user('continue after tool recovery')
@@ -3358,9 +3279,7 @@ describe('provider activity bridge', () => {
   })
 
   it('projects a tool failure after external Stop as cancelled while retaining the provider result', async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-stop-tool-status-'))
-    roots.push(root)
-    const sidecar = testSidecar(root)
+    const { sidecar } = activitySidecar('dsh-acp-stop-tool-status-')
     const sessionId = 'stop-tool-status'
     const message = user('run a long command')
     const controller = new AbortController()

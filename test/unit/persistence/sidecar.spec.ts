@@ -6,6 +6,7 @@ import { Worker } from 'node:worker_threads'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import { projectApprovalReviewPage } from '../../../src/host/composition/review-history.ts'
 import { ACP_CONFIG_IDENTIFIER_MAX } from '../../../src/contract/config-options.ts'
 import {
   ACP_SNAPSHOT_FIELD_MAX,
@@ -377,7 +378,7 @@ describe('createAcpSidecar 基本读写（v2 envelope 契约）', () => {
           rawInputSummary: JSON.stringify({ url: safe }),
         },
       },
-      { requestId: 'request', reason: `Skip ${safe}`, alternative: `Read ${safe}` },
+      { requestId: 'request', reason: 'Skip https://example.invalid', alternative: 'Read https://example.invalid' },
     ])
     const inspection = rawDb()
     try {
@@ -390,6 +391,51 @@ describe('createAcpSidecar 基本读写（v2 envelope 契约）', () => {
     } finally {
       inspection.close()
     }
+  })
+
+  it('stores sanitized review details and explanations, then rechecks old rows before returning a history page', async () => {
+    const id = SessionId('history-operation')
+    const marker = 'private-fixture-only-value'
+    const tokenShapedFixture = 'ghp_' + 'X'.repeat(36)
+    const result = {
+      phase: 'ai-review-result',
+      requestId: 'one',
+      attemptId: 'first',
+      agentSessionId: 'agent',
+      toolCallId: 'call',
+      model: 'local/reviewer',
+      policyVersion: '1',
+      operationHash: 'digest',
+      operation: 'execute',
+      status: 'high',
+      taskScope: 'conflicts',
+      durationMs: 17,
+      detail: { argv: ['inspect', '--password', marker, 'report.md'], rawPayload: marker },
+      prompt: marker,
+      env: { NAME: marker },
+      reason: `Cannot share credentials. token=${marker}`,
+      alternative: `Inspect the local file without ${tokenShapedFixture}.`,
+    } as const
+    await store.append(id, { kind: 'permission', data: result })
+    await store.dispose()
+    using db = rawDb()
+    const stored = db.prepare('SELECT payload FROM audit WHERE dsh_session_id=?').get(id)?.payload
+    expect(String(stored)).not.toContain(tokenShapedFixture)
+    expect(String(stored)).not.toMatch(/private-fixture-only-value|rawPayload/)
+    expect(JSON.parse(String(stored))).toMatchObject({
+      detail: { argv: ['inspect', '--password', '<redacted>', 'report.md'] },
+    })
+    db.prepare('UPDATE audit SET payload=? WHERE dsh_session_id=?').run(JSON.stringify(result), id)
+    store = createAcpSidecar({ root })
+    const page = await store.readPermissionHistory(id, projectApprovalReviewPage)
+    expect(JSON.stringify(page)).not.toContain(tokenShapedFixture)
+    expect(JSON.stringify(page)).not.toMatch(/private-fixture-only-value|rawPayload|operationHash/)
+    expect(page.reviews[0]).toMatchObject({
+      detail: { argv: ['inspect', '--password', '<redacted>', 'report.md'] },
+      reason: expect.stringContaining('Cannot share credentials.'),
+      alternative: 'Inspect the local file without <redacted-token>.',
+      durationMs: 17,
+    })
   })
 
   it('redacts new and legacy permission inputs across reopen without changing the binding or decision identities', async () => {
