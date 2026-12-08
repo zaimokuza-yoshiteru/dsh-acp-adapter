@@ -1471,6 +1471,17 @@ describe('probe', () => {
     expect(result.modes?.currentModeId).toBe('accept-edits')
   })
 
+  it('rejects an unsupported ACP protocol before trusting the catalog or opening a session', async () => {
+    const { spec } = probeSpec('happy', { MOCK_PROTOCOL_VERSION: '2', MOCK_AGENT_VERSION: 'nightly' })
+    await expect(AcpClientConnection.probe(spec, { eofGraceMs: 100 })).rejects.toMatchObject({
+      category: 'protocol-incompatible',
+      probePhase: 'initialize',
+    })
+    const log = fs.readFileSync(spec.env.MOCK_LOG!, 'utf8')
+    expect(log).toContain('--> initialize')
+    expect(log).not.toContain('--> session/new')
+  })
+
   it('slow-response：probe 超时分类为 timeout 且拆除无残留', async () => {
     const { spec } = probeSpec('slow-response', { MOCK_SLOW_INIT_MS: '1500' })
     const err = await expectReject(

@@ -435,7 +435,7 @@ async function handleInitialize(msg: MockRequest) {
         auth: {},
       }
   respond(msg.id, {
-    protocolVersion: 1,
+    protocolVersion: Number(process.env.MOCK_PROTOCOL_VERSION ?? 1),
     ...(process.env.MOCK_STEERING === 'atomic'
       ? { _meta: { steering: { supported: true, idleBehavior: 'promptRequired' } } }
       : {}),
