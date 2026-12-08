@@ -202,6 +202,11 @@ const ALLOWED_CROSS_FILE_EDGES = new Set([
   'persistence/sidecar.ts->contract/dispatch.ts',
   'persistence/sidecar-schema.ts->contract/external-subagent.ts',
   'persistence/activity-journal.ts->contract/external-subagent.ts',
+  // Both the legacy SQLite decoder and live chat receipts apply the same display-evidence redaction.
+  'persistence/review-history-reader.ts->contract/review-operation-detail.ts',
+  'runtime/session/review-reply-activity.ts->contract/review-operation-detail.ts',
+  // The SQLite reader requests one extra row beyond the shared review page size to determine the next cursor.
+  'persistence/review-history-reader.ts->contract/review-history.ts',
   'domain/observability/redaction.ts->contract/redaction.ts',
   'runtime/session/session-runtime.ts->contract/live-diagnostic-trace.ts',
   'runtime/session/prompt-lifecycle.ts->contract/live-diagnostic-trace.ts',

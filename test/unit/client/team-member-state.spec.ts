@@ -10,7 +10,8 @@ const modalKeyboard = vi.hoisted(() => ({
   guards: vi.fn(() => false),
   dispose: vi.fn(),
 }))
-vi.mock('react', () => ({
+vi.mock('react', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('react')>()),
   createElement: (type: unknown, props: Record<string, unknown> | null, ...children: unknown[]) => ({
     type,
     props: { ...props, ...(children.length === 0 ? {} : { children }) },
@@ -101,6 +102,7 @@ function render(running: boolean | undefined, granted = true, members = [member]
     false,
     false,
   ]
+  const closeManagement = vi.fn()
   const tree = AcpTeamManagement({
     sessionId: 'lead',
     useSessions: (select: (value: unknown) => unknown) => select(state),
@@ -112,16 +114,22 @@ function render(running: boolean | undefined, granted = true, members = [member]
     isCurrent: () => true,
     interruptMember: vi.fn(),
     loadMembers: async () => members,
-    closeManagement: vi.fn(),
+    closeManagement,
     sessionAccessSource: () => ({ subscribe: () => () => {}, getSnapshot: () => granted }),
   } as never)
   hooks.active = false
-  return flatten(tree)
+  const nodes = flatten(tree)
+  const modals = nodes.filter((node) => node.type === 'Modal')
+  expect(modals).toHaveLength(1)
+  return { nodes, modal: modals[0]!, closeManagement }
 }
 
 it('uses a native Modal and leaves member navigation and descriptions to the native catalog', () => {
-  const nodes = render(false)
-  expect(nodes[0]?.type).toBe('Modal')
+  const { nodes, modal, closeManagement } = render(false)
+  expect(modal.props).toMatchObject({ open: true, title: 'teamManage', closeLabel: 'teamManageClose' })
+  const close = modal.props.onClose as () => void
+  close()
+  expect(closeManagement).toHaveBeenCalledOnce()
   expect(nodes.some((node) => node.props['data-acp-team-panel'] === '')).toBe(true)
   expect(
     nodes.some(
@@ -136,11 +144,11 @@ it('uses a native Modal and leaves member navigation and descriptions to the nat
 })
 
 it('offers one team-wide interrupt in the dialog footer and keeps batch mode inside each profile', () => {
-  const nodes = render(true, true, [member, { ...member, sessionId: 'other', profileId: 'devin' }])
+  const { nodes, modal } = render(true, true, [member, { ...member, sessionId: 'other', profileId: 'devin' }])
   const isInterrupt = (node: Node) =>
     node.type === 'Button' && Array.isArray(node.props.children) && node.props.children.includes('teamInterruptAll')
   expect(nodes.filter(isInterrupt)).toHaveLength(1)
-  expect(flatten(nodes[0]!.props.footer).some(isInterrupt)).toBe(true)
+  expect(flatten(modal.props.footer).some(isInterrupt)).toBe(true)
   const groups = nodes.filter((node) => 'data-acp-mode-group' in node.props)
   expect(groups).toHaveLength(2)
   for (const group of groups) {
@@ -156,7 +164,7 @@ it('requires known runtime state and current target permission before offering i
     [false, true, true],
     [undefined, true, true],
   ] as const) {
-    const nodes = render(running, granted)
+    const { nodes } = render(running, granted)
     const interrupt = nodes.find(
       (node) => Array.isArray(node.props.children) && node.props.children.includes('teamInterruptAll'),
     )!
@@ -178,7 +186,7 @@ it('requires known runtime state and current target permission before offering i
 it('gives the native foreground Modal Escape before the catalog while preserving menus and IME', () => {
   const ownerDocument = {}
   vi.stubGlobal('document', ownerDocument)
-  const modal = render(false)[0]!
+  const { modal } = render(false)
   const releaseComposition = hooks.effects[0]!() as () => void
   const capture = modal.props.onKeyDownCapture as (event: unknown) => void
   const event = (overrides = {}) => ({
