@@ -130,6 +130,7 @@ interface Options {
   ctx: Context
   sidecarPath: string
   cliVersion: string
+  hashInput?(input: unknown): string
   assertIsolatedSessionMcp(cwd: string): void | Promise<void>
   onFailure(code: string): void
   onAnswer?(role: Scope['role'], tool: Tool): void
@@ -185,7 +186,7 @@ function readQuestion(path: string, requestId: string, pending = true) {
 
 /** One disposable CI run. The component answering the card receives the native question on its owning Lead. */
 export function installDevinLiveTeamApprovals(options: Options) {
-  const { ctx } = options
+  const { ctx, hashInput = originalInputHash } = options
   const scopes = new Map<string, Scope>()
   let failure: string | undefined
   let disposed = false
@@ -252,10 +253,7 @@ export function installDevinLiveTeamApprovals(options: Options) {
     )
     // We already know every byte of the synthetic input. The audit hashes the original
     // independently of any redacted/truncated display string or child presentation prefix.
-    check(
-      originalInputHash(scope.expectedArgs) === asked.toolCall.rawInputHash,
-      'LIVE_TEAM_PERMISSION_ARGUMENTS_MISMATCH',
-    )
+    check(hashInput(scope.expectedArgs) === asked.toolCall.rawInputHash, 'LIVE_TEAM_PERMISSION_ARGUMENTS_MISMATCH')
     check(
       asked.optionCount === asked.options.length &&
         (asked.omittedOptionCount ?? 0) === 0 &&

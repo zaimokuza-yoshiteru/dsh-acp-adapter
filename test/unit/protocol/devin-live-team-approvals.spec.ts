@@ -6,7 +6,11 @@ import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { devinCiRelease } from '../../../scripts/devin-ci-release.ts'
 import { installDevinLiveTeamApprovals } from '../../../scripts/devin-live-team-approvals.ts'
-import { createPermissionAskedAudit, createPermissionCheckAudit } from '../../../src/domain/policy/events.ts'
+import {
+  createPermissionAskedAudit,
+  createPermissionCheckAudit,
+  summarizeRawInputForAudit,
+} from '../../../src/domain/policy/events.ts'
 
 type Options = Parameters<typeof installDevinLiveTeamApprovals>[0]
 type Agent = ReturnType<typeof actor>
@@ -77,6 +81,8 @@ function fixture(cliVersion: string = devinCiRelease.version) {
     expect(path).toBe(cwd)
   })
   const approvals = installDevinLiveTeamApprovals({
+    // Prepack runs source tests before the compiled plugin is available.
+    hashInput: (input) => summarizeRawInputForAudit(input).hash,
     ctx: ctx as unknown as Options['ctx'],
     sidecarPath,
     cliVersion,
