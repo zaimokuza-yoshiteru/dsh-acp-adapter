@@ -10,7 +10,7 @@ Check **About** in DSH, then paste the full package spec from the matching row i
 
 | DSH Host                                                                                         | Plugin spec to paste                         | Node.js for Web          | Plugin npm channel | Plugin release                                                                                           |
 | ------------------------------------------------------------------------------------------------ | -------------------------------------------- | ------------------------ | ------------------ | -------------------------------------------------------------------------------------------------------- |
-| [0.2.3-alpha.4](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.4) | `@zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.1` | 24.22.3–24.x or ≥26.13.1 | `alpha`            | [v0.2.3-alpha.4.1](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.3-alpha.4.1) |
+| [0.2.3-alpha.4](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.4) | `@zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.2` | 24.22.3–24.x or ≥26.13.1 | `alpha`            | [v0.2.3-alpha.4.2](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.3-alpha.4.2) |
 | [0.2.3-alpha.3](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.3) | `@zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.4` | 24.22.3–24.x or ≥26.13.1 | Historical alpha   | [v0.2.3-alpha.3.4](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.3-alpha.3.4) |
 | [0.2.2-rc.5](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.2-rc.5)       | `@zaimokuza/dsh-acp-adapter@0.2.2-rc.5.7`    | `>=24.9.0`               | `next`             | [v0.2.2-rc.5.7](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.5.7)       |
 | [0.2.2-rc.4](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.2-rc.4)       | `@zaimokuza/dsh-acp-adapter@0.2.2-rc.4.1`    | `>=24.9.0`               | Historical RC      | [v0.2.2-rc.4.1](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.4.1)       |
@@ -45,13 +45,13 @@ npx @deepseek-ai/dsh@0.2.2-rc.5 plugin --profile web add @zaimokuza/dsh-acp-adap
 Desktop
 
 ```bash
-dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.1 --save-exact
+dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.2 --save-exact
 ```
 
 Web
 
 ```bash
-npx @deepseek-ai/dsh@0.2.3-alpha.4 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.1 --save-exact
+npx @deepseek-ai/dsh@0.2.3-alpha.4 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.2 --save-exact
 ```
 
 **DSH 0.2.3-alpha.3**
