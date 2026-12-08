@@ -24,6 +24,7 @@ import type { DevinLiveActorRole, DevinLivePhase, DevinLiveToolKind } from './de
 import { installDevinLiveTeamApprovals } from './devin-live-team-approvals.ts'
 import { assertDevinSessionMcpIsolation } from './devin-live-mcp-config.ts'
 import { readLiveDevinCliVersion } from './devin-live-version.ts'
+import { DevinLiveReplies } from './devin-live-replies.ts'
 import { DevinLiveTrace } from './devin-live-trace.ts'
 import { DevinLiveTeamRelays, devinPeerMessageOf } from './devin-live-messages.ts'
 import { collectDevinHistory, devinHistoryLocations, emitDevinHistory } from './devin-live-history.ts'
@@ -123,13 +124,7 @@ const received: Array<RelayEvent & { seq: number }> = []
 const followupInputs = new Map<string, { sessionId: string; turn?: number; seq?: number }>()
 const expectedReplyMarkers = new Map<string, Set<string>>()
 const followupMarkers = new Map<string, string>()
-interface MarkerReply {
-  echoSeq?: number
-  echoTurn?: number
-  exactSeq?: number
-  exactTurn?: number
-}
-const replyEvidence = new Map<string, Map<string, MarkerReply>>()
+const replies = new DevinLiveReplies()
 const phases = new Map<string, DevinLivePhase>()
 const toolBudget = createDevinLiveToolBudget()
 const lastSendBySession = new Map<string, { agent: unknown; message: string }>()
@@ -810,19 +805,7 @@ try {
           mcpRequestIdStatus: 'unavailable',
         })
       }
-      for (const marker of expectedReplyMarkers.get(_session.id) ?? []) {
-        if (!text.includes(marker)) continue
-        const byMarker = replyEvidence.get(_session.id) ?? new Map<string, MarkerReply>()
-        const evidence = byMarker.get(marker) ?? {}
-        evidence.echoSeq = event.seq
-        evidence.echoTurn = event.data.turn
-        if (text.trim() === marker) {
-          evidence.exactSeq = event.seq
-          evidence.exactTurn = event.data.turn
-        }
-        byMarker.set(marker, evidence)
-        replyEvidence.set(_session.id, byMarker)
-      }
+      replies.observe(sessionId, event.data.turn, event.seq, text, expectedReplyMarkers.get(sessionId) ?? [])
     }
     if (event.type === 'turn/end') {
       const actorRole = safeRole(_session.id)
@@ -987,14 +970,10 @@ try {
     await wait(() => relayFor(member.id, lead.id, marker) !== undefined, `team ${index} exact delivery`)
     await wait(() => {
       const relay = relayFor(member.id, lead.id, marker)
-      const answer = replyEvidence.get(lead.id)?.get(marker)
       return (
         relay !== undefined &&
-        answer?.echoSeq !== undefined &&
-        answer.echoTurn !== undefined &&
-        answer.echoSeq > relay.receipt.seq &&
-        answer.echoTurn === relay.claim.turn &&
-        completedTurnIds.get(lead.id)?.has(answer.echoTurn) === true
+        completedTurnIds.get(lead.id)?.has(relay.claim.turn) === true &&
+        replies.hasReply(lead.id, marker, relay.claim.turn, relay.receipt.seq, false)
       )
     }, `lead ${index} consumes teammate message and replies`)
     await wait(
@@ -1032,15 +1011,12 @@ try {
       followupInputs.set(input.id, boundary)
       handle.agent.followup(input)
       await wait(() => {
-        const reply = replyEvidence.get(handle.agent.id)?.get(marker)
         return (
           (completedTurns.get(handle.agent.id) ?? 0) > before &&
           boundary.seq !== undefined &&
           boundary.turn !== undefined &&
-          reply?.exactSeq !== undefined &&
-          reply.exactSeq > boundary.seq &&
-          reply.exactTurn === boundary.turn &&
-          completedTurnIds.get(handle.agent.id)?.has(reply.exactTurn) === true
+          completedTurnIds.get(handle.agent.id)?.has(boundary.turn) === true &&
+          replies.hasReply(handle.agent.id, marker, boundary.turn, boundary.seq, true)
         )
       }, `lead ${index} explicit follow-up`)
     }),
