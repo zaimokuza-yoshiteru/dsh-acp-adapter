@@ -173,7 +173,7 @@ it.skipIf(!enabled)(
       ).toBe('false')
       expect(
         await card.evaluate((element) => {
-          const header = element.querySelector('header')!
+          const header = element.querySelector('[data-question-scope]')!
           const body = element.querySelector('[data-question-scroll]')!
           const box = body.getBoundingClientRect()
           return (

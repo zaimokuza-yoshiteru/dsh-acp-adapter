@@ -356,7 +356,7 @@ async function saveOptions(world: World, key: string, name: string) {
       card.evaluate((element) => {
         const body = element.querySelector('[data-question-scroll]')!
         const scroll = body.getBoundingClientRect()
-        const header = element.querySelector('header')!
+        const header = element.querySelector('[data-question-scope]')!
         const headerBox = header.getBoundingClientRect()
         const operation = element.querySelector('[data-question-operation]')!.getBoundingClientRect()
         const options = [...element.querySelectorAll('[role="radio"]')]
@@ -617,9 +617,11 @@ it.each([
         expect(text).toContain('review.example.invalid')
         expect(text).toContain('REQUIRES_OPERATOR_REVIEW_AT_END')
         expect(text).not.toContain('…')
-        expect(await card.locator('header').evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(
-          true,
-        )
+        expect(
+          await card
+            .locator('[data-question-scope]')
+            .evaluate((element) => element.scrollHeight > element.clientHeight),
+        ).toBe(true)
         await world.save(`${key}-default-wide`)
         for (const [name, needle] of [
           ['command-end', 'ACP_LONG_COMMAND_END'],
@@ -635,7 +637,7 @@ it.each([
               const range = document.createRange()
               range.setStart(node, offset)
               range.setEnd(node, offset + needle.length)
-              const header = element.closest('header')!
+              const header = element.closest('[data-question-scope]')!
               const target = range.getBoundingClientRect()
               header.scrollTop += target.top - header.getBoundingClientRect().top - header.clientHeight / 2
               return
@@ -653,7 +655,7 @@ it.each([
                 range.setStart(node, offset)
                 range.setEnd(node, offset + needle.length)
                 const target = range.getBoundingClientRect()
-                const header = element.closest('header')!.getBoundingClientRect()
+                const header = element.closest('[data-question-scope]')!.getBoundingClientRect()
                 return (
                   target.top >= header.top &&
                   target.bottom <= header.bottom &&
