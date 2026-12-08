@@ -82,7 +82,7 @@ function registersFileTool(fiber: Fiber, name: NativeFileToolName): boolean {
     : Reflect.get(config, name) === true
 }
 
-/** Alpha.3 does not enumerate scoped ToolGuard callbacks. Its public Cordis
+/** DSH does not enumerate scoped ToolGuard callbacks. Its public Cordis
  * effect inventory does identify their registrations and middleware owners.
  * Leave arguments and policy decisions to the Host when an owner is unknown. */
 function hasFileExecutionPolicy(
@@ -188,6 +188,9 @@ export function nativeFileRoutes(
       const definition = definitions.get(name)
       if (
         !definition ||
+        // A shared environment entry can resolve the target for each call, even after this step was admitted.
+        definition.origin !== undefined ||
+        definition.resolveEnvironment !== undefined ||
         !admission.toolStep.declares(definition) ||
         currentTool(tools, name, agent) !== definition ||
         currentTool(tools, name) !== definition

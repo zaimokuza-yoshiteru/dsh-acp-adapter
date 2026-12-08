@@ -16,23 +16,32 @@ interface StoredMessage {
   sender: { self: boolean; id: string }
 }
 
+interface ImComposition {
+  agentPreset: string
+  cwd: string
+  provider: string
+  model: string
+  restrict?: object
+}
+
 interface ImSource {
   id: string
   bot: string
   chats?: readonly string[]
   users?: readonly string[]
   writable: boolean
+  dispatch?: ImComposition
 }
 
 interface ImService {
-  config: { sources: readonly ImSource[] }
-  dispatcher?: object
+  sources: { list(): readonly ImSource[] }
   sessions: {
     get(id: string):
       | {
           key: string
           sessionId: string
           owner: string
+          composition: ImComposition
           generation: number
           bindings: { chat: string; thread?: string; writable: boolean }[]
         }
@@ -57,9 +66,26 @@ export function isImInput(message: UserMessage): boolean {
   return String(message.source.kind) === 'im'
 }
 
+/** The native time-context pre-step contributes a snapshot alongside the admitted IM relay. */
+function isClockSnapshot({ source, content }: UserMessage): boolean {
+  if (String(source.kind) !== 'time-context' || !('form' in source) || source.form !== 'snapshot') return false
+  if (!Array.isArray(source.sections)) return false
+  const [section] = source.sections
+  return (
+    source.sections.length === 1 &&
+    section?.name === 'time-context' &&
+    typeof section.text === 'string' &&
+    content.length === 1 &&
+    content[0]?.type === 'text' &&
+    content[0].text === `<system-reminder>\n${section.text}\n</system-reminder>`
+  )
+}
+
 function imInput(messages: readonly UserMessage[]): UserMessage | undefined {
   const inputs = messages.filter(
-    ({ source }) => !['skill-catalog', 'runtime-context', 'agent-instructions'].includes(source.kind),
+    (message) =>
+      !['skill-catalog', 'runtime-context', 'agent-instructions'].includes(message.source.kind) &&
+      !isClockSnapshot(message),
   )
   const [input] = inputs
   return inputs.length === 1 && input && isImInput(input) && 'form' in input.source && input.source.form === 'relay'
@@ -91,26 +117,28 @@ function admittedDelivery(ctx: Context, sessionId: string, key: string) {
   const binding =
     msg &&
     session?.bindings.find((b) => b.chat === msg.chat.key && (b.thread === undefined || b.thread === msg.thread?.id))
-  // The stored chat survives settings changes. Alpha.3's intake admits by the first
-  // matching bot, chat and sender rule. Recheck today's settings before resuming.
+  // The original chat survives rule withdrawal. Match the live source registry
+  // in the same order as IM intake, including rules without a dispatcher.
   const allows = (list: readonly string[] | undefined, id: string) =>
     list === undefined || list.length === 0 || list.includes(id)
   const source =
     msg &&
-    im?.config.sources.find(
-      (rule) =>
-        (rule.bot === '*' || rule.bot === msg.chat.bot) &&
-        allows(rule.chats, msg.chat.ref.id) &&
-        allows(rule.users, msg.sender.id),
-    )
+    im?.sources
+      .list()
+      .find(
+        (rule) =>
+          (rule.bot === '*' || rule.bot === msg.chat.bot) &&
+          allows(rule.chats, msg.chat.ref.id) &&
+          allows(rule.users, msg.sender.id),
+      )
   const routed = im?.store.state(key)
   // Another IM strategy can call sessions.deliver with the same canonical ID.
   // Only the completed platform waterfall attests who handled that message.
   if (
     !im ||
-    !im.dispatcher ||
+    !source?.dispatch ||
     session?.sessionId !== sessionId ||
-    session.key !== 'im:dispatcher' ||
+    session.key !== `im:dispatcher:${source.id}` ||
     session.owner !== 'dispatcher' ||
     routed?.dispatch !== 'done' ||
     routed.outcome?.kind !== 'handled' ||
@@ -128,9 +156,15 @@ function admittedDelivery(ctx: Context, sessionId: string, key: string) {
     !msg.chat.source ||
     im.chat(msg.chat.key)?.source !== msg.chat.source ||
     !binding ||
-    !source ||
     source.id !== msg.chat.source ||
     source.writable !== binding.writable ||
+    // The dispatcher resets this generation on its next delivery if its
+    // configured composition changed. Do not send into the old one meanwhile.
+    session.composition.agentPreset !== source.dispatch.agentPreset ||
+    session.composition.provider !== source.dispatch.provider ||
+    session.composition.model !== source.dispatch.model ||
+    session.composition.cwd !== source.dispatch.cwd ||
+    !isDeepStrictEqual(session.composition.restrict, source.dispatch.restrict) ||
     im.sessions.deliveredTo(session.key, key) !== sessionId
   )
     return
@@ -207,11 +241,14 @@ export async function proveImContinuation(
       projectionMode: 'none',
       ...(signal && { signal }),
     })
+    const clockIds = new Set(messages.filter(isClockSnapshot).map((message) => message.id))
     let insertions = 0
     let consumptions = 0
     for (const event of observation.events) {
       if (event.type === 'agent/inbox/spliced') {
         for (const item of event.data.inserted) {
+          // The native clock contributes at pre-step, never through a queued task.
+          if (clockIds.has(item.id)) return
           if (item.id !== input.id) continue
           if (!isDeepStrictEqual(item.source, input.source) || !isDeepStrictEqual(item.content, input.content)) return
           insertions++

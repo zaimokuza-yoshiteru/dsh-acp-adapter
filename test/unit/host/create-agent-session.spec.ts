@@ -1,10 +1,12 @@
+import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { NativeToolRegistry, ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import { PtcToolRegistry } from '@deepseek-ai/dsh-tool-registry-ptc'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -48,12 +50,13 @@ describe('independent Agent sessions', () => {
     const ctx = new Context()
     try {
       await ctx.plugin(SessionStore)
+      await ctx.plugin(MemorySessionDataService)
       await ctx.plugin(SessionProjectionRegistry)
       await ctx.plugin(SystemPrompt, {})
       await ctx.plugin(ToolRuntime)
       const ptc = mode === 'ptc' ? new PtcToolRegistry(ctx, { name: 'run_code' }) : undefined
       ctx.tools.setRoot(ptc ?? new NativeToolRegistry())
-      const session = ctx.sessions.create(SessionId('owner'))
+      const session = await createLiveSession(ctx, { id: SessionId('owner') })
       const agent = { id: session.id, session, status: 'running' } as Agent
       ctx.provide('agents', { list: () => [agent], get: () => agent })
       for (const name of ['llm', 'sessionQuery', 'sessionController', 'sessionPersistence', 'workspaceRegistry']) {
@@ -76,6 +79,7 @@ describe('independent Agent sessions', () => {
       await ctx.parallel('loader/volatile-update', [])
       await expect.poll(definition).toBeDefined()
       const original = definition()!
+      expect(original.environment).toBe('independent')
       const originalStep = step()
       enabled = false
       await ctx.parallel('loader/volatile-update', [])

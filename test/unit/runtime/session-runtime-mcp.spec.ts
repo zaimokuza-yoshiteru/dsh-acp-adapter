@@ -1,11 +1,14 @@
 import type * as acp from '@agentclientprotocol/sdk'
-import { mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import * as atomic from '@deepseek-ai/dsh-atomic-write'
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { prepareOpenCodeProjectPermissions } from '../../../src/runtime/process/opencode-project-permissions.ts'
 import { AcpSessionRuntime } from '../../../src/runtime/session/session-runtime.ts'
 import { sharedTestSubprocess } from '../../fixtures/subprocess-seam-testing.ts'
+
+vi.mock('@deepseek-ai/dsh-atomic-write', { spy: true })
 
 it.each(['http', 'stdio'] as const)(
   'supplies negotiated %s MCP servers to new and cold-loaded sessions',
@@ -88,7 +91,10 @@ it('continues session/new with the native MCP server and releases an unpublished
   try {
     const plugin = JSON.parse(settings!.env.OPENCODE_CONFIG_CONTENT!).plugins[0]
     // Force the private write to fail after the plugin entry already exists.
-    await mkdir(plugin.options.file + '.new')
+    const realAtomic = await vi.importActual<typeof atomic>('@deepseek-ai/dsh-atomic-write')
+    vi.mocked(atomic.writeFileAtomic).mockImplementationOnce((_file, bytes, options) =>
+      realAtomic.writeFileAtomic(join(plugin.package, 'index.js', 'lease.json'), bytes, options),
+    )
     const server: acp.McpServer = {
       type: 'http',
       name: 'dshteam_0123456789abcdef',

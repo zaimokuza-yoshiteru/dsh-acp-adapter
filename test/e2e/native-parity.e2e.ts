@@ -19,7 +19,7 @@ import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createUserMessage, LlmAdapter } from '@deepseek-ai/dsh-llm'
 import { connectFreshWorkspace, writeComposerDraft } from '#host-support'
-import { launchAdapterWorld, root } from './scaffold.ts'
+import { launchAdapterWorld, installedAdapterDirectory, root } from './scaffold.ts'
 import { backToPluginList, openAcpPluginDetail, returnToConversation } from './plugin-panel.helpers.ts'
 import { createAcpSidecar } from '../../src/persistence/sidecar.ts'
 import { nativeParityProfiles } from '../../scripts/e2e-shards.ts'
@@ -557,7 +557,9 @@ describe.each(profiles)('native product parity: %s protocol fixture', (profile) 
         navigator.clipboard.writeText = original
       }
     })
-    expect(copiedRecord.adapterVersion).toBe(JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version)
+    expect(copiedRecord.adapterVersion).toBe(
+      JSON.parse(readFileSync(join(installedAdapterDirectory, 'package.json'), 'utf8')).version,
+    )
     expect(copiedRecord.sessionId).toBe(id)
     expect(copiedRecord.record.detail).toContain('audit-layout-79')
     const close = details.getByRole('button', { name: 'Close', exact: true })
@@ -797,7 +799,7 @@ describe.each(profiles)('native product parity: %s protocol fixture', (profile) 
         .getByRole('button', { name: '关闭', exact: true })
         .click()
       const detail = await openAcpPluginDetail(page, 'zh')
-      const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version
+      const version = JSON.parse(readFileSync(join(installedAdapterDirectory, 'package.json'), 'utf8')).version
       await detail.getByText(`v${version}`, { exact: true }).waitFor()
       await backToPluginList(detail, 'zh')
       await returnToConversation(page)
@@ -1637,6 +1639,38 @@ describe.each(profiles)('native product parity: %s protocol fixture', (profile) 
       const failed = await send('E2E_CRASH', { expectError: true })
       const owner = await failed.settled
       await expectAutomaticRecovery(page)
+      const actions = page.getByRole('button', { name: 'View delivery status', exact: true })
+      const row = page.locator('[data-chat-flow-kind="user"]').filter({ hasText: 'E2E_CRASH' }).last()
+      await row.hover()
+      const delivery = row.getByRole('button', { name: 'View delivery status', exact: true })
+      await delivery.click()
+      expect(await actions.count()).toBe(1)
+      const details = page.getByRole('dialog', { name: 'View delivery status', exact: true })
+      await details.waitFor()
+      const evidence = process.env.DSH_E2E_EVIDENCE_DIR
+      if (evidence) {
+        mkdirSync(evidence, { recursive: true })
+        await page.screenshot({ path: join(evidence, 'interrupted-message-delivery.png'), animations: 'disabled' })
+      }
+      // Recovery detail is Host diagnostic text in its original language.
+      // The message-level action starts with localized status in either locale.
+      const diagnostics = details.locator('details')
+      expect(await diagnostics.getAttribute('open')).toBeNull()
+      await diagnostics.getByText('View recovery diagnostics', { exact: true }).click()
+      const rawDetail = await diagnostics.locator('pre').innerText()
+      expect(rawDetail.length).toBeGreaterThan(0)
+      try {
+        await host.ctx.settings.replace('locale', { preference: 'zh' })
+        const chineseDetails = page.getByRole('dialog', { name: '查看送达状态', exact: true })
+        await chineseDetails.getByText('查看恢复诊断', { exact: true }).waitFor()
+        expect(await chineseDetails.locator('pre').innerText()).toBe(rawDetail)
+        if (evidence)
+          await page.screenshot({ path: join(evidence, 'interrupted-message-delivery-zh.png'), animations: 'disabled' })
+      } finally {
+        await host.ctx.settings.replace('locale', { preference: 'en' })
+      }
+      await page.keyboard.press('Escape')
+      await details.waitFor({ state: 'hidden' })
       const marker = loadFailureMarker(host.workspaceCwd)
       writeFileSync(marker, 'disconnect\ndisconnect')
       try {
@@ -1646,6 +1680,7 @@ describe.each(profiles)('native product parity: %s protocol fixture', (profile) 
         rmSync(marker, { force: true })
       }
       await page.getByText('E2E_RECOVERED_DONE', { exact: true }).waitFor()
+      await delivery.waitFor({ state: 'hidden' })
       expect(await page.getByRole('button', { name: 'Recovery options', exact: true }).count()).toBe(0)
       const log = readFileSync(agentLog, 'utf8').slice(offset)
       const originalId = required(/regression prompt=.*E2E_CRASH.* session=(\S+)$/m.exec(log)?.[1])

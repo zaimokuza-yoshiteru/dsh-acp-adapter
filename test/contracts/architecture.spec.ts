@@ -194,7 +194,12 @@ const ALLOWED_CROSS_FILE_EDGES = new Set([
   // Type-only evidence passed to the Host’s tool directory for initial inspection and revalidation.
   'runtime/session/mcp-lease.ts->agents/mcp-tool.ts',
   'domain/policy/permissions.ts->agents/antigravity.ts',
-  'protocol/v1/connection.ts->contract/redaction.ts',
+  'protocol/v1/errors.ts->contract/redaction.ts',
+  // The ledger and its durable decoder share the recorded shape; projected row identities
+  // also use one unambiguous anchor across recovery, lookup, and SQLite migration.
+  'runtime/session/dispatch-ledger.ts->contract/dispatch.ts',
+  'persistence/sidecar.ts->contract/dispatch.ts',
+  'persistence/sidecar.ts->contract/external-subagent.ts',
   'domain/observability/redaction.ts->contract/redaction.ts',
   'runtime/session/session-runtime.ts->contract/live-diagnostic-trace.ts',
   // The MCP lease passes Host-owned non-execution evidence through the runtime.
@@ -323,6 +328,7 @@ describe(' 分层架构守卫', () => {
         (i) =>
           ![
             '@deepseek-ai/dsh-client-store',
+            '@deepseek-ai/dsh-util-crypto',
             '@deepseek-ai/dsh-api-gateway/client',
             '@deepseek-ai/dsh-typert-protocol',
             '@deepseek-ai/dsh-settings/types',

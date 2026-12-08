@@ -35,9 +35,11 @@ export function imContinuationFixture() {
   const next = message('bot|next', 3)
   const input = inbox(next.key)
   const inputs = [input]
+  const composition = { agentPreset: 'default', provider: 'acp-codex', model: 'model', cwd: '/work' }
   const session = {
+    composition,
     owner: 'dispatcher',
-    key: 'im:dispatcher',
+    key: 'im:dispatcher:work',
     generation: 0,
     sessionId,
     bindings: [
@@ -51,11 +53,12 @@ export function imContinuationFixture() {
   const inboxEvent = { type: 'agent/inbox/spliced', data: { inserted: [structuredClone(input)] } }
   const nativeEvents = [inboxEvent, { type: 'user/message', data: input }]
   const routed = { dispatch: 'done', outcome: { kind: 'handled', by: 'dispatcher', sessions: [sessionId] } }
-  const sources = [{ id: 'work', bot: 'bot', users: ['member'], chats: ['group'], writable: true }]
+  const sources = [
+    { id: 'work', bot: 'bot', users: ['member'], chats: ['group'], writable: true, dispatch: { ...composition } },
+  ]
   const services: Record<string, unknown> = {
     im: {
-      config: { sources },
-      dispatcher: {},
+      sources: { list: () => sources },
       store: { state: () => routed },
       sessions: { get: () => session, trigger: () => trigger, deliveredTo: () => receiptSession },
       history: {

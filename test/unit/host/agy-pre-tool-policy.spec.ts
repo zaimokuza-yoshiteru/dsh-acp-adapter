@@ -1,7 +1,8 @@
+import { detachedSession } from '../../support/session.ts'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createScope } from '@deepseek-ai/dsh-scope'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ApprovalReviewScope } from '../../../src/host/approval-review/scope.ts'
 import {
@@ -23,7 +24,7 @@ async function setup() {
   const ctx = new Context()
   contexts.push(ctx)
   await ctx.plugin(AcpPermissionPolicy)
-  const session = Session.create(SessionId('pre-tool-test'))
+  const session = detachedSession(SessionId('pre-tool-test'))
   const agent = { ctx, session, id: session.id, status: 'running' } as Agent
   let owner = agent
   ctx.provide('agents', { get: () => owner } as never)

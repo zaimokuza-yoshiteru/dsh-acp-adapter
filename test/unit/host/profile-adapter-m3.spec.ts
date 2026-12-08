@@ -1443,10 +1443,24 @@ describe('M3a binding-first ACP provider', () => {
         expect(await sidecar.readDispatch(id, keyOf(first))).toEqual(original)
         await expect(drain(adapter.stream(request(id, first)))).rejects.toMatchObject({ code: 'ACP_RECOVERY_REQUIRED' })
         expect(inputs).toHaveLength(1)
+        const startup = createUserMessage({
+          source: { kind: 'session-auto-resume' } as never,
+          content: [{ type: 'text', text: 'Continue after restart.' }],
+        })
         events = [
           ...events,
           { type: 'step/start', seq: 3, data: { turn: 2, step: 0 } },
-          { type: 'user/message', seq: 4, data: next },
+          { type: 'user/message', seq: 4, data: startup },
+        ]
+        await expect(drain(adapter.stream(request(id, startup)))).rejects.toMatchObject({
+          code: 'ACP_RECOVERY_REQUIRED',
+        })
+        expect(inputs).toHaveLength(1)
+        expect(await sidecar.readDispatch(id, keyOf(first))).toEqual(original)
+        events = [
+          ...events,
+          { type: 'step/start', seq: 5, data: { turn: 3, step: 0 } },
+          { type: 'user/message', seq: 6, data: next },
         ]
         await drain(adapter.stream({ ...request(id, next), messages: [first, next] }))
         expect(inputs).toHaveLength(2)

@@ -200,6 +200,7 @@ it('translates an existing team approval error without restarting the member rea
         byId: { lead: {}, child: { parentId: 'lead', origin: 'subagent' } },
         projectionsBySession: {},
       }),
+    requests: { subscribe: () => () => {}, getSnapshot: () => [{ sessionId: 'child', parentId: 'lead', pending }] },
     status: { subscribe: () => () => {}, getSnapshot: () => statuses },
     loadChildren,
     isCurrent: () => true,

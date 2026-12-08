@@ -59,9 +59,9 @@ import { AcpAgentProcess } from '../../runtime/process/agent-process.ts'
 import { processWarningReporter } from '../../runtime/process/warnings.ts'
 import { ACP_SUBPROCESS_UNAVAILABLE_MESSAGE } from '../../runtime/process/subprocess.ts'
 import type { AcpConnectionSpec, AcpProcessExit } from '../../runtime/process/types.ts'
-import { redactSecretText } from '../../contract/redaction.ts'
+
 import { acpConfigOptionsSnapshot, advertisesIndependentModelControls, isModelConfigOption } from './config-options.ts'
-import { AcpClientError, AcpDisconnectedError } from './errors.ts'
+import { publicAcpErrorMessage, AcpClientError, AcpDisconnectedError } from './errors.ts'
 import type {
   AcpSessionNotification,
   AcpConnectionOptions,
@@ -326,7 +326,21 @@ const DEVIN_RESOURCE_EXHAUSTED_CODE = -32011
 const CONNECTION_CLOSED_MESSAGE = 'ACP connection closed'
 
 function isConnectionClosedError(error: unknown): boolean {
-  return error instanceof Error && error.message.includes(CONNECTION_CLOSED_MESSAGE)
+  return error instanceof Error && !(error instanceof acp.RequestError) && error.message === CONNECTION_CLOSED_MESSAGE
+}
+
+/** Devin explicitly identifies a lock held by another client with a retryable structured error. */
+export function isRetryableAcpSessionLock(error: unknown): boolean {
+  if (!(error instanceof acp.RequestError) || error.code !== -32015) return false
+  const data = error.data
+  return (
+    typeof data === 'object' &&
+    data !== null &&
+    'cognition.ai/errorKind' in data &&
+    data['cognition.ai/errorKind'] === 'session_locked' &&
+    'cognition.ai/retryable' in data &&
+    data['cognition.ai/retryable'] === true
+  )
 }
 
 /** Some real Agents wrap a definitive OAuth rejection in JSON-RPC -32603
@@ -509,8 +523,7 @@ function markProbePhase(error: unknown, probePhase: AcpProbePhase): AcpClientErr
       probePhase,
     })
   }
-  const message = error instanceof Error ? error.message : String(error)
-  return new AcpClientError('protocol-error', `ACP probe ${probePhase} failed: ${message}`, {
+  return new AcpClientError('protocol-error', `ACP probe ${probePhase} failed without a valid response`, {
     cause: error,
     probePhase,
   })
@@ -1650,13 +1663,13 @@ export class AcpClientConnection {
       if (isResourceExhaustion(error)) {
         return new AcpClientError(
           'resource-exhausted',
-          `ACP agent "${this.command}" reported resource exhaustion during ${operation}: ${redactSecretText(error.message)} (JSON-RPC code ${String(error.code)})`,
+          `ACP agent "${this.command}" reported resource exhaustion during ${operation}: ${publicAcpErrorMessage(error.message).slice(0, 768)} (JSON-RPC code ${String(error.code)})`,
           { cause: error },
         )
       }
       return new AcpClientError(
         'protocol-error',
-        `ACP agent "${this.command}" rejected ${operation}: ${error.message} (JSON-RPC code ${String(error.code)})`,
+        `ACP agent "${this.command}" rejected ${operation}${isRetryableAcpSessionLock(error) ? ': session_locked' : ''} (JSON-RPC code ${String(error.code)})`,
         { cause: error },
       )
     }
@@ -1676,8 +1689,7 @@ export class AcpClientConnection {
         )
       return new AcpDisconnectedError(details)
     }
-    const message = error instanceof Error ? error.message : String(error)
-    return new AcpClientError('protocol-error', `ACP ${operation} failed: ${message}`, { cause: error })
+    return new AcpClientError('protocol-error', `ACP ${operation} failed without a valid response`, { cause: error })
   }
 
   private spawnFailureMessage(): string {

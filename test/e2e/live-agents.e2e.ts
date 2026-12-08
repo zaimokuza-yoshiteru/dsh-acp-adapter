@@ -25,7 +25,14 @@ const profiles = [
   { id: 'codex', command: 'codex-acp', args: [] },
   { id: 'devin', command: 'devin', args: ['acp'] },
 ]
-const selected = process.env.DSH_E2E_LIVE_PROFILES?.split(',')
+const selected = process.env.DSH_E2E_LIVE_PROFILES?.split(',').map((id) => id.trim())
+if (process.env.DSH_E2E_LIVE === '1') {
+  const unknown = selected?.filter((id) => !profiles.some((profile) => profile.id === id))
+  if (unknown?.length)
+    throw new Error(
+      `Unrecognized DSH_E2E_LIVE_PROFILES entries: ${JSON.stringify(unknown)}. Supported: ${profiles.map(({ id }) => id).join(', ')}`,
+    )
+}
 const retain = process.env.DSH_E2E_RETAIN === '1'
 if (retain && selected?.length !== 1) throw new Error('Retained review requires exactly one explicit live profile')
 const teams = process.env.DSH_E2E_LIVE_TEAMS === '1'

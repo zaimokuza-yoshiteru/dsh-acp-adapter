@@ -6,21 +6,28 @@ export interface ComposerReviewStatus {
   readonly view: AcpSessionApprovalReviewView
 }
 
-/** Share the existing controls stream with the trailing icons of one native session binding. */
-export function createComposerReview() {
-  const store = createSnapshotStore<ComposerReviewStatus | null>(null)
-  // A session can be rendered in two panes. Each releases only the status it published.
-  const mounted = new Set<ComposerReviewStatus>()
+/** Each mounted pane withdraws only the snapshot it published for this native binding. */
+export function createComposerSnapshot<T>() {
+  const store = createSnapshotStore<T | null>(null)
+  const mounted = new Map<object, T>()
   return {
     store,
-    publish(provider: string, view: AcpSessionApprovalReviewView) {
-      const entry = { provider, view }
-      mounted.add(entry)
-      store.set(entry)
+    publish(value: T) {
+      const owner = {}
+      mounted.set(owner, value)
+      store.set(value)
       return () => {
-        if (!mounted.delete(entry) || store.getSnapshot() !== entry) return
-        store.set(Array.from(mounted).at(-1) ?? null)
+        if (!mounted.delete(owner)) return
+        store.set(Array.from(mounted.values()).at(-1) ?? null)
       }
     },
+  }
+}
+
+export function createComposerReview() {
+  const snapshot = createComposerSnapshot<ComposerReviewStatus>()
+  return {
+    store: snapshot.store,
+    publish: (provider: string, view: AcpSessionApprovalReviewView) => snapshot.publish({ provider, view }),
   }
 }

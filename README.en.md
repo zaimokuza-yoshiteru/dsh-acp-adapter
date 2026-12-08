@@ -14,18 +14,24 @@ Check your DSH Desktop version under **About**. Open **Plugins → Add plugin**,
 @zaimokuza/dsh-acp-adapter@0.2.2-rc.5.7
 ```
 
+**[DSH 0.2.3-alpha.4](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.4)** uses `@zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.1`. Once this version is published to npm, paste that exact package name into **Add plugin**. Before publication, run `pnpm pack` in the adapter checkout and install the resulting local archive with the matching DSH host.
+
+```sh
+dsh plugin --profile desktop add ./zaimokuza-dsh-acp-adapter-0.2.3-alpha.4.1.tgz --save-exact
+```
+
 **[DSH 0.2.3-alpha.3](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.3)** · [macOS (Apple silicon)](https://download.deepseek.com/dsh-desk/bin/mac-arm64/deepseek-harness-0.2.3-alpha.3-mac-arm64.dmg) · [Windows x64](https://download.deepseek.com/dsh-desk/bin/win-x64/deepseek-harness-0.2.3-alpha.3-win-x64.exe) · [Plugin release notes](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.3-alpha.3.4)
 
 ```text
 @zaimokuza/dsh-acp-adapter@0.2.3-alpha.3.4
 ```
 
-The rest of this guide covers the Alpha plugin. If you use DSH `0.2.3-alpha.1` or `alpha.2`, upgrade to `0.2.3-alpha.3` before installing the Alpha plugin above. For DSH `0.2.2-rc.4`, use [plugin 0.2.2-rc.4.1](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.4.1).
+The rest of this guide covers DSH `0.2.3-alpha.4`. From `alpha.1` or `alpha.2`, upgrade to `alpha.4` to use the `0.2.3-alpha.4.1` package above. If you stay on `alpha.3`, use adapter `0.2.3-alpha.3.4`. For DSH `0.2.2-rc.4`, use [plugin 0.2.2-rc.4.1](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.4.1).
 
 <details>
 <summary>Install via the CLI, Git, or a package archive</summary>
 
-Choose the command for your DSH version. For Desktop, install the command from **Manage dsh Command…** in the application menu, quit the app, run the desktop command in a new terminal, and reopen the app. Web requires pnpm and Node.js. Use Node.js 24.9.0 or later for RC.5. For Alpha.3, use 24.22.3 or later in the 24.x line, or 26.13.1 or later.
+Choose the command for your DSH version. For Desktop, install the command from **Manage dsh Command…** in the application menu, quit the app, run the desktop command in a new terminal, and reopen the app. Web requires pnpm and Node.js. Use Node.js 24.9.0 or later for RC.5. For Alpha.3 and Alpha.4, use 24.22.3 or later in the 24.x line, or 26.13.1 or later.
 
 **DSH 0.2.2-rc.5**
 
@@ -39,6 +45,20 @@ Web
 
 ```bash
 npx @deepseek-ai/dsh@0.2.2-rc.5 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.2.2-rc.5.7 --save-exact
+```
+
+**DSH 0.2.3-alpha.4 (after the adapter is published to npm)**
+
+Desktop
+
+```bash
+dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.1 --save-exact
+```
+
+Web
+
+```bash
+npx @deepseek-ai/dsh@0.2.3-alpha.4 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.1 --save-exact
 ```
 
 **DSH 0.2.3-alpha.3**
@@ -72,14 +92,16 @@ Launch and sign-in commands for common Agents:
 | Agent                                                      | ACP command        | Authentication                |
 | ---------------------------------------------------------- | ------------------ | ----------------------------- |
 | Devin (3000.14.30821+)                                     | `devin acp`        | `devin auth login`            |
-| CodeBuddy CLI (WorkBuddy)                                  | `codebuddy --acp`  | `codebuddy`                   |
+| CodeBuddy CLI (WorkBuddy Code CLI)                         | `codebuddy --acp`  | `codebuddy`                   |
 | OpenCode                                                   | `opencode acp`     | Configure your model provider |
 | [Antigravity CLI](https://antigravity.google/docs/cli/acp) | `agy acp`          | `agy acp --login`             |
 | Claude                                                     | `claude-agent-acp` | `claude`                      |
 | Codex                                                      | `codex-acp`        | `codex login`                 |
 | Qwen Code                                                  | `qwen --acp`       | `qwen`                        |
 
-Select the gauge icon next to the model picker to refresh the current Agent’s account information. The panel stays open while you write. Select the icon again or use the close button to dismiss it. Codex shows its plan, credits and remaining quota for each reported window. Devin shows its plan. Antigravity on macOS shows quota and includes the plan name when the CLI provides it. Plugin details also offer account information. CodeBuddy (including WorkBuddy), Claude, Qwen, OpenCode and GitHub Copilot link to official usage guides.
+Tencent documents `codebuddy --acp` as the public WorkBuddy Code CLI. The adapter's session tests use that command. WorkBuddy's embedded desktop process and cloud tasks have not been tested separately. [Tencent ACP documentation](https://www.codebuddy.cn/docs/cli/acp)
+
+Select the gauge icon next to the model picker to refresh the current Agent’s account information. The panel stays open while you write. Select the icon again or use the close button to dismiss it. Codex shows its plan, credits and remaining quota for each reported window. Devin shows its plan. Antigravity on macOS shows quota and includes the plan name when the CLI provides it. Plugin details also offer account information. CodeBuddy CLI, Claude, Qwen, OpenCode and GitHub Copilot link to official usage guides.
 
 ## Choose a mode
 
@@ -129,7 +151,7 @@ For local OpenCode 2.3.2 in Build mode, **OpenCode project tool permissions** le
 
 ## DSH experimental features with ACP
 
-Applies to DSH `0.2.3-alpha.3`. Tool-based features require the current mode to expose the tool and the Agent to support it. [Official experimental plugin list](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.3-alpha.3/packages/util/official-bundles/src/plugin-manager.ts)
+Applies to DSH `0.2.3-alpha.4`. Tool-based features require the current mode to expose the tool and the Agent to support it. [Official experimental plugin list](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.3-alpha.4/packages/util/official-bundles/src/plugin-manager.ts)
 
 | DSH feature                    | ACP support                          | Scope                                                                                                                                                                                                                                                |
 | ------------------------------ | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -159,7 +181,8 @@ Applies to DSH `0.2.3-alpha.3`. Tool-based features require the current mode to 
 
 | Feature                                             | ACP scope                                                                                                                                                                                                                                                                                                                                           |
 | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/side` side chat                                   | Opens a side chat from the last completed turn. If the Agent did not advertise `session/fork`, the first send explains why. The original chat stays usable. The fork action below a reply can show the reason before creating a branch.                                                                                                             |
+| `/side` side chat                                   | DSH opens a side chat at the latest event. To continue with ACP, the Agent must support `session/fork`, the parent must be idle, and the fork must match its latest committed ACP reply.                                                                                                                                                            |
+| Session auto-resume                                 | When enabled, DSH can send a new continuation after a host restart. Subagent sessions are excluded. ACP keeps its delivery checks for previously interrupted operations.                                                                                                                                                                            |
 | Instant messaging                                   | Configure the bot and permitted sources for Feishu/Lark or explicitly enable QQ. Matching chats share the default dispatcher. After a disconnect during a turn, it can resume the original Agent session with a new authorized message from the same chat and thread. The interrupted request is never resent. Platform replies require `im_reply`. |
 | GitHub webhooks                                     | A signed delivery can create an ACP session using the rule’s model and produce a reply in DSH. Posting back to GitHub requires a separate integration.                                                                                                                                                                                              |
 | Local and SSH execution environments                | DSH tools integrated with this service can run on the selected machine. Switching to SSH leaves the Agent process, login and session on their original machine.                                                                                                                                                                                     |
@@ -171,11 +194,15 @@ Applies to DSH `0.2.3-alpha.3`. Tool-based features require the current mode to 
 
 **Which Agents can fork?** On DSH Desktop, OpenCode 2.3.2 and Claude Agent ACP 0.70.0 inherited the parent context in a side chat and continued after a reload. The tested CodeBuddy 2.161.2 / 2.185.0, Devin 3000.14.30821, Antigravity 1.5.21, Codex ACP 1.6.2, Qwen 0.25.2 and GitHub Copilot 1.0.101 did not advertise `session/fork` over ACP and cannot copy the original context into a branch. Resuming the original session and starting a blank one do not require forks.
 
-[Alpha.3 experimental component catalog](https://github.com/deepseek-ai/deepseek-harness/tree/dsh-v0.2.3-alpha.3/packages/experimental)
+[Alpha.4 experimental component catalog](https://github.com/deepseek-ai/deepseek-harness/tree/dsh-v0.2.3-alpha.4/packages/experimental)
 
 </details>
 
 ## Troubleshooting and feedback
+
+When DSH can match an unconfirmed delivery to its original message, **View delivery status** appears under that message. Select it to see recovery details for the original session.
+
+If the adapter disappears after a DSH upgrade, ask the native DSH Creator to check the installation with `dsh-upgrade-plugin`. Creator checks both bundle and plugin status. If a row is inactive, include the DSH startup log so Creator can tell whether the user disabled it or the host rejected its version. Install the adapter version that matches the running DSH host.
 
 | Symptom                              | First check                                                                                                                                                                                                       |
 | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

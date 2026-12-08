@@ -167,9 +167,12 @@ function launchDefaultsOf(
 
 /**
  * 全量 catalog：已验证适配条目排前，其余按 registry 顺序。合成是
- * 纯数据变换，模块加载时执行一次。
+ * 纯数据变换，第一次读取时执行一次。
  */
-export const ACP_CATALOG_ENTRIES: readonly AcpCatalogEntry[] = buildCatalogEntries(registryAgents, executableEntries)
+let catalog: readonly AcpCatalogEntry[] | undefined
+export function catalogEntries(): readonly AcpCatalogEntry[] {
+  return (catalog ??= buildCatalogEntries(registryAgents, executableEntries))
+}
 
 export function buildCatalogEntries(
   registryAgents: readonly RegistryAgent[],
@@ -200,7 +203,7 @@ export function buildCatalogEntries(
 
 /** Look up one catalog entry by registry agent id (the add-menu rows are rendered from the list). */
 export function catalogEntryOf(id: string): AcpCatalogEntry | undefined {
-  return ACP_CATALOG_ENTRIES.find((entry) => entry.id === id)
+  return catalogEntries().find((entry) => entry.id === id)
 }
 
 /** Only a single absolute HTTP(S) address can open outside the settings panel. */

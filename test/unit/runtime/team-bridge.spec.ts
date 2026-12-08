@@ -1,3 +1,6 @@
+import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
+import { Session as SessionStoreEntry } from '@deepseek-ai/dsh-session-store'
+import { detachedSession } from '../../support/session.ts'
 import { devinPermissionIdentity } from '../../../src/agents/devin.ts'
 import { qwenPermissionIdentity } from '../../../src/agents/qwen.ts'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
@@ -14,16 +17,23 @@ import ToolRuntime, {
 } from '@deepseek-ai/dsh-tools'
 import { NativeToolRegistry } from '@deepseek-ai/dsh-tool-registry-native'
 import { PtcToolRegistry } from '@deepseek-ai/dsh-tool-registry-ptc'
-import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline'
+import { ToolExecutionPipeline, ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import { fakeToolBatch } from '../../fixtures/tool-batch-testing.ts'
 import { PtcRuntime } from '@deepseek-ai/dsh-ptc-runtime'
 import type { PtcRunRequest, PtcRunResult } from '@deepseek-ai/dsh-ptc-runtime'
 import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
-import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import {
+  buildSessionHeader,
+  checkSessionLog,
+  type SessionEvent,
+  type Session,
+  SessionId,
+  SessionLogOffset,
+} from '@deepseek-ai/dsh-session'
 import type { RequestPermissionRequest, CreateElicitationRequest } from '@agentclientprotocol/sdk'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
+import { hostProgramCalls } from '../../../src/host/tools/program-call-receipts.ts'
 import { ToolExecutionScheduler } from '../../../src/host/tools/tool-execution-scheduler.ts'
 import { createDshToolBridge, createDshToolBridgeKey } from '../../../src/host/tools/bridge.ts'
 import { createAcpNativePermissionHandler } from '../../../src/domain/policy/permissions.ts'
@@ -42,8 +52,14 @@ class BridgeFakePtcRuntime extends PtcRuntime {
   resolve(request: PtcRunRequest) {
     return { ...request, cwd: request.cwd ?? process.cwd(), timeoutMs: request.timeoutMs ?? 120_000 }
   }
-  run(_request: PtcRunRequest): Promise<PtcRunResult> {
-    return Promise.resolve({ output: [] })
+  async run(request: PtcRunRequest): Promise<PtcRunResult> {
+    if (request.program === 'failed read') await request.bindings[0]!.functions.file_read!({ path: '/missing' })
+    if (request.program === 'two reads') {
+      const read = request.bindings[0]!.functions.file_read!
+      await read({ path: '/first' })
+      await read({ path: '/second' })
+    }
+    return { output: [] }
   }
 }
 
@@ -52,7 +68,7 @@ function withInitiator<T>(_agent: unknown, operation: () => T): T {
 }
 
 function createFeedbackSession(source: unknown = { kind: 'user' }): Session {
-  const session = Session.create(SessionId('lead'))
+  const session = detachedSession(SessionId('lead'))
   session.append('turn/start', { turn: 1 })
   session.append('step/start', { turn: 1, step: 1 })
   session.append(
@@ -69,13 +85,14 @@ function restoreFeedbackSession(
   header: Session['header'] = source.header,
   eventState: 'detached' | 'shared-frozen' = 'shared-frozen',
 ): Session {
-  return Session.fromRestore(
-    SessionId('lead'),
-    events as Parameters<typeof Session.fromRestore>[1],
+  const log = checkSessionLog(
+    header.id,
     header,
+    events as readonly SessionEvent[],
     source.inheritedEventCount,
     eventState,
   )
+  return SessionStoreEntry.fromData(new ArraySessionData(log), { mode: 'restore' })
 }
 
 afterEach(async () => {
@@ -238,7 +255,7 @@ function createBridgeFixture(
       }
   if (withSession && role === 'teammate') {
     const original = session as Session
-    session = Session.create(original.id, original.snapshotEvents(), {
+    session = detachedSession(original.id, original.snapshotEvents(), {
       ...original.header,
       origin: 'subagent',
       parentSession: SessionId('team-root'),
@@ -1813,8 +1830,9 @@ describe('session-owned native Teams MCP bridge', () => {
           description: 'Read a file.',
           parameters: { path: { type: 'string', required: true } },
           output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
-          execute: () => {
+          execute: ({ path }) => {
             executions += 1
+            if (path === '/missing') throw new Error('Missing test file')
             return Promise.resolve('read')
           },
         }),
@@ -1822,7 +1840,12 @@ describe('session-owned native Teams MCP bridge', () => {
       const agent = {
         id: 'assembled-agent',
         inbox: { nextStep: [] },
-        session: { header: { cwd: process.cwd() }, append: vi.fn() },
+        ctx: dsh,
+        session: detachedSession(
+          SessionId('assembled-agent'),
+          undefined,
+          buildSessionHeader(SessionId('assembled-agent'), { cwd: process.cwd() }),
+        ),
         steer: vi.fn(),
       }
       const assembly = await dsh.systemPrompt.assemble({ scope: agent as never })
@@ -1838,12 +1861,21 @@ describe('session-owned native Teams MCP bridge', () => {
           return dsh.get(name as never)
         },
       } as unknown as Context
+      const admission = {
+        agent: agent as never,
+        toolStep: ToolStep.capture(runtime, agent as never),
+        signal: new AbortController().signal,
+        turn: 1,
+        step: 1,
+        isActive: () => true,
+      }
       const lease = (await createDshToolBridge(
         bridgeCtx,
         agent.id,
         { mcpCapabilities: { http: true } },
         undefined,
         assembly.tools,
+        () => admission,
       ))!
       cleanup.push(() => lease.close())
       const server = lease.servers[0]!
@@ -1883,6 +1915,58 @@ describe('session-owned native Teams MCP bridge', () => {
       if (mode === 'ptc') {
         expect(result.results[0]?.result.isError).toBe(true)
         expect(executions).toBe(0)
+        const firstLog = Promise.withResolvers<void>()
+        let logCount = 0
+        dsh.on('tools/ptc-dispatch-log', async (_dispatch, next) => {
+          if (++logCount === 1) await firstLog.promise
+          return next()
+        })
+        const pending = client.callTool({
+          name: RUN_CODE_NAME,
+          arguments: { code: 'two reads', description: 'Read two test files' },
+        })
+        try {
+          await vi.waitFor(() =>
+            expect(agent.session.snapshotEvents().some((e) => e.type === 'tool/ptc-dispatch')).toBe(true),
+          )
+        } finally {
+          firstLog.resolve()
+        }
+        const reply = await pending
+        expect(reply, JSON.stringify(reply)).toMatchObject({ isError: false })
+        const events = await agent.session.readEvents()
+        const settled = events.filter((event) => event.type === 'tool/ptc-dispatch')
+        const started = events.filter((event) => event.type === 'tool/ptc-dispatch-start')
+        expect(started).toHaveLength(2)
+        expect(settled.map((e) => e.data.subCallId)).toEqual(started.map((e) => e.data.subCallId).reverse())
+        expect(executions).toBe(2)
+        const claim = (id: string, output: unknown) =>
+          Reflect.get(lease.presentTool!({ toolCallId: id, status: 'completed', rawOutput: output }), hostProgramCalls)
+        expect(claim('call-1', reply)).toEqual({
+          rootCallId: settled[0]!.data.rootCallId,
+          calls: settled.toReversed().map(({ data, seq, time }) => ({
+            parentCallId: data.parentCallId,
+            callId: data.subCallId,
+            name: 'file_read',
+            seq,
+            time,
+            isError: false,
+          })),
+        })
+        expect(claim('call-2', reply)).toBeUndefined()
+        expect(claim('call-2', { _meta: { 'zaimokuza.dsh/program-call': 'unissued' } })).toBeUndefined()
+        expect(events.filter((event) => event.type === 'tool/result')).toHaveLength(0)
+        const failed = await client.callTool({
+          name: RUN_CODE_NAME,
+          arguments: { code: 'failed read', description: 'Read missing test file' },
+        })
+        expect(failed.isError).toBe(true)
+        expect(claim('call-1', failed)).toBeUndefined()
+        expect(claim('call-error', failed)).toMatchObject({ calls: [{ name: 'file_read', isError: true }] })
+        expect(executions).toBe(3)
+        lease.endPrompt({ stopReason: 'end_turn' })
+        lease.beginPrompt(new AbortController().signal)
+        expect(claim('call-error', failed)).toBeUndefined()
       } else {
         expect(result.results[0]?.result.isError).toBe(false)
         expect(executions).toBe(1)

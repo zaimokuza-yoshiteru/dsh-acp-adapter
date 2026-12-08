@@ -1,3 +1,4 @@
+import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 /**
  * Transactional handoff between DSH execution backends.
  *
@@ -107,7 +108,7 @@ export class CrossBackendTransactionController {
     const existing = this.states.get(ticket.key)
     if (existing !== undefined) return existing
     const state: TransactionState = {
-      destinationSessionId: `session-${globalThis.crypto.randomUUID()}`,
+      destinationSessionId: `session-${randomUUID()}`,
       sourceRestored: ticket.sourceAlreadyRestored === true,
       destinationCreated: false,
       destinationSelected: false,

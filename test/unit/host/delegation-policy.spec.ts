@@ -1,9 +1,12 @@
+import { forkLiveSession } from '../../support/session.ts'
+import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import SessionStore, { type Session, SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import { type Session, SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { subagentIdentityProjectionDefinition } from '@deepseek-ai/dsh-subagent/src/projection.ts'
 import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
@@ -26,6 +29,7 @@ async function fixture(defaultMode: DelegationInteraction = 'members') {
   const ctx = new Context()
   contexts.push(ctx)
   await ctx.plugin(SessionStore)
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(AcpSessionFacts)
   await ctx.plugin(SandboxPolicy)
@@ -73,9 +77,12 @@ async function fixture(defaultMode: DelegationInteraction = 'members') {
     if (root) roots.set(agent, root)
     return agent
   }
-  const root = agentFor(ctx.sessions.create(SessionId('lead')), 'acp-demo')
-  const child = (id: string, provider: string) => {
-    const session = ctx.sessions.create(SessionId(id), { meta: { origin: 'subagent', parentSession: root.id } })
+  const root = agentFor(await createLiveSession(ctx, { id: SessionId('lead') }), 'acp-demo')
+  const child = async (id: string, provider: string) => {
+    const session = await createLiveSession(ctx, {
+      id: SessionId(id),
+      meta: { origin: 'subagent', parentSession: root.id },
+    })
     session.append('subagent/descriptor', { version: 3, provider: 'spawn', mode: 'continuable', label: id })
     return agentFor(session, provider, root)
   }
@@ -100,8 +107,8 @@ async function fixture(defaultMode: DelegationInteraction = 'members') {
 
 it('intercepts only managed members by default and preserves foreground and unrelated provider answerers', async () => {
   const f = await fixture()
-  const member = f.child('member', 'acp-demo')
-  const native = f.child('native', 'other')
+  const member = await f.child('member', 'acp-demo')
+  const native = await f.child('native', 'other')
   const previousPrompt = vi.fn()
   const oldRelease = f.policy.observeNativeBlocks(member, previousPrompt)
   const receive = vi.fn()
@@ -124,12 +131,12 @@ it('intercepts only managed members by default and preserves foreground and unre
 
 it('uses only the live root override, saves reset, and keeps inherited history out of an independent fork', async () => {
   const f = await fixture()
-  const member = f.child('member', 'acp-demo')
+  const member = await f.child('member', 'acp-demo')
   await expect(f.policy.write(member.id, 'team')).rejects.toMatchObject({ code: 'ACP_TEAM_LEAD_UNAVAILABLE' })
   expect(await f.policy.write(f.root.id, 'team')).toEqual({ interaction: 'team', defaultInteraction: 'members' })
   expect(f.flush).toHaveBeenCalledWith(f.root.session)
   expect(await f.approval(f.root)).toBe('rejected')
-  const fork = f.agentFor(f.ctx.sessions.fork(f.root.session), 'acp-demo')
+  const fork = f.agentFor(await forkLiveSession(f.ctx, f.root.session, SessionId('fork')), 'acp-demo')
   expect(f.policy.read(fork.id)).toEqual({ interaction: null, defaultInteraction: 'members' })
   expect(await f.approval(fork)).toBe('allowed-once')
   expect(await f.policy.write(f.root.id, 'interactive')).toMatchObject({ interaction: 'interactive' })
@@ -146,7 +153,7 @@ it('applies the global team setting to active leads while retaining interactive 
   f.teams.add(f.root)
   expect(await f.approval(f.root)).toBe('rejected')
   await expect(f.question(f.root)).rejects.toMatchObject({ code: 'ACP_DELEGATED_INPUT_REQUIRED' })
-  const nativeLead = f.agentFor(f.ctx.sessions.create(SessionId('native-lead')), 'other')
+  const nativeLead = f.agentFor(await createLiveSession(f.ctx, { id: SessionId('native-lead') }), 'other')
   f.teams.add(nativeLead)
   expect(await f.approval(nativeLead)).toBe('allowed-once')
 })
@@ -164,7 +171,7 @@ it('does not acknowledge a superseded session preference while its first save is
 
 it('delivers an additional Host notice only from a still-owned local child to its live root', async () => {
   const f = await fixture()
-  const child = f.child('child', 'acp-demo')
+  const child = await f.child('child', 'acp-demo')
   const signal = new AbortController().signal
   await f.policy.reportBlockedToLead(child, 'Approval withheld.', signal)
   expect(f.sendMessage).toHaveBeenCalledWith(child, f.root.id, [{ type: 'text', text: 'Approval withheld.' }], {

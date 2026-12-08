@@ -16,6 +16,10 @@ import { launchAdapterWorld, root } from './scaffold.ts'
 const agents = ['devin', 'opencode'] as const
 const enabled = process.env.DSH_E2E_LIVE_GLOBAL_APPROVAL === '1'
 const pairFilter = process.env.DSH_E2E_REVIEW_PAIR
+if (enabled && pairFilter !== undefined) {
+  const pairs = agents.flatMap((actor) => agents.map((reviewer) => actor + '-' + reviewer))
+  if (!pairs.includes(pairFilter)) throw new Error(`DSH_E2E_REVIEW_PAIR must be one of ${pairs.join(', ')}`)
+}
 
 for (const actor of agents)
   for (const reviewer of agents) {

@@ -1,3 +1,4 @@
+import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import type { OpenDestination, ConversationNavigation } from './conversation-navigation.ts'
 /** Additive coordinator for stock DSH model selection transitions. */
 import type { Context } from '@deepseek-ai/cordis'
@@ -503,7 +504,7 @@ export class CrossBackendCoordinator {
     const workspaces = (this.ctx.get('workspaces') as IWorkspaces).list.getSnapshot()
     const location = resolveCrossBackendLocation(sessionId, workspaces.items, row?.cwd, preset)
     const ticket: CrossBackendTicket = {
-      key: globalThis.crypto.randomUUID(),
+      key: randomUUID(),
       sourceSessionId: sessionId,
       sourceSelection: sourceSelection ?? undefined,
       targetSelection: next,
@@ -746,7 +747,7 @@ export class CrossBackendCoordinator {
           // This choice belongs only to the new conversation. The native picker RPC also saves the profile default.
           const result = await remote.dshAcp.selectBlankSessionModel(sessionId, selection)
           if (!result.ok && result.error.code === 'session/model-unavailable' && current()) {
-            const catalog = await remote.session.modelCatalog().catch(() => undefined)
+            const catalog = await remote.models.catalog().catch(() => undefined)
             if (
               catalog?.ok &&
               !catalog.value.failures.some((failure) => failure.id === selection.provider) &&

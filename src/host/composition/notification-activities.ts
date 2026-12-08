@@ -120,6 +120,7 @@ export function activitiesForNotification(
             toolKind: detail.kind,
             toolName: detail.name,
             ...(toolSource === undefined ? {} : { toolSource }),
+            ...(toolCall?.hostProgramCalls && { hostProgramCalls: toolCall.hostProgramCalls }),
             ...(hostControlOutcome === undefined ? {} : { hostControlOutcome }),
             rawInput: detail.rawInput,
             rawOutput: detail.rawOutput,

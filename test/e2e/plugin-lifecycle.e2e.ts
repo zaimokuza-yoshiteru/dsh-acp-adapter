@@ -3,15 +3,18 @@ import type {} from '@deepseek-ai/dsh-plugin-manager'
 import type { TestBrowser } from './browser.ts'
 import { launchBrowser, newEnglishPage } from './browser.ts'
 import { join } from 'node:path'
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { createRequire } from 'node:module'
 import { expect, it, vi } from 'vitest'
 import { launchWebScaffold } from '#host-scaffold'
 import { connectFreshWorkspace, writeComposerDraft } from '#host-support'
 import type { AcpRemoteService } from '../../src/remote/service.js'
-import { root } from './scaffold.ts'
+import { installedAdapterDirectory, root } from './scaffold.ts'
 
 it('unloads and remounts ACP through the native plugin manager without restarting DSH', async () => {
   const host = await launchWebScaffold({
-    profile: { packages: [{ dir: process.env.DSH_E2E_ADAPTER_DIRECTORY ?? root, enabled: true }] },
+    profile: { packages: [{ dir: installedAdapterDirectory, enabled: true }] },
   })
   let browser!: TestBrowser
   const errors: string[] = []
@@ -35,7 +38,48 @@ it('unloads and remounts ACP through the native plugin manager without restartin
     })
     const page = await newEnglishPage(browser)
     page.on('pageerror', (error) => errors.push(error.message))
+    const packageName = '@zaimokuza/dsh-acp-adapter'
+    const installed = createRequire(join(host.harnessHome, 'profiles/scaffold/package.json'))
+    const hostEntry = installed.resolve(packageName)
+    const clientEntry = installed.resolve(packageName + '/client')
+    expect(realpathSync(hostEntry)).toBe(realpathSync(join(installedAdapterDirectory, 'lib/index.js')))
+    expect(realpathSync(clientEntry)).toBe(realpathSync(join(installedAdapterDirectory, 'lib/client.js')))
+    const served = page.waitForResponse(
+      (response) =>
+        response.url().includes(packageName + '/client.js') && response.request().resourceType() === 'script',
+    )
     await page.goto(host.authenticatedUrl)
+    const script = await served
+    const body = await script.body()
+    // DSH concatenates factory scripts and writes one source map trailer for the whole HTTP response.
+    const factory = readFileSync(clientEntry, 'utf8')
+      .replace(/\s*\/\/# sourceMappingURL=[^\r\n]*\s*$/, '')
+      .trimEnd()
+    expect(script.ok()).toBe(true)
+    expect(body.includes(factory)).toBe(true)
+    const evidence = process.env.DSH_E2E_EVIDENCE_DIR
+    if (evidence) {
+      mkdirSync(evidence, { recursive: true })
+      const digest = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex')
+      writeFileSync(
+        join(evidence, 'adapter-package-origin.json'),
+        JSON.stringify(
+          {
+            packageVersion: installed(packageName + '/package.json').version,
+            hostEntry: realpathSync(hostEntry),
+            hostSha256: digest(readFileSync(hostEntry)),
+            clientEntry: realpathSync(clientEntry),
+            clientSha256: digest(readFileSync(clientEntry)),
+            clientFactorySha256: digest(factory),
+            scriptResponseSha256: digest(body),
+            scriptContainsCompleteFactory: true,
+            scriptStatus: script.status(),
+          },
+          null,
+          2,
+        ),
+      )
+    }
     await connectFreshWorkspace(page, host.workspaceCwd)
     const send = async (text: string) => {
       await writeComposerDraft(page, page.locator('[data-composer-input]').first(), text)

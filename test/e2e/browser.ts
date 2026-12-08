@@ -15,6 +15,15 @@ export type DownloadTestBrowser = TestBrowser & {
 export async function newEnglishPage(browser: TestBrowser, height = 1000) {
   return browser.newPage({ viewport: { width: 1680, height }, locale: 'en-US', timezoneId: 'Asia/Shanghai' })
 }
+
+/** Keep the real HTTP origin while sending the test authority directly to the loopback Host, including on proxied Macs. */
+export function lanBrowserOptions(authority: string | undefined): LaunchOptions {
+  if (!authority) return {}
+  return {
+    proxy: { server: 'http://127.0.0.1:9', bypass: '*' },
+    args: [`--host-resolver-rules=MAP ${authority} 127.0.0.1`],
+  }
+}
 // Run the same product scenarios in a real Electron renderer, with an isolated
 // user-data directory. This does not claim coverage of the packaged desktop host.
 export async function launchBrowser(options?: LaunchOptions, language = 'en-US'): Promise<DownloadTestBrowser> {

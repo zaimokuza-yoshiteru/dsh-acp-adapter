@@ -1,3 +1,4 @@
+import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
@@ -6,7 +7,8 @@ import { Context } from '@deepseek-ai/cordis'
 import * as NativeExecutor from '@deepseek-ai/dsh-tool-registry-native'
 import * as PtcExecutor from '@deepseek-ai/dsh-tool-registry-ptc'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
@@ -39,6 +41,7 @@ async function harness(mode: 'native' | 'ptc' = 'native') {
   const ctx = new Context()
   contexts.push(ctx)
   await ctx.plugin(SessionStore)
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt, {})
   await ctx.plugin(ToolRuntime, {})
@@ -83,7 +86,7 @@ async function harness(mode: 'native' | 'ptc' = 'native') {
       }),
     )
   const agent = async (provider = 'acp-demo') => {
-    const session = ctx.sessions.create(SessionId(`fork-tools-${Math.random()}`))
+    const session = await createLiveSession(ctx, { id: SessionId(`fork-tools-${Math.random()}`) })
     session.append('request/header', { header: { config: { provider, model: 'test' } }, reason: 'initial' })
     const key = {
       id: session.id,

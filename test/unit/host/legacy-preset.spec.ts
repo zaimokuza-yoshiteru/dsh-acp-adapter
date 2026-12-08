@@ -21,6 +21,7 @@ function history(options: {
   migration?: boolean
   jsonl?: boolean
   fresh?: boolean
+  unknownEventCount?: boolean
 }) {
   const header = { id: 'history', agentPreset: options.initial ?? standard, isSeeded: !!options.inherited }
   const events = (options.events ?? []).map((event, seq) => ({ ...event, seq }))
@@ -38,7 +39,7 @@ function history(options: {
       : [
           {
             header,
-            eventCount: events.length,
+            eventCount: options.unknownEventCount ? undefined : events.length,
             formatStatus: options.migration ? 'migration-required' : 'current',
             ...(options.jsonl && { location: { kind: 'jsonl' } }),
           },
@@ -57,7 +58,8 @@ function history(options: {
     }),
   }
   return {
-    run: () => hasLegacyPresetSession(ctx as unknown as Context, new AbortController().signal),
+    run: (onExtendedScan?: () => void) =>
+      hasLegacyPresetSession(ctx as unknown as Context, new AbortController().signal, onExtendedScan),
     open,
     read,
     close,
@@ -101,6 +103,22 @@ describe('retired preset history detection', () => {
     const source = history(options)
     expect(await source.run()).toBe(expected)
     expect(source.open).not.toHaveBeenCalled()
+  })
+
+  it('releases startup for long cold histories and still resolves their actual preset', async () => {
+    const source = history({ events: [...Array(24).fill(selected(standard)), selected(legacy)] })
+    const slow = vi.fn()
+    expect(await source.run(slow)).toBe(true)
+    expect(slow).toHaveBeenCalledOnce()
+    expect(source.read.mock.calls.every(([, limit]) => limit === 16)).toBe(true)
+    expect(source.close).toHaveBeenCalledOnce()
+  })
+
+  it('settles a short native history before exposing any legacy option when the event count is unknown', async () => {
+    const source = history({ initial: legacy, events: [selected(standard)], unknownEventCount: true })
+    const slow = vi.fn()
+    expect(await source.run(slow)).toBe(false)
+    expect(slow).not.toHaveBeenCalled()
   })
 
   it.each([standard, legacy])(

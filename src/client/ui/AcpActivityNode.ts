@@ -905,6 +905,53 @@ function AcpActivityContent({
   )
 }
 
+/** Reconstruct only the bounded, connected tree recorded by the Host. Old journals may lack it. */
+function programSubCalls(value: unknown): ToolCallBlock[] {
+  if (!record(value) || typeof value.rootCallId !== 'string' || !Array.isArray(value.calls) || value.calls.length > 32)
+    return []
+  const children = new Map<string, ToolCallBlock[]>()
+  const ids = new Set([value.rootCallId])
+  for (const row of value.calls) {
+    if (
+      !record(row) ||
+      typeof row.callId !== 'string' ||
+      ids.has(row.callId) ||
+      typeof row.parentCallId !== 'string' ||
+      typeof row.name !== 'string' ||
+      typeof row.isError !== 'boolean' ||
+      typeof row.seq !== 'number' ||
+      !Number.isSafeInteger(row.seq) ||
+      typeof row.time !== 'number' ||
+      !Number.isFinite(row.time)
+    )
+      return []
+    ids.add(row.callId)
+    const siblings = children.get(row.parentCallId) ?? []
+    const nested = children.get(row.callId) ?? []
+    children.set(row.parentCallId, siblings)
+    children.set(row.callId, nested)
+    siblings.push({
+      kind: 'tool-result',
+      callId: row.callId,
+      parentCallId: row.parentCallId,
+      name: row.name,
+      seq: row.seq,
+      time: row.time,
+      callTime: null,
+      call: { name: row.name, argsRaw: '' },
+      args: PartialArguments.fromText(''),
+      content: [],
+      isError: row.isError,
+      subCalls: nested,
+    })
+  }
+  const roots = children.get(value.rootCallId) ?? []
+  // Each id has exactly one parent. Detached components (including cycles) are never reachable from the root.
+  const reachable = (nodes: readonly ToolCallBlock[]): number =>
+    nodes.reduce((n, child) => n + 1 + reachable(child.subCalls ?? []), 0)
+  return reachable(roots) === value.calls.length ? roots : []
+}
+
 /** Presentation-only normalization. These blocks never enter the agent loop,
  * session event log, model context, tool execution or permission system. */
 export function nativeActivityToolBlock(
@@ -1025,7 +1072,7 @@ export function nativeActivityToolBlock(
     call: { name, argsRaw },
     content: output === '' ? [] : [{ type: 'text', text: output }],
     isError: row.status === 'failed' || row.status === 'cancelled' || hostProcessFailed,
-    subCalls: [],
+    subCalls: programSubCalls(detail.hostProgramCalls),
     ...(row.status === 'cancelled' ? { error: { name: 'Interrupted', code: 'interrupted' } } : {}),
     ...(meta === undefined ? {} : { meta }),
   }

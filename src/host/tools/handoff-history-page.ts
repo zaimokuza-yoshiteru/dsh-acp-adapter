@@ -1,5 +1,6 @@
 import { HarnessError } from '@deepseek-ai/dsh-llm'
-import { foldSurface, type SessionEvent } from '@deepseek-ai/dsh-session'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import { foldSurface } from '@deepseek-ai/dsh-session-store'
 import { Buffer } from 'node:buffer'
 
 const PAGE_BYTES = 8192

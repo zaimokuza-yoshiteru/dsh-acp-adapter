@@ -1,6 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
-import { pluginRecordOf, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
+import { SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
+import { pluginRecordOf } from '@deepseek-ai/dsh-session-store'
 import { SessionAlreadyOwnedError, SessionPersistenceNotFoundError } from '@deepseek-ai/dsh-session-persistence'
 import type {} from '@deepseek-ai/dsh-session-projection-cache'
 import { handoffWorkspaces } from '../handoff/destination.ts'
@@ -115,7 +116,13 @@ export async function repairHiddenAcpSessions(
   for (const summary of listed.items) {
     if (signal.aborted) return
     // The native visibility event upserts the actual list row and checks Session access per recipient.
-    if (!summary.blank && repaired.has(summary.sessionId) && !workspaces.archivedSessionIds.includes(summary.sessionId))
+    if (summary.blank || !repaired.has(summary.sessionId) || workspaces.archivedSessionIds.includes(summary.sessionId))
+      continue
+    try {
       ctx.emit('api-session/added', summary)
+    } catch (error) {
+      if (!(error instanceof AggregateError)) throw error
+      ctx.logger.warn('A session list listener failed while publishing a repaired conversation.')
+    }
   }
 }

@@ -94,7 +94,7 @@ function render(running: boolean | undefined, granted = true, members = [member]
   hooks.values = [
     0,
     {
-      revision: projectionRevision('lead' as never, {}, () => [undefined, undefined]),
+      revision: JSON.stringify([projectionRevision('lead' as never, {}), JSON.stringify([[null, null]])]),
       runtimeRevision: JSON.stringify([runtimeFacts, ...members.map(({ sessionId }) => [sessionId, undefined])]),
       members,
     },

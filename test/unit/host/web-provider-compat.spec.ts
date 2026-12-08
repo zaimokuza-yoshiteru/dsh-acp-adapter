@@ -1,3 +1,4 @@
+import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
@@ -8,7 +9,8 @@ import { Context, symbols, type Plugin } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import AgentRegistry, { type Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import WebRuntime from '@deepseek-ai/dsh-web'
@@ -83,6 +85,7 @@ async function harness(
   cleanup.push(() => ctx.fiber.dispose())
   await ctx.plugin(Loader)
   await ctx.plugin(SessionStore)
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(SystemPrompt, {})
@@ -113,7 +116,7 @@ async function harness(
   await ctx.plugin(toolWeb, {})
 
   async function connect(id: string, question: string, route = 'acp-test') {
-    const session = ctx.sessions.create(SessionId(id))
+    const session = await createLiveSession(ctx, { id: SessionId(id) })
     session.append('turn/start', { turn: 1 })
     session.append('step/start', { turn: 1, step: 1 })
     session.append('request/context', { provider: route, model: 'test-model' })

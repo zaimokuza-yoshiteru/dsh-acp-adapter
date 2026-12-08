@@ -116,7 +116,7 @@ export function agentLoginHint(
 }
 
 /**
- * Seed the editor from a catalog entry（add-menu 按 {@link ACP_CATALOG_ENTRIES}
+ * Seed the editor from a catalog entry（add-menu 按 {@link catalogEntries}
  * 逐条渲染；catalog 条目来自 data/catalog.ts，见该模块头注释）。未知 id
  * 返回 undefined——菜单只从列表渲染，正常不可达；调用方据此不打开编辑器。
  */

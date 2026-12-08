@@ -1,9 +1,12 @@
+import { forkLiveSession } from '../../support/session.ts'
+import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
-import SessionStore, { appendPluginRecord, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
+import SessionStore, { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
+import { SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type { Session } from '@deepseek-ai/dsh-session'
 import SessionQueryEngine from '@deepseek-ai/dsh-session-query'
 import { acpCanonicalHash16 } from '../../../src/persistence/sidecar.ts'
@@ -45,6 +48,7 @@ async function harness(): Promise<Context> {
   const ctx = new Context()
   contexts.push(ctx)
   await ctx.plugin(SessionStore)
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(AcpSessionFacts)
   return ctx
@@ -95,7 +99,7 @@ function checkpointSeq(rows: ReturnType<Context['sessionProjections']['checkpoin
 describe('ACP execution SessionProjection integration', () => {
   it('keeps native checkpoints writable after consuming first-turn settings and invalidating a retry', async () => {
     const ctx = await harness()
-    const session = ctx.sessions.create(SessionId('persist-cleared-settings'))
+    const session = await createLiveSession(ctx, { id: SessionId('persist-cleared-settings') })
     const firstTurn = { provider: 'acp-demo', generation: 'g1', choices: [{ kind: 'mode' as const, id: 'plan' }] }
     appendPluginRecord(session, firstTurnOptionsRecord, firstTurn)
     const initialCheckpoint = ctx.sessionProjections.checkpoint(session)
@@ -133,7 +137,7 @@ describe('ACP execution SessionProjection integration', () => {
 
   it('publishes only an own external-record descriptor and restores it from an old checkpoint', async () => {
     const ctx = await harness()
-    const parent = ctx.sessions.create(SessionId('external-record-parent'))
+    const parent = await createLiveSession(ctx, { id: SessionId('external-record-parent') })
     parent.append('subagent/descriptor', {
       version: SUBAGENT_DESCRIPTOR_VERSION,
       mode: 'one-shot',
@@ -155,7 +159,7 @@ describe('ACP execution SessionProjection integration', () => {
     expect(JSON.stringify(restored.snapshot)).not.toContain('private task body')
     expect(JSON.stringify(restored.snapshot)).not.toContain('openSteps')
 
-    const fork = ctx.sessions.fork(parent, undefined, SessionId('external-record-fork'))
+    const fork = await forkLiveSession(ctx, parent, SessionId('external-record-fork'))
     expect(ctx.sessionProjections.snapshot(fork).values).toEqual({ acpExecution: { externalSubagent: false } })
     fork.append('subagent/descriptor', {
       version: SUBAGENT_DESCRIPTOR_VERSION,
@@ -178,14 +182,14 @@ describe('ACP execution SessionProjection integration', () => {
     },
   ] as const)('does not replace native or unsupported descriptor copy: %j', async (descriptor) => {
     const ctx = await harness()
-    const session = ctx.sessions.create(SessionId('non-external-record'))
+    const session = await createLiveSession(ctx, { id: SessionId('non-external-record') })
     session.append('subagent/descriptor', descriptor)
     expect(ctx.sessionProjections.snapshot(session).values).toEqual({ acpExecution: { externalSubagent: false } })
   })
 
   it('offers the model choice only after an unrouted history completes', async () => {
     const ctx = await harness()
-    const session = ctx.sessions.create(SessionId('imported-history'))
+    const session = await createLiveSession(ctx, { id: SessionId('imported-history') })
     const offered = () => ctx.sessionProjections.snapshot(session).values.acpExecution?.completedWithoutModel
     expect(offered()).toBeUndefined()
     appendUserStep(session, 1, 0, 'first attempt')
@@ -209,7 +213,7 @@ describe('ACP execution SessionProjection integration', () => {
 
   it('reads the live directory service without rewriting or falling back to the project header', async () => {
     const ctx = await harness()
-    const session = ctx.sessions.create(SessionId('facts-directory'), { meta: { cwd: '/project-origin' } })
+    const session = await createLiveSession(ctx, { id: SessionId('facts-directory'), meta: { cwd: '/project-origin' } })
     const view = acpSessionView(ctx, session)!
     expect(view.workingDirectory).toBeUndefined()
     let directory = '/effective-work'
@@ -222,10 +226,14 @@ describe('ACP execution SessionProjection integration', () => {
     expect(view.header?.cwd).toBe('/project-origin')
   })
 
-  it('preserves exact zero inherited events from an empty native SessionStore fork', async () => {
+  it('preserves exact zero inherited events in a seeded native Session with an empty inherited prefix', async () => {
     const ctx = await harness()
-    const parent = ctx.sessions.create(SessionId('empty-fork-source'))
-    const child = ctx.sessions.fork(parent)
+    const child = await createLiveSession(ctx, {
+      id: SessionId('empty-seeded-child'),
+      meta: { isSeeded: true },
+      seed: [],
+      inheritedEventCount: SessionLogOffset(0),
+    })
     expect(child.header.isSeeded).toBe(true)
     expect(child.inheritedEventCount).toBe(0)
     const view = acpSessionView(ctx, child)
@@ -237,9 +245,14 @@ describe('ACP execution SessionProjection integration', () => {
     'binds first-turn Agent settings to the effective model and live %s session',
     async (preset) => {
       const ctx = await harness()
-      const session = ctx.sessions.create(SessionId('first-turn-settings'))
-      const child = ctx.sessions.fork(session)
-      const other = ctx.sessions.create(SessionId('other-pane'))
+      const session = await createLiveSession(ctx, { id: SessionId('first-turn-settings') })
+      const child = await createLiveSession(ctx, {
+        id: SessionId('seeded-child'),
+        meta: { isSeeded: true },
+        seed: [],
+        inheritedEventCount: SessionLogOffset(0),
+      })
+      const other = await createLiveSession(ctx, { id: SessionId('other-pane') })
       let owner = session
       let composed = preset
       let projected = preset
@@ -263,7 +276,7 @@ describe('ACP execution SessionProjection integration', () => {
       expect(accepts('acp-selected')).toBe(false)
       owner = child
       expect(acpSessionView(ctx, child)!.firstTurnAcpRoute!('acp-selected')).toBe(false)
-      owner = ctx.sessions.create(SessionId('member'), { meta: { origin: 'subagent' } })
+      owner = await createLiveSession(ctx, { id: SessionId('member'), meta: { origin: 'subagent' } })
       expect(acpSessionView(ctx, owner)!.firstTurnAcpRoute!('acp-selected')).toBe(false)
       owner = session
       composed = 'custom'
@@ -275,7 +288,7 @@ describe('ACP execution SessionProjection integration', () => {
 
   it('tracks live append facts without retaining message content', async () => {
     const ctx = await harness()
-    const session = ctx.sessions.create(SessionId('facts-live'))
+    const session = await createLiveSession(ctx, { id: SessionId('facts-live') })
     expect(acpSessionView(ctx, session)?.identity).toBe(session)
 
     const first = appendUserStep(session, 1, 0, 'first input')
@@ -299,7 +312,7 @@ describe('ACP execution SessionProjection integration', () => {
 
   it('reads one final committed batch through the ACP facade and its turn observer', async () => {
     const ctx = await harness()
-    const session = ctx.sessions.create(SessionId('facts-batch'))
+    const session = await createLiveSession(ctx, { id: SessionId('facts-batch') })
     const view = acpSessionView(ctx, session)!
     const current = { id: session.id, session, status: 'running', cancel: vi.fn() }
     ctx.provide('agents', { get: (id: string) => (id === session.id ? current : undefined) } as never)
@@ -352,7 +365,7 @@ describe('ACP execution SessionProjection integration', () => {
 
   it('projects current DSH snapshots from the effective surface without older history', async () => {
     const ctx = await harness()
-    const session = ctx.sessions.create(SessionId('facts-model-context'))
+    const session = await createLiveSession(ctx, { id: SessionId('facts-model-context') })
     const add = (kind: string, text: string) => {
       const message = createUserMessage({
         content: [{ type: 'text', text }],
@@ -374,7 +387,7 @@ describe('ACP execution SessionProjection integration', () => {
 
   it('watches only live user and pending-question replies in nextStep', async () => {
     const ctx = await harness()
-    const session = ctx.sessions.create(SessionId('facts-steering-sources'))
+    const session = await createLiveSession(ctx, { id: SessionId('facts-steering-sources') })
     const inbox: { nextStep: UserMessage[]; nextTurn: UserMessage[] } = { nextStep: [], nextTurn: [] }
     const agent = { id: session.id, session, inbox }
     ctx.provide('agents', { get: (id: string) => (id === agent.id ? agent : undefined) } as never)
@@ -432,7 +445,7 @@ describe('ACP execution SessionProjection integration', () => {
 
   it('checkpoints and cold-restores the same state over a suffix', async () => {
     const ctx = await harness()
-    const session = ctx.sessions.create(SessionId('facts-cold'))
+    const session = await createLiveSession(ctx, { id: SessionId('facts-cold') })
     appendUserStep(session, 1, 0, 'first')
     closeStep(session, 1, 0)
     const checkpoint = ctx.sessionProjections.checkpoint(session)
@@ -458,7 +471,7 @@ describe('ACP execution SessionProjection integration', () => {
 
   it('keeps fork replay markers to the inherited prefix and admits only child step ids', async () => {
     const ctx = await harness()
-    const parent = ctx.sessions.create(SessionId('facts-parent'))
+    const parent = await createLiveSession(ctx, { id: SessionId('facts-parent') })
     const choice = { provider: 'acp-demo', model: 'model-a' }
     const parentPick = parent.append('model/selection', choice)
     expect(readSessionFacts(ctx, parent).lastModelSelectionSeq).toBe(parentPick.seq)
@@ -466,7 +479,7 @@ describe('ACP execution SessionProjection integration', () => {
     appendReplay(parent, 1, 0, replay('facts-parent'))
     closeStep(parent, 1, 0)
     const inheritedCount = parent.seq
-    const child = ctx.sessions.fork(parent, undefined, SessionId('facts-child'))
+    const child = await forkLiveSession(ctx, parent, SessionId('facts-child'))
 
     expect(child.inheritedEventCount).toBe(inheritedCount)
     expect(readSessionFacts(ctx, child).inheritedRemaining).toBe(0)
@@ -488,7 +501,7 @@ describe('ACP execution SessionProjection integration', () => {
 
   it('refolds from seq zero when a checkpoint watermark is beyond a truncated log', async () => {
     const ctx = await harness()
-    const session = ctx.sessions.create(SessionId('facts-truncate'))
+    const session = await createLiveSession(ctx, { id: SessionId('facts-truncate') })
     appendUserStep(session, 1, 0, 'input')
     closeStep(session, 1, 0)
     const checkpoint = ctx.sessionProjections.checkpoint(session)
@@ -516,11 +529,11 @@ describe('ACP execution SessionProjection integration', () => {
 
   it('uses only the compact replay marker shape in checkpoint state', async () => {
     const ctx = await harness()
-    const parent = ctx.sessions.create(SessionId('facts-schema-parent'))
+    const parent = await createLiveSession(ctx, { id: SessionId('facts-schema-parent') })
     appendUserStep(parent, 1, 0, 'input')
     appendReplay(parent, 1, 0, replay('facts-schema-parent'), { content: [{ type: 'text', text: 'full response' }] })
     closeStep(parent, 1, 0)
-    const session = ctx.sessions.fork(parent, undefined, SessionId('facts-schema-child'))
+    const session = await forkLiveSession(ctx, parent, SessionId('facts-schema-child'))
 
     const facts = readSessionFacts(ctx, session)
     expect(Object.keys(facts.forkReplay ?? {}).sort()).toEqual(Object.keys(replay('facts-schema')).sort())
@@ -534,6 +547,7 @@ describe('ACP execution owner readiness', () => {
     const ctx = new Context()
     contexts.push(ctx)
     await ctx.plugin(SessionStore)
+    await ctx.plugin(MemorySessionDataService)
     await ctx.plugin(SessionProjectionRegistry)
     return ctx
   }
@@ -556,7 +570,7 @@ describe('ACP execution owner readiness', () => {
     const loading = ctx.plugin(AcpSessionFacts)
     await entered.promise
     expect(ctx.get('acpSessionFacts')).toBeUndefined()
-    const session = ctx.sessions.create(SessionId('facts-delayed'))
+    const session = await createLiveSession(ctx, { id: SessionId('facts-delayed') })
     appendUserStep(session, 1, 1, 'during registration')
     release.resolve()
     await loading
@@ -567,7 +581,7 @@ describe('ACP execution owner readiness', () => {
   it('keeps an admitted reader current while its unpublished owner drains', async () => {
     const ctx = await ownerHarness()
     const owner = await ctx.plugin(AcpSessionFacts)
-    const session = ctx.sessions.create(SessionId('facts-draining'))
+    const session = await createLiveSession(ctx, { id: SessionId('facts-draining') })
     const read = sessionFactsReader(ctx)
     const view = acpSessionView(ctx, session)!
     appendUserStep(session, 1, 1, 'admitted work')
@@ -580,7 +594,7 @@ describe('ACP execution owner readiness', () => {
     expect(() => sessionFactsReader(ctx)).toThrow('ACP execution facts owner is unavailable')
     expect(ctx.sessionProjections.snapshot(session).values.acpExecution).toBeUndefined()
     expect(ctx.sessionProjections.checkpoint(session).acpExecution).toEqual(checkpoint)
-    const fresh = ctx.sessions.create(SessionId('facts-after-unload'))
+    const fresh = await createLiveSession(ctx, { id: SessionId('facts-after-unload') })
     expect(ctx.sessionProjections.checkpoint(fresh).acpExecution).toBeUndefined()
     closeStep(session, 1, 1)
     // Released units stop automatic folding, but the accepted writer's retained
@@ -636,7 +650,7 @@ describe('ACP execution owner readiness', () => {
     release.resolve()
     await disposal
     expect(ctx.get('acpSessionFacts')).toBeUndefined()
-    const session = ctx.sessions.create(SessionId('facts-replacement'))
+    const session = await createLiveSession(ctx, { id: SessionId('facts-replacement') })
     expect(ctx.sessionProjections.snapshot(session).values.acpExecution).toBeUndefined()
     spy.mockRestore()
     await ctx.plugin(AcpSessionFacts)
@@ -658,7 +672,7 @@ describe('live DSH history continuation guard', () => {
     }
     await ctx.plugin(LiveQuery)
     const id = SessionId('source-history')
-    const session = ctx.sessions.create(id)
+    const session = await createLiveSession(ctx, { id: id })
     const marker = replay(id)
     const first = appendUserStep(session, 1, 0, 'first retained question')
     const response = appendReplay(session, 1, 0, marker)

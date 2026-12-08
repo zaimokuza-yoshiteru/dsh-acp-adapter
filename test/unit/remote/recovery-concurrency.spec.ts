@@ -93,7 +93,11 @@ describe('ACP recovery operation concurrency', () => {
     const retryOriginal = vi.fn().mockRejectedValueOnce(new Error('restore failed')).mockResolvedValueOnce(undefined)
     const { service } = createService({ retryOriginal, rebindBlank: async () => undefined })
 
-    await expect(service.retryOriginal('session-1')).rejects.toThrow('restore failed')
+    await expect(service.retryOriginal('session-1')).rejects.toMatchObject({
+      code: 'gateway/internal',
+      message: 'The ACP operation failed.',
+      cause: { message: 'restore failed' },
+    })
     await expect(service.retryOriginal('session-1')).resolves.toMatchObject({ kind: 'outcome-unknown' })
     expect(retryOriginal).toHaveBeenCalledTimes(2)
   })

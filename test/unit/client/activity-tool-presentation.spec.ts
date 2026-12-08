@@ -54,6 +54,32 @@ const render = (element: ReactElement): ReactNode => {
   throw new Error('Expected a component or Context Provider in this render step')
 }
 
+describe('DSH program calls in ACP work details', () => {
+  const calls = [
+    { parentCallId: 'root', callId: 'first', name: 'read', seq: 11, time: 10, isError: false },
+    { parentCallId: 'root', callId: 'second', name: 'run_code', seq: 13, time: 12, isError: false },
+    { parentCallId: 'second', callId: 'nested', name: 'edit', seq: 12, time: 11, isError: true },
+  ]
+  it('renders a single ACP root with the original nested DSH identities and outcomes', () => {
+    const block = nativeActivityToolBlock(
+      withDetail({ toolName: 'run_code', hostProgramCalls: { rootCallId: 'root', calls } }),
+    )
+    expect(block.callId).toBe(nativeActivityToolBlock(withDetail({ toolName: 'run_code' })).callId)
+    expect(block.subCalls).toMatchObject([
+      { callId: 'first', name: 'read', isError: false, subCalls: [] },
+      { callId: 'second', name: 'run_code', subCalls: [{ callId: 'nested', name: 'edit', isError: true }] },
+    ])
+  })
+  it('ignores detached trees and Agent-supplied raw output', () => {
+    expect(nativeActivityToolBlock(withDetail({ hostProgramCalls: { rootCallId: 'other', calls } })).subCalls).toEqual(
+      [],
+    )
+    expect(
+      nativeActivityToolBlock(withDetail({ rawOutput: { hostProgramCalls: { rootCallId: 'root', calls } } })).subCalls,
+    ).toEqual([])
+  })
+})
+
 describe('Host terminal outcome presentation', () => {
   const originalOutput = { type: 'text', text: 'Exited with code 2. Final output:\n\nshell syntax error\n' }
   const content = [{ type: 'terminal', terminalId: 'known-terminal' }]

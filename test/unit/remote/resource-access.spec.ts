@@ -219,6 +219,51 @@ describe('ACP resources through the published Gateway and Peer', () => {
     await expect(h.call(h.owner, 'accountUsage', args)).resolves.toMatchObject({ status: 'unsupported' })
   })
 
+  it('shares cached status while keeping launch settings and active checks with settings managers', async () => {
+    const profile = {
+      name: 'Worker',
+      command: 'local-worker',
+      args: ['private-argument'],
+      loginHint: 'local help',
+      env: {},
+    }
+    const started = Promise.withResolvers<void>()
+    const finish = Promise.withResolvers<void>()
+    const listModels = vi.fn(async () => {
+      started.resolve()
+      await finish.promise
+      return []
+    })
+    const invalidateProbe = vi.fn()
+    const h = await fixture({
+      reviewer: {
+        subprocess: { ok: true, seam: { localExecution: true, spawn: vi.fn(), resolveExecutable: vi.fn() } },
+        registry: {
+          agents: () => new Map([['work', profile]]),
+          probeCacheFor: () => ({ invalidateProbe, listModels, probeSnapshot: () => undefined }),
+        },
+      },
+    })
+    const privateCheck = { request: { agentId: 'work', recheck: true } }
+    h.hold([], true)
+    await expect(h.call(h.restricted, 'health')).resolves.toMatchObject({
+      providers: [{ id: 'work', name: 'Worker', command: '', args: [], loginHint: null }],
+    })
+    await expect(h.call(h.owner, 'health')).resolves.toMatchObject({
+      providers: [{ command: 'local-worker', args: ['private-argument'], loginHint: 'local help' }],
+    })
+    await expect(h.call(h.restricted, 'health', privateCheck)).rejects.toMatchObject({ code: 'dsh-acp/user-rejected' })
+    expect(listModels).not.toHaveBeenCalled()
+    expect(invalidateProbe).not.toHaveBeenCalled()
+    h.hold([], true, [], ['dshAcp/health', 'settings/mutate'])
+    const pending = h.call(h.restricted, 'health', privateCheck)
+    await started.promise
+    h.hold([], true)
+    finish.resolve()
+    await expect(pending).rejects.toMatchObject({ code: 'dsh-acp/user-rejected' })
+    expect(listModels).toHaveBeenCalledOnce()
+  })
+
   it.skipIf(!supportsLocalApprovalReview(process.platform))(
     'exposes the review profile identity only to settings managers',
     async () => {

@@ -49,7 +49,7 @@ describe.each(['devin', 'claude', 'codex'])('catalog recovery: %s', (profile) =>
       const before = session.snapshotEvents()
       writeFileSync(unavailable, 'offline')
       await (host.ctx.get('dshAcp') as AcpRemoteService).health({ recheck: true, agentId: profile })
-      const catalog = await host.ctx.sessionController.modelCatalog()
+      const catalog = await host.ctx.modelController.catalog()
       expect(catalog.failures.some((failure) => failure.id === provider)).toBe(true)
       await page.getByRole('button', { name: /^Select model/ }).click()
       // A missing current choice opens the native model pane directly.

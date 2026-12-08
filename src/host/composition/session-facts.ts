@@ -19,7 +19,7 @@ import { currentTool } from '../tools/current-tool.ts'
 import { hasPtcSkillDeclaration } from '../../domain/session/host-system-prompt.ts'
 import { currentModelContextSnapshots } from '../../domain/session/model-context-snapshots.ts'
 
-import { appendPluginRecord } from '@deepseek-ai/dsh-session'
+import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
 import { firstTurnOptionsRecord } from '../../domain/session/first-turn-options.ts'
 import { unsentModelSwitchRecord } from '../../domain/session/unsent-model-switch.ts'
 import { readCommittedModelRetry } from './managed-model-resend.ts'

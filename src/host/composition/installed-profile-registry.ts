@@ -725,7 +725,23 @@ export async function installInstalledProfileRegistry(
                   .map((adapter) => adapter.localSettlementStatus(sessionId))
                   .find((candidate) => candidate !== undefined)
               : undefined
-          return recoveryViewWithLocalStatus(sessionId, visibleState, localStatus)
+          const view = recoveryViewWithLocalStatus(sessionId, visibleState, localStatus)
+          if (!view || view.kind === 'healthy' || !visibleState?.disconnectedDispatchKey) return view
+          try {
+            const dispatch = await sidecar.readDispatch(sessionId as never, visibleState.disconnectedDispatchKey)
+            const proof = dispatch?.provenance
+            if (
+              dispatch?.state === 'dispatch-uncertain' &&
+              dispatch.provider === view.provider &&
+              typeof proof?.anchorMessageId === 'string' &&
+              Array.isArray(proof.acceptedMessageIds) &&
+              proof.acceptedMessageIds.includes(proof.anchorMessageId)
+            )
+              return { ...view, interruptedMessageId: proof.anchorMessageId }
+          } catch {
+            // The recovery dock remains available when a damaged ledger cannot identify the interrupted message.
+          }
+          return view
         },
       },
       recoveryAdapter: (provider) => {

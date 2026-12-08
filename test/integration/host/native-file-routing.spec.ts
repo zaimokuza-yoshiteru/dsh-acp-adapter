@@ -1,3 +1,4 @@
+import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
@@ -7,12 +8,14 @@ import AgentRegistry from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import OfficialLocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import LlmRuntime from '@deepseek-ai/dsh-llm'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import LocalSubprocess from '@deepseek-ai/dsh-subprocess-local'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import * as FileTools from '@deepseek-ai/dsh-tool-fs'
 import * as SearchTools from '@deepseek-ai/dsh-tool-fs-search'
+import * as TodoTool from '@deepseek-ai/dsh-tool-todo'
 import * as NativeRoot from '@deepseek-ai/dsh-tool-registry-native'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
@@ -34,6 +37,7 @@ async function localHost(Filesystem = OfficialLocalFileSystem, Subprocess = Loca
   cleanup.push(() => ctx.fiber.dispose())
   await ctx.plugin(LlmRuntime)
   await ctx.plugin(SessionStore)
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   if (baseSandbox) {
@@ -151,6 +155,44 @@ it('routes selected official local tools in both MCP list and call while preserv
   f.set([])
   expect(current.lease.needsRefresh?.()).toBe(true)
   expect(await (await f.open()).list()).toEqual([...nativeFileToolNames].sort())
+})
+
+it('keeps environment-selected DSH reads on MCP when a profile delegates local reads', async () => {
+  const f = await localHost()
+  await f.ctx.plugin(TodoTool, { allowParallelInProgress: false })
+  f.refresh()
+  f.setProjectTools(['read', 'todo_write', 'change_host'])
+  expect((await f.open()).lease.openCodeProjectToolNames?.()).toEqual(['read', 'todo_write'])
+  f.set(['read'])
+  expect(await (await f.open()).list()).not.toContain('read')
+
+  const host = createRequire(createRequire(import.meta.url).resolve('@deepseek-ai/dsh/package.json'))
+  const bundle = pathToFileURL(host.resolve('@deepseek-ai/dsh-client-ui-environment/package.json')).href
+  await f.ctx.plugin(Loader, { baseUrl: bundle })
+  await f.ctx.loader.create({ name: '@deepseek-ai/dsh-environment' })
+  const routing = await f.ctx.loader.create({
+    name: '@deepseek-ai/dsh-tool-environment',
+    config: { allowHostSwitch: true },
+  })
+  await f.ctx.loader.await()
+  f.refresh()
+
+  const current = await f.open()
+  expect(await current.list()).toEqual(expect.arrayContaining(['read', 'change_host', 'todo_write']))
+  expect(current.lease.openCodeProjectToolNames?.()).toEqual(['todo_write'])
+  f.agent.session.append('workspace-root/change', {
+    cwd: process.cwd(),
+    environment: { id: 'offline-build', cwd: '/build' },
+  })
+  // This file exists locally. A remote selection with an offline host must fail at the selected host.
+  const result = await current.client.callTool({ name: 'read', arguments: { file_path: 'package.json' } })
+  expect(result.isError).toBe(true)
+  expect(JSON.stringify(result.content)).toContain('offline-build')
+
+  f.ctx.loader.remove(routing)
+  await f.ctx.loader.await()
+  f.refresh()
+  expect(await (await f.open()).list()).not.toContain('read')
 })
 
 it('preserves a scoped replacement and filesystem observation even when every operation is selected', async () => {

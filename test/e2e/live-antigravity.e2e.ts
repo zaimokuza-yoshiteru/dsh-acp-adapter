@@ -7,7 +7,7 @@ import type { Locator, Page } from 'playwright'
 import { expect, it } from 'vitest'
 import { connectFreshWorkspace, writeComposerDraft } from '#host-support'
 import { launchBrowser, newEnglishPage, type TestBrowser } from './browser.ts'
-import { launchAdapterWorld, root } from './scaffold.ts'
+import { launchAdapterWorld, installedAdapterDirectory, root } from './scaffold.ts'
 import type { AdapterWorld } from './scaffold.ts'
 import type {
   LiveDiagnosticEvent,
@@ -593,7 +593,7 @@ it.skipIf(!optedIn)(
       const loader = host.ctx.loader as unknown as { internal?: unknown; import(specifier: string): Promise<unknown> }
       if (loader.internal === undefined) throw new Error('ANTIGRAVITY_LIVE_NATIVE_LOADER_UNAVAILABLE')
       const runtimeModule = (await loader.import(
-        pathToFileURL(resolve(root, 'lib/runtime/session/session-runtime.js')).href,
+        pathToFileURL(resolve(installedAdapterDirectory, 'lib/runtime/session/session-runtime.js')).href,
       )) as NativeRuntimeModule
       const runtimePrototype = (runtimeModule.AcpSessionRuntime as { prototype: { prompt: RuntimePrompt } }).prototype
       const originalRuntimePrompt = runtimePrototype.prompt

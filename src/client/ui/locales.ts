@@ -179,6 +179,8 @@ const zh = {
   openCodeProjectPermissions: 'OpenCode 项目工具授权',
   openCodeProjectPermissionsHint:
     '适用于本机 OpenCode 2.3.2 的 Build 模式。每行填写一个准确的项目目录和一个 DSH 工具原名，例如 todo_write。OpenCode 已有规则优先，DSH 仍会检查实际调用。',
+  chooseProjectDirectory: '选择项目目录',
+  projectDirectoryPickerFailed: '无法打开目录选择器，可直接输入项目目录。',
   openCodeProjectDirectory: '项目目录（第 {row} 条）',
   openCodeProjectTool: 'DSH MCP 工具名（第 {row} 条）',
   addOpenCodeProjectTool: '添加项目工具授权',
@@ -340,6 +342,7 @@ const zh = {
   recoveryHistoryMismatch: '无法确认 Agent 与 DSH 的对话记录一致，已暂停发送',
   recoveryGeneric: 'ACP 会话需要恢复。',
   recoveryLaunchChanged: '启动配置已更改，暂时无法核实原会话。可重新连接，或恢复原配置后重试。',
+  deliveryStatus: '查看送达状态',
   recoveryDetails: '恢复选项',
   recoveryClose: '关闭',
   recoveryReconnect: '重新连接原会话',
@@ -794,6 +797,8 @@ const en: Record<AcpLocaleKey, string> = {
   openCodeProjectPermissions: 'OpenCode project tool permissions',
   openCodeProjectPermissionsHint:
     'For local OpenCode 2.3.2 in Build mode. Enter one exact project directory and one DSH tool name, such as todo_write, per rule. Existing OpenCode rules take precedence. DSH still checks each call.',
+  chooseProjectDirectory: 'Choose project directory',
+  projectDirectoryPickerFailed: 'Could not open the directory chooser. You can enter the project directory.',
   openCodeProjectDirectory: 'Project directory (rule {row})',
   openCodeProjectTool: 'DSH MCP tool name (rule {row})',
   addOpenCodeProjectTool: 'Add project tool permission',
@@ -965,6 +970,7 @@ const en: Record<AcpLocaleKey, string> = {
   recoveryGeneric: 'The ACP session requires recovery.',
   recoveryLaunchChanged:
     'The launch settings changed and the original session could not be verified. Reconnect or restore the previous settings and retry.',
+  deliveryStatus: 'View delivery status',
   recoveryDetails: 'Recovery options',
   recoveryClose: 'Close',
   recoveryReconnect: 'Reconnect original session',

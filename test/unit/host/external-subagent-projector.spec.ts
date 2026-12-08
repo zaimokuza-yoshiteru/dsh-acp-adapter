@@ -7,7 +7,11 @@ import {
   EXTERNAL_SUBAGENT_ACTIVITY_ANCHOR,
   ExternalSubagentProjector,
 } from '../../../src/host/subagent/external-projector.ts'
-import { SessionAlreadyExistsError, SessionPersistenceNotFoundError } from '@deepseek-ai/dsh-session-persistence'
+import {
+  SessionAlreadyExistsError,
+  SessionPersistenceNotFoundError,
+  SessionPersistenceRevision,
+} from '@deepseek-ai/dsh-session-persistence'
 import type { SessionHandle, SessionHandleReadResult } from '@deepseek-ai/dsh-session-persistence'
 import { SessionId, SessionLogOffset, snapshotSessionEvent } from '@deepseek-ai/dsh-session'
 import type { SessionHeader, SessionEvent, SessionSeedEventState } from '@deepseek-ai/dsh-session'
@@ -44,6 +48,10 @@ function handleStorage(
     },
   })
   return {
+    stat: vi.fn(async (id: string) => {
+      const record = records.get(id)
+      return record && { header: record.meta, revision: SessionPersistenceRevision('fixture') }
+    }),
     open: vi.fn(async (id: string, access: 'read' | 'write') => {
       if (!records.has(id)) throw new SessionPersistenceNotFoundError(SessionId(id))
       return handle(id, access)
@@ -391,10 +399,22 @@ describe('external subagent projector', () => {
       expect(header.version).toBe(4)
       expect(label).toBe('Code inspection')
     })
-    const repair = new ExternalSubagentProjector(handleStorage(records), sidecar, publish)
+    const order: string[] = []
+    const storage = handleStorage(records, order)
+    const update = vi.spyOn(sidecar, 'upsertActivity')
+    const repair = new ExternalSubagentProjector(storage, sidecar, publish)
     expect(await repair.repairInterrupted()).toEqual({ committed: 1, repaired: 1, conflicted: 0 })
     expect(publish).toHaveBeenCalledOnce()
+    update.mockClear()
+    storage.open.mockClear()
+    order.length = 0
     expect(await repair.repairInterrupted()).toEqual({ committed: 1, repaired: 0, conflicted: 0 })
+    expect(storage.stat).toHaveBeenCalledWith('parent')
+    expect(storage.open).not.toHaveBeenCalledWith('parent', 'read')
+    expect(storage.open).not.toHaveBeenCalledWith(result!.childSessionId, 'write')
+    expect(order).not.toContain('child-flush')
+    expect(update).not.toHaveBeenCalled()
+    expect(publish).toHaveBeenCalledTimes(2)
     detail.projectionDigest = 'tampered'
     row = { ...row, rawDetail: JSON.stringify(detail) }
     expect(await repair.repairInterrupted()).toEqual({ committed: 0, repaired: 0, conflicted: 0 })

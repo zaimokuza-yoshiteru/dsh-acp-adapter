@@ -91,7 +91,7 @@ it.skipIf(!supportsLocalApprovalReview(process.platform))(
       const chineseCard = chinese.locator('[data-dsh-acp-agent="local"]')
       await chineseCard.getByRole('button', { name: zh.refresh, exact: true }).click()
       const enabled = chineseRegion.getByRole('switch', { name: zh.aiApproval, exact: true })
-      await expect.poll(() => enabled.isEnabled()).toBe(true)
+      // The compatible version comes from a fresh CLI process. Playwright waits for the enabled switch before clicking.
       await enabled.click()
       const disposition = chineseRegion.getByRole('switch', { name: zh.reviewAskHighRisk, exact: true })
       await expect.poll(() => disposition.getAttribute('aria-checked')).toBe('false')

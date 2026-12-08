@@ -8,6 +8,10 @@ import {
   type DelegationInteraction,
 } from '../../contract/delegation.ts'
 import type { ReactNode } from 'react'
+import type {} from '@deepseek-ai/dsh-client-ui-directory-picker-browse/client'
+import type {} from '@deepseek-ai/dsh-client-ui-directory-picker-native/client'
+import type { RenderFactorySlot, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { OpenCodeProjectTool } from '../../contract/opencode-project-tools.ts'
 import {
   Button,
   Input,
@@ -31,7 +35,7 @@ import {
   validateAgentDraft,
 } from '../data/logic.ts'
 import { localizedDiagnostic } from '../data/diagnostics.ts'
-import { ACP_CATALOG_ENTRIES, catalogEntryOf, catalogInstallUrl, type AcpCatalogEntry } from '../data/catalog.ts'
+import { catalogEntries, catalogEntryOf, catalogInstallUrl, type AcpCatalogEntry } from '../data/catalog.ts'
 import type { AcpAgentConfig, AcpProviderHealth, AgentDraft, DraftError } from '../data/logic.ts'
 import type { AcpLocaleKey } from './locales.ts'
 import type { AcpPanelSnapshot, HealthState } from '../data/stores/panel-store.ts'
@@ -75,7 +79,12 @@ export interface AcpSectionWire {
 }
 
 /** Injected props of the section; Partial because the renderer erases the share boundary. */
+type DirectoryPicker = { render: RenderFactorySlot; factory: 'directory.browser.web' | 'directory.browser.native' }
+
 interface AcpSectionProps {
+  renderFactorySlot?: RenderFactorySlot
+  useProjectDirectoryFlow?: (select: (value: boolean) => boolean) => boolean
+  useRemoteAccess?: PropsRuntime<'plugins.bundle.config'>['useRemoteAccess']
   t?: AcpTranslate | undefined
   useStore?: UsePanelStore | undefined
   panel?: AcpSectionWire | undefined
@@ -96,11 +105,25 @@ interface InputEvent {
 /** Wait for the native plugin detail slot to supply its configuration store and actions. */
 export function AcpSection(props: AcpSectionProps): ReactNode {
   const { t, useStore, panel } = props
+  const available = props.useProjectDirectoryFlow?.((value) => value)
+  const mayBrowse = props.useRemoteAccess?.('directoryPicker/list')
+  const mayPick = props.useRemoteAccess?.('directoryPicker/pick')
+  const kind = (globalThis as { __DSH_DIRECTORY_PICKER_BACKEND__?: { kind?: string } }).__DSH_DIRECTORY_PICKER_BACKEND__
+    ?.kind
+  const factory =
+    kind === 'browse' && mayBrowse
+      ? 'directory.browser.web'
+      : kind === 'native' && mayPick
+        ? 'directory.browser.native'
+        : undefined
+  const picker: DirectoryPicker | undefined =
+    available && factory && props.renderFactorySlot ? { render: props.renderFactorySlot, factory } : undefined
   if (t === undefined || useStore === undefined || panel === undefined) return null
-  return h(Loaded, { t, useStore, panel })
+  return h(Loaded, { t, useStore, panel, picker })
 }
 
 function Loaded({
+  picker,
   t,
   useStore,
   panel,
@@ -108,6 +131,7 @@ function Loaded({
   t: AcpTranslate
   useStore: UsePanelStore
   panel: AcpSectionWire
+  picker?: DirectoryPicker | undefined
 }): ReactNode {
   const snapshot = useStore((value) => value)
   const [editor, setEditor] = useState<EditorState | null>(null)
@@ -235,6 +259,7 @@ function Loaded({
           const config = agents[id] as AcpAgentConfig
           const editing = editor?.mode === 'edit' && editor.id === id
           return h(AgentCard, {
+            picker,
             key: id,
             t,
             id,
@@ -267,6 +292,7 @@ function Loaded({
         'div',
         { key: 'add', className: css.rowCard },
         h(AgentForm, {
+          picker,
           key: `add-form-${editor.key}`,
           t,
           initial: editor.seed,
@@ -286,8 +312,9 @@ function Loaded({
   // points below the rows. The template chooser itself is the host Menu
   // primitive, so its surface and interaction stay native across themes.
   const customAgentItemId = 'custom'
-  const verified = ACP_CATALOG_ENTRIES.filter((entry) => entry.verification === 'adapter-tested')
-  const unverified = ACP_CATALOG_ENTRIES.filter((entry) => entry.verification === 'unverified')
+  const entries = addMenuOpen ? catalogEntries() : []
+  const verified = entries.filter((entry) => entry.verification === 'adapter-tested')
+  const unverified = entries.filter((entry) => entry.verification === 'unverified')
   const catalogItem = (entry: AcpCatalogEntry) => ({
     id: entry.id,
     label: h(
@@ -532,6 +559,7 @@ function AgentCard(props: {
   editing: boolean
   agents: Record<string, AcpAgentConfig>
   panel: AcpSectionWire
+  picker?: DirectoryPicker | undefined
   onEdit(): void
   onCheck(): void
   onDeleted(id: string): void
@@ -732,6 +760,7 @@ function AgentCard(props: {
   if (props.editing) {
     children.push(
       h(AgentForm, {
+        picker: props.picker,
         key: `edit-${id}-${props.editorKey}`,
         t,
         initial: draftFromAgent(id, config),
@@ -794,6 +823,7 @@ function AgentForm(props: {
   agents: Record<string, AcpAgentConfig>
   readOnly: boolean
   panel: AcpSectionWire
+  picker?: DirectoryPicker | undefined
   editorKey: number
   onClose(key: number, changed: boolean): void
   /** singleton 冲突的出口：打开占用该 runtime 的已有 profile 的编辑器。 */
@@ -807,7 +837,10 @@ function AgentForm(props: {
   useEffect(() => {
     if (invalidSubmissions > 0) form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
   }, [invalidSubmissions])
-  const [failure, setFailure] = useState<string | undefined>(undefined)
+  const [failure, setFailure] = useState<{
+    key: 'actionSaveFailed' | 'projectDirectoryPickerFailed'
+    detail?: string
+  }>()
   // Built-in templates work with their tested defaults. Keep implementation
   // details out of the common path, while manual profiles open the same fields
   // immediately because command and route identity are required there.
@@ -842,14 +875,14 @@ function AgentForm(props: {
       .then((message) => {
         if (message !== undefined) {
           props.panel.notifyOutcome?.('save-failed')
-          setFailure(message)
+          setFailure({ key: 'actionSaveFailed', detail: message })
           return
         }
         props.onClose(props.editorKey, true)
       })
       .catch((error: unknown) => {
         props.panel.notifyOutcome?.('save-failed')
-        setFailure(errorMessageOf(error))
+        setFailure({ key: 'actionSaveFailed', detail: errorMessageOf(error) })
       })
       .finally(() => {
         setBusy(false)
@@ -868,6 +901,7 @@ function AgentForm(props: {
   const loginHint = agentLoginHint(draft.id, { ...draft, args: parseArgsText(draft.argsText) })
   const envCount =
     draft.envText.split('\n').filter((line) => line.trim()).length + Object.keys(draft.maskedEnv ?? {}).length
+  const [picking, setPicking] = useState<OpenCodeProjectTool | undefined>()
   const projectTools = draft.openCodeProjectTools ?? []
   const directOpenCode = supportsOpenCodeProjectTools(draft.id.trim(), {
     ...draft,
@@ -1044,6 +1078,26 @@ function AgentForm(props: {
             projectError?.key === 'errorOpenCodeProjectLauncher'
               ? h('p', { className: css.error, role: 'alert' }, t(projectError.key))
               : null,
+            picking && !disabled && directOpenCode && projectTools.includes(picking) && props.picker
+              ? props.picker.render(props.picker.factory, {
+                  open: true,
+                  busy: false,
+                  onPicked: (directory) => {
+                    setDraft((previous) => ({
+                      ...previous,
+                      openCodeProjectTools: (previous.openCodeProjectTools ?? []).map((rule) =>
+                        rule === picking ? { ...rule, directory } : rule,
+                      ),
+                    }))
+                    setPicking(undefined)
+                  },
+                  onCancel: () => setPicking(undefined),
+                  onError: () => {
+                    setFailure({ key: 'projectDirectoryPickerFailed' })
+                    setPicking(undefined)
+                  },
+                })
+              : null,
             ...projectTools.map((row, index) =>
               h(
                 'div',
@@ -1071,6 +1125,21 @@ function AgentForm(props: {
                       }),
                   })
                 }),
+                props.picker && directOpenCode && !props.readOnly
+                  ? h(
+                      Button,
+                      {
+                        variant: 'outline',
+                        size: 'sm',
+                        disabled,
+                        onClick: () => {
+                          setFailure(undefined)
+                          setPicking(row)
+                        },
+                      },
+                      t('chooseProjectDirectory'),
+                    )
+                  : null,
                 h(
                   Button,
                   {
@@ -1192,7 +1261,7 @@ function AgentForm(props: {
         ),
     failure === undefined
       ? null
-      : h('p', { className: css.error }, localizedDiagnostic(t, 'actionSaveFailed', failure)),
+      : h('p', { className: css.error, role: 'alert' }, localizedDiagnostic(t, failure.key, failure.detail)),
     h(
       'div',
       { className: css.editorActions },

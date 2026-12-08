@@ -7,6 +7,23 @@ describe('IM continuation after an interrupted ACP prompt', () => {
     expect(fence).toMatchObject({ seq: 2, scope: expect.stringMatching(/^[a-f0-9]{64}$/) })
     expect(await check()).toBe(true)
   })
+  it('admits the native pre-step clock snapshot with the relay and refuses a queued copy or mixed content', async () => {
+    const f = imContinuationFixture()
+    const text = 'Time sampled while preparing the step.'
+    const clock = {
+      ...f.input,
+      id: 'clock' as typeof f.input.id,
+      source: { kind: 'time-context', form: 'snapshot', sections: [{ name: 'time-context', text }] },
+      content: [{ type: 'text', text: `<system-reminder>\n${text}\n</system-reminder>` }],
+    } as unknown as typeof f.input
+    f.inputs.push(clock)
+    expect(await f.check()).toBe(true)
+    f.nativeEvents.push({ type: 'agent/inbox/spliced', data: { inserted: [clock] } })
+    expect(await f.check()).toBe(false)
+    f.nativeEvents.pop()
+    f.inputs[1] = { ...clock, content: [{ type: 'text', text: 'Another task' }] }
+    expect(await f.check()).toBe(false)
+  })
   it('rechecks live receipt ownership and scope immediately before sending', async () => {
     const f = imContinuationFixture()
     const verify = await f.proof()
@@ -46,6 +63,15 @@ describe('IM continuation after an interrupted ACP prompt', () => {
     },
     'different rule now matches first': (f) => {
       f.sources.unshift({ ...f.sources[0]!, id: 'other' })
+    },
+    'configured dispatcher withdrawn': (f) => {
+      Reflect.deleteProperty(f.sources[0]!, 'dispatch')
+    },
+    'source now dispatches a different composition': (f) => {
+      f.sources[0]!.dispatch.model = 'replacement'
+    },
+    'different source dispatcher owns the record': (f) => {
+      f.session.key = 'im:dispatcher:another'
     },
     'current write grant disagrees with binding': (f) => {
       f.sources[0]!.writable = false

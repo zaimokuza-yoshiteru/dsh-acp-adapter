@@ -17,7 +17,7 @@ import { PARENT_PERMISSION_OPTIONS, parentPermissionMarker } from '../mock-agent
 import { acpPermissionAudit } from './acp-permission-audit.ts'
 import { launchBrowser, newEnglishPage } from './browser.ts'
 import { required } from './required.ts'
-import { launchAdapterWorld, root } from './scaffold.ts'
+import { launchAdapterWorld, installedAdapterDirectory, root } from './scaffold.ts'
 
 class NativeParent extends LlmAdapter {
   providerInfo(id: string) {
@@ -95,7 +95,7 @@ async function fixture() {
     await page.getByRole('button', { name: 'Send message', exact: true }).click()
     const parent = required(host.ctx.agents.get(await ready))
     const url = page.url()
-    const requireAdapter = createRequire(join(root, 'package.json'))
+    const requireAdapter = createRequire(join(installedAdapterDirectory, 'package.json'))
     const policyEntry = requireAdapter.resolve('@zaimokuza/dsh-acp-adapter/permission-policy')
     const { default: Policy } = await host.ctx.loader.import(pathToFileURL(policyEntry).href)
     expect(host.ctx.get('acpPermissionPolicy')).toBeUndefined()

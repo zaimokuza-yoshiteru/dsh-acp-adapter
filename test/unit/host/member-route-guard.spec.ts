@@ -1,8 +1,10 @@
+import { detachedSession } from '../../support/session.ts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { AgentModel, modelSelectionProjectionDefinition, type ModelSelection } from '@deepseek-ai/dsh-agent'
 import { createAssistantMessage, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
-import SessionStore, { Session, SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import { type Session, SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { subagentIdentityProjectionDefinition } from '@deepseek-ai/dsh-subagent/src/projection.ts'
 import { AcpSessionFacts } from '../../../src/host/composition/session-facts.ts'
@@ -62,14 +64,14 @@ async function harness(
   const projection = await ctx.sessionProjections.register(modelSelectionProjectionDefinition)
   await ctx.sessionProjections.register(subagentIdentityProjectionDefinition)
   const route = options.route ?? original
-  const parent = Session.create(SessionId('parent'))
-  const empty = Session.create(SessionId('member'))
+  const parent = detachedSession(SessionId('parent'))
+  const empty = detachedSession(SessionId('member'))
   const seeded = options.history?.startsWith('inherited') === true
   if (seeded) appendRequest(parent, route, true)
   const session =
     options.member === 'primary'
       ? empty
-      : Session.create(
+      : detachedSession(
           empty.id,
           parent.snapshotEvents(),
           {
@@ -193,7 +195,7 @@ describe('pre-step route guard for an established ACP teammate', () => {
     })
     const running = h.run()
     await entered.promise
-    if (race === 'owner') h.get.mockReturnValue(Session.create(h.session.id))
+    if (race === 'owner') h.get.mockReturnValue(detachedSession(h.session.id))
     else h.model.select({ ...original, reasoningEffort: ReasoningEffortId('low') })
     release.resolve()
     await expect(running).rejects.toMatchObject(failure(/Check that/))

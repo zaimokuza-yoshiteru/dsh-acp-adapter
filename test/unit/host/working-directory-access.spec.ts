@@ -1,3 +1,4 @@
+import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { acpForkMessage } from '../../../src/contract/fork-messages.ts'
 import { mkdtemp, mkdir, realpath, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -8,7 +9,8 @@ import AgentRegistry, { type Agent } from '@deepseek-ai/dsh-agent'
 import { mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import LlmRuntime, { HarnessError, ToolCallId } from '@deepseek-ai/dsh-llm'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import { NativeToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
@@ -32,13 +34,14 @@ async function fixture({ requested = true, provider = 'acp-demo' } = {}) {
   const ctx = new Context()
   cleanups.push(() => ctx.fiber.dispose())
   await ctx.plugin(SessionStore)
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(LocalFileSystem, { cwd: root })
   await ctx.plugin(WorkingDirectory, { defaultDirectory: origin })
   await ctx.plugin(ToolRuntime)
   ctx.tools.setRoot(new NativeToolRegistry())
-  const session = ctx.sessions.create(SessionId('directory-access'), { meta: { cwd: origin } })
+  const session = await createLiveSession(ctx, { id: SessionId('directory-access'), meta: { cwd: origin } })
   if (requested)
     session.append('request/header', { header: { config: { provider, model: 'fixture' } }, reason: 'initial' })
   const notices: unknown[] = []

@@ -49,6 +49,8 @@ export interface AcpTerminalHandlersOptions {
 
 class TerminalOutputRing {
   private data = Buffer.alloc(0)
+  private head = 0
+  private retained = 0
   private didTruncate = false
   readonly limit: number
 
@@ -71,33 +73,53 @@ class TerminalOutputRing {
         ? Buffer.from(chunk)
         : Buffer.from(String(chunk), 'utf8')
     if (bytes.length === 0) return
-    if (this.limit === 0) {
-      this.didTruncate = true
-      this.data = Buffer.alloc(0)
-      return
+    const overflow = this.retained + bytes.length > this.limit
+    if (overflow) this.didTruncate = true
+    if (this.limit === 0) return
+
+    const incoming = bytes.subarray(Math.max(0, bytes.length - this.limit))
+    const kept = Math.min(this.retained, this.limit - incoming.length)
+    if (kept < this.retained) this.head = (this.head + this.retained - kept) % this.data.length
+    this.retained = kept
+    const needed = kept + incoming.length
+    if (this.data.length < needed) {
+      const expanded = Buffer.allocUnsafe(Math.min(this.limit, Math.max(needed, this.data.length * 2, 1024)))
+      this.copyRetainedTo(expanded)
+      this.data = expanded
+      this.head = 0
     }
-    const combined = Buffer.concat([this.data, bytes])
-    if (combined.length <= this.limit) {
-      this.data = combined
-      return
+
+    const tail = (this.head + kept) % this.data.length
+    const contiguous = Math.min(incoming.length, this.data.length - tail)
+    incoming.copy(this.data, tail, 0, contiguous)
+    incoming.copy(this.data, 0, contiguous)
+    this.retained = needed
+    // After eviction, a snapshot must begin on a character boundary. Uncut
+    // malformed bytes and UTF-8 BOMs retain Buffer's original display semantics.
+    while (overflow && this.retained > 0 && (this.data[this.head]! & 0xc0) === 0x80) {
+      this.head = (this.head + 1) % this.data.length
+      this.retained--
     }
-    this.didTruncate = true
-    let start = combined.length - this.limit
-    // The retained suffix must start at a UTF-8 character boundary. If the
-    // stream contained malformed bytes, Buffer.toString('utf8') still gives a
-    // valid replacement-character string rather than leaking invalid text.
-    while (start < combined.length && (combined[start]! & 0xc0) === 0x80) start += 1
-    this.data = combined.subarray(start)
+  }
+
+  private copyRetainedTo(target: Buffer): void {
+    const first = Math.min(this.retained, this.data.length - this.head)
+    this.data.copy(target, 0, this.head, this.head + first)
+    this.data.copy(target, first, 0, this.retained - first)
   }
 
   get bytes(): number {
-    return this.data.length
+    return this.retained
   }
   get truncated(): boolean {
     return this.didTruncate
   }
   text(): string {
-    return this.data.toString('utf8')
+    if (this.head + this.retained <= this.data.length)
+      return this.data.toString('utf8', this.head, this.head + this.retained)
+    const snapshot = Buffer.allocUnsafe(this.retained)
+    this.copyRetainedTo(snapshot)
+    return snapshot.toString('utf8')
   }
 }
 

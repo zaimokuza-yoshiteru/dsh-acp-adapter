@@ -31,6 +31,8 @@ import {
   toOptionsSnapshotRecord,
   type AcpOptionsSnapshotRecord,
 } from './options-snapshot.ts'
+import { EXTERNAL_SUBAGENT_ACTIVITY_ANCHOR } from '../contract/external-subagent.ts'
+import type { DispatchRecord as AcpDispatchRecord } from '../contract/dispatch.ts'
 import { ACP_CONFIG_IDENTIFIER_MAX } from '../contract/config-options.ts'
 import { isAcpModelRouteWithinBounds } from '../contract/model-selection.ts'
 import { redactActivityValue, redactSecretText } from '../domain/observability/redaction.ts'
@@ -54,32 +56,7 @@ const ACP_ACTIVITY_PRESENTATION_MAX = 2_048 as const
 export const ACP_ACTIVITY_RAW_MAX = 16_384 as const
 const ACP_ACTIVITY_REF_MAX = 512 as const
 
-/** Durable provider dispatch state. A committed `dispatch-uncertain` row is
- * intentionally visible after a host crash; a later request must not silently
- * replay the same ACP prompt. */
-export type AcpDispatchState = 'dispatch-uncertain' | 'settled'
-export interface AcpDispatchRecord {
-  readonly key: string
-  readonly dshSessionId: string
-  readonly provider: string
-  readonly model: string
-  readonly state: AcpDispatchState
-  readonly createdAt: number
-  readonly settledAt?: number
-  readonly provenance?: {
-    readonly turn: number
-    readonly step: number
-    readonly startSeq: number
-    readonly endSeq: number | null
-    readonly anchorMessageId: string
-    readonly acceptedMessageIds: readonly string[]
-    /** Absent on rows written by older pre-release builds. */
-    readonly historyBindingKey?: string
-    readonly projectionFiltered?: boolean
-    /** Pre-dispatch ACP selection on a managed route, independent of completion and usage. */
-    readonly confirmedAgentModel?: string
-  }
-}
+export type { DispatchRecord as AcpDispatchRecord, DispatchState as AcpDispatchState } from '../contract/dispatch.ts'
 
 export type AcpActivityKind =
   'tool' | 'plan' | 'terminal' | 'diff' | 'resource' | 'delegated' | 'review-decline' | 'other'
@@ -975,6 +952,10 @@ interface QueuedAudit {
   readonly entry: StampedEntry
 }
 
+const projectedActivityIndex = `CREATE INDEX IF NOT EXISTS activity_projected_subagents
+  ON activity_journal(prompt_anchor_message_id, dsh_session_id, activity_id, revision_seq DESC)
+  WHERE prompt_anchor_message_id = '${EXTERNAL_SUBAGENT_ACTIVITY_ANCHOR}'`
+
 const SCHEMA_SQL = `
 ${independentSessionSchema}
 CREATE TABLE IF NOT EXISTS audit (
@@ -1099,6 +1080,7 @@ CREATE INDEX IF NOT EXISTS activity_session_id_revision_desc
   ON activity_journal(dsh_session_id, activity_id, revision_seq DESC);
 CREATE INDEX IF NOT EXISTS activity_session_anchor_id_revision_desc
   ON activity_journal(dsh_session_id, prompt_anchor_message_id, activity_id, revision_seq DESC);
+${projectedActivityIndex};
 `
 
 const ACTIVITY_JOURNAL_CURRENT_SCHEMA = `CREATE TABLE activity_journal (
@@ -1172,6 +1154,7 @@ function ensureActivityJournalIndexes(db: DatabaseSync): void {
       create:
         'CREATE INDEX IF NOT EXISTS activity_session_anchor_id_revision_desc ON activity_journal(dsh_session_id, prompt_anchor_message_id, activity_id, revision_seq DESC)',
     },
+    { name: 'activity_projected_subagents', create: projectedActivityIndex },
   ] as const
   const findOwner = db.prepare("SELECT tbl_name FROM sqlite_master WHERE type = 'index' AND name = ?")
   for (const index of indexes) {
@@ -2716,7 +2699,7 @@ class SidecarStore implements AcpSidecar {
       .prepare(
         'SELECT DISTINCT dsh_session_id FROM activity_journal WHERE prompt_anchor_message_id = ? ORDER BY dsh_session_id ASC',
       )
-      .all('external-subagent-record') as Array<{ dsh_session_id?: unknown }>
+      .all(EXTERNAL_SUBAGENT_ACTIVITY_ANCHOR) as Array<{ dsh_session_id?: unknown }>
     return rows.flatMap((row) => (typeof row.dsh_session_id === 'string' ? [row.dsh_session_id] : []))
   }
 
@@ -2732,7 +2715,7 @@ class SidecarStore implements AcpSidecar {
         FROM activity_journal WHERE prompt_anchor_message_id = ?
       ) WHERE latest_row = 1 ORDER BY dsh_session_id ASC, activity_seq ASC`,
       )
-      .all('external-subagent-record') as unknown as ActivityRow[]
+      .all(EXTERNAL_SUBAGENT_ACTIVITY_ANCHOR) as unknown as ActivityRow[]
     return rows.map(rowToActivity).filter((row): row is AcpActivityRecord => row !== undefined)
   }
 

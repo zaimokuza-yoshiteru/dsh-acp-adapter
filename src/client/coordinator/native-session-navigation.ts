@@ -1,3 +1,4 @@
+import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 /** Navigation through DSH's Session ownership and native resource presentation. */
 import type { SessionCreateError, ISessions, SessionRetainInfo } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { ISidebarRight, PaneId } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
@@ -222,7 +223,7 @@ export function independentSessionNavigation(
         const location = locate(source)
         if (location === undefined) return 'create-failed'
         destination = {
-          child: `session-${globalThis.crypto.randomUUID()}` as SessionId,
+          child: `session-${randomUUID()}` as SessionId,
           location,
           phase: 'uncertain',
           attempted: false,

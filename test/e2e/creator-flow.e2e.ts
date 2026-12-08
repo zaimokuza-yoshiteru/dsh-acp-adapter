@@ -188,7 +188,11 @@ async function verifyCreator(route: 'other-agent' | 'opencode') {
     const initial = await run({
       label: 'official-skill',
       fixtureAvailable: false,
-      calls: [{ name: 'skill', arguments: { name: 'dsh-doc' } }, { name: 'cordis_inspect' }],
+      calls: [
+        { name: 'skill', arguments: { name: 'dsh-doc' } },
+        { name: 'skill', arguments: { name: 'dsh-upgrade-plugin' } },
+        { name: 'cordis_inspect' },
+      ],
     })
     const initialRemote = initial[0]!.sessionId
     if (route === 'opencode') {
@@ -197,14 +201,24 @@ async function verifyCreator(route: 'other-agent' | 'opencode') {
       await page.getByRole('menuitemradio', { name: 'Mock Model B', exact: true }).click()
       await conversation.getByRole('button', { name: /Mock Model B/ }).waitFor()
     }
-    const skill = initial.find((row) => row.kind === 'call' && row.name === 'skill')?.text
-    const skillDirectory = skill?.match(/Base directory for this skill: ([^\n]+)/)?.[1]
+    const skills = initial.filter((row) => row.kind === 'call' && row.name === 'skill').map((row) => row.text)
+    expect(skills).toHaveLength(2)
+    const [docs, upgrade] = skills
+    expect(docs).toContain('<skill_content name="dsh-doc">')
+    expect(docs).toContain('references/plugin-development.md')
+    expect(upgrade).toContain('<skill_content name="dsh-upgrade-plugin">')
+    expect(upgrade).toContain('dsh: disabling profile plugin')
+    expect(upgrade).toContain('dsh: skipping profile bundle')
+    const skillDirectory = docs?.match(/Base directory for this skill: ([^\n]+)/)?.[1]
     if (skillDirectory === undefined) throw new Error('Official skill did not identify its resource directory')
-    await run({
+    const reference = await run({
       label: 'plugin-reference',
       fixtureAvailable: false,
       calls: [{ name: 'read', arguments: { file_path: join(skillDirectory, 'references/plugin-development.md') } }],
     })
+    expect(reference.find((row) => row.kind === 'call' && row.name === 'read')?.text).toContain(
+      'Persistent Harness plugins',
+    )
     await run({
       label: 'install',
       fixtureAvailable: false,

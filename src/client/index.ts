@@ -52,10 +52,10 @@ import { createNativeForkJournal } from './coordinator/native-fork-journal.ts'
 import { CreatedSessionDock } from './ui/CreatedSessionDock.ts'
 import { CrossBackendSurface } from './ui/CrossBackendModal.ts'
 import { AcpOutcomeToast } from './ui/AcpOutcomeToast.ts'
-import { AcpRecoveryDock } from './ui/AcpRecoveryDock.ts'
+import { AcpRecoveryDock, DeliveryStatusAction } from './ui/AcpRecoveryDock.ts'
 import { AcpNativeForkRecovery } from './ui/AcpNativeForkRecovery.ts'
 import { AccountPlanControl } from './ui/AccountPlanControl.ts'
-import { createComposerReview } from './data/stores/composer-review.ts'
+import { createComposerReview, createComposerSnapshot } from './data/stores/composer-review.ts'
 import { MountedAcpAgentControl, isNativePermissionSeat } from './ui/AcpAgentControl.ts'
 import {
   AcpExternalSubagentComposer,
@@ -83,7 +83,7 @@ import { AcpSection } from './ui/AcpSection.ts'
 import { AcpPermissionQuestion, createAcpPermissionQuestionStore } from './ui/acp-permission-question.ts'
 import { isAcpPermissionQuestion } from './ui/permission-question-carrier.ts'
 import { nativeRequestAttribute, revealChildRequest } from './ui/reveal-child-request.ts'
-import { actionableChildRequest } from './ui/team-approval-actions.ts'
+import { actionableChildRequest, teamRequestSource } from './ui/team-approval-actions.ts'
 import type { AcpSectionWire, AcpTranslate } from './ui/AcpSection.ts'
 import { ACP_SETTINGS_NS } from './data/logic.ts'
 import type { AcpSettings } from './data/logic.ts'
@@ -91,7 +91,7 @@ import { AcpAuditVisibilityGate, createAcpAuditView } from './ui/AcpAuditHeaderA
 import { AcpAuditViewVisibility } from './ui/audit-view-visibility.ts'
 import { createAcpJsonStringWrapping, type AcpJsonStringWrapping } from './ui/json-tree.ts'
 import { en, zh } from './ui/locales.ts'
-import type { AcpRemoteLike } from './data/acp-remote.ts'
+import type { AcpRemoteLike, AcpRecoveryView } from './data/acp-remote.ts'
 import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { IWorkspaces } from '@deepseek-ai/dsh-api-workspace-controller/client'
@@ -117,6 +117,7 @@ export const inject = [
   'layout',
   'sidebarRight',
   'configForms',
+  'remote.models',
   'remote.settings',
   'remote.session',
   'remote.workspace',
@@ -307,7 +308,15 @@ async function registerUi(ctx: ClientContext): Promise<void> {
         store: createAcpPanelStore,
         inject: (actions: AcpPanelStoreActions) => {
           panelController.attach(actions)
-          return { panel: panelWire }
+          return {
+            panel: panelWire,
+            hooks: {
+              projectDirectoryFlow: {
+                getSnapshot: () => ctx.slots.entries('workspace.picker.directoryFlow').length > 0,
+                subscribe: (changed: () => void) => ctx.slots.subscribe('workspace.picker.directoryFlow', changed),
+              },
+            },
+          }
         },
       },
       AcpSection,
@@ -388,11 +397,58 @@ async function registerUi(ctx: ClientContext): Promise<void> {
       AcpActivityNode,
     ),
   )
-  const transitionModelLabels = {
-    loadModelCatalog: async () => {
-      const result = await ctx.remote.session.modelCatalog()
-      return result.ok ? result.value : null
+  // Display labels and composer defaults share the Host's deployment catalog. Actions re-read it at dispatch.
+  const fetchCatalog = async () => {
+    const result = await ctx.remote.models.catalog()
+    return result.ok ? result.value : null
+  }
+  let displayCatalog: ReturnType<typeof fetchCatalog> | undefined
+  const displayListeners = new Set<() => void>()
+  const loadModelCatalog = () => {
+    if (displayCatalog) return displayCatalog
+    const reading = fetchCatalog().then(
+      (catalog) => {
+        if (displayCatalog !== reading) return null
+        if (!catalog) displayCatalog = undefined
+        return catalog
+      },
+      () => {
+        if (displayCatalog === reading) displayCatalog = undefined
+        return null
+      },
+    )
+    displayCatalog = reading
+    return reading
+  }
+  const getDefaultSelection = async () => (await loadModelCatalog())?.default
+  const composerDefault = {
+    getDefaultProvider: async () => (await getDefaultSelection())?.provider,
+    watchDefaultProvider: (changed: () => void) => {
+      displayListeners.add(changed)
+      return () => {
+        displayListeners.delete(changed)
+      }
     },
+  }
+  const invalidateCatalog = () => {
+    displayCatalog = undefined
+    for (const changed of displayListeners) changed()
+  }
+  ctx.effect(() => {
+    const disposers = [
+      ctx.remote.$on('settings/document-updated', invalidateCatalog),
+      ctx.remote.$on('llm/adapters-updated', invalidateCatalog),
+      ctx.remote.$on('llm/models-updated', invalidateCatalog),
+      ctx.remote.$on('credentials/record-updated', invalidateCatalog),
+      ctx.remote.$on('credentials/reference-updated', invalidateCatalog),
+      ctx.on('connection/reset', invalidateCatalog),
+    ]
+    return () => {
+      for (const dispose of disposers) dispose()
+    }
+  }, 'dsh-acp: displayed model catalog')
+  const transitionModelLabels = {
+    loadModelCatalog,
     profileName: (provider: string) => {
       const profiles = settingsScope.getSnapshot().value?.agents
       const id = Object.keys(profiles ?? {}).find((candidate) => `acp-${candidate}` === provider)
@@ -607,7 +663,10 @@ async function registerUi(ctx: ClientContext): Promise<void> {
           id: 'acp-team-approvals',
           order: 95,
           locale: 'acpActivity',
-          inject: () => actions,
+          inject: (sessionId) => ({
+            ...actions,
+            requests: teamRequestSource(sessionId, sessions.list, approvalCtx.uiSession.pendingInteractions),
+          }),
         },
         AcpTeamApprovals,
       ),
@@ -713,71 +772,11 @@ async function registerUi(ctx: ClientContext): Promise<void> {
       AcpOutcomeToast,
     ),
   )
-  ctx.slots.inject('conversation.input.dock', () =>
-    ctx.slots.register(
-      {
-        name: 'conversation.input.dock',
-        id: 'dsh-acp-recovery',
-        order: 90,
-        locale: 'acpActivity',
-        inject: () => ({
-          remote: acpRemote,
-          sessionAccessSource,
-          streamFactory: ctx.remote,
-          hooks: { routeOwnership: managedRoutes.store },
-          createNewSession: openIndependentSession,
-        }),
-      },
-      AcpRecoveryDock,
-    ),
-  )
-  // One default-model lookup per catalog generation, shared by all mounted composers.
-  type Selection = { provider: string; model: string }
-  let defaultRead: Promise<Selection | undefined> | undefined
-  const defaultListeners = new Set<() => void>()
-  const getDefaultSelection = (): Promise<Selection | undefined> => {
-    if (defaultRead) return defaultRead
-    const current: Promise<Selection | undefined> = ctx.remote.session.modelCatalog().then(
-      (result) => {
-        if (defaultRead !== current) return undefined
-        if (result.ok) return result.value.default
-        defaultRead = undefined
-      },
-      () => {
-        if (defaultRead === current) defaultRead = undefined
-        return undefined
-      },
-    )
-    defaultRead = current
-    return current
-  }
-  const composerDefault = {
-    getDefaultProvider: async () => (await getDefaultSelection())?.provider,
-    watchDefaultProvider: (changed: () => void) => {
-      defaultListeners.add(changed)
-      return () => {
-        defaultListeners.delete(changed)
-      }
-    },
-  }
-  const invalidateDefault = () => {
-    defaultRead = undefined
-    for (const changed of defaultListeners) changed()
-  }
-  ctx.effect(() => {
-    const stop = [
-      ctx.remote.$on('settings/document-updated', invalidateDefault),
-      ctx.remote.$on('llm/adapters-updated', invalidateDefault),
-      ctx.remote.$on('llm/models-updated', invalidateDefault),
-      ctx.remote.$on('credentials/record-updated', invalidateDefault),
-      ctx.remote.$on('credentials/reference-updated', invalidateDefault),
-      ctx.on('connection/reset', invalidateDefault),
-    ]
-    return () => {
-      for (const dispose of stop) dispose()
-    }
-  }, 'dsh-acp: composer default model')
-  const composerState = () => ({ planOpen: createSnapshotStore(false), review: createComposerReview() })
+  const composerState = () => ({
+    planOpen: createSnapshotStore(false),
+    review: createComposerReview(),
+    delivery: createComposerSnapshot<AcpRecoveryView>(),
+  })
   const composerStates = new WeakMap<object, ReturnType<typeof composerState>>()
   const forComposer = (sessionId: SessionId) => {
     const binding = sessions.binding(sessionId)
@@ -789,6 +788,36 @@ async function registerUi(ctx: ClientContext): Promise<void> {
     }
     return state
   }
+  ctx.slots.inject('conversation.chat.user-actions', () =>
+    ctx.slots.register(
+      {
+        name: 'conversation.chat.user-actions',
+        id: 'dsh-acp-delivery-status',
+        locale: 'acpActivity',
+        inject: (sessionId) => ({ hooks: { delivery: forComposer(sessionId).delivery.store } }),
+      },
+      DeliveryStatusAction,
+    ),
+  )
+  ctx.slots.inject('conversation.input.dock', () =>
+    ctx.slots.register(
+      {
+        name: 'conversation.input.dock',
+        id: 'dsh-acp-recovery',
+        order: 90,
+        locale: 'acpActivity',
+        inject: (sessionId) => ({
+          publishDelivery: forComposer(sessionId).delivery.publish,
+          remote: acpRemote,
+          sessionAccessSource,
+          streamFactory: ctx.remote,
+          hooks: { routeOwnership: managedRoutes.store },
+          createNewSession: openIndependentSession,
+        }),
+      },
+      AcpRecoveryDock,
+    ),
+  )
   ctx.slots.inject('conversation.input.right', () =>
     ctx.slots.register(
       {

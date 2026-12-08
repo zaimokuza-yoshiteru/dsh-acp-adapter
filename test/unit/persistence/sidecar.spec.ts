@@ -2692,10 +2692,11 @@ describe('hardening: seq reuse, batch drain fallback, activity_journal migration
       expect(
         inspection
           .prepare(
-            "SELECT name, tbl_name FROM sqlite_master WHERE type = 'index' AND name IN ('activity_session_id_revision_desc', 'activity_session_anchor_id_revision_desc') ORDER BY name",
+            "SELECT name, tbl_name FROM sqlite_master WHERE type = 'index' AND name IN ('activity_session_id_revision_desc', 'activity_session_anchor_id_revision_desc', 'activity_projected_subagents') ORDER BY name",
           )
           .all(),
       ).toEqual([
+        { name: 'activity_projected_subagents', tbl_name: 'activity_journal' },
         { name: 'activity_session_anchor_id_revision_desc', tbl_name: 'activity_journal' },
         { name: 'activity_session_id_revision_desc', tbl_name: 'activity_journal' },
       ])
@@ -2809,10 +2810,11 @@ describe('hardening: seq reuse, batch drain fallback, activity_journal migration
       expect(
         inspection
           .prepare(
-            "SELECT name, tbl_name FROM sqlite_master WHERE type = 'index' AND name IN ('activity_session_id_revision_desc', 'activity_session_anchor_id_revision_desc') ORDER BY name",
+            "SELECT name, tbl_name FROM sqlite_master WHERE type = 'index' AND name IN ('activity_session_id_revision_desc', 'activity_session_anchor_id_revision_desc', 'activity_projected_subagents') ORDER BY name",
           )
           .all(),
       ).toEqual([
+        { name: 'activity_projected_subagents', tbl_name: 'activity_journal' },
         { name: 'activity_session_anchor_id_revision_desc', tbl_name: 'activity_journal' },
         { name: 'activity_session_id_revision_desc', tbl_name: 'activity_journal' },
       ])
@@ -2833,10 +2835,11 @@ describe('hardening: seq reuse, batch drain fallback, activity_journal migration
       expect(
         inspection
           .prepare(
-            "SELECT name, tbl_name FROM sqlite_master WHERE type = 'index' AND name IN ('activity_session_id_revision_desc', 'activity_session_anchor_id_revision_desc') ORDER BY name",
+            "SELECT name, tbl_name FROM sqlite_master WHERE type = 'index' AND name IN ('activity_session_id_revision_desc', 'activity_session_anchor_id_revision_desc', 'activity_projected_subagents') ORDER BY name",
           )
           .all(),
       ).toEqual([
+        { name: 'activity_projected_subagents', tbl_name: 'activity_journal' },
         { name: 'activity_session_anchor_id_revision_desc', tbl_name: 'activity_journal' },
         { name: 'activity_session_id_revision_desc', tbl_name: 'activity_journal' },
       ])

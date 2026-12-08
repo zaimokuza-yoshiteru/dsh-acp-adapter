@@ -1,5 +1,7 @@
 /** Pure, prompt-scoped reducer for ACP tool_call patches. */
 
+import type { AcpProgramCalls } from '../../contract/program-calls.ts'
+
 export type AcpToolCallStatus = 'pending' | 'running' | 'completed' | 'failed' | 'cancelled'
 export type AcpToolCallPatchStatus = AcpToolCallStatus | 'in_progress'
 
@@ -10,6 +12,7 @@ export interface AcpToolCallPatch {
   readonly kind?: string | null
   readonly rawInput?: unknown
   readonly rawOutput?: unknown
+  readonly hostProgramCalls?: AcpProgramCalls | null
   readonly locations?: readonly unknown[] | null
   readonly content?: readonly unknown[] | null
   readonly status?: AcpToolCallPatchStatus | null

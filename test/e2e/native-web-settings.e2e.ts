@@ -108,6 +108,12 @@ it('keeps native Search/Fetch settings and Flash labels independent of the loade
       required(page)
         .locator('[data-plugin-item-detail="web-search"]')
         .getByRole('button', { name: 'Save', exact: true })
+    const saveProviders = async (searchProvider: string | undefined, fetchProvider: string) => {
+      await save().click()
+      // Native settings can remount providers before the Save button returns from its Saving state.
+      await save().and(required(page).locator('button:disabled')).waitFor()
+      expect(providerSelection()).toEqual({ searchProvider, fetchProvider })
+    }
     const choose = async (menu: Locator, label: string) => {
       await menu.click()
       await required(page).getByRole('menuitem', { name: label, exact: true }).click()
@@ -126,9 +132,7 @@ it('keeps native Search/Fetch settings and Flash labels independent of the loade
 
     await choose(search(), 'DeepSeek Search API')
     expect(await count().inputValue()).toBe('10')
-    await save().click()
-    await expect.poll(providerSelection).toEqual({ searchProvider: 'deepseek-search-api', fetchProvider: 'http' })
-    await expect.poll(() => save().isDisabled()).toBe(true)
+    await saveProviders('deepseek-search-api', 'http')
     await count().fill('51')
     await detail
       .getByText('Enter an integer from 1 to 50, or leave blank to use the default.', { exact: true })
@@ -143,9 +147,7 @@ it('keeps native Search/Fetch settings and Flash labels independent of the loade
     expect(await detail.getByLabel('Maximum searches per request', { exact: true }).inputValue()).toBe('5')
     expect(await endpoint().inputValue()).toBe('')
     await endpoint().fill(MESSAGES_ENDPOINT)
-    await save().click()
-    await expect.poll(providerSelection).toEqual({ searchProvider: 'deepseek-official', fetchProvider: 'http' })
-    await expect.poll(() => save().isDisabled()).toBe(true)
+    await saveProviders('deepseek-official', 'http')
     expect(settingsDocument()).toContain(`baseURL: ${MESSAGES_ENDPOINT}`)
 
     await choose(search(), 'DeepSeek Search API')
@@ -163,11 +165,7 @@ it('keeps native Search/Fetch settings and Flash labels independent of the loade
     await count().fill('20')
     await choose(fetch(), 'DeepSeek Fetch API')
     await choose(detail.locator('#plugin-config-web-fetch-billing'), 'DeepSeek API key')
-    await save().click()
-    await expect
-      .poll(providerSelection)
-      .toEqual({ searchProvider: 'deepseek-search-api', fetchProvider: 'deepseek-fetch-api' })
-    await expect.poll(() => save().isDisabled()).toBe(true)
+    await saveProviders('deepseek-search-api', 'deepseek-fetch-api')
     expect(settingsDocument()).toContain('searchProvider: deepseek-search-api')
     expect(settingsDocument()).toContain('fetchProvider: deepseek-fetch-api')
     expect(settingsDocument()).toContain('fetchBilling: api-key')
@@ -182,20 +180,14 @@ it('keeps native Search/Fetch settings and Flash labels independent of the loade
     await page.screenshot({ path: join(evidence, 'native-search-fetch-settings.png'), animations: 'disabled' })
 
     await choose(fetch(), 'Direct fetch')
-    await save().click()
-    await expect.poll(providerSelection).toEqual({ searchProvider: 'deepseek-search-api', fetchProvider: 'http' })
-    await expect.poll(() => save().isDisabled()).toBe(true)
+    await saveProviders('deepseek-search-api', 'http')
     expect(await count().inputValue()).toBe('20')
     await choose(search(), 'DeepSeek server-side search')
     expect(await endpoint().inputValue()).toBe(MESSAGES_ENDPOINT)
     expect(await detail.getByLabel('Maximum searches per request', { exact: true }).inputValue()).toBe('5')
-    await save().click()
-    await expect.poll(providerSelection).toEqual({ searchProvider: 'deepseek-official', fetchProvider: 'http' })
-    await expect.poll(() => save().isDisabled()).toBe(true)
+    await saveProviders('deepseek-official', 'http')
     await choose(search(), 'Automatic')
-    await save().click()
-    await expect.poll(providerSelection).toEqual({ searchProvider: undefined, fetchProvider: 'http' })
-    await expect.poll(() => save().isDisabled()).toBe(true)
+    await saveProviders(undefined, 'http')
     expect(settingsDocument()).not.toContain('searchProvider:')
     await detail.getByRole('button', { name: 'Back to plugins', exact: true }).click()
     const acp = await openAcpPluginDetail(page)

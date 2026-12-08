@@ -1,3 +1,4 @@
+import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { withSessionFacts } from '../../support/session-facts.ts'
 import { describe, expect, it } from 'vitest'
 import { tmpdir } from 'node:os'
@@ -5,7 +6,8 @@ import { sharedTestSubprocess } from '../../fixtures/subprocess-seam-testing.ts'
 import { BlockAssembler, createUserMessage, markAgentLoopRequest } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, UserMessage } from '@deepseek-ai/dsh-llm'
 import { Context } from '@deepseek-ai/cordis'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
@@ -461,6 +463,7 @@ describe('AcpProfileAdapter generation and dispatch boundaries', () => {
     async (mode) => {
       const ctx = new Context()
       await ctx.plugin(SessionStore)
+      await ctx.plugin(MemorySessionDataService)
       await ctx.plugin(SessionProjectionRegistry)
       await ctx.plugin(SystemPrompt, {})
       await ctx.plugin(ToolRuntime)
@@ -470,7 +473,7 @@ describe('AcpProfileAdapter generation and dispatch boundaries', () => {
       } else ctx.tools.setRoot(new NativeToolRegistry())
       await ctx.plugin(AcpSessionFacts)
       try {
-        const native = ctx.sessions.create(SessionId('native-before-acp'), { meta: { cwd: '/workspace' } })
+        const native = await createLiveSession(ctx, { id: SessionId('native-before-acp'), meta: { cwd: '/workspace' } })
         ctx.provide('workingDirectory', { get: () => '/workspace' } as never)
         const appendContext = (kind: string, text: string) => {
           const message = createUserMessage({
