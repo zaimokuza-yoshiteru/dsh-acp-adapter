@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { devinPeerMessageOf } from '../../../scripts/devin-live-messages.ts'
+import { DevinLiveTeamRelays, devinPeerMessageOf } from '../../../scripts/devin-live-messages.ts'
 
 describe('Devin native peer-message evidence', () => {
   it('reads target-side Agent relay identity and authored content without a send result or mailbox record', () => {
@@ -84,5 +84,71 @@ describe('Devin native peer-message evidence', () => {
   it('does not turn a successful send tool result into native receipt evidence', () => {
     expect(devinPeerMessageOf({ sent: true })).toBeUndefined()
     expect(devinPeerMessageOf({ messageId: 'old-tool-result', status: 'accepted' })).toBeUndefined()
+  })
+})
+
+describe('Devin Teams assignment and report accounting', () => {
+  const setup = () => {
+    const relays = new DevinLiveTeamRelays()
+    for (const team of [0, 1]) relays.register('member-' + team, 'lead-' + team, 'Task ' + team, 'Marker ' + team)
+    return relays
+  }
+  const native = (id: string, sender: string, body: string, guidance?: string) => ({
+    id,
+    source: { kind: 'agent-message', form: 'relay', senderSessionId: sender },
+    content: [
+      { type: 'text', text: 'Agent ' + (sender.startsWith('lead') ? 'lead' : 'checker') + ' sent a message: ' },
+      { type: 'text', text: body },
+      ...(guidance === undefined ? [] : [{ type: 'text', text: guidance }]),
+    ],
+  })
+  const stages = ['queued', 'claimed', 'accepted'] as const
+  const observe = (
+    relays: DevinLiveTeamRelays,
+    stage: (typeof stages)[number],
+    target: string,
+    message: ReturnType<typeof native>,
+  ) => relays.observe(stage, target, message, devinPeerMessageOf(message)!)
+
+  it('counts two member reports separately from both same-tree startup task relays seen in the macOS live trace', () => {
+    const relays = setup()
+    const recorded = []
+    for (const team of [0, 1]) {
+      const lead = 'lead-' + team
+      const member = 'member-' + team
+      const task = native('task-' + team, lead, 'Task ' + team, 'Your final answer is delivered automatically…')
+      const report = native('report-' + team, member, 'Marker ' + team)
+      for (const stage of stages) recorded.push(observe(relays, stage, member, task))
+      for (const stage of stages) recorded.push(observe(relays, stage, lead, report))
+      expect(relays.complete(member)).toBe(true)
+    }
+    expect(recorded.filter((kind) => kind === 'assignment')).toHaveLength(6)
+    expect(recorded.filter((kind) => kind === 'report')).toHaveLength(6)
+    expect(relays.unexpected).toBe(0)
+  })
+
+  it.each([
+    ['cross-team startup', 'member-1', native('x', 'lead-0', 'Task 1')],
+    ['cross-team report', 'lead-1', native('x', 'member-0', 'Marker 1')],
+    ['extra authored text in task block', 'member-0', native('x', 'lead-0', 'Task 0 and extra work')],
+    ['another member tool message', 'lead-0', native('x', 'member-0', 'Extra report')],
+  ] as const)('rejects %s', (_reason, target, message) => {
+    const relays = setup()
+    expect(observe(relays, 'queued', target, message)).toBe('unexpected')
+    expect(relays.unexpected).toBe(1)
+  })
+
+  it('rejects a second ID, repeated stage, and reused ID for a different Team', () => {
+    const relays = setup()
+    const task = native('task', 'lead-0', 'Task 0')
+    expect(observe(relays, 'queued', 'member-0', task)).toBe('assignment')
+    expect(observe(relays, 'claimed', 'member-0', { ...task, id: 'changed' })).toBe('unexpected')
+    expect(observe(relays, 'queued', 'member-0', task)).toBe('unexpected')
+    expect(observe(relays, 'queued', 'member-1', native('task', 'lead-1', 'Task 1'))).toBe('unexpected')
+    const report = native('report', 'member-0', 'Marker 0')
+    for (const stage of stages) expect(observe(relays, stage, 'lead-0', report)).toBe('report')
+    expect(observe(relays, 'queued', 'lead-0', { ...report, id: 'second-send' })).toBe('unexpected')
+    expect(relays.unexpected).toBe(4)
+    expect(relays.complete('member-0')).toBe(false)
   })
 })

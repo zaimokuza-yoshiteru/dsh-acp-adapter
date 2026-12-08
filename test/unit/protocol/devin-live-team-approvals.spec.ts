@@ -369,10 +369,13 @@ describe('headless Devin CI native permission questions', () => {
 })
 
 describe('Devin CI dispatch evidence', () => {
-  function pending() {
+  type Question = ReturnType<ReturnType<typeof fixture>['prepare']>
+  function pending(prepare?: (question: Question) => void) {
     const f = fixture(),
       { lead, spawn } = f.createTeam(0)
-    const { asked, bridge, card } = f.prepare(lead, 'subagent', spawn)
+    const question = f.prepare(lead, 'subagent', spawn)
+    prepare?.(question)
+    const { asked, bridge, card } = question
     f.audit(lead, bridge)
     f.audit(lead, asked)
     const decision = {
@@ -387,6 +390,45 @@ describe('Devin CI dispatch evidence', () => {
     }
     return { f, lead, card, decision, dispatch: () => f.dispatch(lead.id, 'subagent', spawn) }
   }
+
+  // A Devin request can carry only its permissionRule. The bridge verifies the MCP
+  // notification with the same call ID, then presents a bare local tool title.
+  function correlated({ bridge }: Question) {
+    Object.assign(bridge, {
+      identitySource: 'devin-meta',
+      structuredIdentityPresent: false,
+      titleMatchesCurrentTool: true,
+    })
+  }
+
+  it('answers the correlated Devin question once and admits only its recorded Allow decision', async () => {
+    const { f, lead, card, decision, dispatch } = pending(correlated)
+    expect(await f.ask(card)).toEqual(once(card))
+    f.audit(lead, decision)
+    expect(dispatch()).toBe('fixture-allow-once')
+    expect(dispatch).toThrow('OUT_OF_SCOPE')
+    expect(f.onAnswer).toHaveBeenCalledTimes(1)
+  })
+
+  it.each<[string, (question: Question) => void]>([
+    ['different bare audit title', ({ asked }) => Object.assign(asked.toolCall, { title: 'send_message' })],
+    ['title outside the current catalog', ({ bridge }) => Object.assign(bridge, { titleMatchesCurrentTool: false })],
+    ['another agent identity source', ({ bridge }) => Object.assign(bridge, { identitySource: 'qwen-meta' })],
+    ['different native call ID', ({ bridge }) => Object.assign(bridge, { toolCallId: 'unrelated-native-call' })],
+  ])('declines a correlated question and native dispatch with %s', async (_reason, change) => {
+    const prepare = (question: Question) => {
+      correlated(question)
+      change(question)
+    }
+    const cardAttempt = pending(prepare)
+    await expect(cardAttempt.f.ask(cardAttempt.card)).rejects.toThrow()
+    expect(cardAttempt.f.onAnswer).not.toHaveBeenCalled()
+    // Exercise the execution guard independently of the question handler's failed state.
+    const nativeAttempt = pending(prepare)
+    nativeAttempt.f.audit(nativeAttempt.lead, nativeAttempt.decision)
+    expect(nativeAttempt.dispatch).toThrow()
+    expect(nativeAttempt.f.onFailure).toHaveBeenCalledTimes(1)
+  })
 
   it.each([true, false])(
     'distinguishes a fixture answer from an original native answer (fixture=%s)',

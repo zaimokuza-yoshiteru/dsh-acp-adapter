@@ -25,7 +25,7 @@ import { installDevinLiveTeamApprovals } from './devin-live-team-approvals.ts'
 import { assertDevinSessionMcpIsolation } from './devin-live-mcp-config.ts'
 import { readLiveDevinCliVersion } from './devin-live-version.ts'
 import { DevinLiveTrace } from './devin-live-trace.ts'
-import { devinPeerMessageOf } from './devin-live-messages.ts'
+import { DevinLiveTeamRelays, devinPeerMessageOf } from './devin-live-messages.ts'
 import { collectDevinHistory, devinHistoryLocations, emitDevinHistory } from './devin-live-history.ts'
 import type { LiveDiagnosticTrace } from '../src/contract/live-diagnostic-trace.ts'
 import type {} from '../src/host/composition/live-diagnostics.ts'
@@ -116,6 +116,7 @@ interface RelayEvent {
   readonly text: string
 }
 const sentMessages: Array<{ id: string; senderId: string; target: string; text: string }> = []
+const teamRelays = new DevinLiveTeamRelays()
 const queuedRelays: RelayEvent[] = []
 const claimedRelays: Array<RelayEvent & { turn: number }> = []
 const received: Array<RelayEvent & { seq: number }> = []
@@ -216,7 +217,9 @@ const safeErrorCode = (error: unknown): string => {
       'LIVE_TEAM_RELAY_MISMATCH',
       'LIVE_HISTORY_CAPTURE_UNAVAILABLE',
     ])
-    return typeof message === 'string' && fixedMessages.has(message) ? message : 'unavailable'
+    if (typeof message !== 'string') return 'unavailable'
+    const label = code === 'ERR_ASSERTION' ? message.split('\n', 1)[0] : message
+    return label !== undefined && fixedMessages.has(label) ? label : 'unavailable'
   } catch {
     return 'unavailable'
   }
@@ -534,6 +537,7 @@ try {
   traceEvent('model/selected', { provider: 'acp-devin', model: safeModel(model.id) })
   currentStage = 'RUN_TEAMS'
   const teamMarkers = new Map<string, string>()
+  const teamPrompts = new Map<string, string>()
   teamApprovals = installDevinLiveTeamApprovals({
     ctx,
     sidecarPath: historySidecarPath,
@@ -561,7 +565,9 @@ try {
     roles.set(agent.id, `member-${rootRole.slice('lead-'.length)}`)
     phases.set(agent.id, 'initial')
     const marker = teamMarkers.get(root.id)
-    assert.ok(marker, 'The child must have a registered team marker')
+    const prompt = teamPrompts.get(root.id)
+    assert.ok(marker && prompt, 'The child must have a registered team task and marker')
+    teamRelays.register(agent.id, info.parentSessionId, prompt, marker)
     approvals.register({
       sessionId: agent.id,
       rootId: root.id,
@@ -752,19 +758,21 @@ try {
     const peer = event.type === 'user/message' ? devinPeerMessageOf(event.data) : undefined
     if (peer !== undefined) {
       // alpha.4 persists user/message when assembling the recipient's model request.
-      if (peer.kind === 'agent-message') {
+      const relayKind = teamRelays.observe('accepted', sessionId, event.data, peer)
+      if (relayKind === 'report') {
         acceptedMessageIds.add(peer.id)
+        receiptMessageIds.add(peer.id)
         received.push({ id: peer.id, senderId: peer.senderId, targetId: sessionId, text: peer.text, seq: event.seq })
-        bodyFingerprintsByMessageId.set(peer.id, trace.fingerprint('team-message-body', peer.text))
       }
-      receiptMessageIds.add(peer.id)
+      bodyFingerprintsByMessageId.set(peer.id, trace.fingerprint('team-message-body', peer.text))
       const senderRole = safeRole(peer.senderId)
       const targetRole = safeRole(sessionId)
       const exactExpectedMarker = expectedReplyMarkers.get(sessionId)?.has(peer.text) ?? false
-      if (targetRole !== 'unknown' && phases.get(sessionId) !== 'followup') phases.set(sessionId, 'mailbox')
+      if (relayKind === 'report' && phases.get(sessionId) !== 'followup') phases.set(sessionId, 'mailbox')
       const bodyFingerprint = bodyFingerprintsByMessageId.get(peer.id)
       traceEvent(peer.kind === 'agent-message' ? 'agent-message/accepted' : 'team-message/receipt', {
         ...eventFields,
+        relayKind,
         messageId: trace.id('team-message', peer.id),
         senderId: trace.id('dsh-session', peer.senderId),
         targetId: trace.id('dsh-session', _session.id),
@@ -840,9 +848,15 @@ try {
   ctx.on('agent/inbox/inserted', ({ agent, message }) => {
     const peer = devinPeerMessageOf(message)
     if (peer?.kind === 'agent-message') {
-      queuedMessageIds.add(peer.id)
-      queuedRelays.push({ id: peer.id, senderId: peer.senderId, targetId: agent.id, text: peer.text })
+      const relayKind = teamRelays.observe('queued', agent.id, message, peer)
+      if (relayKind === 'report') {
+        queuedMessageIds.add(peer.id)
+        queuedRelays.push({ id: peer.id, senderId: peer.senderId, targetId: agent.id, text: peer.text })
+      }
       traceEvent('team/message/queued', {
+        relayKind,
+        senderLabel: safeActorLabel(peer.senderId),
+        targetLabel: safeActorLabel(agent.id),
         messageId: trace.id('team-message', peer.id),
         senderId: trace.id('dsh-session', peer.senderId),
         targetId: trace.id('dsh-session', agent.id),
@@ -854,13 +868,22 @@ try {
     const followup = followupInputs.get(message.id)
     if (followup?.sessionId === agent.id) followup.turn = turn
     const peer = devinPeerMessageOf(message)
-    if (peer?.kind === 'agent-message') {
+    const relayKind = peer === undefined ? undefined : teamRelays.observe('claimed', agent.id, message, peer)
+    if (peer !== undefined && relayKind === 'report') {
       deliveredMessageIds.add(peer.id)
       claimedRelays.push({ id: peer.id, senderId: peer.senderId, targetId: agent.id, text: peer.text, turn })
     }
     const rawMessageId = peer?.id ?? (followup?.sessionId === agent.id ? message.id : undefined)
     const bodyFingerprint = peer === undefined ? undefined : trace.fingerprint('team-message-body', peer.text)
     traceEvent('agent/inbox/claimed', {
+      ...(peer === undefined
+        ? {}
+        : {
+            relayKind,
+            senderLabel: safeActorLabel(peer.senderId),
+            targetLabel: safeActorLabel(agent.id),
+            targetId: trace.id('dsh-session', agent.id),
+          }),
       actorId: trace.id('dsh-session', agent.id),
       sessionId: trace.id('dsh-session', agent.id),
       actorRole: safeRole(agent.id),
@@ -922,6 +945,7 @@ try {
     assertLiveBudget()
     const memberPrompt = `Call send_message exactly once with agent "lead" and message "${marker}". Then stop. Do not call any more tools, send any other messages, or do extra work.`
     teamMarkers.set(handle.agent.id, marker)
+    teamPrompts.set(handle.agent.id, memberPrompt)
     const spawnArguments = {
       name: 'checker',
       description: 'Report the exact marker to the Lead and stop.',
@@ -1021,7 +1045,8 @@ try {
       }, `lead ${index} explicit follow-up`)
     }),
   )
-  // A second observation of the same ID, a different sender, or an extra Team message also fails.
+  // Startup assignments and member reports must each follow their own native inbox ID.
+  assert.equal(teamRelays.unexpected, 0, 'LIVE_TEAM_RELAY_MISMATCH')
   for (const observations of [sentMessages, queuedRelays, claimedRelays, received]) {
     assert.equal(observations.length, leads.length, 'LIVE_TEAM_MESSAGE_COUNT_MISMATCH')
     assert.equal(new Set(observations.map((message) => message.id)).size, leads.length, 'LIVE_TEAM_MESSAGE_ID_REUSED')
@@ -1030,7 +1055,7 @@ try {
     const lead = handle.agent
     const member = requireDevinLiveMember(await ctx.subagents.listDescendants(lead.id), lead.id)
     assert.equal(member.id, membersByLead.get(lead.id))
-    assert.ok(relayFor(member.id, lead.id, marker), 'LIVE_TEAM_RELAY_MISMATCH')
+    assert.ok(teamRelays.complete(member.id) && relayFor(member.id, lead.id, marker), 'LIVE_TEAM_RELAY_MISMATCH')
     assert.ok(
       !received.some((message) => message.senderId === member.id && message.targetId !== lead.id),
       `Teammate ${index} must not message another Team`,
@@ -1193,6 +1218,8 @@ try {
       observedToolResults,
       historyCaptureComplete,
       budgetViolation: toolBudget.violation ?? 'none',
+      messageCountScope: 'member-reports',
+      unexpectedRelayEvents: teamRelays.unexpected,
       queuedMessages: queuedMessageIds.size,
       acceptedMessages: acceptedMessageIds.size,
       deliveredMessages: deliveredMessageIds.size,

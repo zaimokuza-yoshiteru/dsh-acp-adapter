@@ -233,12 +233,20 @@ export function installDevinLiveTeamApprovals(options: Options) {
 
   function choice(state: ReturnType<typeof readQuestion>, scope: Scope, tool: Tool, question?: AcpQuestionItem) {
     const { asked, bridge } = state
+    // The pinned CLI sends the qualified name on the tool notification and only its permission rule
+    // on the next message. The bridge correlates the call IDs before reporting devin-meta.
+    const correlatedDevinCall =
+      bridge.identitySource === 'devin-meta' &&
+      bridge.structuredIdentityPresent === false &&
+      bridge.titleMatchesCurrentTool === true &&
+      asked.toolCall.title === tool
     check(
       options.cliVersion === devinCiRelease.version &&
         matchesPinnedOptions(tool, asked.options) &&
         bridge.reason === 'approval-required' &&
         bridge.toolName === tool &&
         ((bridge.identitySource === 'devin-meta' && bridge.structuredIdentityPresent === true) ||
+          correlatedDevinCall ||
           matchesPinnedDevinManualRequest(options.cliVersion, asked, bridge)),
       'LIVE_TEAM_PERMISSION_DSH_IDENTITY_UNPROVEN',
     )

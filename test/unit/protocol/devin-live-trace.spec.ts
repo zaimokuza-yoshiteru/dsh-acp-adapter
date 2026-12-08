@@ -24,11 +24,20 @@ describe('Devin live diagnostic trace', () => {
       messageId: trace.id('team-message', 'private-native-id'),
       senderId: trace.id('dsh-session', 'private-sender'),
       nativeReceiptStatus: 'accepted',
+      relayKind: 'report',
+      senderLabel: 'member-1',
+      targetLabel: 'lead-1',
       uniqueAcceptedMessages: 1,
       rawContent: 'private body',
       modelProcessed: true,
     })
-    trace.finish('pass', { acceptedMessages: 1, queuedMessages: 0, deliveredMessages: 0 })
+    trace.finish('pass', {
+      acceptedMessages: 1,
+      queuedMessages: 0,
+      deliveredMessages: 0,
+      messageCountScope: 'member-reports',
+      unexpectedRelayEvents: 0,
+    })
     const text = readFileSync(trace.filePath, 'utf8')
     const rows = text
       .trim()
@@ -39,6 +48,9 @@ describe('Devin live diagnostic trace', () => {
     expect(accepted).toMatchObject({
       hostEvent: 'user/message',
       nativeReceiptStatus: 'accepted',
+      relayKind: 'report',
+      senderLabel: 'member-1',
+      targetLabel: 'lead-1',
       uniqueAcceptedMessages: 1,
     })
     expect(accepted).not.toHaveProperty('modelProcessed')
@@ -46,6 +58,8 @@ describe('Devin live diagnostic trace', () => {
       false,
     )
     expect(rows.find((row) => row.event === 'run/summary')).toMatchObject({
+      messageCountScope: 'member-reports',
+      unexpectedRelayEvents: 0,
       acceptedMessages: 1,
       queuedMessages: 0,
       deliveredMessages: 0,
