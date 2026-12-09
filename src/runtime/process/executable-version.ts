@@ -2,6 +2,7 @@ import { tmpdir } from 'node:os'
 import { addAbortListener } from 'node:events'
 import type { Readable } from 'node:stream'
 import { deadline } from '@deepseek-ai/dsh-timeout'
+import { windowsAgentCommand } from './windows-npm-launch.ts'
 import { stopSubprocess } from './cleanup.ts'
 import type { AcpSubprocessHandle, SubprocessSeam } from './subprocess.ts'
 
@@ -26,8 +27,9 @@ export async function queryExecutableVersion(
   using budget = deadline(lifetime, 3000, 'ACP_VERSION_TIMEOUT')
   let handle: AcpSubprocessHandle
   try {
+    const prefix = await windowsAgentCommand(command, searchEnv, seam, budget.signal)
     handle = seam.spawn({
-      argv: [command, '--version'],
+      argv: [...prefix, '--version'],
       env: searchEnv,
       cwd: tmpdir(),
       graceMs: 500,

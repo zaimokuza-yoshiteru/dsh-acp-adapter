@@ -42,12 +42,19 @@ input.on('line', async (line) => {
         name: fault === 'other-agent' ? 'replacement' : (process.env.MOCK_SWITCH_AGENT_NAME ?? 'switch-fixture'),
         version: '1',
       },
-      agentCapabilities: { loadSession: true, ...(splitImageSupport ? { promptCapabilities: { image: true } } : {}) },
+      agentCapabilities: {
+        loadSession: fault !== 'no-cold-restore',
+        ...(splitImageSupport ? { promptCapabilities: { image: true } } : {}),
+      },
     })
   const session: string = method === 'session/new' ? randomUUID() : params?.sessionId
   if (typeof session !== 'string' || !/^[a-f0-9-]+$/.test(session)) return fail('Unknown session')
   const log = (data: object) =>
     appendFileSync(join(directory, 'trace'), JSON.stringify({ method, session, pid: process.pid, ...data }) + '\n')
+  if (fault === 'no-cold-restore' && ['session/load', 'session/resume'].includes(method)) {
+    log({})
+    return fail('No cold restore')
+  }
   if (method === 'session/new') {
     const model = modelIds[0]!
     save(session, { model, history: [] })

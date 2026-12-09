@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { acpReplayPayloadOf } from '../src/domain/session/acp-replay-payload.ts'
 
 const script = fileURLToPath(import.meta.url)
 const repo = resolve(dirname(script), '..')
@@ -29,7 +30,7 @@ function json(file) {
   return JSON.parse(readFileSync(file, 'utf8'))
 }
 
-async function turn(ctx, id, text) {
+async function turn(ctx, id, text, preset = legacy, outcome = 'completed') {
   const signal = AbortSignal.timeout(45_000)
   const end = Promise.withResolvers()
   const off = ctx.on('session/event', (session, event) => {
@@ -50,15 +51,94 @@ async function turn(ctx, id, text) {
     )
     assert.equal(result.accepted, true)
     const reason = await end.promise
-    assert.equal(reason.kind, 'completed', JSON.stringify(reason))
+    assert.equal(reason.kind, outcome, JSON.stringify(reason))
     const agent = ctx.agents.get(id)
     await agent.whenIdle()
     await ctx.sessions.flush(agent.session)
-    assert.equal(ctx.agentPresets.presetForSession(agent.session), legacy)
+    assert.equal(ctx.agentPresets.presetForSession(agent.session), preset)
   } finally {
     signal.removeEventListener('abort', abort)
     off()
   }
+}
+
+// Run each phase in a fresh published Host process. History and receipts are created by
+// the installed plugin, never synthesized or edited in the test.
+async function windowsStatePhase(ctx, directory, phase) {
+  const source = join(directory, 'source.json')
+  const service = ctx.get('dshAcp')
+  const receipt = (sessionId) =>
+    acpReplayPayloadOf(
+      ctx.agents
+        .get(sessionId)
+        .session.snapshotEvents()
+        .findLast((event) => event.type === 'assistant/message'),
+    )
+  if (phase === 'seed-windows-state') {
+    const { workspace } = await ctx.workspaceController.create({ path: join(directory, 'workspace') })
+    await ctx.settings.replace('dsh-acp-adapter', {
+      agents: {
+        fixture: {
+          name: 'No cold restore',
+          command: process.execPath,
+          args: [join(repo, 'test/mock-agent/model-switch-agent.ts')],
+          env: { MOCK_SWITCH_DIRECTORY: directory },
+        },
+      },
+    })
+    await service.health({ agentId: 'fixture', recheck: true })
+    await ctx.agentDefaultModel.saveSelection({ provider: 'acp-fixture', model: 'a' })
+    const { sessionId } = await ctx.sessionController.create({
+      workspaceId: workspace.workspaceId,
+      agentPreset: 'standard',
+    })
+    await turn(ctx, sessionId, 'SWITCH_TEST_FIRST', 'standard')
+    const prompts = trace(directory).filter((row) => row.method === 'session/prompt')
+    assert.equal(prompts.length, 1)
+    const first = receipt(sessionId)
+    assert.equal(first?.agentSessionId, prompts[0].session)
+    writeFileSync(
+      source,
+      JSON.stringify({ sessionId, agentSession: prompts[0].session, oldLaunch: first.launchFingerprint }),
+    )
+  } else {
+    const { sessionId, agentSession, oldLaunch } = json(source)
+    const before = trace(directory).length
+    if (phase === 'resume-windows-state') {
+      await turn(ctx, sessionId, 'SWITCH_TEST_SECOND', 'standard')
+      const calls = trace(directory).slice(before)
+      const prompts = calls.filter((row) => row.method === 'session/prompt')
+      assert.equal(prompts.length, 1)
+      assert.notEqual(prompts[0].session, agentSession)
+      const second = receipt(sessionId)
+      assert.equal(second?.agentSessionId, prompts[0].session)
+      if (process.platform === 'win32') assert.notEqual(second.launchFingerprint, oldLaunch)
+      assert.deepEqual(prompts[0].history, [])
+      assert.deepEqual(prompts[0].markers, ['SWITCH_TEST_FIRST', 'SWITCH_TEST_FIRST', 'SWITCH_TEST_SECOND'])
+      assert.equal(
+        calls.some((row) => ['session/load', 'session/resume'].includes(row.method)),
+        false,
+      )
+      const activities = (await service.activitySnapshot(sessionId, { limit: 100 })).activities
+      assert(
+        activities.some(
+          (activity) => activity.activityId.includes('history-continuation') && activity.status === 'completed',
+        ),
+      )
+    } else {
+      await turn(ctx, sessionId, 'SWITCH_TEST_THIRD', 'standard', 'error')
+      const recovery = await service.recoverySnapshot(sessionId)
+      assert.equal(recovery.kind, 'reconciliation-required')
+      assert.equal(recovery.cause, 'profile-changed')
+      assert.equal(
+        trace(directory)
+          .slice(before)
+          .some((row) => ['session/load', 'session/resume', 'session/prompt'].includes(row.method)),
+        false,
+      )
+    }
+  }
+  console.log(JSON.stringify({ phase, platform: process.platform }))
 }
 
 async function worker(phase, directory, hostProject) {
@@ -74,6 +154,7 @@ async function worker(phase, directory, hostProject) {
     args: ['--no-open', '--port', '0'],
   })
   try {
+    if (phase.endsWith('-windows-state')) return await windowsStatePhase(ctx, directory, phase)
     const rows = (await ctx.agentPresets.remoteExportList()).presets
     const ids = rows.map((row) => row.id)
     for (const id of native) assert(rows.some((row) => row.id === id && !row.broken))
@@ -151,10 +232,16 @@ function trace(directory) {
     .map((line) => JSON.parse(line))
 }
 
-function verify(released, candidate, releasedProject) {
+function verify(released, candidate, releasedProject, windowsState) {
   const sha = (file) => createHash('sha256').update(readFileSync(file)).digest('hex')
-  assert.equal(sha(released), releaseSha, 'expected the published 0.2.3-alpha.3.2 tarball')
-  assert.notEqual(sha(candidate), releaseSha, 'candidate must differ from the published package')
+  if (windowsState) {
+    assert.equal(
+      createHash('sha512').update(readFileSync(released)).digest('base64'),
+      'gChG72iG+UisvrdN04dFXFBKY2Wy2QuUVABl8kdr5XHSMwAOahOvAZ/emfayfTtkzA1pd97I8VeewC7v4N+qlQ==',
+      'expected the published 0.2.3-alpha.4.2 tarball',
+    )
+  } else assert.equal(sha(released), releaseSha, 'expected the published 0.2.3-alpha.3.2 tarball')
+  assert.notEqual(sha(candidate), sha(released), 'candidate must differ from the previous package')
   const sandbox = mkdtempSync(join(tmpdir(), 'dsh-acp-preset-upgrade-'))
   try {
     const unpack = (file, name, hostProject) => {
@@ -175,12 +262,16 @@ function verify(released, candidate, releasedProject) {
     }
     const oldBundle = unpack(released, 'release', releasedProject)
     const newBundle = unpack(candidate, 'candidate', repo)
-    for (const [group, phases] of [
-      ['fresh', ['fresh']],
-      ['upgrade', ['seed-session', 'resume', 'explicit-off']],
-      ['default', ['seed-default', 'old-default']],
-      ['reselected', ['seed-native-history', 'native-history']],
-    ]) {
+    if (windowsState) assert.equal(json(join(oldBundle, 'package.json')).version, '0.2.3-alpha.4.2')
+    const groups = windowsState
+      ? [['state', ['seed-windows-state', 'resume-windows-state', 'move-windows-state']]]
+      : [
+          ['fresh', ['fresh']],
+          ['upgrade', ['seed-session', 'resume', 'explicit-off']],
+          ['default', ['seed-default', 'old-default']],
+          ['reselected', ['seed-native-history', 'native-history']],
+        ]
+    for (const [group, phases] of groups) {
       const directory = join(sandbox, group)
       const home = join(directory, 'home')
       const profile = join(home, 'profiles', 'web')
@@ -188,7 +279,8 @@ function verify(released, candidate, releasedProject) {
       const link = join(profile, 'node_modules', adapter)
       mkdirSync(dirname(link), { recursive: true })
       mkdirSync(workspace)
-      writeFileSync(join(directory, 'fault'), 'none')
+      if (windowsState) mkdirSync(join(directory, 'new-home'))
+      writeFileSync(join(directory, 'fault'), windowsState ? 'no-cold-restore' : 'none')
       for (const phase of phases) {
         const seeding = phase.startsWith('seed-')
         const bundle = seeding ? oldBundle : newBundle
@@ -211,9 +303,12 @@ function verify(released, candidate, releasedProject) {
         )
         const env = {
           PATH: process.env.PATH,
+          ...(process.platform === 'win32' && { TEMP: tmpdir(), TMP: tmpdir() }),
           DSH_HOME: home,
           HOME: directory,
-          USERPROFILE: directory,
+          USERPROFILE: phase === 'move-windows-state' ? join(directory, 'new-home') : directory,
+          ...(phase === 'move-windows-state' &&
+            process.platform !== 'win32' && { CODEX_HOME: join(directory, 'new-home') }),
           DSH_AGENTS_HOME: join(directory, 'agents-home'),
           DSH_TELEMETRY_DISABLED: '1',
           ...(process.platform === 'win32' && { SYSTEMROOT: process.env.SYSTEMROOT, ComSpec: process.env.ComSpec }),
@@ -234,7 +329,7 @@ function verify(released, candidate, releasedProject) {
         console.log(record)
       }
     }
-    console.log(JSON.stringify({ releasedSha256: releaseSha, candidateSha256: sha(candidate) }))
+    console.log(JSON.stringify({ releasedSha256: sha(released), candidateSha256: sha(candidate) }))
   } finally {
     rmSync(sandbox, { recursive: true, force: true })
   }
@@ -242,9 +337,11 @@ function verify(released, candidate, releasedProject) {
 
 if (process.argv[2] === '--worker') await worker(process.argv[3], process.argv[4], process.argv[5])
 else {
+  const windowsState = process.argv[2] === '--windows-state'
+  const args = process.argv.slice(windowsState ? 3 : 2)
   assert(
-    process.argv.length === 4 || process.argv.length === 5,
-    'usage: node scripts/verify-legacy-preset-upgrade.mjs RELEASED.tgz CANDIDATE.tgz [RELEASED_PROJECT]',
+    args.length === 2 || args.length === 3,
+    'usage: node scripts/verify-legacy-preset-upgrade.mjs [--windows-state] RELEASED.tgz CANDIDATE.tgz [RELEASED_PROJECT]',
   )
-  verify(resolve(process.argv[2]), resolve(process.argv[3]), resolve(process.argv[4] ?? repo))
+  verify(resolve(args[0]), resolve(args[1]), resolve(args[2] ?? repo), windowsState)
 }

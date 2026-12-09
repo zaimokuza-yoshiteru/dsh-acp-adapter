@@ -78,7 +78,7 @@ jobs:
           key: plugin-store-${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-pnpm10.7.0-${{ hashFiles('pnpm-lock.yaml') }}
       - name: Install exact published dependencies
         run: pnpm install --frozen-lockfile --store-dir "$RUNNER_TEMP/pnpm-store-plugin"
-      # npm pack runs prepack: typecheck, tests, build and bundle verification once.
+      # prepack runs the same clean build, type checks and tests as published-package CI.
       - name: Test and pack exact release artifact
         run: mkdir -p dist/npm && npm pack --pack-destination dist/npm
       - name: Verify expected artifact exists alone

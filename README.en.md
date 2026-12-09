@@ -8,10 +8,10 @@ Use ACP Agents in DSH with native sessions, tool approvals, and team collaborati
 
 Check your DSH version in **About**, then paste the matching package below into **Plugins → Add plugin** and enable it. A bare package name installs npm’s `latest`, which may be incompatible.
 
-**[DSH 0.2.3-alpha.4](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.4)** · [Plugin release](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.3-alpha.4.2)
+**[DSH 0.2.3-alpha.4](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.4)** · [Plugin release](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.3-alpha.4.3)
 
 ```text
-@zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.2
+@zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.3
 ```
 
 **[DSH 0.2.2-rc.5](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.2-rc.5)** · [macOS (Apple silicon)](https://download.deepseek.com/dsh-desk/bin/mac-arm64/deepseek-harness-0.2.2-rc.5-mac-arm64.dmg) · [Windows x64](https://download.deepseek.com/dsh-desk/bin/win-x64/deepseek-harness-0.2.2-rc.5-win-x64.exe) · [Plugin release](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.5.7)
@@ -28,13 +28,13 @@ These examples use Alpha.4. For RC.5, substitute the versions listed above.
 On **Desktop**, install the CLI from **Manage dsh command…** in the app menu. Quit the app, run the command in a new terminal, then reopen it.
 
 ```bash
-dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.2 --save-exact
+dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.3 --save-exact
 ```
 
 For **Web**, install pnpm and Node.js. Alpha.4 requires Node.js 24.22.3–24.x or ≥26.13.1. RC.5 requires ≥24.9.0.
 
 ```bash
-npx @deepseek-ai/dsh@0.2.3-alpha.4 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.2 --save-exact
+npx @deepseek-ai/dsh@0.2.3-alpha.4 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.3 --save-exact
 ```
 
 **Add plugin** also accepts a release’s `.tgz` asset URL or a tagged Git URL. Git installs build locally.
@@ -117,12 +117,12 @@ Applies to DSH `0.2.3-alpha.4`. Tool-based features require the current mode to 
 | Conversation-following titles                       | Separate model required              | Set both a native provider and a model in DSH’s title service to generate titles for ACP chats.                                                                                                                                                                                                                                                     |
 | Custom plugin indexes                               | Supported                            | Browse and install plugins in DSH’s Discover tab. In Creator mode the Agent can also query indexes with `plugin_market`.                                                                                                                                                                                                                            |
 | DSH badge skill                                     | Readable                             | Modes with the skill tool can load `dsh-badge`, its Markdown example and its bundled image.                                                                                                                                                                                                                                                         |
-| Computer use                                        | Partially verified                   | The macOS driver can read and capture a window. PTC exposes `cua` in `run_code`. Other modes use `cua_run_code`. Agent-driven application control and Windows remain unverified.                                                                                                                                                                    |
+| Computer use                                        | Partially verified                   | The macOS driver can read and capture a window. PTC exposes `cua` in `run_code`. Other modes use `cua_run_code`. The Windows CI user could not access Explorer. Windows window capture and agent-driven application control still need desktop verification.                                                                                        |
 | Standalone Computer Use MCP                         | Separate setup                       | Use the official stdio MCP profile and configure the server in each external client that needs it.                                                                                                                                                                                                                                                  |
 | LiveShare session sharing                           | ACP viewer interaction unverified    | DSH’s View mode accepts restricted input. ACP continuation, approvals, forks and access to the Agent’s own tools still need end-to-end verification through a sharing server.                                                                                                                                                                       |
 | Session timeline                                    | Task tree supported                  | Create tasks and update or view progress. Scheduled reports can mark ACP tool activity as inactive. Turn off scheduled reports to use the task tree on its own.                                                                                                                                                                                     |
 | Connectors and MCP settings                         | Host tools supported                 | Configure connectors in DSH. ACP can call enabled tools. Disabling a connector removes its tools on the next turn of the same session. Each service manages its own login and permissions.                                                                                                                                                          |
-| Read-only Office preview                            | Host-managed                         | Preview DOCX, XLSX and PPTX in the macOS sidebar and zoom DOCX files. If a PPTX stalls after restart, try opening it in a new window. Windows remains unverified.                                                                                                                                                                                   |
+| Read-only Office preview                            | Host-managed                         | Read-only DOCX, XLSX and PPTX previews are verified in the DSH Web sidebar on macOS and Windows. DOCX zoom is also verified on macOS. If a PPTX stalls after restart, open it in a new window.                                                                                                                                                      |
 | `/side` side chat                                   | Fork support required                | To continue in a side chat, use an Agent that supports forking. Start from the latest completed ACP reply while the parent chat is idle.                                                                                                                                                                                                            |
 | Session auto-resume                                 | Opt-in                               | When enabled, DSH can send a new continuation after a host restart. Subagent sessions are excluded. ACP keeps its delivery checks for previously interrupted operations.                                                                                                                                                                            |
 | Instant messaging                                   | Bot setup required                   | Configure the bot and permitted sources for Feishu/Lark or explicitly enable QQ. Matching chats share the default dispatcher. After a disconnect during a turn, it can resume the original Agent session with a new authorized message from the same chat and thread. The interrupted request is never resent. Platform replies require `im_reply`. |

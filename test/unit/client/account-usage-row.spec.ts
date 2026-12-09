@@ -46,19 +46,29 @@ it.each([
     t,
     language,
   )
+  const counts = accountUsageSummary(
+    {
+      ...empty,
+      provider: 'antigravity',
+      windows: [{ key: 'count-only', minutes: null, remainingPercent: null, remainingCount: 0, resetsAt: null }],
+    },
+    t,
+    language,
+  )
+  expect(counts.windows[0]).toMatchObject({ value: null, remaining: t('accountRemaining', { amount: '0' }) })
   expect(result.credits).toBe('0')
   expect(result.windows).toHaveLength(7)
   expect(result.windows[0]).toMatchObject({ label: t('accountSeatLimit'), value: 63 })
   expect(result.windows[1]).toMatchObject({
     label: t('accountHours', { hours: 5 }),
     value: 0,
-    remaining: t('accountRemaining', { percent: '0%' }),
+    remaining: t('accountRemaining', { amount: '0%' }),
     reset: null,
   })
   expect(result.windows[2]).toMatchObject({
     label: t('accountWeekly'),
     value: 50.5,
-    remaining: t('accountRemaining', { percent: '50.5%' }),
+    remaining: t('accountRemaining', { amount: '50.5%' }),
   })
   expect(result.windows[2]?.reset).toContain(language === 'zh' ? '重置' : 'Resets')
   expect(result.windows[3]?.label).toBe('gemini-weekly')

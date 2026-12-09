@@ -3,6 +3,8 @@ import { createServer } from 'node:http'
 import { join } from 'node:path'
 import type { AcpAgentConfig } from '../../contract/agent-config.ts'
 import type { SubprocessSeam } from '../../runtime/process/subprocess.ts'
+import { queryExecutableVersion } from '../../runtime/process/executable-version.ts'
+import { readAccountCli } from './cli.ts'
 import { readHookJson } from '../../runtime/process/agy-hook-wire.ts'
 import { agyFields, type AccountFields } from './fields.ts'
 
@@ -21,7 +23,7 @@ export const MACOS_ACCOUNT_SANDBOX = `(version 1)
  * socket directory so the raw payload (which includes email and session IDs) never hits disk.
  * No input is written to the terminal, including when the CLI asks for authentication.
  */
-export async function readAntigravityAccount(
+async function readStatusLine(
   seam: SubprocessSeam,
   profile: AcpAgentConfig,
   signal: AbortSignal,
@@ -68,13 +70,12 @@ export async function readAntigravityAccount(
       '/usr/bin/curl -q --silent --max-time 2 --noproxy "*" --unix-socket ' +
       socket +
       ' --data-binary @- http://localhost/'
-    const executable = await seam.resolveExecutable(profile.command, profile.env, signal)
     terminal = await seam.spawnTerminal({
       argv: [
         '/usr/bin/sandbox-exec',
         '-p',
         MACOS_ACCOUNT_SANDBOX,
-        executable,
+        profile.command,
         '--settings',
         JSON.stringify({ statusLine: { type: 'command', command } }),
       ],
@@ -104,5 +105,51 @@ export async function readAntigravityAccount(
       clearTimeout(planWait)
       await rm(root, { recursive: true, force: true })
     }
+  }
+}
+
+export async function readAntigravityAccount(
+  seam: SubprocessSeam,
+  profile: AcpAgentConfig,
+  signal: AbortSignal,
+  platform: string = process.platform,
+): Promise<AccountFields> {
+  // Both subprocesses must use the same configured CLI and login. Never pass a slash command as a prompt.
+  const command = await seam.resolveExecutable(profile.command, profile.env, signal)
+  const resolved = { ...profile, command }
+  const version = await queryExecutableVersion(seam, command, profile.env, signal)
+  signal.throwIfAborted()
+  const release = /^(\d+)\.(\d+)\.(\d+)$/.exec(version ?? '')
+  if (!release) throw new Error('Unknown Antigravity version')
+  const major = Number(release[1]),
+    minor = Number(release[2]),
+    patch = Number(release[3])
+  const hasUsage = major > 1 || (major === 1 && (minor > 5 || (minor === 5 && patch >= 22)))
+  const hasStatusLine = platform === 'darwin' && Boolean(seam.spawnTerminal)
+  if (!hasUsage) {
+    if (hasStatusLine) return await readStatusLine(seam, resolved, signal)
+    return { plan: null, credits: null, windows: [], reason: 'cli-upgrade' }
+  }
+
+  const usage = await readAccountCli(seam, resolved, 'antigravity', signal)
+  if (!hasStatusLine || usage.plan || !usage.windows.length) return usage
+  // The status line can additionally report the plan on macOS. A missing tier or terminal must
+  // leave the official quota response accessible, including when the terminal provider fails.
+  try {
+    const wait = AbortSignal.any([signal, AbortSignal.timeout(5_000)])
+    const status = await readStatusLine(seam, resolved, wait)
+    // A user can switch accounts between the two commands. Only display a tier together with
+    // the quota from its own terminal, and only when that snapshot covers every reported bucket.
+    if (
+      status.plan &&
+      usage.windows.every(
+        (bucket) => bucket.remainingPercent !== null && status.windows.some((window) => window.key === bucket.key),
+      )
+    )
+      return status
+    return usage
+  } catch {
+    signal.throwIfAborted()
+    return usage
   }
 }

@@ -8,10 +8,10 @@
 
 在 DSH「关于」查看版本，然后到 **插件 → 添加插件** 粘贴对应的完整包名并启用。只填包名会安装 npm 的 `latest`，可能与宿主不兼容。
 
-**[DSH 0.2.3-alpha.4](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.4)** · [插件发行说明](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.3-alpha.4.2)
+**[DSH 0.2.3-alpha.4](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.4)** · [插件发行说明](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.3-alpha.4.3)
 
 ```text
-@zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.2
+@zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.3
 ```
 
 **[DSH 0.2.2-rc.5](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.2-rc.5)** · [macOS（Apple 芯片）](https://download.deepseek.com/dsh-desk/bin/mac-arm64/deepseek-harness-0.2.2-rc.5-mac-arm64.dmg) · [Windows x64](https://download.deepseek.com/dsh-desk/bin/win-x64/deepseek-harness-0.2.2-rc.5-win-x64.exe) · [插件发行说明](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.5.7)
@@ -28,13 +28,13 @@
 在**桌面端**，从应用菜单的「管理 dsh 命令…」安装 CLI。退出应用，在新终端运行命令，再打开应用。
 
 ```bash
-dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.2 --save-exact
+dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.3 --save-exact
 ```
 
 **Web 端**需要 pnpm 和 Node.js。Alpha.4 需要 Node.js 24.22.3–24.x 或 ≥26.13.1，RC.5 需要 ≥24.9.0。
 
 ```bash
-npx @deepseek-ai/dsh@0.2.3-alpha.4 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.2 --save-exact
+npx @deepseek-ai/dsh@0.2.3-alpha.4 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.3 --save-exact
 ```
 
 「添加插件」也接受发行版的 `.tgz` 附件地址或指定标签的 Git 地址。从 Git 安装会在本地构建。
@@ -117,12 +117,12 @@ CodeBuddy 和 OpenCode 可以在原会话中切换各自的模型。切换 Agent
 | 随对话更新标题                                 | 需指定模型           | 在 DSH 标题服务中同时指定可用的原生提供方和模型，即可为 ACP 会话生成标题。                                                                                                                             |
 | 自定义插件索引                                 | 支持                 | 在 DSH「发现」页浏览和安装插件。创造模式的 Agent 也可通过 `plugin_market` 查询索引。                                                                                                                   |
 | DSH 徽章技能                                   | 支持读取             | 有技能工具的模式可读取 `dsh-badge`、官方 Markdown 示例和随包图片。                                                                                                                                     |
-| 电脑操作                                       | 部分验证             | macOS 驱动可读取窗口并截图。PTC 使用 `run_code` 的 `cua`，其他模式使用 `cua_run_code`。ACP 操作应用和 Windows 仍待验证。                                                                               |
+| 电脑操作                                       | 部分验证             | macOS 驱动可读取窗口并截图。PTC 使用 `run_code` 的 `cua`，其他模式使用 `cua_run_code`。Windows CI 的普通用户无权访问 Explorer，窗口截图待实机验证。ACP 自主操作应用也待验证。                          |
 | 独立 Computer Use MCP                          | 需单独配置           | 使用官方 stdio MCP 配置接入外部客户端。安装适配器后，仍需在所用客户端配置此服务。                                                                                                                      |
 | LiveShare 会话分享                             | ACP 访客操作待验证   | DSH 的「查看」档可接受受限输入。跨分享服务的 ACP 访客续聊、审批、分叉和 Agent 自带工具的权限仍待验证。                                                                                                 |
 | 会话时间线                                     | 任务树可用           | 可创建任务、更新和查看进度。定时报告可能把 ACP 工具活动记为「无活动」。可关闭「生成定时报告」，继续使用任务树。                                                                                        |
 | 连接器与 MCP 设置                              | 支持宿主工具         | 在 DSH 中配置。启用后可供 ACP 调用。停用后同一会话下一轮会移除该工具。第三方服务的登录和权限各自配置。                                                                                                 |
-| Office 只读预览                                | 宿主管理             | macOS 侧栏可预览 DOCX、XLSX 和 PPTX，也可缩放 DOCX。重启后若 PPTX 停在渲染中，可在新窗口打开。Windows 待验证。                                                                                         |
+| Office 只读预览                                | 宿主管理             | macOS 和 Windows 上的 DSH Web 侧栏已验证 DOCX、XLSX、PPTX 只读预览。macOS 还可缩放 DOCX。重启后若 PPTX 停在渲染中，可在新窗口打开。                                                                    |
 | `/side` 侧聊                                   | 需支持分叉           | 要在侧聊继续对话，Agent 须支持会话分叉。从空闲父会话最近一条已完成的 ACP 回复开启侧聊。                                                                                                                |
 | 会话续跑                                       | 需启用               | 启用后，宿主可在重启后为中断的普通会话发送一条新的继续消息。子代理由父会话管理。先前 ACP 操作的执行结果仍按原有记录核对。                                                                              |
 | IM 即时通讯                                    | 需配置机器人         | 飞书/Lark 或显式启用的 QQ 需配置机器人及来源权限。匹配的聊天默认共用分派会话。默认分派器在运行中断线后，可用同一聊天和线程的新授权消息接回原 Agent 会话。旧请求不会重发。向平台回发需允许 `im_reply`。 |

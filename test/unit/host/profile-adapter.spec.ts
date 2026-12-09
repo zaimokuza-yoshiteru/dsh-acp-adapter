@@ -113,7 +113,7 @@ describe('AcpProfileAdapter generation and dispatch boundaries', () => {
     expect(spawned).toBe(false)
   })
   it.each(['delivery', 'task'] as const)('checks the %s workspace before acquiring an ACP transport', async (part) => {
-    const identity = profileLaunchIdentityHash('test', profile())
+    const identity = profileLaunchIdentityHash('test', profile(), process.env, false)
     const launchScope = { workspaceId: 'original', cwd: '/workspace' }
     const source =
       part === 'delivery'
@@ -159,7 +159,7 @@ describe('AcpProfileAdapter generation and dispatch boundaries', () => {
         kind: 'acp-handoff',
         operationId: 'transfer',
         part: 'delivery',
-        launchIdentity: profileLaunchIdentityHash('test', profile()),
+        launchIdentity: profileLaunchIdentityHash('test', profile(), process.env, false),
         launchScope,
       },
       content: [{ type: 'text', text: 'reviewed draft' }],

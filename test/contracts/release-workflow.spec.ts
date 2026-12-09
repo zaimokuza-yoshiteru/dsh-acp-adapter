@@ -116,9 +116,7 @@ describe('npm release contract', () => {
 
   it('runs validation through prepack once and gates the same tarball before publishing', () => {
     const workflow = readFileSync(new URL('.github/workflows/publish.yml', root), 'utf8')
-    expect(pkg.scripts.prepack).toBe('node scripts/prepack.mjs')
-    const prepack = readFileSync(new URL('scripts/prepack.mjs', root), 'utf8')
-    expect(prepack).toContain("['typecheck', 'test', 'build']")
+    expect(pkg.scripts.prepack).toBe('pnpm run ci:published')
     expect(workflow).toContain('npm pack --pack-destination dist/npm')
     expect(workflow).not.toMatch(/--ignore-scripts|pnpm (?:typecheck|test|build)/)
     expect(workflow).toContain('node scripts/install-gate.ts --tgz "dist/npm/${{ steps.release.outputs.tarball }}"')

@@ -7,6 +7,25 @@ const links = (config: Partial<AcpAgentConfig>, model?: string) =>
   accountUsageLinks('custom', { ...buddy, ...config }, model)
 
 describe('manual account usage guides', () => {
+  it('recognizes the Windows Antigravity executable in the browser and on its local Host', () => {
+    const config = { ...buddy, args: ['acp', '--stdio'] }
+    for (const command of [
+      'agy.exe',
+      'C:\\Program Files\\谷歌\\AGY.EXE',
+      '\\\\host\\tools\\agy.exe',
+      '//host/tools/agy.exe',
+    ]) {
+      expect(accountUsageProvider('custom', { ...config, command })).toBe('antigravity')
+      expect(accountUsageProvider('custom', { ...config, command }, 'win32')).toBe('antigravity')
+    }
+    for (const command of ['agy.cmd', '.\\agy.exe', 'C:agy.exe', 'proxy-agy.exe'])
+      expect(accountUsageProvider('custom', { ...config, command }, 'win32')).toBeUndefined()
+    expect(accountUsageProvider('custom', { ...config, command: '/opt/agy.exe' }, 'linux')).toBeUndefined()
+    expect(
+      accountUsageProvider('custom', { ...config, command: 'agy.exe', args: ['acp', '--login'] }, 'win32'),
+    ).toBeUndefined()
+  })
+
   it('offers both CodeBuddy sites when login region is unknown, even with a localized CLI', () => {
     expect(links({ env: { LANG: 'zh_CN.UTF-8' } }).map((link) => link.site)).toEqual(['cn', 'intl'])
     expect(
@@ -32,6 +51,20 @@ describe('manual account usage guides', () => {
       { CODEBUDDY_BASE_URL: 'https://www.codebuddy.ai@example.test/' },
     ]
     for (const env of deployments) expect(links({ env })).toEqual([])
+  })
+
+  it('offers only CodeBuddy guides valid on both case-sensitive and Windows Hosts', () => {
+    const sites = (env: Record<string, string>) => links({ env }).map((link) => link.site)
+    expect(sites({ codebuddy_internet_environment: 'internal' })).toEqual(['cn'])
+    expect(sites({ CodeBuddy_Base_Url: 'https://www.codebuddy.ai/v1' })).toEqual(['intl'])
+    expect(sites({ codebuddy_internet_environment: 'ioa' })).toEqual([])
+    expect(sites({ codebuddy_base_url: 'https://private.example' })).toEqual([])
+    expect(
+      sites({ CODEBUDDY_BASE_URL: 'https://www.codebuddy.cn', codebuddy_base_url: 'https://www.codebuddy.ai' }),
+    ).toEqual([])
+    expect(
+      sites({ codebuddy_base_url: 'https://private.example', CODEBUDDY_BASE_URL: 'https://www.codebuddy.cn' }),
+    ).toEqual(['cn'])
   })
 
   it('only links OpenCode billing for a concrete OpenCode provider model', () => {

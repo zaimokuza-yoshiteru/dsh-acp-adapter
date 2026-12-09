@@ -18,20 +18,23 @@ export type { AcpReviewHistoryEntry, AcpReviewHistoryResponse } from './review-h
 export type { AcpCreatedAgentSession } from './created-agent-session.ts'
 export type { AcpHandoffCommand, AcpHandoffTarget, AcpHandoffView } from './handoff.ts'
 
-export interface AcpAccountWindow {
+export type AcpAccountWindow = {
   readonly scope?: 'seat'
   readonly key: string
   /** Public metered quota name, when Codex reports a named or additional bucket. */
   readonly bucketName?: string | null
   readonly minutes: number | null
-  readonly remainingPercent: number
   /** Unix milliseconds. */
   readonly resetsAt: number | null
-}
+} & (
+  | { readonly remainingPercent: number; readonly remainingCount?: never }
+  | { readonly remainingPercent: null; readonly remainingCount: number }
+)
 
 export interface AcpAccountUsageView {
   readonly status: 'ready' | 'available' | 'unavailable' | 'unsupported' | 'signin-required'
   readonly provider: AcpAccountProvider | null
+  readonly reason?: 'local-only' | 'cli-upgrade' | 'ineligible' | 'api-key'
   readonly checkedAt: number | null
   readonly plan: string | null
   /** A decimal balance in provider units, or the explicit access reported in place of a balance. */

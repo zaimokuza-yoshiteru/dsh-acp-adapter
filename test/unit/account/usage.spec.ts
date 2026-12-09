@@ -4,7 +4,7 @@ import { request } from 'node:http'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { AcpAgentConfig } from '../../../src/contract/agent-config.ts'
 import { accountUsageProvider } from '../../../src/contract/account-usage.ts'
-import { codexFields, devinPlan } from '../../../src/remote/account/fields.ts'
+import { agyUsageFields, codexFields, devinPlan } from '../../../src/remote/account/fields.ts'
 import { MACOS_ACCOUNT_SANDBOX } from '../../../src/remote/account/antigravity.ts'
 import { AccountUsageService } from '../../../src/remote/account/service.ts'
 import type {
@@ -38,11 +38,27 @@ function pipes(output = new PassThrough(), stdin = new PassThrough()) {
   }
 }
 
-function agyReader() {
+function cliOutput(stdout: string, stderr = '', exitCode = 0) {
+  const handle = pipes()
+  handle.stdout.end(stdout)
+  handle.stderr.end(stderr)
+  return { ...handle, done: Promise.resolve({ exitCode, signal: null }) }
+}
+
+function agyReader(headlessBuckets?: object[]) {
   let started = Promise.withResolvers<AcpAccountTerminalSpec>()
   const terminal = { output: new PassThrough(), done: new Promise<never>(() => {}), terminate: vi.fn(async () => {}) }
   const reader = service(new Map([['agy', agy]]), {
     resolveExecutable: async (cmd) => cmd,
+    spawn: ({ argv }) =>
+      argv[1] === '--version'
+        ? cliOutput(headlessBuckets ? '1.5.25' : '1.5.21')
+        : cliOutput(
+            JSON.stringify({
+              status: 'SUCCESS',
+              command: { name: 'usage', data: { groups: [{ buckets: headlessBuckets }] } },
+            }),
+          ),
     spawnTerminal: async (spec) => {
       started.resolve(spec)
       return terminal
@@ -106,17 +122,125 @@ describe('Agent account reads', () => {
       () => new Map([['custom', devin]]),
     )
     expect((await remote.read('custom', true)).status).toBe('unsupported')
-    const spawnTerminal = vi.fn()
-    for (const platform of ['win32', 'linux', 'darwin']) {
-      const terminal = platform === 'darwin' ? {} : { spawnTerminal }
-      const profile = { ...agy, command: 'agy' }
-      expect(await service(new Map([['custom', profile]]), terminal, platform).read('custom', true)).toMatchObject({
-        status: 'unsupported',
-        provider: 'antigravity',
-        checkedAt: null,
-      })
+  })
+
+  it.each(['win32', 'linux', 'darwin'])('reads headless Antigravity quota on demand on %s', async (platform) => {
+    const command = platform === 'win32' ? 'C:\\Program Files\\Agy\\agy.exe' : '/opt/bin/agy'
+    const profile = { ...agy, command: 'agy', env: { GEMINI_HOME: 'user-profile' } }
+    const body = {
+      status: 'SUCCESS',
+      response: 'account identity must stay private',
+      command: {
+        name: 'usage',
+        data: {
+          groups: [
+            {
+              buckets: [
+                { id: 'gemini-5h', window: '5h', remaining_fraction: 0, reset_time: '1970-01-01T00:00:00Z' },
+                { id: '3p-weekly', window: 'weekly', remaining_fraction: 0.65, reset_time: '2026-12-09T00:00:00Z' },
+                { id: 'count-only', remaining_amount: 12 },
+                { id: 'empty' },
+                { id: 'invalid', remaining_amount: -3 },
+                { id: 'gemini-5h', remaining_fraction: 1 },
+              ],
+            },
+          ],
+        },
+      },
     }
-    expect(spawnTerminal).not.toHaveBeenCalled()
+    const spawn = vi
+      .fn()
+      .mockImplementationOnce(() => cliOutput('1.5.25\r\n'))
+      .mockImplementationOnce(() => cliOutput(JSON.stringify(body)))
+    const resolveExecutable = vi.fn(async () => command)
+    const reader = service(new Map([['custom', profile]]), { spawn, resolveExecutable }, platform)
+    expect(await reader.read('custom', false)).toMatchObject({ status: 'available', checkedAt: null })
+    expect(spawn).not.toHaveBeenCalled()
+    expect(await reader.read('custom', true)).toEqual({
+      provider: 'antigravity',
+      checkedAt: expect.any(Number),
+      status: 'ready',
+      plan: null,
+      credits: null,
+      windows: [
+        { key: 'gemini-5h', minutes: 300, remainingPercent: 0, resetsAt: null },
+        { key: '3p-weekly', minutes: 10080, remainingPercent: 65, resetsAt: Date.parse('2026-12-09T00:00:00Z') },
+        { key: 'count-only', minutes: null, remainingPercent: null, remainingCount: 12, resetsAt: null },
+      ],
+    })
+    expect(resolveExecutable).toHaveBeenCalledOnce()
+    expect(spawn.mock.calls.map(([spec]) => spec.argv)).toEqual([
+      [command, '--version'],
+      [command, 'usage', '--json'],
+    ])
+    expect(spawn.mock.calls.map(([spec]) => spec.env)).toEqual([profile.env, profile.env])
+  })
+
+  it.each([
+    ['1.5.21', '', 'unavailable', 'cli-upgrade', 1],
+    ['unrecognized version', '', 'unavailable', undefined, 1],
+    ['1.5.25', 'Error: Please sign in to view account usage.', 'signin-required', undefined, 2],
+    [
+      '1.5.25',
+      'Eligibility check failed: Your current account is not eligible for Antigravity, because it is not currently available in your location.',
+      'unavailable',
+      'ineligible',
+      2,
+    ],
+    [
+      '1.5.25',
+      "error: usage is not available with a Gemini API key; see https://aistudio.google.com/usage for the key's usage",
+      'unavailable',
+      'api-key',
+      2,
+    ],
+    ['1.5.25', 'unexpected network error', 'unavailable', undefined, 2],
+  ] as const)(
+    'reports an Antigravity read failure without launching a prompt (%s, %s)',
+    async (version, message, status, reason, calls) => {
+      const spawn = vi
+        .fn()
+        .mockImplementationOnce(() => cliOutput(version))
+        .mockImplementationOnce(() => cliOutput('', message + '\nprivate@example.test', 1))
+      const reader = service(
+        new Map([['id', { ...agy, command: 'agy' }]]),
+        { spawn, resolveExecutable: async () => 'agy.exe' },
+        'win32',
+      )
+      const result = await reader.read('id', true)
+      expect(result).toMatchObject({ status, windows: [], plan: null })
+      expect(result.reason).toBe(reason)
+      expect(JSON.stringify(result)).not.toContain('private@')
+      expect(spawn).toHaveBeenCalledTimes(calls)
+    },
+  )
+
+  it('rejects unrecognized responses and displays only an explicitly reported tier', () => {
+    expect(() => agyUsageFields({ status: 'ERROR', command: { name: 'usage', data: { groups: [] } } })).toThrow()
+    expect(() => agyUsageFields({ status: 'SUCCESS', response: '100% remaining' })).toThrow()
+    expect(
+      agyUsageFields({ status: 'SUCCESS', command: { name: 'usage', data: { plan_tier: 'Pro', groups: [] } } }).plan,
+    ).toBe('Pro')
+  })
+
+  it('cancels a pending agy usage query when the profile is removed', async () => {
+    const current = new Map([['id', { ...agy, command: 'agy' }]])
+    const p = pipes()
+    const started = Promise.withResolvers<void>()
+    const spawn = vi
+      .fn()
+      .mockImplementationOnce(() => cliOutput('1.5.25'))
+      .mockImplementationOnce(() => {
+        started.resolve()
+        return p
+      })
+    const reader = service(current, { spawn, resolveExecutable: async () => 'agy.exe' }, 'win32')
+    const pending = reader.read('id', true)
+    await started.promise
+    current.clear()
+    expect((await reader.read('id', false)).status).toBe('unsupported')
+    expect((await pending).status).toBe('unsupported')
+    expect(p.waitForExit).toHaveBeenCalled()
   })
 
   it('opens only read-only Codex RPCs on the configured wrapper, returning no account identifiers', async () => {
@@ -294,6 +418,17 @@ describe('Agent account reads', () => {
     await reader.close()
     expect((await reading).status).toBe('unsupported')
     expect(p.waitForExit).toHaveBeenCalled()
+  })
+
+  it.skipIf(process.platform === 'win32')('keeps a macOS tier and its quota from the same login snapshot', async () => {
+    const headless = [{ id: 'gemini-5h', remaining_fraction: 0.22 }]
+    const { open } = agyReader(headless)
+    const first = await open()
+    await first.report({ plan_tier: 'Pro', quota: { 'gemini-5h': { remaining_fraction: 0.33 } } })
+    expect(await first.reading).toMatchObject({ plan: 'Pro', windows: [{ remainingPercent: 33 }] })
+    const next = await open()
+    await next.report({ plan_tier: 'Business', quota: { '3p-weekly': { remaining_fraction: 0.7 } } })
+    expect(await next.reading).toMatchObject({ plan: null, windows: [{ key: 'gemini-5h', remainingPercent: 22 }] })
   })
 
   it.skipIf(process.platform === 'win32')(

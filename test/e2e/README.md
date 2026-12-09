@@ -31,10 +31,6 @@ alpha.4 会话恢复覆盖[真实 IM 分派器与本地模拟渠道](im-continua
 
 ```sh
 pnpm test:e2e test/e2e/fork-approval-contracts.e2e.ts
-# 仅用于封存旧包的缺陷对照；不作为修复验收
-DSH_E2E_FORK_APPROVAL_BASELINE=1 \
-DSH_E2E_ADAPTER_DIRECTORY=/absolute/path/to/archived-plugin \
-pnpm test:e2e test/e2e/fork-approval-contracts.e2e.ts
 ```
 
 `live-managed-approval.e2e.ts` 默认跳过，需要明确启用本机真实 Devin。两项测试均使用隔离 Host/workspace 和显式指定的 `DEVIN_TEST_MODEL`，不回退其他模型。子会话测试使用脚本化原生父模型和真实 `devin acp` 子会话，关闭 Teams，要求通过 DSH MCP write 写入临时 marker，核对真实请求、父页面一次允许、文件内容及子会话原生 `never`；父模型不参与真实推理。根会话测试核对原始授权选项全部出现在原生问题卡中，选择一次授权后精确返回其 option ID，并检查文件内容。子会话实际发出多范围授权时，在父页面原生问题卡选择一次授权，并核对展示选项数量与原始请求一致，不将取消或缩减选项记作通过。Devin 使用本机已有认证并消耗模型用量；可通过 `DSH_E2E_LIVE_DEVIN_ENV_KEYS` 传入逗号分隔的显式环境变量名。
@@ -44,14 +40,11 @@ DSH_E2E_LIVE_MANAGED_APPROVAL=1 DEVIN_TEST_MODEL="<已授权的精确模型 ID>"
 pnpm test:e2e test/e2e/live-managed-approval.e2e.ts
 ```
 
-上述专项证据写入 gitignored `.local/fork-approval-fix-20261021/`：协议对照分别使用 `before/` 与 `after/`，真实子会话使用 `live/<run-id>/`，真实根会话使用 `live-root/<run-id>/`。每次运行独立核验其结果；保留截图或文件不能代替请求、决定与实际副作用的断言。
+上述专项证据写入 gitignored `.local/fork-approval-fix-20261021/`：协议夹具使用 `after/`，真实子会话使用 `live/<run-id>/`，真实根会话使用 `live-root/<run-id>/`。每次运行独立核验其结果；保留截图或文件不能代替请求、决定与实际副作用的断言。
 
 `parent-permission-options.e2e.ts` 使用真实 Loader、浏览器和确定性 ACP 子进程，覆盖原生／ACP 父会话、完整七选项、刷新、父自身问题与两个子请求并发、取消后的迟到答复，以及嵌套受管子会话。宽屏截图与请求／副作用对照保存在 `.local/parent-approval-20261021/`；协议夹具不代表真实企业策略验收。
 
 ```sh
-pnpm test:e2e test/e2e/parent-permission-options.e2e.ts
-DSH_E2E_PARENT_APPROVAL_BASELINE=1 \
-DSH_E2E_ADAPTER_DIRECTORY=/absolute/path/to/archived-plugin \
 pnpm test:e2e test/e2e/parent-permission-options.e2e.ts
 ```
 
@@ -122,7 +115,25 @@ Antigravity 需要先把本次授权使用的目录模型 ID 赋给 `AGY_TEST_MO
 
 对 CodeBuddy 同时设置 `DSH_E2E_LIVE_CODEBUDDY_PRESELECT=1`，可验证旧 ACP 模式在首条消息前预选 Accept Edits，以及 Agent 在该会话中确认的选项。
 
-用 `DSH_E2E_LIVE_ACCOUNT_DETAILS=1 pnpm test:e2e test/e2e/live-account-details.e2e.ts` 检查插件详情。此用例复用本机 Codex、Devin 和 macOS 上 Antigravity 的登录，读取套餐与可用额度，不发送模型消息，也不保存账户页面截图。
+用 `DSH_E2E_LIVE_ACCOUNT_DETAILS=1 pnpm test:e2e test/e2e/live-account-details.e2e.ts` 检查插件详情。此用例需要本机已有 Codex、Devin 和 Antigravity 登录，读取套餐与可用额度。Antigravity 套餐名按 CLI 实际返回值断言。
+
+Windows 常规 CI 在独立目录安装目录快照指定的 Codex、Claude、CodeBuddy（WorkBuddy Code CLI）、Qwen 和 Copilot，通过发布版 DSH 的本地进程服务运行插件模型探测。日志区分安装、启动、会话建立和 Agent 要求登录。另检查 Codex 未登录状态；这些检查无需服务商密钥。
+
+如需核对 Devin 真实套餐，在 GitHub Actions 手动运行 `ci` 并选择 `devin_account`。独立的 Windows 作业复用 `devin-e2e` 环境的 `DEVIN_CLI_TOKEN`，在临时普通用户下比对原生 CLI 与插件读到的套餐。这个选项不发送模型请求。Codex 的 ChatGPT 订阅额度应在已登录的私有 Windows 环境中对照；OpenAI 对登录缓存有单独的 [CI 使用说明](https://developers.openai.com/codex/noninteractive/#use-chatgpt-managed-auth-in-cicd-advanced)。
+
+Windows CI 在临时普通账户下核对官方固定版 Antigravity CLI 的 SHA-256、版本和 `usage --help`。发布版 DSH 加载本次打包的插件后，测试在 Edge 点击该 CLI 的额度按钮，由插件执行一次 `usage --json`，并检查 Host 返回 `signin-required`、面板显示未登录提示。其余无凭证场景使用编译的 CLI 夹具，覆盖绝对路径、PATH 启动、百分比、剩余次数、重置时间、套餐名缺失、地区限制、超时和旧版提示。
+
+已有 Google 登录的 Windows 机器可单独运行下面的 PowerShell 命令。它在当前账号下直接执行一次官方 `agy usage --json`，再点击 DSH 面板，逐个比较额度窗口、剩余值、重置时间和已返回的套餐名。控制台只报告比较结果。使用同一版本的 Node、已安装的桌面 Edge 和至少 1.5.22 的 Antigravity CLI。
+
+```powershell
+pnpm install --frozen-lockfile
+pnpm build
+$tarball = (npm pack --ignore-scripts --json | ConvertFrom-Json).filename
+$env:DSH_E2E_BROWSER_CHANNEL = 'msedge'
+node scripts/check-agy-account.mjs --tgz $tarball --live (Get-Command agy.exe).Source
+```
+
+省略 `--live` 会编译并运行无需登录的本地夹具，Windows 需要可从 PATH 调用的 Clang，macOS/Linux 需要 `cc`。
 
 `test/e2e/long-conversation.e2e.ts` 默认的 12 轮是确定性 scripted ACP/Native composer 负载与渲染回归，不代表真实模型长会话。100 轮 opt-in 分支会在同一会话重新加载后验证分页、历史渲染与续聊持久化。它们都不能替代下面的真实 Agent/Teams 验证。
 

@@ -236,23 +236,70 @@ it('routes to manual approval before any model call on an unverified execution p
   }
 })
 
-it('keeps the native human card on Windows even with a saved opt-in, valid handshake, model and request', async () => {
-  const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!
-  const spawn = vi.fn(worker)
-  const scope = new ApprovalReviewScope('devin', spawn, vi.fn())
-  try {
-    Object.defineProperty(process, 'platform', { ...descriptor, value: 'win32' })
-    scope.configure(profile, 'swe-2-high')
-    await scope.handle(profile, context, 'en', new AbortController().signal, async (deps) => {
-      expect(deps).toEqual({ humanReviewOnly: 'review-unavailable' })
-      return cancel
-    })
-    expect(spawn).not.toHaveBeenCalled()
-  } finally {
-    Object.defineProperty(process, 'platform', descriptor)
-    await scope.close()
-  }
-})
+it.each(['devin', 'opencode'] as const)(
+  'keeps the original %s refusal on Windows after a saved reviewer opt-in',
+  async (source) => {
+    const original = Object.getOwnPropertyDescriptor(process, 'platform')!
+    const actor = reviewProfiles[source]
+    const spawn = vi.fn(worker)
+    const scope = new ApprovalReviewScope(actor.id, spawn, vi.fn())
+    const asked = vi.fn()
+    const owner = {}
+    try {
+      if (process.platform !== 'win32') Object.defineProperty(process, 'platform', { ...original, value: 'win32' })
+      scope.configure(actor.profile, actor.model)
+      const request = {
+        ...context,
+        agent: actor.peer,
+        verifiedActorCwd: process.cwd(),
+        toolCall: {
+          toolCallId: 'requested-read',
+          name: 'read',
+          kind: 'read' as const,
+          rawInput: { path: 'README.md' },
+        },
+      }
+      const reply = await scope.handle(
+        actor.profile,
+        request,
+        'en',
+        new AbortController().signal,
+        async (settings, signal) => {
+          expect(settings).toEqual({ humanReviewOnly: 'review-unavailable' })
+          return createAcpNativePermissionHandler({
+            ...settings,
+            ...(source === 'devin' ? { permissionProfile: 'devin' as const } : {}),
+            getAgent: () => owner,
+            permissionQuestions: {
+              ask: async ({ questions }) => {
+                const [question] = questions
+                expect(question!.options!.map((option) => option.label)).toEqual(['Allow once', 'Reject once'])
+                asked()
+                return { answers: [{ id: question!.id, selected: ['Reject once'] }] }
+              },
+            },
+          })(
+            {
+              sessionId: 'original',
+              toolCall: request.toolCall,
+              options: [
+                { optionId: 'agent-allow-once', kind: 'allow_once', name: 'Allow once' },
+                { optionId: 'agent-refuse-once', kind: 'reject_once', name: 'Reject once' },
+              ],
+            },
+            signal,
+          )
+        },
+      )
+      expect(asked).toHaveBeenCalledOnce()
+      expect(reply.outcome).toEqual({ outcome: 'selected', optionId: 'agent-refuse-once' })
+      expect(spawn).not.toHaveBeenCalled()
+    } finally {
+      Object.defineProperty(process, 'platform', original)
+      await scope.close()
+    }
+  },
+)
 
 it.skipIf(process.platform === 'win32').each(['model', 'disposition'])(
   'revokes an in-flight permission when its %s changes, and drains its audit on shutdown',

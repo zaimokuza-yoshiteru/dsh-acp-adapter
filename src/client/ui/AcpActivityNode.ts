@@ -1,5 +1,6 @@
 import type { PropsRenderFactories } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { PartialArguments } from '@deepseek-ai/dsh-util-values'
+import { windowsPathForComparison } from '../../contract/windows-path.ts'
 import { isAbsoluteWorkspacePath } from '@deepseek-ai/dsh-util-workspace-path'
 import { activityDiffsOf } from '../../contract/activity-diffs.ts'
 import { activityHostTerminalOutcome } from '../../contract/terminal-outcome.ts'
@@ -234,10 +235,12 @@ function operationFilePath(detail: Record<string, unknown>, target: unknown): st
   const location = detail.locations[0]
   if (!record(location) || typeof location.path !== 'string' || !isAbsoluteWorkspacePath(location.path))
     return undefined
-  const windows = /^[A-Za-z]:[/\\]/.test(location.path) || location.path.startsWith('\\\\')
-  const normalize = (path: string) => (windows ? path.replaceAll('\\', '/') : path)
-  const absolute = normalize(location.path)
-  const file = normalize(target)
+  const windows =
+    /^[A-Za-z]:[/\\]/.test(location.path) ||
+    location.path.startsWith('\\\\') ||
+    (location.path.startsWith('//') && target.startsWith('\\\\'))
+  const absolute = windows ? windowsPathForComparison(location.path) : location.path
+  const file = windows ? windowsPathForComparison(target) : target
   if (isAbsoluteWorkspacePath(target)) return absolute === file ? location.path : undefined
   const parts = file.split('/').filter((part) => part !== '.')
   if (parts.length === 0 || parts.some((part) => part === '' || part === '..' || /[*?\[\]]/.test(part)))

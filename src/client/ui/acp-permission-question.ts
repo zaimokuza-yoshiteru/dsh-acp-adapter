@@ -169,8 +169,14 @@ function PermissionQuestionSurface(props: Props) {
       'data-question-key': pending.key,
     },
     h(
-      'header',
-      { className: css.header },
+      'div',
+      {
+        className: css.header,
+        role: 'region',
+        'aria-label': props.t('acpQuestionScope'),
+        tabIndex: 0,
+        'data-question-scope': '',
+      },
       display.header === undefined
         ? null
         : h('h2', { className: css.source, 'data-question-source': '' }, display.header),

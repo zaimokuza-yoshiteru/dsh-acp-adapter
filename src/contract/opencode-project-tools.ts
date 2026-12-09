@@ -27,11 +27,12 @@ export function isOpenCodeProjectTool(value: unknown): value is OpenCodeProjectT
 export function supportsOpenCodeProjectTools(
   id: string,
   profile: Pick<AcpAgentConfig, 'command' | 'args' | 'runtime'>,
+  includeNpmShim = true,
 ): boolean {
   return (
     !retiredAgentReason(id, profile) &&
     effectiveRuntimeOf(id, profile) === undefined &&
     (!/[\\/]/u.test(profile.command) || isNativeFileWorkspace(profile.command)) &&
-    isLocalOpenCodeReviewProfile(profile)
+    isLocalOpenCodeReviewProfile(profile, includeNpmShim)
   )
 }

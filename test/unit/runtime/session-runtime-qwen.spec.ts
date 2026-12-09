@@ -1204,24 +1204,31 @@ describe('Qwen Code background tasks', () => {
   })
 
   it('cancels an adopted Qwen turn on host stop', async () => {
+    // Hold the peer before its natural end until the adopted turn receives session/cancel.
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-qwen-adopted-stop-'))
+    roots.push(root)
+    const stepFile = path.join(root, 'step')
+    fs.writeFileSync(stepFile, '0')
     const jobs = recordingJobs()
-    const runtime = createRuntime({ qwenTaskJobs: jobs.starter })
+    const runtime = createRuntime({ qwenTaskJobs: jobs.starter }, { FAKE_QWEN_BACKGROUND_STEP_FILE: stepFile })
     const mirrored = jobs.next()
     await runtime.prompt([{ type: 'text', text: 'background-ask' }], () => undefined)
     await (
       await mirrored
     ).outcome
     const controller = new AbortController()
+    const updates: AcpSessionNotification[] = []
     const adopting = runtime.prompt(
       [{ type: 'text', text: 'wake' }],
-      () => undefined,
+      (n) => updates.push(n),
       controller.signal,
       undefined,
       undefined,
       undefined,
       { adoptAgentTurn: true },
     )
-    setTimeout(() => controller.abort(), 10)
+    await expect.poll(() => texts(updates)).toContainEqual(expect.stringMatching(/^bg-answers:/))
+    controller.abort()
     expect((await adopting).stopReason).toBe('cancelled')
     // The runtime accepts a new user prompt afterwards.
     expect((await runtime.prompt([{ type: 'text', text: 'hello' }], () => undefined)).stopReason).toBe('end_turn')

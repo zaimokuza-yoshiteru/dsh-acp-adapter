@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      devin_account:
+        description: Compare the signed-in Devin plan on Windows using the existing test account (no model calls)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -60,10 +65,21 @@ jobs:
           set -euo pipefail
           devin_exe="$(node scripts/install-ci-devin.mjs "$RUNNER_TEMP")"
           node scripts/check-devin-mcp.ts "$devin_exe"
-      - name: Install, verify and pack as an ordinary Windows user
+      - name: Verify the package, official agy and quota UI as an ordinary Windows user
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/run-windows-user-ci.ps1
+      - name: Save the Windows fixture quota and official signed-out panels
+        if: runner.os == 'Windows' && !cancelled() && (success() || hashFiles('.local/windows-account-e2e/fixture-quota.png', '.local/windows-account-e2e/official-signedout.png') != '')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-quota-ui-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            .local/windows-account-e2e/fixture-quota.png
+            .local/windows-account-e2e/official-signedout.png
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
       - name: Pack verified artifact
         if: runner.os != 'Windows'
         id: artifact
@@ -72,6 +88,31 @@ jobs:
       - name: Published host install and boot
         if: runner.os != 'Windows'
         run: node scripts/install-gate.ts --tgz "${{ steps.artifact.outputs.tarball }}"
+
+  windows-devin-account:
+    name: Compare the native and adapter Devin plan (ordinary Windows user)
+    if: github.event_name == 'workflow_dispatch' && inputs.devin_account && github.repository == 'zaimokuza-yoshiteru/dsh-acp-adapter'
+    runs-on: windows-2022
+    timeout-minutes: 15
+    environment: devin-e2e
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+        with:
+          version: 10.7.0
+      - name: Install and build before loading the test login
+        run: pnpm install --frozen-lockfile --package-import-method=copy && pnpm build
+      - name: Read the native and adapter plans
+        shell: pwsh
+        env:
+          WINDSURF_API_KEY: ${{ secrets.DEVIN_CLI_TOKEN }}
+        run: ./scripts/run-windows-user-ci.ps1 -DevinAccount
 
   native-ui-shards:
     name: Native UI shard (${{ matrix.shard }}/3)

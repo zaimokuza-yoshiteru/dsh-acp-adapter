@@ -66,7 +66,7 @@ async function geometry(card: Locator) {
     const { x, y, width, height } = element.getBoundingClientRect()
     return {
       card: { x, y, width, height },
-      header: rect('header'),
+      header: rect('[data-question-scope]'),
       operation: rect('[data-question-operation]'),
       detail: rect('[data-question-detail] p'),
       body: rect('[data-question-scroll]'),
@@ -253,6 +253,7 @@ it('keeps ACP fixed choices usable across keyboard, themes, narrow windows, fail
       Array.from({ length: 20 }, (_, i) => `Choice ${i + 1}: ${'unbrokenlabel'.repeat(8)}`),
     )
     await start('Question long content control')
+    const scope = card.getByRole('region', { name: 'Authorization scope', exact: true })
     for (const width of [375, 320]) {
       await page.setViewportSize({ width, height: 640 })
       await assertFits(page, card)
@@ -266,13 +267,23 @@ it('keeps ACP fixed choices usable across keyboard, themes, narrow windows, fail
       expect(scrolled.header).toEqual(fixed.header)
       expect(scrolled.footer).toEqual(fixed.footer)
       expect(await body.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
-      expect(await card.locator('header').evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)
-      await card.locator('header').evaluate((el) => {
-        el.scrollTop = el.scrollHeight
-      })
+      expect(await scope.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)
       await radio(spec.options![19]!.label).click()
       await capture(`dark-${width}-long-content`)
     }
+    expect(await scope.getAttribute('tabindex')).toBe('0')
+    const details = card.getByRole('button', { name: 'Request details', exact: true })
+    await details.focus()
+    await page.keyboard.press('Shift+Tab')
+    expect(await scope.evaluate((el) => el === document.activeElement)).toBe(true)
+    expect(await scope.evaluate((el) => el.scrollTop)).toBe(0)
+    await page.keyboard.press('End')
+    await expect
+      .poll(() => scope.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+      .toBeLessThanOrEqual(1)
+    await capture('dark-320-authorization-scope-end')
+    await page.keyboard.press('Tab')
+    expect(await details.evaluate((el) => el === document.activeElement)).toBe(true)
     const longSettled = host.whenTurnSettled(30_000)
     await cancel().click()
     await longSettled

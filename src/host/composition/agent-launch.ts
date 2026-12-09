@@ -8,6 +8,7 @@ import type { AcpRuntimeLaunch } from '../../runtime/session/session-runtime.ts'
 import { prepareAgyPreToolUseLaunch } from '../../runtime/process/agy-pre-tool-use.ts'
 import { prepareOpenCodeProjectPermissions } from '../../runtime/process/opencode-project-permissions.ts'
 import { isAbsolute } from 'node:path'
+import { windowsAgentCommand } from '../../runtime/process/windows-npm-launch.ts'
 import { probeOpenCodeProjectPermissions } from './opencode-project-probe.ts'
 import type { SubprocessSeam } from '../../runtime/process/subprocess.ts'
 
@@ -49,7 +50,7 @@ export async function prepareAgentLaunch(
   runtime: AcpAgentId | undefined,
   config: AcpStubAgentConfig,
   hook?: Pick<Parameters<typeof prepareAgyPreToolUseLaunch>[0], 'cwd' | 'onPreToolUse' | 'resolveExecutable'>,
-  openCodeProject?: { directory: string; subprocess: SubprocessSeam; signal: AbortSignal },
+  host?: { projectDirectory?: string; subprocess: SubprocessSeam; signal: AbortSignal },
 ): Promise<AcpRuntimeLaunch> {
   let env = await acpLaunchEnvironment({ config })
   // Discovery can initialize this process before MCP tools become available;
@@ -62,9 +63,10 @@ export async function prepareAgentLaunch(
   // settings: NO_PROXY alone would suppress that external proxy configuration.
   if (runtime === 'antigravity' && hasExplicitProxyEnvironment(env))
     env = loopbackEnvironment(env, ['localhost', '127.0.0.1'])
+  const prefix = await windowsAgentCommand(config.command, env, host?.subprocess, host?.signal)
   const plan = buildAcpSpawnPlan({
     mode: 'danger-full-access',
-    argv: [config.command, ...config.args],
+    argv: [...prefix, ...config.args],
     env,
   })
   if (hook !== undefined) {
@@ -79,11 +81,11 @@ export async function prepareAgentLaunch(
     // and filesystem handlers still inherit the profile's original environment.
     return { argv: plan.argv, env: plan.env, spawnPlan: launch, close: launch.close }
   }
-  if (openCodeProject) {
-    const { directory, subprocess, signal } = openCodeProject
+  if (host?.projectDirectory && prefix.length === 1) {
+    const { projectDirectory: directory, subprocess, signal } = host
     // The plugin configuration is parsed before ACP initialize. Check this
     // executable even on a cold reconnect with no model-catalog snapshot.
-    const exe = await subprocess.resolveExecutable(config.command, plan.env, signal).catch(() => undefined)
+    const exe = await subprocess.resolveExecutable(prefix[0], plan.env, signal).catch(() => undefined)
     if (exe && isAbsolute(exe)) {
       // Probe only explicitly selected project grants; failed or unavailable checks keep native permissions.
       const proof = await probeOpenCodeProjectPermissions(subprocess, exe, signal, directory).catch(() => undefined)

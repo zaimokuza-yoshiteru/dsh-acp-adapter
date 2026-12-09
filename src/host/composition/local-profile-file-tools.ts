@@ -28,7 +28,7 @@ export function openCodeProjectToolSelection(
     !profile?.openCodeProjectTools?.length ||
     !processHost.ok ||
     !processHost.seam.localExecution ||
-    !supportsOpenCodeProjectTools(id, profile)
+    !supportsOpenCodeProjectTools(id, profile, process.platform === 'win32')
   )
     return []
   const target = localDirectory(cwd)
@@ -65,7 +65,7 @@ export function localProfileFileTools(
   const runtime = effectiveRuntimeOf(id, profile)
   const directCli =
     accountUsageProvider(id, profile, process.platform, process.env) !== undefined ||
-    (!runtime && isLocalOpenCodeReviewProfile(profile)) ||
+    (!runtime && isLocalOpenCodeReviewProfile(profile, process.platform === 'win32')) ||
     ((!runtime || runtime === 'claude') && binary === 'claude-agent-acp' && profile.args.length === 0) ||
     ((!runtime || runtime === 'codebuddy') &&
       ['codebuddy', 'codebuddy-code'].includes(binary) &&

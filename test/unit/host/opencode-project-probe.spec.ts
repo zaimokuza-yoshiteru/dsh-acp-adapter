@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -130,6 +130,17 @@ it.each([{ decision: 'allow' }, { receipt: 'unknown' }])(
     const f = await fixture(options)
     await expect(f.run()).resolves.toBeUndefined()
     await expect(stat(f.privateRoot())).rejects.toMatchObject({ code: 'ENOENT' })
+  },
+)
+it.runIf(process.platform === 'win32')(
+  'keeps native policy when a Windows managed OpenCode directory exists',
+  async () => {
+    const f = await fixture()
+    const programData = join(f.project, 'Managed Policy')
+    await mkdir(join(programData, 'opencode'), { recursive: true })
+    vi.stubEnv('ProgramData', programData)
+    await expect(f.run()).resolves.toBeUndefined()
+    expect(f.spawn).not.toHaveBeenCalled()
   },
 )
 it('skips the probe when the system temporary directory is inside the selected project', async () => {

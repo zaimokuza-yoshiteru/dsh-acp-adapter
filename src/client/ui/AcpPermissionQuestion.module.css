@@ -39,6 +39,11 @@
   padding: 16px var(--acp-question-inset) 8px;
 }
 
+.header:focus-visible {
+  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
+}
+
 .heading {
   margin: 0;
   color: var(--dsw-alias-label-primary);

@@ -390,6 +390,10 @@ describe('ACP presentation normalization into native tool blocks', () => {
     ['./src/file.ts', '/old/workspace/src/file.ts'],
     ['src\\file.ts', 'C:\\old\\workspace\\src\\file.ts'],
     ['src/file.ts', '\\\\server\\share\\src\\file.ts'],
+    ['c:/work/file.ts', 'C:\\work\\file.ts'],
+    ['C:\\work\\file.ts', 'c:/work/file.ts'],
+    ['//server/share/file.ts', '\\\\server\\share\\file.ts'],
+    ['\\\\server\\share\\file.ts', '//server/share/file.ts'],
   ])('records the operation-time location for %s without rewriting tool arguments', (file, location) => {
     const block = normalize({
       toolKind: 'read',
@@ -413,6 +417,9 @@ describe('ACP presentation normalization into native tool blocks', () => {
   })
 
   it.each([
+    { file: 'D:/old/file.ts', locations: [{ path: 'C:/old/file.ts' }] },
+    { file: 'c:/Old/file.ts', locations: [{ path: 'C:/old/file.ts' }] },
+    { file: '//other/share/file.ts', locations: [{ path: '\\\\server\\share\\file.ts' }] },
     { file: 'file.ts', locations: [{ path: '/old/file.ts' }, { path: '/other/file.ts' }] },
     { file: 'file.ts', locations: [{ path: '/old/other.ts' }] },
     { file: '/new/file.ts', locations: [{ path: '/old/file.ts' }] },

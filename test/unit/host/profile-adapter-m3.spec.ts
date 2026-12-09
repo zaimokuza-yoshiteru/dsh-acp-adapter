@@ -102,7 +102,7 @@ describe('M3a binding-first ACP provider', () => {
         kind: 'acp-handoff',
         operationId: 'handoff',
         part: 'delivery',
-        launchIdentity: profileLaunchIdentityHash('test', profile()),
+        launchIdentity: profileLaunchIdentityHash('test', profile(), process.env, false),
         launchScope: location,
       },
       content: [{ type: 'text', text: 'The user approved this handoff document.' }],
@@ -841,7 +841,7 @@ describe('M3a binding-first ACP provider', () => {
       const firstDispatchKey = acpCanonicalHash16({
         provider: 'acp-test',
         model: 'model-a',
-        generation: profileLaunchIdentityHash('test', profile()),
+        generation: profileLaunchIdentityHash('test', profile(), process.env, false),
         acceptedMessageIds: [String(firstMessage.id)],
       })
       expect((await sidecar.readDispatch('cancel-return' as never, firstDispatchKey))?.state).toBe('settled')
@@ -1165,7 +1165,7 @@ describe('M3a binding-first ACP provider', () => {
       const key = acpCanonicalHash16({
         provider: 'acp-test',
         model: 'model-a',
-        generation: profileLaunchIdentityHash('test', profile()),
+        generation: profileLaunchIdentityHash('test', profile(), process.env, false),
         acceptedMessageIds: [String(first.id)],
       })
       expect(interrupted?.disconnectedDispatchKey).toBe(result === 'unsupported' ? undefined : key)
@@ -1411,7 +1411,7 @@ describe('M3a binding-first ACP provider', () => {
         acpCanonicalHash16({
           provider: 'acp-test',
           model: 'model-a',
-          generation: profileLaunchIdentityHash('test', profile()),
+          generation: profileLaunchIdentityHash('test', profile(), process.env, false),
           acceptedMessageIds: [String(message.id)],
         })
       try {
@@ -1755,14 +1755,21 @@ describe('runtime failure and host disposal ownership', () => {
         await initial.close()
         const lookup = await sidecar.readLatestBinding('drift' as never)
         if (lookup?.status !== 'ok') throw new Error('missing binding')
-        expect(lookup.binding.launchFingerprint).toEqual(acpLaunchFingerprint({ profileId: 'test', config: profile() }))
+        expect(lookup.binding.launchFingerprint).toEqual(
+          acpLaunchFingerprint({ profileId: 'test', localExecution: false, config: profile() }),
+        )
         if (key === 'legacy') {
           // Old releases fingerprinted only explicit config.env, losing inherited HOME.
           await sidecar.append('drift' as never, {
             kind: 'binding',
             data: {
               ...lookup.binding,
-              launchFingerprint: acpLaunchFingerprint({ profileId: 'test', config: profile(), env: {} }),
+              launchFingerprint: acpLaunchFingerprint({
+                profileId: 'test',
+                localExecution: false,
+                config: profile(),
+                env: {},
+              }),
             },
           })
         } else vi.stubEnv(key, '/test/home-b')

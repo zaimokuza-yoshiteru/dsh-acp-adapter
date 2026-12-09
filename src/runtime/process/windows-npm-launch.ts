@@ -1,0 +1,147 @@
+import { open, readFile, realpath, stat } from 'node:fs/promises'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import type { SubprocessSeam } from './subprocess.ts'
+
+const npmHeader = '@ECHO off\nGOTO start\n:find_dp0\nSET dp0=%~dp0\nEXIT /b\n:start\nSETLOCAL\nCALL :find_dp0\n'
+const entry = 'bin/opencode.exe'
+
+// Official npm bin paths for the supported agents. CodeBuddy publishes three
+// names for the same CLI. Its separate low-memory launcher sets extra Node flags.
+const buddy = ['@tencent-ai/codebuddy-code', 'bin/codebuddy'] as const
+const nodeBins = new Map<string, readonly [string, string]>([
+  ['codex-acp', ['@agentclientprotocol/codex-acp', 'dist/index.js']],
+  ['claude-agent-acp', ['@agentclientprotocol/claude-agent-acp', 'dist/index.js']],
+  ['qwen', ['@qwen-code/qwen-code', 'cli-entry.js']],
+  ['copilot', ['@github/copilot', 'npm-loader.js']],
+  ['codebuddy', buddy],
+  ['codebuddy-code', buddy],
+  ['cbc', buddy],
+])
+
+function npmPaths(shim: string, name: string, bin: string) {
+  const directory = dirname(shim)
+  const localBin =
+    basename(directory).toLowerCase() === '.bin' && basename(dirname(directory)).toLowerCase() === 'node_modules'
+  const modules = localBin ? '..' : 'node_modules'
+  return {
+    root: resolve(directory, modules, name),
+    target: [modules, name, bin].join('/').replaceAll('/', '\\'),
+  }
+}
+
+async function readStart(path: string, length: number): Promise<string> {
+  const handle = await open(path, 'r')
+  try {
+    if (!(await handle.stat()).isFile()) return ''
+    const buffer = Buffer.alloc(length)
+    const { bytesRead } = await handle.read(buffer, 0, length, 0)
+    return buffer.toString('utf8', 0, bytesRead)
+  } finally {
+    await handle.close()
+  }
+}
+
+async function matchesShim(shim: string, body: string): Promise<boolean> {
+  // All allowed npm wrappers fit well below this bound, including their CRLFs.
+  const text = (await readStart(shim, 1025)).replaceAll('\r\n', '\n')
+  return text === npmHeader + body
+}
+
+/** DSH launches Windows processes without a shell. Follow only npm's direct native OpenCode shim. */
+export async function windowsOpenCodeExecutable(
+  command: string,
+  env: Record<string, string>,
+  seam?: SubprocessSeam,
+  signal?: AbortSignal,
+  platform: NodeJS.Platform = process.platform,
+): Promise<string> {
+  if (platform !== 'win32' || !seam?.localExecution || !/^opencode(?:\.cmd)?$/i.test(basename(command))) return command
+  if (command !== basename(command) && !isAbsolute(command)) return command
+  const shim = await seam.resolveExecutable(command, env, signal)
+  if (basename(shim).toLowerCase() !== 'opencode.cmd') return command
+  const { root: packageRoot, target } = npmPaths(shim, '@opencode/cli', entry)
+  const unsupported = () =>
+    new Error(
+      'Unsupported OpenCode npm launcher. Select the installed opencode.exe or reinstall @opencode/cli with npm.',
+    )
+  if (!(await matchesShim(shim, '"%dp0%\\' + target + '"   %*\n'))) throw unsupported()
+  const manifest = JSON.parse(await readFile(join(packageRoot, 'package.json'), { encoding: 'utf8', signal }))
+  // The packed manifest uses "./bin/…"; npm also exposes the normalized "bin/…" form.
+  const bin = manifest?.bin?.opencode
+  if (manifest?.name !== '@opencode/cli' || (bin !== './' + entry && bin !== entry)) throw unsupported()
+  const binary = await realpath(join(packageRoot, entry))
+  signal?.throwIfAborted()
+  return binary
+}
+
+function nodeShimBody(target: string): string {
+  return [
+    '',
+    'IF EXIST "%dp0%\\node.exe" (',
+    '  SET "_prog=%dp0%\\node.exe"',
+    ') ELSE (',
+    '  SET "_prog=node"',
+    '  SET PATHEXT=%PATHEXT:;.JS;=;%',
+    ')',
+    '',
+    'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\' + target + '" %*',
+    '',
+  ].join('\n')
+}
+
+/** Expand a verified npm shim to its equivalent argv prefix, without parsing batch commands. */
+export async function windowsAgentCommand(
+  command: string,
+  env: Record<string, string>,
+  seam?: SubprocessSeam,
+  signal?: AbortSignal,
+  platform: NodeJS.Platform = process.platform,
+): Promise<[string, ...string[]]> {
+  const original: [string] = [command]
+  if (platform !== 'win32' || !seam?.localExecution) return original
+  const file = basename(command).toLowerCase()
+  if (file === 'opencode' || file === 'opencode.cmd')
+    return [await windowsOpenCodeExecutable(command, env, seam, signal, platform)]
+  const name = file.replace(/\.cmd$/, '')
+  const bin = nodeBins.get(name)
+  if (!bin || (command !== basename(command) && !isAbsolute(command))) return original
+
+  const lookup = async (name: string) => {
+    try {
+      return await seam.resolveExecutable(name, env, signal)
+    } catch {
+      signal?.throwIfAborted()
+      return undefined
+    }
+  }
+  const shim = await lookup(command)
+  if (!shim || !isAbsolute(shim) || basename(shim).toLowerCase() !== name + '.cmd') return original
+  // CreateProcess can already run a native PATH executable, even if a .cmd is
+  // earlier on PATH. Preserve a working native launch unless the user chose .cmd.
+  if (file === name && (await lookup(name + '.exe'))) return original
+
+  const [packageName, entry] = bin
+  const { root, target } = npmPaths(shim, packageName, entry)
+  if (!(await matchesShim(shim, nodeShimBody(target)))) return original
+  const pkg = JSON.parse(await readFile(join(root, 'package.json'), { encoding: 'utf8', signal }))
+  if (pkg?.name !== packageName || (pkg.bin?.[name] !== entry && pkg.bin?.[name] !== './' + entry)) return original
+  const script = await realpath(join(root, entry))
+  if (
+    relative(await realpath(root), script)
+      .split(sep)
+      .join('/') !== entry
+  )
+    return original
+  if (!/^#!\/usr\/bin\/env node\r?\n/.test(await readStart(script, 32))) return original
+
+  const besideShim = join(dirname(shim), 'node.exe')
+  const localNode = await stat(besideShim).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error
+    return undefined
+  })
+  const node = localNode ? besideShim : await seam.resolveExecutable('node', env, signal)
+  if (localNode?.isFile() === false || !isAbsolute(node) || basename(node).toLowerCase() !== 'node.exe')
+    throw new Error('The installed Agent npm launcher requires node.exe')
+  signal?.throwIfAborted()
+  return [node, script]
+}

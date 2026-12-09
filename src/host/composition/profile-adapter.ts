@@ -81,6 +81,7 @@ import {
   acpLaunchFingerprint,
   acpLaunchFingerprintsCompatible,
   acpSessionLaunchCanContinue,
+  requiresNativeWindowsRestore,
   profileLaunchIdentityHash,
 } from '../../domain/session/launch-fingerprint.ts'
 import {
@@ -488,6 +489,7 @@ export class AcpProfileAdapter extends LlmAdapter {
       probeFactory,
       () => hostLocale(this.hostRoot),
       (provider, model, generation) => this.currentInputModalities(provider, model, generation),
+      (profile) => this.launchIdentity(profile),
     )
     this.sessionControls = new SessionControls(this.profileId, {
       locale: () => hostLocale(this.hostRoot),
@@ -534,7 +536,7 @@ export class AcpProfileAdapter extends LlmAdapter {
     const profile = this.readConfig()
     if (!profile || this.closing || this.retiringRecoveryOwners.has(owner)) return false
     const session = this.sessionOf(sessionId)
-    const runtime = this.runtimes.get(`${sessionId}:${profileLaunchIdentityHash(this.profileId, profile)}`)
+    const runtime = this.runtimes.get(`${sessionId}:${this.launchIdentity(profile)}`)
     if (
       !session ||
       (session.identity ?? session) !== owner ||
@@ -615,10 +617,7 @@ export class AcpProfileAdapter extends LlmAdapter {
       recovery.acpSessionId === binding.agentSessionId &&
       recovery.generation === binding.generation &&
       binding.canonicalCwd === this.canonicalCwd(target) &&
-      acpLaunchFingerprintsCompatible(
-        binding.launchFingerprint,
-        acpLaunchFingerprint({ profileId: this.profileId, config: profile }),
-      )
+      acpLaunchFingerprintsCompatible(binding.launchFingerprint, this.launchFingerprint(profile))
     )
   }
 
@@ -646,10 +645,7 @@ export class AcpProfileAdapter extends LlmAdapter {
         state.acpSessionId === binding.agentSessionId &&
         state.generation === binding.generation &&
         state.targetCwd === this.canonicalCwd(session.workingDirectory) &&
-        acpLaunchFingerprintsCompatible(
-          binding.launchFingerprint,
-          acpLaunchFingerprint({ profileId: this.profileId, config: profile }),
-        ) &&
+        acpLaunchFingerprintsCompatible(binding.launchFingerprint, this.launchFingerprint(profile)) &&
         this.recoveryStateFallback(sessionId) === undefined
       )
     } catch {
@@ -919,10 +915,13 @@ export class AcpProfileAdapter extends LlmAdapter {
     )
       return
     const binding = bound.binding
-    const cwd = this.sessionOf(sessionId)?.workingDirectory
+    const session = this.sessionOf(sessionId)
+    const cwd = session?.workingDirectory
     if (
       binding.profileId !== this.profileId ||
       binding.provider !== provider ||
+      !this.matchesExecutionHost(binding) ||
+      (binding.workspaceId !== undefined && binding.workspaceId !== session?.transferLocation?.workspaceId) ||
       !cwd ||
       binding.canonicalCwd !== this.canonicalCwd(cwd) ||
       !supportsAgentManagedModels(binding.agent.name, profile) ||
@@ -1258,7 +1257,7 @@ export class AcpProfileAdapter extends LlmAdapter {
           modeIntentBindingKey(liveBinding) !== intent.bindingKey ||
           runtime.acpSessionId !== binding.agentSessionId ||
           this.runtimeOwners.get(runtime) !== owner ||
-          handoff.generation?.id !== profileLaunchIdentityHash(this.profileId, profile) ||
+          handoff.generation?.id !== this.launchIdentity(profile) ||
           handoff.options.provider !== target.provider ||
           handoff.options.model !== target.model ||
           handoff.options.signal?.aborted ||
@@ -1312,7 +1311,7 @@ export class AcpProfileAdapter extends LlmAdapter {
         ((managedOption !== undefined || requireKnownAgent) && !supportsAgentManagedModels(binding.agent.name, profile))
       )
         throw unavailable()
-      const generation = profileLaunchIdentityHash(this.profileId, profile)
+      const generation = this.launchIdentity(profile)
       const runtimeKey = `${sessionId}:${generation}`
       const bindingKey = modeIntentBindingKey(binding)
       const assertCurrent = async () => {
@@ -1333,7 +1332,7 @@ export class AcpProfileAdapter extends LlmAdapter {
           this.canonicalCwd(current?.workingDirectory) !== binding.canonicalCwd ||
           (binding.workspaceId !== undefined && binding.workspaceId !== current?.transferLocation?.workspaceId) ||
           activeProfile === undefined ||
-          profileLaunchIdentityHash(this.profileId, activeProfile) !== generation ||
+          this.launchIdentity(activeProfile) !== generation ||
           latest?.status !== 'ok' ||
           modeIntentBindingKey(latest.binding) !== bindingKey ||
           (recovery !== undefined && (recovery.kind !== 'healthy' || recovery.lastUserAction === 'rebind-blank'))
@@ -1571,7 +1570,7 @@ export class AcpProfileAdapter extends LlmAdapter {
       }
       await this.sidecar.writeOptionSnapshot(
         sessionId as never,
-        runtimeControlsSnapshot(runtime, profileLaunchIdentityHash(this.profileId, profile)),
+        runtimeControlsSnapshot(runtime, this.launchIdentity(profile)),
       )
     } catch (error) {
       if (strict) throw error
@@ -2901,7 +2900,7 @@ export class AcpProfileAdapter extends LlmAdapter {
           session,
           bindingSettlementTarget,
           runtime,
-          captureSnapshot: () => runtimeControlsSnapshot(runtime, profileLaunchIdentityHash(self.profileId, profile)),
+          captureSnapshot: () => runtimeControlsSnapshot(runtime, self.launchIdentity(profile)),
           log: self.log,
           consumeFirstTurn: () => {
             if (firstTurnDraft) {
@@ -4167,8 +4166,16 @@ export class AcpProfileAdapter extends LlmAdapter {
     return binding.executionHost === undefined || binding.executionHost === this.executionHost()
   }
 
+  private launchIdentity(profile: AcpStubAgentConfig) {
+    return profileLaunchIdentityHash(this.profileId, profile, process.env, this.executionHost() === 'local')
+  }
+
   private launchFingerprint(profile: AcpStubAgentConfig) {
-    return acpLaunchFingerprint({ profileId: this.profileId, config: profile })
+    return acpLaunchFingerprint({
+      profileId: this.profileId,
+      config: profile,
+      localExecution: this.executionHost() === 'local',
+    })
   }
 
   private sessionOperationLifetime(
@@ -4311,7 +4318,7 @@ export class AcpProfileAdapter extends LlmAdapter {
     const owner = session?.identity ?? session
     const store = this.sidecar
     const fingerprint = await this.launchFingerprint(profile)
-    const generation = profileLaunchIdentityHash(this.profileId, profile)
+    const generation = this.launchIdentity(profile)
     const targetKey = `${sessionId}:${generation}`
     const bindingKey = modeIntentBindingKey(binding)
     if (!session || !owner || !store || !this.subprocess.ok)
@@ -4460,6 +4467,7 @@ export class AcpProfileAdapter extends LlmAdapter {
           if (
             error instanceof AcpRestoreUnsupportedError &&
             operation.allowHistoryContinuation &&
+            !requiresNativeWindowsRestore(binding.launchFingerprint, fingerprint) &&
             sender?.generation?.id === generation &&
             !sender.options.signal?.aborted &&
             !options.disconnectedDispatchKey
@@ -4532,7 +4540,7 @@ export class AcpProfileAdapter extends LlmAdapter {
       if (
         active.owner !== (session?.identity ?? session) ||
         !profile ||
-        active.targetKey !== `${sessionId}:${profileLaunchIdentityHash(this.profileId, profile)}`
+        active.targetKey !== `${sessionId}:${this.launchIdentity(profile)}`
       )
         throw launchRestoreUnavailable('The ACP session or its launch settings changed during recovery.')
       if ((await active.completion).kind !== 'restored')
@@ -4579,7 +4587,7 @@ export class AcpProfileAdapter extends LlmAdapter {
       if (
         this.handoffs.has(sessionId) &&
         !this.launchRestores.has(sessionId) &&
-        this.handoffs.get(sessionId)?.generation?.id !== profileLaunchIdentityHash(this.profileId, profile)
+        this.handoffs.get(sessionId)?.generation?.id !== this.launchIdentity(profile)
       )
         throw LlmError.fromFailure({ message: 'An ACP request is still active.', code: 'ACP_RECOVERY_REQUIRED' })
       const result = await this.recoverEditedLaunch(sessionId, binding, profile, {
@@ -4608,7 +4616,7 @@ export class AcpProfileAdapter extends LlmAdapter {
     assertCurrent()
     this.recovery.assertHostIdle(sessionId, true)
     const generation: ProfileGeneration = {
-      id: profileLaunchIdentityHash(this.profileId, profile),
+      id: this.launchIdentity(profile),
       config: profile,
       probe: this.probeFactory(profile),
     }
@@ -5099,7 +5107,7 @@ export class AcpProfileAdapter extends LlmAdapter {
         const selected =
           openCodeProjectToolSelection(this.profileId, current, this.subprocess, cwd).length > 0 &&
           current !== undefined &&
-          profileLaunchIdentityHash(this.profileId, current) === profileLaunchIdentityHash(this.profileId, profile)
+          this.launchIdentity(current) === this.launchIdentity(profile)
         return prepareAgentLaunch(
           runtime,
           config as AcpStubAgentConfig,
@@ -5110,9 +5118,11 @@ export class AcpProfileAdapter extends LlmAdapter {
                 onPreToolUse: preToolUse,
                 resolveExecutable: (command, env) => processSeam.resolveExecutable(command, env),
               },
-          selected
-            ? { directory: cwd, subprocess: processSeam, signal: this.settlementCloseController.signal }
-            : undefined,
+          {
+            ...(selected && { projectDirectory: cwd }),
+            subprocess: processSeam,
+            signal: this.settlementCloseController.signal,
+          },
         )
       },
       createFileSystemHandlers: () =>

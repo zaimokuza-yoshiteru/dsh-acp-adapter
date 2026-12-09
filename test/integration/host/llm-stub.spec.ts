@@ -1,14 +1,5 @@
-// llm-stub.spec.ts — 随附测试：AcpStubAdapter 的 stream 门禁错误、providerInfo
-// 分组标签、probe 缓存（命中/失效/失败缓存/手动失效/并发去重）与三类失败文案；
-// probe 指标（acp.probe timer 的 ok/AcpErrorKind 标签、缓存命中不计、probe
-// 内 crash 加计 acp.crash）。
-//
-// probe 一律打真 mock agent（node test/mock-agent/mock-agent.ts，MOCK_SCENARIO
-// happy|minimal-caps|slow-response）或不存在命令；auth_required 用内联 node -e
-// agent（mock 无此 scenario，沿用 acp-client.spec.ts 先例）。
-//
-// 孤儿进程防线：所有 spawn 的 argv 带 SPEC_TAG（含本 worker pid），afterAll 用
-// `ps` 全量扫描无残留。probe 次数经 MOCK_LOG 的 `started pid=` 行数计数。
+// Model discovery runs against a real fixture process. Count its startup log
+// entries to distinguish cache hits from fresh ACP probes.
 
 import fs from 'node:fs'
 import os from 'node:os'
@@ -27,7 +18,6 @@ import { sharedTestSubprocess } from '../../fixtures/subprocess-seam-testing.ts'
 
 const TEST_DIR = path.dirname(fileURLToPath(import.meta.url))
 const MOCK_AGENT_PATH = path.join(TEST_DIR, '..', '..', 'mock-agent', 'mock-agent.ts')
-const SPEC_TAG = `--dsh-acp-stub-spec-${process.pid}`
 
 const ROUTE = 'acp-test'
 const PROBE_OPTIONS = { timeoutMs: 5_000, eofGraceMs: 100, termGraceMs: 400 }
@@ -68,7 +58,7 @@ function mockAgent(scenario: string, extraEnv: Record<string, string> = {}): Moc
     config: {
       name: 'Mock Agent',
       command: process.execPath,
-      args: [MOCK_AGENT_PATH, `${SPEC_TAG}-m${String(seq)}`],
+      args: [MOCK_AGENT_PATH],
       env: { MOCK_SCENARIO: scenario, MOCK_LOG: logPath, ...extraEnv },
     },
   }
@@ -90,8 +80,6 @@ function mutableMockAgent(extraEnv: Record<string, string> = {}) {
         `import { readFileSync } from 'node:fs';
 Object.assign(process.env, JSON.parse(readFileSync(process.env.MOCK_DYNAMIC_ENV_FILE, 'utf8')));
 await import(${JSON.stringify(pathToFileURL(MOCK_AGENT_PATH).href)});`,
-        '--',
-        `${SPEC_TAG}-dynamic`,
       ],
       env: { ...handle.config.env, MOCK_DYNAMIC_ENV_FILE: statePath },
     },
@@ -188,6 +176,8 @@ describe('probe 模型目录与缓存', () => {
         embeddedContext: true,
       })
       expect(snapshot.result.agentCapabilities?.sessionCapabilities?.list).toEqual({})
+      expect(snapshot.result.cleanup).toEqual({ close: 'not-advertised', delete: 'done' })
+      expect(snapshot.result.capabilityHash).toMatch(/^[0-9a-f]{16}$/)
     }
   })
 
@@ -278,55 +268,29 @@ describe('probe 模型目录与缓存', () => {
     if (snapshot?.result.kind === 'error') expect(snapshot.result.probePhase).toBe('initialize')
   })
 
-  it('缓存命中：相同配置第二次 listModels 不再 probe', async () => {
-    const { config, logPath } = mockAgent('happy')
-    const { adapter } = makeAdapter({ [ROUTE]: config })
-    const first = await adapter.listModels(ROUTE)
-    const second = await adapter.listModels(ROUTE)
-    expect(second).toBe(first)
-    expect(probeCount(logPath)).toBe(1)
-    expect(adapter.probeSnapshot(ROUTE)?.result.kind).toBe('ok')
-  })
-
-  it('hash 失效：command/args/env 变化后重新 probe', async () => {
-    const { config, logPath } = mockAgent('happy')
+  it('reprobes when an environment value rotates or a key is added, without retaining the secret', async () => {
+    const { config, logPath } = mockAgent('happy', { ACP_TEST_SECRET: 'secret-before' })
     const { adapter, set } = makeAdapter({ [ROUTE]: config })
     await adapter.listModels(ROUTE)
+    const firstKey = adapter.probeSnapshot(ROUTE)?.key
+    expect(firstKey).toBe(acpProbeConfigKey(config))
+    expect(firstKey).not.toContain('secret-before')
     expect(probeCount(logPath)).toBe(1)
-    // env 键增删 → hash 变 → 重新 probe
-    set({ [ROUTE]: { ...config, env: { ...config.env, EXTRA: '1' } } })
-    await adapter.listModels(ROUTE)
-    expect(probeCount(logPath)).toBe(2)
-  })
 
-  it(' 键口径 secret-free：env 值变化（键名集合不变）也会 bust 缓存', async () => {
-    const { config, logPath } = mockAgent('happy')
-    const { adapter, set } = makeAdapter({ [ROUTE]: config })
+    const rotated = { ...config, env: { ...config.env, ACP_TEST_SECRET: 'secret-after' } }
+    set({ [ROUTE]: rotated })
     await adapter.listModels(ROUTE)
-    expect(probeCount(logPath)).toBe(1)
-    // 同键不同值（MOCK_SCENARIO happy → rich-content，目录形状相同）：值只以 hash
-    // 进入 key，明文不落，但仍须重新探测。
-    set({ [ROUTE]: { ...config, env: { ...config.env, MOCK_SCENARIO: 'rich-content' } } })
-    await adapter.listModels(ROUTE)
+    const rotatedKey = adapter.probeSnapshot(ROUTE)?.key
+    expect(rotatedKey).toBe(acpProbeConfigKey(rotated))
+    expect(rotatedKey).not.toBe(firstKey)
+    expect(rotatedKey).not.toContain('secret-before')
+    expect(rotatedKey).not.toContain('secret-after')
     expect(probeCount(logPath)).toBe(2)
-    // 键名集合变化（增键）仍 bust
-    set({ [ROUTE]: { ...config, env: { ...config.env, NEW_KEY: 'x' } } })
+
+    set({ [ROUTE]: { ...rotated, env: { ...rotated.env, EXTRA: '1' } } })
     await adapter.listModels(ROUTE)
     expect(probeCount(logPath)).toBe(3)
-    // Three sequential real child-process probes include startup and teardown.
-    // Keep a bounded budget that also works alongside the browser regression.
   }, 15_000)
-
-  it('ok 条目带 cleanup 事实与 capability hash（agent version 经 agentInfo 保留）', async () => {
-    const { config } = mockAgent('happy')
-    const { adapter } = makeAdapter({ [ROUTE]: config })
-    await adapter.listModels(ROUTE)
-    const snapshot = adapter.probeSnapshot(ROUTE)
-    if (snapshot?.result.kind !== 'ok') throw new Error('expected ok probe snapshot')
-    expect(snapshot.result.cleanup).toEqual({ close: 'not-advertised', delete: 'done' })
-    expect(snapshot.result.capabilityHash).toMatch(/^[0-9a-f]{16}$/)
-    expect(snapshot.result.agentInfo?.version).toBe('1.0.0')
-  })
 
   it('name/loginHint 变化不失效缓存（probe 结果与它们无关）', async () => {
     const { config, logPath } = mockAgent('happy')
@@ -352,18 +316,6 @@ describe('probe 模型目录与缓存', () => {
       { provider: ROUTE, id: ACP_CURRENT_CONFIG_MODEL_ID, name: 'Agent current configuration' },
     ])
   })
-
-  it('invalidateProbe 后重新 probe（面板手动刷新通道）', async () => {
-    const { config, logPath } = mockAgent('happy')
-    const { adapter } = makeAdapter({ [ROUTE]: config })
-    await adapter.listModels(ROUTE)
-    adapter.invalidateProbe(ROUTE)
-    await adapter.listModels(ROUTE)
-    expect(probeCount(logPath)).toBe(2)
-    adapter.invalidateProbe()
-    await adapter.listModels(ROUTE)
-    expect(probeCount(logPath)).toBe(3)
-  })
 })
 
 describe(' 缓存 TTL（acpProbeFresh；ok 10min / error 30s）', () => {
@@ -379,10 +331,10 @@ describe(' 缓存 TTL（acpProbeFresh；ok 10min / error 30s）', () => {
     // 先 fake 再首探：条目 at 落在假时钟上，TTL 边界判定与真实进程耗时无关
     const clock = fakeClock()
     try {
-      await adapter.listModels(ROUTE)
+      const first = await adapter.listModels(ROUTE)
       expect(probeCount(logPath)).toBe(1)
       clock.advance(10 * 60_000 - 1) // TTL 内
-      await adapter.listModels(ROUTE)
+      expect(await adapter.listModels(ROUTE)).toBe(first)
       expect(probeCount(logPath)).toBe(1)
       clock.advance(2) // 越过 10 分钟
       await adapter.listModels(ROUTE)
@@ -415,20 +367,23 @@ describe(' 缓存 TTL（acpProbeFresh；ok 10min / error 30s）', () => {
     }
   })
 
-  it('invalidateProbe 绕过 TTL：「重新检查」不受新鲜度影响', async () => {
+  it('reprobes after targeted and global invalidation within the successful cache TTL', async () => {
     const { config, logPath } = mockAgent('happy')
     const { adapter } = makeAdapter({ [ROUTE]: config })
+    const clock = fakeClock()
     try {
       await adapter.listModels(ROUTE)
-      const clock = fakeClock()
-      clock.advance(60_000) // ok TTL 内
+      clock.advance(60_000)
       adapter.invalidateProbe(ROUTE)
       await adapter.listModels(ROUTE)
       expect(probeCount(logPath)).toBe(2)
+      adapter.invalidateProbe()
+      await adapter.listModels(ROUTE)
+      expect(probeCount(logPath)).toBe(3)
     } finally {
       vi.useRealTimers()
     }
-  })
+  }, 15_000)
 
   it('records repeated refresh failures while retaining the verified catalog and model-specific reasoning', async () => {
     const unavailablePath = path.join(logDir, 'retained-catalog-unavailable')
@@ -601,7 +556,6 @@ describe('probe 失败文案（AcpClientError.kind → 面向用户 message）',
   it('auth_required：message 含 loginHint 登录指引', async () => {
     // initialize 一律回 -32000 auth_required（acp-client.spec.ts 同款内联 agent）
     const script = `
-// ${SPEC_TAG}-inline-auth
 let buf = '';
 process.stdin.on('data', (d) => {
   buf += d;
@@ -655,27 +609,5 @@ setInterval(() => {}, 1 << 30);
     expect(spawn).toHaveBeenCalledTimes(1)
     const snapshot = adapter.probeSnapshot(ROUTE)
     if (snapshot?.result.kind === 'error') expect(snapshot.result.failureKind).toBe('timeout')
-  })
-})
-
-describe('acpProbeConfigKey 与 stub 配置的协作', () => {
-  it('缓存 key 即 acpProbeConfigKey 的输出', async () => {
-    const { config } = mockAgent('happy')
-    const { adapter } = makeAdapter({ [ROUTE]: config })
-    await adapter.listModels(ROUTE)
-    expect(adapter.probeSnapshot(ROUTE)?.key).toBe(acpProbeConfigKey(config))
-  })
-
-  it('env value rotation invalidates the probe cache without exposing the value', async () => {
-    const { config, logPath } = mockAgent('happy', { ACP_TEST_SECRET: 'secret-before' })
-    const { adapter, set } = makeAdapter({ [ROUTE]: config })
-    await adapter.listModels(ROUTE)
-    const rotated = { ...config, env: { ...config.env, ACP_TEST_SECRET: 'secret-after' } }
-    set({ [ROUTE]: rotated })
-    await adapter.listModels(ROUTE)
-    expect(probeCount(logPath)).toBe(2)
-    expect(adapter.probeSnapshot(ROUTE)?.key).toBe(acpProbeConfigKey(rotated))
-    expect(adapter.probeSnapshot(ROUTE)?.key).not.toContain('secret-before')
-    expect(adapter.probeSnapshot(ROUTE)?.key).not.toContain('secret-after')
   })
 })

@@ -2,24 +2,31 @@ import { tmpdir } from 'node:os'
 import type { Readable, Writable } from 'node:stream'
 import type { AcpAgentConfig } from '../../contract/agent-config.ts'
 import type { SubprocessSeam } from '../../runtime/process/subprocess.ts'
+import { windowsAgentCommand } from '../../runtime/process/windows-npm-launch.ts'
 import { stopSubprocess } from '../../runtime/process/cleanup.ts'
-import { codexFields, devinPlan, record, type AccountFields } from './fields.ts'
+import { agyUsageFields, agyUsageFailure, codexFields, devinPlan, record, type AccountFields } from './fields.ts'
 
 const MAX_OUTPUT_BYTES = 512 * 1024
 
-async function* lines(stream: Readable) {
+async function* lines(stream: Readable, maxBytes = MAX_OUTPUT_BYTES) {
   stream.setEncoding('utf8')
   let bytes = 0
   let tail = ''
   for await (const chunk of stream) {
     const text = String(chunk)
     bytes += Buffer.byteLength(text)
-    if (bytes > MAX_OUTPUT_BYTES) throw new Error('Account query output exceeded limit')
+    if (bytes > maxBytes) throw new Error('Account query output exceeded limit')
     const parts = (tail + text).split('\n')
     tail = parts.pop() ?? ''
     yield* parts
   }
   if (tail) yield tail
+}
+
+async function collect(stream: Readable, maxBytes?: number): Promise<string> {
+  let text = ''
+  for await (const line of lines(stream, maxBytes)) text += line + '\n'
+  return text
 }
 
 async function codexAccount(stdin: Writable, stdout: Readable): Promise<AccountFields> {
@@ -50,29 +57,46 @@ async function codexAccount(stdin: Writable, stdout: Readable): Promise<AccountF
 export async function readAccountCli(
   seam: SubprocessSeam,
   profile: AcpAgentConfig,
-  provider: 'codex' | 'devin',
+  provider: 'codex' | 'devin' | 'antigravity',
   signal: AbortSignal,
 ): Promise<AccountFields> {
-  const args = provider === 'codex' ? ['cli', 'app-server'] : ['auth', 'status', '--process-model', 'in-process']
-  const handle = seam.spawn({ argv: [profile.command, ...args], env: profile.env, cwd: tmpdir(), graceMs: 300, signal })
+  const args = {
+    codex: ['cli', 'app-server'],
+    devin: ['auth', 'status', '--process-model', 'in-process'],
+    antigravity: ['usage', '--json'],
+  }[provider]
+  const prefix = await windowsAgentCommand(profile.command, profile.env, seam, signal)
+  const handle = seam.spawn({ argv: [...prefix, ...args], env: profile.env, cwd: tmpdir(), graceMs: 300, signal })
   const done = handle.done.catch(() => null)
-  const { stdin, stdout } = handle
+  const { stdin, stdout, stderr } = handle
   const stopped = Promise.withResolvers<null>()
   const interrupt = () => {
     stopped.resolve(null)
     stdout?.destroy()
+    stderr?.destroy()
   }
   try {
     if (!stdin || !stdout) throw new Error('Account query pipes unavailable')
-    // Neither CLI's stderr is an account API; never forward it to diagnostics.
-    handle.stderr?.on('error', () => {}).resume()
     stdin.on('error', () => {})
     signal.addEventListener('abort', interrupt, { once: true })
     signal.throwIfAborted()
+    if (provider === 'antigravity') {
+      if (!stderr) throw new Error('Antigravity diagnostic pipe unavailable')
+      stdin.end()
+      const result = await Promise.race([
+        Promise.all([collect(stdout), collect(stderr, 16 * 1024), done]),
+        stopped.promise,
+      ])
+      if (!result) throw new Error('Antigravity query interrupted')
+      const [output, diagnostic, outcome] = result
+      if (!outcome || outcome.signal) throw new Error('Antigravity query interrupted')
+      if (outcome.exitCode !== 0) return agyUsageFailure(diagnostic)
+      return agyUsageFields(JSON.parse(output))
+    }
+    stderr?.on('error', () => {}).resume()
     if (provider === 'codex') return await codexAccount(stdin, stdout)
     stdin.end()
-    let output = ''
-    for await (const line of lines(stdout)) output += line + '\n'
+    const output = await collect(stdout)
     if ((await Promise.race([done, stopped.promise]))?.exitCode !== 0) throw new Error('Devin account unavailable')
     return devinPlan(output)
   } finally {

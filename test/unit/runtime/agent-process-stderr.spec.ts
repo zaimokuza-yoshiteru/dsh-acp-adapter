@@ -1,7 +1,6 @@
 import { PassThrough } from 'node:stream'
 import { describe, expect, it } from 'vitest'
 import { AcpAgentProcess } from '../../../src/runtime/process/agent-process.ts'
-import { DEFAULT_STDERR_MAX_BYTES } from '../../../src/runtime/process/stderr.ts'
 import type { AcpSubprocessHandle } from '../../../src/runtime/process/subprocess.ts'
 
 function spawnWithStderr(stderrMaxBytes?: number): { proc: AcpAgentProcess; stderr: PassThrough } {
@@ -48,16 +47,6 @@ describe('AcpAgentProcess stderr ingestion', () => {
     expect(proc.stderrLines()).toEqual(['first', 'second'])
   })
 
-  it('drops a whole oversized line instead of exposing a secret tail and keeps following lines', async () => {
-    const { proc, stderr } = spawnWithStderr()
-    stderr.write(`password=${'x'.repeat(DEFAULT_STDERR_MAX_BYTES)}`)
-    stderr.write('SYNTHETIC_SECRET_TAIL\nordinary follow-up\n')
-    await tick()
-
-    expect(proc.stderrLines()).toEqual(['<stderr line truncated>', 'ordinary follow-up'])
-    expect(proc.stderrLines().join('\n')).not.toContain('SYNTHETIC_SECRET_TAIL')
-  })
-
   it('drops complete and chunked oversized lines while preserving split PEM protection', async () => {
     const { proc, stderr } = spawnWithStderr(256)
     stderr.write(`prefix ${'x'.repeat(300)} password=${'y'.repeat(300)}\n`)
@@ -89,13 +78,16 @@ describe('AcpAgentProcess stderr ingestion', () => {
   })
   it.each([false, true])('redacts oversized secrets at the default budget (chunked=%s)', async (chunked) => {
     const { proc, stderr } = spawnWithStderr()
-    const line = `password=${'x'.repeat(65_536)}SYNTHETIC_SECRET_TAIL`
+    const prefix = `password=${'x'.repeat(65_536)}`
+    const secretTail = 'SYNTHETIC_SECRET_TAIL'
     if (chunked) {
-      stderr.write(line)
+      stderr.write(prefix)
+      await tick()
+      stderr.write(secretTail)
       await tick()
       stderr.write('\nnext normal line\n')
     } else {
-      stderr.write(`${line}\nnext normal line\n`)
+      stderr.write(`${prefix}${secretTail}\nnext normal line\n`)
     }
     await tick()
     expect(proc.stderrLines()).toEqual(['<stderr line truncated>', 'next normal line'])

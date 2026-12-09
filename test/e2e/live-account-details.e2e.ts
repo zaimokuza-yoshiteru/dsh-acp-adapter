@@ -9,7 +9,7 @@ import { launchAdapterWorld } from './scaffold.ts'
 
 // Opt in only with existing accounts. Do not record account values or capture the account page.
 it.skipIf(process.env.DSH_E2E_LIVE_ACCOUNT_DETAILS !== '1')(
-  'reads existing CLI plans on the plugin page and starts the macOS quota reader only on request',
+  'reads existing CLI plans on the plugin page and starts the Antigravity quota reader only on request',
   async () => {
     const host = await launchAdapterWorld()
     let browser: Awaited<ReturnType<typeof launchBrowser>> | undefined
@@ -18,16 +18,12 @@ it.skipIf(process.env.DSH_E2E_LIVE_ACCOUNT_DETAILS !== '1')(
         'codebuddy-code': { name: 'CodeBuddy', command: 'codebuddy', args: ['--acp'], env: {} },
         codex: { name: 'Codex', command: process.env.DSH_E2E_LIVE_CODEX_ACP ?? 'codex-acp', args: [], env: {} },
         devin: { name: 'Devin', command: process.env.DSH_E2E_LIVE_DEVIN_COMMAND ?? 'devin', args: ['acp'], env: {} },
-        ...(process.platform === 'darwin'
-          ? {
-              antigravity: {
-                name: 'Antigravity',
-                command: process.env.DSH_E2E_LIVE_AGY_COMMAND ?? 'agy',
-                args: ['acp'],
-                env: {},
-              },
-            }
-          : {}),
+        antigravity: {
+          name: 'Antigravity',
+          command: process.env.DSH_E2E_LIVE_AGY_COMMAND ?? 'agy',
+          args: ['acp'],
+          env: {},
+        },
       }
       await host.ctx.settings.replace('dsh-acp-adapter', { agents })
       const service = host.ctx.get('dshAcp') as AcpRemoteService
@@ -55,11 +51,15 @@ it.skipIf(process.env.DSH_E2E_LIVE_ACCOUNT_DETAILS !== '1')(
         await row(id).getByText('Plan', { exact: true }).waitFor({ timeout: 35_000 })
         if (id === 'codex') await row(id).getByRole('progressbar').first().waitFor({ timeout: 35_000 })
       }
-      if (process.platform === 'darwin') {
-        await row('antigravity').getByRole('button', { name: 'View plan and quota' }).click()
-        await row('antigravity').getByText('Plan', { exact: true }).waitFor({ timeout: 65_000 })
-        await row('antigravity').getByRole('progressbar').first().waitFor({ timeout: 65_000 })
-      }
+      const antigravity = row('antigravity')
+      await antigravity.getByRole('button', { name: 'View plan and quota' }).click()
+      await antigravity.locator('li').first().waitFor({ timeout: 65_000 })
+      const usage = await service.accountUsage('antigravity')
+      expect(usage.status).toBe('ready')
+      expect(usage.provider).toBe('antigravity')
+      expect(usage.windows.length).toBeGreaterThan(0)
+      expect(await antigravity.locator('li').count()).toBe(usage.windows.length)
+      expect(await antigravity.getByText('Plan', { exact: true }).isVisible()).toBe(usage.plan !== null)
     } finally {
       await browser?.close()
       await host.close()

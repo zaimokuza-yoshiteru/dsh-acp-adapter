@@ -24,6 +24,8 @@ import { createHash } from 'node:crypto'
 import { basename } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { effectiveRuntimeOf, type AcpStubAgentConfig } from './agent-config.ts'
+import { windowsPathForComparison } from '../../contract/windows-path.ts'
+import { isLocalDevinReviewProfile } from '../../contract/devin-review.ts'
 import { executableOverrideEnvFor } from '../../agents/compatibility.ts'
 import { ACP_NATIVE_XDG_ENV_KEYS } from '../policy/sandbox.ts'
 import { acpCanonicalHash16, type AcpLaunchFingerprint } from '../../persistence/sidecar.ts'
@@ -39,6 +41,9 @@ export interface AcpLaunchFingerprintInput {
   readonly config: AcpStubAgentConfig & { readonly [ACP_PROFILE_INSTANCE]?: string }
   /** Stable parent environment; profile overrides are applied before hashing. Defaults to process.env. */
   readonly env?: Record<string, string | undefined>
+  readonly platform?: NodeJS.Platform
+  /** Only a local subprocess provider can inherit this Host's Windows state roots. */
+  readonly localExecution?: boolean
 }
 
 export interface AcpLaunchEnvironmentInput {
@@ -58,8 +63,9 @@ export function profileLaunchIdentityHash(
   profileId: string,
   config: AcpStubAgentConfig,
   env: Record<string, string | undefined> = process.env,
+  localExecution = true,
 ): string {
-  const fingerprint = acpLaunchFingerprint({ profileId, config, env })
+  const fingerprint = acpLaunchFingerprint({ profileId, config, env, localExecution })
   return createHash('sha256').update(JSON.stringify(fingerprint)).digest('hex').slice(0, 16)
 }
 
@@ -81,14 +87,36 @@ export async function acpLaunchEnvironment(input: AcpLaunchEnvironmentInput): Pr
 // existing bindings retain their hash. This grants no access or launch override.
 const NATIVE_STATE_ENV_KEYS = ['HOME', 'CODEX_HOME', 'KIMI_CODE_HOME', 'CLAUDE_CONFIG_DIR', ...ACP_NATIVE_XDG_ENV_KEYS]
 
+const WINDOWS_DATA_KEYS = ['APPDATA', 'LOCALAPPDATA']
+const transports = new Set(['ssh', 'docker', 'podman', 'kubectl', 'wsl'])
+
+function executableName(command: string): string {
+  return basename(command.replaceAll('\\', '/'))
+    .replace(/\.(?:exe|cmd)$/i, '')
+    .toLowerCase()
+}
+
+/** Match the Windows DSH subprocess provider: later profile entries win regardless of casing. */
+function windowsEnvironment<T>(values: Readonly<Record<string, T>>): Record<string, T> {
+  return Object.fromEntries(Object.entries(values).map(([key, value]) => [key.toUpperCase(), value]))
+}
+
 function nativeStateEnvFingerprint(
   env: Readonly<Record<string, string | undefined>>,
+  keys: readonly string[],
 ): readonly { key: string; present: boolean; hash16?: string }[] {
-  return NATIVE_STATE_ENV_KEYS.map((key) => {
+  return keys.map((key) => {
     const value = env[key]
     return value === undefined
       ? { key, present: false }
-      : { key, present: true, hash16: createHash('sha256').update(value).digest('hex').slice(0, 16) }
+      : {
+          key,
+          present: true,
+          hash16: createHash('sha256')
+            .update(windowsStateKey(key) ? windowsPathForComparison(value) : value)
+            .digest('hex')
+            .slice(0, 16),
+        }
   })
 }
 
@@ -100,8 +128,22 @@ export function acpLaunchFingerprint(input: AcpLaunchFingerprintInput): AcpLaunc
   // This is identity input only, never subprocess env overrides. The selected
   // state/override keys survive DSH parent scrubbing; explicit profile values
   // win just as they do at spawn. Ephemeral Teams launch overlays stay excluded.
-  const env = { ...(input.env ?? process.env), ...input.config.env }
+  const inherited = input.env ?? process.env
+  // Keep the recorded environment identity of WSL, SSH and other remote execution worlds.
+  const windows =
+    (input.platform ?? process.platform) === 'win32' &&
+    input.localExecution !== false &&
+    !transports.has(executableName(input.config.command))
+  const explicit = windows ? windowsEnvironment(input.config.env) : input.config.env
+  const env = { ...(windows ? windowsEnvironment(inherited) : inherited), ...explicit }
   const runtime = effectiveRuntimeOf(input.profileId, input.config)
+  const stateKeys = [...NATIVE_STATE_ENV_KEYS]
+  if (windows) {
+    // Local native CLIs use the Windows user home. Devin also stores native account and
+    // session data under AppData. For other Agents, track AppData selected by the profile.
+    const devin = runtime === 'devin' || isLocalDevinReviewProfile(input.config)
+    stateKeys.push('USERPROFILE', ...WINDOWS_DATA_KEYS.filter((key) => devin || Object.hasOwn(explicit, key)))
+  }
   const overrideEnv = executableOverrideEnvFor(runtime)
   // Credential/environment references are intentionally not modeled by the
   // adapter. Native Agent Access inherits the process snapshot; old bindings
@@ -117,8 +159,8 @@ export function acpLaunchFingerprint(input: AcpLaunchFingerprintInput): AcpLaunc
   return {
     command: input.config.command,
     args: [...input.config.args],
-    envKeys: Object.keys(input.config.env).sort(),
-    explicitEnv: Object.entries(input.config.env)
+    envKeys: Object.keys(explicit).sort(),
+    explicitEnv: Object.entries(explicit)
       .sort(([left], [right]) => left.localeCompare(right))
       .map(([key, value]) => ({ key, hash16: createHash('sha256').update(value).digest('hex').slice(0, 16) })),
     profileId: input.profileId,
@@ -133,7 +175,7 @@ export function acpLaunchFingerprint(input: AcpLaunchFingerprintInput): AcpLaunc
     wrappedCliVersion: null,
     envRefs,
     executableOverride,
-    nativeStateEnv: nativeStateEnvFingerprint(env),
+    nativeStateEnv: nativeStateEnvFingerprint(env, stateKeys),
     // Native tool discovery is session-scoped; the live MCP key owns reconnection.
     mcpFingerprint: null,
   }
@@ -160,10 +202,53 @@ const targetEnvironment =
 const targetOption =
   /^--(?:account|tenant|org(?:anization)?|project|profile|region|endpoint|(?:base|api|server)-url|api-base|host|server|config(?:-dir)?|data-dir|state-dir|home|cwd|workspace|api-key|token)(?:=|$)/i
 
-function launchDestination(launch: AcpLaunchFingerprint) {
-  const command = basename(launch.command.replaceAll('\\', '/'))
-    .replace(/\.(?:exe|cmd)$/i, '')
-    .toLowerCase()
+function windowsStateKey(key: string): boolean {
+  return key === 'USERPROFILE' || WINDOWS_DATA_KEYS.includes(key)
+}
+
+/** Old Windows bindings did not fingerprint inherited Windows data roots. */
+function needsWindowsStateBaseline(saved: AcpLaunchFingerprint, current: AcpLaunchFingerprint): boolean {
+  return (
+    !saved.nativeStateEnv?.some(({ key }) => key === 'USERPROFILE') &&
+    current.nativeStateEnv?.some(({ key }) => key === 'USERPROFILE') === true
+  )
+}
+
+/** Reconstruct the execution fields both formats recorded, using Windows environment key semantics. */
+function previousWindowsFields(launch: AcpLaunchFingerprint): AcpLaunchFingerprint {
+  const explicit = launch.explicitEnv
+    ?.map(({ key, hash16 }) => ({ key: key.toUpperCase(), hash16 }))
+    .sort((left, right) => left.key.localeCompare(right.key))
+  const state = launch.nativeStateEnv
+    ?.filter(({ key }) => !windowsStateKey(key))
+    .map((entry) => {
+      const value = explicit?.find(({ key }) => key === entry.key)
+      return value ? { ...value, present: true } : entry
+    })
+  return {
+    ...launch,
+    envKeys: launch.envKeys.map((key) => key.toUpperCase()).sort(),
+    ...(explicit && { explicitEnv: explicit }),
+    ...(state && { nativeStateEnv: state }),
+  }
+}
+
+/** An ordinary new input can keep its existing bounded DSH history path on a format-only upgrade.
+ * If both the launch and an unrecorded root may have changed, require the Agent to restore its native ID.
+ * The ordinary destination check independently rejects any changed root the old binding did record.
+ */
+export function requiresNativeWindowsRestore(saved: AcpLaunchFingerprint, current: AcpLaunchFingerprint): boolean {
+  return (
+    needsWindowsStateBaseline(saved, current) &&
+    current.nativeStateEnv?.some(
+      ({ key }) => windowsStateKey(key) && !saved.explicitEnv?.some((entry) => entry.key.toUpperCase() === key),
+    ) === true &&
+    !acpLaunchFingerprintsCompatible(previousWindowsFields(saved), previousWindowsFields(current))
+  )
+}
+
+function launchDestination(launch: AcpLaunchFingerprint, migrateWindows: boolean) {
+  const command = executableName(launch.command)
   const selectors: string[] = []
   for (let i = 0; i < launch.args.length; i++) {
     const arg = launch.args[i]!
@@ -173,14 +258,15 @@ function launchDestination(launch: AcpLaunchFingerprint) {
     else selectors.push(arg, launch.args[++i] ?? '')
   }
   // The positional arguments of an execution transport can name a different host/container.
-  const transport = ['ssh', 'docker', 'podman', 'kubectl', 'wsl'].includes(command)
+  const transport = transports.has(command)
+  const { explicitEnv: explicit, nativeStateEnv: state } = migrateWindows ? previousWindowsFields(launch) : launch
   return {
     profile: launch.profileId,
     instance: launch.profileInstance,
     runtime: launch.descriptorId,
-    state: launch.nativeStateEnv,
+    state,
     refs: launch.envRefs,
-    env: launch.explicitEnv?.filter(({ key }) => targetEnvironment.test(key)),
+    env: explicit?.filter(({ key }) => targetEnvironment.test(key) || (migrateWindows && windowsStateKey(key))),
     selectors,
     transport: transport ? [command, ...launch.args] : null,
   }
@@ -188,11 +274,12 @@ function launchDestination(launch: AcpLaunchFingerprint) {
 
 /** Ordinary session restore only. Reviewer consent, handoffs and tasks retain the complete identity. */
 export function acpSessionLaunchCanContinue(saved: AcpLaunchFingerprint, current: AcpLaunchFingerprint): boolean {
+  const migrateWindows = needsWindowsStateBaseline(saved, current)
   return Boolean(
     saved.profileId &&
     saved.descriptorId !== undefined &&
     saved.nativeStateEnv?.length &&
     saved.explicitEnv &&
-    isDeepStrictEqual(launchDestination(saved), launchDestination(current)),
+    isDeepStrictEqual(launchDestination(saved, migrateWindows), launchDestination(current, migrateWindows)),
   )
 }
