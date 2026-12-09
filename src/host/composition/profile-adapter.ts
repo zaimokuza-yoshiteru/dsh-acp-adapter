@@ -81,6 +81,7 @@ import {
   acpLaunchFingerprint,
   acpLaunchFingerprintsCompatible,
   acpSessionLaunchCanContinue,
+  requiresNativeWindowsRestore,
   profileLaunchIdentityHash,
 } from '../../domain/session/launch-fingerprint.ts'
 import {
@@ -4460,6 +4461,7 @@ export class AcpProfileAdapter extends LlmAdapter {
           if (
             error instanceof AcpRestoreUnsupportedError &&
             operation.allowHistoryContinuation &&
+            !requiresNativeWindowsRestore(binding.launchFingerprint, fingerprint) &&
             sender?.generation?.id === generation &&
             !sender.options.signal?.aborted &&
             !options.disconnectedDispatchKey
@@ -5110,9 +5112,11 @@ export class AcpProfileAdapter extends LlmAdapter {
                 onPreToolUse: preToolUse,
                 resolveExecutable: (command, env) => processSeam.resolveExecutable(command, env),
               },
-          selected
-            ? { directory: cwd, subprocess: processSeam, signal: this.settlementCloseController.signal }
-            : undefined,
+          {
+            ...(selected && { projectDirectory: cwd }),
+            subprocess: processSeam,
+            signal: this.settlementCloseController.signal,
+          },
         )
       },
       createFileSystemHandlers: () =>

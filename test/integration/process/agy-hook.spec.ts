@@ -72,6 +72,7 @@ describe('official agy PreToolUse bridge', () => {
       }),
     ).resolves.toBeUndefined()
     if (process.platform === 'darwin' && process.arch === 'arm64') expect(resolveExecutable).toHaveBeenCalledOnce()
+    else expect(resolveExecutable).not.toHaveBeenCalled()
   })
 
   it('requires a verified hook only when the session has a pre-tool policy', async () => {
@@ -83,6 +84,7 @@ describe('official agy PreToolUse bridge', () => {
     const ordinary = await prepareAgentLaunch('antigravity', config)
     expect(ordinary.spawnPlan?.argv).toEqual(['agy', 'acp'])
     expect(ordinary.spawnPlan?.env).not.toHaveProperty(HOOK_KEY_ENV)
+    expect(ordinary.spawnPlan?.env).not.toHaveProperty(HOOK_SOCKET_ENV)
   })
 
   it.skipIf(process.platform === 'win32')(

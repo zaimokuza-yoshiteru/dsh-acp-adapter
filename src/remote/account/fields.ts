@@ -2,6 +2,7 @@ import type { AcpAccountUsageView, AcpAccountWindow } from '../../contract/accou
 
 export type AccountFields = Pick<AcpAccountUsageView, 'plan' | 'credits' | 'windows'> & {
   readonly signInRequired?: true
+  readonly reason?: NonNullable<AcpAccountUsageView['reason']>
 }
 
 export function record(value: unknown): Record<string, unknown> {
@@ -116,6 +117,57 @@ export function agyFields(payload: unknown): AccountFields {
     })
   }
   return { plan: label(snapshot.plan_tier), credits: null, windows }
+}
+
+/** Headless agy returns the structured slash-command result alongside human-readable output. */
+export function agyUsageFields(payload: unknown): AccountFields {
+  const reply = record(payload)
+  const command = record(reply.command)
+  const data = record(command.data)
+  if (reply.status !== 'SUCCESS' || command.name !== 'usage' || !Array.isArray(data.groups))
+    throw new Error('Invalid Antigravity usage response')
+  const windows: AcpAccountWindow[] = []
+  const seen = new Set<string>()
+  for (const group of data.groups) {
+    const { buckets } = record(group)
+    if (!Array.isArray(buckets)) continue
+    for (const entry of buckets) {
+      const bucket = record(entry)
+      const key = bucket.id
+      if (typeof key !== 'string' || !/^[\w.-]{1,80}$/.test(key) || seen.has(key)) continue
+      const reset = typeof bucket.reset_time === 'string' ? Date.parse(bucket.reset_time) : NaN
+      const times = {
+        minutes: bucket.window === '5h' ? 300 : bucket.window === 'weekly' ? 10080 : null,
+        resetsAt: Number.isFinite(reset) && reset > 0 ? reset : null,
+      }
+      if (percent(bucket.remaining_fraction, 1))
+        windows.push({ key, ...times, remainingPercent: Math.round(bucket.remaining_fraction * 10000) / 100 })
+      else if (
+        typeof bucket.remaining_amount === 'number' &&
+        Number.isSafeInteger(bucket.remaining_amount) &&
+        bucket.remaining_amount >= 0
+      )
+        windows.push({ key, ...times, remainingPercent: null, remainingCount: bucket.remaining_amount })
+      else continue
+      seen.add(key)
+      if (windows.length === 32) break
+    }
+    if (windows.length === 32) break
+  }
+  return { plan: label(data.plan_tier), credits: null, windows }
+}
+
+export function agyUsageFailure(diagnostic: string): AccountFields {
+  const empty = { plan: null, credits: null, windows: [] }
+  if (/eligibility check failed:.*(?:not eligible|not currently available in your location)/i.test(diagnostic))
+    return { ...empty, reason: 'ineligible' }
+  if (
+    /api[ -]key/i.test(diagnostic) &&
+    /(?:not (?:available|supported)|unsupported|unavailable|AI Studio)/i.test(diagnostic)
+  )
+    return { ...empty, reason: 'api-key' }
+  if (/please sign in to view account usage/i.test(diagnostic)) return { ...empty, signInRequired: true }
+  return empty
 }
 
 export function hasAccountFields(fields: AccountFields): boolean {

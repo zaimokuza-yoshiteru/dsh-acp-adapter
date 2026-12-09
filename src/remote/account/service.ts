@@ -47,10 +47,8 @@ export class AccountUsageService {
     if (!profile || this.closed) return UNSUPPORTED
     const provider = accountUsageProvider(id, profile, this.platform, process.env)
     if (!provider) return UNSUPPORTED
-    if (!this.subprocess.ok || this.subprocess.seam.localExecution !== true) return { ...UNSUPPORTED, provider }
-    const seam = this.subprocess.seam
-    if (provider === 'antigravity' && (this.platform !== 'darwin' || !seam.spawnTerminal))
-      return { ...UNSUPPORTED, provider }
+    if (!this.subprocess.ok || this.subprocess.seam.localExecution !== true)
+      return { ...UNSUPPORTED, provider, reason: 'local-only' }
     let entry = this.entries.get(id)
     if (!entry) {
       entry = { key: key(id, profile), stop: new AbortController() }
@@ -97,10 +95,12 @@ export class AccountUsageService {
     try {
       const fields =
         provider === 'antigravity'
-          ? await readAntigravityAccount(this.subprocess.seam, profile, signal)
+          ? await readAntigravityAccount(this.subprocess.seam, profile, signal, this.platform)
           : await readAccountCli(this.subprocess.seam, profile, provider, signal)
       lifetime.throwIfAborted()
       if (fields.signInRequired) return { ...EMPTY, provider, status: 'signin-required', checkedAt: Date.now() }
+      if (fields.reason)
+        return { ...EMPTY, provider, status: 'unavailable', reason: fields.reason, checkedAt: Date.now() }
       if (hasAccountFields(fields)) return { ...fields, provider, status: 'ready', checkedAt: Date.now() }
     } catch {
       // CLI diagnostics may include account identities or credentials. Return only the stable state.

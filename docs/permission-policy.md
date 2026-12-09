@@ -159,6 +159,8 @@ ctx.on('dsh-acp/elicitation-permission-policy', async (request, next) => {
 
 ## OpenCode 项目工具授权
 
+Windows 本机可以使用 npm 安装的 `@opencode/cli`。配置 `opencode.cmd` 和参数 `acp` 时，插件识别 npm 生成的启动器并直接启动该包声明的 `bin/opencode.exe`。也可在命令栏填写这个可执行文件的完整路径。
+
 在插件详情编辑本机 OpenCode 配置，展开「OpenCode 项目工具授权」，使用目录选择器或手动输入本机项目的绝对目录，再填写 DSH MCP 工具原名，例如 `todo_write`。每条规则只适用于该目录和该工具。移除该行并保存即可撤销。直接启动 `opencode acp` 并选用项目工具授权时，适配器先在隔离环境检查本机 CLI 的权限行为。检查在私有临时配置和一次性会话中进行，发送合成的权限请求，不调用模型。通过检查后，业务进程会核对实际执行的 OpenCode 发行文件，再为 Build 模式生成本次连接的精确规则。Linux 上已验证 2.3.2 和 2.4.5 的权限行为。用户、项目和 Agent 已有的 Ask、Deny 优先，宿主对参数和实际执行的检查仍生效。普通 Build 默认已允许许多 MCP 动作，这些调用原本就不会询问。当部署移除了 Build 对普通工具的默认允许，且没有其他规则匹配时，OpenCode 会询问。此时只给本项目的一个工具授权，就可以省去该工具的确认。
 
 DSH 的 Environment 插件可以在每次调用时为文件工具选择执行目标。此类文件工具继续通过 DSH MCP 调用，选择主机的工具和可在远端执行的文件工具都保留各自的审批。项目中的 `todo_write` 等与执行环境无关的工具仍可按名称授权。

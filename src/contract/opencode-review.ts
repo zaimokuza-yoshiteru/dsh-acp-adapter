@@ -8,9 +8,13 @@ export function isOpenCodeReviewTool(name: string | null | undefined): boolean {
   return name != null && reviewTools.has(name)
 }
 
-export function isLocalOpenCodeReviewProfile(profile: Pick<AcpAgentConfig, 'command' | 'args'>): boolean {
+export function isLocalOpenCodeReviewProfile(
+  profile: Pick<AcpAgentConfig, 'command' | 'args'>,
+  includeNpmShim = false,
+): boolean {
+  const executable = profile.command.split(/[\\/]/).at(-1)?.toLowerCase()
   return (
-    /^opencode(?:\.exe)?$/i.test(profile.command.split(/[\\/]/).at(-1) ?? '') &&
+    (executable === 'opencode' || executable === 'opencode.exe' || (includeNpmShim && executable === 'opencode.cmd')) &&
     profile.args.length === 1 &&
     profile.args[0] === 'acp'
   )

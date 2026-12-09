@@ -8,7 +8,7 @@ import type { AcpAccountProvider } from './remote.ts'
 export type { AcpAccountUsageView, AcpAccountWindow, AcpAccountProvider } from './remote.ts'
 
 function absolutePath(value: string, platform?: string): boolean {
-  const windows = /^(?:[A-Za-z]:[\\/]|\\\\)/.test(value)
+  const windows = /^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)/.test(value)
   return platform === 'win32' ? windows : value.startsWith('/') || (platform === undefined && windows)
 }
 
@@ -45,7 +45,7 @@ export function accountUsageProvider(
   }
   if (
     (runtime === undefined || runtime === 'antigravity') &&
-    file === 'agy' &&
+    (file === 'agy' || (file === 'agy.exe' && (platform === undefined || platform === 'win32'))) &&
     config.args[0] === 'acp' &&
     (config.args.length === 1 || (config.args.length === 2 && config.args[1] === '--stdio'))
   )
@@ -102,7 +102,7 @@ export function accountUsageLinks(
   const runtime = effectiveRuntimeOf(id, config)
   if ((runtime === 'codebuddy' || !runtime) && isAnonymousCodeBuddyLaunch(config))
     return codeBuddyUsageLinks(config.env)
-  if (!runtime && isLocalOpenCodeReviewProfile(config)) {
+  if (!runtime && isLocalOpenCodeReviewProfile(config, true)) {
     const provider = isOpenCodeReviewModel(model) ? model.split('/')[0] : undefined
     const billedByOpenCode = provider === 'opencode' || provider === 'opencode-go'
     return [

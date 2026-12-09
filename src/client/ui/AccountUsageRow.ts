@@ -51,6 +51,7 @@ function creditBalance(credits: AcpAccountUsageView['credits'], t: AcpTranslate,
 }
 
 export function accountUsageSummary(view: AcpAccountUsageView, t: AcpTranslate, locale: string) {
+  const count = new Intl.NumberFormat(locale)
   const percent = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 1 })
   return {
     plan: view.plan,
@@ -59,7 +60,12 @@ export function accountUsageSummary(view: AcpAccountUsageView, t: AcpTranslate, 
       key: window.key,
       label: quotaLabel(window, view.provider, t),
       value: window.remainingPercent,
-      remaining: t('accountRemaining', { percent: percent.format(window.remainingPercent / 100) }),
+      remaining: t('accountRemaining', {
+        amount:
+          window.remainingPercent === null
+            ? count.format(window.remainingCount)
+            : percent.format(window.remainingPercent / 100),
+      }),
       reset: window.resetsAt === null ? null : t('accountResets', { time: localTime(window.resetsAt, locale) }),
     })),
   }
@@ -131,7 +137,7 @@ export function AccountUsageRow({
         ? h(
             'span',
             { role: 'status' },
-            t(view?.provider === 'antigravity' ? 'accountMacTerminal' : view ? 'accountNotProvided' : 'accountReading'),
+            t(view?.reason === 'local-only' ? 'accountLocalOnly' : view ? 'accountNotProvided' : 'accountReading'),
           )
         : null,
       websites,
@@ -159,16 +165,42 @@ export function AccountUsageRow({
               'li',
               { key },
               h('div', { className: css.quotaHeading }, h('span', null, label), h('span', null, remaining)),
-              h('progress', { max: 100, value, 'aria-label': label, 'aria-valuetext': remaining }),
+              value !== null
+                ? h('progress', { max: 100, value, 'aria-label': label, 'aria-valuetext': remaining })
+                : null,
               reset ? h('span', { className: css.hint }, reset) : null,
             ),
           ),
         )
       : null,
+    view?.provider === 'antigravity' && view.status === 'ready' && view.plan === null
+      ? h('span', { className: css.hint }, t('accountPlanNotReported'))
+      : null,
     view?.status === 'signin-required'
       ? h('span', { role: 'status' }, t('accountSignIn'))
       : unavailable
-        ? h('span', { role: 'status' }, t('accountUnavailable'))
+        ? h(
+            'span',
+            { role: 'status' },
+            view?.reason === 'api-key'
+              ? h(
+                  'a',
+                  {
+                    href: 'https://aistudio.google.com/usage',
+                    target: '_blank',
+                    rel: 'noopener noreferrer',
+                    className: css.guideLink,
+                  },
+                  t('accountApiKeyUsage'),
+                )
+              : t(
+                  view?.reason === 'ineligible'
+                    ? 'accountIneligible'
+                    : view?.reason === 'cli-upgrade'
+                      ? 'accountUpgrade'
+                      : 'accountUnavailable',
+                ),
+          )
         : null,
     view?.provider === 'antigravity' && view.status === 'ready' && view.checkedAt !== null
       ? h(

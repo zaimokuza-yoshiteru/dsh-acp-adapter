@@ -7,6 +7,25 @@ const links = (config: Partial<AcpAgentConfig>, model?: string) =>
   accountUsageLinks('custom', { ...buddy, ...config }, model)
 
 describe('manual account usage guides', () => {
+  it('recognizes the Windows Antigravity executable in the browser and on its local Host', () => {
+    const config = { ...buddy, args: ['acp', '--stdio'] }
+    for (const command of [
+      'agy.exe',
+      'C:\\Program Files\\谷歌\\AGY.EXE',
+      '\\\\host\\tools\\agy.exe',
+      '//host/tools/agy.exe',
+    ]) {
+      expect(accountUsageProvider('custom', { ...config, command })).toBe('antigravity')
+      expect(accountUsageProvider('custom', { ...config, command }, 'win32')).toBe('antigravity')
+    }
+    for (const command of ['agy.cmd', '.\\agy.exe', 'C:agy.exe', 'proxy-agy.exe'])
+      expect(accountUsageProvider('custom', { ...config, command }, 'win32')).toBeUndefined()
+    expect(accountUsageProvider('custom', { ...config, command: '/opt/agy.exe' }, 'linux')).toBeUndefined()
+    expect(
+      accountUsageProvider('custom', { ...config, command: 'agy.exe', args: ['acp', '--login'] }, 'win32'),
+    ).toBeUndefined()
+  })
+
   it('offers both CodeBuddy sites when login region is unknown, even with a localized CLI', () => {
     expect(links({ env: { LANG: 'zh_CN.UTF-8' } }).map((link) => link.site)).toEqual(['cn', 'intl'])
     expect(

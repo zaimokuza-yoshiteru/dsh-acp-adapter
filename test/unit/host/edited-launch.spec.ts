@@ -53,7 +53,7 @@ async function fixture(scenario: string) {
     })
   `,
   )
-  const initial = { name: 'fixture', command: process.execPath, args: [peer], env: {} }
+  const initial = { name: 'fixture', command: process.execPath, args: [peer], env: {} as Record<string, string> }
   const edited = { ...initial, args: ['--no-warnings', peer], env: { LOG_DETAIL: 'verbose' } }
   let profile = initial
   const binding: AcpBindingData = {
@@ -63,6 +63,7 @@ async function fixture(scenario: string) {
     canonicalCwd: cwd,
     launchFingerprint: acpLaunchFingerprint({
       profileId: 'test',
+      ...(scenario === 'legacy-windows' && { platform: 'linux' as const }),
       config: scenario === 'wrapper-moved' ? { ...initial, command: 'former-wrapper' } : initial,
     }),
     agent: { name: agentName },
@@ -132,6 +133,9 @@ async function fixture(scenario: string) {
     rpc,
     cwd,
     session,
+    moveWindowsState: () => {
+      profile = { ...initial, env: { APPDATA: path.join(cwd, 'different-state') } }
+    },
     edit: () => {
       profile = edited
     },
@@ -157,6 +161,44 @@ async function fixture(scenario: string) {
     },
   }
 }
+
+it.runIf(process.platform === 'win32')(
+  'verifies a legacy Windows ID once, then blocks a changed data root before sending it',
+  async () => {
+    const f = await fixture('legacy-windows')
+    try {
+      await f.send()
+      expect(f.rpc().filter(({ method }) => method === 'session/load' || method === 'session/prompt')).toMatchObject([
+        { method: 'session/load', params: { sessionId: nativeId } },
+        { method: 'session/prompt', params: { sessionId: nativeId } },
+      ])
+      expect(await f.sidecar.readLatestBinding(id)).toMatchObject({
+        binding: {
+          bindingEpoch: 2,
+          agentSessionId: nativeId,
+          launchFingerprint: {
+            nativeStateEnv: expect.arrayContaining([expect.objectContaining({ key: 'USERPROFILE' })]),
+          },
+        },
+      })
+      f.moveWindowsState()
+      const before = f.rpc().length
+      await expect(f.send()).rejects.toThrow()
+      expect(
+        f
+          .rpc()
+          .slice(before)
+          .filter(({ method }) => ['session/load', 'session/resume', 'session/prompt'].includes(method)),
+      ).toEqual([])
+      expect(await f.sidecar.readRecoveryState(id)).toMatchObject({
+        kind: 'reconciliation-required',
+        cause: 'profile-changed',
+      })
+    } finally {
+      await f.close()
+    }
+  },
+)
 
 it.each(['load-only', 'resume-only', 'join'])(
   'hands the ID to exactly one new process and dispatches there (%s)',
