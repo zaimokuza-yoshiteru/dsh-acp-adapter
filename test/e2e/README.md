@@ -124,6 +124,10 @@ Antigravity 需要先把本次授权使用的目录模型 ID 赋给 `AGY_TEST_MO
 
 用 `DSH_E2E_LIVE_ACCOUNT_DETAILS=1 pnpm test:e2e test/e2e/live-account-details.e2e.ts` 检查插件详情。此用例需要本机已有 Codex、Devin 和 Antigravity 登录，读取套餐与可用额度。Antigravity 套餐名按 CLI 实际返回值断言。
 
+Windows 常规 CI 在独立目录安装目录快照指定的 Codex、Claude、CodeBuddy（WorkBuddy Code CLI）、Qwen 和 Copilot，通过发布版 DSH 的本地进程服务运行插件模型探测。日志区分安装、启动、会话建立和 Agent 要求登录。另检查 Codex 未登录状态；这些检查无需服务商密钥。
+
+如需核对 Devin 真实套餐，在 GitHub Actions 手动运行 `ci` 并选择 `devin_account`。独立的 Windows 作业复用 `devin-e2e` 环境的 `DEVIN_CLI_TOKEN`，在临时普通用户下比对原生 CLI 与插件读到的套餐。这个选项不发送模型请求。Codex 的 ChatGPT 订阅额度应在已登录的私有 Windows 环境中对照；OpenAI 对登录缓存有单独的 [CI 使用说明](https://developers.openai.com/codex/noninteractive/#use-chatgpt-managed-auth-in-cicd-advanced)。
+
 Windows CI 在临时普通账户下核对官方固定版 Antigravity CLI 的 SHA-256、版本和 `usage --help`。发布版 DSH 加载本次打包的插件后，测试在 Edge 点击该 CLI 的额度按钮，由插件执行一次 `usage --json`，并检查 Host 返回 `signin-required`、面板显示未登录提示。其余无凭证场景使用编译的 CLI 夹具，覆盖绝对路径、PATH 启动、百分比、剩余次数、重置时间、套餐名缺失、地区限制、超时和旧版提示。
 
 已有 Google 登录的 Windows 机器可单独运行下面的 PowerShell 命令。它在当前账号下直接执行一次官方 `agy usage --json`，再点击 DSH 面板，逐个比较额度窗口、剩余值、重置时间和已返回的套餐名。控制台只报告比较结果。使用同一版本的 Node、已安装的桌面 Edge 和至少 1.5.22 的 Antigravity CLI。

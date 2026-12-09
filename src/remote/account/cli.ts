@@ -2,6 +2,7 @@ import { tmpdir } from 'node:os'
 import type { Readable, Writable } from 'node:stream'
 import type { AcpAgentConfig } from '../../contract/agent-config.ts'
 import type { SubprocessSeam } from '../../runtime/process/subprocess.ts'
+import { windowsAgentCommand } from '../../runtime/process/windows-npm-launch.ts'
 import { stopSubprocess } from '../../runtime/process/cleanup.ts'
 import { agyUsageFields, agyUsageFailure, codexFields, devinPlan, record, type AccountFields } from './fields.ts'
 
@@ -64,7 +65,8 @@ export async function readAccountCli(
     devin: ['auth', 'status', '--process-model', 'in-process'],
     antigravity: ['usage', '--json'],
   }[provider]
-  const handle = seam.spawn({ argv: [profile.command, ...args], env: profile.env, cwd: tmpdir(), graceMs: 300, signal })
+  const prefix = await windowsAgentCommand(profile.command, profile.env, seam, signal)
+  const handle = seam.spawn({ argv: [...prefix, ...args], env: profile.env, cwd: tmpdir(), graceMs: 300, signal })
   const done = handle.done.catch(() => null)
   const { stdin, stdout, stderr } = handle
   const stopped = Promise.withResolvers<null>()

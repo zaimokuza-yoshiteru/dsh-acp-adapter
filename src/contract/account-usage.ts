@@ -63,10 +63,8 @@ const codeBuddySites = {
   intl: { site: 'intl', url: 'https://www.codebuddy.ai/docs/ide/Account/usage' },
 } as const
 
-function codeBuddyUsageLinks(env: AcpAgentConfig['env']): readonly AcpAccountUsageLink[] {
-  const edition = env.CODEBUDDY_INTERNET_ENVIRONMENT
+function codeBuddyUsageLinks(edition?: string, endpoint?: string): readonly AcpAccountUsageLink[] {
   if (edition && edition !== 'internal') return [] // iOA, managed and private deployments have their own account portals.
-  const endpoint = env.CODEBUDDY_BASE_URL
   if (endpoint) {
     if (/^https:\/\/(?:copilot\.tencent\.com|(?:www\.)?codebuddy\.cn)(?:\/|$)/i.test(endpoint))
       return [codeBuddySites.cn]
@@ -100,8 +98,17 @@ export function accountUsageLinks(
 ): readonly AcpAccountUsageLink[] {
   if (retiredAgentReason(id, config)) return []
   const runtime = effectiveRuntimeOf(id, config)
-  if ((runtime === 'codebuddy' || !runtime) && isAnonymousCodeBuddyLaunch(config))
-    return codeBuddyUsageLinks(config.env)
+  if ((runtime === 'codebuddy' || !runtime) && isAnonymousCodeBuddyLaunch(config)) {
+    const env = config.env
+    const edition = 'CODEBUDDY_INTERNET_ENVIRONMENT'
+    const endpoint = 'CODEBUDDY_BASE_URL'
+    const exact = codeBuddyUsageLinks(env[edition], env[endpoint])
+    // The browser may control a different OS. DSH's Windows provider applies the
+    // last case-insensitive override. Offer links valid under both interpretations.
+    const windowsValue = (key: string) => env[Object.keys(env).findLast((name) => name.toUpperCase() === key) ?? key]
+    const windows = codeBuddyUsageLinks(windowsValue(edition), windowsValue(endpoint))
+    return exact.filter((link) => windows.includes(link))
+  }
   if (!runtime && isLocalOpenCodeReviewProfile(config, true)) {
     const provider = isOpenCodeReviewModel(model) ? model.split('/')[0] : undefined
     const billedByOpenCode = provider === 'opencode' || provider === 'opencode-go'

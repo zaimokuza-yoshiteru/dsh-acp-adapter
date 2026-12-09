@@ -53,6 +53,20 @@ describe('manual account usage guides', () => {
     for (const env of deployments) expect(links({ env })).toEqual([])
   })
 
+  it('offers only CodeBuddy guides valid on both case-sensitive and Windows Hosts', () => {
+    const sites = (env: Record<string, string>) => links({ env }).map((link) => link.site)
+    expect(sites({ codebuddy_internet_environment: 'internal' })).toEqual(['cn'])
+    expect(sites({ CodeBuddy_Base_Url: 'https://www.codebuddy.ai/v1' })).toEqual(['intl'])
+    expect(sites({ codebuddy_internet_environment: 'ioa' })).toEqual([])
+    expect(sites({ codebuddy_base_url: 'https://private.example' })).toEqual([])
+    expect(
+      sites({ CODEBUDDY_BASE_URL: 'https://www.codebuddy.cn', codebuddy_base_url: 'https://www.codebuddy.ai' }),
+    ).toEqual([])
+    expect(
+      sites({ codebuddy_base_url: 'https://private.example', CODEBUDDY_BASE_URL: 'https://www.codebuddy.cn' }),
+    ).toEqual(['cn'])
+  })
+
   it('only links OpenCode billing for a concrete OpenCode provider model', () => {
     const config = { command: '/installed/opencode', args: ['acp'] }
     for (const model of ['opencode-go/sample', 'opencode/sample'])

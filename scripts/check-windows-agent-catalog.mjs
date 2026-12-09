@@ -11,6 +11,7 @@ import registry from '../assets/registry/registry.json' with { type: 'json' }
 import { catalogEntryOf } from '../lib/client/data/catalog.js'
 import { createNativeProfileProbe } from '../lib/host/composition/profile-models.js'
 import { resolveSubprocessSeam } from '../lib/host/composition/subprocess.js'
+import { createAcpTerminalHandlers } from '../lib/runtime/client-capabilities/terminal.js'
 import { AccountUsageService } from '../lib/remote/account/service.js'
 
 assert.ok(process.platform === 'win32' && process.arch === 'x64', 'The catalog check needs Windows x64')
@@ -137,10 +138,59 @@ async function check(id, host) {
   }
 }
 
+// npm ships npm.cmd beside node.exe. Compare the two ACP request forms using the
+// actual terminal handlers. A structured argv is preserved even when Windows
+// cannot start the batch shim without a command interpreter.
+async function checkNpmTerminal(seam) {
+  const version = execFileSync(process.execPath, [npm, '--version'], { encoding: 'utf8', timeout: 10_000 }).trim()
+  assert.match(version, /^\d+\.\d+\.\d+$/)
+  const executable = await seam.resolveExecutable('npm', {})
+  assert.equal(win32.basename(executable).toLowerCase(), 'npm.cmd')
+  for (const [form, command, args] of [
+    ['structured-argv', 'npm', ['--version']],
+    ['command-line', 'npm --version', []],
+  ]) {
+    const sessionId = 'terminal-' + form
+    const limit = AbortSignal.timeout(15_000)
+    const terminal = createAcpTerminalHandlers({
+      subprocess: { ...seam, spawn: (spec) => seam.spawn({ ...spec, signal: limit }) },
+      cwd: root,
+      env: {},
+      profileId: 'ci',
+      dshSessionId: sessionId,
+    })
+    try {
+      const { terminalId } = await terminal.createTerminal({ sessionId, command, args })
+      const params = { sessionId, terminalId }
+      const exit = await terminal.waitForExit(params)
+      const { output } = await terminal.terminalOutput(params)
+      assert.ok(exit.exitCode === 0 && output.trim() === version)
+      await terminal.releaseTerminal(params)
+      report('acp-terminal', form, 'npm-version-confirmed', true)
+    } catch (error) {
+      if (form === 'structured-argv' && error.code === 'ENOENT' && error.syscall === 'spawn npm') {
+        console.log(
+          JSON.stringify({
+            agent: 'acp-terminal',
+            stage: form,
+            result: 'npm-cmd-direct-spawn-unavailable',
+            supported: false,
+          }),
+        )
+      } else {
+        report('acp-terminal', form, 'npm-version-check-failed', false)
+      }
+    } finally {
+      await terminal.dispose()
+    }
+  }
+}
+
 try {
   await ctx.plugin(LocalSubprocessRuntime)
   const host = resolveSubprocessSeam(ctx)
   assert.ok(host.ok && host.seam.localExecution, 'Published DSH local subprocess provider did not mount')
+  await checkNpmTerminal(host.seam).catch(() => report('acp-terminal', 'fixture', 'npm-shim-setup-failed', false))
   for (const id of agents) {
     try {
       await check(id, host)
