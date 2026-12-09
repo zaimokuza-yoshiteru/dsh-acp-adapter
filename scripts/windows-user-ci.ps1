@@ -19,6 +19,16 @@ $env:NPM_CONFIG_USERCONFIG = Join-Path $AuditRoot '.npmrc'
 $env:PNPM_HOME = Join-Path $AuditRoot 'pnpm-home'
 # Report locally; the bootstrap account forwards it to the runner-owned summary.
 $env:GITHUB_STEP_SUMMARY = Join-Path $AuditRoot 'summary.md'
+$failedChecks = [Collections.Generic.List[string]]::new()
+function Invoke-PackageCheck([string]$Name, [scriptblock]$Check) {
+  $result = 'passed'
+  try { & $Check } catch {
+    $failedChecks.Add($Name)
+    $result = 'failed'
+    Write-Warning "$Name failed. $($_.Exception.Message)"
+  }
+  Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "- $Name — $result"
+}
 $manager = Join-Path $AuditRoot 'package-manager'
 $env:PATH = (Join-Path $AuditRoot 'node') + ';' + (Join-Path $manager 'node_modules\.bin') + ';' + $env:PATH
 New-Item -ItemType Directory -Force $env:TEMP, $env:PNPM_HOME | Out-Null
@@ -38,7 +48,8 @@ npm install --prefix $openCodePrefix --no-audit --no-fund --strict-allow-scripts
 $openCodeExe = Join-Path $openCodePrefix 'node_modules\@opencode\cli\bin\opencode.exe'
 if ((& $openCodeExe --version | Out-String).Trim() -notmatch '^(?:opencode v)?2\.4\.5$') { throw 'OpenCode postinstall did not supply the pinned native executable' }
 $env:DSH_TEST_OPENCODE_PACKAGE_COMMAND = Join-Path $openCodePrefix 'node_modules\.bin\opencode.cmd'
-pnpm ci:published
+pnpm build
+Invoke-PackageCheck 'Type checks and Vitest' { pnpm ci:published-checks }
 }
 # Test actual session-supplied MCP discovery without login or model calls.
 $devinExe = node scripts/install-ci-devin.mjs $AuditRoot
@@ -63,10 +74,17 @@ if ($Live) {
 } else {
   $packed = @(npm pack --ignore-scripts --json | Out-String | ConvertFrom-Json)
   if ($packed.Count -ne 1) { throw 'Expected one packed adapter' }
-  $previous = @(npm pack --ignore-scripts --json --pack-destination $AuditRoot "@zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.2" | Out-String | ConvertFrom-Json)
-  if ($previous.Count -ne 1) { throw 'Expected one released adapter for the Windows upgrade test' }
-  node scripts/verify-legacy-preset-upgrade.mjs --windows-state (Join-Path $AuditRoot $previous[0].filename) $packed[0].filename
-  & "$PSScriptRoot/check-windows-agy.ps1" -AuditRoot $AuditRoot
-  $env:DSH_E2E_BROWSER_CHANNEL = 'msedge'
-  node scripts/check-agy-account.mjs --tgz $packed[0].filename
+  Invoke-PackageCheck 'Upgrade and resume the original Windows session' {
+    $previous = @(npm pack --ignore-scripts --json --pack-destination $AuditRoot "@zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.2" | Out-String | ConvertFrom-Json)
+    if ($previous.Count -ne 1) { throw 'Expected one released adapter for the Windows upgrade test' }
+    node scripts/verify-legacy-preset-upgrade.mjs --windows-state (Join-Path $AuditRoot $previous[0].filename) $packed[0].filename
+  }
+  Invoke-PackageCheck 'Official Windows Antigravity command' {
+    & "$PSScriptRoot/check-windows-agy.ps1" -AuditRoot $AuditRoot
+  }
+  Invoke-PackageCheck 'Packed DSH quota and desktop checks' {
+    $env:DSH_E2E_BROWSER_CHANNEL = 'msedge'
+    node scripts/check-agy-account.mjs --tgz $packed[0].filename
+  }
+  if ($failedChecks.Count) { throw "Failed Windows checks: $($failedChecks -join ', ')" }
 }

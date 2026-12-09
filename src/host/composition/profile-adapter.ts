@@ -915,10 +915,13 @@ export class AcpProfileAdapter extends LlmAdapter {
     )
       return
     const binding = bound.binding
-    const cwd = this.sessionOf(sessionId)?.workingDirectory
+    const session = this.sessionOf(sessionId)
+    const cwd = session?.workingDirectory
     if (
       binding.profileId !== this.profileId ||
       binding.provider !== provider ||
+      !this.matchesExecutionHost(binding) ||
+      (binding.workspaceId !== undefined && binding.workspaceId !== session?.transferLocation?.workspaceId) ||
       !cwd ||
       binding.canonicalCwd !== this.canonicalCwd(cwd) ||
       !supportsAgentManagedModels(binding.agent.name, profile) ||

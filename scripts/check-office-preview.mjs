@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { copyFile, mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { openNativeSidebar, returnToConversation } from '../test/e2e/plugin-panel.helpers.ts'
+import { openNativeSidebar } from '../test/e2e/plugin-panel.helpers.ts'
 
 export async function verifyOfficePreviews({ host, page, home }) {
   const cwd = join(home, 'Office preview')
@@ -16,14 +16,18 @@ export async function verifyOfficePreviews({ host, page, home }) {
     await copyFile(join(fixtures, name), join(cwd, name))
   }
   const { workspace } = await host.ctx.workspaceController.create({ path: cwd })
-  const { sessionId } = await host.ctx.sessionController.create({ workspaceId: workspace.workspaceId })
-  await host.ctx.sessionController.rename({ sessionId, title: 'Office preview check' })
   await page.reload()
   await openNativeSidebar(page)
   const group = page.locator(`[data-row-key="workspace:${workspace.workspaceId}"]`)
-  await group.waitFor()
-  if ((await group.getAttribute('aria-expanded')) === 'false') await group.click()
-  await returnToConversation(page, sessionId)
+  // DSH hides every blank session except the selected one. Its workspace action
+  // opens the new session in this browser and expands the owning tree section.
+  await group.hover()
+  await group.getByRole('button', { name: /^New session in / }).click()
+  const selected = group.locator('xpath=ancestor::div[1]').locator('[data-row-key^="session:"][aria-selected="true"]')
+  await selected.waitFor()
+  const sessionId = (await selected.getAttribute('data-row-key')).slice('session:'.length)
+  assert.ok(host.ctx.workspaceRegistry.get(workspace.workspaceId).sessionIds.includes(sessionId))
+  await page.locator('[data-composer-input]').first().waitFor()
   const column = page.locator('[data-rightbar-col]')
   const expand = page.locator('[data-sidebar-right-expand]')
   if (await expand.isVisible()) await expand.click()

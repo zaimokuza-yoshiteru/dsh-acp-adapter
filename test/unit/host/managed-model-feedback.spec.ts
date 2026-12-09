@@ -2,7 +2,7 @@ import { realpathSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { acpLaunchFingerprint } from '../../../src/domain/session/launch-fingerprint.ts'
 import {
   createAcpSidecar,
@@ -13,6 +13,7 @@ import {
 import { acpOptionsSnapshotOf } from '../../../src/persistence/options-snapshot.ts'
 import { AcpProfileAdapter } from '../../../src/host/composition/profile-adapter.ts'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import { sharedTestSubprocess } from '../../fixtures/subprocess-seam-testing.ts'
 import {
   assertManagedModelImageInput,
   clearManagedModelDeliveryFailure,
@@ -133,11 +134,15 @@ it.each(['completed', 'cancelled'] as const)(
   },
 )
 
-it('recovers a legacy picker label from the bound receipt and suppresses it for an uncertain dispatch or delivery', async () => {
+it.each(['original', 'pre-upgrade'])('recovers the picker label only for its %s binding', async (kind) => {
   const id = SessionId('old-session')
-  await store.append(id, { kind: 'binding', data: binding })
+  let currentBinding: AcpBindingData =
+    kind === 'original'
+      ? { ...binding, executionHost: 'local', workspaceId: 'original-workspace' }
+      : { ...binding, launchFingerprint: acpLaunchFingerprint({ profileId: 'local', config, platform: 'linux' }) }
+  await store.append(id, { kind: 'binding', data: currentBinding })
   await store.changeManagedModelIntent(id, {
-    bindingKey: modeIntentBindingKey(binding),
+    bindingKey: modeIntentBindingKey(currentBinding),
     optionId: 'models',
     target: b,
     confirmed: true,
@@ -161,18 +166,43 @@ it('recovers a legacy picker label from the bound receipt and suppresses it for 
     ),
   )
   let workingDirectory = process.cwd()
-  const adapter = new AcpProfileAdapter(
-    'local',
-    () => config,
-    { ok: false, message: 'no process in this test' },
-    () => ({ workingDirectory }) as never,
-    {} as never,
-    undefined,
-    undefined,
-    store,
-  )
+  let workspaceId = 'original-workspace'
+  let profile = config
+  const subprocess = await sharedTestSubprocess()
+  const spawn = vi.fn(() => {
+    throw new Error('Restoring a picker label must not spawn an Agent')
+  })
+  const adapterFor = (local: boolean) =>
+    new AcpProfileAdapter(
+      'local',
+      () => profile,
+      { ok: true, seam: { ...subprocess.seam, ...(local && { localExecution: true as const }), spawn } },
+      () => ({ workingDirectory, transferLocation: { cwd: workingDirectory, workspaceId } }) as never,
+      {} as never,
+      undefined,
+      undefined,
+      store,
+    )
+  const adapter = adapterFor(true)
+  const otherHost = adapterFor(false)
   try {
+    if (kind === 'pre-upgrade') {
+      // A new Windows root is unproven until the original Agent reports its selection on restore.
+      expect(await adapter.confirmedLegacyModel(id, 'acp-local')).toBe(process.platform === 'win32' ? undefined : b)
+      currentBinding = await store.commitVerifiedLaunch(id, currentBinding, binding.launchFingerprint, {
+        id: 'models',
+        value: b,
+      })
+    } else {
+      expect(await otherHost.confirmedLegacyModel(id, 'acp-local')).toBeUndefined()
+      workspaceId = 'other-workspace'
+      expect(await adapter.confirmedLegacyModel(id, 'acp-local')).toBeUndefined()
+      workspaceId = 'original-workspace'
+    }
     expect(await adapter.confirmedLegacyModel(id, 'acp-local')).toBe(b)
+    profile = { ...config, env: { OPENCODE_CONFIG_CONTENT: '{}' } }
+    expect(await adapter.confirmedLegacyModel(id, 'acp-local')).toBeUndefined()
+    profile = config
     workingDirectory = root
     expect(await adapter.confirmedLegacyModel(id, 'acp-local')).toBeUndefined()
     workingDirectory = process.cwd()
@@ -187,12 +217,13 @@ it('recovers a legacy picker label from the bound receipt and suppresses it for 
     expect(await adapter.confirmedLegacyModel(id, 'acp-local')).toBeUndefined()
     await store.clearDispatch(id, 'sending')
     await new ManagedModelTurnObservation(b, binding.agentSessionId).recordFailure(store, id, {
-      ...binding,
+      ...currentBinding,
       committedPromptOrdinal: 2,
     })
     expect(await adapter.confirmedLegacyModel(id, 'acp-local')).toBeUndefined()
   } finally {
-    await adapter.close()
+    await Promise.all([adapter.close(), otherHost.close()])
+    expect(spawn).not.toHaveBeenCalled()
   }
 })
 

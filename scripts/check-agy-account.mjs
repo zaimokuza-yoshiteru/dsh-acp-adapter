@@ -273,16 +273,16 @@ try {
       await (await open('old')).getByText('Update Antigravity CLI to 1.5.22 or later to view quota.').waitFor()
     }
     assert.equal((await readFile(marker, 'utf8')).trim().split(/\r?\n/).length, 4, 'An unsupported CLI was queried')
-    if (process.platform === 'win32' || process.env.DSH_E2E_OFFICE_PREVIEW === '1') {
-      const { verifyOfficePreviews } = await import('./check-office-preview.mjs')
-      await verifyOfficePreviews({ host, page, home })
-    }
   }
   console.log(
     'Antigravity quota: packed plugin, published DSH Web, browser panel and ' +
       (live ? 'existing Google account' : 'native CLI fixture') +
       ' passed',
   )
+  if (!live && (process.platform === 'win32' || process.env.DSH_E2E_OFFICE_PREVIEW === '1')) {
+    const { verifyOfficePreviews } = await import('./check-office-preview.mjs')
+    await verifyOfficePreviews({ host, page, home })
+  }
 } finally {
   try {
     await browser?.close()
