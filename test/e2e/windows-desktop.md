@@ -1,0 +1,16 @@
+# Windows 桌面验收 · Windows desktop checks
+
+GitHub 的 `windows-2022` 任务在临时普通用户下启动发布版 DSH，加载本次打包的 ACP 插件，用 Edge 测试文件面板，并直接调用 DSH 的 Windows Computer Use 驱动。无需模型账号。Windows Server 的桌面状态随作业记录。
+
+The Windows job runs the published DSH Host with the packed adapter, opens its file panel in Edge and calls the Windows Computer Use provider. No model login is needed. The job records the runner's desktop state.
+
+| 检查 / Check | 可验证的结果 / Observable result                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Office       | 从会话右栏「文件 / Files」依次打开三个 [Office 样例](fixtures/office)。DOCX 和 PPTX 的第一页可见，且文本层包含 `Office render content 123`。XLSX 应显示名为 `Render` 的工作表和表格画布。只读预览前后文件字节相同。 / Open all three files in the session sidebar. Verify the first rendered page and its text for DOCX/PPTX and the sheet name and grid for XLSX. File bytes must match after preview.                                                                                           |
+| Computer Use | `getCapabilities` 检查实际 helper。`sessionLocked` 为 true 或 null 时，`listApps` 应返回原生锁屏错误。桌面已解锁时，只授权临时双色测试窗口，验证窗口枚举与无障碍状态。有截图能力时，检查图像尺寸和左右色块。 / Check native capabilities. A locked or unknown input desktop must refuse discovery. On an unlocked desktop, grant session-only access to the fixture and verify its window and accessibility state. Where screen recording is available, verify both colors in the returned image. |
+
+如需对照 Windows 桌面客户端，在同一工作区的原生 DSH 会话和 ACP 会话各打开同一份文件。在已解锁的 Windows 上启用 DSH 的 Computer Use，在记事本临时窗口写入 `DSH CUA sample`。让主会话通过 Computer Use 选择该窗口，仅允许本会话，读取无障碍树并截取窗口。核对文字和截图。原生和 ACP 都失败时，先查看宿主的驱动加载、桌面锁定状态或文件预览错误。原生成功而 ACP 无法打开相同文件或无法发现工具时，保留文件路径、工具名称和 ACP 会话错误以定位插件转发。
+
+To compare the desktop client, open the same document in a native DSH session and an ACP session in the same workspace. On an unlocked desktop, enable Computer Use, type `DSH CUA sample` in a disposable Notepad window and ask the main session to select it, read its accessibility tree and capture it. Choose session-only consent and check the text and image. For failures on both routes, inspect Host driver, lock state and preview errors. If only ACP fails, record the file path, tool name and ACP error.
+
+The three Office fixtures come from [DeepSeek Agent Harness, dsh-v0.2.3-alpha.4](https://github.com/deepseek-ai/deepseek-harness/tree/dsh-v0.2.3-alpha.4/scripts/fixtures/office-render), copyright 2026 DeepSeek. See [the fixture license](fixtures/office/LICENSE).

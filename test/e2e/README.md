@@ -122,7 +122,21 @@ Antigravity 需要先把本次授权使用的目录模型 ID 赋给 `AGY_TEST_MO
 
 对 CodeBuddy 同时设置 `DSH_E2E_LIVE_CODEBUDDY_PRESELECT=1`，可验证旧 ACP 模式在首条消息前预选 Accept Edits，以及 Agent 在该会话中确认的选项。
 
-用 `DSH_E2E_LIVE_ACCOUNT_DETAILS=1 pnpm test:e2e test/e2e/live-account-details.e2e.ts` 检查插件详情。此用例复用本机 Codex、Devin 和 macOS 上 Antigravity 的登录，读取套餐与可用额度，不发送模型消息，也不保存账户页面截图。
+用 `DSH_E2E_LIVE_ACCOUNT_DETAILS=1 pnpm test:e2e test/e2e/live-account-details.e2e.ts` 检查插件详情。此用例需要本机已有 Codex、Devin 和 Antigravity 登录，读取套餐与可用额度。Antigravity 套餐名按 CLI 实际返回值断言。
+
+Windows CI 在普通账户下验证官方固定版 `agy.exe` 的校验和、版本和 `usage --help`，并在发布版 DSH 中加载本次打包的插件，通过 Edge 打开插件详情。无凭证回归使用编译出的 `agy.exe`，覆盖绝对路径、PATH 启动、额度百分比、剩余次数、重置时间、缺少套餐名、地区限制、未登录、超时和旧 CLI。临时测试账户的目录和设置由该次运行所有。
+
+已有 Google 登录的 Windows 机器可单独运行下面的 PowerShell 命令。它在当前账号下直接执行一次官方 `agy usage --json`，再点击 DSH 面板，逐个比较额度窗口、剩余值、重置时间和已返回的套餐名。控制台只报告比较结果。使用同一版本的 Node、已安装的桌面 Edge 和至少 1.5.22 的 Antigravity CLI。
+
+```powershell
+pnpm install --frozen-lockfile
+pnpm build
+$tarball = (npm pack --ignore-scripts --json | ConvertFrom-Json).filename
+$env:DSH_E2E_BROWSER_CHANNEL = 'msedge'
+node scripts/check-agy-account.mjs --tgz $tarball --live (Get-Command agy.exe).Source
+```
+
+省略 `--live` 会编译并运行无需登录的本地夹具，Windows 需要可从 PATH 调用的 Clang，macOS/Linux 需要 `cc`。
 
 `test/e2e/long-conversation.e2e.ts` 默认的 12 轮是确定性 scripted ACP/Native composer 负载与渲染回归，不代表真实模型长会话。100 轮 opt-in 分支会在同一会话重新加载后验证分页、历史渲染与续聊持久化。它们都不能替代下面的真实 Agent/Teams 验证。
 

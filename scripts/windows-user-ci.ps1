@@ -29,6 +29,10 @@ npm install --prefix $manager --ignore-scripts --no-audit --no-fund pnpm@10.7.0
 # Keep TypeScript declaration paths under node_modules. A Windows hardlink can
 # resolve to its extensionless content-store path during Typert analysis.
 pnpm install --frozen-lockfile --package-import-method=copy --store-dir (Join-Path $AuditRoot 'pnpm-store')
+# A private npm prefix with spaces exercises the official Windows .cmd launcher.
+$openCodePrefix = Join-Path $AuditRoot 'OpenCode CLI'
+npm install --prefix $openCodePrefix --no-audit --no-fund "@opencode/cli@2.4.5"
+$env:DSH_TEST_OPENCODE_PACKAGE_COMMAND = Join-Path $openCodePrefix 'node_modules\.bin\opencode.cmd'
 pnpm ci:published
 }
 # Test actual session-supplied MCP discovery without login or model calls.
@@ -52,5 +56,9 @@ if ($Live) {
     Remove-Item Env:WINDSURF_API_KEY -ErrorAction SilentlyContinue
   }
 } else {
-  npm pack --ignore-scripts
+  $packed = @(npm pack --ignore-scripts --json | Out-String | ConvertFrom-Json)
+  if ($packed.Count -ne 1) { throw 'Expected one packed adapter' }
+  & "$PSScriptRoot/check-windows-agy.ps1" -AuditRoot $AuditRoot
+  $env:DSH_E2E_BROWSER_CHANNEL = 'msedge'
+  node scripts/check-agy-account.mjs --tgz $packed[0].filename
 }
