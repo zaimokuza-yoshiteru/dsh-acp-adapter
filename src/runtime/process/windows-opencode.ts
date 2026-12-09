@@ -16,7 +16,7 @@ export async function windowsOpenCodeExecutable(
   if (platform !== 'win32' || !seam?.localExecution || !/^opencode(?:\.cmd)?$/i.test(basename(command))) return command
   if (command !== basename(command) && !isAbsolute(command)) return command
   const shim = await seam.resolveExecutable(command, env, signal)
-  if (basename(shim).toLowerCase() !== 'opencode.cmd') return shim
+  if (basename(shim).toLowerCase() !== 'opencode.cmd') return command
   const directory = dirname(shim)
   const localBin =
     basename(directory).toLowerCase() === '.bin' && basename(dirname(directory)).toLowerCase() === 'node_modules'
@@ -40,7 +40,9 @@ export async function windowsOpenCodeExecutable(
     await handle.close()
   }
   const manifest = JSON.parse(await readFile(join(packageRoot, 'package.json'), { encoding: 'utf8', signal }))
-  if (manifest?.name !== '@opencode/cli' || manifest.bin?.opencode !== entry) throw unsupported()
+  // The packed manifest uses "./bin/…"; npm also exposes the normalized "bin/…" form.
+  const bin = manifest?.bin?.opencode
+  if (manifest?.name !== '@opencode/cli' || (bin !== './' + entry && bin !== entry)) throw unsupported()
   const binary = await realpath(join(packageRoot, entry))
   signal?.throwIfAborted()
   return binary

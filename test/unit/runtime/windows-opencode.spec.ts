@@ -21,7 +21,7 @@ async function install(global: boolean) {
   await mkdir(bin, { recursive: true })
   const binary = join(pkg, 'bin', 'opencode.exe')
   await writeFile(binary, '')
-  const manifest = { name: '@opencode/cli', bin: { opencode: 'bin/opencode.exe' } }
+  const manifest = { name: '@opencode/cli', bin: { opencode: './bin/opencode.exe' } }
   await writeFile(join(pkg, 'package.json'), JSON.stringify(manifest))
   const shim = join(bin, 'opencode.cmd')
   const content = [
@@ -45,6 +45,11 @@ it.each([false, true])('resolves only the standard local or global npm native la
   const f = await install(global)
   for (const command of [f.shim, 'opencode', 'opencode.cmd'])
     expect(await windowsOpenCodeExecutable(command, {}, f.seam, undefined, 'win32')).toBe(f.binary)
+  await writeFile(
+    join(f.pkg, 'package.json'),
+    JSON.stringify({ name: '@opencode/cli', bin: { opencode: 'bin/opencode.exe' } }),
+  )
+  expect(await windowsOpenCodeExecutable(f.shim, {}, f.seam, undefined, 'win32')).toBe(f.binary)
   for (const text of [f.content + 'echo custom\r\n', f.content.replace('opencode.exe', 'other.exe')]) {
     await writeFile(f.shim, text)
     await expect(windowsOpenCodeExecutable(f.shim, {}, f.seam, undefined, 'win32')).rejects.toThrow(
@@ -59,7 +64,19 @@ it.each([false, true])('resolves only the standard local or global npm native la
   await expect(windowsOpenCodeExecutable(f.shim, {}, f.seam, undefined, 'win32')).rejects.toThrow(
     'Unsupported OpenCode',
   )
+  await writeFile(
+    join(f.pkg, 'package.json'),
+    JSON.stringify({ name: '@opencode/cli', bin: { opencode: './other/opencode.exe' } }),
+  )
+  await expect(windowsOpenCodeExecutable(f.shim, {}, f.seam, undefined, 'win32')).rejects.toThrow(
+    'Unsupported OpenCode',
+  )
   expect(f.seam.spawn).not.toHaveBeenCalled()
+})
+
+it('preserves the configured argv when executable lookup resolves an ordinary binary', async () => {
+  const seam = { localExecution: true as const, resolveExecutable: vi.fn(async () => process.execPath), spawn: vi.fn() }
+  expect(await windowsOpenCodeExecutable('opencode', {}, seam, undefined, 'win32')).toBe('opencode')
 })
 
 it('keeps a remote command in its own execution environment', async () => {
