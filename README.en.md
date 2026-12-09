@@ -8,10 +8,10 @@ Use ACP Agents in DSH with native sessions, tool approvals, and team collaborati
 
 Check your DSH version in **About**, then paste the matching package below into **Plugins → Add plugin** and enable it. A bare package name installs npm’s `latest`, which may be incompatible.
 
-**[DSH 0.2.3-alpha.4](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.4)** · [Plugin release](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.3-alpha.4.2)
+**[DSH 0.2.3-alpha.4](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.4)** · [Plugin release](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.3-alpha.4.3)
 
 ```text
-@zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.2
+@zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.3
 ```
 
 **[DSH 0.2.2-rc.5](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.2-rc.5)** · [macOS (Apple silicon)](https://download.deepseek.com/dsh-desk/bin/mac-arm64/deepseek-harness-0.2.2-rc.5-mac-arm64.dmg) · [Windows x64](https://download.deepseek.com/dsh-desk/bin/win-x64/deepseek-harness-0.2.2-rc.5-win-x64.exe) · [Plugin release](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.5.7)
@@ -28,13 +28,13 @@ These examples use Alpha.4. For RC.5, substitute the versions listed above.
 On **Desktop**, install the CLI from **Manage dsh command…** in the app menu. Quit the app, run the command in a new terminal, then reopen it.
 
 ```bash
-dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.2 --save-exact
+dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.3 --save-exact
 ```
 
 For **Web**, install pnpm and Node.js. Alpha.4 requires Node.js 24.22.3–24.x or ≥26.13.1. RC.5 requires ≥24.9.0.
 
 ```bash
-npx @deepseek-ai/dsh@0.2.3-alpha.4 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.2 --save-exact
+npx @deepseek-ai/dsh@0.2.3-alpha.4 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.3 --save-exact
 ```
 
 **Add plugin** also accepts a release’s `.tgz` asset URL or a tagged Git URL. Git installs build locally.

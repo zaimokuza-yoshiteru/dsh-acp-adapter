@@ -8,10 +8,10 @@
 
 在 DSH「关于」查看版本，然后到 **插件 → 添加插件** 粘贴对应的完整包名并启用。只填包名会安装 npm 的 `latest`，可能与宿主不兼容。
 
-**[DSH 0.2.3-alpha.4](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.4)** · [插件发行说明](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.3-alpha.4.2)
+**[DSH 0.2.3-alpha.4](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.4)** · [插件发行说明](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.3-alpha.4.3)
 
 ```text
-@zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.2
+@zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.3
 ```
 
 **[DSH 0.2.2-rc.5](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.2-rc.5)** · [macOS（Apple 芯片）](https://download.deepseek.com/dsh-desk/bin/mac-arm64/deepseek-harness-0.2.2-rc.5-mac-arm64.dmg) · [Windows x64](https://download.deepseek.com/dsh-desk/bin/win-x64/deepseek-harness-0.2.2-rc.5-win-x64.exe) · [插件发行说明](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.5.7)
@@ -28,13 +28,13 @@
 在**桌面端**，从应用菜单的「管理 dsh 命令…」安装 CLI。退出应用，在新终端运行命令，再打开应用。
 
 ```bash
-dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.2 --save-exact
+dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.3 --save-exact
 ```
 
 **Web 端**需要 pnpm 和 Node.js。Alpha.4 需要 Node.js 24.22.3–24.x 或 ≥26.13.1，RC.5 需要 ≥24.9.0。
 
 ```bash
-npx @deepseek-ai/dsh@0.2.3-alpha.4 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.2 --save-exact
+npx @deepseek-ai/dsh@0.2.3-alpha.4 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.3 --save-exact
 ```
 
 「添加插件」也接受发行版的 `.tgz` 附件地址或指定标签的 Git 地址。从 Git 安装会在本地构建。

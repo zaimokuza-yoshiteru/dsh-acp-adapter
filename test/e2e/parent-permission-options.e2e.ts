@@ -17,11 +17,10 @@ import { required } from './required.ts'
 import { acpPermissionAudit } from './acp-permission-audit.ts'
 import { dockSessionBeside, openSessionPanel } from './session-panel.ts'
 
-const before = process.env.DSH_E2E_PARENT_APPROVAL_BASELINE === '1'
 const directory =
   process.env.DSH_E2E_PARENT_APPROVAL_EVIDENCE_DIRECTORY ??
   process.env.DSH_E2E_EVIDENCE_DIR ??
-  join(root, '.local/parent-approval-20261021', before ? 'before' : 'after')
+  join(root, '.local/parent-approval-20261021', 'after')
 mkdirSync(directory, { recursive: true })
 
 class NativeParent extends LlmAdapter {
@@ -195,7 +194,6 @@ async function fixture(parentKind: 'native' | 'acp' = 'native', locale: 'en' | '
         join(directory, `${name}.json`),
         JSON.stringify(
           {
-            baseline: before,
             viewport: page.viewportSize(),
             parentKind,
             locale,
@@ -490,14 +488,6 @@ async function inspectNarrowAccess(world: World, key: string) {
   expect(world.effects(key)).toEqual([])
 }
 
-async function assertOldBoundary(world: World, activation: SubagentActivation, key: string) {
-  await activation.result
-  const decision = acpPermissionAudit(world, 'decided').find((entry) => entry.data.toolCallId === `parent-scope-${key}`)
-  expect(decision?.data).toMatchObject({ outcome: 'cancelled', note: 'delegated-question-unavailable' })
-  expect(world.effects(key)).toEqual([])
-  expect(await world.card(key).count()).toBe(0)
-}
-
 it.each([
   { parentKind: 'native', locale: 'en' },
   { parentKind: 'acp', locale: 'en' },
@@ -509,11 +499,7 @@ it.each([
     const key = `seven-${parentKind}${locale === 'zh' ? '-zh' : ''}`
     try {
       const { activation, child } = await world.spawn(key)
-      if (before) {
-        await assertOldBoundary(world, activation, key)
-        await world.save(key)
-        return
-      }
+
       const card = await assertChoices(world, key, child)
       expect(await world.ctx.approval.request({ agent: child, toolName: 'E2E_NATIVE_POLICY_CHECK' })).toBe('rejected')
       expect(acpPermissionAudit(world, 'asked')).toHaveLength(1)
@@ -573,11 +559,7 @@ it.each([
     const key = `${shape}-review-${locale}`
     try {
       const { activation, child } = await world.spawn(key)
-      if (before) {
-        await assertOldBoundary(world, activation, key)
-        await world.save(`${key}-baseline`)
-        return
-      }
+
       const card = await assertChoices(world, key, child, parentPermissionMarker(key))
       const operation = card.locator('[data-question-operation]')
       const text = await operation.innerText()
@@ -736,166 +718,160 @@ it('tracks ordinary child approvals on the native parent through withdrawal and 
   }
 }, 90_000)
 
-it.skipIf(before)(
-  'withdraws a child approval in two owner windows and refocuses the live request from a docked parent after reconnect',
-  async () => {
-    const world = await fixture()
-    const observer = await newEnglishPage(world.browser)
-    try {
-      observer.setDefaultTimeout(15_000)
-      let generation = 0
-      const arrivals: { generation: number; child: string; event: string }[] = []
-      let disconnect: (() => Promise<void>) | undefined
-      // Forward every real frame. Drop only this owner's physical Gateway connection once.
-      await observer.routeWebSocket(/\/api\/remote\.mux(?:\?|$)/, (client) => {
-        const server = client.connectToServer()
-        const current = ++generation
-        server.onMessage((message) => {
-          client.send(message)
-          if (typeof message !== 'string') return
-          const frame = JSON.parse(message)
-          const event = frame.value
-          if (frame.type === 'item' && event?.type === 'waterfall' && event.event === 'approval/request')
-            arrivals.push({ generation: current, child: event.agentId, event: event.eventId })
-        })
-        disconnect = async () => {
-          await Promise.all([client.close({ code: 1000 }), server.close({ code: 1000 })])
-        }
+it('withdraws a child approval in two owner windows and refocuses the live request from a docked parent after reconnect', async () => {
+  const world = await fixture()
+  const observer = await newEnglishPage(world.browser)
+  try {
+    observer.setDefaultTimeout(15_000)
+    let generation = 0
+    const arrivals: { generation: number; child: string; event: string }[] = []
+    let disconnect: (() => Promise<void>) | undefined
+    // Forward every real frame. Drop only this owner's physical Gateway connection once.
+    await observer.routeWebSocket(/\/api\/remote\.mux(?:\?|$)/, (client) => {
+      const server = client.connectToServer()
+      const current = ++generation
+      server.onMessage((message) => {
+        client.send(message)
+        if (typeof message !== 'string') return
+        const frame = JSON.parse(message)
+        const event = frame.value
+        if (frame.type === 'item' && event?.type === 'waterfall' && event.event === 'approval/request')
+          arrivals.push({ generation: current, child: event.agentId, event: event.eventId })
       })
-      await observer.goto(world.authenticatedUrl)
-      await observer.locator(`[data-row-key="session:${world.parent.id}"]`).click()
-      await observer.locator(`[data-conversation-session="${world.parent.id}"]:visible`).waitFor()
-      await observer.getByRole('button', { name: 'New session', exact: true }).last().click()
-      const main = observer.locator('[data-conversation-session]:visible').first()
-      await expect.poll(() => main.getAttribute('data-conversation-session')).not.toBe(world.parent.id)
-      const mainId = required(await main.getAttribute('data-conversation-session'))
-      const parentPane = await dockSessionBeside(observer, world.parent.id)
-      const cards = [
-        world.page.locator(`[data-conversation-session="${world.parent.id}"] [data-acp-child-approvals]`),
-        parentPane.locator('[data-acp-child-approvals]'),
-      ]
-      const previous = await world.spawn('binary-old')
-      const stale = await Promise.all(
-        cards.map(async (card) => {
-          const allow = card.getByRole('button', { name: 'Allow once', exact: true })
-          await allow.waitFor()
-          return required(await allow.elementHandle())
-        }),
-      )
-      // The regular member-catalog action belongs to the user. Visiting its
-      // approval and subsequently looking at a new one must preserve that tab.
-      const catalog = await openSessionPanel(world.page)
-      const memberRow = catalog.getByRole('treeitem', { name: /^Permission worker binary-old\b/ })
-      await memberRow.getByRole('button', { name: /sidebar/i }).click()
-      const manualTitle = world.page
-        .getByRole('tab')
-        .filter({ has: world.page.getByText('Permission worker binary-old', { exact: true }) })
-      await manualTitle.waitFor()
-      const manualTabId = required(await manualTitle.getAttribute('data-dockkit-tab'))
-      const parentChat = world.page.locator(`[data-conversation-session="${world.parent.id}"]:visible`)
-      const dock = world.page.locator('[data-sidebar-right-open]')
-      // The new tab mounts before DSH finishes narrowing the parent. Clicking
-      // a moving button can make Playwright scroll the clipped parent sideways.
-      await expect
-        .poll(
-          async () => {
-            const [chat, side] = await Promise.all([parentChat.boundingBox(), dock.boundingBox()])
-            return chat !== null && side !== null && Math.abs(chat.x + chat.width - side.x) <= 1
-          },
-          { timeout: 5_000 },
-        )
-        .toBe(true)
-      const oldOriginal = world.page.locator(
-        `[data-sidebar-chat] [data-conversation-session="${previous.child.id}"] [data-approval-key]`,
-      )
-      await cards[0]!.getByRole('button', { name: /^View request · / }).click()
-      await expect.poll(() => oldOriginal.evaluate((node) => node === document.activeElement)).toBe(true)
-      expect(acpPermissionAudit(world, 'decided')).toHaveLength(0)
-      previous.child.cancel({ kind: 'user' })
-      await previous.activation.result
-      for (const card of cards) await card.waitFor({ state: 'detached' })
-
-      const next = await world.spawn('binary-next')
-      for (const card of cards) await card.getByText('1 approval', { exact: true }).waitFor()
-      // Retained DOM handles refer to the withdrawn buttons, even though both windows
-      // now have a new Allow once in the same place.
-      for (const button of stale) {
-        expect(await button.evaluate((node) => node.isConnected)).toBe(false)
-        await button.evaluate((node) => (node as HTMLButtonElement).click())
-        await button.dispose()
+      disconnect = async () => {
+        await Promise.all([client.close({ code: 1000 }), server.close({ code: 1000 })])
       }
-      const decided = () => acpPermissionAudit(world, 'decided')
-      expect(decided()).toMatchObject([{ sessionId: previous.child.id, data: { outcome: 'cancelled' } }])
-      await cards[0]!.getByRole('button', { name: /^View request · / }).click()
-      const nextOriginal = world.page.locator(
-        `[data-sidebar-chat] [data-conversation-session="${next.child.id}"] [data-approval-key]`,
+    })
+    await observer.goto(world.authenticatedUrl)
+    await observer.locator(`[data-row-key="session:${world.parent.id}"]`).click()
+    await observer.locator(`[data-conversation-session="${world.parent.id}"]:visible`).waitFor()
+    await observer.getByRole('button', { name: 'New session', exact: true }).last().click()
+    const main = observer.locator('[data-conversation-session]:visible').first()
+    await expect.poll(() => main.getAttribute('data-conversation-session')).not.toBe(world.parent.id)
+    const mainId = required(await main.getAttribute('data-conversation-session'))
+    const parentPane = await dockSessionBeside(observer, world.parent.id)
+    const cards = [
+      world.page.locator(`[data-conversation-session="${world.parent.id}"] [data-acp-child-approvals]`),
+      parentPane.locator('[data-acp-child-approvals]'),
+    ]
+    const previous = await world.spawn('binary-old')
+    const stale = await Promise.all(
+      cards.map(async (card) => {
+        const allow = card.getByRole('button', { name: 'Allow once', exact: true })
+        await allow.waitFor()
+        return required(await allow.elementHandle())
+      }),
+    )
+    // The regular member-catalog action belongs to the user. Visiting its
+    // approval and subsequently looking at a new one must preserve that tab.
+    const catalog = await openSessionPanel(world.page)
+    const memberRow = catalog.getByRole('treeitem', { name: /^Permission worker binary-old\b/ })
+    await memberRow.getByRole('button', { name: /sidebar/i }).click()
+    const manualTitle = world.page
+      .getByRole('tab')
+      .filter({ has: world.page.getByText('Permission worker binary-old', { exact: true }) })
+    await manualTitle.waitFor()
+    const manualTabId = required(await manualTitle.getAttribute('data-dockkit-tab'))
+    const parentChat = world.page.locator(`[data-conversation-session="${world.parent.id}"]:visible`)
+    const dock = world.page.locator('[data-sidebar-right-open]')
+    // The new tab mounts before DSH finishes narrowing the parent. Clicking
+    // a moving button can make Playwright scroll the clipped parent sideways.
+    await expect
+      .poll(
+        async () => {
+          const [chat, side] = await Promise.all([parentChat.boundingBox(), dock.boundingBox()])
+          return chat !== null && side !== null && Math.abs(chat.x + chat.width - side.x) <= 1
+        },
+        { timeout: 5_000 },
       )
-      await expect.poll(() => nextOriginal.evaluate((node) => node === document.activeElement)).toBe(true)
-      expect(await manualTitle.getAttribute('data-dockkit-tab')).toBe(manualTabId)
-      expect(await observer.locator(`[data-sidebar-chat] [data-conversation-session="${next.child.id}"]`).count()).toBe(
-        0,
-      )
-      expect(decided()).toHaveLength(1)
-      const navRow = world.page.locator(`[data-row-key="session:${world.parent.id}"]`)
-      const [navBox, cardBox] = await Promise.all([navRow.boundingBox(), cards[0]!.boundingBox()])
-      expect(required(cardBox).x).toBeGreaterThanOrEqual(required(navBox).x + required(navBox).width)
-      await world.save('parent-user-tab-with-approval-preview')
-      const sideCard = cards[1]!
-      await sideCard.getByRole('button', { name: 'Collapse', exact: true }).click()
-      const expand = sideCard.getByRole('button', { name: 'Expand', exact: true })
-      await expand.waitFor()
-      const oldGeneration = generation
-      const originalEvent = required(arrivals.find((entry) => entry.child === next.child.id)).event
-      await required(disconnect)()
-      await expect
-        .poll(
-          () =>
-            arrivals.some(
-              (entry) =>
-                entry.generation > oldGeneration && entry.child === next.child.id && entry.event === originalEvent,
-            ),
-          { timeout: 20_000 },
-        )
-        .toBe(true)
-      await expand.waitFor()
-      expect(acpPermissionAudit(world, 'asked')).toHaveLength(2)
-      expect(decided()).toHaveLength(1)
-      const visit = sideCard.getByRole('button').filter({ hasText: /^View request$/ })
-      await visit.focus()
-      await observer.keyboard.press('Enter')
-      const original = observer.locator(
-        `[data-sidebar-chat] [data-conversation-session="${next.child.id}"] [data-approval-key]:visible`,
-      )
-      await expect
-        .poll(() => original.evaluateAll((nodes) => nodes.some((node) => node === document.activeElement)))
-        .toBe(true)
-      expect(await main.getAttribute('data-conversation-session')).toBe(mainId)
-      expect(await parentPane.isVisible()).toBe(true)
-      expect(await original.innerText()).toContain('binary-next')
-      expect(decided()).toHaveLength(1)
-      await observer
-        .getByRole('button', { name: /^(Disconnected|Reconnecting), reconnect now$/ })
-        .waitFor({ state: 'hidden' })
-      await observer.getByRole('status', { name: 'Connected', exact: true }).waitFor({ state: 'hidden' })
-      await observer.screenshot({ path: join(directory, 'parent-two-windows-reconnected.png'), animations: 'disabled' })
-      await original.getByRole('button', { name: 'Reject', exact: true }).click()
-      await next.activation.result
-      for (const card of cards) await card.waitFor({ state: 'detached' })
-      const asked = acpPermissionAudit(world, 'asked')
-      expect(asked).toHaveLength(2)
-      expect(decided()).toMatchObject([
-        { sessionId: previous.child.id, data: { requestId: asked[0]!.data.requestId, outcome: 'cancelled' } },
-        { sessionId: next.child.id, data: { requestId: asked[1]!.data.requestId, optionId: 'reject_once' } },
-      ])
-      expect(world.effects('binary-old')).toEqual([])
-      expect(world.effects('binary-next')).toEqual([])
-    } finally {
-      await observer.close()
-      await world.close()
+      .toBe(true)
+    const oldOriginal = world.page.locator(
+      `[data-sidebar-chat] [data-conversation-session="${previous.child.id}"] [data-approval-key]`,
+    )
+    await cards[0]!.getByRole('button', { name: /^View request · / }).click()
+    await expect.poll(() => oldOriginal.evaluate((node) => node === document.activeElement)).toBe(true)
+    expect(acpPermissionAudit(world, 'decided')).toHaveLength(0)
+    previous.child.cancel({ kind: 'user' })
+    await previous.activation.result
+    for (const card of cards) await card.waitFor({ state: 'detached' })
+
+    const next = await world.spawn('binary-next')
+    for (const card of cards) await card.getByText('1 approval', { exact: true }).waitFor()
+    // Retained DOM handles refer to the withdrawn buttons, even though both windows
+    // now have a new Allow once in the same place.
+    for (const button of stale) {
+      expect(await button.evaluate((node) => node.isConnected)).toBe(false)
+      await button.evaluate((node) => (node as HTMLButtonElement).click())
+      await button.dispose()
     }
-  },
-  90_000,
-)
+    const decided = () => acpPermissionAudit(world, 'decided')
+    expect(decided()).toMatchObject([{ sessionId: previous.child.id, data: { outcome: 'cancelled' } }])
+    await cards[0]!.getByRole('button', { name: /^View request · / }).click()
+    const nextOriginal = world.page.locator(
+      `[data-sidebar-chat] [data-conversation-session="${next.child.id}"] [data-approval-key]`,
+    )
+    await expect.poll(() => nextOriginal.evaluate((node) => node === document.activeElement)).toBe(true)
+    expect(await manualTitle.getAttribute('data-dockkit-tab')).toBe(manualTabId)
+    expect(await observer.locator(`[data-sidebar-chat] [data-conversation-session="${next.child.id}"]`).count()).toBe(0)
+    expect(decided()).toHaveLength(1)
+    const navRow = world.page.locator(`[data-row-key="session:${world.parent.id}"]`)
+    const [navBox, cardBox] = await Promise.all([navRow.boundingBox(), cards[0]!.boundingBox()])
+    expect(required(cardBox).x).toBeGreaterThanOrEqual(required(navBox).x + required(navBox).width)
+    await world.save('parent-user-tab-with-approval-preview')
+    const sideCard = cards[1]!
+    await sideCard.getByRole('button', { name: 'Collapse', exact: true }).click()
+    const expand = sideCard.getByRole('button', { name: 'Expand', exact: true })
+    await expand.waitFor()
+    const oldGeneration = generation
+    const originalEvent = required(arrivals.find((entry) => entry.child === next.child.id)).event
+    await required(disconnect)()
+    await expect
+      .poll(
+        () =>
+          arrivals.some(
+            (entry) =>
+              entry.generation > oldGeneration && entry.child === next.child.id && entry.event === originalEvent,
+          ),
+        { timeout: 20_000 },
+      )
+      .toBe(true)
+    await expand.waitFor()
+    expect(acpPermissionAudit(world, 'asked')).toHaveLength(2)
+    expect(decided()).toHaveLength(1)
+    const visit = sideCard.getByRole('button').filter({ hasText: /^View request$/ })
+    await visit.focus()
+    await observer.keyboard.press('Enter')
+    const original = observer.locator(
+      `[data-sidebar-chat] [data-conversation-session="${next.child.id}"] [data-approval-key]:visible`,
+    )
+    await expect
+      .poll(() => original.evaluateAll((nodes) => nodes.some((node) => node === document.activeElement)))
+      .toBe(true)
+    expect(await main.getAttribute('data-conversation-session')).toBe(mainId)
+    expect(await parentPane.isVisible()).toBe(true)
+    expect(await original.innerText()).toContain('binary-next')
+    expect(decided()).toHaveLength(1)
+    await observer
+      .getByRole('button', { name: /^(Disconnected|Reconnecting), reconnect now$/ })
+      .waitFor({ state: 'hidden' })
+    await observer.getByRole('status', { name: 'Connected', exact: true }).waitFor({ state: 'hidden' })
+    await observer.screenshot({ path: join(directory, 'parent-two-windows-reconnected.png'), animations: 'disabled' })
+    await original.getByRole('button', { name: 'Reject', exact: true }).click()
+    await next.activation.result
+    for (const card of cards) await card.waitFor({ state: 'detached' })
+    const asked = acpPermissionAudit(world, 'asked')
+    expect(asked).toHaveLength(2)
+    expect(decided()).toMatchObject([
+      { sessionId: previous.child.id, data: { requestId: asked[0]!.data.requestId, outcome: 'cancelled' } },
+      { sessionId: next.child.id, data: { requestId: asked[1]!.data.requestId, optionId: 'reject_once' } },
+    ])
+    expect(world.effects('binary-old')).toEqual([])
+    expect(world.effects('binary-next')).toEqual([])
+  } finally {
+    await observer.close()
+    await world.close()
+  }
+}, 90_000)
 
 it('keeps concurrent child decisions separate from a running parent’s own native question', async () => {
   const world = await fixture()
@@ -905,27 +881,22 @@ it('keeps concurrent child decisions separate from a running parent’s own nati
     await own.getByRole('radio', { name: 'PARENT_ONLY_ALPHA', exact: true }).waitFor()
     expect(world.parent.status).toBe('running')
     const first = await world.spawn('concurrent-a')
-    if (!before) await assertChoices(world, 'concurrent-a', first.child)
+    await assertChoices(world, 'concurrent-a', first.child)
     const second = await world.spawn('concurrent-b')
-    if (before) {
-      await assertOldBoundary(world, first.activation, 'concurrent-a')
-      await assertOldBoundary(world, second.activation, 'concurrent-b')
-    } else {
-      await assertChoices(world, 'concurrent-b', second.child)
-      expect(acpPermissionAudit(world, 'decided')).toHaveLength(0)
-      await world.save('concurrent-three-pending-wide')
-      await saveOptions(world, 'concurrent-b', 'concurrent-three-pending-options-wide')
-      await choose(world, 'concurrent-b', 'reject_once')
-      await second.activation.result
-      expect(world.effects('concurrent-a')).toEqual([])
-      expect(world.effects('concurrent-b')).toEqual([])
-      expect(world.ownAnswers).toEqual([])
-      await assertChoices(world, 'concurrent-a', first.child)
-      await choose(world, 'concurrent-a', 'allow_once')
-      await first.activation.result
-      expect(world.effects('concurrent-a')).toHaveLength(1)
-      expect(world.ownAnswers).toEqual([])
-    }
+    await assertChoices(world, 'concurrent-b', second.child)
+    expect(acpPermissionAudit(world, 'decided')).toHaveLength(0)
+    await world.save('concurrent-three-pending-wide')
+    await saveOptions(world, 'concurrent-b', 'concurrent-three-pending-options-wide')
+    await choose(world, 'concurrent-b', 'reject_once')
+    await second.activation.result
+    expect(world.effects('concurrent-a')).toEqual([])
+    expect(world.effects('concurrent-b')).toEqual([])
+    expect(world.ownAnswers).toEqual([])
+    await assertChoices(world, 'concurrent-a', first.child)
+    await choose(world, 'concurrent-a', 'allow_once')
+    await first.activation.result
+    expect(world.effects('concurrent-a')).toHaveLength(1)
+    expect(world.ownAnswers).toEqual([])
     await own.getByRole('radio', { name: 'PARENT_ONLY_BETA', exact: true }).click()
     await own.getByRole('radio', { name: 'PARENT_ONLY_BETA', exact: true }).press('Enter')
     await world.parent.whenIdle()
@@ -934,19 +905,17 @@ it('keeps concurrent child decisions separate from a running parent’s own nati
     ])
     expect(acpPermissionAudit(world, 'decided')).toHaveLength(2)
     expect(world.page.url()).toBe(world.url)
-    if (!before) {
-      expect(
-        acpPermissionAudit(world, 'decided')
-          .map((entry) => [entry.sessionId, entry.data.optionId])
-          .sort(),
-      ).toEqual(
-        [
-          [first.child.id, 'allow_once'],
-          [second.child.id, 'reject_once'],
-        ].sort(),
-      )
-      expect(world.questions.every((entry) => entry.agentId === world.parent.id)).toBe(true)
-    }
+    expect(
+      acpPermissionAudit(world, 'decided')
+        .map((entry) => [entry.sessionId, entry.data.optionId])
+        .sort(),
+    ).toEqual(
+      [
+        [first.child.id, 'allow_once'],
+        [second.child.id, 'reject_once'],
+      ].sort(),
+    )
+    expect(world.questions.every((entry) => entry.agentId === world.parent.id)).toBe(true)
     await world.save('concurrent-completed', {
       ownAnswers: world.ownAnswers,
       firstEffects: world.effects('concurrent-a'),
@@ -968,11 +937,7 @@ it('cancels the exact child request before a late native answer returns, without
   })
   try {
     const first = await world.spawn('cancelled')
-    if (before) {
-      await assertOldBoundary(world, first.activation, 'cancelled')
-      await world.save('cancelled-baseline')
-      return
-    }
+
     await assertChoices(world, 'cancelled', first.child)
     await choose(world, 'cancelled', 'allow_once')
     await selected.promise
@@ -1023,11 +988,7 @@ it('presents a nested child at the true root while retaining its direct parent a
     const leaf = await world.spawn('nested', middle.child)
     expect(isDirectChild(world.ctx, leaf.child.id, middle.child)).toBe(true)
     expect(treeRoots(world.ctx)).not.toContain(middle.child)
-    if (before) {
-      await assertOldBoundary(world, leaf.activation, 'nested')
-      await world.save('nested-baseline')
-      return
-    }
+
     const card = await assertChoices(world, 'nested', leaf.child)
     const source = await card.locator('[data-question-source]').innerText()
     expect(world.ctx.subagents.namesOf(middle.child).self).toBe('review-parent')

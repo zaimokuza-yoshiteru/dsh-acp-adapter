@@ -150,7 +150,7 @@ export async function teamWaitTurn(session: MockSession, msg: PromptMessage, pee
     writeFileSync(join(directory, 'control-parent-ready'), 'ready')
     await gate('control-run-wait')
     const deferred = await call('wait_agent', { timeout_ms: 10_000 }, 'control-deferred-wait')
-    if (!deferred.isError || (process.env.MOCK_WAIT_CONTROL_BASELINE !== '1' && deferred._meta === undefined))
+    if (!deferred.isError || deferred._meta === undefined)
       throw new Error('Production bridge did not return a deferred error receipt')
     writeFileSync(join(directory, 'control-result-ready'), 'ready')
     await gate('control-finish-turn')

@@ -51,7 +51,6 @@ $env:DSH_TEST_OPENCODE_PACKAGE_COMMAND = Join-Path $openCodePrefix 'node_modules
 pnpm build
 Invoke-PackageCheck 'Type checks and Vitest' { pnpm ci:published-checks }
 }
-# Test actual session-supplied MCP discovery without login or model calls.
 $devinExe = node scripts/install-ci-devin.mjs $AuditRoot
 if ($DevinAccount) {
   try {
@@ -63,7 +62,6 @@ if ($DevinAccount) {
   }
   return
 }
-node scripts/check-devin-mcp.ts $devinExe ([Environment]::GetFolderPath('ApplicationData'))
 if ($Live) {
   if ($DevinTestModel -cnotmatch '\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\z') { throw 'Missing configured Devin test model in ordinary-user process' }
   if ($WorkflowRunId -notmatch '^\d{1,15}$' -or $WorkflowRunAttempt -notmatch '^\d{1,15}$') { throw 'Missing safe Devin live workflow metadata' }
@@ -82,6 +80,7 @@ if ($Live) {
     Remove-Item Env:WINDSURF_API_KEY -ErrorAction SilentlyContinue
   }
 } else {
+  node scripts/check-devin-mcp.ts $devinExe ([Environment]::GetFolderPath('ApplicationData'))
   $packed = @(npm pack --ignore-scripts --json | Out-String | ConvertFrom-Json)
   if ($packed.Count -ne 1) { throw 'Expected one packed adapter' }
   Invoke-PackageCheck 'Upgrade and resume the original Windows session' {

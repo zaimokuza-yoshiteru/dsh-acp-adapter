@@ -4,6 +4,22 @@
 
 Find installation commands, release dates, and package checksums on [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases).
 
+## 0.2.3-alpha.4.3
+
+### 中文
+
+- 在本机 Windows 宿主上，插件可通过官方 npm 启动器连接 Codex、CodeBuddy、Qwen 和 GitHub Copilot，并读取 Codex 账号状态。OpenCode 的 npm 安装也可用于模型探测和项目级单工具授权。
+- 使用 Antigravity CLI 1.5.22 或更新版本时，点击套餐面板即可查询模型组的剩余百分比、次数和重置时间。CLI 未提供套餐名称时，已取得的额度仍会显示。
+- Windows 用户升级后可在原执行环境中继续会话。更换已识别的 Agent 数据目录时，插件会阻止向新位置投递旧会话 ID。仅盘符大小写不同的文件活动仍可打开。
+- 长权限问题可用键盘聚焦并滚动，方便在选择授权范围前查看完整命令和路径。
+
+### English
+
+- On a local Windows host, the adapter can launch Codex, CodeBuddy, Qwen and GitHub Copilot through their official npm launchers and read the Codex account status. npm installations of OpenCode also support model discovery and per-project, single-tool grants.
+- Open the quota panel with Antigravity CLI 1.5.22 or later to see remaining percentages or counts and reset times. Available quota stays visible when the CLI omits the plan name.
+- Windows sessions can resume after an upgrade in their original execution environment. Changing a tracked Agent data directory prevents delivery of the old session ID to the new location. File activity stays navigable when only the drive letter case changes.
+- Long permission questions support keyboard focus and scrolling so the full command and paths can be read before choosing the scope.
+
 ## 0.2.3-alpha.4.2
 
 ### 中文

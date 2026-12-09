@@ -11,7 +11,12 @@ import { launchBrowser, newEnglishPage } from './browser.ts'
 import type { TestBrowser } from './browser.ts'
 import { connectFreshWorkspace } from '#host-support'
 import { launchAdapterWorld, installedAdapterDirectory, root } from './scaffold.ts'
-import { backToPluginList, openAcpPluginDetail, openNativeSettings } from './plugin-panel.helpers.ts'
+import {
+  backToPluginList,
+  openAcpPluginDetail,
+  openNativeSettings,
+  returnToConversation,
+} from './plugin-panel.helpers.ts'
 
 function waitForBoundSessionsCount(page: Page, agentId: string, count: number) {
   return page.waitForResponse(async (response) => {
@@ -91,12 +96,14 @@ it('hosts ACP configuration on the native bundle detail page', async () => {
   let browser: TestBrowser | undefined
   const evidence = join(root, '.local/plugin-panel')
   const errors: string[] = []
+  const originalName =
+    'Panel-fixture-with-a-very-long-unbroken-agent-display-name-to-check-natural-wrapping-and-horizontal-overflow'
   mkdirSync(evidence, { recursive: true })
   try {
     await host.ctx.settings.replace('dsh-acp-adapter', {
       agents: {
         devin: {
-          name: 'Panel-fixture-with-a-very-long-unbroken-agent-display-name-to-check-natural-wrapping-and-horizontal-overflow',
+          name: originalName,
           command: process.execPath,
           args: [join(root, 'test/mock-agent/mock-agent.ts')],
           env: { HOME: host.workspaceCwd, MOCK_SCENARIO: 'regression', MOCK_PROFILE: 'devin' },
@@ -187,7 +194,17 @@ it('hosts ACP configuration on the native bundle detail page', async () => {
 
     const card = panel.locator('[data-dsh-acp-agent="devin"]')
     await panel.getByRole('button', { name: 'Edit', exact: true }).click()
-    await detail.getByLabel('Display name', { exact: true }).waitFor()
+    const name = detail.getByLabel('Display name', { exact: true })
+    expect(await name.inputValue()).toBe(originalName)
+    await name.fill('Unsaved name')
+    await panel.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await panel.getByRole('button', { name: 'Edit', exact: true }).click()
+    expect(await name.inputValue()).toBe(originalName)
+    await name.fill('')
+    await panel.getByRole('button', { name: 'Save', exact: true }).click()
+    await detail.getByText('Display name must not be empty.', { exact: true }).waitFor()
+    const savedName = originalName + '-saved'
+    await name.fill(savedName)
     await page.screenshot({ path: join(evidence, 'edit.png'), fullPage: true, animations: 'disabled' })
     await detail.getByText(en.profileExecutionPreferences, { exact: true }).click()
     await detail.getByLabel(en.delegatedNativeMode, { exact: true }).fill('plan')
@@ -203,7 +220,12 @@ it('hosts ACP configuration on the native bundle detail page', async () => {
         },
       },
     })
-    await card.waitFor()
+    await page.getByRole('alert').filter({ hasText: 'Saved' }).waitFor()
+    await backToPluginList(detail)
+    await page.getByRole('alert').filter({ hasText: 'Saved' }).waitFor()
+    await returnToConversation(page)
+    await openAcpPluginDetail(page)
+    await card.getByText(savedName, { exact: true }).waitFor()
     await panel.getByRole('button', { name: 'Edit', exact: true }).click()
     await detail.getByText(en.profileExecutionPreferences, { exact: true }).click()
     expect(await detail.getByLabel(en.delegatedNativeMode, { exact: true }).inputValue()).toBe('plan')

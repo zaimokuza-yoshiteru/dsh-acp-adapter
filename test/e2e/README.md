@@ -31,10 +31,6 @@ alpha.4 会话恢复覆盖[真实 IM 分派器与本地模拟渠道](im-continua
 
 ```sh
 pnpm test:e2e test/e2e/fork-approval-contracts.e2e.ts
-# 仅用于封存旧包的缺陷对照；不作为修复验收
-DSH_E2E_FORK_APPROVAL_BASELINE=1 \
-DSH_E2E_ADAPTER_DIRECTORY=/absolute/path/to/archived-plugin \
-pnpm test:e2e test/e2e/fork-approval-contracts.e2e.ts
 ```
 
 `live-managed-approval.e2e.ts` 默认跳过，需要明确启用本机真实 Devin。两项测试均使用隔离 Host/workspace 和显式指定的 `DEVIN_TEST_MODEL`，不回退其他模型。子会话测试使用脚本化原生父模型和真实 `devin acp` 子会话，关闭 Teams，要求通过 DSH MCP write 写入临时 marker，核对真实请求、父页面一次允许、文件内容及子会话原生 `never`；父模型不参与真实推理。根会话测试核对原始授权选项全部出现在原生问题卡中，选择一次授权后精确返回其 option ID，并检查文件内容。子会话实际发出多范围授权时，在父页面原生问题卡选择一次授权，并核对展示选项数量与原始请求一致，不将取消或缩减选项记作通过。Devin 使用本机已有认证并消耗模型用量；可通过 `DSH_E2E_LIVE_DEVIN_ENV_KEYS` 传入逗号分隔的显式环境变量名。
@@ -44,14 +40,11 @@ DSH_E2E_LIVE_MANAGED_APPROVAL=1 DEVIN_TEST_MODEL="<已授权的精确模型 ID>"
 pnpm test:e2e test/e2e/live-managed-approval.e2e.ts
 ```
 
-上述专项证据写入 gitignored `.local/fork-approval-fix-20261021/`：协议对照分别使用 `before/` 与 `after/`，真实子会话使用 `live/<run-id>/`，真实根会话使用 `live-root/<run-id>/`。每次运行独立核验其结果；保留截图或文件不能代替请求、决定与实际副作用的断言。
+上述专项证据写入 gitignored `.local/fork-approval-fix-20261021/`：协议夹具使用 `after/`，真实子会话使用 `live/<run-id>/`，真实根会话使用 `live-root/<run-id>/`。每次运行独立核验其结果；保留截图或文件不能代替请求、决定与实际副作用的断言。
 
 `parent-permission-options.e2e.ts` 使用真实 Loader、浏览器和确定性 ACP 子进程，覆盖原生／ACP 父会话、完整七选项、刷新、父自身问题与两个子请求并发、取消后的迟到答复，以及嵌套受管子会话。宽屏截图与请求／副作用对照保存在 `.local/parent-approval-20261021/`；协议夹具不代表真实企业策略验收。
 
 ```sh
-pnpm test:e2e test/e2e/parent-permission-options.e2e.ts
-DSH_E2E_PARENT_APPROVAL_BASELINE=1 \
-DSH_E2E_ADAPTER_DIRECTORY=/absolute/path/to/archived-plugin \
 pnpm test:e2e test/e2e/parent-permission-options.e2e.ts
 ```
 

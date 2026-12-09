@@ -12,7 +12,6 @@ import type { ObservedEvent } from './types.ts'
 import { waitForTeamSettlement } from './team-settlement.ts'
 
 const directory = process.env.DSH_E2E_WAIT_CONTROL_DIRECTORY ?? join(root, '.local/codex-wait-presentation')
-const before = process.env.DSH_E2E_WAIT_CONTROL_BASELINE === '1'
 
 it('proves deferred Codex wait through the native MCP bridge and keeps untrusted errors visible', async (context) => {
   mkdirSync(directory, { recursive: true })
@@ -24,7 +23,6 @@ it('proves deferred Codex wait through the native MCP bridge and keeps untrusted
   const errors: string[] = []
   const evidence: Record<string, unknown> = {
     kind: 'keyless real Host/MCP/browser, scripted Codex wire',
-    before,
     screenshots: [],
   }
   let cleanupPromise: Promise<void> | undefined
@@ -71,7 +69,6 @@ it('proves deferred Codex wait through the native MCP bridge and keeps untrusted
             MOCK_MCP_HTTP: '1',
             MOCK_LOG: join(host.workspaceCwd, 'wait-control-agent.log'),
             MOCK_WAIT_CONTROL_GATE_DIR: host.workspaceCwd,
-            MOCK_WAIT_CONTROL_BASELINE: before ? '1' : '0',
           },
         },
       },
@@ -137,18 +134,16 @@ it('proves deferred Codex wait through the native MCP bridge and keeps untrusted
       const rows = await readRows()
       const deferred = required(rows.find((row) => row.activityId.endsWith(':control-deferred-wait')))
       expect(deferred.status).toBe('failed')
-      if (before) expect(JSON.parse(required(deferred.rawDetail))).not.toHaveProperty('hostControlOutcome')
-      else
-        expect(JSON.parse(required(deferred.rawDetail))).toMatchObject({
-          hostControlOutcome: {
-            source: 'dsh-tool-bridge',
-            kind: 'deferred-team-message',
-            dshSessionId: lead.id,
-            toolCallId: 'control-deferred-wait',
-            tool: 'wait_agent',
-            executed: false,
-          },
-        })
+      expect(JSON.parse(required(deferred.rawDetail))).toMatchObject({
+        hostControlOutcome: {
+          source: 'dsh-tool-bridge',
+          kind: 'deferred-team-message',
+          dshSessionId: lead.id,
+          toolCallId: 'control-deferred-wait',
+          tool: 'wait_agent',
+          executed: false,
+        },
+      })
       for (const suffix of ['control-invalid-wait', 'control-untrusted-marker']) {
         const row = required(rows.find((row) => row.activityId.endsWith(`:${suffix}`)))
         expect(row.status).toBe('failed')
@@ -156,25 +151,18 @@ it('proves deferred Codex wait through the native MCP bridge and keeps untrusted
       }
     })
     evidence.activityBeforeReload = await readRows()
-    const oldCard = activePage.locator('[data-chat-call-id$=":control-deferred-wait"] [data-tool="wait_agent"]')
-    const control = () =>
-      before
-        ? oldCard.locator('[data-disclosure-row][role="button"]').first()
-        : activePage.locator('[data-disclosure-row][role="button"]').filter({ hasText: 'Wait for team reply' })
-    await control().waitFor({ state: 'attached' })
-    await expandOwningTurnProcess(page, control())
-    if ((await control().getAttribute('aria-expanded')) !== 'true') await control().click()
-    const body = before ? oldCard : page.locator('[data-acp-host-control="deferred-team-message"]')
+    const control = activePage
+      .locator('[data-disclosure-row][role="button"]')
+      .filter({ hasText: 'Wait for team reply' })
+    await control.waitFor({ state: 'attached' })
+    await expandOwningTurnProcess(page, control)
+    if ((await control.getAttribute('aria-expanded')) !== 'true') await control.click()
+    const body = page.locator('[data-acp-host-control="deferred-team-message"]')
     await body.waitFor()
-    expect(await page.locator('[data-tool="wait_agent"][data-state="error"]').count()).toBe(before ? 3 : 2)
-    if (before) {
-      expect(await body.innerText()).toContain('DSH_WAIT_DEFERRED_TEAM_MESSAGE:')
-      expect(await body.innerText()).toContain('structuredContent')
-    } else {
-      expect(await body.innerText()).toContain('A team reply is queued.')
-      expect(await body.innerText()).not.toMatch(/DSH_WAIT_|End this ACP|structuredContent|zaimokuza.dsh\/acp-control/)
-      expect(JSON.stringify(evidence.activityBeforeReload)).toContain('DSH_WAIT_DEFERRED_TEAM_MESSAGE:')
-    }
+    expect(await page.locator('[data-tool="wait_agent"][data-state="error"]').count()).toBe(2)
+    expect(await body.innerText()).toContain('A team reply is queued.')
+    expect(await body.innerText()).not.toMatch(/DSH_WAIT_|End this ACP|structuredContent|zaimokuza.dsh\/acp-control/)
+    expect(JSON.stringify(evidence.activityBeforeReload)).toContain('DSH_WAIT_DEFERRED_TEAM_MESSAGE:')
     const screenshot = async (name: string) => {
       await activePage.screenshot({ path: join(directory, `${name}.png`), fullPage: true, animations: 'disabled' })
       ;(evidence.screenshots as string[]).push(`${name}.png`)
@@ -184,7 +172,7 @@ it('proves deferred Codex wait through the native MCP bridge and keeps untrusted
     await page.getByText('E2E_CONTROL_WAIT_RECEIVED', { exact: true }).waitFor()
     await waitForTeamSettlement(events, { parentId: lead.id, childId: child.childId, after: 0 })
     await lead.whenIdle()
-    expect(await control().getAttribute('aria-expanded')).toBe('true')
+    expect(await control.getAttribute('aria-expanded')).toBe('true')
     expect(
       events.some(
         (event) =>
@@ -199,11 +187,11 @@ it('proves deferred Codex wait through the native MCP bridge and keeps untrusted
         .every((event) => event.type === 'turn/end' && event.data.reason.kind === 'completed'),
     ).toBe(true)
     await page.reload()
-    await control().waitFor({ state: 'attached' })
-    await expandOwningTurnProcess(page, control())
+    await control.waitFor({ state: 'attached' })
+    await expandOwningTurnProcess(page, control)
     // A new page follows the native disclosure default; open it if necessary.
     // State preservation is required across streaming settlement, not invented across reload.
-    if ((await control().getAttribute('aria-expanded')) !== 'true') await control().click()
+    if ((await control.getAttribute('aria-expanded')) !== 'true') await control.click()
     await body.waitFor()
     evidence.activityAfterReload = await readRows()
     for (const theme of ['light', 'dark']) {
@@ -211,19 +199,18 @@ it('proves deferred Codex wait through the native MCP bridge and keeps untrusted
       await expect.poll(() => activePage.evaluate(() => document.documentElement.style.colorScheme)).toBe(theme)
       for (const width of [1680, 390]) {
         await page.setViewportSize({ width, height: 1000 })
-        await control().scrollIntoViewIfNeeded()
-        const bounds = required(await control().boundingBox())
+        await control.scrollIntoViewIfNeeded()
+        const bounds = required(await control.boundingBox())
         expect(bounds.x).toBeGreaterThanOrEqual(0)
         expect(bounds.x + bounds.width).toBeLessThanOrEqual(width + 1)
-        if (!before) expect(await body.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true)
-        expect(await control().getAttribute('aria-expanded')).toBe('true')
+        expect(await body.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true)
+        expect(await control.getAttribute('aria-expanded')).toBe('true')
         await screenshot(`restored-${theme}-${width}`)
       }
     }
     await page.setViewportSize({ width: 1680, height: 1000 })
     await host.ctx.settings.replace('locale', { preference: 'zh' })
-    if (!before)
-      await page.locator('[data-disclosure-row][role="button"]').filter({ hasText: '等待团队回信' }).waitFor()
+    await page.locator('[data-disclosure-row][role="button"]').filter({ hasText: '等待团队回信' }).waitFor()
     await screenshot('restored-wide-zh-dark')
     expect(errors).toEqual([])
     evidence.result = 'passed'

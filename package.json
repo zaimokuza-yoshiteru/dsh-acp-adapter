@@ -1,6 +1,6 @@
 {
   "name": "@zaimokuza/dsh-acp-adapter",
-  "version": "0.2.3-alpha.4.2",
+  "version": "0.2.3-alpha.4.3",
   "description": "Use AI agents from the DSH session UI.",
   "icon": "./icon.svg",
   "keywords": [
@@ -103,7 +103,7 @@
     "verify:source-reference": "node scripts/verify-dsh-reference.ts",
     "verify:release": "node scripts/verify-release.ts",
     "check:stale-build": "node scripts/check-stale-build.ts",
-    "prepack": "node scripts/prepack.mjs",
+    "prepack": "pnpm run ci:published",
     "test:e2e": "node scripts/check-toolchain.mjs && node scripts/typecheck-e2e.ts && node scripts/test-e2e.mjs",
     "verify:dev-install": "node scripts/verify-dev-dependencies.ts",
     "typecheck:e2e": "node scripts/typecheck-e2e.ts"
