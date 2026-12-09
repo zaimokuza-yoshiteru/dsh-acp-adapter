@@ -124,7 +124,7 @@ Antigravity 需要先把本次授权使用的目录模型 ID 赋给 `AGY_TEST_MO
 
 用 `DSH_E2E_LIVE_ACCOUNT_DETAILS=1 pnpm test:e2e test/e2e/live-account-details.e2e.ts` 检查插件详情。此用例需要本机已有 Codex、Devin 和 Antigravity 登录，读取套餐与可用额度。Antigravity 套餐名按 CLI 实际返回值断言。
 
-Windows CI 在普通账户下验证官方固定版 `agy.exe` 的校验和、版本和 `usage --help`，并在发布版 DSH 中加载本次打包的插件，通过 Edge 打开插件详情。无凭证回归使用编译出的 `agy.exe`，覆盖绝对路径、PATH 启动、额度百分比、剩余次数、重置时间、缺少套餐名、地区限制、未登录、超时和旧 CLI。临时测试账户的目录和设置由该次运行所有。
+Windows CI 在临时普通账户下核对官方固定版 Antigravity CLI 的 SHA-256、版本和 `usage --help`。发布版 DSH 加载本次打包的插件后，测试在 Edge 点击该 CLI 的额度按钮，由插件执行一次 `usage --json`，并检查 Host 返回 `signin-required`、面板显示未登录提示。其余无凭证场景使用编译的 CLI 夹具，覆盖绝对路径、PATH 启动、百分比、剩余次数、重置时间、套餐名缺失、地区限制、超时和旧版提示。
 
 已有 Google 登录的 Windows 机器可单独运行下面的 PowerShell 命令。它在当前账号下直接执行一次官方 `agy usage --json`，再点击 DSH 面板，逐个比较额度窗口、剩余值、重置时间和已返回的套餐名。控制台只报告比较结果。使用同一版本的 Node、已安装的桌面 Edge 和至少 1.5.22 的 Antigravity CLI。
 

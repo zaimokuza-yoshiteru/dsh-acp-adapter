@@ -64,12 +64,14 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/run-windows-user-ci.ps1
-      - name: Save Windows quota panel from the synthetic account
-        if: runner.os == 'Windows' && !cancelled() && (success() || hashFiles('.local/windows-account-e2e/fixture-quota.png') != '')
+      - name: Save the Windows fixture quota and official signed-out panels
+        if: runner.os == 'Windows' && !cancelled() && (success() || hashFiles('.local/windows-account-e2e/fixture-quota.png', '.local/windows-account-e2e/official-signedout.png') != '')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: windows-quota-ui-${{ github.run_id }}-${{ github.run_attempt }}
-          path: .local/windows-account-e2e/fixture-quota.png
+          path: |
+            .local/windows-account-e2e/fixture-quota.png
+            .local/windows-account-e2e/official-signedout.png
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7

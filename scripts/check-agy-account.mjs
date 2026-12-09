@@ -15,10 +15,14 @@ import { runProfile } from '@deepseek-ai/dsh/profile-boot'
 import { openAcpPluginDetail } from '../test/e2e/plugin-panel.helpers.ts'
 
 const {
-  values: { tgz, live },
-} = parseArgs({ options: { tgz: { type: 'string' }, live: { type: 'string' } } })
+  values: { tgz, live, 'signed-out-cli': signedOutCli },
+} = parseArgs({ options: { tgz: { type: 'string' }, live: { type: 'string' }, 'signed-out-cli': { type: 'string' } } })
 assert.ok(tgz && existsSync(tgz), 'Pass --tgz <packed plugin>')
 if (live) assert.ok(isAbsolute(live) && existsSync(live), '--live requires the absolute path of an installed agy')
+if (signedOutCli) {
+  assert.ok(!live, 'Choose one account mode')
+  assert.ok(isAbsolute(signedOutCli) && existsSync(signedOutCli), '--signed-out-cli requires an absolute CLI path')
+}
 const tarball = resolve(tgz)
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const home = await mkdtemp(join(tmpdir(), 'dsh-agy-account-'))
@@ -160,9 +164,15 @@ try {
     }
     profiles.signedout = {
       name: 'Signed out',
-      command: exe,
+      command: signedOutCli ?? exe,
       args: ['acp'],
-      env: { ...env, DSH_TEST_AGY_ERROR: 'Please sign in to view account usage.' },
+      env: signedOutCli
+        ? {
+            CI: 'true',
+            BROWSER:
+              process.platform === 'win32' ? join(process.env.SystemRoot, 'System32', 'where.exe') : '/usr/bin/false',
+          }
+        : { ...env, DSH_TEST_AGY_ERROR: 'Please sign in to view account usage.' },
     }
     profiles.timeout = { name: 'Timeout', command: exe, args: ['acp'], env: { ...env, DSH_TEST_AGY_HANG: '1' } }
     if (process.platform === 'win32') {
@@ -263,7 +273,19 @@ try {
     )
       .getByText('Google reports that Antigravity is unavailable for this account or location.')
       .waitFor()
-    await (await open('signedout')).getByText('No signed-in account found in the Agent CLI').waitFor()
+    const signedOutRow = await open('signedout')
+    await signedOutRow
+      .getByText('No signed-in account found in the Agent CLI', { exact: true })
+      .waitFor({ timeout: 35_000 })
+    const signedOut = await host.ctx.get('dshAcp').accountUsage('signedout')
+    assert.ok(
+      signedOut.provider === 'antigravity' && signedOut.status === 'signin-required',
+      'Unexpected signed-out account state',
+    )
+    if (signedOutCli) {
+      await signedOutRow.screenshot({ path: join(evidence, 'official-signedout.png'), animations: 'disabled' })
+      console.log('Signed-out CLI: packed DSH returned signin-required and the browser displayed the sign-in notice')
+    }
     await (
       await open('timeout')
     )
@@ -272,7 +294,11 @@ try {
     if (process.platform === 'win32') {
       await (await open('old')).getByText('Update Antigravity CLI to 1.5.22 or later to view quota.').waitFor()
     }
-    assert.equal((await readFile(marker, 'utf8')).trim().split(/\r?\n/).length, 4, 'An unsupported CLI was queried')
+    assert.equal(
+      (await readFile(marker, 'utf8')).trim().split(/\r?\n/).length,
+      signedOutCli ? 3 : 4,
+      'Unexpected fixture quota query count',
+    )
   }
   console.log(
     'Antigravity quota: packed plugin, published DSH Web, browser panel and ' +

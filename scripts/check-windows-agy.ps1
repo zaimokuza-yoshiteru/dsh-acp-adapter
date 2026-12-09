@@ -17,30 +17,6 @@ if ((& $exe --version | Out-String).Trim() -notmatch '(?<![0-9.])1\.5\.25(?![0-9
 # This release writes subcommand help to stderr even when it exits successfully.
 $usageHelp = (& $exe usage --help 2>&1 | Out-String)
 if ($usageHelp -notmatch '(?im)^\s*Usage:\s+agy(?:\.exe)?\s+usage\b' -or $usageHelp -notmatch '(?m)^\s*--json\b') { throw 'Missing Antigravity usage subcommand' }
-# usage is a standalone quota query. This CI account is freshly created and
-# signed out. Run without a TTY and keep both output streams out of CI logs.
-$start = [Diagnostics.ProcessStartInfo]::new($exe)
-$start.UseShellExecute = $false
-$start.CreateNoWindow = $true
-$start.RedirectStandardInput = $start.RedirectStandardOutput = $start.RedirectStandardError = $true
-$start.ArgumentList.Add('usage')
-$start.ArgumentList.Add('--json')
-$start.Environment['CI'] = 'true'
-$start.Environment['BROWSER'] = Join-Path $env:SystemRoot 'System32\where.exe'
-$process = [Diagnostics.Process]::Start($start)
-try {
-    $process.StandardInput.Close()
-    $stdout = $process.StandardOutput.ReadToEndAsync()
-    $stderr = $process.StandardError.ReadToEndAsync()
-    if (!$process.WaitForExit(25000)) {
-        $process.Kill($true)
-        throw 'Official signed-out quota query timed out'
-    }
-    $result = $stdout.GetAwaiter().GetResult() + $stderr.GetAwaiter().GetResult()
-    if ($process.ExitCode -ne 1 -or $result -notmatch '(?i)\bsign in\b') {
-        throw "Expected the signed-out quota diagnostic (exit $($process.ExitCode))"
-    }
-    Write-Output "Official Windows Antigravity $release passed checksum, version, usage help and signed-out quota (exit $($process.ExitCode))"
-} finally {
-    $process.Dispose()
-}
+# The caller gives this exact executable to DSH for the signed-out usage query.
+Write-Host "Official Windows Antigravity $release passed checksum, version and usage help"
+return $exe

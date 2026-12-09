@@ -79,12 +79,17 @@ if ($Live) {
     if ($previous.Count -ne 1) { throw 'Expected one released adapter for the Windows upgrade test' }
     node scripts/verify-legacy-preset-upgrade.mjs --windows-state (Join-Path $AuditRoot $previous[0].filename) $packed[0].filename
   }
+  $script:verifiedSignedOutCli = $null
   Invoke-PackageCheck 'Official Windows Antigravity command' {
-    & "$PSScriptRoot/check-windows-agy.ps1" -AuditRoot $AuditRoot
+    $script:verifiedSignedOutCli = & "$PSScriptRoot/check-windows-agy.ps1" -AuditRoot $AuditRoot
   }
-  Invoke-PackageCheck 'Packed DSH quota and desktop checks' {
+  Invoke-PackageCheck 'Packed DSH quota, official signed-out panel and desktop checks' {
     $env:DSH_E2E_BROWSER_CHANNEL = 'msedge'
-    node scripts/check-agy-account.mjs --tgz $packed[0].filename
+    if (!$script:verifiedSignedOutCli) {
+      node scripts/check-agy-account.mjs --tgz $packed[0].filename
+      throw 'Fixture and desktop checks passed; official signed-out panel could not run without a verified CLI'
+    }
+    node scripts/check-agy-account.mjs --tgz $packed[0].filename --signed-out-cli $script:verifiedSignedOutCli
   }
   if ($failedChecks.Count) { throw "Failed Windows checks: $($failedChecks -join ', ')" }
 }
