@@ -1,8 +1,8 @@
-param([Parameter(Mandatory=$true)][string]$AuditRoot, [string]$DevinTestModel, [string]$DevinTestCostBase64, [string]$WorkflowRunId, [string]$WorkflowRunAttempt, [switch]$Live)
+param([Parameter(Mandatory=$true)][string]$AuditRoot, [string]$DevinTestModel, [string]$DevinTestCostBase64, [string]$WorkflowRunId, [string]$WorkflowRunAttempt, [switch]$Live, [switch]$DevinAccount)
 $ErrorActionPreference = 'Stop'
 $liveToken = $env:WINDSURF_API_KEY
 Remove-Item Env:WINDSURF_API_KEY -ErrorAction SilentlyContinue
-if ($Live -and !$liveToken) { throw 'Missing DEVIN_CLI_TOKEN Secret in ordinary-user process' }
+if (($Live -or $DevinAccount) -and !$liveToken) { throw 'Missing DEVIN_CLI_TOKEN Secret in ordinary-user process' }
 $PSNativeCommandUseErrorActionPreference = $true
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = [Security.Principal.WindowsPrincipal]::new($identity)
@@ -34,7 +34,7 @@ $env:PATH = (Join-Path $AuditRoot 'node') + ';' + (Join-Path $manager 'node_modu
 New-Item -ItemType Directory -Force $env:TEMP, $env:PNPM_HOME | Out-Null
 Set-Content -Path $env:NPM_CONFIG_USERCONFIG -Value ''
 git config --global --add safe.directory (Get-Location).Path
-if (!$Live) {
+if (!$Live -and !$DevinAccount) {
 npm install --prefix $manager --ignore-scripts --no-audit --no-fund pnpm@10.7.0
 # Keep TypeScript declaration paths under node_modules. A Windows hardlink can
 # resolve to its extensionless content-store path during Typert analysis.
@@ -53,6 +53,16 @@ Invoke-PackageCheck 'Type checks and Vitest' { pnpm ci:published-checks }
 }
 # Test actual session-supplied MCP discovery without login or model calls.
 $devinExe = node scripts/install-ci-devin.mjs $AuditRoot
+if ($DevinAccount) {
+  try {
+    $env:WINDSURF_API_KEY = $liveToken
+    $liveToken = $null
+    node scripts/check-devin-account.mjs $devinExe
+  } finally {
+    Remove-Item Env:WINDSURF_API_KEY -ErrorAction SilentlyContinue
+  }
+  return
+}
 node scripts/check-devin-mcp.ts $devinExe ([Environment]::GetFolderPath('ApplicationData'))
 if ($Live) {
   if ($DevinTestModel -cnotmatch '\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\z') { throw 'Missing configured Devin test model in ordinary-user process' }
@@ -79,6 +89,7 @@ if ($Live) {
     if ($previous.Count -ne 1) { throw 'Expected one released adapter for the Windows upgrade test' }
     node scripts/verify-legacy-preset-upgrade.mjs --windows-state (Join-Path $AuditRoot $previous[0].filename) $packed[0].filename
   }
+  Invoke-PackageCheck 'Official Windows Agent catalog launchers' { node scripts/check-windows-agent-catalog.mjs $AuditRoot }
   $script:verifiedSignedOutCli = $null
   Invoke-PackageCheck 'Official Windows Antigravity command' {
     $script:verifiedSignedOutCli = & "$PSScriptRoot/check-windows-agy.ps1" -AuditRoot $AuditRoot

@@ -1,9 +1,11 @@
-param([switch]$Live)
+param([switch]$Live, [switch]$DevinAccount)
 # CI bootstrap only. All package commands run in the unprivileged child account.
 $ErrorActionPreference = 'Stop'
 $liveToken = $env:WINDSURF_API_KEY
 Remove-Item Env:WINDSURF_API_KEY -ErrorAction SilentlyContinue
-if ($Live -and !$liveToken) { throw 'Missing DEVIN_CLI_TOKEN Secret' }
+if ($Live -and $DevinAccount) { throw 'Choose a single Devin test mode' }
+$usesLogin = $Live -or $DevinAccount
+if ($usesLogin -and !$liveToken) { throw 'Missing DEVIN_CLI_TOKEN Secret' }
 if ($Live -and $env:DEVIN_TEST_MODEL -cnotmatch '\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\z') { throw 'Live Windows CI requires the configured Devin test model' }
 if ($Live -and ($env:GITHUB_RUN_ID -notmatch '^\d{1,15}$' -or $env:GITHUB_RUN_ATTEMPT -notmatch '^\d{1,15}$')) { throw 'Live Windows CI requires numeric workflow run metadata' }
 $auditUser = 'dsh-acp-ci'
@@ -43,7 +45,7 @@ try {
   $auditPassword = ConvertTo-SecureString ('Aa1!' + [guid]::NewGuid().ToString('N')) -AsPlainText -Force
   $account = New-LocalUser -Name $auditUser -Password $auditPassword -AccountNeverExpires -PasswordNeverExpires
   $createdUser = $true
-  if ($Live) {
+  if ($usesLogin) {
     $sid = $account.SID.Value
     if (Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$sid'") { throw 'CI requires a fresh ordinary-user profile' }
     $createdProfileSid = $sid
@@ -73,8 +75,9 @@ try {
     $costBase64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($env:DEVIN_TEST_COST))
     $arguments += ' -Live -DevinTestModel ' + $env:DEVIN_TEST_MODEL + ' -DevinTestCostBase64 ' + $costBase64 + ' -WorkflowRunId ' + $env:GITHUB_RUN_ID + ' -WorkflowRunAttempt ' + $env:GITHUB_RUN_ATTEMPT
   }
+  if ($DevinAccount) { $arguments += ' -DevinAccount' }
   $childEnvironment = @{}
-  if ($Live) { $childEnvironment.WINDSURF_API_KEY = $liveToken }
+  if ($usesLogin) { $childEnvironment.WINDSURF_API_KEY = $liveToken }
   $liveToken = $null
   try {
     $child = Start-Process -FilePath (Get-Command pwsh).Source -ArgumentList $arguments -WorkingDirectory $workspace -Credential $credentials -LoadUserProfile -RedirectStandardOutput $stdout -RedirectStandardError $stderr -Environment $childEnvironment -PassThru
