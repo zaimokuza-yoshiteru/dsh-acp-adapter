@@ -31,7 +31,12 @@ npm install --prefix $manager --ignore-scripts --no-audit --no-fund pnpm@10.7.0
 pnpm install --frozen-lockfile --package-import-method=copy --store-dir (Join-Path $AuditRoot 'pnpm-store')
 # A private npm prefix with spaces exercises the official Windows .cmd launcher.
 $openCodePrefix = Join-Path $AuditRoot 'OpenCode CLI'
-npm install --prefix $openCodePrefix --no-audit --no-fund "@opencode/cli@2.4.5"
+New-Item -ItemType Directory -Path $openCodePrefix | Out-Null
+Set-Content -LiteralPath (Join-Path $openCodePrefix 'package.json') -Value '{"private":true,"allowScripts":{"@opencode/cli@2.4.5":true}}'
+npm install --prefix $openCodePrefix --no-audit --no-fund --strict-allow-scripts "@opencode/cli@2.4.5"
+# postinstall replaces the tarball's text placeholder with the native PE binary.
+$openCodeExe = Join-Path $openCodePrefix 'node_modules\@opencode\cli\bin\opencode.exe'
+if ((& $openCodeExe --version | Out-String).Trim() -notmatch '^(?:opencode v)?2\.4\.5$') { throw 'OpenCode postinstall did not supply the pinned native executable' }
 $env:DSH_TEST_OPENCODE_PACKAGE_COMMAND = Join-Path $openCodePrefix 'node_modules\.bin\opencode.cmd'
 pnpm ci:published
 }
@@ -58,6 +63,9 @@ if ($Live) {
 } else {
   $packed = @(npm pack --ignore-scripts --json | Out-String | ConvertFrom-Json)
   if ($packed.Count -ne 1) { throw 'Expected one packed adapter' }
+  $previous = @(npm pack --ignore-scripts --json --pack-destination $AuditRoot "@zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.2" | Out-String | ConvertFrom-Json)
+  if ($previous.Count -ne 1) { throw 'Expected one released adapter for the Windows upgrade test' }
+  node scripts/verify-legacy-preset-upgrade.mjs --windows-state (Join-Path $AuditRoot $previous[0].filename) $packed[0].filename
   & "$PSScriptRoot/check-windows-agy.ps1" -AuditRoot $AuditRoot
   $env:DSH_E2E_BROWSER_CHANNEL = 'msedge'
   node scripts/check-agy-account.mjs --tgz $packed[0].filename

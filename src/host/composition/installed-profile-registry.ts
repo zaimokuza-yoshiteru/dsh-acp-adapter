@@ -328,6 +328,7 @@ export async function installInstalledProfileRegistry(
   // down. Resolve the host-owned service at the composition boundary instead;
   // keeping the explicit option is useful for isolated tests and embedders.
   const subprocess = options.subprocess ?? resolveSubprocessSeam(ctx)
+  const localExecution = subprocess.ok && subprocess.seam?.localExecution === true
   const holder = ctx as Context & { get(name: string, strict?: boolean): unknown }
   const sessionStore =
     typeof holder.get === 'function'
@@ -792,7 +793,7 @@ export async function installInstalledProfileRegistry(
     // runtime edits. Values are hashed and never enter the registration key.
     const identities = Object.entries(availableAgents)
       .sort(([left], [right]) => left.localeCompare(right))
-      .map(([id, config]) => [id, profileLaunchIdentityHash(id, config)] as const)
+      .map(([id, config]) => [id, profileLaunchIdentityHash(id, config, process.env, localExecution)] as const)
     const key = JSON.stringify({ facts, identities })
     if (key === registeredKey) {
       activeAgents = { ...availableAgents }

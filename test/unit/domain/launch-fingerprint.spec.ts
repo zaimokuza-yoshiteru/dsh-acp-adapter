@@ -216,7 +216,37 @@ describe('Windows native state directories', () => {
     expect(posix('/one')).toEqual(posix('/two'))
   })
 
-  it('uses legacy explicit root hashes for ordinary verified migration while keeping strict authority comparisons', () => {
+  it.each([
+    ['wsl.exe', true],
+    ['C:\\Windows\\System32\\OpenSSH\\ssh.exe', true],
+    ['docker.exe', true],
+    ['opencode', false],
+  ] as const)('keeps the previous execution identity for %s with localExecution=%s', (command, localExecution) => {
+    const config = { ...profile, command, args: ['server-a'], env: { https_proxy: 'server-a', Mx_Profile: 'work' } }
+    const input = { profileId: 'local', config, localExecution }
+    const saved = acpLaunchFingerprint({ ...input, platform: 'linux', env: {} })
+    const current = acpLaunchFingerprint({
+      ...input,
+      platform: 'win32',
+      env: { USERPROFILE: 'D:/changed', APPDATA: 'D:/other' },
+    })
+    expect(current).toEqual(saved)
+    expect(acpLaunchFingerprintsCompatible(saved, current)).toBe(true)
+    expect(current.envKeys).toContain('https_proxy')
+    expect(current.nativeStateEnv?.some(({ key }) => key === 'USERPROFILE')).toBe(false)
+    const moved = acpLaunchFingerprint({
+      ...input,
+      platform: 'win32',
+      env: {},
+      config: { ...config, env: { ...config.env, Mx_Profile: 'another-account' } },
+    })
+    expect(acpSessionLaunchCanContinue(saved, moved)).toBe(false)
+    if (localExecution) {
+      expect(acpSessionLaunchCanContinue(saved, { ...current, args: ['server-b'] })).toBe(false)
+    }
+  })
+
+  it('retains bounded continuation only for a format-only migration when an inherited root was unrecorded', () => {
     // The previous implementation treated key casing like POSIX and did not record Windows ambient roots.
     const legacy = acpLaunchFingerprint({
       profileId: 'local',
@@ -228,7 +258,16 @@ describe('Windows native state directories', () => {
       env: { CODEX_HOME: 'C:/ambient' },
     })
     const same = windows({ USERPROFILE: 'C:/user' }, { APPDATA: 'C:/my-data', CODEX_HOME: 'C:/explicit' })
-    expect(requiresNativeWindowsRestore(legacy, same)).toBe(true)
+    expect(requiresNativeWindowsRestore(legacy, same)).toBe(false)
+    for (const changed of [
+      { ...same, command: 'other.exe' },
+      { ...same, args: ['acp', '--verbose'] },
+      { ...same, executableOverride: { name: 'CUSTOM', present: true } },
+      windows({}, { APPDATA: 'C:/my-data', CODEX_HOME: 'C:/explicit', DEBUG: 'on' }),
+    ]) {
+      expect(acpSessionLaunchCanContinue(legacy, changed)).toBe(true)
+      expect(requiresNativeWindowsRestore(legacy, changed)).toBe(true)
+    }
     expect(acpLaunchFingerprintsCompatible(legacy, same)).toBe(false)
     expect(acpSessionLaunchCanContinue(legacy, same)).toBe(true)
     expect(acpSessionLaunchCanContinue(legacy, windows({}, { APPDATA: 'C:/other', CODEX_HOME: 'C:/explicit' }))).toBe(

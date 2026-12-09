@@ -599,7 +599,7 @@ describe('ACP adapter local terminal settlement', () => {
     const hostRoot = new Context()
     const message = user('terminal result with malformed runtime metadata')
     const sessions = new Map<string, SessionLike>([['local-session', session(message, 1)]])
-    const fingerprint = profileLaunchIdentityHash('settlement', profile())
+    const fingerprint = profileLaunchIdentityHash('settlement', profile(), process.env, false)
     const previousSnapshot = acpOptionsSnapshotOf(
       [
         {
@@ -726,7 +726,9 @@ describe('ACP adapter local terminal settlement', () => {
 
     expect(promptCount.value).toBe(1)
     expect(chunks).toContainEqual(expect.objectContaining({ type: 'text-delta', text: 'held answer' }))
-    expect(savedSnapshot?.fingerprint).toBe(profileLaunchIdentityHash('settlement', originalProfile as never))
+    expect(savedSnapshot?.fingerprint).toBe(
+      profileLaunchIdentityHash('settlement', originalProfile as never, process.env, false),
+    )
 
     sessions.set('local-session', session(second, 2))
     await expect(collect(instance, request('local-session', second))).rejects.toMatchObject({

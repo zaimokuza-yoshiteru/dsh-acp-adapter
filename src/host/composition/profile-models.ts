@@ -4,7 +4,7 @@ import type { GenerateOptions, LlmModelInfo, LlmResolvedModelInfo } from '@deeps
 import type { AcpStubAgentConfig } from '../../domain/session/agent-config.ts'
 import type { AcpLogFields } from '../../domain/observability/logging.ts'
 import type { SubprocessSeamResolution } from '../../runtime/process/subprocess.ts'
-import { acpLaunchEnvironment, profileLaunchIdentityHash } from '../../domain/session/launch-fingerprint.ts'
+import { acpLaunchEnvironment } from '../../domain/session/launch-fingerprint.ts'
 import { windowsOpenCodeExecutable } from '../../runtime/process/windows-opencode.ts'
 import { buildAcpSpawnPlan } from '../../domain/policy/sandbox.ts'
 import {
@@ -96,6 +96,7 @@ export class ProfileModelCatalog {
       model: string,
       generation: ProfileGeneration,
     ) => LlmResolvedModelInfo['inputModalities'],
+    private readonly launchIdentity: (profile: AcpStubAgentConfig) => string,
   ) {
     this.probeGeneration = this.generationOfSnapshot(snapshotProfile(readConfig()))
   }
@@ -162,7 +163,7 @@ export class ProfileModelCatalog {
     // The runtime key is deliberately secret-free.  Keep the immutable launch
     // config in the generation value, but only expose a canonical fingerprint
     // hash in maps/errors so credentials can never become an index or log.
-    const id = profileLaunchIdentityHash(this.profileId, profile)
+    const id = this.launchIdentity(profile)
     if (this.probeGeneration?.id === id) return this.probeGeneration
     const generation = this.generationOfSnapshot(profile)
     this.probeGeneration = generation
@@ -179,7 +180,7 @@ export class ProfileModelCatalog {
   generationOfSnapshot(profile: AcpStubAgentConfig | undefined): ProfileGeneration | undefined {
     if (profile === undefined) return undefined
     return {
-      id: profileLaunchIdentityHash(this.profileId, profile),
+      id: this.launchIdentity(profile),
       config: profile,
       probe: this.probeFactory(profile),
     }

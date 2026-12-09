@@ -115,7 +115,11 @@ function inlineModels(binding: AcpBindingData, profile: AcpStubAgentConfig | und
     !profile ||
     !acpLaunchFingerprintsCompatible(
       binding.launchFingerprint,
-      acpLaunchFingerprint({ profileId: binding.profileId, config: profile }),
+      acpLaunchFingerprint({
+        profileId: binding.profileId,
+        config: profile,
+        localExecution: binding.executionHost !== 'unidentified',
+      }),
     )
   )
     return undefined

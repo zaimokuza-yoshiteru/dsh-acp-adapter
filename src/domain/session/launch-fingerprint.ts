@@ -42,6 +42,8 @@ export interface AcpLaunchFingerprintInput {
   /** Stable parent environment; profile overrides are applied before hashing. Defaults to process.env. */
   readonly env?: Record<string, string | undefined>
   readonly platform?: NodeJS.Platform
+  /** Only a local subprocess provider can inherit this Host's Windows state roots. */
+  readonly localExecution?: boolean
 }
 
 export interface AcpLaunchEnvironmentInput {
@@ -61,8 +63,9 @@ export function profileLaunchIdentityHash(
   profileId: string,
   config: AcpStubAgentConfig,
   env: Record<string, string | undefined> = process.env,
+  localExecution = true,
 ): string {
-  const fingerprint = acpLaunchFingerprint({ profileId, config, env })
+  const fingerprint = acpLaunchFingerprint({ profileId, config, env, localExecution })
   return createHash('sha256').update(JSON.stringify(fingerprint)).digest('hex').slice(0, 16)
 }
 
@@ -126,12 +129,16 @@ export function acpLaunchFingerprint(input: AcpLaunchFingerprintInput): AcpLaunc
   // state/override keys survive DSH parent scrubbing; explicit profile values
   // win just as they do at spawn. Ephemeral Teams launch overlays stay excluded.
   const inherited = input.env ?? process.env
-  const windows = (input.platform ?? process.platform) === 'win32'
+  // Keep the recorded environment identity of WSL, SSH and other remote execution worlds.
+  const windows =
+    (input.platform ?? process.platform) === 'win32' &&
+    input.localExecution !== false &&
+    !transports.has(executableName(input.config.command))
   const explicit = windows ? windowsEnvironment(input.config.env) : input.config.env
   const env = { ...(windows ? windowsEnvironment(inherited) : inherited), ...explicit }
   const runtime = effectiveRuntimeOf(input.profileId, input.config)
   const stateKeys = [...NATIVE_STATE_ENV_KEYS]
-  if (windows && !transports.has(executableName(input.config.command))) {
+  if (windows) {
     // Local native CLIs use the Windows user home. Devin also stores native account and
     // session data under AppData. For other Agents, track AppData selected by the profile.
     const devin = runtime === 'devin' || isLocalDevinReviewProfile(input.config)
@@ -199,7 +206,7 @@ function windowsStateKey(key: string): boolean {
   return key === 'USERPROFILE' || WINDOWS_DATA_KEYS.includes(key)
 }
 
-/** Old Windows bindings did not fingerprint inherited Windows data roots. Upgrade via verified native restore. */
+/** Old Windows bindings did not fingerprint inherited Windows data roots. */
 function needsWindowsStateBaseline(saved: AcpLaunchFingerprint, current: AcpLaunchFingerprint): boolean {
   return (
     !saved.nativeStateEnv?.some(({ key }) => key === 'USERPROFILE') &&
@@ -207,13 +214,36 @@ function needsWindowsStateBaseline(saved: AcpLaunchFingerprint, current: AcpLaun
   )
 }
 
-/** Without a prior record of these roots, only the Agent restoring the old ID can establish its history. */
+/** Reconstruct the execution fields both formats recorded, using Windows environment key semantics. */
+function previousWindowsFields(launch: AcpLaunchFingerprint): AcpLaunchFingerprint {
+  const explicit = launch.explicitEnv
+    ?.map(({ key, hash16 }) => ({ key: key.toUpperCase(), hash16 }))
+    .sort((left, right) => left.key.localeCompare(right.key))
+  const state = launch.nativeStateEnv
+    ?.filter(({ key }) => !windowsStateKey(key))
+    .map((entry) => {
+      const value = explicit?.find(({ key }) => key === entry.key)
+      return value ? { ...value, present: true } : entry
+    })
+  return {
+    ...launch,
+    envKeys: launch.envKeys.map((key) => key.toUpperCase()).sort(),
+    ...(explicit && { explicitEnv: explicit }),
+    ...(state && { nativeStateEnv: state }),
+  }
+}
+
+/** An ordinary new input can keep its existing bounded DSH history path on a format-only upgrade.
+ * If both the launch and an unrecorded root may have changed, require the Agent to restore its native ID.
+ * The ordinary destination check independently rejects any changed root the old binding did record.
+ */
 export function requiresNativeWindowsRestore(saved: AcpLaunchFingerprint, current: AcpLaunchFingerprint): boolean {
   return (
     needsWindowsStateBaseline(saved, current) &&
     current.nativeStateEnv?.some(
       ({ key }) => windowsStateKey(key) && !saved.explicitEnv?.some((entry) => entry.key.toUpperCase() === key),
-    ) === true
+    ) === true &&
+    !acpLaunchFingerprintsCompatible(previousWindowsFields(saved), previousWindowsFields(current))
   )
 }
 
@@ -229,22 +259,7 @@ function launchDestination(launch: AcpLaunchFingerprint, migrateWindows: boolean
   }
   // The positional arguments of an execution transport can name a different host/container.
   const transport = transports.has(command)
-  // The old record still has the raw hashes for explicit Windows selectors. Compare
-  // those on both sides during migration. Only a successful native restore establishes
-  // an inherited root that the old record could not identify.
-  const explicit = migrateWindows
-    ? launch.explicitEnv
-        ?.map(({ key, hash16 }) => ({ key: key.toUpperCase(), hash16 }))
-        .sort((left, right) => left.key.localeCompare(right.key))
-    : launch.explicitEnv
-  const state = migrateWindows
-    ? launch.nativeStateEnv
-        ?.filter(({ key }) => !windowsStateKey(key))
-        .map((entry) => {
-          const value = explicit?.find(({ key }) => key === entry.key)
-          return value ? { ...value, present: true } : entry
-        })
-    : launch.nativeStateEnv
+  const { explicitEnv: explicit, nativeStateEnv: state } = migrateWindows ? previousWindowsFields(launch) : launch
   return {
     profile: launch.profileId,
     instance: launch.profileInstance,

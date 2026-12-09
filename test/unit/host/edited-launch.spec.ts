@@ -53,7 +53,12 @@ async function fixture(scenario: string) {
     })
   `,
   )
-  const initial = { name: 'fixture', command: process.execPath, args: [peer], env: {} as Record<string, string> }
+  const initial = {
+    name: 'fixture',
+    command: process.execPath,
+    args: [peer],
+    env: (scenario === 'remote-legacy' ? { Mixed_Profile: 'original' } : {}) as Record<string, string>,
+  }
   const edited = { ...initial, args: ['--no-warnings', peer], env: { LOG_DETAIL: 'verbose' } }
   let profile = initial
   const binding: AcpBindingData = {
@@ -63,11 +68,12 @@ async function fixture(scenario: string) {
     canonicalCwd: cwd,
     launchFingerprint: acpLaunchFingerprint({
       profileId: 'test',
-      ...(scenario === 'legacy-windows' && { platform: 'linux' as const }),
+      ...(['legacy-windows', 'remote-legacy'].includes(scenario) && { platform: 'linux' as const }),
       config: scenario === 'wrapper-moved' ? { ...initial, command: 'former-wrapper' } : initial,
     }),
     agent: { name: agentName },
     ...(scenario === 'remote-exact' && { executionHost: 'local' as const }),
+    ...(scenario === 'remote-legacy' && { executionHost: 'unidentified' as const }),
     protocolVersion: 1,
     capabilityHash: 'caps',
     configHash: 'config',
@@ -390,6 +396,33 @@ it('accepts an edited custom command even after the old wrapper has been removed
       },
     })
   } finally {
+    await f.close()
+  }
+})
+
+it('reuses an unchanged old remote binding without attaching Windows Host state or normalizing remote keys', async () => {
+  const f = await fixture('remote-legacy')
+  try {
+    vi.stubEnv('USERPROFILE', f.cwd)
+    await f.send()
+    expect(f.rpc().filter(({ method }) => method === 'session/load' || method === 'session/prompt')).toMatchObject([
+      { method: 'session/load', params: { sessionId: nativeId } },
+      { method: 'session/prompt', params: { sessionId: nativeId } },
+    ])
+    expect(await f.sidecar.readLatestBinding(id)).toMatchObject({
+      binding: { bindingEpoch: 1, launchFingerprint: f.binding.launchFingerprint },
+    })
+    f.edit()
+    const before = f.rpc().length
+    await expect(f.send()).rejects.toMatchObject({ code: 'ACP_RECONCILIATION_REQUIRED' })
+    expect(
+      f
+        .rpc()
+        .slice(before)
+        .filter(({ method }) => ['session/load', 'session/prompt'].includes(method)),
+    ).toEqual([])
+  } finally {
+    vi.unstubAllEnvs()
     await f.close()
   }
 })
