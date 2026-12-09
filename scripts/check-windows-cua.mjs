@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { createHash, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { appendFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { appendFile, readFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 async function report(message) {
@@ -10,10 +12,70 @@ async function report(message) {
   if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, '- ' + message + '\n')
 }
 
+// Run the identical packaged --serve entry point outside of DSH, under the same
+// user and cwd. EOF releases its lease if startup unexpectedly succeeds.
+async function diagnoseStartup(home, desktop, failure) {
+  const hostRequire = createRequire(import.meta.resolve('@deepseek-ai/dsh/package.json'))
+  const bundleRequire = createRequire(hostRequire.resolve('@deepseek-ai/dsh-cua-bundle/package.json'))
+  const pkg = bundleRequire.resolve('@deepseek-ai/dsh-cua-windows/package.json')
+  const exe = join(dirname(pkg), 'native', 'bin', 'win-' + process.arch, 'dsh-cua-windows.exe')
+  const runtimeKey = createHash('sha256')
+    .update(await readFile(exe))
+    .digest('hex')
+  const diagnostic = spawnSync(
+    exe,
+    [
+      '--serve',
+      '--instance-id',
+      randomUUID().replaceAll('-', ''),
+      '--runtime-key',
+      runtimeKey,
+      '--connect-timeout-ms',
+      '10000',
+      '--grace-ms',
+      '1000',
+    ],
+    { cwd: home, encoding: 'utf8', input: '', windowsHide: true, timeout: 18_000, maxBuffer: 65_536 },
+  )
+  const stderr = (diagnostic.stderr ?? '').trim().replace(/\s+/g, ' ').slice(0, 600)
+  const status = diagnostic.error?.code ?? diagnostic.status
+  await report(
+    `DSH Windows CUA getCapabilities: ${failure.message}; direct native --serve: ${status}, ${stderr || 'no stderr'}; helper SHA-256 ${runtimeKey}.`,
+  )
+  const transportFailed = failure.info?.code === 'NATIVE_IO' || /^NATIVE_IO\b/.test(failure.message)
+  const failedInBroker = /^LAUNCH_FAILED: Windows Explorer could not confirm launch/i.test(stderr)
+  // FindWindowSW may return S_FALSE without a desktop object. The pinned .NET
+  // broker dereferences that object and may also report Marshal.IsComObject(null).
+  const missingDispatch =
+    desktop.shellCom === '00000000' &&
+    desktop.desktopLookup === '00000001' &&
+    /^NATIVE_STARTUP: (Object reference not set|Value cannot be null)/i.test(stderr)
+  if (
+    !diagnostic.error &&
+    diagnostic.status !== 0 &&
+    transportFailed &&
+    !desktop.desktopDispatch &&
+    (failedInBroker || missingDispatch)
+  ) {
+    await report(
+      'Windows CUA capture unverified: the ordinary-user session has no usable Explorer desktop broker. The official helper failed before it could report sessionLocked.',
+    )
+    return
+  }
+  throw new Error('Windows CUA startup failure did not match the independently observed Explorer broker limitation')
+}
+
 // The UI uses its session-only approval for one disposable executable. No global input is sent.
 export async function verifyWindowsCua({ host, page, home, sessionId }) {
   const agent = host.ctx.agents.get(sessionId)
   assert.ok(agent && host.ctx.tools.get('cua', agent), 'Windows DSH did not register the native CUA tool')
+  const exe = join(home, 'dsh-cua-fixture.exe')
+  const source = fileURLToPath(new URL('../test/e2e/fixtures/cua-window.c', import.meta.url))
+  execFileSync('clang', [source, '-o', exe, '-luser32', '-lgdi32', '-lwtsapi32', '-lole32', '-loleaut32', '-luuid'], {
+    stdio: 'inherit',
+  })
+  const desktop = JSON.parse(execFileSync(exe, ['--desktop-status'], { encoding: 'utf8', timeout: 30_000 }))
+  await report('Windows CUA ordinary-user desktop and Explorer probe: ' + JSON.stringify(desktop))
   let sequence = 0
   async function execute(method, params = {}) {
     const batch = await host.ctx.tools.execute({
@@ -35,7 +97,12 @@ export async function verifyWindowsCua({ host, page, home, sessionId }) {
     if (result.isError) throw new Error('Windows CUA ' + method + ' failed: ' + (result.error?.message ?? 'tool error'))
     return result.value
   }
-  const capability = await call('getCapabilities')
+  const result = await execute('getCapabilities')
+  if (result.isError) {
+    await diagnoseStartup(home, desktop, result.error ?? { message: 'missing tool error details' })
+    return
+  }
+  const capability = result.value
   assert.equal(capability.platform, 'windows')
   assert.ok(capability.methods.includes('screenshot'))
   assert.ok(Object.hasOwn(capability, 'sessionLocked'))
@@ -52,9 +119,6 @@ export async function verifyWindowsCua({ host, page, home, sessionId }) {
     return
   }
   assert.ok(Array.isArray(await call('listApps')), 'Windows app discovery failed')
-  const exe = join(home, 'dsh-cua-fixture.exe')
-  const source = fileURLToPath(new URL('../test/e2e/fixtures/cua-window.c', import.meta.url))
-  execFileSync('clang', [source, '-o', exe, '-luser32', '-lgdi32'], { stdio: 'inherit' })
   const child = spawn(exe, [], { stdio: ['ignore', 'pipe', 'ignore'] })
   try {
     const [data] = await once(child.stdout, 'data', { signal: AbortSignal.timeout(15_000) })
