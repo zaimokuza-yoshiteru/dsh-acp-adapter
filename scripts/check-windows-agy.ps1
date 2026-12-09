@@ -14,7 +14,8 @@ $releaseExe = Join-Path $directory 'antigravity.exe'
 $exe = Join-Path $directory 'agy.exe'
 Move-Item -LiteralPath $releaseExe -Destination $exe
 if ((& $exe --version | Out-String).Trim() -notmatch '(?<![0-9.])1\.5\.25(?![0-9.])') { throw 'Unexpected Antigravity CLI version' }
-$usageHelp = (& $exe usage --help | Out-String)
+# This release writes subcommand help to stderr even when it exits successfully.
+$usageHelp = (& $exe usage --help 2>&1 | Out-String)
 if ($usageHelp -notmatch '(?im)^\s*Usage:\s+agy(?:\.exe)?\s+usage\b' -or $usageHelp -notmatch '(?m)^\s*--json\b') { throw 'Missing Antigravity usage subcommand' }
 # usage is a standalone quota query. This CI account is freshly created and
 # signed out. Run without a TTY and keep both output streams out of CI logs.

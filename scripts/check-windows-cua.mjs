@@ -50,17 +50,26 @@ async function diagnoseStartup(home, desktop, failure) {
     desktop.shellCom === '00000000' &&
     desktop.desktopLookup === '00000001' &&
     /^NATIVE_STARTUP: (Object reference not set|Value cannot be null)/i.test(stderr)
-  if (
-    !diagnostic.error &&
-    diagnostic.status !== 0 &&
-    transportFailed &&
-    !desktop.desktopDispatch &&
-    (failedInBroker || missingDispatch)
-  ) {
-    await report(
-      'Windows CUA capture unverified: the ordinary-user session has no usable Explorer desktop broker. The official helper failed before it could report sessionLocked.',
-    )
-    return
+  if (!diagnostic.error && diagnostic.status !== 0 && transportFailed && desktop.desktopDispatch === false) {
+    const brokerAccessDenied =
+      desktop.wtsState === 0 &&
+      desktop.inputDesktop === 'default' &&
+      desktop.shellWindow === true &&
+      desktop.shellCom === '80070005' &&
+      desktop.desktopLookup === '8000000a' &&
+      /^NATIVE_STARTUP: .*CLSID \{9BA05972-F6A8-11CF-A442-00A0C90A8F39\}.*0x80070005 \(E_ACCESSDENIED\)/i.test(stderr)
+    if (brokerAccessDenied) {
+      await report(
+        'Windows CUA capture unverified: the input desktop is active and default. Both the desktop probe and the official helper report E_ACCESSDENIED for the Explorer ShellWindows COM class under this ordinary user.',
+      )
+      return
+    }
+    if (failedInBroker || missingDispatch) {
+      await report(
+        'Windows CUA capture unverified: the ordinary-user session has no usable Explorer desktop broker. The official helper failed before it could report sessionLocked.',
+      )
+      return
+    }
   }
   throw new Error('Windows CUA startup failure did not match the independently observed Explorer broker limitation')
 }
