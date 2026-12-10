@@ -17,8 +17,7 @@ import { NativeCommandDirectory } from './NativeCommandDirectory.ts'
 
 type Props = {
   readonly groups: readonly AgentControlGroup[]
-  readonly nativeCommands?: AcpNativeCommandDirectory
-  readonly commandOwner?: string
+  readonly nativeCommands?: AcpNativeCommandDirectory & { readonly owner: string }
   readonly footer?: readonly MenuEntry[]
   readonly label: string
   readonly primaryGroup?: AgentControlGroup | undefined
@@ -42,7 +41,6 @@ type Props = {
 export function AgentSessionMenu({
   groups,
   nativeCommands,
-  commandOwner,
   footer,
   label,
   primaryGroup,
@@ -60,7 +58,7 @@ export function AgentSessionMenu({
 }: Props): ReactNode {
   const [pane, setPane] = useState<string | null>(null)
   const [directoryConnection, setDirectoryConnection] = useState<string | null>(null)
-  useEffect(() => setDirectoryConnection(null), [nativeCommands?.connectionId, commandOwner])
+  useEffect(() => setDirectoryConnection(null), [nativeCommands?.connectionId])
   const anchor = useRef<HTMLButtonElement>(null)
   const [inlineOpen, setInlineOpen] = useState<string | null>(null)
   const [roomy, setRoomy] = useState(false)
@@ -193,6 +191,8 @@ export function AgentSessionMenu({
       onClose: () => onOpenChange(false),
       onSelect: (id: string) => {
         if (id === 'native-commands' && nativeCommands) {
+          // The menu row unmounts before Modal captures its return-focus target.
+          if (anchor.current) focusWithoutRing(anchor.current)
           onOpenChange(false)
           setDirectoryConnection(nativeCommands.connectionId)
           return
@@ -246,11 +246,11 @@ export function AgentSessionMenu({
       }),
       ...(footer === undefined || footer.length === 0 ? {} : { footer }),
     }),
-    nativeCommands && commandOwner && directoryConnection === nativeCommands.connectionId
+    nativeCommands && directoryConnection === nativeCommands.connectionId
       ? h(NativeCommandDirectory, {
           key: directoryConnection,
           directory: nativeCommands,
-          owner: commandOwner,
+          owner: nativeCommands.owner,
           t,
           close: () => setDirectoryConnection(null),
         })

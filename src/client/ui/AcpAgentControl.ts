@@ -300,7 +300,7 @@ export function AcpAgentControl({
   }
   return h(AgentSessionMenu, {
     groups,
-    ...(nativeCommands && { nativeCommands, commandOwner: snapshot.profileId }),
+    ...(nativeCommands && { nativeCommands: { ...nativeCommands, owner: snapshot.profileId } }),
     expanded,
     primaryGroup: primary,
     pendingIntent: intent !== null,

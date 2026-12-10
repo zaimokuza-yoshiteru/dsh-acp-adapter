@@ -286,13 +286,18 @@ describe('ACP activity conversation node', () => {
     const render = (row: AcpActivityView) =>
       ActivityRow({ ...props, row }) as ReactElement<{
         title: string
+        expandOnRowClick: boolean
         children: ReactElement<{ text: string; omitHtml: boolean }>
       }>
     const element = render(row)
     expect(element.props.title).toBe('Plan · Verification')
+    expect(element.props.expandOnRowClick).toBe(true)
     expect(element.props.children.props).toMatchObject({ text: '## Full plan', omitHtml: true })
     const { display: _display, ...deferred } = row
-    expect(render({ ...deferred, detailDeferred: true }).props.title).toBe('Plan · Verification')
+    expect(render({ ...deferred, detailDeferred: true }).props).toMatchObject({
+      title: 'Plan · Verification',
+      expandOnRowClick: true,
+    })
   })
 
   it('keeps unfinished tools in the generic activity surface without a native tool result', () => {

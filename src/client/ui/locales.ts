@@ -221,7 +221,8 @@ const zh = {
   legacyPresetOff: '关闭',
   legacyPresetIsDefault: '请先在 DSH 中更改默认会话模式，再关闭旧 ACP 模式。',
   legacyPresetHelp: '关闭后，如需继续旧 ACP 会话，请重新启用此模式。',
-  aiApprovalHelp: '企业限制 Agent 自动模式时，可让所选模型审查脱敏的任务和操作。',
+  aiApprovalHelp:
+    '所选模型会收到脱敏后的任务和操作，并可对支持的请求作出一次性审批。若 OpenCode 的每个 Ask 都需要人工答复，请关闭 AI 审批。',
   reviewAskOnDecline: '模型建议拒绝或无法判断时，由你确认。',
   reviewDenyOnDecline: '模型建议拒绝时，只拒绝本次操作。无法判断时由你确认。',
   reviewAskHighRisk: 'AI 判定应拒绝时由我确认',
@@ -454,7 +455,8 @@ const zh = {
   agentControlDefault: '默认',
   agentControlUnavailable: 'Agent 控制当前不可用',
   agentControlRetry: '重新连接',
-  agentPermissionModeNotice: '此处无法选择 DSH 权限预设。若 Agent 提供权限模式，请在输入框的 Agent 菜单中选择。',
+  agentPermissionModeNotice:
+    '若 Agent 提供权限模式，可在输入框的 Agent 菜单中选择。要设置本会话的 DSH 工具权限，请输入 /permission <preset>。',
   agentControlTooltip: 'Agent 会话设置',
   agentControlChooseSetting: '确认 Agent 设置',
   agentControlUnconfirmed: '发送前，请重新选择，或使用 Agent 当前设置。',
@@ -940,7 +942,8 @@ const en: Record<AcpLocaleKey, string> = {
   legacyPresetOff: 'Off',
   legacyPresetIsDefault: 'Choose a different default session mode in DSH before turning off legacy ACP mode.',
   legacyPresetHelp: 'If you turn this off, enable it again to resume a legacy ACP session.',
-  aiApprovalHelp: 'When your organization limits automatic modes, the model can review the redacted task and action.',
+  aiApprovalHelp:
+    'The selected model receives the redacted task and action and can make a one-time decision on eligible requests. Keep AI approval off if every OpenCode Ask requires a human response.',
   reviewAskOnDecline: 'You decide when the model recommends declining or cannot decide.',
   reviewDenyOnDecline: 'A denial applies to one action. You decide when the review is inconclusive.',
   reviewAskHighRisk: 'Ask me before AI declines an action',
@@ -1187,7 +1190,7 @@ const en: Record<AcpLocaleKey, string> = {
   agentControlUnavailable: 'Agent controls are unavailable',
   agentControlRetry: 'Reconnect',
   agentPermissionModeNotice:
-    'DSH permission presets are unavailable here. If the Agent offers permission modes, choose one in the composer’s Agent menu.',
+    'Choose an available Agent permission mode in the composer’s Agent menu. To set DSH tool permissions for this chat, enter /permission <preset>.',
   agentControlTooltip: 'Agent session settings',
   agentControlChooseSetting: 'Confirm Agent setting',
   agentControlUnconfirmed: 'Before sending, choose a setting again or use the Agent’s current settings.',

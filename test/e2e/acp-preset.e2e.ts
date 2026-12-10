@@ -167,7 +167,7 @@ it.each(isolationModes)('keeps ACP preset controls scoped with %s isolation', as
     const mainDraft = card.locator('[data-composer-input]')
     await writeComposerDraft(page, mainDraft, '/permission')
     await mainDraft.press('Enter')
-    await page.getByText(/DSH permission presets are unavailable here/).waitFor()
+    await page.getByText(/Agent menu\..*DSH tool permissions.*\/permission <preset>/).waitFor()
     expect(await card.getByRole('option', { name: /Full access/i }).count()).toBe(0)
     await writeComposerDraft(page, mainDraft, '')
     const companionId = SessionId(

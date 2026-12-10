@@ -28,7 +28,8 @@ import {
 } from './coordinator/native-session-navigation.ts'
 import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
-import { AcpActivityNode, AcpPlanDockLabel } from './ui/AcpActivityNode.ts'
+import { AcpActivityNode } from './ui/AcpActivityNode.ts'
+import { AcpPlanDockLabel } from './ui/PlanActivity.ts'
 import {
   acpPromptAnchorDefinition,
   createAcpEffectiveRouteDefinition,

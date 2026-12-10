@@ -71,7 +71,7 @@ export async function checkNativeModeControls(
       await page.keyboard.insertText('/permission')
       await expect.poll(() => draft.textContent()).toBe('/permission')
       await draft.press('Enter')
-      await page.getByText(/此处无法选择 DSH 权限预设/).waitFor()
+      await page.getByText(/Agent 菜单.*DSH 工具权限.*\/permission <preset>/).waitFor()
       expect(await main.getByRole('option', { name: /完全/ }).count()).toBe(0)
       expect(await mode.innerText()).toMatch(/plan/i)
       await writeComposerDraft(page, draft, '')

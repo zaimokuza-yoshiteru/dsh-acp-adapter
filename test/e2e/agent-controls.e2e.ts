@@ -162,7 +162,8 @@ describe.each(profiles)('Agent controls: %s', (profile) => {
           const directory = page.getByRole('dialog', { name: 'codex · Native commands' })
           await directory.getByText('/status', { exact: true }).waitFor()
           const search = directory.getByRole('searchbox')
-          await search.fill('native plan')
+          await expect.poll(() => search.evaluate((el) => el === el.ownerDocument.activeElement)).toBe(true)
+          await page.keyboard.type('native plan')
           await directory.getByText('/plan', { exact: true }).waitFor()
           expect(await directory.getByText('/status', { exact: true }).count()).toBe(0)
           await directory.getByText('Arguments: topic', { exact: true }).waitFor()
@@ -175,6 +176,7 @@ describe.each(profiles)('Agent controls: %s', (profile) => {
           }
           await page.keyboard.press('Escape')
           await directory.waitFor({ state: 'hidden' })
+          await expect.poll(() => controls().evaluate((el) => el === el.ownerDocument.activeElement)).toBe(true)
           expect(await editor.innerText()).toBe('Existing unsent draft')
           await writeComposerDraft(page, editor, '')
         }

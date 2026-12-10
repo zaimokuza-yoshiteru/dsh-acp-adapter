@@ -34,6 +34,7 @@ export function NativeCommandDirectory({
       directory.commands.length > 0 &&
         h(Input, {
           type: 'search',
+          ...{ 'data-modal-autofocus': '' },
           value: query,
           onChange: (event) => setQuery(event.currentTarget.value),
           placeholder: t('agentCommandSearch'),

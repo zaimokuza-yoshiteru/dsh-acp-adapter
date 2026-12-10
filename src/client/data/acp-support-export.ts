@@ -1,4 +1,4 @@
-import { publicAuditStatusLabels } from './audit-status.ts'
+import { publicAuditStatusLabels, readAuditRecovery, type AuditRecoverySnapshot } from './audit-status.ts'
 import type { AcpAuditTimelineEntry, AcpRemoteLike } from './acp-remote.ts'
 import type { AcpActivityView, AcpRecoveryView } from '../../contract/remote.ts'
 
@@ -47,13 +47,6 @@ const safeRecoveryCauses = new Set([
 ])
 const safeRecoveryLocalStatuses = new Set(['finishing-tools', 'saving-results', 'storage-error'])
 
-/** A Host permission evaluation can complete automatically. Only the Client can confirm its actionable native seat. */
-export function diagnosticWaitStage(view: AcpRecoveryView | undefined, pendingHuman = false) {
-  if (pendingHuman && (view?.waitStage === 'permission' || view?.waitStage === 'tool')) return 'human' as const
-  const stage = view?.waitStage
-  return stage === 'agent' || stage === 'tool' || stage === 'reconnect' ? stage : 'unknown'
-}
-
 /** Bounded, content-free audit row for a user-selected ACP session. */
 export interface AcpSupportAuditRow {
   readonly session: 'session-1'
@@ -87,7 +80,7 @@ export interface AcpSupportExport {
   readonly recovery: {
     readonly status: 'available' | 'unavailable'
     readonly capturedAt: number
-    readonly waitStage: ReturnType<typeof diagnosticWaitStage>
+    readonly waitStage: AuditRecoverySnapshot['waitStage']
     readonly kind: AcpRecoveryView['kind'] | null
     readonly cause: string | null
     readonly localStatus: NonNullable<AcpRecoveryView['localStatus']> | null
@@ -214,14 +207,18 @@ function safeActivityRow(entry: AcpActivityView): AcpSupportActivityRow {
   }
 }
 
-function safeRecovery(
-  recovery: AcpRecoveryView | undefined,
-  capturedAt: number,
-  pendingHuman: boolean,
-): AcpSupportExport['recovery'] {
-  const waitStage = diagnosticWaitStage(recovery, pendingHuman)
-  if (recovery === undefined)
-    return { status: 'unavailable', capturedAt, waitStage, kind: null, cause: null, localStatus: null, updatedAt: null }
+function safeRecovery(snapshot: AuditRecoverySnapshot | null, capturedAt: number): AcpSupportExport['recovery'] {
+  if (!snapshot)
+    return {
+      status: 'unavailable',
+      capturedAt,
+      waitStage: 'unknown',
+      kind: null,
+      cause: null,
+      localStatus: null,
+      updatedAt: null,
+    }
+  const { recovery, waitStage } = snapshot
   return {
     status: 'available',
     waitStage,
@@ -335,14 +332,9 @@ export async function collectAcpSupportExport(
 
   assertCurrent(isCurrent, signal)
   const recoveryCapturedAt = now()
-  const seat = pendingHuman?.(sessionId)
-  const recoveryResult = await remote.recoverySnapshot(sessionId, true)
+  const recoverySnapshot = await readAuditRecovery(remote, sessionId, pendingHuman)
   assertCurrent(isCurrent, signal)
-  const recovery = safeRecovery(
-    recoveryResult.ok && recoveryResult.value.dshSessionId === sessionId ? recoveryResult.value : undefined,
-    recoveryCapturedAt,
-    seat !== undefined && seat === pendingHuman?.(sessionId),
-  )
+  const recovery = safeRecovery(recoverySnapshot, recoveryCapturedAt)
   const exportedAt = now()
   const fixedAuditHead = auditHead ?? 0
   const fixedActivityHead = activityHead ?? 0

@@ -1,5 +1,5 @@
 import { isIdentifiedPlanActivity } from '../../contract/identified-plan.ts'
-import type { PropsLocale, PropsRuntime, PropsRenderFactories } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { PropsRenderFactories } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { PartialArguments } from '@deepseek-ai/dsh-util-values'
 import { windowsPathForComparison } from '../../contract/windows-path.ts'
 import { isAbsoluteWorkspacePath } from '@deepseek-ai/dsh-util-workspace-path'
@@ -14,7 +14,6 @@ import {
   DiffBlock,
   DisclosureRow,
   JsonTree,
-  MarkdownText,
   StateDot,
   TerminalBlock,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
@@ -36,6 +35,7 @@ export {
 } from './activity-definitions.ts'
 export type { AcpActivityNodeData } from './activity-definitions.ts'
 import { AcpActivityJournalHub, type ActivityJournalFeedback } from '../data/activity-journal.ts'
+import { planActivityBody, planTitle } from './PlanActivity.ts'
 import { reviewActivityElement } from './ReviewReplyActivityNode.ts'
 export { reviewActivityElement } from './ReviewReplyActivityNode.ts'
 import css from './AcpActivityNode.module.css'
@@ -724,7 +724,21 @@ export function ActivityRow(props: {
   const full = current ?? row
   if (full.kind === 'review-decline' || full.kind === 'review-decision')
     return reviewActivityElement(full, props.t, open, toggle)
-  if (full.kind === 'plan') return planRowElement(full, props.t, open, toggle)
+  if (full.kind === 'plan') {
+    const body = planActivityBody(full.display, full.display === undefined ? detailValue(full) : undefined, props.t)
+    return h(
+      DisclosureRow,
+      {
+        title: planTitle(full, props.t),
+        icon: h(StateDot, { state: dotState(full.status) }),
+        expandable: body !== null,
+        expandOnRowClick: true,
+        open,
+        onToggle: toggle,
+      },
+      body,
+    )
+  }
   if (usesNativeActivityToolProjection(full))
     return h(
       'div',
@@ -746,99 +760,6 @@ export function ActivityRow(props: {
           ),
     )
   return activityRowElement({ ...props, row: full, open, onToggle: toggle })
-}
-
-function planTitle(row: AcpActivityView, t: ActivityNodeProps['t']): string {
-  return isIdentifiedPlanActivity(row.activityId)
-    ? t('activity.plan.named', { name: row.presentation })
-    : t('activity.tool.plan')
-}
-
-/** The todo dock itself is the host's single shared panel. Name its current ACP owner. */
-export function AcpPlanDockLabel({
-  useProjection,
-  t,
-}: PropsRuntime<'conversation.input.dock'> & PropsLocale<'acpActivity'>): ReactNode {
-  const label = useProjection('acpPlanDock', (owner) => owner?.label)
-  const hasTodos = useProjection('todos', (todos) => Boolean(todos?.length))
-  return label && hasTodos ? h('div', { className: css.planDockLabel }, t('activity.plan.dock', { name: label })) : null
-}
-
-/** Latest plan value at its original location, including snapshots from older releases. */
-function planRowElement(
-  row: AcpActivityView,
-  t: ActivityNodeProps['t'],
-  open: boolean,
-  onToggle: () => void,
-): ReactNode {
-  const legacy = detailValue(row)
-  const entries =
-    row.display !== undefined
-      ? (row.display.plan ?? [])
-      : Array.isArray(legacy)
-        ? legacy.filter(
-            (item): item is { content: string; status: string } =>
-              record(item) &&
-              typeof item.content === 'string' &&
-              ['pending', 'in_progress', 'completed'].includes(String(item.status)),
-          )
-        : []
-  return h(
-    DisclosureRow,
-    {
-      title: planTitle(row, t),
-      icon: h(StateDot, { state: dotState(row.status) }),
-      expandable:
-        entries.length > 0 || row.display?.planMarkdown !== undefined || row.display?.unavailable !== undefined,
-      open,
-      onToggle,
-    },
-    row.display?.unavailable !== undefined
-      ? h('p', null, t(row.display?.unavailable === 'invalid' ? 'activity.detailInvalid' : 'activity.detailTooLarge'))
-      : row.display?.planMarkdown !== undefined
-        ? h(MarkdownText, {
-            text: row.display.planMarkdown,
-            variant: 'compact',
-            omitHtml: true,
-            labels: {
-              code: { copyLabel: t('acpQuestionCopy'), copiedLabel: t('acpQuestionCopied') },
-              footnotes: t('acpQuestionFootnotes'),
-            },
-          })
-        : h(
-            'ul',
-            { className: css.planList },
-            ...entries.map((entry, index) =>
-              h(
-                'li',
-                { key: index, className: css.planItem, 'data-status': entry.status },
-                h(
-                  'span',
-                  { className: css.planGlyph, 'aria-hidden': true },
-                  h(StateDot, {
-                    state: entry.status === 'completed' ? 'done' : entry.status === 'in_progress' ? 'ongoing' : 'idle',
-                  }),
-                ),
-                h(
-                  'span',
-                  { className: css.planContent },
-                  h('span', null, entry.content),
-                  h(
-                    'span',
-                    { className: css.planStatus },
-                    ` · ${t(
-                      entry.status === 'completed'
-                        ? 'activity.status.completed'
-                        : entry.status === 'in_progress'
-                          ? 'activity.status.running'
-                          : 'activity.status.pending',
-                    )}`,
-                  ),
-                ),
-              ),
-            ),
-          ),
-  )
 }
 
 const UNSETTLED_SOURCE = { getSnapshot: () => undefined, subscribe: () => () => {} }
