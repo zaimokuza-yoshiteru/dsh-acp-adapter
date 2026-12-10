@@ -6,7 +6,7 @@
  */
 
 import type { AcpProcessExit, AcpProcessOptions } from '../../runtime/process/types.ts'
-import type * as acp from '@agentclientprotocol/sdk'
+import type * as acp from '@agentclientprotocol/sdk/unstable'
 
 /**
  * ACP 连接错误的结构化分类。
@@ -80,9 +80,8 @@ export interface AcpClientErrorDetails {
   correlationId?: string | undefined
 }
 
-/** Claude Agent ACP's draft native-subagent lifecycle.  The published ACP SDK
- * does not type these variants yet, but the official adapter emits them only
- * after bilateral capability negotiation. */
+/** Claude AIR's negotiated draft lifecycle uses different events and fields
+ * from ACP v1's standard subagent_update and session_message. */
 export type AcpSubagentSessionUpdate =
   | {
       readonly sessionUpdate: 'subagent_spawned'
@@ -170,11 +169,14 @@ export interface AcpConnectionOptions extends AcpProcessOptions {
    * Qwen Code private `_qwencode/start_turn` request: the Agent asks before it
    * starts a turn on its own (background task completion). Absent = the method
    * is not registered and Qwen falls back to running the turn unannounced.
+   * @deprecated Qwen-specific protocol hooks are retained until the next RC.
    */
   onQwenTurnStart?: (params: QwenTurnStartParams) => QwenTurnStartResult | Promise<QwenTurnStartResult>
-  /** Qwen Code private `_qwencode/end_turn` notification closing such a turn. */
+  /** Qwen private `_qwencode/end_turn` notification closing a background turn.
+   * @deprecated Retained until the next RC. */
   onQwenTurnEnd?: (params: QwenTurnEndParams) => void
-  /** Full active-work snapshots, only after Qwen explicitly negotiates session coverage. */
+  /** Full active-work snapshots, only after Qwen negotiates session coverage.
+   * @deprecated Retained until the next RC. */
   onQwenActiveWork?: (snapshot: QwenActiveWorkSnapshot) => void
 }
 

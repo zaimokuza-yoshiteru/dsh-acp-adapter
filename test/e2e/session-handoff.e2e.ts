@@ -432,7 +432,11 @@ it('grants history access only after the handoff is explicitly sent', async () =
       expect(host.ctx.workingDirectory.get(target.session)).toBe(checkout)
       expect(project.sessionIds).toContain(target.id)
       expect(targetPrompts()).toHaveLength(0)
-      await editor.getByRole('button', { name: 'Send', exact: true }).click()
+      const [deliveredTo] = await Promise.all([
+        host.whenTurnSettled(),
+        editor.getByRole('button', { name: 'Send', exact: true }).click(),
+      ])
+      expect(deliveredTo).toBe(grantedId)
       await active.getByText('E2E_DONE mock-model-b', { exact: true }).waitFor()
       expect(targetPrompts()).toHaveLength(1)
       expect(targetPrompts()[0]).toContain('Generated brief containing SOURCE_ONLY')
@@ -452,6 +456,7 @@ it('grants history access only after the handoff is explicitly sent', async () =
       await writeComposerDraft(page, active.locator('[data-composer-input]'), CREATOR_PLAN + JSON.stringify(plan))
       await active.getByRole('button', { name: 'Send message', exact: true }).click()
       expect(await settled).toBe(grantedId)
+      await active.getByText(`E2E_CREATOR_DONE ${plan.label}`, { exact: true }).waitFor()
       const reads: CreatorRecord[] = readFileSync(join(host.workspaceCwd, 'history-reads.jsonl'), 'utf8')
         .trim()
         .split('\n')
@@ -487,7 +492,11 @@ it('rechecks an issued history cursor after the native workspace archive action'
     expect(await send('ARCHIVE_FIRST_PAGE ', 'a'.repeat(9000) + tail)).toBe(sourceId)
     await choose()
     const target = await preview()
-    await editor.getByRole('button', { name: 'Send', exact: true }).click()
+    const [deliveredTo] = await Promise.all([
+      host.whenTurnSettled(),
+      editor.getByRole('button', { name: 'Send', exact: true }).click(),
+    ])
+    expect(deliveredTo).toBe(target)
     await active.getByText('E2E_DONE mock-model-b', { exact: true }).waitFor()
 
     const history = 'read_handoff_history'

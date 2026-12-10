@@ -7,7 +7,7 @@
  */
 /// <reference types="node" />
 
-import type * as acp from '@agentclientprotocol/sdk'
+import type * as acp from '@agentclientprotocol/sdk/unstable'
 import type { observeReviewReply, ReviewReplyActivity } from './review-reply-activity.ts'
 import { isOpenCodePeer } from '../../agents/opencode.ts'
 import { codexElicitationPolicyAvailable } from '../../agents/codex.ts'
@@ -36,7 +36,7 @@ import { startPromptTrace, watchPromptCancellation } from './prompt-lifecycle.ts
 import { generatedContextBlock, type AcpPromptProjection } from '../text-block-boundary.ts'
 import { ACP_CONFIG_IDENTIFIER_MAX } from '../../contract/config-options.ts'
 import { isQwenUserQuestion } from '../../domain/policy/qwen-question.ts'
-import { RequestError } from '@agentclientprotocol/sdk'
+import { RequestError } from '@agentclientprotocol/sdk/unstable'
 import type { QwenTurnEndParams, QwenTurnStartParams, QwenTurnStartResult } from '../../protocol/v1/types.ts'
 import {
   QwenBackgroundTasks,

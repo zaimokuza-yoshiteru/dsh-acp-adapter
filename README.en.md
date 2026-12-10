@@ -57,7 +57,6 @@ Launch and sign-in commands for common Agents:
 | [Antigravity CLI](https://antigravity.google/docs/cli/acp) | `agy acp`          | `agy acp --login`             |
 | Claude                                                     | `claude-agent-acp` | `claude`                      |
 | Codex                                                      | `codex-acp`        | `codex login`                 |
-| Qwen Code                                                  | `qwen --acp`       | `qwen`                        |
 
 For WorkBuddy Code CLI, use the CodeBuddy command above. [Tencent ACP documentation](https://www.codebuddy.cn/docs/cli/acp)
 

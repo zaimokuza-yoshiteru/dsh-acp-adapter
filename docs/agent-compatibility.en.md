@@ -17,7 +17,9 @@ After Stop, a peer identifying itself as `codebuddy-code` reloads the original s
 
 Session controls, Teams and model discovery share the [model, reasoning and mode classifiers](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/0.2.3-alpha/src/contract/config-options.ts). Normalize for classification and send the Agent’s original option ID on the wire.
 
-For other examples in `src/agents/`, see Qwen for handshake-based discovery, Devin and Codex for probe parameters, Claude for notifications, and Antigravity for executable overrides.
+The model menu follows the Agent’s catalog. Manually hiding individual models, as proposed in [#80](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues/80), is out of scope.
+
+For other examples in `src/agents/`, see Devin and Codex for probe parameters, Claude for notifications, and Antigravity for executable overrides.
 
 ## Keep the four identities separate
 
@@ -37,6 +39,10 @@ Optional AI approval backends live in `src/host/approval-review/`. Devin owns it
 The runtime, Host and persistence modules manage processes, timeouts and cancellation, session continuity, forks and recovery, pending tool results, tool catalog versions, approval targets and writes to storage. Agent modules report the protocol differences for the current connection. The shared modules act on them.
 
 The protocol layer manages Qwen’s active turns and heartbeats. The domain layer parses delegations from Devin and Claude. When moving either behavior, move its event producers and consumers together and retain negative cases for cancellation, disablement, late notifications, and cross-session activity.
+
+## Qwen Code deprecation
+
+Qwen Code now appears in the unverified catalog. Existing profiles can continue to use the current alpha. The next RC will remove the Qwen-specific protocol, permission and background task integrations.
 
 ## Removed Kimi support
 

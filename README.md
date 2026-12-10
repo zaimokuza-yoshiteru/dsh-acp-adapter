@@ -57,7 +57,6 @@ npx @deepseek-ai/dsh@0.2.3-alpha.4 plugin --profile web add @zaimokuza/dsh-acp-a
 | [Antigravity CLI](https://antigravity.google/docs/cli/acp) | `agy acp`          | `agy acp --login`    |
 | Claude                                                     | `claude-agent-acp` | `claude`             |
 | Codex                                                      | `codex-acp`        | `codex login`        |
-| Qwen Code                                                  | `qwen --acp`       | `qwen`               |
 
 WorkBuddy Code CLI 使用表中的 CodeBuddy CLI 命令。[腾讯 ACP 文档](https://www.codebuddy.cn/docs/cli/acp)
 

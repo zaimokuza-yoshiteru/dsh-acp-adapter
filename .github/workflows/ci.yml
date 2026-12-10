@@ -39,7 +39,7 @@ jobs:
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         if: runner.os != 'Windows'
         with:
-          version: 10.7.0
+          version: 10.34.9
       - name: Verify ordinary Unix user
         if: runner.os != 'Windows'
         run: node scripts/check-ci-user.mjs
@@ -48,7 +48,7 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}/pnpm-store-plugin
-          key: plugin-store-${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-pnpm10.7.0-${{ hashFiles('pnpm-lock.yaml') }}
+          key: plugin-store-${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-pnpm10.34.9-${{ hashFiles('pnpm-lock.yaml') }}
       - name: Install exact published dependencies
         if: runner.os != 'Windows'
         run: pnpm install --frozen-lockfile --store-dir "$RUNNER_TEMP/pnpm-store-plugin"
@@ -105,7 +105,7 @@ jobs:
           package-manager-cache: false
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
         with:
-          version: 10.7.0
+          version: 10.34.9
       - name: Install and build before loading the test login
         run: pnpm install --frozen-lockfile --package-import-method=copy && pnpm build
       - name: Read the native and adapter plans
@@ -186,13 +186,13 @@ jobs:
           bwrap --ro-bind / / --dev /dev --proc /proc -- true
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
-          version: 10.7.0
+          version: 10.34.9
           package_json_file: dsh-acp-adapter/package.json
       - name: Cache published dependency store
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}/pnpm-store-plugin
-          key: plugin-store-${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-pnpm10.7.0-${{ hashFiles('dsh-acp-adapter/pnpm-lock.yaml') }}
+          key: plugin-store-${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-pnpm10.34.9-${{ hashFiles('dsh-acp-adapter/pnpm-lock.yaml') }}
       - name: Build plugin with npm dependencies
         run: pnpm install --frozen-lockfile --store-dir "$RUNNER_TEMP/pnpm-store-plugin" && pnpm build
       - name: Typecheck all native UI fixtures against the selected scaffold

@@ -55,6 +55,19 @@ export default defineConfig([
     outDir: 'lib',
     format: 'cjs',
     platform: 'browser',
+    // DSH loads the CJS factory in a browser. Rolldown defaults CJS to Node.
+    inputOptions: {
+      platform: 'browser',
+      resolve: {
+        conditionNames: [
+          nodeEnv === 'development' ? 'development' : 'production',
+          'browser',
+          'import',
+          'module',
+          'default',
+        ],
+      },
+    },
     dts: false,
     // Plugin code is fetched outside Vite's module graph, so its own bundle must
     // carry the TS mapping; the host serves the map next to the bundle.
