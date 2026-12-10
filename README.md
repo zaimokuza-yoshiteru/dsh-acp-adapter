@@ -6,12 +6,12 @@
 
 ## 安装
 
-在 DSH「关于」查看版本，然后到 **插件 → 添加插件** 粘贴对应的完整包名并启用。只填包名会安装 npm 的 `latest`，可能与宿主不兼容。
+在 DSH「关于」查看宿主版本，再到 **插件 → 添加插件** 粘贴下方匹配的包名并启用。省略版本号时，npm 会选用 `latest`。
 
-**[DSH 0.2.3-alpha.4](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.4)** · [插件发行说明](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.3-alpha.4.4)
+**[DSH 0.2.3-alpha.4](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.4)** · [插件发行说明](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.3-alpha.4.5)
 
 ```text
-@zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.4
+@zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.5
 ```
 
 **[DSH 0.2.2-rc.5](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.2-rc.5)** · [macOS（Apple 芯片）](https://download.deepseek.com/dsh-desk/bin/mac-arm64/deepseek-harness-0.2.2-rc.5-mac-arm64.dmg) · [Windows x64](https://download.deepseek.com/dsh-desk/bin/win-x64/deepseek-harness-0.2.2-rc.5-win-x64.exe) · [插件发行说明](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.5.7)
@@ -28,13 +28,13 @@
 在**桌面端**，从应用菜单的「管理 dsh 命令…」安装 CLI。退出应用，在新终端运行命令，再打开应用。
 
 ```bash
-dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.4 --save-exact
+dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.5 --save-exact
 ```
 
 **Web 端**需要 pnpm 和 Node.js。Alpha.4 需要 Node.js 24.22.3–24.x 或 ≥26.13.1，RC.5 需要 ≥24.9.0。
 
 ```bash
-npx @deepseek-ai/dsh@0.2.3-alpha.4 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.4 --save-exact
+npx @deepseek-ai/dsh@0.2.3-alpha.4 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.5 --save-exact
 ```
 
 「添加插件」也接受发行版的 `.tgz` 附件地址或指定标签的 Git 地址。从 Git 安装会在本地构建。
@@ -47,7 +47,7 @@ npx @deepseek-ai/dsh@0.2.3-alpha.4 plugin --profile web add @zaimokuza/dsh-acp-a
 2. 打开 **插件 → ACP 适配器**，从[官方 Agent 目录](https://agentclientprotocol.com/registry)选择 Agent 或手动填写启动命令，并保存，插件会自动检查连接。检查失败时，按提示处理并点击**重新检查**。
 3. 新建会话，在模型菜单选择 Agent 和模型。如果 Agent 没有列出模型，选择其当前配置。
 
-常用 Agent 的启动与登录方式：
+已验证的六款 Agent 使用以下入口。
 
 | Agent                                                      | ACP 命令           | 认证                 |
 | ---------------------------------------------------------- | ------------------ | -------------------- |
@@ -58,7 +58,9 @@ npx @deepseek-ai/dsh@0.2.3-alpha.4 plugin --profile web add @zaimokuza/dsh-acp-a
 | Claude                                                     | `claude-agent-acp` | `claude`             |
 | Codex                                                      | `codex-acp`        | `codex login`        |
 
-WorkBuddy Code CLI 使用表中的 CodeBuddy CLI 命令。[腾讯 ACP 文档](https://www.codebuddy.cn/docs/cli/acp)
+WorkBuddy Code CLI 与 CodeBuddy 共用 CLI 入口。WorkBuddy 桌面内嵌程序和云任务 API 属于腾讯的其他入口。[腾讯 ACP 文档](https://www.codebuddy.cn/docs/cli/acp)
+
+当前 alpha 保留已有 Qwen 配置和专用兼容，Qwen 位于未验证目录。
 
 点击模型选择器旁的仪表图标可查看账户信息或打开 Agent 的官方用量指南。
 
@@ -78,6 +80,8 @@ CodeBuddy 和 OpenCode 可以在原会话中切换各自的模型。切换 Agent
 
 ## 使用会话
 
+- **Agent 命令**。在 **Agent 设置 → Agent 命令** 查找当前连接公布的命令和参数提示。目录仅供查阅，输入框中的同名命令可能由 DSH 处理。
+- **Codex 计划**。只有计划正文的回复也可正常结束。可在聊天中分别展开各份计划，实施时按 Agent 发出的审批请求决定。
 - **排队与停止**。运行中按 Enter 可将下一条消息加入队列。点击「停止」取消当前轮次。
 - **审批**。点击输入框的审批徽章查看命令、文件操作和审批结果。符合条件的 Devin 和 OpenCode 会话可在插件详情启用 AI 审批。[支持范围与设置](docs/permission-policy.md#ai-审批)
 - **团队任务**。在会话中开启 **Agent Teams** 来共享任务，在主会话查看成员进度和待处理的审批。
@@ -102,38 +106,38 @@ CodeBuddy 和 OpenCode 可以在原会话中切换各自的模型。切换 Agent
 <details>
 <summary>展开实验性功能支持表</summary>
 
-| DSH 功能                                       | ACP 支持情况         | 使用范围                                                                                                                                                                                               |
-| ---------------------------------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 语音输入                                       | 支持                 | 转写结果先进入草稿。选择本地识别器可在本机转写。使用 DeepSeek 云端识别会发送录音并计费。                                                                                                               |
-| 朗读回复                                       | 支持                 | 可朗读已完成的 ACP 回复。使用 DeepSeek 云端语音时，提交朗读的文字按字符计费。                                                                                                                          |
-| 思考过程翻译                                   | 支持                 | 展开 Agent 已上报的思考内容，可查看译文或原文。                                                                                                                                                        |
-| 会话搜索                                       | 支持                 | 启用搜索工具后，Agent 可以检索当前工作区获准访问的历史，包括从空白会话发起搜索。                                                                                                                       |
-| 持久终端                                       | 支持                 | Agent 可运行和中断 DSH 终端命令，默认可只读查看你在本会话打开的终端。Agent 自带终端单独管理。                                                                                                          |
-| Ralph 循环                                     | 支持                 | 每轮新建 ACP 子会话，接收任务交接信息。可以取消。                                                                                                                                                      |
-| 开发者工具与统计                               | 部分支持             | 可查看 DSH 记录的轮次和用量。缺少数据时，合计可能显示为零，不能据此判断实际费用。                                                                                                                      |
-| DeepSeek 会话导入                              | 部分支持             | 可查看导入的记录。选用 ACP 时另开空白会话，保留原历史和草稿。                                                                                                                                          |
-| 变更请求与工作树                               | 部分支持             | 可查看 GitHub PR 和 GitLab MR。从 Agent 自带终端推送后，若分支已设置上游跟踪分支，可刷新 Forge 面板查找。                                                                                              |
-| Git 工作树工具                                 | 有条件               | 运行中的已绑定会话可在 Agent 支持分叉时切换目录。若目录已被其他操作改变，可在会话空闲时切回原目录，再尝试重新连接原会话。                                                                              |
-| 自动授权审查                                   | 原生同模型审查不可用 | DSH 无法用当前 ACP 模型完成原生工具审查。本地 macOS/Linux 的 Devin 和 OpenCode 可按[支持范围](docs/permission-policy.md#ai-审批)使用插件 AI 审批。                                                     |
-| 随对话更新标题                                 | 需指定模型           | 在 DSH 标题服务中同时指定可用的原生提供方和模型，即可为 ACP 会话生成标题。                                                                                                                             |
-| 自定义插件索引                                 | 支持                 | 在 DSH「发现」页浏览和安装插件。创造模式的 Agent 也可通过 `plugin_market` 查询索引。                                                                                                                   |
-| DSH 徽章技能                                   | 支持读取             | 有技能工具的模式可读取 `dsh-badge`、官方 Markdown 示例和随包图片。                                                                                                                                     |
-| 电脑操作                                       | 部分验证             | macOS 驱动可读取窗口并截图。PTC 使用 `run_code` 的 `cua`，其他模式使用 `cua_run_code`。Windows CI 的普通用户无权访问 Explorer，窗口截图待实机验证。ACP 自主操作应用也待验证。                          |
-| 独立 Computer Use MCP                          | 需单独配置           | 使用官方 stdio MCP 配置接入外部客户端。安装适配器后，仍需在所用客户端配置此服务。                                                                                                                      |
-| LiveShare 会话分享                             | ACP 访客操作待验证   | DSH 的「查看」档可接受受限输入。跨分享服务的 ACP 访客续聊、审批、分叉和 Agent 自带工具的权限仍待验证。                                                                                                 |
-| 会话时间线                                     | 任务树可用           | 可创建任务、更新和查看进度。定时报告可能把 ACP 工具活动记为「无活动」。可关闭「生成定时报告」，继续使用任务树。                                                                                        |
-| 连接器与 MCP 设置                              | 支持宿主工具         | 在 DSH 中配置。启用后可供 ACP 调用。停用后同一会话下一轮会移除该工具。第三方服务的登录和权限各自配置。                                                                                                 |
-| Office 只读预览                                | 宿主管理             | macOS 和 Windows 上的 DSH Web 侧栏已验证 DOCX、XLSX、PPTX 只读预览。macOS 还可缩放 DOCX。重启后若 PPTX 停在渲染中，可在新窗口打开。                                                                    |
-| `/side` 侧聊                                   | 需支持分叉           | 要在侧聊继续对话，Agent 须支持会话分叉。从空闲父会话最近一条已完成的 ACP 回复开启侧聊。                                                                                                                |
-| 会话续跑                                       | 需启用               | 启用后，宿主可在重启后为中断的普通会话发送一条新的继续消息。子代理由父会话管理。先前 ACP 操作的执行结果仍按原有记录核对。                                                                              |
-| IM 即时通讯                                    | 需配置机器人         | 飞书/Lark 或显式启用的 QQ 需配置机器人及来源权限。匹配的聊天默认共用分派会话。默认分派器在运行中断线后，可用同一聊天和线程的新授权消息接回原 Agent 会话。旧请求不会重发。向平台回发需允许 `im_reply`。 |
-| GitHub Webhook                                 | 支持签名投递         | 已验证签名投递可按规则创建 ACP 会话并在 DSH 中获得回复。向 GitHub 回帖需要单独配置。                                                                                                                   |
-| 本地与 SSH 执行环境                            | 支持宿主工具         | 接入该服务的 DSH 工具可在所选机器执行。选择 SSH 不会迁移本地 Agent 的进程、登录或会话。                                                                                                                |
-| Agent Teams、Claude Code / Codex 子代理        | 支持委派             | Teams 使用会话内开关，可在父会话处理成员审批。独立子代理可按需安装，用来委派任务。                                                                                                                     |
-| OAR 子代理                                     | 需配置运行时         | 配置运行时并开放 `subagent_oar` 后可委派任务。各运行时组合尚未逐个验证。                                                                                                                               |
-| Claude Code / Codex 命令钩子、Claude Code Mods | 支持 DSH 事件和工具  | 可接入 DSH 的事件或工具。Agent 自带工具的执行和授权由其 CLI 管理。                                                                                                                                     |
-| 浏览器控制与其他电脑操作驱动                   | 待逐项验证           | 需要分别配置驱动、运行时和权限。各驱动的 ACP 实机交互尚未逐个验证。                                                                                                                                    |
-| Web Worker 和模拟模型                          | 宿主功能             | 纯浏览器 Worker 无法启动本机 Agent CLI。模拟模型用于测试宿主流程。                                                                                                                                     |
+| DSH 功能                                       | ACP 支持情况         | 使用范围                                                                                                                                                                      |
+| ---------------------------------------------- | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 语音输入                                       | 支持                 | 转写进入草稿。可选择本机识别；DeepSeek 云识别会上传录音并计费。                                                                                                               |
+| 朗读回复                                       | 支持                 | 可朗读已完成的 ACP 回复。使用 DeepSeek 云端语音时，提交朗读的文字按字符计费。                                                                                                 |
+| 思考过程翻译                                   | 支持                 | 展开 Agent 已上报的思考内容，可查看译文或原文。                                                                                                                               |
+| 会话搜索                                       | 支持                 | 可在空白会话搜索当前工作区内已获准读取的历史。                                                                                                                                |
+| 持久终端                                       | 支持                 | Agent 可运行和中断 DSH 终端命令，默认可只读查看你在本会话打开的终端。Agent 自带终端单独管理。                                                                                 |
+| Ralph 循环                                     | 支持                 | 每轮将任务交给新的 ACP 子会话，可随时取消。                                                                                                                                   |
+| 开发者工具与统计                               | 部分支持             | 可查宿主记录的轮次与用量。用量缺失时合计可能为零。                                                                                                                            |
+| DeepSeek 会话导入                              | 部分支持             | 可查看导入的记录。选用 ACP 时另开空白会话，保留原历史和草稿。                                                                                                                 |
+| 变更请求与工作树                               | 部分支持             | 支持 GitHub PR、GitLab MR。通过 Agent 终端推送跟踪分支后，刷新 Forge 面板。                                                                                                   |
+| Git 工作树工具                                 | 有条件               | 运行中的已绑定会话可在 Agent 支持分叉时切换目录。若目录已被其他操作改变，可在会话空闲时切回原目录，再尝试重新连接原会话。                                                     |
+| 自动授权审查                                   | 原生同模型审查不可用 | macOS/Linux 的部分本地 Devin、OpenCode 配置支持单独的[插件 AI 审批](docs/permission-policy.md#ai-审批)。                                                                      |
+| 随对话更新标题                                 | 需指定模型           | 在宿主标题服务中同时指定原生提供方和模型。                                                                                                                                    |
+| 自定义插件索引                                 | 支持                 | 在 DSH「发现」页浏览和安装插件。创造模式的 Agent 也可通过 `plugin_market` 查询索引。                                                                                          |
+| DSH 徽章技能                                   | 支持读取             | 有技能工具的模式可读取 `dsh-badge`、官方 Markdown 示例和随包图片。                                                                                                            |
+| 电脑操作                                       | 部分验证             | macOS 驱动可读取窗口并截图。PTC 使用 `run_code` 的 `cua`，其他模式使用 `cua_run_code`。Windows CI 的普通用户无权访问 Explorer，窗口截图待实机验证。ACP 自主操作应用也待验证。 |
+| 独立 Computer Use MCP                          | 需单独配置           | 在使用它的客户端配置官方 stdio MCP 服务。                                                                                                                                     |
+| LiveShare 会话分享                             | ACP 访客操作待验证   | DSH 的「查看」档可接受受限输入。跨分享服务的 ACP 访客续聊、审批、分叉和 Agent 自带工具的权限仍待验证。                                                                        |
+| 会话时间线                                     | 任务树可用           | 可创建和更新任务。定时报告可能将 ACP 工具记为无活动，可单独关闭报告。                                                                                                         |
+| 连接器与 MCP 设置                              | 支持宿主工具         | 在 DSH 配置并授权。停用后下一轮撤下工具，各第三方服务自行认证。                                                                                                               |
+| Office 只读预览                                | 宿主管理             | macOS 和 Windows 的 Web 侧栏可预览 DOCX、XLSX、PPTX。macOS 支持 DOCX 缩放。重启后 PPTX 若停止渲染，可另开窗口。                                                               |
+| `/side` 侧聊                                   | 需支持分叉           | 从空闲父会话最近完成的 ACP 回复开启，需 Agent 支持原生分叉。                                                                                                                  |
+| 会话续跑                                       | 需启用               | 重启后 DSH 可向中断的普通会话发送新的继续消息。子代理归父会话管理，已发操作仍核对投递记录。                                                                                   |
+| IM 即时通讯                                    | 需配置机器人         | 配置飞书/Lark 或显式启用 QQ 的机器人与来源权限。匹配的聊天共用默认分派器，断线后可用同一聊天和线程的新授权消息续聊。旧请求不会重发，回帖需允许 `im_reply`。                   |
+| GitHub Webhook                                 | 支持签名投递         | 已验证签名投递可按规则创建 ACP 会话并在 DSH 中获得回复。向 GitHub 回帖需要单独配置。                                                                                          |
+| 本地与 SSH 执行环境                            | 支持宿主工具         | 接入该服务的 DSH 工具可在所选机器执行。选择 SSH 不会迁移本地 Agent 的进程、登录或会话。                                                                                       |
+| Agent Teams、Claude Code / Codex 子代理        | 支持委派             | Teams 使用会话内开关，可在父会话处理成员审批。独立子代理可按需安装，用来委派任务。                                                                                            |
+| OAR 子代理                                     | 需配置运行时         | 配置运行时并开放 `subagent_oar` 后可委派任务。各运行时组合尚未逐个验证。                                                                                                      |
+| Claude Code / Codex 命令钩子、Claude Code Mods | 支持 DSH 事件和工具  | 可接入 DSH 的事件或工具。Agent 自带工具的执行和授权由其 CLI 管理。                                                                                                            |
+| 浏览器控制与其他电脑操作驱动                   | 待逐项验证           | 各驱动需单独配置运行时和权限，ACP 实机交互待验证。                                                                                                                            |
+| Web Worker 和模拟模型                          | 宿主功能             | 纯浏览器 Worker 无法启动本机 Agent CLI。模拟模型用于测试宿主流程。                                                                                                            |
 
 [alpha.4 实验组件目录](https://github.com/deepseek-ai/deepseek-harness/tree/dsh-v0.2.3-alpha.4/packages/experimental)
 
@@ -141,7 +145,7 @@ CodeBuddy 和 OpenCode 可以在原会话中切换各自的模型。切换 Agent
 
 ## 排障与反馈
 
-新建的 ACP 插件库会自动压缩能节省空间的大详情。要整理已有库或回收空闲空间，打开 **插件详情 → ACP 插件存储 → 下次启动时整理**，退出使用同一存储的 DSH 实例，再重新打开。新建库或已转换的旧库在降级到不支持压缩的旧插件前，需要先[还原存储格式](docs/storage-maintenance.md)。
+要回收 ACP 插件数据库空间，在 **插件详情 → ACP 插件存储** 选择「下次启动时整理」，关闭共享此库的 DSH 实例并重新启动。新建库或已转换的旧库降级前，请先[还原存储格式](docs/storage-maintenance.md)。
 
 如果 DSH 能将未确认的投递对应到原消息，该消息下方会显示「查看送达状态」。点击可查看原会话的恢复详情。
 
@@ -156,4 +160,10 @@ CodeBuddy 和 OpenCode 可以在原会话中切换各自的模型。切换 Agent
 
 在 **ACP 诊断**中可导出安全摘要 JSON；其中不含消息正文、命令、路径、原始会话 ID 或 ACP 凭据。DSH 原生会话日志 ZIP 可能含提示词、工具参数、文件路径和附件；分享前请检查并移除敏感信息。
 
-需要求助时，向 [Issue](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues) 附上错误编号、DSH/插件版本和已脱敏的日志片段。本版的技术边界见[原生复用说明](docs/native-reuse.md)。
+需要求助时，向 [Issue](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues) 附上错误编号、DSH/插件版本和已脱敏的日志片段。
+
+## 扩展与维护
+
+- 为组织接入自己的审批规则，参阅[策略插件接口](docs/policy-plugins.md)。
+- 适配新的 Agent 或宿主版本，参阅[Agent 兼容指南](docs/agent-compatibility.md)与[DSH 与 ACP 的职责划分](docs/native-reuse.md)。
+- 准备发布、回退或核对 npm 产物，参阅[发布指南](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/docs/releasing.md)。

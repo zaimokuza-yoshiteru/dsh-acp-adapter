@@ -4,14 +4,23 @@
 
 Find installation commands, release dates, and package checksums on [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases).
 
-## 开发中 / Unreleased
+## 0.2.3-alpha.4.5
 
-- 在当前会话的 **Agent 设置 → Agent 命令** 中搜索已连接 Agent 公布的命令，查看说明和参数提示。目录随连接更新。
-- 常规 DSH 聊天会在当前启动配置已探测到 Codex ACP 且能保存、展示计划时启用标准多计划协商。即使这一轮只有计划，也能分别展开每份清单或 Markdown 正文，重开会话后继续查看。其他 Agent、目录探测与独立审查连接沿用原有握手。
-- 已启用的诊断可记录 MCP 目录字节数、人工答复与本地发起的独立审查尝试。
-- Search the connected Agent’s advertised commands, descriptions and argument hints under **Agent settings → Agent commands**. The directory follows the current connection.
-- Standard DSH chats negotiate multiple plans when discovery identifies Codex ACP for the current launch configuration and the chat can store and display plans. Each checklist or Markdown plan can be opened separately, including after reopening a chat or when the Agent replies with plans alone. Other agents, catalog discovery and independent review connections retain their existing handshake.
-- Opt-in diagnostics can measure MCP catalog bytes, human answers and local attempts to request an independent review.
+### 中文
+
+- 在 **Agent 设置 → Agent 命令** 中搜索当前连接公布的命令、说明和参数提示。断开连接后清空旧目录，已有草稿保留在输入框。
+- 已识别的 Codex ACP 普通会话可以分别显示、更新和重开多份计划。只有计划正文的回复也能正常结束，实施计划仍按 Agent 的原生审批规则处理。
+- 会话诊断可区分等待人工、工具和连接。开启诊断后可比较 MCP 工具清单大小、原生审批答复与插件实际发起的独立审查次数。本机工作目录被移动时，提示原路径，并保留队列中或历史中已有的输入。
+- 命令目录打开后可直接输入搜索，按 Esc 回到 Agent 设置。审计页与诊断导出核对会话归属。较大的清单即使省略正文也能正确显示完成状态。
+- 升级至 ACP SDK 2.13.2。Qwen 已移出已验证列表，本版保留已有配置及专用兼容代码。
+
+### English
+
+- Search the current Agent's commands, descriptions and argument hints under **Agent settings → Agent commands**. Disconnecting clears the old directory and preserves the composer draft.
+- Regular chats with a recognized Codex ACP runtime can show, update and reopen multiple plans independently. A plan-only reply can complete, and implementing a plan still follows the Agent's native approval rules.
+- Session diagnostics distinguish waits for a person, a tool or the connection. Opt-in tracing measures MCP tool catalog size, native approval replies and independent review attempts by the adapter. When a local working directory moves, the original path is reported and the pending or recorded input is preserved.
+- Search receives focus when the command directory opens. Escape returns focus to Agent settings. The audit panel and diagnostic export check the session identity. Large checklists retain their completion status when the body exceeds the display limit.
+- Updated the ACP SDK to 2.13.2. Qwen is retired from the verified list. This version retains existing configurations and Qwen-specific compatibility.
 
 ## 0.2.3-alpha.4.4
 

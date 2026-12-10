@@ -2,7 +2,7 @@
 
 [中文](agent-compatibility.md)
 
-An ordinary ACP Agent needs no new runtime, dedicated client, or implementation class. Add its command and arguments manually in settings to use the shared ACP handshake, capability discovery, session lifecycle, tool approval, and activity projection. Catalog metadata provides installation and display information only; a new catalog entry must not automatically gain proprietary behavior.
+Start with the generic ACP path. This guide is for contributors adding an Agent-specific difference. Add its command and arguments manually in settings to use the shared ACP handshake, capability discovery, session lifecycle, tool approval, and activity projection. Catalog metadata provides installation and display information only; a new catalog entry must not automatically gain proprietary behavior.
 
 ## Minimum steps for adding a difference
 
@@ -13,9 +13,9 @@ An ordinary ACP Agent needs no new runtime, dedicated client, or implementation 
 
 CodeBuddy’s handshake name is `codebuddy-code`. Some versions omit `agentInfo`. For those versions the adapter recognizes a direct `codebuddy --acp` or `codebuddy-code --acp` launch. It also recognizes the Registry’s `npx` launch of `@tencent-ai/codebuddy-code` when the profile declares `runtime: codebuddy`. This lets the adapter discover each model’s reasoning levels.
 
-After Stop, a peer identifying itself as `codebuddy-code` reloads the original session, including when launched through a company wrapper. Anonymous connections retain the configured CodeBuddy runtime or recognized launch fallback. Other named peers keep their own cancellation behavior. See the [protocol regression](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/0.2.3-alpha/test/unit/runtime/session-runtime-restore.spec.ts).
+After Stop, a peer identifying itself as `codebuddy-code` reloads the original session, including when launched through a company wrapper. Anonymous connections retain the configured CodeBuddy runtime or recognized launch fallback. Other named peers keep their own cancellation behavior. See the [protocol regression](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/test/unit/runtime/session-runtime-restore.spec.ts).
 
-Session controls, Teams and model discovery share the [model, reasoning and mode classifiers](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/0.2.3-alpha/src/contract/config-options.ts). Normalize for classification and send the Agent’s original option ID on the wire.
+Session controls, Teams and model discovery share the [model, reasoning and mode classifiers](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/src/contract/config-options.ts). Normalize for classification and send the Agent’s original option ID on the wire.
 
 The model menu follows the Agent’s catalog. Manually hiding individual models, as proposed in [#80](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues/80), is out of scope.
 
@@ -42,7 +42,7 @@ The protocol layer manages Qwen’s active turns and heartbeats. The domain laye
 
 ## Qwen Code deprecation
 
-Qwen Code now appears in the unverified catalog. Existing profiles can continue to use the current alpha. The next RC will remove the Qwen-specific protocol, permission and background task integrations.
+Qwen Code now appears in the unverified catalog. Existing profiles can continue to use the current alpha. Qwen-specific protocol, permission and background task integration is scheduled for removal in the next RC.
 
 ## Removed Kimi support
 

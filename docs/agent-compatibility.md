@@ -2,7 +2,7 @@
 
 [English](agent-compatibility.en.md)
 
-普通 ACP Agent 无须新增 runtime、专用 client 或实现类。在设置里手动添加命令与参数，走同一个 ACP 握手、能力探测、会话生命周期、工具审批和活动投影即可。目录元数据只是安装与展示信息；新增目录条目不应自动获得专有行为。
+新接入的 Agent 先使用通用 ACP 路径。本指南供需要添加专有差异的贡献者使用。在设置里手动添加命令与参数，走同一个 ACP 握手、能力探测、会话生命周期、工具审批和活动投影即可。目录元数据只是安装与展示信息；新增目录条目不应自动获得专有行为。
 
 ## 新增差异的最小步骤
 
@@ -13,9 +13,9 @@
 
 CodeBuddy 的握手名称是 `codebuddy-code`。部分版本省略 `agentInfo`，此时适配器可以识别直接启动的 `codebuddy --acp` 或 `codebuddy-code --acp`。如果配置声明了 `runtime: codebuddy`，也可以识别目录中通过 `npx` 启动的 `@tencent-ai/codebuddy-code`。识别后，适配器会读取各模型的思考档位。
 
-取消后是否重新加载原会话取决于当前握手。企业启动脚本同样可以凭 `codebuddy-code` 握手触发重新加载。匿名连接沿用已配置的 CodeBuddy runtime 或可识别的启动命令；具名的其他 Agent 保留自己的取消行为。可参考[协议回归](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/0.2.3-alpha/test/unit/runtime/session-runtime-restore.spec.ts)。
+取消后是否重新加载原会话取决于当前握手。企业启动脚本同样可以凭 `codebuddy-code` 握手触发重新加载。匿名连接沿用已配置的 CodeBuddy runtime 或可识别的启动命令；具名的其他 Agent 保留自己的取消行为。可参考[协议回归](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/test/unit/runtime/session-runtime-restore.spec.ts)。
 
-模型、思考档和模式的分类集中在 [config-options.ts](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/0.2.3-alpha/src/contract/config-options.ts)，由普通会话、Teams 和模型发现共用。分类时可以归一化，向 Agent 写入时使用它公布的原始 ID。
+模型、思考档和模式的分类集中在 [config-options.ts](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/src/contract/config-options.ts)，由普通会话、Teams 和模型发现共用。分类时可以归一化，向 Agent 写入时使用它公布的原始 ID。
 
 模型菜单展示 Agent 公布的目录。[#80](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues/80) 提出的手动隐藏模型已决定不做。
 
@@ -42,7 +42,7 @@ Qwen 的主动轮次和心跳由协议层管理，Devin 和 Claude 的委派解�
 
 ## Qwen Code 弃用计划
 
-Qwen Code 已移出已验证适配列表。它仍可从官方目录作为未验证 Agent 添加，现有配置在当前 alpha 可继续使用。下一个 RC 将移除 Qwen 专用的协议、审批和后台任务适配。
+Qwen Code 已移出已验证适配列表。它仍可从官方目录作为未验证 Agent 添加，现有配置在当前 alpha 可继续使用。Qwen 专用协议、审批和后台任务适配计划于下一个 RC 移除。
 
 ## 已移除的 Kimi 支持
 
