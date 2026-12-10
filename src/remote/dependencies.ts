@@ -6,7 +6,9 @@ import type { AcpHandoffCommand, AcpHandoffTarget, AcpHandoffView } from '../con
 import type { Principal } from '@deepseek-ai/dsh-typert-protocol'
 import type { AcpAgentConfig } from '../domain/session/agent-config.ts'
 import type { AcpSessionContinuityState } from '../runtime/session/continuity.ts'
-import type { SubprocessSeamResolution } from '../runtime/process/subprocess.ts'
+import { ACP_SUBPROCESS_UNAVAILABLE_MESSAGE, type SubprocessSeamResolution } from '../runtime/process/subprocess.ts'
+import { queryExecutableVersion } from '../runtime/process/executable-version.ts'
+import { supportsLocalApprovalReview } from '../contract/approval-review.ts'
 import type {
   AcpStorageView,
   AcpApprovalChildView,
@@ -247,38 +249,56 @@ export interface AcpRemoteServiceDeps {
   imageInputAvailable?: boolean
 }
 
-export interface ResolvedDeps {
-  readonly nativeForkScope: AcpRemoteServiceDeps['nativeForkScope']
-  readonly nativeForkUnsupported: AcpRemoteServiceDeps['nativeForkUnsupported']
-  readonly handoff: AcpRemoteServiceDeps['handoff']
-  readonly selectBlankSessionModel: AcpRemoteServiceDeps['selectBlankSessionModel']
-  readonly restoreHandoffSource: AcpRemoteServiceDeps['restoreHandoffSource']
-  readonly nativeFork: AcpRemoteServiceDeps['nativeFork']
-  readonly retryModelSwitchInput: AcpRemoteServiceDeps['retryModelSwitchInput']
-  readonly approvalChildren: AcpRemoteServiceDeps['approvalChildren']
-  readonly teamManagement: AcpRemoteServiceDeps['teamManagement']
+/** Resolve optional Host services once, before constructing the Remote readers. */
+export function resolveRemoteDependencies(deps: AcpRemoteServiceDeps) {
+  const subprocess = deps.subprocess ?? { ok: false as const, message: ACP_SUBPROCESS_UNAVAILABLE_MESSAGE }
+  const checkExecutable: NonNullable<AcpRemoteServiceDeps['checkExecutable']> =
+    deps.checkExecutable ??
+    (subprocess.ok
+      ? (command, searchEnv, signal) =>
+          subprocess.seam.resolveExecutable(command, searchEnv, signal).then(
+            () => true,
+            () => false,
+          )
+      : () => Promise.resolve(false))
+  const queryVersion: NonNullable<AcpRemoteServiceDeps['queryVersion']> =
+    deps.queryVersion ??
+    (subprocess.ok
+      ? (command, searchEnv, signal) => queryExecutableVersion(subprocess.seam, command, searchEnv, signal)
+      : () => Promise.resolve(null))
 
-  readonly registry: AcpHealthRegistryLike
-  readonly hostCompatible: () => boolean
-  readonly hostVersion: () => AcpHostVersionMismatchView | undefined
-  readonly checkExecutable: NonNullable<AcpRemoteServiceDeps['checkExecutable']>
-  readonly queryVersion: NonNullable<AcpRemoteServiceDeps['queryVersion']>
-  /** 缺省 null（host 未接线时视图如实不带活体会话连续性清单）。 */
-  readonly listLiveSessions:
-    (() => readonly { readonly sessionId: string; readonly continuity: AcpSessionContinuityState }[]) | null
-  /** 缺省 null（backendOf 未接线时响亮拒绝，不冒充 blank）。 */
-  readonly backendFacts: NonNullable<AcpRemoteServiceDeps['backendFacts']> | null
-  /** 缺省 null（boundSessions 未接线时响亮拒绝，不冒充 0）。 */
-  readonly bindingFacts: NonNullable<AcpRemoteServiceDeps['bindingFacts']> | null
-  readonly recoveryStateStore: NonNullable<AcpRemoteServiceDeps['recoveryStateStore']> | null
-  readonly recoveryAdapter: NonNullable<AcpRemoteServiceDeps['recoveryAdapter']> | null
-  readonly agentSessionControl: NonNullable<AcpRemoteServiceDeps['agentSessionControl']> | null
-  readonly agentSessionChanges: NonNullable<AcpRemoteServiceDeps['agentSessionChanges']> | null
-  readonly auditTimeline: NonNullable<AcpRemoteServiceDeps['auditTimeline']> | null
-  readonly activityTimeline: NonNullable<AcpRemoteServiceDeps['activityTimeline']> | null
-  readonly ownedSessionReadGate: NonNullable<AcpRemoteServiceDeps['ownedSessionReadGate']> | null
-  readonly activityReadStatus: NonNullable<AcpRemoteServiceDeps['activityReadStatus']> | null
-  readonly projectedSubagentIds: NonNullable<AcpRemoteServiceDeps['projectedSubagentIds']> | null
-  readonly imageInputAvailable: boolean
-  readonly localAiReview: boolean
+  return {
+    subprocess,
+    nativeForkScope: deps.nativeForkScope,
+    nativeForkUnsupported: deps.nativeForkUnsupported,
+    handoff: deps.handoff,
+    selectBlankSessionModel: deps.selectBlankSessionModel,
+    restoreHandoffSource: deps.restoreHandoffSource,
+    nativeFork: deps.nativeFork,
+    retryModelSwitchInput: deps.retryModelSwitchInput,
+    registry: deps.registry,
+    approvalChildren: deps.approvalChildren,
+    teamManagement: deps.teamManagement,
+    hostCompatible: deps.hostCompatible ?? (() => true),
+    hostVersion: deps.hostVersion ?? (() => undefined),
+    checkExecutable,
+    queryVersion,
+    listLiveSessions: deps.listLiveSessions ?? null,
+    backendFacts: deps.backendFacts ?? null,
+    bindingFacts: deps.bindingFacts ?? null,
+    recoveryStateStore: deps.recoveryStateStore ?? null,
+    recoveryAdapter: deps.recoveryAdapter ?? null,
+    agentSessionControl: deps.agentSessionControl ?? null,
+    agentSessionChanges: deps.agentSessionChanges ?? null,
+    auditTimeline: deps.auditTimeline ?? null,
+    activityTimeline: deps.activityTimeline ?? null,
+    ownedSessionReadGate: deps.ownedSessionReadGate ?? deps.activityAccess ?? null,
+    activityReadStatus: deps.activityReadStatus ?? null,
+    projectedSubagentIds: deps.projectedSubagentIds ?? null,
+    imageInputAvailable: deps.imageInputAvailable ?? false,
+    localAiReview:
+      subprocess.ok && subprocess.seam.localExecution === true && supportsLocalApprovalReview(process.platform),
+  } as const
 }
+
+export type ResolvedDeps = ReturnType<typeof resolveRemoteDependencies>
