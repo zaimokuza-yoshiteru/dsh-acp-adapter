@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { ACP_SIDECAR_DB_FILENAME, createAcpSidecar, type AcpSidecar } from '../../../src/persistence/sidecar.ts'
 import { registerActivityCodec, setActivityPacking } from '../../../src/persistence/activity-detail-codec.ts'
-import { activitySummary } from '../../../src/contract/activity-summary.ts'
+import { activitySummary } from '../../../src/domain/policy/activity-summary.ts'
 import { activityRawDetail } from '../../../src/host/composition/notification-activities.ts'
 import { AcpActivityJournalStore } from '../../../src/client/data/activity-journal.ts'
 
