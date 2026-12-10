@@ -1,3 +1,8 @@
+import { mkdtempDisposableSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import { createAcpSidecar } from '../../../src/persistence/sidecar.ts'
 import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { AcpRemoteService } from '../../../src/remote/service.ts'
@@ -101,6 +106,7 @@ describe('ACP audit timeline Remote', () => {
     ]
     const source = {
       snapshot: async () => [rows[1]!],
+      snapshotPage: async () => [rows[1]!],
       page: async (_id: string, after: number, limit: number) =>
         rows.filter((row) => row.revisionSeq > after).slice(0, limit),
       head: async () => 2,
@@ -203,6 +209,7 @@ describe('ACP audit timeline Remote', () => {
       activityAccess: () => true,
       activityTimeline: {
         snapshot: async () => [],
+        snapshotPage: async () => [],
         page: activityPage,
         head: activityHead,
         subscribe: () => () => undefined,
@@ -245,15 +252,14 @@ describe('ACP audit timeline Remote', () => {
   })
 
   it('subscribes before opening and emits only durable revisions after the opening head', async () => {
-    const opening: typeof rowsForStream = []
     let listener: ((row: (typeof rowsForStream)[number]) => void) | undefined
     let disposed = false
     const source = {
-      snapshot: async () => {
-        // This revision races with the opening read and must be covered by the
-        // opening cursor rather than delivered a second time.
+      snapshot: async () => rowsForStream,
+      snapshotPage: async () => {
         listener?.(rowsForStream[0]!)
-        return opening
+        listener?.({ ...rowsForStream[0]!, revisionSeq: 2 })
+        return rowsForStream
       },
       page: async () => [],
       head: async () => 1,
@@ -280,59 +286,75 @@ describe('ACP audit timeline Remote', () => {
     const iterator = service.activityFollow('session-1', undefined, abort.signal)[Symbol.asyncIterator]()
     await expect(iterator.next()).resolves.toMatchObject({ value: { type: 'opened', cursor: 1 }, done: false })
     const next = iterator.next()
-    listener?.({ ...rowsForStream[0]!, revisionSeq: 2 })
     await expect(next).resolves.toMatchObject({ value: { type: 'entry', activity: { revisionSeq: 2 } }, done: false })
     abort.abort()
     await expect(iterator.next()).resolves.toMatchObject({ done: true })
     expect(disposed).toBe(true)
   })
 
-  it('folds every current activity across bounded opening pages without losing row 201+', async () => {
+  it('pages a fixed SQLite head across 205 activities while later commits wait for live delivery', async () => {
+    using root = mkdtempDisposableSync(join(tmpdir(), 'dsh-acp-follow-'))
+    const sidecar = createAcpSidecar({ root: root.path })
+    const sessionId = SessionId('session-1')
     const rows = Array.from({ length: 205 }, (_, index) => ({
-      dshSessionId: 'session-1',
-      ownerDshSessionId: 'session-1',
+      dshSessionId: sessionId,
+      ownerDshSessionId: sessionId,
       promptAnchorMessageId: 'user-1',
-      activityId: `tool-${String(index + 1)}`,
-      activitySeq: index + 1,
-      revisionSeq: index + 1,
-      time: index + 1,
+      // Reverse the lexical order so the last result page includes the first-seen activity.
+      activityId: `tool-${String(205 - index).padStart(3, '0')}`,
+      time: index,
       kind: 'tool' as const,
-      status: 'completed' as const,
-      presentation: `Tool ${String(index + 1)}`,
+      status: 'running' as const,
+      presentation: `Tool ${String(index)}`,
     }))
-    let listener: ((row: (typeof rows)[number]) => void) | undefined
-    const source = {
-      snapshot: async () => rows.slice(0, 200),
-      page: async (_id: string, after: number, limit: number) =>
-        rows.filter((row) => row.revisionSeq > after).slice(0, limit),
-      head: async () => 205,
-      subscribe: (_id: string, _filter: unknown, subscriber: (row: (typeof rows)[number]) => void) => {
-        listener = subscriber
-        return () => undefined
-      },
-    }
+    const laterUpdate = { ...rows[0]!, status: 'completed' as const, presentation: 'Completed during opening' }
+    const afterHead = { ...rows[0]!, activityId: 'tool-206' }
+    const snapshotPage = vi.fn(async (_id: string, head: number, after: string | undefined, limit: number) => {
+      const page = await sidecar.activitySnapshotPage(sessionId, head, after, limit)
+      if (after === undefined) {
+        await sidecar.upsertActivity(laterUpdate)
+        await sidecar.upsertActivity(afterHead)
+      }
+      return page
+    })
     const service = new AcpRemoteService(new Context(), {
-      registry: {
-        agents: () => new Map(),
-        probeCacheFor: () => ({
-          probeSnapshot: () => undefined,
-          invalidateProbe: () => undefined,
-          listModels: async () => undefined,
-        }),
+      registry: { agents: () => new Map(), probeCacheFor: () => undefined },
+      activityTimeline: {
+        snapshotPage,
+        snapshot: () => sidecar.activitySnapshot(sessionId),
+        page: async () => {
+          throw new Error('opening must not replay the revision stream')
+        },
+        head: () => sidecar.activityHead(sessionId),
+        subscribe: (_id, _filter, notify) => sidecar.subscribeActivity(sessionId, {}, notify),
       },
-      activityTimeline: source,
-      activityAccess: () => true,
+      activityAccess: (id) => id === sessionId,
     })
     const abort = new AbortController()
-    const iterator = service.activityFollow('session-1', { limit: 200 }, abort.signal)[Symbol.asyncIterator]()
-    const opened = await iterator.next()
-    expect(opened.value).toMatchObject({ type: 'opened', cursor: 205, head: 205 })
-    expect(opened.value?.type === 'opened' ? opened.value.activities : []).toHaveLength(205)
-    const next = iterator.next()
-    listener?.({ ...rows[204]!, activityId: 'tool-206', activitySeq: 206, revisionSeq: 206 })
-    await expect(next).resolves.toMatchObject({ value: { type: 'entry', activity: { revisionSeq: 206 } } })
-    abort.abort()
-    await iterator.next()
+    const iterator = service.activityFollow(sessionId, { limit: 200 }, abort.signal)[Symbol.asyncIterator]()
+    try {
+      for (const row of rows) await sidecar.upsertActivity(row)
+      const opened = await iterator.next()
+      expect(opened.value).toMatchObject({ type: 'opened', cursor: 205, head: 205 })
+      if (opened.done || opened.value.type !== 'opened') throw new Error('Expected initial activity snapshot')
+      const activities = opened.value.activities
+      expect(activities.map((row) => row.activityId)).toEqual(rows.map((row) => row.activityId))
+      expect(activities[0]).toMatchObject({ revisionSeq: 1, status: 'running' })
+      expect(snapshotPage.mock.calls).toEqual([
+        [sessionId, 205, undefined, 200],
+        [sessionId, 205, 'tool-200', 200],
+      ])
+      await expect(iterator.next()).resolves.toMatchObject({
+        value: { type: 'entry', activity: { ...laterUpdate, revisionSeq: 206 } },
+      })
+      await expect(iterator.next()).resolves.toMatchObject({
+        value: { type: 'entry', activity: { ...afterHead, revisionSeq: 207 } },
+      })
+    } finally {
+      abort.abort()
+      await iterator.return?.()
+      await sidecar.dispose()
+    }
   })
 
   it('returns a bounded cursor page without exposing raw persistence payloads', async () => {

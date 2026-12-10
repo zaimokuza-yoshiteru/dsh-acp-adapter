@@ -34,6 +34,7 @@ import { repairHiddenAcpSessions } from './repair-hidden-sessions.ts'
 import { ACP_PROFILE_INSTANCE, profileLaunchIdentityHash } from '../../domain/session/launch-fingerprint.ts'
 import type { SubprocessSeamResolution } from '../../runtime/process/subprocess.ts'
 import { installAcpSidecar } from '../../persistence/sidecar.ts'
+import { StoragePreference } from '../../persistence/storage-preference.ts'
 import type { AcpSidecar } from '../../persistence/sidecar.ts'
 import type { AcpNativeUserQuestionService } from '../../domain/policy/elicitation.ts'
 import type { AcpNativeQuestionBinding } from './profile-adapter.ts'
@@ -284,6 +285,15 @@ export async function installInstalledProfileRegistry(
   let disposed = false
   const log = createAcpLogger(ctx.logger)
   const sidecar = installAcpSidecar(ctx, continuity.uncommittedWithdrawals)
+  const storage = options.installRemote && sidecar ? new StoragePreference(sidecar.root) : undefined
+  if (storage) {
+    try {
+      await storage.runScheduled()
+    } catch {
+      ctx.logger.warn('ACP storage maintenance status could not be read or saved.')
+    }
+    ctx.fiber.assertActive()
+  }
   const historyRepair =
     sidecar &&
     ctx.inject(['sessionPersistence', 'sessionProjectionCache', 'sessionController'], (scope) => {
@@ -580,6 +590,7 @@ export async function installInstalledProfileRegistry(
     const retryLifetime = new AbortController()
     ctx.effect(() => () => retryLifetime.abort())
     new AcpRemoteService(ctx, {
+      ...(storage && { storage }),
       createdSessions: (source) => sidecar.independentSessions?.list(source) ?? [],
       selectBlankSessionModel: (id, target, authorize) => pickerDefault.selectBlank(id, target, authorize),
       restoreHandoffSource: (id, source, target, authorize) => pickerDefault.restore(id, source, target, authorize),
@@ -688,6 +699,8 @@ export async function installInstalledProfileRegistry(
         },
       },
       activityTimeline: {
+        snapshotPage: (sessionId, throughRevision, afterActivityId, limit) =>
+          sidecar.activitySnapshotPage(sessionId as never, throughRevision, afterActivityId, limit),
         snapshot: (sessionId, limit, filter) => sidecar.activitySnapshot(sessionId as never, limit, filter),
         page: (sessionId, afterRevision, limit, filter, throughRevision) =>
           sidecar.activityPage(sessionId as never, afterRevision, limit, filter, throughRevision),

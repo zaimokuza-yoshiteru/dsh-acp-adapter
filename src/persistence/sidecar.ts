@@ -298,6 +298,13 @@ export interface AcpSidecar {
     limit?: number,
     filter?: AcpActivityFilter,
   ): Promise<readonly AcpActivityRecord[]>
+  /** Keyset page of the latest activity rows at a fixed session revision. */
+  activitySnapshotPage(
+    sessionId: SessionId,
+    throughRevision: number,
+    afterActivityId: string | undefined,
+    limit: number,
+  ): Promise<readonly AcpActivityRecord[]>
   /** Bounded activity revisions after a durable revision cursor. */
   activityPage(
     sessionId: SessionId,
@@ -1661,6 +1668,15 @@ class SidecarStore implements AcpSidecar {
     filter?: AcpActivityFilter,
   ): Promise<readonly AcpActivityRecord[]> {
     return this.activity.activitySnapshot(sessionId, limit, filter)
+  }
+
+  activitySnapshotPage(
+    sessionId: SessionId,
+    throughRevision: number,
+    afterActivityId: string | undefined,
+    limit: number,
+  ): Promise<readonly AcpActivityRecord[]> {
+    return this.activity.activitySnapshotPage(sessionId, throughRevision, afterActivityId, limit)
   }
 
   activityPage(

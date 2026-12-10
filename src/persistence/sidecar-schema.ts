@@ -2,6 +2,7 @@ import type { DatabaseSync, SQLInputValue, SQLOutputValue } from 'node:sqlite'
 import { EXTERNAL_SUBAGENT_ACTIVITY_ANCHOR } from '../contract/external-subagent.ts'
 import { reviewHistoryIndexes } from './review-history-reader.ts'
 import { independentSessionSchema } from './independent-session.ts'
+import { activityDetailPackingEnabled, decodeActivityDetails, registerActivityCodec } from './activity-detail-codec.ts'
 
 const projectedActivityIndex = `CREATE INDEX IF NOT EXISTS activity_projected_subagents
   ON activity_journal(prompt_anchor_message_id, dsh_session_id, activity_id, revision_seq DESC)
@@ -169,7 +170,7 @@ const ACTIVITY_JOURNAL_OPTIONAL_COLUMNS = ['content_index', 'display_detail'] as
 
 function tableColumns(db: DatabaseSync, table: string): Set<string> {
   return new Set(
-    (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name?: string }>).flatMap((row) =>
+    (db.prepare(`PRAGMA table_xinfo(${table})`).all() as Array<{ name?: string }>).flatMap((row) =>
       typeof row.name === 'string' ? [row.name] : [],
     ),
   )
@@ -191,7 +192,12 @@ function ensureColumns(db: DatabaseSync, table: string, definitions: Readonly<Re
 }
 
 function ensureActivityJournalOptionalColumns(db: DatabaseSync): void {
-  ensureColumns(db, 'activity_journal', { display_detail: 'TEXT', content_index: 'INTEGER' })
+  ensureColumns(db, 'activity_journal', {
+    display_detail: 'TEXT',
+    content_index: 'INTEGER',
+    detail_frame: 'BLOB',
+    detail_preview: 'BLOB',
+  })
 }
 
 function ensureActivityJournalIndexes(db: DatabaseSync): void {
@@ -238,11 +244,15 @@ function copyLegacyActivityRows(db: DatabaseSync): number {
   const rows = db.prepare(`SELECT ${source.join(', ')} FROM activity_journal_legacy`).iterate() as IterableIterator<
     Record<string, SQLOutputValue>
   >
+  const packed = activityDetailPackingEnabled(db)
+  const writeColumns = targetColumns.map((name) =>
+    name === 'display_detail' && packed ? 'display_detail_inline' : name,
+  )
   const insert = db.prepare(
-    `INSERT OR IGNORE INTO activity_journal (${targetColumns.join(', ')}) VALUES (${targetColumns.map(() => '?').join(', ')})`,
+    `INSERT OR IGNORE INTO activity_journal (${writeColumns.join(', ')}) VALUES (${targetColumns.map(() => '?').join(', ')})`,
   )
   const selectExisting = db.prepare(
-    `SELECT ${targetColumns.join(', ')} FROM activity_journal WHERE dsh_session_id = ? AND revision_seq = ?`,
+    `SELECT ${targetColumns.join(', ')}, detail_frame FROM activity_journal WHERE dsh_session_id = ? AND revision_seq = ?`,
   )
   let conflicts = 0
   for (const row of rows) {
@@ -250,6 +260,8 @@ function copyLegacyActivityRows(db: DatabaseSync): number {
     insert.run(...values)
     const existing = selectExisting.get(row.dsh_session_id ?? null, row.revision_seq ?? null) as
       Record<string, SQLOutputValue> | undefined
+    if (existing !== undefined && existing.detail_frame != null)
+      Object.assign(existing, decodeActivityDetails(existing))
     if (existing === undefined || !targetColumns.every((column, index) => Object.is(existing[column], values[index]))) {
       conflicts += 1
     }
@@ -259,6 +271,7 @@ function copyLegacyActivityRows(db: DatabaseSync): number {
 
 /** Inspect previous schemas under the same SQLite write locks used to copy their rows. */
 export function migrateSidecarSchema(db: DatabaseSync, warn: (message: string) => void): boolean {
+  registerActivityCodec(db)
   db.exec(SCHEMA_SQL)
   // v2 databases predate the recovery columns/table. Migrate by schema
   // inspection so an old sidecar remains readable without a reset.

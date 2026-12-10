@@ -14,6 +14,14 @@
  */
 
 export type AcpAccountProvider = 'codex' | 'devin' | 'antigravity'
+
+/** Global disk usage and the last explicitly requested lossless maintenance operation. */
+export interface AcpStorageView {
+  readonly bytes: number
+  readonly state:
+    'idle' | 'scheduled' | 'completed' | 'busy' | 'insufficient-space' | 'reclaim-pending' | 'damaged' | 'failed'
+  readonly reclaimedBytes: number
+}
 export type { AcpReviewHistoryEntry, AcpReviewHistoryResponse } from './review-history.ts'
 export type { AcpCreatedAgentSession } from './created-agent-session.ts'
 export type { AcpHandoffCommand, AcpHandoffTarget, AcpHandoffView } from './handoff.ts'

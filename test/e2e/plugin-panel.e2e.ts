@@ -7,6 +7,9 @@ import { en, zh } from '../../src/client/ui/locales.ts'
 import { supportsLocalApprovalReview } from '../../src/contract/approval-review.ts'
 import type { AcpRemoteService } from '../../src/remote/service.js'
 import type { Page } from 'playwright'
+import { DatabaseSync } from 'node:sqlite'
+import { createAcpSidecar } from '../../src/persistence/sidecar.ts'
+import { required } from './required.ts'
 import { launchBrowser, newEnglishPage } from './browser.ts'
 import type { TestBrowser } from './browser.ts'
 import { connectFreshWorkspace } from '#host-support'
@@ -34,6 +37,104 @@ function waitForBoundSessionsCount(page: Page, agentId: string, count: number) {
     )
   })
 }
+
+it('schedules and cancels lossless local storage maintenance in the plugin details and runs it on reload', async () => {
+  const host = await launchAdapterWorld()
+  let browser: TestBrowser | undefined
+  try {
+    const directory = required(host.ctx.dshHomePath)('dsh-acp')
+    const seed = createAcpSidecar({ root: directory })
+    await host.ctx.workspaceController.create({ path: host.workspaceCwd })
+    const { sessionId: session } = await host.ctx.sessionController.create({ cwd: host.workspaceCwd })
+    const detail = 'original detail '.repeat(500)
+    try {
+      for (let revision = 0; revision < 80; revision++)
+        await seed.upsertActivity({
+          dshSessionId: session,
+          ownerDshSessionId: session,
+          promptAnchorMessageId: 'turn',
+          activityId: 'tool',
+          kind: 'tool',
+          status: 'running',
+          presentation: 'tool',
+          time: revision,
+          rawDetail: detail + revision,
+        })
+      await seed.append(session, {
+        kind: 'permission',
+        data: {
+          phase: 'decided',
+          requestId: 'request',
+          toolCallId: 'tool',
+          agentSessionId: 'agent',
+          outcome: 'selected',
+          optionId: 'allow_once',
+        },
+      })
+    } finally {
+      await seed.dispose()
+    }
+    const archived = await host.ctx.workspaceController.archiveSession({ sessionId: session })
+    expect(archived.archivedSessionIds).toContain(session)
+    browser = await launchBrowser({ headless: true })
+    const page = await newEnglishPage(browser)
+    await page.goto(host.authenticatedUrl)
+    const panel = await openAcpPluginDetail(page)
+    await panel.getByText(en.storageTitle, { exact: true }).click()
+    const schedule = panel.getByRole('button', { name: en.storageSchedule })
+    await schedule.click()
+    await panel.getByText(en.storagePending, { exact: true }).waitFor()
+    await panel.getByRole('button', { name: en.storageCancel }).click()
+    await schedule.click()
+    await panel.getByText(en.storagePending, { exact: true }).waitFor()
+    const evidence = join(root, '.local/issue115-ui')
+    mkdirSync(evidence, { recursive: true })
+    await panel
+      .locator('details[open]')
+      .filter({ hasText: en.storageTitle })
+      .screenshot({ path: join(evidence, 'scheduled.png') })
+    const manager = host.ctx.pluginManager
+    const plugin = required(
+      (await manager.listPlugins()).find((row) => row.moduleName === '@zaimokuza/dsh-acp-adapter'),
+    )
+    await manager.setPluginEnabled(plugin.entryId, false)
+    await manager.setPluginEnabled(plugin.entryId, true)
+    await vi.waitFor(
+      async () => {
+        const remote = required(host.ctx.get('dshAcp')) as AcpRemoteService
+        expect(await remote.storageUsage()).toMatchObject({ state: 'completed', reclaimedBytes: expect.any(Number) })
+      },
+      { timeout: 15000 },
+    )
+    await host.ctx.workspaceController.unarchiveSession({ sessionId: session })
+    const check = createAcpSidecar({ root: directory })
+    try {
+      const rows = await check.activityPage(session, 0, 100)
+      expect(rows.map((row) => row.rawDetail)).toEqual(Array.from({ length: 80 }, (_, i) => detail + i))
+      expect((await check.list(session)).map((row) => row.kind)).toContain('permission')
+    } finally {
+      await check.dispose()
+    }
+    const db = new DatabaseSync(join(directory, 'sidecar.sqlite'), { readOnly: true })
+    try {
+      expect(db.prepare('SELECT count(*) AS n FROM activity_journal WHERE detail_frame IS NOT NULL').get()?.n).toBe(80)
+    } finally {
+      db.close()
+    }
+    await host.ctx.settings.replace('locale', { preference: 'zh' })
+    await page.reload()
+    const after = await openAcpPluginDetail(page, 'zh')
+    await after.getByText(zh.storageTitle, { exact: true }).click()
+    await after.getByText(/上次整理释放了/).waitFor()
+    await page.setViewportSize({ width: 390, height: 844 })
+    const storagePanel = after.locator('details[open]').filter({ hasText: zh.storageTitle })
+    expect(await storagePanel.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+    await storagePanel.screenshot({ path: join(evidence, 'completed.png') })
+  } finally {
+    await browser?.close()
+    await host.close()
+  }
+}, 120_000)
 
 it('edits and removes exact OpenCode project tool permissions in native settings', async () => {
   const host = await launchAdapterWorld()

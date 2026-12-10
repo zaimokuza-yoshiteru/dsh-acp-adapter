@@ -1,4 +1,6 @@
 /** Owned session audit and activity reads, including resumable streams. */
+import { setImmediate } from 'node:timers/promises'
+import { activitySummary } from '../contract/activity-summary.ts'
 import type { ResolvedDeps } from './dependencies.ts'
 import { type RemoteAccess, validateSessionId } from './access.ts'
 import { acpRemoteFailure, badRequest } from './errors.ts'
@@ -248,7 +250,6 @@ export class SessionJournal {
     validateActivityReadRequest(limit, request?.filter)
     const queue: AcpActivityView[] = []
     let wake: (() => void) | undefined
-    let openingHead = 0
     let closed = false
     // The production sidecar commits each revision under one synchronous
     // transaction and notifies subscribers immediately after commit. Those
@@ -271,33 +272,24 @@ export class SessionJournal {
         queue.push(activitySummary(activity))
         wakeWaiter()
       })
-      // Subscribe first, then rebuild the complete current-state projection
-      // from bounded revision pages up to one fixed head.  A bounded snapshot
-      // cannot safely advance to the full head: when a session owns more rows
-      // than the opening limit, doing so permanently skips every undisclosed
-      // revision.  Folding revision pages keeps transport bounded without
-      // making the user-visible journal lossy.
-      openingHead = await source.head(sessionId, undefined)
+      // Fix the watermark after subscribing. Page by stable identity so a patch
+      // committed during the opening cannot replace its predecessor at that watermark.
+      const openingHead = await source.head(sessionId)
       if (signal.aborted) return
       lastDeliveredRevision = openingHead
-      const current = new Map<string, AcpActivityView>()
-      let cursor = 0
-      while (cursor < openingHead) {
-        const before = cursor
-        const page = await source.page(sessionId, cursor, limit, undefined)
+      const activities: AcpActivityView[] = []
+      let afterActivityId: string | undefined
+      while (openingHead > 0) {
+        const page = await source.snapshotPage(sessionId, openingHead, afterActivityId, limit)
         if (signal.aborted) return
-        if (page.length === 0) break
-        for (const activity of page) {
-          if (activity.revisionSeq > openingHead) break
-          current.set(activity.activityId, activitySummary(activity))
-          cursor = Math.max(cursor, activity.revisionSeq)
-        }
-        // A racing writer may make a backend page contain only revisions above
-        // the fixed opening head. No row was consumed in that case; stop the
-        // opening fold and let the already-subscribed queue deliver them.
-        if (cursor === before) break
+        for (const activity of page) activities.push(activitySummary(activity))
+        if (page.length < limit) break
+        afterActivityId = page[page.length - 1]!.activityId
+        // SQLite reads are synchronous. Let the Host service other sessions between pages.
+        await setImmediate()
+        if (signal.aborted) return
       }
-      const activities = [...current.values()].sort((left, right) => left.activitySeq - right.activitySeq)
+      activities.sort((left, right) => left.activitySeq - right.activitySeq)
       yield { type: 'opened', cursor: openingHead, activities, head: openingHead }
       while (!signal.aborted) {
         while (queue.length > 0) {
@@ -332,22 +324,5 @@ function validateActivityReadRequest(limit: number, filter: AcpActivityFilterVie
       throw badRequest(`ACP activity filter field is invalid: ${key}`)
     if (value !== undefined && (typeof value !== 'string' || value.length === 0 || value.length > 256))
       throw badRequest('ACP activity filter value is invalid')
-  }
-}
-
-/** Bound the ordinary journal payload without mistaking truncated diagnostics for full display data. */
-function activitySummary(row: AcpActivityView): AcpActivityView {
-  const displaySize = JSON.stringify(row.display ?? {}).length
-  const rawSize = row.rawDetail?.length ?? 0
-  if (displaySize + rawSize <= 16_384) return row
-  const { display: _display, rawDetail: _rawDetail, ...summary } = row
-  return {
-    ...summary,
-    // Small diagnostic metadata keeps tool summaries and projection links available.
-    ...(rawSize <= 16_384 && row.rawDetail !== undefined ? { rawDetail: row.rawDetail } : {}),
-    detailDeferred: true,
-    ...(row.display?.diffs === undefined
-      ? {}
-      : { detailPaths: [...new Set(row.display.diffs.map((diff) => diff.path))] }),
   }
 }

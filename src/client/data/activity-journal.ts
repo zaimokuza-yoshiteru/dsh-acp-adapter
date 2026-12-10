@@ -45,6 +45,11 @@ export class AcpActivityJournalStore {
     this.insert(activity)
   }
 
+  /** Stage repairs separately until all missing revisions are verified. */
+  copySnapshot(): { head: number; rows: Map<string, AcpActivityView> } {
+    return { head: this.cursor, rows: new Map(this.rows) }
+  }
+
   values(ownerDshSessionId: string, promptAnchorMessageId: string): readonly AcpActivityView[] {
     const rows = this.rowsByAnchor.get(this.anchorKey(ownerDshSessionId, promptAnchorMessageId))
     return rows === undefined ? [] : [...rows.values()].sort((left, right) => left.activitySeq - right.activitySeq)
@@ -89,6 +94,7 @@ class AcpActivityRemoteJournal extends RemoteJournalStream<ActivityWindowPage, A
     streamFactory: RemoteStreamFactory,
     private readonly remote: AcpRemoteLike,
     private readonly sessionId: string,
+    private readonly store: AcpActivityJournalStore,
     publish: (change: RemoteJournalChange<ActivityWindowPage, ActivityBatch>) => void,
     carrierFailed: (error: unknown) => void,
     failed: (error: unknown) => void,
@@ -138,13 +144,13 @@ class AcpActivityRemoteJournal extends RemoteJournalStream<ActivityWindowPage, A
     through: number,
     signal: AbortSignal,
   ): Promise<ActivityWindowPage> {
-    const current = new Map<string, AcpActivityView>()
-    let cursor = 0
+    const baseline = this.store.copySnapshot()
+    let cursor = baseline.head
     while (cursor < through) {
       signal.throwIfAborted()
       const result = await this.remote.activityPage(
         this.sessionId,
-        { afterRevision: cursor, limit: request.limit },
+        { afterRevision: cursor, limit: request.limit, snapshotHead: through },
         signal,
       )
       if (!result.ok) throw result.error
@@ -153,13 +159,13 @@ class AcpActivityRemoteJournal extends RemoteJournalStream<ActivityWindowPage, A
         if (activity.revisionSeq > through) break
         if (activity.revisionSeq !== cursor + 1)
           throw new ActivityJournalProtocolError(`ACP activity repair page skipped revision ${String(cursor + 1)}`)
-        current.set(activity.activityId, activity)
+        baseline.rows.set(activity.activityId, activity)
         cursor = activity.revisionSeq
       }
       if (cursor === before)
         throw new ActivityJournalProtocolError(`ACP activity repair ended before revision ${String(through)}`)
     }
-    const activities = [...current.values()].sort((left, right) => left.activitySeq - right.activitySeq)
+    const activities = [...baseline.rows.values()].sort((left, right) => left.activitySeq - right.activitySeq)
     this.onHealthyRead()
     return { head: through, batches: snapshotBatch(through, activities) }
   }
@@ -385,6 +391,7 @@ export class AcpActivityJournalHub {
           this.streamFactory,
           this.remote,
           sessionId,
+          entry.store,
           (change) => {
             if (this.entries.get(sessionId) !== entry || entry.journal !== journal) return
             opened = true

@@ -11,6 +11,22 @@ import { acpRouteNames } from '../../contract/model-labels.ts'
  */
 
 const zh = {
+  storageTitle: '本机存储',
+  storageDescription: '整理会压缩工具活动详情并回收空闲空间，保留会话历史和审批记录。',
+  storageUsed: '当前占用 {size}',
+  storageSchedule: '下次启动时整理',
+  storageCancel: '取消整理计划',
+  storagePending: '已安排。退出并重新启动 DSH 后，插件会在加载会话前整理。',
+  storageRecovered: '上次整理释放了 {size}。',
+  storageNoSavings: '上次整理已完成，没有更多空间可回收。',
+  storageInUse: '上次整理时还有其他 DSH 实例在使用此存储。请关闭这些实例后重新安排。',
+  storageDiskFull: '上次整理时磁盘空间不足。请腾出空间后重新安排。',
+  storageReclaimPending: '历史已校验并保存。磁盘空间尚未完全回收，请检查剩余空间后重新安排整理。',
+  storageDamaged: '上次整理未能验证数据库的完整性。请保留数据库以便恢复。',
+  storageFailed: '上次整理未完成。可以重新安排。',
+  storageUnavailable: '未能读取整理状态，请重试。',
+  storageSaveFailed: '未能确认整理计划，请重新检查。',
+  storageRefresh: '重新检查',
   nativeForkUnknownTitle: '分叉创建结果尚未确认',
   nativeForkUnknownDescription:
     '请求可能已创建子会话。请先检查会话列表。放弃本次恢复只停止跟踪，不会删除或取消可能已创建的会话，也不会再次创建。',
@@ -679,6 +695,24 @@ const zh = {
 export type AcpLocaleKey = keyof typeof zh
 
 const en: Record<AcpLocaleKey, string> = {
+  storageTitle: 'Local storage',
+  storageDescription:
+    'Compact tool activity details and reclaim unused space. Conversation history and approval records are preserved.',
+  storageUsed: 'Currently using {size}',
+  storageSchedule: 'Compact on next startup',
+  storageCancel: 'Cancel scheduled compaction',
+  storagePending: 'Scheduled. Quit and reopen DSH to compact storage before the plugin loads sessions.',
+  storageRecovered: 'Last compaction freed {size}.',
+  storageNoSavings: 'Last compaction finished with no additional space to reclaim.',
+  storageInUse: 'Another DSH instance was using this storage. Close other instances and schedule compaction again.',
+  storageDiskFull: 'There was too little disk space to compact storage. Free up space and schedule it again.',
+  storageReclaimPending:
+    'History was verified and saved. Check available disk space and schedule compaction again to finish reclaiming space.',
+  storageDamaged: 'Database integrity could not be verified during compaction. Keep the database for recovery.',
+  storageFailed: 'Last compaction did not finish. You can schedule it again.',
+  storageUnavailable: 'Could not read the storage status. Try again.',
+  storageSaveFailed: 'Could not confirm the request. Check the storage status again.',
+  storageRefresh: 'Check again',
   nativeForkUnknownTitle: 'Fork creation outcome is unconfirmed',
   nativeForkUnknownDescription:
     'The request may already have created a session. Check the session list first. Abandoning recovery only stops tracking this attempt; it does not delete or cancel a possible session, or create another one.',

@@ -140,6 +140,8 @@ Applies to DSH `0.2.3-alpha.4`. Tool-based features require the current mode to 
 
 ## Troubleshooting and feedback
 
+To reclaim disk space, choose **Plugin details → Local storage → Compact on next startup**, quit DSH instances sharing that storage, and reopen DSH. Compaction preserves activity details and approval records and shows the space reclaimed. [Restore the inline format](docs/storage-maintenance.md) before downgrading to a plugin that predates compression.
+
 When DSH can match an unconfirmed delivery to its original message, **View delivery status** appears under that message. Select it to see recovery details for the original session.
 
 If the adapter disappears after a DSH upgrade, ask the native DSH Creator to check the installation with `dsh-upgrade-plugin`. Creator checks both bundle and plugin status. If a row is inactive, include the DSH startup log so Creator can tell whether the user disabled it or the host rejected its version. Install the adapter version that matches the running DSH host.

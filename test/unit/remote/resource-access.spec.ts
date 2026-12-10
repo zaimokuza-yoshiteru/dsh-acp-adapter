@@ -50,6 +50,8 @@ const actions: readonly RemoteAccessAction[] = [
   'subagents/selectModelByUser',
   'dshAcp/health',
   'dshAcp/accountUsage',
+  'dshAcp/storageUsage',
+  'dshAcp/scheduleStorageCompaction',
   'dshAcp/recentApprovalReviews',
   'dshAcp/handoff',
   'dshAcp/projectedSubagentIds',
@@ -72,6 +74,7 @@ const member: AcpTeamMemberView = {
 async function fixture(
   options: {
     reviewer?: Pick<AcpRemoteServiceDeps, 'registry' | 'subprocess'>
+    storage?: AcpRemoteServiceDeps['storage']
     ownedSessionReadGate?: AcpRemoteServiceDeps['ownedSessionReadGate']
     recentApprovalReviews?: AcpRemoteServiceDeps['recentApprovalReviews']
     agentSessionControl?: AcpRemoteServiceDeps['agentSessionControl']
@@ -124,6 +127,7 @@ async function fixture(
     },
   ])
   new AcpRemoteService(ctx, {
+    ...(options.storage && { storage: options.storage }),
     createdSessions: () => [{ sessionId: 'member', agent: 'codex', model: 'target' }],
     registry: { agents: () => new Map(), probeCacheFor: () => undefined },
     ...options.reviewer,
@@ -304,6 +308,24 @@ describe('ACP resources through the published Gateway and Peer', () => {
     h.hold([], true)
     await expect(h.call(h.restricted, 'accountUsage', args)).rejects.toMatchObject({ code: 'dsh-acp/user-rejected' })
     await expect(h.call(h.owner, 'accountUsage', args)).resolves.toMatchObject({ status: 'unsupported' })
+  })
+
+  it('requires global settings management before observing or scheduling storage maintenance', async () => {
+    const view = { bytes: 4096, reclaimedBytes: 0, state: 'idle' as const }
+    const storage = { status: vi.fn(() => view), schedule: vi.fn(() => ({ ...view, state: 'scheduled' as const })) }
+    const h = await fixture({ storage })
+    h.hold([], true)
+    for (const [method, args] of [
+      ['storageUsage', {}],
+      ['scheduleStorageCompaction', { enabled: true }],
+    ] as const)
+      await expect(h.call(h.restricted, method, args)).rejects.toMatchObject({ code: 'dsh-acp/user-rejected' })
+    expect(storage.status).not.toHaveBeenCalled()
+    expect(storage.schedule).not.toHaveBeenCalled()
+    await expect(h.call(h.owner, 'storageUsage')).resolves.toEqual(view)
+    await expect(h.call(h.owner, 'scheduleStorageCompaction', { enabled: true })).resolves.toMatchObject({
+      state: 'scheduled',
+    })
   })
 
   it('shares cached status while keeping launch settings and active checks with settings managers', async () => {

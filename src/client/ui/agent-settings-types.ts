@@ -4,6 +4,7 @@ import type { AgentDraft } from '../data/logic.ts'
 import type { AcpLocaleKey } from './locales.ts'
 import type { AcpPanelSnapshot } from '../data/stores/panel-store.ts'
 import { type AcpAccountUsageView } from '../../contract/account-usage.ts'
+import type { AcpStorageView } from '../../contract/remote.ts'
 import type { ApprovalReviewSelection, ReviewHighRiskAction } from '../../contract/approval-review.ts'
 
 /** The section's translate seat (slot renderer binds it from the entry's `locale` declaration). */
@@ -15,6 +16,8 @@ export type UsePanelStore = <S>(selector: (snapshot: AcpPanelSnapshot) => S, equ
 /** The controller wire handed to the section (bound in apply; plain callbacks). */
 export interface AcpSectionWire {
   formatLocale?(): string
+  storageUsage(): Promise<AcpStorageView>
+  scheduleStorageCompaction(enabled: boolean): Promise<AcpStorageView>
   accountUsage(id: string, refresh: boolean): Promise<AcpAccountUsageView>
   /** Passing true probes the configured Agents. The default reads their saved health. */
   refreshHealth(recheck?: boolean): void

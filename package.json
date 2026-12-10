@@ -562,7 +562,8 @@
     "docs/native-reuse.md",
     "docs/native-reuse.en.md",
     "docs/plugin-detail.md",
-    "docs/plugin-detail.en.md"
+    "docs/plugin-detail.en.md",
+    "docs/storage-maintenance.md"
   ],
   "packageManager": "pnpm@10.7.0"
 }
