@@ -2113,7 +2113,8 @@ describe.skipIf(process.env.DSH_E2E_LIVE_LONG_TASK !== '1')('opt-in live ACP lon
                 runtimeReaderId = child.id
                 memberSessionIds.add(String(child.id))
                 teamMemberFacts.push({ id: String(child.id), name: member.name, role: member.role })
-                expect(member).toMatchObject({ name: 'runtime-reader', root: lead, role: 'teammate' })
+                expect(member.root).toBe(lead)
+                expect(member).toMatchObject({ name: 'runtime-reader', role: 'teammate' })
                 expect(child.session.header).toMatchObject({ origin: 'subagent', parentSession: lead.id })
                 expect(child.options).toMatchObject({ provider: profile.provider, model: profile.model })
                 expect(child.session.header.cwd).toBe(lead.session.header.cwd)

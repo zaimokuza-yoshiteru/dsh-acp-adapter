@@ -4,7 +4,12 @@ import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { copyDevinLiveCredentials, devinCredentialsPath } from '../../scripts/devin-live-auth.ts'
+import {
+  copyDevinLiveCredentials,
+  devinCredentialsPath,
+  devinLiveEnvironment,
+  writeDevinLiveCredentials,
+} from '../../scripts/devin-live-auth.ts'
 
 import type { DevinManualApprovalContext } from './live-devin-team-approval.ts'
 
@@ -32,26 +37,22 @@ export async function prepareLiveDevinEnvironment<T extends Readonly<Record<stri
   source = { platform: process.platform, home: homedir(), environment: process.env },
 ) {
   if (authMode !== undefined && authMode !== 'existing') throw new Error('LIVE_AUTH_MODE_INVALID')
-  if (authMode !== 'existing' && !forwarded.WINDSURF_API_KEY) throw new Error('LIVE_CONFIG_TOKEN_REQUIRED')
   const root = await mkdtemp(join(tmpdir(), 'dsh-live-devin-auth-'))
   const dispose = () => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   try {
+    const paths = devinLiveEnvironment(root)
+    const { WINDSURF_API_KEY: token, ...envOverrides } = forwarded
     if (authMode === 'existing')
       await copyDevinLiveCredentials(devinCredentialsPath(source.platform, source.home, source.environment), root)
+    else await writeDevinLiveCredentials(devinCredentialsPath(source.platform, paths.HOME, paths), token)
     const tempDirectory = join(root, 'tmp')
     await mkdir(tempDirectory, { mode: 0o700 })
     const env = {
-      ...forwarded,
+      ...envOverrides,
+      ...paths,
       TMPDIR: tempDirectory,
       TMP: tempDirectory,
       TEMP: tempDirectory,
-      HOME: join(root, 'native-home'),
-      USERPROFILE: join(root, 'native-home'),
-      APPDATA: join(root, 'native-data'),
-      LOCALAPPDATA: join(root, 'native-cache'),
-      XDG_CONFIG_HOME: join(root, 'native-config'),
-      XDG_DATA_HOME: join(root, 'native-data'),
-      XDG_CACHE_HOME: join(root, 'native-cache'),
     }
     const configRoot = source.platform === 'win32' ? env.APPDATA : env.XDG_CONFIG_HOME
     const assertIsolatedSessionMcp = (cwd: string) => assertDevinSessionMcpIsolation(cwd, configRoot)

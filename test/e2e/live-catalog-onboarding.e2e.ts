@@ -89,14 +89,16 @@ for (const { agent, id, label, model: presetModel } of cases) {
           }
           return next()
         })
-        await page.reload()
-        await connectFreshWorkspace(page, host.workspaceCwd)
         const preselect = agent === 'codebuddy' && process.env.DSH_E2E_LIVE_CODEBUDDY_PRESELECT === '1'
         if (preselect) {
           await host.ctx.settings.update('dsh-acp-adapter', { legacyAcpPreset: true })
           await expect
             .poll(async () => (await host.ctx.agentPresets.list()).map(({ id }) => id))
             .toContain('acp-adapter')
+        }
+        await page.reload()
+        await connectFreshWorkspace(page, host.workspaceCwd)
+        if (preselect) {
           await page.getByRole('button', { name: 'Standard mode', exact: true }).click()
           await page.getByRole('menuitem', { name: /^ACP\b/ }).click()
           const selector = page.locator('[data-acp-agent-menu-trigger]').first()
