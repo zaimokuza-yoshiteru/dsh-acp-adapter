@@ -284,7 +284,7 @@ describe('host instruction delivery through the native loop and ACP subprocess',
         const error =
           stage === 'queued'
             ? { message: expect.stringContaining('working-directory: directory does not exist') }
-            : { code: 'ACP_STEERING_FAILED' }
+            : { code: 'ACP_SESSION_CWD_UNAVAILABLE', message: expect.stringContaining(project.path) }
         expect(
           events.filter((event) => event.sessionId === id && event.type === 'turn/end').at(-1)?.data,
         ).toMatchObject({

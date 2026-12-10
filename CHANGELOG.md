@@ -7,9 +7,11 @@ Find installation commands, release dates, and package checksums on [GitHub Rele
 ## 开发中 / Unreleased
 
 - 在当前会话的 **Agent 设置 → Agent 命令** 中搜索已连接 Agent 公布的命令，查看说明和参数提示。目录随连接更新。
-- ACP 计划展示已能按 ID 处理清单、Markdown、删除和历史重开。标准多计划握手仍默认关闭。已启用的诊断可记录 MCP 目录字节数、人工答复与本地发起的独立审查尝试。
+- 常规 DSH 聊天会在当前启动配置已探测到 Codex ACP 且能保存、展示计划时启用标准多计划协商。即使这一轮只有计划，也能分别展开每份清单或 Markdown 正文，重开会话后继续查看。其他 Agent、目录探测与独立审查连接沿用原有握手。
+- 已启用的诊断可记录 MCP 目录字节数、人工答复与本地发起的独立审查尝试。
 - Search the connected Agent’s advertised commands, descriptions and argument hints under **Agent settings → Agent commands**. The directory follows the current connection.
-- The plan renderer handles checklists, Markdown, removal and history replay by plan ID. Standard multi-plan negotiation remains off by default. Opt-in diagnostics can measure MCP catalog bytes, human answers and local attempts to request an independent review.
+- Standard DSH chats negotiate multiple plans when discovery identifies Codex ACP for the current launch configuration and the chat can store and display plans. Each checklist or Markdown plan can be opened separately, including after reopening a chat or when the Agent replies with plans alone. Other agents, catalog discovery and independent review connections retain their existing handshake.
+- Opt-in diagnostics can measure MCP catalog bytes, human answers and local attempts to request an independent review.
 
 ## 0.2.3-alpha.4.4
 

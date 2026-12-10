@@ -231,6 +231,9 @@ if (existsSync(bundlePath)) {
     fail('lib/client.js: 缺少 module/exports intro 初始化')
   }
   // The loader installs and releases these resources per document while the package is mounted.
+  if (/\\0dsh-css:(?:\/|[a-z]:[\\/]|\\\\)/i.test(js)) {
+    fail('lib/client.js: stylesheet module ID contains an absolute build path')
+  }
   const expectedStyles = new Set(
     globSync('src/client/**/*.module.css', { cwd: root }).map((path) => path.replaceAll('\\', '/')),
   )

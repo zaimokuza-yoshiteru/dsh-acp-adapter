@@ -66,6 +66,7 @@ export function turnActivities(host: TurnActivityHost) {
   let activityFallbackSeq = 0
   let activityWriteTail = Promise.resolve()
   const currentActivities = new Map<string, NormalizedActivity>()
+  const visiblePlanAnchors = new Map<string, string>()
   const externalDelegations: ExternalDelegationObservation[] = []
   const delegationNormalizer = new ExternalDelegationNormalizer(profileKind)
   const externalFactsByTool = new Map<string, Map<string, ExternalDelegationLiveFact>>()
@@ -203,9 +204,19 @@ export function turnActivities(host: TurnActivityHost) {
         const contentIndex = Math.max(0, reply.position - offset)
         activityWriteTail = activityWriteTail
           .then(async () => {
+            // Each frame replaces the whole plan. A failed, empty or removed replacement cannot
+            // certify the previous contents as this prompt's answer.
+            visiblePlanAnchors.delete(row.activityId)
             const saved = await storage.applyPlanActivity({ ...row, contentIndex })
             if (!saved) return
             if (saved.inserted) reply.breakContent()
+            const { display, promptAnchorMessageId } = saved.activity
+            if (
+              notification.sessionId === runtime.acpSessionId &&
+              promptAnchorMessageId === anchor &&
+              (display?.planMarkdown?.trim() || display?.plan?.some((item) => item.content.trim()))
+            )
+              visiblePlanAnchors.set(row.activityId, anchor)
             session?.publishPlan?.(
               saved.activity.display?.plan?.map(({ content, status }) => ({ content, status })) ?? [],
               {
@@ -398,6 +409,7 @@ export function turnActivities(host: TurnActivityHost) {
     settleRunningActivities,
     externalDelegations,
     current: () => currentActivities.values(),
+    hasVisiblePlan: (anchor: string) => [...visiblePlanAnchors.values()].includes(anchor),
     ownerOf: (id: string) => activityOwners.get(id)?.anchor,
     toolStart: (id: string) => toolStartObservations.get(id),
     written: () => activityWriteTail,

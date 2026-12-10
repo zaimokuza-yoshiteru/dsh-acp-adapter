@@ -180,7 +180,10 @@ it('retains admitted input on the Host when the local directory moves before ste
     const admitted = f.events.filter((event) => event.type === 'user/message').at(-1)
     expect(admitted?.data).toMatchObject({ content: [{ type: 'text', text: 'steering 2' }] })
     renameSync(cwd, join(root, 'relocated'))
-    await expect(consume(continuation)).rejects.toMatchObject({ code: 'ACP_STEERING_FAILED' })
+    await expect(consume(continuation)).rejects.toMatchObject({
+      code: 'ACP_SESSION_CWD_UNAVAILABLE',
+      message: expect.stringContaining(cwd),
+    })
     expect(f.events.filter((event) => event.type === 'user/message').at(-1)).toEqual(admitted)
     expect(f.injected).toEqual([])
     expect(f.sent).toHaveLength(2)

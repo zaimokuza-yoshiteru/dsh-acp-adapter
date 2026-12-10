@@ -137,8 +137,10 @@ export class ProfileStreamDispatch {
         resumed = compatible && (await owner.stream.resume?.(options)) === true
       } catch (error) {
         const localFailure = error instanceof SteeringFailure && !error.remoteRequestSent
-        const remoteRequestSent = !localFailure
-        if (remoteRequestSent) {
+        if (localFailure && error.cause instanceof LlmError && error.cause.code === 'ACP_SESSION_CWD_UNAVAILABLE') {
+          throw error.cause
+        }
+        if (!localFailure) {
           await this.recovery.unconfirmedSteering(key, options.provider)
           await retire(owner).catch(() => undefined)
         }

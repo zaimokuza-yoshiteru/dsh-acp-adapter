@@ -101,7 +101,7 @@ import { prepareAgentLaunch } from './agent-launch.ts'
 import { openCodeProjectToolSelection } from './local-profile-file-tools.ts'
 import { isAgyPreToolUseCandidate } from '../../runtime/process/agy-pre-tool-use.ts'
 import { agyPreToolPolicy } from './agy-pre-tool-policy.ts'
-import { effectiveRuntimeOf, retiredAgentReason } from '../../contract/agent-config.ts'
+import { acpProbeConfigKey, effectiveRuntimeOf, retiredAgentReason } from '../../contract/agent-config.ts'
 import {
   sameSwitchableAgent,
   sessionCompatibilityOptions,
@@ -3165,8 +3165,10 @@ export class AcpProfileAdapter extends LlmAdapter {
             throw new SteeringFailure(error, false)
           }
           let restoreProjection: (() => void) | undefined
+          let missingDirectory: LlmError | undefined
           const applyProjectionAtDispatch = (): void => {
-            self.assertLocalWorkingDirectory(runtimeCwd, true)
+            missingDirectory = self.unavailableLocalWorkingDirectory(runtimeCwd)
+            if (missingDirectory) throw missingDirectory
             verifyDispatchModel?.()
             if (managedDispatch) {
               assertManagedModelImageInput(
@@ -3245,7 +3247,7 @@ export class AcpProfileAdapter extends LlmAdapter {
               hostInstructionOutcome = 'failed'
               updateDeliveredHostInstructions()
             }
-            throw new SteeringFailure(error, remoteRequestSent)
+            throw new SteeringFailure(missingDirectory ?? error, remoteRequestSent)
           }
           if (result === 'injected' && restoreProjection === undefined) {
             hostInstructionOutcome = 'failed'
@@ -3674,6 +3676,16 @@ export class AcpProfileAdapter extends LlmAdapter {
               }
             })
             const hasFailedTool = failedTools.length > 0
+            const hasDeliveredPlan =
+              response.stopReason === 'end_turn' &&
+              !hasIm &&
+              session?.publishPlan !== undefined &&
+              session.header?.origin !== 'subagent' &&
+              !hasFailedTool &&
+              !delegationBlock &&
+              !promptSignal.aborted &&
+              options.signal?.aborted !== true &&
+              activities.hasVisiblePlan(currentAnchor)
             const hasMissingDevinFollowUp =
               visibleContentEmitted &&
               response.stopReason === 'end_turn' &&
@@ -3696,7 +3708,8 @@ export class AcpProfileAdapter extends LlmAdapter {
               !interruptedForInput &&
               !hasCompletedReport &&
               !hasConcludedTurnTool &&
-              !hasSuccessfulToolResult
+              !hasSuccessfulToolResult &&
+              !hasDeliveredPlan
                 ? {
                     kind: 'error' as const,
                     failure: {
@@ -4202,20 +4215,24 @@ export class AcpProfileAdapter extends LlmAdapter {
     }
   }
 
-  /** A live subprocess may retain an OS handle to a directory which has moved away from the saved path. */
   private assertLocalWorkingDirectory(cwd: string, atDispatch = false): void {
-    if (this.executionHost() !== 'local') return
+    const unavailable = this.unavailableLocalWorkingDirectory(cwd)
+    if (unavailable) throw atDispatch ? new AcpPromptNotDispatchedError(false, 'working-location') : unavailable
+  }
+
+  /** A live subprocess may retain an OS handle to a directory which has moved away from the saved path. */
+  private unavailableLocalWorkingDirectory(cwd: string): LlmError | undefined {
+    if (this.executionHost() !== 'local') return undefined
     try {
-      if (fs.statSync(cwd).isDirectory()) return
+      if (fs.statSync(cwd).isDirectory()) return undefined
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code
-      if (code !== 'ENOENT' && code !== 'ENOTDIR') return
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') return undefined
     }
-    if (atDispatch) throw new AcpPromptNotDispatchedError(false, 'working-location')
     const message = hostLocale(this.hostRoot)?.startsWith('zh')
       ? `原工作目录已不存在。请将其恢复到 ${cwd} 后继续此会话。`
       : `The original working directory is unavailable. Restore it at ${cwd} to continue this conversation.`
-    throw LlmError.fromFailure({ message, code: 'ACP_SESSION_CWD_UNAVAILABLE' })
+    return LlmError.fromFailure({ message, code: 'ACP_SESSION_CWD_UNAVAILABLE' })
   }
 
   private executionHost(): 'local' | 'unidentified' {
@@ -5094,6 +5111,18 @@ export class AcpProfileAdapter extends LlmAdapter {
     if (!this.subprocess.ok) throw LlmError.fromFailure({ message: this.subprocess.message, code: 'ACP_SPAWN_FAILURE' })
     const processSeam = this.subprocess.seam
     const runtime = effectiveRuntimeOf(this.profileId, profile)
+    const provider = `acp-${this.profileId}`
+    const session = this.sessionOf(sessionId)
+    // Discovery identifies the configured peer before a conversation advertises plan-only delivery.
+    const probe = runtime === 'codex' ? this.probeSnapshot(provider) : undefined
+    const enablePlanUpdates =
+      probe?.result.kind === 'ok' &&
+      probe.result.agentInfo?.name === '@agentclientprotocol/codex-acp' &&
+      probe.key === acpProbeConfigKey(profile) &&
+      this.sidecar?.applyPlanActivity !== undefined &&
+      session?.publishPlan !== undefined &&
+      session.firstTurnAcpRoute?.(provider) === true &&
+      !this.hostRoot?.get('im', false)?.sessions.get(sessionId)
     // ACP client-capability operations are external side effects too.  Keep
     // their bounded, secret-free summaries in the existing sidecar so the
     // audit view can distinguish "handler was never entered" from a handler
@@ -5121,6 +5150,7 @@ export class AcpProfileAdapter extends LlmAdapter {
     return {
       profileId: this.profileId,
       diagnosticDshSessionId: sessionId,
+      ...(enablePlanUpdates && { enablePlanUpdates: true }),
       ...(diagnosticTrace === undefined ? {} : { diagnosticTrace }),
       onHostSettlementChanged: () => this.controlsChanged?.(sessionId),
       onPeerDisconnected: () => {
