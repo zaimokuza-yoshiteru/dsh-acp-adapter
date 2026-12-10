@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it } from 'vitest'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import { registerActivityCodec } from '../../../src/persistence/activity-detail-codec.ts'
 import { createAcpSidecar, ACP_SIDECAR_DB_FILENAME } from '../../../src/persistence/sidecar.ts'
 import { createPermissionAskedAudit } from '../../../src/domain/policy/events.ts'
 
@@ -21,6 +22,16 @@ const FIXTURE = fileURLToPath(new URL('../../fixtures/sidecar-crash-child.mjs', 
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+function expectDatabaseIntegrity(root: string): void {
+  const db = new DatabaseSync(path.join(root, ACP_SIDECAR_DB_FILENAME))
+  try {
+    registerActivityCodec(db)
+    expect(db.prepare('PRAGMA quick_check').all()).toEqual([{ quick_check: 'ok' }])
+  } finally {
+    db.close()
+  }
 }
 
 describe('崩溃恢复（kill -9 + WAL）', () => {
@@ -59,9 +70,7 @@ describe('崩溃恢复（kill -9 + WAL）', () => {
 
       // 重开库：崩溃恢复路径
       const store = createAcpSidecar({ root })
-      const checked = new DatabaseSync(path.join(root, ACP_SIDECAR_DB_FILENAME))
-      expect(checked.prepare('PRAGMA quick_check').get()).toEqual({ quick_check: 'ok' })
-      checked.close()
+      expectDatabaseIntegrity(root)
 
       const entries = await store.list(SessionId('sess-crash'))
       const permissions = entries.filter((entry) => entry.kind === 'permission')
@@ -120,9 +129,7 @@ describe('崩溃恢复（kill -9 + WAL）', () => {
       const entries = await reopened.list(SessionId('sess-1'))
       expect(entries).toHaveLength(1)
       expect(entries[0]?.data).toMatchObject({ requestId: 'req-wal' })
-      const checked = new DatabaseSync(path.join(root, ACP_SIDECAR_DB_FILENAME))
-      expect(checked.prepare('PRAGMA quick_check').get()).toEqual({ quick_check: 'ok' })
-      checked.close()
+      expectDatabaseIntegrity(root)
       await reopened.dispose()
       await store.dispose() // 旧连接仍可正常关闭（WAL 已被接管/checkpoint）
     } finally {

@@ -8,6 +8,7 @@ import type { AcpAgentConfig } from '../domain/session/agent-config.ts'
 import type { AcpSessionContinuityState } from '../runtime/session/continuity.ts'
 import type { SubprocessSeamResolution } from '../runtime/process/subprocess.ts'
 import type {
+  AcpStorageView,
   AcpApprovalChildView,
   AcpTeamMemberView,
   AcpTeamInteractionView,
@@ -65,6 +66,10 @@ export interface AcpAgentSessionControlLike {
 }
 
 export interface AcpRemoteServiceDeps {
+  storage?: {
+    status(): AcpStorageView
+    schedule(enabled: boolean): AcpStorageView
+  }
   /** Returns only allowlisted review facts from the current session’s durable ledger. */
   recentApprovalReviews?: (sessionId: string, beforeSeq?: number) => Promise<AcpReviewHistoryPage>
   createdSessions?: (source: string) => readonly AcpCreatedAgentSession[]
@@ -201,6 +206,12 @@ export interface AcpRemoteServiceDeps {
   /** Host-owned ACP activity journal. All reads are bounded and session-scoped;
    * raw sidecar handles never cross the Remote boundary. */
   activityTimeline?: {
+    readonly snapshotPage: (
+      sessionId: string,
+      throughRevision: number,
+      afterActivityId: string | undefined,
+      limit: number,
+    ) => Promise<readonly AcpActivityView[]>
     readonly snapshot: (
       sessionId: string,
       limit: number,

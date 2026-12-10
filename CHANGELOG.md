@@ -4,6 +4,20 @@
 
 Find installation commands, release dates, and package checksums on [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases).
 
+## 0.2.3-alpha.4.4
+
+### 中文
+
+- 打开长会话时先显示每项 ACP 工具活动的最新状态，展开后可查看完整详情。同一活动连续收到相同更新时只保存一次，后续变化仍保留为独立修订。
+- 新建的 ACP 插件库自动无损压缩能节省空间的大详情。已有库可在 **插件详情 → ACP 插件存储 → 下次启动时整理** 安排整理并查看释放的空间。整理保留工具历史和审批记录，DSH 原生会话继续由宿主管理。
+- 降级到 `0.2.3-alpha.4.3` 时，未转换的旧库可以直接使用。新建库或已转换的旧库需要先退出共享该库的 DSH 实例，用当前插件运行 `restore-inline`，即使库里只有小详情。[还原步骤](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/v0.2.3-alpha.4.4/docs/storage-maintenance.md)
+
+### English
+
+- Long sessions open with the latest state of each ACP tool activity. Expand an activity to read its full details. Consecutive identical updates to an activity are stored once, and later changes retain their own revisions.
+- New ACP plugin databases losslessly compress large details when doing so saves space. For an existing database, open **Plugin details → ACP plugin storage → Compact on next startup** to schedule compaction and check the space reclaimed afterward. Compaction preserves tool history and approvals. DSH continues to manage native conversations.
+- When downgrading to `0.2.3-alpha.4.3`, existing databases that still use the inline format can be used directly. For a new or converted database, quit all DSH instances using it and run `restore-inline` with the current plugin first, even if the database contains only small details. [Restore instructions](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/v0.2.3-alpha.4.4/docs/storage-maintenance.md)
+
 ## 0.2.3-alpha.4.3
 
 ### 中文

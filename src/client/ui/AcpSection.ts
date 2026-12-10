@@ -16,6 +16,7 @@ import { catalogEntries, type AcpCatalogEntry } from '../data/catalog.ts'
 import type { AcpAgentConfig, AgentDraft } from '../data/logic.ts'
 import css from './AcpSection.module.css'
 import { ApprovalReviewPreference } from './ApprovalReviewPreference.ts'
+import { StoragePreferenceSection } from './StoragePreferenceSection.ts'
 import type {} from '@deepseek-ai/dsh-client-ui-directory-picker-browse/client'
 import type {} from '@deepseek-ai/dsh-client-ui-directory-picker-native/client'
 import { AgentCard } from './AgentCard.ts'
@@ -53,6 +54,8 @@ export function AcpSection(props: AcpSectionProps): ReactNode {
   const available = props.useProjectDirectoryFlow?.((value) => value)
   const mayBrowse = props.useRemoteAccess?.('directoryPicker/list')
   const mayPick = props.useRemoteAccess?.('directoryPicker/pick')
+  const mayReadStorage = props.useRemoteAccess?.('dshAcp/storageUsage')
+  const maySchedule = props.useRemoteAccess?.('dshAcp/scheduleStorageCompaction')
   const kind = (globalThis as { __DSH_DIRECTORY_PICKER_BACKEND__?: { kind?: string } }).__DSH_DIRECTORY_PICKER_BACKEND__
     ?.kind
   const factory =
@@ -64,15 +67,26 @@ export function AcpSection(props: AcpSectionProps): ReactNode {
   const picker: DirectoryPicker | undefined =
     available && factory && props.renderFactorySlot ? { render: props.renderFactorySlot, factory } : undefined
   if (t === undefined || useStore === undefined || panel === undefined) return null
-  return h(Loaded, { t, useStore, panel, picker })
+  return h(Loaded, {
+    t,
+    useStore,
+    panel,
+    picker,
+    mayReadStorage: mayReadStorage === true,
+    maySchedule: maySchedule === true,
+  })
 }
 
 function Loaded({
+  mayReadStorage,
+  maySchedule,
   picker,
   t,
   useStore,
   panel,
 }: {
+  mayReadStorage: boolean
+  maySchedule: boolean
   t: AcpTranslate
   useStore: UsePanelStore
   panel: AcpSectionWire
@@ -460,6 +474,7 @@ function Loaded({
     ),
   )
   children.push(h(ApprovalReviewPreference, { key: 'ai-approval', t, snapshot, panel, readOnly }))
+  if (mayReadStorage && !readOnly) children.push(h(StoragePreferenceSection, { key: 'storage', panel, t, maySchedule }))
   children.push(
     h(
       'details',

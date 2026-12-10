@@ -33,6 +33,7 @@ function service() {
     activityAccess: (id) => id === 'session',
     activityTimeline: {
       snapshot: async () => [large],
+      snapshotPage: async () => [large],
       page,
       head: async () => 1,
       subscribe: (_id, _filter, notify) => {

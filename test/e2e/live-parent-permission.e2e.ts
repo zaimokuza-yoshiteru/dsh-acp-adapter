@@ -15,7 +15,7 @@ import { connectFreshWorkspace, writeComposerDraft } from '#host-support'
 import { launchAdapterWorld, root, type AdapterWorld } from './scaffold.ts'
 import { launchBrowser, newEnglishPage, type TestBrowser } from './browser.ts'
 import { required } from './required.ts'
-import { acpPermissionAudit } from './acp-permission-audit.ts'
+import { acpPermissionAudit, permissionActivityEvidence } from './acp-permission-audit.ts'
 
 const enabled = process.env.DSH_E2E_LIVE_PARENT_PERMISSION === '1'
 const adapterDirectory = process.env.DSH_E2E_ADAPTER_DIRECTORY ?? root
@@ -429,11 +429,7 @@ it.skipIf(!enabled)(
           readOnly: true,
         })
         try {
-          const activities = database
-            .prepare(
-              'SELECT activity_id, prompt_anchor_message_id, content_index, revision_seq, kind, presentation, status, raw_detail FROM activity_journal WHERE dsh_session_id = ? ORDER BY revision_seq',
-            )
-            .all(child.id)
+          const activities = permissionActivityEvidence(database, child.id)
           evidence.activities = activities
           evidence.dispatchStates = database
             .prepare('SELECT state, provider, model FROM dispatch_ledger WHERE dsh_session_id = ? ORDER BY created_at')

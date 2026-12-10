@@ -298,6 +298,13 @@ export interface AcpSidecar {
     limit?: number,
     filter?: AcpActivityFilter,
   ): Promise<readonly AcpActivityRecord[]>
+  /** Keyset page of the latest activity rows at a fixed session revision. */
+  activitySnapshotPage(
+    sessionId: SessionId,
+    throughRevision: number,
+    afterActivityId: string | undefined,
+    limit: number,
+  ): Promise<readonly AcpActivityRecord[]>
   /** Bounded activity revisions after a durable revision cursor. */
   activityPage(
     sessionId: SessionId,
@@ -505,6 +512,30 @@ interface QueuedAudit {
   readonly entry: StampedEntry
 }
 
+const sidecarBusyTimeoutMs = 5000
+
+function configureConnection(db: DatabaseSync): void {
+  // Concurrent PRAGMA journal_mode upgrades may return BUSY immediately without invoking SQLite's busy handler.
+  // This synchronous open has one wall-clock budget; ordinary statements use SQLite's own busy handler below.
+  db.exec('PRAGMA busy_timeout = 0')
+  const deadline = performance.now() + sidecarBusyTimeoutMs
+  const wait = new Int32Array(new SharedArrayBuffer(4))
+  for (;;) {
+    try {
+      db.exec('PRAGMA journal_mode = WAL')
+      break
+    } catch (error) {
+      const code =
+        error instanceof Error && 'errcode' in error && typeof error.errcode === 'number' ? error.errcode & 0xff : 0
+      const remaining = deadline - performance.now()
+      if ((code !== 5 && code !== 6) || remaining <= 0) throw error
+      Atomics.wait(wait, 0, 0, Math.min(10, remaining))
+    }
+  }
+  db.exec(`PRAGMA busy_timeout = ${sidecarBusyTimeoutMs}`)
+  db.exec('PRAGMA synchronous = NORMAL')
+}
+
 class SidecarStore implements AcpSidecar {
   private readonly audit = new AuditReader(
     (id) => {
@@ -579,9 +610,7 @@ class SidecarStore implements AcpSidecar {
     let db: DatabaseSync | undefined
     try {
       db = new DatabaseSync(this.dbPath)
-      db.exec('PRAGMA journal_mode = WAL')
-      db.exec('PRAGMA synchronous = NORMAL')
-      db.exec('PRAGMA busy_timeout = 5000')
+      configureConnection(db)
       const hasLegacyMemberSelections = migrateSidecarSchema(db, this.warn)
       this.stmtGetMemberModelSelection = hasLegacyMemberSelections
         ? db.prepare(
@@ -1661,6 +1690,15 @@ class SidecarStore implements AcpSidecar {
     filter?: AcpActivityFilter,
   ): Promise<readonly AcpActivityRecord[]> {
     return this.activity.activitySnapshot(sessionId, limit, filter)
+  }
+
+  activitySnapshotPage(
+    sessionId: SessionId,
+    throughRevision: number,
+    afterActivityId: string | undefined,
+    limit: number,
+  ): Promise<readonly AcpActivityRecord[]> {
+    return this.activity.activitySnapshotPage(sessionId, throughRevision, afterActivityId, limit)
   }
 
   activityPage(

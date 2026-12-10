@@ -1,13 +1,16 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
+import { isDeepStrictEqual } from 'node:util'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import { assertSafeSessionId, errorMessage, isPlainObject } from './sidecar-values.ts'
+import { assertSafeSessionId, errorMessage } from './sidecar-values.ts'
 import {
   activityPresentationSchema,
   boundedActivityPresentation,
   type AcpActivityPresentation,
 } from '../domain/policy/activity-presentation.ts'
+import { decodeActivityPreview, readActivityDisplay, redactActivityDetail } from './activity-preview.ts'
+import { activityDetailPackingEnabled, decodeActivityDetails, encodeActivityDetails } from './activity-detail-codec.ts'
 import { EXTERNAL_SUBAGENT_ACTIVITY_ANCHOR } from '../contract/external-subagent.ts'
-import { redactActivityValue, redactSecretText } from '../domain/observability/redaction.ts'
+import { redactSecretText } from '../domain/observability/redaction.ts'
 
 /** Activity presentation/detail bounds keep the journal safe to render and page. */
 const ACP_ACTIVITY_PRESENTATION_MAX = 2_048 as const
@@ -55,6 +58,8 @@ export type AcpActivitySubscriber = (activity: AcpActivityRecord) => void
 
 interface ActivityRow {
   readonly display_detail?: unknown
+  readonly detail_frame?: unknown
+  readonly detail_preview?: unknown
   readonly content_index?: unknown
   readonly dsh_session_id?: unknown
   readonly activity_id?: unknown
@@ -70,11 +75,30 @@ interface ActivityRow {
   readonly raw_detail_ref?: unknown
 }
 
+// Seek to the next distinct id in the existing (session, id, revision DESC) index.
+// GROUP BY / DISTINCT would visit all revisions before returning the opening frame.
+const SNAPSHOT_IDS_SQL = `WITH RECURSIVE ids(id) AS (
+  SELECT MIN(activity_id) FROM activity_journal
+  WHERE dsh_session_id = :session AND activity_id > :afterId AND revision_seq <= :head
+  UNION ALL
+  SELECT (SELECT MIN(activity_id) FROM activity_journal
+          WHERE dsh_session_id = :session AND activity_id > ids.id AND revision_seq <= :head)
+  FROM ids WHERE id IS NOT NULL
+  LIMIT :idLimit
+)`
+const SNAPSHOT_ROWS_SQL = `FROM ids CROSS JOIN activity_journal AS j
+  WHERE j.dsh_session_id = :session AND j.revision_seq = (
+    SELECT revision_seq FROM activity_journal
+    WHERE dsh_session_id = :session AND activity_id = ids.id AND revision_seq <= :head
+    ORDER BY revision_seq DESC LIMIT 1
+  )`
+
 /** Owns activity history, SQLite statements and delivery of committed revisions. */
 export class ActivityJournal {
   private stmtActivityGet: StatementSync | undefined
   private stmtActivityInsert: StatementSync | undefined
-  private stmtActivityList: StatementSync | undefined
+  private stmtSnapshotPage: StatementSync | undefined
+  private packDetails = false
   private stmtActivityPage: StatementSync | undefined
   private stmtActivityHead: StatementSync | undefined
   /** In-process listeners are only a delivery optimization; SQLite remains the
@@ -99,15 +123,22 @@ export class ActivityJournal {
   }
 
   prepare(db: DatabaseSync): void {
+    this.packDetails = activityDetailPackingEnabled(db)
     this.stmtActivityGet = db.prepare(
       'SELECT * FROM activity_journal WHERE dsh_session_id = ? AND activity_id = ? ORDER BY revision_seq DESC LIMIT 1',
     )
     this.stmtActivityInsert = db.prepare(
-      'INSERT INTO activity_journal (dsh_session_id, activity_id, owner_dsh_session_id, prompt_anchor_message_id, activity_seq, revision_seq, time, kind, status, presentation, raw_detail, raw_detail_ref, content_index, display_detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      `INSERT INTO activity_journal (dsh_session_id, activity_id, owner_dsh_session_id, prompt_anchor_message_id,
+       activity_seq, revision_seq, time, kind, status, presentation, raw_detail, raw_detail_ref, content_index,
+       ${this.packDetails ? 'display_detail_inline' : 'display_detail'}, detail_frame, detail_preview)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
-    this.stmtActivityList = db.prepare(
-      'SELECT * FROM (SELECT activity_journal.*, ROW_NUMBER() OVER (PARTITION BY activity_id ORDER BY revision_seq DESC) AS latest_row FROM activity_journal WHERE dsh_session_id = ?) WHERE latest_row = 1 ORDER BY activity_seq ASC LIMIT ?',
-    )
+    this.stmtSnapshotPage = db.prepare(`${SNAPSHOT_IDS_SQL}
+        SELECT j.dsh_session_id, j.activity_id, j.owner_dsh_session_id, j.prompt_anchor_message_id,
+               j.activity_seq, j.revision_seq, j.time, j.kind, j.status, j.presentation, j.content_index,
+               j.raw_detail, j.raw_detail_ref, j.display_detail, j.detail_preview,
+               CASE WHEN j.detail_preview IS NULL THEN j.detail_frame END AS detail_frame
+        ${SNAPSHOT_ROWS_SQL} ORDER BY ids.id`)
     this.stmtActivityPage = db.prepare(
       'SELECT * FROM activity_journal WHERE dsh_session_id = ? AND revision_seq > ? ORDER BY revision_seq ASC LIMIT ?',
     )
@@ -152,8 +183,12 @@ export class ActivityJournal {
     db.exec('BEGIN IMMEDIATE')
     try {
       const existing = this.stmtActivityGet?.get(record.dshSessionId, record.activityId) as ActivityRow | undefined
+      const displayDetail = display === undefined ? null : JSON.stringify(display)
+      let activitySeq: number
+      let contentIndex: number | undefined
       if (existing !== undefined) {
-        const current = rowToActivity(existing)
+        const oldDetail = decodeActivityDetails(existing)
+        const current = rowToActivity(existing, oldDetail)
         if (current === undefined) throw new Error(`ACP_ACTIVITY_CORRUPT: activity ${record.activityId} is malformed`)
         if (
           record.ownerDshSessionId !== current.ownerDshSessionId ||
@@ -163,53 +198,34 @@ export class ActivityJournal {
           throw new Error(`ACP_ACTIVITY_IMMUTABLE: activity ${record.activityId} owner, anchor, and kind cannot change`)
         if (record.kind !== 'plan' && isTerminalActivityStatus(current.status) && record.status === 'running')
           throw new Error(`ACP_ACTIVITY_STATE: terminal activity ${record.activityId} cannot return to running`)
-        const revisionSeq =
-          Number(
-            (this.stmtActivityHead?.get(record.dshSessionId) as { head?: number | bigint } | undefined)?.head ?? 0,
-          ) + 1
-        this.stmtActivityInsert?.run(
-          record.dshSessionId,
-          record.activityId,
-          current.ownerDshSessionId,
-          current.promptAnchorMessageId,
-          current.activitySeq,
-          revisionSeq,
-          record.time,
-          record.kind,
-          record.status,
-          presentation,
-          rawDetail ?? null,
-          rawDetailRef ?? null,
-          current.contentIndex ?? null,
-          display === undefined ? null : JSON.stringify(display),
-        )
-        db.exec('COMMIT')
-        const { display: _previousDisplay, ...previous } = current
-        const committed = {
-          ...previous,
-          ...(display === undefined ? {} : { display }),
-          revisionSeq,
-          time: record.time,
-          status: record.status,
-          presentation,
-          ...(rawDetail === undefined ? {} : { rawDetail }),
-          ...(rawDetailRef === undefined ? {} : { rawDetailRef }),
+        if (
+          current.status === record.status &&
+          current.presentation === presentation &&
+          current.rawDetailRef === rawDetailRef &&
+          equalDetail(oldDetail.raw_detail, rawDetail ?? null) &&
+          equalDetail(oldDetail.display_detail, displayDetail)
+        ) {
+          db.exec('COMMIT')
+          return current
         }
-        this.notifyActivitySubscribers(committed)
-        return committed
+        activitySeq = current.activitySeq
+        contentIndex = current.contentIndex
+      } else {
+        activitySeq =
+          Number(
+            (
+              db
+                .prepare('SELECT COALESCE(MAX(activity_seq), 0) AS head FROM activity_journal WHERE dsh_session_id = ?')
+                .get(record.dshSessionId) as { head: number | bigint }
+            ).head,
+          ) + 1
+        contentIndex = record.contentIndex
       }
-      const firstSeenHead = Number(
-        (
-          db
-            .prepare('SELECT COALESCE(MAX(activity_seq), 0) AS head FROM activity_journal WHERE dsh_session_id = ?')
-            .get(record.dshSessionId) as { head?: number | bigint } | undefined
-        )?.head ?? 0,
-      )
-      const revisionHead = Number(
-        (this.stmtActivityHead?.get(record.dshSessionId) as { head?: number | bigint } | undefined)?.head ?? 0,
-      )
-      const activitySeq = firstSeenHead + 1
-      const revisionSeq = revisionHead + 1
+      const revisionSeq =
+        Number((this.stmtActivityHead!.get(record.dshSessionId) as { head: number | bigint }).head) + 1
+      const detail = this.packDetails
+        ? encodeActivityDetails(rawDetail ?? null, displayDetail)
+        : { raw_detail: rawDetail ?? null, display_detail: displayDetail, detail_frame: null, detail_preview: null }
       this.stmtActivityInsert?.run(
         record.dshSessionId,
         record.activityId,
@@ -221,15 +237,17 @@ export class ActivityJournal {
         record.kind,
         record.status,
         presentation,
-        rawDetail ?? null,
+        detail.raw_detail,
         rawDetailRef ?? null,
-        record.contentIndex ?? null,
-        display === undefined ? null : JSON.stringify(display),
+        contentIndex ?? null,
+        detail.display_detail,
+        detail.detail_frame,
+        detail.detail_preview,
       )
       db.exec('COMMIT')
       const committed = {
         ...(display === undefined ? {} : { display }),
-        ...(record.contentIndex === undefined ? {} : { contentIndex: record.contentIndex }),
+        ...(contentIndex === undefined ? {} : { contentIndex }),
         dshSessionId: record.dshSessionId,
         ownerDshSessionId: record.ownerDshSessionId,
         promptAnchorMessageId: record.promptAnchorMessageId,
@@ -240,7 +258,7 @@ export class ActivityJournal {
         kind: record.kind,
         status: record.status,
         presentation,
-        ...(rawDetail === undefined ? {} : { rawDetail }),
+        ...(rawDetail === undefined ? {} : { rawDetail: redactActivityDetail(rawDetail) }),
         ...(rawDetailRef === undefined ? {} : { rawDetailRef }),
       }
       this.notifyActivitySubscribers(committed)
@@ -266,14 +284,42 @@ export class ActivityJournal {
     try {
       const db = this.openIfExists()
       if (db === undefined) return Promise.resolve([])
-      const rows =
-        filter === undefined || (filter.ownerDshSessionId === undefined && filter.promptAnchorMessageId === undefined)
-          ? ((this.stmtActivityList?.all(sessionId, Math.min(limit, 200)) ?? []) as unknown as ActivityRow[])
-          : this.activitySnapshotRows(db, sessionId, Math.min(limit, 200), filter)
-      return Promise.resolve(rows.map(rowToActivity).filter((row): row is AcpActivityRecord => row !== undefined))
+      const rows = this.activitySnapshotRows(db, sessionId, Math.min(limit, 200), filter ?? {})
+      return Promise.resolve(
+        rows.map((row) => rowToActivity(row)).filter((row): row is AcpActivityRecord => row !== undefined),
+      )
     } catch (error) {
       return Promise.reject(error instanceof Error ? error : new Error(errorMessage(error)))
     }
+  }
+
+  /** Page current rows as of one fixed revision. The binary SQLite id order is
+   * only a paging cursor; consumers render all collected rows by activitySeq. */
+  async activitySnapshotPage(
+    sessionId: SessionId,
+    throughRevision: number,
+    afterActivityId: string | undefined,
+    limit: number,
+  ): Promise<readonly AcpActivityRecord[]> {
+    assertSafeSessionId(sessionId)
+    if (!Number.isSafeInteger(throughRevision) || throughRevision < 0)
+      throw new TypeError('dsh-acp activity snapshot head is invalid')
+    if (afterActivityId !== undefined && (typeof afterActivityId !== 'string' || afterActivityId.length > 256))
+      throw new TypeError('dsh-acp activity snapshot cursor is invalid')
+    if (!Number.isSafeInteger(limit) || limit < 1)
+      throw new TypeError('dsh-acp activity limit must be a positive integer')
+    if (this.openIfExists() === undefined) return []
+    const rows = this.stmtSnapshotPage!.all({
+      session: sessionId,
+      head: throughRevision,
+      afterId: afterActivityId ?? '',
+      idLimit: Math.min(limit, 200),
+    }) as unknown as ActivityRow[]
+    return rows.map((row) => {
+      const record = rowToActivity(row)
+      if (record === undefined) throw new Error('ACP_ACTIVITY_CORRUPT: invalid activity in snapshot')
+      return row.detail_preview == null ? record : { ...record, ...decodeActivityPreview(row.detail_preview) }
+    })
   }
 
   activityPage(
@@ -301,7 +347,9 @@ export class ActivityJournal {
             ? ((this.stmtActivityPage?.all(sessionId, afterSeq, Math.min(limit, 200)) ??
                 []) as unknown as ActivityRow[])
             : this.activityPageRows(db, sessionId, afterSeq, Math.min(limit, 200), filter)
-      return Promise.resolve(rows.map(rowToActivity).filter((row): row is AcpActivityRecord => row !== undefined))
+      return Promise.resolve(
+        rows.map((row) => rowToActivity(row)).filter((row): row is AcpActivityRecord => row !== undefined),
+      )
     } catch (error) {
       return Promise.reject(error instanceof Error ? error : new Error(errorMessage(error)))
     }
@@ -352,7 +400,7 @@ export class ActivityJournal {
       ) WHERE latest_row = 1 ORDER BY dsh_session_id ASC, activity_seq ASC`,
       )
       .all(EXTERNAL_SUBAGENT_ACTIVITY_ANCHOR) as unknown as ActivityRow[]
-    return rows.map(rowToActivity).filter((row): row is AcpActivityRecord => row !== undefined)
+    return rows.map((row) => rowToActivity(row)).filter((row): row is AcpActivityRecord => row !== undefined)
   }
 
   subscribeActivity(sessionId: SessionId, filter: AcpActivityFilter, subscriber: AcpActivitySubscriber): () => void {
@@ -394,12 +442,35 @@ export class ActivityJournal {
     limit: number,
     filter: AcpActivityFilter,
   ): ActivityRow[] {
-    const { where, params } = activityFilterSql(sessionId, filter)
+    validateActivityFilter(filter)
+    const filters = []
+    const params: Record<string, string | number> = {
+      session: sessionId,
+      afterId: '',
+      head: Number.MAX_SAFE_INTEGER,
+      idLimit: -1,
+      limit,
+    }
+    if (filter.ownerDshSessionId !== undefined) {
+      filters.push('AND j.owner_dsh_session_id = :owner')
+      params.owner = filter.ownerDshSessionId
+    }
+    if (filter.promptAnchorMessageId !== undefined) {
+      filters.push('AND j.prompt_anchor_message_id = :anchor')
+      params.anchor = filter.promptAnchorMessageId
+    }
+    // Sort only metadata, then fetch the bounded set of requested payloads.
     return db
       .prepare(
-        `SELECT * FROM (SELECT activity_journal.*, ROW_NUMBER() OVER (PARTITION BY activity_id ORDER BY revision_seq DESC) AS latest_row FROM activity_journal WHERE ${where}) WHERE latest_row = 1 ORDER BY activity_seq ASC LIMIT ?`,
+        `${SNAPSHOT_IDS_SQL}, chosen AS MATERIALIZED (
+      SELECT j.revision_seq, j.activity_seq ${SNAPSHOT_ROWS_SQL} ${filters.join(' ')}
+      ORDER BY j.activity_seq LIMIT :limit
+    )
+    SELECT j.* FROM chosen CROSS JOIN activity_journal AS j
+    WHERE j.dsh_session_id = :session AND j.revision_seq = chosen.revision_seq
+    ORDER BY chosen.activity_seq`,
       )
-      .all(...params, limit) as unknown as ActivityRow[]
+      .all(params) as unknown as ActivityRow[]
   }
 
   private activityPageRows(
@@ -500,48 +571,18 @@ function boundedActivityText(value: string | undefined, max: number): string | u
   return `${value.slice(0, max - 15)}… [truncated]`
 }
 
-/** Defense in depth for callers other than the built-in adapter. */
-function redactActivityDetail(value: string): string {
+/** Identical normalized bytes are the common case; JSON key order alone is not a tool mutation. */
+function equalDetail(stored: unknown, next: string | null): boolean {
+  if (stored === next) return true
+  if (typeof stored !== 'string' || next === null || !/^[[{]/.test(next)) return false
   try {
-    return JSON.stringify(redactActivityValue(JSON.parse(value)))
+    return isDeepStrictEqual(JSON.parse(stored), JSON.parse(next))
   } catch {
-    if (/^\s*[[{]/.test(value)) {
-      // In a clipped tool activity, the complete input can precede the unfinished output.
-      // Only project the independently parseable input and its tool identity.
-      if (value.endsWith('… [truncated]')) {
-        for (const key of [',"rawOutput":', ',"content":']) {
-          const end = value.indexOf(key)
-          if (end < 0) continue
-          try {
-            const prefix: unknown = JSON.parse(value.slice(0, end) + '}')
-            if (isPlainObject(prefix) && isPlainObject(prefix.rawInput)) {
-              const { toolKind, toolName, rawInput } = prefix
-              const safe = JSON.stringify(redactActivityValue({ toolKind, toolName, rawInput }))
-              return safe.slice(0, -1) + key + '… [truncated]'
-            }
-          } catch {
-            // This key was nested inside the incomplete value.
-          }
-        }
-        return '… [truncated]'
-      }
-      return '[activity detail unavailable]'
-    }
-    return redactSecretText(value)
+    return false
   }
 }
 
-/** Ignore unavailable/corrupt presentation data without interpreting truncated audit text as complete files. */
-function readActivityDisplay(value: unknown): { display?: AcpActivityPresentation } {
-  if (typeof value !== 'string') return {}
-  try {
-    return { display: boundedActivityPresentation(activityPresentationSchema.parse(JSON.parse(value))) }
-  } catch {
-    return { display: { unavailable: 'invalid' } }
-  }
-}
-
-function rowToActivity(row: ActivityRow): AcpActivityRecord | undefined {
+function rowToActivity(row: ActivityRow, detail = decodeActivityDetails(row)): AcpActivityRecord | undefined {
   if (
     typeof row.dsh_session_id !== 'string' ||
     typeof row.activity_id !== 'string' ||
@@ -561,11 +602,12 @@ function rowToActivity(row: ActivityRow): AcpActivityRecord | undefined {
     typeof row.presentation !== 'string'
   )
     return undefined
-  if (row.raw_detail !== null && row.raw_detail !== undefined && typeof row.raw_detail !== 'string') return undefined
+  if (detail.raw_detail !== null && detail.raw_detail !== undefined && typeof detail.raw_detail !== 'string')
+    return undefined
   if (row.raw_detail_ref !== null && row.raw_detail_ref !== undefined && typeof row.raw_detail_ref !== 'string')
     return undefined
   return {
-    ...readActivityDisplay(row.display_detail),
+    ...readActivityDisplay(detail.display_detail),
     dshSessionId: row.dsh_session_id,
     ownerDshSessionId: row.owner_dsh_session_id,
     promptAnchorMessageId: row.prompt_anchor_message_id,
@@ -579,9 +621,9 @@ function rowToActivity(row: ActivityRow): AcpActivityRecord | undefined {
     kind: row.kind,
     status: row.status,
     presentation: row.kind === 'review-decline' ? redactSecretText(row.presentation) : row.presentation,
-    ...(row.raw_detail === undefined || row.raw_detail === null
+    ...(detail.raw_detail === undefined || detail.raw_detail === null
       ? {}
-      : { rawDetail: redactActivityDetail(row.raw_detail) }),
+      : { rawDetail: redactActivityDetail(detail.raw_detail) }),
     ...(row.raw_detail_ref === undefined || row.raw_detail_ref === null ? {} : { rawDetailRef: row.raw_detail_ref }),
   }
 }

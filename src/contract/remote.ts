@@ -14,6 +14,8 @@
  */
 
 export type AcpAccountProvider = 'codex' | 'devin' | 'antigravity'
+
+export type { AcpStorageView } from './storage.ts'
 export type { AcpReviewHistoryEntry, AcpReviewHistoryResponse } from './review-history.ts'
 export type { AcpCreatedAgentSession } from './created-agent-session.ts'
 export type { AcpHandoffCommand, AcpHandoffTarget, AcpHandoffView } from './handoff.ts'
