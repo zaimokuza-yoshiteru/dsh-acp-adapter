@@ -64,7 +64,9 @@ Select the gauge beside the model picker for account details or the Agent’s of
 
 ## Choose a mode
 
-Select an ACP Agent from the model menu in Standard, Creator, PTC or Minimal mode. Choose **Creator** to build plugins through conversation. Use **Agent settings** for the Agent’s native permission or work mode and the composer’s permissions menu for DSH tools.
+Select an ACP Agent from the model menu in Standard, Creator, PTC or Minimal mode. Choose **Creator** to build plugins through conversation. In an ACP conversation, the composer’s Agent menu shows the permission or work modes that the Agent offers.
+
+With a native DSH model, choose a DSH tool preset from the composer’s permissions menu. In an ACP conversation, `/permission` points to the Agent menu. Authorized users can explicitly run `/permission <preset>` to change that conversation’s sandbox and approval policy for DSH tools. [Mode and permission scopes](docs/permission-policy.en.md#agent-modes-and-dsh-tool-permissions-in-a-conversation)
 
 In CodeBuddy and OpenCode, you can switch models within the same Agent and keep chatting. Switching Agents or moving between ACP and a native DSH model starts a new chat by default. To continue the task, choose **Hand off session**, review the summary and send it. You can also grant access to earlier messages.
 

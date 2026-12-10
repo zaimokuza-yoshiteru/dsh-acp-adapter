@@ -64,7 +64,9 @@ WorkBuddy Code CLI 使用表中的 CodeBuddy CLI 命令。[腾讯 ACP 文档](ht
 
 ## 选择模式
 
-在标准、创造、PTC 或极简模式的模型菜单中选择 ACP Agent。要通过对话创建插件，选择**创造模式**。在「Agent 设置」选择原生权限或工作模式，在输入框的权限菜单调整 DSH 工具权限。
+在标准、创造、PTC 或极简模式的模型菜单中选择 ACP Agent。要通过对话创建插件，选择**创造模式**。ACP 会话的输入框菜单显示 Agent 提供的权限模式或工作模式。
+
+使用 DSH 原生模型时，可在输入框的权限菜单选择 DSH 工具预设。在 ACP 会话中，输入 `/permission` 会提示使用 Agent 菜单。有权限的用户可显式执行 `/permission <preset>` 调整本会话的 DSH 工具沙箱和审批策略。[模式与权限范围](docs/permission-policy.md#会话中的-agent-模式与-dsh-工具权限)
 
 CodeBuddy 和 OpenCode 可以在原会话中切换各自的模型。切换 Agent 或改用 DSH 原生模型时，默认新开会话。要接着做原任务，选择「交接会话」，确认摘要后发送，也可授权新模型查阅交接前的对话记录。
 
