@@ -334,6 +334,7 @@ describe('握手（happy / minimal-caps / no-config-options）', () => {
       fileSystemHandlers: {
         readTextFile: async (params) => {
           handled.push('read')
+          expect(conn.diagnosticWaitStage(params.sessionId)).toBe(deferPromptRead ? 'tool' : 'reconnect')
           if (deferPromptRead) await promptReadGate.promise
           return { content: fs.readFileSync(params.path, 'utf8') }
         },
@@ -373,9 +374,12 @@ describe('握手（happy / minimal-caps / no-config-options）', () => {
     await waitFor(() => conn.stderrLines().includes('reply:112:ok'))
     await sleep(10)
     expect(promptResolved).toBe(false)
+    expect(conn.diagnosticWaitStage(session.sessionId)).toBe('tool')
+    expect(conn.diagnosticWaitStage('other-session')).toBeUndefined()
     promptReadGate.resolve()
     await prompting
     expect(promptResolved).toBe(true)
+    expect(conn.diagnosticWaitStage(session.sessionId)).toBeUndefined()
     await waitFor(() => conn.stderrLines().includes('reply:110:ok'))
     expect(conn.stderrLines()).toContain('reply:110:ok')
     expect(conn.stderrLines()).toContain('reply:111:ok')
@@ -499,6 +503,12 @@ describe('握手（happy / minimal-caps / no-config-options）', () => {
     const session = await conn.newSession()
     expect(session.modes?.currentModeId).toBe('accept-edits')
     expect(session.configOptions).toBeUndefined()
+  })
+
+  it.each([false, true])('negotiates identified plans only when enabled on this connection (%s)', async (enabled) => {
+    const { conn, logPath } = connectMock('happy', { conn: enabled ? { enablePlanUpdates: true } : {} })
+    await conn.initialize()
+    expect(fs.readFileSync(logPath, 'utf8')).toContain('initialize identifiedPlans=' + String(enabled))
   })
 
   it('standard ACP connections do not advertise the Claude private draft capability', async () => {
@@ -631,6 +641,7 @@ describe('prompt 流与 typed 方法', () => {
     expect(initialized.agentCapabilities?.sessionCapabilities?.resume).toEqual({})
     const session = await conn.newSession()
     await waitFor(() => updates.length >= 2)
+    expect(conn.diagnosticWaitStage(session.sessionId)).toBeUndefined()
     const before = updates.length
 
     const resumed = await conn.resumeSession(session.sessionId)
@@ -658,6 +669,7 @@ describe('prompt 流与 typed 方法', () => {
     const updates: AcpSessionNotification[] = []
     const promptPromise = conn.prompt(session.sessionId, PROMPT_BLOCKS, (n) => updates.push(n))
     await waitFor(() => updates.length >= 2)
+    expect(conn.diagnosticWaitStage(session.sessionId)).toBe('agent')
     await conn.cancel(session.sessionId)
     const resp = await promptPromise
     expect(resp.stopReason).toBe('cancelled')
@@ -678,6 +690,7 @@ describe('prompt 流与 typed 方法', () => {
     const { conn, logPath } = connectMock('permission-flow', {
       conn: {
         onPermissionRequest: (params) => {
+          expect(conn.diagnosticWaitStage(params.sessionId)).toBe('permission')
           const allow = params.options.find((o) => o.kind === 'allow_once')
           return { outcome: { outcome: 'selected', optionId: allow?.optionId ?? '' } }
         },

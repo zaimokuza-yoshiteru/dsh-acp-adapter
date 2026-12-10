@@ -3,6 +3,7 @@ import { realpath } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { addAbortSignal } from 'node:stream'
 import type { SessionConfigOption } from '@agentclientprotocol/sdk'
+import type { Usage } from '@agentclientprotocol/sdk/unstable'
 import {
   ApprovalReviewError,
   supportsLocalApprovalReview,
@@ -102,6 +103,7 @@ export class DevinReviewer implements ApprovalReviewBackend {
     locale,
     signal,
     beforeInference,
+    inference,
   }: ApprovalReviewRequest): Promise<ApprovalReviewDecision> {
     if (
       this.subprocess.localExecution !== true ||
@@ -118,8 +120,15 @@ export class DevinReviewer implements ApprovalReviewBackend {
       .update(JSON.stringify([profile.command, model, Object.entries(env).sort(([a], [b]) => a.localeCompare(b))]))
       .digest('hex')
     const deadline = reviewDeadline(signal, this.lifetime.signal, 15_000)
-    const work = this.run(profile.command, env, key, model, prompt, deadline.signal, () =>
-      deadline.beforeInference(beforeInference),
+    const work = this.run(
+      profile.command,
+      env,
+      key,
+      model,
+      prompt,
+      deadline.signal,
+      () => deadline.beforeInference(beforeInference),
+      inference,
     )
     this.active.add(work)
     try {
@@ -213,6 +222,7 @@ export class DevinReviewer implements ApprovalReviewBackend {
     prompt: string,
     deadline: AbortSignal,
     beforeInference: ApprovalReviewRequest['beforeInference'],
+    inference: ApprovalReviewRequest['inference'],
   ) {
     const idle = this.idle.get(key)
     if (idle) {
@@ -242,12 +252,13 @@ export class DevinReviewer implements ApprovalReviewBackend {
       const root = worker.workspace.root
       await assertEmptyReviewRegistry(root)
       const mcp = await this.readText(worker, session.sessionId, model, '/mcp', signal)
-      if (mcp.trim() !== 'No MCP servers are configured.') throw new ApprovalReviewError('unverified-reviewer')
+      if (mcp.text.trim() !== 'No MCP servers are configured.') throw new ApprovalReviewError('unverified-reviewer')
       await assertEmptyReviewRegistry(root)
       signal.throwIfAborted()
       await beforeInference?.()
       signal.throwIfAborted()
-      const decision = readReviewDecision(await this.readText(worker, session.sessionId, model, prompt, signal))
+      const result = await this.readText(worker, session.sessionId, model, prompt, signal, inference, mcp.usage)
+      const decision = readReviewDecision(result.text)
       await assertEmptyReviewRegistry(root)
       // Release each session before reusing the process. Discard a process that cannot prove session teardown.
       if (conn.agentCapabilities?.sessionCapabilities?.close) {
@@ -282,7 +293,9 @@ export class DevinReviewer implements ApprovalReviewBackend {
     model: string,
     prompt: string,
     signal: AbortSignal,
-  ): Promise<string> {
+    inference?: ApprovalReviewRequest['inference'],
+    preflight?: Usage | null,
+  ): Promise<{ text: string; usage: Usage | null | undefined }> {
     const { conn, violation } = worker
     let output = ''
     let bytes = 0
@@ -310,11 +323,24 @@ export class DevinReviewer implements ApprovalReviewBackend {
           violation.abort(new ApprovalReviewError('unverified-reviewer'))
         }
       },
-      { signal },
+      { signal, ...(inference && { onDispatched: inference.dispatched }) },
     )
+    // v1 peers differ on turn versus session totals. With one fresh session and
+    // a confirmed zero /mcp baseline, either interpretation names this exact prompt.
+    if (
+      inference &&
+      preflight?.totalTokens === 0 &&
+      preflight.inputTokens === 0 &&
+      preflight.outputTokens === 0 &&
+      result.usage
+    ) {
+      const { inputTokens, outputTokens, totalTokens } = result.usage
+      if ([inputTokens, outputTokens, totalTokens].every((n) => Number.isSafeInteger(n) && n >= 0))
+        inference.usage({ inputTokens, outputTokens, totalTokens })
+    }
     signal.throwIfAborted()
     if (result.stopReason !== 'end_turn') throw new ApprovalReviewError('invalid-response')
-    return output
+    return { text: output, usage: result.usage }
   }
 
   private async closeWorker(worker: Worker) {

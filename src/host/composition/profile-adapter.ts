@@ -1,6 +1,7 @@
 /** ACP profile as an ordinary DSH LLM provider route. */
 /// <reference types="node" />
 
+import { stagePlanReplay } from './identified-plans.ts'
 import { turnActivities } from './turn-activities.ts'
 import {
   ProfileStreamDispatch,
@@ -260,12 +261,14 @@ export interface AcpProfileRuntime {
     binding: AcpRuntimeBindingRef,
     signal?: AbortSignal,
     beforeRestore?: () => void,
+    onReplay?: (notification: AcpSessionNotification) => void,
   ): Promise<'resumed' | 'loaded'>
   commitLaunchRestore?(): void
   closeForReplacement?(): Promise<void>
   /** Retire a cancelled vendor process after its response and local settlement complete. */
   retireCancelledSession?(): Promise<void>
   readonly acpSessionId?: string | undefined
+  readonly nativeCommands?: AcpSessionRuntime['nativeCommands']
   readonly agentInfo?: acp.Implementation | null | undefined
   readonly approvalReviewConnection?: ApprovalReviewConnection | undefined
   readonly agentCapabilities?: acp.AgentCapabilities | undefined
@@ -284,6 +287,7 @@ export interface AcpProfileRuntime {
   readonly cancelledSessionRefreshPending?: boolean | undefined
   readonly cancelledSessionRefreshBindingId?: string | undefined
   readonly isBusy?: boolean
+  readonly diagnosticWaitStage?: AcpSessionRuntime['diagnosticWaitStage']
   hasPendingHostCalls?(): boolean
   toolControlOutcome?(toolCallId: string): AcpHostToolControlOutcome | undefined
   hasUncommittedHostFeedback?(): boolean
@@ -461,7 +465,7 @@ export class AcpProfileAdapter extends LlmAdapter {
     this.ledger = new DispatchLedger(ledgerStore)
     this.ownsContinuity = continuity === undefined && hostRoot === undefined
     this.continuity = continuity ?? (hostRoot === undefined ? new AcpHostContinuity() : ensureHostContinuity(hostRoot))
-    this.recovery = new ProfileRecovery(sidecar, this.continuity.executionOwners, controlsChanged)
+    this.recovery = new ProfileRecovery(sidecar, this.continuity.executionOwners, controlsChanged, this.sessionOf, log)
     this.settlementSink = profileBindingSettlement(sidecar, this.ledger, (id, parent, replacement) =>
       this.sessionControls.advanceBinding(id, parent, replacement),
     )
@@ -934,6 +938,20 @@ export class AcpProfileAdapter extends LlmAdapter {
     if (!feedback.possiblyDelivered) return acpDeclaredModelRoute(intent.target)
   }
 
+  /** The actual command list lives only on the transport that owns the committed binding. */
+  private nativeCommandView(sessionId: string): Pick<AgentSessionSnapshotView, 'nativeCommands'> {
+    const profile = this.readConfig()
+    const session = this.sessionOf(sessionId)
+    if (!profile || !session || this.closing) return {}
+    const owner = session.identity ?? session
+    const runtime = this.runtimes.get(`${sessionId}:${this.launchIdentity(profile)}`)
+    if (!runtime || this.runtimeOwners.get(runtime) !== owner || this.retiringRecoveryOwners.has(owner)) return {}
+    const binding = this.runtimeBindings.get(runtime)
+    if (!binding || runtime.acpSessionId !== binding.agentSessionId) return {}
+    const nativeCommands = runtime.nativeCommands
+    return nativeCommands === undefined ? {} : { nativeCommands }
+  }
+
   /** Never start a process when a composer subscribes. Only the selected Agent in an eligible blank conversation may borrow discovery choices. */
   firstTurnControls(sessionId: string): AgentSessionSnapshotView | undefined {
     const provider = `acp-${this.profileId}`
@@ -952,6 +970,7 @@ export class AcpProfileAdapter extends LlmAdapter {
     return withPreselection(
       {
         ...this.sessionControls.liveAgentSessionSnapshot(sessionId, source ?? {}),
+        ...this.nativeCommandView(sessionId),
         ...this.approvalReviewStatus(sessionId, runtime),
         preselection: true,
         preselectionRevision: session.facts.preselectionRevision ?? 0,
@@ -1020,7 +1039,11 @@ export class AcpProfileAdapter extends LlmAdapter {
         named,
       )
     }
-    return { ...view, ...this.approvalReviewStatus(sessionId, this.runtimeForSession(sessionId)) }
+    return {
+      ...view,
+      ...this.approvalReviewStatus(sessionId, this.runtimeForSession(sessionId)),
+      ...this.nativeCommandView(sessionId),
+    }
   }
 
   private approvalReviewStatus(sessionId: string, runtime: AcpProfileRuntime | undefined) {
@@ -1045,6 +1068,14 @@ export class AcpProfileAdapter extends LlmAdapter {
 
   recoveryStateFallback(sessionId: string): AcpRecoveryState | undefined {
     return this.recovery.fallback(sessionId)
+  }
+
+  diagnosticWaitStage(sessionId: string) {
+    const session = this.sessionOf(sessionId)
+    const profile = this.readConfig()
+    if (!session || !profile) return
+    const runtime = this.runtimes.get(`${sessionId}:${this.launchIdentity(profile)}`)
+    if (runtime && this.runtimeOwners.get(runtime) === (session.identity ?? session)) return runtime.diagnosticWaitStage
   }
 
   /** A matching in-memory receipt distinguishes a confirmed child from an unanswered fork after restart. */
@@ -1075,7 +1106,10 @@ export class AcpProfileAdapter extends LlmAdapter {
   }
 
   async setTeamMemberMode(sessionId: string, modeId: string): Promise<AgentSessionSnapshotView> {
-    return await this.sessionControls.setTeamMemberMode(sessionId, modeId)
+    return {
+      ...(await this.sessionControls.setTeamMemberMode(sessionId, modeId)),
+      ...this.nativeCommandView(sessionId),
+    }
   }
 
   async setAgentSessionOption(
@@ -1159,7 +1193,10 @@ export class AcpProfileAdapter extends LlmAdapter {
       })
       if (handled) return await this.agentSessionSnapshot(sessionId)
     }
-    return await this.sessionControls.setAgentSessionOption(sessionId, request, requestSignal)
+    return {
+      ...(await this.sessionControls.setAgentSessionOption(sessionId, request, requestSignal)),
+      ...this.nativeCommandView(sessionId),
+    }
   }
 
   /** Confirm on the bound ACP session while DSH can still reject the proposed request header. */
@@ -1431,7 +1468,7 @@ export class AcpProfileAdapter extends LlmAdapter {
     }
   }
 
-  /** Restore only the saved ID and count replay for audit without appending it to the Host transcript. */
+  /** Refresh controls on the saved native session. Apply its staged plans after the binding is revalidated. */
   private async restoreCancelledRuntimeForControl(sessionId: string, runtime: AcpProfileRuntime): Promise<void> {
     if (runtime.cancelledSessionRefreshPending !== true) return
     if (runtime.restore === undefined || this.sidecar === undefined)
@@ -1467,7 +1504,8 @@ export class AcpProfileAdapter extends LlmAdapter {
         message: 'The ACP session owner changed before its controls could be restored',
         code: 'ACP_BINDING_UNAVAILABLE',
       })
-    await runtime.restore({ agentSessionId: binding.agentSessionId })
+    const plans = stagePlanReplay(sessionId, binding, this.sidecar, session)
+    const method = await runtime.restore({ agentSessionId: binding.agentSessionId }, undefined, plans.observe)
     const latest = await this.sidecar.readLatestBinding(sessionId as never)
     const latestRecovery =
       this.recoveryStateFallback(sessionId) ?? (await this.sidecar.readRecoveryState(sessionId as never))
@@ -1486,6 +1524,7 @@ export class AcpProfileAdapter extends LlmAdapter {
         message: 'The ACP session changed while restoring its controls',
         code: 'ACP_SESSION_OPTIONS_READ_ONLY',
       })
+    if (method === 'loaded') await plans.commit(this.log)
   }
 
   private runtimeForSession(sessionId: string): AcpProfileRuntime | undefined {
@@ -1798,6 +1837,7 @@ export class AcpProfileAdapter extends LlmAdapter {
         })
       }
       const runtimeCwd = self.canonicalCwd(session?.workingDirectory)
+      self.assertLocalWorkingDirectory(runtimeCwd)
       let runtime = self.runtimes.get(runtimeKey) ?? self.createRuntime(sessionKey, profile, runtimeCwd)
       if (self.replacedBindingKeys.has(runtime)) verifiedLaunch ??= self.runtimeBindings.get(runtime)
       const previousOwner = self.runtimeOwners.get(runtime)
@@ -3003,6 +3043,7 @@ export class AcpProfileAdapter extends LlmAdapter {
           : undefined
         const activities = turnActivities({
           sessionId: sessionKey,
+          profileId: self.profileId,
           profile,
           profileKind,
           runtime,
@@ -3279,7 +3320,8 @@ export class AcpProfileAdapter extends LlmAdapter {
             ...(approvalReviewAgent(self.profileId, profile) !== undefined ? { reviewInput: () => reviewInput } : {}),
             projection: validatedPrompt.projection,
             hostBodySignal,
-            ...(verifyDispatchModel ||
+            ...(self.executionHost() === 'local' ||
+            verifyDispatchModel ||
             verifyFirstOptions ||
             verifyMemberMode ||
             imFence ||
@@ -3288,6 +3330,7 @@ export class AcpProfileAdapter extends LlmAdapter {
             verifyHistoryTarget
               ? {
                   beforeDispatch: () => {
+                    self.assertLocalWorkingDirectory(runtimeCwd, true)
                     if (verifiedLaunch) {
                       const latest = self.readConfig()
                       if (
@@ -4158,6 +4201,22 @@ export class AcpProfileAdapter extends LlmAdapter {
     }
   }
 
+  /** A live subprocess may retain an OS handle to a directory which has moved away from the saved path. */
+  private assertLocalWorkingDirectory(cwd: string, atDispatch = false): void {
+    if (this.executionHost() !== 'local') return
+    try {
+      if (fs.statSync(cwd).isDirectory()) return
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') return
+    }
+    if (atDispatch) throw new AcpPromptNotDispatchedError(false, 'working-location')
+    const message = hostLocale(this.hostRoot)?.startsWith('zh')
+      ? `原工作目录已不存在。请将其恢复到 ${cwd} 后继续此会话。`
+      : `The original working directory is unavailable. Restore it at ${cwd} to continue this conversation.`
+    throw LlmError.fromFailure({ message, code: 'ACP_SESSION_CWD_UNAVAILABLE' })
+  }
+
   private executionHost(): 'local' | 'unidentified' {
     return this.subprocess.ok && this.subprocess.seam?.localExecution === true ? 'local' : 'unidentified'
   }
@@ -4323,6 +4382,7 @@ export class AcpProfileAdapter extends LlmAdapter {
     const bindingKey = modeIntentBindingKey(binding)
     if (!session || !owner || !store || !this.subprocess.ok)
       throw launchRestoreUnavailable('The original ACP session, profile or subprocess host is unavailable.')
+    this.assertLocalWorkingDirectory(this.canonicalCwd(session.workingDirectory))
     const state = await store.readRecoveryState(sessionId as never)
     if (
       !permitsLaunchVerification(state, sessionId, binding, options.disconnectedDispatchKey) ||
@@ -4458,9 +4518,10 @@ export class AcpProfileAdapter extends LlmAdapter {
           throw launchRestoreUnavailable(
             'The runtime cannot restore an edited launch with host capabilities suspended.',
           )
+        const plans = stagePlanReplay(sessionId, binding, store, this.sessionOf(sessionId))
         let method: 'resumed' | 'loaded'
         try {
-          method = await runtime.restoreForLaunchEdit(binding, lifetime.signal, assertCurrent)
+          method = await runtime.restoreForLaunchEdit(binding, lifetime.signal, assertCurrent, plans.observe)
         } catch (error) {
           assertCurrent()
           const sender = this.handoffs.get(sessionId)
@@ -4516,6 +4577,7 @@ export class AcpProfileAdapter extends LlmAdapter {
         this.runtimeBindings.set(runtime, replacement)
         this.replacedBindingKeys.set(runtime, bindingKey)
         retained = true
+        if (method === 'loaded') await plans.commit(this.log)
         await this.persistRuntimeSnapshot(sessionId, runtime)
         return { kind: 'restored', binding: replacement }
       } finally {
@@ -4579,6 +4641,7 @@ export class AcpProfileAdapter extends LlmAdapter {
       throw launchRestoreUnavailable('The saved ACP session belongs to a different execution host.')
     if (binding.workspaceId !== undefined && binding.workspaceId !== session.transferLocation?.workspaceId)
       throw launchRestoreUnavailable('The saved ACP session belongs to a different workspace.')
+    this.assertLocalWorkingDirectory(cwd)
     const priorRecovery = await this.sidecar.readRecoveryState(sessionId as never)
     assertCurrent()
     if (priorRecovery?.lastUserAction === 'rebind-blank')
@@ -4627,7 +4690,8 @@ export class AcpProfileAdapter extends LlmAdapter {
     let verifiedOriginal = false
     try {
       if (typeof runtime.restore !== 'function') throw new Error('ACP runtime cannot restore the original session')
-      const method = await runtime.restore(binding)
+      const plans = stagePlanReplay(sessionId, binding, this.sidecar, session)
+      const method = await runtime.restore(binding, undefined, plans.observe)
       assertCurrent()
       if (this.runtimes.get(runtimeKey) !== runtime) throw new Error('ACP session was disposed during recovery')
       if (runtime.acpSessionId !== binding.agentSessionId)
@@ -4635,6 +4699,9 @@ export class AcpProfileAdapter extends LlmAdapter {
       verifiedOriginal = true
       await this.sidecar.commitOriginalReconnect(sessionId as never, binding, priorRecovery, pendingKey, method)
       assertCurrent()
+      if (method === 'loaded') await plans.commit(this.log)
+      assertCurrent()
+      this.runtimeBindings.set(runtime, binding)
       await this.persistRuntimeSnapshot(sessionId, runtime)
       assertCurrent()
       this.continuity.executionOwners.clear(sessionId)
@@ -4995,6 +5062,9 @@ export class AcpProfileAdapter extends LlmAdapter {
     let runtime: AcpProfileRuntime | undefined
     runtime = this.runtimeFactory({
       ...this.runtimeOptionsFor(sessionId, profile, cwd, outcomes),
+      onNativeCommandsChanged: () => {
+        if (runtime && this.runtimeForSession(sessionId) === runtime) this.controlsChanged?.(sessionId)
+      },
       onSessionUpdate: (notification): void => {
         if (
           !runtime ||
@@ -5142,6 +5212,7 @@ export class AcpProfileAdapter extends LlmAdapter {
           onExit: (event) => terminalOutcomes.observe(event),
         }),
       ...profilePermissionHandlers(sessionId, profile, runtime, {
+        ...(diagnosticTrace && { diagnosticTrace }),
         questions: () => this.resolveQuestions?.(sessionId),
         reviewScope: () => this.approvalReview,
         reviewModels: () => checkedReviewModels('devin', profile, this.probeSnapshot(`acp-${this.profileId}`)),

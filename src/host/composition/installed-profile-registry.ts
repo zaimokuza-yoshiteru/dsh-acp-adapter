@@ -38,7 +38,7 @@ import { StoragePreference } from '../../persistence/storage-preference.ts'
 import type { AcpSidecar } from '../../persistence/sidecar.ts'
 import type { AcpNativeUserQuestionService } from '../../domain/policy/elicitation.ts'
 import type { AcpNativeQuestionBinding } from './profile-adapter.ts'
-import type { Session } from '@deepseek-ai/dsh-session'
+import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import { AcpSessionFacts, acpSessionView, sessionFactsReader } from './session-facts.ts'
 import type { DispatchLedgerStore } from '../../runtime/session/dispatch-ledger.ts'
 import { resolveSubprocessSeam } from './subprocess.ts'
@@ -714,6 +714,12 @@ export async function installInstalledProfileRegistry(
       projectedSubagentIds: () => sidecar.listProjectedSubagentIds(),
       imageInputAvailable: attachments !== undefined,
       recoveryStateStore: {
+        waitStage: (sessionId) => {
+          const owner = ctx.get('agents', false)?.get(sessionId as SessionId)
+          const provider = owner?.session.requestHeader()?.config.provider
+          const id = provider && acpAgentIdFromRoute(provider)
+          return id ? profileAdapters.get(id)?.diagnosticWaitStage(sessionId) : undefined
+        },
         read: async (sessionId) => {
           const adapters = [...profileAdapters.values()]
           const fallback = adapters
@@ -957,6 +963,7 @@ export async function installInstalledProfileRegistry(
       }),
     )
     registeredKey = key
+    for (const sessionId of controlSubscribers.keys()) controlsChanged(sessionId)
   }
 
   installExternalAgentContext(ctx, (provider) => provider !== undefined && ownsProvider(provider))

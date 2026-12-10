@@ -148,6 +148,26 @@ describe('Agent controls snapshot stream', () => {
     await iterator.next()
   })
 
+  it('skips a superseded command directory when the connection changes during a read', async () => {
+    const state = setup()
+    state.bind()
+    const reading = Promise.withResolvers<AcpAgentSessionSnapshotView>()
+    state.read.mockImplementationOnce(() => reading.promise)
+    const abort = new AbortController()
+    const stream = state.service.agentSessionFollow('session', abort.signal)[Symbol.asyncIterator]()
+    const opening = stream.next()
+    await vi.waitFor(() => expect(state.read).toHaveBeenCalledOnce())
+    const nativeCommands = { connectionId: 'new', commands: [] }
+    state.update({ nativeCommands })
+    reading.resolve({
+      ...snapshot(),
+      nativeCommands: { connectionId: 'old', commands: [{ name: 'gone', description: '' }] },
+    })
+    expect((await opening).value).toMatchObject({ type: 'opened', snapshot: { nativeCommands } })
+    abort.abort()
+    await stream.next()
+  })
+
   it('withholds the session review model when access is revoked during a snapshot read', async () => {
     const state = setup()
     state.bind()

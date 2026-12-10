@@ -318,17 +318,44 @@ describe('ACP content-free support export', () => {
       ...recovery,
       kind: 'healthy',
       localStatus: 'storage-error',
+      waitStage: 'permission',
     }
     const remote = remoteOf({
       recoverySnapshot: vi.fn(async () => ({ ok: true as const, value: view })),
     })
     const result = await collectAcpSupportExport(remote, 'raw-session-id', '0.2.0')
     expect(result.recovery.localStatus).toBe('storage-error')
+    expect(result.recovery.waitStage).toBe('unknown')
+    const originalSeat = {}
+    const captured = await collectAcpSupportExport(
+      remote,
+      'raw-session-id',
+      '0.2.0',
+      undefined,
+      undefined,
+      undefined,
+      () => originalSeat,
+    )
+    expect(captured.recovery.waitStage).toBe('human')
+    const replaced = await collectAcpSupportExport(
+      remote,
+      'raw-session-id',
+      '0.2.0',
+      undefined,
+      undefined,
+      undefined,
+      () => ({}),
+    )
+    expect(replaced.recovery.waitStage).toBe('unknown')
     const serialized = JSON.stringify(result.recovery)
     expect(serialized).not.toContain('PRIVATE_BODY')
     expect(serialized).not.toContain('/private/secret-path')
 
-    const invalidView = { ...view, localStatus: 'PRIVATE_STATUS' } as unknown as AcpRecoveryView
+    const invalidView = {
+      ...view,
+      waitStage: 'PRIVATE_STATUS',
+      localStatus: 'PRIVATE_STATUS',
+    } as unknown as AcpRecoveryView
     const invalidRemote = remoteOf({
       recoverySnapshot: vi.fn(async () => ({ ok: true as const, value: invalidView })),
     })

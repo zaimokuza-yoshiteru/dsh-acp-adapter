@@ -39,6 +39,7 @@ describe.each(profiles)('Agent controls: %s', (profile) => {
                 HOME: host.workspaceCwd,
                 MOCK_SCENARIO: 'regression',
                 MOCK_PROFILE: profile,
+                ...(profile === 'codex' && delivery === 'response' && { MOCK_NATIVE_COMMANDS: '1' }),
                 MOCK_CONTROLS_DELIVERY: delivery,
                 MOCK_CONTROLS_READY_FILE: readyFile,
               },
@@ -153,6 +154,30 @@ describe.each(profiles)('Agent controls: %s', (profile) => {
         }
         await send('E2E_CONTROLS_WAIT')
         await page.getByText('E2E_CONTROLS_RUNNING', { exact: true }).waitFor()
+        if (profile === 'codex' && delivery === 'response') {
+          const editor = composer.locator('[data-composer-input]').first()
+          await writeComposerDraft(page, editor, 'Existing unsent draft')
+          await controls().click()
+          await page.getByRole('menuitem', { name: 'Agent commands', exact: true }).click()
+          const directory = page.getByRole('dialog', { name: 'codex · Native commands' })
+          await directory.getByText('/status', { exact: true }).waitFor()
+          const search = directory.getByRole('searchbox')
+          await search.fill('native plan')
+          await directory.getByText('/plan', { exact: true }).waitFor()
+          expect(await directory.getByText('/status', { exact: true }).count()).toBe(0)
+          await directory.getByText('Arguments: topic', { exact: true }).waitFor()
+          await search.fill('no matching native command')
+          await directory.getByText('No matching commands.').waitFor()
+          await search.fill('')
+          if (process.env.DSH_E2E_EVIDENCE_DIR) {
+            mkdirSync(process.env.DSH_E2E_EVIDENCE_DIR, { recursive: true })
+            await directory.screenshot({ path: join(process.env.DSH_E2E_EVIDENCE_DIR, 'native-command-directory.png') })
+          }
+          await page.keyboard.press('Escape')
+          await directory.waitFor({ state: 'hidden' })
+          expect(await editor.innerText()).toBe('Existing unsent draft')
+          await writeComposerDraft(page, editor, '')
+        }
         if (delivery === 'response') {
           // No session/update has carried any controls: only session/new provided them.
           await controls().waitFor()

@@ -4,6 +4,13 @@
 
 Find installation commands, release dates, and package checksums on [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases).
 
+## 开发中 / Unreleased
+
+- 在当前会话的 **Agent 设置 → Agent 命令** 中搜索已连接 Agent 公布的命令，查看说明和参数提示。目录随连接更新。
+- ACP 计划按 ID 独立更新，支持清单与 Markdown、删除和历史重开。已启用的诊断可记录 MCP 目录字节数、人工答复与独立审查调用。
+- Search the connected Agent’s advertised commands, descriptions and argument hints under **Agent settings → Agent commands**. The directory follows the current connection.
+- ACP plans update independently by ID, including checklists, Markdown, removal and history replay. Opt-in diagnostics can measure MCP catalog bytes, human answers and independent review calls.
+
 ## 0.2.3-alpha.4.4
 
 ### 中文

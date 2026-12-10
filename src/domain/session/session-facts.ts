@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { AcpPlanOwner } from '../../contract/identified-plan.ts'
 import { SUBAGENT_DESCRIPTOR_VERSION } from '@deepseek-ai/dsh-subagent'
 import type { AcpActivityPresentation } from '../policy/activity-presentation.ts'
 import { acpReplayPayloadOf, acpReplayPayloadSchema } from './acp-replay-payload.ts'
@@ -241,8 +242,9 @@ export interface SessionLike {
     readonly step: number
     readonly startSeq: number
   }): (() => boolean) | undefined
+  planReplayAnchor?(profileId: string, agentSessionId: string): string | undefined
   /** Publish an observed Agent plan through the optional native todo projection. */
-  publishPlan?(plan: NonNullable<AcpActivityPresentation['plan']>): void
+  publishPlan?(plan: NonNullable<AcpActivityPresentation['plan']>, owner?: AcpPlanOwner): void
   /** Original host object used to match disposal, even when this read face is recreated. */
   readonly identity?: object
   /** Effective execution directory owned by DSH's workingDirectory service.

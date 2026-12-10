@@ -9,6 +9,11 @@ import { ACP_SIDECAR_DB_FILENAME, createAcpSidecar, type AcpSidecar } from '../.
 import { registerActivityCodec } from '../../../src/persistence/activity-detail-codec.ts'
 import { activitySummary } from '../../../src/domain/policy/activity-summary.ts'
 import { activityRawDetail } from '../../../src/host/composition/notification-activities.ts'
+import { turnActivities } from '../../../src/host/composition/turn-activities.ts'
+import { stagePlanReplay } from '../../../src/host/composition/identified-plans.ts'
+import { ReplySegments } from '../../../src/host/composition/reply-segments.ts'
+import type { AcpSessionNotification } from '../../../src/protocol/v1/types.ts'
+import { visibleActivityRows } from '../../../src/client/ui/AcpActivityNode.ts'
 import { AcpActivityJournalStore } from '../../../src/client/data/activity-journal.ts'
 
 const roots: string[] = []
@@ -41,6 +46,103 @@ function activity(id: string, time: number | undefined = 1_700_000_000_000, over
 }
 
 describe('ACP activity journal', () => {
+  it('replaces identified plan snapshots by native session and id across turns, replay and reopen', async () => {
+    const { root, sidecar } = store()
+    const sessionId = SessionId('plan-history')
+    const frames = (nativeId: string, anchor: string) => {
+      const reducer = turnActivities({
+        sessionId,
+        profileId: 'fixture',
+        profileKind: 'fixture',
+        profile: { name: 'Fixture', command: 'fixture', args: [], env: {} },
+        runtime: { acpSessionId: nativeId },
+        storage: sidecar,
+        session: undefined,
+        managedTurn: undefined,
+        terminalOutcomes: undefined,
+        signal: undefined,
+        reply: new ReplySegments(0, () => {}),
+        emitAgentContent: async () => {},
+        scheduleContent: (task) => {
+          void task()
+        },
+        owner: () => ({ anchor, offset: 0 }),
+        observe: () => ({ anchor, seq: 0 }),
+      })
+      return async (update: AcpSessionNotification['update']) => {
+        reducer.onUpdate({ sessionId: nativeId, update })
+        await reducer.written()
+      }
+    }
+    const entries = (content: string) => [{ content, priority: 'medium' as const, status: 'pending' as const }]
+    const markdown = (planId: string, content: string) =>
+      ({ sessionUpdate: 'plan_update', plan: { type: 'markdown', planId, content } }) as const
+    const items = (planId: string, content: string) =>
+      ({ sessionUpdate: 'plan_update', plan: { type: 'items', planId, entries: entries(content) } }) as const
+    const remove = (planId: string) => ({ sessionUpdate: 'plan_removed', planId }) as const
+    const first = frames('native-one', 'first')
+    await first({ sessionUpdate: 'plan', entries: entries('Legacy task') })
+    await first(items('A', 'Original'))
+    await first(markdown('B', '# Other plan'))
+    const second = frames('native-one', 'second')
+    await second(markdown('A', '# Revised'))
+    await second(items('B', 'Only surviving checklist'))
+    const current = () => sidecar.activitySnapshot(sessionId)
+    expect((await current()).map((row) => [row.promptAnchorMessageId, row.display])).toEqual([
+      ['first', { plan: [{ content: 'Legacy task', status: 'pending' }] }],
+      ['first', { planMarkdown: '# Revised' }],
+      ['first', { plan: [{ content: 'Only surviving checklist', status: 'pending', priority: 'medium' }] }],
+    ])
+    const fork = frames('native-two', 'third')
+    await fork(markdown('A', '# Separate native session'))
+    await second({
+      sessionUpdate: 'plan_update',
+      plan: { type: 'markdown', planId: 'A', content: '# Revised', path: '/sample/PLAN.md' },
+    })
+    expect((await current())[1]?.display).toEqual({ planMarkdown: '# Revised', planPath: '/sample/PLAN.md' })
+    const head = await sidecar.activityHead(sessionId)
+    await second(remove('unknown'))
+    expect(await sidecar.activityHead(sessionId)).toBe(head)
+    await second(remove('A'))
+    const afterRemove = await sidecar.activityHead(sessionId)
+    await second(remove('A'))
+    expect(await sidecar.activityHead(sessionId)).toBe(afterRemove)
+    const original = visibleActivityRows(await current())
+    expect(original.map((row) => row.display)).toEqual([
+      { plan: [{ content: 'Legacy task', status: 'pending' }] },
+      { plan: [{ content: 'Only surviving checklist', status: 'pending', priority: 'medium' }] },
+      { planMarkdown: '# Separate native session' },
+    ])
+    const replay = stagePlanReplay(
+      sessionId,
+      { profileId: 'fixture', agentSessionId: 'native-one' },
+      sidecar,
+      undefined,
+    )
+    replay.observe({ sessionId: 'native-two', update: remove('A') })
+    replay.observe({ sessionId: 'native-one', update: markdown('B', '# Intermediate') })
+    replay.observe({ sessionId: 'native-one', update: items('B', 'Only surviving checklist') })
+    replay.observe({ sessionId: 'native-one', update: remove('unknown') })
+    expect(await sidecar.activityHead(sessionId)).toBe(afterRemove)
+    await replay.commit()
+    expect(await sidecar.activityHead(sessionId)).toBe(afterRemove)
+    replay.observe({ sessionId: 'native-one', update: markdown('B', '# Confirmed replay') })
+    await replay.commit()
+    await sidecar.dispose()
+    const reader = createAcpSidecar({ root })
+    sidecars.push(reader)
+    expect(
+      visibleActivityRows(await reader.activitySnapshot(sessionId)).map((row) => [
+        row.promptAnchorMessageId,
+        row.display,
+      ]),
+    ).toEqual([
+      ['first', { plan: [{ content: 'Legacy task', status: 'pending' }] }],
+      ['first', { planMarkdown: '# Confirmed replay' }],
+      ['third', { planMarkdown: '# Separate native session' }],
+    ])
+  })
+
   it('keeps full display content beyond audit limits after reopening', async () => {
     const { root, sidecar } = store()
     const text = 'same line\n'.repeat(6000)

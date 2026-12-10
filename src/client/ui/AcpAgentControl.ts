@@ -200,8 +200,18 @@ export function AcpAgentControl({
     ? (primary.choices.find((choice) => choice.current)?.label ?? primary.name)
     : agentControlLabel(snapshot, t)
   const footer = [...agentControlFooter(snapshot, t)]
-  if (groups.length === 0 && footer.length === 0 && error === null && !snapshot.preselected?.length && !intent)
+  const nativeCommands = readFailed ? undefined : snapshot.nativeCommands
+  if (
+    groups.length === 0 &&
+    footer.length === 0 &&
+    error === null &&
+    !snapshot.preselected?.length &&
+    !intent &&
+    !nativeCommands
+  )
     return null
+  if (snapshot.preselection && !readFailed && !nativeCommands)
+    footer.push({ type: 'label', id: 'commands-pending', text: t('agentCommandsPending') })
   if (running || (!visibleSnapshot.editable && snapshot.freshness === 'live'))
     footer.push({ type: 'label', id: 'read-only', text: t(running ? 'agentControlRunning' : 'agentControlReadOnly') })
   if (error !== null) footer.push({ type: 'label', id: 'error', text: localizedDiagnostic(t, error.key, error.detail) })
@@ -290,6 +300,7 @@ export function AcpAgentControl({
   }
   return h(AgentSessionMenu, {
     groups,
+    ...(nativeCommands && { nativeCommands, commandOwner: snapshot.profileId }),
     expanded,
     primaryGroup: primary,
     pendingIntent: intent !== null,

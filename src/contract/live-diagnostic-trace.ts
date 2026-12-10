@@ -33,6 +33,24 @@ export type LiveDiagnosticErrorKind =
 
 export type LiveDiagnosticEvent =
   | {
+      readonly type: 'mcp/tools/list'
+      readonly sessionId: string
+      readonly leaseId: string
+      readonly toolCount: number
+      /** UTF-8 JSON bytes of the returned tools array, including names, descriptions and complete input schemas. */
+      readonly catalogBytes: number
+    }
+  | {
+      readonly type: 'approval-review/dispatch' | 'approval-review/usage'
+      readonly sessionId: string
+      readonly requestId: string
+      readonly reviewer: 'devin' | 'opencode'
+      /** Absent unless the reviewer reports usage attributable to this inference request. */
+      readonly inputTokens?: number
+      readonly outputTokens?: number
+      readonly totalTokens?: number
+    }
+  | {
       readonly type: 'adapter-prompt/start' | 'adapter-prompt/end'
       readonly sessionId: string
       readonly acpSessionId?: string

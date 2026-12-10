@@ -292,6 +292,7 @@ export interface AcpSidecar {
   readManagedModelTurns(sessionId: SessionId, bindingKey: string): Promise<AcpManagedModelTurn[]>
   /** Upsert one external ACP activity, preserving its first-seen sequence. */
   upsertActivity(record: AcpActivityInput): Promise<AcpActivityRecord>
+  applyPlanActivity(record: AcpActivityInput, onlyExisting?: boolean): ReturnType<ActivityJournal['applyPlanActivity']>
   /** Opening snapshot, ordered by stable first-seen activity sequence. */
   activitySnapshot(
     sessionId: SessionId,
@@ -1682,6 +1683,13 @@ class SidecarStore implements AcpSidecar {
 
   upsertActivity(record: AcpActivityInput): Promise<AcpActivityRecord> {
     return this.activity.upsertActivity(record)
+  }
+
+  applyPlanActivity(
+    record: AcpActivityInput,
+    onlyExisting?: boolean,
+  ): ReturnType<ActivityJournal['applyPlanActivity']> {
+    return this.activity.applyPlanActivity(record, onlyExisting)
   }
 
   activitySnapshot(

@@ -47,6 +47,13 @@ const safeRecoveryCauses = new Set([
 ])
 const safeRecoveryLocalStatuses = new Set(['finishing-tools', 'saving-results', 'storage-error'])
 
+/** A Host permission evaluation can complete automatically. Only the Client can confirm its actionable native seat. */
+export function diagnosticWaitStage(view: AcpRecoveryView | undefined, pendingHuman = false) {
+  if (pendingHuman && (view?.waitStage === 'permission' || view?.waitStage === 'tool')) return 'human' as const
+  const stage = view?.waitStage
+  return stage === 'agent' || stage === 'tool' || stage === 'reconnect' ? stage : 'unknown'
+}
+
 /** Bounded, content-free audit row for a user-selected ACP session. */
 export interface AcpSupportAuditRow {
   readonly session: 'session-1'
@@ -80,6 +87,7 @@ export interface AcpSupportExport {
   readonly recovery: {
     readonly status: 'available' | 'unavailable'
     readonly capturedAt: number
+    readonly waitStage: ReturnType<typeof diagnosticWaitStage>
     readonly kind: AcpRecoveryView['kind'] | null
     readonly cause: string | null
     readonly localStatus: NonNullable<AcpRecoveryView['localStatus']> | null
@@ -206,11 +214,17 @@ function safeActivityRow(entry: AcpActivityView): AcpSupportActivityRow {
   }
 }
 
-function safeRecovery(recovery: AcpRecoveryView | undefined, capturedAt: number): AcpSupportExport['recovery'] {
+function safeRecovery(
+  recovery: AcpRecoveryView | undefined,
+  capturedAt: number,
+  pendingHuman: boolean,
+): AcpSupportExport['recovery'] {
+  const waitStage = diagnosticWaitStage(recovery, pendingHuman)
   if (recovery === undefined)
-    return { status: 'unavailable', capturedAt, kind: null, cause: null, localStatus: null, updatedAt: null }
+    return { status: 'unavailable', capturedAt, waitStage, kind: null, cause: null, localStatus: null, updatedAt: null }
   return {
     status: 'available',
+    waitStage,
     capturedAt,
     kind: recovery.kind,
     cause: recovery.cause !== null && safeRecoveryCauses.has(recovery.cause) ? recovery.cause : null,
@@ -230,6 +244,7 @@ export async function collectAcpSupportExport(
   isCurrent: () => boolean = () => true,
   now: () => number = Date.now,
   signal?: AbortSignal,
+  pendingHuman?: (sessionId: string) => object | undefined,
 ): Promise<AcpSupportExport> {
   assertCurrent(isCurrent, signal)
   const startedAt = now()
@@ -320,9 +335,14 @@ export async function collectAcpSupportExport(
 
   assertCurrent(isCurrent, signal)
   const recoveryCapturedAt = now()
-  const recoveryResult = await remote.recoverySnapshot(sessionId)
+  const seat = pendingHuman?.(sessionId)
+  const recoveryResult = await remote.recoverySnapshot(sessionId, true)
   assertCurrent(isCurrent, signal)
-  const recovery = safeRecovery(recoveryResult.ok ? recoveryResult.value : undefined, recoveryCapturedAt)
+  const recovery = safeRecovery(
+    recoveryResult.ok && recoveryResult.value.dshSessionId === sessionId ? recoveryResult.value : undefined,
+    recoveryCapturedAt,
+    seat !== undefined && seat === pendingHuman?.(sessionId),
+  )
   const exportedAt = now()
   const fixedAuditHead = auditHead ?? 0
   const fixedActivityHead = activityHead ?? 0

@@ -22,7 +22,7 @@ export interface PermissionRiskReviewer {
   /** Discovery may withdraw the selected model while durable audit writes are pending. */
   readonly modelAvailable?: () => boolean
   readonly intentCurrent?: () => boolean
-  review(toolCall: ToolCallUpdate, signal?: AbortSignal): Promise<ApprovalReviewDecision>
+  review(toolCall: ToolCallUpdate, signal?: AbortSignal, requestId?: string): Promise<ApprovalReviewDecision>
 }
 
 type Outcome =
@@ -97,7 +97,7 @@ export async function reviewPermissionRisk(
   let result: AiReviewOutcome = cancelled
   if (current()) {
     try {
-      const review = await reviewer.review(toolCall, signal)
+      const review = await reviewer.review(toolCall, signal, requestId)
       const reason = safeReviewExplanation(review?.reason)
       const taskScope = review?.authorization
       const alternative = safeReviewExplanation(review?.alternative)

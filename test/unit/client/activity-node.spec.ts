@@ -269,6 +269,32 @@ describe('ACP activity conversation node', () => {
     expect(setExpanded).not.toHaveBeenCalled()
   })
 
+  it('renders identified Markdown through the native Markdown disclosure and keeps its label on deferred snapshots', () => {
+    const row: AcpActivityView = {
+      ...journalRow(1),
+      kind: 'plan',
+      activityId: 'acp-plan-key',
+      presentation: 'Verification',
+      display: { planMarkdown: '## Full plan' },
+    }
+    const props: Parameters<typeof ActivityRow>[0] = {
+      row,
+      t: activityTranslate('en'),
+      openFile: () => {},
+      useDisclosure: () => ({ expanded: true, toggle: () => {}, setExpanded: () => {} }),
+    }
+    const render = (row: AcpActivityView) =>
+      ActivityRow({ ...props, row }) as ReactElement<{
+        title: string
+        children: ReactElement<{ text: string; omitHtml: boolean }>
+      }>
+    const element = render(row)
+    expect(element.props.title).toBe('Plan · Verification')
+    expect(element.props.children.props).toMatchObject({ text: '## Full plan', omitHtml: true })
+    const { display: _display, ...deferred } = row
+    expect(render({ ...deferred, detailDeferred: true }).props.title).toBe('Plan · Verification')
+  })
+
   it('keeps unfinished tools in the generic activity surface without a native tool result', () => {
     expect(usesNativeActivityToolProjection({ kind: 'tool', status: 'unfinished' })).toBe(false)
     expect(usesNativeActivityToolProjection({ kind: 'tool', status: 'completed' })).toBe(true)

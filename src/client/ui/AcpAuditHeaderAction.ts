@@ -25,7 +25,12 @@ import type { OwnsAcpRoute } from '../coordinator/cross-backend-coordinator.ts'
 import type { AcpDiagnosticView, AcpRecoveryView } from '../../contract/remote.ts'
 import { isApprovalReviewFailureCode } from '../../contract/approval-review.ts'
 import { matchesDiagnosticView } from '../../contract/diagnostics.ts'
-import { AcpSupportExportError, collectAcpSupportExport, downloadAcpSupportExport } from '../data/acp-support-export.ts'
+import {
+  AcpSupportExportError,
+  collectAcpSupportExport,
+  diagnosticWaitStage,
+  downloadAcpSupportExport,
+} from '../data/acp-support-export.ts'
 import { recoveryText } from './AcpRecoveryDock.ts'
 import css from './AcpAuditHeaderAction.module.css'
 import { acpJsonTreeLabels, type AcpJsonStringWrapping } from './json-tree.ts'
@@ -46,6 +51,7 @@ interface AcpAuditVisibilityGateProps {
 
 interface AcpAuditViewProps extends ConvViewProps {
   remote?: AcpRemoteLike
+  pendingHuman?: (sessionId: string) => object | undefined
   t?: Translate
   jsonStringWrapping?: AcpJsonStringWrapping
 }
@@ -336,6 +342,7 @@ function AcpAuditLoadedView(props: LoadedAcpAuditViewProps): ReactNode {
   const [filter, setFilter] = useState<Filter>('issues')
   const [recovery, setRecovery] = useState<AcpRecoveryView | null>(null)
   const [recoveryUnavailable, setRecoveryUnavailable] = useState(false)
+  const [waitStage, setWaitStage] = useState<ReturnType<typeof diagnosticWaitStage> | undefined>()
   const [query, setQuery] = useState('')
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle')
   const [exportState, setExportState] = useState<'idle' | 'loading' | 'downloaded' | 'failed'>('idle')
@@ -362,16 +369,24 @@ function AcpAuditLoadedView(props: LoadedAcpAuditViewProps): ReactNode {
       const afterSeq = reset ? 0 : (cursor ?? 0)
       if (reset) {
         const statusEpoch = ++recoveryEpoch.current
+        const seat = props.pendingHuman?.(sessionId)
         void remote
-          .recoverySnapshot(sessionId)
+          .recoverySnapshot(sessionId, true)
           .then((result) => {
             if (statusEpoch !== recoveryEpoch.current) return
             setRecoveryUnavailable(!result.ok)
+            setWaitStage(
+              diagnosticWaitStage(
+                result.ok && result.value.dshSessionId === sessionId ? result.value : undefined,
+                seat !== undefined && seat === props.pendingHuman?.(sessionId),
+              ),
+            )
             setRecovery(result.ok && result.value.kind !== 'healthy' ? result.value : null)
           })
           .catch(() => {
             if (statusEpoch === recoveryEpoch.current) {
               setRecoveryUnavailable(true)
+              setWaitStage(undefined)
               setRecovery(null)
             }
           })
@@ -398,7 +413,7 @@ function AcpAuditLoadedView(props: LoadedAcpAuditViewProps): ReactNode {
           }
         })
     },
-    [sessionId, remote, cursor, filter],
+    [sessionId, remote, cursor, filter, props.pendingHuman],
   )
 
   useEffect(() => {
@@ -423,6 +438,7 @@ function AcpAuditLoadedView(props: LoadedAcpAuditViewProps): ReactNode {
     setError(false)
     setRecovery(null)
     setRecoveryUnavailable(false)
+    setWaitStage(undefined)
     setQuery('')
     setSelectedSeq(null)
     load(true)
@@ -480,6 +496,7 @@ function AcpAuditLoadedView(props: LoadedAcpAuditViewProps): ReactNode {
           exportEpoch.current === epoch && currentSessionId.current === selectedSession && !controller.signal.aborted,
         Date.now,
         controller.signal,
+        props.pendingHuman,
       )
       if (exportEpoch.current !== epoch || currentSessionId.current !== selectedSession || controller.signal.aborted)
         return
@@ -569,6 +586,7 @@ function AcpAuditLoadedView(props: LoadedAcpAuditViewProps): ReactNode {
         'div',
         { className: css.tablePane, 'data-audit-scroll': true },
         h('p', { className: css.muted }, t('auditScope')),
+        waitStage ? h('p', { className: css.muted }, t(`auditWait.${waitStage}`)) : null,
         recoveryUnavailable ? h('p', { className: css.error, role: 'alert' }, t('auditRecoveryUnavailable')) : null,
         recovery === null
           ? null

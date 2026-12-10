@@ -1,3 +1,5 @@
+import { stagePlanReplay } from './identified-plans.ts'
+import type { SessionLike } from '../../domain/session/session-facts.ts'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { AcpProfileRuntime } from './profile-adapter.ts'
 import type { AcpRuntimeBindingRef } from '../../runtime/session/session-runtime.ts'
@@ -88,6 +90,8 @@ export class ProfileRecovery {
     private readonly sidecar: AcpSidecar | undefined,
     private readonly executionOwners: HostExecutionOwners,
     private readonly controlsChanged: ((sessionId: string) => void) | undefined,
+    private readonly sessionOf: (sessionId: string) => SessionLike | undefined,
+    private readonly warn?: (message: string) => void,
   ) {}
 
   assertDispatchable(key: string): void {
@@ -208,12 +212,15 @@ export class ProfileRecovery {
     verification?: Pick<AcpRuntimeBindingRef, 'requireFreshConfig'>,
   ): Promise<void> {
     if (runtime.restore === undefined) throw new Error('ACP runtime cannot restore the original session')
+    const plans = stagePlanReplay(sessionId, binding, this.sidecar, this.sessionOf(sessionId))
     let replayUpdates = 0
     let replayChars = 0
     const method = await runtime.restore(
       verification === undefined ? binding : { ...binding, ...verification },
       signal,
-      ({ update }) => {
+      (notification) => {
+        plans.observe(notification)
+        const { update } = notification
         replayUpdates++
         if (
           (update.sessionUpdate === 'agent_message_chunk' || update.sessionUpdate === 'agent_thought_chunk') &&
@@ -222,6 +229,7 @@ export class ProfileRecovery {
           replayChars += update.content.text.length
       },
     )
+    if (method === 'loaded' && !signal?.aborted) await plans.commit(this.warn)
     if (method === 'reused' && verification !== undefined) return
     try {
       await this.sidecar?.append(SessionId(sessionId), {

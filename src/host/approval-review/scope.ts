@@ -4,7 +4,7 @@ import { APPROVAL_REVIEW_POLICY_VERSION } from './decision.ts'
 import { DevinReviewer } from './devin/reviewer.ts'
 import { OpenCodeReviewer } from './opencode/reviewer.ts'
 import { verifyOpenCodeActorOrigin } from './opencode/review-config.ts'
-import type { ApprovalReviewBackend } from './backend.ts'
+import type { ApprovalReviewBackend, ReviewInferenceObserver } from './backend.ts'
 import { isOpenCodeReviewModel, isOpenCodeReviewTool } from '../../contract/opencode-review.ts'
 import { acpDeclaredModelRoute } from '../../contract/model-selection.ts'
 import type { AcpAgentConfig } from '../../contract/agent-config.ts'
@@ -36,7 +36,12 @@ export interface ReviewDestination {
   readonly checkedModels: () => readonly { readonly id: string }[] | undefined
 }
 
-export type TrackPermissionReview = (signal: AbortSignal) => {
+export type TrackPermissionReview = (
+  signal: AbortSignal,
+  requestId: string | undefined,
+  reviewer: ReviewAgent,
+) => {
+  readonly inference?: ReviewInferenceObserver
   finish(failure?: 'model-unavailable' | 'unverified-reviewer' | 'review-unavailable'): void
 }
 
@@ -199,7 +204,7 @@ export class ApprovalReviewScope {
       toolCall: context.toolCall,
       ...(context.intentCurrent && { intentCurrent: context.intentCurrent }),
       modelAvailable: () => !this.modelMissing(active, checkedDevinModels),
-      review: async (toolCall) => {
+      review: async (toolCall, _signal, requestId) => {
         const actorCwd = active.actor === 'opencode' ? context.verifiedActorCwd : undefined
         const assertCurrent = () => {
           signal.throwIfAborted()
@@ -222,7 +227,7 @@ export class ApprovalReviewScope {
           assertCurrent()
         }
         const worker = (active.worker ??= this.spawnReviewer(reviewer))
-        const activity = trackReview?.(signal)
+        const activity = trackReview?.(signal, requestId, reviewer)
         let failure: Parameters<ReturnType<TrackPermissionReview>['finish']>[0]
         try {
           const result = await worker.review({
@@ -233,6 +238,7 @@ export class ApprovalReviewScope {
             locale,
             signal,
             beforeInference: verifyActor,
+            ...(activity?.inference && { inference: activity.inference }),
           })
           await verifyActor()
           return result

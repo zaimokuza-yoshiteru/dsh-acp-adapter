@@ -9,6 +9,40 @@ export async function workDetailsTurn(session: MockSession, message: PromptMessa
     .filter((block) => block.type === 'text')
     .map((block) => block.text)
     .join('\n')
+  const plans = /E2E_IDENTIFIED_PLANS_(CREATE|REPLACE|REMOVE)/.exec(text)?.[1]
+  if (plans) {
+    // Deliberately send standard frames to the default candidate for consumer compatibility coverage.
+    // Negotiated producer behavior is tested independently.
+    const items = (planId: string, content: string) =>
+      peer.sendUpdate(session.id, {
+        sessionUpdate: 'plan_update',
+        plan: { type: 'items', planId, entries: [{ content, priority: 'medium', status: 'pending' }] },
+      })
+    const markdown = (planId: string, content: string) =>
+      peer.sendUpdate(session.id, {
+        sessionUpdate: 'plan_update',
+        plan: { type: 'markdown', planId, content },
+      })
+    const remove = (planId: string) => peer.sendUpdate(session.id, { sessionUpdate: 'plan_removed', planId })
+    if (plans === 'CREATE') {
+      items('A', 'Inspect the sample')
+      markdown('B', '## First outline')
+    } else if (plans === 'REPLACE') {
+      items('B', 'Keep the independent checklist')
+      markdown('A', '## Revised outline')
+      remove('unknown')
+    } else {
+      items('B', 'Keep the independent checklist')
+      remove('A')
+      remove('unknown')
+    }
+    peer.sendUpdate(session.id, {
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text: 'Completed fixture phase ' + plans },
+    })
+    peer.respond(message.id, { stopReason: 'end_turn' })
+    return true
+  }
   const match = /E2E_WORK_DETAILS(_NEXT)? ([a-z0-9-]+)/.exec(text)
   if (match === null) return false
   const id = match[2]!

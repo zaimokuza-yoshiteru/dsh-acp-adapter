@@ -1,3 +1,4 @@
+import { identifiedPlanActivity } from './identified-plans.ts'
 import { codeBuddyBashFailed, isCodeBuddyConnection } from '../../agents/codebuddy.ts'
 import {
   EXTERNAL_DELEGATION_PENDING_LIMIT,
@@ -33,8 +34,9 @@ interface TurnActivityHost {
   sessionId: string
   profile: AcpStubAgentConfig
   profileKind: string
+  profileId: string
   runtime: Pick<AcpProfileRuntime, 'acpSessionId' | 'agentInfo' | 'configOptions' | 'toolControlOutcome'>
-  storage: Pick<AcpSidecar, 'upsertActivity'>
+  storage: Pick<AcpSidecar, 'upsertActivity' | 'applyPlanActivity'>
   terminalOutcomes: HostTerminalOutcomes | undefined
   managedTurn: ManagedModelTurnObservation | undefined
   signal: AbortSignal | undefined
@@ -193,6 +195,32 @@ export function turnActivities(host: TurnActivityHost) {
     // Native child notifications are evidence for the projected child,
     // never assistant/tool output of the root DSH turn.
     if (runtime.acpSessionId !== undefined && notification.sessionId !== runtime.acpSessionId) return
+    if (update.sessionUpdate === 'plan_update' || update.sessionUpdate === 'plan_removed') {
+      scheduleContent(() => {
+        const { anchor, offset } = host.owner()
+        const row = identifiedPlanActivity(host.profileId, sessionId, notification, anchor)
+        if (!row) return
+        const contentIndex = Math.max(0, reply.position - offset)
+        activityWriteTail = activityWriteTail
+          .then(async () => {
+            const saved = await storage.applyPlanActivity({ ...row, contentIndex })
+            if (!saved) return
+            if (saved.inserted) reply.breakContent()
+            session?.publishPlan?.(
+              saved.activity.display?.plan?.map(({ content, status }) => ({ content, status })) ?? [],
+              {
+                activityId: saved.activity.activityId,
+                label: saved.activity.presentation,
+              },
+            )
+          })
+          .catch(() => {
+            /* Presentation writes must not interrupt the Agent's turn. */
+          })
+        return activityWriteTail
+      })
+      return
+    }
     const responseObservation = host.observe()
     if (completedFact !== undefined) rememberExternalFact(completedFact)
     const isToolUpdate = update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update'

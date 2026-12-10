@@ -402,6 +402,7 @@ async function handleInitialize(msg: MockRequest) {
     log(`initialize delayed ${SLOW_INIT_MS}ms (slow-response)`)
     await sleep(SLOW_INIT_MS)
   }
+  log(`initialize identifiedPlans=${String(msg.params?.clientCapabilities?.plan != null)}`)
   const nativeSubagentCapabilities = msg.params?.clientCapabilities?._meta?.jetbrains?.air?.capabilities
   log(
     `initialize nativeSubagentSessions=${String(Array.isArray(nativeSubagentCapabilities) && nativeSubagentCapabilities.includes('nativeSubagentSessions'))}`,
@@ -453,6 +454,18 @@ function sessionMcpServers(msg: MockRequest): NonNullable<MockSession['mcpServer
   return msg.params?.mcpServers ?? []
 }
 
+function announceNativeCommands(sessionId: string): void {
+  if (process.env.MOCK_NATIVE_COMMANDS === '1') {
+    sendUpdate(sessionId, {
+      sessionUpdate: 'available_commands_update',
+      availableCommands: [
+        { name: 'plan', description: 'Make a native plan', input: { hint: 'topic' } },
+        { name: 'status', description: 'Show native status' },
+      ],
+    })
+  }
+}
+
 async function handleSessionNew(msg: MockRequest) {
   const gateDirectory = process.env.MOCK_SESSION_NEW_GATE_DIR
   const gateCwd = process.env.MOCK_SESSION_NEW_GATE_CWD
@@ -478,6 +491,7 @@ async function handleSessionNew(msg: MockRequest) {
     }
   }
   const result: Record<string, unknown> = { sessionId: session.id }
+  announceNativeCommands(session.id)
   if (process.env.MOCK_CONTROLS_DELIVERY === 'deferred') {
     result.configOptions = session.configOptions?.filter((option) => option.category === 'model')
   } else {
@@ -513,6 +527,7 @@ function handleSessionLoad(msg: MockRequest) {
   const replay = (session.recordedHistory?.length ?? 0) > 0 ? session.recordedHistory! : LOAD_REPLAY
   log(`session/load ${session.id}: replaying ${replay.length} updates`)
   for (const update of replay) sendUpdate(session.id, update)
+  announceNativeCommands(session.id)
   const result: Record<string, unknown> = {}
   if (session.modes) result.modes = session.modes
   if (session.configOptions) result.configOptions = session.configOptions
@@ -528,6 +543,7 @@ function handleSessionResume(msg: MockRequest) {
   session.closed = false
   session.mcpServers = sessionMcpServers(msg)
   log(`session/resume ${session.id}: no replay`)
+  announceNativeCommands(session.id)
   const result: Record<string, unknown> = {}
   if (session.modes) result.modes = session.modes
   if (session.configOptions) result.configOptions = session.configOptions
@@ -542,6 +558,7 @@ function handleSessionFork(msg: MockRequest) {
   child.configOptions = parent.configOptions ? JSON.parse(JSON.stringify(parent.configOptions)) : null
   child.modes = parent.modes ? JSON.parse(JSON.stringify(parent.modes)) : null
   log(`session/fork parent=${parent.id} child=${child.id}`)
+  announceNativeCommands(child.id)
   const result: Record<string, unknown> = { sessionId: child.id }
   if (child.modes) result.modes = child.modes
   if (child.configOptions) result.configOptions = child.configOptions

@@ -542,6 +542,8 @@ export class AcpRemoteService extends TypertRemoteService {
         if (!this.access.callerCanReadSession(sessionId) || !(await changes.canRead(sessionId)))
           throw acpRemoteFailure('user-rejected', 'ACP Agent session access is not authorized')
         if (signal.aborted) break
+        // A disconnect, directory withdrawal or binding switch during the read supersedes this frame.
+        if (dirty && snapshot?.nativeCommands) continue
         yield { type: previous === undefined ? 'opened' : 'changed', snapshot }
         previous = key
       }
@@ -626,15 +628,16 @@ export class AcpRemoteService extends TypertRemoteService {
 
   /** Read Host-owned recovery facts, including its durable store and in-memory fallback. */
   @Remote('recoverySnapshot')
-  async recoverySnapshot(sessionId: string): Promise<AcpRecoveryView> {
+  async recoverySnapshot(sessionId: string, includeWaitStage?: boolean): Promise<AcpRecoveryView> {
     // First-use ACP sessions can be projected before session/new writes a
     // durable binding. Return an empty healthy view in that case without
     // reading potentially sensitive recovery records for an unowned ID.
     if (!(await this.access.hasOwnedSessionAccess(sessionId))) return healthyRecoveryView(sessionId)
     const persisted =
       this.resolved.recoveryStateStore === null ? undefined : await this.resolved.recoveryStateStore.read(sessionId)
-    if (persisted !== undefined) return persisted
-    return healthyRecoveryView(sessionId)
+    const view = persisted ?? healthyRecoveryView(sessionId)
+    const waitStage = includeWaitStage === true ? this.resolved.recoveryStateStore?.waitStage?.(sessionId) : undefined
+    return waitStage ? { ...view, waitStage } : view
   }
 
   /** Subscribe before reading volatile and durable recovery facts; reads stay side-effect-free. */

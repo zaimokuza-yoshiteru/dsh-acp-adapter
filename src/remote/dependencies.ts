@@ -169,6 +169,7 @@ export interface AcpRemoteServiceDeps {
   }
   /** Durable recovery state used when a session is not currently live. */
   recoveryStateStore?: {
+    readonly waitStage?: (sessionId: string) => AcpRecoveryView['waitStage']
     readonly read: (sessionId: string) => Promise<AcpRecoveryView | undefined>
   }
   /** Resolves the ACP profile adapter named by a durable binding. */

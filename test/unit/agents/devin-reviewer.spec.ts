@@ -44,7 +44,7 @@ rl.createInterface({input:process.stdin}).on('line',line=>{
    if(text==='/mcp'){
     if(source==='late')fs.writeFileSync(path.join(reg,'installed.json'),'{"requirements":[{}]}')
     emit({sessionUpdate:'agent_message_chunk',content:{type:'text',text:source==='mcp'?'MCP fixture connected':'No MCP servers are configured.'}})
-    send({id:m.id,result:{stopReason:'end_turn'}});break
+    send({id:m.id,result:{stopReason:'end_turn',usage:source==='ambiguous-usage'?{inputTokens:3,outputTokens:2,totalTokens:5}:{inputTokens:0,outputTokens:0,totalTokens:0}}});break
    }
    if(text.includes('fixture-wait'))return
    if(source==='during')fs.writeFileSync(path.join(reg,'installed.json'),'{"requirements":[{}]}')
@@ -55,7 +55,7 @@ rl.createInterface({input:process.stdin}).on('line',line=>{
    const fence=String.fromCharCode(96).repeat(3)
    const answer=text.includes('fixture-summary')?'<summary>Pending</summary>':text.includes('fixture-fenced')?[fence+'json',json,fence].join('\\n'):json
    emit({sessionUpdate:'agent_message_chunk',content:{type:'text',text:answer}})
-   send({id:m.id,result:{stopReason:'end_turn'}});break
+   send({id:m.id,result:{stopReason:'end_turn',...(text.includes('fixture-usage')&&{usage:{inputTokens:13,outputTokens:6,totalTokens:19}})}});break
   }
   case 'session/close':send({id:m.id,result:{}});break
  }
@@ -182,6 +182,30 @@ describe.skipIf(!supportsLocalApprovalReview(process.platform))('real ACP transp
     const bare = await call('Correct a typo')
     await expect(call('Correct a typo. fixture-fenced-low')).resolves.toEqual(bare)
     expect(bare.risk).toBe('not_high')
+  })
+
+  it('counts only dispatched model prompts and attributes only reported reviewer tokens', async () => {
+    const inference = { dispatched: vi.fn(), usage: vi.fn() }
+    const review = (task: string) =>
+      reviewer.review({
+        profile,
+        model,
+        task,
+        toolCall: action,
+        locale: 'en',
+        signal: new AbortController().signal,
+        inference,
+      })
+    await review('fixture-usage')
+    await review('Unmetered review')
+    extensions = 'ambiguous-usage'
+    profile.env = { ...profile.env, REVIEW_TEST_CONTEXT: 'ambiguous worker' }
+    await review('fixture-usage')
+    returnedModel = 'different'
+    profile.env = { ...profile.env, REVIEW_TEST_CONTEXT: 'different worker' }
+    await expect(review('Never dispatched')).rejects.toMatchObject({ code: 'model-unavailable' })
+    expect(inference.dispatched).toHaveBeenCalledTimes(3)
+    expect(inference.usage.mock.calls).toEqual([[{ inputTokens: 13, outputTokens: 6, totalTokens: 19 }]])
   })
 
   it('withholds the task if the declared summarizer role can use tools', async () => {

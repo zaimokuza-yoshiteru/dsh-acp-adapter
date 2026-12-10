@@ -1,4 +1,5 @@
-import type { PropsRenderFactories } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { isIdentifiedPlanActivity } from '../../contract/identified-plan.ts'
+import type { PropsLocale, PropsRuntime, PropsRenderFactories } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { PartialArguments } from '@deepseek-ai/dsh-util-values'
 import { windowsPathForComparison } from '../../contract/windows-path.ts'
 import { isAbsoluteWorkspacePath } from '@deepseek-ai/dsh-util-workspace-path'
@@ -13,6 +14,7 @@ import {
   DiffBlock,
   DisclosureRow,
   JsonTree,
+  MarkdownText,
   StateDot,
   TerminalBlock,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
@@ -424,6 +426,7 @@ export function visibleActivityRows(
         (row.dshSessionId !== currentSessionId || row.ownerDshSessionId !== currentSessionId)
       )
         return false
+      if (row.kind === 'plan' && isIdentifiedPlanActivity(row.activityId) && row.status === 'cancelled') return false
       if (emptyToolPlaceholder(row)) return false
       if (projectionRows.includes(row)) return false
       const contentIdentity = row.kind === 'tool' ? undefined : toolContentIdentity(row)
@@ -708,7 +711,7 @@ export function ActivityRow(props: {
       DisclosureRow,
       {
         className: css.row,
-        title: row.kind === 'plan' ? props.t('activity.tool.plan') : activityTitle(row, props.t),
+        title: row.kind === 'plan' ? planTitle(row, props.t) : activityTitle(row, props.t),
         icon: h(StateDot, { state: dotState(row.status) }),
         open,
         expandable: true,
@@ -745,7 +748,23 @@ export function ActivityRow(props: {
   return activityRowElement({ ...props, row: full, open, onToggle: toggle })
 }
 
-/** Historical ACP plan snapshot. The current plan is also projected into DSH's native todo dock. */
+function planTitle(row: AcpActivityView, t: ActivityNodeProps['t']): string {
+  return isIdentifiedPlanActivity(row.activityId)
+    ? t('activity.plan.named', { name: row.presentation })
+    : t('activity.tool.plan')
+}
+
+/** The todo dock itself is the host's single shared panel. Name its current ACP owner. */
+export function AcpPlanDockLabel({
+  useProjection,
+  t,
+}: PropsRuntime<'conversation.input.dock'> & PropsLocale<'acpActivity'>): ReactNode {
+  const label = useProjection('acpPlanDock', (owner) => owner?.label)
+  const hasTodos = useProjection('todos', (todos) => Boolean(todos?.length))
+  return label && hasTodos ? h('div', { className: css.planDockLabel }, t('activity.plan.dock', { name: label })) : null
+}
+
+/** Latest plan value at its original location, including snapshots from older releases. */
 function planRowElement(
   row: AcpActivityView,
   t: ActivityNodeProps['t'],
@@ -767,47 +786,58 @@ function planRowElement(
   return h(
     DisclosureRow,
     {
-      title: t('activity.tool.plan'),
+      title: planTitle(row, t),
       icon: h(StateDot, { state: dotState(row.status) }),
-      expandable: entries.length > 0 || row.display?.unavailable !== undefined,
+      expandable:
+        entries.length > 0 || row.display?.planMarkdown !== undefined || row.display?.unavailable !== undefined,
       open,
       onToggle,
     },
     row.display?.unavailable !== undefined
       ? h('p', null, t(row.display?.unavailable === 'invalid' ? 'activity.detailInvalid' : 'activity.detailTooLarge'))
-      : h(
-          'ul',
-          { className: css.planList },
-          ...entries.map((entry, index) =>
-            h(
-              'li',
-              { key: index, className: css.planItem, 'data-status': entry.status },
+      : row.display?.planMarkdown !== undefined
+        ? h(MarkdownText, {
+            text: row.display.planMarkdown,
+            variant: 'compact',
+            omitHtml: true,
+            labels: {
+              code: { copyLabel: t('acpQuestionCopy'), copiedLabel: t('acpQuestionCopied') },
+              footnotes: t('acpQuestionFootnotes'),
+            },
+          })
+        : h(
+            'ul',
+            { className: css.planList },
+            ...entries.map((entry, index) =>
               h(
-                'span',
-                { className: css.planGlyph, 'aria-hidden': true },
-                h(StateDot, {
-                  state: entry.status === 'completed' ? 'done' : entry.status === 'in_progress' ? 'ongoing' : 'idle',
-                }),
-              ),
-              h(
-                'span',
-                { className: css.planContent },
-                h('span', null, entry.content),
+                'li',
+                { key: index, className: css.planItem, 'data-status': entry.status },
                 h(
                   'span',
-                  { className: css.planStatus },
-                  ` · ${t(
-                    entry.status === 'completed'
-                      ? 'activity.status.completed'
-                      : entry.status === 'in_progress'
-                        ? 'activity.status.running'
-                        : 'activity.status.pending',
-                  )}`,
+                  { className: css.planGlyph, 'aria-hidden': true },
+                  h(StateDot, {
+                    state: entry.status === 'completed' ? 'done' : entry.status === 'in_progress' ? 'ongoing' : 'idle',
+                  }),
+                ),
+                h(
+                  'span',
+                  { className: css.planContent },
+                  h('span', null, entry.content),
+                  h(
+                    'span',
+                    { className: css.planStatus },
+                    ` · ${t(
+                      entry.status === 'completed'
+                        ? 'activity.status.completed'
+                        : entry.status === 'in_progress'
+                          ? 'activity.status.running'
+                          : 'activity.status.pending',
+                    )}`,
+                  ),
                 ),
               ),
             ),
           ),
-        ),
   )
 }
 

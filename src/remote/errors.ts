@@ -42,6 +42,8 @@ export async function preserveAcpFailure<T>(operation: () => Promise<T>): Promis
     return await operation()
   } catch (error) {
     if (error instanceof AcpClientError) throw acpRemoteError(error)
+    if (error instanceof LlmError && error.code === 'ACP_SESSION_CWD_UNAVAILABLE')
+      throw acpRemoteFailure('resume-conflict', error.message, error)
     if (error instanceof LlmError && error.code === 'ACP_MODEL_SWITCH_UNAVAILABLE')
       throw new RemoteError(
         'dsh-acp/model-switch-unavailable',

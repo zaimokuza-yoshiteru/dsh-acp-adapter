@@ -375,7 +375,14 @@ export interface AcpActivityView {
     readonly diffs?:
       readonly { readonly path: string; readonly oldText: string | null; readonly newText: string }[] | undefined
     readonly plan?:
-      readonly { readonly content: string; readonly status: 'pending' | 'in_progress' | 'completed' }[] | undefined
+      | readonly {
+          readonly content: string
+          readonly status: 'pending' | 'in_progress' | 'completed'
+          readonly priority?: 'low' | 'medium' | 'high' | undefined
+        }[]
+      | undefined
+    readonly planPath?: string | undefined
+    readonly planMarkdown?: string | undefined
     readonly unavailable?: 'too-large' | 'invalid' | undefined
   }
   readonly contentIndex?: number
@@ -485,6 +492,8 @@ export type AcpRecoveryKind =
 export interface AcpRecoveryView {
   readonly dshSessionId: string
   readonly kind: AcpRecoveryKind
+  /** Live operation observed when diagnostics were read. A pending policy check can have several answerers. */
+  readonly waitStage?: 'agent' | 'tool' | 'reconnect' | 'permission'
   /** Volatile local settlement progress; omitted for stable recovery states. */
   readonly localStatus?: 'finishing-tools' | 'saving-results' | 'storage-error'
   readonly cause: string | null
@@ -529,6 +538,12 @@ export interface AcpAgentModeView {
   readonly description?: string | null
 }
 
+/** A whole-list announcement from this connected conversation's Agent. Never restored from disk or discovery. */
+export interface AcpNativeCommandDirectory {
+  readonly connectionId: string
+  readonly commands: readonly { readonly name: string; readonly description: string; readonly inputHint?: string }[]
+}
+
 /** A composer requesting pre-binding discovery must name its selected route. */
 export interface AcpSessionControlsTarget {
   readonly sessionId: string
@@ -551,6 +566,7 @@ export type AcpSessionApprovalReviewView = ReviewAvailability & {
 }
 
 export interface AcpAgentSessionSnapshotView {
+  readonly nativeCommands?: AcpNativeCommandDirectory
   readonly approvalReview?: AcpSessionApprovalReviewView
   /** Only a discovery hint. No write has been acknowledged by this conversation's Agent. */
   readonly preselection?: true
