@@ -48,11 +48,10 @@ export function identifiedPlanActivity(
   if (plan.type !== 'items') return undefined
   const entries = identifiedPlanEntries.safeParse(plan.entries)
   if (!entries.success) return undefined
-  const display = boundedActivityPresentation({ plan: entries.data })
   return {
     ...base,
-    status: display.plan?.every((entry) => entry.status === 'completed') ? 'completed' : 'running',
-    display,
+    status: entries.data.every((entry) => entry.status === 'completed') ? 'completed' : 'running',
+    display: boundedActivityPresentation({ plan: entries.data }),
   }
 }
 

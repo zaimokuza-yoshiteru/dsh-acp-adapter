@@ -83,6 +83,10 @@ async function captureActivity(update: object, publishPlan = vi.fn()) {
       upsertActivity: async (row: AcpActivityInput) => {
         rows.push(row)
       },
+      applyPlanActivity: async (row: AcpActivityInput) => {
+        rows.push(row)
+        return { activity: { ...row, activitySeq: rows.length, revisionSeq: rows.length }, inserted: true }
+      },
     } as never,
   )
   for await (const chunk of adapter.stream(request('audit-session', [message]))) {
@@ -249,6 +253,19 @@ describe('native ACP activity presentation', () => {
     ]
     for (const update of malformed) expect(await captureActivity(update, publish)).toHaveLength(0)
     expect(publish).toHaveBeenCalledTimes(2)
+  })
+
+  it('preserves the Agent’s completion status when a named plan exceeds the display limit', async () => {
+    const rows = await captureActivity({
+      sessionUpdate: 'plan_update',
+      plan: {
+        type: 'items',
+        planId: 'large',
+        entries: [{ content: 'x'.repeat(2 * 1024 * 1024), status: 'completed', priority: 'medium' }],
+      },
+    })
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ kind: 'plan', status: 'completed', display: { unavailable: 'too-large' } })
   })
 
   it('preserves full old/new file text for native diff comparison', async () => {

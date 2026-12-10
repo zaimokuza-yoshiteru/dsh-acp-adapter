@@ -32,6 +32,7 @@ import type { AcpMcpLease } from './mcp-lease.ts'
 import { type AcpPermissionFeedback } from '../../domain/policy/permissions.ts'
 import type { AcpPermissionCheck } from '../../domain/policy/permission-check.ts'
 import type { LiveDiagnosticTrace } from '../../contract/live-diagnostic-trace.ts'
+import type { AcpNativeCommandDirectory } from '../../contract/remote.ts'
 import { AcpClientError } from '../../protocol/v1/errors.ts'
 import { startPromptTrace, watchPromptCancellation } from './prompt-lifecycle.ts'
 import { generatedContextBlock, type AcpPromptProjection } from '../text-block-boundary.ts'
@@ -399,14 +400,8 @@ interface RuntimeStartup {
   cleanup: Promise<void> | undefined
 }
 
-interface RuntimeCommandDirectory {
-  readonly connectionId: string
-  readonly commands: ReturnType<typeof commandList>
-}
-
 interface SessionCreation {
   readonly stageControls: boolean
-  readonly generation: number
   readonly connection: AcpClientConnection
   readonly connectionAbort: AbortController
   readonly updates: Map<
@@ -414,12 +409,12 @@ interface SessionCreation {
     {
       configOptions?: acp.SessionConfigOption[]
       currentModeId?: string
-      commands?: RuntimeCommandDirectory['commands']
+      commands?: AcpNativeCommandDirectory['commands']
     }
   >
 }
 
-function commandList(commands: readonly acp.AvailableCommand[]) {
+function commandList(commands: readonly acp.AvailableCommand[]): AcpNativeCommandDirectory['commands'] {
   return commands.map(({ name, description, input }) => ({
     name,
     description,
@@ -470,9 +465,8 @@ export class AcpSessionRuntime {
   private replayHandler: ((notification: AcpSessionNotification) => void) | undefined
   private restoringSessionId: string | undefined
   private connectionAbort: AbortController | undefined
-  private sessionCreationGeneration = 0
   private sessionCreation: SessionCreation | undefined
-  private commandDirectory: RuntimeCommandDirectory | undefined
+  private commandDirectory: AcpNativeCommandDirectory | undefined
   private promptAbort: AbortController | undefined
   private promptPhaseAbort: AbortController | undefined
   private promptSignal: AbortSignal | undefined
@@ -511,7 +505,7 @@ export class AcpSessionRuntime {
   get acpSessionId(): string | undefined {
     return this.sessionId ?? this.agentTurnFailure?.view.acpSessionId
   }
-  get nativeCommands(): RuntimeCommandDirectory | undefined {
+  get nativeCommands(): AcpNativeCommandDirectory | undefined {
     if (
       !this.commandDirectory ||
       !this.sessionId ||
@@ -525,7 +519,7 @@ export class AcpSessionRuntime {
       return undefined
     return this.commandDirectory
   }
-  private replaceCommandDirectory(directory: RuntimeCommandDirectory | undefined): void {
+  private replaceCommandDirectory(directory: AcpNativeCommandDirectory | undefined): void {
     if (this.commandDirectory === directory) return
     this.commandDirectory = directory
     try {
@@ -1414,7 +1408,6 @@ export class AcpSessionRuntime {
   }
 
   private closeInternal(refreshOwner?: AbortController): Promise<void> {
-    this.sessionCreationGeneration += 1
     this.sessionCreation?.updates.clear()
     this.sessionCreation = undefined
     if (this.cancelledRefreshController !== undefined && this.cancelledRefreshController !== refreshOwner)
@@ -1581,7 +1574,6 @@ export class AcpSessionRuntime {
     if (!connectionAbort || this.connection !== connection) throw new Error('ACP connection is not active')
     const creation: SessionCreation = {
       stageControls,
-      generation: ++this.sessionCreationGeneration,
       connection,
       connectionAbort,
       updates: new Map(),
@@ -1619,7 +1611,6 @@ export class AcpSessionRuntime {
       creation === undefined ||
       creation.connection !== connection ||
       creation.connectionAbort !== connectionAbort ||
-      creation.generation !== this.sessionCreationGeneration ||
       connectionAbort.signal.aborted
     )
       return
