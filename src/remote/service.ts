@@ -20,7 +20,7 @@ import { SessionJournal } from './journal.ts'
 import { RemoteTeams } from './teams.ts'
 import { RemoteAccess, validateSessionId } from './access.ts'
 import { acpRemoteError, acpRemoteFailure, badRequest, preserveAcpFailure } from './errors.ts'
-import { queryExecutableVersion } from '../runtime/process/executable-version.ts'
+import { resolveRemoteDependencies } from './dependencies.ts'
 import type { AcpCreatedAgentSession } from '../contract/created-agent-session.ts'
 import { AccountUsageService } from './account/service.ts'
 import type { AcpHandoffCommand, AcpHandoffTarget, AcpHandoffView } from '../contract/handoff.ts'
@@ -29,8 +29,6 @@ import type { Context } from '@deepseek-ai/cordis'
 import { Remote, RemoteError, TypertRemoteService, principalOf } from '@deepseek-ai/dsh-typert-protocol'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { acpAgentIdFromRoute, acpRouteId, ACP_AGENT_ID_PATTERN } from '../domain/session/agent-config.ts'
-import { supportsLocalApprovalReview } from '../contract/approval-review.ts'
-import { ACP_SUBPROCESS_UNAVAILABLE_MESSAGE } from '../runtime/process/subprocess.ts'
 import { AcpClientError, publicAcpErrorMessage } from '../protocol/v1/errors.ts'
 import { AcpNativeForkError } from '../domain/session/native-fork-error.ts'
 import type {
@@ -74,61 +72,15 @@ export class AcpRemoteService extends TypertRemoteService {
   constructor(ctx: Context, deps: AcpRemoteServiceDeps) {
     super(ctx, 'dshAcp')
     this.storage = deps.storage
-    // seam 解析产物只驱动缺省实现；显式注入的 deps 原样优先（测试全注入假实现）。
-    const subprocess = deps.subprocess ?? { ok: false as const, message: ACP_SUBPROCESS_UNAVAILABLE_MESSAGE }
+    this.resolved = resolveRemoteDependencies(deps)
     this.createdSessions = deps.createdSessions
     this.accounts = new AccountUsageService(
-      subprocess,
+      this.resolved.subprocess,
       () => deps.registry.agents(),
       process.platform,
       deps.registry.registeredProviderGenerations,
     )
     ctx.effect(() => () => this.accounts.close())
-    this.resolved = {
-      nativeForkScope: deps.nativeForkScope,
-      nativeForkUnsupported: deps.nativeForkUnsupported,
-      handoff: deps.handoff,
-      selectBlankSessionModel: deps.selectBlankSessionModel,
-      restoreHandoffSource: deps.restoreHandoffSource,
-      nativeFork: deps.nativeFork,
-      retryModelSwitchInput: deps.retryModelSwitchInput,
-      registry: deps.registry,
-      approvalChildren: deps.approvalChildren,
-      teamManagement: deps.teamManagement,
-      // host 未接线结构门事实时按兼容处理（纯模块单测路径；生产恒注入）
-      hostCompatible: deps.hostCompatible ?? (() => true),
-      hostVersion: deps.hostVersion ?? (() => undefined),
-      checkExecutable:
-        deps.checkExecutable ??
-        (subprocess.ok
-          ? // `command -v` 等价物：宿主 seam 的 PATH 解析（Windows 含 PATHEXT 语义），零 spawn 副作用
-            (command, searchEnv, signal) =>
-              subprocess.seam.resolveExecutable(command, searchEnv, signal).then(
-                () => true,
-                () => false,
-              )
-          : () => Promise.resolve(false)),
-      queryVersion:
-        deps.queryVersion ??
-        (subprocess.ok
-          ? (command, searchEnv, signal) => queryExecutableVersion(subprocess.seam, command, searchEnv, signal)
-          : () => Promise.resolve(null)),
-      listLiveSessions: deps.listLiveSessions ?? null,
-      backendFacts: deps.backendFacts ?? null,
-      bindingFacts: deps.bindingFacts ?? null,
-      recoveryStateStore: deps.recoveryStateStore ?? null,
-      recoveryAdapter: deps.recoveryAdapter ?? null,
-      agentSessionControl: deps.agentSessionControl ?? null,
-      agentSessionChanges: deps.agentSessionChanges ?? null,
-      auditTimeline: deps.auditTimeline ?? null,
-      activityTimeline: deps.activityTimeline ?? null,
-      ownedSessionReadGate: deps.ownedSessionReadGate ?? deps.activityAccess ?? null,
-      activityReadStatus: deps.activityReadStatus ?? null,
-      projectedSubagentIds: deps.projectedSubagentIds ?? null,
-      imageInputAvailable: deps.imageInputAvailable ?? false,
-      localAiReview:
-        subprocess.ok && subprocess.seam.localExecution === true && supportsLocalApprovalReview(process.platform),
-    }
     this.healthReader = new AgentHealth(this.resolved)
     this.recentReviews = deps.recentApprovalReviews
     ctx.effect(() => () => this.healthReader.close())
@@ -542,6 +494,8 @@ export class AcpRemoteService extends TypertRemoteService {
         if (!this.access.callerCanReadSession(sessionId) || !(await changes.canRead(sessionId)))
           throw acpRemoteFailure('user-rejected', 'ACP Agent session access is not authorized')
         if (signal.aborted) break
+        // A disconnect, directory withdrawal or binding switch during the read supersedes this frame.
+        if (dirty && snapshot?.nativeCommands) continue
         yield { type: previous === undefined ? 'opened' : 'changed', snapshot }
         previous = key
       }
@@ -626,15 +580,16 @@ export class AcpRemoteService extends TypertRemoteService {
 
   /** Read Host-owned recovery facts, including its durable store and in-memory fallback. */
   @Remote('recoverySnapshot')
-  async recoverySnapshot(sessionId: string): Promise<AcpRecoveryView> {
+  async recoverySnapshot(sessionId: string, includeWaitStage?: boolean): Promise<AcpRecoveryView> {
     // First-use ACP sessions can be projected before session/new writes a
     // durable binding. Return an empty healthy view in that case without
     // reading potentially sensitive recovery records for an unowned ID.
     if (!(await this.access.hasOwnedSessionAccess(sessionId))) return healthyRecoveryView(sessionId)
     const persisted =
       this.resolved.recoveryStateStore === null ? undefined : await this.resolved.recoveryStateStore.read(sessionId)
-    if (persisted !== undefined) return persisted
-    return healthyRecoveryView(sessionId)
+    const view = persisted ?? healthyRecoveryView(sessionId)
+    const waitStage = includeWaitStage === true ? this.resolved.recoveryStateStore?.waitStage?.(sessionId) : undefined
+    return waitStage ? { ...view, waitStage } : view
   }
 
   /** Subscribe before reading volatile and durable recovery facts; reads stay side-effect-free. */

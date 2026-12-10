@@ -1,6 +1,6 @@
 {
   "name": "@zaimokuza/dsh-acp-adapter",
-  "version": "0.2.3-alpha.4.4",
+  "version": "0.2.3-alpha.4.5",
   "description": "Use AI agents from the DSH session UI.",
   "icon": "./icon.svg",
   "keywords": [
@@ -557,6 +557,8 @@
     "locale/*.json",
     "docs/permission-policy.md",
     "docs/permission-policy.en.md",
+    "docs/policy-plugins.md",
+    "docs/policy-plugins.en.md",
     "docs/agent-compatibility.md",
     "docs/agent-compatibility.en.md",
     "docs/native-reuse.md",

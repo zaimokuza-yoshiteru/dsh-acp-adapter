@@ -157,7 +157,7 @@ describe('M3a binding-first ACP provider', () => {
     const adapter = new AcpProfileAdapter(
       'test',
       profile,
-      seam(),
+      { ok: true, seam: { localExecution: true } as never },
       () => live,
       ledgerFor(sidecar),
       undefined,
@@ -169,6 +169,21 @@ describe('M3a binding-first ACP provider', () => {
       expect(factory.mock.calls[0]?.[0]).toMatchObject({ cwd: fs.realpathSync.native(work) })
       const original = await sidecar.readLatestBinding('directory-binding' as never)
       expect(original?.status === 'ok' && original.binding.canonicalCwd).toBe(fs.realpathSync.native(work))
+
+      // The hot process can still have an open OS handle to the moved directory.
+      const relocated = path.join(root, 'relocated')
+      fs.renameSync(work, relocated)
+      const history = live.snapshotEvents()
+      await expect(drain(adapter.stream(request('directory-binding', message)))).rejects.toMatchObject({
+        code: 'ACP_SESSION_CWD_UNAVAILABLE',
+      })
+      await expect(adapter.retryOriginal('directory-binding')).rejects.toMatchObject({
+        code: 'ACP_SESSION_CWD_UNAVAILABLE',
+      })
+      expect(records).toEqual({ starts: 1, prompts: 1, restores: 0 })
+      expect(await sidecar.readLatestBinding('directory-binding' as never)).toEqual(original)
+      expect(live.snapshotEvents()).toEqual(history)
+      fs.renameSync(relocated, work)
 
       effective = changed
       await expect(drain(adapter.stream(request('directory-binding', message)))).rejects.toMatchObject({

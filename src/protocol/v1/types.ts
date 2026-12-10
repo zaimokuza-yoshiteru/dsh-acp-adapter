@@ -139,6 +139,8 @@ export type ElicitationRequestHandler = (
 export interface AcpConnectionOptions extends AcpProcessOptions {
   /** A candidate connection negotiates normally, but may use Host capabilities only after binding commit. */
   hostOperationsAllowed?: () => boolean
+  /** Opt in after the caller has installed the identified-plan consumer. */
+  enablePlanUpdates?: boolean
   /** Enable the private Claude-only draft native-subagent SDK extension. */
   enableClaudeDraftSubagents?: boolean
   /** One-shot host diagnostic when an optional private SDK seam is unavailable. */

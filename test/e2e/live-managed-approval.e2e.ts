@@ -96,7 +96,7 @@ it.skipIf(process.env.DSH_E2E_LIVE_MANAGED_APPROVAL !== '1')(
       await page.getByRole('button', { name: 'Send message', exact: true }).click()
       const parent = required(host.ctx.agents.get(await ready))
       host.ctx.permissionPresets.set(parent.session, 'workspace-write')
-      expect(host.ctx.get('agentTeams', false)).toBeUndefined()
+      expect(host.ctx.agentTeams.isEnabled(parent)).toBe(false)
       host.ctx.on('subagent/start', (entry) => {
         child = host.ctx.agents.get(entry.id)
       })

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import { z } from 'zod'
 import type { AcpExecutionView } from '../../contract/external-subagent.ts'
@@ -33,6 +34,8 @@ declare module '@deepseek-ai/cordis' {
     acpSessionFacts: AcpSessionFacts
   }
 }
+
+const planDockOwnerSchema = z.object({ activityId: z.string(), label: z.string() }).nullable()
 
 const externalRecordView: AcpExecutionView = { externalSubagent: true }
 const ordinarySessionView: AcpExecutionView = { externalSubagent: false }
@@ -85,6 +88,19 @@ export class AcpSessionFacts extends Service {
 
   protected async [Service.init](): Promise<void> {
     this.handle = await this.ctx.sessionProjections.register(acpExecutionProjection)
+    await this.ctx.sessionProjections.register({
+      key: 'acpPlanDock',
+      stateVersion: 1,
+      stateSchema: planDockOwnerSchema,
+      init: () => null,
+      apply(state, event) {
+        if (event.type === 'turn/start') return null
+        if (event.type !== 'todo/write') return state
+        const owner = planDockOwnerSchema.safeParse((event.data as { dshAcpPlan?: unknown }).dshAcpPlan)
+        return event.data.todos.length > 0 && owner.success ? owner.data : null
+      },
+      wire: { viewSchema: planDockOwnerSchema, view: (state) => state, summary: false },
+    })
   }
 
   read(session: Session): SessionFacts {
@@ -296,10 +312,33 @@ export function acpSessionView(
         off()
       }
     },
-    publishPlan: (todos) => {
-      // tool-todo is optional. Its projection owns current plan state and the native dock.
-      if (ctx.sessionProjections.snapshot(session, new Set(['todos'])).values.todos === undefined) return
-      session.append('todo/write', { todos: [...todos] })
+    planReplayAnchor: (profileId, agentSessionId) => {
+      const messages = session.deriveMessages()
+      for (let i = messages.length - 1; i >= 0; i--) {
+        const message = messages[i]!
+        if (message.role !== 'assistant') continue
+        const marker = acpReplayPayloadOf({ type: 'assistant/message', data: message })
+        if (
+          marker?.ownerDshSessionId === session.id &&
+          marker.profileId === profileId &&
+          marker.agentSessionId === agentSessionId &&
+          marker.activityAnchorMessageId
+        )
+          return marker.activityAnchorMessageId
+      }
+      return undefined
+    },
+    publishPlan: (todos, owner) => {
+      const current = ctx.sessionProjections.snapshot(session, new Set(['todos', 'acpPlanDock'])).values
+      if (current.todos === undefined) return
+      if (owner && current.acpPlanDock?.activityId !== owner.activityId) {
+        // A new checklist may occupy a vacant dock. Other plans and native writers keep their own contents.
+        if (!todos.length || current.todos?.length) return
+      }
+      if (owner && current.acpPlanDock?.activityId === owner.activityId && isDeepStrictEqual(todos, current.todos))
+        return
+      const snapshot = { todos: [...todos], ...(owner && todos.length && { dshAcpPlan: owner }) }
+      session.append('todo/write', snapshot)
     },
   }
 }

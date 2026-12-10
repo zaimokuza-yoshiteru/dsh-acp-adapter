@@ -14,6 +14,8 @@ export interface OptionalToolStep {
 export interface OptionalToolPlan {
   label: string
   calls: OptionalToolStep[]
+  /** Exercise the real multi-scope chooser in approval/cost comparisons. */
+  scopeOptions?: boolean
 }
 
 export interface OptionalToolRecord {
@@ -23,6 +25,8 @@ export interface OptionalToolRecord {
   kind: 'directory' | 'call' | 'permission' | 'cancelled' | 'complete' | 'failure'
   name?: string
   names?: string[]
+  catalogBytes?: number
+  processId?: number
   result?: unknown
   error?: string
 }
@@ -77,8 +81,16 @@ export async function optionalToolsTurn(session: MockSession, msg: PromptMessage
             stderr: 'pipe',
           }),
     )
-    const names = (await client.listTools()).tools.map((tool) => tool.name)
-    record({ kind: 'directory', names })
+    const tools = (await client.listTools()).tools
+    const names = tools.map((tool) => tool.name)
+    record({
+      kind: 'directory',
+      names,
+      ...(plan.scopeOptions && {
+        catalogBytes: Buffer.byteLength(JSON.stringify(tools)),
+        processId: process.pid,
+      }),
+    })
     for (const [index, step] of plan.calls.entries()) {
       if (!names.includes(step.name)) throw new Error(`Official tool missing from tools/list: ${step.name}`)
       const toolCall = {
@@ -96,6 +108,9 @@ export async function optionalToolsTurn(session: MockSession, msg: PromptMessage
         options: [
           { optionId: 'allow', kind: 'allow_once', name: 'Allow this operation' },
           { optionId: 'deny', kind: 'reject_once', name: 'Reject this operation' },
+          ...(plan.scopeOptions
+            ? [{ optionId: 'persist', kind: 'allow_always', name: 'Allow future operations' }]
+            : []),
         ],
       })
       record({ kind: 'permission', name: step.name, result: answer })

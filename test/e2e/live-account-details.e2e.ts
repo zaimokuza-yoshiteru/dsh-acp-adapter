@@ -34,6 +34,7 @@ it.skipIf(process.env.DSH_E2E_LIVE_ACCOUNT_DETAILS !== '1')(
       const page = await newEnglishPage(browser)
       await page.goto(host.authenticatedUrl)
       await connectFreshWorkspace(page, host.workspaceCwd)
+      await page.getByRole('button', { name: /^Select model, current / }).waitFor({ timeout: 90_000 })
       await page.getByRole('button', { name: 'View plan and quota' }).click()
       const panel = page.getByRole('region', { name: 'Plan and quota' })
       await panel.getByText('Plan', { exact: true }).waitFor({ timeout: 35_000 })

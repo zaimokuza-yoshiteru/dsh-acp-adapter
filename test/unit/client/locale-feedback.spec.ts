@@ -116,7 +116,7 @@ it('translates a retained diagnostic read failure without rereading or clearing 
   const copy = locale()
   const remote = {
     auditTimeline: vi.fn(async () => ({ ok: false, error: { message: 'PRIVATE_HOST_FAILURE' } })),
-    recoverySnapshot: vi.fn(async () => ({ ok: true, value: { kind: 'healthy' } })),
+    recoverySnapshot: vi.fn(async () => ({ ok: true, value: { dshSessionId: 'session', kind: 'healthy' } })),
   }
   const view = createAcpAuditView(remote as never)
   const current = () => render(() => unwrap(() => view({ sessionId: 'session', t: copy.t } as never)))
@@ -129,6 +129,36 @@ it('translates a retained diagnostic read failure without rereading or clearing 
   expect(translated).not.toContain('PRIVATE_HOST_FAILURE')
   expect(remote.auditTimeline).toHaveBeenCalledOnce()
   expect(remote.recoverySnapshot).toHaveBeenCalledOnce()
+})
+
+it('shows unavailable diagnostics when the timeline and recovery replies belong to another session', async () => {
+  const remote = {
+    auditTimeline: vi.fn(async () => ({
+      ok: true,
+      value: {
+        sessionId: 'other',
+        entries: [{ seq: 1, severity: 'error', subject: 'OTHER_SESSION_ACTION' }],
+        nextCursor: null,
+        hasMore: false,
+      },
+    })),
+    recoverySnapshot: vi.fn(async () => ({
+      ok: true,
+      value: { dshSessionId: 'other', kind: 'session-lost', detail: 'OTHER_SESSION_DETAIL', waitStage: 'permission' },
+    })),
+  }
+  const view = createAcpAuditView(remote as never)
+  const t = locale().t
+  const seat = {}
+  const current = () =>
+    text(render(() => unwrap(() => view({ sessionId: 'session', t, pendingHuman: () => seat } as never))))
+  current()
+  await vi.waitFor(() => {
+    expect(current()).toContain(en.auditUnavailable)
+    expect(current()).toContain(en.auditRecoveryUnavailable)
+  })
+  expect(current()).not.toContain('OTHER_SESSION_')
+  expect(current()).not.toContain(en['auditWait.human'])
 })
 
 it('keeps the export result localized without collecting or downloading it again', async () => {
@@ -151,7 +181,10 @@ it('keeps the export result localized without collecting or downloading it again
       ok: true,
       value: { sessionId: 'session', activities: [], head: 0, nextCursor: null, hasMore: false },
     })),
-    recoverySnapshot: vi.fn(async () => ({ ok: true, value: { kind: 'healthy', updatedAt: 1 } })),
+    recoverySnapshot: vi.fn(async () => ({
+      ok: true,
+      value: { dshSessionId: 'session', kind: 'healthy', updatedAt: 1 },
+    })),
   }
   const anchor = { href: '', download: '', click: vi.fn() }
   const blobUrl = vi.spyOn(URL, 'createObjectURL')
@@ -301,6 +334,7 @@ it('recomputes diagnostic search against the current language with a stable tran
     auditTimeline: vi.fn(async () => ({
       ok: true,
       value: {
+        sessionId: 'session',
         entries: [
           {
             seq: 1,
@@ -318,7 +352,7 @@ it('recomputes diagnostic search against the current language with a stable tran
         hasMore: false,
       },
     })),
-    recoverySnapshot: vi.fn(async () => ({ ok: true, value: { kind: 'healthy' } })),
+    recoverySnapshot: vi.fn(async () => ({ ok: true, value: { dshSessionId: 'session', kind: 'healthy' } })),
   }
   const view = createAcpAuditView(remote as never)
   const current = () => render(() => unwrap(() => view({ sessionId: 'session', t: copy.t } as never)))

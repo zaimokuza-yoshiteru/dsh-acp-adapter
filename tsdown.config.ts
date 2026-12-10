@@ -106,16 +106,17 @@ export default defineConfig([
         name: 'dsh-client-styles',
         resolveId(source, importer) {
           if (!source.endsWith('.module.css')) return null
-          const abs = importer !== undefined ? resolvePath(dirname(importer), source) : source
-          return CSS_VIRTUAL_PREFIX + abs + CSS_VIRTUAL_SUFFIX
+          const absolutePath = resolvePath(importer === undefined ? packageRoot : dirname(importer), source)
+          const path = relative(packageRoot, absolutePath).split(sep).join('/')
+          return CSS_VIRTUAL_PREFIX + path + CSS_VIRTUAL_SUFFIX
         },
         async load(virtualId) {
           if (!virtualId.startsWith(CSS_VIRTUAL_PREFIX)) return null
-          const fileId = virtualId.slice(CSS_VIRTUAL_PREFIX.length, -CSS_VIRTUAL_SUFFIX.length)
-          // The virtual id otherwise hides the physical stylesheet from Rolldown's watch graph.
-          this.addWatchFile(fileId)
-          const source = await readFile(fileId)
-          const path = relative(packageRoot, fileId).split(sep).join('/')
+          const path = virtualId.slice(CSS_VIRTUAL_PREFIX.length, -CSS_VIRTUAL_SUFFIX.length)
+          // Keep checkout paths out of generated module comments while watching the real file.
+          const absolutePath = resolvePath(packageRoot, path)
+          this.addWatchFile(absolutePath)
+          const source = await readFile(absolutePath)
           const { code, exports: cssExports } = transform({
             filename: path,
             code: source,

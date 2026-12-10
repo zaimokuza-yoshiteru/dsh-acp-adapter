@@ -40,6 +40,11 @@ export interface AcpActivityRecord {
   readonly rawDetail?: string
   readonly rawDetailRef?: string
 }
+interface ActivityWrite {
+  readonly activity: AcpActivityRecord
+  readonly inserted: boolean
+}
+
 export type AcpActivityInput = Omit<AcpActivityRecord, 'activitySeq' | 'revisionSeq'> & {
   readonly activitySeq?: number
   readonly revisionSeq?: number
@@ -152,6 +157,21 @@ export class ActivityJournal {
   }
 
   async upsertActivity(record: AcpActivityInput): Promise<AcpActivityRecord> {
+    return (await this.writeActivity(record)).activity
+  }
+
+  /** Identified plans retain their original DSH anchor across turns and native session replay. */
+  applyPlanActivity(record: AcpActivityInput, onlyExisting = false): Promise<ActivityWrite | undefined> {
+    if (record.kind !== 'plan') throw new TypeError('Expected an ACP plan activity')
+    return this.writeActivity(record, { onlyExisting })
+  }
+
+  private writeActivity(record: AcpActivityInput): Promise<ActivityWrite>
+  private writeActivity(record: AcpActivityInput, plan: { onlyExisting: boolean }): Promise<ActivityWrite | undefined>
+  private async writeActivity(
+    record: AcpActivityInput,
+    plan?: { onlyExisting: boolean },
+  ): Promise<ActivityWrite | undefined> {
     assertSafeSessionId(record.dshSessionId)
     assertSafeSessionId(record.ownerDshSessionId)
     if (!isActivityKind(record.kind) || !isActivityStatus(record.status))
@@ -179,10 +199,23 @@ export class ActivityJournal {
         ? undefined
         : boundedActivityText(redactActivityDetail(record.rawDetail), ACP_ACTIVITY_RAW_MAX)
     const rawDetailRef = boundedActivityText(record.rawDetailRef, ACP_ACTIVITY_REF_MAX)
+    if (plan && (plan.onlyExisting || record.status === 'cancelled') && !this.openIfExists()) return undefined
     const db = this.openForWrite()
     db.exec('BEGIN IMMEDIATE')
     try {
       const existing = this.stmtActivityGet?.get(record.dshSessionId, record.activityId) as ActivityRow | undefined
+      if (
+        plan &&
+        ((plan.onlyExisting && !existing) ||
+          (record.status === 'cancelled' && (!existing || existing.status === 'cancelled')))
+      ) {
+        db.exec('COMMIT')
+        return undefined
+      }
+      const promptAnchorMessageId =
+        plan && typeof existing?.prompt_anchor_message_id === 'string'
+          ? existing.prompt_anchor_message_id
+          : record.promptAnchorMessageId
       const displayDetail = display === undefined ? null : JSON.stringify(display)
       let activitySeq: number
       let contentIndex: number | undefined
@@ -192,7 +225,7 @@ export class ActivityJournal {
         if (current === undefined) throw new Error(`ACP_ACTIVITY_CORRUPT: activity ${record.activityId} is malformed`)
         if (
           record.ownerDshSessionId !== current.ownerDshSessionId ||
-          record.promptAnchorMessageId !== current.promptAnchorMessageId ||
+          promptAnchorMessageId !== current.promptAnchorMessageId ||
           record.kind !== current.kind
         )
           throw new Error(`ACP_ACTIVITY_IMMUTABLE: activity ${record.activityId} owner, anchor, and kind cannot change`)
@@ -206,7 +239,7 @@ export class ActivityJournal {
           equalDetail(oldDetail.display_detail, displayDetail)
         ) {
           db.exec('COMMIT')
-          return current
+          return { activity: current, inserted: false }
         }
         activitySeq = current.activitySeq
         contentIndex = current.contentIndex
@@ -230,7 +263,7 @@ export class ActivityJournal {
         record.dshSessionId,
         record.activityId,
         record.ownerDshSessionId,
-        record.promptAnchorMessageId,
+        promptAnchorMessageId,
         activitySeq,
         revisionSeq,
         record.time,
@@ -250,7 +283,7 @@ export class ActivityJournal {
         ...(contentIndex === undefined ? {} : { contentIndex }),
         dshSessionId: record.dshSessionId,
         ownerDshSessionId: record.ownerDshSessionId,
-        promptAnchorMessageId: record.promptAnchorMessageId,
+        promptAnchorMessageId,
         activityId: record.activityId,
         activitySeq,
         revisionSeq,
@@ -262,7 +295,7 @@ export class ActivityJournal {
         ...(rawDetailRef === undefined ? {} : { rawDetailRef }),
       }
       this.notifyActivitySubscribers(committed)
-      return committed
+      return { activity: committed, inserted: existing === undefined }
     } catch (error) {
       try {
         db.exec('ROLLBACK')

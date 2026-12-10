@@ -1,10 +1,16 @@
 import { z } from 'zod'
 import { activityDiffsOf } from '../../contract/activity-diffs.ts'
 
+const planEntry = z.object({ content: z.string(), status: z.enum(['pending', 'in_progress', 'completed']) })
+const planPriority = z.enum(['low', 'medium', 'high'])
+export const identifiedPlanEntries = z.array(planEntry.extend({ priority: planPriority }))
+
 /** Complete presentation data, kept separately from bounded diagnostic JSON. */
 export const activityPresentationSchema = z.object({
   diffs: z.array(z.object({ path: z.string(), oldText: z.string().nullable(), newText: z.string() })).optional(),
-  plan: z.array(z.object({ content: z.string(), status: z.enum(['pending', 'in_progress', 'completed']) })).optional(),
+  plan: z.array(planEntry.extend({ priority: planPriority.optional() })).optional(),
+  planPath: z.string().optional(),
+  planMarkdown: z.string().optional(),
   unavailable: z.enum(['too-large', 'invalid']).optional(),
 })
 export type AcpActivityPresentation = z.infer<typeof activityPresentationSchema>
@@ -24,7 +30,7 @@ export function activityPresentation(
   kind: 'plan' | 'tool' | 'diff',
 ): AcpActivityPresentation | undefined {
   if (kind === 'plan') {
-    const parsed = activityPresentationSchema.shape.plan.safeParse(value)
+    const parsed = z.array(planEntry).safeParse(value)
     return parsed.success && parsed.data !== undefined ? boundedActivityPresentation({ plan: parsed.data }) : undefined
   }
   const diffs = activityDiffsOf(value)

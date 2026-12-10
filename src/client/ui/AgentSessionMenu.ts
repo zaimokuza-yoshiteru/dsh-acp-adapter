@@ -12,9 +12,12 @@ import type { MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { expandedAgentControlGroups } from './agent-session-controls.ts'
 import type { AgentControlChoice, AgentControlGroup, AgentControlTranslate } from './agent-session-controls.ts'
 import css from './AcpAgentControl.module.css'
+import type { AcpNativeCommandDirectory } from '../../contract/remote.ts'
+import { NativeCommandDirectory } from './NativeCommandDirectory.ts'
 
 type Props = {
   readonly groups: readonly AgentControlGroup[]
+  readonly nativeCommands?: AcpNativeCommandDirectory & { readonly owner: string }
   readonly footer?: readonly MenuEntry[]
   readonly label: string
   readonly primaryGroup?: AgentControlGroup | undefined
@@ -37,6 +40,7 @@ type Props = {
  */
 export function AgentSessionMenu({
   groups,
+  nativeCommands,
   footer,
   label,
   primaryGroup,
@@ -53,6 +57,8 @@ export function AgentSessionMenu({
   onSelect,
 }: Props): ReactNode {
   const [pane, setPane] = useState<string | null>(null)
+  const [directoryConnection, setDirectoryConnection] = useState<string | null>(null)
+  useEffect(() => setDirectoryConnection(null), [nativeCommands?.connectionId])
   const anchor = useRef<HTMLButtonElement>(null)
   const [inlineOpen, setInlineOpen] = useState<string | null>(null)
   const [roomy, setRoomy] = useState(false)
@@ -152,6 +158,7 @@ export function AgentSessionMenu({
   }
   if (atRoot) {
     items.push(...groupRows)
+    if (nativeCommands) items.push({ id: 'native-commands', label: t('agentCommands') })
     for (const action of actions ?? []) items.push({ id: `action:${action.id}`, label: action.label })
   }
   if (items.length === 0)
@@ -183,6 +190,13 @@ export function AgentSessionMenu({
       selectedId: selected ? `choice:${selected.id}` : undefined,
       onClose: () => onOpenChange(false),
       onSelect: (id: string) => {
+        if (id === 'native-commands' && nativeCommands) {
+          // The menu row unmounts before Modal captures its return-focus target.
+          if (anchor.current) focusWithoutRing(anchor.current)
+          onOpenChange(false)
+          setDirectoryConnection(nativeCommands.connectionId)
+          return
+        }
         if (id === 'back') {
           setPane(null)
           return
@@ -232,6 +246,15 @@ export function AgentSessionMenu({
       }),
       ...(footer === undefined || footer.length === 0 ? {} : { footer }),
     }),
+    nativeCommands && directoryConnection === nativeCommands.connectionId
+      ? h(NativeCommandDirectory, {
+          key: directoryConnection,
+          directory: nativeCommands,
+          owner: nativeCommands.owner,
+          t,
+          close: () => setDirectoryConnection(null),
+        })
+      : null,
     ...inlineGroups.map((setting) =>
       h(AgentSessionMenu, {
         key: setting.id,

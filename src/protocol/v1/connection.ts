@@ -494,6 +494,7 @@ export class AcpClientConnection {
   private readonly fileSystemHandlers: AcpConnectionOptions['fileSystemHandlers']
   private readonly terminalHandlers: AcpConnectionOptions['terminalHandlers']
   private readonly hostOperationsAllowed: () => boolean
+  private readonly enablePlanUpdates: boolean
   private readonly enableClaudeDraftSubagents: boolean
   private readonly onCapabilityDegraded: AcpConnectionOptions['onCapabilityDegraded']
   private readonly onQwenTurnStart: AcpConnectionOptions['onQwenTurnStart']
@@ -518,6 +519,7 @@ export class AcpClientConnection {
   /** Sessions whose `session/prompt` RPC is currently in flight. Permission
    * requests are valid only inside this exact turn boundary. */
   private readonly activePromptSessionIds = new Set<string>()
+  private readonly pendingPermissionChecks = new Map<string | undefined, number>()
   private readonly updateListeners = new Set<SessionUpdateListener>()
   private initializePromise: Promise<acp.InitializeResponse> | undefined
   private connectionClosePromise: Promise<void> | undefined
@@ -575,6 +577,7 @@ export class AcpClientConnection {
     this.fileSystemHandlers = options.fileSystemHandlers
     this.terminalHandlers = options.terminalHandlers
     this.hostOperationsAllowed = options.hostOperationsAllowed ?? (() => true)
+    this.enablePlanUpdates = options.enablePlanUpdates === true
     this.enableClaudeDraftSubagents = options.enableClaudeDraftSubagents === true
     this.onCapabilityDegraded = options.onCapabilityDegraded
     this.onQwenTurnStart = options.onQwenTurnStart
@@ -660,6 +663,28 @@ export class AcpClientConnection {
   /** close 是否已发起。 */
   get isClosed(): boolean {
     return this.process.isClosed
+  }
+
+  /** Read the live RPC lifetimes without polling the Agent or retaining request content. */
+  diagnosticWaitStage(sessionId: string) {
+    if (!this.isTransportAvailable) return
+    if (this.stagingSessionIds.has(sessionId)) return 'reconnect' as const
+    if (this.pendingPromptHostOperations.get(sessionId)?.size) return 'tool' as const
+    if (!this.activePromptSessionIds.has(sessionId)) return
+    if (this.pendingPermissionChecks.has(sessionId)) return 'permission' as const
+    if (this.pendingPermissionChecks.has(undefined)) return undefined
+    return 'agent' as const
+  }
+
+  private async observePermissionCheck<T>(sessionId: string | undefined, check: () => T | Promise<T>): Promise<T> {
+    this.pendingPermissionChecks.set(sessionId, (this.pendingPermissionChecks.get(sessionId) ?? 0) + 1)
+    try {
+      return await check()
+    } finally {
+      const remaining = this.pendingPermissionChecks.get(sessionId)! - 1
+      if (remaining) this.pendingPermissionChecks.set(sessionId, remaining)
+      else this.pendingPermissionChecks.delete(sessionId)
+    }
   }
 
   /** Current transport facts, including idle process exit and provider failure. */
@@ -954,7 +979,11 @@ export class AcpClientConnection {
     sessionId: string,
     prompt: acp.ContentBlock[],
     onUpdate?: SessionUpdateListener,
-    options: AcpRpcOptions & { readonly beforeDispatch?: () => void; readonly beforeDispatchSignal?: AbortSignal } = {},
+    options: AcpRpcOptions & {
+      readonly beforeDispatch?: () => void
+      readonly beforeDispatchSignal?: AbortSignal
+      readonly onRequestAttempt?: () => void
+    } = {},
   ): Promise<acp.PromptResponse> {
     await this.drainPromptHostOperations(sessionId, options.beforeDispatchSignal)
     options.beforeDispatch?.()
@@ -964,7 +993,11 @@ export class AcpClientConnection {
     try {
       return await this.rpc(
         'session/prompt',
-        (agent) => agent.request('session/prompt', { sessionId, prompt }),
+        (agent) => {
+          const response = agent.request('session/prompt', { sessionId, prompt })
+          options.onRequestAttempt?.()
+          return response
+        },
         options,
       )
     } finally {
@@ -1204,6 +1237,7 @@ export class AcpClientConnection {
           this.conn.agent.request('initialize', {
             protocolVersion: acp.PROTOCOL_VERSION,
             clientCapabilities: {
+              ...(this.enablePlanUpdates ? { plan: {} } : {}),
               // The provider composition implements only ACP form elicitation.
               // Never advertise URL support without a safe host opener seam.
               ...(this.onElicitationRequest === undefined ? {} : { elicitation: { form: {} } }),
@@ -1341,7 +1375,7 @@ export class AcpClientConnection {
             // 审批桥接入前 fail closed（对齐 sdk-contract 先例）
             return { outcome: { outcome: 'cancelled' } }
           }
-          return handler(params)
+          return this.observePermissionCheck(params.sessionId, () => handler(params))
         })
         // Elicitation is handled only when the full host broker + Remote + UI seam
         // is present; otherwise the standard decline response remains fail-closed.
@@ -1355,7 +1389,7 @@ export class AcpClientConnection {
             return { action: 'decline' }
           const handler = this.onElicitationRequest
           if (handler === undefined) return { action: 'decline' }
-          return handler(params)
+          return this.observePermissionCheck(sessionId, () => handler(params))
         })
         .onRequest('fs/read_text_file', ({ params }) => {
           const handler = this.fileSystemHandlers?.readTextFile

@@ -1,6 +1,7 @@
 import { forkLiveSession } from '../../support/session.ts'
 import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as nativeTodo from '@deepseek-ai/dsh-tool-todo'
 import { Context } from '@deepseek-ai/cordis'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
@@ -144,7 +145,10 @@ describe('ACP execution SessionProjection integration', () => {
       provider: EXTERNAL_SUBAGENT_DESCRIPTOR_PROVIDER,
     })
     appendUserStep(parent, 1, 0, 'private task body')
-    expect(ctx.sessionProjections.snapshot(parent).values).toEqual({ acpExecution: { externalSubagent: true } })
+    expect(ctx.sessionProjections.snapshot(parent).values).toEqual({
+      acpExecution: { externalSubagent: true },
+      acpPlanDock: null,
+    })
     const checkpoint = ctx.sessionProjections.checkpoint(parent)
     const old = { acpExecution: { ...checkpoint.acpExecution!, ver: 1 } }
     expect(ctx.sessionProjections.restoreFloor(old)).toBe(0)
@@ -155,20 +159,29 @@ describe('ACP execution SessionProjection integration', () => {
       parent.header,
       parent.inheritedEventCount,
     )
-    expect(restored.snapshot.values).toEqual({ acpExecution: { externalSubagent: true } })
+    expect(restored.snapshot.values).toEqual({ acpExecution: { externalSubagent: true }, acpPlanDock: null })
     expect(JSON.stringify(restored.snapshot)).not.toContain('private task body')
     expect(JSON.stringify(restored.snapshot)).not.toContain('openSteps')
 
     const fork = await forkLiveSession(ctx, parent, SessionId('external-record-fork'))
-    expect(ctx.sessionProjections.snapshot(fork).values).toEqual({ acpExecution: { externalSubagent: false } })
+    expect(ctx.sessionProjections.snapshot(fork).values).toEqual({
+      acpExecution: { externalSubagent: false },
+      acpPlanDock: null,
+    })
     fork.append('subagent/descriptor', {
       version: SUBAGENT_DESCRIPTOR_VERSION,
       mode: 'one-shot',
       provider: EXTERNAL_SUBAGENT_DESCRIPTOR_PROVIDER,
     })
-    expect(ctx.sessionProjections.snapshot(fork).values).toEqual({ acpExecution: { externalSubagent: true } })
+    expect(ctx.sessionProjections.snapshot(fork).values).toEqual({
+      acpExecution: { externalSubagent: true },
+      acpPlanDock: null,
+    })
     fork.append('subagent/descriptor', { version: SUBAGENT_DESCRIPTOR_VERSION, mode: 'one-shot', provider: 'native' })
-    expect(ctx.sessionProjections.snapshot(fork).values).toEqual({ acpExecution: { externalSubagent: false } })
+    expect(ctx.sessionProjections.snapshot(fork).values).toEqual({
+      acpExecution: { externalSubagent: false },
+      acpPlanDock: null,
+    })
   })
 
   it.each([
@@ -184,7 +197,10 @@ describe('ACP execution SessionProjection integration', () => {
     const ctx = await harness()
     const session = await createLiveSession(ctx, { id: SessionId('non-external-record') })
     session.append('subagent/descriptor', descriptor)
-    expect(ctx.sessionProjections.snapshot(session).values).toEqual({ acpExecution: { externalSubagent: false } })
+    expect(ctx.sessionProjections.snapshot(session).values).toEqual({
+      acpExecution: { externalSubagent: false },
+      acpPlanDock: null,
+    })
   })
 
   it('offers the model choice only after an unrouted history completes', async () => {
@@ -466,7 +482,7 @@ describe('ACP execution SessionProjection integration', () => {
     expect(restored.snapshot.asOfSeq).toBe(session.seq - 1)
     expect(restored.checkpoint.acpExecution?.seq).toBe(session.seq - 1)
     expect(restored.checkpoint.acpExecution?.val).toEqual(readSessionFacts(ctx, session))
-    expect(restored.snapshot.values).toEqual({ acpExecution: { externalSubagent: false } })
+    expect(restored.snapshot.values).toEqual({ acpExecution: { externalSubagent: false }, acpPlanDock: null })
   })
 
   it('keeps fork replay markers to the inherited prefix and admits only child step ids', async () => {
@@ -525,6 +541,37 @@ describe('ACP execution SessionProjection integration', () => {
     const state = sessionFactsSchema.parse(restored.checkpoint.acpExecution?.val)
     expect(state.openSteps).toHaveLength(1)
     expect(state.turnOpen).toBe(true)
+  })
+
+  it('lets only the named owner update the occupied native todo dock, including after another writer takes it', async () => {
+    const ctx = await harness()
+    ctx.provide('tools', { register: () => {} } as never)
+    await ctx.plugin(nativeTodo, { allowParallelInProgress: true })
+    const session = await createLiveSession(ctx, { id: SessionId('plans-dock') })
+    const view = acpSessionView(ctx, session)!
+    const dock = () => ctx.sessionProjections.snapshot(session, new Set(['todos', 'acpPlanDock'])).values
+    const a = { label: 'A', activityId: 'id-a' }
+    const b = { label: 'B', activityId: 'id-b' }
+    const entries = (content: string) => [{ content, status: 'pending' as const }]
+    view.publishPlan!(entries('First'), a)
+    expect(dock()).toMatchObject({ todos: entries('First'), acpPlanDock: a })
+    const cut = session.seq
+    view.publishPlan!(entries('Independent'), b)
+    view.publishPlan!([], b)
+    expect(session.seq).toBe(cut)
+    view.publishPlan!(entries('Next'), a)
+    expect(dock()).toMatchObject({ todos: entries('Next'), acpPlanDock: a })
+    // Even identical list content from a host tool has a distinct owner.
+    session.append('todo/write', { todos: entries('Next') })
+    view.publishPlan!([], a)
+    expect(dock()).toMatchObject({ todos: entries('Next'), acpPlanDock: null })
+    session.append('turn/start', { turn: 1 })
+    expect(dock()).toMatchObject({ todos: null, acpPlanDock: null })
+    view.publishPlan!(entries('Independent'), b)
+    view.publishPlan!([], b)
+    expect(dock()).toMatchObject({ todos: [], acpPlanDock: null })
+    view.publishPlan!(entries('Legacy'))
+    expect(dock()).toMatchObject({ todos: entries('Legacy'), acpPlanDock: null })
   })
 
   it('uses only the compact replay marker shape in checkpoint state', async () => {

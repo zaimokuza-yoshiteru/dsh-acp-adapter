@@ -18,7 +18,7 @@ it('isolates existing authentication, MCP config, home and history, then removes
   await writeFile(join(dirname(credentials), 'history.sqlite'), 'unrelated history')
   const live = await prepareLiveDevinEnvironment(
     'existing',
-    { HOME: home, CUSTOM_FIXTURE: 'preserved' },
+    { HOME: home, CUSTOM_FIXTURE: 'preserved', WINDSURF_API_KEY: 'ignored' },
     {
       platform: 'darwin',
       home,
@@ -29,6 +29,7 @@ it('isolates existing authentication, MCP config, home and history, then removes
   expect(live.env.HOME).not.toBe(home)
   expect(live.env.XDG_CONFIG_HOME).not.toContain(home)
   expect(live.env.CUSTOM_FIXTURE).toBe('preserved')
+  expect(live.env).not.toHaveProperty('WINDSURF_API_KEY')
   expect(live.env.TMPDIR).toBe(live.env.TEMP)
   expect(live.env.TMPDIR).toBe(live.env.TMP)
   expect(await readdir(live.env.TMPDIR)).toEqual([])
@@ -55,11 +56,12 @@ it('requires explicit auth and isolates token-only runs without discovering the 
     },
   )
   cleanups.push(live.dispose)
-  expect(live.env.WINDSURF_API_KEY).toBe('synthetic')
+  expect(live.env).not.toHaveProperty('WINDSURF_API_KEY')
   expect(live.env.XDG_DATA_HOME).not.toContain('unavailable-test-home')
-  await expect(stat(join(live.env.XDG_DATA_HOME, 'devin', 'credentials.toml'))).rejects.toMatchObject({
-    code: 'ENOENT',
-  })
+  const file = join(live.env.XDG_DATA_HOME, 'devin', 'credentials.toml')
+  expect(await readFile(file, 'utf8')).toBe('windsurf_api_key = "synthetic"\n')
+  await live.dispose()
+  await expect(stat(file)).rejects.toMatchObject({ code: 'ENOENT' })
 })
 
 async function manualConfiguration() {

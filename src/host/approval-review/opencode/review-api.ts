@@ -101,7 +101,12 @@ export function readServerEndpoint(stdout: Readable | undefined, signal: AbortSi
 /** Direct loopback only. Do not follow redirects, use inherited proxies, log bodies or transport the prompt in argv. */
 export function localReviewApi(origin: string, password: string, signal: AbortSignal) {
   const authorization = `Basic ${Buffer.from('opencode:' + password).toString('base64')}`
-  return (path: string, body?: unknown, byteLimit = 16384): Promise<Record<string, unknown>> =>
+  return (
+    path: string,
+    body?: unknown,
+    byteLimit = 16384,
+    onRequestAttempt?: () => void,
+  ): Promise<Record<string, unknown>> =>
     new Promise((resolve, reject) => {
       const req = request(
         origin + path,
@@ -138,6 +143,7 @@ export function localReviewApi(origin: string, password: string, signal: AbortSi
         },
       )
       req.once('error', reject)
+      if (onRequestAttempt) req.once('finish', onRequestAttempt)
       req.end(body === undefined ? undefined : JSON.stringify(body))
     })
 }

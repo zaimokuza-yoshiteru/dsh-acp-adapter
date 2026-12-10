@@ -110,6 +110,29 @@
   color: var(--dsw-alias-label-caption);
 }
 
+.commands {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.commands ul {
+  list-style: none;
+  margin: 0;
+  padding: 2px 4px;
+  max-height: min(52vh, 30rem);
+  overflow-y: auto;
+}
+.commands li {
+  padding: 8px 0;
+  overflow-wrap: anywhere;
+}
+.commands li + li {
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+}
+.commands small {
+  color: var(--dsw-alias-label-secondary);
+}
+
 /* Forced colors suppress box shadows, including the usual keyboard focus ring. */
 @media (forced-colors: active) {
   .trigger:focus-visible {

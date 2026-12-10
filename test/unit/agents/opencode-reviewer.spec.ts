@@ -103,6 +103,7 @@ process.stdin.on('end', () => {
 
 describe.skipIf(!['linux', 'darwin'].includes(process.platform))('OpenCode stateless reviewer', () => {
   let dir: string, reviewer: OpenCodeReviewer
+  const inference = { requestAttempt: vi.fn(), usage: vi.fn() }
   const request = async (mode: string, signal = new AbortController().signal, env: Record<string, string> = {}) => {
     const profile = {
       command: join(dir, 'opencode'),
@@ -117,6 +118,7 @@ describe.skipIf(!['linux', 'darwin'].includes(process.platform))('OpenCode state
       toolCall: { toolCallId: 'a', name: 'read', rawInput: { path: 'README.md' } },
       locale: 'en',
       signal,
+      inference,
     })
     await verifyOpenCodeActorOrigin(profile, dir)
     return result
@@ -128,6 +130,8 @@ describe.skipIf(!['linux', 'darwin'].includes(process.platform))('OpenCode state
       .filter(Boolean)
       .map((line) => JSON.parse(line))
   beforeEach(async () => {
+    inference.requestAttempt.mockClear()
+    inference.usage.mockClear()
     dir = await realpath(await mkdtemp(join(tmpdir(), 'opencode-reviewer-test-')))
     await mkdir(join(dir, '.config/opencode'), { recursive: true })
     await writeFile(join(dir, 'calls'), '')
@@ -147,6 +151,8 @@ describe.skipIf(!['linux', 'darwin'].includes(process.platform))('OpenCode state
     expect(generate.body.model).toEqual({ providerID: 'local', id: 'example' })
     expect(generate.argv).not.toContainEqual(expect.stringContaining('secret task'))
     expect(existsSync(generate.cwd)).toBe(false)
+    expect(inference.requestAttempt).toHaveBeenCalledOnce()
+    expect(inference.usage).not.toHaveBeenCalled()
   })
   it('uses a changed release when its running worker has the same isolated text API', async () => {
     expect((await request('changed-release')).risk).toBe('not_high')
@@ -180,6 +186,8 @@ describe.skipIf(!['linux', 'darwin'].includes(process.platform))('OpenCode state
     await expect(request(mode)).rejects.toMatchObject({ code })
     const calls = await records()
     expect(calls.some((c) => c.body)).toBe(['invalid', 'tool-output', 'late', 'change-origin'].includes(mode))
+    expect(inference.requestAttempt).toHaveBeenCalledTimes(calls.filter((c) => c.body).length)
+    expect(inference.usage).not.toHaveBeenCalled()
     expect(existsSync(calls[0].cwd)).toBe(false)
   })
   it('stops an in-flight HTTP generation on disposal', async () => {

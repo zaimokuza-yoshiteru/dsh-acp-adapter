@@ -20,6 +20,7 @@ import type { AgyPreToolUseInput, AgyPreToolUseReply } from '../process/agy-pre-
 import { AgyPreToolCalls } from './agy-pre-tool.ts'
 import { HOOK_UNAVAILABLE } from '../process/agy-hook-wire.ts'
 import { realpath } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { processWarningReporter } from '../process/warnings.ts'
 import type { AcpFileSystemHandlers } from '../client-capabilities/filesystem.ts'
@@ -102,6 +103,8 @@ export interface AcpSessionRuntimeOptions {
   readonly mcpKey?: () => unknown
   readonly createMcpLease?: (capabilities: acp.AgentCapabilities | undefined) => Promise<AcpMcpLease | undefined>
   readonly profileId: string
+  /** Negotiate the standard plan operations on this connection when its caller opts in. */
+  readonly enablePlanUpdates?: boolean
   /** Explicit runtime-bound gate for Claude's private draft extension. */
   readonly enableClaudeDraftSubagents?: boolean
   readonly config: AcpRuntimeConfig
@@ -124,6 +127,7 @@ export interface AcpSessionRuntimeOptions {
   }) => AcpTerminalHandlers
   /** Replay/load notifications are staging-only; the DSH log remains authoritative. */
   readonly onSessionUpdate?: (notification: AcpSessionNotification) => void
+  readonly onNativeCommandsChanged?: () => void
   /** Host-owned approval bridge. The optional signal is the active prompt lifetime. */
   readonly onPermissionRequest?: (
     params: acp.RequestPermissionRequest,
@@ -395,6 +399,33 @@ interface RuntimeStartup {
   cleanup: Promise<void> | undefined
 }
 
+interface RuntimeCommandDirectory {
+  readonly connectionId: string
+  readonly commands: ReturnType<typeof commandList>
+}
+
+interface SessionCreation {
+  readonly stageControls: boolean
+  readonly connection: AcpClientConnection
+  readonly connectionAbort: AbortController
+  readonly updates: Map<
+    string,
+    {
+      configOptions?: acp.SessionConfigOption[]
+      currentModeId?: string
+      commands?: ReturnType<typeof commandList>
+    }
+  >
+}
+
+function commandList(commands: readonly acp.AvailableCommand[]) {
+  return commands.map(({ name, description, input }) => ({
+    name,
+    description,
+    ...(input?.hint === undefined ? {} : { inputHint: input.hint }),
+  }))
+}
+
 export function waitForReconnect(signal: AbortSignal | undefined, delayMs: number): Promise<void> {
   if (signal?.aborted === true) return Promise.reject(signal.reason ?? new DOMException('Aborted', 'AbortError'))
   return new Promise<void>((resolve, reject) => {
@@ -438,15 +469,8 @@ export class AcpSessionRuntime {
   private replayHandler: ((notification: AcpSessionNotification) => void) | undefined
   private restoringSessionId: string | undefined
   private connectionAbort: AbortController | undefined
-  private sessionCreationGeneration = 0
-  private sessionCreation:
-    | {
-        readonly generation: number
-        readonly connection: AcpClientConnection
-        readonly connectionAbort: AbortController
-        readonly updates: Map<string, { configOptions?: acp.SessionConfigOption[]; currentModeId?: string }>
-      }
-    | undefined
+  private sessionCreation: SessionCreation | undefined
+  private commandDirectory: RuntimeCommandDirectory | undefined
   private promptAbort: AbortController | undefined
   private promptPhaseAbort: AbortController | undefined
   private promptSignal: AbortSignal | undefined
@@ -484,6 +508,31 @@ export class AcpSessionRuntime {
 
   get acpSessionId(): string | undefined {
     return this.sessionId ?? this.agentTurnFailure?.view.acpSessionId
+  }
+  get nativeCommands(): RuntimeCommandDirectory | undefined {
+    if (
+      !this.commandDirectory ||
+      !this.sessionId ||
+      this.closing ||
+      this.launchRestore ||
+      this.refreshBeforeRestore ||
+      !this.connection?.isTransportAvailable ||
+      this.connectionAbort?.signal.aborted ||
+      this.connectionNeedsRefresh()
+    )
+      return undefined
+    return this.commandDirectory
+  }
+  private replaceCommandDirectory(directory: RuntimeCommandDirectory | undefined): void {
+    if (this.commandDirectory === directory) return
+    this.commandDirectory = directory
+    try {
+      this.options.onNativeCommandsChanged?.()
+    } catch {
+      processWarningReporter(this.options.onProcessWarn)(
+        'Failed to notify session controls of a command directory change',
+      )
+    }
   }
   get pendingAgentTurnFailure(): AcpPendingAgentTurnFailure | undefined {
     return this.agentTurnFailure?.view
@@ -558,6 +607,12 @@ export class AcpSessionRuntime {
   }
   get hostSettlementPending(): boolean {
     return this.hostSettlementPendingValue
+  }
+  get diagnosticWaitStage() {
+    if (this.hasPendingHostCalls()) return 'tool' as const
+    const id = this.restoringSessionId ?? this.sessionId
+    if (id && !this.connectionAbort?.signal.aborted) return this.connection?.diagnosticWaitStage(id)
+    return undefined
   }
   toolControlOutcome(toolCallId: string) {
     return this.mcpLease?.toolControlOutcome?.(toolCallId)
@@ -732,6 +787,7 @@ export class AcpSessionRuntime {
     binding: AcpRuntimeBindingRef,
     signal?: AbortSignal,
     beforeRestore?: () => void,
+    onReplay?: (notification: AcpSessionNotification) => void,
   ): Promise<'resumed' | 'loaded'> {
     if (
       this.launchRestore ||
@@ -742,7 +798,7 @@ export class AcpSessionRuntime {
     )
       throw new Error('ACP launch restore needs an unbound runtime')
     this.launchRestore = { originalId: binding.agentSessionId, mayStartReplacement: false }
-    const result = await this.restoreCold(binding, signal, undefined, beforeRestore)
+    const result = await this.restoreCold(binding, signal, onReplay, beforeRestore)
     signal?.throwIfAborted()
     this.assertLaunchRestoreCurrent()
     return result
@@ -889,39 +945,31 @@ export class AcpSessionRuntime {
     }
     try {
       beforeRestore?.()
-      if (!binding.requireReplay && caps?.sessionCapabilities?.resume != null) {
-        const response = await connection.resumeSession(
-          binding.agentSessionId,
-          { cwd: this.options.cwd, mcpServers },
-          rpcOptions,
-        )
-        this.acceptRestoredSession(binding.agentSessionId, response)
-        return 'resumed'
-      }
-      if (caps?.loadSession !== true) {
+      const resume = !binding.requireReplay && caps?.sessionCapabilities?.resume != null
+      if (!resume && caps?.loadSession !== true) {
         if (caps?.sessionCapabilities?.resume != null) throw new Error('ACP agent does not support the required replay')
         if (this.launchRestore) this.launchRestore.mayStartReplacement = true
         throw new AcpRestoreUnsupportedError()
       }
-      const response = await connection.loadSession(
-        binding.agentSessionId,
-        { cwd: this.options.cwd, mcpServers },
-        rpcOptions,
+      const params = { cwd: this.options.cwd, mcpServers }
+      await this.receiveSession(
+        connection,
+        () =>
+          resume
+            ? connection.resumeSession(binding.agentSessionId, params, rpcOptions)
+            : connection.loadSession(binding.agentSessionId, params, rpcOptions),
+        (response) => {
+          if ('sessionId' in response && response.sessionId !== binding.agentSessionId)
+            throw new Error('ACP restore response does not match the requested session ID')
+          return binding.agentSessionId
+        },
+        signal,
       )
-      this.acceptRestoredSession(binding.agentSessionId, response)
-      return 'loaded'
+      return resume ? 'resumed' : 'loaded'
     } finally {
       this.replayHandler = undefined
       this.restoringSessionId = undefined
     }
-  }
-
-  private acceptRestoredSession(id: string, response: acp.LoadSessionResponse | acp.ResumeSessionResponse): void {
-    // ACP permits an empty result. A peer that explicitly returns a contradictory ID cannot own this binding.
-    if ('sessionId' in response && response.sessionId !== id)
-      throw new Error('ACP restore response does not match the requested session ID')
-    this.applySessionSnapshot(response)
-    this.sessionId = id
   }
 
   /**
@@ -964,21 +1012,21 @@ export class AcpSessionRuntime {
         throw new AcpForkPreDispatchError('ACP_FORK_INTENT_FAILED', error)
       }
       validateBeforeDispatch?.()
-      const response = await connection.forkSession(
-        parentSessionId,
-        { cwd: this.options.cwd, mcpServers },
-        signal === undefined ? {} : { signal },
+      return await this.receiveSession(
+        connection,
+        () =>
+          connection.forkSession(
+            parentSessionId,
+            { cwd: this.options.cwd, mcpServers },
+            signal === undefined ? {} : { signal },
+          ),
+        (response) => {
+          if (typeof response.sessionId !== 'string' || !response.sessionId || response.sessionId === parentSessionId)
+            throw new Error('ACP_FORK_INVALID_RESPONSE')
+          return response.sessionId
+        },
+        signal,
       )
-      if (
-        typeof response.sessionId !== 'string' ||
-        response.sessionId.length === 0 ||
-        response.sessionId === parentSessionId
-      ) {
-        throw new Error('ACP_FORK_INVALID_RESPONSE')
-      }
-      this.applySessionSnapshot(response)
-      this.sessionId = response.sessionId
-      return response
     } catch (error) {
       await this.close().catch(() => undefined)
       throw error
@@ -1364,7 +1412,6 @@ export class AcpSessionRuntime {
   }
 
   private closeInternal(refreshOwner?: AbortController): Promise<void> {
-    this.sessionCreationGeneration += 1
     this.sessionCreation?.updates.clear()
     this.sessionCreation = undefined
     if (this.cancelledRefreshController !== undefined && this.cancelledRefreshController !== refreshOwner)
@@ -1409,6 +1456,7 @@ export class AcpSessionRuntime {
     launch: AcpRuntimeLaunch | undefined,
     connectionAbort: AbortController | undefined,
   ): Promise<void> {
+    this.replaceCommandDirectory(undefined)
     this.clearPermissionFeedback()
     this.modelProjection = undefined
     this.deliveredMcpInstructions = undefined
@@ -1492,34 +1540,22 @@ export class AcpSessionRuntime {
       ...(signal === undefined ? [] : [signal]),
     ])
     setupSignal.throwIfAborted()
-    const generation = ++this.sessionCreationGeneration
-    const creation = {
-      generation,
-      connection,
-      connectionAbort,
-      updates: new Map<string, { configOptions?: acp.SessionConfigOption[]; currentModeId?: string }>(),
-    }
-    this.sessionCreation = creation
     try {
-      const session = await connection.newSession(
-        { cwd: this.options.cwd, mcpServers: this.mcpLease?.servers ?? [] },
-        { signal: setupSignal },
+      await this.receiveSession(
+        connection,
+        () =>
+          connection.newSession(
+            { cwd: this.options.cwd, mcpServers: this.mcpLease?.servers ?? [] },
+            { signal: setupSignal },
+          ),
+        (session) => {
+          if (this.launchRestore?.mayStartReplacement && session.sessionId === this.launchRestore.originalId)
+            throw new Error('ACP replacement returned the previous native session ID')
+          return session.sessionId
+        },
+        setupSignal,
+        true,
       )
-      setupSignal.throwIfAborted()
-      connectionAbort.signal.throwIfAborted()
-      if (
-        generation !== this.sessionCreationGeneration ||
-        this.connection !== connection ||
-        this.connectionAbort !== connectionAbort
-      )
-        throw new Error('ACP session creation generation changed')
-      if (this.launchRestore?.mayStartReplacement && session.sessionId === this.launchRestore.originalId)
-        throw new Error('ACP replacement returned the previous native session ID')
-      const staged = creation.updates.get(session.sessionId)
-      if (staged?.configOptions !== undefined) this.configSnapshot = staged.configOptions
-      if (staged?.currentModeId !== undefined) this.currentMode = staged.currentModeId
-      this.applySessionSnapshot(session)
-      this.sessionId = session.sessionId
       this.deliveredMcpInstructions = null
     } catch (error) {
       if (this.connection === connection && this.connectionAbort === connectionAbort)
@@ -1527,6 +1563,40 @@ export class AcpSessionRuntime {
           () => undefined,
         )
       throw error
+    }
+  }
+
+  /** An Agent may announce controls before new, load, resume or fork returns the session it owns. */
+  private async receiveSession<T extends Pick<acp.NewSessionResponse, 'modes' | 'configOptions'>>(
+    connection: AcpClientConnection,
+    request: () => Promise<T>,
+    identify: (response: T) => string,
+    signal: AbortSignal | undefined,
+    stageControls = false,
+  ): Promise<T> {
+    const connectionAbort = this.connectionAbort
+    if (!connectionAbort || this.connection !== connection) throw new Error('ACP connection is not active')
+    const creation: SessionCreation = {
+      stageControls,
+      connection,
+      connectionAbort,
+      updates: new Map(),
+    }
+    this.sessionCreation = creation
+    try {
+      const response = await request()
+      signal?.throwIfAborted()
+      connectionAbort.signal.throwIfAborted()
+      if (this.sessionCreation !== creation || this.connection !== connection)
+        throw new Error('ACP session creation generation changed')
+      const sessionId = identify(response)
+      const staged = creation.updates.get(sessionId)
+      if (staged?.configOptions !== undefined) this.configSnapshot = staged.configOptions
+      if (staged?.currentModeId !== undefined) this.currentMode = staged.currentModeId
+      this.applySessionSnapshot(response)
+      this.sessionId = sessionId
+      this.replaceCommandDirectory(staged?.commands && { connectionId: randomUUID(), commands: staged.commands })
+      return response
     } finally {
       if (this.sessionCreation === creation) {
         creation.updates.clear()
@@ -1545,12 +1615,17 @@ export class AcpSessionRuntime {
       creation === undefined ||
       creation.connection !== connection ||
       creation.connectionAbort !== connectionAbort ||
-      creation.generation !== this.sessionCreationGeneration ||
       connectionAbort.signal.aborted
     )
       return
     const update = notification.update
-    if (update.sessionUpdate !== 'config_option_update' && update.sessionUpdate !== 'current_mode_update') return
+    if (!creation.stageControls && update.sessionUpdate !== 'available_commands_update') return
+    if (
+      update.sessionUpdate !== 'config_option_update' &&
+      update.sessionUpdate !== 'current_mode_update' &&
+      update.sessionUpdate !== 'available_commands_update'
+    )
+      return
     let staged = creation.updates.get(notification.sessionId)
     if (staged === undefined) {
       if (creation.updates.size >= 32) return
@@ -1559,6 +1634,8 @@ export class AcpSessionRuntime {
     if (update.sessionUpdate === 'config_option_update') {
       const configOptions = acpConfigOptionsSnapshot(update.configOptions)
       if (configOptions !== undefined) staged.configOptions = configOptions
+    } else if (update.sessionUpdate === 'available_commands_update') {
+      staged.commands = commandList(update.availableCommands)
     } else {
       if (update.currentModeId.length > ACP_CONFIG_IDENTIFIER_MAX) return
       staged.currentModeId = update.currentModeId
@@ -1619,6 +1696,7 @@ export class AcpSessionRuntime {
     const connection = new AcpClientConnection(spec, {
       hostOperationsAllowed: () => this.launchRestore === undefined && !connectionAbort.signal.aborted,
       ...(this.options.onProcessWarn === undefined ? {} : { onProcessWarn: this.options.onProcessWarn }),
+      ...(this.options.enablePlanUpdates === true ? { enablePlanUpdates: true } : {}),
       ...(this.options.enableClaudeDraftSubagents === true ? { enableClaudeDraftSubagents: true } : {}),
       ...(this.options.onCapabilityDegraded === undefined
         ? {}
@@ -1704,8 +1782,20 @@ export class AcpSessionRuntime {
       onSessionUpdate: (notification) => {
         if (connectionAbort.signal.aborted) return
         this.stageSessionCreationUpdate(connection, connectionAbort, notification)
+        if (
+          notification.update.sessionUpdate === 'available_commands_update' &&
+          this.connection === connection &&
+          this.sessionId === notification.sessionId &&
+          !this.sessionCreation
+        ) {
+          this.replaceCommandDirectory({
+            connectionId: this.commandDirectory?.connectionId ?? randomUUID(),
+            commands: commandList(notification.update.availableCommands),
+          })
+        }
         if (this.launchRestore) {
           const kind = notification.update.sessionUpdate
+          if (kind === 'plan_update' || kind === 'plan_removed') this.replayHandler?.(notification)
           if (kind === 'current_mode_update' || kind === 'config_option_update' || kind === 'usage_update')
             this.applyUpdate(notification)
           return

@@ -1,4 +1,4 @@
-import { publicAuditStatusLabels } from './audit-status.ts'
+import { publicAuditStatusLabels, readAuditRecovery, type AuditRecoverySnapshot } from './audit-status.ts'
 import type { AcpAuditTimelineEntry, AcpRemoteLike } from './acp-remote.ts'
 import type { AcpActivityView, AcpRecoveryView } from '../../contract/remote.ts'
 
@@ -80,6 +80,7 @@ export interface AcpSupportExport {
   readonly recovery: {
     readonly status: 'available' | 'unavailable'
     readonly capturedAt: number
+    readonly waitStage: AuditRecoverySnapshot['waitStage']
     readonly kind: AcpRecoveryView['kind'] | null
     readonly cause: string | null
     readonly localStatus: NonNullable<AcpRecoveryView['localStatus']> | null
@@ -206,11 +207,21 @@ function safeActivityRow(entry: AcpActivityView): AcpSupportActivityRow {
   }
 }
 
-function safeRecovery(recovery: AcpRecoveryView | undefined, capturedAt: number): AcpSupportExport['recovery'] {
-  if (recovery === undefined)
-    return { status: 'unavailable', capturedAt, kind: null, cause: null, localStatus: null, updatedAt: null }
+function safeRecovery(snapshot: AuditRecoverySnapshot | null, capturedAt: number): AcpSupportExport['recovery'] {
+  if (!snapshot)
+    return {
+      status: 'unavailable',
+      capturedAt,
+      waitStage: 'unknown',
+      kind: null,
+      cause: null,
+      localStatus: null,
+      updatedAt: null,
+    }
+  const { recovery, waitStage } = snapshot
   return {
     status: 'available',
+    waitStage,
     capturedAt,
     kind: recovery.kind,
     cause: recovery.cause !== null && safeRecoveryCauses.has(recovery.cause) ? recovery.cause : null,
@@ -230,6 +241,7 @@ export async function collectAcpSupportExport(
   isCurrent: () => boolean = () => true,
   now: () => number = Date.now,
   signal?: AbortSignal,
+  pendingHuman?: (sessionId: string) => object | undefined,
 ): Promise<AcpSupportExport> {
   assertCurrent(isCurrent, signal)
   const startedAt = now()
@@ -320,9 +332,9 @@ export async function collectAcpSupportExport(
 
   assertCurrent(isCurrent, signal)
   const recoveryCapturedAt = now()
-  const recoveryResult = await remote.recoverySnapshot(sessionId)
+  const recoverySnapshot = await readAuditRecovery(remote, sessionId, pendingHuman)
   assertCurrent(isCurrent, signal)
-  const recovery = safeRecovery(recoveryResult.ok ? recoveryResult.value : undefined, recoveryCapturedAt)
+  const recovery = safeRecovery(recoverySnapshot, recoveryCapturedAt)
   const exportedAt = now()
   const fixedAuditHead = auditHead ?? 0
   const fixedActivityHead = activityHead ?? 0

@@ -28,6 +28,8 @@ import {
 import { createQwenQuestionHandler } from '../../domain/policy/qwen-question.ts'
 import { isOpenCodeQuestion } from '../../agents/compatibility.ts'
 import type { checkedReviewModels } from './llm-stub.ts'
+import type { LiveDiagnosticTrace } from '../../contract/live-diagnostic-trace.ts'
+import type { ReviewInferenceObserver } from '../approval-review/backend.ts'
 
 /** Host-owned DSH user-question seam resolved for the current DSH session. */
 export interface AcpNativeQuestionBinding {
@@ -43,6 +45,7 @@ export interface AcpNativeQuestionBinding {
 }
 
 interface PermissionHost {
+  readonly diagnosticTrace?: LiveDiagnosticTrace
   questions(): AcpNativeQuestionBinding | undefined
   reviewScope(): ApprovalReviewScope | undefined
   reviewModels(): ReturnType<typeof checkedReviewModels>
@@ -109,9 +112,21 @@ export function profilePermissionHandlers(
     const review = host.reviewScope()
     if (context && signal && review?.enabled) {
       const models = runtime === 'devin' ? host.reviewModels() : undefined
-      return review.handle(profile, context, binding.locale, signal, handle, models, (signal) =>
-        host.reviewActivity.start(sessionId, signal),
-      )
+      return review.handle(profile, context, binding.locale, signal, handle, models, (signal, requestId, reviewer) => {
+        const activity = host.reviewActivity.start(sessionId, signal)
+        const trace = host.diagnosticTrace
+        if (!trace?.enabled() || !requestId) return activity
+        const correlation = {
+          sessionId: trace.id('dsh-session', sessionId) ?? 'unavailable',
+          requestId: trace.id('permission-request', requestId) ?? 'unavailable',
+          reviewer,
+        }
+        const inference: ReviewInferenceObserver = {
+          requestAttempt: () => trace.emit({ type: 'approval-review/request-attempt', ...correlation }),
+          usage: (counts) => trace.emit({ type: 'approval-review/usage', ...correlation, ...counts }),
+        }
+        return { ...activity, inference }
+      })
     }
     return handle({}, signal)
   }

@@ -43,6 +43,9 @@ async function fixture(cold = false) {
   })
   const runtime: AcpProfileRuntime = {
     acpSessionId: 'remote-controls',
+    get nativeCommands() {
+      return { connectionId: 'this-connection', commands: [{ name: 'plan', description: 'Native plan' }] }
+    },
     get configOptions() {
       return [{ type: 'boolean' as const, id: 'auto_compact', name: 'Auto compact', currentValue: value }]
     },
@@ -126,6 +129,20 @@ async function fixture(cold = false) {
 }
 
 describe('session control owner lifecycle', () => {
+  it('exposes the command announcement only to its live bound session owner', async () => {
+    const f = await fixture()
+    try {
+      expect((await f.adapter.agentSessionSnapshot('controls')).nativeCommands).toEqual(f.runtime.nativeCommands)
+      expect(await f.sidecar.readOptionSnapshot('controls' as never)).not.toHaveProperty('nativeCommands')
+      const previous = f.replaceSession()
+      expect((await f.adapter.agentSessionSnapshot('controls')).nativeCommands).toBeUndefined()
+      await f.adapter.disposeSession(previous)
+      expect((await f.adapter.agentSessionSnapshot('controls')).nativeCommands).toBeUndefined()
+    } finally {
+      await f.cleanup()
+    }
+  })
+
   it('releases a disconnected composer’s first-turn guard from a committed cold binding', async () => {
     const key = firstTurnIntentKey('controls', 'acp-test')
     const local = beginFirstTurnIntent(key, 0, { kind: 'mode', id: 'plan' })

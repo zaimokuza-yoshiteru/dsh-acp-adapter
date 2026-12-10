@@ -29,6 +29,7 @@ import {
 import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import { AcpActivityNode } from './ui/AcpActivityNode.ts'
+import { AcpPlanDockLabel } from './ui/PlanActivity.ts'
 import {
   acpPromptAnchorDefinition,
   createAcpEffectiveRouteDefinition,
@@ -350,7 +351,20 @@ async function registerUi(ctx: ClientContext): Promise<void> {
         order: 20,
         label: () => settingsT('auditOpen'),
         locale: 'acpActivity',
-        inject: () => ({ remote: acpRemote }),
+        inject: () => ({
+          remote: acpRemote,
+          pendingHuman: (id: string) => {
+            const pending = ctx
+              .get('uiSession', false)
+              ?.pendingInteractions.getSnapshot()
+              .get(id as SessionId)
+            return pending &&
+              (pending.kind === 'question' || pending.kind === 'approval' || pending.kind === 'plan-review') &&
+              actionableChildRequest(pending)
+              ? pending
+              : undefined
+          },
+        }),
       },
       createAcpAuditView(acpRemote, jsonStringWrapping),
     ),
@@ -746,6 +760,12 @@ async function registerUi(ctx: ClientContext): Promise<void> {
         inject: () => ({ coordinator, sessionAccessSource }),
       },
       CreatedSessionDock,
+    ),
+  )
+  ctx.slots.inject('conversation.input.dock', () =>
+    ctx.slots.register(
+      { name: 'conversation.input.dock', id: 'dsh-acp-plan-label', order: -1, locale: 'acpActivity' },
+      AcpPlanDockLabel,
     ),
   )
   ctx.effect(() => coordinator.start(), 'dsh-acp: model transition coordinator')

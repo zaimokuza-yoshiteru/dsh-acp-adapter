@@ -40,7 +40,7 @@ function fixture() {
   }
   reset()
   const mock = join(directory, 'fetch.mjs')
-  const run = (fault = '', upstream = candidate, sha = 'test-commit') => {
+  const run = (fault = '', upstream = candidate, sha = 'test-commit', requireFrozen = false) => {
     writeFileSync(
       mock,
       `
@@ -64,6 +64,7 @@ function fixture() {
         pathToFileURL(mock).href,
         resolve('scripts/sync-release-registry.ts'),
         '--reuse',
+        ...(requireFrozen ? ['--require-frozen'] : []),
         '--directory',
         target,
         '--evidence',
@@ -153,10 +154,24 @@ describe('optional Registry refresh for releases', () => {
     expect(f.run(fault).status).toBe(0)
     const original = f.report()
     f.reset() // actions/checkout restores the same tagged source before a rerun.
-    expect(f.run(fault ? '' : 'network').status).toBe(0)
+    expect(f.run(fault ? '' : 'network', candidate, 'test-commit', true).status).toBe(0)
     expect(f.report()).toEqual(original)
     expect(JSON.parse(readFileSync(join(f.target, 'registry.json'), 'utf8'))).toEqual(fault ? baseline : candidate)
   })
+
+  it.each(['registry.json', 'executables.json', 'report.json', 'summary.md'])(
+    'rejects a restored checkpoint missing %s before refreshing or writing release inputs',
+    (name) => {
+      const f = fixture()
+      expect(f.run().status).toBe(0)
+      f.reset()
+      rmSync(join(f.evidence, name))
+      const rejected = f.run('network', candidate, 'test-commit', true)
+      expect(rejected.status).not.toBe(0)
+      expect(rejected.stderr).toContain(`Incomplete frozen Registry checkpoint: ${name}`)
+      expect(JSON.parse(readFileSync(join(f.target, 'registry.json'), 'utf8'))).toEqual(baseline)
+    },
+  )
 
   it.each(['tampered', 'other-commit'])(
     'rejects a %s checkpoint instead of silently changing release inputs',

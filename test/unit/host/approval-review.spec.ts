@@ -404,6 +404,7 @@ it.skipIf(process.platform === 'win32').each([
   const verifyOrigin = vi.fn(async (_profile: { env: Record<string, string> }, _cwd: string) => {})
   const review = vi.fn(async (request: ApprovalReviewRequest) => {
     await request.beforeInference!()
+    request.inference?.requestAttempt()
     return { risk: 'not_high' as const, authorization: 'within_scope' as const, reason: 'Ordinary local read' }
   })
   const spawn = vi.fn(() => ({ dispose: vi.fn(async () => {}), review }))
@@ -423,30 +424,41 @@ it.skipIf(process.platform === 'win32').each([
     const call = { toolCallId: 'actual', name: 'read', kind: 'read' as const, rawInput: { path: 'README.md' } }
     const request = { ...context, agent: actor.peer, toolCall: call, verifiedActorCwd: '/verified/actor' }
     const records: AcpPermissionAuditRecord[] = []
+    const dispatch = vi.fn<(requestId: string | undefined) => void>()
     const ask = vi.fn(async () => ({ answers: [{ id: 'permission', selected: ['Reject'] }] }))
     const reply = (optionId: string) =>
-      scope.handle(actorProfile, request, 'en', new AbortController().signal, async (settings, signal) =>
-        createAcpNativePermissionHandler({
-          ...settings,
-          ...(source === 'devin' ? { permissionProfile: 'devin' as const } : {}),
-          getAgent: () => owner,
-          audit: {
-            append: async (row) => {
-              records.push(row)
+      scope.handle(
+        actorProfile,
+        request,
+        'en',
+        new AbortController().signal,
+        (settings, signal) =>
+          createAcpNativePermissionHandler({
+            ...settings,
+            ...(source === 'devin' ? { permissionProfile: 'devin' as const } : {}),
+            getAgent: () => owner,
+            audit: {
+              append: async (row) => {
+                records.push(row)
+              },
             },
-          },
-          permissionQuestions: { ask },
-        })(
-          {
-            sessionId: 'acting-acp-session',
-            toolCall: call,
-            options: [
-              { kind: 'allow_once', optionId, name: 'Only this time' },
-              { kind: 'reject_once', optionId: 'reject', name: 'Reject' },
-            ],
-          },
-          signal,
-        ),
+            permissionQuestions: { ask },
+          })(
+            {
+              sessionId: 'acting-acp-session',
+              toolCall: call,
+              options: [
+                { kind: 'allow_once', optionId, name: 'Only this time' },
+                { kind: 'reject_once', optionId: 'reject', name: 'Reject' },
+              ],
+            },
+            signal,
+          ),
+        undefined,
+        (_signal, requestId, reviewer) => {
+          expect(reviewer).toBe(destination)
+          return { finish: vi.fn(), inference: { requestAttempt: () => dispatch(requestId), usage: vi.fn() } }
+        },
       )
     expect((await reply('original-once')).outcome).toEqual({ outcome: 'selected', optionId: 'original-once' })
     expect(spawn).toHaveBeenCalledWith(destination)
@@ -473,6 +485,12 @@ it.skipIf(process.platform === 'win32').each([
       reviewIdentity: selection.identity,
     })
     expect(records[3]?.data).toMatchObject({ decisionVia: destination + '-ai', optionId: 'original-once' })
+    const asked = records.find((r) => r.data.phase === 'asked')?.data
+    expect(asked?.phase).toBe('asked')
+    if (asked?.phase === 'asked') {
+      expect(dispatch.mock.calls).toEqual([[asked.requestId]])
+      expect(records[3]?.data).toMatchObject({ requestId: asked.requestId })
+    }
     expect(ask).not.toHaveBeenCalled()
     if (source === 'devin') {
       await reply('plan_bypass')

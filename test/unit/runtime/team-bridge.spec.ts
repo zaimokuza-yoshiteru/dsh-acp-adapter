@@ -163,6 +163,16 @@ it('records actual MCP-to-Host execution correlation and isolates a throwing tra
   diagnosticRemovers.push(remove)
   const fixture = await setup(undefined, [], true, 'teammate', false, undefined, diagnosticTrace)
   fixture.lease.beginPrompt(new AbortController().signal)
+  const { tools } = fixture
+  expect(events.filter((event) => event.type === 'mcp/tools/list')).toEqual([
+    {
+      type: 'mcp/tools/list',
+      sessionId: expect.stringMatching(/^h:/),
+      leaseId: expect.stringMatching(/^h:/),
+      toolCount: tools.length,
+      catalogBytes: Buffer.byteLength(JSON.stringify(tools)),
+    },
+  ])
   const result = await fixture.client.callTool({
     name: 'send_message',
     arguments: { agent: 'lead', message: 'private test body' },

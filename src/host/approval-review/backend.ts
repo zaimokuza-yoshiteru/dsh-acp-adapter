@@ -3,6 +3,7 @@ import type { AcpAgentConfig } from '../../contract/agent-config.ts'
 import type { ApprovalReviewDecision } from '../../contract/approval-review.ts'
 
 export interface ApprovalReviewRequest {
+  readonly inference?: ReviewInferenceObserver
   readonly profile: Pick<AcpAgentConfig, 'command' | 'args' | 'env'>
   readonly model: string
   readonly task: string
@@ -11,6 +12,12 @@ export interface ApprovalReviewRequest {
   readonly signal: AbortSignal
   /** Recheck ownership after process startup, immediately before disclosing this task to the model. */
   readonly beforeInference?: () => Promise<void>
+}
+
+export interface ReviewInferenceObserver {
+  /** The local transport accepted the request for sending. Provider receipt and usage are reported separately. */
+  requestAttempt(): void
+  usage(counts: { inputTokens: number; outputTokens: number; totalTokens: number }): void
 }
 
 export interface ApprovalReviewBackend {

@@ -81,5 +81,36 @@ describe('generated RPC codecs from the published factory generator', () => {
       }
       expect(() => codec.parse({ ...base, credits: { kind: 'unknown' } })).toThrow()
     })
+
+    it(`${face}: carries the current command directory and its connection identity through both session reads`, () => {
+      const snapshot = {
+        sessionId: 'session',
+        profileId: 'agent',
+        freshness: 'live',
+        editable: false,
+        configOptions: null,
+        modes: null,
+        currentModeId: null,
+        contextUsage: null,
+        note: null,
+        nativeCommands: {
+          connectionId: 'connection',
+          commands: [{ name: 'plan', description: 'Plan', inputHint: 'topic' }],
+        },
+      }
+      expect(
+        descriptors
+          .find((d) => d.method === 'agentSessionSnapshot')!
+          .result.create()
+          .parse(snapshot),
+      ).toEqual(snapshot)
+      const frame = { type: 'changed', snapshot }
+      expect(
+        descriptors
+          .find((d) => d.method === 'agentSessionFollow')!
+          .result.create()
+          .parse(frame),
+      ).toEqual(frame)
+    })
   }
 })

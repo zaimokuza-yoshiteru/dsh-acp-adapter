@@ -19,10 +19,10 @@ import type { TagTone } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { AcpAuditSummaryCode, AcpAuditTimelineEntry } from '../data/acp-remote.ts'
 import type { AcpRemoteLike } from '../data/acp-remote.ts'
 import type { AcpLocaleKey } from './locales.ts'
-import { publicAuditStatusLabels } from '../data/audit-status.ts'
+import { publicAuditStatusLabels, readAuditRecovery, type AuditRecoverySnapshot } from '../data/audit-status.ts'
 import { includesRoute, type UseRouteOwnership } from '../data/managed-routes.ts'
 import type { OwnsAcpRoute } from '../coordinator/cross-backend-coordinator.ts'
-import type { AcpDiagnosticView, AcpRecoveryView } from '../../contract/remote.ts'
+import type { AcpDiagnosticView } from '../../contract/remote.ts'
 import { isApprovalReviewFailureCode } from '../../contract/approval-review.ts'
 import { matchesDiagnosticView } from '../../contract/diagnostics.ts'
 import { AcpSupportExportError, collectAcpSupportExport, downloadAcpSupportExport } from '../data/acp-support-export.ts'
@@ -46,6 +46,7 @@ interface AcpAuditVisibilityGateProps {
 
 interface AcpAuditViewProps extends ConvViewProps {
   remote?: AcpRemoteLike
+  pendingHuman?: (sessionId: string) => object | undefined
   t?: Translate
   jsonStringWrapping?: AcpJsonStringWrapping
 }
@@ -334,8 +335,7 @@ function AcpAuditLoadedView(props: LoadedAcpAuditViewProps): ReactNode {
   const [hasMore, setHasMore] = useState(false)
   const [error, setError] = useState(false)
   const [filter, setFilter] = useState<Filter>('issues')
-  const [recovery, setRecovery] = useState<AcpRecoveryView | null>(null)
-  const [recoveryUnavailable, setRecoveryUnavailable] = useState(false)
+  const [recoverySnapshot, setRecoverySnapshot] = useState<AuditRecoverySnapshot | null>()
   const [query, setQuery] = useState('')
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle')
   const [exportState, setExportState] = useState<'idle' | 'loading' | 'downloaded' | 'failed'>('idle')
@@ -362,25 +362,20 @@ function AcpAuditLoadedView(props: LoadedAcpAuditViewProps): ReactNode {
       const afterSeq = reset ? 0 : (cursor ?? 0)
       if (reset) {
         const statusEpoch = ++recoveryEpoch.current
-        void remote
-          .recoverySnapshot(sessionId)
-          .then((result) => {
-            if (statusEpoch !== recoveryEpoch.current) return
-            setRecoveryUnavailable(!result.ok)
-            setRecovery(result.ok && result.value.kind !== 'healthy' ? result.value : null)
-          })
-          .catch(() => {
-            if (statusEpoch === recoveryEpoch.current) {
-              setRecoveryUnavailable(true)
-              setRecovery(null)
-            }
-          })
+        void readAuditRecovery(remote, sessionId, props.pendingHuman).then(
+          (snapshot) => {
+            if (statusEpoch === recoveryEpoch.current) setRecoverySnapshot(snapshot)
+          },
+          () => {
+            if (statusEpoch === recoveryEpoch.current) setRecoverySnapshot(null)
+          },
+        )
       }
       void remote
         .auditTimeline(sessionId, { afterSeq, limit: 50, view: filter })
         .then((result) => {
           if (epoch !== requestEpoch.current) return
-          if (!result.ok) {
+          if (!result.ok || result.value.sessionId !== sessionId) {
             setError(true)
             return
           }
@@ -398,7 +393,7 @@ function AcpAuditLoadedView(props: LoadedAcpAuditViewProps): ReactNode {
           }
         })
     },
-    [sessionId, remote, cursor, filter],
+    [sessionId, remote, cursor, filter, props.pendingHuman],
   )
 
   useEffect(() => {
@@ -421,8 +416,7 @@ function AcpAuditLoadedView(props: LoadedAcpAuditViewProps): ReactNode {
     setCursor(0)
     setHasMore(false)
     setError(false)
-    setRecovery(null)
-    setRecoveryUnavailable(false)
+    setRecoverySnapshot(undefined)
     setQuery('')
     setSelectedSeq(null)
     load(true)
@@ -480,6 +474,7 @@ function AcpAuditLoadedView(props: LoadedAcpAuditViewProps): ReactNode {
           exportEpoch.current === epoch && currentSessionId.current === selectedSession && !controller.signal.aborted,
         Date.now,
         controller.signal,
+        props.pendingHuman,
       )
       if (exportEpoch.current !== epoch || currentSessionId.current !== selectedSession || controller.signal.aborted)
         return
@@ -500,6 +495,7 @@ function AcpAuditLoadedView(props: LoadedAcpAuditViewProps): ReactNode {
     ['operations', 'auditOperations'],
     ['technical', 'auditTechnical'],
   ]
+  const recovery = recoverySnapshot?.recovery
   // Use the same host-owned composer geometry and independent scrollers as
   // TrajectoryView, including suppression of the chat width-drag handles.
   return h(
@@ -569,8 +565,11 @@ function AcpAuditLoadedView(props: LoadedAcpAuditViewProps): ReactNode {
         'div',
         { className: css.tablePane, 'data-audit-scroll': true },
         h('p', { className: css.muted }, t('auditScope')),
-        recoveryUnavailable ? h('p', { className: css.error, role: 'alert' }, t('auditRecoveryUnavailable')) : null,
-        recovery === null
+        recoverySnapshot ? h('p', { className: css.muted }, t(`auditWait.${recoverySnapshot.waitStage}`)) : null,
+        recoverySnapshot === null
+          ? h('p', { className: css.error, role: 'alert' }, t('auditRecoveryUnavailable'))
+          : null,
+        !recovery || recovery.kind === 'healthy'
           ? null
           : h(
               'div',

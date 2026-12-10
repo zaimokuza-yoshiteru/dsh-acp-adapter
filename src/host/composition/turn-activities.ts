@@ -1,3 +1,4 @@
+import { identifiedPlanActivity } from './identified-plans.ts'
 import { codeBuddyBashFailed, isCodeBuddyConnection } from '../../agents/codebuddy.ts'
 import {
   EXTERNAL_DELEGATION_PENDING_LIMIT,
@@ -33,8 +34,9 @@ interface TurnActivityHost {
   sessionId: string
   profile: AcpStubAgentConfig
   profileKind: string
+  profileId: string
   runtime: Pick<AcpProfileRuntime, 'acpSessionId' | 'agentInfo' | 'configOptions' | 'toolControlOutcome'>
-  storage: Pick<AcpSidecar, 'upsertActivity'>
+  storage: Pick<AcpSidecar, 'upsertActivity' | 'applyPlanActivity'>
   terminalOutcomes: HostTerminalOutcomes | undefined
   managedTurn: ManagedModelTurnObservation | undefined
   signal: AbortSignal | undefined
@@ -64,6 +66,7 @@ export function turnActivities(host: TurnActivityHost) {
   let activityFallbackSeq = 0
   let activityWriteTail = Promise.resolve()
   const currentActivities = new Map<string, NormalizedActivity>()
+  const visiblePlanAnchors = new Map<string, string>()
   const externalDelegations: ExternalDelegationObservation[] = []
   const delegationNormalizer = new ExternalDelegationNormalizer(profileKind)
   const externalFactsByTool = new Map<string, Map<string, ExternalDelegationLiveFact>>()
@@ -193,6 +196,42 @@ export function turnActivities(host: TurnActivityHost) {
     // Native child notifications are evidence for the projected child,
     // never assistant/tool output of the root DSH turn.
     if (runtime.acpSessionId !== undefined && notification.sessionId !== runtime.acpSessionId) return
+    if (update.sessionUpdate === 'plan_update' || update.sessionUpdate === 'plan_removed') {
+      scheduleContent(() => {
+        const { anchor, offset } = host.owner()
+        const row = identifiedPlanActivity(host.profileId, sessionId, notification, anchor)
+        if (!row) return
+        const contentIndex = Math.max(0, reply.position - offset)
+        activityWriteTail = activityWriteTail
+          .then(async () => {
+            // Each frame replaces the whole plan. A failed, empty or removed replacement cannot
+            // certify the previous contents as this prompt's answer.
+            visiblePlanAnchors.delete(row.activityId)
+            const saved = await storage.applyPlanActivity({ ...row, contentIndex })
+            if (!saved) return
+            if (saved.inserted) reply.breakContent()
+            const { display, promptAnchorMessageId } = saved.activity
+            if (
+              notification.sessionId === runtime.acpSessionId &&
+              promptAnchorMessageId === anchor &&
+              (display?.planMarkdown?.trim() || display?.plan?.some((item) => item.content.trim()))
+            )
+              visiblePlanAnchors.set(row.activityId, anchor)
+            session?.publishPlan?.(
+              saved.activity.display?.plan?.map(({ content, status }) => ({ content, status })) ?? [],
+              {
+                activityId: saved.activity.activityId,
+                label: saved.activity.presentation,
+              },
+            )
+          })
+          .catch(() => {
+            /* Presentation writes must not interrupt the Agent's turn. */
+          })
+        return activityWriteTail
+      })
+      return
+    }
     const responseObservation = host.observe()
     if (completedFact !== undefined) rememberExternalFact(completedFact)
     const isToolUpdate = update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update'
@@ -370,6 +409,7 @@ export function turnActivities(host: TurnActivityHost) {
     settleRunningActivities,
     externalDelegations,
     current: () => currentActivities.values(),
+    hasVisiblePlan: (anchor: string) => [...visiblePlanAnchors.values()].includes(anchor),
     ownerOf: (id: string) => activityOwners.get(id)?.anchor,
     toolStart: (id: string) => toolStartObservations.get(id),
     written: () => activityWriteTail,

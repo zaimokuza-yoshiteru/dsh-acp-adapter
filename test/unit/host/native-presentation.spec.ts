@@ -83,6 +83,10 @@ async function captureActivity(update: object, publishPlan = vi.fn()) {
       upsertActivity: async (row: AcpActivityInput) => {
         rows.push(row)
       },
+      applyPlanActivity: async (row: AcpActivityInput) => {
+        rows.push(row)
+        return { activity: { ...row, activitySeq: rows.length, revisionSeq: rows.length }, inserted: true }
+      },
     } as never,
   )
   for await (const chunk of adapter.stream(request('audit-session', [message]))) {
@@ -234,13 +238,34 @@ describe('native ACP activity presentation', () => {
     })
     expect(JSON.stringify(element)).toContain('PLAN_ENTRY_MUST_BE_VISIBLE')
   })
-  it('projects valid plans into native state and clears explicit removal', async () => {
+  it('replaces the legacy checklist, clears it with empty entries, and ignores malformed named plan frames', async () => {
     const publish = vi.fn()
     const plan = [{ content: 'Work remains', status: 'pending' }]
     await captureActivity({ sessionUpdate: 'plan', entries: plan }, publish)
     expect(publish).toHaveBeenCalledWith(plan)
-    await captureActivity({ sessionUpdate: 'plan_removed' }, publish)
+    await captureActivity({ sessionUpdate: 'plan', entries: [] }, publish)
     expect(publish).toHaveBeenLastCalledWith([])
+    const malformed = [
+      { sessionUpdate: 'plan_removed' },
+      { sessionUpdate: 'plan_update' },
+      { sessionUpdate: 'plan_update', plan: { type: 'items', planId: 'A', entries: [{}] } },
+      { sessionUpdate: 'plan_update', plan: { type: 'markdown', planId: 'A' } },
+    ]
+    for (const update of malformed) expect(await captureActivity(update, publish)).toHaveLength(0)
+    expect(publish).toHaveBeenCalledTimes(2)
+  })
+
+  it('preserves the Agent’s completion status when a named plan exceeds the display limit', async () => {
+    const rows = await captureActivity({
+      sessionUpdate: 'plan_update',
+      plan: {
+        type: 'items',
+        planId: 'large',
+        entries: [{ content: 'x'.repeat(2 * 1024 * 1024), status: 'completed', priority: 'medium' }],
+      },
+    })
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ kind: 'plan', status: 'completed', display: { unavailable: 'too-large' } })
   })
 
   it('preserves full old/new file text for native diff comparison', async () => {

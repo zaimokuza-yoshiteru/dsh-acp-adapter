@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createUserMessage, markAgentLoopRequest, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import type * as acp from '@agentclientprotocol/sdk'
 import { AcpProfileAdapter } from '../../../src/host/composition/profile-adapter.ts'
 import type { AcpProfileRuntime } from '../../../src/host/composition/profile-adapter.ts'
-import type { AcpActivityInput, AcpSidecar } from '../../../src/persistence/sidecar.ts'
+import { createAcpSidecar, type AcpActivityInput, type AcpSidecar } from '../../../src/persistence/sidecar.ts'
 import type { DispatchRecord } from '../../../src/runtime/session/dispatch-ledger.ts'
 import type { AcpSessionNotification } from '../../../src/protocol/v1/types.ts'
 import type { AcpHostToolControlOutcome } from '../../../src/contract/tool-control-outcome.ts'
@@ -39,6 +42,8 @@ async function run(options: {
   hostToolSucceededAfterSteering?: boolean
   hostConclusion?: 'report' | 'conclude'
   controlOutcome?: AcpHostToolControlOutcome | undefined
+  applyPlanActivity?: AcpSidecar['applyPlanActivity']
+  planProjection?: boolean
 }) {
   const message = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Use the tool.' }] })
   const events: { type: string; seq: number; data: unknown }[] = [
@@ -53,6 +58,7 @@ async function run(options: {
       snapshotEvents: () => events,
     }),
     {
+      ...(options.planProjection !== false && { publishPlan: () => {} }),
       watchSteering: (listener: () => void) => {
         pendingInput = listener
         return () => {}
@@ -71,6 +77,7 @@ async function run(options: {
     readRecoveryState: async () => undefined,
     writeRecoveryState: async () => undefined,
     writeOptionSnapshot: async () => undefined,
+    applyPlanActivity: options.applyPlanActivity,
     upsertActivity: async (row: AcpActivityInput) => {
       rows.push(row)
     },
@@ -162,6 +169,62 @@ async function run(options: {
 }
 
 describe('empty ACP responses after a failed tool', () => {
+  it('settles a plan-only reply only for a surviving, readable plan at this prompt anchor', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'acp-plan-only-'))
+    const storage = createAcpSidecar({ root })
+    const markdown = (id: string, content: string): AcpSessionNotification => ({
+      sessionId: 'empty-response-remote',
+      update: { sessionUpdate: 'plan_update', plan: { type: 'markdown', planId: id, content } },
+    })
+    const remove = (id: string): AcpSessionNotification => ({
+      sessionId: 'empty-response-remote',
+      update: { sessionUpdate: 'plan_removed', planId: id },
+    })
+    const plan = markdown('answer', '# Review the change')
+    const items: AcpSessionNotification = {
+      sessionId: plan.sessionId,
+      update: {
+        sessionUpdate: 'plan_update',
+        plan: {
+          type: 'items',
+          planId: 'list',
+          entries: [{ content: 'Read tests', status: 'pending', priority: 'low' }],
+        },
+      },
+    }
+    const applyPlanActivity = storage.applyPlanActivity.bind(storage)
+    const finish = async (updates: AcpSessionNotification[], options: Partial<Parameters<typeof run>[0]> = {}) =>
+      (await run({ updates, applyPlanActivity, ...options })).finish
+    const noReply = { reason: { kind: 'error', failure: { code: 'ACP_NO_VISIBLE_RESPONSE' } } }
+    try {
+      expect(await finish([plan, items, remove('list')])).toMatchObject({ reason: { kind: 'stop' } })
+      // The journal keeps this plan at the previous DSH input when the same id is used again.
+      expect(await finish([plan])).toMatchObject(noReply)
+      expect(await finish([markdown('removed', 'Temporary'), remove('removed')])).toMatchObject(noReply)
+      expect(await finish([markdown('cleared', 'Temporary'), markdown('cleared', ' ')])).toMatchObject(noReply)
+      expect(await finish([remove('unknown')])).toMatchObject(noReply)
+      expect(await finish([markdown('blank', '  ')])).toMatchObject(noReply)
+      expect(await finish([markdown('large', 'x'.repeat(2 * 1024 * 1024))])).toMatchObject(noReply)
+      expect(await finish([{ ...markdown('other', 'Child plan'), sessionId: 'child' }])).toMatchObject(noReply)
+      expect(await finish([markdown('failed', 'Proposed'), tool('failed')])).toMatchObject(noReply)
+      expect(await finish([markdown('invisible', 'Proposed')], { planProjection: false })).toMatchObject(noReply)
+      expect(await finish([markdown('cancelled', 'Partial')], { stopReason: 'cancelled' })).toMatchObject({
+        reason: { kind: 'aborted' },
+      })
+      expect(
+        await finish([markdown('unsaved', 'Proposal'), remove('unsaved')], {
+          applyPlanActivity: async (row) => {
+            if (row.status === 'cancelled') throw Error('storage failed')
+            return await applyPlanActivity(row)
+          },
+        }),
+      ).toMatchObject(noReply)
+    } finally {
+      await storage.dispose()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   const visibleReply = (text: string): AcpSessionNotification => ({
     sessionId: 'empty-response-remote',
     update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } },

@@ -258,6 +258,58 @@ describe('AcpProfileAdapter generation and dispatch boundaries', () => {
   })
 
   it.each([
+    'projected',
+    'other runtime',
+    'unknown peer',
+    'edited launch',
+    'no discovery',
+    'no writer',
+    'no projection',
+    'other route',
+  ])('negotiates standard plans on the identified Codex conversation runtime: %s', async (scenario) => {
+    const peer = '@agentclientprotocol/codex-acp'
+    const config = { ...profile(), runtime: scenario === 'other runtime' ? ('claude' as const) : ('codex' as const) }
+    const message = user('Plan this change.')
+    const current = Object.assign(session(message), {
+      firstTurnAcpRoute: (provider: string) => provider === 'acp-test' && scenario !== 'other route',
+      ...(scenario !== 'no projection' && { publishPlan: () => {} }),
+    })
+    const probe = {
+      key: acpProbeConfigKey(scenario === 'edited launch' ? { ...config, command: 'previous' } : config),
+      at: Date.now(),
+      result: { kind: 'ok', models: [], agentInfo: { name: scenario === 'unknown peer' ? 'fixture' : peer } },
+    }
+    let enabled: boolean | undefined
+    const adapter = new AcpProfileAdapter(
+      'test',
+      () => config,
+      seam(),
+      () => current,
+      new Ledger(),
+      () => ({
+        listModels: async () => [],
+        probeSnapshot: () => (scenario === 'no discovery' ? undefined : (probe as never)),
+      }),
+      (opts) => {
+        enabled = opts.enablePlanUpdates === true
+        throw Error('captured runtime options')
+      },
+      { ...durableSidecar, ...(scenario !== 'no writer' && { applyPlanActivity: async () => undefined }) },
+    )
+    try {
+      await expect(
+        adapter
+          .stream(request('test', [message]))
+          [Symbol.asyncIterator]()
+          .next(),
+      ).rejects.toThrow('captured runtime options')
+      expect(enabled).toBe(scenario === 'projected')
+    } finally {
+      await adapter.close()
+    }
+  })
+
+  it.each([
     { cached: 'absent', measured: true, selected: true, module: true },
     { cached: 'expired', measured: true, selected: true, module: true },
     { cached: 'verified', measured: false, selected: true, module: false },

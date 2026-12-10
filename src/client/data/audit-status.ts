@@ -1,3 +1,28 @@
+import type { AcpRecoveryView } from '../../contract/remote.ts'
+import type { AcpRemoteLike } from './acp-remote.ts'
+
+export interface AuditRecoverySnapshot {
+  readonly recovery: AcpRecoveryView
+  readonly waitStage: 'human' | 'agent' | 'tool' | 'reconnect' | 'unknown'
+}
+
+/** A policy evaluation can finish automatically. Report a human wait only if the
+ * same actionable interaction belongs to this session on both sides of the read. */
+export async function readAuditRecovery(
+  remote: Pick<AcpRemoteLike, 'recoverySnapshot'>,
+  sessionId: string,
+  pendingHuman?: (sessionId: string) => object | undefined,
+): Promise<AuditRecoverySnapshot | null> {
+  const seat = pendingHuman?.(sessionId)
+  const result = await remote.recoverySnapshot(sessionId, true)
+  if (!result.ok || result.value.dshSessionId !== sessionId) return null
+  const recovery = result.value
+  const stage = recovery.waitStage
+  if ((stage === 'permission' || stage === 'tool') && seat !== undefined && seat === pendingHuman?.(sessionId))
+    return { recovery, waitStage: 'human' }
+  return { recovery, waitStage: stage === 'agent' || stage === 'tool' || stage === 'reconnect' ? stage : 'unknown' }
+}
+
 /** Only fixed public status codes may enter a content-free support export. */
 export const publicAuditStatusLabels = {
   'codebuddy-data-protected': 'auditCodeBuddyDataProtected',

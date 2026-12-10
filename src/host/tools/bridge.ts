@@ -629,8 +629,8 @@ export async function createDshToolBridge(
       const requestId = notification.params.requestId
       if (requestId !== undefined) activeCalls.get(requestId)?.abort()
     })
-    server.setRequestHandler('tools/list', async () => ({
-      tools: [...definitions]
+    server.setRequestHandler('tools/list', async () => {
+      const tools = [...definitions]
         .filter(([, definition]) => directory.isDefinitionLive(definition, false))
         .map(([name]) => ({
           name,
@@ -639,8 +639,20 @@ export async function createDshToolBridge(
             ...visible.get(name)!.parameters,
             type: 'object' as const,
           },
-        })),
-    }))
+        }))
+      if (liveDiagnosticTraceEnabled()) {
+        collectLiveDiagnostic(() =>
+          emitLiveDiagnostic({
+            type: 'mcp/tools/list',
+            sessionId: liveDiagnosticId('dsh-session', sessionId) ?? 'unavailable',
+            leaseId: diagnosticLeaseId ?? 'unavailable',
+            toolCount: tools.length,
+            catalogBytes: Buffer.byteLength(JSON.stringify(tools)),
+          }),
+        )
+      }
+      return { tools }
+    })
     server.setRequestHandler('tools/call', async (request, context) => {
       const requestId = context.mcpReq.id
       let diagnosticHandlerBase:

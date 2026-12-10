@@ -44,7 +44,10 @@ export interface MockRequest {
     configId?: string
     value?: string
     modeId?: string
-    clientCapabilities?: { _meta?: { jetbrains?: { air?: { capabilities?: unknown } } } }
+    clientCapabilities?: {
+      plan?: Record<string, unknown>
+      _meta?: { jetbrains?: { air?: { capabilities?: unknown } } }
+    }
   }
 }
 export type PromptMessage = MockRequest & { params: { prompt: ContentBlock[] } }

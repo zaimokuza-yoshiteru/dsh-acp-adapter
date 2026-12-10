@@ -140,9 +140,9 @@ export function activitiesForNotification(
     }
     return result
   }
-  if (type === 'plan' || type === 'plan_update') {
-    const entries = type === 'plan' && Array.isArray(update.entries) ? update.entries : undefined
-    const plan = type === 'plan_update' ? update.plan : entries
+  if (type === 'plan_update' || type === 'plan_removed') return [] // Owned by the session-scoped plan reducer.
+  if (type === 'plan') {
+    const plan = Array.isArray(update.entries) ? update.entries : undefined
     const planId =
       isPlainRecord(update._meta) && typeof update._meta.activityId === 'string' ? update._meta.activityId : 'session'
     const display = activityPresentation(plan, 'plan')
@@ -155,19 +155,6 @@ export function activitiesForNotification(
         presentation: 'Agent plan',
         rawDetail: activityRawDetail(plan),
         ...(display === undefined ? {} : { display }),
-      },
-    ]
-  }
-  if (type === 'plan_removed') {
-    const planId = typeof update.planId === 'string' ? update.planId : 'session'
-    return [
-      {
-        activityId: `plan:${planId}`,
-        kind: 'plan',
-        status: 'completed',
-        presentation: 'Agent plan',
-        display: { plan: [] },
-        rawDetail: activityRawDetail(update),
       },
     ]
   }

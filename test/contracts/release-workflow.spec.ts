@@ -82,8 +82,9 @@ describe('npm release contract', () => {
     const workflow = readFileSync(new URL('.github/workflows/publish.yml', root), 'utf8').replaceAll('\r\n', '\n')
     expect(workflow).toContain("tags:\n      - 'v*'")
     expect(workflow).toContain('workflow_dispatch:')
-    expect(workflow).toMatch(/pnpm\/action-setup@[a-f0-9]{40} # v4(?:\.\d+){0,2}/)
-    expect(workflow).toContain(`version: ${pkg.packageManager.split('@')[1]}`)
+    // The root checkout supplies the pnpm version from its manifest, as in CI.
+    expect(pkg.packageManager).toMatch(/^pnpm@\d+\.\d+\.\d+$/)
+    expect(workflow).toMatch(/uses: pnpm\/action-setup@[^\n]+\n      - name:/)
     expect(workflow).not.toContain('corepack')
     expect(workflow).toContain('id-token: write')
     expect(workflow).toContain('environment: npm-publish')
@@ -102,6 +103,20 @@ describe('npm release contract', () => {
       'actions/checkout@v6 # v6.1.0',
     )
     expect(unpinnedActions(floatingCheckout)).toEqual([expect.stringContaining('actions/checkout@v6 # v6.1.0')])
+  })
+
+  it('uses the rehearsed cache, pnpm and artifact pins in each consuming workflow', () => {
+    const pinsIn = (file: string) =>
+      readFileSync(new URL(`.github/workflows/${file}.yml`, root), 'utf8').match(
+        /(?:pnpm\/action-setup|actions\/(?:cache|upload-artifact|download-artifact))@[^\s]+/g,
+      ) ?? []
+    const rehearsed = new Set(pinsIn('ci'))
+    expect(rehearsed.size).toBe(4)
+    for (const file of ['publish', 'devin-e2e', 'registry-sync']) {
+      const pins = pinsIn(file)
+      expect(pins.length).toBeGreaterThan(0)
+      for (const pin of pins) expect(rehearsed.has(pin), `${file}: ${pin}`).toBe(true)
+    }
   })
 
   it('checks release eligibility before installing development dependencies', () => {
@@ -141,6 +156,9 @@ describe('npm release contract', () => {
     )
     expect(workflow).toContain("item.name === 'release-registry-snapshot'")
     expect(workflow).toContain("if: steps.registry-checkpoint.outputs.result == 'true'")
+    expect(workflow).toContain(
+      "node scripts/sync-release-registry.ts --reuse ${{ steps.registry-checkpoint.outputs.result == 'true' && '--require-frozen' || '' }}",
+    )
     const notification = workflow.split('  registry-notification:')[1]!.split('  publish:')[0]!
     expect(notification).toContain("if: always() && needs.pack.outputs.registry-status == 'fallback'")
     expect(notification).toContain('continue-on-error: true')

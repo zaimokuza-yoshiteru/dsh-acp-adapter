@@ -48,6 +48,7 @@ export class OpenCodeReviewer implements ApprovalReviewBackend {
     locale,
     signal,
     beforeInference,
+    inference,
   }: ApprovalReviewRequest): Promise<ApprovalReviewDecision> {
     if (
       !this.subprocess.localExecution ||
@@ -60,7 +61,14 @@ export class OpenCodeReviewer implements ApprovalReviewBackend {
     this.lifetime.signal.throwIfAborted()
     const prompt = reviewPrompt(task, toolCall, locale)
     const deadline = reviewDeadline(signal, this.lifetime.signal, 20_000)
-    const work = this.run(profile, model, prompt, deadline.signal, () => deadline.beforeInference(beforeInference))
+    const work = this.run(
+      profile,
+      model,
+      prompt,
+      deadline.signal,
+      () => deadline.beforeInference(beforeInference),
+      inference,
+    )
     this.active.add(work)
     try {
       const decision = await work
@@ -86,6 +94,7 @@ export class OpenCodeReviewer implements ApprovalReviewBackend {
     prompt: string,
     signal: AbortSignal,
     beforeInference: ApprovalReviewRequest['beforeInference'],
+    inference: ApprovalReviewRequest['inference'],
   ) {
     const { env, location } = await verifyOpenCodeReviewBase(profile.env)
     const command = await this.subprocess.resolveExecutable(profile.command, profile.env, signal)
@@ -147,10 +156,15 @@ export class OpenCodeReviewer implements ApprovalReviewBackend {
         await emptyInventory()
         await beforeInference?.()
         signal.throwIfAborted()
-        const output = await api(textGenerationPath, {
-          model: selected,
-          prompt,
-        })
+        const output = await api(
+          textGenerationPath,
+          {
+            model: selected,
+            prompt,
+          },
+          undefined,
+          inference?.requestAttempt,
+        )
         const result = textGenerationResult.safeParse(output)
         if (!result.success || Buffer.byteLength(result.data.data.text) > MAX_REVIEW_OUTPUT_BYTES)
           throw new ApprovalReviewError('invalid-response')

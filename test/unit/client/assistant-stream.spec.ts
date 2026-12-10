@@ -25,6 +25,63 @@ import {
 } from '../../../src/client/ui/AcpAssistantStream.ts'
 
 describe('native assistant renderer composition', () => {
+  it('places an identified plan beside a settled hidden assistant step with zero content blocks', () => {
+    const data: AcpActivityNodeData = {
+      ownerDshSessionId: 'owner',
+      promptAnchorMessageId: 'prompt',
+      profileId: 'codex',
+      agentSessionId: 'peer',
+      committedActivitySeq: 1,
+      settled: true,
+    }
+    const location = { kind: 'step', turn: { turn: 1 }, step: { step: 0, data: { get: () => data } } }
+    const assistant = {
+      key: 'assistant',
+      id: 'assistant',
+      kind: 'assistant-step',
+      target: 'chat',
+      visibility: 'hidden',
+      anchorSeq: 5,
+      location,
+      data: { status: 'settled', turn: 1, step: 0, blocks: [], finalNode: { messageId: 'reply' } },
+    } as unknown as ChatConversationViewNode
+    const marker = {
+      key: 'settled',
+      id: 'answer:5',
+      kind: 'acp-activity',
+      target: 'chat',
+      visibility: 'visible',
+      anchorSeq: 5,
+      location,
+      data,
+    } as unknown as ChatConversationViewNode
+    const row: AcpActivityView = {
+      dshSessionId: 'owner',
+      ownerDshSessionId: 'owner',
+      promptAnchorMessageId: 'prompt',
+      activityId: 'acp-plan-123',
+      activitySeq: 1,
+      revisionSeq: 1,
+      contentIndex: 0,
+      time: 1,
+      kind: 'plan',
+      status: 'running',
+      presentation: 'A',
+      display: { planMarkdown: '# Proposal' },
+    }
+    const projected = normalizeAcpChatNodes(
+      [assistant, marker],
+      new Map([[activityWindowKey(data), { rows: [row], unavailable: false }]]),
+    )
+    expect(projected.filter((node) => node.visibility === 'visible')).toMatchObject([
+      { kind: 'acp-inline-activity', groupTree: 'turn', data: row },
+    ])
+    expect(projected.find((node) => node.key === 'assistant')).toMatchObject({
+      visibility: 'hidden',
+      data: { blocks: [] },
+    })
+  })
+
   it.each(['request', 'settled', 'interrupted'] as const)(
     'keeps unfinished warnings outside completed analysis groups for a %s owner',
     (phase) => {

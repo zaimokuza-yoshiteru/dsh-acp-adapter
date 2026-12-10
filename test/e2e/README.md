@@ -4,6 +4,10 @@
 
 ## 选择场景
 
+运行 `pnpm test:e2e test/e2e/approval-cost.e2e.ts` 可在隔离的真实 Host 与 Chromium 中复测审批成本。受控 ACP 在普通会话、独立子会话、Team 主会话和成员中各读取一次同一测试文件，再用同一 ACP 会话 ID 重连复测。测试按原请求核对卡片、提交、最终决定和工具执行，另有交付答复前取消、替换同名注册的零执行对照。
+
+统计写入 `.local/approval-cost/`，也可用 `DSH_E2E_EVIDENCE_DIR` 指定目录。`catalogBytes` 是每次 MCP `tools/list` 实际返回的完整工具数组按 JSON 编码的 UTF-8 字节数。独立审查尝试在本地传输层计数，并用运行内散列的 `permission-request` 与原始审批关联。服务端是否执行和实际用量需结合响应核对。OpenCode 的文本生成接口只返回文本。Devin 在独立会话的预检明确报告零用量、审查响应报告有效计数时记录该请求的 token。缺少可归属的用量时记为未知。业务上下文占用另行记录。此跟踪需要显式启用。
+
 按改动选择测试文件。命令示例为 `pnpm test:e2e test/e2e/acp-model-switch.e2e.ts`。要验证同一个已解包候选，将 `DSH_E2E_ADAPTER_DIRECTORY` 指向包含其 `package.json` 与构建产物的目录。
 
 | 改动               | 首选场景与观察点                                                                                                                                                                                                                         |
@@ -18,6 +22,10 @@
 | 可选工具           | [官方会话搜索与持久终端](optional-host-tools.e2e.ts)、[语音与思考翻译](optional-input-ui.e2e.ts)、[定时任务](schedule-tools.e2e.ts)、[工作目录与 worktree](worktree-tools.e2e.ts)、[Ralph](ralph.e2e.ts)                                 |
 
 alpha.4 会话恢复覆盖[真实 IM 分派器与本地模拟渠道](im-continuation.e2e.ts)、[宿主续跑组件冷恢复](session-auto-resume.e2e.ts)和[工作区归档后的交接访问](session-handoff.e2e.ts)。[OpenCode 目录选择](opencode-project-picker.e2e.ts)验证设置交互，实际 Agent 执行时的项目授权另见下方专项。
+
+运行 `pnpm test:e2e test/e2e/recovery-queue.e2e.ts` 可复测工作区改名后的断线续聊。该场景还将临时目录实际移走，核对未发送的草稿、原绑定与 Agent 通信记录，再把目录移回。设置 `DSH_ACP_UI_EVIDENCE` 可保存界面和 Host 记录。
+
+打开或刷新「ACP 诊断」可查看取样时正在等待 Agent 回复、宿主工具结果、人工答复或原会话重连。人工等待需要取样前后该会话仍有同一张可答卡，且宿主正在处理对应类型的请求。无足够证据时显示阶段未知。诊断导出仅记录阶段枚举。
 
 `activity-grouping.e2e.ts` 和 `native-slot-anchors.e2e.ts` 直接使用宿主 assembler 或 jsdom。要检查桌面或触屏呈现，请运行相应浏览器场景。ACP 编辑卡的 Diff、原生整轮文件摘要与文件交付各自有独立的数据来源，核对时须看具体卡片。
 

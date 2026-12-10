@@ -231,6 +231,53 @@ describe('native work-details preferences with the ACP protocol fixture', () => 
     await expect.poll(() => header.getAttribute('aria-expanded')).toBe('true')
   }
 
+  it('keeps identified plans independent across turns, removal and reopening history', async () => {
+    await preferences('verbose', 'next-input')
+    const button = (id: string) => page.getByRole('button', { name: 'Plan · ' + id, exact: true, includeHidden: true })
+    const card = (id: string) => page.locator('[data-chat-flow-kind="acp-inline-activity"]').filter({ has: button(id) })
+    const expand = async (id: string) => {
+      const group = page.locator('[data-step-process]').filter({ has: card(id) })
+      if (!(await button(id).isVisible()) && (await group.count())) {
+        const turn = await group.getAttribute('data-chat-turn')
+        const control = page.locator(`[data-turn-process="${turn}"]`)
+        if ((await control.isVisible()) && (await control.getAttribute('data-open')) !== 'true') await control.click()
+        const header = group.locator('[data-process-activity]')
+        if (!(await button(id).isVisible()) && (await header.isVisible())) await openGroup(header)
+      }
+      if ((await button(id).getAttribute('aria-expanded')) === 'false') await button(id).click()
+    }
+    const phase = async (name: string) => {
+      const { settled } = await send('E2E_IDENTIFIED_PLANS_' + name)
+      await settled
+      await page.getByText('Completed fixture phase ' + name, { exact: true }).waitFor()
+    }
+    await phase('CREATE')
+    await expect.poll(() => card('A').count()).toBe(1)
+    await expect.poll(() => card('B').count()).toBe(1)
+    await page.getByText('Current checklist from plan “A”', { exact: true }).waitFor()
+    await expand('B')
+    await card('B').getByRole('heading', { name: 'First outline' }).waitFor()
+    await phase('REPLACE')
+    await page.getByText('Current checklist from plan “B”', { exact: true }).waitFor()
+    await expand('A')
+    await card('A').getByRole('heading', { name: 'Revised outline' }).waitFor()
+    await expand('B')
+    await card('B').getByText('Keep the independent checklist', { exact: true }).waitFor()
+    expect(await card('B').getByRole('heading', { name: 'First outline' }).count()).toBe(0)
+    expect(await card('unknown').count()).toBe(0)
+    await phase('REMOVE')
+    await expect.poll(() => card('A').count()).toBe(0)
+    await page.getByText('Current checklist from plan “B”', { exact: true }).waitFor()
+    await page.reload()
+    await page.getByText('Completed fixture phase REMOVE', { exact: true }).waitFor()
+    await page.getByText('Current checklist from plan “B”', { exact: true }).waitFor()
+    await expect.poll(() => card('B').count()).toBe(1)
+    await expand('B')
+    await card('B').getByText('Keep the independent checklist', { exact: true }).waitFor()
+    expect(await card('A').count()).toBe(0)
+    expect(await card('unknown').count()).toBe(0)
+  })
+
   async function verifyOrder(id: string, final = false) {
     const reasoning = page.locator('[data-chat-flow-kind="assistant-step"][data-chat-group-part="reasoning"]')
     await expect.poll(() => reasoning.count()).toBe(2)
