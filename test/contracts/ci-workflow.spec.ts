@@ -16,6 +16,32 @@ const root = fileURLToPath(new URL('../..', import.meta.url))
 const workflow = parse(readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8'))
 
 describe('CI coverage and isolation', () => {
+  it('uses a fixed offline Registry checkpoint across manual attempts with read-only permissions', () => {
+    expect(workflow.on.workflow_dispatch.inputs.registry_checkpoint).toMatchObject({ type: 'boolean', default: false })
+    const job = workflow.jobs['registry-checkpoint']
+    expect(job.if).toBe("github.event_name == 'workflow_dispatch' && inputs.registry_checkpoint")
+    expect(job.permissions).toEqual({ contents: 'read', actions: 'read' })
+    expect(job.needs).toBeUndefined()
+    const action = (name: string) => job.steps.find((step: { uses?: string }) => step.uses?.startsWith(`${name}@`))
+    const upload = action('actions/upload-artifact')
+    expect(upload).toMatchObject({
+      if: "steps.checkpoint.outputs.result != 'true'",
+      with: { name: 'release-registry-snapshot', path: '.local/registry-release/', 'include-hidden-files': true },
+    })
+    expect(action('actions/download-artifact')).toMatchObject({
+      if: "steps.checkpoint.outputs.result == 'true'",
+      with: { name: upload.with.name, path: '.local/registry-release' },
+    })
+    expect(action('actions/github-script').with.script).toContain(
+      "!checkpoint && process.env.GITHUB_RUN_ATTEMPT !== '1'",
+    )
+    const freeze = job.steps.find((step: { env?: { RESTORED?: string } }) => step.env?.RESTORED)
+    expect(freeze.run).toContain('globalThis.fetch = () => { throw new Error')
+    expect(freeze.run).toContain('node --import "$RUNNER_TEMP/offline.mjs" scripts/sync-release-registry.ts')
+    expect(freeze.run).toContain('--require-frozen')
+    expect(freeze.run).toContain('sha256sum -c "$RUNNER_TEMP/restored.sha256"')
+  })
+
   it('runs one candidate workflow and skips tag/feature pushes without skipping main validation', () => {
     expect(workflow.on.push).toEqual({ branches: ['main'] })
     expect(workflow.on).toHaveProperty('pull_request')

@@ -61,7 +61,7 @@ jobs:
           path: .local/registry-release
       - name: Refresh Registry or retain validated fallback
         id: registry
-        run: node scripts/sync-release-registry.ts --reuse
+        run: node scripts/sync-release-registry.ts --reuse ${{ steps.registry-checkpoint.outputs.result == 'true' && '--require-frozen' || '' }}
       - name: Freeze Registry input and change summary
         if: steps.registry-checkpoint.outputs.result != 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

@@ -10,6 +10,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -145,7 +146,14 @@ async function download() {
 const baseline = snapshot(target)
 const beforeHashes = hashes(target)
 let report: RegistrySyncReport
-if (process.argv.includes('--reuse') && existsSync(join(evidence, 'report.json'))) {
+const requireFrozen = process.argv.includes('--require-frozen')
+if (requireFrozen) {
+  for (const name of [...files, 'report.json', 'summary.md']) {
+    const file = statSync(join(evidence, name), { throwIfNoEntry: false })
+    if (!file?.isFile() || file.size === 0) throw new Error(`Incomplete frozen Registry checkpoint: ${name}`)
+  }
+}
+if (requireFrozen || (process.argv.includes('--reuse') && existsSync(join(evidence, 'report.json')))) {
   report = read<RegistrySyncReport>(join(evidence, 'report.json'))
   snapshot(evidence)
   if (

@@ -141,6 +141,9 @@ describe('npm release contract', () => {
     )
     expect(workflow).toContain("item.name === 'release-registry-snapshot'")
     expect(workflow).toContain("if: steps.registry-checkpoint.outputs.result == 'true'")
+    expect(workflow).toContain(
+      "node scripts/sync-release-registry.ts --reuse ${{ steps.registry-checkpoint.outputs.result == 'true' && '--require-frozen' || '' }}",
+    )
     const notification = workflow.split('  registry-notification:')[1]!.split('  publish:')[0]!
     expect(notification).toContain("if: always() && needs.pack.outputs.registry-status == 'fallback'")
     expect(notification).toContain('continue-on-error: true')
