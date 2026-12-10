@@ -15,7 +15,8 @@ export interface ApprovalReviewRequest {
 }
 
 export interface ReviewInferenceObserver {
-  dispatched(): void
+  /** The local transport accepted the request for sending. Provider receipt and usage are reported separately. */
+  requestAttempt(): void
   usage(counts: { inputTokens: number; outputTokens: number; totalTokens: number }): void
 }
 

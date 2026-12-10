@@ -105,7 +105,7 @@ export function localReviewApi(origin: string, password: string, signal: AbortSi
     path: string,
     body?: unknown,
     byteLimit = 16384,
-    onDispatched?: () => void,
+    onRequestAttempt?: () => void,
   ): Promise<Record<string, unknown>> =>
     new Promise((resolve, reject) => {
       const req = request(
@@ -143,7 +143,7 @@ export function localReviewApi(origin: string, password: string, signal: AbortSi
         },
       )
       req.once('error', reject)
-      if (onDispatched) req.once('finish', onDispatched)
+      if (onRequestAttempt) req.once('finish', onRequestAttempt)
       req.end(body === undefined ? undefined : JSON.stringify(body))
     })
 }

@@ -188,8 +188,8 @@ it.each([false, true])(
             expect(identity.lease).not.toBe(first.lease)
             expect(readFileSync(wirePath, 'utf8')).toContain('session/load ' + identity.session)
           }
-          const dispatches = related.filter((ev) => ev.type === 'approval-review/dispatch')
-          expect(dispatches).toHaveLength(0)
+          const reviewAttempts = related.filter((ev) => ev.type === 'approval-review/request-attempt')
+          expect(reviewAttempts).toHaveLength(0)
           output.push({
             role,
             phase,
@@ -201,7 +201,7 @@ it.each([false, true])(
             nativeRequests: asks.length,
             presentedTo: child ? 'root' : 'self',
             uiAnswers: 1,
-            reviewerDispatches: dispatches.length,
+            reviewerAttempts: reviewAttempts.length,
             reviewerTokens: null,
             peer: 'controlled ACP',
             model: selection.model,
@@ -297,7 +297,7 @@ it.each([false, true])(
               mcpCalls: attempts.length,
               hostExecutions: executions.length,
               toolBodies: bodies,
-              reviewerDispatches: related.filter((ev) => ev.type === 'approval-review/dispatch').length,
+              reviewerAttempts: related.filter((ev) => ev.type === 'approval-review/request-attempt').length,
             },
             null,
             2,

@@ -41,7 +41,7 @@ export type LiveDiagnosticEvent =
       readonly catalogBytes: number
     }
   | {
-      readonly type: 'approval-review/dispatch' | 'approval-review/usage'
+      readonly type: 'approval-review/request-attempt' | 'approval-review/usage'
       readonly sessionId: string
       readonly requestId: string
       readonly reviewer: 'devin' | 'opencode'

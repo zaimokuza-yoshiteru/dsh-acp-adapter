@@ -3166,6 +3166,7 @@ export class AcpProfileAdapter extends LlmAdapter {
           }
           let restoreProjection: (() => void) | undefined
           const applyProjectionAtDispatch = (): void => {
+            self.assertLocalWorkingDirectory(runtimeCwd, true)
             verifyDispatchModel?.()
             if (managedDispatch) {
               assertManagedModelImageInput(

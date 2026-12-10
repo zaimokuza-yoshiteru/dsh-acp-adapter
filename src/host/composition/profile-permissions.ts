@@ -122,7 +122,7 @@ export function profilePermissionHandlers(
           reviewer,
         }
         const inference: ReviewInferenceObserver = {
-          dispatched: () => trace.emit({ type: 'approval-review/dispatch', ...correlation }),
+          requestAttempt: () => trace.emit({ type: 'approval-review/request-attempt', ...correlation }),
           usage: (counts) => trace.emit({ type: 'approval-review/usage', ...correlation, ...counts }),
         }
         return { ...activity, inference }

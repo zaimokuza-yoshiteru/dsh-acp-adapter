@@ -185,7 +185,7 @@ describe.skipIf(!supportsLocalApprovalReview(process.platform))('real ACP transp
   })
 
   it('counts only dispatched model prompts and attributes only reported reviewer tokens', async () => {
-    const inference = { dispatched: vi.fn(), usage: vi.fn() }
+    const inference = { requestAttempt: vi.fn(), usage: vi.fn() }
     const review = (task: string) =>
       reviewer.review({
         profile,
@@ -204,7 +204,7 @@ describe.skipIf(!supportsLocalApprovalReview(process.platform))('real ACP transp
     returnedModel = 'different'
     profile.env = { ...profile.env, REVIEW_TEST_CONTEXT: 'different worker' }
     await expect(review('Never dispatched')).rejects.toMatchObject({ code: 'model-unavailable' })
-    expect(inference.dispatched).toHaveBeenCalledTimes(3)
+    expect(inference.requestAttempt).toHaveBeenCalledTimes(3)
     expect(inference.usage.mock.calls).toEqual([[{ inputTokens: 13, outputTokens: 6, totalTokens: 19 }]])
   })
 

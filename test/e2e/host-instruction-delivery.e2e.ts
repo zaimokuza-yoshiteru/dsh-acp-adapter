@@ -1,11 +1,12 @@
 import type {} from '@deepseek-ai/dsh-app-boot'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { Page } from 'playwright'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { connectFreshWorkspace, writeComposerDraft } from '#host-support'
+import { handoffWorkspaces } from '../../src/host/handoff/destination.ts'
 import { launchBrowser, newEnglishPage } from './browser.ts'
 import type { TestBrowser } from './browser.ts'
 import { launchAdapterWorld, root } from './scaffold.ts'
@@ -248,4 +249,43 @@ describe('host instruction delivery through the native loop and ACP subprocess',
     await page.getByText(`HOST_STATE ${caseId} followup C`, { exact: true }).waitFor()
     expect(records('received').at(-1)?.supplied).toBeUndefined()
   })
+
+  // Windows locks a subprocess's current directory. The Host unit fixture
+  // exercises the same pre-dispatch check on platforms that prohibit this move.
+  it.skipIf(process.platform === 'win32')(
+    'retains native steering input when the live local directory moves',
+    async () => {
+      const id = await settledState('initial', 'A')
+      const project = required(
+        handoffWorkspaces(host.ctx)
+          ?.list()
+          .find((row) => row.sessionIds.includes(id)),
+      )
+      const active = await send('hold-injected')
+      await expect.poll(() => existsSync(gate('active-ready'))).toBe(true)
+      const before = records('received')
+      const relocated = join(host.workspaceCwd, 'relocated-live-steering-project')
+      renameSync(project.path, relocated)
+      try {
+        await steer('steered')
+        await active.settled
+        expect(
+          events.filter((event) => event.sessionId === id && event.type === 'turn/end').at(-1)?.data,
+        ).toMatchObject({
+          reason: { kind: 'error', error: { code: 'ACP_STEERING_FAILED' } },
+        })
+        const admitted = events.filter(
+          (event) =>
+            event.sessionId === id &&
+            event.type === 'user/message' &&
+            JSON.stringify(event.data).includes(`E2E_HOST_CASE ${caseId} steered`),
+        )
+        expect(admitted).toHaveLength(1)
+        expect(records('received')).toEqual(before)
+      } finally {
+        renameSync(relocated, project.path)
+        writeFileSync(gate('release-active'), 'release')
+      }
+    },
+  )
 })

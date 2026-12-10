@@ -6,7 +6,7 @@
 
 运行 `pnpm test:e2e test/e2e/approval-cost.e2e.ts` 可在隔离的真实 Host 与 Chromium 中复测审批成本。受控 ACP 在普通会话、独立子会话、Team 主会话和成员中各读取一次同一测试文件，再用同一 ACP 会话 ID 重连复测。测试按原请求核对卡片、提交、最终决定和工具执行，另有交付答复前取消、替换同名注册的零执行对照。
 
-统计写入 `.local/approval-cost/`，也可用 `DSH_E2E_EVIDENCE_DIR` 指定目录。`catalogBytes` 是每次 MCP `tools/list` 实际返回的完整工具数组按 JSON 编码的 UTF-8 字节数。独立审查派发用运行内散列的 `permission-request` 与原始审批关联。OpenCode 的文本生成接口只返回文本。Devin 在独立会话的预检明确报告零用量、审查响应报告有效计数时记录该请求的 token。缺少可归属的用量时记为未知。业务上下文占用另行记录。此跟踪需要显式启用。
+统计写入 `.local/approval-cost/`，也可用 `DSH_E2E_EVIDENCE_DIR` 指定目录。`catalogBytes` 是每次 MCP `tools/list` 实际返回的完整工具数组按 JSON 编码的 UTF-8 字节数。独立审查尝试在本地传输层计数，并用运行内散列的 `permission-request` 与原始审批关联。服务端是否执行和实际用量需结合响应核对。OpenCode 的文本生成接口只返回文本。Devin 在独立会话的预检明确报告零用量、审查响应报告有效计数时记录该请求的 token。缺少可归属的用量时记为未知。业务上下文占用另行记录。此跟踪需要显式启用。
 
 按改动选择测试文件。命令示例为 `pnpm test:e2e test/e2e/acp-model-switch.e2e.ts`。要验证同一个已解包候选，将 `DSH_E2E_ADAPTER_DIRECTORY` 指向包含其 `package.json` 与构建产物的目录。
 

@@ -404,7 +404,7 @@ it.skipIf(process.platform === 'win32').each([
   const verifyOrigin = vi.fn(async (_profile: { env: Record<string, string> }, _cwd: string) => {})
   const review = vi.fn(async (request: ApprovalReviewRequest) => {
     await request.beforeInference!()
-    request.inference?.dispatched()
+    request.inference?.requestAttempt()
     return { risk: 'not_high' as const, authorization: 'within_scope' as const, reason: 'Ordinary local read' }
   })
   const spawn = vi.fn(() => ({ dispose: vi.fn(async () => {}), review }))
@@ -457,7 +457,7 @@ it.skipIf(process.platform === 'win32').each([
         undefined,
         (_signal, requestId, reviewer) => {
           expect(reviewer).toBe(destination)
-          return { finish: vi.fn(), inference: { dispatched: () => dispatch(requestId), usage: vi.fn() } }
+          return { finish: vi.fn(), inference: { requestAttempt: () => dispatch(requestId), usage: vi.fn() } }
         },
       )
     expect((await reply('original-once')).outcome).toEqual({ outcome: 'selected', optionId: 'original-once' })

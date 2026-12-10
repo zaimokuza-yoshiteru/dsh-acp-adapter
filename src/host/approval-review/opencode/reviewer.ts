@@ -163,7 +163,7 @@ export class OpenCodeReviewer implements ApprovalReviewBackend {
             prompt,
           },
           undefined,
-          inference?.dispatched,
+          inference?.requestAttempt,
         )
         const result = textGenerationResult.safeParse(output)
         if (!result.success || Buffer.byteLength(result.data.data.text) > MAX_REVIEW_OUTPUT_BYTES)

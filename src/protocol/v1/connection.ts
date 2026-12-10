@@ -982,7 +982,7 @@ export class AcpClientConnection {
     options: AcpRpcOptions & {
       readonly beforeDispatch?: () => void
       readonly beforeDispatchSignal?: AbortSignal
-      readonly onDispatched?: () => void
+      readonly onRequestAttempt?: () => void
     } = {},
   ): Promise<acp.PromptResponse> {
     await this.drainPromptHostOperations(sessionId, options.beforeDispatchSignal)
@@ -995,7 +995,7 @@ export class AcpClientConnection {
         'session/prompt',
         (agent) => {
           const response = agent.request('session/prompt', { sessionId, prompt })
-          options.onDispatched?.()
+          options.onRequestAttempt?.()
           return response
         },
         options,

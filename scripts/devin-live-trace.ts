@@ -44,7 +44,7 @@ const ALLOWED_EVENTS = new Set([
   'mcp/tool/cancelled',
   'mcp/tool/rejected',
   'mcp/tools/list',
-  'approval-review/dispatch',
+  'approval-review/request-attempt',
   'approval-review/usage',
   'acp-tool/update',
   'acp-usage/update',

@@ -323,7 +323,7 @@ export class DevinReviewer implements ApprovalReviewBackend {
           violation.abort(new ApprovalReviewError('unverified-reviewer'))
         }
       },
-      { signal, ...(inference && { onDispatched: inference.dispatched }) },
+      { signal, ...(inference && { onRequestAttempt: inference.requestAttempt }) },
     )
     // v1 peers differ on turn versus session totals. With one fresh session and
     // a confirmed zero /mcp baseline, either interpretation names this exact prompt.
