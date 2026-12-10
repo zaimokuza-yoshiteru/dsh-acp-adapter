@@ -17,7 +17,9 @@ CodeBuddy 的握手名称是 `codebuddy-code`。部分版本省略 `agentInfo`�
 
 模型、思考档和模式的分类集中在 [config-options.ts](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/0.2.3-alpha/src/contract/config-options.ts)，由普通会话、Teams 和模型发现共用。分类时可以归一化，向 Agent 写入时使用它公布的原始 ID。
 
-`src/agents/` 中也有其他可参考的实现。按握手身份探测可参考 Qwen，探测参数可参考 Devin 和 Codex，通知扩展可参考 Claude，覆盖可执行文件路径可参考 Antigravity。
+模型菜单展示 Agent 公布的目录。[#80](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues/80) 提出的手动隐藏模型已决定不做。
+
+`src/agents/` 中也有其他可参考的实现。探测参数可参考 Devin 和 Codex，通知扩展可参考 Claude，覆盖可执行文件路径可参考 Antigravity。
 
 ## 四种身份不能混用
 
@@ -37,6 +39,10 @@ CodeBuddy 的握手名称是 `codebuddy-code`。部分版本省略 `agentInfo`�
 运行时、宿主和持久化模块统一处理进程退出、超时与取消、会话分叉与恢复、待确认的工具结果、工具目录版本、审批对象和数据写入。Agent 模块只返回当前连接的协议差异，由共享模块执行相应操作。
 
 Qwen 的主动轮次和心跳由协议层管理，Devin 和 Claude 的委派解析由领域层管理。迁移这些行为时，应一起迁移事件的生产者和消费者，并保留取消、停用、迟到通知和跨会话负例。
+
+## Qwen Code 弃用计划
+
+Qwen Code 已移出已验证适配列表。它仍可从官方目录作为未验证 Agent 添加，现有配置在当前 alpha 可继续使用。下一个 RC 将移除 Qwen 专用的协议、审批和后台任务适配。
 
 ## 已移除的 Kimi 支持
 

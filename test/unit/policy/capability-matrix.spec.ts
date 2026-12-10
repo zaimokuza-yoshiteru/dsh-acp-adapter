@@ -6,7 +6,7 @@
 //     拆除兜底 note）；null（无握手数据）→ unsupported + 统一未知说明；
 //   promptImage：Agent 广告与 DSH attachment seam 同时在场才 supported；
 //   promptAudio/promptEmbeddedContext：当前没有端到端桥，恒 unsupported；
-//   mcpHttp/mcpSse：插件不注入 DSH MCP，Agent 广告传输时 degraded；
+//   mcpHttp/mcpSse：会话工具桥按实际握手使用 HTTP 或 stdio，SSE 只记录 Agent 广告；
 //   caps 为 null 时矩阵不空缺：广告列全 null，status 按 adapter/host 事实照给。
 
 import { describe, expect, it } from 'vitest'
@@ -114,14 +114,28 @@ describe('acpCapabilityMatrix（端到端能力矩阵）', () => {
     expect(rowOf(acpCapabilityMatrix(null, { imageInput: true }), 'promptImage').note).toContain('unknown')
   })
 
-  it('mcpHttp/mcpSse：不把 Agent 的传输广告伪装成 DSH MCP 注入', () => {
-    for (const id of ['mcpHttp', 'mcpSse']) {
-      expect(rowOf(acpCapabilityMatrix(ALL_ADVERTISED), id).status).toBe('degraded')
-      expect(rowOf(acpCapabilityMatrix(ALL_ADVERTISED), id).adapterPath).toBe('mcpServers-empty')
-      expect(rowOf(acpCapabilityMatrix(ALL_ADVERTISED), id).note).toContain('not injected')
-      expect(rowOf(acpCapabilityMatrix(NONE_ADVERTISED), id).status).toBe('unsupported')
-      expect(rowOf(acpCapabilityMatrix(null), id).status).toBe('unsupported')
+  it('reports the supported session bridge transports separately from Agent advertisements', () => {
+    const both = acpCapabilityMatrix(ALL_ADVERTISED)
+    expect(rowOf(both, 'mcpHttp')).toMatchObject({
+      advertised: true,
+      status: 'supported',
+      adapterPath: 'streamable-http',
+      note: expect.stringContaining('depend on that session'),
+    })
+    const sseOnly = acpCapabilityMatrix({ ...NONE_ADVERTISED, mcpSse: true })
+    expect(rowOf(sseOnly, 'mcpHttp')).toMatchObject({
+      advertised: false,
+      status: 'unsupported',
+      note: expect.stringContaining('uses stdio'),
+    })
+    for (const rows of [both, sseOnly]) {
+      expect(rowOf(rows, 'mcpSse')).toMatchObject({ advertised: true, status: 'unsupported' })
     }
+    expect(rowOf(acpCapabilityMatrix(NONE_ADVERTISED), 'mcpSse')).toMatchObject({
+      advertised: false,
+      status: 'unsupported',
+    })
+    expect(rowOf(acpCapabilityMatrix(null), 'mcpHttp').note).toContain('unknown')
   })
 
   it('caps 为 null（未 probe/未握手）：矩阵不空缺，广告列全 null，status 按 adapter/host 事实照给', () => {

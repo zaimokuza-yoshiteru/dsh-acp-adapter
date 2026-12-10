@@ -44,8 +44,8 @@ import type {
 
 import fs from 'node:fs'
 import path from 'node:path'
-import type * as acp from '@agentclientprotocol/sdk'
-import { RequestError } from '@agentclientprotocol/sdk'
+import type * as acp from '@agentclientprotocol/sdk/unstable'
+import { RequestError } from '@agentclientprotocol/sdk/unstable'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from './live-diagnostics.ts'
 import { admitEncodedImages } from '@deepseek-ai/dsh-attachment'

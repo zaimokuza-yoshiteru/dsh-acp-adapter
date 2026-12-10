@@ -149,6 +149,7 @@ export function qwenTaskSnapshots(value: unknown): readonly QwenTaskSnapshot[] |
   return tasks
 }
 
+/** @deprecated Qwen-specific background turn adoption is retained until the next RC. */
 export class QwenBackgroundTasks {
   private readonly tasks = new Map<string, MirroredTask>()
   private refreshing: Promise<void> | undefined

@@ -5,13 +5,9 @@ import { hasModelSpecificConfiguration } from '../../agents/compatibility.ts'
  * `client()` app、v1 initialize 协商、typed 会话方法 RPC、能力记录、probe、
  * 错误七分类。
  *
- * - 传输：`@agentclientprotocol/sdk` 1.5.1 的 `client()` API + `ndJsonStream`
- * （自 @deprecated 的 `ClientSideConnection` 迁入：handler 按方法名经
- *   `onRequest`/`onNotification` 注册，`connect(stream)` 拿长连接，向外 RPC 走
- * `conn.agent.request('<method>', params)`）。SDK 1.5.1 对无效 JSON 输入回送
- *   JSON-RPC parse error；未知 `_vendor` 通知仍被忽略，畸形行后的协议请求仍可用。
- *   连接关闭时挂起请求以
- *   `Error('ACP connection closed')` reject 且已流出 chunk 不丢。
+ * - 传输采用 ACP SDK 的 v1 client 和 ndJsonStream。显式选择带有 session/fork
+ *   与 turn usage 的 v1 入口，按 Agent 声明的能力发送请求。未知厂商通知、
+ *   畸形 NDJSON 和关闭时最后一条通知均由真实子进程契约测试覆盖。
  * - 结构化 spawn 规格（{@link AcpConnectionSpec}）：`spawnPlan` 承载已校验的
  *   原生访问启动参数，`wrapArgv` 是宿主进程层的可选包装插口；两者互斥，
  *   解析出的最终 argv/env 交给 `AcpAgentProcess`。
@@ -54,7 +50,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { Readable, Writable } from 'node:stream'
 import { clearTimeout, setTimeout } from 'node:timers'
-import * as acp from '@agentclientprotocol/sdk'
+import * as acp from '@agentclientprotocol/sdk/unstable'
 import { AcpAgentProcess } from '../../runtime/process/agent-process.ts'
 import { processWarningReporter } from '../../runtime/process/warnings.ts'
 import { ACP_SUBPROCESS_UNAVAILABLE_MESSAGE } from '../../runtime/process/subprocess.ts'
@@ -223,56 +219,7 @@ interface SdkHandlerView {
   describe(): string
 }
 
-/** Keep update/terminal callbacks at the same SDK dispatch depth. The SDK
- * traverses handlers concurrently per message, so a later update otherwise
- * overtakes an earlier terminal while that terminal skips the update handler.
- * Reuse both SDK-generated handlers, including standard ACP validation. This
- * private SDK 1.5.1 seam is exact-pinned and covered by subprocess wire tests. */
-function registerOrderedQwenNotifications(
-  app: acp.ClientApp,
-  deliver: (notification: acp.SessionNotification) => void,
-  end: (params: QwenTurnEndParams) => void,
-): void {
-  const internals = app as unknown as { readonly builder?: { readonly handlers?: SdkHandlerView[] } }
-  const handlers = internals.builder?.handlers
-  if (!Array.isArray(handlers))
-    throw new AcpClientError('protocol-error', 'ACP SDK cannot preserve Qwen automatic-turn notification order')
-  const first = handlers.length
-  app.onNotification('session/update', ({ params }) => deliver(params))
-  app.onNotification(
-    '_qwencode/end_turn',
-    (params: unknown) => qwenTurnEndParams(params),
-    ({ params }) => {
-      if (params === undefined) return
-      try {
-        end(params)
-      } catch {
-        /* notification handlers must not poison the stream */
-      }
-    },
-  )
-  const updates = handlers[first]
-  const terminal = handlers[first + 1]
-  if (
-    handlers.length !== first + 2 ||
-    updates === undefined ||
-    terminal === undefined ||
-    updates === terminal ||
-    typeof updates.handleMessage !== 'function' ||
-    typeof terminal.handleMessage !== 'function'
-  )
-    throw new AcpClientError('protocol-error', 'ACP SDK cannot preserve Qwen automatic-turn notification order')
-  handlers.splice(first, 2, {
-    handleMessage(message, context) {
-      return record(message) && message.kind === 'notification' && message.method === '_qwencode/end_turn'
-        ? terminal.handleMessage(message, context)
-        : updates.handleMessage(message, context)
-    },
-    describe: () => 'dsh-acp-qwen-ordered-notifications',
-  })
-}
-
-/** SDK 1.5.1 installs a closed-union session router before public app
+/** The SDK installs a closed-union session router before public app
  * handlers. Preempt only the two negotiated Claude draft variants; every
  * standard ACP update continues through the SDK's own generated validator.
  * The dependency is exact-pinned and the structural contract is covered by a
@@ -899,16 +846,12 @@ export class AcpClientConnection {
   ): Promise<acp.ForkSessionResponse> {
     const response = await this.rpc<acp.ForkSessionResponse>(
       'session/fork',
-      async (agent) => {
-        const request = {
+      (agent) =>
+        agent.request('session/fork', {
           sessionId,
           cwd: params.cwd ?? this.spec.cwd,
           mcpServers: [...(params.mcpServers ?? [])],
-        } satisfies acp.ForkSessionRequest
-        // SDK 1.5.1 still declares unstable_forkSession, but the ESM runtime
-        // ClientContext returned by client().connect() does not install it.
-        return await agent.request<acp.ForkSessionResponse, acp.ForkSessionRequest>('session/fork', request)
-      },
+        }),
       options,
       DEFAULT_SESSION_SETUP_TIMEOUT_MS,
     )
@@ -1266,9 +1209,8 @@ export class AcpClientConnection {
               ...(this.onElicitationRequest === undefined ? {} : { elicitation: { form: {} } }),
               ...(this.fileSystemHandlers === undefined ? {} : { fs: { readTextFile: true, writeTextFile: true } }),
               ...(this.terminalHandlers === undefined ? {} : { terminal: true }),
-              // The released SDK does not yet type the draft canonical
-              // `subagents` field. Claude Agent ACP documents this AIR
-              // extension as the interoperable capability signal meanwhile.
+              // Claude AIR uses its own lifecycle. Standard ACP subagents
+              // also require session messages and child request ownership.
               ...(this.enableClaudeDraftSubagents
                 ? {
                     _meta: {
@@ -1329,9 +1271,19 @@ export class AcpClientConnection {
         'Claude draft subagent notifications are unavailable with this ACP SDK; continuing with standard ACP capabilities',
       )
     }
-    const deliver = (params: acp.SessionNotification) => this.deliverSessionNotification(params)
-    if (this.onQwenTurnEnd === undefined) app.onNotification('session/update', ({ params }) => deliver(params))
-    else registerOrderedQwenNotifications(app, deliver, this.onQwenTurnEnd)
+    app.onNotification('session/update', ({ params }) => this.deliverSessionNotification(params))
+    // SDK 2.9+ starts synchronous notification handlers in wire order across methods.
+    const turnEnd = this.onQwenTurnEnd
+    if (turnEnd !== undefined) {
+      app.onNotification('_qwencode/end_turn', qwenTurnEndParams, ({ params }) => {
+        if (params === undefined) return
+        try {
+          turnEnd(params)
+        } catch {
+          /* notification handlers must not poison the stream */
+        }
+      })
+    }
     // Qwen Code announces background-notification turns with a private
     // request it waits on for at most ~2 s. Unregistered (no host seam) keeps
     // the SDK's -32601 answer, which Qwen treats as "run it anyway".

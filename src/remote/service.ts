@@ -45,6 +45,7 @@ import type {
   AcpRecoveryFrame,
   AcpHealthView,
   AcpHealthRequest,
+  AcpStorageView,
   AcpAuditTimelinePage,
   AcpDiagnosticView,
   AcpActivityFilterView,
@@ -61,6 +62,7 @@ import type {
 } from '../contract/remote.ts'
 
 export class AcpRemoteService extends TypertRemoteService {
+  private readonly storage: AcpRemoteServiceDeps['storage']
   private readonly healthReader: AgentHealth
   private readonly recentReviews: AcpRemoteServiceDeps['recentApprovalReviews']
 
@@ -71,6 +73,7 @@ export class AcpRemoteService extends TypertRemoteService {
 
   constructor(ctx: Context, deps: AcpRemoteServiceDeps) {
     super(ctx, 'dshAcp')
+    this.storage = deps.storage
     // seam 解析产物只驱动缺省实现；显式注入的 deps 原样优先（测试全注入假实现）。
     const subprocess = deps.subprocess ?? { ok: false as const, message: ACP_SUBPROCESS_UNAVAILABLE_MESSAGE }
     this.createdSessions = deps.createdSessions
@@ -204,6 +207,25 @@ export class AcpRemoteService extends TypertRemoteService {
     authorize()
     if (!this.resolved.restoreHandoffSource) throw acpRemoteFailure('config', 'Session restoration is unavailable.')
     await this.resolved.restoreHandoffSource(id, source, target, authorize)
+  }
+
+  /** Report local storage totals only to a Host settings manager. */
+  @Remote
+  async storageUsage(): Promise<AcpStorageView> {
+    return this.storageForManager().status()
+  }
+
+  /** Schedule or cancel a single offline compaction; the caller cannot select paths or tables. */
+  @Remote
+  async scheduleStorageCompaction(enabled: boolean): Promise<AcpStorageView> {
+    return this.storageForManager().schedule(enabled)
+  }
+
+  private storageForManager() {
+    if (!this.access.canManageSettings(principalOf(this.ctx.invocation)))
+      throw acpRemoteFailure('user-rejected', 'Host settings access is required to manage storage')
+    if (!this.storage) throw acpRemoteFailure('config', 'ACP storage maintenance is unavailable')
+    return this.storage
   }
 
   /** Global account metadata is visible only to a caller who can manage Host settings. */

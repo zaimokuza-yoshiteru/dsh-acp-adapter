@@ -109,6 +109,7 @@ export function encodeQwenAnswer(
 /**
  * Ask through the native DSH question card and answer Qwen with `answers`.
  * Cancel/failure answers `cancelled`, which Qwen reports as a declined question.
+ * @deprecated Qwen-specific question handling is retained until the next RC.
  */
 export function createQwenQuestionHandler(
   deps: QwenQuestionDeps,

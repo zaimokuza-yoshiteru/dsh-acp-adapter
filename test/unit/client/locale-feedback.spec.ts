@@ -233,6 +233,8 @@ it.each(['save', 'delete'] as const)(
     }
     const panel: AcpSectionWire = {
       accountUsage: vi.fn(),
+      storageUsage: vi.fn(),
+      scheduleStorageCompaction: vi.fn(),
       refreshHealth: vi.fn(),
       refreshAgentHealth: vi.fn(),
       saveAgent: vi.fn(async () => 'PRIVATE_HOST_FAILURE ACP_SAVE_FAILED'),

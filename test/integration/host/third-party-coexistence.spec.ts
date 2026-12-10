@@ -9,10 +9,12 @@ import LlmRuntime, { LlmAdapter } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { describe, expect, it } from 'vitest'
 import { apply, inject } from '../../../src/host/composition/index.ts'
+import { registerActivityCodec } from '../../../src/persistence/activity-detail-codec.ts'
 
 function sidecarSnapshot(path: string) {
   const db = new DatabaseSync(path, { readOnly: true })
   try {
+    registerActivityCodec(db)
     const tables = db
       .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
       .all() as { name: string }[]

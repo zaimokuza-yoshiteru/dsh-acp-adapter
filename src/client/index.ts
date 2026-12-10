@@ -234,6 +234,16 @@ async function registerUi(ctx: ClientContext): Promise<void> {
   }
   const panelWire: AcpSectionWire = {
     formatLocale,
+    storageUsage: async () => {
+      const result = await acpRemote.storageUsage()
+      if (!result.ok) throw result.error
+      return result.value
+    },
+    scheduleStorageCompaction: async (enabled) => {
+      const result = await acpRemote.scheduleStorageCompaction(enabled)
+      if (!result.ok) throw result.error
+      return result.value
+    },
     accountUsage: async (id, refresh) => {
       const result = await acpRemote.accountUsage(id, refresh)
       if (!result.ok) throw new Error('Account information unavailable')

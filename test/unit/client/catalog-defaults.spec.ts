@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { buildCatalogEntries, catalogInstallUrl } from '../../../src/client/data/catalog.ts'
 
 describe('snapshot-owned launch defaults', () => {
-  it('marks Qwen adapter coverage independently of registry version and generic runtime identity', () => {
+  it('keeps deprecated Qwen discoverable in the unverified catalog with its upstream launch defaults', () => {
     const entries = buildCatalogEntries(
       [
         { id: 'future-agent', name: 'Future Agent', version: '99' },
@@ -13,10 +13,10 @@ describe('snapshot-owned launch defaults', () => {
       },
     )
     expect(entries.map((entry) => [entry.id, entry.verification])).toEqual([
-      ['qwen-code', 'adapter-tested'],
       ['future-agent', 'unverified'],
+      ['qwen-code', 'unverified'],
     ])
-    expect(entries[0]).toMatchObject({ version: '100', command: 'qwen', args: ['--acp'] })
+    expect(entries[1]).toMatchObject({ version: '100', command: 'qwen', args: ['--acp'] })
     expect(entries[0]?.runtime).toBeUndefined()
     expect(entries[1]?.runtime).toBeUndefined()
   })

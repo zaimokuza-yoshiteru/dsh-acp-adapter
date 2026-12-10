@@ -62,7 +62,7 @@ pnpm test:e2e test/e2e/live-parent-permission.e2e.ts
 ```sh
 # reference/deepseek-harness 必须检出以下命令输出的标签
 node --input-type=module -e 'import { DSH_SOURCE_TAG } from "./scripts/dsh-target.ts"; console.log(DSH_SOURCE_TAG)'
-# 在各自目录使用 packageManager 指定的 pnpm（宿主 11.28.5，插件 10.7.0）
+# 在各自目录使用 packageManager 指定的 pnpm（宿主 11.28.5，插件 10.34.9）
 # 与 CI 一致，使用官方产物链；包项目经过类型检查，上游测试/脚本聚合程序不在此范围。
 (
   cd ../reference/deepseek-harness &&
@@ -211,7 +211,7 @@ ACP 与 DSH 的桥接边界见[原生复用说明](../../docs/native-reuse.md)�
 
 真实主信息流专项：`DSH_E2E_LIVE_STREAM=1 DSH_E2E_LIVE_CODEX_MODEL=<已选择的模型> pnpm test:e2e live-main-stream`。在隔离工作区让真实 Codex ACP 执行一次 `printf`，验证原生 Bash、调用计数、结果详情及刷新恢复；不读写用户文件。需要本机已有登录，会消耗该 Agent 的用量，默认跳过。
 
-### Qwen Code
+### Qwen Code（弃用兼容回归）
 
 真实 Qwen Code 专项需要官方 `@qwen-code/qwen-code`（命令 `qwen`）；千问桌面应用或 `@qianwenai/qianwen-cli` 的 `qianwen` 命令不提供此 ACP 接口。专项默认跳过：`DSH_E2E_LIVE_QWEN=1 DSH_E2E_LIVE_QWEN_COMMAND=/absolute/path/to/@qwen-code/qwen-code/cli-entry.js pnpm exec vitest run test/integration/process/qwen-live.spec.ts`。可用 `DSH_E2E_LIVE_QWEN_MODEL` 指定当前会话目录中的精确模型 ID；每个新会话在首个 prompt 前校验并选择，缺失或空值即失败，未设置时沿用原行为，不修改用户 CLI 默认配置。定时任务测试仅为临时 CLI 进程选择 `default` 审批模式，只允许一次参数完全匹配的测试任务。它不经过浏览器与 Host，直接驱动 `AcpSessionRuntime`，在临时工作区验证 `ask_user_question` 问答、后台 shell 任务完成后承接 `_qwencode/start_turn` 轮次，以及无整轮终态标记的 `cron` 输出进入结果未知、保留输入不派发的路径。未知／缺失原因和 hold 丢失的确定性负向场景由协议夹具覆盖；不能用模型自述或快照空闲替代终态。Agent 进程只继承系统基础变量和 `DSH_E2E_LIVE_QWEN_ENV_KEYS` 显式列出的变量；Qwen 使用本机已有的认证配置，会消耗所配置模型服务的用量。协议回归见 `test/unit/runtime/session-runtime-qwen.spec.ts` 与 `test/fixtures/fake-qwen-agent.mjs`。
 

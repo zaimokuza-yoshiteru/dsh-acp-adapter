@@ -100,15 +100,7 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     await page.setViewportSize({ width: 1680, height: 1000 })
     await addButton.click()
     const menu = page.getByRole('menu')
-    const testedNames = [
-      'Devin',
-      'Codebuddy Code',
-      'Codex',
-      'Claude Agent',
-      'Google Antigravity',
-      'Qwen Code',
-      'OpenCode',
-    ]
+    const testedNames = ['Devin', 'Codebuddy Code', 'Codex', 'Claude Agent', 'Google Antigravity', 'OpenCode']
     const verifiedHeading = `Verified adapters · ${testedNames.length}`
     await menu.getByText(verifiedHeading, { exact: true }).waitFor()
     await menu.getByText(/^Catalog entries · Unverified ·/).waitFor()
@@ -119,6 +111,7 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     const menuText = await menu.innerText()
     expect(menuText.indexOf('OpenCode')).toBeGreaterThan(menuText.indexOf(verifiedHeading))
     expect(menuText.indexOf('OpenCode')).toBeLessThan(menuText.indexOf('Catalog entries · Unverified ·'))
+    expect(menuText.indexOf('Qwen Code')).toBeGreaterThan(menuText.indexOf('Catalog entries · Unverified ·'))
     await menu.getByRole('menuitem', { name: 'Google Antigravity', exact: true }).waitFor()
     expect(items.some((text) => /^Kimi(?: CLI| Code)?(?: ·| \(Legacy\))/.test(text))).toBe(false)
     const evidence = join(root, '.local/rc1-catalog-menu')
@@ -323,6 +316,7 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     const chineseMenuText = await page.getByRole('menu').innerText()
     expect(chineseMenuText.indexOf('OpenCode')).toBeGreaterThan(chineseMenuText.indexOf(chineseVerifiedHeading))
     expect(chineseMenuText.indexOf('OpenCode')).toBeLessThan(chineseMenuText.indexOf('目录收录 · 未验证 ·'))
+    expect(chineseMenuText.indexOf('Qwen Code')).toBeGreaterThan(chineseMenuText.indexOf('目录收录 · 未验证 ·'))
     await page
       .getByRole('menu')
       .getByText(/^目录收录 · 未验证 ·/)

@@ -83,7 +83,7 @@ describe('npm release contract', () => {
     expect(workflow).toContain("tags:\n      - 'v*'")
     expect(workflow).toContain('workflow_dispatch:')
     expect(workflow).toMatch(/pnpm\/action-setup@[a-f0-9]{40} # v4(?:\.\d+){0,2}/)
-    expect(workflow).toContain('version: 10.7.0')
+    expect(workflow).toContain(`version: ${pkg.packageManager.split('@')[1]}`)
     expect(workflow).not.toContain('corepack')
     expect(workflow).toContain('id-token: write')
     expect(workflow).toContain('environment: npm-publish')

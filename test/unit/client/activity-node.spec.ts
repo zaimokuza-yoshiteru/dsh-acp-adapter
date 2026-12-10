@@ -1751,43 +1751,22 @@ describe('ACP activity conversation node', () => {
         yield { type: 'entry' as const, activity: journalRow(4) }
         await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }))
       },
-      activityPage: async (_sessionId: string, request: { readonly afterRevision?: number }) => {
-        pages.push(request.afterRevision ?? 0)
-        return request.afterRevision === 0
-          ? {
-              ok: true as const,
-              value: {
-                sessionId: 'dsh-1',
-                cursor: 0,
-                head: 4,
-                activities: [journalRow(1), journalRow(2)],
-                nextCursor: 2,
-                hasMore: true,
-              },
-            }
-          : request.afterRevision === 2
-            ? {
-                ok: true as const,
-                value: {
-                  sessionId: 'dsh-1',
-                  cursor: 2,
-                  head: 4,
-                  activities: [journalRow(3)],
-                  nextCursor: 3,
-                  hasMore: true,
-                },
-              }
-            : {
-                ok: true as const,
-                value: {
-                  sessionId: 'dsh-1',
-                  cursor: 3,
-                  head: 4,
-                  activities: [journalRow(4)],
-                  nextCursor: null,
-                  hasMore: false,
-                },
-              }
+      activityPage: async (
+        _sessionId: string,
+        request: { readonly afterRevision: number; readonly snapshotHead: number },
+      ) => {
+        pages.push(request.afterRevision)
+        expect(request.snapshotHead).toBe(4)
+        return {
+          ok: true as const,
+          value: {
+            sessionId: 'dsh-1',
+            head: 4,
+            activities: [journalRow(request.afterRevision + 1)],
+            nextCursor: request.afterRevision === 2 ? 3 : null,
+            hasMore: request.afterRevision === 2,
+          },
+        }
       },
     }
     const factory = activityStreamFactory()
@@ -1795,7 +1774,7 @@ describe('ACP activity conversation node', () => {
     const handle = hub.acquire('dsh-1', 'dsh-1', 'anchor', () => undefined)
     for (let attempt = 0; attempt < 50 && handle.snapshot().length < 4; attempt += 1)
       await new Promise((resolve) => setTimeout(resolve, 10))
-    expect(pages).toEqual([0, 2, 3])
+    expect(pages).toEqual([2, 3])
     expect(handle.snapshot().map((activity) => activity.revisionSeq)).toEqual([1, 2, 3, 4])
     handle.release()
   })

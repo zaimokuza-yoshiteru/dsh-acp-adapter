@@ -130,32 +130,6 @@ function imageRow(advertised: boolean | null, available: boolean): AcpCapability
 }
 
 /**
- * ACP 传输广告只说明 Agent 能接收 client 传入的 MCP server。当前插件
- * 没有 DSH 可序列化 MCP registry seam，session/new 与 session/load 传空列表，
- * 因此不能把该广告标成端到端支持。Agent 自己的 MCP 配置仍由 Agent 管理。
- */
-function mcpRow(id: string, advertised: boolean | null): AcpCapabilityMatrixRow {
-  if (advertised === true) {
-    return {
-      id,
-      advertised,
-      adapterPath: 'mcpServers-empty',
-      hostSeam: null,
-      status: 'degraded',
-      note: 'the Agent advertises this MCP transport, but DSH MCP servers are not injected; Agent-native MCP configuration remains authoritative',
-    }
-  }
-  return {
-    id,
-    advertised,
-    adapterPath: 'mcpServers-empty',
-    hostSeam: null,
-    status: 'unsupported',
-    note: advertised === null ? UNKNOWN_ADVERTISEMENT_NOTE : 'the Agent did not advertise this MCP transport',
-  }
-}
-
-/**
  * 计算端到端能力矩阵（每行三列事实齐备，行集与顺序恒定）：
  * 九个 Agent 广告能力行。caps 为 null 时广告列
  * 全 null，status 按 adapter/host 事实照常给出（矩阵不因缺广告数据而空缺）。
@@ -175,7 +149,26 @@ export function acpCapabilityMatrix(
     imageRow(advertised('promptImage'), host.imageInput),
     textOnlyRow('promptAudio', advertised('promptAudio'), 'audio'),
     textOnlyRow('promptEmbeddedContext', advertised('promptEmbeddedContext'), 'embedded-context'),
-    mcpRow('mcpHttp', advertised('mcpHttp')),
-    mcpRow('mcpSse', advertised('mcpSse')),
+    {
+      id: 'mcpHttp',
+      advertised: advertised('mcpHttp'),
+      adapterPath: 'streamable-http',
+      hostSeam: null,
+      status: caps?.mcpHttp === true ? 'supported' : 'unsupported',
+      note:
+        caps === null
+          ? UNKNOWN_ADVERTISEMENT_NOTE
+          : caps.mcpHttp
+            ? 'A session with a DSH tool bridge can use HTTP. The tools available depend on that session.'
+            : 'A session with a DSH tool bridge uses stdio when the Agent omits HTTP support.',
+    },
+    {
+      id: 'mcpSse',
+      advertised: advertised('mcpSse'),
+      adapterPath: 'http-or-stdio',
+      hostSeam: null,
+      status: 'unsupported',
+      note: 'The DSH session tool bridge uses HTTP or stdio.',
+    },
   ]
 }

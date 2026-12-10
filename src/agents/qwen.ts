@@ -1,13 +1,15 @@
 import type { CorrelatedMcpIdentity } from './mcp-tool.ts'
 import type { ToolCallUpdate } from '@agentclientprotocol/sdk'
 
-/** Qwen publishes reasoning choices only after selecting the corresponding model. */
+/** Qwen publishes reasoning choices only after selecting the corresponding model.
+ * @deprecated Retained until the next RC. */
 export function qwenHasModelSpecificConfiguration(agentName: string | undefined): boolean {
   return agentName === 'qwen-code'
 }
 
 /** Qwen first opens a generic tool_call. The permission RPC names the specific MCP operation
- * before its display update arrives. Bind that RPC to the still-active call in this prompt. */
+ * before its display update arrives. Bind that RPC to the still-active call in this prompt.
+ * @deprecated Qwen-specific permission correlation is retained until the next RC. */
 export function qwenPermissionIdentity(
   agentName: string | undefined,
   previous: ToolCallUpdate | undefined,

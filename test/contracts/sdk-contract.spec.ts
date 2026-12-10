@@ -3,15 +3,7 @@
 // `_vendor/foo`）不会中断连接。完整生命周期与失败矩阵由生产
 // AcpClientConnection 套件覆盖，这里不再重复。
 //
-// SDK 1.5.1 的真实子进程连接契约：
-//   - jsonrpc.js processIncomingMessage：无 handler 的「通知」走完全部 handler 链后静默丢弃，
-//     不抛错不断流；无 handler 的「请求」回 -32601 methodNotFound，同样不断流。
-// 本文件用真实子进程 stdio 流量钉住这一 SDK 兼容边界。
-//
-// 注：SDK 1.5.1 中 ClientSideConnection 已标记 @deprecated；本套件与
-// src/protocol/v1/connection.ts 统一改用官方推荐的 client 新 API（handler 按方法名经
-// onRequest/onNotification 注册，向外调用走 conn.agent.request/notify）。新旧 API
-// 共用同一 Connection/jsonrpc 核心，本文件的容忍性断言因此直接钉住生产代码所用路径。
+// 使用与生产连接相同的 ACP v1 client 在真实子进程上验证此契约。
 //
 // spawn/终止改经共享的真实 subprocess-local 服务（terminate 树级升级 +
 // waitForExit 整树证明）；env 由 DSH scrubbed parent 提供，测试仅追加显式 fixture 变量
@@ -22,7 +14,7 @@ import path from 'node:path'
 import { Readable, Writable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import * as acp from '@agentclientprotocol/sdk'
+import * as acp from '@agentclientprotocol/sdk/unstable'
 import type { AcpSubprocessHandle, SubprocessSeam } from '../../src/runtime/process/subprocess.ts'
 import { sharedTestSubprocess } from '../fixtures/subprocess-seam-testing.ts'
 

@@ -93,7 +93,6 @@ const testedAdapters = new Map(
     { id: 'codex-acp' },
     { id: 'claude-acp', binaryCommand: 'claude-agent-acp' },
     { id: 'antigravity-acp' },
-    { id: 'qwen-code' },
     { id: 'opencode', binaryCommand: 'opencode' },
   ].map(({ id, binaryCommand }, rank) => [id, { rank, binaryCommand }] as const),
 )

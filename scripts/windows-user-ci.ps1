@@ -35,7 +35,7 @@ New-Item -ItemType Directory -Force $env:TEMP, $env:PNPM_HOME | Out-Null
 Set-Content -Path $env:NPM_CONFIG_USERCONFIG -Value ''
 git config --global --add safe.directory (Get-Location).Path
 if (!$Live -and !$DevinAccount) {
-npm install --prefix $manager --ignore-scripts --no-audit --no-fund pnpm@10.7.0
+npm install --prefix $manager --ignore-scripts --no-audit --no-fund pnpm@10.34.9
 # Keep TypeScript declaration paths under node_modules. A Windows hardlink can
 # resolve to its extensionless content-store path during Typert analysis.
 pnpm install --frozen-lockfile --package-import-method=copy --store-dir (Join-Path $AuditRoot 'pnpm-store')
@@ -83,6 +83,11 @@ if ($Live) {
   node scripts/check-devin-mcp.ts $devinExe ([Environment]::GetFolderPath('ApplicationData'))
   $packed = @(npm pack --ignore-scripts --json | Out-String | ConvertFrom-Json)
   if ($packed.Count -ne 1) { throw 'Expected one packed adapter' }
+  Invoke-PackageCheck 'Compact and restore sidecar history across published plugin versions' {
+    $baseline = @(npm pack --ignore-scripts --json --pack-destination $AuditRoot "@zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.3" | Out-String | ConvertFrom-Json)
+    if ($baseline.Count -ne 1) { throw 'Expected one released adapter for the sidecar upgrade test' }
+    node scripts/verify-sidecar-upgrade.mjs (Join-Path $AuditRoot $baseline[0].filename) $packed[0].filename
+  }
   Invoke-PackageCheck 'Upgrade and resume the original Windows session' {
     $previous = @(npm pack --ignore-scripts --json --pack-destination $AuditRoot "@zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.2" | Out-String | ConvertFrom-Json)
     if ($previous.Count -ne 1) { throw 'Expected one released adapter for the Windows upgrade test' }

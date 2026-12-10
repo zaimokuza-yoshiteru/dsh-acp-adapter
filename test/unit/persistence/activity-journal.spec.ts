@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -5,6 +6,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { ACP_SIDECAR_DB_FILENAME, createAcpSidecar, type AcpSidecar } from '../../../src/persistence/sidecar.ts'
+import { registerActivityCodec } from '../../../src/persistence/activity-detail-codec.ts'
+import { activitySummary } from '../../../src/domain/policy/activity-summary.ts'
 import { activityRawDetail } from '../../../src/host/composition/notification-activities.ts'
 import { AcpActivityJournalStore } from '../../../src/client/data/activity-journal.ts'
 
@@ -92,6 +95,7 @@ describe('ACP activity journal', () => {
           promptAnchorMessageId: `bench-anchor-${String(revision % 5)}`,
           activitySeq: revision < 1_000 ? revision + 1 : undefined,
           status: revision % 10 === 9 ? 'completed' : 'running',
+          presentation: `Mutation ${String(revision)}`,
         }),
       )
       if ((revision + 1) % 1_000 === 0) marks.push(performance.now() - started)
@@ -184,6 +188,125 @@ describe('ACP activity journal', () => {
       ['a', 1, 'completed'],
       ['b', 2, 'running'],
     ])
+  })
+
+  it('only commits semantic changes and does not broadcast or advance a timestamp-only retry across Hosts', async () => {
+    const { root, sidecar } = store()
+    const second = createAcpSidecar({ root })
+    sidecars.push(second)
+    const id = SessionId('session-1')
+    const observed: number[] = []
+    for (const host of [sidecar, second]) host.subscribeActivity(id, {}, (row) => observed.push(row.revisionSeq))
+    const input = {
+      ...activity('dup', 1),
+      rawDetail: '{"a":1,"credentials":{"password":"secret"},"b":2}',
+      rawDetailRef: 'ref',
+      display: { diffs: [{ path: 'one', oldText: null, newText: 'v1' }] },
+      contentIndex: 1,
+    }
+    const first = await sidecar.upsertActivity(input)
+    for (let index = 0; index < 1_000; index++) {
+      const retry = await (index % 2 ? second : sidecar).upsertActivity({
+        ...input,
+        time: index + 2,
+        contentIndex: 99,
+        rawDetail: '{"b":2,"a":1,"credentials":{"password":"different"}}',
+      })
+      expect(retry).toEqual(first)
+    }
+    expect(observed).toEqual([1])
+    expect(await second.activityHead(id)).toBe(1)
+
+    const withRef = await second.upsertActivity({ ...input, rawDetailRef: 'new ref' })
+    const changedRaw = await sidecar.upsertActivity({ ...input, rawDetailRef: 'new ref', rawDetail: 'changed' })
+    const changedDisplay = await second.upsertActivity({
+      ...input,
+      rawDetailRef: 'new ref',
+      rawDetail: 'changed',
+      display: { diffs: [{ path: 'one', oldText: null, newText: 'v2' }] },
+    })
+    const cleared = await sidecar.upsertActivity(activity('dup', 1111))
+    expect([withRef, changedRaw, changedDisplay, cleared].map((row) => row.revisionSeq)).toEqual([2, 3, 4, 5])
+    expect(observed).toEqual([1, 2, 3, 4, 5])
+    expect(cleared).not.toHaveProperty('rawDetail')
+    expect(cleared).not.toHaveProperty('display')
+    expect(cleared).not.toHaveProperty('rawDetailRef')
+    expect((await second.activityPage(id, 4, 1))[0]).toEqual(cleared)
+    expect((await second.activityPage(id, 0, 1))[0]).toEqual(first)
+  })
+
+  it('keyset-pages fixed-head snapshots beyond 200 ids while writers update and insert elsewhere', async () => {
+    const { sidecar } = store()
+    const id = SessionId('session-1')
+    for (let n = 208; n >= 0; n--) {
+      const name = `tool-${String(n).padStart(3, '0')}`
+      await sidecar.upsertActivity(activity(name, n + 1, { rawDetail: name }))
+    }
+    const head = await sidecar.activityHead(id)
+    const page = await sidecar.activitySnapshotPage(id, head, undefined, 1000)
+    expect(page).toHaveLength(200)
+    expect(page[0]?.activityId).toBe('tool-000')
+    expect(page.at(-1)?.activityId).toBe('tool-199')
+    await sidecar.upsertActivity(activity('tool-204', 300, { rawDetail: 'new data' }))
+    await sidecar.upsertActivity(activity('tool-300', 301))
+    const tail = await sidecar.activitySnapshotPage(id, head, page.at(-1)!.activityId, 100)
+    expect(tail.map((row) => row.activityId)).toEqual(Array.from({ length: 9 }, (_, n) => `tool-${200 + n}`))
+    expect(tail.find((row) => row.activityId === 'tool-204')?.rawDetail).toBe('tool-204')
+    expect((await sidecar.activitySnapshot(id, 1))[0]?.activityId).toBe('tool-208')
+    expect(await sidecar.activitySnapshotPage(id, 0, undefined, 1)).toEqual([])
+    expect(await sidecar.activitySnapshotPage(id, head, 'zzz', 1)).toEqual([])
+  })
+
+  it('opens packed large activities from previews without decompressing their exact revision', async () => {
+    const { root, sidecar } = store()
+    const id = SessionId('session-1')
+    await sidecar.upsertActivity(activity('inline', 1, { rawDetail: 'small' }))
+    await sidecar.dispose()
+    const filename = path.join(root, ACP_SIDECAR_DB_FILENAME)
+    const writer = createAcpSidecar({ root })
+    sidecars.push(writer)
+    const row = await writer.upsertActivity({
+      ...activity('packed'),
+      display: { diffs: [{ path: 'large.txt', oldText: null, newText: 'file contents\n'.repeat(4000) }] },
+      rawDetail: '{"toolKind":"edit"}',
+    })
+    const summary = activitySummary(row)
+    expect(summary).toMatchObject({ detailDeferred: true, detailPaths: ['large.txt'], rawDetail: row.rawDetail })
+    expect((await writer.activitySnapshotPage(id, row.revisionSeq, 'inline', 20))[0]).toEqual(summary)
+    expect((await writer.activityPage(id, row.revisionSeq - 1, 1))[0]).toEqual(row)
+    // At the 1 KiB threshold this noisy ASCII text costs more after JSON escaping and compression.
+    const noise = Array.from({ length: 32 }, (_, i) =>
+      Array.from(createHash('sha256').update(String(i)).digest(), (byte) => String.fromCharCode(1 + (byte % 126))).join(
+        '',
+      ),
+    ).join('')
+    expect(Buffer.byteLength(noise)).toBe(1024)
+    await writer.upsertActivity(activity('no-gain', 2, { rawDetail: noise }))
+    await writer.dispose()
+
+    // Damage only the synthetic full payload. The opening path never reads it;
+    // explicit revision reads must surface the corruption instead of an empty diff.
+    const db = new DatabaseSync(filename)
+    try {
+      registerActivityCodec(db)
+      const encoded = db
+        .prepare(
+          'SELECT activity_id, raw_detail, length(detail_frame) AS frameBytes FROM activity_journal ORDER BY revision_seq',
+        )
+        .all()
+      expect(encoded).toEqual([
+        { activity_id: 'inline', raw_detail: 'small', frameBytes: null },
+        { activity_id: 'packed', raw_detail: null, frameBytes: expect.any(Number) },
+        { activity_id: 'no-gain', raw_detail: noise, frameBytes: null },
+      ])
+      db.prepare("UPDATE activity_journal SET detail_frame = X'00' WHERE activity_id = 'packed'").run()
+    } finally {
+      db.close()
+    }
+    const reader = createAcpSidecar({ root })
+    sidecars.push(reader)
+    expect((await reader.activitySnapshotPage(id, row.revisionSeq, 'inline', 20))[0]).toEqual(summary)
+    await expect(reader.activityPage(id, row.revisionSeq - 1, 1)).rejects.toThrow('ACP_ACTIVITY_CORRUPT')
   })
 
   it('rejects immutable identity changes and terminal regressions', async () => {
@@ -327,6 +450,7 @@ describe('ACP activity journal', () => {
 
     const db = new DatabaseSync(path.join(root, ACP_SIDECAR_DB_FILENAME))
     try {
+      registerActivityCodec(db)
       const saved = db.prepare('SELECT raw_detail FROM activity_journal WHERE activity_id = ?').get('new')
       expect(saved?.raw_detail).toBe(activityRawDetail(tool))
       const update = db.prepare('UPDATE activity_journal SET raw_detail = ? WHERE activity_id = ?')

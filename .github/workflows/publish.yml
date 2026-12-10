@@ -36,7 +36,7 @@ jobs:
           package-manager-cache: false
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
-          version: 10.7.0
+          version: 10.34.9
       - name: Verify release tag and version
         id: release
         run: node scripts/verify-release.ts
@@ -75,7 +75,7 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}/pnpm-store-plugin
-          key: plugin-store-${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-pnpm10.7.0-${{ hashFiles('pnpm-lock.yaml') }}
+          key: plugin-store-${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-pnpm10.34.9-${{ hashFiles('pnpm-lock.yaml') }}
       - name: Install exact published dependencies
         run: pnpm install --frozen-lockfile --store-dir "$RUNNER_TEMP/pnpm-store-plugin"
       # prepack runs the same clean build, type checks and tests as published-package CI.

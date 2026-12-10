@@ -14,6 +14,7 @@ declare module '@deepseek-ai/dsh-jobs' {
  * arms the public waiter before the registry sees the settlement, so
  * `tool-jobs` treats it as collected and produces no wake-up; an unsilent one
  * is an ordinary completion notice that wakes the idle DSH agent.
+ * @deprecated Retained until the next RC.
  */
 export function resolveQwenTaskJobs(ctx: Context, sessionId: string): QwenTaskJobStarter | undefined {
   const holder = ctx as Context & { get(name: string): unknown }
