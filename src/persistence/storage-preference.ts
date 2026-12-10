@@ -2,7 +2,7 @@ import { existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
-import type { AcpStorageView } from '../contract/remote.ts'
+import type { AcpStorageView } from '../contract/storage.ts'
 import { ACP_SIDECAR_DB_FILENAME } from './sidecar.ts'
 import { compactSidecar } from './sidecar-maintenance.ts'
 

@@ -1,6 +1,6 @@
 /** Owned session audit and activity reads, including resumable streams. */
 import { setImmediate } from 'node:timers/promises'
-import { activitySummary } from '../contract/activity-summary.ts'
+import { activitySummary } from '../domain/policy/activity-summary.ts'
 import type { ResolvedDeps } from './dependencies.ts'
 import { type RemoteAccess, validateSessionId } from './access.ts'
 import { acpRemoteFailure, badRequest } from './errors.ts'

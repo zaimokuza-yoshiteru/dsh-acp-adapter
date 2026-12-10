@@ -1,4 +1,4 @@
-import type { AcpActivityView } from './remote.ts'
+import type { AcpActivityView } from '../../contract/remote.ts'
 
 export type DeferredActivityDetails = Pick<AcpActivityView, 'rawDetail' | 'detailPaths'> & { detailDeferred: true }
 

@@ -1,6 +1,6 @@
 import { constants, zstdCompressSync, zstdDecompressSync } from 'node:zlib'
 import { z } from 'zod'
-import { deferredActivityDetails, type DeferredActivityDetails } from '../contract/activity-summary.ts'
+import { deferredActivityDetails, type DeferredActivityDetails } from '../domain/policy/activity-summary.ts'
 import {
   activityPresentationSchema,
   boundedActivityPresentation,

@@ -200,6 +200,8 @@ const ALLOWED_CROSS_FILE_EDGES = new Set([
   // also use one unambiguous anchor across recovery, lookup, and SQLite migration.
   'runtime/session/dispatch-ledger.ts->contract/dispatch.ts',
   'persistence/sidecar.ts->contract/dispatch.ts',
+  // The persisted completion receipt and the plugin panel share a single storage outcome type.
+  'persistence/storage-preference.ts->contract/storage.ts',
   'persistence/sidecar-schema.ts->contract/external-subagent.ts',
   'persistence/activity-journal.ts->contract/external-subagent.ts',
   // Both the legacy SQLite decoder and live chat receipts apply the same display-evidence redaction.
