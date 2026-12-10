@@ -140,7 +140,7 @@ Applies to DSH `0.2.3-alpha.4`. Tool-based features require the current mode to 
 
 ## Troubleshooting and feedback
 
-New ACP plugin databases automatically compress large details when this saves space. To compact an existing database or reclaim unused space, choose **Plugin details → ACP plugin storage → Compact on next startup**, quit DSH instances sharing that storage, and reopen DSH. [Restore the inline format](docs/storage-maintenance.md) before downgrading to a plugin that predates compression.
+New ACP plugin databases automatically compress large details when this saves space. To compact an existing database or reclaim unused space, choose **Plugin details → ACP plugin storage → Compact on next startup**, quit DSH instances sharing that storage, and reopen DSH. For a new or converted database, [restore the inline format](docs/storage-maintenance.md) before downgrading to a plugin that predates compression.
 
 When DSH can match an unconfirmed delivery to its original message, **View delivery status** appears under that message. Select it to see recovery details for the original session.
 
