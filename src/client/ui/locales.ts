@@ -11,8 +11,8 @@ import { acpRouteNames } from '../../contract/model-labels.ts'
  */
 
 const zh = {
-  storageTitle: '本机存储',
-  storageDescription: '整理会压缩工具活动详情并回收空闲空间，保留会话历史和审批记录。',
+  storageTitle: 'ACP 插件存储',
+  storageDescription: '整理会压缩 ACP 工具活动详情并回收空闲空间，保留会话历史和审批记录。',
   storageUsed: '当前占用 {size}',
   storageSchedule: '下次启动时整理',
   storageCancel: '取消整理计划',
@@ -695,9 +695,9 @@ const zh = {
 export type AcpLocaleKey = keyof typeof zh
 
 const en: Record<AcpLocaleKey, string> = {
-  storageTitle: 'Local storage',
+  storageTitle: 'ACP plugin storage',
   storageDescription:
-    'Compact tool activity details and reclaim unused space. Conversation history and approval records are preserved.',
+    'Compact ACP tool activity details and reclaim unused space. Conversation history and approval records are preserved.',
   storageUsed: 'Currently using {size}',
   storageSchedule: 'Compact on next startup',
   storageCancel: 'Cancel scheduled compaction',

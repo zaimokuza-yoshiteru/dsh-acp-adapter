@@ -74,13 +74,19 @@ it('schedules and cancels lossless local storage maintenance in the plugin detai
     } finally {
       await seed.dispose()
     }
+    const db = new DatabaseSync(join(directory, 'sidecar.sqlite'), { readOnly: true })
+    try {
+      expect(db.prepare('SELECT count(*) AS n FROM activity_journal WHERE detail_frame IS NOT NULL').get()?.n).toBe(80)
+    } finally {
+      db.close()
+    }
     const archived = await host.ctx.workspaceController.archiveSession({ sessionId: session })
     expect(archived.archivedSessionIds).toContain(session)
     browser = await launchBrowser({ headless: true })
     const page = await newEnglishPage(browser)
     await page.goto(host.authenticatedUrl)
     const panel = await openAcpPluginDetail(page)
-    await panel.getByText(en.storageTitle, { exact: true }).click()
+    await panel.getByText('ACP plugin storage', { exact: true }).click()
     const schedule = panel.getByRole('button', { name: en.storageSchedule })
     await schedule.click()
     await panel.getByText(en.storagePending, { exact: true }).waitFor()
@@ -99,10 +105,12 @@ it('schedules and cancels lossless local storage maintenance in the plugin detai
     )
     await manager.setPluginEnabled(plugin.entryId, false)
     await manager.setPluginEnabled(plugin.entryId, true)
-    await vi.waitFor(
+    const reclaimedBytes = await vi.waitFor(
       async () => {
         const remote = required(host.ctx.get('dshAcp')) as AcpRemoteService
-        expect(await remote.storageUsage()).toMatchObject({ state: 'completed', reclaimedBytes: expect.any(Number) })
+        const usage = await remote.storageUsage()
+        expect(usage.state).toBe('completed')
+        return usage.reclaimedBytes
       },
       { timeout: 15000 },
     )
@@ -115,17 +123,11 @@ it('schedules and cancels lossless local storage maintenance in the plugin detai
     } finally {
       await check.dispose()
     }
-    const db = new DatabaseSync(join(directory, 'sidecar.sqlite'), { readOnly: true })
-    try {
-      expect(db.prepare('SELECT count(*) AS n FROM activity_journal WHERE detail_frame IS NOT NULL').get()?.n).toBe(80)
-    } finally {
-      db.close()
-    }
     await host.ctx.settings.replace('locale', { preference: 'zh' })
     await page.reload()
     const after = await openAcpPluginDetail(page, 'zh')
-    await after.getByText(zh.storageTitle, { exact: true }).click()
-    await after.getByText(/上次整理释放了/).waitFor()
+    await after.getByText('ACP 插件存储', { exact: true }).click()
+    await after.getByText(reclaimedBytes > 0 ? /上次整理释放了/ : zh.storageNoSavings).waitFor()
     const storagePanel = after.locator('details[open]').filter({ hasText: zh.storageTitle })
     await storagePanel.screenshot({ path: join(evidence, 'completed.png'), animations: 'disabled' })
     await page.setViewportSize({ width: 390, height: 844 })

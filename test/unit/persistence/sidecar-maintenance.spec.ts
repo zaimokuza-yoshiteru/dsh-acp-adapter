@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { createAcpSidecar, ACP_SIDECAR_DB_FILENAME } from '../../../src/persistence/sidecar.ts'
 import { compactSidecar } from '../../../src/persistence/sidecar-maintenance.ts'
 import { inspectSidecar } from '../../../src/persistence/sidecar-maintenance-operation.ts'
@@ -27,10 +27,21 @@ const activity = {
   presentation: 'Edit sample file',
   rawDetailRef: 'original-ref',
 }
+// Retained exactly as in the released inline format, including for stores with no journal rows.
+const legacyBindingsSchema = `CREATE TABLE bindings (
+  dsh_session_id TEXT PRIMARY KEY, time INTEGER NOT NULL, acp_provider_id TEXT, acp_session_id TEXT, payload TEXT NOT NULL
+) STRICT`
+
 async function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'dsh-acp-storage-'))
   roots.push(root)
   const path = join(root, ACP_SIDECAR_DB_FILENAME)
+  const legacy = new DatabaseSync(path)
+  try {
+    legacy.exec(legacyBindingsSchema)
+  } finally {
+    legacy.close()
+  }
   const store = createAcpSidecar({ root })
   try {
     for (let time = 1; time <= 16; time++) {
@@ -58,6 +69,49 @@ async function fixture() {
     await store.dispose()
   }
 }
+
+it('retries a contended WAL transition and respects another Host that initializes the old schema first', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-acp-first-open-'))
+  roots.push(root)
+  const path = join(root, ACP_SIDECAR_DB_FILENAME)
+  const competing = new DatabaseSync(path)
+  const current = createAcpSidecar({ root })
+  const exec = DatabaseSync.prototype.exec
+  let contended = false
+  let oldHostInitialized = false
+  // Hold a real rollback-journal writer while the candidate tries to switch to WAL.
+  competing.exec('BEGIN IMMEDIATE')
+  const interleave = vi.spyOn(DatabaseSync.prototype, 'exec').mockImplementation(function (this: DatabaseSync, sql) {
+    if (this !== competing && sql === 'BEGIN IMMEDIATE' && !oldHostInitialized) {
+      // Complete the old Host's creation after the optimistic empty-schema check, before the writer lock.
+      exec.call(competing, legacyBindingsSchema)
+      oldHostInitialized = true
+    }
+    try {
+      return exec.call(this, sql)
+    } catch (error) {
+      if (sql === 'PRAGMA journal_mode = WAL' && !contended) {
+        expect(error).toMatchObject({ errcode: 5 })
+        exec.call(competing, 'COMMIT')
+        contended = true
+      }
+      throw error
+    }
+  })
+  try {
+    await current.upsertActivity({ ...activity, time: 1, rawDetail: 'large'.repeat(2000) })
+    expect(contended).toBe(true)
+    expect(oldHostInitialized).toBe(true)
+    expect(inspectSidecar(path)).toMatchObject({
+      packedFormat: false,
+      activity: { revisions: 1, rawBytes: 10000, frameBytes: 0 },
+    })
+  } finally {
+    interleave.mockRestore()
+    competing.close()
+    await current.dispose()
+  }
+})
 
 it('compacts old revisions, preserves audit identity and restores detail written after conversion', async () => {
   const { root, path, decision, revisions, audit } = await fixture()

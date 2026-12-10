@@ -8,6 +8,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { projectApprovalReviewPage } from '../../../src/host/composition/review-history.ts'
 import { ACP_CONFIG_IDENTIFIER_MAX } from '../../../src/contract/config-options.ts'
+import { registerActivityCodec } from '../../../src/persistence/activity-detail-codec.ts'
 import {
   ACP_SNAPSHOT_FIELD_MAX,
   ACP_SNAPSHOT_MODE_DESCRIPTION_MAX,
@@ -118,7 +119,9 @@ async function latestBinding(sessionId: string): Promise<AcpBindingRecord | unde
 
 /** 直插 SQL 夹具连接（行级容错/索引表篡改用；用完必须 close）。 */
 function rawDb(): DatabaseSync {
-  return new DatabaseSync(dbFile())
+  const db = new DatabaseSync(dbFile())
+  registerActivityCodec(db)
+  return db
 }
 
 type LegacyActivityFixture = {

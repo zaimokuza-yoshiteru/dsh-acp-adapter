@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -5,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { ACP_SIDECAR_DB_FILENAME, createAcpSidecar, type AcpSidecar } from '../../../src/persistence/sidecar.ts'
-import { registerActivityCodec, setActivityPacking } from '../../../src/persistence/activity-detail-codec.ts'
+import { registerActivityCodec } from '../../../src/persistence/activity-detail-codec.ts'
 import { activitySummary } from '../../../src/domain/policy/activity-summary.ts'
 import { activityRawDetail } from '../../../src/host/composition/notification-activities.ts'
 import { AcpActivityJournalStore } from '../../../src/client/data/activity-journal.ts'
@@ -259,16 +260,9 @@ describe('ACP activity journal', () => {
   it('opens packed large activities from previews without decompressing their exact revision', async () => {
     const { root, sidecar } = store()
     const id = SessionId('session-1')
-    await sidecar.upsertActivity(activity('inline'))
+    await sidecar.upsertActivity(activity('inline', 1, { rawDetail: 'small' }))
     await sidecar.dispose()
     const filename = path.join(root, ACP_SIDECAR_DB_FILENAME)
-    const admin = new DatabaseSync(filename)
-    try {
-      registerActivityCodec(admin)
-      setActivityPacking(admin, true)
-    } finally {
-      admin.close()
-    }
     const writer = createAcpSidecar({ root })
     sidecars.push(writer)
     const row = await writer.upsertActivity({
@@ -280,6 +274,14 @@ describe('ACP activity journal', () => {
     expect(summary).toMatchObject({ detailDeferred: true, detailPaths: ['large.txt'], rawDetail: row.rawDetail })
     expect((await writer.activitySnapshotPage(id, row.revisionSeq, 'inline', 20))[0]).toEqual(summary)
     expect((await writer.activityPage(id, row.revisionSeq - 1, 1))[0]).toEqual(row)
+    // At the 1 KiB threshold this noisy ASCII text costs more after JSON escaping and compression.
+    const noise = Array.from({ length: 32 }, (_, i) =>
+      Array.from(createHash('sha256').update(String(i)).digest(), (byte) => String.fromCharCode(1 + (byte % 126))).join(
+        '',
+      ),
+    ).join('')
+    expect(Buffer.byteLength(noise)).toBe(1024)
+    await writer.upsertActivity(activity('no-gain', 2, { rawDetail: noise }))
     await writer.dispose()
 
     // Damage only the synthetic full payload. The opening path never reads it;
@@ -287,6 +289,16 @@ describe('ACP activity journal', () => {
     const db = new DatabaseSync(filename)
     try {
       registerActivityCodec(db)
+      const encoded = db
+        .prepare(
+          'SELECT activity_id, raw_detail, length(detail_frame) AS frameBytes FROM activity_journal ORDER BY revision_seq',
+        )
+        .all()
+      expect(encoded).toEqual([
+        { activity_id: 'inline', raw_detail: 'small', frameBytes: null },
+        { activity_id: 'packed', raw_detail: null, frameBytes: expect.any(Number) },
+        { activity_id: 'no-gain', raw_detail: noise, frameBytes: null },
+      ])
       db.prepare("UPDATE activity_journal SET detail_frame = X'00' WHERE activity_id = 'packed'").run()
     } finally {
       db.close()
@@ -438,6 +450,7 @@ describe('ACP activity journal', () => {
 
     const db = new DatabaseSync(path.join(root, ACP_SIDECAR_DB_FILENAME))
     try {
+      registerActivityCodec(db)
       const saved = db.prepare('SELECT raw_detail FROM activity_journal WHERE activity_id = ?').get('new')
       expect(saved?.raw_detail).toBe(activityRawDetail(tool))
       const update = db.prepare('UPDATE activity_journal SET raw_detail = ? WHERE activity_id = ?')
