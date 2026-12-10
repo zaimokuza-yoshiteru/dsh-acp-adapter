@@ -252,9 +252,9 @@ describe('host instruction delivery through the native loop and ACP subprocess',
 
   // Windows locks a subprocess's current directory. The Host unit fixture
   // exercises the same pre-dispatch check on platforms that prohibit this move.
-  it.skipIf(process.platform === 'win32')(
-    'retains native steering input when the live local directory moves',
-    async () => {
+  it.skipIf(process.platform === 'win32').each(['queued', 'admitted'] as const)(
+    'retains %s steering input when the live local directory moves',
+    async (stage) => {
       const id = await settledState('initial', 'A')
       const project = required(
         handoffWorkspaces(host.ctx)
@@ -264,26 +264,47 @@ describe('host instruction delivery through the native loop and ACP subprocess',
       const active = await send('hold-injected')
       await expect.poll(() => existsSync(gate('active-ready'))).toBe(true)
       const before = records('received')
+      const text = `E2E_HOST_CASE ${caseId} steered`
       const relocated = join(host.workspaceCwd, 'relocated-live-steering-project')
-      renameSync(project.path, relocated)
+      const move = () => renameSync(project.path, relocated)
+      const stop = host.ctx.on('session/event', (session, event) => {
+        if (
+          stage === 'admitted' &&
+          session.id === id &&
+          event.type === 'user/message' &&
+          event.data.content.some((block) => block.type === 'text' && block.text === text)
+        )
+          move()
+      })
       try {
+        if (stage === 'queued') move()
         await steer('steered')
         await active.settled
+        expect(existsSync(relocated)).toBe(true)
+        const error =
+          stage === 'queued'
+            ? { message: expect.stringContaining('working-directory: directory does not exist') }
+            : { code: 'ACP_STEERING_FAILED' }
         expect(
           events.filter((event) => event.sessionId === id && event.type === 'turn/end').at(-1)?.data,
         ).toMatchObject({
-          reason: { kind: 'error', error: { code: 'ACP_STEERING_FAILED' } },
+          reason: { kind: 'error', error },
         })
         const admitted = events.filter(
           (event) =>
             event.sessionId === id &&
             event.type === 'user/message' &&
-            JSON.stringify(event.data).includes(`E2E_HOST_CASE ${caseId} steered`),
+            event.data.content.some((block) => block.type === 'text' && block.text === text),
         )
-        expect(admitted).toHaveLength(1)
+        const queued = required(host.ctx.agents.get(id)).inbox.nextTurn.filter((message) =>
+          message.content.some((block) => block.type === 'text' && block.text === text),
+        )
+        expect(admitted).toHaveLength(stage === 'admitted' ? 1 : 0)
+        expect(queued).toHaveLength(stage === 'queued' ? 1 : 0)
         expect(records('received')).toEqual(before)
       } finally {
-        renameSync(relocated, project.path)
+        stop()
+        if (existsSync(relocated)) renameSync(relocated, project.path)
         writeFileSync(gate('release-active'), 'release')
       }
     },
