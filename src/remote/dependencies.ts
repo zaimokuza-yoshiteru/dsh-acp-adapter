@@ -209,6 +209,13 @@ export interface AcpRemoteServiceDeps {
   /** Host-owned ACP activity journal. All reads are bounded and session-scoped;
    * raw sidecar handles never cross the Remote boundary. */
   activityTimeline?: {
+    readonly currentPage?: (
+      sessionId: string,
+      afterActivitySeq: number,
+      limit: number,
+      filter: AcpActivityFilterView,
+      throughRevision: number,
+    ) => Promise<readonly AcpActivityView[]>
     readonly snapshotPage: (
       sessionId: string,
       throughRevision: number,

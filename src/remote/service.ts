@@ -48,6 +48,7 @@ import type {
   AcpDiagnosticView,
   AcpActivityFilterView,
   AcpActivityPageView,
+  AcpActivityWindowPageView,
   AcpActivitySnapshotView,
   AcpActivityView,
   AcpActivityJournalFrame,
@@ -303,6 +304,22 @@ export class AcpRemoteService extends TypertRemoteService {
     return this.journal.activitySnapshot(sessionId, request)
   }
 
+  /** Fetch only the current rows belonging to a conversation window already loaded by DSH. */
+  @Remote
+  async activityCurrentPage(
+    sessionId: string,
+    request: {
+      readonly ownerDshSessionId: string
+      readonly promptAnchorMessageId: string
+      readonly afterActivitySeq?: number
+      readonly limit?: number
+      readonly snapshotHead?: number
+    },
+    signal?: AbortSignal,
+  ): Promise<AcpActivityWindowPageView> {
+    return this.journal.activityCurrentPage(sessionId, request, signal)
+  }
+
   /** Exact immutable revision; use the same ownership gate as journal reads. */
   @Remote
   async activityDetail(
@@ -340,7 +357,8 @@ export class AcpRemoteService extends TypertRemoteService {
   @Remote({ mode: 'stream' })
   async *activityFollow(
     sessionId: string,
-    request: { readonly limit?: number; readonly filter?: AcpActivityFilterView } | undefined,
+    request:
+      { readonly limit?: number; readonly filter?: AcpActivityFilterView; readonly liveOnly?: boolean } | undefined,
     signal: AbortSignal,
   ): AsyncIterable<AcpActivityJournalFrame> {
     yield* this.journal.activityFollow(sessionId, request, signal)

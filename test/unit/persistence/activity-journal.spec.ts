@@ -143,6 +143,57 @@ describe('ACP activity journal', () => {
     ])
   })
 
+  it('pages current rows for a visible turn at a fixed watermark without replaying other turns', async () => {
+    const { sidecar } = store()
+    const sessionId = SessionId('session-1')
+    const filter = { ownerDshSessionId: 'session-1', promptAnchorMessageId: 'visible' }
+    for (let i = 0; i < 6; i++)
+      await sidecar.upsertActivity(activity(`visible-${i}`, undefined, { promptAnchorMessageId: 'visible' }))
+    for (let i = 0; i < 40; i++)
+      await sidecar.upsertActivity(
+        activity('noisy', undefined, { promptAnchorMessageId: 'other', presentation: `update ${i}` }),
+      )
+    await sidecar.upsertActivity(
+      activity('visible-0', undefined, { promptAnchorMessageId: 'visible', presentation: 'at watermark' }),
+    )
+    const head = await sidecar.activityHead(sessionId, filter)
+    await sidecar.upsertActivity(
+      activity('visible-0', undefined, { promptAnchorMessageId: 'visible', presentation: 'after watermark' }),
+    )
+    const first = await sidecar.activityCurrentPage(sessionId, 0, 3, filter, head)
+    const second = await sidecar.activityCurrentPage(sessionId, first.at(-1)!.activitySeq, 3, filter, head)
+    expect([...first, ...second].map((row) => row.activityId)).toEqual(
+      Array.from({ length: 6 }, (_, i) => `visible-${i}`),
+    )
+    expect(first[0]!.presentation).toBe('at watermark')
+    expect([...first, ...second].every((row) => row.revisionSeq <= head)).toBe(true)
+    expect(await sidecar.activityCurrentPage(sessionId, second.at(-1)!.activitySeq, 3, filter, head)).toEqual([])
+  })
+
+  it('advances the live cursor without regressing a newer history snapshot', () => {
+    const store = new AcpActivityJournalStore()
+    const base = { ...activity('tool'), activitySeq: 1, revisionSeq: 12, time: 1 }
+    store.replace(9, [])
+    store.merge([{ ...base, status: 'completed' }])
+    store.append({ ...base, revisionSeq: 10, status: 'running' })
+    store.append({ ...base, revisionSeq: 11, status: 'running' })
+    expect(store.values('session-1', 'user-1')).toMatchObject([{ revisionSeq: 12, status: 'completed' }])
+    store.append({ ...base, revisionSeq: 12, status: 'completed' })
+    store.append({ ...base, revisionSeq: 13, presentation: 'next event', status: 'completed' })
+    expect(store.values('session-1', 'user-1')).toMatchObject([{ revisionSeq: 13, presentation: 'next event' }])
+  })
+
+  it('does not let a delayed history snapshot overwrite a newer live revision', () => {
+    const store = new AcpActivityJournalStore()
+    const base = { ...activity('tool'), activitySeq: 1, revisionSeq: 10, time: 1 }
+    store.replace(9, [])
+    store.append({ ...base, status: 'completed' })
+    store.merge([{ ...base, revisionSeq: 5, status: 'running' }])
+    expect(store.values('session-1', 'user-1')).toMatchObject([{ revisionSeq: 10, status: 'completed' }])
+    store.forget('session-1', 'user-1')
+    expect(store.values('session-1', 'user-1')).toEqual([])
+  })
+
   it('keeps full display content beyond audit limits after reopening', async () => {
     const { root, sidecar } = store()
     const text = 'same line\n'.repeat(6000)
@@ -408,6 +459,17 @@ describe('ACP activity journal', () => {
     const reader = createAcpSidecar({ root })
     sidecars.push(reader)
     expect((await reader.activitySnapshotPage(id, row.revisionSeq, 'inline', 20))[0]).toEqual(summary)
+    expect(
+      (
+        await reader.activityCurrentPage(
+          id,
+          1,
+          20,
+          { ownerDshSessionId: 'session-1', promptAnchorMessageId: 'user-1' },
+          row.revisionSeq,
+        )
+      )[0],
+    ).toEqual(summary)
     await expect(reader.activityPage(id, row.revisionSeq - 1, 1)).rejects.toThrow('ACP_ACTIVITY_CORRUPT')
   })
 

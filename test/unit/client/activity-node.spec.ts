@@ -1415,6 +1415,82 @@ describe('ACP activity conversation node', () => {
     expect(rows.map((row) => row.activityId)).toEqual(['tool:call-1'])
   })
 
+  it('shares one live stream while lazily loading only visible turns and retaining newer live results', async () => {
+    let finishPage!: () => void
+    const pageGate = new Promise<void>((resolve) => {
+      finishPage = resolve
+    })
+    let streams = 0
+    let disposals = 0
+    const requests: string[] = []
+    const remote = {
+      activityFollow: async function* (_sessionId: string, request: { liveOnly?: boolean }, signal: AbortSignal) {
+        expect(request.liveOnly).toBe(true)
+        streams++
+        yield { type: 'opened' as const, cursor: 10, head: 10, activities: [] }
+        yield {
+          type: 'entry' as const,
+          activity: {
+            ...journalRow(11),
+            activityId: 'same',
+            activitySeq: 1,
+            promptAnchorMessageId: 'one',
+            status: 'completed' as const,
+          },
+        }
+        await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }))
+      },
+      activityCurrentPage: async (_session: string, request: { promptAnchorMessageId: string }) => {
+        requests.push(request.promptAnchorMessageId)
+        await pageGate
+        return {
+          ok: true as const,
+          value: {
+            sessionId: 'dsh-1',
+            head: 10,
+            nextActivitySeq: null,
+            activities: [
+              {
+                ...journalRow(5),
+                activityId: request.promptAnchorMessageId === 'one' ? 'same' : 'other',
+                activitySeq: request.promptAnchorMessageId === 'one' ? 1 : 2,
+                promptAnchorMessageId: request.promptAnchorMessageId,
+                status: 'running' as const,
+              },
+            ],
+          },
+        }
+      },
+    }
+    const hub = new AcpActivityJournalHub(
+      remote as never,
+      activityStreamFactory({
+        dispose: () => {
+          disposals++
+        },
+      }) as never,
+    )
+    const first = hub.acquire('dsh-1', 'dsh-1', 'one', () => undefined)
+    const second = hub.acquire('dsh-1', 'dsh-1', 'two', () => undefined)
+    try {
+      await vi.waitFor(() => expect(requests).toEqual(['one', 'two']))
+      expect(first.ready()).toBe(false)
+      finishPage()
+      await vi.waitFor(() => expect(first.ready() && second.ready()).toBe(true))
+      expect(streams).toBe(1)
+      expect(first.snapshot()).toMatchObject([{ revisionSeq: 11, status: 'completed' }])
+      expect(second.snapshot()).toMatchObject([{ promptAnchorMessageId: 'two' }])
+      first.release()
+      expect(first.snapshot()).toEqual([])
+      expect(disposals).toBe(0)
+    } finally {
+      finishPage()
+      first.release()
+      second.release()
+    }
+    await vi.waitFor(() => expect(disposals).toBe(1))
+  })
+
   it('uses the Gateway reconnecting stream and disposes it when the last node releases', async () => {
     let starts = 0
     let accepted = 0
