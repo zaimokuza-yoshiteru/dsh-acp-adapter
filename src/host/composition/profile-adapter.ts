@@ -521,6 +521,7 @@ export class AcpProfileAdapter extends LlmAdapter {
         return session?.identity ?? session
       },
       handoffPending: (id) => this.handoffs.has(id),
+      running: (id) => this.sessionOf(id)?.facts.turnOpen === true,
       bindingCompatible: async (binding) => {
         const profile = this.readConfig()
         return (

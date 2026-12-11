@@ -44,11 +44,20 @@ interface SessionControlAccess<Runtime extends SessionControlRuntime> {
   owner(runtime: Runtime): object | undefined
   sessionOwner(sessionId: string): object | undefined
   handoffPending(sessionId: string): boolean
+  running?(sessionId: string): boolean
   bindingCompatible(binding: AcpBindingData): Promise<boolean>
   recovery(sessionId: string): Promise<AcpRecoveryState | undefined>
   restoreCancelledRuntime(sessionId: string, runtime: Runtime): Promise<void>
   persistSnapshot(sessionId: string, runtime: Runtime): Promise<void>
   changed(sessionId: string): void
+}
+
+function sameOptionWrite(left: AgentSessionOptionWrite, right: AgentSessionOptionWrite): boolean {
+  return (
+    left.kind === right.kind &&
+    left.id === right.id &&
+    (left.kind !== 'config' || (right.kind === 'config' && left.value === right.value))
+  )
 }
 
 interface UserModeChoice {
@@ -139,7 +148,10 @@ export class SessionControls<Runtime extends SessionControlRuntime> {
       binding.binding.committedPromptOrdinal > 0
         ? { firstPromptCommitted: true }
         : {}),
-      modeWritable: compatible && (snapshot.freshness === 'stale' || snapshot.editable),
+      modeWritable:
+        compatible &&
+        this.access.running?.(sessionId) !== true &&
+        (snapshot.freshness === 'stale' || snapshot.editable),
       pendingModeId:
         pending !== null &&
         !teamModeChoices(snapshot).some(
@@ -150,22 +162,37 @@ export class SessionControls<Runtime extends SessionControlRuntime> {
     }
   }
 
-  /** Mode changes for dormant members are durable settings; they never create a session or send a prompt. */
-  async setTeamMemberMode(sessionId: string, modeId: string): Promise<AgentSessionSnapshotView> {
+  /** Mode changes for dormant sessions are durable settings; they never create a session or send a prompt. */
+  async setTeamMemberMode(
+    sessionId: string,
+    modeId: string,
+    expected?: { readonly owner: object | undefined; readonly write: AgentSessionOptionWrite },
+    signal?: AbortSignal,
+  ): Promise<AgentSessionSnapshotView> {
+    signal?.throwIfAborted()
     if (this.access.storage === undefined)
       throw LlmError.fromFailure({
         message: 'This member mode cannot be changed',
         code: 'ACP_SESSION_OPTIONS_READ_ONLY',
       })
     await this.serializeSessionControlWrite(sessionId, async (owner) => {
+      if (expected !== undefined && owner !== expected.owner)
+        throw LlmError.fromFailure({
+          message: 'Session owner changed before its mode could be saved',
+          code: 'ACP_SESSION_OPTIONS_READ_ONLY',
+        })
       const current = await this.readAgentSessionSnapshotView(sessionId)
       const currentChoice = teamModeChoices(current).find((candidate) => candidate.id === modeId)
-      if (!current.modeWritable || currentChoice === undefined)
+      if (
+        !current.modeWritable ||
+        currentChoice === undefined ||
+        (expected !== undefined && !sameOptionWrite(currentChoice.write, expected.write))
+      )
         throw LlmError.fromFailure({
           message: 'This member mode cannot be changed',
           code: 'ACP_SESSION_OPTIONS_READ_ONLY',
         })
-      if (this.access.handoffPending(sessionId))
+      if (this.access.handoffPending(sessionId) || this.access.running?.(sessionId) === true)
         throw LlmError.fromFailure({
           message: 'Member started running; retry after it settles',
           code: 'ACP_SESSION_OPTIONS_READ_ONLY',
@@ -184,8 +211,14 @@ export class SessionControls<Runtime extends SessionControlRuntime> {
         })
       if (currentRuntime !== undefined) this.assertRuntime(sessionId, currentRuntime)
       this.assertSessionOwner(sessionId, owner)
+      if (this.access.running?.(sessionId) === true)
+        throw LlmError.fromFailure({
+          message: 'Session started running; retry after it settles',
+          code: 'ACP_SESSION_OPTIONS_READ_ONLY',
+        })
       const intent = { bindingKey: modeIntentBindingKey(binding.binding), modeId }
       // Save before contacting the Agent: a disconnected write remains visible and is retried before the next prompt.
+      signal?.throwIfAborted()
       await this.access.storage!.writeModeIntent(sessionId, intent)
       try {
         if (current.freshness === 'live' && currentRuntime && !currentRuntime.isBusy) {
@@ -302,7 +335,7 @@ export class SessionControls<Runtime extends SessionControlRuntime> {
                   : 0,
               cost: snapshot.contextUsage.cost ?? null,
             },
-      note: 'Last known Agent session state; controls are read-only until the Agent reconnects.',
+      note: 'Last known Agent session state; supported modes may be saved for the next run. Other settings require a connection.',
     }
   }
 
@@ -312,6 +345,15 @@ export class SessionControls<Runtime extends SessionControlRuntime> {
     signal?: AbortSignal,
   ): Promise<AgentSessionSnapshotView> {
     signal?.throwIfAborted()
+    if (this.access.runtime(sessionId) === undefined) {
+      const owner = this.access.sessionOwner(sessionId)
+      const snapshot = await this.agentSessionSnapshot(sessionId)
+      signal?.throwIfAborted()
+      this.assertSessionOwner(sessionId, owner)
+      const choice = teamModeChoices(snapshot).find(({ write }) => sameOptionWrite(write, request))
+      if (choice !== undefined && snapshot.modeWritable)
+        return await this.setTeamMemberMode(sessionId, choice.id, { owner, write: request }, signal)
+    }
     return await this.serializeSessionControlWrite(sessionId, async () => {
       signal?.throwIfAborted()
       const runtime = this.access.runtime(sessionId)
@@ -722,6 +764,7 @@ export class SessionControls<Runtime extends SessionControlRuntime> {
     if (
       this.access.runtime(sessionId) !== runtime ||
       runtime.isBusy === true ||
+      this.access.running?.(sessionId) === true ||
       (owner !== undefined && this.access.owner(runtime) !== owner)
     )
       throw LlmError.fromFailure({
