@@ -48,7 +48,12 @@ export function forkReplayMatchesBinding(
     payload.agentSessionId === binding.agentSessionId &&
     payload.bindingEpoch === binding.bindingEpoch &&
     payload.launchFingerprint === acpCanonicalHash16(binding.launchFingerprint) &&
-    payload.committedPromptOrdinal === binding.committedPromptOrdinal
+    (payload.committedPromptOrdinal === binding.committedPromptOrdinal ||
+      (Number.isSafeInteger(payload.committedPromptOrdinal) &&
+        payload.committedPromptOrdinal > 0 &&
+        typeof binding.committedPromptOrdinal === 'number' &&
+        payload.committedPromptOrdinal < binding.committedPromptOrdinal &&
+        payload.historyForkPoint !== undefined))
   )
 }
 

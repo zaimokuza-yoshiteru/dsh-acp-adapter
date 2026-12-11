@@ -45,7 +45,7 @@ const unroutedHistoryView: AcpExecutionView = { externalSubagent: false, complet
 
 const acpExecutionProjection = {
   key: 'acpExecution',
-  stateVersion: 11,
+  stateVersion: 12,
   stateSchema: sessionFactsSchema,
   init: (_header, inheritedEventCount) => initialSessionFacts(inheritedEventCount),
   apply: applySessionFact,
