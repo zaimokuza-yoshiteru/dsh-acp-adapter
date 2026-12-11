@@ -314,6 +314,14 @@ export interface AcpSidecar {
     filter?: AcpActivityFilter,
     throughRevision?: number,
   ): Promise<readonly AcpActivityRecord[]>
+  /** Latest rows in one visible conversation window, without replaying superseded revisions. */
+  activityCurrentPage(
+    sessionId: SessionId,
+    afterActivitySeq: number,
+    limit: number,
+    filter: AcpActivityFilter,
+    throughRevision: number,
+  ): Promise<readonly AcpActivityRecord[]>
   /** Current durable activity head. */
   activityHead(sessionId: SessionId, filter?: AcpActivityFilter): Promise<number>
   /**
@@ -1717,6 +1725,16 @@ class SidecarStore implements AcpSidecar {
     throughRevision?: number,
   ): Promise<readonly AcpActivityRecord[]> {
     return this.activity.activityPage(sessionId, afterSeq, limit, filter, throughRevision)
+  }
+
+  activityCurrentPage(
+    sessionId: SessionId,
+    afterActivitySeq: number,
+    limit: number,
+    filter: AcpActivityFilter,
+    throughRevision: number,
+  ): Promise<readonly AcpActivityRecord[]> {
+    return this.activity.activityCurrentPage(sessionId, afterActivitySeq, limit, filter, throughRevision)
   }
 
   activityHead(sessionId: SessionId, filter?: AcpActivityFilter): Promise<number> {

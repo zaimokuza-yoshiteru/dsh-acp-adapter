@@ -6,6 +6,7 @@ import {
 } from '@deepseek-ai/dsh-api-gateway/client'
 import type { AcpActivityView } from '../../contract/remote.ts'
 import type { AcpRemoteLike } from './acp-remote.ts'
+import { readActivityWindow } from './activity-window.ts'
 
 class ActivityJournalProtocolError extends Error {
   readonly code = 'gateway/internal'
@@ -24,7 +25,7 @@ export class AcpActivityJournalStore {
     for (const row of activities) this.insert(row)
   }
 
-  append(activity: AcpActivityView): void {
+  append(activity: AcpActivityView, retain = true): void {
     if (activity.revisionSeq <= this.cursor) return
     if (activity.revisionSeq !== this.cursor + 1) {
       throw new ActivityJournalProtocolError(
@@ -32,7 +33,9 @@ export class AcpActivityJournalStore {
       )
     }
     this.cursor = activity.revisionSeq
+    if (!retain) return
     const previous = this.rows.get(activity.activityId)
+    if (previous !== undefined && previous.revisionSeq >= activity.revisionSeq) return
     if (
       previous !== undefined &&
       (previous.ownerDshSessionId !== activity.ownerDshSessionId ||
@@ -48,6 +51,18 @@ export class AcpActivityJournalStore {
   /** Stage repairs separately until all missing revisions are verified. */
   copySnapshot(): { head: number; rows: Map<string, AcpActivityView> } {
     return { head: this.cursor, rows: new Map(this.rows) }
+  }
+
+  merge(activities: readonly AcpActivityView[]): void {
+    for (const row of activities) {
+      if ((this.rows.get(row.activityId)?.revisionSeq ?? -1) < row.revisionSeq) this.insert(row)
+    }
+  }
+
+  forget(ownerDshSessionId: string, promptAnchorMessageId: string): void {
+    const key = this.anchorKey(ownerDshSessionId, promptAnchorMessageId)
+    for (const id of this.rowsByAnchor.get(key)?.keys() ?? []) this.rows.delete(id)
+    this.rowsByAnchor.delete(key)
   }
 
   values(ownerDshSessionId: string, promptAnchorMessageId: string): readonly AcpActivityView[] {
@@ -79,6 +94,7 @@ interface ActivityWindowPage {
 }
 interface ActivityRequest {
   readonly limit: number
+  readonly liveOnly?: boolean
 }
 
 function snapshotBatch(head: number, activities: readonly AcpActivityView[]): readonly ActivityBatch[] {
@@ -119,7 +135,11 @@ class AcpActivityRemoteJournal extends RemoteJournalStream<ActivityWindowPage, A
     request: ActivityRequest,
     signal: AbortSignal,
   ): AsyncIterable<RemoteJournalFrame<ActivityBatch, number, ActivityWindowPage>> {
-    for await (const frame of this.remote.activityFollow(this.sessionId, { limit: request.limit }, signal)) {
+    for await (const frame of this.remote.activityFollow(
+      this.sessionId,
+      { limit: request.limit, ...(request.liveOnly ? { liveOnly: true } : {}) },
+      signal,
+    )) {
       if (frame.type === 'opened') {
         yield {
           type: 'opened',
@@ -144,6 +164,10 @@ class AcpActivityRemoteJournal extends RemoteJournalStream<ActivityWindowPage, A
     through: number,
     signal: AbortSignal,
   ): Promise<ActivityWindowPage> {
+    if (request.liveOnly) {
+      this.onHealthyRead()
+      return { head: through, batches: snapshotBatch(through, []) }
+    }
     const baseline = this.store.copySnapshot()
     let cursor = baseline.head
     while (cursor < through) {
@@ -175,7 +199,18 @@ class AcpActivityRemoteJournal extends RemoteJournalStream<ActivityWindowPage, A
   }
 }
 
+type WindowEntry = {
+  readonly ownerDshSessionId: string
+  readonly promptAnchorMessageId: string
+  ready: boolean
+  loading: boolean
+  error?: unknown
+  controller?: AbortController
+}
+
 type HubEntry = {
+  readonly windowed: boolean
+  readonly windows: Map<string, WindowEntry>
   readonly store: AcpActivityJournalStore
   readonly listenersByAnchor: Map<string, Set<() => void>>
   journal?: AcpActivityRemoteJournal
@@ -298,23 +333,32 @@ export class AcpActivityJournalHub {
     const anchorListeners = entry.listenersByAnchor.get(anchorKey) ?? new Set<() => void>()
     anchorListeners.add(listener)
     entry.listenersByAnchor.set(anchorKey, anchorListeners)
+    if (entry.windowed && !entry.windows.has(anchorKey))
+      entry.windows.set(anchorKey, { ownerDshSessionId, promptAnchorMessageId, ready: false, loading: true })
     this.startEntry(sessionId, entry)
+    const window = entry.windows.get(anchorKey)
+    if (window !== undefined && entry.ready) this.startWindow(sessionId, entry, anchorKey, window)
     let released = false
     return {
       snapshot: () => entry!.store.values(ownerDshSessionId, promptAnchorMessageId),
-      ready: () => entry!.ready,
-      error: () => entry!.error,
-      canRetry: () => entry!.retryExhausted,
+      ready: () => entry!.ready && (window === undefined || window.ready),
+      error: () => window?.error ?? entry!.error,
+      canRetry: () => entry!.retryExhausted || window?.error !== undefined,
       retrying: () => entry!.retrying,
-      loading: () => entry!.initialLoading,
+      loading: () => entry!.initialLoading || window?.loading === true,
       feedback: () =>
         activityJournalFeedback({
-          ready: entry!.ready,
-          error: entry!.error,
-          stableFailure: entry!.retryExhausted,
+          ready: entry!.ready && (window === undefined || window.ready),
+          error: window?.error ?? entry!.error,
+          stableFailure: entry!.retryExhausted || window?.error !== undefined,
           retrying: entry!.retrying,
         }),
       retry: () => {
+        if (window?.error !== undefined && entry!.ready && this.entries.get(sessionId) === entry) {
+          delete window.error
+          this.startWindow(sessionId, entry!, anchorKey, window)
+          return
+        }
         if (
           this.entries.get(sessionId) !== entry ||
           entry!.refs === 0 ||
@@ -339,11 +383,17 @@ export class AcpActivityJournalHub {
         released = true
         const listeners = entry!.listenersByAnchor.get(anchorKey)
         listeners?.delete(listener)
-        if (listeners?.size === 0) entry!.listenersByAnchor.delete(anchorKey)
+        if (listeners?.size === 0) {
+          entry!.listenersByAnchor.delete(anchorKey)
+          window?.controller?.abort()
+          entry!.windows.delete(anchorKey)
+          if (entry!.windowed) entry!.store.forget(ownerDshSessionId, promptAnchorMessageId)
+        }
         entry!.refs -= 1
         if (entry!.refs === 0) {
           this.entries.delete(sessionId)
           entry!.cancelRetry?.()
+          for (const pending of entry!.windows.values()) pending.controller?.abort()
           void entry!.journal?.dispose()
         }
       },
@@ -355,6 +405,8 @@ export class AcpActivityJournalHub {
     const listenersByAnchor = new Map<string, Set<() => void>>()
     const entry: HubEntry = {
       store,
+      windowed: typeof this.remote.activityCurrentPage === 'function',
+      windows: new Map(),
       listenersByAnchor,
       refs: 0,
       ready: false,
@@ -396,7 +448,12 @@ export class AcpActivityJournalHub {
             if (this.entries.get(sessionId) !== entry || entry.journal !== journal) return
             opened = true
             if (change.type === 'append') {
-              for (const activity of change.entry.activities) entry.store.append(activity)
+              for (const activity of change.entry.activities)
+                entry.store.append(
+                  activity,
+                  !entry.windowed ||
+                    entry.windows.has(this.anchorKey(activity.ownerDshSessionId, activity.promptAnchorMessageId)),
+                )
               entry.error = undefined
               entry.retryAttempts = 0
               this.notifyActivities(entry, change.entry.activities)
@@ -406,13 +463,26 @@ export class AcpActivityJournalHub {
             const wasReady = entry.ready
             const [baseline, ...tail] = change.entries
             entry.store.replace(baseline?.lastRevision ?? 0, baseline?.activities ?? [])
-            for (const batch of tail) for (const activity of batch.activities) entry.store.append(activity)
+            for (const batch of tail)
+              for (const activity of batch.activities)
+                entry.store.append(
+                  activity,
+                  !entry.windowed ||
+                    entry.windows.has(this.anchorKey(activity.ownerDshSessionId, activity.promptAnchorMessageId)),
+                )
             entry.ready = true
             entry.initialLoading = false
             entry.error = undefined
             entry.retrying = false
             entry.ownerReadFailures = 0
             if (!wasReady) entry.retryAttempts = 0
+            if (entry.windowed)
+              for (const [key, window] of entry.windows) {
+                window.controller?.abort()
+                delete window.controller
+                window.ready = false
+                this.startWindow(sessionId, entry, key, window)
+              }
             this.notifyAll(entry)
           },
           (error) => {
@@ -430,7 +500,7 @@ export class AcpActivityJournalHub {
         )
         entry.journal = journal
         try {
-          await journal.open({ limit: 200 })
+          await journal.open({ limit: 200, ...(entry.windowed ? { liveOnly: true } : {}) })
           return
         } catch (error) {
           if (entry.journal === journal) delete entry.journal
@@ -447,6 +517,47 @@ export class AcpActivityJournalHub {
         if (entry.retryExhausted) this.notifyAll(entry)
       }
     })
+  }
+
+  private startWindow(sessionId: string, entry: HubEntry, key: string, window: WindowEntry): void {
+    if (window.controller !== undefined || window.ready) return
+    const controller = new AbortController()
+    window.controller = controller
+    window.loading = true
+    delete window.error
+    const current = () =>
+      !controller.signal.aborted &&
+      this.entries.get(sessionId) === entry &&
+      entry.windows.get(key) === window &&
+      window.controller === controller
+    void readActivityWindow(
+      this.remote,
+      sessionId,
+      window.ownerDshSessionId,
+      window.promptAnchorMessageId,
+      controller.signal,
+      (rows) => {
+        if (!current()) return
+        entry.store.merge(rows)
+        this.notifyActivities(entry, rows)
+      },
+    )
+      .then(
+        () => {
+          if (!current()) return
+          window.ready = true
+        },
+        (error: unknown) => {
+          if (!current()) return
+          window.error = error
+        },
+      )
+      .finally(() => {
+        if (!current()) return
+        delete window.controller
+        window.loading = false
+        for (const notify of entry.listenersByAnchor.get(key) ?? []) notify()
+      })
   }
 
   private noteFailure(entry: HubEntry, error: unknown): boolean {
