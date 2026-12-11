@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { acpHistoryForkPointSchema } from '../../contract/fork-point.ts'
 
 /** Small opaque marker carried by a DSH assistant ReplayEnvelope. Unknown response fields are not retained. */
 export const acpReplayPayloadSchema = z.object({
@@ -24,6 +25,7 @@ export const acpReplayPayloadSchema = z.object({
     .string()
     .regex(/^[0-9a-f]{16}$/)
     .optional(),
+  historyForkPoint: acpHistoryForkPointSchema.optional(),
 })
 export type AcpReplayPayloadV1 = z.infer<typeof acpReplayPayloadSchema>
 
