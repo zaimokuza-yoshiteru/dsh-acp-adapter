@@ -69,19 +69,28 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
     await connectFreshWorkspace(page, host.workspaceCwd)
     const main = page.locator('[data-conversation-session]').first()
     const id = required(await main.getAttribute('data-conversation-session'))
-    const trigger = main.getByRole('button', { name: 'View plan and quota' })
+    const trigger = main.locator('[data-dsh-acp-agent-control] button').first()
+    const openPlan = async (control = trigger) => {
+      await control.click()
+      await page.getByRole('menuitem', { name: 'Plan and quota', exact: true }).click()
+    }
+    expect(await main.getByRole('button', { name: 'View plan and quota' }).count()).toBe(0)
     const draft = main.locator('[data-composer-input]')
     const mainPanel = page.locator(`[role="region"][id^="dsh-acp-plan-${id}-"]`)
     await trigger.waitFor()
-    expect(await trigger.innerText()).toBe('')
-    expect(await trigger.locator('svg').count()).toBe(1)
+    expect(await trigger.innerText()).toBe('Session')
     await trigger.hover()
-    const tooltip = page.getByRole('tooltip').filter({ hasText: 'View plan and quota' })
+    const tooltip = page.getByRole('tooltip').filter({ hasText: 'Agent session settings' })
     await tooltip.waitFor()
     expect(calls).toEqual([])
-    await trigger.click()
+    await openPlan()
     await tooltip.waitFor({ state: 'hidden' })
     await vi.waitFor(() => expect(calls).toEqual(['alpha']))
+    expect(
+      await mainPanel
+        .getByRole('button', { name: 'Close plan details' })
+        .evaluate((el) => el === document.activeElement),
+    ).toBe(true)
     await host.ctx.sessionController.selectModel({
       sessionId: SessionId(id),
       provider: 'acp-beta',
@@ -101,16 +110,17 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
     const assertButtonAnchor = async () => {
       // A responsive layout can move both elements between two DevTools calls.
       // Read the trigger and its controlled panel in the same layout frame.
-      const { button, panel, viewportHeight } = await trigger.evaluate((trigger) => {
+      const panelId = required(await mainPanel.getAttribute('id'))
+      const { button, panel, viewportHeight } = await trigger.evaluate((trigger, panelId) => {
         const document = trigger.ownerDocument
-        const panel = document.getElementById(trigger.getAttribute('aria-controls') ?? '')
+        const panel = document.getElementById(panelId)
         if (!panel) throw new Error('Plan trigger has no associated panel')
         const edges = (element: Element) => {
           const { top, bottom, left, right, height } = element.getBoundingClientRect()
           return { top, bottom, left, right, height }
         }
         return { button: edges(trigger), panel: edges(panel), viewportHeight: document.documentElement.clientHeight }
-      })
+      }, panelId)
       const gap = Math.min(Math.abs(button.top - panel.bottom), Math.abs(panel.top - button.bottom))
       expect(gap).toBeLessThanOrEqual(7)
       if (viewportHeight - button.bottom >= panel.height + 14) expect(panel.top).toBeGreaterThan(button.bottom)
@@ -130,17 +140,15 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
     expect(await mainPanel.isVisible()).toBe(false)
     const companion = await openCompanion(page, host.workspaceCwd, 'standard')
     const companionId = required(
-      await companion.locator('[data-dsh-acp-plan-control]').getAttribute('data-dsh-acp-plan-control'),
+      await companion.locator('[data-conversation-session]').first().getAttribute('data-conversation-session'),
     )
     await host.ctx.sessionController.selectModel({
       sessionId: SessionId(companionId),
       provider: 'acp-alpha',
       model: 'mock-model-a',
     })
-    const secondTrigger = companion.getByRole('button', { name: 'View plan and quota' })
-    await trigger.click()
-    await mainPanel.waitFor()
-    await secondTrigger.click()
+    const secondTrigger = companion.locator('[data-dsh-acp-agent-control] button').first()
+    await openPlan(secondTrigger)
     const secondPanel = page.getByRole('region', { name: 'Plan and quota' }).filter({ hasText: 'Alpha trial' })
     await secondPanel.waitFor()
     await page.evaluate(() => globalThis.__DSH_ACP_COMPOSER_PROBE__!.shadowPermission(true))
@@ -153,7 +161,7 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
     const evidence = join(root, '.local/e2e-account-plan')
     mkdirSync(evidence, { recursive: true })
     await page.evaluate(() => globalThis.__DSH_ACP_COMPOSER_PROBE__!.shadowPermission(false))
-    await trigger.click()
+    await openPlan()
     await mainPanel.getByText('Beta team', { exact: true }).waitFor()
     expect(await mainPanel.innerText()).not.toContain('Alpha trial')
     await page.screenshot({ path: join(evidence, 'composer-plan.png') })
@@ -166,21 +174,25 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
       .toBe(true)
     await assertButtonAnchor()
     const readsBeforeReopen = read.mock.calls.length
-    await trigger.click()
-    expect(await trigger.getAttribute('aria-expanded')).toBe('false')
-    await trigger.click()
+    await mainPanel.getByRole('button', { name: 'Close plan details' }).click()
+    await mainPanel.waitFor({ state: 'hidden' })
+    expect(await trigger.evaluate((el) => el === document.activeElement)).toBe(true)
+    await openPlan()
     await vi.waitFor(() => expect(read.mock.calls.slice(readsBeforeReopen)).toEqual([['beta', true]]))
     await mainPanel.getByRole('button', { name: 'Close plan details' }).click()
-    expect(await trigger.getAttribute('aria-expanded')).toBe('false')
+    await mainPanel.waitFor({ state: 'hidden' })
+    expect(await trigger.evaluate((el) => el === document.activeElement)).toBe(true)
     await trigger.press('Space')
+    await page.getByRole('menuitem', { name: 'Plan and quota', exact: true }).press('Enter')
     await expect
       .poll(() =>
         mainPanel.getByRole('button', { name: 'Close plan details' }).evaluate((el) => el === document.activeElement),
       )
       .toBe(true)
     await page.keyboard.press('Escape')
-    expect(await trigger.getAttribute('aria-expanded')).toBe('false')
-    await trigger.click()
+    await mainPanel.waitFor({ state: 'hidden' })
+    expect(await trigger.evaluate((el) => el === document.activeElement)).toBe(true)
+    await openPlan()
     const manager = host.ctx.pluginManager
     expect(await manager.setBundleEnabled('@zaimokuza/dsh-acp-adapter', false)).toMatchObject({
       application: 'applied',
@@ -190,8 +202,9 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
     expect(await draft.textContent()).toContain('Keep this draft')
     expect(await manager.setBundleEnabled('@zaimokuza/dsh-acp-adapter', true)).toMatchObject({ application: 'applied' })
     await trigger.waitFor()
+    await mainPanel.waitFor({ state: 'hidden' })
     expect(await trigger.getAttribute('aria-expanded')).toBe('false')
-    await trigger.click()
+    await openPlan()
     await mainPanel.getByText('Beta team', { exact: true }).waitFor()
     await host.ctx.sessionController.selectModel({ sessionId: SessionId(id), provider: 'acp-buddy', model: buddyModel })
     await mainPanel.getByRole('link', { name: 'Usage guide (China)', exact: true }).waitFor()
