@@ -1,4 +1,6 @@
 import { hasModelSpecificConfiguration } from '../../agents/compatibility.ts'
+import { codexMessageForkMeta } from '../../agents/codex.ts'
+import type { AcpHistoryForkPoint } from '../../contract/fork-point.ts'
 /**
  * ACP 协议连接（自 acp-client.ts 切出的协议半；进程半——spawn、stdio 泵、
  * stderr 环、拆除梯子、托管范围清理——见 src/runtime/process/agent-process.ts）：
@@ -232,7 +234,7 @@ function prependDraftSubagentHandler(
   const internals = app as unknown as { readonly builder?: { readonly handlers?: SdkHandlerView[] } }
   const handlers = internals.builder?.handlers
   // This is a private SDK seam.  A missing seam must not make a standard ACP
-  // connection unusable; it only disables the optional Claude draft surface.
+  // connection unusable; it disables the optional Claude draft surface.
   if (!Array.isArray(handlers)) return false
   handlers.unshift({
     handleMessage(message: unknown): unknown {
@@ -866,7 +868,7 @@ export class AcpClientConnection {
    */
   async forkSession(
     sessionId: string,
-    params: { cwd?: string; mcpServers?: readonly acp.McpServer[] } = {},
+    params: { cwd?: string; mcpServers?: readonly acp.McpServer[]; historyForkPoint?: AcpHistoryForkPoint } = {},
     options: AcpRpcOptions = {},
   ): Promise<acp.ForkSessionResponse> {
     const response = await this.rpc<acp.ForkSessionResponse>(
@@ -876,7 +878,11 @@ export class AcpClientConnection {
           sessionId,
           cwd: params.cwd ?? this.spec.cwd,
           mcpServers: [...(params.mcpServers ?? [])],
-        }),
+          ...(params.historyForkPoint?.kind === 'cursor' ? { cursorId: params.historyForkPoint.cursorId } : {}),
+          ...(params.historyForkPoint?.kind === 'codex-message'
+            ? { _meta: codexMessageForkMeta(params.historyForkPoint.messageId) }
+            : {}),
+        } satisfies acp.ForkSessionRequest),
       options,
       DEFAULT_SESSION_SETUP_TIMEOUT_MS,
     )
@@ -1243,6 +1249,7 @@ export class AcpClientConnection {
               ...(this.onElicitationRequest === undefined ? {} : { elicitation: { form: {} } }),
               ...(this.fileSystemHandlers === undefined ? {} : { fs: { readTextFile: true, writeTextFile: true } }),
               ...(this.terminalHandlers === undefined ? {} : { terminal: true }),
+              session: { cursors: {} },
               // Claude AIR uses its own lifecycle. Standard ACP subagents
               // also require session messages and child request ownership.
               ...(this.enableClaudeDraftSubagents

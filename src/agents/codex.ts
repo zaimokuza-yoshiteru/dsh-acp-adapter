@@ -2,6 +2,17 @@ import { isDeepStrictEqual } from 'node:util'
 import type { ToolCallUpdate, CreateElicitationRequest } from '@agentclientprotocol/sdk'
 import { plainToolRecord } from './mcp-tool.ts'
 
+/** Historical AIR forks are verified against this adapter, not a profile name. */
+export function supportsCodexMessageFork(
+  agent: { readonly name?: string; readonly version?: string } | null | undefined,
+): boolean {
+  return agent?.name === '@agentclientprotocol/codex-acp' && /^2\.6\.\d+$/.test(agent.version ?? '')
+}
+
+export function codexMessageForkMeta(messageId: string): Record<string, unknown> {
+  return { jetbrains: { air: { fork: { version: 1, messageId } } } }
+}
+
 /** Codex exposes model-dependent reasoning choices; discovery remains serial. */
 export const codexModelProbeOptions = {
   probeModelConfigOptions: true,

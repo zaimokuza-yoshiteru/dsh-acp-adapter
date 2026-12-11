@@ -388,6 +388,56 @@ export class ActivityJournal {
     }
   }
 
+  activityCurrentPage(
+    sessionId: SessionId,
+    afterActivitySeq: number,
+    limit: number,
+    filter: AcpActivityFilter,
+    throughRevision: number,
+  ): Promise<readonly AcpActivityRecord[]> {
+    assertSafeSessionId(sessionId)
+    validateActivityFilter(filter)
+    if (
+      !Number.isSafeInteger(afterActivitySeq) ||
+      afterActivitySeq < 0 ||
+      !Number.isSafeInteger(throughRevision) ||
+      throughRevision < 0 ||
+      !Number.isSafeInteger(limit) ||
+      limit < 1 ||
+      limit > 201
+    )
+      return Promise.reject(new TypeError('dsh-acp activity window cursor or limit is invalid'))
+    try {
+      const db = this.openIfExists()
+      if (db === undefined) return Promise.resolve([])
+      const { where, params } = activityFilterSql(sessionId, filter)
+      const rows = db
+        .prepare(
+          `SELECT activity.dsh_session_id, activity.activity_id, activity.owner_dsh_session_id,
+                 activity.prompt_anchor_message_id, activity.activity_seq, activity.revision_seq,
+                 activity.time, activity.kind, activity.status, activity.presentation, activity.content_index,
+                 activity.raw_detail, activity.raw_detail_ref, activity.display_detail, activity.detail_preview,
+                 CASE WHEN activity.detail_preview IS NULL THEN activity.detail_frame END AS detail_frame
+          FROM activity_journal AS activity
+         INNER JOIN (
+           SELECT MAX(revision_seq) AS revision_seq FROM activity_journal
+           WHERE ${where} AND revision_seq <= ? GROUP BY activity_id
+         ) AS latest ON activity.dsh_session_id = ? AND activity.revision_seq = latest.revision_seq
+         WHERE activity.activity_seq > ? ORDER BY activity.activity_seq ASC LIMIT ?`,
+        )
+        .all(...params, throughRevision, sessionId, afterActivitySeq, limit) as unknown as ActivityRow[]
+      return Promise.resolve(
+        rows.map((row) => {
+          const record = rowToActivity(row)
+          if (record === undefined) throw new Error('ACP_ACTIVITY_CORRUPT: invalid activity in window')
+          return row.detail_preview == null ? record : { ...record, ...decodeActivityPreview(row.detail_preview) }
+        }),
+      )
+    } catch (error) {
+      return Promise.reject(error instanceof Error ? error : new Error(errorMessage(error)))
+    }
+  }
+
   activityHead(sessionId: SessionId, filter?: AcpActivityFilter): Promise<number> {
     assertSafeSessionId(sessionId)
     try {

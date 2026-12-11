@@ -1,22 +1,17 @@
 import {
   createElement as h,
   useId,
-  useEffect,
   useLayoutEffect,
   useRef,
-  useState,
   type CSSProperties,
+  type ReactNode,
   type ComponentProps,
-  type KeyboardEvent,
-  type MouseEvent,
 } from 'react'
 import type { SnapshotSelectorHook } from '@deepseek-ai/dsh-client-store'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import {
   IconCloseOutlineMedium,
-  IconGaugeOutlineMedium,
   MenuSurface,
-  Tooltip,
   useDismissOnOutsidePointer,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { accountUsageLinks, accountUsageProvider } from '../../contract/account-usage.ts'
@@ -24,32 +19,27 @@ import { acpAgentIdFromRoute, acpProbeConfigKey } from '../../contract/agent-con
 import type { AcpScopeSnapshot } from '../data/logic.ts'
 import { includesRoute, type UseRouteOwnership } from '../data/managed-routes.ts'
 import { composerSelection, useComposerDefault, type ComposerDefaultProvider } from './composer-provider.ts'
-import { ApprovalReviewHistory, type ReadApprovalReviews } from './ApprovalReviewHistory.ts'
-import { ApprovalReviewBadge } from './ApprovalReviewBadge.ts'
-import type { ComposerReviewStatus } from '../data/stores/composer-review.ts'
+import type { AgentSessionMenu } from './AgentSessionMenu.ts'
 import { AccountUsageRow } from './AccountUsageRow.ts'
 import type { AcpSectionWire } from './AcpSection.ts'
 import css from './AccountPlanControl.module.css'
 
-type Props = PropsRuntime<'conversation.input.right'> &
+export type AccountPlanProps = PropsRuntime<'conversation.input.left'> &
   PropsLocale<'acpActivity'> &
   Pick<ComposerDefaultProvider, 'watchDefaultProvider'> & {
     getDefaultSelection(): Promise<{ provider: string; model: string } | undefined>
     useAccountSettings: SnapshotSelectorHook<AcpScopeSnapshot>
     useRouteOwnership: UseRouteOwnership
     usePlanOpen: SnapshotSelectorHook<boolean>
-    useReviewStatus: SnapshotSelectorHook<ComposerReviewStatus | null>
-    setOpen(open: boolean): void
+    setPlanOpen(open: boolean): void
     read: AcpSectionWire['accountUsage']
-    readReviews: ReadApprovalReviews
     formatLocale?(): string
   }
 
-/** Session-scoped review eligibility and a user-opened plan panel beside the model selector. */
-export function AccountPlanControl({
+/** The composer owns account reads and the panel opened from its session settings. */
+export function useAccountPlanControl({
   sessionId,
   useProjection,
-  useAccess,
   useRemoteAccess,
   useAccountSettings,
   useDocumentPortal,
@@ -57,13 +47,15 @@ export function AccountPlanControl({
   getDefaultSelection,
   watchDefaultProvider,
   usePlanOpen,
-  useReviewStatus,
-  setOpen,
+  setPlanOpen,
   read,
-  readReviews,
   formatLocale,
   t,
-}: Props) {
+}: AccountPlanProps): {
+  action: { id: string; label: string; run(): void } | undefined
+  triggerProps: ComponentProps<typeof AgentSessionMenu>['triggerProps']
+  panel: ReactNode
+} {
   const Portal = useDocumentPortal()
   const fallback = useComposerDefault(getDefaultSelection, watchDefaultProvider)
   const selection = composerSelection(useProjection('modelSelection'), fallback)
@@ -73,155 +65,91 @@ export function AccountPlanControl({
   const config = useAccountSettings((snapshot) =>
     id && snapshot.status === 'ready' && snapshot.writable ? snapshot.value?.agents?.[id] : undefined,
   )
-  const canReadReview = useAccess('dshAcp/recentApprovalReviews') === true
-  const [reviewSession, setReviewSession] = useState<string | undefined>()
   const mayRead = useRemoteAccess('dshAcp/accountUsage')
   const mayManage = useRemoteAccess('settings/mutate')
-  const permitted = mayRead && mayManage
-  const review = useReviewStatus((current) => (owned && current && current.provider === provider ? current.view : null))
+  const permitted = mayRead && mayManage && owned
   const queries = config && id ? accountUsageProvider(id, config) : undefined
   const links = config && id ? accountUsageLinks(id, config, selection?.model) : []
-  const open = usePlanOpen((value) => value)
+  const open = usePlanOpen((current) => current)
+  useLayoutEffect(() => setPlanOpen(false), [sessionId, setPlanOpen])
   const target = Boolean(queries || links.length)
   const anchor = useRef<HTMLButtonElement>(null)
   const surface = useRef<HTMLDivElement>(null)
-  useDismissOnOutsidePointer(anchor, open, setOpen, surface)
+  useDismissOnOutsidePointer(anchor, open, setPlanOpen, surface)
   const closeButton = useRef<HTMLButtonElement>(null)
-  const keyboardOpen = useRef(false)
   const instanceId = useId()
-  const panelId = `dsh-acp-plan-${sessionId}-${instanceId}`
+  const panelId = 'dsh-acp-plan-' + sessionId + '-' + instanceId
   const anchorStyle: CSSProperties & Record<'--acp-plan-anchor', string> = {
-    '--acp-plan-anchor': `--acp-plan-${instanceId.replaceAll(':', '')}`,
+    '--acp-plan-anchor': '--acp-plan-' + instanceId.replaceAll(':', ''),
   }
   useLayoutEffect(() => {
-    if (!permitted && open) setOpen(false)
-    if (permitted && open && keyboardOpen.current) {
-      closeButton.current?.focus({ preventScroll: true })
-      keyboardOpen.current = false
-    }
-  }, [permitted, open, setOpen])
-  useEffect(() => {
-    if (reviewSession !== undefined && (reviewSession !== sessionId || !canReadReview || !owned))
-      setReviewSession(undefined)
-  }, [canReadReview, owned, reviewSession, sessionId])
-  const reviewOpen = Boolean(review && canReadReview && reviewSession === sessionId)
-  const showPlan = permitted && (target || open)
-  if (!showPlan && !review) return null
+    if (!permitted && open) setPlanOpen(false)
+    if (permitted && open) closeButton.current?.focus({ preventScroll: true })
+  }, [permitted, open, setPlanOpen])
   const close = () => {
-    setOpen(false)
+    setPlanOpen(false)
     anchor.current?.focus({ preventScroll: true })
   }
-  return h(
-    'span',
-    {
-      className: css.anchor,
-      'data-dsh-acp-indicators': sessionId,
-      'data-dsh-acp-plan-control': showPlan ? sessionId : undefined,
-    },
-    review &&
-      h(ApprovalReviewBadge, {
-        view: review,
-        t,
-        open: reviewOpen,
-        onOpen: canReadReview ? () => setReviewSession(sessionId) : undefined,
-      }),
-    reviewOpen &&
-      review &&
-      h(ApprovalReviewHistory, {
-        key: sessionId,
-        sessionId,
-        current: review.state,
-        revision: review.historyRevision,
-        read: readReviews,
-        locale: formatLocale?.(),
-        close: () => setReviewSession(undefined),
-        t,
-      }),
-    showPlan &&
-      h(Tooltip, {
-        label: t('accountCheck'),
-        side: 'top',
-        delayMs: 500,
-        portal: true,
-        disabled: open,
-        children: h<ComponentProps<'button'>>(
-          'button',
-          {
-            type: 'button',
-            ref: anchor,
-            style: anchorStyle,
-            className: css.trigger,
-            'aria-expanded': open,
-            'aria-controls': open ? panelId : undefined,
-            'aria-label': t('accountCheck'),
-            onClick: (event: MouseEvent<HTMLButtonElement>) => {
-              if (open) return close()
-              keyboardOpen.current = event.detail === 0
-              setOpen(true)
-            },
-            onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => {
-              if (open && event.key === 'Escape') {
-                event.stopPropagation()
-                close()
-              }
-            },
-          },
-          h(IconGaugeOutlineMedium, { size: 14 }),
-        ),
-      }),
-    open && showPlan
-      ? h(
-          Portal,
-          null,
-          h(
-            MenuSurface,
-            {
-              id: panelId,
-              ref: surface,
-              role: 'region',
-              className: css.panel,
-              style: anchorStyle,
-              'aria-labelledby': `${panelId}-title`,
-              onKeyDown: (event) => {
-                if (event.key === 'Escape') {
-                  event.stopPropagation()
-                  close()
-                }
-              },
-            },
+  return {
+    action:
+      permitted && (target || open)
+        ? { id: 'account-plan', label: t('accountTitle'), run: () => setPlanOpen(true) }
+        : undefined,
+    triggerProps: { ref: anchor, style: anchorStyle, className: css.anchor },
+    panel:
+      permitted && open
+        ? h(
+            Portal,
+            null,
             h(
-              'header',
-              { className: css.header },
-              h(
-                'strong',
-                { id: `${panelId}-title` },
-                config ? `${config.name} · ${t('accountTitle')}` : t('accountTitle'),
-              ),
-              h(
-                'button',
-                {
-                  type: 'button',
-                  ref: closeButton,
-                  onClick: close,
-                  className: css.close,
-                  'aria-label': t('accountClose'),
+              MenuSurface,
+              {
+                id: panelId,
+                ref: surface,
+                role: 'region',
+                className: css.panel,
+                style: anchorStyle,
+                'aria-labelledby': panelId + '-title',
+                onKeyDown: (event) => {
+                  if (event.key === 'Escape') {
+                    event.stopPropagation()
+                    close()
+                  }
                 },
-                h(IconCloseOutlineMedium, { size: 16 }),
+              },
+              h(
+                'header',
+                { className: css.header },
+                h(
+                  'strong',
+                  { id: panelId + '-title' },
+                  config ? config.name + ' · ' + t('accountTitle') : t('accountTitle'),
+                ),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    ref: closeButton,
+                    onClick: close,
+                    className: css.close,
+                    'aria-label': t('accountClose'),
+                  },
+                  h(IconCloseOutlineMedium, { size: 16 }),
+                ),
               ),
+              target && config && id
+                ? h(AccountUsageRow, {
+                    locale: formatLocale?.(),
+                    key: id + ':' + acpProbeConfigKey(config),
+                    id,
+                    read: queries ? read : undefined,
+                    links,
+                    expanded: true,
+                    t,
+                  })
+                : h('span', { role: 'status' }, t('accountNotProvided')),
             ),
-            target && config && id
-              ? h(AccountUsageRow, {
-                  locale: formatLocale?.(),
-                  key: `${id}:${acpProbeConfigKey(config)}`,
-                  id,
-                  read: queries ? read : undefined,
-                  links,
-                  expanded: true,
-                  t,
-                })
-              : h('span', { role: 'status' }, t('accountNotProvided')),
-          ),
-        )
-      : null,
-  )
+          )
+        : null,
+  }
 }

@@ -10,7 +10,16 @@ afterEach(async () => {
   await Promise.all(cleanups.splice(0).map((cleanup) => cleanup()))
 })
 
-async function fixture(options: { supported?: boolean; remoteError?: string } = {}) {
+async function fixture(
+  options: {
+    supported?: boolean
+    remoteError?: string
+    agent?: { name: string; version: string }
+    revokeCursor?: boolean
+    moveCursor?: boolean
+    restore?: 'load' | 'resume'
+  } = {},
+) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-runtime-fork-'))
   const callsFile = path.join(root, 'calls.jsonl')
   const argv = [
@@ -21,17 +30,29 @@ async function fixture(options: { supported?: boolean; remoteError?: string } = 
       const send = value => process.stdout.write(JSON.stringify(value) + '\\n');
       require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
         const request = JSON.parse(line);
-        fs.appendFileSync(process.env.CALLS_FILE, JSON.stringify(request.method) + '\\n');
+        fs.appendFileSync(process.env.CALLS_FILE, JSON.stringify(request) + '\\n');
         const reply = result => send({ jsonrpc: '2.0', id: request.id, result });
         if (request.method === 'initialize') reply({
           protocolVersion: 1,
-          agentInfo: { name: 'fork-agent', version: '1' },
-          agentCapabilities: { sessionCapabilities: ${options.supported === false ? '{}' : '{ fork: {} }'} }
+          agentInfo: ${JSON.stringify(options.agent ?? { name: 'fork-agent', version: '1' })},
+          agentCapabilities: { loadSession: ${options.restore === 'load'}, sessionCapabilities: { ${options.supported === false ? '' : 'fork: {},'} ${options.restore === 'resume' ? 'resume: {},' : ''} } }
         });
+        if (request.method === 'session/resume') reply({});
+        if (request.method === 'session/load') {
+          send({jsonrpc:'2.0',method:'session/update',params:{sessionId:request.params.sessionId,update:{sessionUpdate:'agent_message_chunk',messageId:'replayed-answer',content:{type:'text',text:'replayed'}}}});
+          send({jsonrpc:'2.0',method:'session/update',params:{sessionId:request.params.sessionId,update:{sessionUpdate:'cursor_update',cursorId:'replayed-cursor',capabilities:{fork:{}},anchor:{type:'agent_message',messageId:'replayed-answer',position:'after'}}}});
+          reply({});
+        }
         if (request.method === 'session/fork') {
           ${
             options.remoteError === undefined
-              ? "reply({ sessionId: 'agent-child' });"
+              ? "reply({ sessionId: 'agent-child' });" +
+                (options.revokeCursor
+                  ? "setTimeout(()=>send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'agent-child',update:{sessionUpdate:'cursor_update',cursorId:'cursor-a',capabilities:{fork:null}}}}),20);"
+                  : '') +
+                (options.moveCursor
+                  ? "setTimeout(()=>{for(const messageId of ['answer-a','answer-b'])send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'agent-child',update:{sessionUpdate:'cursor_update',cursorId:'cursor-a',capabilities:{fork:{}},anchor:{type:'agent_message',messageId,position:'after'}}}});send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'agent-child',update:{sessionUpdate:'current_mode_update',currentModeId:'cursors-delivered'}}});},20);"
+                  : '')
               : `send({ jsonrpc: '2.0', id: request.id, error: { code: -32603, message: ${JSON.stringify(options.remoteError)} } });`
           }
         }
@@ -61,11 +82,98 @@ async function fixture(options: { supported?: boolean; remoteError?: string } = 
         .readFileSync(callsFile, 'utf8')
         .trim()
         .split('\n')
-        .map((line) => JSON.parse(line) as string),
+        .map((line) => (JSON.parse(line) as { method: string }).method),
+    frames: () =>
+      fs
+        .readFileSync(callsFile, 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as { method: string; params: Record<string, unknown> }),
   }
 }
 
 describe('runtime fork dispatch classification', () => {
+  it('rejects an issued cursor whose anchor moves outside any prompt', async () => {
+    const world = await fixture({ moveCursor: true })
+    await world.runtime.fork('agent-parent')
+    await expect.poll(() => world.runtime.currentModeId).toBe('cursors-delivered')
+    expect(world.runtime.isHistoryForkPointAvailable({ kind: 'cursor', cursorId: 'cursor-a' })).toBe(false)
+  })
+
+  it.each(['load', 'resume'] as const)('handles stored cursor availability after a full %s', async (method) => {
+    const world = await fixture({ restore: method })
+    await world.runtime.restore({ agentSessionId: 'saved' })
+    expect(world.runtime.isHistoryForkPointAvailable({ kind: 'cursor', cursorId: 'old-cursor' })).toBe(
+      method === 'resume',
+    )
+    if (method === 'load')
+      expect(world.runtime.isHistoryForkPointAvailable({ kind: 'cursor', cursorId: 'replayed-cursor' })).toBe(true)
+  })
+
+  it('keeps cursor identity scoped to its owning session after runtime reuse', async () => {
+    const world = await fixture({ moveCursor: true, restore: 'resume' })
+    await world.runtime.fork('agent-parent')
+    await expect.poll(() => world.runtime.currentModeId).toBe('cursors-delivered')
+    expect(world.runtime.isHistoryForkPointAvailable({ kind: 'cursor', cursorId: 'cursor-a' })).toBe(false)
+    await world.runtime.close()
+    await world.runtime.restore({ agentSessionId: 'another-session' })
+    expect(world.runtime.isHistoryForkPointAvailable({ kind: 'cursor', cursorId: 'cursor-a' })).toBe(true)
+  })
+
+  it('retains cursor capability revocation received outside a prompt', async () => {
+    const world = await fixture({ revokeCursor: true })
+    await world.runtime.fork('agent-parent')
+    await expect
+      .poll(() => world.runtime.isHistoryForkPointAvailable({ kind: 'cursor', cursorId: 'cursor-a' }))
+      .toBe(false)
+  })
+
+  it('forwards a standard history cursor without degrading to a head fork', async () => {
+    const world = await fixture()
+    await world.runtime.fork('agent-parent', undefined, undefined, undefined, undefined, {
+      kind: 'cursor',
+      cursorId: 'cursor-a',
+    })
+    expect(world.frames().find((frame) => frame.method === 'initialize')?.params.clientCapabilities).toMatchObject({
+      session: { cursors: {} },
+    })
+    expect(world.frames().find((frame) => frame.method === 'session/fork')?.params).toMatchObject({
+      sessionId: 'agent-parent',
+      cursorId: 'cursor-a',
+    })
+    expect(world.calls()).not.toContain('session/new')
+  })
+
+  it('forwards verified Codex message positions through the AIR extension', async () => {
+    const world = await fixture({ agent: { name: '@agentclientprotocol/codex-acp', version: '2.6.0' } })
+    await world.runtime.fork('agent-parent', undefined, undefined, undefined, undefined, {
+      kind: 'codex-message',
+      messageId: 'answer-a',
+    })
+    expect(world.frames().find((frame) => frame.method === 'session/fork')?.params._meta).toEqual({
+      jetbrains: { air: { fork: { version: 1, messageId: 'answer-a' } } },
+    })
+  })
+
+  it('rejects a vendor position on an unverified peer before intent persistence', async () => {
+    const world = await fixture()
+    let intents = 0
+    await expect(
+      world.runtime.fork(
+        'agent-parent',
+        undefined,
+        undefined,
+        async () => {
+          intents++
+        },
+        undefined,
+        { kind: 'codex-message', messageId: 'answer-a' },
+      ),
+    ).rejects.toMatchObject({ code: 'ACP_FORK_POINT_UNSUPPORTED' })
+    expect(intents).toBe(0)
+    expect(world.calls()).toEqual(['initialize'])
+  })
+
   it('rejects unsupported forks before intent persistence or RPC dispatch', async () => {
     const world = await fixture({ supported: false })
     let intentCalls = 0

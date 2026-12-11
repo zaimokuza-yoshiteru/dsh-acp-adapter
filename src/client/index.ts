@@ -56,9 +56,9 @@ import { CrossBackendSurface } from './ui/CrossBackendModal.ts'
 import { AcpOutcomeToast } from './ui/AcpOutcomeToast.ts'
 import { AcpRecoveryDock, DeliveryStatusAction } from './ui/AcpRecoveryDock.ts'
 import { AcpNativeForkRecovery } from './ui/AcpNativeForkRecovery.ts'
-import { AccountPlanControl } from './ui/AccountPlanControl.ts'
+import { ComposerReviewControl } from './ui/ComposerReviewControl.ts'
 import { createComposerReview, createComposerSnapshot } from './data/stores/composer-review.ts'
-import { MountedAcpAgentControl } from './ui/AcpAgentControl.ts'
+import { AcpComposerControl } from './ui/AcpComposerControl.ts'
 import {
   AcpExternalSubagentComposer,
   followExternalSubagentRecords,
@@ -858,32 +858,25 @@ async function registerUi(ctx: ClientContext): Promise<void> {
     ctx.slots.register(
       {
         name: 'conversation.input.right',
-        id: 'dsh-acp-account-plan',
+        id: 'dsh-acp-approval-review',
         order: 90,
         locale: 'acpActivity',
-        inject: (sessionId) => {
-          const { planOpen, review } = forComposer(sessionId)
-          return {
-            getDefaultSelection,
-            watchDefaultProvider: composerDefault.watchDefaultProvider,
-            hooks: {
-              routeOwnership: managedRoutes.store,
-              accountSettings: settingsScope,
-              planOpen,
-              reviewStatus: review.store,
-            },
-            setOpen: planOpen.set,
-            read: panelWire.accountUsage,
-            formatLocale,
-            readReviews: async (id: string, beforeSeq?: number) => {
-              const result = await acpRemote.recentApprovalReviews(id, beforeSeq)
-              if (!result.ok) throw result.error
-              return result.value
-            },
-          }
-        },
+        inject: (sessionId) => ({
+          getDefaultSelection,
+          watchDefaultProvider: composerDefault.watchDefaultProvider,
+          hooks: {
+            routeOwnership: managedRoutes.store,
+            reviewStatus: forComposer(sessionId).review.store,
+          },
+          formatLocale,
+          readReviews: async (id: string, beforeSeq?: number) => {
+            const result = await acpRemote.recentApprovalReviews(id, beforeSeq)
+            if (!result.ok) throw result.error
+            return result.value
+          },
+        }),
       },
-      AccountPlanControl,
+      ComposerReviewControl,
     ),
   )
   installNativePermissionControl(ctx, managedRoutes, composerDefault, () => feedback.report('agent-permission-mode'))
@@ -899,16 +892,22 @@ async function registerUi(ctx: ClientContext): Promise<void> {
           remote: acpRemote,
           sessionAccessSource,
           streamFactory: ctx.remote,
+          getDefaultSelection,
+          read: panelWire.accountUsage,
+          setPlanOpen: forComposer(sessionId).planOpen.set,
+          formatLocale,
           hooks: {
             routeOwnership: managedRoutes.store,
             agentSettings: settingsScope,
+            accountSettings: settingsScope,
+            planOpen: forComposer(sessionId).planOpen,
           },
           nativeStopLabel: () => ctx.locale.bind('conversation')('input.stop'),
           feedback,
           ...composerDefault,
         }),
       },
-      MountedAcpAgentControl,
+      AcpComposerControl,
     ),
   )
 }

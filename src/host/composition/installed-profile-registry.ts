@@ -704,6 +704,8 @@ export async function installInstalledProfileRegistry(
         snapshot: (sessionId, limit, filter) => sidecar.activitySnapshot(sessionId as never, limit, filter),
         page: (sessionId, afterRevision, limit, filter, throughRevision) =>
           sidecar.activityPage(sessionId as never, afterRevision, limit, filter, throughRevision),
+        currentPage: (sessionId, afterActivitySeq, limit, filter, throughRevision) =>
+          sidecar.activityCurrentPage(sessionId as never, afterActivitySeq, limit, filter, throughRevision),
         head: (sessionId, filter) => sidecar.activityHead(sessionId as never, filter),
         subscribe: (sessionId, filter, subscriber) =>
           sidecar.subscribeActivity(sessionId as never, filter ?? {}, subscriber),

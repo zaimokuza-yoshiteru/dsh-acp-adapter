@@ -408,6 +408,13 @@ export interface AcpActivitySnapshotView {
   readonly activities: readonly AcpActivityView[]
   readonly head: number
 }
+/** Current activity rows at a fixed watermark, paged by first-seen activity sequence. */
+export interface AcpActivityWindowPageView {
+  readonly sessionId: string
+  readonly activities: readonly AcpActivityView[]
+  readonly head: number
+  readonly nextActivitySeq: number | null
+}
 export interface AcpActivityPageView {
   readonly sessionId: string
   readonly activities: readonly AcpActivityView[]

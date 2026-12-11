@@ -44,6 +44,7 @@ export type AcpSessionForkOutcome = 'inherited' | 'blank'
 export type AcpSessionForkReason =
   | 'inherited'
   | 'agent-does-not-advertise-fork'
+  | 'agent-does-not-advertise-historical-fork'
   | 'parent-not-idle'
   | 'parent-recovery-required'
   | 'parent-binding-unavailable'
