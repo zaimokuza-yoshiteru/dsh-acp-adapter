@@ -228,7 +228,7 @@ describe('ACP Agent control presentation', () => {
       [true],
       [true, true],
     ])
-    expect(agentControlLabel(value, t)).toBe('Auto review')
+    expect(agentControlLabel(value, t)).toBe('agentControlTitle:{} · Auto review')
     expect(
       agentControlMenuGroups({ ...value, modeWritable: false }, t).every((group) =>
         group.choices.every((choice) => choice.disabled),
@@ -259,7 +259,7 @@ describe('ACP Agent control presentation', () => {
     })
     for (const dictionary of [en, zh]) {
       const t = (key: keyof typeof zh) => dictionary[key]
-      expect(agentControlLabel(value, t)).toBe('Plan')
+      expect(agentControlLabel(value, t)).toBe(`${dictionary.agentControlTitle} · Plan`)
       expect(agentControlMenuGroups(value, t).map(({ kind }) => kind)).toEqual(['mode'])
     }
   })
@@ -320,17 +320,17 @@ describe('ACP Agent control presentation', () => {
       contextUsage: null,
       note: null,
     }
-    expect(agentControlLabel(value, (key) => key)).toBe('Plan')
+    expect(agentControlLabel(value, (key) => key)).toBe('agentControlTitle · Plan')
     expect(
       agentControlLabel({ ...value, modes: [{ id: 'code', name: 'Code' }], currentModeId: 'code' }, (key) => key),
-    ).toBe('Plan')
+    ).toBe('agentControlTitle · Plan')
   })
 
   it('shows Agent mode separately from DSH permissions and context/cumulative cost', () => {
     const value = snapshot({
       contextUsage: { used: 12, size: 100, percent: 12, cost: { amount: 0.42, currency: 'USD' } },
     })
-    expect(agentControlLabel(value, t)).toBe('Plan')
+    expect(agentControlLabel(value, t)).toBe('agentControlTitle:{} · Plan')
     expect(agentControlFooter(value, t).map((item) => item.text)).toEqual([
       'agentContextUsage:{"used":"0.012k","size":"0.1k","percent":12}',
       'agentSessionCost:{"amount":0.42,"currency":"USD"}',
@@ -345,7 +345,9 @@ describe('ACP Agent control presentation', () => {
         currentModeId: null,
         configOptions: [{ type: 'boolean', id: 'flag', name: 'Agent supplied label', currentValue: true }],
       })
-      expect(agentControlLabel(value, translate)).toBe(dictionary.agentControlDefault)
+      expect(agentControlLabel(value, translate)).toBe(
+        `${dictionary.agentControlTitle} · ${dictionary.agentControlDefault}`,
+      )
       expect(agentControlMenuGroups(value, translate)[0]).toMatchObject({
         name: 'Agent supplied label',
         current: dictionary.agentControlOn,

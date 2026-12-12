@@ -148,8 +148,7 @@ export function agentControlMenuGroups(snapshot: AcpAgentSessionSnapshotView, t:
 }
 
 export function agentControlLabel(snapshot: AcpAgentSessionSnapshotView, t: Translate): string {
-  const primary = primaryAgentControlGroup(agentControlMenuGroups(snapshot, t))
-  return primary?.current ?? teamModeLabel(snapshot, t('agentControlDefault'))
+  return `${t('agentControlTitle')} · ${teamModeLabel(snapshot, t('agentControlDefault'))}`
 }
 
 /** Compact ACP token counts without falling back to an unqualified raw count. */

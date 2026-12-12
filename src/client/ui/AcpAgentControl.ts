@@ -1,6 +1,6 @@
 import { selectedAgentProvider, useComposerDefault, type ComposerDefaultProvider } from './composer-provider.ts'
 import { createElement as h, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
-import type { ComponentProps, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import type { ViewerPageTarget } from '@deepseek-ai/dsh-experimental-liveshare-protocol'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { AcpRemoteLike, AcpAgentSessionSnapshotView } from '../data/acp-remote.ts'
@@ -37,12 +37,6 @@ type AgentControlProps = PropsRuntime<'conversation.input.left'> &
   PropsLocale<'acpActivity'> &
   ComposerDefaultProvider & {
     readonly remote: AcpRemoteLike
-    readonly accountPlan?:
-      | {
-          readonly action: { id: string; label: string; run(): void }
-          readonly triggerProps: ComponentProps<typeof AgentSessionMenu>['triggerProps']
-        }
-      | undefined
     readonly streamFactory: RemoteStreamFactory
     readonly publishReview: (provider: string, view: AcpSessionApprovalReviewView) => () => void
     readonly useAgentSettings: (select: (snapshot: AcpScopeSnapshot) => boolean) => boolean
@@ -73,7 +67,6 @@ export function AcpAgentControl({
   useAccess,
   t,
   remote,
-  accountPlan,
   streamFactory,
   useRouteOwnership,
   useAgentSettings,
@@ -181,29 +174,6 @@ export function AcpAgentControl({
   )
     return null
   if (snapshot === null) {
-    if (accountPlan)
-      return h(AgentSessionMenu, {
-        groups: [],
-        actions: [
-          accountPlan.action,
-          ...(error || intent
-            ? [
-                {
-                  id: 'retry-session',
-                  label: t('agentControlRetry'),
-                  run: () => setRetry((value) => value + 1),
-                },
-              ]
-            : []),
-        ],
-        label: t('agentControlTitle'),
-        triggerProps: accountPlan.triggerProps,
-        footer: error ? [{ type: 'label', id: 'error', text: localizedDiagnostic(t, error.key, error.detail) }] : [],
-        t,
-        open,
-        onOpenChange: setOpen,
-        onSelect: () => {},
-      })
     if (error === null && !intent) return null
     return h(
       'button',
@@ -252,8 +222,7 @@ export function AcpAgentControl({
     error === null &&
     !snapshot.preselected?.length &&
     !intent &&
-    !nativeCommands &&
-    !accountPlan
+    !nativeCommands
   )
     return null
   if (snapshot.preselection && !readFailed && !nativeCommands)
@@ -325,7 +294,7 @@ export function AcpAgentControl({
       snapshot.preselection ? item.write : undefined,
     )
   }
-  const actions = accountPlan ? [accountPlan.action] : []
+  const actions = []
   if (
     supportsPreselection &&
     (snapshot.preselected?.length || intent) &&
@@ -346,7 +315,6 @@ export function AcpAgentControl({
     })
   }
   return h(AgentSessionMenu, {
-    triggerProps: accountPlan?.triggerProps,
     groups,
     ...(nativeCommands && { nativeCommands: { ...nativeCommands, owner: snapshot.profileId } }),
     expanded,

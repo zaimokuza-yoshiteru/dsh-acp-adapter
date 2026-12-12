@@ -15,8 +15,6 @@ const runtime = vi.hoisted(() => ({
   withdrawn: false,
   initialReadFails: false,
   beforeFirstTurn: false,
-  noSnapshot: false,
-  empty: false,
   cold: false,
 }))
 
@@ -65,12 +63,10 @@ const agentSnapshot = (sessionId: string): AcpAgentSessionSnapshotView => ({
   freshness: runtime.cold ? 'stale' : 'live',
   editable: !runtime.cold,
   modeWritable: runtime.cold,
-  modes: runtime.empty
-    ? []
-    : [
-        { id: 'code', name: 'Code' },
-        { id: 'plan', name: 'Plan' },
-      ],
+  modes: [
+    { id: 'code', name: 'Code' },
+    { id: 'plan', name: 'Plan' },
+  ],
   currentModeId: 'code',
   configOptions: runtime.managed
     ? [
@@ -115,18 +111,16 @@ vi.mock('../../../src/client/data/agent-session-stream.ts', () => ({
       if (runtime.initialReadFails) return failed()
       const snapshot = agentSnapshot(sessionId)
       changed(
-        runtime.noSnapshot
-          ? null
-          : !runtime.beforeFirstTurn
-            ? snapshot
-            : {
-                ...snapshot,
-                freshness: 'stale',
-                preselection: true,
-                preselectionRevision: 1,
-                preselected: [{ kind: 'mode', id: 'plan' }],
-                modes: runtime.withdrawn ? [] : snapshot.modes,
-              },
+        !runtime.beforeFirstTurn
+          ? snapshot
+          : {
+              ...snapshot,
+              freshness: 'stale',
+              preselection: true,
+              preselectionRevision: 1,
+              preselected: [{ kind: 'mode', id: 'plan' }],
+              modes: runtime.withdrawn ? [] : snapshot.modes,
+            },
       )
     },
     dispose: async () => {
@@ -245,44 +239,12 @@ beforeEach(() => {
   runtime.agentReadFailed = undefined
   runtime.managed = false
   runtime.withdrawn = false
-  runtime.initialReadFails = false
   runtime.beforeFirstTurn = false
-  runtime.noSnapshot = false
-  runtime.empty = false
   runtime.cold = false
+  runtime.initialReadFails = false
 })
 afterEach(() => {
   for (const cleanup of runtime.cleanups.values()) cleanup()
-})
-
-it.each(['noSnapshot', 'empty'] as const)(
-  'keeps plan reachable with %s before session settings are available',
-  (state) => {
-    runtime[state] = true
-    const fixture = setup()
-    const run = vi.fn()
-    const menu = render({
-      ...fixture.props,
-      accountPlan: { action: { id: 'account-plan', label: 'Plan and quota', run }, triggerProps: undefined },
-    })
-    menu.props.actions.find((action) => action.id === 'account-plan')!.run(null)
-    expect(run).toHaveBeenCalledOnce()
-    expect(menu.props.disabled).not.toBe(true)
-  },
-)
-
-it('keeps account actions independent of running and session-option write permission', () => {
-  const fixture = setup()
-  fixture.revoke()
-  const run = vi.fn()
-  const menu = render({
-    ...fixture.props,
-    useSession: (select) => select({ running: true } as never),
-    accountPlan: { action: { id: 'account-plan', label: 'Plan and quota', run }, triggerProps: undefined },
-  })
-  expect(menu.props.groups.flatMap((group) => group.choices).every((choice) => choice.disabled)).toBe(true)
-  menu.props.actions.find((action) => action.id === 'account-plan')!.run(null)
-  expect(run).toHaveBeenCalledOnce()
 })
 
 it('allows a cold mode choice but locks it after a stream failure', async () => {

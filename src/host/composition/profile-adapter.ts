@@ -289,6 +289,7 @@ export interface AcpProfileRuntime {
   /** A failed automatic turn retained by this exact runtime until Host settlement. */
   readonly pendingAgentTurnFailure?: AcpPendingAgentTurnFailure | undefined
   readonly cancelledSessionRefreshPending?: boolean | undefined
+  readonly idleNativeProcessExited?: boolean
   readonly cancelledSessionRefreshBindingId?: string | undefined
   readonly isBusy?: boolean
   readonly diagnosticWaitStage?: AcpSessionRuntime['diagnosticWaitStage']
@@ -514,7 +515,10 @@ export class AcpProfileAdapter extends LlmAdapter {
                 this.sidecar!.clearModeIntent(id as never, intent),
             },
           }),
-      runtime: (id) => this.runtimeForSession(id),
+      runtime: (id) => {
+        const runtime = this.runtimeForSession(id)
+        return runtime?.idleNativeProcessExited ? undefined : runtime
+      },
       owner: (runtime) => this.runtimeOwners.get(runtime),
       sessionOwner: (id) => {
         const session = this.sessionOf(id)

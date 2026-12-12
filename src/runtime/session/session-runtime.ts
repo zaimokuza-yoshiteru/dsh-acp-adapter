@@ -629,6 +629,20 @@ export class AcpSessionRuntime {
   get cancelledSessionRefreshBindingId(): string | undefined {
     return this.refreshBindingSessionId
   }
+  /** Only a confirmed exit between settled turns can accept a deferred mode choice. */
+  get idleNativeProcessExited(): boolean {
+    return (
+      this.sessionId !== undefined &&
+      this.connection?.exited != null &&
+      !this.starting &&
+      !this.closing &&
+      !this.launchRestore &&
+      !this.isBusy &&
+      !this.hostSettlementPending &&
+      !this.agentTurnFailure &&
+      !this.cancelledSessionRefreshPending
+    )
+  }
   get isBusy(): boolean {
     return this.promptClaimed
   }
@@ -1893,8 +1907,14 @@ export class AcpSessionRuntime {
       this.connectionAbort = connectionAbort
       if (this.options.onPeerDisconnected) {
         void connection.failed
-          .catch(() => {
-            if (this.connection === connection) this.options.onPeerDisconnected?.()
+          .catch(async () => {
+            if (this.connection !== connection) return
+            this.options.onPeerDisconnected?.()
+            // Stdout can close before the provider observes process exit. Refresh open menus
+            // again when that fact makes the durable mode choice available.
+            if (connection.exited !== null) return
+            await connection.processSettled
+            if (this.connection === connection && this.idleNativeProcessExited) this.options.onPeerDisconnected?.()
           })
           .catch(() =>
             processWarningReporter(this.options.onProcessWarn)('Failed to notify session controls of disconnect'),

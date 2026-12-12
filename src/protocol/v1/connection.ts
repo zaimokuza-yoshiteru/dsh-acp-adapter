@@ -626,6 +626,11 @@ export class AcpClientConnection {
     return this.process.exited
   }
 
+  /** Resolves when the provider settles the process, including failed launches without an exit fact. */
+  get processSettled(): Promise<AcpProcessExit> {
+    return this.process.exitPromise
+  }
+
   /** Rejects once the Agent process fails or exits; never resolves. */
   get failed(): Promise<never> {
     return this.connectionFailure

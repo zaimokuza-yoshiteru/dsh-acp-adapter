@@ -429,7 +429,8 @@ it('restores the saved session in a new process after the Agent exited while idl
       else if (request.method === 'session/new') {
         send({ jsonrpc: '2.0', id: request.id, result: { sessionId: 'live' }});
         // The Agent goes away between turns: an upgrade, an expired login, a kill.
-        setTimeout(() => process.exit(0), 50);
+        setTimeout(() => process.stdout.end(), 30);
+        setTimeout(() => process.exit(0), 160);
       }
       else if (request.method === 'session/load') send({ jsonrpc: '2.0', id: request.id, result: {} });
       else if (request.id !== undefined) send({ jsonrpc: '2.0', id: request.id, error: { code: -32601, message: 'unexpected RPC' } });
@@ -437,7 +438,11 @@ it('restores the saved session in a new process after the Agent exited while idl
   `
   const argv = [process.execPath, '-e', source]
   const env = { CALLS_FILE: callsFile }
+  const exited = Promise.withResolvers<void>()
   const runtime = new AcpSessionRuntime({
+    onPeerDisconnected: () => {
+      if (runtime.idleNativeProcessExited) exited.resolve()
+    },
     profileId: 'test',
     config: { command: process.execPath, args: argv.slice(1), env },
     cwd,
@@ -447,9 +452,12 @@ it('restores the saved session in a new process after the Agent exited while idl
   try {
     await runtime.start()
     expect(runtime.acpSessionId).toBe('live')
-    await new Promise((resolve) => setTimeout(resolve, 500))
+    expect(runtime.idleNativeProcessExited).toBe(false)
+    await exited.promise
+    expect(runtime.idleNativeProcessExited).toBe(true)
     await runtime.initialize()
     await expect(runtime.restore({ agentSessionId: 'live' })).resolves.toBe('loaded')
+    expect(runtime.idleNativeProcessExited).toBe(false)
     const calls = readFileSync(callsFile, 'utf8')
       .trim()
       .split('\n')
