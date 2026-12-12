@@ -5,7 +5,12 @@ import type { AcpRemoteLike } from '../data/acp-remote.ts'
 import { NativeForkJournalError, type NativeForkJournal } from './native-fork-journal.ts'
 
 export type NativeForkFailure =
-  'workspace-attach' | 'storage' | 'access-denied' | 'fork-unsupported' | AcpNativeForkRejection
+  | 'workspace-attach'
+  | 'storage'
+  | 'access-denied'
+  | 'fork-unsupported'
+  | 'fork-history-unsupported'
+  | AcpNativeForkRejection
 
 export interface NativeForkRecovery {
   readonly kind: 'unknown' | 'abandoned' | 'cleanup'
@@ -148,7 +153,7 @@ export class AcpNativeForkCoordinator {
         // including when another coordinator updated this tab during the query.
         if (journal.read()?.phase !== intent?.phase) return this.perform(source, atSeq, restartScope)
         if (check?.ok && check.value) {
-          failed('fork-unsupported')
+          failed(check.value === 'historical-position' ? 'fork-history-unsupported' : 'fork-unsupported')
           return
         }
         if (check?.ok === false && check.error.code === 'dsh-acp/native-fork-scope-unavailable') {

@@ -408,6 +408,38 @@ export interface AcpActivitySnapshotView {
   readonly activities: readonly AcpActivityView[]
   readonly head: number
 }
+export interface AcpActivityWindowRequest {
+  readonly ownerDshSessionId: string
+  readonly promptAnchorMessageId: string
+  readonly afterActivitySeq?: number
+  /** Last returned activity ID disambiguates equal first-seen sequences in legacy data. */
+  readonly afterActivityId?: string
+  readonly limit?: number
+  readonly snapshotHead?: number
+}
+/** Current activity rows at a fixed watermark, ordered by first-seen sequence and ID. */
+export interface AcpActivityWindowPageView {
+  readonly sessionId: string
+  readonly activities: readonly AcpActivityView[]
+  readonly head: number
+  readonly nextActivitySeq: number | null
+}
+/** Bound host work and response size when many conversation nodes mount together. */
+export const ACP_ACTIVITY_WINDOW_BATCH_LIMIT = 16
+export interface AcpActivityWindowsRequest {
+  readonly ownerDshSessionId: string
+  readonly promptAnchorMessageIds: readonly string[]
+}
+export interface AcpActivityWindowsView {
+  readonly sessionId: string
+  readonly head: number
+  readonly windows: readonly {
+    readonly promptAnchorMessageId: string
+    readonly activities: readonly AcpActivityView[]
+    readonly nextActivitySeq: number | null
+  }[]
+}
+
 export interface AcpActivityPageView {
   readonly sessionId: string
   readonly activities: readonly AcpActivityView[]

@@ -185,6 +185,14 @@ const ALLOWED_SRC_ESCAPES: Readonly<Record<string, readonly string[]>> = {
 
 /** Exact shared pure-leaf edges; do not widen layer-level import permissions. */
 const ALLOWED_CROSS_FILE_EDGES = new Set([
+  // The replay record and the protocol share one Agent-issued historical position.
+  'protocol/v1/connection.ts->contract/fork-point.ts',
+  'runtime/session/fork-point.ts->contract/fork-point.ts',
+  'runtime/session/session-runtime.ts->contract/fork-point.ts',
+  'runtime/session/fork-point.ts->agents/codex.ts',
+  // Replay proofs and persisted identities use the same canonical JSON encoding.
+  'runtime/session/codex-fork-replay.ts->contract/json-values.ts',
+  'persistence/sidecar-values.ts->contract/json-values.ts',
   // Only protocol facts cross these boundaries; approval ownership stays with the common runtime.
   'runtime/session/session-runtime.ts->agents/opencode.ts',
   'runtime/session/prompt-permission.ts->agents/opencode.ts',

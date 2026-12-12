@@ -102,7 +102,7 @@ export type AcpSubagentSessionUpdate =
       readonly _meta?: Record<string, unknown> | null
     }
 
-/** ACP notification plus the negotiated draft native-subagent variants. */
+/** ACP notification plus the negotiated draft variants. */
 export type AcpSessionNotification = Omit<acp.SessionNotification, 'update'> & {
   readonly update: acp.SessionNotification['update'] | AcpSubagentSessionUpdate
 }
@@ -141,6 +141,8 @@ export interface AcpConnectionOptions extends AcpProcessOptions {
   hostOperationsAllowed?: () => boolean
   /** Opt in after the caller has installed the identified-plan consumer. */
   enablePlanUpdates?: boolean
+  /** Session runtimes consume cursor updates to identify exact historical fork positions. */
+  enableSessionCursors?: boolean
   /** Enable the private Claude-only draft native-subagent SDK extension. */
   enableClaudeDraftSubagents?: boolean
   /** One-shot host diagnostic when an optional private SDK seam is unavailable. */

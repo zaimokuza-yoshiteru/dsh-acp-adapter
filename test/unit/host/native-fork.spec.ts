@@ -120,7 +120,9 @@ describe('explicit ordinary native fork provenance', () => {
       events.push({ type: 'turn/start', seq: 4, data: {} }, { type: 'turn/end', seq: 5, data: {} })
       expect(await registrar.unsupported('source', 2)).toBe(false)
       expect(await registrar.unsupported('source', 5)).toBe(false)
-      expect(release).toHaveBeenCalledTimes(5)
+      binding.committedPromptOrdinal++
+      expect(await registrar.unsupported('source', 2)).toBe('historical-position')
+      expect(release).toHaveBeenCalledTimes(6)
     } finally {
       await ctx.fiber.dispose()
     }

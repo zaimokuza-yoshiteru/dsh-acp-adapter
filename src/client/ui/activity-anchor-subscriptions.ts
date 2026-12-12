@@ -4,12 +4,14 @@ type Hub = Pick<AcpActivityJournalHub, 'acquire'>
 type Handle = ReturnType<AcpActivityJournalHub['acquire']>
 
 export interface ActivityAnchorSubscription {
+  readonly prioritize?: () => boolean
   readonly key: string
   readonly ownerDshSessionId: string
   readonly promptAnchorMessageId: string
 }
 
 interface Lease {
+  prioritize?: (() => boolean) | undefined
   readonly ownerDshSessionId: string
   readonly promptAnchorMessageId: string
   handle?: Handle
@@ -52,8 +54,13 @@ export class ActivityAnchorSubscriptions {
     }
 
     for (const item of desired) {
-      if (this.leases.has(item.key)) continue
+      const previous = this.leases.get(item.key)
+      if (previous) {
+        previous.prioritize = item.prioritize
+        continue
+      }
       const lease: Lease = {
+        prioritize: item.prioritize,
         ownerDshSessionId: item.ownerDshSessionId,
         promptAnchorMessageId: item.promptAnchorMessageId,
       }
@@ -64,7 +71,13 @@ export class ActivityAnchorSubscriptions {
         this.onChange?.(item.key, lease.handle)
       }
       try {
-        lease.handle = hub.acquire(item.ownerDshSessionId, item.ownerDshSessionId, item.promptAnchorMessageId, notify)
+        lease.handle = hub.acquire(
+          item.ownerDshSessionId,
+          item.ownerDshSessionId,
+          item.promptAnchorMessageId,
+          notify,
+          () => lease.prioritize?.() === true,
+        )
       } catch (error) {
         if (this.leases.get(item.key) === lease) this.leases.delete(item.key)
         throw error

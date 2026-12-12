@@ -64,6 +64,7 @@ export const publicAuditStatusLabels = {
   inherited: 'auditForkInherited',
   blank: 'auditForkBlank',
   'agent-does-not-advertise-fork': 'auditForkUnsupported',
+  'agent-does-not-advertise-historical-fork': 'auditForkHistoryUnsupported',
   'parent-not-idle': 'auditForkParentNotIdle',
   'parent-recovery-required': 'auditForkParentRecoveryRequired',
   'parent-binding-unavailable': 'auditForkParentUnavailable',

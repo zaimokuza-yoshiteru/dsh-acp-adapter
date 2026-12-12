@@ -39,6 +39,7 @@ import { createForkToolDisplay } from './fork-tool-display.ts'
 import { nativeHeaderViewRegistration, ownsNativeHeaderViews } from './native-header-views.ts'
 import type { AcpAuditViewVisibility } from './audit-view-visibility.ts'
 export { uniqueViewTabs } from './native-header-views.ts'
+import { activityViewport } from './activity-viewport.ts'
 import { ActivityAnchorSubscriptions } from './activity-anchor-subscriptions.ts'
 import {
   activityData,
@@ -285,17 +286,30 @@ function NormalizedChat({
   const subscriptionsRef = useRef<ActivityAnchorSubscriptions | undefined>(undefined)
   if (subscriptionsRef.current === undefined) subscriptionsRef.current = new ActivityAnchorSubscriptions()
   const subscriptions = subscriptionsRef.current
-  const anchors = new Map(
-    original.nodes.values().flatMap((node) => {
-      const data = activityData(node)
-      return data === undefined ? [] : [[activityWindowKey(data, props.sessionId), data] as const]
-    }),
-  )
-  const signature = JSON.stringify(
-    [...anchors].map(([key, data]) => [key, data.ownerDshSessionId, data.promptAnchorMessageId]),
-  )
+  const { anchors, turnByAnchor, signature } = useMemo(() => {
+    const turnByAnchor = new Map<string, number>()
+    const anchors = new Map(
+      selectedChat.nodes.flatMap((node) => {
+        const data = activityData(node)
+        if (!data) return []
+        const key = activityWindowKey(data, props.sessionId)
+        if (node.location.kind === 'step') turnByAnchor.set(key, node.location.turn.turn)
+        return [[key, data] as const]
+      }),
+    )
+    const signature = JSON.stringify(
+      [...anchors].map(([key, data]) => [
+        key,
+        data.ownerDshSessionId,
+        data.promptAnchorMessageId,
+        turnByAnchor.get(key),
+      ]),
+    )
+    return { anchors, turnByAnchor, signature }
+  }, [selectedChat.nodes, props.sessionId])
   useEffect(() => {
     const activeKeys = new Set(anchors.keys())
+    const inViewport = activityViewport(props.sessionId)
     setWindows((current) => {
       const next = new Map([...current].filter(([key]) => activeKeys.has(key)))
       return next.size === current.size ? current : next
@@ -308,6 +322,7 @@ function NormalizedChat({
         key,
         ownerDshSessionId: activityJournalSessionId(data, props.sessionId),
         promptAnchorMessageId: data.promptAnchorMessageId,
+        prioritize: () => inViewport(turnByAnchor.get(key) ?? -1),
       })),
       (key, handle) => {
         const rows = handle.snapshot()
@@ -324,7 +339,7 @@ function NormalizedChat({
             previous.rows.every((row, index) => row === nextWindow.rows[index])
           )
             return current
-          const next = new Map([...current].filter(([activeKey]) => activeKeys.has(activeKey)))
+          const next = new Map(current)
           next.set(key, nextWindow)
           return next
         })

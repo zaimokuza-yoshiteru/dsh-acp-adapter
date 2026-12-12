@@ -98,11 +98,45 @@ const SNAPSHOT_ROWS_SQL = `FROM ids CROSS JOIN activity_journal AS j
     ORDER BY revision_seq DESC LIMIT 1
   )`
 
+// Both readers expose the same bounded preview. A full compressed frame is needed
+// only for older rows that do not carry a preview.
+const SNAPSHOT_COLUMNS = `j.dsh_session_id, j.activity_id, j.owner_dsh_session_id,
+  j.prompt_anchor_message_id, j.activity_seq, j.revision_seq, j.time, j.kind, j.status,
+  j.presentation, j.content_index, j.raw_detail, j.raw_detail_ref, j.display_detail,
+  j.detail_preview, CASE WHEN j.detail_preview IS NULL THEN j.detail_frame END AS detail_frame`
+
+const WINDOW_SCOPE = `dsh_session_id = :session AND owner_dsh_session_id = :owner
+  AND prompt_anchor_message_id = :anchor AND revision_seq <= :head`
+// Zero seeds the caller's cursor; real revisions start at one. Separate index
+// seeks skip all revisions of the previous tool, even when legacy tools share
+// its first-seen sequence. A missing tie-breaker keeps the old seq-only cursor.
+const WINDOW_PAGE_SQL = `WITH RECURSIVE candidates(rev) AS (
+  VALUES (0)
+  UNION ALL
+  SELECT COALESCE(
+    (SELECT revision_seq FROM activity_journal
+     WHERE ${WINDOW_SCOPE} AND activity_seq = COALESCE(prev.activity_seq, :afterSeq)
+       AND activity_id > COALESCE(prev.activity_id, :afterId)
+     ORDER BY activity_id, revision_seq DESC LIMIT 1),
+    (SELECT revision_seq FROM activity_journal
+     WHERE ${WINDOW_SCOPE} AND activity_seq > COALESCE(prev.activity_seq, :afterSeq)
+     ORDER BY activity_seq, activity_id, revision_seq DESC LIMIT 1)
+  )
+  FROM candidates LEFT JOIN activity_journal AS prev
+    ON prev.dsh_session_id = :session AND prev.revision_seq = candidates.rev
+  WHERE candidates.rev IS NOT NULL LIMIT :limit + 1
+)
+SELECT ${SNAPSHOT_COLUMNS}
+FROM candidates CROSS JOIN activity_journal AS j
+WHERE j.dsh_session_id = :session AND j.revision_seq = candidates.rev
+ORDER BY j.activity_seq, j.activity_id`
+
 /** Owns activity history, SQLite statements and delivery of committed revisions. */
 export class ActivityJournal {
   private stmtActivityGet: StatementSync | undefined
   private stmtActivityInsert: StatementSync | undefined
   private stmtSnapshotPage: StatementSync | undefined
+  private stmtWindowPage: StatementSync | undefined
   private packDetails = false
   private stmtActivityPage: StatementSync | undefined
   private stmtActivityHead: StatementSync | undefined
@@ -139,11 +173,9 @@ export class ActivityJournal {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     this.stmtSnapshotPage = db.prepare(`${SNAPSHOT_IDS_SQL}
-        SELECT j.dsh_session_id, j.activity_id, j.owner_dsh_session_id, j.prompt_anchor_message_id,
-               j.activity_seq, j.revision_seq, j.time, j.kind, j.status, j.presentation, j.content_index,
-               j.raw_detail, j.raw_detail_ref, j.display_detail, j.detail_preview,
-               CASE WHEN j.detail_preview IS NULL THEN j.detail_frame END AS detail_frame
+        SELECT ${SNAPSHOT_COLUMNS}
         ${SNAPSHOT_ROWS_SQL} ORDER BY ids.id`)
+    this.stmtWindowPage = db.prepare(WINDOW_PAGE_SQL)
     this.stmtActivityPage = db.prepare(
       'SELECT * FROM activity_journal WHERE dsh_session_id = ? AND revision_seq > ? ORDER BY revision_seq ASC LIMIT ?',
     )
@@ -382,6 +414,76 @@ export class ActivityJournal {
             : this.activityPageRows(db, sessionId, afterSeq, Math.min(limit, 200), filter)
       return Promise.resolve(
         rows.map((row) => rowToActivity(row)).filter((row): row is AcpActivityRecord => row !== undefined),
+      )
+    } catch (error) {
+      return Promise.reject(error instanceof Error ? error : new Error(errorMessage(error)))
+    }
+  }
+
+  activityCurrentPage(
+    sessionId: SessionId,
+    afterActivitySeq: number,
+    limit: number,
+    filter: AcpActivityFilter,
+    throughRevision: number,
+    afterActivityId?: string,
+  ): Promise<readonly AcpActivityRecord[]> {
+    assertSafeSessionId(sessionId)
+    validateActivityFilter(filter)
+    if (
+      !Number.isSafeInteger(afterActivitySeq) ||
+      afterActivitySeq < 0 ||
+      (afterActivityId !== undefined &&
+        (typeof afterActivityId !== 'string' || !afterActivityId || afterActivityId.length > 256)) ||
+      !Number.isSafeInteger(throughRevision) ||
+      throughRevision < 0 ||
+      !Number.isSafeInteger(limit) ||
+      limit < 1 ||
+      limit > 201
+    )
+      return Promise.reject(new TypeError('dsh-acp activity window cursor or limit is invalid'))
+    try {
+      const db = this.openIfExists()
+      if (db === undefined) return Promise.resolve([])
+      let rows: ActivityRow[]
+      if (filter.ownerDshSessionId !== undefined && filter.promptAnchorMessageId !== undefined) {
+        rows = this.stmtWindowPage!.all({
+          session: sessionId,
+          owner: filter.ownerDshSessionId,
+          anchor: filter.promptAnchorMessageId,
+          head: throughRevision,
+          afterSeq: afterActivitySeq,
+          afterId: afterActivityId ?? null,
+          limit,
+        }) as unknown as ActivityRow[]
+      } else {
+        const { where, params } = activityFilterSql(sessionId, filter)
+        rows = db
+          .prepare(
+            `SELECT ${SNAPSHOT_COLUMNS} FROM activity_journal AS j
+          INNER JOIN (
+            SELECT MAX(revision_seq) AS revision_seq FROM activity_journal
+            WHERE ${where} AND revision_seq <= ? GROUP BY activity_id
+          ) AS latest ON j.dsh_session_id = ? AND j.revision_seq = latest.revision_seq
+          WHERE j.activity_seq > ? OR (j.activity_seq = ? AND j.activity_id > ?)
+          ORDER BY j.activity_seq, j.activity_id LIMIT ?`,
+          )
+          .all(
+            ...params,
+            throughRevision,
+            sessionId,
+            afterActivitySeq,
+            afterActivitySeq,
+            afterActivityId ?? null,
+            limit,
+          ) as unknown as ActivityRow[]
+      }
+      return Promise.resolve(
+        rows.map((row) => {
+          const record = rowToActivity(row)
+          if (record === undefined) throw new Error('ACP_ACTIVITY_CORRUPT: invalid activity in window')
+          return row.detail_preview == null ? record : { ...record, ...decodeActivityPreview(row.detail_preview) }
+        }),
       )
     } catch (error) {
       return Promise.reject(error instanceof Error ? error : new Error(errorMessage(error)))
