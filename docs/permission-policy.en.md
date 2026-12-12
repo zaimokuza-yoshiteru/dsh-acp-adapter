@@ -6,21 +6,23 @@ The Agent decides when to request permission for its own tools and MCP calls. DS
 
 ## Agent modes and DSH tool permissions in a conversation
 
-When you select an ACP model, the composer shows the modes and settings that the connected Agent advertises. The DSH preset picker stays hidden while the Agent connects, when it offers no modes, and for read-only viewers. Switching back to a native model restores the DSH permission control for that conversation. Opening `/permission` in an ACP conversation points you to the Agent controls. Other conversations keep their own native preset pickers.
+When you select an ACP model, the composer shows the Agent’s modes and settings. Before sending the first message, you can preselect options found during the connection check. Some idle sessions let you choose the next mode from the last reported options while disconnected. Reconnect to change other settings. Controls are read-only during a turn or if you only have viewing rights.
 
-DSH saves an explicit model selection on that session and updates the global default when the default setting is writable. Other blank sessions that still inherit the default can follow that change. Sessions with an explicit selection keep their own model.
+The DSH preset picker stays hidden even when the Agent offers no modes. Entering `/permission` alone points you to the Agent menu. Switching back to a native model restores the DSH permission control for that chat.
+
+When you explicitly select a model in a main session, DSH saves that choice for the session and tries to update the global default in the background. If successful, other blank sessions that inherit the default may follow. Changing a member’s model affects only that member.
 
 | Action                                      | Scope                                                                                                                                                                           |
 | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Choose an advertised mode in the Agent menu | The Agent decides which of its own tools can run and when to request ACP permission. The available choices depend on the live connection and the caller’s write access.         |
+| Choose an advertised mode in the Agent menu | The Agent decides which of its own tools can run and when to request ACP permission.                                                                                            |
 | Change the DSH permission preset            | Changes this conversation’s sandbox and approval policy for DSH tools. Authorized users can explicitly run the DSH command `/permission <preset>`. The Agent mode is preserved. |
 | Allow one ACP request                       | Replies to that request. A subsequent DSH tool call through the bridge still passes the DSH tool directory, sandbox and execution checks.                                       |
 
-The DSH native approval service defaults to `ask`. A session or deployment can select `never`, which immediately rejects operations that request native approval. The native `danger-full-access` preset pairs a permissive sandbox with `never`. Operations that need no approval remain subject to that sandbox. Delegated child sessions can also have their own `never` policy. Selecting an ACP model preserves the session’s existing DSH preset and the default for future conversations. The external Agent supplies its own initial mode and ACP permission choices.
+The DSH native approval service defaults to `ask`. The `never` policy rejects requests for native approval immediately. The `danger-full-access` preset pairs a permissive sandbox with `never`. Operations that need no approval remain subject to that sandbox. Selecting an ACP model preserves the current DSH permission preset and the default for future chats. The external Agent supplies its own initial mode and ACP permission choices.
 
 ## Team-scoped rules and background runs
 
-In the lead chat, open **Select model → Subagents → When human input is needed**. This setting affects subsequent requests from this lead and its members. You can set it before creating the first member. Choose **Global** to restore the default from **Plugin details → Delegation and teams**.
+In the lead chat, open **Select model → Subagents → When human input is needed**. This setting affects subsequent requests from ACP leads and members managed by the adapter in this team. You can set it before creating the first member. Choose **Global** to restore the default from **Plugin details → Delegation and teams**.
 
 - **Lead only** is the initial default. Only the lead can ask you. Members work in the background.
 - **Lead and members** lets members wait for human input. Review pending requests in the lead chat or open the member chat.
@@ -28,9 +30,18 @@ In the lead chat, open **Select model → Subagents → When human input is need
 
 When a chat inherits **Team background mode** from the global settings, ACP members run in the background. ACP leads do so only when Agent Teams is on. With Agent Teams off, the menu shows **Global · Lead only** and the lead can still ask. To include that lead, choose **Background** in the individual chat.
 
-To answer for a member, select **Lead and members** and retry the declined step. A vendor’s internal subagents follow that Agent’s own delegation rules.
+If background mode alone prevented an ACP member from asking, verify that the action did not run, then select **Lead and members** and retry. With native approval enabled, DSH sets `never` on newly delegated local child sessions. Changing the team setting leaves this policy in place. Tool calls requiring native DSH approval will still be declined. A vendor’s internal subagents follow that Agent’s own delegation rules.
 
 Independent reviews can still call a model and consume review tokens. In a background session, a step that reaches the generic DSH human approval service ends there.
+
+## Session tools
+
+Open **Plugin details → Session tools** to manage two independent, plugin-wide switches. Both are on by default.
+
+- **Allow models to start Agent chats** lets a model use `create_agent_session` during a workspace owner’s request in a main chat. It can start an independent chat with a configured Agent and one of its listed models. The new chat starts without the original history. An optional first task may incur model charges. Subagents and guests cannot use this tool to start chats.
+- With **Allow handoff recipients to read the original chat** on, new handoff drafts have the history checkbox selected by default. **To send only the summary and your instructions, clear the checkbox before sending.** After you send the handoff, the authorized recipient can use `read_handoff_history` to search earlier user and assistant messages from completed turns by keyword or speaker. Each read checks the grant, workspace, directories and sharing scope. Turning the switch off also blocks further reads through this tool by earlier recipients. Already delivered content stays in the chat.
+
+With both switches off, you can still start chats manually or hand off a summary. Automatic delivery of a first task or handoff requires local DSH tool execution in both chats. For remote hosts or legacy SSH settings, verify the destination host and send manually. Copying a handoff grants no history access.
 
 ## Local files and DSH tools
 
@@ -65,7 +76,7 @@ In a test with CodeBuddy 2.185.0, native `auto` performed a write covered by `pe
 
 1. In **Plugin details → AI approval**, choose a reviewer profile and model, then enable review. It is off by default and supports eligible local Devin and OpenCode sessions on macOS and Linux. Windows and SSH retain their usual approval paths.
 2. A separate process with no tools assesses the operation’s effects and the user’s authorization. The provider receives the redacted task and operation, which may include paths or edits. Review uses the profile’s current account and can consume review tokens.
-3. On first enablement, an authorized operation below high risk is allowed once. A high-risk action or one that explicitly conflicts with the task is declined once. Enable manual confirmation of AI refusals to decide these requests yourself. The configuration values are `highRiskAction: deny` and `highRiskAction: ask`, respectively. An older configuration with only `aiApproval: true` retains manual review.
+3. On first enablement, an authorized operation below high risk is allowed once. A high-risk action or one that explicitly conflicts with the task is declined once. Turn on **Ask me before AI declines an action** to decide these requests yourself. The configuration values are `highRiskAction: deny` and `highRiskAction: ask`, respectively. An older configuration with only `aiApproval: true` retains manual review.
 4. A shield on the composer shows review is available. A clock shows a review in progress. With audit access, select the badge to inspect the action, model judgment and final decision source for each request. A refusal and any suggested alternative also appear in the chat. Parameters and explanations are redacted. Missing information in older records is marked unavailable, while existing backups retain their original contents.
 
 A missing model, changed profile identity, ambiguous one-time option, unclear authorization or timeout follows the conversation’s human or background policy. Worker verification and inference have separate time budgets of 15 seconds each for Devin and 20 each for OpenCode. Stopping the turn or losing the connection invalidates a pending answer. The adapter can include the refusal reason in the next independently submitted prompt on the same connection. OpenCode can continue in the same chat after a refusal.
