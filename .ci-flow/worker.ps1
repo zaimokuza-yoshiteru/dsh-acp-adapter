@@ -44,6 +44,12 @@ try {
  & $pn11 --dir apps/web exec playwright install chromium
 } finally { Pop-Location; $env:PATH=$before }
 New-Item -ItemType Directory -Path results -Force | Out-Null
+$electron=Join-Path $AuditRoot 'electron.zip'
+$desktop=Join-Path $AuditRoot 'electron'
+curl.exe -fsSL --retry 3 --max-time 360 --output $electron https://github.com/electron/electron/releases/download/v44.11.5/electron-v44.11.5-win32-x64.zip
+if ((Get-FileHash $electron -Algorithm SHA256).Hash -ne '2938040ee81382bb8a99954425a316fee17f23d55f5be0ef413275f7e793c8af') {throw 'Mismatched Electron binary'}
+Expand-Archive -LiteralPath $electron -DestinationPath $desktop
+$env:DSH_E2E_ELECTRON=Join-Path $desktop 'electron.exe'
 Copy-Item .ci-flow/flow.e2e.ts test/e2e/flow.e2e.ts
 if ($env:FLOW_AGENT -eq 'devin') {
   if (!$DevinAccount -or !$liveToken) {throw 'Missing account'}
@@ -60,7 +66,13 @@ if ($env:FLOW_AGENT -eq 'devin') {
 }
 try {
  if ($DevinAccount) { $env:WINDSURF_API_KEY=$liveToken; $liveToken=$null }
- node .ci-flow/win.mjs $AuditRoot
+ $capturePassed=$true
+ try { node .ci-flow/win.mjs $AuditRoot } catch { $capturePassed=$false; Write-Warning "See Electron receipt" }
+ Remove-Item Env:DSH_E2E_ELECTRON
+ $env:DSH_E2E_SCREENSHOTS=Join-Path $repo 'results'
+ $env:DSH_E2E_EVIDENCE_DIR=Join-Path $repo 'results'
+ node h/node_modules/vitest/vitest.mjs run --config test/e2e/vitest.config.mjs --reporter=verbose test/e2e/native-file-path.e2e.ts test/e2e/team-card-layout.e2e.ts test/e2e/team-management.e2e.ts test/e2e/product-controls.e2e.ts test/e2e/session-reference.e2e.ts test/e2e/session-handoff.e2e.ts
+ if (!$capturePassed) { throw "Electron case failed" }
 }
 finally {
  Remove-Item Env:WINDSURF_API_KEY -ErrorAction SilentlyContinue

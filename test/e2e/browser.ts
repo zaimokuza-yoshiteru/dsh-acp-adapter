@@ -66,8 +66,8 @@ export async function launchBrowser(options?: LaunchOptions, language = 'en-US')
           const window = new BrowserWindow({
             width: 1680,
             height: 1000,
-            show: false,
-            webPreferences: { partition, nodeIntegration: false, contextIsolation: true, sandbox: true },
+            show: true,
+            webPreferences: { partition, backgroundThrottling: false, nodeIntegration: false, contextIsolation: true, sandbox: true },
           })
           const windows = (
             globalThis as typeof globalThis & { dshRegressionWindows: Set<InstanceType<typeof BrowserWindow>> }
@@ -86,6 +86,13 @@ export async function launchBrowser(options?: LaunchOptions, language = 'en-US')
           await cdp.detach()
         }
         if (viewport) await page.setViewportSize(viewport)
+        ;(page as any).desktopImage=async()=>running.evaluate(async ({BrowserWindow})=>{
+          const win=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().startsWith('http'))
+          if(!win)throw Error('No active application window')
+          const image=await win.webContents.capturePage(undefined,{stayHidden:true,stayAwake:true})
+          if(image.isEmpty())throw Error('Empty application capture')
+          return image.toPNG().toString('base64')
+        })
         return page
       },
       contexts: () => [running.context()],

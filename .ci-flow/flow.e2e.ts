@@ -95,7 +95,16 @@ it('runs the installed Agent through DSH and renders one long session in four na
  const parent=(await ctx.sessionController.resolveAgent(sid)).agent, events=()=>parent.session.snapshotEvents()
  const cwd=join(host.workspaceCwd,'review')
  const target=join(cwd,'review.txt')
- const shot=async(label:string)=>page.screenshot({path:join(dirname(cfg.out),label+'.png'),animations:'disabled'})
+ const shot=async(label:string)=>{
+   const path=join(dirname(cfg.out),label+'.png')
+   try {
+    await page.screenshot({path,animations:'disabled',timeout:23000})
+   }catch(e){
+    if(!page.desktopImage)throw e
+    const data=await Promise.race([page.desktopImage(),pause(22000).then(()=>{throw Error('Electron capture stalled')})])
+    writeFileSync(path,Buffer.from(data,'base64'))
+   }
+  }
  const topics:any={codex:'build cache',claude:'release notes',opencode:'package exports',codebuddy:'unit test coverage',antigravity:'browser layout',devin:'runtime diagnostics'}
  const asks=['Name one check for','In one sentence describe','Suggest one simple improvement to','What is one risk of','Write a short title about','Name one way to measure','Give a one-line example of','How would you document','List a single reason to test','Explain the purpose of']
  const reads=new Set([1,4,13,26,39,55,74,92,98,100])
