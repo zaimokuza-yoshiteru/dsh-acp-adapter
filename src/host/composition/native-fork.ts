@@ -22,6 +22,7 @@ export function inheritedForkMessage(
   switch (reason) {
     case 'agent-does-not-advertise-fork':
       return acpForkMessage(locale, origin === 'subagent' || origin === 'side' ? origin : 'conversation')
+    case 'agent-does-not-advertise-historical-fork':
     case 'parent-not-idle':
     case 'seed-not-latest-semantic-boundary':
     case 'parent-recovery-required':
@@ -35,7 +36,7 @@ export function inheritedForkMessage(
 }
 
 /** Both the reply footer and the seeded child must address the same committed ACP reply. */
-export function forkReplayMatchesBinding(
+function forkReplayOwnsBinding(
   payload: AcpReplayPayloadV1 | null | undefined,
   source: string,
   binding: AcpBindingData,
@@ -47,7 +48,18 @@ export function forkReplayMatchesBinding(
     payload.profileGeneration === binding.generation &&
     payload.agentSessionId === binding.agentSessionId &&
     payload.bindingEpoch === binding.bindingEpoch &&
-    payload.launchFingerprint === acpCanonicalHash16(binding.launchFingerprint) &&
+    payload.launchFingerprint === acpCanonicalHash16(binding.launchFingerprint)
+  )
+}
+
+export function forkReplayMatchesBinding(
+  payload: AcpReplayPayloadV1 | null | undefined,
+  source: string,
+  binding: AcpBindingData,
+): boolean {
+  return (
+    payload != null &&
+    forkReplayOwnsBinding(payload, source, binding) &&
     (payload.committedPromptOrdinal === binding.committedPromptOrdinal ||
       (Number.isSafeInteger(payload.committedPromptOrdinal) &&
         payload.committedPromptOrdinal > 0 &&
@@ -57,7 +69,12 @@ export function forkReplayMatchesBinding(
   )
 }
 
-type LiveForkUnsupported = (session: string, owner: object, binding: AcpBindingData) => boolean
+type LiveForkUnsupported = (
+  session: string,
+  owner: object,
+  binding: AcpBindingData,
+  point?: AcpReplayPayloadV1['historyForkPoint'],
+) => boolean
 
 async function replyForkUnsupported(
   ctx: Context,
@@ -65,7 +82,7 @@ async function replyForkUnsupported(
   liveUnsupported: LiveForkUnsupported,
   sessionId: string,
   atSeq: number,
-): Promise<boolean> {
+): Promise<boolean | 'historical-position'> {
   const id = SessionId(sessionId)
   const source = ctx.sessions.get(id)
   if (!source) return false
@@ -81,17 +98,30 @@ async function replyForkUnsupported(
   if (
     ctx.sessions.get(id) !== source ||
     source.requestHeader()?.config.provider !== binding.provider ||
-    !liveUnsupported(sessionId, source, binding) ||
     cut.events.length !== source.seq ||
-    cut.events[atSeq]?.type !== 'turn/end' ||
-    cut.events.findLast((event) => event.type === 'turn/end' || event.type === 'turn/start')?.seq !== atSeq
+    cut.events[atSeq]?.type !== 'turn/end'
   )
     return false
   for (let seq = atSeq - 1; seq >= cut.inheritedEventCount; seq--) {
     const event = cut.events[seq]!
     if (event.type === 'turn/start') break
-    if (event.type === 'assistant/message')
-      return forkReplayMatchesBinding(acpReplayPayloadOf(event), sessionId, binding)
+    if (event.type !== 'assistant/message') continue
+    const payload = acpReplayPayloadOf(event)
+    if (!payload || !forkReplayOwnsBinding(payload, sessionId, binding)) return false
+    const head = cut.events.findLast((item) => item.type === 'turn/start' || item.type === 'turn/end')?.seq === atSeq
+    if (head)
+      return (
+        payload.committedPromptOrdinal === binding.committedPromptOrdinal && liveUnsupported(sessionId, source, binding)
+      )
+    if (
+      !Number.isSafeInteger(payload.committedPromptOrdinal) ||
+      payload.committedPromptOrdinal <= 0 ||
+      binding.committedPromptOrdinal === undefined ||
+      payload.committedPromptOrdinal >= binding.committedPromptOrdinal
+    )
+      return false
+    if (!payload.historyForkPoint) return 'historical-position'
+    return liveUnsupported(sessionId, source, binding, payload.historyForkPoint) ? 'historical-position' : false
   }
   return false
 }
@@ -117,7 +147,7 @@ export function createNativeForkRegistrar(ctx: Context, sidecar: AcpSidecar, liv
     })
   })
   return {
-    unsupported(sessionId: string, atSeq: number): Promise<boolean> {
+    unsupported(sessionId: string, atSeq: number): Promise<boolean | 'historical-position'> {
       if (closed || !owner || !liveUnsupported) return Promise.resolve(false)
       const scope = owner
       return track(

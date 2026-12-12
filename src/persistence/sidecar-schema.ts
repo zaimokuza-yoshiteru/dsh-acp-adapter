@@ -9,6 +9,8 @@ import {
   setActivityPacking,
 } from './activity-detail-codec.ts'
 
+const activityWindowIndex = `CREATE INDEX IF NOT EXISTS activity_window_seq_id_revision
+  ON activity_journal(dsh_session_id, owner_dsh_session_id, prompt_anchor_message_id, activity_seq, activity_id, revision_seq DESC)`
 const projectedActivityIndex = `CREATE INDEX IF NOT EXISTS activity_projected_subagents
   ON activity_journal(prompt_anchor_message_id, dsh_session_id, activity_id, revision_seq DESC)
   WHERE prompt_anchor_message_id = '${EXTERNAL_SUBAGENT_ACTIVITY_ANCHOR}'`
@@ -134,11 +136,6 @@ CREATE TABLE IF NOT EXISTS activity_journal (
   raw_detail_ref TEXT,
   PRIMARY KEY (dsh_session_id, revision_seq)
 ) STRICT;
-CREATE INDEX IF NOT EXISTS activity_session_id_revision_desc
-  ON activity_journal(dsh_session_id, activity_id, revision_seq DESC);
-CREATE INDEX IF NOT EXISTS activity_session_anchor_id_revision_desc
-  ON activity_journal(dsh_session_id, prompt_anchor_message_id, activity_id, revision_seq DESC);
-${projectedActivityIndex};
 `
 
 const ACTIVITY_JOURNAL_CURRENT_SCHEMA = `CREATE TABLE activity_journal (
@@ -218,6 +215,7 @@ function ensureActivityJournalIndexes(db: DatabaseSync): void {
         'CREATE INDEX IF NOT EXISTS activity_session_anchor_id_revision_desc ON activity_journal(dsh_session_id, prompt_anchor_message_id, activity_id, revision_seq DESC)',
     },
     { name: 'activity_projected_subagents', create: projectedActivityIndex },
+    { name: 'activity_window_seq_id_revision', create: activityWindowIndex },
   ] as const
   const findOwner = db.prepare("SELECT tbl_name FROM sqlite_master WHERE type = 'index' AND name = ?")
   for (const index of indexes) {
@@ -399,6 +397,8 @@ export function migrateSidecarSchema(db: DatabaseSync, warn: (message: string) =
     }
   }
   ensureActivityJournalOptionalColumns(db)
+  // Old journals can predate revision_seq. Create their read indexes after the schema is current.
+  ensureActivityJournalIndexes(db)
   if (activityLegacyConflictCount > 0) {
     warn(
       `dsh-acp sidecar: retained ${String(activityLegacyConflictCount)} conflicting legacy activity journal row(s); original rows remain available`,

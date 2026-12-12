@@ -71,6 +71,7 @@ import type { SubprocessSeamResolution } from '../../runtime/process/subprocess.
 import type { AcpLogFields } from '../../domain/observability/logging.ts'
 import {
   AcpForkPreDispatchError,
+  AcpForkHistoryUnverifiedError,
   AcpPromptNotDispatchedError,
   AcpSessionRefreshAbortedError,
   AcpSessionRefreshRetryError,
@@ -252,6 +253,7 @@ export interface AcpProfileRuntime {
     beforeDispatch?: () => Promise<void>,
     validateBeforeDispatch?: () => void,
     historyForkPoint?: AcpHistoryForkPoint,
+    readSourcePrefix?: (messageId: string) => Promise<string | undefined>,
   ): Promise<acp.ForkSessionResponse>
   /** Restore an existing binding; absent implementations fail closed. */
   restore?(
@@ -284,6 +286,7 @@ export interface AcpProfileRuntime {
   readonly modes?: acp.SessionModeState | undefined
   readonly contextUsage?: AcpRuntimeContextUsage | undefined
   readonly historyForkPoint?: AcpHistoryForkPoint | undefined
+  readCodexForkPrefix?: AcpSessionRuntime['readCodexForkPrefix']
   isHistoryForkPointAvailable?(point: AcpHistoryForkPoint): boolean
   readonly lastRestoreRefreshedCancelledSession?: boolean | undefined
   /** A failed automatic turn retained by this exact runtime until Host settlement. */
@@ -545,7 +548,12 @@ export class AcpProfileAdapter extends LlmAdapter {
   }
 
   /** An idle bound connection can establish a missing capability without starting a process. */
-  liveReplyForkUnsupported(sessionId: string, owner: object, binding: AcpBindingData): boolean {
+  liveReplyForkUnsupported(
+    sessionId: string,
+    owner: object,
+    binding: AcpBindingData,
+    point?: AcpHistoryForkPoint,
+  ): boolean {
     const profile = this.readConfig()
     if (!profile || this.closing || this.retiringRecoveryOwners.has(owner)) return false
     const session = this.sessionOf(sessionId)
@@ -578,7 +586,7 @@ export class AcpProfileAdapter extends LlmAdapter {
       runtime.agentInfo?.name === binding.agent.name &&
       runtime.agentInfo?.version === binding.agent.version &&
       capabilities !== undefined &&
-      !supportsFork(capabilities)
+      (!supportsFork(capabilities) || (point !== undefined && runtime.isHistoryForkPointAvailable?.(point) === false))
     )
   }
 
@@ -2514,10 +2522,16 @@ export class AcpProfileAdapter extends LlmAdapter {
                 const parent = self.sessionOf(parentSessionId)!
                 const parentOwner = parent.identity ?? parent
                 const parentSeq = parent.seq
+                // Head forks use the negotiated native operation. Private positions are needed only for earlier turns.
+                const replay = session?.facts.forkReplay
+                const point =
+                  replay?.historyForkPoint?.kind === 'codex-message' &&
+                  replay.committedPromptOrdinal === parentBinding.committedPromptOrdinal
+                    ? undefined
+                    : replay?.historyForkPoint
                 let intentWritten = false
                 const assertParentUnchanged = (): void => {
                   const current = self.sessionOf(parentSessionId)
-                  const point = session?.facts.forkReplay?.historyForkPoint
                   if (
                     point !== undefined &&
                     self.runtimeForSession(parentSessionId)?.isHistoryForkPointAvailable?.(point) === false
@@ -2562,7 +2576,15 @@ export class AcpProfileAdapter extends LlmAdapter {
                       intentWritten = true
                     },
                     assertParentUnchanged,
-                    session?.facts.forkReplay?.historyForkPoint,
+                    point,
+                    async (messageId) => {
+                      assertParentUnchanged()
+                      const source = self.runtimeForSession(parentSessionId)
+                      if (!source || source.idleNativeProcessExited) return undefined
+                      if (!source.readCodexForkPrefix || self.runtimeOwners.get(source) !== parentOwner)
+                        throw new AcpForkPreDispatchError('ACP_FORK_POINT_UNSUPPORTED')
+                      return source.readCodexForkPrefix(parentBinding.agentSessionId, messageId, options.signal)
+                    },
                   )
                   forked = true
                   forkOutcome = 'inherited'
@@ -2609,6 +2631,27 @@ export class AcpProfileAdapter extends LlmAdapter {
                     )
                   } else {
                     await self.releaseRuntime(runtimeKey, runtime)
+                    if (error instanceof AcpForkHistoryUnverifiedError) {
+                      // The remote child exists, but its context was never bound or prompted. Do not retry fork automatically.
+                      await self.recovery.block(
+                        sessionKey,
+                        {
+                          kind: 'reconciliation-required',
+                          cause: 'fork-intent',
+                          detail: 'The forked Agent session did not confirm the selected history.',
+                        },
+                        {
+                          provider: parentBinding.provider,
+                          generation: parentBinding.generation,
+                        },
+                        'ACP_FORK_UNAVAILABLE',
+                        inheritedForkMessage(
+                          hostLocale(self.hostRoot),
+                          'agent-does-not-advertise-historical-fork',
+                          session?.header?.origin,
+                        ),
+                      )
+                    }
                     const detail = `ACP session/fork outcome is unknown: ${error instanceof Error ? error.message : String(error)}`
                     await self.recovery.block(
                       sessionKey,

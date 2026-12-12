@@ -49,6 +49,9 @@ import type {
   AcpActivityFilterView,
   AcpActivityPageView,
   AcpActivityWindowPageView,
+  AcpActivityWindowRequest,
+  AcpActivityWindowsRequest,
+  AcpActivityWindowsView,
   AcpActivitySnapshotView,
   AcpActivityView,
   AcpActivityJournalFrame,
@@ -238,7 +241,11 @@ export class AcpRemoteService extends TypertRemoteService {
 
   /** A proven refusal for a new reply-footer fork, scoped to this journal and caller. */
   @Remote({ resources: { session: (sessionId) => SessionId(sessionId) } })
-  async nativeForkUnsupported(sessionId: string, atSeq: number, scope: string): Promise<boolean> {
+  async nativeForkUnsupported(
+    sessionId: string,
+    atSeq: number,
+    scope: string,
+  ): Promise<boolean | 'historical-position'> {
     if (!Number.isSafeInteger(atSeq) || atSeq < 0) throw badRequest('Invalid fork boundary')
     const principal = principalOf(this.ctx.invocation)
     const authorize = () => {
@@ -250,7 +257,7 @@ export class AcpRemoteService extends TypertRemoteService {
     authorize()
     const unsupported = await this.resolved.nativeForkUnsupported?.(sessionId, atSeq).catch(() => false)
     authorize()
-    return unsupported === true
+    return unsupported ?? false
   }
 
   /** Preserve native ordinary-fork provenance without introducing a parent relationship. */
@@ -308,16 +315,20 @@ export class AcpRemoteService extends TypertRemoteService {
   @Remote
   async activityCurrentPage(
     sessionId: string,
-    request: {
-      readonly ownerDshSessionId: string
-      readonly promptAnchorMessageId: string
-      readonly afterActivitySeq?: number
-      readonly limit?: number
-      readonly snapshotHead?: number
-    },
+    request: AcpActivityWindowRequest,
     signal?: AbortSignal,
   ): Promise<AcpActivityWindowPageView> {
     return this.journal.activityCurrentPage(sessionId, request, signal)
+  }
+
+  /** Share one opening watermark and one gateway request across visible turns of the same owner. */
+  @Remote
+  async activityCurrentWindows(
+    sessionId: string,
+    request: AcpActivityWindowsRequest,
+    signal?: AbortSignal,
+  ): Promise<AcpActivityWindowsView> {
+    return this.journal.activityCurrentWindows(sessionId, request, signal)
   }
 
   /** Exact immutable revision; use the same ownership gate as journal reads. */

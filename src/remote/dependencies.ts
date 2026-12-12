@@ -84,7 +84,7 @@ export interface AcpRemoteServiceDeps {
   ) => Promise<void>
   /** Read the identity initialized by the Sidecar owner; this callback never writes it. */
   nativeForkScope?: () => string
-  nativeForkUnsupported?: (sessionId: string, atSeq: number) => Promise<boolean>
+  nativeForkUnsupported?: (sessionId: string, atSeq: number) => Promise<boolean | 'historical-position'>
   handoff?: (
     sessionId: string,
     command: AcpHandoffCommand,
@@ -215,6 +215,7 @@ export interface AcpRemoteServiceDeps {
       limit: number,
       filter: AcpActivityFilterView,
       throughRevision: number,
+      afterActivityId?: string,
     ) => Promise<readonly AcpActivityView[]>
     readonly snapshotPage: (
       sessionId: string,

@@ -18,6 +18,9 @@ async function fixture(
     revokeCursor?: boolean
     moveCursor?: boolean
     restore?: 'load' | 'resume'
+    historical?: 'exact' | 'head' | 'wrong-prefix' | 'empty'
+    loadDelayMs?: number
+    observe?: (value: unknown) => void
   } = {},
 ) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-runtime-fork-'))
@@ -35,10 +38,21 @@ async function fixture(
         if (request.method === 'initialize') reply({
           protocolVersion: 1,
           agentInfo: ${JSON.stringify(options.agent ?? { name: 'fork-agent', version: '1' })},
-          agentCapabilities: { loadSession: ${options.restore === 'load'}, sessionCapabilities: { ${options.supported === false ? '' : 'fork: {},'} ${options.restore === 'resume' ? 'resume: {},' : ''} } }
+          agentCapabilities: { loadSession: ${options.restore === 'load'}, sessionCapabilities: { ${options.supported === false ? '' : 'fork: {},'} ${options.historical ? 'close: {},' : ''} ${options.restore === 'resume' ? 'resume: {},' : ''} } }
         });
-        if (request.method === 'session/resume') reply({});
+        if (request.method === 'session/resume' || request.method === 'session/close') reply({});
+        if (request.method === 'session/prompt') reply({stopReason:'end_turn'});
         if (request.method === 'session/load') {
+          if (${JSON.stringify(options.historical)} !== undefined) {
+            const child = request.params.sessionId === 'agent-child';
+            const event = (kind, id, text) => send({jsonrpc:'2.0',method:'session/update',params:{sessionId:request.params.sessionId,update:{sessionUpdate:kind,messageId:id,content:{type:'text',text}}}});
+            if (${JSON.stringify(options.historical)} !== 'empty' || !child) {
+              event('user_message_chunk','question-a',child && ${JSON.stringify(options.historical)} === 'wrong-prefix' ? 'wrong' : 'A');
+              event('agent_message_chunk','answer-a','answer');
+              if (!child || ${JSON.stringify(options.historical)} === 'head') event('user_message_chunk','question-b','B');
+            }
+            setTimeout(() => reply({}), ${options.loadDelayMs ?? 0}); return;
+          }
           send({jsonrpc:'2.0',method:'session/update',params:{sessionId:request.params.sessionId,update:{sessionUpdate:'agent_message_chunk',messageId:'replayed-answer',content:{type:'text',text:'replayed'}}}});
           send({jsonrpc:'2.0',method:'session/update',params:{sessionId:request.params.sessionId,update:{sessionUpdate:'cursor_update',cursorId:'replayed-cursor',capabilities:{fork:{}},anchor:{type:'agent_message',messageId:'replayed-answer',position:'after'}}}});
           reply({});
@@ -72,6 +86,7 @@ async function fixture(
     profileId: 'fork-fixture',
     cwd: root,
     config: { command: argv[0]!, args: argv.slice(1), env },
+    ...(options.observe ? { onSessionUpdate: options.observe } : {}),
     subprocess: (await sharedTestSubprocess()).seam,
     prepareLaunch: async () => ({ argv, env, spawnPlan: { argv, env } }),
   })
@@ -144,15 +159,82 @@ describe('runtime fork dispatch classification', () => {
     expect(world.calls()).not.toContain('session/new')
   })
 
-  it('forwards verified Codex message positions through the AIR extension', async () => {
-    const world = await fixture({ agent: { name: '@agentclientprotocol/codex-acp', version: '2.6.0' } })
-    await world.runtime.fork('agent-parent', undefined, undefined, undefined, undefined, {
-      kind: 'codex-message',
-      messageId: 'answer-a',
+  it.each(['exact', 'head', 'wrong-prefix', 'empty'] as const)(
+    'verifies the entire Codex child replay before binding it: %s',
+    async (historical) => {
+      const agent = { name: '@agentclientprotocol/codex-acp', version: 'future-build' }
+      const parentNotices: unknown[] = [],
+        childNotices: unknown[] = []
+      const parent = await fixture({ agent, restore: 'load', historical, observe: (n) => parentNotices.push(n) })
+      await parent.runtime.restore({ agentSessionId: 'agent-parent' })
+      parentNotices.length = 0
+      const world = await fixture({ agent, restore: 'load', historical, observe: (n) => childNotices.push(n) })
+      const fork = world.runtime.fork(
+        'agent-parent',
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { kind: 'codex-message', messageId: 'answer-a' },
+        (id) => parent.runtime.readCodexForkPrefix('agent-parent', id),
+      )
+      if (historical === 'exact') {
+        await expect(fork).resolves.toMatchObject({ sessionId: 'agent-child' })
+      } else {
+        await expect(fork).rejects.toThrow('ACP_FORK_HISTORY')
+        expect(world.runtime.acpSessionId).toBeUndefined()
+      }
+      expect(world.frames().find((frame) => frame.method === 'session/fork')?.params._meta).toEqual({
+        jetbrains: { air: { fork: { version: 1, messageId: 'answer-a' } } },
+      })
+      expect(world.calls()).toEqual(['initialize', 'session/fork', 'session/load'])
+      expect(parent.runtime.acpSessionId).toBe('agent-parent')
+      expect(parentNotices).toEqual([])
+      expect(childNotices).toEqual([])
+    },
+  )
+
+  it('releases the cold source subscription before forking the verified historical child', async () => {
+    const world = await fixture({
+      agent: { name: '@agentclientprotocol/codex-acp', version: '2.7.0' },
+      restore: 'load',
+      historical: 'exact',
     })
-    expect(world.frames().find((frame) => frame.method === 'session/fork')?.params._meta).toEqual({
-      jetbrains: { air: { fork: { version: 1, messageId: 'answer-a' } } },
+    await world.runtime.fork(
+      'agent-parent',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { kind: 'codex-message', messageId: 'answer-a' },
+      async () => undefined,
+    )
+    expect(world.calls()).toEqual(['initialize', 'session/load', 'session/close', 'session/fork', 'session/load'])
+    expect(world.frames().find((frame) => frame.method === 'session/close')?.params.sessionId).toBe('agent-parent')
+    expect(world.runtime.acpSessionId).toBe('agent-child')
+  })
+
+  it('serializes a new parent turn and rejects overlapping reads during source verification', async () => {
+    const parent = await fixture({
+      agent: { name: '@agentclientprotocol/codex-acp', version: 'next' },
+      restore: 'load',
+      historical: 'exact',
+      loadDelayMs: 60,
     })
+    await parent.runtime.restore({ agentSessionId: 'agent-parent' })
+    const abort = new AbortController()
+    const read = parent.runtime.readCodexForkPrefix('agent-parent', 'answer-a', abort.signal)
+    await expect.poll(() => parent.calls().filter((m) => m === 'session/load').length).toBe(2)
+    expect(parent.runtime.isBusy).toBe(true)
+    await expect(parent.runtime.readCodexForkPrefix('agent-parent', 'answer-a')).rejects.toMatchObject({
+      code: 'ACP_FORK_PRECONDITION_FAILED',
+    })
+    const prompt = parent.runtime.prompt([{ type: 'text', text: 'next' }], () => {})
+    abort.abort()
+    await expect(read).rejects.toThrow()
+    await expect(prompt).resolves.toMatchObject({ stopReason: 'end_turn' })
+    expect(parent.runtime.acpSessionId).toBe('agent-parent')
+    expect(parent.calls()).toEqual(['initialize', 'session/load', 'session/load', 'session/prompt'])
   })
 
   it('rejects a vendor position on an unverified peer before intent persistence', async () => {

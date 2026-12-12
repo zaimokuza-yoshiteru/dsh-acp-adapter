@@ -192,12 +192,14 @@ describe('completed ACP prompt fork positions', () => {
     expect(points.completed(codex)).toBeUndefined()
   })
 
-  it.each([{ name: 'another-agent', version: '2.6.0' }, { name: codex.name, version: '2.5.0' }, { name: codex.name }])(
-    'does not infer vendor semantics from a message ID: %j',
-    (agent) => {
-      const points = new AcpPromptForkPoints()
-      points.observe(message('answer-a'))
-      expect(points.completed(agent)).toBeUndefined()
-    },
-  )
+  it('only identifies the vendor wire format; version does not establish the cut', () => {
+    const points = new AcpPromptForkPoints()
+    points.observe(message('answer-a'))
+    expect(points.completed({ name: 'another-agent', version: '2.6.0' })).toBeUndefined()
+    for (const version of ['2.5.0', '2.7.0', 'next', undefined])
+      expect(points.completed({ name: codex.name, ...(version ? { version } : {}) })).toEqual({
+        kind: 'codex-message',
+        messageId: 'answer-a',
+      })
+  })
 })

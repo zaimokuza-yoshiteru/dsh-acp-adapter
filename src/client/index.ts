@@ -131,6 +131,7 @@ const forkOutcomes: Readonly<Record<NativeForkFailure, AcpUiOutcome>> = {
   'access-denied': 'fork-access-denied',
   unavailable: 'fork-unavailable',
   'fork-unsupported': 'fork-unsupported',
+  'fork-history-unsupported': 'fork-history-unsupported',
   'invalid-seed': 'fork-invalid-seed',
   'source-conflict': 'fork-source-conflict',
   'child-bound': 'fork-child-bound',

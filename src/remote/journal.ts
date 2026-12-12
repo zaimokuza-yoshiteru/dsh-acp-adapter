@@ -1,4 +1,5 @@
 /** Owned session audit and activity reads, including resumable streams. */
+import { ACP_ACTIVITY_WINDOW_BATCH_LIMIT } from '../contract/remote.ts'
 import { setImmediate } from 'node:timers/promises'
 import { activitySummary } from '../domain/policy/activity-summary.ts'
 import type { ResolvedDeps } from './dependencies.ts'
@@ -12,6 +13,9 @@ import type {
   AcpActivityFilterView,
   AcpActivityPageView,
   AcpActivityWindowPageView,
+  AcpActivityWindowRequest,
+  AcpActivityWindowsRequest,
+  AcpActivityWindowsView,
   AcpActivitySnapshotView,
   AcpActivityView,
   AcpActivityJournalFrame,
@@ -140,13 +144,7 @@ export class SessionJournal {
 
   async activityCurrentPage(
     sessionId: string,
-    request: {
-      readonly ownerDshSessionId: string
-      readonly promptAnchorMessageId: string
-      readonly afterActivitySeq?: number
-      readonly limit?: number
-      readonly snapshotHead?: number
-    },
+    request: AcpActivityWindowRequest,
     signal?: AbortSignal,
   ): Promise<AcpActivityWindowPageView> {
     signal?.throwIfAborted()
@@ -164,18 +162,55 @@ export class SessionJournal {
     if (!request.ownerDshSessionId || !request.promptAnchorMessageId)
       throw badRequest('ACP activity window identity is invalid')
     const after = request.afterActivitySeq ?? 0
-    const head = request.snapshotHead ?? (await source.head(sessionId, filter))
+    const afterId = request.afterActivityId
+    if (afterId !== undefined && (typeof afterId !== 'string' || !afterId || afterId.length > 256 || after === 0))
+      throw badRequest('ACP activity window cursor is invalid')
+    // A new mount needs a fresh watermark because off-screen live entries are discarded.
+    // The session head uses the primary key. The window query still enforces owner and turn.
+    const head = request.snapshotHead ?? (await source.head(sessionId))
     if (!Number.isSafeInteger(after) || after < 0 || !Number.isSafeInteger(head) || head < 0)
       throw badRequest('ACP activity window cursor is invalid')
-    const rows = await source.currentPage(sessionId, after, limit + 1, filter, head)
+    const rows = await source.currentPage(sessionId, after, limit + 1, filter, head, afterId)
     signal?.throwIfAborted()
-    const page = rows.slice(0, limit)
-    return {
-      sessionId,
-      activities: page.map(activitySummary),
-      head,
-      nextActivitySeq: rows.length > limit ? page.at(-1)!.activitySeq : null,
+    return { sessionId, head, ...windowPage(rows, limit) }
+  }
+
+  async activityCurrentWindows(
+    sessionId: string,
+    request: AcpActivityWindowsRequest,
+    signal?: AbortSignal,
+  ): Promise<AcpActivityWindowsView> {
+    signal?.throwIfAborted()
+    await this.access.requireOwnedSessionAccess(sessionId)
+    signal?.throwIfAborted()
+    const source = this.resolved.activityTimeline
+    if (source?.currentPage === undefined)
+      throw acpRemoteFailure('config', 'ACP activity window paging is unavailable on this host')
+    const { ownerDshSessionId, promptAnchorMessageIds: anchors } = request
+    if (
+      !Array.isArray(anchors) ||
+      anchors.length < 1 ||
+      anchors.length > ACP_ACTIVITY_WINDOW_BATCH_LIMIT ||
+      new Set(anchors).size !== anchors.length ||
+      !ownerDshSessionId
+    )
+      throw badRequest('ACP activity window batch is invalid')
+    // Keep each response within the ordinary 200-row page budget; deeper turns
+    // continue independently with their own cursor at the shared opening head.
+    const limit = Math.min(100, Math.floor(200 / anchors.length))
+    for (const promptAnchorMessageId of anchors) {
+      if (!promptAnchorMessageId) throw badRequest('ACP activity window identity is invalid')
+      validateActivityReadRequest(limit, { ownerDshSessionId, promptAnchorMessageId })
     }
+    const head = await source.head(sessionId)
+    const windows = []
+    for (const promptAnchorMessageId of anchors) {
+      signal?.throwIfAborted()
+      const rows = await source.currentPage(sessionId, 0, limit + 1, { ownerDshSessionId, promptAnchorMessageId }, head)
+      windows.push({ promptAnchorMessageId, ...windowPage(rows, limit) })
+    }
+    signal?.throwIfAborted()
+    return { sessionId, head, windows }
   }
 
   /** Exact immutable revision; use the same ownership gate as journal reads. */
@@ -355,6 +390,14 @@ export class SessionJournal {
         wakeWaiter()
       }
     }
+  }
+}
+
+function windowPage(rows: readonly AcpActivityView[], limit: number) {
+  const page = rows.slice(0, limit)
+  return {
+    activities: page.map(activitySummary),
+    nextActivitySeq: rows.length > limit ? page.at(-1)!.activitySeq : null,
   }
 }
 

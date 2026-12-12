@@ -1,6 +1,6 @@
 import type { AcpCursorUpdate, AcpHistoryForkPoint } from '../../contract/fork-point.ts'
 import type { AcpSessionNotification } from '../../protocol/v1/types.ts'
-import { supportsCodexMessageFork } from '../../agents/codex.ts'
+import { isCodexMessageForkPeer } from '../../agents/codex.ts'
 
 type Entity = { type: string; id: string }
 type Cursor = { anchor: Readonly<Record<string, unknown>> | undefined; writable: boolean }
@@ -120,7 +120,7 @@ export class AcpPromptForkPoints {
     if (entity === undefined) return undefined
     return (
       this.cursors.after(entity) ??
-      (entity.type === 'agent_message' && supportsCodexMessageFork(agent)
+      (entity.type === 'agent_message' && isCodexMessageForkPeer(agent)
         ? { kind: 'codex-message', messageId: entity.id }
         : undefined)
     )

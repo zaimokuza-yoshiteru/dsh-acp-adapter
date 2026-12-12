@@ -4,9 +4,13 @@ import {
   type RemoteJournalFrame,
   type RemoteStreamFactory,
 } from '@deepseek-ai/dsh-api-gateway/client'
-import type { AcpActivityView } from '../../contract/remote.ts'
+import {
+  ACP_ACTIVITY_WINDOW_BATCH_LIMIT,
+  type AcpActivityView,
+  type AcpActivityWindowPageView,
+} from '../../contract/remote.ts'
 import type { AcpRemoteLike } from './acp-remote.ts'
-import { readActivityWindow } from './activity-window.ts'
+import { activityMethodMissing, readActivityWindow, readActivityWindowBatch } from './activity-window.ts'
 
 class ActivityJournalProtocolError extends Error {
   readonly code = 'gateway/internal'
@@ -208,8 +212,12 @@ type WindowEntry = {
   controller?: AbortController
 }
 
+type WindowLoad = { key: string; window: WindowEntry; controller: AbortController }
+
 type HubEntry = {
-  readonly windowed: boolean
+  windowsScheduled?: boolean
+  batchUnavailable?: boolean
+  windowed: boolean
   readonly windows: Map<string, WindowEntry>
   readonly store: AcpActivityJournalStore
   readonly listenersByAnchor: Map<string, Set<() => void>>
@@ -337,7 +345,7 @@ export class AcpActivityJournalHub {
       entry.windows.set(anchorKey, { ownerDshSessionId, promptAnchorMessageId, ready: false, loading: true })
     this.startEntry(sessionId, entry)
     const window = entry.windows.get(anchorKey)
-    if (window !== undefined && entry.ready) this.startWindow(sessionId, entry, anchorKey, window)
+    if (window !== undefined && entry.ready) this.scheduleWindows(sessionId, entry)
     let released = false
     return {
       snapshot: () => entry!.store.values(ownerDshSessionId, promptAnchorMessageId),
@@ -356,7 +364,7 @@ export class AcpActivityJournalHub {
       retry: () => {
         if (window?.error !== undefined && entry!.ready && this.entries.get(sessionId) === entry) {
           delete window.error
-          this.startWindow(sessionId, entry!, anchorKey, window)
+          this.scheduleWindows(sessionId, entry!)
           return
         }
         if (
@@ -476,13 +484,15 @@ export class AcpActivityJournalHub {
             entry.retrying = false
             entry.ownerReadFailures = 0
             if (!wasReady) entry.retryAttempts = 0
-            if (entry.windowed)
-              for (const [key, window] of entry.windows) {
+            if (entry.windowed) {
+              for (const window of entry.windows.values()) {
                 window.controller?.abort()
                 delete window.controller
                 window.ready = false
-                this.startWindow(sessionId, entry, key, window)
+                delete window.error
               }
+              this.scheduleWindows(sessionId, entry)
+            }
             this.notifyAll(entry)
           },
           (error) => {
@@ -519,10 +529,54 @@ export class AcpActivityJournalHub {
     })
   }
 
-  private startWindow(sessionId: string, entry: HubEntry, key: string, window: WindowEntry): void {
-    if (window.controller !== undefined || window.ready) return
-    const controller = new AbortController()
-    window.controller = controller
+  private scheduleWindows(sessionId: string, entry: HubEntry): void {
+    if (entry.windowsScheduled) return
+    entry.windowsScheduled = true
+    queueMicrotask(() => {
+      entry.windowsScheduled = false
+      if (this.entries.get(sessionId) !== entry || !entry.ready) return
+      const byOwner = new Map<string, WindowLoad[]>()
+      for (const [key, window] of entry.windows) {
+        if (window.controller || window.ready || window.error !== undefined) continue
+        const controller = new AbortController()
+        window.controller = controller
+        const group = byOwner.get(window.ownerDshSessionId) ?? []
+        group.push({ key, window, controller })
+        byOwner.set(window.ownerDshSessionId, group)
+      }
+      for (const [owner, loads] of byOwner) {
+        for (let i = 0; i < loads.length; i += ACP_ACTIVITY_WINDOW_BATCH_LIMIT) {
+          const group = loads.slice(i, i + ACP_ACTIVITY_WINDOW_BATCH_LIMIT)
+          const batch =
+            group.length > 1 && !entry.batchUnavailable && typeof this.remote.activityCurrentWindows === 'function'
+              ? readActivityWindowBatch(
+                  this.remote,
+                  sessionId,
+                  owner,
+                  group.map(({ window, controller }) => ({
+                    anchor: window.promptAnchorMessageId,
+                    signal: controller.signal,
+                  })),
+                ).then((pages) => {
+                  if (!pages) entry.batchUnavailable = true
+                  return pages
+                })
+              : undefined
+          for (const job of group) {
+            const firstPage = batch?.then((pages) => pages?.get(job.window.promptAnchorMessageId))
+            this.startWindow(sessionId, entry, job, firstPage)
+          }
+        }
+      }
+    })
+  }
+
+  private startWindow(
+    sessionId: string,
+    entry: HubEntry,
+    { key, window, controller }: WindowLoad,
+    firstPage?: Promise<AcpActivityWindowPageView | undefined>,
+  ): void {
     window.loading = true
     delete window.error
     const current = () =>
@@ -541,6 +595,7 @@ export class AcpActivityJournalHub {
         entry.store.merge(rows)
         this.notifyActivities(entry, rows)
       },
+      firstPage,
     )
       .then(
         () => {
@@ -549,7 +604,8 @@ export class AcpActivityJournalHub {
         },
         (error: unknown) => {
           if (!current()) return
-          window.error = error
+          if (activityMethodMissing(error, 'activityCurrentPage')) this.useLegacyJournal(sessionId, entry)
+          else window.error = error
         },
       )
       .finally(() => {
@@ -558,6 +614,31 @@ export class AcpActivityJournalHub {
         window.loading = false
         for (const notify of entry.listenersByAnchor.get(key) ?? []) notify()
       })
+  }
+
+  /** A newer client can reconnect to an older Host whose generated unary method
+   * exists locally but has no endpoint there. Reopen its complete activity stream. */
+  private useLegacyJournal(sessionId: string, entry: HubEntry): void {
+    entry.windowed = false
+    entry.ready = false
+    entry.initialLoading = true
+    for (const window of entry.windows.values()) {
+      window.controller?.abort()
+      window.loading = false
+      window.ready = true
+      delete window.error
+    }
+    entry.windows.clear()
+    const obsolete = entry.journal
+    delete entry.journal
+    const retiring = Promise.allSettled([entry.opening, obsolete?.dispose()]).then(() => {})
+    entry.retiring = retiring
+    this.notifyAll(entry)
+    void retiring.then(() => {
+      if (entry.retiring !== retiring || this.entries.get(sessionId) !== entry) return
+      delete entry.retiring
+      this.startEntry(sessionId, entry)
+    })
   }
 
   private noteFailure(entry: HubEntry, error: unknown): boolean {

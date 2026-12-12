@@ -2,11 +2,11 @@ import { isDeepStrictEqual } from 'node:util'
 import type { ToolCallUpdate, CreateElicitationRequest } from '@agentclientprotocol/sdk'
 import { plainToolRecord } from './mcp-tool.ts'
 
-/** Historical AIR forks are verified against this adapter, not a profile name. */
-export function supportsCodexMessageFork(
+/** Identifies the AIR wire format only. Each historical child still needs replay verification. */
+export function isCodexMessageForkPeer(
   agent: { readonly name?: string; readonly version?: string } | null | undefined,
 ): boolean {
-  return agent?.name === '@agentclientprotocol/codex-acp' && /^2\.6\.\d+$/.test(agent.version ?? '')
+  return agent?.name === '@agentclientprotocol/codex-acp'
 }
 
 export function codexMessageForkMeta(messageId: string): Record<string, unknown> {

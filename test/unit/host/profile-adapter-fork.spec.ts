@@ -1,11 +1,11 @@
 import { drain, ledgerFor, request, seam, user } from '../../support/profile-adapter.ts'
 import { withSessionFacts } from '../../support/session-facts.ts'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
 import { AcpProfileAdapter } from '../../../src/host/composition/profile-adapter.ts'
-import { AcpForkPreDispatchError } from '../../../src/runtime/session/session-runtime.ts'
+import { AcpForkHistoryUnverifiedError, AcpForkPreDispatchError } from '../../../src/runtime/session/session-runtime.ts'
 import type { AcpAgentConfig } from '../../../src/domain/session/agent-config.ts'
 import type { AcpProfileRuntime } from '../../../src/host/composition/profile-adapter.ts'
 import type { SessionLike, SessionEventLike } from '../../../src/domain/session/current-step-admission.ts'
@@ -361,6 +361,60 @@ describe('provider adapter ACP fork boundary', () => {
       expect(await sidecar.readLatestBinding('child' as never)).toBeUndefined()
       expect(await sidecar.readRecoveryState('child' as never)).toBeUndefined()
     } finally {
+      await sidecar.dispose()
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps a rejected child unbound across another input, restart and explicit original-session recovery', async () => {
+    const { root, sidecar } = await harness()
+    const sessions = new Map<string, FixtureSession>()
+    const counts = { starts: 0, forks: 0, prompts: 0 }
+    const restore = vi.fn(async () => 'resumed' as const)
+    const input = user('parent')
+    const source = makeSession(input)
+    sessions.set('parent', source)
+    const create = () =>
+      new AcpProfileAdapter(
+        'test',
+        profile,
+        seam(),
+        (id) => sessions.get(id),
+        ledgerFor(sidecar),
+        undefined,
+        (options) => ({
+          ...runtimeFactory(counts, async () => {
+            throw new AcpForkHistoryUnverifiedError(new Error('mismatch'))
+          })(options),
+          restore,
+        }),
+        sidecar,
+      )
+    const original = create(),
+      reopened = create()
+    try {
+      await drain(original.stream(request('parent', input)))
+      const marked = await parentWithReplay(sidecar, 'parent', source)
+      sessions.set('parent', marked)
+      const question = user('child')
+      sessions.set('child', childFromParent(marked, 'parent', question))
+      await expect(drain(original.stream(request('child', question)))).rejects.toMatchObject({
+        code: 'ACP_FORK_UNAVAILABLE',
+      })
+      expect(await sidecar.readLatestBinding('child' as never)).toBeUndefined()
+      const state = await sidecar.readRecoveryState('child' as never)
+      expect(state).toMatchObject({ kind: 'reconciliation-required' })
+      expect(state?.acpSessionId).toBeUndefined()
+      for (const adapter of [original, reopened]) {
+        await expect(drain(adapter.stream(request('child', question)))).rejects.toMatchObject({
+          code: 'ACP_RECOVERY_REQUIRED',
+        })
+        await expect(adapter.retryOriginal('child')).rejects.toMatchObject({ code: 'ACP_BINDING_UNAVAILABLE' })
+      }
+      expect(restore).not.toHaveBeenCalled()
+      expect(counts).toEqual({ starts: 1, forks: 1, prompts: 1 })
+    } finally {
+      await Promise.all([original.close(), reopened.close()])
       await sidecar.dispose()
       fs.rmSync(root, { recursive: true, force: true })
     }

@@ -587,7 +587,7 @@ const zh = {
   auditForkInherited: '已继承 Agent 上下文',
   auditForkBlank: '未继承 Agent 上下文',
   auditForkUnsupported: acpForkUnsupportedReason.zh,
-  auditForkHistoryUnsupported: 'Agent 不支持该历史分叉位置',
+  auditForkHistoryUnsupported: '无法核实此回复的历史分叉位置。可以从原对话最近完成的回复创建分支。',
   auditForkParentNotIdle: '原会话仍在执行',
   auditForkParentRecoveryRequired: '原会话需要先完成恢复',
   auditForkParentUnavailable: '无法读取原会话绑定',
@@ -1327,7 +1327,8 @@ const en: Record<AcpLocaleKey, string> = {
   auditForkInherited: 'Agent context inherited',
   auditForkBlank: 'Agent context not inherited',
   auditForkUnsupported: acpForkUnsupportedReason.en,
-  auditForkHistoryUnsupported: 'Agent does not support this historical fork position',
+  auditForkHistoryUnsupported:
+    'The position of this reply could not be verified. Branch from the last completed reply in the original chat.',
   auditForkParentNotIdle: 'Parent session is still running',
   auditForkParentRecoveryRequired: 'Parent session requires recovery first',
   auditForkParentUnavailable: 'Parent session binding unavailable',

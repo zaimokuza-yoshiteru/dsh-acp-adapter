@@ -44,15 +44,49 @@ describe('current activity window Remote', () => {
     const first = await remote.activityCurrentPage('session-1', { ...filter, limit: 2 })
     expect(first.activities.map((value) => value.activitySeq)).toEqual([2, 5])
     expect(first.nextActivitySeq).toBe(5)
-    expect(currentPage).toHaveBeenCalledWith('session-1', 0, 3, filter, 200)
+    expect(currentPage).toHaveBeenCalledWith('session-1', 0, 3, filter, 200, undefined)
     const last = await remote.activityCurrentPage('session-1', {
       ...filter,
       limit: 2,
       afterActivitySeq: 5,
+      afterActivityId: first.activities.at(-1)!.activityId,
       snapshotHead: first.head,
     })
     expect(last.activities.map((value) => value.activitySeq)).toEqual([8])
     expect(last.nextActivitySeq).toBeNull()
+    expect(currentPage).toHaveBeenLastCalledWith('session-1', 5, 3, filter, 200, 'tool-5')
+    expect(head).toHaveBeenCalledTimes(1)
+    expect(head).toHaveBeenCalledWith('session-1')
+  })
+
+  it('reads a bounded batch at one freshly authorized watermark', async () => {
+    const { remote, currentPage, head } = service()
+    const request = {
+      ownerDshSessionId: 'session-1',
+      promptAnchorMessageIds: Array.from({ length: 16 }, (_, i) => `turn-${i}`),
+    }
+    const page = await remote.activityCurrentWindows('session-1', request)
+    expect(head).toHaveBeenCalledExactlyOnceWith('session-1')
+    expect(page.windows.map((w) => w.promptAnchorMessageId)).toEqual(request.promptAnchorMessageIds)
+    expect(currentPage).toHaveBeenCalledTimes(16)
+    for (const anchor of request.promptAnchorMessageIds)
+      expect(currentPage).toHaveBeenCalledWith(
+        'session-1',
+        0,
+        13,
+        { ownerDshSessionId: 'session-1', promptAnchorMessageId: anchor },
+        page.head,
+      )
+    const denied = service(false)
+    await expect(denied.remote.activityCurrentWindows('session-1', request)).rejects.toMatchObject({
+      code: 'dsh-acp/user-rejected',
+    })
+    expect(denied.head).not.toHaveBeenCalled()
+    for (const anchors of [[], [...request.promptAnchorMessageIds, 'extra'], ['dup', 'dup'], ['']]) {
+      await expect(
+        remote.activityCurrentWindows('session-1', { ...request, promptAnchorMessageIds: anchors }),
+      ).rejects.toMatchObject({ code: 'gateway/bad-request' })
+    }
     expect(head).toHaveBeenCalledTimes(1)
   })
 

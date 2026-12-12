@@ -574,9 +574,9 @@ export async function installInstalledProfileRegistry(
     const registrar = (nativeForkRegistrar = createNativeForkRegistrar(
       ctx,
       sidecar,
-      (id, owner, binding) =>
+      (id, owner, binding, point) =>
         ownsProvider(binding.provider) &&
-        profileAdapters.get(binding.profileId)?.liveReplyForkUnsupported(id, owner, binding) === true,
+        profileAdapters.get(binding.profileId)?.liveReplyForkUnsupported(id, owner, binding, point) === true,
     ))
     let nativeForkScope:
       { readonly ok: true; readonly value: string } | { readonly ok: false; readonly error: unknown } | undefined
@@ -704,8 +704,15 @@ export async function installInstalledProfileRegistry(
         snapshot: (sessionId, limit, filter) => sidecar.activitySnapshot(sessionId as never, limit, filter),
         page: (sessionId, afterRevision, limit, filter, throughRevision) =>
           sidecar.activityPage(sessionId as never, afterRevision, limit, filter, throughRevision),
-        currentPage: (sessionId, afterActivitySeq, limit, filter, throughRevision) =>
-          sidecar.activityCurrentPage(sessionId as never, afterActivitySeq, limit, filter, throughRevision),
+        currentPage: (sessionId, afterActivitySeq, limit, filter, throughRevision, afterActivityId) =>
+          sidecar.activityCurrentPage(
+            sessionId as never,
+            afterActivitySeq,
+            limit,
+            filter,
+            throughRevision,
+            afterActivityId,
+          ),
         head: (sessionId, filter) => sidecar.activityHead(sessionId as never, filter),
         subscribe: (sessionId, filter, subscriber) =>
           sidecar.subscribeActivity(sessionId as never, filter ?? {}, subscriber),

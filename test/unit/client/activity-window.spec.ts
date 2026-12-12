@@ -25,7 +25,12 @@ describe('visible-turn activity paging', () => {
       })
       .mockResolvedValueOnce({
         ok: true,
-        value: { sessionId: 'session-1', head: 10_000, activities: [row(9, 9500)], nextActivitySeq: null },
+        value: {
+          sessionId: 'session-1',
+          head: 10_000,
+          activities: [{ ...row(2, 9400), activityId: 'tool-2b' }, row(9, 9500)],
+          nextActivitySeq: null,
+        },
       })
     const pages: readonly AcpActivityView[][] = []
     const received = pages as AcpActivityView[][]
@@ -46,12 +51,13 @@ describe('visible-turn activity paging', () => {
         ownerDshSessionId: 'session-1',
         promptAnchorMessageId: 'visible',
         afterActivitySeq: 2,
+        afterActivityId: 'tool-2',
         limit: 100,
         snapshotHead: 10_000,
       },
       signal,
     )
-    expect(received.flat().map((value) => value.activityId)).toEqual(['tool-2', 'tool-9'])
+    expect(received.flat().map((value) => value.activityId)).toEqual(['tool-2', 'tool-2b', 'tool-9'])
   })
 
   it('rejects another turn or session instead of treating it as valid history', async () => {

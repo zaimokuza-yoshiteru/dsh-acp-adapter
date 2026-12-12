@@ -15,7 +15,7 @@ function fixture() {
   })
   const register = vi.fn(async () => ({ ok: true as const, value: undefined }))
   const scope = vi.fn(async () => ({ ok: true as const, value: '11111111-1111-4111-8111-111111111111' }))
-  const unsupported = vi.fn(async () => ({ ok: true as const, value: false }))
+  const unsupported = vi.fn(async () => ({ ok: true as const, value: false as boolean | 'historical-position' }))
   const records = new Map<string, string>()
   const storage = {
     getItem: vi.fn((key: string) => records.get(key) ?? null),
@@ -49,6 +49,14 @@ function fixture() {
 }
 
 describe('ACP native fork coordinator', () => {
+  it('explains a missing historical position before creating a local child', async () => {
+    const h = fixture()
+    h.unsupported.mockResolvedValue({ ok: true, value: 'historical-position' })
+    await h.coordinator.fork(SessionId('source'), 7)
+    expect(h.failed).toHaveBeenCalledExactlyOnceWith('source', undefined, 'fork-history-unsupported')
+    expect(h.fork).not.toHaveBeenCalled()
+  })
+
   it('reports the current Agent capability without creating an empty child or a recovery intent', async () => {
     const h = fixture()
     h.unsupported.mockResolvedValue({ ok: true, value: true })

@@ -321,6 +321,7 @@ export interface AcpSidecar {
     limit: number,
     filter: AcpActivityFilter,
     throughRevision: number,
+    afterActivityId?: string,
   ): Promise<readonly AcpActivityRecord[]>
   /** Current durable activity head. */
   activityHead(sessionId: SessionId, filter?: AcpActivityFilter): Promise<number>
@@ -1733,8 +1734,9 @@ class SidecarStore implements AcpSidecar {
     limit: number,
     filter: AcpActivityFilter,
     throughRevision: number,
+    afterActivityId?: string,
   ): Promise<readonly AcpActivityRecord[]> {
-    return this.activity.activityCurrentPage(sessionId, afterActivitySeq, limit, filter, throughRevision)
+    return this.activity.activityCurrentPage(sessionId, afterActivitySeq, limit, filter, throughRevision, afterActivityId)
   }
 
   activityHead(sessionId: SessionId, filter?: AcpActivityFilter): Promise<number> {
