@@ -8,6 +8,9 @@ Find installation commands, release dates, and package checksums on [GitHub Rele
 
 ### 中文
 
+- 从较早的回复开启侧聊时，插件会核对 Agent 能否恢复到所选轮次。能确认切点时，子会话继承截至该回复的上下文。无法确认时，会在发送子会话消息前提示原因。
+- 打开或切回长会话时，先加载当前视口内的 ACP 工具，再补齐屏外工具。滚动到更早的历史仍可查看工具详情。
+- Agent 进程退出后，可以为下次续聊预选模式。恢复会话时，插件会重新核对 Agent 提供的选项，并在发送提示前应用可用的选择。
 - 在 **Agent 设置 → Agent 命令** 中搜索当前连接公布的命令、说明和参数提示。断开连接后清空旧目录，已有草稿保留在输入框。
 - 已识别的 Codex ACP 普通会话可以分别显示、更新和重开多份计划。只有计划正文的回复也能正常结束，实施计划仍按 Agent 的原生审批规则处理。
 - 会话诊断可区分等待人工、工具和连接。开启诊断后可比较 MCP 工具清单大小、原生审批答复与插件实际发起的独立审查次数。本机工作目录被移动时，提示原路径，并保留队列中或历史中已有的输入。
@@ -16,6 +19,9 @@ Find installation commands, release dates, and package checksums on [GitHub Rele
 
 ### English
 
+- Start a side chat from an earlier reply when the adapter can verify that the Agent restores that point. The child inherits the conversation through the selected reply. If the point cannot be verified, the adapter explains why before sending a child prompt.
+- Opening or switching back to a long conversation loads ACP tools in the visible turns first, then fills in offscreen tools. Earlier tool details remain available when scrolling through history.
+- After the Agent process exits, choose a mode for the next turn. On resume, the adapter checks the options offered by the Agent and applies the available selection before sending the prompt.
 - Search the current Agent's commands, descriptions and argument hints under **Agent settings → Agent commands**. Disconnecting clears the old directory and preserves the composer draft.
 - Regular chats with a recognized Codex ACP runtime can show, update and reopen multiple plans independently. A plan-only reply can complete, and implementing a plan still follows the Agent's native approval rules.
 - Session diagnostics distinguish waits for a person, a tool or the connection. Opt-in tracing measures MCP tool catalog size, native approval replies and independent review attempts by the adapter. When a local working directory moves, the original path is reported and the pending or recorded input is preserved.
