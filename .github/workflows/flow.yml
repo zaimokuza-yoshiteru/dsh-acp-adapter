@@ -1,4 +1,4 @@
-name: Windows ACP process recovery
+name: Windows handoff and member controls
 on:
   push:
     branches: [codex/real-flow-030-1212]
@@ -10,9 +10,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        agent: [opencode, claude, codex, devin, antigravity, codebuddy]
+        agent: [browser]
     runs-on: windows-2022
-    environment: devin-e2e
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -28,19 +27,14 @@ jobs:
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
-      - name: Verify a fresh process resumes the same conversation and reads a new marker
+      - name: Verify member controls, clipboard, references and native file paths
         shell: pwsh
         env:
           FLOW_AGENT: ${{ matrix.agent }}
-          WINDSURF_API_KEY: ${{ matrix.agent == 'devin' && secrets.DEVIN_CLI_TOKEN || '' }}
         run: |
           Copy-Item .ci-flow/worker.ps1 scripts/windows-user-ci.ps1 -Force
           Set-Content .ci-flow/selected.txt $env:FLOW_AGENT
-          if ($env:FLOW_AGENT -eq 'devin') {
-            ./scripts/run-windows-user-ci.ps1 -DevinAccount
-          } else {
-            ./scripts/run-windows-user-ci.ps1
-          }
+          ./scripts/run-windows-user-ci.ps1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
@@ -48,4 +42,3 @@ jobs:
           retention-days: 3
           path: |
             results/*.png
-            results/receipt.json

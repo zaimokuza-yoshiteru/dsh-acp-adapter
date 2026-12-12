@@ -322,7 +322,7 @@ it('keeps legacy SSH delivery manual and copies the edited draft without history
       expect(clipboard[0]).toContain('Decode each JSON object once.')
       const blocks = clipboard[0]!.split(/\r?\n\r?\n/u)
       expect(JSON.parse(blocks[1]!)).toEqual({ document })
-      expect(JSON.parse(blocks.at(-1)!)).toEqual({ instruction })
+      expect(JSON.parse(blocks[3]!)).toEqual({ instruction })
       expect(clipboard[0]).not.toMatch(/SOURCE_ONLY|dsh-session:|@|read_handoff_history/)
       expect(targetPrompts()).toHaveLength(0)
       expect(await hasHistoryTool(id)).toBe(false)
