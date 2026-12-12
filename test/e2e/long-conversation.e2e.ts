@@ -794,26 +794,22 @@ describe('long conversation native renderer comparison', () => {
         }
         if (spec.kind === 'run-code') expect(presentedTools).toEqual(['run_code'])
         else expect(presentedTools).not.toContain('run_code')
-        const turnToggle = page.locator(`[data-turn-process="${index}"]`)
-        if ((await turnToggle.count()) > 0 && (await turnToggle.getAttribute('aria-expanded')) === 'false') {
-          await turnToggle.click()
-          await expect.poll(() => turnToggle.getAttribute('aria-expanded')).toBe('true')
-        }
-        const row = page.locator(`[data-chat-call-id$="${callId}"]`)
-        if ((await row.count()) === 0) {
-          const ids = await page
-            .locator('[data-chat-call-id]')
-            .evaluateAll((elements) => elements.map((element) => (element as HTMLElement).dataset.chatCallId))
-          throw new Error(
-            `${provider} did not render a row keyed to tool id ${callId} at turn ${index}; rendered ids: ${JSON.stringify(ids)}`,
-          )
-        }
+        const row = conversation.locator(`[data-chat-call-id$="${callId}"]`)
+        const turnToggle = conversation.locator(`[data-turn-process="${index}"]`)
         const process = row.locator('xpath=ancestor::*[@data-step-process][1]')
         const processToggle = process.locator(':scope > div > button').first()
-        if ((await processToggle.count()) > 0 && (await processToggle.getAttribute('aria-expanded')) === 'false') {
-          await processToggle.click()
-          await expect.poll(() => processToggle.getAttribute('aria-expanded')).toBe('true')
+        const revealTool = async () => {
+          // After reload the reply can precede its activity window. Only inspect
+          // the optional disclosures once this exact call has been mounted.
+          await row.waitFor({ state: 'attached' })
+          for (const toggle of [turnToggle, processToggle]) {
+            if ((await toggle.count()) === 0 || (await toggle.getAttribute('aria-expanded')) !== 'false') continue
+            await toggle.click()
+            await expect.poll(() => toggle.getAttribute('aria-expanded')).toBe('true')
+          }
+          await row.waitFor({ state: 'visible' })
         }
+        await revealTool()
         const visible = await row.isVisible()
         toolKinds[spec.kind] = {
           visible,
@@ -844,10 +840,7 @@ describe('long conversation native renderer comparison', () => {
           expect(children.map((event) => event.data.name)).toEqual(['read', 'edit'])
           expect(new Set(children.map((event) => event.data.rootCallId)).size).toBe(1)
           verifyProgramRow = async (tag) => {
-            if ((await turnToggle.count()) && (await turnToggle.getAttribute('aria-expanded')) === 'false')
-              await turnToggle.click()
-            if ((await processToggle.count()) && (await processToggle.getAttribute('aria-expanded')) === 'false')
-              await processToggle.click()
+            await revealTool()
             const header = row.locator('[data-program-call] [data-disclosure-row]').first()
             await expect.poll(() => header.textContent()).toContain('×2')
             const expand = (await header.getAttribute('aria-expanded')) === 'false'
