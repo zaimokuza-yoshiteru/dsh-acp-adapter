@@ -9,7 +9,7 @@ export function confirmedToolFiles(
   turn: number,
   workspace: string,
   name: string,
-  result: { readonly isError?: boolean; readonly meta?: unknown },
+  result: { readonly isError?: boolean; readonly meta?: unknown; readonly value?: unknown },
   hostCallId: string,
   events: readonly SessionEvent[] | undefined,
 ): ToolFiles | undefined {
@@ -23,11 +23,47 @@ export function confirmedToolFiles(
     if (files.size < maxToolFiles) files.add(label)
     else if (!files.has(label)) truncated = true
   }
+  // tool-fs omits creations from the presentation diffs. Only the direct
+  // execution result retains its canonical commit. PTC events do not.
+  function collectPatchAdds(value: unknown): void {
+    const commit = plainToolRecord(value)
+    if (
+      commit?.phase !== 'commit' ||
+      commit.cancelled !== false ||
+      !Array.isArray(commit.affectedPaths) ||
+      !Array.isArray(commit.operations) ||
+      !commit.operations.every((op) => plainToolRecord(op)?.status === 'completed')
+    )
+      return
+    const affected = new Set(commit.affectedPaths)
+    for (const item of commit.operations) {
+      const operation = plainToolRecord(item)
+      if (
+        operation?.kind !== 'add' ||
+        typeof operation.path !== 'string' ||
+        !Array.isArray(operation.changes) ||
+        operation.changes.length !== 1
+      )
+        continue
+      const change = plainToolRecord(operation.changes[0])
+      if (
+        change?.before === null &&
+        typeof change.after === 'string' &&
+        typeof change.path === 'string' &&
+        affected.has(change.path) &&
+        path.resolve(workspace, operation.path) === change.path
+      )
+        add(change.path)
+      if (truncated) return
+    }
+  }
   function collect(tool: string, outcome: typeof result): void {
     if (outcome.isError || (tool !== 'write' && tool !== 'edit' && tool !== 'apply_patch')) return
     const meta = plainToolRecord(outcome.meta)
     if (!meta || meta.stopped || !Array.isArray(meta.diffs)) return
     if (tool === 'write' && meta.operation === 'create') add(meta.path)
+    if (tool === 'apply_patch' && outcome === result && outcome.isError === false && meta.stopped === false)
+      collectPatchAdds(outcome.value)
     for (const item of meta.diffs) {
       const diff = plainToolRecord(item)
       if (

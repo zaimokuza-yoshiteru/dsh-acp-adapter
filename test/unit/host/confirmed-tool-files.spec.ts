@@ -68,6 +68,60 @@ describe('confirmed DSH file changes', () => {
     ).toEqual({ turn: 7, files: ['src/sample.ts', 'test/sample.ts'] })
   })
 
+  it('uses the direct DSH patch commit for new files omitted from presentation diffs', () => {
+    const change = { path: file, before: null, after: 'PRIVATE_CONTENT' }
+    const operation = { kind: 'add', index: 0, patchLine: 2, path: file, status: 'completed', changes: [change] }
+    const value = { phase: 'commit', cancelled: false, operations: [operation], affectedPaths: [file] }
+    const outcome = { isError: false, meta: { stopped: false, diffs: [] }, value }
+    const receipt = (result: Parameters<typeof confirmedToolFiles>[3]) =>
+      confirmedToolFiles(7, workspace, 'apply_patch', result, 'root', undefined)
+    expect(receipt(outcome)).toEqual({ turn: 7, files: ['src/sample.ts'] })
+    const other = path.join(workspace, 'other.ts')
+    expect(receipt({ ...outcome, meta: { stopped: false, diffs: [diff, { ...diff, path: other }] } })).toEqual({
+      turn: 7,
+      files: ['src/sample.ts', 'other.ts'],
+    })
+    for (const invalid of [
+      { ...outcome, isError: true },
+      { value, meta: outcome.meta },
+      { ...outcome, value: undefined },
+      { ...outcome, meta: { stopped: true, diffs: [] } },
+      { ...outcome, meta: { diffs: [] } },
+      { ...outcome, value: { ...value, phase: 'preflight' } },
+      { ...outcome, value: { ...value, cancelled: true } },
+      { ...outcome, value: { ...value, affectedPaths: [other] } },
+    ])
+      expect(receipt(invalid)).toBeUndefined()
+    for (const modified of [
+      { ...operation, kind: 'delete' },
+      { ...operation, path: other },
+      { ...operation, changes: [] },
+      { ...operation, changes: [{ ...change, before: 'previous' }] },
+      { ...operation, changes: [{ ...change, after: null }] },
+    ])
+      expect(receipt({ ...outcome, value: { ...value, operations: [modified] } })).toBeUndefined()
+    for (const status of ['failed', 'unknown', 'skipped']) {
+      expect(
+        receipt({ ...outcome, value: { ...value, operations: [operation, { ...operation, status }] } }),
+      ).toBeUndefined()
+    }
+    for (const target of [
+      'relative.ts',
+      path.resolve(workspace, '../outside.ts'),
+      path.join(workspace, 'sk-' + 'X'.repeat(24)),
+    ]) {
+      const op = { ...operation, path: target, changes: [{ ...change, path: target }] }
+      expect(receipt({ ...outcome, value: { ...value, affectedPaths: [target], operations: [op] } })).toBeUndefined()
+    }
+    // Neither a nested event nor model-visible content can supply a direct commit.
+    const nested = settled(1, {
+      name: 'apply_patch',
+      ...outcome,
+      content: [{ type: 'text', text: JSON.stringify(value) }],
+    })
+    expect(confirmedToolFiles(7, workspace, 'run_code', {}, 'root', [nested])).toBeUndefined()
+  })
+
   it('excludes failed, stopped, empty, mismatched or unrelated results', () => {
     for (const result of [
       { isError: true, meta },
