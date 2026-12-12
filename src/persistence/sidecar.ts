@@ -1736,7 +1736,14 @@ class SidecarStore implements AcpSidecar {
     throughRevision: number,
     afterActivityId?: string,
   ): Promise<readonly AcpActivityRecord[]> {
-    return this.activity.activityCurrentPage(sessionId, afterActivitySeq, limit, filter, throughRevision, afterActivityId)
+    return this.activity.activityCurrentPage(
+      sessionId,
+      afterActivitySeq,
+      limit,
+      filter,
+      throughRevision,
+      afterActivityId,
+    )
   }
 
   activityHead(sessionId: SessionId, filter?: AcpActivityFilter): Promise<number> {
