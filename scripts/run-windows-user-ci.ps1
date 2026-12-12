@@ -151,7 +151,10 @@ try {
       # Only descendants left by the fresh local user created above.
       $temporarySid=$account.SID.Value
       Start-Sleep -Seconds 3
-      foreach ($p in @(Get-CimInstance Win32_Process -Filter "Name = 'node.exe' OR Name = 'chrome.exe' OR Name = 'chrome-headless-shell.exe' OR Name = 'opencode.exe' OR Name = 'devin.exe' OR Name = 'agy.exe' OR Name = 'claude-agent-acp.exe' OR Name = 'codex-acp.exe' OR Name = 'esbuild.exe' OR Name = 'pnpm.exe'")) {
+      # Chromium may also own a crash handler or an isolated extension utility.
+      # Only collect processes under this run's non-reused disposable identity.
+      if ($auditUser -ne 'dsh-acp-ci' -or !$temporarySid -or $temporarySid -ne (Get-LocalUser -Name $auditUser).SID.Value) { throw 'Unexpected profile' }
+      foreach ($p in @(Get-CimInstance Win32_Process)) {
         $owner = Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid -ErrorAction SilentlyContinue
         if ($owner -and $owner.Sid -eq $temporarySid) {
           Write-Host "Closing test-only $($p.Name)"
@@ -165,7 +168,7 @@ try {
     # The CLI can resolve Known Folders even after its parent is killed. Remove only the profile created by this run.
     Invoke-AuditCleanup 'ordinary-user profile' {
       $filter = "SID='$createdProfileSid'"
-      $deadline = [DateTime]::UtcNow.AddSeconds(30)
+      $deadline = [DateTime]::UtcNow.AddSeconds(75)
       do {
         $ownedProfile = Get-CimInstance -ClassName Win32_UserProfile -Filter $filter
         if (!$ownedProfile) { break }
@@ -185,7 +188,7 @@ try {
   Invoke-AuditCleanup 'audit directory' {
     # Windows can briefly report ENOTEMPTY or a sharing violation as handles close.
     # Use the runner's Node so the cleanup process itself is outside the audit directory.
-    node -e "const fs=require('node:fs'),p=require('node:path'),root=process.argv[1],clear=d=>fs.rmSync(d,{recursive:true,force:true,maxRetries:10,retryDelay:300});for(const entry of fs.readdirSync(root))clear(p.join(root,entry));clear(root)" $auditRoot
+    node -e "require('node:fs/promises').rm(process.argv[1],{recursive:true,force:true,maxRetries:12,retryDelay:300}).catch(e=>{console.error(e.code,e.syscall,require('node:path').basename(e.path));process.exitCode=1})" $auditRoot
     if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $auditRoot)) { throw 'Could not remove the audit directory' }
   }
   if ($Live -and $traceRunSucceeded -and $traceCopyFailed) {

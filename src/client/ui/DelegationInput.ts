@@ -42,9 +42,9 @@ export function DelegationInput({
   const inheritedLabel =
     inherited === 'team' && teamEnabled !== true
       ? teamEnabled === false
-        ? 'teamInputLead'
-        : 'teamInputConditional'
-      : inherited && shortLabels[inherited]
+        ? t('teamInputLead')
+        : t('teamInputConditional')
+      : inherited && t(shortLabels[inherited])
   return h(
     'label',
     { className: css.preferenceRow },
@@ -60,7 +60,7 @@ export function DelegationInput({
           else if (isDelegationInteraction(next)) onChange(next)
         },
       },
-      inheritedLabel && h('option', { value: '' }, t('teamInteractionDefault', { mode: t(inheritedLabel) })),
+      inheritedLabel && h('option', { value: '' }, t('teamInteractionDefault', { mode: inheritedLabel })),
       ...delegationInteractions.map((mode) => h('option', { key: mode, value: mode }, t(choices[mode]))),
     ),
   )

@@ -5,7 +5,10 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
  * and authorizes references. The composer never requests a source transcript. */
 export function draftReferences(draft: string): string {
   if (!draft.includes(SESSION_REFERENCE_SCHEME)) return ''
-  return draft.match(/dsh-session:[A-Za-z0-9_-]+/gu)?.join(' ') ?? ''
+  // A DSH mention may itself be titled like another URI. Only its
+  // destination can be shared. Match the grammar's escaped ] and \.
+  const targets = draft.replace(/@\[(?:[^\]\\]|\\.)*\]\((dsh-session:[A-Za-z0-9_-]+)\)/gu, '$1')
+  return targets.match(/dsh-session:[A-Za-z0-9_-]+/gu)?.join(' ') ?? ''
 }
 
 export function referenceScope(

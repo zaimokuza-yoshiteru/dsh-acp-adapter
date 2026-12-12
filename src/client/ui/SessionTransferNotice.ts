@@ -4,9 +4,11 @@ import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots
 import { acpAgentIdFromRoute } from '../../contract/agent-config.ts'
 import type { AcpScopeSnapshot } from '../data/logic.ts'
 import { includesRoute, type UseRouteOwnership } from '../data/managed-routes.ts'
-import { draftReferences, referenceScope } from '../data/reference-scope.ts'
+import { draftReferences, referenceScope } from './reference-scope.ts'
 import { selectedAgentProvider, useComposerDefault, type ComposerDefaultProvider } from './composer-provider.ts'
 import css from './SessionHandoff.module.css'
+
+const notices = { same: null, cross: 'crossWorkspaceReference', unknown: 'unknownWorkspaceReference' } as const
 
 type Props = PropsRuntime<'conversation.input.dock'> &
   PropsLocale<'acpActivity'> &
@@ -43,16 +45,12 @@ function Notice({
   )
   const workspaces = useWorkspaces((state) => state.items)
   const scope = useMemo(() => referenceScope(sessionId, workspaces, references), [sessionId, workspaces, references])
-  if (!id || (!legacy && scope === 'same')) return null
+  const notice = notices[scope]
+  if (!id || (!legacy && !notice)) return null
   return h(
     'div',
     { className: css.dock, role: 'status' },
     legacy && h('span', { 'data-acp-legacy-tool-environment': '' }, t('legacyToolEnvironment')),
-    scope !== 'same' &&
-      h(
-        'span',
-        { 'data-acp-reference-scope': scope },
-        t(scope === 'cross' ? 'crossWorkspaceReference' : 'unknownWorkspaceReference', { agent: name || id }),
-      ),
+    notice && h('span', { 'data-acp-reference-scope': scope }, t(notice, { agent: name || id })),
   )
 }
