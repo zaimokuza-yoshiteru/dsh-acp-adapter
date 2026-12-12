@@ -1,3 +1,4 @@
+import { liveProjectionSnapshot } from '../../support/projections.ts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -125,13 +126,12 @@ async function harness(options: HarnessOptions = {}) {
   ctx.provide('agents', agents)
   ctx.provide('subagents', subagents as never)
   ctx.provide('sessionProjections', {
-    snapshot: () => ({
-      values: {
+    getProjections: () =>
+      liveProjectionSnapshot({
         modelSelection: { next: selection, lastUsed: memberSession.requestHeader()?.config },
         subagent: { seq: 0, mode: 'continuable', label: 'worker' },
         acpExecution: { externalSubagent: false },
-      },
-    }),
+      }),
   })
   const models = createMemberModels(ctx, {
     sidecar: sidecar as unknown as AcpSidecar,
@@ -664,13 +664,12 @@ describe('createMemberModels()', () => {
     ctx.provide('agents', agents)
     ctx.provide('subagents', subagents as never)
     ctx.provide('sessionProjections', {
-      snapshot: () => ({
-        values: {
+      getProjections: () =>
+        liveProjectionSnapshot({
           subagent: { seq: 0, mode: 'continuable' },
           acpExecution: { externalSubagent: false },
           modelSelection: { next: null },
-        },
-      }),
+        }),
     } as never)
     ctx.provide('llm', llm)
     let bindingReads = 0

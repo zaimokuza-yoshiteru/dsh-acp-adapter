@@ -1,3 +1,4 @@
+import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { NativeToolRegistry } from '@deepseek-ai/dsh-tool-registry-native'
 import { expect, it, vi } from 'vitest'
@@ -139,6 +140,7 @@ it('admits at most sixteen concurrent dispatch attempts before denying the rest'
 
 it('uses the Host ToolRuntime guard to deny prohibited Lead messages before the tool body', async () => {
   const ctx = new CordisContext()
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   const systemPromptFiber = await ctx.plugin(SystemPrompt, {})
   const runtimeFiber = await ctx.plugin(ToolRuntime)
@@ -193,6 +195,7 @@ it('uses the Host ToolRuntime guard to deny prohibited Lead messages before the 
 
 it('caps real concurrent Host tool bodies at sixteen admissions', async () => {
   const ctx = new CordisContext()
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   const systemPromptFiber = await ctx.plugin(SystemPrompt, {})
   const runtimeFiber = await ctx.plugin(ToolRuntime)

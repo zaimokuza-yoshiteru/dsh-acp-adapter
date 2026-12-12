@@ -2,7 +2,7 @@ import type {} from '@deepseek-ai/dsh-agent-default-model'
 import type { AcpRemoteService } from '../../src/remote/service.ts'
 import { required } from './required.ts'
 import { expect, it } from 'vitest'
-import { connectFreshWorkspace } from '#host-support'
+import type {} from '@deepseek-ai/dsh-api-workspace-controller'
 import { launchBrowser, newEnglishPage } from './browser.ts'
 import { openAcpPluginDetail } from './plugin-panel.helpers.ts'
 import { launchAdapterWorld } from './scaffold.ts'
@@ -30,10 +30,14 @@ it.skipIf(process.env.DSH_E2E_LIVE_ACCOUNT_DETAILS !== '1')(
       await service.health({ agentId: 'codex', recheck: true })
       const [first] = await host.ctx.llm.listModels('acp-codex')
       await host.ctx.agentDefaultModel.saveSelection({ provider: 'acp-codex', model: required(first).id })
-      browser = await launchBrowser({ headless: true })
+      // Start from an existing workspace. Concurrent account probes can rerender the directory picker.
+      await host.ctx.workspaceController.create({ path: host.workspaceCwd })
+      browser = await launchBrowser({
+        headless: true,
+        ...(process.env.DSH_E2E_BROWSER_CHANNEL ? { channel: process.env.DSH_E2E_BROWSER_CHANNEL } : {}),
+      })
       const page = await newEnglishPage(browser)
       await page.goto(host.authenticatedUrl)
-      await connectFreshWorkspace(page, host.workspaceCwd)
       await page.getByRole('button', { name: /^Select model, current / }).waitFor({ timeout: 90_000 })
       await page.getByRole('button', { name: 'View plan and quota' }).click()
       const panel = page.getByRole('region', { name: 'Plan and quota' })
@@ -54,6 +58,24 @@ it.skipIf(process.env.DSH_E2E_LIVE_ACCOUNT_DETAILS !== '1')(
       }
       const antigravity = row('antigravity')
       await antigravity.getByRole('button', { name: 'View plan and quota' }).click()
+      // Opt into a negative account fixture explicitly. A missing quota can never
+      // satisfy the default positive account test.
+      const expected = process.env.DSH_E2E_LIVE_AGY_EXPECT
+      if (expected === 'location' || expected === 'ineligible') {
+        const message =
+          expected === 'location'
+            ? 'Antigravity CLI could not retrieve quota due to a regional restriction. This check does not test chat access.'
+            : 'Antigravity CLI reports that this account failed the quota eligibility check.'
+        await antigravity.getByText(message, { exact: true }).waitFor({ timeout: 65000 })
+        expect(await antigravity.locator('li').count()).toBe(0)
+        expect(await service.accountUsage('antigravity')).toMatchObject({
+          provider: 'antigravity',
+          status: 'unavailable',
+          reason: expected,
+          windows: [],
+        })
+        return
+      }
       await antigravity.locator('li').first().waitFor({ timeout: 65_000 })
       const usage = await service.accountUsage('antigravity')
       expect(usage.status).toBe('ready')

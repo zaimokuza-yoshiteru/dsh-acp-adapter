@@ -46,7 +46,7 @@ async function harness(cancelAt = 1, emitText = true, atomicSteering = false) {
   await ctx.plugin(ToolRuntime)
   await ctx.plugin(NativeExecutor)
   await ctx.plugin(AgentRegistry)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop)
   await ctx.plugin(AcpSessionFacts)
   const sessionId = SessionId('remote-cancel-persistence')
   let prompts = 0

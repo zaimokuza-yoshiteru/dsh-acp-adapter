@@ -113,7 +113,7 @@ async function createHarness(sessionId: string) {
     await ctx.plugin(SystemPrompt, {}),
     await ctx.plugin(ToolRuntime),
     await ctx.plugin(AgentRegistry),
-    await ctx.plugin(AgentLoop, { agents: [] }),
+    await ctx.plugin(AgentLoop),
   ]
   ctx.tools.setRoot(new NativeToolRegistry())
   cleanup.push(async () => {

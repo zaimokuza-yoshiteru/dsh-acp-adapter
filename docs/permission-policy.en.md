@@ -20,7 +20,15 @@ The DSH native approval service defaults to `ask`. A session or deployment can s
 
 ## Team-scoped rules and background runs
 
-Set **ACP member settings** in the lead chat or set a default in **Plugin details → Delegation and teams**. By default, the lead can ask you. A background member declines or cancels a step that requires a person, reports the reason and can continue other authorized work. To answer in the lead chat, allow members to ask and retry the step. A vendor’s internal subagents follow that Agent’s own delegation rules.
+In the lead chat, open **Select model → Subagents → When human input is needed**. This setting affects subsequent requests from this lead and its members. You can set it before creating the first member. Choose **Global** to restore the default from **Plugin details → Delegation and teams**.
+
+- **Lead only** is the initial default. Only the lead can ask you. Members work in the background.
+- **Lead and members** lets members wait for human input. Review pending requests in the lead chat or open the member chat.
+- **Background** runs the lead and all members in the background. They decline or cancel steps requiring a person, report the reason and can continue other authorized work.
+
+When a chat inherits **Team background mode** from the global settings, ACP members run in the background. ACP leads do so only when Agent Teams is on. With Agent Teams off, the menu shows **Global · Lead only** and the lead can still ask. To include that lead, choose **Background** in the individual chat.
+
+To answer for a member, select **Lead and members** and retry the declined step. A vendor’s internal subagents follow that Agent’s own delegation rules.
 
 Independent reviews can still call a model and consume review tokens. In a background session, a step that reaches the generic DSH human approval service ends there.
 
@@ -34,13 +42,20 @@ On Windows, you can use the `@opencode/cli` npm package. When the command is `op
 
 Edit the local OpenCode profile in the plugin settings and open **OpenCode project tool permissions**. Choose the project directory in the Host file picker or enter its absolute path, then enter the exact DSH MCP tool name, such as `todo_write`. Remove that row and save to revoke the grant. When project tool permissions are configured for a direct `opencode acp` launch, the adapter first checks the local CLI’s permission behavior in isolation. The check uses private temporary configuration and a disposable session to issue synthetic permission requests without calling a model. The working process verifies that it runs the measured OpenCode distribution before generating an exact Build rule for this connection. With a restricted local Build on 2.3.2, writing the to-do list required one confirmation before the grant and none after. Version 2.4.5 supports resuming and uses native approval for tools. Existing user, project and agent Ask or Deny rules take precedence. DSH still checks the arguments and execution. Build already permits many MCP actions by default. If a deployment removes Build’s default allow and no other rule matches, OpenCode asks. A project grant can remove that prompt for the selected tool.
 
-The DSH Environment plugin can select the execution host for each file operation. These file tools stay available through DSH MCP. Host selection and file tools that can run remotely retain their own approval rules. Project grants still apply to environment-independent tools such as `todo_write`.
+DSH 0.3 can select an execution host for each call. File tools that accept an explicit host or resolve one dynamically stay on DSH MCP. They are ineligible for local file routing and name-based project grants. Host selection retains its own approval rules. Host-independent tools such as `todo_write` remain eligible for project grants.
 
 DSH stores the choices in the Agent profile and loads them through a process-private OpenCode configuration. The adapter leaves existing OpenCode files intact. On Windows, the generated files inherit access permissions from the account’s temporary directory. Use a per-user temporary directory for project grants. SSH sessions, other directories, other modes and CLIs that fail the permission checks use native approval. The project grant also requires compatible inline configuration and a verifiable connection, server and tool.
 
 ## Antigravity project command grants
 
-In a local test of official agy 1.5.25, ACP Default asked about `npm test` despite a Global Allow. Auto completed the command without an ACP permission request. The native Project command rule was not verified for that shell command. On DSH 0.2.3-alpha.3 with adapter 0.2.3-alpha.3.3, a separate test saved a Project rule for the DSH MCP tool `todo_write` in the CLI. DSH still asked once in a new session and once after reconnect. Both launches specified the Project ID. ACP did not report which rule matched. A command and an MCP tool are separate rule targets. These tests did not cover enterprise accounts or measure the Agent’s internal review tokens. [ACP tool permissions](https://agentclientprotocol.com/protocol/v1/tool-calls)
+The adapter has no “remember this command for this project” option for Antigravity. Keep the Agent’s ask rules for steps requiring a person. The absence of a prompt alone cannot tell you whether the Agent used AI review.
+
+Shell commands and MCP tools have separate grants. Local tests with official agy 1.5.25 covered two cases.
+
+- ACP Default asked about the **shell command** `npm test` despite a Global Allow. Auto completed it without an ACP permission request. A Project rule for this command remains unverified.
+- After saving a Project rule for the **DSH tool** `todo_write` in the CLI, DSH still asked once in a new session and once after reconnect. This test used DSH 0.2.3-alpha.3 and adapter 0.2.3-alpha.3.3.
+
+The launches specified the Project ID. ACP did not report which rule matched. These tests did not cover enterprise accounts or measure the Agent’s internal review tokens. [ACP tool permissions](https://agentclientprotocol.com/protocol/v1/tool-calls)
 
 ## Human confirmation in CodeBuddy
 
@@ -57,7 +72,7 @@ A missing model, changed profile identity, ambiguous one-time option, unclear au
 
 ### Devin
 
-Review covers DSH tools whose origin the bridge has verified. DSH checks each tool again at execution. Devin’s own tools retain their native approval path. A Devin reviewer needs the CLI’s tool-free summarizer role and verified model, extension and MCP isolation. Organization-enforced extensions, a reviewer tool call or unverifiable isolation return the request to the human or background policy. Older configurations default to `swe-2-high`. If it is unavailable, choose another model in plugin details. Tool bridge CI uses CLI `3000.14.30821`.
+Review covers DSH tools whose origin the bridge has verified. DSH checks each tool again at execution. Devin’s own tools retain their native approval path. A Devin reviewer needs the CLI’s tool-free summarizer role and verified model, extension and MCP isolation. Organization-enforced extensions, a reviewer tool call or unverifiable isolation return the request to the human or background policy. Older configurations default to `swe-2-high`. If it is unavailable, choose another model in plugin details.
 
 ### OpenCode
 

@@ -1,4 +1,6 @@
-import { detachedSession } from '../../support/session.ts'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { boundSession } from '../../support/session.ts'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { NativeToolRegistry } from '@deepseek-ai/dsh-tool-registry-native'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -57,6 +59,8 @@ async function harness(settings: { routeModel?: string; exposeModelConfig?: bool
     await ctx.plugin(LlmRuntime),
     await ctx.plugin(SystemPrompt, {}),
     await ctx.plugin(ToolRuntime),
+    await ctx.plugin(MemorySessionDataService),
+    await ctx.plugin(SessionStore),
     await ctx.plugin(SessionProjectionRegistry),
     await ctx.plugin(AgentRegistry),
   ]
@@ -170,7 +174,7 @@ async function harness(settings: { routeModel?: string; exposeModelConfig?: bool
     imageSupported: boolean | undefined,
     content: ContentBlock[] = [{ type: 'text', text: 'Begin' }],
   ) => {
-    const session = detachedSession(SessionId(id))
+    const session = boundSession(ctx, SessionId(id))
     session.append('turn/start', { turn: 1 })
     session.append('step/start', { turn: 1, step: 0 })
     const message = createUserMessage({ source: { kind: 'user' }, content })

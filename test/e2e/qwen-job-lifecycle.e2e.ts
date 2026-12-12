@@ -1,4 +1,4 @@
-import { openSessionPanel, closeSessionPanel } from './session-panel.ts'
+import { activityRow, openSessionPanel, closeSessionPanel, stopActivity } from './session-panel.ts'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -57,12 +57,12 @@ it.each(['reject', 'accepted-running'])(
       await expect.poll(() => existsSync(`${control}.heartbeat`)).toBe(true)
       await closeSessionPanel(page)
       const runningIndicator = page.getByRole('button', { name: 'Session panel Background jobs 1', exact: true })
-      const list = page.locator('[data-session-panel]:visible [data-jobs-section]')
+      const row = activityRow(page.locator('[data-session-panel]:visible'), 'background-jobs', job.id)
       await expect.poll(() => host.ctx.jobs.get(job.id, owner).status).toBe('running')
       await runningIndicator.waitFor()
       await openSessionPanel(page)
-      await page.getByRole('button', { name: 'Stop task Controlled Qwen task', exact: true }).click()
-      await page.getByRole('button', { name: 'Click again to confirm', exact: true }).click()
+      await row.getByText('Controlled Qwen task', { exact: true }).waitFor()
+      await stopActivity(row, () => expect(host.ctx.jobs.get(job.id, owner).status).toBe('running'))
       await expect.poll(() => host.ctx.jobs.get(job.id, owner).status).toBe('stopping')
       await expect.poll(() => readFileSync(log, 'utf8')).toContain('cancel-requested')
       const before = heartbeat()
@@ -86,7 +86,9 @@ it.each(['reject', 'accepted-running'])(
       })
       facts.archiveBlockedByLiveJob = true
       expect(events.filter((event) => event.type === 'job/settled')).toEqual([])
-      expect(await page.getByRole('button', { name: 'Clear', exact: true }).count()).toBe(0)
+      await row.waitFor()
+      expect(await row.getAttribute('data-activity-status')).toBe('running')
+      expect(await row.locator('[data-stop-state]').count()).toBe(0)
       // The actual task now exits naturally. Its delayed notification must
       // win with its real result, rather than a fabricated cancellation.
       writeFileSync(`${control}.finish`, 'finish')
@@ -113,9 +115,12 @@ it.each(['reject', 'accepted-running'])(
       await closeSessionPanel(page)
       await runningIndicator.waitFor({ state: 'detached' })
       await openSessionPanel(page)
-      await page.getByRole('button', { name: 'Clear', exact: true }).waitFor()
-      await expect.poll(() => list.innerText()).toContain('completed')
-      facts.completedPanel = await list.innerText()
+      await expect.poll(() => row.getAttribute('data-activity-status')).toBe('done')
+      await row.getByRole('img', { name: 'completed', exact: true }).waitFor()
+      expect(await row.locator('button[aria-expanded]').count()).toBe(
+        host.ctx.jobs.get(job.id, owner).output.total > 0 ? 1 : 0,
+      )
+      facts.completedPanel = await row.ariaSnapshot()
       await page.screenshot({ path: join(directory, 'completed.png'), fullPage: true })
       const archived = await host.ctx.workspaceController.archiveSession({ sessionId: owner })
       expect(archived.archivedSessionIds).toContain(owner)

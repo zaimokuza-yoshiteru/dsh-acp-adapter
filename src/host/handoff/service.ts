@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto'
+import { hasLocalToolHost, transferHostError } from './execution-host.ts'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import { createUserMessage, HarnessError } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { RemoteError, type Principal } from '@deepseek-ai/dsh-typert-protocol'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { AcpHandoffCommand, AcpHandoffView } from '../../contract/handoff.ts'
-import { sameTransferLocation } from '../../contract/handoff.ts'
+import { deliveryPrompt, sameTransferLocation } from '../../contract/handoff.ts'
 import type { AcpSidecar } from '../../persistence/sidecar.ts'
 import type { HandoffRecord } from '../../persistence/handoff.ts'
 import {
@@ -22,7 +23,7 @@ import {
   handoffSessions,
   transferLocation,
 } from './destination.ts'
-import { deliveryPrompt, handoffInputBudget, handoffReceipt, ownsHandoffMessage, summaryPrompt } from './messages.ts'
+import { handoffInputBudget, handoffReceipt, ownsHandoffMessage, summaryPrompt } from './messages.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
@@ -98,6 +99,7 @@ export class AcpHandoffs extends Service {
                 record.target.provider === modelSelection.provider &&
                 record.target.model === modelSelection.model
           if (!matches) return []
+          if (m.source.part === 'delivery' && !hasLocalToolHost(ctx, agent.session)) throw transferHostError(ctx)
           // Settings may have changed since delivery was queued. Leave the committed transcript intact.
           if (m.source.part === 'delivery' && record.allowHistory && !this.historyEnabled())
             return [{ ...m, content: [{ type: 'text', text: deliveryPrompt({ ...record, allowHistory: false }) }] }]
@@ -472,6 +474,17 @@ export class AcpHandoffs extends Service {
       signal.throwIfAborted()
       authorize(record.sourceSessionId)
       authorize(id)
+      if (
+        !hasLocalToolHost(this.ctx, agent.session) ||
+        !hasLocalToolHost(this.ctx, record.sourceSessionId, origin.data)
+      ) {
+        // Send may beat the editor's debounced save. Keep the exact edits
+        // in the current draft without queuing a message or granting history.
+        this.store.writeHandoff(record)
+        throw new RemoteError('session/agent-busy', transferHostError(this.ctx).message, {
+          reason: 'HANDOFF_EXECUTION_HOST',
+        })
+      }
       if (verifiedWorktree !== record.destinationWorktree)
         return this.store.writeHandoff({ ...record, phase: 'interrupted', allowHistory: false })
       const launchScope = { workspaceId: record.workspaceId, cwd: record.destinationWorktree ?? record.sourceCwd }

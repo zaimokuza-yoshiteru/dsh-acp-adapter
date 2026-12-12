@@ -1,14 +1,10 @@
 import { afterEach, expect, it, vi } from 'vitest'
+import { en, zh, type AcpLocaleKey } from '../../../src/client/ui/locales.ts'
 const hooks = vi.hoisted(() => ({
   active: false,
   index: 0,
   values: [] as unknown[],
   effects: [] as (() => unknown)[],
-}))
-const modalKeyboard = vi.hoisted(() => ({
-  close: vi.fn(),
-  guards: vi.fn(() => false),
-  dispose: vi.fn(),
 }))
 vi.mock('react', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react')>()),
@@ -36,35 +32,18 @@ vi.mock('react', async (importOriginal) => ({
   useMemo: (factory: () => unknown) => factory(),
   useSyncExternalStore: (_sub: unknown, get: () => unknown) => get(),
 }))
-vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
-  Button: 'Button',
-  Modal: 'Modal',
-  StateDot: 'StateDot',
-  closeTopModal: modalKeyboard.close,
-  observeComposition: () => ({ guards: modalKeyboard.guards, dispose: modalKeyboard.dispose }),
-}))
-vi.mock('../../../src/client/ui/AgentSessionMenu.ts', () => ({ AgentSessionMenu: 'AgentSessionMenu' }))
-vi.mock('../../../src/client/ui/TeamMemberModelControl.ts', () => ({
-  TeamMemberModelControl: 'TeamMemberModelControl',
-}))
+vi.mock('@deepseek-ai/dsh-client-ui-primitives/client', () => ({ IconChevronRightOutlineRegular: 'Chevron' }))
 import {
-  AcpTeamManagement,
-  AcpTeamManagementAction,
-  AcpTeamManagementOverlay,
+  AcpDelegationOption,
+  AcpDelegationPane,
   TeamInteractionSetting,
 } from '../../../src/client/ui/AcpTeamManagement.ts'
-import { projectionRevision } from '../../../src/client/ui/team-projection.ts'
-import type { AcpTeamMemberView } from '../../../src/client/data/acp-remote.ts'
 
 afterEach(() => {
   hooks.active = false
   hooks.index = 0
   hooks.values = []
   hooks.effects = []
-  modalKeyboard.close.mockClear()
-  modalKeyboard.guards.mockReset().mockReturnValue(false)
-  modalKeyboard.dispose.mockClear()
-  vi.unstubAllGlobals()
 })
 type Node = { type: string | ((props: unknown) => unknown); props: Record<string, unknown> }
 function isNode(value: unknown): value is Node {
@@ -76,187 +55,6 @@ function flatten(value: unknown): Node[] {
   if (typeof value.type === 'function') return flatten(value.type(value.props))
   return [value, ...flatten(value.props.children), ...flatten(value.props.footer)]
 }
-const member: AcpTeamMemberView = {
-  sessionId: 'member',
-  name: 'worker/reviewer',
-  profileId: 'codex',
-  status: 'inactive',
-  model: null,
-  description: null,
-}
-function render(running: boolean | undefined, granted = true, members = [member]) {
-  const state = {
-    projectionsBySession: {},
-    byId: Object.fromEntries(members.map(({ sessionId }) => [sessionId, { running }])),
-  }
-  const runtimeFacts = JSON.stringify(members.map(({ sessionId }) => [sessionId, running, undefined]))
-  hooks.active = true
-  hooks.index = 0
-  hooks.values = [
-    0,
-    {
-      revision: JSON.stringify([projectionRevision('lead' as never, {}), JSON.stringify([[null, null]])]),
-      runtimeRevision: JSON.stringify([runtimeFacts, ...members.map(({ sessionId }) => [sessionId, undefined])]),
-      members,
-    },
-    false,
-    false,
-  ]
-  const closeManagement = vi.fn()
-  const tree = AcpTeamManagement({
-    sessionId: 'lead',
-    useSessions: (select: (value: unknown) => unknown) => select(state),
-    useSessionAccess: () => granted,
-    status: { subscribe: () => () => {}, getSnapshot: () => new Map() },
-    t: (key: string) => key,
-    remote: {},
-    streamFactory: {},
-    isCurrent: () => true,
-    interruptMember: vi.fn(),
-    loadMembers: async () => members,
-    closeManagement,
-    sessionAccessSource: () => ({ subscribe: () => () => {}, getSnapshot: () => granted }),
-  } as never)
-  hooks.active = false
-  const nodes = flatten(tree)
-  const modals = nodes.filter((node) => node.type === 'Modal')
-  expect(modals).toHaveLength(1)
-  return { nodes, modal: modals[0]!, closeManagement }
-}
-
-it('uses a native Modal and leaves member navigation and descriptions to the native catalog', () => {
-  const { nodes, modal, closeManagement } = render(false)
-  expect(modal.props).toMatchObject({ open: true, title: 'teamManage', closeLabel: 'teamManageClose' })
-  const close = modal.props.onClose as () => void
-  close()
-  expect(closeManagement).toHaveBeenCalledOnce()
-  expect(nodes.some((node) => node.props['data-acp-team-panel'] === '')).toBe(true)
-  expect(
-    nodes.some(
-      (node) =>
-        node.type === 'Button' && Array.isArray(node.props.children) && node.props.children.includes(member.name),
-    ),
-  ).toBe(false)
-  expect(nodes.find((node) => node.type === 'StateDot')?.props.state).toBe('idle')
-  expect(nodes.find((node) => node.type === 'TeamMemberModelControl')?.props.member).toMatchObject({
-    name: 'worker/reviewer',
-  })
-})
-
-it('offers one team-wide interrupt in the dialog footer and keeps batch mode inside each profile', () => {
-  const { nodes, modal } = render(true, true, [member, { ...member, sessionId: 'other', profileId: 'devin' }])
-  const isInterrupt = (node: Node) =>
-    node.type === 'Button' && Array.isArray(node.props.children) && node.props.children.includes('teamInterruptAll')
-  expect(nodes.filter(isInterrupt)).toHaveLength(1)
-  expect(flatten(modal.props.footer).some(isInterrupt)).toBe(true)
-  const groups = nodes.filter((node) => 'data-acp-mode-group' in node.props)
-  expect(groups).toHaveLength(2)
-  for (const group of groups) {
-    expect(flatten(group.props.children).find((node) => node.props.label === 'teamBatchMode')).toBeDefined()
-    expect(flatten(group.props.children).some(isInterrupt)).toBe(false)
-  }
-})
-
-it('requires known runtime state and current target permission before offering interruption', () => {
-  for (const [running, granted, expectedDisabled] of [
-    [true, true, false],
-    [true, false, true],
-    [false, true, true],
-    [undefined, true, true],
-  ] as const) {
-    const { nodes } = render(running, granted)
-    const interrupt = nodes.find(
-      (node) => Array.isArray(node.props.children) && node.props.children.includes('teamInterruptAll'),
-    )!
-    expect(interrupt.props.disabled).toBe(expectedDisabled)
-    expect(nodes.find((node) => node.type === 'StateDot')?.props.state).toBe(running ? 'ongoing' : 'idle')
-    expect(
-      nodes.some(
-        (node) =>
-          Array.isArray(node.props.children) &&
-          node.props.children.includes(
-            running === undefined ? 'teamStatusunknown' : running ? 'teamStatusrunning' : 'teamStatusinactive',
-          ),
-      ),
-    ).toBe(true)
-    expect(nodes.find((node) => node.type === 'TeamMemberModelControl')?.props.sessionReady).toBe(false)
-  }
-})
-
-it('gives the native foreground Modal Escape before the catalog while preserving menus and IME', () => {
-  const ownerDocument = {}
-  vi.stubGlobal('document', ownerDocument)
-  const { modal } = render(false)
-  const releaseComposition = hooks.effects[0]!() as () => void
-  const capture = modal.props.onKeyDownCapture as (event: unknown) => void
-  const event = (overrides = {}) => ({
-    key: 'Escape',
-    defaultPrevented: false,
-    nativeEvent: {},
-    currentTarget: { ownerDocument },
-    preventDefault: vi.fn(),
-    stopPropagation: vi.fn(),
-    ...overrides,
-  })
-  const escape = event()
-  capture(escape)
-  expect(modalKeyboard.close).toHaveBeenCalledExactlyOnceWith(ownerDocument)
-  expect(escape.preventDefault).toHaveBeenCalledOnce()
-  expect(escape.stopPropagation).toHaveBeenCalledOnce()
-  modalKeyboard.close.mockClear()
-
-  for (const skipped of [
-    event({ defaultPrevented: true }), // Native menu document-capture handler already owns it.
-    event({ key: 'Tab' }),
-    event({ ctrlKey: true }),
-    event({ altKey: true }),
-    event({ metaKey: true }),
-    event({ shiftKey: true }),
-  ]) {
-    capture(skipped)
-    expect(skipped.preventDefault).not.toHaveBeenCalled()
-    expect(skipped.stopPropagation).not.toHaveBeenCalled()
-  }
-  // The native observer also guards a late closing key after compositionend,
-  // when KeyboardEvent.isComposing alone would already be false.
-  modalKeyboard.guards.mockReturnValue(true)
-  const composing = event({ nativeEvent: { isComposing: false } })
-  capture(composing)
-  expect(composing.preventDefault).not.toHaveBeenCalled()
-  modalKeyboard.guards.mockReturnValue(false)
-  capture(event({ repeat: true }))
-  expect(modalKeyboard.close).not.toHaveBeenCalled()
-  releaseComposition()
-  expect(modalKeyboard.dispose).toHaveBeenCalledOnce()
-})
-
-it('offers settings for ACP descendants under a native root without a Team enabled projection', async () => {
-  hooks.active = true
-  const openManagement = vi.fn()
-  const loadMembers = vi.fn(async () => [member])
-  const props = {
-    sessionId: 'native-root',
-    useSessions: (select: (value: unknown) => unknown) => select({ projectionsBySession: {} }),
-    loadMembers,
-    status: { subscribe: () => () => {}, getSnapshot: () => new Map() },
-    openManagement,
-    t: (key: string) => key,
-  }
-  const renderAction = () => {
-    hooks.index = 0
-    return AcpTeamManagementAction(props as never)
-  }
-  expect(renderAction()).toBeNull()
-  hooks.effects.shift()!()
-  await vi.waitFor(() => expect(hooks.values[0]).toEqual({ sessionId: 'native-root', visible: true }))
-  const button = flatten(renderAction()).find(
-    (node) => node.type === 'button' && node.props['data-row-part'] === 'body',
-  )!
-  ;(button.props.onClick as () => void)()
-  expect(openManagement).toHaveBeenCalledExactlyOnceWith('native-root')
-  expect(loadMembers).toHaveBeenCalledExactlyOnceWith('native-root')
-})
-
 it('loads the root preference before any members and rechecks its write permission on change', async () => {
   const view = { interaction: null, defaultInteraction: 'members', availableBeforeMembers: true }
   const remote = {
@@ -276,10 +74,10 @@ it('loads the root preference before any members and rechecks its write permissi
         remote,
         isCurrent: () => true,
         useSessionAccess: () => true,
+        useProjection: () => false,
         sessionAccessSource: (_id: string, action: string) => ({
           getSnapshot: () => action === 'dshAcp/teamInteraction' || writable,
         }),
-        refresh: 0,
         t: (key: string) => key,
       } as never),
     ).find((node) => node.type === 'select')
@@ -305,55 +103,130 @@ it('loads the root preference before any members and rechecks its write permissi
 })
 
 it.each([
+  [false, 'Global · Lead only', '沿用全局设置 · 仅 Lead', 'teamBackgroundLeadHint'],
+  [true, 'Global · Background', '沿用全局设置 · 后台运行', 'delegationInputHint'],
+  [undefined, 'Global · Depends on Teams', '沿用全局设置 · 视团队模式而定', 'delegationTeamHint'],
+] as const)(
+  'shows the effective inherited background setting when Agent Teams is %s',
+  (enabled, english, chinese, hint) => {
+    hooks.active = true
+    for (const [dictionary, label] of [
+      [en, english],
+      [zh, chinese],
+    ] as const) {
+      const render = (interaction: 'team' | null) => {
+        hooks.index = 0
+        hooks.values = [{ interaction, defaultInteraction: 'team', availableBeforeMembers: true }]
+        return flatten(
+          TeamInteractionSetting({
+            sessionId: 'lead',
+            useSessionAccess: () => true,
+            useProjection: (key: string, select: (value: unknown) => unknown) => {
+              expect(key).toBe('agentTeam')
+              return select(enabled === undefined ? undefined : { enabled })
+            },
+            t: (key: AcpLocaleKey, params?: { mode: string }) => dictionary[key].replace('{mode}', params?.mode ?? ''),
+          } as never),
+        )
+      }
+      const inherited = render(null)
+      expect(inherited.find((node) => node.type === 'select')?.props.value).toBe('')
+      expect(inherited.find((node) => node.type === 'option' && node.props.value === '')?.props.children).toEqual([
+        label,
+      ])
+      expect(inherited.find((node) => node.type === 'p')?.props.children).toEqual([dictionary[hint]])
+      const explicit = render('team')
+      expect(explicit.find((node) => node.type === 'select')?.props.value).toBe('team')
+      expect(explicit.find((node) => node.type === 'option' && node.props.value === 'team')?.props.children).toEqual([
+        dictionary.teamInputBackground,
+      ])
+      expect(explicit.find((node) => node.type === 'p')?.props.children).toEqual([dictionary.delegationInputHint])
+    }
+  },
+)
+
+it.each([
   ['native-only', undefined, false],
   ['configured root before first member', undefined, true],
+  ['native lead with ACP descendants', undefined, true],
   ['restricted', 'remote-access/denied', false],
   ['catalog unavailable', 'gateway/internal-error', true],
-] as const)('offers team settings only for a relevant root or a recoverable read: %s', async (label, code, visible) => {
+  ['child', undefined, false],
+  ['no read access', undefined, false],
+] as const)('shows delegation options only for eligible roots: %s', async (label, code, visible) => {
   hooks.active = true
-  AcpTeamManagementAction({
-    sessionId: 'lead',
-    useSessions: (select: (value: unknown) => unknown) => select({ projectionsBySession: {} }),
-    status: { subscribe: () => () => {}, getSnapshot: () => new Map() },
-    loadMembers: async () => {
-      if (code !== undefined) throw Object.assign(new Error('read failed'), { code })
-      return []
-    },
-    preferenceAvailable: async () => label === 'configured root before first member',
-    openManagement: vi.fn(),
-    t: (key: string) => key,
-  } as never)
+  const remote = {
+    teamInteraction: vi.fn(async () => ({
+      ok: true,
+      value: { availableBeforeMembers: label === 'configured root before first member' },
+    })),
+  }
+  const loadMembers = vi.fn(async () => {
+    if (code !== undefined) throw Object.assign(new Error('read failed'), { code })
+    return label === 'native lead with ACP descendants' ? [{}] : []
+  })
+  const openPane = vi.fn()
+  const render = () => {
+    hooks.index = 0
+    return AcpDelegationOption({
+      sessionId: 'lead',
+      remote,
+      loadMembers,
+      openPane,
+      useProjection: () => undefined,
+      owns: () => false,
+      useSessionAccess: () => label !== 'no read access',
+      useSession: (select: (value: unknown) => unknown) => select({ subagent: label === 'child' ? {} : null }),
+      useSessions: (select: (value: unknown) => unknown) => select({ byId: {} }),
+      t: (key: string) => key,
+    } as never) as Node | null
+  }
+  expect(render()).toBeNull()
   hooks.effects.shift()!()
-  await vi.waitFor(() => expect(hooks.values[0]).toEqual({ sessionId: 'lead', visible }))
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const option = render()
+  expect(!!option).toBe(visible)
+  if (label === 'configured root before first member' || label === 'child' || label === 'no read access')
+    expect(loadMembers).not.toHaveBeenCalled()
+  if (label === 'child' || label === 'no read access') expect(remote.teamInteraction).not.toHaveBeenCalled()
+  if (option) {
+    expect(option.props['data-model-menu-pane']).toBe('acp-delegation')
+    ;(option.props.onClick as () => void)()
+    expect(openPane).toHaveBeenCalledWith({ key: 'acp-delegation', title: 'teamDelegation' })
+  }
 })
 
-it('does not publish an action after its catalog contribution has unmounted', async () => {
+it('opens the native global settings only on request and closes all controls on lost access', () => {
+  const openModels = vi.fn()
+  const dismiss = vi.fn()
+  const props = { sessionId: 'lead', useSessionAccess: () => true, t: (key: string) => key, openModels, dismiss }
+  const pane = AcpDelegationPane(props as never) as Node
+  expect(openModels).not.toHaveBeenCalled()
+  const button = (pane.props.children as Node[])[0]!
+  ;(button.props.onClick as () => void)()
+  expect(dismiss).toHaveBeenCalledOnce()
+  expect(openModels).toHaveBeenCalledOnce()
+  expect(AcpDelegationPane({ ...props, useSessionAccess: () => false } as never)).toBeNull()
+})
+
+it('dismisses an open DSH pane when its native owner disappears and leaves closed panes alone', () => {
   hooks.active = true
-  let finish!: (members: AcpTeamMemberView[]) => void
-  AcpTeamManagementAction({
-    sessionId: 'lead',
-    useSessions: (select: (value: unknown) => unknown) => select({ projectionsBySession: {} }),
-    status: { subscribe: () => () => {}, getSnapshot: () => new Map() },
-    loadMembers: () =>
-      new Promise((resolve) => {
-        finish = resolve
-      }),
-    openManagement: vi.fn(),
-    t: (key: string) => key,
-  } as never)
-  const cleanup = hooks.effects.shift()!() as () => void
-  cleanup()
-  finish([member])
-  await Promise.resolve()
-  expect(hooks.values[0]).toBeNull()
-})
-
-it('binds the dialog to its requested root independently of the menu contribution', () => {
-  const props = { useManagementRequest: (select: (id: string | null) => unknown) => select('lead') }
-  const node = AcpTeamManagementOverlay(props as never) as Node
-  expect(node.type).toBe(AcpTeamManagement)
-  expect(node.props.sessionId).toBe('lead')
-  expect(
-    AcpTeamManagementOverlay({ useManagementRequest: (select: (id: null) => unknown) => select(null) } as never),
-  ).toBeNull()
+  const owner = new AbortController()
+  const render = (dismiss: () => void) => {
+    AcpDelegationPane({
+      sessionId: 'lead',
+      ownerSignal: owner.signal,
+      useSessionAccess: () => true,
+      t: (key: string) => key,
+      dismiss,
+    } as never)
+    return hooks.effects.shift()!() as () => void
+  }
+  const closed = vi.fn()
+  render(closed)()
+  const open = vi.fn()
+  render(open)
+  owner.abort()
+  expect(open).toHaveBeenCalledOnce()
+  expect(closed).not.toHaveBeenCalled()
 })

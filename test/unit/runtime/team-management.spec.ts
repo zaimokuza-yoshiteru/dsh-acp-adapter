@@ -1,3 +1,4 @@
+import { liveProjectionSnapshot } from '../../support/projections.ts'
 import { describe, expect, it, vi } from 'vitest'
 import { SessionQueryError } from '@deepseek-ai/dsh-session-query'
 import type { Context } from '@deepseek-ai/cordis'
@@ -60,9 +61,11 @@ function fixture(rootProvider = 'acp-devin') {
     sessionController: { resolveAgent },
     sessionQuery: { observeSession },
     sessionProjections: {
-      snapshot: () => ({
-        values: { subagent: { seq: 0, mode: 'continuable' }, acpExecution: { externalSubagent: false } },
-      }),
+      getProjections: () =>
+        liveProjectionSnapshot({
+          subagent: { seq: 0, mode: 'continuable' },
+          acpExecution: { externalSubagent: false },
+        }),
     },
   }
   const ctx = { get: (key: string) => services[key] } as unknown as Context

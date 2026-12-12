@@ -1,8 +1,34 @@
 # 更新记录 / Changelog
 
-安装命令、发布日期及安装包校验值见 [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases)。
+此处也记录候选版本的改动。已发布的安装命令、日期及安装包校验值见 [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases)。
 
-Find installation commands, release dates, and package checksums on [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases).
+This log also covers release candidates. Check [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) for published installation commands, dates and package checksums.
+
+## 0.3.0-alpha.1.1
+
+### 中文
+
+- 本版适用于 DSH `0.3.0-alpha.1`。使用 DSH `0.2.3-alpha.4` 时请保留插件 `0.2.3-alpha.4.5`。仅保留旧 SSH 环境的会话会按本机执行。如需远程运行，请新建会话并选择主机和目录。
+- 在主会话的 **选择模型 → 子智能体** 设置人工介入方式，在 **插件 → 子智能体** 设置全局默认模型。成员和任务沿用会话面板，支持并排查看。
+- 跨工作区引用会提示接收方和分享范围。远程或仅有旧 SSH 记录的会话暂停自动交接，可手动复制编辑后的草稿。
+- 文件摘要优先采用 DSH 原生记录，补充显示 DSH 工具已确认的写入和编辑。程序调用保留子调用顺序和文件名，大文件按需加载详情。
+- Codex 读文件时若只报告标题和一个匹配的文件位置，活动记录会显示文件名。文件名仅作提示。
+- Antigravity CLI 明确返回地区限制时，额度面板会显示原因。
+- Web 和桌面端都可从 **设置 → 通用设置 → 数据管理** 导入 DeepSeek 会话。继续原对话时选择原生模型，使用 ACP 时可另开独立会话，保留导入的聊天和草稿。
+- 对于部分升级后被误标为空白的旧 ACP 会话，插件核实记录后刷新会话列表缓存。修复仅覆盖当前格式的 JSONL 会话，保留历史记录，不重发消息。
+- 启动时检查旧 ACP 模式会保留 DSH 原生 SQLite 会话的冷归档状态。导入旧聊天后若缺少模式信息，可在插件详情的 **旧版会话** 中重新启用。
+
+### English
+
+- This version requires DSH `0.3.0-alpha.1`. Keep adapter `0.2.3-alpha.4.5` on DSH `0.2.3-alpha.4`. Sessions with only a legacy SSH environment run locally. For remote work, start a new session and select the host and directory.
+- Set human input preferences in the lead’s **Select model → Subagents** menu. Set the default model in **Plugins → Subagent**. Open members from the session panel or alongside the lead.
+- The composer identifies the recipient and scope of cross-workspace references. For remote or legacy SSH sessions, copy the edited handoff for manual delivery.
+- Native file summaries take priority. The adapter can list confirmed writes and edits by DSH tools. Program calls preserve file names and subcall order. Large file details load on demand.
+- When Codex reports a read with only a title and one matching file location, the activity shows the file name as a label.
+- The quota panel identifies location restrictions reported by the Antigravity CLI.
+- Import DeepSeek chats under **Settings → General → Data management** on Web and Desktop. Choose a native model to continue the conversation or start an independent ACP session to keep the imported chat and its draft intact.
+- The adapter can restore some older ACP chats hidden by a stale blank entry in the session list. It verifies current-format JSONL records and refreshes the list cache without rewriting history or resending messages.
+- The startup check for legacy ACP mode leaves native DSH SQLite sessions in cold storage. If imported chats lack mode information, enable the mode under **Legacy sessions** in plugin details.
 
 ## 0.2.3-alpha.4.5
 

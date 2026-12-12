@@ -1,3 +1,4 @@
+import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -25,6 +26,7 @@ async function fixture() {
   const home = mkdtempSync(join(tmpdir(), 'acp-registry-startup-'))
   homes.push(home)
   ctx.provide('dshHomePath', (...parts: string[]) => join(home, ...parts))
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   vi.spyOn(ctx.logger, 'error').mockImplementation(() => undefined)
   const sidecar = vi.spyOn(Sidecar, 'installAcpSidecar')

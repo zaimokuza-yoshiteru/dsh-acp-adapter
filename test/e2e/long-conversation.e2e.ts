@@ -794,26 +794,22 @@ describe('long conversation native renderer comparison', () => {
         }
         if (spec.kind === 'run-code') expect(presentedTools).toEqual(['run_code'])
         else expect(presentedTools).not.toContain('run_code')
-        const turnToggle = page.locator(`[data-turn-process="${index}"]`)
-        if ((await turnToggle.count()) > 0 && (await turnToggle.getAttribute('aria-expanded')) === 'false') {
-          await turnToggle.click()
-          await expect.poll(() => turnToggle.getAttribute('aria-expanded')).toBe('true')
-        }
-        const row = page.locator(`[data-chat-call-id$="${callId}"]`)
-        if ((await row.count()) === 0) {
-          const ids = await page
-            .locator('[data-chat-call-id]')
-            .evaluateAll((elements) => elements.map((element) => (element as HTMLElement).dataset.chatCallId))
-          throw new Error(
-            `${provider} did not render a row keyed to tool id ${callId} at turn ${index}; rendered ids: ${JSON.stringify(ids)}`,
-          )
-        }
+        const row = conversation.locator(`[data-chat-call-id$="${callId}"]`)
+        const turnToggle = conversation.locator(`[data-turn-process="${index}"]`)
         const process = row.locator('xpath=ancestor::*[@data-step-process][1]')
         const processToggle = process.locator(':scope > div > button').first()
-        if ((await processToggle.count()) > 0 && (await processToggle.getAttribute('aria-expanded')) === 'false') {
-          await processToggle.click()
-          await expect.poll(() => processToggle.getAttribute('aria-expanded')).toBe('true')
+        const revealTool = async () => {
+          // After reload the reply can precede its activity window. Only inspect
+          // the optional disclosures once this exact call has been mounted.
+          await row.waitFor({ state: 'attached' })
+          for (const toggle of [turnToggle, processToggle]) {
+            if ((await toggle.count()) === 0 || (await toggle.getAttribute('aria-expanded')) !== 'false') continue
+            await toggle.click()
+            await expect.poll(() => toggle.getAttribute('aria-expanded')).toBe('true')
+          }
+          await row.waitFor({ state: 'visible' })
         }
+        await revealTool()
         const visible = await row.isVisible()
         toolKinds[spec.kind] = {
           visible,
@@ -828,6 +824,15 @@ describe('long conversation native renderer comparison', () => {
           expect(readFileSync(join(workspace, LONG_FLOW_FILE), 'utf8')).toContain('LONG_FLOW_SEED')
         if (spec.kind === 'edit')
           expect(readFileSync(join(workspace, LONG_FLOW_FILE), 'utf8')).toContain('LONG_FLOW_007_EDITED')
+        if (provider === acpProvider && (spec.kind === 'edit' || spec.kind === 'run-code')) {
+          const changes = allEvents
+            .slice(turnEventOffset)
+            .filter((event) => String(event.type) === 'plugin:dsh-acp-adapter/tool-files')
+          expect(changes.map((event) => event.data)).toEqual([{ turn: index, files: [LONG_FLOW_FILE] }])
+          expect(changes[0]?.ignorable).toBe(true)
+          expect(callEvents).toHaveLength(0)
+          expect(resultEvents).toHaveLength(0)
+        }
         if (spec.kind === 'run-code') {
           const bytes = readFileSync(join(workspace, LONG_FLOW_FILE), 'utf8')
           expect(bytes).toContain('LONG_FLOW_008_PTC_EDITED')
@@ -835,10 +840,7 @@ describe('long conversation native renderer comparison', () => {
           expect(children.map((event) => event.data.name)).toEqual(['read', 'edit'])
           expect(new Set(children.map((event) => event.data.rootCallId)).size).toBe(1)
           verifyProgramRow = async (tag) => {
-            if ((await turnToggle.count()) && (await turnToggle.getAttribute('aria-expanded')) === 'false')
-              await turnToggle.click()
-            if ((await processToggle.count()) && (await processToggle.getAttribute('aria-expanded')) === 'false')
-              await processToggle.click()
+            await revealTool()
             const header = row.locator('[data-program-call] [data-disclosure-row]').first()
             await expect.poll(() => header.textContent()).toContain('×2')
             const expand = (await header.getAttribute('aria-expanded')) === 'false'
@@ -848,6 +850,20 @@ describe('long conversation native renderer comparison', () => {
                 .locator('[data-subcalls] [data-chat-call-id]')
                 .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-chat-call-id')))
             await expect.poll(ids).toEqual(children.map((event) => event.data.subCallId))
+            const labels = () => row.locator('[data-subcalls] [data-chat-call-id]').allTextContents()
+            await expect.poll(labels).toEqual(children.map(() => expect.stringContaining(LONG_FLOW_FILE)))
+            const summaries = page.locator('[data-acp-tool-files]')
+            if (provider === acpProvider) {
+              await expect
+                .poll(() =>
+                  summaries.evaluateAll((nodes) =>
+                    nodes.map((node) => [node.getAttribute('data-acp-tool-files'), node.textContent]),
+                  ),
+                )
+                .toEqual(['7', '8'].map((turn) => [turn, expect.stringContaining(LONG_FLOW_FILE)]))
+            } else {
+              expect(await summaries.count()).toBe(0)
+            }
             await row.scrollIntoViewIfNeeded()
             await capture(tag)
             if (expand) await header.click()
@@ -914,7 +930,7 @@ describe('long conversation native renderer comparison', () => {
       !sessionEvents.some((event) => String(event.type) === 'workspace/changes')
     )
       limitations.push(
-        'Real read/edit executions are checked against workspace bytes; workspace-change history is unavailable through the current official Host recorder interface.',
+        'Real edits are checked against workspace bytes. The turn-local ACP file list is not a native workspace/changes diff or a Git net change.',
       )
     const artifacts: RunEvidence = {
       provider,
@@ -944,15 +960,18 @@ describe('long conversation native renderer comparison', () => {
       return artifacts
     }
     reportPhase(turnCount, 'history-pagination')
-    await page.getByRole('button', { name: 'Load earlier', exact: true }).waitFor()
-    let previous = await page.locator('[data-chat-flow-kind="user"]').count()
+    const users = conversation.locator('[data-chat-flow-kind="user"]')
+    const earlier = conversation
+      .locator('[data-chat-history="idle"]')
+      .getByRole('button', { name: 'Load earlier', exact: true })
+    let previous = await users.count()
     let pages = 0
     while (previous < turnCount && pages++ < 12) {
-      await page.getByRole('button', { name: 'Load earlier', exact: true }).click()
-      await expect
-        .poll(() => page.locator('[data-chat-flow-kind="user"]').count(), { timeout: 20_000 })
-        .toBeGreaterThan(previous)
-      previous = await page.locator('[data-chat-flow-kind="user"]').count()
+      // A prepend can move the button between pointer down and up. Activate
+      // the idle control by keyboard and require a fresh page on every press.
+      await earlier.press('Enter', { timeout: 20_000 })
+      await expect.poll(() => users.count(), { timeout: 20_000 }).toBeGreaterThan(previous)
+      previous = await users.count()
     }
     expect(previous).toBe(turnCount)
     await verifyProgramRow('ptc-reloaded')

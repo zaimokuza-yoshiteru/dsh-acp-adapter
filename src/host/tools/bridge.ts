@@ -14,7 +14,7 @@ import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline'
 import type { ApprovalReviewIntents } from '../subagent/approval-intent.ts'
 import type { ReadStepToolAdmission } from './step-tool-admissions.ts'
 import { currentTool } from './current-tool.ts'
-import type { ReadNativeFileTools } from './native-file-routing.ts'
+import { hasDynamicToolHost, type ReadNativeFileTools } from './native-file-routing.ts'
 import { nativeFileToolNames } from '../../contract/delegation.ts'
 import { ToolDirectoryOwner } from './tool-directory-owner.ts'
 import type { ToolSchema } from '@deepseek-ai/dsh-llm'
@@ -28,6 +28,9 @@ import { withDshTeamPermissionPresentation } from '../../domain/policy/permissio
 import { isAntigravityInteractionCall, antigravityPresentationTool } from '../../agents/antigravity.ts'
 import { codeBuddyDeferredInput } from '../../agents/codebuddy.ts'
 import { codexConflictsWithTool } from '../../agents/codex.ts'
+import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
+import { toolFilesRecord } from '../../contract/tool-files.ts'
+import { confirmedToolFiles } from './tool-files.ts'
 import { hostProgramCalls, ProgramCallReceipts } from './program-call-receipts.ts'
 import { toolContent } from './tool-content.ts'
 import { generatedContextBlock } from '../../runtime/text-block-boundary.ts'
@@ -386,25 +389,31 @@ export async function createDshToolBridge(
   const collectLiveDiagnostic = <T>(factory: () => T): T | undefined => trace?.collect(factory)
   const emitLiveDiagnostic = (event: Parameters<LiveDiagnosticTrace['emit']>[0]) => trace?.emit(event)
   const agents = ctx.get('agents', false)
-  const bridge = bridgeDefinitions(ctx, sessionId, schemas, readAdmission, readNativeFileTools)
+  const bridge = bridgeDefinitions(
+    ctx,
+    sessionId,
+    schemas,
+    readAdmission,
+    readNativeFileTools,
+    readOpenCodeProjectTools,
+  )
   if (bridge === undefined || agents === undefined) return undefined
   const { tools, agent, teamContext, definitions, visible } = bridge
   const hasTeams = teamContext !== undefined
   const lifetime = new AbortController()
   // OpenCode grants the MCP action by name before DSH resolves the target for each call.
-  const localProjectTools = readOpenCodeProjectTools?.().filter((name) => {
+  const localProjectTools = bridge.readProjectTools().filter((name) => {
     const tool = definitions.get(name)
-    return tool && tool.environment !== 'explicit' && !(tool.environment === 'bound' && tool.resolveEnvironment)
+    return tool && !hasDynamicToolHost(tool)
   })
-  const projectGrants = uniqueOpenCodeProjectTools(localProjectTools ?? [], definitions)
+  const projectGrants = uniqueOpenCodeProjectTools(localProjectTools, definitions)
   const directory = new ToolDirectoryOwner({
     agent,
     tools,
     definitions,
     lifetime: lifetime.signal,
     ...(projectGrants.size > 0 && {
-      isProjectGrantWithdrawn: (name: string) =>
-        projectGrants.has(name) && !readOpenCodeProjectTools?.().includes(name),
+      isProjectGrantWithdrawn: (name: string) => projectGrants.has(name) && !bridge.readProjectTools().includes(name),
     }),
     ...(readNativeFileTools && {
       isRoutedToAgent: (definition: ToolDefinition) => {
@@ -1110,6 +1119,27 @@ export async function createDshToolBridge(
           // ACP display row own these children if the peer echoes the receipt.
           const programEvents =
             programStart === undefined ? undefined : await agent.session.readEvents(programStart).catch(() => undefined)
+          if (
+            callAdmission &&
+            directory.prompt === executedPrompt &&
+            sameAdmission() &&
+            (programEvents || ['write', 'edit', 'apply_patch'].includes(definition.name)) &&
+            !bodySignal.aborted &&
+            directory.isDefinitionLive(definition) &&
+            !hasDynamicToolHost(definition) &&
+            agent.session.header.origin !== 'subagent' &&
+            !agent.session.header.delegationDepth
+          ) {
+            try {
+              const workspace = ctx.get('workingDirectory', false)?.get(agent.session)
+              const files =
+                workspace &&
+                confirmedToolFiles(callAdmission.turn, workspace, definition.name, result, hostCallId, programEvents)
+              if (files) appendPluginRecord(agent.session, toolFilesRecord, files)
+            } catch {
+              // A display failure must never invite a retry of a committed write.
+            }
+          }
           const programMeta =
             programEvents && directory.prompt === executedPrompt && sameAdmission()
               ? programCallReceipts.issue(hostCallId, programEvents)
@@ -1559,6 +1589,12 @@ export async function createDshToolBridge(
     cancelWithdrawnToolCalls()
   }
   listeners.push(ctx.on('tools/change', refreshDirectory))
+  if (projectGrants.size > 0)
+    listeners.push(
+      ctx.on('session/event', (session, event) => {
+        if (session === agent.session && event.type === 'workspace-root/change') refreshDirectory()
+      }),
+    )
   if (readNativeFileTools !== undefined || projectGrants.size > 0)
     listeners.push(ctx.on('loader/volatile-update', refreshDirectory))
   listeners.push(

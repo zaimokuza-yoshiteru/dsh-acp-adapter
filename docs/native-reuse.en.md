@@ -2,7 +2,7 @@
 
 [简体中文](native-reuse.md)
 
-This branch targets DSH `0.2.3-alpha.4`. Use the published packages pinned in `package.json` for compatibility and the upstream source scaffold for native UI and integration tests. DSH admits input, manages conversations, executes host tools and presents results. Each external Agent owns its model, private context and tools. The adapter associates each input, permission and result with its executor.
+This branch targets DSH `0.3.0-alpha.1`. Use the published packages pinned in `package.json` for compatibility and the upstream source scaffold for native UI and integration tests. DSH admits input, manages conversations, executes host tools and presents results. Each external Agent owns its model, private context and tools. The adapter associates each input, permission and result with its executor.
 
 ## Sessions and input
 
@@ -17,14 +17,24 @@ This branch targets DSH `0.2.3-alpha.4`. Use the published packages pinned in `p
 
 The latest completed turn uses the Agent’s native fork. For an earlier reply, the plugin checks the parent binding and the position saved with that reply. An Agent can identify the position with a fork cursor. For Codex ACP peers that provide message positions and replay history, the plugin compares the parent history through that message with the entire child replay before sending the first child prompt. The plugin reports missing positions, revoked cursors and unverifiable replays.
 
-DSH session projections are rebuildable. The plugin’s SQLite database stores ACP bindings, dispatch, audit and settlement. If a prompt was never dispatched, retry using its binding. An operation dispatched with an unknown outcome retains its recovery guard. A move while input is queued may surface a host directory error. After admission and before ACP dispatch, the adapter can report `ACP_SESSION_CWD_UNAVAILABLE`. Restore the working directory before handling the retained message.
+DSH provides session history through `sessionData`. Live projections use the current event log. The legacy preset check trusts cached values only when they cover the full log or the adapter can verify that the preset is locked and the cache covers the selection. A child can inherit a parent’s lock before choosing its own preset.
+
+With native DSH SQLite session storage, the startup check keeps cold archives closed. If the cache is incomplete, the adapter uses the session header, existing cache entries and ACP bindings to decide whether to offer the legacy mode. These hints do not change the session’s selected mode.
+
+Some older ACP conversations were hidden because a cached list entry still marked them as blank before their first turn. Repair covers only inactive, unarchived, bound sessions in the current JSONL format. The adapter checks for a turn, user input and relevant ACP records. It refreshes the stale list cache only after rechecking that the file and cache are unchanged. This leaves history intact, sends no prompts and skips SQLite and custom storage.
+
+The plugin’s SQLite database stores ACP bindings, dispatch, audit and settlement. If a prompt was never dispatched, retry using its binding. An operation dispatched with an unknown outcome retains its recovery guard. A move while input is queued may surface a host directory error. After admission and before ACP dispatch, the adapter can report `ACP_SESSION_CWD_UNAVAILABLE`. Restore the working directory before handling the retained message.
 
 Within a Host, the `acpHostContinuity` root service preserves in-flight work and pending local settlement across plugin reloads. A confirmed remote tool completion only needs its local result persisted. Shutdown drains admitted tools, fork registration, projection and writes. In-memory queues belong to individual Host processes. [Storage formats and downgrade restoration](storage-maintenance.md#english)
+
+Drop a session on the composer to insert a reference or on the sidebar to open it. On submission DSH resolves a snapshot. The adapter checks read access for non-owners and verifies that each share of the destination includes the sources. If access cannot be verified, remove the reference or adjust sharing before sending. This check does not retract existing history.
+
+For references from another or unknown workspace, the composer identifies the recipient and what may be shared. Automatic task delivery and handoffs require confirmed local execution at both endpoints. With remote hosts or legacy SSH records you can copy the edited handoff and instructions, check the destination and send them manually. Copying grants no history access.
 
 ## Tools and approvals
 
 - DSH tools exposed over MCP use the current `ToolStep` and host `tools.execute`. Execution rechecks the registered definition, visible directory, arguments and sandbox. PTC exposes only `run_code` directly and checks its bindings through DSH. Removing a tool or replacing it under the same name revokes approvals for the old definition while other tools remain available.
-- The Agent’s own file, terminal and model operations use its permissions. With an SSH target, supported DSH tools run on the selected machine. Agent processes, login and private tools stay in their configured environment. Projects that require DSH auditing for all file operations must configure tool exposure and the Agent’s own restrictions.
+- The Agent’s own file, terminal and model operations use its permissions. DSH 0.3 treats legacy SSH environment records as local. To use SSH-capable DSH tools remotely, choose a host and directory when creating a new session. Agent processes, login and private tools stay in their configured environment. Projects that require DSH auditing for all file operations must configure tool exposure and the Agent’s own restrictions.
 - A simple one-time request can use native approval. Rich choices and verified Codex approval forms retain the options supplied by the Agent. The parent can present a managed child’s original request. The executing child owns the reply, execution and audit. Live ownership and access are checked before presentation and again before accepting an answer. Cancellation, disconnect and instance replacement invalidate late replies. [Session permissions](permission-policy.en.md) · [Policy plugin API](policy-plugins.en.md)
 - Team names, member paths and UI selection identify display and navigation targets. Access to members also requires the native session tree, caller permission, target binding and live instance. The Teams switch controls task features for the current chat. Independent forks and read-only projections of vendor-internal subtasks are outside the managed tree. An interrupt receipt confirms that the request was accepted.
 - ACP file writes preserve bytes, reject final symlinks and check hashes and creation conflicts before publishing a staged file. Host `writeText` resolves paths and checks versions at different stages. A bound worktree change must check fork support before Git operations, settle in-flight activity and register the new directory binding.
@@ -32,9 +42,18 @@ Within a Host, the `acpHostContinuity` root service preserves in-flight work and
 
 ## Presentation, audit and history
 
+DSH 0.3 shows members, shared tasks and background jobs in the Session panel. The lead’s **Select model → Subagents** menu offers session-specific human input settings. Accessible members can open in the sidebar. The group interrupt action appears only while members are running. Disabling the native subagent UI removes these controls. Existing pending requests remain visible in the lead chat.
+
+- The model link opens the DSH plugin list. Select **Subagent** there. New members use the global default when no model is specified. Delegation tools with their own model keep that setting. Enable **Allow agents to choose models for Subagents** to let the Agent select an authorized model for an individual delegation.
+- Open a member’s Agent menu to adjust its mode. Create a new member if an established ACP member cannot change models. To cancel a pending model change from an earlier release, restore the original model under **Select model → Subagents**.
+
+Web and Desktop include DeepSeek chat import. An imported chat has no original ACP binding. A native model can continue the conversation. Choosing an independent ACP session leaves the draft in the imported chat.
+
 Native DSH components display replies, questions, diffs, plans, jobs and terminals. The adapter associates ACP notifications with their originating session and stores plans by ID. An ordinary chat can complete a plan-only turn when the connection identifies Codex and the session can persist plans. The command directory shows slash commands advertised by the current connection.
 
-An individual tool diff describes that call. A turn-wide changed-file summary requires a Session `tool/result` record. Private Agent file changes and `tools.execute` hooks alone cannot supply that record. ACP `usage_update` reports context occupancy. Counts with unknown cumulative, per-turn or cache semantics cannot supply exact DSH billing.
+A tool diff covers a single call. With Coding Tools enabled, the turn shows the native DSH summary (`workspace/changes`) when available. Otherwise, the adapter can list up to 32 workspace files confirmed as written or edited by DSH tools that turn. Changes by the Agent’s own tools and some files created through PTC may be missing. Check version control for the final diff.
+
+Each program call can show up to 64 subcalls recorded by DSH. Large entries can shorten the list. ACP `usage_update` reports context occupancy. Counts with unknown cumulative, per-turn or cache semantics cannot supply exact DSH billing.
 
 Incremental terminal output uses native jobs. A cancellation receipt, elapsed time or disappearing task proves no terminal outcome by itself. This alpha retains Qwen-specific questions, background and scheduled notifications. An already started turn settles only on a matching, supported final indication. Scheduled output with no whole-turn terminal indication retains an unknown outcome.
 
@@ -42,4 +61,4 @@ Diagnostics are off by default. A collector belongs to one Host or one standalon
 
 ## Agent differences and the legacy preset
 
-Generic Agents share connection, session, permission and recovery paths. Agent-specific options, notifications and identity matching live in `src/agents/`. The legacy `acp-adapter` preset is registered when defaults, saved history or migration state require it. After importing an old chat, users can also enable it in plugin details. Before explicitly disabling it, replace any DSH default that still refers to it. [Agent compatibility and contributions](agent-compatibility.en.md) · [Validation scenarios](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/test/e2e/README.md) · [Release and rollback (Chinese)](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/docs/releasing.md)
+Generic Agents share connection, session, permission and recovery paths. Agent-specific options, notifications and identity matching live in `src/agents/`. The legacy `acp-adapter` preset is registered when defaults, saved history or migration state require it. If an imported chat lacks this information, open **Legacy sessions → Legacy ACP mode** in plugin details and choose **Enabled**. Before explicitly disabling it, replace any DSH default that still refers to it. [Agent compatibility and contributions](agent-compatibility.en.md) · [Validation scenarios](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/test/e2e/README.md) · [Release and rollback (Chinese)](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/docs/releasing.md)

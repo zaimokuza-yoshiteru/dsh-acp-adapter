@@ -17,7 +17,7 @@ After Stop, a peer identifying itself as `codebuddy-code` reloads the original s
 
 Session controls, Teams and model discovery share the [model, reasoning and mode classifiers](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/src/contract/config-options.ts). Normalize for classification and send the Agent’s original option ID on the wire.
 
-The model menu follows the Agent’s catalog. Manually hiding individual models, as proposed in [#80](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues/80), is out of scope.
+The model menu displays the Agent’s catalog. You cannot hide individual models.
 
 For other examples in `src/agents/`, see Devin and Codex for probe parameters, Claude for notifications, and Antigravity for executable overrides.
 
@@ -52,7 +52,7 @@ The official Registry snapshot is retained unchanged; catalog composition filter
 
 ## Devin tool bridge and tested version
 
-CI checks the session tool bridge with Devin CLI `3000.14.30821`. At runtime, the adapter uses the CLI’s advertised transport capabilities to supply the bridge through standard ACP session `mcpServers`. The CLI version helps identify the build when reporting an issue. Before opening a session, the client also checks the negotiated ACP protocol version. It currently implements ACP v1. HTTP loopback routing preserves existing proxy exclusions and adds only `127.0.0.1`.
+CI checks the session tool bridge with a [pinned Devin CLI release](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/scripts/devin-ci-release.ts). At runtime, the adapter uses the CLI’s advertised transport capabilities to supply the bridge through standard ACP session `mcpServers`. The CLI version helps identify the build when reporting an issue. Before opening a session, the client also checks the negotiated ACP protocol version. It currently implements ACP v1. HTTP loopback routing preserves existing proxy exclusions and adds only `127.0.0.1`.
 
 Existing user MCP configuration and launchers are not automatically deleted. Each new session supplies its own bridge; generic stdio transport remains available for Agents without HTTP support. Devin requests use manual approval by default. The supported local CLI can use [AI approval](permission-policy.en.md#ai-approval) in plugin details.
 
