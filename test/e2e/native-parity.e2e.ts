@@ -3053,16 +3053,31 @@ describe.each(profiles)('native product parity: %s protocol fixture', (profile) 
       await settled
       await page.getByText('E2E_NATIVE_DONE', { exact: true }).waitFor()
       await closeSessionPanel(page)
-      const [panel, preference] = await Promise.all([
-        openSessionPanel(page),
+      const panel = await openSessionPanel(page)
+      expect(await panel.locator('[data-acp-team-management]').count()).toBe(0)
+      await closeSessionPanel(page)
+
+      // The model menu owns delegation. For a native lead it must read both
+      // policy and existing members before deciding whether to offer the pane.
+      const [preference, members] = await Promise.all([
         page.waitForResponse((reply) => new URL(reply.url()).pathname === '/api/dshAcp/teamInteraction'),
+        page.waitForResponse((reply) => new URL(reply.url()).pathname === '/api/dshAcp/teamMembers'),
+        page
+          .getByRole('button', { name: /^Select model/ })
+          .first()
+          .click(),
       ])
       expect(preference.ok()).toBe(true)
       expect(await preference.json()).toMatchObject({
         result: { ok: true, value: { availableBeforeMembers: false } },
       })
-      expect(await panel.locator('[data-acp-team-management]').count()).toBe(0)
-      await closeSessionPanel(page)
+      expect(members.ok()).toBe(true)
+      expect(await members.json()).toMatchObject({ result: { ok: true, value: [] } })
+      const menu = page.locator('[data-model-menu]')
+      await menu.waitFor({ state: 'visible' })
+      expect(await menu.locator('[data-model-menu-pane="acp-delegation"]').count()).toBe(0)
+      await page.keyboard.press('Escape')
+      await menu.waitFor({ state: 'hidden' })
       expect(await page.locator('[data-acp-agent-menu-trigger]').count()).toBe(0)
       expect(observed).toContain('native-control')
       expect(calls).toEqual(['pre', 'post'])
