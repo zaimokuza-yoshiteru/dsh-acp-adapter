@@ -36,12 +36,11 @@ export async function closeMemberSettings(page: Page): Promise<void> {
   await root.waitFor({ state: 'hidden' })
 }
 
-// Wait for the member read itself, even when there are no actions for an idle team.
+// An idle team can have no actions. Match a completed read and the absence of
+// its retry button together, so a retry cannot expose the previous error.
 export async function waitForMemberActions(pane: Locator): Promise<void> {
-  const actions = pane.locator(':scope > [aria-busy="false"]')
-  await actions.waitFor({ state: 'attached' })
-  const retry = actions.getByRole('button', { name: /Cannot read member state|无法读取成员状态/ })
-  if (await retry.isVisible()) throw new Error(await retry.innerText())
+  const retry = pane.page().getByRole('button', { name: /Cannot read member state|无法读取成员状态/ })
+  await pane.locator(':scope > [aria-busy="false"]').filter({ hasNot: retry }).waitFor({ state: 'attached' })
 }
 
 /** DSH owns both navigation targets. Identify the row by session, even for repeated labels. */

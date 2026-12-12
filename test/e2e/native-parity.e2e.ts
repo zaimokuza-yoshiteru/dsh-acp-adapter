@@ -3007,9 +3007,11 @@ describe.each(profiles)('native product parity: %s protocol fixture', (profile) 
     // ACP publishes a local one-shot transcript. It can open from the native
     // panel even though it cannot accept input or resume the external Agent.
     const record = activityRow(await openSessionPanel(page), 'subagents', child.header.id)
-    await record.locator('[data-activity-action="goto"]').waitFor()
+    // The RC puts the sidebar action in place of the old arrow. The row body
+    // still opens the read-only transcript in the main conversation.
+    await record.locator('[data-subagent-open-aside]').waitFor()
     expect(await record.locator('[data-stop-state]').count()).toBe(0)
-    await record.getByRole('button').click()
+    await record.locator(':scope > button').click()
     const transcript = page.locator(`[data-conversation-session="${child.header.id}"]:visible`)
     await transcript.getByText('External Agent record', { exact: true }).waitFor()
     await transcript.getByText('E2E_CHILD_RESULT', { exact: profile === 'claude' }).waitFor()
