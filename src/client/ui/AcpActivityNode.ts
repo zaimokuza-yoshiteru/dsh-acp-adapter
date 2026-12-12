@@ -2,7 +2,7 @@ import { isIdentifiedPlanActivity } from '../../contract/identified-plan.ts'
 import type { PropsRenderFactories } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { PartialArguments } from '@deepseek-ai/dsh-util-values'
 import { windowsPathForComparison } from '../../contract/windows-path.ts'
-import { isAbsoluteWorkspacePath } from '@deepseek-ai/dsh-util-workspace-path'
+import { isAbsoluteWorkspacePath, pathPartsOf } from '@deepseek-ai/dsh-util-workspace-path'
 import { maxProgramCalls } from '../../contract/program-calls.ts'
 import { isToolFileLabel } from '../../contract/tool-files.ts'
 import { activityDiffsOf } from '../../contract/activity-diffs.ts'
@@ -1002,6 +1002,26 @@ export function nativeActivityToolBlock(
     input = { ...(record(input) ? input : {}), file_path: file }
     // Numbered output does not report the file total, even when it starts at 1.
     // Keep that output in the native IO body instead of fabricating Read metadata.
+  } else if (
+    detail.toolKind === 'read' &&
+    detail.toolName === 'exec_command' &&
+    raw === undefined &&
+    detail.toolSource === undefined &&
+    detail.hostProgramCalls === undefined &&
+    Array.isArray(detail.locations) &&
+    detail.locations.length === 1
+  ) {
+    // Codex can report a read with a title and one location but no arguments.
+    // A location is a display hint, never an openable file argument.
+    const location = detail.locations[0]
+    const path = record(location) ? location.path : undefined
+    if (typeof path === 'string' && isAbsoluteWorkspacePath(path) && !/[/\\]$|\[(redacted|truncated)\]/u.test(path)) {
+      const { name: fileName } = pathPartsOf(path)
+      if (isToolFileLabel(fileName) && row.presentation.includes(fileName)) {
+        name = 'read'
+        input = { description: fileName }
+      }
+    }
   }
   const target = record(input) ? (input.file_path ?? input.path) : undefined
   const path =
