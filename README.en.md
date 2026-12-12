@@ -10,31 +10,29 @@ Check your DSH version in **About**. Paste the matching package name into **Plug
 
 | DSH version                                                                                      | Published plugin                             | Release notes                                                                                 |
 | ------------------------------------------------------------------------------------------------ | -------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| [0.2.3-alpha.4](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.4) | `@zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.5` | [Alpha](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.3-alpha.4.5) |
+| [0.3.0-alpha.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-alpha.1) | `@zaimokuza/dsh-acp-adapter@0.3.0-alpha.1.1` | [Alpha](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.3.0-alpha.1.1) |
 | [0.2.2-rc.5](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.2-rc.5)       | `@zaimokuza/dsh-acp-adapter@0.2.2-rc.5.7`    | [RC](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.5.7)       |
 
-### Try DSH 0.3
-
-[DSH 0.3.0-alpha.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-alpha.1) requires `@zaimokuza/dsh-acp-adapter@0.3.0-alpha.1.1`. Before publication, use the commands below to install the local candidate `.tgz`. Once published, paste this full package name into **Add plugin**.
+### Upgrade to DSH 0.3
 
 Quit DSH before upgrading. Back up and keep the original profile and data directory. The new host skips incompatible older plugins. Install the matching package, restart DSH and open your conversation. **DSH treats sessions with only a legacy SSH environment as local.** For remote work, start a new session and select the host and directory. The selection applies to supported DSH tools. The Agent process, login and private tools keep their configured location. [Host migration guide](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-alpha.1/docs/upgrade-guide/v0.2.3-alpha.4/exec-host-rename/guide.md)
 
 <details>
 <summary>CLI installation and desktop downloads</summary>
 
-On Desktop, open the app at least once, install the CLI from **Manage dsh command…** in the app menu, then quit the app completely. Replace the example path with the full path to the local 0.3 package and reopen the app after installation.
+These commands are for DSH 0.3.0-alpha.1. For RC, use the matching plugin version from the table and update the `@deepseek-ai/dsh` version in the Web command.
+
+On Desktop, install the CLI from **Manage dsh command…** in the app menu, then quit the app completely. Run the command below and reopen the app.
 
 ```sh
-dsh plugin --profile desktop add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-alpha.1.1.tgz" --save-exact
+dsh plugin --profile desktop add "@zaimokuza/dsh-acp-adapter@0.3.0-alpha.1.1" --save-exact
 ```
 
-For Web, install pnpm and Node.js. Both Alpha versions above require Node.js 24.22.3–24.x or ≥26.13.1. RC.5 requires ≥24.9.0.
+For Web, install pnpm and Node.js. The Alpha release requires Node.js 24.22.3–24.x or ≥26.13.1. RC.5 requires ≥24.9.0.
 
 ```sh
-npx @deepseek-ai/dsh@0.3.0-alpha.1 plugin --profile web add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-alpha.1.1.tgz" --save-exact
+npx @deepseek-ai/dsh@0.3.0-alpha.1 plugin --profile web add "@zaimokuza/dsh-acp-adapter@0.3.0-alpha.1.1" --save-exact
 ```
-
-To install from npm, replace the local path with the full published package name. For Web, also use the matching `@deepseek-ai/dsh` version.
 
 RC.5 desktop downloads · [macOS (Apple silicon)](https://download.deepseek.com/dsh-desk/bin/mac-arm64/deepseek-harness-0.2.2-rc.5-mac-arm64.dmg) · [Windows x64](https://download.deepseek.com/dsh-desk/bin/win-x64/deepseek-harness-0.2.2-rc.5-win-x64.exe)
 

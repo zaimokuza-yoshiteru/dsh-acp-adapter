@@ -10,31 +10,29 @@
 
 | DSH 版本                                                                                         | 可直接安装的插件                             | 发行说明                                                                                      |
 | ------------------------------------------------------------------------------------------------ | -------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| [0.2.3-alpha.4](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.4) | `@zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.5` | [Alpha](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.3-alpha.4.5) |
+| [0.3.0-alpha.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-alpha.1) | `@zaimokuza/dsh-acp-adapter@0.3.0-alpha.1.1` | [Alpha](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.3.0-alpha.1.1) |
 | [0.2.2-rc.5](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.2-rc.5)       | `@zaimokuza/dsh-acp-adapter@0.2.2-rc.5.7`    | [RC](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.5.7)       |
 
-### 试用 DSH 0.3
-
-[DSH 0.3.0-alpha.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-alpha.1) 对应 `@zaimokuza/dsh-acp-adapter@0.3.0-alpha.1.1`。发布前请按下方命令安装本地候选包 `.tgz`，发布后可在「添加插件」中输入这个完整包名。
+### 升级到 DSH 0.3
 
 升级时先退出 DSH，备份并保留原配置和数据目录。新宿主会跳过不兼容的旧插件。安装匹配包后重启，再打开原会话。**旧会话仅保存了旧版 SSH 环境时，DSH 会按本机执行。** 如需远程运行，请新建会话并选择主机和目录。SSH 选择只影响支持它的 DSH 工具，Agent 的进程、登录和自带工具仍沿用原配置。[宿主迁移说明](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-alpha.1/docs/upgrade-guide/v0.2.3-alpha.4/exec-host-rename/guide.zh.md)
 
 <details>
 <summary>命令行安装与桌面下载</summary>
 
-打开桌面应用，从应用菜单的「管理 dsh 命令…」安装 CLI，然后完全退出应用。下面以 0.3 本地包为例，将路径替换为本地包的完整路径。安装后重新打开应用。
+以下命令适用于 DSH 0.3.0-alpha.1。使用 RC 时，按上表替换插件版本，并在 Web 命令中替换 `@deepseek-ai/dsh` 版本。
+
+桌面端先从应用菜单的「管理 dsh 命令…」安装 CLI，再完全退出应用。运行以下命令后重新打开应用。
 
 ```sh
-dsh plugin --profile desktop add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-alpha.1.1.tgz" --save-exact
+dsh plugin --profile desktop add "@zaimokuza/dsh-acp-adapter@0.3.0-alpha.1.1" --save-exact
 ```
 
-Web 端先安装 pnpm 和 Node.js。上述两个 Alpha 版本需要 Node.js 24.22.3–24.x 或 ≥26.13.1，RC.5 需要 ≥24.9.0。
+Web 端需安装 pnpm 和 Node.js。Alpha 需要 Node.js 24.22.3–24.x 或 ≥26.13.1，RC.5 需要 ≥24.9.0。
 
 ```sh
-npx @deepseek-ai/dsh@0.3.0-alpha.1 plugin --profile web add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-alpha.1.1.tgz" --save-exact
+npx @deepseek-ai/dsh@0.3.0-alpha.1 plugin --profile web add "@zaimokuza/dsh-acp-adapter@0.3.0-alpha.1.1" --save-exact
 ```
-
-从 npm 安装时，用已发布的完整包名替换本地路径。Web 命令中的 `@deepseek-ai/dsh` 版本也要与插件匹配。
 
 RC.5 桌面下载 · [macOS（Apple 芯片）](https://download.deepseek.com/dsh-desk/bin/mac-arm64/deepseek-harness-0.2.2-rc.5-mac-arm64.dmg) · [Windows x64](https://download.deepseek.com/dsh-desk/bin/win-x64/deepseek-harness-0.2.2-rc.5-win-x64.exe)
 
