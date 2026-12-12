@@ -33,7 +33,7 @@ const config = {
       playwright: [join(dirname(requireHost.resolve('playwright/package.json')), 'index.d.ts')],
     },
   },
-  include: [join(root, 'test/e2e/**/*.ts'), join(root, 'src/**/*.ts')],
+  include: [join(root, 'test/e2e/**/*.ts'), join(root, 'src/**/*.ts')].map((path) => path.replaceAll('\\', '/')),
   exclude: [],
 }
 const path = join(output, 'tsconfig.json')

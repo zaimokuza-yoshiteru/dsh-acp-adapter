@@ -651,6 +651,19 @@ describe('prompt 流与 typed 方法', () => {
     expect(updates).toHaveLength(before)
   })
 
+  it('preserves standard cursor updates through the pinned SDK router', async () => {
+    const script = `const send=m=>process.stdout.write(JSON.stringify(m)+'\\n');require('node:readline').createInterface({input:process.stdin}).on('line',line=>{const m=JSON.parse(line);if(m.method==='initialize')send({jsonrpc:'2.0',id:m.id,result:{protocolVersion:1,agentCapabilities:{}}});if(m.method==='session/new'){send({jsonrpc:'2.0',id:m.id,result:{sessionId:'cursor-session'}});send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'cursor-session',update:{sessionUpdate:'cursor_update',cursorId:'cursor-a',capabilities:{fork:{}},anchor:{type:'agent_message',messageId:'answer-a',position:'after'}}}})}});`
+    const updates: AcpSessionNotification[] = []
+    const conn = connectInline(script, { onSessionUpdate: (update) => updates.push(update) })
+    await conn.initialize()
+    await conn.newSession()
+    await waitFor(() => updates.some((update) => update.update.sessionUpdate === 'cursor_update'))
+    expect(updates.find((update) => update.update.sessionUpdate === 'cursor_update')?.update).toMatchObject({
+      cursorId: 'cursor-a',
+      anchor: { messageId: 'answer-a' },
+    })
+  })
+
   it('session/fork：仅在广告能力时调用 typed unstable method，并登记新 session', async () => {
     const { conn, logPath } = connectMock('happy', { env: { MOCK_ADVERTISE_FORK: '1' } })
     const initialized = await conn.initialize()

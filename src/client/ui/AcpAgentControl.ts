@@ -137,7 +137,9 @@ export function AcpAgentControl({
       },
       () => {
         if (current !== epoch.current) return
-        setSnapshot((value) => (value === null ? null : { ...value, editable: false, freshness: 'stale' }))
+        setSnapshot((value) =>
+          value === null ? null : { ...value, editable: false, modeWritable: false, freshness: 'stale' },
+        )
         setError({ key: 'agentControlUnavailable' })
         setReadFailed(true)
       },
@@ -188,6 +190,7 @@ export function AcpAgentControl({
   // The native running projection also locks the small interval before ACP prompt begins.
   const visibleSnapshot = {
     ...snapshot,
+    modeWritable: snapshot.modeWritable === true && !running && optionWriteAllowed,
     editable:
       snapshot.editable &&
       !running &&
@@ -201,6 +204,18 @@ export function AcpAgentControl({
     : agentControlLabel(snapshot, t)
   const footer = [...agentControlFooter(snapshot, t)]
   const nativeCommands = readFailed ? undefined : snapshot.nativeCommands
+  if (snapshot.freshness === 'stale' && !snapshot.preselection && !running)
+    footer.push({
+      type: 'label',
+      id: 'connection-state',
+      text: t(
+        groups.some((group) => group.choices.some((choice) => !choice.disabled))
+          ? 'agentControlColdModes'
+          : 'agentControlColdReadOnly',
+      ),
+    })
+  if (snapshot.pendingModeId != null)
+    footer.push({ type: 'label', id: 'pending-mode', text: t('agentControlModePending') })
   if (
     groups.length === 0 &&
     footer.length === 0 &&
@@ -268,8 +283,9 @@ export function AcpAgentControl({
   }
   const select = (item: AgentControlChoice): void => {
     if (
-      !visibleSnapshot.editable ||
-      (snapshot.freshness !== 'live' && !snapshot.preselection) ||
+      item.disabled ||
+      (!visibleSnapshot.editable && !visibleSnapshot.modeWritable) ||
+      (snapshot.freshness !== 'live' && !snapshot.preselection && !visibleSnapshot.modeWritable) ||
       sessionAccessSource(sessionId, 'dshAcp/setAgentSessionOption')?.getSnapshot() !== true
     )
       return

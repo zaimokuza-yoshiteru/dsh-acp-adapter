@@ -638,6 +638,8 @@ describe('AcpRemoteService current public surface', () => {
     const ids = (TYPERT as { invocations: Array<{ id: string }> }).invocations.map(({ id }) => id.split('/').at(-1))
     expect(ids).toEqual([
       'accountUsage',
+      'activityCurrentPage',
+      'activityCurrentWindows',
       'activityDetail',
       'activityFollow',
       'activityPage',

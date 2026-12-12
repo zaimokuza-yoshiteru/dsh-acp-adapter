@@ -70,7 +70,7 @@ export class AcpAgentProcess {
   private processFailureError: Error | undefined
   private syncSpawnFailure: Error | undefined
   private exitInfo: AcpProcessExit | null = null
-  private readonly exitPromise: Promise<AcpProcessExit>
+  readonly exitPromise: Promise<AcpProcessExit>
   /**
    * 启动或 provider 失败臂（同步抛错或 done reject）：协议层所有 RPC
    * 与之竞速。构造时已挂兜底 catch，未被竞速消费不触发 unhandledRejection。

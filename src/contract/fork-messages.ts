@@ -57,6 +57,10 @@ const forkCopy = {
     zh: '无法核实这个分支的来源。请从原对话最近完成的回复下方重新创建分支。',
     en: 'The source of this branch could not be verified. Create the branch from the last completed reply in the original chat.',
   },
+  'agent-does-not-advertise-historical-fork': {
+    zh: '无法核实此回复的历史分叉位置。可以从原对话最近完成的回复创建分支。',
+    en: 'The position of this reply could not be verified. Branch from the last completed reply in the original chat.',
+  },
   'parent-not-idle': {
     zh: '原对话仍在运行。请等本轮结束后再创建分支。',
     en: 'The original chat is still running. Wait for this turn to finish before branching.',
@@ -108,6 +112,7 @@ export function forkDisplayCopy(code: string | undefined, message: string): Fork
         forkCopy.subagent,
         forkCopy.source,
         forkCopy['parent-not-idle'],
+        forkCopy['agent-does-not-advertise-historical-fork'],
         forkCopy['seed-not-latest-semantic-boundary'],
         forkCopy['parent-recovery-required'],
         forkCopy.unavailable,

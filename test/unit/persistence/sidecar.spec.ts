@@ -2584,6 +2584,43 @@ describe('hardening: seq reuse, batch drain fallback, activity_journal migration
     }
   })
 
+  it('keeps distinct legacy tools with equal first-seen sequences across a window page boundary', async () => {
+    await seedLeftoverActivityJournal((current) => [
+      { ...legacyFixtureFromActivity(current), activity_id: 'tie-a', revision_seq: 2 },
+      { ...legacyFixtureFromActivity(current), activity_id: 'tie-b', revision_seq: 3 },
+    ])
+    const session = SessionId(MIGRATION_ACTIVITY.dshSessionId)
+    const { ownerDshSessionId, promptAnchorMessageId } = MIGRATION_ACTIVITY
+    const filter = { ownerDshSessionId, promptAnchorMessageId }
+    const head = await store.activityHead(session)
+    const first = await store.activityCurrentPage(session, 0, 1, filter, head)
+    const second = await store.activityCurrentPage(
+      session,
+      first[0]!.activitySeq,
+      1,
+      filter,
+      head,
+      first[0]!.activityId,
+    )
+    await store.upsertActivity({ ...MIGRATION_ACTIVITY, activityId: 'tie-b', presentation: 'changed after opening' })
+    const last = await store.activityCurrentPage(
+      session,
+      second[0]!.activitySeq,
+      2,
+      filter,
+      head,
+      second[0]!.activityId,
+    )
+    expect([...first, ...second, ...last].map((row) => [row.activityId, row.activitySeq, row.revisionSeq])).toEqual([
+      [MIGRATION_ACTIVITY.activityId, 1, 1],
+      ['tie-a', 1, 2],
+      ['tie-b', 1, 3],
+    ])
+    // Non-window callers may supply a partial filter or only the integer cursor.
+    expect(await store.activityCurrentPage(session, 1, 2, { ownerDshSessionId }, head, 'tie-a')).toEqual(last)
+    expect(await store.activityCurrentPage(session, 1, 2, filter, head)).toEqual([])
+  })
+
   it('drops a legacy table when its colliding primary-key row is an exact match', async () => {
     await seedLeftoverActivityJournal((current) => [legacyFixtureFromActivity(current)])
 
@@ -2688,20 +2725,19 @@ describe('hardening: seq reuse, batch drain fallback, activity_journal migration
     try {
       db.exec(`CREATE TABLE activity_journal (
         dsh_session_id TEXT NOT NULL, activity_id TEXT NOT NULL, owner_dsh_session_id TEXT NOT NULL,
-        prompt_anchor_message_id TEXT NOT NULL, activity_seq INTEGER NOT NULL, revision_seq INTEGER NOT NULL,
+        prompt_anchor_message_id TEXT NOT NULL, activity_seq INTEGER NOT NULL,
         time INTEGER NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL, presentation TEXT NOT NULL,
         raw_detail TEXT, raw_detail_ref TEXT, content_index INTEGER, display_detail TEXT,
         PRIMARY KEY (dsh_session_id, activity_id)
       ) STRICT`)
       db.prepare(
-        'INSERT INTO activity_journal (dsh_session_id, activity_id, owner_dsh_session_id, prompt_anchor_message_id, activity_seq, revision_seq, time, kind, status, presentation, content_index, display_detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO activity_journal (dsh_session_id, activity_id, owner_dsh_session_id, prompt_anchor_message_id, activity_seq, time, kind, status, presentation, content_index, display_detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       ).run(
         'sess-old-schema',
         'act-old-schema',
         'owner-old',
         'anchor-old',
         3,
-        4,
         TIME_BASE + 4,
         'plan',
         'running',
@@ -2718,7 +2754,7 @@ describe('hardening: seq reuse, batch drain fallback, activity_journal migration
       {
         activityId: 'act-old-schema',
         activitySeq: 3,
-        revisionSeq: 4,
+        revisionSeq: 3,
         contentIndex: 31,
         display: { plan: [{ content: 'Old schema detail', status: 'pending' }] },
       },
@@ -2741,13 +2777,14 @@ describe('hardening: seq reuse, batch drain fallback, activity_journal migration
       expect(
         inspection
           .prepare(
-            "SELECT name, tbl_name FROM sqlite_master WHERE type = 'index' AND name IN ('activity_session_id_revision_desc', 'activity_session_anchor_id_revision_desc', 'activity_projected_subagents') ORDER BY name",
+            "SELECT name, tbl_name FROM sqlite_master WHERE type = 'index' AND name IN ('activity_session_id_revision_desc', 'activity_session_anchor_id_revision_desc', 'activity_projected_subagents', 'activity_window_seq_id_revision') ORDER BY name",
           )
           .all(),
       ).toEqual([
         { name: 'activity_projected_subagents', tbl_name: 'activity_journal' },
         { name: 'activity_session_anchor_id_revision_desc', tbl_name: 'activity_journal' },
         { name: 'activity_session_id_revision_desc', tbl_name: 'activity_journal' },
+        { name: 'activity_window_seq_id_revision', tbl_name: 'activity_journal' },
       ])
     } finally {
       inspection.close()
@@ -2841,6 +2878,8 @@ describe('hardening: seq reuse, batch drain fallback, activity_journal migration
         legacy.display_detail,
       )
       db.exec(`
+        DROP INDEX activity_window_seq_id_revision;
+        CREATE INDEX activity_window_seq_id_revision ON activity_journal_legacy(activity_seq);
         DROP INDEX activity_session_id_revision_desc;
         DROP INDEX activity_session_anchor_id_revision_desc;
         CREATE INDEX activity_session_id_revision_desc
@@ -2859,13 +2898,14 @@ describe('hardening: seq reuse, batch drain fallback, activity_journal migration
       expect(
         inspection
           .prepare(
-            "SELECT name, tbl_name FROM sqlite_master WHERE type = 'index' AND name IN ('activity_session_id_revision_desc', 'activity_session_anchor_id_revision_desc', 'activity_projected_subagents') ORDER BY name",
+            "SELECT name, tbl_name FROM sqlite_master WHERE type = 'index' AND name IN ('activity_session_id_revision_desc', 'activity_session_anchor_id_revision_desc', 'activity_projected_subagents', 'activity_window_seq_id_revision') ORDER BY name",
           )
           .all(),
       ).toEqual([
         { name: 'activity_projected_subagents', tbl_name: 'activity_journal' },
         { name: 'activity_session_anchor_id_revision_desc', tbl_name: 'activity_journal' },
         { name: 'activity_session_id_revision_desc', tbl_name: 'activity_journal' },
+        { name: 'activity_window_seq_id_revision', tbl_name: 'activity_journal' },
       ])
       expect(
         inspection
@@ -2884,13 +2924,14 @@ describe('hardening: seq reuse, batch drain fallback, activity_journal migration
       expect(
         inspection
           .prepare(
-            "SELECT name, tbl_name FROM sqlite_master WHERE type = 'index' AND name IN ('activity_session_id_revision_desc', 'activity_session_anchor_id_revision_desc', 'activity_projected_subagents') ORDER BY name",
+            "SELECT name, tbl_name FROM sqlite_master WHERE type = 'index' AND name IN ('activity_session_id_revision_desc', 'activity_session_anchor_id_revision_desc', 'activity_projected_subagents', 'activity_window_seq_id_revision') ORDER BY name",
           )
           .all(),
       ).toEqual([
         { name: 'activity_projected_subagents', tbl_name: 'activity_journal' },
         { name: 'activity_session_anchor_id_revision_desc', tbl_name: 'activity_journal' },
         { name: 'activity_session_id_revision_desc', tbl_name: 'activity_journal' },
+        { name: 'activity_window_seq_id_revision', tbl_name: 'activity_journal' },
       ])
     } finally {
       inspection.close()

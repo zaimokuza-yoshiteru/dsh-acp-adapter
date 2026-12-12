@@ -4,8 +4,13 @@ import {
   type RemoteJournalFrame,
   type RemoteStreamFactory,
 } from '@deepseek-ai/dsh-api-gateway/client'
-import type { AcpActivityView } from '../../contract/remote.ts'
+import {
+  ACP_ACTIVITY_WINDOW_BATCH_LIMIT,
+  type AcpActivityView,
+  type AcpActivityWindowPageView,
+} from '../../contract/remote.ts'
 import type { AcpRemoteLike } from './acp-remote.ts'
+import { activityMethodMissing, readActivityWindow, readActivityWindowBatch } from './activity-window.ts'
 
 class ActivityJournalProtocolError extends Error {
   readonly code = 'gateway/internal'
@@ -24,7 +29,7 @@ export class AcpActivityJournalStore {
     for (const row of activities) this.insert(row)
   }
 
-  append(activity: AcpActivityView): void {
+  append(activity: AcpActivityView, retain = true): void {
     if (activity.revisionSeq <= this.cursor) return
     if (activity.revisionSeq !== this.cursor + 1) {
       throw new ActivityJournalProtocolError(
@@ -32,7 +37,9 @@ export class AcpActivityJournalStore {
       )
     }
     this.cursor = activity.revisionSeq
+    if (!retain) return
     const previous = this.rows.get(activity.activityId)
+    if (previous !== undefined && previous.revisionSeq >= activity.revisionSeq) return
     if (
       previous !== undefined &&
       (previous.ownerDshSessionId !== activity.ownerDshSessionId ||
@@ -48,6 +55,18 @@ export class AcpActivityJournalStore {
   /** Stage repairs separately until all missing revisions are verified. */
   copySnapshot(): { head: number; rows: Map<string, AcpActivityView> } {
     return { head: this.cursor, rows: new Map(this.rows) }
+  }
+
+  merge(activities: readonly AcpActivityView[]): void {
+    for (const row of activities) {
+      if ((this.rows.get(row.activityId)?.revisionSeq ?? -1) < row.revisionSeq) this.insert(row)
+    }
+  }
+
+  forget(ownerDshSessionId: string, promptAnchorMessageId: string): void {
+    const key = this.anchorKey(ownerDshSessionId, promptAnchorMessageId)
+    for (const id of this.rowsByAnchor.get(key)?.keys() ?? []) this.rows.delete(id)
+    this.rowsByAnchor.delete(key)
   }
 
   values(ownerDshSessionId: string, promptAnchorMessageId: string): readonly AcpActivityView[] {
@@ -79,6 +98,7 @@ interface ActivityWindowPage {
 }
 interface ActivityRequest {
   readonly limit: number
+  readonly liveOnly?: boolean
 }
 
 function snapshotBatch(head: number, activities: readonly AcpActivityView[]): readonly ActivityBatch[] {
@@ -119,7 +139,11 @@ class AcpActivityRemoteJournal extends RemoteJournalStream<ActivityWindowPage, A
     request: ActivityRequest,
     signal: AbortSignal,
   ): AsyncIterable<RemoteJournalFrame<ActivityBatch, number, ActivityWindowPage>> {
-    for await (const frame of this.remote.activityFollow(this.sessionId, { limit: request.limit }, signal)) {
+    for await (const frame of this.remote.activityFollow(
+      this.sessionId,
+      { limit: request.limit, ...(request.liveOnly ? { liveOnly: true } : {}) },
+      signal,
+    )) {
       if (frame.type === 'opened') {
         yield {
           type: 'opened',
@@ -144,6 +168,10 @@ class AcpActivityRemoteJournal extends RemoteJournalStream<ActivityWindowPage, A
     through: number,
     signal: AbortSignal,
   ): Promise<ActivityWindowPage> {
+    if (request.liveOnly) {
+      this.onHealthyRead()
+      return { head: through, batches: snapshotBatch(through, []) }
+    }
     const baseline = this.store.copySnapshot()
     let cursor = baseline.head
     while (cursor < through) {
@@ -175,7 +203,23 @@ class AcpActivityRemoteJournal extends RemoteJournalStream<ActivityWindowPage, A
   }
 }
 
+type WindowEntry = {
+  priorities?: Set<() => boolean>
+  readonly ownerDshSessionId: string
+  readonly promptAnchorMessageId: string
+  ready: boolean
+  loading: boolean
+  error?: unknown
+  controller?: AbortController
+}
+
+type WindowLoad = { key: string; window: WindowEntry; controller: AbortController }
+
 type HubEntry = {
+  windowsScheduled?: boolean
+  batchUnavailable?: boolean
+  windowed: boolean
+  readonly windows: Map<string, WindowEntry>
   readonly store: AcpActivityJournalStore
   readonly listenersByAnchor: Map<string, Set<() => void>>
   journal?: AcpActivityRemoteJournal
@@ -233,6 +277,33 @@ function waitForRetry(entry: HubEntry, delay: number): Promise<boolean> {
   })
 }
 
+/** Wait for foreground data to settle in the native React flow before starting
+ * offscreen reads. Keep a bounded fallback for failed reads and hidden windows. */
+function afterForegroundPage(loadRest: () => void): () => void {
+  let scheduled = false
+  let done = false
+  const resume = () => {
+    if (done) return
+    done = true
+    clearTimeout(timeout)
+    loadRest()
+  }
+  const timeout = setTimeout(resume, 250)
+  return () => {
+    if (scheduled || done) return
+    scheduled = true
+    if (typeof requestAnimationFrame === 'undefined') return resume()
+    // Data arrives ahead of the React commit. Yield through layout and paint,
+    // then admit background RPCs when the browser has idle time.
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        if (typeof requestIdleCallback === 'function') requestIdleCallback(resume)
+        else setTimeout(resume, 0)
+      }),
+    )
+  }
+}
+
 /** One live ACP journal per DSH session. Nodes only subscribe to projections. */
 export class AcpActivityJournalHub {
   private readonly entries = new Map<string, HubEntry>()
@@ -280,6 +351,7 @@ export class AcpActivityJournalHub {
     ownerDshSessionId: string,
     promptAnchorMessageId: string,
     listener: () => void,
+    prioritize?: () => boolean,
   ): {
     readonly snapshot: () => readonly AcpActivityView[]
     readonly ready: () => boolean
@@ -298,23 +370,35 @@ export class AcpActivityJournalHub {
     const anchorListeners = entry.listenersByAnchor.get(anchorKey) ?? new Set<() => void>()
     anchorListeners.add(listener)
     entry.listenersByAnchor.set(anchorKey, anchorListeners)
+    if (entry.windowed && !entry.windows.has(anchorKey))
+      entry.windows.set(anchorKey, { ownerDshSessionId, promptAnchorMessageId, ready: false, loading: true })
     this.startEntry(sessionId, entry)
+    const window = entry.windows.get(anchorKey)
+    // Each lease can be released independently, even when callers share a predicate.
+    const priority = prioritize && (() => prioritize())
+    if (window && priority) (window.priorities ??= new Set()).add(priority)
+    if (window !== undefined && entry.ready) this.scheduleWindows(sessionId, entry)
     let released = false
     return {
       snapshot: () => entry!.store.values(ownerDshSessionId, promptAnchorMessageId),
-      ready: () => entry!.ready,
-      error: () => entry!.error,
-      canRetry: () => entry!.retryExhausted,
+      ready: () => entry!.ready && (window === undefined || window.ready),
+      error: () => window?.error ?? entry!.error,
+      canRetry: () => entry!.retryExhausted || window?.error !== undefined,
       retrying: () => entry!.retrying,
-      loading: () => entry!.initialLoading,
+      loading: () => entry!.initialLoading || window?.loading === true,
       feedback: () =>
         activityJournalFeedback({
-          ready: entry!.ready,
-          error: entry!.error,
-          stableFailure: entry!.retryExhausted,
+          ready: entry!.ready && (window === undefined || window.ready),
+          error: window?.error ?? entry!.error,
+          stableFailure: entry!.retryExhausted || window?.error !== undefined,
           retrying: entry!.retrying,
         }),
       retry: () => {
+        if (window?.error !== undefined && entry!.ready && this.entries.get(sessionId) === entry) {
+          delete window.error
+          this.scheduleWindows(sessionId, entry!)
+          return
+        }
         if (
           this.entries.get(sessionId) !== entry ||
           entry!.refs === 0 ||
@@ -337,13 +421,20 @@ export class AcpActivityJournalHub {
       release: () => {
         if (released) return
         released = true
+        if (priority) window?.priorities?.delete(priority)
         const listeners = entry!.listenersByAnchor.get(anchorKey)
         listeners?.delete(listener)
-        if (listeners?.size === 0) entry!.listenersByAnchor.delete(anchorKey)
+        if (listeners?.size === 0) {
+          entry!.listenersByAnchor.delete(anchorKey)
+          window?.controller?.abort()
+          entry!.windows.delete(anchorKey)
+          if (entry!.windowed) entry!.store.forget(ownerDshSessionId, promptAnchorMessageId)
+        }
         entry!.refs -= 1
         if (entry!.refs === 0) {
           this.entries.delete(sessionId)
           entry!.cancelRetry?.()
+          for (const pending of entry!.windows.values()) pending.controller?.abort()
           void entry!.journal?.dispose()
         }
       },
@@ -355,6 +446,8 @@ export class AcpActivityJournalHub {
     const listenersByAnchor = new Map<string, Set<() => void>>()
     const entry: HubEntry = {
       store,
+      windowed: typeof this.remote.activityCurrentPage === 'function',
+      windows: new Map(),
       listenersByAnchor,
       refs: 0,
       ready: false,
@@ -396,7 +489,12 @@ export class AcpActivityJournalHub {
             if (this.entries.get(sessionId) !== entry || entry.journal !== journal) return
             opened = true
             if (change.type === 'append') {
-              for (const activity of change.entry.activities) entry.store.append(activity)
+              for (const activity of change.entry.activities)
+                entry.store.append(
+                  activity,
+                  !entry.windowed ||
+                    entry.windows.has(this.anchorKey(activity.ownerDshSessionId, activity.promptAnchorMessageId)),
+                )
               entry.error = undefined
               entry.retryAttempts = 0
               this.notifyActivities(entry, change.entry.activities)
@@ -406,13 +504,28 @@ export class AcpActivityJournalHub {
             const wasReady = entry.ready
             const [baseline, ...tail] = change.entries
             entry.store.replace(baseline?.lastRevision ?? 0, baseline?.activities ?? [])
-            for (const batch of tail) for (const activity of batch.activities) entry.store.append(activity)
+            for (const batch of tail)
+              for (const activity of batch.activities)
+                entry.store.append(
+                  activity,
+                  !entry.windowed ||
+                    entry.windows.has(this.anchorKey(activity.ownerDshSessionId, activity.promptAnchorMessageId)),
+                )
             entry.ready = true
             entry.initialLoading = false
             entry.error = undefined
             entry.retrying = false
             entry.ownerReadFailures = 0
             if (!wasReady) entry.retryAttempts = 0
+            if (entry.windowed) {
+              for (const window of entry.windows.values()) {
+                window.controller?.abort()
+                delete window.controller
+                window.ready = false
+                delete window.error
+              }
+              this.scheduleWindows(sessionId, entry)
+            }
             this.notifyAll(entry)
           },
           (error) => {
@@ -430,7 +543,7 @@ export class AcpActivityJournalHub {
         )
         entry.journal = journal
         try {
-          await journal.open({ limit: 200 })
+          await journal.open({ limit: 200, ...(entry.windowed ? { liveOnly: true } : {}) })
           return
         } catch (error) {
           if (entry.journal === journal) delete entry.journal
@@ -446,6 +559,136 @@ export class AcpActivityJournalHub {
         delete entry.opening
         if (entry.retryExhausted) this.notifyAll(entry)
       }
+    })
+  }
+
+  private scheduleWindows(sessionId: string, entry: HubEntry): void {
+    if (entry.windowsScheduled) return
+    entry.windowsScheduled = true
+    queueMicrotask(() => {
+      entry.windowsScheduled = false
+      if (this.entries.get(sessionId) !== entry || !entry.ready) return
+      const visible: WindowLoad[] = []
+      const background: WindowLoad[] = []
+      for (const [key, window] of entry.windows) {
+        if (window.controller || window.ready || window.error !== undefined) continue
+        const controller = new AbortController()
+        window.controller = controller
+        const queue = window.priorities && [...window.priorities].some((test) => test()) ? visible : background
+        queue.push({ key, window, controller })
+      }
+      if (!visible.length) return this.loadWindows(sessionId, entry, background)
+      const firstPage = background.length
+        ? afterForegroundPage(() => this.loadWindows(sessionId, entry, background))
+        : undefined
+      this.loadWindows(sessionId, entry, visible, firstPage)
+    })
+  }
+
+  private loadWindows(sessionId: string, entry: HubEntry, jobs: WindowLoad[], firstPageReady?: () => void): void {
+    const byOwner = new Map<string, WindowLoad[]>()
+    for (const job of jobs) {
+      if (job.controller.signal.aborted) continue
+      const owner = job.window.ownerDshSessionId
+      const group = byOwner.get(owner) ?? []
+      group.push(job)
+      byOwner.set(owner, group)
+    }
+    for (const [owner, loads] of byOwner) {
+      for (let i = 0; i < loads.length; i += ACP_ACTIVITY_WINDOW_BATCH_LIMIT) {
+        const group = loads.slice(i, i + ACP_ACTIVITY_WINDOW_BATCH_LIMIT)
+        const batch =
+          group.length > 1 && !entry.batchUnavailable && typeof this.remote.activityCurrentWindows === 'function'
+            ? readActivityWindowBatch(
+                this.remote,
+                sessionId,
+                owner,
+                group.map(({ window, controller }) => ({
+                  anchor: window.promptAnchorMessageId,
+                  signal: controller.signal,
+                })),
+              ).then((pages) => {
+                if (!pages) entry.batchUnavailable = true
+                return pages
+              })
+            : undefined
+        for (const job of group) {
+          const firstPage = batch?.then((pages) => pages?.get(job.window.promptAnchorMessageId))
+          this.startWindow(sessionId, entry, job, firstPage, firstPageReady)
+        }
+      }
+    }
+  }
+
+  private startWindow(
+    sessionId: string,
+    entry: HubEntry,
+    { key, window, controller }: WindowLoad,
+    firstPage?: Promise<AcpActivityWindowPageView | undefined>,
+    firstPageReady?: () => void,
+  ): void {
+    window.loading = true
+    delete window.error
+    const current = () =>
+      !controller.signal.aborted &&
+      this.entries.get(sessionId) === entry &&
+      entry.windows.get(key) === window &&
+      window.controller === controller
+    void readActivityWindow(
+      this.remote,
+      sessionId,
+      window.ownerDshSessionId,
+      window.promptAnchorMessageId,
+      controller.signal,
+      (rows) => {
+        if (!current()) return
+        entry.store.merge(rows)
+        this.notifyActivities(entry, rows)
+        firstPageReady?.()
+      },
+      firstPage,
+    )
+      .then(
+        () => {
+          if (!current()) return
+          window.ready = true
+        },
+        (error: unknown) => {
+          if (!current()) return
+          if (activityMethodMissing(error, 'activityCurrentPage')) this.useLegacyJournal(sessionId, entry)
+          else window.error = error
+        },
+      )
+      .finally(() => {
+        if (!current()) return
+        delete window.controller
+        window.loading = false
+        for (const notify of entry.listenersByAnchor.get(key) ?? []) notify()
+      })
+  }
+
+  /** A newer client can reconnect to an older Host whose generated unary method
+   * exists locally but has no endpoint there. Reopen its complete activity stream. */
+  private useLegacyJournal(sessionId: string, entry: HubEntry): void {
+    entry.windowed = false
+    entry.ready = false
+    entry.initialLoading = true
+    for (const window of entry.windows.values()) {
+      window.controller?.abort()
+      window.loading = false
+      window.ready = true
+      delete window.error
+    }
+    entry.windows.clear()
+    const obsolete = entry.journal
+    delete entry.journal
+    const retiring = Promise.allSettled([entry.opening, obsolete?.dispose()]).then(() => {})
+    entry.retiring = retiring
+    this.notifyAll(entry)
+    void retiring.then(() => {
+      if (entry.retiring !== retiring || this.entries.get(sessionId) !== entry) return
+      delete entry.retiring
+      this.startEntry(sessionId, entry)
     })
   }
 

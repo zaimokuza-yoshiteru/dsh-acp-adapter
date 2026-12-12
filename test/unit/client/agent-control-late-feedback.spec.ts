@@ -15,6 +15,7 @@ const runtime = vi.hoisted(() => ({
   withdrawn: false,
   initialReadFails: false,
   beforeFirstTurn: false,
+  cold: false,
 }))
 
 // Run the component's actual handlers and effect cleanup around a held RPC.
@@ -59,8 +60,9 @@ vi.mock('react', () => ({
 const agentSnapshot = (sessionId: string): AcpAgentSessionSnapshotView => ({
   sessionId,
   profileId: 'codex',
-  freshness: 'live',
-  editable: true,
+  freshness: runtime.cold ? 'stale' : 'live',
+  editable: !runtime.cold,
+  modeWritable: runtime.cold,
   modes: [
     { id: 'code', name: 'Code' },
     { id: 'plan', name: 'Plan' },
@@ -237,10 +239,40 @@ beforeEach(() => {
   runtime.agentReadFailed = undefined
   runtime.managed = false
   runtime.withdrawn = false
+  runtime.beforeFirstTurn = false
+  runtime.cold = false
   runtime.initialReadFails = false
 })
 afterEach(() => {
   for (const cleanup of runtime.cleanups.values()) cleanup()
+})
+
+it('allows a cold mode choice but locks it after a stream failure', async () => {
+  runtime.cold = true
+  const fixture = setup()
+  const menu = render(fixture.props)
+  expect(choice(menu).disabled).toBe(false)
+  menu.props.onSelect(choice(menu))
+  expect(fixture.remote.setAgentSessionOption).toHaveBeenCalledWith(
+    'session-source',
+    { kind: 'mode', id: 'plan' },
+    undefined,
+  )
+  fixture.resolve({ ok: true, value: agentSnapshot('session-source') })
+  await Promise.resolve()
+  runtime.agentReadFailed?.()
+  const failed = render(fixture.props)
+  expect(choice(failed).disabled).toBe(true)
+})
+
+it.each(['running', 'permission'] as const)('does not enable cold mode while %s is blocked', (blocked) => {
+  runtime.cold = true
+  const fixture = setup()
+  if (blocked === 'permission') fixture.revoke()
+  const menu = render({ ...fixture.props, useSession: (select) => select({ running: blocked === 'running' } as never) })
+  expect(choice(menu).disabled).toBe(true)
+  menu.props.onSelect(choice(menu))
+  expect(fixture.remote.setAgentSessionOption).not.toHaveBeenCalled()
 })
 
 it('keeps mode available without a second model selector on old conversations', () => {

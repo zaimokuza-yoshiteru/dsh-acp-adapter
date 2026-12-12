@@ -198,6 +198,44 @@ describe('ACP Agent control presentation', () => {
     }
   })
 
+  it('enables only exact deferred mode writes and keeps other cold settings read-only', () => {
+    const value = snapshot({
+      freshness: 'stale',
+      editable: false,
+      modeWritable: true,
+      configOptions: [
+        {
+          type: 'select',
+          id: 'mode',
+          name: 'Mode',
+          category: 'mode',
+          currentValue: 'plan',
+          options: [{ value: 'plan', name: 'Auto review' }],
+        },
+        {
+          type: 'select',
+          id: 'theme',
+          name: 'Theme',
+          currentValue: 'plan',
+          options: [{ value: 'plan', name: 'Dark' }],
+        },
+        { type: 'boolean', id: 'flag', name: 'Flag', currentValue: true },
+      ],
+    })
+    const groups = agentControlMenuGroups(value, t)
+    expect(groups.map((group) => group.choices.map((choice) => choice.disabled))).toEqual([
+      [false],
+      [true],
+      [true, true],
+    ])
+    expect(agentControlLabel(value, t)).toBe('agentControlTitle:{} · Auto review')
+    expect(
+      agentControlMenuGroups({ ...value, modeWritable: false }, t).every((group) =>
+        group.choices.every((choice) => choice.disabled),
+      ),
+    ).toBe(true)
+  })
+
   it('leaves model and reasoning in the native picker, including on old Agent-managed conversations', () => {
     const value = snapshot({
       managedModel: { optionId: 'engine', confirmed: 'large' },
