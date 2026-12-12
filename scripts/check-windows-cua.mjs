@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFileSync, spawn, spawnSync } from 'node:child_process'
-import { createHash, randomUUID } from 'node:crypto'
+import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { appendFile, readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -12,66 +11,83 @@ async function report(message) {
   if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, '- ' + message + '\n')
 }
 
-// Run the identical packaged --serve entry point outside of DSH, under the same
-// user and cwd. EOF releases its lease if startup unexpectedly succeeds.
-async function diagnoseStartup(home, desktop, failure) {
+// The RC helper calls this WinRT method on an unlocked desktop. Run it outside
+// DSH in the same account and .NET Framework runtime, without taking a capture.
+function probeCapture() {
+  const shell = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  const script = `
+    $ErrorActionPreference = 'Stop'
+    $capture = [Windows.Graphics.Capture.GraphicsCaptureSession, Windows.Graphics.Capture, ContentType=WindowsRuntime]
+    try {
+      @{ supported = $capture::IsSupported() } | ConvertTo-Json -Compress
+    } catch {
+      $failure = $_.Exception.GetBaseException()
+      @{ exception = $failure.GetType().FullName; hresult = $failure.HResult.ToString('X8') } | ConvertTo-Json -Compress
+    }
+  `
+  return JSON.parse(
+    execFileSync(shell, ['-NoProfile', '-NonInteractive', '-Mta', '-Command', script], {
+      encoding: 'utf8',
+      timeout: 20_000,
+      windowsHide: true,
+    }),
+  )
+}
+
+function helperLogPath() {
   const hostRequire = createRequire(import.meta.resolve('@deepseek-ai/dsh/package.json'))
   const bundleRequire = createRequire(hostRequire.resolve('@deepseek-ai/dsh-cua-bundle/package.json'))
   const pkg = bundleRequire.resolve('@deepseek-ai/dsh-cua-windows/package.json')
-  const exe = join(dirname(pkg), 'native', 'bin', 'win-' + process.arch, 'dsh-cua-windows.exe')
-  const runtimeKey = createHash('sha256')
-    .update(await readFile(exe))
-    .digest('hex')
-  const diagnostic = spawnSync(
-    exe,
-    [
-      '--serve',
-      '--instance-id',
-      randomUUID().replaceAll('-', ''),
-      '--runtime-key',
-      runtimeKey,
-      '--connect-timeout-ms',
-      '10000',
-      '--grace-ms',
-      '1000',
-    ],
-    { cwd: home, encoding: 'utf8', input: '', windowsHide: true, timeout: 18_000, maxBuffer: 65_536 },
-  )
-  const stderr = (diagnostic.stderr ?? '').trim().replace(/\s+/g, ' ').slice(0, 600)
-  const status = diagnostic.error?.code ?? diagnostic.status
+  return join(dirname(pkg), 'native', 'bin', 'win-' + process.arch, 'dsh-cua-windows.log')
+}
+
+async function helperLog() {
+  return readFile(helperLogPath(), 'utf8').catch((error) => {
+    if (error.code === 'ENOENT') return ''
+    throw error
+  })
+}
+
+async function verifyCaptureFailure(desktop, failure, offset) {
+  const log = (await helperLog()).slice(offset)
+  // Never publish the helper log, which may contain local file names.
+  const frames = [...new Set(log.match(/(?:[\w]+\.)+(?:\w+Exception|\w+(?=\())/g) ?? [])].slice(-30)
+  const control = probeCapture()
   await report(
-    `DSH Windows CUA getCapabilities: ${failure.message}; direct native --serve: ${status}, ${stderr || 'no stderr'}; helper SHA-256 ${runtimeKey}.`,
+    'Windows CUA getCapabilities: ' +
+      failure.message +
+      '. WinRT control: ' +
+      JSON.stringify(control) +
+      '. Helper: ' +
+      frames.join(', '),
   )
-  const transportFailed = failure.info?.code === 'NATIVE_IO' || /^NATIVE_IO\b/.test(failure.message)
-  const failedInBroker = /^LAUNCH_FAILED: Windows Explorer could not confirm launch/i.test(stderr)
-  // FindWindowSW may return S_FALSE without a desktop object. The pinned .NET
-  // broker dereferences that object and may also report Marshal.IsComObject(null).
-  const missingDispatch =
-    desktop.shellCom === '00000000' &&
-    desktop.desktopLookup === '00000001' &&
-    /^NATIVE_STARTUP: (Object reference not set|Value cannot be null)/i.test(stderr)
-  if (!diagnostic.error && diagnostic.status !== 0 && transportFailed && desktop.desktopDispatch === false) {
-    const brokerAccessDenied =
-      desktop.wtsState === 0 &&
-      desktop.inputDesktop === 'default' &&
-      desktop.shellWindow === true &&
-      desktop.shellCom === '80070005' &&
-      desktop.desktopLookup === '8000000a' &&
-      /^NATIVE_STARTUP: .*CLSID \{9BA05972-F6A8-11CF-A442-00A0C90A8F39\}.*0x80070005 \(E_ACCESSDENIED\)/i.test(stderr)
-    if (brokerAccessDenied) {
-      await report(
-        'Windows CUA capture unverified: the input desktop is active and default. Both the desktop probe and the official helper report E_ACCESSDENIED for the Explorer ShellWindows COM class under this ordinary user.',
-      )
-      return
-    }
-    if (failedInBroker || missingDispatch) {
-      await report(
-        'Windows CUA capture unverified: the ordinary-user session has no usable Explorer desktop broker. The official helper failed before it could report sessionLocked.',
-      )
-      return
-    }
-  }
-  throw new Error('Windows CUA startup failure did not match the independently observed Explorer broker limitation')
+  assert.equal(desktop.wtsState, 0)
+  assert.equal(desktop.inputDesktop, 'default')
+  assert.equal(desktop.sameUser, false, 'Expected a CI account sharing another user’s desktop')
+  assert.match(failure.message, /^NATIVE_OPERATION: Windows operation failed \(0x8007000E\); observe before retrying$/)
+  assert.equal(control.hresult, '8007000E')
+  assert.equal(control.exception, 'System.OutOfMemoryException')
+  assert.ok(
+    frames.some(
+      (frame) =>
+        frame.endsWith('GraphicsCaptureSession.IsSupported') || frame.endsWith('WindowCapture.get_IsSupported'),
+    ),
+    'The helper did not fail in the capture capability check',
+  )
+  await report(
+    'Windows capture capability unverified. The ordinary user and DSH both failed in GraphicsCaptureSession.IsSupported on another user’s desktop. Continuing with non-capture checks.',
+  )
+}
+
+async function allowFixtureOnce(page) {
+  const card = page.locator('[data-approval-key]').filter({ hasText: /dsh-cua-fixture/i })
+  await card.waitFor({ timeout: 40_000 })
+  const remember = card.getByRole('checkbox', { name: 'Remember my choice for this app', exact: true })
+  const persistent = (await remember.count()) !== 0
+  if (persistent) assert.equal(await remember.isChecked(), false)
+  await card
+    .getByRole('button', { name: persistent ? 'Allow' : 'Allow for this session', exact: true })
+    .click({ timeout: 10_000 })
 }
 
 // The UI uses its session-only approval for one disposable executable. No global input is sent.
@@ -80,11 +96,11 @@ export async function verifyWindowsCua({ host, page, home, sessionId }) {
   assert.ok(agent && host.ctx.tools.get('cua', agent), 'Windows DSH did not register the native CUA tool')
   const exe = join(home, 'dsh-cua-fixture.exe')
   const source = fileURLToPath(new URL('../test/e2e/fixtures/cua-window.c', import.meta.url))
-  execFileSync('clang', [source, '-o', exe, '-luser32', '-lgdi32', '-lwtsapi32', '-lole32', '-loleaut32', '-luuid'], {
+  execFileSync('clang', [source, '-o', exe, '-luser32', '-lgdi32', '-lwtsapi32', '-ladvapi32'], {
     stdio: 'inherit',
   })
   const desktop = JSON.parse(execFileSync(exe, ['--desktop-status'], { encoding: 'utf8', timeout: 30_000 }))
-  await report('Windows CUA ordinary-user desktop and Explorer probe: ' + JSON.stringify(desktop))
+  await report('Windows CUA ordinary-user input desktop: ' + JSON.stringify(desktop))
   let sequence = 0
   async function execute(method, params = {}) {
     const batch = await host.ctx.tools.execute({
@@ -106,40 +122,36 @@ export async function verifyWindowsCua({ host, page, home, sessionId }) {
     if (result.isError) throw new Error('Windows CUA ' + method + ' failed: ' + (result.error?.message ?? 'tool error'))
     return result.value
   }
+  const offset = (await helperLog()).length
   const result = await execute('getCapabilities')
+  let canCapture = false
   if (result.isError) {
-    await diagnoseStartup(home, desktop, result.error ?? { message: 'missing tool error details' })
-    return
-  }
-  const capability = result.value
-  assert.equal(capability.platform, 'windows')
-  assert.ok(capability.methods.includes('screenshot'))
-  assert.ok(Object.hasOwn(capability, 'sessionLocked'))
-  assert.equal(typeof capability.permissions?.screenRecording, 'boolean')
-  if (capability.sessionLocked !== false) {
-    const discovery = await execute('listApps')
-    assert.equal(discovery.isError, true, 'Windows helper should refuse discovery without an interactive desktop')
-    assert.match(JSON.stringify(discovery), /SESSION_LOCKED|unlock windows|interactive desktop/i)
-    await report(
-      'Windows CUA helper is running. Window capture unverified: no unlocked input desktop (sessionLocked=' +
-        capability.sessionLocked +
-        '); listApps returned the native lock refusal.',
-    )
-    return
+    await verifyCaptureFailure(desktop, result.error, offset)
+  } else {
+    const capability = result.value
+    assert.equal(capability.platform, 'windows')
+    assert.ok(capability.methods.includes('screenshot'))
+    assert.ok(Object.hasOwn(capability, 'sessionLocked'))
+    assert.equal(typeof capability.permissions?.screenRecording, 'boolean')
+    if (capability.sessionLocked !== false) {
+      const discovery = await execute('listApps')
+      assert.equal(discovery.isError, true, 'Windows helper should refuse discovery without an interactive desktop')
+      assert.match(JSON.stringify(discovery), /SESSION_LOCKED|unlock windows|interactive desktop/i)
+      await report(
+        'Windows CUA helper is running. Window capture unverified: no unlocked input desktop (sessionLocked=' +
+          capability.sessionLocked +
+          '); listApps returned the native lock refusal.',
+      )
+      return
+    }
+    canCapture = capability.permissions.screenRecording
   }
   assert.ok(Array.isArray(await call('listApps')), 'Windows app discovery failed')
   const child = spawn(exe, [], { stdio: ['ignore', 'pipe', 'ignore'] })
   try {
     const [data] = await once(child.stdout, 'data', { signal: AbortSignal.timeout(15_000) })
     assert.equal(data.toString().trim(), 'ready')
-    const [app] = await Promise.all([
-      call('getApp', { selector: exe }),
-      page
-        .locator('[data-approval-key]')
-        .filter({ hasText: /dsh-cua-fixture/i })
-        .getByRole('button', { name: 'Allow for this session', exact: true })
-        .click({ timeout: 40_000 }),
-    ])
+    const [app] = await Promise.all([call('getApp', { selector: exe }), allowFixtureOnce(page)])
     assert.equal(app.running, true)
     const windows = await call('listWindows', { appHandle: app.appHandle })
     const owned = windows.find((window) => window.title === 'DSH ACP fixture colors')
@@ -147,9 +159,9 @@ export async function verifyWindowsCua({ host, page, home, sessionId }) {
     const target = { appHandle: app.appHandle, windowId: owned.windowId }
     const state = await call('getState', target)
     assert.equal(state.windowId, owned.windowId)
-    if (!capability.permissions.screenRecording) {
+    if (!canCapture) {
       await report(
-        'Windows CUA window discovery, session-only approval and accessibility passed. Screenshot unverified: the native helper reports screenRecording=false.',
+        'Windows CUA window discovery, session-only approval and accessibility passed. Screenshot unverified because capture support is unavailable.',
       )
       return
     }
