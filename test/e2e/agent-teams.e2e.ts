@@ -128,7 +128,7 @@ describe.each([
           { timeout: 30000 },
         )
         finishSetup(bootstrap)
-        await openNativeMemberAside(page, 'calculator')
+        await openNativeMemberAside(page, member.id)
         const sidebar = page.locator('[data-sidebar-chat]')
         await sidebar.waitFor()
         const memberSettings = sidebar.locator('[data-acp-agent-menu-trigger]')
@@ -173,7 +173,7 @@ describe.each([
           .locator('[data-session-panel-section="shared-tasks"] [data-activity-row]')
           .getByText('Compute fixture', { exact: true })
           .waitFor()
-        await activityRow(panel, 'subagents', member.id).getByRole('button').waitFor()
+        await activityRow(panel, 'subagents', member.id).locator('[data-subagent-open-aside]').waitFor()
         if (profile === 'devin' && decision === 'allow') await verifyTaskBoard(panel, host, lead)
         await closeSessionPanel(page)
         if (profile !== 'codex') {

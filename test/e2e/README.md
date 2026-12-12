@@ -129,7 +129,7 @@ Antigravity 需要先把本次授权使用的目录模型 ID 赋给 `AGY_TEST_MO
 
 用 `DSH_E2E_LIVE_ACCOUNT_DETAILS=1 pnpm test:e2e test/e2e/live-account-details.e2e.ts` 检查插件详情。此用例需要本机已有 Codex、Devin 和 Antigravity 登录，读取套餐与可用额度。Antigravity 套餐名按 CLI 实际返回值断言。 真实套餐测试默认要求 Antigravity 返回额度。只有用官方 CLI 确认当前账号或地区不符合条件时，才设置 `DSH_E2E_LIVE_AGY_EXPECT=ineligible` 复核不可用提示与空窗口。这个负例不能替代有额度账号的正例。
 
-Windows 常规 CI 在独立目录安装目录快照指定的 Codex、Claude、CodeBuddy（WorkBuddy Code CLI）、Qwen 和 Copilot，通过发布版 DSH 的本地进程服务运行插件模型探测。日志区分安装、启动、会话建立和 Agent 要求登录。另检查 Codex 未登录状态；这些检查无需服务商密钥。
+Windows 常规 CI 在独立目录安装目录快照指定的 Codex、Claude、CodeBuddy（WorkBuddy Code CLI）和 Copilot，通过发布版 DSH 的本地进程服务运行插件模型探测。日志区分安装、启动、会话建立和 Agent 要求登录。另检查 Codex 未登录状态；这些检查无需服务商密钥。
 
 如需核对 Devin 真实套餐，在 GitHub Actions 手动运行 `ci` 并选择 `devin_account`。独立的 Windows 作业复用 `devin-e2e` 环境的 `DEVIN_CLI_TOKEN`，在临时普通用户下比对原生 CLI 与插件读到的套餐。这个选项不发送模型请求。Codex 的 ChatGPT 订阅额度应在已登录的私有 Windows 环境中对照；OpenAI 对登录缓存有单独的 [CI 使用说明](https://developers.openai.com/codex/noninteractive/#use-chatgpt-managed-auth-in-cicd-advanced)。
 
@@ -234,7 +234,7 @@ released="$(npm pack --ignore-scripts --silent --pack-destination "$dir" @zaimok
 node scripts/verify-cli-upgrade.mjs "$dir/$released" "$candidate" "$releasedProject"
 ```
 
-脚本校验旧包完整性，用 DSH `0.2.3-alpha.4` 安装插件 `0.2.3-alpha.4.5` 并创建会话。DSH `0.3.0-alpha.1` 先跳过不兼容的旧插件，再安装 `0.3.0-alpha.1.1` 并恢复同一 ACP 会话。核对内置 DeepSeek 导入只注册一次、旧审计记录保留、误装旧版被拒后仍能重启、卸载后数据库仍在。两个宿主使用隔离的同一份 Web 配置和模拟 Agent，不消耗真实模型用量。
+脚本校验旧包完整性，用 DSH `0.2.3-alpha.4` 安装插件 `0.2.3-alpha.4.5` 并创建会话。DSH `0.3.0-rc.1` 先跳过不兼容的旧插件，再安装 `0.3.0-rc.1.1` 并恢复同一 ACP 会话。核对内置 DeepSeek 导入只注册一次、旧审计记录保留、误装旧版被拒后仍能重启、卸载后数据库仍在。两个宿主使用隔离的同一份 Web 配置和模拟 Agent，不消耗真实模型用量。
 
 ### Windows、旧数据库与历史预设
 
@@ -250,14 +250,7 @@ ACP 与 DSH 的桥接边界见[原生复用说明](../../docs/native-reuse.md)�
 
 真实主信息流专项：`DSH_E2E_LIVE_STREAM=1 DSH_E2E_LIVE_CODEX_MODEL=<已选择的模型> pnpm test:e2e live-main-stream`。在隔离工作区让真实 Codex ACP 执行一次 `printf`，验证原生 Bash、调用计数、结果详情及刷新恢复；不读写用户文件。需要本机已有登录，会消耗该 Agent 的用量，默认跳过。
 
-### Qwen Code（弃用兼容回归）
-
-Qwen 保留旧配置兼容，已移出验证目录。按要验证的层次选择用例。
-
-- **无密钥**运行 `pnpm test:e2e qwen-code`，通过 DSH Loader 与可控 ACP 子进程检查问答、取消和模型目录。[后台任务](../integration/host/qwen-task-jobs.spec.ts)、[通知顺序与缺失](../unit/runtime/session-runtime-qwen.spec.ts)、[不完整结果](qwen-terminal-outcome.e2e.ts)分别检查后台任务和运行时。缺失或不完整的终态必须保留已有输出，阻止重复派发。用例通过不能推断真实 CLI 的表现。
-- **真实 CLI** 直接调用 `AcpSessionRuntime`，验证问答、后台任务和定时通知，默认跳过。需要本机登录的官方 `@qwen-code/qwen-code`，会消耗模型用量。执行 `DSH_E2E_LIVE_QWEN=1 DSH_E2E_LIVE_QWEN_COMMAND=/absolute/path/to/@qwen-code/qwen-code/cli-entry.js pnpm exec vitest run test/integration/process/qwen-live.spec.ts`。用 `DSH_E2E_LIVE_QWEN_MODEL` 指定目录中的精确模型 ID，额外的环境变量名由 `DSH_E2E_LIVE_QWEN_ENV_KEYS` 指定。临时定时任务使用 `default` 审批模式，只允许一次完全匹配的测试请求。
-
-## ACP live continuation opt-in
+## 真实 Agent 续聊测试（按需开启）
 
 以下两个浏览器夹具默认跳过。测试使用隔离的 Host、workspace 与 DSH profile，不读取或改写用户的 DSH 配置；ACP 子进程仍按正常方式使用已有登录和用户配置，测试不迁移 CLI 与 ACP 账号的认证状态。均须提供绝对命令路径；模型缺失时停止，不回退到其他模型。原生 Antigravity 夹具默认使用 `gemini-3.8-flash-low`，可显式指定其他可用模型；MCP continuation 夹具必须提供精确模型 ID。只通过 `*_ENV_KEYS` 继承显式列出的、当前进程中已存在的环境变量。此专项覆盖旧配置使用的独立 ACP Server，保留它自己的登录方式。官方 CLI 的添加与首聊使用上方目录用例。可选的 Antigravity harness 路径会以 `ANTIGRAVITY_HARNESS_PATH` 传给 ACP server，不作为命令参数。
 

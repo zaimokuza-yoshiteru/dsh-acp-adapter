@@ -75,15 +75,7 @@ describe('manual account usage guides', () => {
       expect(links(config, model)[0]?.url).toBe('https://opencode.ai/docs/providers/')
   })
 
-  it('covers the official Qwen and Claude launchers without inferring billing from a model or login', () => {
-    const qwen = links({ command: 'qwen', args: ['--acp'] })
-    expect(qwen[0]?.url).toBe('https://qwenlm.github.io/qwen-code-docs/en/users/configuration/auth/')
-    expect(
-      links(
-        { command: 'npx', args: ['-y', '@qwen-code/qwen-code@0.28.0', '--acp', '--experimental-skills'] },
-        'qwen-coder',
-      ),
-    ).toEqual(qwen)
+  it('covers the official Claude launcher without inferring billing from a model or login', () => {
     const claude = links({ command: 'C:\\bin\\claude-agent-acp.exe', args: [], runtime: 'claude' })
     expect(claude[0]?.url).toBe('https://code.claude.com/docs/en/costs')
     expect(links({ command: 'npx', args: ['@agentclientprotocol/claude-agent-acp@0.108.1'] })).toEqual(claude)
@@ -92,9 +84,8 @@ describe('manual account usage guides', () => {
   it('keeps unsupported, conflicting and lookalike launches out', () => {
     expect(links({ command: 'npx', args: ['@other/copilot', '--acp'] })).toEqual([])
     expect(links({ command: 'copilot', args: ['--acp'], runtime: 'devin' })).toEqual([])
-    expect(links({ command: 'npx', args: ['-y', '@other/qwen-code@latest', '--acp'] })).toEqual([])
     expect(links({ command: 'sh', args: ['-c', 'codebuddy --acp'], runtime: 'codebuddy' })).toEqual([])
-    expect(links({ command: 'qwen', args: ['--acp', '--unknown'] })).toEqual([])
+    expect(links({ command: 'copilot', args: ['--acp', '--unknown'] })).toEqual([])
     expect(links({ command: 'claude-agent-acp', args: [], runtime: 'devin' })).toEqual([])
     expect(links({ runtime: 'kimi' })).toEqual([])
   })

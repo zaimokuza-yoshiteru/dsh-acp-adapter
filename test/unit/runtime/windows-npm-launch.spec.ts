@@ -56,7 +56,6 @@ it.each([
   ['codebuddy', '@tencent-ai/codebuddy-code', 'bin/codebuddy'],
   ['cbc', '@tencent-ai/codebuddy-code', 'bin/codebuddy'],
   ['codebuddy-code', '@tencent-ai/codebuddy-code', 'bin/codebuddy'],
-  ['qwen', '@qwen-code/qwen-code', 'cli-entry.js'],
   ['copilot', '@github/copilot', 'npm-loader.js'],
   ['claude-agent-acp', '@agentclientprotocol/claude-agent-acp', 'dist/index.js'],
 ])('resolves the global npm %s launcher with the configured PATH', async (name, pkg, bin) => {

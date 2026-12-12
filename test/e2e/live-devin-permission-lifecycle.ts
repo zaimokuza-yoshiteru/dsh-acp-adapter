@@ -334,7 +334,7 @@ export async function verifyLiveDevinPermissionLifecycle({
       }
       assertPending()
       if (phase.kind === 'stop') {
-        await openNativeMemberAside(page, memberName)
+        await openNativeMemberAside(page, required(childId))
         assertPending()
         await childPane().getByRole('button', { name: 'Stop generating', exact: true }).click()
         row.stopRoute = 'native-child-composer/subagents.interruptByUser'
@@ -381,7 +381,7 @@ export async function verifyLiveDevinPermissionLifecycle({
       }
       await card.waitFor({ state: 'hidden' })
       expect(page.url()).toBe(rootUrl)
-      await openNativeMemberAside(page, memberName)
+      await openNativeMemberAside(page, required(childId))
       await childPane().locator('[data-composer-input][contenteditable=true]').waitFor()
       await page.screenshot({
         path: join(evidence.directory, `${token}-${currentPhase.kind}-settled.png`),
@@ -414,7 +414,7 @@ export async function verifyLiveDevinPermissionLifecycle({
     for (const entry of phases.slice(1)) expect(existsSync(entry.expected.file_path)).toBe(false)
     expect(await page.locator('[data-question-key]:visible, [data-acp-team-approvals]').count()).toBe(0)
     await page.reload()
-    await openNativeMemberAside(page, memberName)
+    await openNativeMemberAside(page, required(childId))
     await childPane().getByText(resumeMarker, { exact: true }).waitFor()
     expect(await page.locator('[data-question-key]:visible, [data-acp-team-approvals]').count()).toBe(0)
     healthy()

@@ -17,7 +17,7 @@ import { AccountUsageService } from '../lib/remote/account/service.js'
 assert.ok(process.platform === 'win32' && process.arch === 'x64', 'The catalog check needs Windows x64')
 assert.ok(process.argv[2], 'Pass the disposable ordinary-user CI directory')
 const root = await mkdtemp(join(resolve(process.argv[2]), 'Agent catalog '))
-const agents = ['codex-acp', 'claude-acp', 'codebuddy-code', 'qwen-code', 'github-copilot-cli']
+const agents = ['codex-acp', 'claude-acp', 'codebuddy-code', 'github-copilot-cli']
 const npm = join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js')
 const ctx = new Context()
 let failures = 0

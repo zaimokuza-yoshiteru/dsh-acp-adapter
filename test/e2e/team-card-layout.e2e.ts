@@ -1,4 +1,11 @@
-import { openMemberSettings, closeMemberSettings, memberSettingsPane, openNativeMembers } from './native-team-ui.ts'
+import {
+  waitForMemberActions,
+  openMemberSettings,
+  closeMemberSettings,
+  memberSettingsPane,
+  openNativeMemberAside,
+  openNativeMembers,
+} from './native-team-ui.ts'
 import { activityRow } from './session-panel.ts'
 import { treeMembers } from './subagent-tree.ts'
 import type { AcpRemoteService } from '../../src/remote/service.js'
@@ -174,11 +181,8 @@ it('renders the native delegation pane without duplicate member cards at narrow 
           name: locale === 'en' ? /Plugins → Subagent/ : /插件 → 子智能体/,
         })
         await modelLink.waitFor()
-        const aside = panel.getByRole('combobox', {
-          name: locale === 'en' ? 'Open a member in the sidebar' : '在侧边栏打开成员会话',
-          exact: true,
-        })
-        await aside.waitFor()
+        await waitForMemberActions(panel)
+        expect(await panel.getByRole('combobox').count()).toBe(1)
         expect(await panel.locator('[data-acp-managed-member], [data-acp-member-model]').count()).toBe(0)
         expect(await panel.getByRole('button', { name: /Interrupt all|中断所有/ }).count()).toBe(0)
         expect(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
@@ -203,7 +207,7 @@ it('renders the native delegation pane without duplicate member cards at narrow 
         const bounds = required(await page.locator('[data-model-menu]').boundingBox())
         expect(bounds.x).toBeGreaterThanOrEqual(0)
         expect(bounds.x + bounds.width).toBeLessThanOrEqual(width)
-        await aside.scrollIntoViewIfNeeded()
+        await input.scrollIntoViewIfNeeded()
         scrollEvidence.push({ locale, theme, width, bounds, layout })
         if (screenshotDir !== undefined) {
           mkdirSync(screenshotDir, { recursive: true })
@@ -226,16 +230,16 @@ it('renders the native delegation pane without duplicate member cards at narrow 
       const member = required(members.find((entry) => entry.name === name))
       const row = activityRow(native, 'subagents', member.id)
       await row.getByText(description, { exact: true }).waitFor()
+      const action = row.locator('[data-subagent-open-aside]')
+      await action.waitFor()
+      expect(await action.getAttribute('aria-label')).toContain(description)
     }
 
     expect(await native.locator('[data-acp-team-management]').count()).toBe(0)
-    await openMemberSettings(page)
-    const choices = panel.getByRole('combobox', { name: '在侧边栏打开成员会话', exact: true })
-    await choices.waitFor()
-    for (const [name] of names) expect(await choices.locator('option').allTextContents()).toContain(name)
-    await choices.selectOption({ label: names[1][0] })
+    if (screenshotDir)
+      await page.screenshot({ path: join(screenshotDir, 'team-native-sidebar.zh.png'), animations: 'disabled' })
     const target = required(members.find((entry) => entry.name === names[1][0]))
-    await page.locator(`[data-sidebar-chat] [data-conversation-session="${target.id}"]`).waitFor()
+    await openNativeMemberAside(page, target.id)
     setStage('check read-only navigation to native Subagent model settings')
     const composer = page.locator(`[data-conversation-session="${lead.id}"] [data-composer-card]:visible`)
     await composer.getByRole('button', { name: /^选择模型/ }).click()

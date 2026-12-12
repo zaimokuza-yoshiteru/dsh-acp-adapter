@@ -2,7 +2,7 @@
 
 [简体中文](native-reuse.md)
 
-This branch targets DSH `0.3.0-alpha.1`. Use the published packages pinned in `package.json` for compatibility and the upstream source scaffold for native UI and integration tests. DSH admits input, manages conversations, executes host tools and presents results. Each external Agent owns its model, private context and tools. The adapter associates each input, permission and result with its executor.
+This branch targets DSH `0.3.0-rc.1`. Use the published packages pinned in `package.json` for compatibility and the upstream source scaffold for native UI and integration tests. DSH admits input, manages conversations, executes host tools and presents results. Each external Agent owns its model, private context and tools. The adapter associates each input, permission and result with its executor.
 
 ## Sessions and input
 
@@ -38,11 +38,11 @@ For references from another or unknown workspace, the composer identifies the re
 - A simple one-time request can use native approval. Rich choices and verified Codex approval forms retain the options supplied by the Agent. The parent can present a managed child’s original request. The executing child owns the reply, execution and audit. Live ownership and access are checked before presentation and again before accepting an answer. Cancellation, disconnect and instance replacement invalidate late replies. [Session permissions](permission-policy.en.md) · [Policy plugin API](policy-plugins.en.md)
 - Team names, member paths and UI selection identify display and navigation targets. Access to members also requires the native session tree, caller permission, target binding and live instance. The Teams switch controls task features for the current chat. Independent forks and read-only projections of vendor-internal subtasks are outside the managed tree. An interrupt receipt confirms that the request was accepted.
 - ACP file writes preserve bytes, reject final symlinks and check hashes and creation conflicts before publishing a staged file. Host `writeText` resolves paths and checks versions at different stages. A bound worktree change must check fork support before Git operations, settle in-flight activity and register the new directory binding.
-- DSH enables optional bundles. Check services, tools and capabilities for the caller’s current session. Native Auto Review, title generation and `/compact` use separate auxiliary model paths without ordinary ACP admission. Creator reads developer documentation through DSH’s `dsh-doc` skill. Loading a plugin still requires tool admission. [Optional feature support](../README.en.md#dsh-experimental-features-with-acp)
+- DSH enables optional bundles. Check services, tools and capabilities for the caller’s current session. Native Auto Review, title generation, timeline reports and `/compact` use separate auxiliary model paths without ordinary ACP admission. Creator reads developer documentation through DSH’s `dsh-doc` skill. Loading a plugin still requires tool admission. [Optional feature support](../README.en.md#dsh-experimental-features-with-acp)
 
 ## Presentation, audit and history
 
-DSH 0.3 shows members, shared tasks and background jobs in the Session panel. The lead’s **Select model → Subagents** menu offers session-specific human input settings. Accessible members can open in the sidebar. The group interrupt action appears only while members are running. Disabling the native subagent UI removes these controls. Existing pending requests remain visible in the lead chat.
+DSH 0.3 shows members, shared tasks and background jobs in the Session panel. The lead’s **Select model → Subagents** menu offers session-specific human input settings. Select a row in the Session panel to switch to that member, or use the button at the end of the row to open the chat in the sidebar. The model menu offers group interruption only while an accessible member is running. Disabling the native subagent UI removes these controls. Existing pending requests remain visible in the lead chat.
 
 - The model link opens the DSH plugin list. Select **Subagent** there. New members use the global default when no model is specified. Delegation tools with their own model keep that setting. Enable **Allow agents to choose models for Subagents** to let the Agent select an authorized model for an individual delegation.
 - Open a member’s Agent menu to adjust its mode. Create a new member if an established ACP member cannot change models. To cancel a pending model change from an earlier release, restore the original model under **Select model → Subagents**.
@@ -55,7 +55,7 @@ A tool diff covers a single call. With Coding Tools enabled, the turn shows the 
 
 Each program call can show up to 64 subcalls recorded by DSH. Large entries can shorten the list. ACP `usage_update` reports context occupancy. Counts with unknown cumulative, per-turn or cache semantics cannot supply exact DSH billing.
 
-Incremental terminal output uses native jobs. A cancellation receipt, elapsed time or disappearing task proves no terminal outcome by itself. This alpha retains Qwen-specific questions, background and scheduled notifications. An already started turn settles only on a matching, supported final indication. Scheduled output with no whole-turn terminal indication retains an unknown outcome.
+DSH background jobs carry incremental terminal output. Cancellation acknowledges a request. Wait for a final status before treating a job as finished.
 
 Diagnostics are off by default. A collector belongs to one Host or one standalone run. The native DSH session ZIP and the plugin’s safe summary contain different data. [Export and redaction](../README.en.md#troubleshooting-and-feedback)
 

@@ -13,7 +13,6 @@ export interface AcpPermissionCheck {
     | 'codebuddy-deferred-input'
     | 'name'
     | 'claude-meta'
-    | 'qwen-meta'
     | 'devin-meta'
     | 'devin-title'
     | 'antigravity-meta'

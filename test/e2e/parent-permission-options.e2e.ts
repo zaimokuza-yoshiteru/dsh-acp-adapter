@@ -765,7 +765,7 @@ it('withdraws a child approval in two owner windows and refocuses the live reque
     )
     // The regular member-catalog action belongs to the user. Visiting its
     // approval and subsequently looking at a new one must preserve that tab.
-    await openNativeMemberAside(world.page, 'permission-binary-old')
+    await openNativeMemberAside(world.page, previous.child.id)
     const manualTitle = world.page
       .getByRole('tab')
       .filter({ has: world.page.getByText('Permission worker binary-old', { exact: true }) })

@@ -73,7 +73,6 @@ import type {} from '@deepseek-ai/dsh-client-ui-subagent/client'
 import { CreatedAgentSessions } from './ui/CreatedAgentSessions.ts'
 import { AcpTeamApprovals } from './ui/AcpTeamApprovals.ts'
 import type { AcpTeamApprovalActions } from './ui/AcpTeamApprovals.ts'
-import { memberAddress } from './ui/team-projection.ts'
 import { followNativeSubagentUi } from './ui/native-team-ui-lifecycle.ts'
 import { resolveCrossBackendLocation } from './data/cross-backend-controller.ts'
 import { AcpPanelController } from './data/controller.ts'
@@ -643,18 +642,6 @@ async function registerUi(ctx: ClientContext): Promise<void> {
                     async interruptMember(member: SessionId) {
                       const result = await teamCtx.remote.subagents.interruptByUser(member)
                       if (!result.ok) throw new Error(result.error.message)
-                    },
-                    openAside: (lead: SessionId, id: SessionId) => {
-                      if (
-                        !isConversationRetained(sessions, lead) ||
-                        !sessionAccessSource(lead, 'dshAcp/teamMembers')?.getSnapshot() ||
-                        !sessionAccessSource(id, 'session/follow')?.getSnapshot()
-                      )
-                        return false
-                      const address = memberAddress(lead, id, sessions.list.getSnapshot().projectionsBySession)
-                      if (!address) return false
-                      openSubagentAside(ctx.sidebarRight, address)
-                      return true
                     },
                   }),
                 },

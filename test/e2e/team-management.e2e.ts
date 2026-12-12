@@ -1,5 +1,6 @@
 import {
   waitForTeamReady,
+  waitForMemberActions,
   openMemberSettings,
   closeMemberSettings,
   memberSettingsPane,
@@ -166,7 +167,7 @@ it(
 
       // A legacy pending mode can still be replaced through the member's own menu.
       await expect(selectMemberMode('plan')).resolves.toMatchObject({ pendingModeId: 'plan' })
-      await openNativeMemberAside(page, 'calculator')
+      await openNativeMemberAside(page, childId)
       const sidebar = page.locator('[data-sidebar-chat]')
       const control = sidebar.locator('[data-acp-agent-menu-trigger]')
       await expect.poll(() => control.textContent()).toMatch(/Plan/i)
@@ -247,7 +248,7 @@ it(
         (await (host.ctx.get('dshAcp') as AcpRemoteService).agentSessionSnapshot(childId)).pendingModeId,
       ).toBeNull()
       await openMemberSettings(page)
-      await panel.getByRole('button', { name: 'Open calculator in sidebar', exact: true }).waitFor()
+      await waitForMemberActions(panel)
       expect(await panel.getByRole('button', { name: 'Interrupt all running members' }).count()).toBe(0)
       await closeMemberSettings(page)
       if (!retain) await page.setViewportSize({ width: 1440, height: 719 })
@@ -339,7 +340,7 @@ it(
       expect(popupBox.x).toBeGreaterThanOrEqual(0)
       expect(popupBox.x + popupBox.width).toBeLessThanOrEqual(await page.evaluate(() => innerWidth))
       expect(await panel.locator('[data-acp-managed-member],[data-acp-mode-group]').count()).toBe(0)
-      await panel.getByRole('combobox', { name: '在侧边栏打开成员会话', exact: true }).waitFor()
+      await waitForMemberActions(panel)
       await closeMemberSettings(page)
       const allowAll = required(await approvals.getByRole('button', { name: '全部允许', exact: true }).boundingBox())
       const collapse = required(await approvals.getByRole('button', { name: '收起', exact: true }).boundingBox())
@@ -408,7 +409,7 @@ it(
         await expect.poll(() => explicitRefreshReads > 0).toBe(true)
         expect(membershipReads).toBeGreaterThan(2)
         finishMetadataRefresh()
-        await teamPanel.getByRole('combobox', { name: '在侧边栏打开成员会话', exact: true }).waitFor()
+        await waitForMemberActions(teamPanel)
         await expect.poll(() => teamPanel.getByRole('alert').count()).toBe(0)
         refreshReadFailure.mockRestore()
         await expect.poll(() => approvals.locator('[data-team-pending-member]').count()).toBe(0)

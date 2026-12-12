@@ -111,8 +111,6 @@ const zh = {
   teamBackgroundLeadHint:
     '未开启 Agent Teams 时，只有成员在后台运行，Lead 仍可询问。如需 Lead 也在后台运行，请在此选择「后台运行」。',
   teamRestoreModel: '将 {name} 恢复为原模型 {model}',
-  teamOpenAside: '在侧边栏打开 {name}',
-  teamSelectAside: '在侧边栏打开成员会话',
   teamInterruptAll: '中断所有运行中的成员',
   teamInterrupting: '正在中断…',
   teamInterruptHint: '主会话继续运行，所有成员的聊天记录都会保留。',
@@ -828,8 +826,6 @@ const en: Record<AcpLocaleKey, string> = {
   teamBackgroundLeadHint:
     'With Agent Teams off, members run in the background and the lead can still ask. Choose Background here to include the lead.',
   teamRestoreModel: 'Restore {name} to its original model {model}',
-  teamOpenAside: 'Open {name} in sidebar',
-  teamSelectAside: 'Open a member in the sidebar',
   teamInterruptAll: 'Interrupt all running members',
   teamInterrupting: 'Interrupting…',
   teamInterruptHint: 'The main session stays active and all member chat histories are kept.',

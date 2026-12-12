@@ -1,6 +1,6 @@
 import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import type { AcpRemoteService } from '../../src/remote/service.ts'
-import { openMemberSettings, openNativeMembers } from './native-team-ui.ts'
+import { waitForMemberActions, openMemberSettings, openNativeMembers } from './native-team-ui.ts'
 import { activityRow } from './session-panel.ts'
 import { treeMember, treeMembers } from './subagent-tree.ts'
 import { acpPermissionAudit } from './acp-permission-audit.ts'
@@ -565,7 +565,7 @@ it('keeps one ACP Agent across multiple models, isolates approvals and prevents 
   }
 }, 120_000)
 
-it('offers team preferences at the native lead and adds member controls when an ACP child is bound', async () => {
+it('keeps navigation native and limits ACP controls to the managed child on a mixed team', async () => {
   const { host, browser, page, send } = await setup(true, true)
   try {
     const ready = host.whenTurnSettled(30_000)
@@ -594,9 +594,12 @@ it('offers team preferences at the native lead and adds member controls when an 
     const acp = await spawn('acp-reviewer', 'acp-devin', 'mock-model-a')
     expect((await acp.result).stopReason).toBe('completed')
     await activityRow(catalog, 'subagents', acp.childId).getByText('acp-reviewer', { exact: true }).waitFor()
+    for (const id of [acp.childId, native.childId]) {
+      await activityRow(catalog, 'subagents', id).locator('[data-subagent-open-aside]').waitFor()
+    }
+    expect((await service.teamMembers(lead.id)).map((member) => member.sessionId)).toEqual([acp.childId])
     const dialog = await openMemberSettings(page)
-    await dialog.getByRole('button', { name: 'Open acp-reviewer in sidebar', exact: true }).waitFor()
-    expect(await dialog.getByRole('button', { name: 'Open native-reviewer in sidebar', exact: true }).count()).toBe(0)
+    await waitForMemberActions(dialog)
     expect(await dialog.locator('[data-acp-managed-member]').count()).toBe(0)
     expect(await service.teamMemberModels(lead.id, acp.childId)).toMatchObject({ currentModel: 'mock-model-a' })
     expect(await service.backendOf(lead.id)).toEqual({ state: 'established', provider: 'native-control' })

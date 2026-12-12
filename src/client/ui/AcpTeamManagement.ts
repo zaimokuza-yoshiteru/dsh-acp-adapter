@@ -23,7 +23,6 @@ type AcpTeamManagementActions = {
   interruptMember(member: SessionId): Promise<void>
   loadMembers(sessionId: SessionId): Promise<readonly AcpTeamMemberView[]>
   sessionAccessSource: SessionAccessSource
-  openAside(lead: SessionId, member: SessionId): boolean
   openModels: (() => void) | undefined
   ownerSignal: AbortSignal
 }
@@ -179,7 +178,6 @@ function MemberActions({
   useSessions,
   useSessionStatus,
   useSessionAccess,
-  dismiss,
   t,
   reportFailure,
   ...actions
@@ -277,16 +275,8 @@ function MemberActions({
   const reload = () => setRefresh((value) => value + 1)
   return h(
     'div',
-    { className: css.actions },
+    { className: css.actions, 'aria-busy': !metadataReady && !error },
     error && h('button', { type: 'button', className: css.option, onClick: reload }, t('teamManageError')),
-    h(MemberSidebar, {
-      members,
-      sessionAccessSource: actions.sessionAccessSource,
-      t,
-      open: (id) => {
-        if (actions.openAside(sessionId, id)) dismiss()
-      },
-    }),
     (running || interrupting) &&
       h(
         'button',
@@ -323,49 +313,6 @@ function MemberActions({
           })
         : null,
     ),
-  )
-}
-
-/** The native activity opens in the main view. Keep the lead visible when the user asks for a sidebar. */
-function MemberSidebar({
-  members,
-  sessionAccessSource,
-  open,
-  t,
-}: {
-  members: readonly AcpTeamMemberView[]
-  sessionAccessSource: SessionAccessSource
-  open(id: SessionId): void
-  t: Copy
-}): ReactNode {
-  const follow = useSessionActionAccess(
-    sessionAccessSource,
-    members.map((member) => member.sessionId),
-    'session/follow',
-  )
-  const available = members.filter((member) => follow.allows(member.sessionId))
-  if (!available.length) return null
-  const single = available.length === 1 ? available[0] : undefined
-  const label = single ? t('teamOpenAside', { name: single.name }) : t('teamSelectAside')
-
-  if (single)
-    return h(
-      'button',
-      { type: 'button', className: css.option, onClick: () => open(single.sessionId as SessionId) },
-      label,
-    )
-  return h(
-    'select',
-    {
-      value: '',
-      'aria-label': label,
-      onChange: (event: React.ChangeEvent<HTMLSelectElement>) => {
-        const id = event.currentTarget.value
-        if (available.some((member) => member.sessionId === id) && follow.allows(id)) open(id as SessionId)
-      },
-    },
-    h('option', { value: '', disabled: true }, label),
-    ...available.map((m) => h('option', { key: m.sessionId, value: m.sessionId }, m.name)),
   )
 }
 

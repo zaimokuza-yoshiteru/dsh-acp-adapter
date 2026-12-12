@@ -1,7 +1,7 @@
 /** Peer-specific evidence bound to a tool call in the current prompt. A missing name
  * means the peer supplied conflicting or incomplete identity for that operation. */
 export interface CorrelatedMcpIdentity {
-  readonly source: 'devin-meta' | 'qwen-meta'
+  readonly source: 'devin-meta'
   readonly qualifiedName?: string
 }
 

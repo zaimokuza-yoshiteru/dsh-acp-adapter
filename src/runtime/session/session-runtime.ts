@@ -40,15 +40,6 @@ import { AcpClientError } from '../../protocol/v1/errors.ts'
 import { startPromptTrace, watchPromptCancellation } from './prompt-lifecycle.ts'
 import { generatedContextBlock, type AcpPromptProjection } from '../text-block-boundary.ts'
 import { ACP_CONFIG_IDENTIFIER_MAX } from '../../contract/config-options.ts'
-import { isQwenUserQuestion } from '../../domain/policy/qwen-question.ts'
-import { RequestError } from '@agentclientprotocol/sdk/unstable'
-import type { QwenTurnEndParams, QwenTurnStartParams, QwenTurnStartResult } from '../../protocol/v1/types.ts'
-import {
-  QwenBackgroundTasks,
-  qwenTaskCompletion,
-  qwenTaskSnapshots,
-  type QwenTaskJobStarter,
-} from './qwen-background.ts'
 
 /** Deliberately protocol-local: runtime restoration does not own persistence. */
 export interface AcpRuntimeBindingRef {
@@ -170,19 +161,6 @@ export interface AcpSessionRuntimeOptions {
   readonly refreshSessionAfterCancelledPrompt?: (agentName: string | undefined) => boolean
   /** Grace period after `session/cancel` before the Agent process is closed. */
   readonly cancelGraceMs?: number
-  /** Qwen `ask_user_question` bridge (permission request carrying questions + `answers`). */
-  readonly onQwenQuestion?: (
-    params: acp.RequestPermissionRequest,
-    signal?: AbortSignal,
-  ) => Promise<acp.RequestPermissionResponse>
-  /** Host job registry seam. Enables Qwen background-task mirroring and adoption of Qwen-initiated turns. */
-  readonly qwenTaskJobs?: QwenTaskJobStarter
-  /** How long an adopting host call waits for Qwen to announce its turn. */
-  readonly agentTurnWaitMs?: number
-  /** Internal automatic-turn reporting watchdog seam; never a total execution deadline. */
-  readonly unannouncedIdleMs?: number
-  /** Internal seam for an automatic turn that no Host call has adopted. */
-  readonly agentTurnAdoptionMs?: number
 }
 
 export type AcpForkPreDispatchCode =
@@ -262,120 +240,10 @@ export interface AcpPromptOptions {
   readonly beforeDispatch?: () => void
   /** Host execution lifetime, distinct from directory/input handoff cancellation. */
   readonly hostBodySignal?: AbortSignal
-  /**
-   * The host turn was woken by a Qwen background-task notice: run the turn
-   * Qwen has started by itself instead of sending `session/prompt`. Falls back
-   * to an ordinary prompt when no such turn is announced in time.
-   */
-  readonly adoptAgentTurn?: boolean
   readonly projection?: AcpPromptProjection | undefined
-  readonly followupProjection?: AcpPromptProjection | undefined
-  /** Already-admitted non-Qwen input, dispatched after a confirmed adopted terminal response. */
-  readonly followupContent?: acp.ContentBlock[]
-}
-
-/** An automatic turn must retain uncertainty until an explicit terminal outcome. */
-export class AcpAgentTurnOutcomeError extends AcpClientError {
-  constructor(readonly reason: 'unrecognized-end-reason' | 'missing-terminal' | 'incomplete-turn') {
-    super('protocol-error', 'Qwen automatic turn ended without a recognized terminal outcome')
-    this.name = 'AcpAgentTurnOutcomeError'
-  }
-}
-
-type AgentTurnOutcome = { readonly stopReason: acp.StopReason } | { readonly error: AcpAgentTurnOutcomeError }
-
-/** A failed automatic turn must reach native settlement before this owner can be discarded. */
-export interface AcpPendingAgentTurnFailure {
-  readonly acpSessionId: string
-  readonly turnId: string
-  readonly error: AcpAgentTurnOutcomeError
-}
-
-/** One Agent-initiated (Qwen `_qwencode/start_turn`) turn. */
-interface AgentTurn {
-  readonly turnId: string
-  readonly sessionId: string
-  readonly connection: AcpClientConnection
-  readonly taskId?: string
-  /** false = inferred from out-of-turn updates (Qwen cron/loop turns carry no start/end markers). */
-  readonly announced: boolean
-  /** Qwen can report an incomplete response before sending an ordinary end_turn. */
-  incomplete: boolean
-  readonly buffer: AcpSessionNotification[]
-  listener: ((notification: AcpSessionNotification) => void) | undefined
-  ended: AgentTurnOutcome | undefined
-  readonly endedPromise: Promise<AgentTurnOutcome>
-  readonly end: (outcome: AgentTurnOutcome) => void
-  /** Activity is meaningful only for this turn's owner, never a terminal outcome. */
-  workSeq: number
-  workReported: boolean
-  workFinished: boolean
-  readonly shellTools: Map<string, 'pending' | 'running' | 'settled'>
-  idleTimer?: ReturnType<typeof setTimeout> | undefined
-  adoptionTimer?: ReturnType<typeof setTimeout> | undefined
-}
-
-function isOwnedQwenTurnUpdate(update: AcpSessionNotification['update'], turnId: string): boolean {
-  const turn = update._meta?.backgroundTurn
-  return typeof turn === 'object' && turn !== null && !Array.isArray(turn) && 'turnId' in turn && turn.turnId === turnId
-}
-
-function isIncompleteQwenTurnUpdate(update: AcpSessionNotification['update'], turnId: string): boolean {
-  if (update.sessionUpdate !== 'agent_message_chunk') return false
-  const meta = update._meta
-  if (meta?.source !== 'background_notification_response') return false
-  const task = meta.backgroundTask
-  return (
-    typeof task === 'object' &&
-    task !== null &&
-    !Array.isArray(task) &&
-    'turnId' in task &&
-    task.turnId === turnId &&
-    'turnComplete' in task &&
-    task.turnComplete === true &&
-    'partial' in task &&
-    task.partial === true
-  )
-}
-
-/** Updates that describe Agent work (as opposed to session metadata). */
-function isTurnContent(update: AcpSessionNotification['update']): boolean {
-  const kind = update.sessionUpdate
-  if (kind === 'user_message_chunk') {
-    const source = (update as { _meta?: { source?: unknown } })._meta?.source
-    return source === 'cron' || source === 'loop'
-  }
-  // Empty chunks are Qwen bookkeeping (usage, per-request lifecycle) that can
-  // trail a finished prompt; they never start an automatic turn.
-  if (
-    (kind === 'agent_message_chunk' || kind === 'agent_thought_chunk') &&
-    update.content.type === 'text' &&
-    update.content.text === ''
-  )
-    return false
-  return (
-    kind === 'agent_message_chunk' ||
-    kind === 'agent_thought_chunk' ||
-    kind === 'tool_call' ||
-    kind === 'tool_call_update' ||
-    kind === 'plan'
-  )
-}
-
-function scheduledTurnLabel(update: AcpSessionNotification['update']): string | undefined {
-  if (update.sessionUpdate !== 'user_message_chunk' || update.content.type !== 'text') return undefined
-  const source = (update as { _meta?: { source?: unknown } })._meta?.source
-  const text = update.content.text.replace(/\s+/g, ' ').trim()
-  const short = text.length > 100 ? `${text.slice(0, 99)}…` : text
-  return `${source === 'loop' ? 'loop' : 'cron'}: ${short === '' ? 'scheduled prompt' : short}`
 }
 
 const POLICY_FEEDBACK_MAX = 16
-const AGENT_TURN_BUFFER_MAX = 10_000
-/** Upper bound for an Agent-initiated turn's permission request to wait for host adoption. */
-const AGENT_TURN_ADOPTION_MAX_MS = 60_000
-const ACP_STOP_REASONS = new Set(['end_turn', 'max_tokens', 'max_turn_requests', 'refusal', 'cancelled'])
-const QWEN_AGENT_NAME = 'qwen-code'
 
 /** Transient failure while refreshing an already-settled, cancelled session. */
 export class AcpSessionRefreshRetryError extends Error {
@@ -509,7 +377,6 @@ export class AcpSessionRuntime {
   private sessionCreation: SessionCreation | undefined
   private commandDirectory: RuntimeCommandDirectory | undefined
   private promptAbort: AbortController | undefined
-  private promptPhaseAbort: AbortController | undefined
   private promptSignal: AbortSignal | undefined
   private configSnapshot: acp.SessionConfigOption[] | undefined
   private currentMode: string | undefined
@@ -544,7 +411,7 @@ export class AcpSessionRuntime {
   }
 
   get acpSessionId(): string | undefined {
-    return this.sessionId ?? this.agentTurnFailure?.view.acpSessionId
+    return this.sessionId
   }
   get nativeCommands(): RuntimeCommandDirectory | undefined {
     if (
@@ -571,9 +438,6 @@ export class AcpSessionRuntime {
       )
     }
   }
-  get pendingAgentTurnFailure(): AcpPendingAgentTurnFailure | undefined {
-    return this.agentTurnFailure?.view
-  }
   /** Close a vendor process after a cancelled response and its local settlement
    * complete, keeping the same-session refresh marker for the next user input.
    * This is deliberately not a prompt retry. */
@@ -582,9 +446,9 @@ export class AcpSessionRuntime {
     await this.close()
   }
   get agentCapabilities(): acp.AgentCapabilities | undefined {
-    return (this.connection ?? this.agentTurnFailure?.turn.connection)?.agentCapabilities
+    return this.connection?.agentCapabilities
   }
-  /** Negotiation facts for the current usable connection, excluding retained failed turns. */
+  /** Negotiation facts for the current usable connection. */
   get liveAgentCapabilities(): acp.AgentCapabilities | undefined {
     if (
       this.connection === undefined ||
@@ -602,7 +466,7 @@ export class AcpSessionRuntime {
     return this.liveAgentCapabilities?.promptCapabilities?.image
   }
   get agentInfo(): acp.Implementation | null | undefined {
-    return (this.connection ?? this.agentTurnFailure?.turn.connection)?.agentInfo
+    return this.connection?.agentInfo
   }
   get approvalReviewConnection() {
     const connection = this.connection
@@ -613,7 +477,7 @@ export class AcpSessionRuntime {
     this.policyFeedback.length = 0
   }
   get protocolVersion(): number | undefined {
-    return (this.connection ?? this.agentTurnFailure?.turn.connection)?.protocolVersion
+    return this.connection?.protocolVersion
   }
   /** Latest detached options advertised by this ACP session. */
   get configOptions(): readonly acp.SessionConfigOption[] | undefined {
@@ -649,7 +513,6 @@ export class AcpSessionRuntime {
       !this.launchRestore &&
       !this.isBusy &&
       !this.hostSettlementPending &&
-      !this.agentTurnFailure &&
       !this.cancelledSessionRefreshPending
     )
   }
@@ -716,20 +579,8 @@ export class AcpSessionRuntime {
     }
   }
   private pendingQuestions = 0
-  /** Qwen-initiated turns, oldest first; the last one may still be live. */
-  private agentTurns: AgentTurn[] = []
-  /** Sticky for this owner, including transport teardown; only its Host can settle/discard it. */
-  private agentTurnFailure:
-    | { readonly view: AcpPendingAgentTurnFailure; readonly turn: AgentTurn; readonly prefix: readonly AgentTurn[] }
-    | undefined
-  private readonly agentTurnWaiters = new Set<() => void>()
-  /** A host prompt() is waiting to adopt an Agent-initiated turn. */
-  private awaitingAgentTurn = false
-  /** `session/prompt` RPC is on the wire (updates arrive through its listener). */
-  private wirePromptActive = false
   /** Ephemeral and bounded to one transport. Never wakes the DSH loop or starts a prompt. */
   private policyFeedback: { sessionId: string; feedback: AcpPermissionFeedback }[] = []
-  private qwenTasks: QwenBackgroundTasks | undefined
   get canSteer(): boolean {
     return (
       this.connection?.supportsSteering === true &&
@@ -778,7 +629,6 @@ export class AcpSessionRuntime {
     } else {
       await this.initialize(signal)
     }
-    if (this.agentTurnFailure !== undefined) return
     if (this.sessionId !== undefined) return
     const starting = this.starting ?? this.beginStartup((owner) => this.createSession(owner, signal))
     try {
@@ -790,9 +640,6 @@ export class AcpSessionRuntime {
 
   /** Initialize and negotiate capabilities without creating session/new. */
   async initialize(signal?: AbortSignal): Promise<void> {
-    // Retain failed automatic output for the normal Host/WAL settlement path.
-    // A closed transport here must never create a new session or replay its wake.
-    if (this.agentTurnFailure !== undefined) return
     if (this.closing !== undefined) await this.closing
     // An Agent that exited while idle leaves a connection object whose
     // transport is gone. Replace it here, before any prompt is claimed, so the
@@ -840,13 +687,7 @@ export class AcpSessionRuntime {
     beforeRestore?: () => void,
     onReplay?: (notification: AcpSessionNotification) => void,
   ): Promise<'resumed' | 'loaded'> {
-    if (
-      this.launchRestore ||
-      this.sessionId ||
-      this.promptClaimed ||
-      this.agentTurnFailure ||
-      this.refreshBeforeRestore
-    )
+    if (this.launchRestore || this.sessionId || this.promptClaimed || this.refreshBeforeRestore)
       throw new Error('ACP launch restore needs an unbound runtime')
     this.launchRestore = { originalId: binding.agentSessionId, mayStartReplacement: false }
     const result = await this.restoreCold(binding, signal, onReplay, beforeRestore)
@@ -891,12 +732,6 @@ export class AcpSessionRuntime {
     this.lastRestoreRefreshedCancelledSessionValue = false
     if (this.forkReplayRead) await this.forkReplayRead.settled
     if (this.promptClaimed) throw new Error('ACP_PROMPT_ALREADY_ACTIVE')
-    if (this.agentTurnFailure !== undefined) {
-      if (binding.agentSessionId !== this.agentTurnFailure.view.acpSessionId)
-        throw new Error('ACP binding session id does not match the failed automatic turn')
-      // Failure presentation only: prompt() consumes its prefix/error without RPC.
-      return 'reused'
-    }
     if (this.refreshBeforeRestore) {
       if (this.refreshBindingSessionId !== binding.agentSessionId)
         throw new Error('ACP binding session id does not match the cancelled runtime session')
@@ -1035,8 +870,7 @@ export class AcpSessionRuntime {
       this.launchRestore ||
       this.restoringSessionId ||
       this.hostSettlementPending ||
-      this.refreshBeforeRestore ||
-      this.agentTurnFailure
+      this.refreshBeforeRestore
     )
       throw new AcpForkPreDispatchError('ACP_FORK_PRECONDITION_FAILED')
     return this.readCodexForkReplay(sessionId, messageId, 'source', signal)
@@ -1101,7 +935,6 @@ export class AcpSessionRuntime {
     historyForkPoint?: AcpHistoryForkPoint,
     readSourcePrefix?: (messageId: string) => Promise<string | undefined>,
   ): Promise<acp.ForkSessionResponse> {
-    if (this.agentTurnFailure !== undefined) throw this.agentTurnFailure.view.error
     if (this.sessionId !== undefined) throw new Error('ACP runtime already owns a session')
     await this.initialize(signal)
     const connection = this.connection
@@ -1204,49 +1037,30 @@ export class AcpSessionRuntime {
     const promptAbort = new AbortController()
     this.promptAbort = promptAbort
     const setupSignal = signal === undefined ? promptAbort.signal : AbortSignal.any([signal, promptAbort.signal])
-    const cancelBeforeDispatch = (): acp.PromptResponse => {
-      // A Qwen wake can adopt a remote turn that already owns this input boundary.
-      if (promptOptions.adoptAgentTurn === true) return { stopReason: 'cancelled' }
-      throw new AcpPromptNotDispatchedError(true)
-    }
     try {
-      this.throwPendingAgentTurnFailure(onUpdate)
       await this.flushHostFeedback()
       if (this.hasPendingHostCalls() || this.hasUncommittedHostFeedback())
         throw new AcpHostSettlementError('ACP_HOST_GENERATION_STILL_ACTIVE')
       // A turn cancelled before dispatch has no remote outcome to reconcile.
-      if (isAborted(signal)) return cancelBeforeDispatch()
+      if (isAborted(signal)) throw new AcpPromptNotDispatchedError(true)
       // Claim the prompt first, preventing further UI writes, then finish any
       // already admitted setting changes before sending this turn.
       await this.configWrite
-      if (setupSignal.aborted) return cancelBeforeDispatch()
-      this.throwPendingAgentTurnFailure(onUpdate)
+      if (setupSignal.aborted) throw new AcpPromptNotDispatchedError(true)
       // The Host may already have restored a binding and written its WAL.
       // Let it retire this transport and retry that exact binding instead of
       // initialize() aborting our setup and disguising non-dispatch as a crash.
-      // Automatic turns already belong to the Agent, even before adoption.
-      if (promptOptions.adoptAgentTurn !== true && this.agentTurns.length === 0 && this.connectionNeedsRefresh())
-        throw new AcpPromptNotDispatchedError()
+      if (this.connectionNeedsRefresh()) throw new AcpPromptNotDispatchedError()
       await this.start(setupSignal)
-      this.throwPendingAgentTurnFailure(onUpdate)
       const connection = this.connection
       const sessionId = this.sessionId
       if (connection === undefined || sessionId === undefined) throw new Error('ACP session is not started')
-      if (isAborted(signal)) return cancelBeforeDispatch()
-      // A turn woken by a Qwen background/cron notice runs the turn Qwen has
-      // already started instead of dispatching a new session/prompt.
-      const adoptedTurn = promptOptions.adoptAgentTurn === true ? await this.nextAgentTurn(setupSignal) : undefined
-      this.throwPendingAgentTurnFailure(onUpdate)
-      if (isAborted(signal)) return cancelBeforeDispatch()
-      const promptToolSnapshots =
-        adoptedTurn === undefined ? new Map<string, acp.ToolCallUpdate>() : (this.promptToolSnapshots ?? new Map())
-      if (adoptedTurn === undefined) this.promptToolSnapshots?.clear()
+      if (isAborted(signal)) throw new AcpPromptNotDispatchedError(true)
+      const promptToolSnapshots = new Map<string, acp.ToolCallUpdate>()
       this.promptToolSnapshots = promptToolSnapshots
       this.activeReview = promptOptions
       this.promptActive = true
       this.promptAbort = promptAbort
-      let phaseAbort = new AbortController()
-      this.promptPhaseAbort = phaseAbort
       this.promptSignal = signal
       const trace = this.options.diagnosticTrace
       const promptOrdinal = trace?.enabled() ? ++this.promptOrdinal : undefined
@@ -1260,19 +1074,17 @@ export class AcpSessionRuntime {
               promptOrdinal,
             )
           : undefined
-      const beginLease = (): void =>
-        this.mcpLease?.beginPrompt(
-          this.permissionSignal() ?? promptAbort.signal,
-          onTeamReport,
-          promptOrdinal,
-          onTurnConcluded,
-          // Natural prompt completion aborts setup/permission work but must not
-          // cancel an already-dispatched Host body. When ACP has no external
-          // Stop signal, provide a distinct live signal until lease shutdown.
-          promptOptions.hostBodySignal ?? signal ?? new AbortController().signal,
-          onSuccessfulToolResult,
-        )
-      beginLease()
+      this.mcpLease?.beginPrompt(
+        this.permissionSignal() ?? promptAbort.signal,
+        onTeamReport,
+        promptOrdinal,
+        onTurnConcluded,
+        // Natural prompt completion aborts setup/permission work but must not
+        // cancel an already-dispatched Host body. When ACP has no external
+        // Stop signal, provide a distinct live signal until lease shutdown.
+        promptOptions.hostBodySignal ?? signal ?? new AbortController().signal,
+        onSuccessfulToolResult,
+      )
       // Do not pass the turn signal into the RPC budget layer: abandoning an
       // in-flight JSON-RPC request poisons the connection. ACP cancellation is a
       // protocol notification followed by a bounded wait for this same prompt.
@@ -1290,13 +1102,8 @@ export class AcpSessionRuntime {
             : { ...notification, update: { ...update, ...presented } as typeof update },
         )
       }
-      let remoteTurnMayHaveStarted = adoptedTurn !== undefined
-      const wirePrompt = async (
-        wireContent: acp.ContentBlock[],
-        projection?: AcpPromptProjection,
-      ): Promise<acp.PromptResponse> => {
-        remoteTurnMayHaveStarted = false
-        this.wirePromptActive = true
+      let remoteTurnMayHaveStarted = false
+      const prompting = (async (): Promise<acp.PromptResponse> => {
         const forkPoints = new AcpPromptForkPoints(this.sessionForkCursors(sessionId))
         try {
           const context: acp.ContentBlock[] = []
@@ -1310,20 +1117,13 @@ export class AcpSessionRuntime {
                   'Discard earlier DSH tool connection instructions. There are no current DSH connection instructions.',
               ),
             })
-          const candidate = this.beginModelProjection(wireContent, projection)
+          const candidate = this.beginModelProjection(content, promptOptions.projection)
           const blocks = [...context, ...candidate.content]
           const response = await connection.prompt(
             sessionId,
             blocks,
             (notification) => {
               if (notification.sessionId === sessionId) forkPoints.observe(notification)
-              // Qwen's discrete "background task completed" line is task state,
-              // not part of the assistant answer.
-              if (connection.agentInfo?.name === QWEN_AGENT_NAME && qwenTaskCompletion(notification) !== undefined)
-                return
-              // Qwen drains its cron queue before answering session/prompt: from
-              // the echoed scheduled prompt on, the stream belongs to that turn.
-              if (notification.sessionId === sessionId && this.liveAgentTurn()?.announced === false) return
               deliver(notification)
             },
             {
@@ -1360,37 +1160,9 @@ export class AcpSessionRuntime {
           return response
         } catch (error) {
           this.modelProjection = undefined
-          if (!remoteTurnMayHaveStarted && setupSignal.aborted) return cancelBeforeDispatch()
+          if (!remoteTurnMayHaveStarted && setupSignal.aborted) throw new AcpPromptNotDispatchedError(true)
           throw error
-        } finally {
-          this.wirePromptActive = false
         }
-      }
-      const prompting = (async (): Promise<acp.PromptResponse> => {
-        if (adoptedTurn === undefined) return await wirePrompt(content, promptOptions.projection)
-        const response = await this.adoptAgentTurn(connection, adoptedTurn, deliver)
-        await connection.drainAgentTurnHostOperations(sessionId)
-        const followup = promptOptions.followupContent
-        if (followup === undefined || setupSignal.aborted) return response
-        if (connection.isClosed)
-          throw new AcpClientError('crash', 'ACP automatic turn connection closed before follow-up')
-        // Close and drain the adopted capability generation before admitting
-        // retained input. Native FS and MCP bodies cannot spill into its tools.
-        this.mcpLease?.endPrompt({ stopReason: response.stopReason, remoteOutcomeKnown: true })
-        phaseAbort.abort(new Error('ACP adopted turn ended'))
-        await this.mcpLease?.drainPrompt?.()
-        await this.flushHostFeedback()
-        if (this.hasPendingHostCalls() || this.hasUncommittedHostFeedback())
-          throw new AcpHostSettlementError('ACP_HOST_GENERATION_STILL_ACTIVE')
-        if (setupSignal.aborted) return { stopReason: 'cancelled' }
-        this.releaseAgentTurn(connection, sessionId, adoptedTurn)
-        promptToolSnapshots.clear()
-        phaseAbort = new AbortController()
-        this.promptPhaseAbort = phaseAbort
-        beginLease()
-        // This is independently admitted input, not a retry of the automatic
-        // turn. Its own response determines whether that input completed.
-        return await wirePrompt(followup, promptOptions.followupProjection)
       })()
       const stopWatching = watchPromptCancellation(
         prompting,
@@ -1410,10 +1182,7 @@ export class AcpSessionRuntime {
         promptError = error
         throw error
       } finally {
-        this.wirePromptActive = false
         stopWatching()
-        if (adoptedTurn !== undefined) this.releaseAgentTurn(connection, sessionId, adoptedTurn)
-        void this.ensureQwenTasks()?.refresh()
         // Permission requests are scoped to this prompt, not merely to the
         // process connection. Natural completion must cancel an unresolved host
         // question just as Stop does, before another turn can begin.
@@ -1473,8 +1242,6 @@ export class AcpSessionRuntime {
           if (this.promptToolSnapshots === promptToolSnapshots) this.promptToolSnapshots = undefined
           this.activeReview = undefined
           this.promptAbort = undefined
-          phaseAbort.abort(new Error('ACP prompt phase ended'))
-          if (this.promptPhaseAbort === phaseAbort) this.promptPhaseAbort = undefined
           this.promptSignal = undefined
           this.promptActive = false
         }
@@ -1494,7 +1261,6 @@ export class AcpSessionRuntime {
     signal?: AbortSignal,
     beforeDispatchSignal?: AbortSignal,
   ): Promise<void> {
-    if (this.agentTurnFailure !== undefined) throw this.agentTurnFailure.view.error
     if (this.isBusy) throw new Error('ACP_CONFIG_CHANGE_DURING_PROMPT')
     const connection = this.connection
     const sessionId = this.sessionId
@@ -1520,7 +1286,6 @@ export class AcpSessionRuntime {
 
   /** Set a legacy ACP mode for this runtime's session. */
   async setMode(modeId: string, signal?: AbortSignal, beforeDispatchSignal?: AbortSignal): Promise<void> {
-    if (this.agentTurnFailure !== undefined) throw this.agentTurnFailure.view.error
     if (this.isBusy) throw new Error('ACP_CONFIG_CHANGE_DURING_PROMPT')
     const connection = this.connection
     const sessionId = this.sessionId
@@ -1544,9 +1309,6 @@ export class AcpSessionRuntime {
     await this.configWrite
     if (
       this.promptClaimed ||
-      this.agentTurnFailure ||
-      this.agentTurns.length > 0 ||
-      (this.connection?.isTransportAvailable && this.qwenTasks?.hasPendingWork) ||
       this.pendingQuestions > 0 ||
       this.hostSettlementPendingValue ||
       this.hasPendingHostCalls() ||
@@ -1617,11 +1379,6 @@ export class AcpSessionRuntime {
     this.modelProjection = undefined
     this.deliveredMcpInstructions = undefined
     this.promptAbort?.abort(new Error('ACP session runtime closed'))
-    for (const turn of this.agentTurns) turn.end({ error: new AcpAgentTurnOutcomeError('missing-terminal') })
-    this.agentTurns = []
-    this.notifyAgentTurnWaiters()
-    const qwenTasks = this.qwenTasks
-    qwenTasks?.beginClose()
     this.promptToolSnapshots?.clear()
     this.promptToolSnapshots = undefined
     this.activeReview = undefined
@@ -1640,10 +1397,7 @@ export class AcpSessionRuntime {
     const connectionClose = connection?.close()
     const results = await Promise.allSettled([leaseClose, connectionClose, launch?.close?.()])
     // A close request does not prove the Agent's private work has stopped.
-    // Release native job waiters only after cleanup reports its actual result.
     if (connection && !connection.isCleanupConfirmed) this.unconfirmedExits.add(connection)
-    qwenTasks?.close(connection?.isCleanupConfirmed === true)
-    if (this.qwenTasks === qwenTasks) this.qwenTasks = undefined
 
     if (lease?.hasPendingCalls?.() === true || lease?.hasRetainedFeedback?.() === true) {
       this.retiredMcpLeases.add(lease)
@@ -1670,7 +1424,7 @@ export class AcpSessionRuntime {
       // the next explicit user action. Preserve its last-known controls while
       // the process is retired so a passive UI refresh can still render them;
       // the next prompt/control write must restore the binding before use.
-      if (!this.refreshBeforeRestore && this.agentTurnFailure === undefined) {
+      if (!this.refreshBeforeRestore) {
         this.configSnapshot = undefined
         this.currentMode = undefined
         this.modeSnapshot = undefined
@@ -1929,15 +1683,6 @@ export class AcpSessionRuntime {
               }
             },
           }),
-      ...(this.options.qwenTaskJobs === undefined
-        ? {}
-        : {
-            onQwenTurnStart: (params: QwenTurnStartParams) => this.startAgentTurn(params),
-            onQwenTurnEnd: (params: QwenTurnEndParams) => {
-              this.endAgentTurn(params)
-            },
-            onQwenActiveWork: () => this.updateAgentTurnWork(),
-          }),
       onSessionUpdate: (notification) => {
         if (connectionAbort.signal.aborted) return
         const read = this.forkReplayRead
@@ -1973,7 +1718,6 @@ export class AcpSessionRuntime {
             this.applyUpdate(notification)
           return
         }
-        this.routeAgentTurnUpdate(notification)
         this.applyUpdate(notification)
         this.replayHandler?.(notification)
         this.options.onSessionUpdate?.(notification)
@@ -2115,7 +1859,7 @@ export class AcpSessionRuntime {
       })
     }
     if (
-      (this.promptActive || this.liveAgentTurn() !== undefined) &&
+      this.promptActive &&
       notification.sessionId === this.sessionId &&
       (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update')
     ) {
@@ -2162,388 +1906,11 @@ export class AcpSessionRuntime {
     }
   }
 
-  private ensureQwenTasks(): QwenBackgroundTasks | undefined {
-    if (this.qwenTasks !== undefined) return this.qwenTasks
-    const startJob = this.options.qwenTaskJobs
-    const connection = this.connection
-    const sessionId = this.sessionId
-    if (
-      startJob === undefined ||
-      connection === undefined ||
-      sessionId === undefined ||
-      connection.agentInfo?.name !== QWEN_AGENT_NAME
-    )
-      return undefined
-    this.qwenTasks = new QwenBackgroundTasks({
-      startJob,
-      log: (message) => console.warn(`dsh-acp: ${message}`),
-      listTasks: async () => {
-        if (connection !== this.connection || connection.isClosed) return undefined
-        return qwenTaskSnapshots(await connection.extRequest('qwen/status/session/tasks', { sessionId }))
-      },
-      cancelTask: async (taskId, taskKind) => {
-        if (connection !== this.connection || connection.isClosed) throw new Error('Qwen connection is unavailable')
-        return await connection.extRequest('qwen/control/session/task/cancel', { sessionId, taskId, taskKind })
-      },
-    })
-    return this.qwenTasks
-  }
-
-  private notifyAgentTurnWaiters(): void {
-    for (const wake of [...this.agentTurnWaiters]) wake()
-  }
-
-  /** Resolve on the next Agent-turn state change or after `ms`. */
-  private agentTurnChange(ms: number, signal?: AbortSignal): Promise<void> {
-    return new Promise<void>((resolve) => {
-      let timer: ReturnType<typeof setTimeout> | undefined
-      const wake = (): void => {
-        if (timer !== undefined) clearTimeout(timer)
-        this.agentTurnWaiters.delete(wake)
-        signal?.removeEventListener('abort', wake)
-        resolve()
-      }
-      timer = setTimeout(wake, Math.max(1, ms))
-      this.agentTurnWaiters.add(wake)
-      signal?.addEventListener('abort', wake, { once: true })
-    })
-  }
-
-  private liveAgentTurn(): AgentTurn | undefined {
-    const last = this.agentTurns.at(-1)
-    return last !== undefined && last.ended === undefined ? last : undefined
-  }
-
-  private startAgentTurn(params: QwenTurnStartParams): QwenTurnStartResult {
-    const notFound = (): never => {
-      throw RequestError.methodNotFound('_qwencode/start_turn')
-    }
-    if (params.sessionId !== this.sessionId) return { accepted: false }
-    if (this.agentTurnFailure !== undefined) return { accepted: false }
-    // Only background notification turns are adopted; others keep Qwen's own fallback.
-    if (params.source !== 'background_notification') return notFound()
-    // A host prompt owns the session; Qwen retries the notification after it.
-    if (this.promptClaimed && !this.awaitingAgentTurn) return { accepted: false }
-    if (this.liveAgentTurn() !== undefined) return { accepted: false }
-    const tasks = this.ensureQwenTasks()
-    if (tasks === undefined) return notFound()
-    const turn = this.createAgentTurn(params.turnId, true, params.taskId)
-    // A host call already waiting adopts it directly; otherwise the task's
-    // native job settles unawaited and DSH wakes the idle agent.
-    if (!this.awaitingAgentTurn && !tasks.wake(params)) return notFound()
-    this.agentTurns.push(turn)
-    this.armAgentTurnWatchdog(turn)
-    this.armAgentTurnAdoptionWatchdog(turn)
-    this.promptToolSnapshots ??= new Map()
-    this.connection?.setAgentTurnActive(params.sessionId, true)
-    this.notifyAgentTurnWaiters()
-    return { accepted: true }
-  }
-
-  private createAgentTurn(turnId: string, announced: boolean, taskId?: string): AgentTurn {
-    const connection = this.connection
-    const sessionId = this.sessionId
-    if (connection === undefined || sessionId === undefined) throw new Error('ACP automatic turn has no owner')
-    let resolveEnded!: (outcome: AgentTurnOutcome) => void
-    const endedPromise = new Promise<AgentTurnOutcome>((resolve) => {
-      resolveEnded = resolve
-    })
-    const turn: AgentTurn = {
-      turnId,
-      sessionId,
-      connection,
-      ...(taskId === undefined ? {} : { taskId }),
-      announced,
-      incomplete: false,
-      buffer: [],
-      listener: undefined,
-      ended: undefined,
-      endedPromise,
-      workSeq: this.connection?.qwenActiveWorkSnapshot?.seq ?? 0,
-      workReported: false,
-      workFinished: false,
-      shellTools: new Map(),
-      end: (outcome) => {
-        if (turn.ended !== undefined) return
-        turn.ended = outcome
-        if (turn.idleTimer !== undefined) clearTimeout(turn.idleTimer)
-        if (turn.adoptionTimer !== undefined) clearTimeout(turn.adoptionTimer)
-        resolveEnded(outcome)
-      },
-    }
-    return turn
-  }
-
-  private endAgentTurn(params: QwenTurnEndParams): void {
-    if (params.sessionId !== this.sessionId) return
-    const turn = this.agentTurns.find((candidate) => candidate.turnId === params.turnId)
-    if (turn === undefined) return
-    if (params.reason === 'end_turn' && turn.incomplete) {
-      this.finishAgentTurn(turn, { error: new AcpAgentTurnOutcomeError('incomplete-turn') })
-      return
-    }
-    this.finishAgentTurn(
-      turn,
-      params.reason !== undefined && ACP_STOP_REASONS.has(params.reason)
-        ? { stopReason: params.reason as acp.StopReason }
-        : { error: new AcpAgentTurnOutcomeError('unrecognized-end-reason') },
-    )
-  }
-
-  private finishAgentTurn(turn: AgentTurn, outcome: AgentTurnOutcome): void {
-    if (turn.ended !== undefined) return
-    turn.end(outcome)
-    if ('error' in outcome && this.agentTurnFailure === undefined)
-      this.agentTurnFailure = {
-        view: { acpSessionId: turn.sessionId, turnId: turn.turnId, error: outcome.error },
-        turn,
-        // Earlier fast-ended turns may also still be waiting for the Host.
-        // Preserve their ordered prefix rather than losing it on transport close.
-        prefix: this.agentTurns.filter((candidate) => candidate.listener === undefined || candidate === turn),
-      }
-    const sessionId = this.sessionId
-    if (sessionId !== undefined && this.liveAgentTurn() === undefined)
-      this.connection?.setAgentTurnActive(sessionId, false)
-    if (turn.listener === undefined) {
-      // Not adopted yet: keep a bounded record for the woken host turn only.
-      const stale = setTimeout(() => {
-        if (turn.listener === undefined) this.agentTurns = this.agentTurns.filter((candidate) => candidate !== turn)
-      }, 120_000)
-      stale.unref?.()
-    }
-    this.notifyAgentTurnWaiters()
-  }
-
-  private routeAgentTurnUpdate(notification: AcpSessionNotification): void {
-    if (
-      this.agentTurnFailure !== undefined ||
-      notification.sessionId !== this.sessionId ||
-      this.connection?.isClosed === true ||
-      this.connection?.agentInfo?.name !== QWEN_AGENT_NAME
-    )
-      return
-    const completion = qwenTaskCompletion(notification)
-    if (completion !== undefined) {
-      this.ensureQwenTasks()?.complete(completion, this.wirePromptActive)
-      return
-    }
-    let turn = this.liveAgentTurn()
-    if (this.wirePromptActive && turn?.announced !== false && scheduledTurnLabel(notification.update) === undefined)
-      return
-    if (turn === undefined) {
-      // Qwen runs cron/loop turns (and announced turns it fell back on) with
-      // no start/end markers. Adopt them like a background turn instead of
-      // dropping their output and failing their approvals. A scheduled echo
-      // may arrive while the finishing prompt is still on the wire.
-      if (this.promptClaimed && !this.awaitingAgentTurn && scheduledTurnLabel(notification.update) === undefined) return
-      if (!isTurnContent(notification.update)) return
-      turn = this.startUnannouncedTurn(notification)
-      if (turn === undefined) return
-    }
-    // A cancellation can carry the same marker. Latch it without settling so
-    // the explicit terminal receipt retains its own non-success semantics.
-    if (turn.announced && isIncompleteQwenTurnUpdate(notification.update, turn.turnId)) turn.incomplete = true
-    if (!turn.announced || isOwnedQwenTurnUpdate(notification.update, turn.turnId)) {
-      this.trackAgentTurnUpdate(turn, notification.update)
-    }
-    if (turn.listener !== undefined) turn.listener(notification)
-    else if (turn.buffer.length < AGENT_TURN_BUFFER_MAX) turn.buffer.push(notification)
-  }
-
-  private unannouncedSeq = 0
-
-  private startUnannouncedTurn(notification: AcpSessionNotification): AgentTurn | undefined {
-    const tasks = this.ensureQwenTasks()
-    const sessionId = this.sessionId
-    if (tasks === undefined || sessionId === undefined) return undefined
-    this.unannouncedSeq += 1
-    const turn = this.createAgentTurn(`unannounced:${String(this.unannouncedSeq)}`, false)
-    if (
-      !this.awaitingAgentTurn &&
-      !tasks.wake({ label: scheduledTurnLabel(notification.update) ?? 'Qwen automatic turn' })
-    )
-      return undefined
-    this.agentTurns.push(turn)
-    this.armAgentTurnAdoptionWatchdog(turn)
-    this.promptToolSnapshots ??= new Map()
-    this.connection?.setAgentTurnActive(sessionId, true)
-    this.notifyAgentTurnWaiters()
-    return turn
-  }
-
-  /** Request/usage markers end model rounds, not the tool/Stop-hook work after them. */
-  private trackAgentTurnUpdate(turn: AgentTurn, update: AcpSessionNotification['update']): void {
-    if (turn.workFinished) return
-    if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
-      const known = turn.shellTools.get(update.toolCallId)
-      const shell = update.kind === 'execute' || update._meta?.toolName === 'run_shell_command' || known !== undefined
-      if (shell && known !== 'settled') {
-        const status = update.status
-        turn.shellTools.set(
-          update.toolCallId,
-          status === 'completed' || status === 'failed'
-            ? 'settled'
-            : status === 'in_progress'
-              ? 'running'
-              : (known ?? 'pending'),
-        )
-      }
-    }
-    this.armAgentTurnWatchdog(turn)
-  }
-
-  private ownsAgentTurn(turn: AgentTurn): boolean {
-    return this.connection === turn.connection && this.sessionId === turn.sessionId && turn.ended === undefined
-  }
-
-  private agentTurnHasHostWork(turn: AgentTurn): boolean {
-    return (
-      this.pendingQuestions > 0 ||
-      this.hasPendingHostCalls() ||
-      turn.connection.hasPendingAgentTurnHostOperations(turn.sessionId)
-    )
-  }
-
-  private failAgentTurnReporting(turn: AgentTurn): void {
-    if (!this.ownsAgentTurn(turn)) return
-    this.finishAgentTurn(turn, { error: new AcpAgentTurnOutcomeError('missing-terminal') })
-    // Capture this generation; an old timer may never close a replacement connection.
-    void turn.connection.close().catch(() => undefined)
-  }
-
-  private armAgentTurnAdoptionWatchdog(turn: AgentTurn): void {
-    if (turn.adoptionTimer !== undefined) clearTimeout(turn.adoptionTimer)
-    turn.adoptionTimer = setTimeout(() => {
-      if (!this.ownsAgentTurn(turn) || turn.listener !== undefined) return
-      if (this.agentTurnHasHostWork(turn) || this.promptActive || this.awaitingAgentTurn)
-        this.armAgentTurnAdoptionWatchdog(turn)
-      else this.failAgentTurnReporting(turn)
-    }, this.options.agentTurnAdoptionMs ?? AGENT_TURN_ADOPTION_MAX_MS)
-    turn.adoptionTimer.unref?.()
-  }
-
-  private armAgentTurnWatchdog(turn: AgentTurn): void {
-    if (turn.idleTimer !== undefined) clearTimeout(turn.idleTimer)
-    const interval = turn.connection.qwenActiveWorkIntervalMs
-    turn.idleTimer = setTimeout(
-      () => {
-        if (!this.ownsAgentTurn(turn)) return
-        // An unanswered human question can legitimately remain open. Missing
-        // reporting otherwise makes the outcome unknown, never end_turn.
-        if (this.agentTurnHasHostWork(turn)) this.armAgentTurnWatchdog(turn)
-        else this.failAgentTurnReporting(turn)
-      },
-      this.options.unannouncedIdleMs ??
-        (interval === undefined || (turn.announced && !turn.workReported) ? 180_000 : interval * 3),
-    )
-    turn.idleTimer.unref?.()
-  }
-
-  private updateAgentTurnWork(): void {
-    const turn = this.liveAgentTurn()
-    const snapshot = this.connection?.qwenActiveWorkSnapshot
-    const interval = this.connection?.qwenActiveWorkIntervalMs
-    if (turn === undefined || snapshot === undefined || interval === undefined || snapshot.seq <= turn.workSeq) return
-    turn.workSeq = snapshot.seq
-    const session = snapshot.sessions.find((candidate) => candidate.sessionId === turn.sessionId)
-    if (turn.workFinished) return
-    if (turn.announced && session?.finishedBackgroundTurnId === turn.turnId) {
-      // An explicit finished execution is not a stop reason. Give its ordered
-      // terminal receipt a reporting window; missing receipt stays unknown.
-      turn.workFinished = true
-      turn.workReported = true
-      this.armAgentTurnWatchdog(turn)
-      return
-    }
-    const active =
-      session?.holds.some(
-        (hold) =>
-          (!turn.announced && hold.category === 'session' && hold.id === 'session:active-turn') ||
-          (turn.announced && hold.category === 'notification' && hold.id === turn.taskId) ||
-          (turn.announced &&
-            hold.category === 'shell' &&
-            hold.id === 'background-shells' &&
-            [...turn.shellTools.values()].includes('running')),
-      ) === true
-    if (active) {
-      turn.workReported = true
-      this.armAgentTurnWatchdog(turn)
-      return
-    }
-    // Even a fresh active -> idle transition says nothing about success, failure,
-    // or cancellation. Keep waiting for an explicit terminal outcome; if it never
-    // arrives, the watchdog preserves uncertainty instead of admitting follow-up.
-  }
-
-  private async waitForAdoption(): Promise<void> {
-    const deadline = Date.now() + AGENT_TURN_ADOPTION_MAX_MS
-    while (
-      !this.promptActive &&
-      this.liveAgentTurn() !== undefined &&
-      Date.now() < deadline &&
-      this.connection?.isClosed !== true
-    ) {
-      await this.agentTurnChange(Math.min(1_000, deadline - Date.now()))
-    }
-  }
-
-  /** Oldest unadopted Agent turn, waiting briefly for Qwen's announcement. */
-  private async nextAgentTurn(signal: AbortSignal): Promise<AgentTurn | undefined> {
-    const pick = (): AgentTurn | undefined => this.agentTurns.find((turn) => turn.listener === undefined)
-    const deadline = Date.now() + (this.options.agentTurnWaitMs ?? 5_000)
-    this.awaitingAgentTurn = true
-    try {
-      let turn = pick()
-      while (turn === undefined && !signal.aborted && Date.now() < deadline && this.connection?.isClosed !== true) {
-        await this.agentTurnChange(deadline - Date.now(), signal)
-        turn = pick()
-      }
-      return turn
-    } finally {
-      this.awaitingAgentTurn = false
-    }
-  }
-
-  /** Present an Agent-initiated turn as the current prompt until it ends. */
-  private adoptAgentTurn(
-    connection: AcpClientConnection,
-    turn: AgentTurn,
-    deliver: (notification: AcpSessionNotification) => void,
-  ): Promise<acp.PromptResponse> {
-    if (turn.adoptionTimer !== undefined) clearTimeout(turn.adoptionTimer)
-    for (const notification of turn.buffer.splice(0)) deliver(notification)
-    turn.listener = deliver
-    this.notifyAgentTurnWaiters()
-    return Promise.race([turn.endedPromise, connection.failed]).then((outcome) => {
-      if ('error' in outcome) throw outcome.error
-      return { stopReason: outcome.stopReason }
-    })
-  }
-
-  private releaseAgentTurn(connection: AcpClientConnection, sessionId: string, turn: AgentTurn): void {
-    if (turn.idleTimer !== undefined) clearTimeout(turn.idleTimer)
-    if (turn.adoptionTimer !== undefined) clearTimeout(turn.adoptionTimer)
-    turn.listener = () => undefined
-    this.agentTurns = this.agentTurns.filter((candidate) => candidate !== turn)
-    if (this.liveAgentTurn() === undefined) connection.setAgentTurnActive(sessionId, false)
-  }
-
-  private throwPendingAgentTurnFailure(deliver: (notification: AcpSessionNotification) => void): void {
-    const failed = this.agentTurnFailure
-    if (failed === undefined) return
-    for (const turn of failed.prefix) {
-      for (const notification of turn.buffer.splice(0)) deliver(notification)
-      turn.listener = () => undefined
-    }
-    this.agentTurns = this.agentTurns.filter((turn) => !failed.prefix.includes(turn))
-    throw failed.view.error
-  }
-
   private permissionSignal(): AbortSignal | undefined {
     const connectionSignal = this.connectionAbort?.signal
     const promptLifetimeSignal = this.promptAbort?.signal
     const promptSignal = this.promptSignal
-    const signals = [connectionSignal, promptLifetimeSignal, this.promptPhaseAbort?.signal, promptSignal].filter(
+    const signals = [connectionSignal, promptLifetimeSignal, promptSignal].filter(
       (signal): signal is AbortSignal => signal !== undefined,
     )
     if (signals.length === 0) return undefined
@@ -2584,21 +1951,11 @@ export class AcpSessionRuntime {
 
   private async handlePermissionRequest(params: acp.RequestPermissionRequest): Promise<acp.RequestPermissionResponse> {
     const cancelled = (): acp.RequestPermissionResponse => ({ outcome: { outcome: 'cancelled' } })
-    // A Qwen-initiated turn may ask before the woken host turn has adopted it.
-    if (!this.promptActive && params.sessionId === this.sessionId && this.liveAgentTurn() !== undefined)
-      await this.waitForAdoption()
     if (!this.promptActive || this.sessionId === undefined || params.sessionId !== this.sessionId) return cancelled()
     const handler = this.options.onPermissionRequest
     if (handler === undefined) return cancelled()
     const signal = this.permissionSignal()
     if (isAborted(signal)) return cancelled()
-    if (this.connection?.agentInfo?.name === QWEN_AGENT_NAME && isQwenUserQuestion(params)) {
-      if (this.declineUnattendedQuestion()) return cancelled()
-      // User questions need an actual answer, even when AI approval is enabled.
-      const ask = this.options.onQwenQuestion
-      if (ask === undefined) return cancelled()
-      return await raceAbort(ask(params, signal), signal, cancelled)
-    }
     const snapshots = this.promptToolSnapshots
     return resolvePromptPermission(params, {
       snapshots,

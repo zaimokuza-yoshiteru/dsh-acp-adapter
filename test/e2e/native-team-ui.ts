@@ -1,6 +1,6 @@
 import type { Page, Locator } from 'playwright'
 
-import { openSessionPanel as openNativeMembers } from './session-panel.ts'
+import { activityRow, openSessionPanel as openNativeMembers } from './session-panel.ts'
 
 export { openNativeMembers }
 export { closeSessionPanel as closeNativeMembers } from './session-panel.ts'
@@ -36,15 +36,19 @@ export async function closeMemberSettings(page: Page): Promise<void> {
   await root.waitFor({ state: 'hidden' })
 }
 
-/** Open alongside the lead without replacing the native member directory. */
-export async function openNativeMemberAside(page: Page, name: string): Promise<void> {
-  const pane = await openMemberSettings(page)
-  const single = pane.getByRole('button', { name: `Open ${name} in sidebar`, exact: true })
-  const multiple = pane.getByRole('combobox', { name: 'Open a member in the sidebar', exact: true })
-  await single.or(multiple).waitFor()
-  if (await single.isVisible()) await single.click()
-  else await multiple.selectOption({ label: name })
-  await page.locator('[data-sidebar-chat]').waitFor()
+// Wait for the member read itself, even when there are no actions for an idle team.
+export async function waitForMemberActions(pane: Locator): Promise<void> {
+  const actions = pane.locator(':scope > [aria-busy="false"]')
+  await actions.waitFor({ state: 'attached' })
+  const retry = actions.getByRole('button', { name: /Cannot read member state|无法读取成员状态/ })
+  if (await retry.isVisible()) throw new Error(await retry.innerText())
+}
+
+/** DSH owns both navigation targets. Identify the row by session, even for repeated labels. */
+export async function openNativeMemberAside(page: Page, id: string): Promise<void> {
+  const panel = await openNativeMembers(page)
+  await activityRow(panel, 'subagents', id).locator('[data-subagent-open-aside]').click()
+  await page.locator(`[data-sidebar-chat] [data-conversation-session="${id}"]:visible`).waitFor()
 }
 
 /** Surface a fixture's protocol assertion immediately instead of timing out on its success marker. */

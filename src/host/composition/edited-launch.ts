@@ -23,7 +23,6 @@ export function launchRestoreUnavailable(message: string) {
 export function assertIdleForLaunchReplacement(runtime: AcpProfileRuntime): void {
   if (
     runtime.isBusy ||
-    runtime.pendingAgentTurnFailure ||
     runtime.hostSettlementPending ||
     runtime.hasPendingHostCalls?.() ||
     runtime.hasRetainedHostFeedback?.() ||

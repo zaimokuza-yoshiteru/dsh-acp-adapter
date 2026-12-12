@@ -6,45 +6,51 @@
 
 ## 安装
 
-在 DSH「关于」查看宿主版本。在 **插件 → 添加插件** 粘贴对应的完整包名并启用。省略版本号会安装 npm 的 `latest`，可能与宿主不兼容。
+在 DSH「关于」中查看版本。将下表中匹配的完整包名粘贴到 **插件 → 添加插件**，安装后启用。省略版本号会安装 npm 的 `latest`，可能与宿主不兼容。
 
 | DSH 版本                                                                                         | 可直接安装的插件                             | 发行说明                                                                                      |
 | ------------------------------------------------------------------------------------------------ | -------------------------------------------- | --------------------------------------------------------------------------------------------- |
 | [0.3.0-alpha.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-alpha.1) | `@zaimokuza/dsh-acp-adapter@0.3.0-alpha.1.1` | [Alpha](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.3.0-alpha.1.1) |
 | [0.2.2-rc.5](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.2-rc.5)       | `@zaimokuza/dsh-acp-adapter@0.2.2-rc.5.7`    | [RC](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.2.2-rc.5.7)       |
 
-### 升级到 DSH 0.3
+### 试用 DSH 0.3.0-rc.1
 
-升级时先退出 DSH，备份并保留原配置和数据目录。新宿主会跳过不兼容的旧插件。安装匹配包后重启，再打开原会话。**旧会话仅保存了旧版 SSH 环境时，DSH 会按本机执行。** 如需远程运行，请新建会话并选择主机和目录。SSH 选择只影响支持它的 DSH 工具，Agent 的进程、登录和自带工具仍沿用原配置。[宿主迁移说明](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-alpha.1/docs/upgrade-guide/v0.2.3-alpha.4/exec-host-rename/guide.zh.md)
+[DSH 0.3.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.1) 对应 `@zaimokuza/dsh-acp-adapter@0.3.0-rc.1.1`。发布前请按下方命令安装本地候选包。发布后可在「添加插件」中输入这个完整包名。
+
+升级前退出 DSH，备份配置和数据目录。新宿主会跳过不兼容的旧插件。安装匹配版本后重启，再打开原会话。
+
+**仅保存旧版 SSH 环境的会话会在本机执行。** 要远程运行支持 SSH 的 DSH 工具，请先[启用主机选项](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.1/packages/experimental/client-ui-exec-host/README.zh.md#use-this-package)，再新建会话并选择主机和目录。Agent 进程、登录和自带工具沿用原配置。[宿主迁移说明](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.1/docs/upgrade-guide/v0.2.3-alpha.4/exec-host-rename/guide.zh.md)
 
 <details>
-<summary>命令行安装与桌面下载</summary>
+<summary>命令行安装本地候选包或已发布版本</summary>
 
-以下命令适用于 DSH 0.3.0-alpha.1。使用 RC 时，按上表替换插件版本，并在 Web 命令中替换 `@deepseek-ai/dsh` 版本。
+将示例路径替换为候选包 `.tgz` 的绝对路径。从 npm 安装时改填上表中的完整包名，并使用配套的 DSH 版本。
 
-桌面端先从应用菜单的「管理 dsh 命令…」安装 CLI，再完全退出应用。运行以下命令后重新打开应用。
-
-```sh
-dsh plugin --profile desktop add "@zaimokuza/dsh-acp-adapter@0.3.0-alpha.1.1" --save-exact
-```
-
-Web 端需安装 pnpm 和 Node.js。Alpha 需要 Node.js 24.22.3–24.x 或 ≥26.13.1，RC.5 需要 ≥24.9.0。
+**桌面端**在应用菜单的「管理 dsh 命令…」安装 CLI，完全退出应用，运行以下命令后再打开应用。
 
 ```sh
-npx @deepseek-ai/dsh@0.3.0-alpha.1 plugin --profile web add "@zaimokuza/dsh-acp-adapter@0.3.0-alpha.1.1" --save-exact
+dsh plugin --profile desktop add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-rc.1.1.tgz" --save-exact
 ```
 
-RC.5 桌面下载 · [macOS（Apple 芯片）](https://download.deepseek.com/dsh-desk/bin/mac-arm64/deepseek-harness-0.2.2-rc.5-mac-arm64.dmg) · [Windows x64](https://download.deepseek.com/dsh-desk/bin/win-x64/deepseek-harness-0.2.2-rc.5-win-x64.exe)
+**Web 端**需要 pnpm 和 Node.js。上面的 DSH 0.3 版本需要 Node.js 24.22.3–24.x 或 ≥26.13.1，0.2.2-rc.5 需要 ≥24.9.0。更换版本时同步替换命令中的 `@deepseek-ai/dsh` 版本。
+
+```sh
+npx @deepseek-ai/dsh@0.3.0-rc.1 plugin --profile web add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-rc.1.1.tgz" --save-exact
+```
+
+DSH 0.3.0-rc.1 桌面下载 · [macOS（Apple 芯片）](https://download.deepseek.com/dsh-desk/bin/mac-arm64/stable/deepseek-harness-0.3.0-rc.1-mac-arm64.dmg) · [Windows x64](https://download.deepseek.com/dsh-desk/bin/win-x64/stable/deepseek-harness-0.3.0-rc.1-win-x64.exe)
 
 </details>
 
 ## 连接 Agent
 
 1. 在运行 DSH 的电脑上安装 Agent CLI，按需登录。
-2. 打开 **插件 → ACP 适配器**，从[官方 Agent 目录](https://agentclientprotocol.com/registry)选择 Agent 或手动填写启动命令。保存后插件会检查连接。检查失败时，按提示处理并点击**重新检查**。
-3. 新建会话，在模型菜单选择 Agent 和模型。如果 Agent 没有列出模型，选择其当前配置。
+2. 打开 **插件 → ACP 适配器**，从[官方 Agent 目录](https://agentclientprotocol.com/registry)选择 Agent，或手动填写启动命令。保存后插件会检查连接。若检查失败，按提示处理并点击**重新检查**。
+3. 新建会话，在模型菜单选择 Agent 和模型。可选模型超过 4 个时，用搜索框按名称或 ID 筛选。如果连接成功但 Agent 没有列出模型，选择「Agent 当前配置」。
 
-本版目录将以下六个 Agent 标为已验证。
+如需查看账号信息或用量指南，点击模型旁的仪表图标。
+
+以下六项在目录中标为「已验证适配」。具体能力取决于 CLI 版本、平台和账号。
 
 | Agent                                                      | ACP 命令           | 认证                 |
 | ---------------------------------------------------------- | ------------------ | -------------------- |
@@ -57,45 +63,65 @@ RC.5 桌面下载 · [macOS（Apple 芯片）](https://download.deepseek.com/dsh
 
 WorkBuddy Code CLI 与 CodeBuddy 共用入口。WorkBuddy 桌面内嵌程序和云任务 API 有各自的接入方式。[腾讯 ACP 文档](https://www.codebuddy.cn/docs/cli/acp)
 
-已有 Qwen 配置仍可使用，Qwen 位于未验证目录。点击模型选择器旁的仪表图标可查看账户信息或打开 Agent 的用量指南。
+Qwen 保留在未验证目录，按通用 ACP 协议连接。本版移除了专用问答、后台任务、定时通知及 Windows npm 启动器适配。[旧配置说明](docs/agent-compatibility.md#qwen-code-旧配置)
 
-## 选择模式
+## 选择模式与权限
 
-在标准模式的模型菜单选择 ACP Agent。通过对话创建插件时，选择**创造模式**。要在新会话中使用 PTC 或极简模式，先在 **设置 → 通用设置** 开启**代码工作工具**。
+日常任务用**标准模式**，通过对话创建插件用**创造模式**。在 **设置 → 通用设置** 开启**代码工作工具**后，可在新会话中选择 PTC 或极简模式。
 
-- **Agent 权限**由输入框的 Agent 菜单管理。菜单只显示当前连接提供的选项。Agent 自带工具按它自己的权限执行。
-- **DSH 工具**通过 MCP 提供给 Agent。即使已同意 Agent 的请求，DSH 仍会检查工具、参数和沙箱。具备权限的用户可运行 `/permission <preset>` 更改本会话的 DSH 工具策略。[权限范围与项目授权](docs/permission-policy.md)
-- 如果每次询问都需要**人工确认**，请关闭 AI 审批，并核对 Agent 的原生模式。在 macOS 和 Linux 上，部分本机 Devin、OpenCode 配置可在插件详情启用独立审查，可能消耗模型用量。[AI 审批范围](docs/permission-policy.md#ai-审批)
+- **Agent 权限**由输入框的 Agent 菜单管理，只显示当前连接提供的选项。Agent 决定哪些自带工具和 MCP 调用需要询问。
+- **DSH 工具**通过 MCP 提供给 Agent。即使同意了 Agent 的请求，DSH 仍会检查工具、参数和沙箱。具备权限时，可用 `/permission <preset>` 更改本会话的 DSH 工具策略。[权限范围与项目授权](docs/permission-policy.md)
+- 若每次询问都需要**人工确认**，请关闭 AI 审批，并核对 Agent 的原生模式。在 macOS 和 Linux 上，部分本机 Devin、OpenCode 配置可在插件详情启用独立审查，可能消耗模型用量。[AI 审批范围](docs/permission-policy.md#ai-审批)
 
 ## 使用会话
 
-以下入口适用于 DSH 0.3.0-alpha.1。发送前请核对所选 Agent 和工作区。消息、附件及引用的聊天内容可能会交给该 Agent 和它使用的模型服务。
+以下入口适用于 DSH 0.3.0-rc.1。发送前请核对 Agent 和工作区。消息、附件和引用的聊天内容可能会交给该 Agent 及其模型服务。
 
-- 在主会话的 **会话面板** 查看成员和后台任务，开启 **Agent Teams** 后还可共享任务。点击成员打开聊天。要并排查看，在主会话的 **选择模型 → 子智能体** 中打开成员侧栏。
-- 在 **插件 → 子智能体** 设置全局默认模型。允许 Agent 选择模型后，它可以为单次委派从授权列表中选择模型。
-- 在 **选择模型 → 子智能体 → 需要人工时** 设置本会话的询问方式，创建首位成员前就能设置。默认只有主会话可询问。后台成员遇到需人工确认的步骤会拒绝或取消，并报告原因。[团队审批与恢复默认值](docs/permission-policy.md#团队范围与后台运行)
-- 在 Web 或桌面端，打开 **设置 → 通用设置 → 数据管理 → 导入 DeepSeek 会话**。选择原生模型可带上导入的历史继续聊天。要使用 ACP，点击「新建独立会话」，原聊天和草稿会保留。
-- CodeBuddy 和 OpenCode 可以在原会话中**切换模型**。更换 Agent 或切回原生模型时默认另开会话。要继续原任务，选择「交接会话」，确认摘要后发送，也可授权新模型查阅交接前的对话。
-- 在 **Agent 设置 → Agent 命令** 查找当前连接公布的命令。输入框中的同名命令可能由 DSH 处理。点击审批徽章查看命令、文件操作与审批结果。
-- 运行中按 **Enter** 可将下一条消息加入队列，点「停止」取消当前轮次。Codex 的多份计划可以分别展开，开始实施时按 Agent 的审批请求决定。
+- CodeBuddy 和 OpenCode 主会话支持原地**切换模型**。更换 Agent 或切回原生模型时默认另开会话。要继续原任务，选「交接会话」，核对摘要后发送，也可授权新模型查看交接前的对话。
+- 在 Web 或桌面端打开 **设置 → 通用设置 → 数据管理 → 导入 DeepSeek 会话**。用原生模型可沿用历史继续聊天。使用 ACP 时选「新建独立会话」，原聊天和草稿会保留。
+- 在 **Agent 设置 → Agent 命令** 查找当前连接公布的命令。输入框里的同名命令可能由 DSH 处理。点击审批徽章可查看命令、文件操作与审批结果。
+- 运行中按 **Enter** 将下一条消息加入队列，点「停止」取消当前轮次。Codex 的多份计划可分别展开，实施时按 Agent 的审批请求决定。
+
+### 团队协作
+
+- 在主会话的 **会话面板** 查看成员和后台任务。点击成员进入聊天，或用行末的「在侧边栏打开」并排查看。开启 **Agent Teams** 后可共享任务。
+- 在 **插件 → 子智能体** 设置全局默认模型。允许 Agent 选择模型后，它可为单次委派从授权列表中选择模型。
+- 在主会话的 **选择模型 → 子智能体 → 需要人工时** 调整本会话的询问方式。默认只有主会话可以询问。后台成员会拒绝或取消需要人工确认的步骤并报告原因。有成员运行时，可在同一菜单选择「中断所有运行中的成员」。[团队审批与恢复默认值](docs/permission-policy.md#团队范围与后台运行)
 
 ## DSH 实验性功能与 ACP
 
 <details>
-<summary>查看可选功能和使用限制</summary>
+<summary>查看 21 项官方实验性功能的使用条件和限制</summary>
 
-以 [DSH 0.3.0-alpha.1 的插件清单](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-alpha.1/packages/util/official-bundles/src/plugin-manager.ts) 为准。工具还需当前模式开放，且 Agent 能够调用。
+按 [DSH 0.3.0-rc.1 的插件清单](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.1/packages/util/official-bundles/src/plugin-manager.ts)归类。多数功能可在 **插件** 或 **插件 → 更多** 中开启。工具类功能还需当前模式开放，且 Agent 能通过 MCP 调用。具体验证场景见[测试指南](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/test/e2e/README.md)。
 
-| 功能                     | 使用限制                                                                                                                                     |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| 语音输入、朗读、思考翻译 | 可选本机转写。云端语音会上传录音或文字并计费。翻译仅覆盖 Agent 上报的内容。                                                                  |
-| 会话搜索、持久终端       | 仅搜索可读记录。Agent 可运行和中断 DSH 终端命令，默认可查看本会话中你打开的终端。                                                            |
-| 自动审查、标题、统计     | DSH 原生同模型审查不可用于 ACP。自动标题需另选原生提供方和模型。用量缺失时统计可能显示为零。                                                 |
-| 侧聊与工作树             | 选装侧聊后，空闲会话用 `/side` 从最新进度分支。要从较早的回复开始，请在该回复处分叉。两者和已绑定会话中切换工作树都需 Agent 支持相应的切点。 |
-| 会话续跑、Ralph          | 启用续跑后 DSH 可在重启时发送新的继续消息，已发操作仍需核对投递结果。Ralph 每轮使用新的 ACP 子会话。                                         |
-| 连接器、MCP 与钩子       | 在 DSH 中配置并授权。停用后下一轮撤下对应工具。Agent 自带工具的权限仍由其 CLI 管理。                                                         |
-| IM 与 GitHub Webhook     | 机器人需配置来源和回帖授权。断线后可用同一聊天和线程的新授权消息续聊。签名 Webhook 可按规则创建会话，向 GitHub 回帖需单独配置。              |
-| 电脑操作与 LiveShare     | 各驱动需单独配置。Windows 窗口截图、Agent 自主操作应用及访客通过分享服务审批或分叉仍需实机验证。                                             |
+| 功能                              | 在 ACP 会话中                                                             | 使用条件与限制                                                                                           |
+| --------------------------------- | ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| 语音输入、语音朗读                | 转写到草稿，朗读已完成的回复                                              | 可选本机转写。云端识别上传录音，朗读上传文字，均由 DeepSeek 计费。                                       |
+| 思考过程机器翻译                  | 翻译展开的思考内容                                                        | 所选翻译服务会收到 Agent 上报并由你展开的思考原文。                                                      |
+| 开发者工具                        | 会话诊断与统计                                                            | Agent 未上报的用量可能显示为零。启用后默认记录未经脱敏的宿主 `fetch` 请求与响应，分享前请检查敏感信息。  |
+| Office 只读预览                   | 桌面端预览文件                                                            | 仅适用于支持原生渲染的桌面环境。不会向 Agent 添加工具。                                                  |
+| 连接器                            | 管理账号和 MCP 服务器                                                     | 关闭「连接器」只隐藏管理页。要停用工具，请关闭对应连接器或服务器。                                       |
+| 自定义插件索引、DSH 徽章技能      | 在「发现」中安装插件，按需加载 `dsh-badge`                                | 创造模式可使用 `plugin_market`。徽章需要当前模式提供 DSH 技能加载能力。                                  |
+| 会话搜索                          | 检索工作区历史                                                            | 仅限有权读取的会话。在「添加插件」中输入 `@deepseek-ai/dsh-experimental-session-search`。                |
+| 持久终端                          | 运行和中断终端命令                                                        | 主 Agent 默认还可读取本会话中你打开的终端。可用 `readUserTerminals: false` 关闭读取。                    |
+| 时间线                            | 由 Agent 通过时间线工具维护任务树                                         | 默认替代 DSH 待办。**不支持**由 ACP 模型生成定时报告。                                                   |
+| 自动授权审查、随对话更新的标题    | **不支持**用当前 ACP 模型执行                                             | 自动审查失败时工具不会执行。自动标题需另配原生提供方和模型。                                             |
+| 会话续跑                          | 重启后可发送新的继续消息                                                  | 可能再次消耗模型用量。已发送的操作仍须核对送达状态。                                                     |
+| Ralph 循环                        | 每轮新建 ACP 子会话，传递交接内容                                         | 在「添加插件」中输入 `@deepseek-ai/dsh-experimental-ralph-bundle`。                                      |
+| 变更请求与工作树、独立 Git 工作树 | 查看关联的 PR 或 MR，在工作树中开始会话                                   | Web 和桌面端通过「变更请求与工作树」启用工作树工具。已绑定的会话切换工作树需 Agent 支持 `session/fork`。 |
+| 主机                              | 为支持 SSH 的 DSH 工具选择执行主机                                        | 在 profile 中启用后新建会话。不会迁移 Agent 进程和自带工具。                                             |
+| 自动电脑操作、电脑操作 MCP 服务器 | macOS 和 Windows 需授权。PTC 使用 `run_code`，其他模式使用 `cua_run_code` | `cua-mcp` 是独立服务，需另行配置。Windows 窗口截图和 Agent 自主操作应用仍待实机验证。                    |
+| LiveShare 会话分享                | 需配置分享服务和访问范围                                                  | 访客审批和分叉 ACP 会话仍待实测。请单独核对 Agent 自带工具的权限。                                       |
+
+配置指南 · [主机](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.1/packages/experimental/client-ui-exec-host/README.zh.md#use-this-package) · [电脑操作 MCP 服务器](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.1/packages/experimental/cua-mcp/README.zh.md#use-this-package) · [LiveShare 会话分享](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.1/packages/experimental/liveshare/README.zh.md#default-visibility-and-enabling)
+
+**其他可选扩展**
+
+- 安装侧栏对话扩展后，在空闲会话用 `/side` 从最新进度打开侧栏对话，或在较早的回复处分叉。两者都需 Agent 支持相应的分叉位置。
+- IM 机器人需配置消息来源和回帖权限。断线后，可用同一聊天和线程中的新授权消息续聊。
+- 签名的 GitHub Webhook 可按规则创建会话，回帖需单独授权。
+- DSH 钩子只约束经过 DSH 的操作。
 
 </details>
 

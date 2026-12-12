@@ -146,7 +146,6 @@ async function harness(refresh: Refresh | 'pending-read' = 'directory') {
       undefined,
       undefined,
       undefined,
-      undefined,
       continuity,
     )
     adapters.push(adapter)

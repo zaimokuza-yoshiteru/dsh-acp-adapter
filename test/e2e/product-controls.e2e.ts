@@ -1,5 +1,6 @@
 import {
   waitForTeamReady,
+  waitForMemberActions,
   openMemberSettings,
   closeMemberSettings,
   memberSettingsPane,
@@ -165,7 +166,7 @@ it('refreshes member controls during a running lead, retries metadata failures a
       failedMetadata.mockRestore()
     }
     await retry.click()
-    await panel.getByRole('button', { name: 'Open calculator in sidebar', exact: true }).waitFor()
+    await waitForMemberActions(panel)
     await retry.waitFor({ state: 'detached' })
     expect(await panel.locator('[data-acp-mode-group]').count()).toBe(0)
     const settings = panel.getByRole('button', { name: /Plugins → Subagent/ })
@@ -183,7 +184,8 @@ it('refreshes member controls during a running lead, retries metadata failures a
     await expect.poll(() => trigger.evaluate((el) => document.activeElement === el)).toBe(true)
     observations['model-menu'] = { returnedToTrigger: true }
     saveObservations()
-    await openNativeMemberAside(page, 'calculator')
+    const calculator = required((await treeMembers(host.ctx, lead)).find((member) => member.name === 'calculator'))
+    await openNativeMemberAside(page, calculator.id)
     expect(page.url()).toBe(url)
     expect(await memberSettingsPane(page).count()).toBe(0)
     expect(
@@ -267,18 +269,18 @@ it('keeps ACP child controls and approvals across Team mode changes and native c
       'shared-tasks',
       required(tasks.find((item) => item.subject === 'Compute fixture')).id,
     )
-    await member.getByRole('button').waitFor()
+    await member.locator('[data-subagent-open-aside]').waitFor()
     await task.waitFor()
     await host.ctx.agentTeams.setEnabled(lead, false)
     await task.waitFor({ state: 'detached' })
-    await member.getByRole('button').waitFor()
+    await member.locator('[data-subagent-open-aside]').waitFor()
     expect(host.ctx.agentTeams.isEnabled(lead)).toBe(false)
     expect(() => host.ctx.agentTeams.listTasks(lead)).toThrow(expect.objectContaining({ code: 'TEAM_DISABLED' }))
     expect(requiredProjection(host, lead.session, 'agentTeam')?.tasks).toEqual(projectedTasks)
     expect((await treeMembers(host.ctx, lead)).some((member) => member.id === child.id)).toBe(true)
     expect(await childApproval.getByRole('button', { name: 'Reject', exact: true }).count()).toBe(1)
     await openMemberSettings(page)
-    await memberSettingsPane(page).getByRole('button', { name: 'Open calculator in sidebar', exact: true }).waitFor()
+    await waitForMemberActions(memberSettingsPane(page))
     expect(
       await page.locator('[data-slot="conversation.session.header.utilities"] [data-acp-team-management]').count(),
     ).toBe(0)
@@ -303,10 +305,10 @@ it('keeps ACP child controls and approvals across Team mode changes and native c
       application: 'applied',
     })
     await openMemberSettings(page)
-    await memberSettingsPane(page).getByRole('button', { name: 'Open calculator in sidebar', exact: true }).waitFor()
+    await waitForMemberActions(memberSettingsPane(page))
     await closeMemberSettings(page)
     await openNativeMembers(page)
-    await member.getByRole('button').waitFor()
+    await member.locator('[data-subagent-open-aside]').waitFor()
     expect(await catalog.locator('[data-acp-team-management]').count()).toBe(0)
     await childApproval.getByRole('button', { name: 'Reject', exact: true }).click()
     await expect
@@ -323,7 +325,7 @@ it('keeps ACP child controls and approvals across Team mode changes and native c
     expect(host.ctx.agentTeams.listTasks(lead)).toEqual(tasks)
     await openNativeMembers(page)
     await task.waitFor()
-    await member.getByRole('button').waitFor()
+    await member.locator('[data-subagent-open-aside]').waitFor()
     expect((await treeMembers(host.ctx, lead)).some((member) => member.id === child.id)).toBe(true)
     expect(page.url()).toBe(url)
     expect(errors).toEqual([])

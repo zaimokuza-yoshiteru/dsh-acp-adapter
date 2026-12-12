@@ -24,9 +24,13 @@
   opacity: 0.5;
   cursor: default;
 }
-.option:focus-visible,
-.option:not(:disabled):hover {
+.option:focus-visible {
   background: var(--dsw-alias-interactive-bg-hover);
+}
+@media (hover: hover) {
+  .option:not(:disabled):hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
 }
 .pane {
   display: flex;
@@ -39,15 +43,6 @@
 }
 .actions:empty {
   display: none;
-}
-.actions > select {
-  width: 100%;
-  min-height: 30px;
-  color: var(--dsw-alias-label-primary);
-  background: var(--dsw-alias-bg-layer-1);
-  border: 0.5px solid var(--dsw-alias-border-l2);
-  border-radius: var(--dsw-radius-sm);
-  font: var(--dsw-font-xs-13);
 }
 .hint,
 .error {

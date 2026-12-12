@@ -4,6 +4,22 @@
 
 This log also covers release candidates. Check [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) for published installation commands, dates and package checksums.
 
+## 0.3.0-rc.1.1
+
+### 中文
+
+- 适配 DSH `0.3.0-rc.1` 及正式版 Cordis 4.2.0。仍在使用 DSH `0.3.0-alpha.1` 的用户应继续使用插件 `0.3.0-alpha.1.1`。
+- 在会话面板点击成员可切换会话，点击行末按钮可在侧栏打开。模型菜单保留人工处理设置、批量中断和旧模型恢复，移除了重复的成员选择器。
+- 更新中英文指南，列出 21 项官方实验性功能的启用条件、账号和数据限制。ACP 模型不承接自动审查、自动标题和时间线报告等辅助请求。
+- Qwen Code 保留在未验证目录。升级会保留配置和历史，专用问答、后台任务、定时通知和 Windows npm 启动器适配已移除。
+
+### English
+
+- Targets DSH `0.3.0-rc.1` and Cordis 4.2.0. For DSH `0.3.0-alpha.1`, keep adapter `0.3.0-alpha.1.1`.
+- Select a member in the Session panel to switch chats, or use the row’s sidebar button to keep the lead visible. The model menu retains human input settings, group interruption and legacy model recovery without a second member picker.
+- The bilingual guides cover all 21 official experimental features, including setup and data handling. ACP routes decline auxiliary model requests such as automatic review, title generation and timeline reports.
+- Qwen Code remains in the unverified catalog. Upgrades retain settings and history. Support for its custom questions, background jobs, scheduled notifications and Windows npm launcher has ended.
+
 ## 0.3.0-alpha.1.1
 
 ### 中文

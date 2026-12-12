@@ -132,14 +132,5 @@ export function accountUsageLinks(
       },
     ]
   }
-  const qwen = launchArgs(config, 'qwen', /^@qwen-code\/qwen-code(?:@[\w.+-]+)?$/)
-  if (
-    !runtime &&
-    qwen?.[0] === '--acp' &&
-    (qwen.length === 1 || (qwen.length === 2 && qwen[1] === '--experimental-skills'))
-  ) {
-    // The same model ID can be billed by Qwen, Model Studio, or a custom provider.
-    return [{ site: 'provider', url: 'https://qwenlm.github.io/qwen-code-docs/en/users/configuration/auth/' }]
-  }
   return []
 }

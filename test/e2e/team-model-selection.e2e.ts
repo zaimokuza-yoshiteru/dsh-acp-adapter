@@ -1,4 +1,5 @@
-import { openMemberSettings, closeMemberSettings, openNativeMembers } from './native-team-ui.ts'
+import { activityRow } from './session-panel.ts'
+import { waitForMemberActions, openMemberSettings, closeMemberSettings, openNativeMembers } from './native-team-ui.ts'
 import { treeMember, treeMembers } from './subagent-tree.ts'
 import type { AcpRemoteService } from '../../src/remote/service.js'
 import { required } from './required.ts'
@@ -183,7 +184,7 @@ it('rejects unsupported teammate model changes without disturbing approvals, wak
     })
     const assertNoDuplicatePicker = async () => {
       const pane = await openMemberSettings(page)
-      await pane.getByRole('button', { name: 'Open calculator in sidebar', exact: true }).waitFor()
+      await waitForMemberActions(pane)
       expect(await pane.locator('[data-acp-managed-member], [data-acp-member-model]').count()).toBe(0)
       expect(await pane.getByRole('button', { name: /Restore calculator/ }).count()).toBe(0)
       await closeMemberSettings(page)
@@ -319,11 +320,7 @@ it('rejects unsupported teammate model changes without disturbing approvals, wak
       'mock-model-a',
     )
 
-    const chooser = pane.getByRole('combobox', { name: 'Open a member in the sidebar', exact: true })
-    await chooser.waitFor()
-    expect(await chooser.locator('option').allTextContents()).toEqual(
-      expect.arrayContaining(['calculator', 'calculator-b']),
-    )
+    await waitForMemberActions(pane)
     const secondACount = countModelA()
     capture('final-model-a-continuation')
     const continuationAfter = events.length
@@ -356,10 +353,13 @@ it('rejects unsupported teammate model changes without disturbing approvals, wak
     await waitForTeamSettlement(events, { parentId: lead.id, childId: child.id, after: continuationAfter })
     await lead.whenIdle()
     continuation.finish()
-    await chooser.waitFor()
+    await waitForMemberActions(pane)
     expect(await pane.getByRole('button', { name: /Restore calculator/ }).count()).toBe(0)
     await closeMemberSettings(page)
     const catalog = await openNativeMembers(page)
+    for (const id of [child.id, sibling.id]) {
+      await activityRow(catalog, 'subagents', id).locator('[data-subagent-open-aside]').waitFor()
+    }
     expect(await catalog.locator('[data-acp-team-management]').count()).toBe(0)
     capture('completed')
   } catch (error) {

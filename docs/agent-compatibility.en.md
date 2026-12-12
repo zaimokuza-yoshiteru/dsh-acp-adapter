@@ -17,7 +17,7 @@ After Stop, a peer identifying itself as `codebuddy-code` reloads the original s
 
 Session controls, Teams and model discovery share the [model, reasoning and mode classifiers](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/src/contract/config-options.ts). Normalize for classification and send the Agent’s original option ID on the wire.
 
-The model menu displays the Agent’s catalog. You cannot hide individual models.
+The model menu lists the models advertised by the Agent. When there are more than four choices, use the DSH search box to filter by name or ID. Filtering does not permanently hide models.
 
 For other examples in `src/agents/`, see Devin and Codex for probe parameters, Claude for notifications, and Antigravity for executable overrides.
 
@@ -38,11 +38,11 @@ Optional AI approval backends live in `src/host/approval-review/`. Devin owns it
 
 The runtime, Host and persistence modules manage processes, timeouts and cancellation, session continuity, forks and recovery, pending tool results, tool catalog versions, approval targets and writes to storage. Agent modules report the protocol differences for the current connection. The shared modules act on them.
 
-The protocol layer manages Qwen’s active turns and heartbeats. The domain layer parses delegations from Devin and Claude. When moving either behavior, move its event producers and consumers together and retain negative cases for cancellation, disablement, late notifications, and cross-session activity.
+The domain layer parses delegations from Devin and Claude. Move event producers and consumers together and keep tests for cancellation, disablement, late notifications and cross-session activity.
 
-## Qwen Code deprecation
+## Existing Qwen Code profiles
 
-Qwen Code now appears in the unverified catalog. Existing profiles can continue to use the current alpha. Qwen-specific protocol, permission and background task integration is scheduled for removal in the next RC.
+Starting with `0.3.0-rc.1.1`, Qwen Code remains in the unverified catalog for generic ACP connections. Upgrades preserve settings and history. Support for its custom questions, background jobs, scheduled notifications and Windows npm launcher has ended. Check the connection again. If the old `.cmd` launcher fails, specify an executable and its arguments.
 
 ## Removed Kimi support
 

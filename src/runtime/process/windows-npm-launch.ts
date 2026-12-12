@@ -11,7 +11,6 @@ const buddy = ['@tencent-ai/codebuddy-code', 'bin/codebuddy'] as const
 const nodeBins = new Map<string, readonly [string, string]>([
   ['codex-acp', ['@agentclientprotocol/codex-acp', 'dist/index.js']],
   ['claude-agent-acp', ['@agentclientprotocol/claude-agent-acp', 'dist/index.js']],
-  ['qwen', ['@qwen-code/qwen-code', 'cli-entry.js']],
   ['copilot', ['@github/copilot', 'npm-loader.js']],
   ['codebuddy', buddy],
   ['codebuddy-code', buddy],

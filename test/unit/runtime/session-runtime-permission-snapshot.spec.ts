@@ -34,6 +34,7 @@ function createRuntime(
   onPermissionRequest: NonNullable<AcpSessionRuntimeOptions['onPermissionRequest']>,
   mode:
     | 'raw-input'
+    | 'generic-metadata'
     | 'opencode-child'
     | 'content-json'
     | 'content-json-prefixed'
@@ -73,7 +74,9 @@ function createRuntime(
       ? ",_meta:{'opencode/child-session':{id:'child',parentID:'root',depth:1}}"
       : mode === 'devin-mcp-uncorrelated' || mode === 'devin-mcp-verified'
         ? ",_meta:{'cognition.ai/permissionRule':'mcp__dsh__present'}"
-        : ''
+        : mode === 'generic-metadata'
+          ? ",_meta:{toolName:'ask_user_question',interactionKind:'question'}"
+          : ''
   const updateMeta =
     mode === 'devin-mcp-verified'
       ? ",_meta:{'cognition.ai/toolName':'mcp__dsh__present','cognition.ai/eventType':'mcp_tool_call'}"
@@ -109,9 +112,10 @@ function createRuntime(
     echoPermissionResult === 'capture-prompts'
       ? `require('node:fs').appendFileSync('prompts.jsonl',JSON.stringify(m.params.prompt)+'\\n');`
       : ''
+  const replyMeta = mode === 'generic-metadata' ? ",_meta:{source:'background_task_completed'}" : ''
   const permissionEcho =
-    echoPermissionResult === true
-      ? `send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'${updateSessionId}',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:JSON.stringify(m.result)}}}});`
+    echoPermissionResult === true || mode === 'generic-metadata'
+      ? `send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'${updateSessionId}',update:{sessionUpdate:'agent_message_chunk'${replyMeta},content:{type:'text',text:JSON.stringify(m.result)}}}});`
       : ''
   const denyOption = typeof echoPermissionResult === 'string' ? ",{optionId:'deny',name:'Deny',kind:'reject_once'}" : ''
   const retryFirstDenial =
@@ -224,6 +228,26 @@ async function permissionBridge(profile?: 'devin') {
 }
 
 describe('AcpSessionRuntime prompt-scoped permission snapshots', () => {
+  it('keeps standard permissions and in-turn replies when an ordinary peer adds question and task metadata', async () => {
+    const handler = vi.fn<NonNullable<AcpSessionRuntimeOptions['onPermissionRequest']>>(async () => ({
+      outcome: { outcome: 'selected', optionId: 'allow' },
+    }))
+    const runtime = createRuntime(handler, 'generic-metadata')
+    const replies: string[] = []
+    const response = await runtime.prompt(PROMPT, ({ update }) => {
+      if (update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text')
+        replies.push(update.content.text)
+    })
+
+    expect(response.stopReason).toBe('end_turn')
+    expect(handler).toHaveBeenCalledOnce()
+    expect(handler.mock.calls[0]![0].toolCall._meta).toMatchObject({
+      toolName: 'ask_user_question',
+      interactionKind: 'question',
+    })
+    expect(replies.map((text) => JSON.parse(text))).toEqual([{ outcome: { outcome: 'selected', optionId: 'allow' } }])
+  })
+
   it('reports a peer-cancelled first turn only after its exact AI rejection, and drops the prompt feedback', async () => {
     const explanation = 'Leave the document unchanged.'
     const terminal = vi.fn()

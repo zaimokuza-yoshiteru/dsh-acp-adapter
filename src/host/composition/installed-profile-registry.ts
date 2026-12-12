@@ -8,7 +8,6 @@ import { hostLocale } from './host-locale.ts'
 import { installInheritedModelSelection } from './inherited-model-selection.ts'
 import { installDelegationPolicy } from './delegation-policy.ts'
 import { resolveTerminalJobs } from './terminal-jobs.ts'
-import { resolveQwenTaskJobs } from './qwen-task-jobs.ts'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createDshToolBridge, createDshToolBridgeKey } from '../tools/bridge.ts'
@@ -913,7 +912,6 @@ export async function installInstalledProfileRegistry(
               ),
             controlsChanged,
             ctx[Context.root],
-            (sessionId) => resolveQwenTaskJobs(ctx, sessionId),
             continuity,
             namedSteps,
             reviewIntents,

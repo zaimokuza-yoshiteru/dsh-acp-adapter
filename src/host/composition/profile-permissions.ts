@@ -25,7 +25,6 @@ import {
   type AcpNativeQuestionUnavailable,
   type AcpNativeUserQuestionService,
 } from '../../domain/policy/elicitation.ts'
-import { createQwenQuestionHandler } from '../../domain/policy/qwen-question.ts'
 import { isOpenCodeQuestion } from '../../agents/compatibility.ts'
 import type { checkedReviewModels } from './llm-stub.ts'
 import type { LiveDiagnosticTrace } from '../../contract/live-diagnostic-trace.ts'
@@ -64,7 +63,7 @@ export function profilePermissionHandlers(
   host: PermissionHost,
 ): Pick<
   RuntimeOptions,
-  'onPermissionRequest' | 'onPermissionCheck' | 'unattendedQuestionReason' | 'onQwenQuestion' | 'onElicitationRequest'
+  'onPermissionRequest' | 'onPermissionCheck' | 'unattendedQuestionReason' | 'onElicitationRequest'
 > {
   const handlePermission = async (
     params: acp.RequestPermissionRequest,
@@ -153,18 +152,6 @@ export function profilePermissionHandlers(
       if (!binding?.isUnattended?.()) return undefined
       const copy = permissionCopy(binding.locale)
       return hostToolName === undefined ? copy.unattendedQuestion : copy.unattendedPermission(hostToolName)
-    },
-    onQwenQuestion: async (
-      params: acp.RequestPermissionRequest,
-      signal?: AbortSignal,
-    ): Promise<acp.RequestPermissionResponse> => {
-      const binding = host.questions()
-      if (binding === undefined) return { outcome: { outcome: 'cancelled' } }
-      return await createQwenQuestionHandler({
-        ...(binding.userQuestions === undefined ? {} : { userQuestions: binding.userQuestions }),
-        getAgent: binding.getAgent,
-        ...(host.log === undefined ? {} : { log: host.log }),
-      })(params, signal)
     },
     onElicitationRequest: async (params, signal, hostToolName, hostToolCall, agentTool, humanQuestionAllowed) => {
       const nativeSessionId = (params as { sessionId?: unknown }).sessionId
