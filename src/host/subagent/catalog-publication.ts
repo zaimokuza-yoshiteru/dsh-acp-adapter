@@ -1,3 +1,4 @@
+import { currentProjections } from '../composition/current-projections.ts'
 /** Publish durable external-child discovery through DSH's parent-owned catalog. */
 import type { Context } from '@deepseek-ai/cordis'
 import type { Session, SessionHeader } from '@deepseek-ai/dsh-session'
@@ -23,7 +24,7 @@ export function installExternalChildCatalog(
     if (children === undefined) return
     for (const [id, child] of children) {
       if (disposed) return
-      const rows = ctx.sessionProjections.snapshot(parent, ['subagentCatalog']).values.subagentCatalog
+      const rows = currentProjections(ctx.sessionProjections, parent, ['subagentCatalog'])?.subagentCatalog
       // The native Subagent plugin may be absent or still loading. Keep facts
       // queued until it can own discovery; never start an Agent just to list it.
       if (!Array.isArray(rows)) return

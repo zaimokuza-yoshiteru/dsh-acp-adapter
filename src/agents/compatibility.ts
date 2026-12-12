@@ -8,7 +8,6 @@ import { isAnonymousCodeBuddyLaunch } from '../contract/codebuddy-profile.ts'
 import { codexModelProbeOptions } from './codex.ts'
 import { devinModelProbeOptions, devinToolDiscoveryInstructions } from './devin.ts'
 import { isOpenCodePeer } from './opencode.ts'
-import { qwenHasModelSpecificConfiguration } from './qwen.ts'
 
 export { isOpenCodeQuestion } from './opencode.ts'
 
@@ -43,7 +42,7 @@ export function modelProbeOptions(
 
 /** These are observed protocol identities, not catalog names or profile ids. */
 export function hasModelSpecificConfiguration(agentName: string | undefined): boolean {
-  return isCodeBuddyPeer(agentName) || qwenHasModelSpecificConfiguration(agentName)
+  return isCodeBuddyPeer(agentName)
 }
 
 /** Named peers report their model on creation and restoration. Only verified launches qualify anonymously. */

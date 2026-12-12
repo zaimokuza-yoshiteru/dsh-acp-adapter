@@ -17,7 +17,7 @@ CodeBuddy 的握手名称是 `codebuddy-code`。部分版本省略 `agentInfo`�
 
 模型、思考档和模式的分类集中在 [config-options.ts](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/src/contract/config-options.ts)，由普通会话、Teams 和模型发现共用。分类时可以归一化，向 Agent 写入时使用它公布的原始 ID。
 
-模型菜单展示 Agent 公布的目录。[#80](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues/80) 提出的手动隐藏模型已决定不做。
+模型菜单显示 Agent 公布的目录。可选模型超过 4 个时，DSH 提供搜索框，可按名称或 ID 筛选。筛选不会永久隐藏模型。
 
 `src/agents/` 中也有其他可参考的实现。探测参数可参考 Devin 和 Codex，通知扩展可参考 Claude，覆盖可执行文件路径可参考 Antigravity。
 
@@ -38,11 +38,11 @@ CodeBuddy 的握手名称是 `codebuddy-code`。部分版本省略 `agentInfo`�
 
 运行时、宿主和持久化模块统一处理进程退出、超时与取消、会话分叉与恢复、待确认的工具结果、工具目录版本、审批对象和数据写入。Agent 模块只返回当前连接的协议差异，由共享模块执行相应操作。
 
-Qwen 的主动轮次和心跳由协议层管理，Devin 和 Claude 的委派解析由领域层管理。迁移这些行为时，应一起迁移事件的生产者和消费者，并保留取消、停用、迟到通知和跨会话负例。
+Devin 和 Claude 的委派由领域层解析。移动相关实现时，需一起迁移事件的生产者和消费者，并保留取消、停用、迟到通知和跨会话测试。
 
-## Qwen Code 弃用计划
+## Qwen Code 旧配置
 
-Qwen Code 已移出已验证适配列表。它仍可从官方目录作为未验证 Agent 添加，现有配置在当前 alpha 可继续使用。Qwen 专用协议、审批和后台任务适配计划于下一个 RC 移除。
+从 `0.3.0-rc.1.1` 起，Qwen Code 可从未验证目录尝试通用 ACP 连接。升级保留配置和历史。专用问答、后台任务、定时通知和 Windows npm 启动器适配已移除。请重新检查连接。若原来的 `.cmd` 不能启动，请改用可执行文件并填写相应参数。
 
 ## 已移除的 Kimi 支持
 
@@ -52,7 +52,7 @@ Qwen Code 已移出已验证适配列表。它仍可从官方目录作为未验�
 
 ## Devin 工具桥与测试版本
 
-CI 固定使用 Devin CLI `3000.14.30821` 检查会话工具桥。运行时按 CLI 实际声明的传输能力，经标准 ACP 会话级 `mcpServers` 传入工具桥。CLI 版本号可用于定位问题。客户端在建立会话前还会核对协商的 ACP 协议版本，目前实现 ACP v1。HTTP 回环地址沿用现有代理排除项，只追加 `127.0.0.1`。
+CI 使用[固定的 Devin CLI 版本](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/scripts/devin-ci-release.ts)检查会话工具桥。运行时按 CLI 实际声明的传输能力，经标准 ACP 会话级 `mcpServers` 传入工具桥。CLI 版本号可用于定位问题。客户端在建立会话前还会核对协商的 ACP 协议版本，目前实现 ACP v1。HTTP 回环地址沿用现有代理排除项，只追加 `127.0.0.1`。
 
 此前安装留下的用户 MCP 配置和启动器不会被自动删除。新版会话直接提供自己的工具桥；通用 stdio 传输仍为不支持 HTTP 的 Agent 保留。Devin 默认由用户审批。本地官方 CLI 可使用插件详情的 [AI 审批](permission-policy.md#ai-审批)。
 

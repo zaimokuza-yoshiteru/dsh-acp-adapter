@@ -1,18 +1,35 @@
 import type { AcpActivityView } from '../../contract/remote.ts'
 
-export type DeferredActivityDetails = Pick<AcpActivityView, 'rawDetail' | 'detailPaths'> & { detailDeferred: true }
+export type DeferredActivityDetails = Pick<AcpActivityView, 'rawDetail' | 'detailPaths' | 'detailOperation'> & {
+  detailDeferred: true
+}
 
 export function deferredActivityDetails(
   display: AcpActivityView['display'],
   rawDetail: string | undefined,
 ): DeferredActivityDetails | undefined {
   const rawSize = rawDetail?.length ?? 0
-  if (JSON.stringify(display ?? {}).length + rawSize <= 16_384) return undefined
+  // A single large diff side already proves deferral. Avoid materializing
+  // a second copy of the entire file just to measure its JSON encoding.
+  const budget = 16_384 - rawSize
+  const diffs = display?.diffs
+  if (
+    budget >= 2 &&
+    (!display ||
+      (!diffs?.some((diff) => (diff.oldText?.length ?? 0) + diff.newText.length > budget) &&
+        JSON.stringify(display).length <= budget))
+  )
+    return undefined
   return {
     detailDeferred: true,
     // Small diagnostic metadata keeps tool summaries and projection links available.
     ...(rawSize <= 16_384 && rawDetail !== undefined ? { rawDetail } : {}),
-    ...(display?.diffs === undefined ? {} : { detailPaths: [...new Set(display.diffs.map((diff) => diff.path))] }),
+    ...(diffs?.length
+      ? {
+          detailPaths: [...new Set(diffs.map((diff) => diff.path))],
+          detailOperation: diffs.every((diff) => diff.oldText === null) ? 'write' : 'edit',
+        }
+      : {}),
   }
 }
 

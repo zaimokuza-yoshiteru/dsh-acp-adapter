@@ -159,7 +159,8 @@ try {
       env: {
         ...env,
         PATH: directory + delimiter + process.env.PATH,
-        DSH_TEST_AGY_ERROR: 'Eligibility check failed: Your current account is not eligible for Antigravity.',
+        DSH_TEST_AGY_ERROR:
+          'Eligibility check failed: Your current account is not eligible for Antigravity, because it is not currently available in your location.',
       },
     }
     profiles.signedout = {
@@ -271,7 +272,9 @@ try {
     await (
       await open('region')
     )
-      .getByText('Google reports that Antigravity is unavailable for this account or location.')
+      .getByText(
+        'Antigravity CLI could not retrieve quota due to a regional restriction. This check does not test chat access.',
+      )
       .waitFor()
     const signedOutRow = await open('signedout')
     await signedOutRow

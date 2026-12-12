@@ -1,14 +1,11 @@
 /* A standalone window with a known title and two solid colors for DSH Windows capture. */
 #define UNICODE
-#define COBJMACROS
 #include <windows.h>
-#include <exdisp.h>
 #include <wtsapi32.h>
 #include <stdio.h>
 #include <string.h>
 
-/* Repeat DSH's read-only DesktopSession checks and ShellBroker's SWC_DESKTOP lookup.
-   This never opens an application through Explorer or asks to unlock the desktop. */
+/* Observe the same input desktop as DesktopSession.Locked without switching it. */
 static int desktop_status(void) {
     DWORD session = 0, size = 0;
     int wts_state = -1;
@@ -28,32 +25,17 @@ static int desktop_status(void) {
     } else if (GetLastError() == ERROR_ACCESS_DENIED) {
         input_desktop = "access-denied";
     }
-    IShellWindows *windows = NULL;
-    IDispatch *desktop = NULL;
-    int found = 0;
-    HRESULT initialized = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
-    HRESULT opened = initialized;
-    HRESULT lookup = E_PENDING;
-    if (SUCCEEDED(initialized)) {
-        opened = CoCreateInstance(&CLSID_ShellWindows, NULL, CLSCTX_ALL, &IID_IShellWindows, (void **)&windows);
-        if (SUCCEEDED(opened) && windows) {
-            VARIANT location, root;
-            VariantInit(&location);
-            VariantInit(&root);
-            V_VT(&location) = VT_I4;
-            V_I4(&location) = 0;
-            long handle = 0;
-            lookup = IShellWindows_FindWindowSW(windows, &location, &root, SWC_DESKTOP, &handle, SWFO_NEEDDISPATCH, &desktop);
-            found = SUCCEEDED(lookup) && desktop != NULL;
-            if (desktop) IDispatch_Release(desktop);
-            IShellWindows_Release(windows);
-        }
-        CoUninitialize();
+    LPWSTR owner = NULL;
+    WCHAR user[257];
+    DWORD length = ARRAYSIZE(user);
+    const char *same_user = "null";
+    if (WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, session, WTSUserName, &owner, &size)) {
+        if (owner && *owner && GetUserNameW(user, &length))
+            same_user = lstrcmpiW(owner, user) == 0 ? "true" : "false";
+        WTSFreeMemory(owner);
     }
-    printf("{\"session\":%lu,\"wtsState\":%d,\"inputDesktop\":\"%s\",\"shellWindow\":%s,"
-           "\"shellCom\":\"%08lx\",\"desktopLookup\":\"%08lx\",\"desktopDispatch\":%s}\n",
-           session, wts_state, input_desktop, GetShellWindow() ? "true" : "false",
-           (unsigned long)opened, (unsigned long)lookup, found ? "true" : "false");
+    printf("{\"session\":%lu,\"wtsState\":%d,\"inputDesktop\":\"%s\",\"sameUser\":%s}\n",
+           session, wts_state, input_desktop, same_user);
     return 0;
 }
 

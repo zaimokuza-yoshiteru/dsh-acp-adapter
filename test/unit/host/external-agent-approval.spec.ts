@@ -1,3 +1,4 @@
+import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { detachedSession } from '../../support/session.ts'
 import { expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
@@ -14,6 +15,7 @@ import type * as acp from '@agentclientprotocol/sdk'
 
 async function fixture() {
   const ctx = new Context()
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SandboxPolicyService, { mode: 'read-only' })
   await ctx.plugin(ApprovalService, { policy: 'ask' })
@@ -164,6 +166,7 @@ it('keeps native approval auditing when the Session admits interactive approval'
 
 it('uses the same external approval path for configured and session-level never', async () => {
   const ctx = new Context()
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(ApprovalService, { policy: 'never' })
   const session = detachedSession(SessionId('configured-never'))

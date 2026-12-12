@@ -279,6 +279,24 @@ describe('M3a binding-first ACP provider', () => {
     }
   })
 
+  it.each(['timeline-report', 'auto-review', 'session-title'])(
+    'rejects %s before touching a conversation',
+    async (purpose) => {
+      const lookup = vi.fn(() => undefined)
+      const startRuntime = vi.fn(runtimeFactory({ starts: 0, prompts: 0, restores: 0 }))
+      const adapter = new AcpProfileAdapter('test', profile, seam(), lookup, new Ledger(), undefined, startRuntime)
+      try {
+        // Optional DSH plugins extend the purpose map in their own packages.
+        const options = { ...request('unrelated-session', user('hello')), purpose } as GenerateOptions
+        await expect(drain(adapter.stream(options))).rejects.toMatchObject({ code: 'ACP_AUXILIARY_CALL' })
+        expect(lookup).not.toHaveBeenCalled()
+        expect(startRuntime).not.toHaveBeenCalled()
+      } finally {
+        await adapter.close()
+      }
+    },
+  )
+
   it('fails closed before any ACP runtime work when the sidecar is absent', async () => {
     const records = { starts: 0, prompts: 0, restores: 0 }
     const message = user('hello')
@@ -1057,7 +1075,6 @@ describe('M3a binding-first ACP provider', () => {
           undefined,
           undefined,
           im.ctx,
-          undefined,
           continuity,
         )
       let adapter = createAdapter()
@@ -1927,7 +1944,6 @@ describe('recovery operation ownership', () => {
       undefined,
       undefined,
       undefined,
-      undefined,
       continuity,
     )
     return {
@@ -2419,7 +2435,6 @@ describe('DSH history continuation on the ordinary send path', () => {
         undefined,
         undefined,
         im?.ctx,
-        undefined,
         continuity,
       )
     const first = build(() => ({

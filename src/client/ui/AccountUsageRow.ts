@@ -194,11 +194,13 @@ export function AccountUsageRow({
                   t('accountApiKeyUsage'),
                 )
               : t(
-                  view?.reason === 'ineligible'
-                    ? 'accountIneligible'
-                    : view?.reason === 'cli-upgrade'
-                      ? 'accountUpgrade'
-                      : 'accountUnavailable',
+                  view?.reason === 'location'
+                    ? 'accountLocation'
+                    : view?.reason === 'ineligible'
+                      ? 'accountIneligible'
+                      : view?.reason === 'cli-upgrade'
+                        ? 'accountUpgrade'
+                        : 'accountUnavailable',
                 ),
           )
         : null,

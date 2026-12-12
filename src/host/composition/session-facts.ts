@@ -1,3 +1,4 @@
+import { currentProjections } from './current-projections.ts'
 import { isDeepStrictEqual } from 'node:util'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import { z } from 'zod'
@@ -45,34 +46,28 @@ const unroutedHistoryView: AcpExecutionView = { externalSubagent: false, complet
 
 const acpExecutionProjection = {
   key: 'acpExecution',
-  stateVersion: 12,
+  stateVersion: 13,
   stateSchema: sessionFactsSchema,
   init: (_header, inheritedEventCount) => initialSessionFacts(inheritedEventCount),
   apply: applySessionFact,
   wire: {
     viewSchema: z.object({
       externalSubagent: z.boolean(),
+      legacyToolEnvironment: z.literal(true).optional(),
       completedWithoutModel: z.literal(true).optional(),
       ownModelRequest: z.enum(['recorded', 'acp']).optional(),
       unsentModelSwitch: z.object({ failureSeq: z.number() }).optional(),
     }),
     view(state) {
-      if (state.externalSubagent) return externalRecordView
-      const requested =
-        state.soleRequestProvider === null
-          ? ordinarySessionView
-          : state.soleRequestProvider && state.acpReplaySeen
-            ? ownAcpRequestView
-            : ownRequestView
-      if (!state.turnOpen && state.unsentModelSwitch !== undefined)
-        return {
-          ...requested,
-          unsentModelSwitch: { failureSeq: state.unsentModelSwitch.failureSeq },
-        }
-      if (state.soleRequestProvider !== null) return requested
-      return state.completedWithoutModel && !state.turnOpen && !state.acpReplaySeen
-        ? unroutedHistoryView
-        : ordinarySessionView
+      let view = ordinarySessionView
+      if (state.externalSubagent) view = externalRecordView
+      else if (state.soleRequestProvider !== null)
+        view = state.soleRequestProvider && state.acpReplaySeen ? ownAcpRequestView : ownRequestView
+      else if (state.completedWithoutModel && !state.turnOpen && !state.acpReplaySeen && !state.unsentModelSwitch)
+        view = unroutedHistoryView
+      if (!state.externalSubagent && !state.turnOpen && state.unsentModelSwitch !== undefined)
+        view = { ...view, unsentModelSwitch: { failureSeq: state.unsentModelSwitch.failureSeq } }
+      return state.legacyToolEnvironment ? { ...view, legacyToolEnvironment: true as const } : view
     },
   },
 } satisfies ProjectionDefinition<'acpExecution', SessionFacts>
@@ -329,8 +324,8 @@ export function acpSessionView(
       return undefined
     },
     publishPlan: (todos, owner) => {
-      const current = ctx.sessionProjections.snapshot(session, new Set(['todos', 'acpPlanDock'])).values
-      if (current.todos === undefined) return
+      const current = currentProjections(ctx.sessionProjections, session, owner ? ['todos', 'acpPlanDock'] : ['todos'])
+      if (current?.todos === undefined) return
       if (owner && current.acpPlanDock?.activityId !== owner.activityId) {
         // A new checklist may occupy a vacant dock. Other plans and native writers keep their own contents.
         if (!todos.length || current.todos?.length) return

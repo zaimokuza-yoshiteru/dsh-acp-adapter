@@ -48,7 +48,12 @@ function service() {
 it('defers large content in snapshots, repair pages, opening and live frames; preserves exact detail revisions', async () => {
   const { remote, emit } = service()
   const assertLean = (row: AcpActivityView) => {
-    expect(row).toMatchObject({ detailDeferred: true, rawDetail: large.rawDetail, revisionSeq: 1 })
+    expect(row).toMatchObject({
+      detailDeferred: true,
+      detailOperation: 'edit',
+      rawDetail: large.rawDetail,
+      revisionSeq: 1,
+    })
     expect(row.display).toBeUndefined()
     expect(JSON.stringify(row).length).toBeLessThan(1000)
   }

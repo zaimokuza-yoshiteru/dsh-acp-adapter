@@ -9,14 +9,19 @@ import {
   type FormEvent,
   type ReactNode,
 } from 'react'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types'
 import { crossBackendSelectionLabel } from './CrossBackendModal.ts'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { useSessionActionAccess, type SessionAccessSource } from './session-action-access.ts'
 import type { AcpHandoffView } from '../../contract/handoff.ts'
-import type { HandoffFields, SessionHandoffClient } from '../coordinator/session-handoff.ts'
+import {
+  copyableHandoff,
+  savedHandoffRevision,
+  type HandoffFields,
+  type SessionHandoffClient,
+} from '../coordinator/session-handoff.ts'
 import type { AcpScopeSnapshot } from '../data/logic.ts'
 import type { AcpLocaleKey } from './locales.ts'
 import css from './SessionHandoff.module.css'
@@ -36,9 +41,9 @@ function errorKey(error: unknown): AcpLocaleKey {
   if (code === 'session/model-unavailable') return 'handoffTargetUnavailable'
   if (code === 'session/agent-busy') {
     const details = error instanceof Error && 'details' in error ? error.details : undefined
-    return details && typeof details === 'object' && 'reason' in details && details.reason === 'HANDOFF_STALE_DRAFT'
-      ? 'handoffDraftChanged'
-      : 'handoffSessionChanged'
+    const reason = details && typeof details === 'object' && 'reason' in details ? details.reason : undefined
+    if (reason === 'HANDOFF_EXECUTION_HOST') return 'handoffExecutionHost'
+    return reason === 'HANDOFF_STALE_DRAFT' ? 'handoffDraftChanged' : 'handoffSessionChanged'
   }
   if (code === 'dsh-acp/user-rejected' || code === 'remote-access/denied') return 'handoffForbidden'
   return 'handoffCheckStatus'
@@ -202,6 +207,7 @@ export function HandoffDock({
 }
 
 type EditorProps = HandoffProps & {
+  language(): 'zh' | 'en'
   useAgentSettings(select: (snapshot: AcpScopeSnapshot) => boolean): boolean
   loadModelCatalog(): Promise<ModelCatalog | null>
   profileName(provider: string): string | undefined
@@ -218,6 +224,7 @@ function Draft({
   sessionId,
   record,
   t,
+  language,
   loadModelCatalog,
   profileName,
   useAgentSettings,
@@ -244,6 +251,8 @@ function Draft({
     instruction: record.instruction,
     allowHistory: record.allowHistory,
   }))
+  const [manual, setManual] = useState(false)
+  const [copy, setCopy] = useState<{ fields: HandoffFields; ok: boolean }>()
   const pending = useRef<HandoffFields | null>(null)
   const revision = useRef(record.revision)
   const alive = useRef(true)
@@ -318,12 +327,24 @@ function Draft({
     } catch (err) {
       // An interrupted reply can follow an accepted prompt. Read its durable state before offering Send again.
       await client.refresh(sessionId).catch(() => {})
-      if (errorKey(err) === 'handoffTooLong' && err instanceof Error && 'details' in err) {
+      let key = errorKey(err)
+      if (key === 'handoffExecutionHost') {
+        const saved = savedHandoffRevision(client.get(sessionId), record.id, {
+          ...fields,
+          allowHistory: historyAvailable && fields.allowHistory,
+        })
+        if (saved !== undefined) {
+          revision.current = saved
+          pending.current = null
+          if (alive.current) setManual(true)
+        } else key = 'handoffDraftChanged'
+      }
+      if (key === 'handoffTooLong' && err instanceof Error && 'details' in err) {
         const details = err.details
         if (details && typeof details === 'object' && 'revision' in details && typeof details.revision === 'number')
           revision.current = details.revision
       }
-      if (alive.current) setError(errorKey(err))
+      if (alive.current) setError(key)
     } finally {
       submitting.current = false
       if (alive.current) setBusy(false)
@@ -412,9 +433,24 @@ function Draft({
             ? h(Button, { size: 'sm', disabled: busy, onClick: () => void save() }, t('handoffRetrySave'))
             : null,
       ),
+    copy?.fields === fields && h('span', { role: 'status' }, t(copy.ok ? 'handoffCopied' : 'handoffCopyFailed')),
     h(
       'div',
       { className: css.actions },
+      manual &&
+        h(
+          Button,
+          {
+            variant: 'outline',
+            type: 'button',
+            disabled: busy || !fields.document.trim(),
+            onClick: async () => {
+              const ok = await writeClipboard(copyableHandoff(fields, language()))
+              if (alive.current) setCopy({ fields, ok })
+            },
+          },
+          t('handoffCopy'),
+        ),
       h(
         Button,
         {

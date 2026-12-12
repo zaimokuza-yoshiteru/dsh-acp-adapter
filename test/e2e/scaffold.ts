@@ -18,7 +18,6 @@ type NativeScaffoldOptions = NonNullable<Parameters<typeof launchWebScaffold>[0]
 export type OptionalBundle =
   | 'voice-input-bundle'
   | 'auto-review'
-  | 'deepseek-chat-import'
   | 'inspector-profile'
   | 'tool-worktree'
   | 'cot-translation-bundle'
@@ -33,9 +32,7 @@ function optionalBundleDirectory(bundle: OptionalBundle): string {
   const requireAdapter = createRequire(join(root, 'package.json'))
   const requireHost = createRequire(requireAdapter.resolve('@deepseek-ai/dsh/package.json'))
   const packageName =
-    bundle === 'deepseek-chat-import' || bundle === 'session-auto-resume'
-      ? `@deepseek-ai/dsh-${bundle}`
-      : `@deepseek-ai/dsh-experimental-${bundle}`
+    bundle === 'session-auto-resume' ? `@deepseek-ai/dsh-${bundle}` : `@deepseek-ai/dsh-experimental-${bundle}`
   const manifestPath = requireHost.resolve(`${packageName}/package.json`)
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
     version: string

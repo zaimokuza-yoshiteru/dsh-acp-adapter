@@ -1,40 +1,53 @@
 import type { Page, Locator } from 'playwright'
 
-import { openSessionPanel as openNativeMembers } from './session-panel.ts'
+import { activityRow, openSessionPanel as openNativeMembers } from './session-panel.ts'
 
 export { openNativeMembers }
 export { closeSessionPanel as closeNativeMembers } from './session-panel.ts'
 
-export function memberSettingsDialog(page: Page): Locator {
-  return page.getByRole('dialog').filter({ has: page.locator('[data-acp-team-panel]') })
+export function memberSettingsPane(page: Page): Locator {
+  return page.locator('[data-model-menu] [data-acp-delegation]')
 }
 
-/** Open the ACP section of the native Session panel. */
+/** The native model dropdown owns focus, navigation and dismissal. */
 export async function openMemberSettings(page: Page): Promise<Locator> {
-  const dialog = memberSettingsDialog(page)
-  if (await dialog.isVisible()) return dialog
-  await openNativeMembers(page)
-  await page.locator('[data-acp-team-management]').getByRole('button').click()
-  await dialog.waitFor()
-  return dialog
+  const pane = memberSettingsPane(page)
+  if (await pane.isVisible()) return pane
+  const root = page.locator('[data-model-menu]')
+  if (!(await root.isVisible())) {
+    await page
+      .getByRole('button', { name: /^(Select model|选择模型)/ })
+      .first()
+      .click()
+  }
+  await root.locator('[data-model-menu-pane="acp-delegation"]').click()
+  await pane.waitFor()
+  return pane
 }
 
 export async function closeMemberSettings(page: Page): Promise<void> {
-  const dialog = memberSettingsDialog(page)
-  await dialog
-    .getByRole('button', { name: /^(?:Close|关闭)$/, exact: true })
-    .last()
-    .click()
-  await dialog.waitFor({ state: 'hidden' })
+  const pane = memberSettingsPane(page)
+  if (await pane.isVisible()) {
+    await page.keyboard.press('Escape')
+    await pane.waitFor({ state: 'hidden' })
+  }
+  const root = page.locator('[data-model-menu]')
+  if (await root.isVisible()) await page.keyboard.press('Escape')
+  await root.waitFor({ state: 'hidden' })
 }
 
-/** Use the native row's sidebar action, preserving the current main conversation. */
-export async function openNativeMemberAside(page: Page, name: string): Promise<void> {
-  if (await memberSettingsDialog(page).isVisible()) await closeMemberSettings(page)
-  const catalog = await openNativeMembers(page)
-  const row = catalog.getByRole('treeitem', { name }).first()
-  await row.getByRole('button', { name: /sidebar|侧栏|侧边栏/i }).click()
-  await page.locator('[data-sidebar-chat]').waitFor()
+// An idle team can have no actions. Match a completed read and the absence of
+// its retry button together, so a retry cannot expose the previous error.
+export async function waitForMemberActions(pane: Locator): Promise<void> {
+  const retry = pane.page().getByRole('button', { name: /Cannot read member state|无法读取成员状态/ })
+  await pane.locator(':scope > [aria-busy="false"]').filter({ hasNot: retry }).waitFor({ state: 'attached' })
+}
+
+/** DSH owns both navigation targets. Identify the row by session, even for repeated labels. */
+export async function openNativeMemberAside(page: Page, id: string): Promise<void> {
+  const panel = await openNativeMembers(page)
+  await activityRow(panel, 'subagents', id).locator('[data-subagent-open-aside]').click()
+  await page.locator(`[data-sidebar-chat] [data-conversation-session="${id}"]:visible`).waitFor()
 }
 
 /** Surface a fixture's protocol assertion immediately instead of timing out on its success marker. */

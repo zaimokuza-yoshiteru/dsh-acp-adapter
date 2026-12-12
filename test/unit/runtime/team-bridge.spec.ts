@@ -1,8 +1,7 @@
-import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
-import { Session as SessionStoreEntry } from '@deepseek-ai/dsh-session-store'
-import { detachedSession } from '../../support/session.ts'
+import { liveProjectionSnapshot } from '../../support/projections.ts'
+import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { detachedSession, restoreDetachedSession } from '../../support/session.ts'
 import { devinPermissionIdentity, isDevinMcpRequest } from '../../../src/agents/devin.ts'
-import { qwenPermissionIdentity } from '../../../src/agents/qwen.ts'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createHmac } from 'node:crypto'
@@ -92,7 +91,7 @@ function restoreFeedbackSession(
     source.inheritedEventCount,
     eventState,
   )
-  return SessionStoreEntry.fromData(new ArraySessionData(log), { mode: 'restore' })
+  return restoreDetachedSession(log)
 }
 
 afterEach(async () => {
@@ -323,9 +322,11 @@ function createBridgeFixture(
       namesOf: (value: unknown) => ({ self: value === rootAgent ? 'lead' : 'worker' }),
     },
     sessionProjections: {
-      snapshot: () => ({
-        values: { subagent: { seq: 0, mode: 'continuable' }, acpExecution: { externalSubagent: false } },
-      }),
+      getProjections: () =>
+        liveProjectionSnapshot({
+          subagent: { seq: 0, mode: 'continuable' },
+          acpExecution: { externalSubagent: false },
+        }),
     },
     agentTeams: { isEnabled: () => true },
     agents: {
@@ -539,6 +540,7 @@ describe('session-owned native Teams MCP bridge', () => {
 
   it('keeps real ToolRuntime exclusive calls behind pending calls and ahead of later parallel calls', async () => {
     const dsh = new CordisContext()
+    await dsh.plugin(MemorySessionDataService)
     await dsh.plugin(SessionProjectionRegistry)
     const systemPromptFiber = await dsh.plugin(SystemPrompt, {})
     const runtimeFiber = await dsh.plugin(ToolRuntime)
@@ -700,6 +702,7 @@ describe('session-owned native Teams MCP bridge', () => {
 
   it('reports terminal evidence only after real successful concludesTurn execution', async () => {
     const dsh = new CordisContext()
+    await dsh.plugin(MemorySessionDataService)
     await dsh.plugin(SessionProjectionRegistry)
     const systemPromptFiber = await dsh.plugin(SystemPrompt, {})
     const runtimeFiber = await dsh.plugin(ToolRuntime)
@@ -1826,6 +1829,7 @@ describe('session-owned native Teams MCP bridge', () => {
     'uses official assembled %s schemas as the bridge directory and preserves ToolRuntime execution limits',
     async (mode) => {
       const dsh = new CordisContext()
+      await dsh.plugin(MemorySessionDataService)
       await dsh.plugin(SessionProjectionRegistry)
       const systemPromptFiber = await dsh.plugin(SystemPrompt, {})
       const ptcFiber = mode === 'native' ? undefined : await dsh.plugin(BridgeFakePtcRuntime)
@@ -2189,47 +2193,26 @@ describe('session-owned native Teams MCP bridge', () => {
     expect((await lease.inspectPermission!(request)).verifiedToolName).toBeUndefined()
   })
 
-  it('binds a Qwen MCP approval to the named peer, current pending call, exact lease and tool owner', async () => {
+  it('requires a qualified ACP name for a generic peer and revokes it with the advertised tool', async () => {
     const { lease, server, permission, definitions, listeners } = await setup(undefined, ['project_build_receipt'])
     const name = 'project_build_receipt'
     const qualified = `mcp__${server.name}__${name}`
-    const prior = { toolCallId: 'q1', status: 'pending' as const, _meta: { toolName: 'tool_call' } }
-    const wire = { toolCallId: 'q1', _meta: { toolName: qualified } }
-    const request = { ...permission(), toolCall: wire }
-    const inspect = (peer: string, call: typeof prior | undefined, value: typeof wire) =>
-      lease.inspectPermission!({ ...request, toolCall: value }, qwenPermissionIdentity(peer, call, value))
     lease.beginPrompt(new AbortController().signal)
-    const evidence = qwenPermissionIdentity('qwen-code', prior, wire)
-    expect(await lease.inspectPermission!(request, evidence)).toMatchObject({
+    const call = { toolCallId: 'generic-call', _meta: { toolName: qualified } }
+    const request = { ...permission(), toolCall: { ...call, name: qualified } }
+    for (const unverified of [call, { ...call, title: qualified }, { ...call, name }])
+      expect((await lease.inspectPermission!({ ...request, toolCall: unverified })).verifiedToolName).toBeUndefined()
+    expect(await lease.inspectPermission!(request)).toMatchObject({
       reason: 'approval-required',
       verifiedToolName: name,
-      identitySource: 'qwen-meta',
+      identitySource: 'name',
     })
-    for (const value of [
-      { toolCallId: 'q1', _meta: { toolName: name } },
-      { toolCallId: 'q1', _meta: { toolName: `mcp__foreign__${name}` } },
-      { toolCallId: 'q2', _meta: { toolName: qualified } },
-    ])
-      expect((await inspect('qwen-code', prior, value)).verifiedToolName).toBeUndefined()
-    expect((await inspect('other', prior, wire)).verifiedToolName).toBeUndefined()
-    expect((await inspect('qwen-code', undefined, wire)).verifiedToolName).toBeUndefined()
-    expect(
-      (await lease.inspectPermission!({ ...request, toolCall: { ...wire, name: 'different' } }, evidence))
-        .verifiedToolName,
-    ).toBeUndefined()
-    expect(qwenPermissionIdentity('qwen-code', { ...prior, status: 'completed' }, wire)?.qualifiedName).toBeUndefined()
-    expect(
-      qwenPermissionIdentity('qwen-code', { ...prior, _meta: { toolName: 'mcp__foreign__conflict' } }, wire)
-        ?.qualifiedName,
-    ).toBeUndefined()
-    expect(qwenPermissionIdentity('qwen-code', prior, { toolCallId: 'q1', title: qualified })).toBeUndefined()
-    await lease.inspectPermission!(request, evidence)
     expect(lease.permissionSignal!(request)?.aborted).toBe(false)
-    expect(lease.validatePermissionDecision!(request, evidence)).toBe(true)
+    expect(lease.validatePermissionDecision!(request)).toBe(true)
     definitions.delete(name)
     listeners.get('tools/change')!()
     expect(lease.permissionSignal!(request)?.aborted).toBe(true)
-    expect(lease.validatePermissionDecision!(request, evidence)).toBe(false)
+    expect(lease.validatePermissionDecision!(request)).toBe(false)
   })
   it('recognizes only CodeBuddy deferred inputs bound to this live bridge and presents their native tool', async () => {
     const { lease, server, tools, permission } = await setup('codebuddy', ['project_lookup'])

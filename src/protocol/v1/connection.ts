@@ -70,9 +70,6 @@ import type {
   AcpRpcOptions,
   ElicitationRequestHandler,
   PermissionRequestHandler,
-  QwenTurnEndParams,
-  QwenTurnStartParams,
-  QwenActiveWorkSnapshot,
   SessionUpdateListener,
 } from './types.ts'
 
@@ -100,87 +97,8 @@ export class AcpSteeringRequestError extends Error {
 
 const CLAUDE_NATIVE_SUBAGENT_CAPABILITY = 'nativeSubagentSessions'
 
-function qwenTurnStartParams(value: unknown): QwenTurnStartParams | undefined {
-  if (!record(value) || typeof value.sessionId !== 'string' || typeof value.turnId !== 'string') return undefined
-  const text = (key: string): string | undefined =>
-    typeof value[key] === 'string' ? (value[key] as string) : undefined
-  const optional = (key: string): Record<string, string> => {
-    const v = text(key)
-    return v === undefined ? {} : { [key]: v }
-  }
-  return {
-    sessionId: value.sessionId,
-    turnId: value.turnId,
-    source: text('source') ?? '',
-    ...optional('taskId'),
-    ...optional('kind'),
-    ...optional('toolUseId'),
-    ...optional('label'),
-  }
-}
-
-function qwenTurnEndParams(value: unknown): QwenTurnEndParams | undefined {
-  if (!record(value) || typeof value.sessionId !== 'string' || typeof value.turnId !== 'string') return undefined
-  return {
-    sessionId: value.sessionId,
-    turnId: value.turnId,
-    ...(typeof value.reason === 'string' ? { reason: value.reason } : {}),
-    ...(typeof value.source === 'string' ? { source: value.source } : {}),
-  }
-}
-
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-const QWEN_ACTIVE_WORK_META = 'qwen.daemon.activeWorkHeartbeat'
-const QWEN_ACTIVE_WORK_CATEGORIES = new Set(['agent', 'notification', 'shell', 'session', 'workflow', 'tool'])
-
-function qwenActiveWorkSnapshot(value: unknown): QwenActiveWorkSnapshot | undefined {
-  if (
-    !record(value) ||
-    value.v !== 1 ||
-    !Number.isSafeInteger(value.seq) ||
-    (value.seq as number) < 1 ||
-    !Array.isArray(value.sessions) ||
-    value.sessions.length > 1024
-  )
-    return undefined
-  const sessions: QwenActiveWorkSnapshot['sessions'][number][] = []
-  const seen = new Set<string>()
-  for (const session of value.sessions) {
-    if (
-      !record(session) ||
-      typeof session.sessionId !== 'string' ||
-      session.sessionId === '' ||
-      seen.has(session.sessionId) ||
-      !Array.isArray(session.holds) ||
-      session.holds.length > 1024
-    )
-      return undefined
-    const holds: { category: string; id: string }[] = []
-    for (const hold of session.holds) {
-      if (
-        !record(hold) ||
-        typeof hold.category !== 'string' ||
-        !QWEN_ACTIVE_WORK_CATEGORIES.has(hold.category) ||
-        typeof hold.id !== 'string' ||
-        hold.id === ''
-      )
-        return undefined
-      holds.push({ category: hold.category, id: hold.id })
-    }
-    seen.add(session.sessionId)
-    const finished = session.finishedBackgroundTurnId
-    if (finished !== undefined && (typeof finished !== 'string' || finished === '' || finished.length > 256))
-      return undefined
-    sessions.push({
-      sessionId: session.sessionId,
-      holds,
-      ...(finished === undefined ? {} : { finishedBackgroundTurnId: finished }),
-    })
-  }
-  return { v: 1, seq: value.seq as number, sessions }
 }
 
 /** Preserve standard ACP notifications plus the two negotiated Claude native
@@ -500,13 +418,6 @@ export class AcpClientConnection {
   private readonly enableSessionCursors: boolean
   private readonly enableClaudeDraftSubagents: boolean
   private readonly onCapabilityDegraded: AcpConnectionOptions['onCapabilityDegraded']
-  private readonly onQwenTurnStart: AcpConnectionOptions['onQwenTurnStart']
-  private readonly onQwenTurnEnd: AcpConnectionOptions['onQwenTurnEnd']
-  private readonly onQwenActiveWork: AcpConnectionOptions['onQwenActiveWork']
-  private qwenWorkSnapshot: QwenActiveWorkSnapshot | undefined
-  /** Sessions running an Agent-initiated turn (Qwen background/cron) that the
-   * host has adopted; permission requests and host operations are valid there too. */
-  private readonly agentTurnSessionIds = new Set<string>()
   private readonly onProcessWarn: NonNullable<AcpConnectionOptions['onProcessWarn']>
   private readonly activeSessionIds = new Set<string>()
   /** Known session ids currently being restored. Some Agents consult host FS
@@ -584,9 +495,6 @@ export class AcpClientConnection {
     this.enableSessionCursors = options.enableSessionCursors === true
     this.enableClaudeDraftSubagents = options.enableClaudeDraftSubagents === true
     this.onCapabilityDegraded = options.onCapabilityDegraded
-    this.onQwenTurnStart = options.onQwenTurnStart
-    this.onQwenTurnEnd = options.onQwenTurnEnd
-    this.onQwenActiveWork = options.onQwenActiveWork
     this.onProcessWarn = processWarningReporter(options.onProcessWarn)
     if (options.onSessionUpdate !== undefined) this.updateListeners.add(options.onSessionUpdate)
     // Validate the pinned SDK dispatch seam before acquiring a child process.
@@ -636,28 +544,6 @@ export class AcpClientConnection {
   /** Rejects once the Agent process fails or exits; never resolves. */
   get failed(): Promise<never> {
     return this.connectionFailure
-  }
-
-  /** Negotiated reporting cadence; absent means session activity is not covered. */
-  get qwenActiveWorkIntervalMs(): number | undefined {
-    if (this.onQwenActiveWork === undefined || this.agentInfo?.name !== 'qwen-code') return undefined
-    const capability = this.negotiated?._meta?.[QWEN_ACTIVE_WORK_META]
-    if (
-      !record(capability) ||
-      capability.v !== 1 ||
-      !Array.isArray(capability.categories) ||
-      !capability.categories.includes('session') ||
-      typeof capability.intervalMs !== 'number' ||
-      !Number.isSafeInteger(capability.intervalMs) ||
-      capability.intervalMs < 5000 ||
-      capability.intervalMs > 60_000
-    )
-      return undefined
-    return capability.intervalMs
-  }
-
-  get qwenActiveWorkSnapshot(): QwenActiveWorkSnapshot | undefined {
-    return this.qwenWorkSnapshot
   }
 
   /** Managed-range exit evidence, separate from merely starting close(). */
@@ -1058,39 +944,6 @@ export class AcpClientConnection {
     }
   }
 
-  /** An autonomous turn has the same admitted native FS/terminal tail as a wire prompt. */
-  async drainAgentTurnHostOperations(sessionId: string): Promise<void> {
-    await this.drainPromptHostOperations(sessionId)
-  }
-
-  /** Actual admitted work in this session, independent of provider liveness claims. */
-  hasPendingAgentTurnHostOperations(sessionId: string): boolean {
-    return (this.pendingPromptHostOperations.get(sessionId)?.size ?? 0) > 0
-  }
-
-  /** Mark an adopted Agent-initiated turn: it owns permission requests and
-   * reopens the Host-operation generation like a prompt does. */
-  setAgentTurnActive(sessionId: string, active: boolean): void {
-    if (active) {
-      this.agentTurnSessionIds.add(sessionId)
-      this.terminalPromptSessionIds.delete(sessionId)
-      return
-    }
-    this.agentTurnSessionIds.delete(sessionId)
-    if (this.activeSessionIds.has(sessionId) && !this.activePromptSessionIds.has(sessionId))
-      this.terminalPromptSessionIds.add(sessionId)
-  }
-
-  /** Agent-private extension request (e.g. Qwen `qwen/status/session/tasks`). */
-  async extRequest(method: string, params: Record<string, unknown>, options: AcpRpcOptions = {}): Promise<unknown> {
-    return await this.rpc(
-      method,
-      (agent) => agent.request(method as never, params as never),
-      options,
-      DEFAULT_SESSION_WRITE_TIMEOUT_MS,
-    )
-  }
-
   /** 发送 `session/cancel` 通知。 */
   async cancel(sessionId: string): Promise<void> {
     this.terminalHandlers?.cancelSession?.(sessionId)
@@ -1192,8 +1045,7 @@ export class AcpClientConnection {
       }
       const initialConfigOptions = session.configOptions ?? pushedConfigOptions.get(session.sessionId)
       let modelConfigOptions: Record<string, readonly acp.SessionConfigOption[]> | undefined
-      // Qwen Code and CodeBuddy expose model-specific reasoning choices. Their
-      // initialize identity also enables discovery for manually configured profiles.
+      // A named CodeBuddy peer exposes per-model controls even on manually configured profiles.
       const probeByLaunch = probeModelConfigOptions === 'if-anonymous' && init.agentInfo == null
       if (probeModelConfigOptions === true || probeByLaunch || hasModelSpecificConfiguration(init.agentInfo?.name)) {
         const sessionCaps = init.agentCapabilities?.sessionCapabilities
@@ -1273,18 +1125,6 @@ export class AcpClientConnection {
                 : {}),
             },
             clientInfo: this.clientInfo,
-            ...(this.onQwenActiveWork === undefined
-              ? {}
-              : {
-                  // A request for optional vendor reporting, never a standard client capability.
-                  _meta: {
-                    [QWEN_ACTIVE_WORK_META]: {
-                      v: 1,
-                      intervalMs: 5000,
-                      categories: ['session', 'notification', 'shell'],
-                    },
-                  },
-                }),
           }),
           this.process.failureArm,
         ]),
@@ -1320,57 +1160,6 @@ export class AcpClientConnection {
       )
     }
     app.onNotification('session/update', ({ params }) => this.deliverSessionNotification(params))
-    // SDK 2.9+ starts synchronous notification handlers in wire order across methods.
-    const turnEnd = this.onQwenTurnEnd
-    if (turnEnd !== undefined) {
-      app.onNotification('_qwencode/end_turn', qwenTurnEndParams, ({ params }) => {
-        if (params === undefined) return
-        try {
-          turnEnd(params)
-        } catch {
-          /* notification handlers must not poison the stream */
-        }
-      })
-    }
-    // Qwen Code announces background-notification turns with a private
-    // request it waits on for at most ~2 s. Unregistered (no host seam) keeps
-    // the SDK's -32601 answer, which Qwen treats as "run it anyway".
-    const turnStart = this.onQwenTurnStart
-    if (turnStart !== undefined) {
-      app.onRequest(
-        '_qwencode/start_turn',
-        (params: unknown) => qwenTurnStartParams(params),
-        async ({ params }) => {
-          if (params === undefined || !this.hostOperationsAllowed() || !this.activeSessionIds.has(params.sessionId))
-            return { accepted: false }
-          try {
-            return { accepted: (await turnStart(params)).accepted === true }
-          } catch (error) {
-            // A deliberate method-not-found keeps Qwen's unannounced fallback.
-            if (error instanceof acp.RequestError) throw error
-            return { accepted: false }
-          }
-        },
-      )
-    }
-    if (this.onQwenActiveWork !== undefined) {
-      app.onNotification(
-        'qwen/notify/channel/active-work',
-        (params: unknown) => qwenActiveWorkSnapshot(params),
-        ({ params }) => {
-          if (
-            params === undefined ||
-            !this.hostOperationsAllowed() ||
-            this.isClosed ||
-            this.qwenActiveWorkIntervalMs === undefined ||
-            params.seq <= (this.qwenWorkSnapshot?.seq ?? 0)
-          )
-            return
-          this.qwenWorkSnapshot = params
-          this.onQwenActiveWork?.(params)
-        },
-      )
-    }
     return (
       app
         .onRequest('session/request_permission', ({ params }) => {
@@ -1380,7 +1169,7 @@ export class AcpClientConnection {
           if (
             !this.hostOperationsAllowed() ||
             !this.activeSessionIds.has(params.sessionId) ||
-            (!this.activePromptSessionIds.has(params.sessionId) && !this.agentTurnSessionIds.has(params.sessionId))
+            !this.activePromptSessionIds.has(params.sessionId)
           ) {
             return { outcome: { outcome: 'cancelled' } }
           }

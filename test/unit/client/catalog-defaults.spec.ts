@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { buildCatalogEntries, catalogInstallUrl } from '../../../src/client/data/catalog.ts'
 
 describe('snapshot-owned launch defaults', () => {
-  it('keeps deprecated Qwen discoverable in the unverified catalog with its upstream launch defaults', () => {
+  it('keeps Qwen Code discoverable in the unverified catalog with its upstream launch defaults', () => {
     const entries = buildCatalogEntries(
       [
         { id: 'future-agent', name: 'Future Agent', version: '99' },

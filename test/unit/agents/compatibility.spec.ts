@@ -16,9 +16,8 @@ describe('Agent compatibility boundaries', () => {
     expect(executableOverrideEnvFor(undefined)).toBeUndefined()
   })
 
-  it('discovers CodeBuddy and Qwen model-specific configuration by actual handshake identity', () => {
+  it('discovers CodeBuddy model-specific configuration by actual handshake identity', () => {
     expect(hasModelSpecificConfiguration('codebuddy-code')).toBe(true)
-    expect(hasModelSpecificConfiguration('qwen-code')).toBe(true)
     for (const name of ['codebuddy', 'CodeBuddy', 'custom', undefined])
       expect(hasModelSpecificConfiguration(name)).toBe(false)
   })

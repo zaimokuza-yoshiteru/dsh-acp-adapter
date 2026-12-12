@@ -70,7 +70,6 @@ it.each([
   ['antigravity', 'agy', ['acp']],
   ['codex', 'codex-acp', []],
   ['claude', 'claude-agent-acp', []],
-  ['qwen', 'qwen', ['--acp']],
   ['github-copilot', 'copilot', ['--acp']],
   ['custom', 'unverified-cli', ['acp']],
 ] as const)(

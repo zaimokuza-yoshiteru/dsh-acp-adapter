@@ -419,7 +419,7 @@ describe('Devin CI dispatch evidence', () => {
   it.each<[string, (question: Question) => void]>([
     ['different bare audit title', ({ asked }) => Object.assign(asked.toolCall, { title: 'send_message' })],
     ['title outside the current catalog', ({ bridge }) => Object.assign(bridge, { titleMatchesCurrentTool: false })],
-    ['another agent identity source', ({ bridge }) => Object.assign(bridge, { identitySource: 'qwen-meta' })],
+    ['another agent identity source', ({ bridge }) => Object.assign(bridge, { identitySource: 'claude-meta' })],
     ['different native call ID', ({ bridge }) => Object.assign(bridge, { toolCallId: 'unrelated-native-call' })],
   ])('declines a correlated question and native dispatch with %s', async (_reason, change) => {
     const prepare = (question: Question) => {

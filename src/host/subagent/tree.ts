@@ -1,3 +1,4 @@
+import { currentProjections } from '../composition/current-projections.ts'
 import { symbols, type Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
@@ -8,12 +9,21 @@ import type {} from '../../contract/external-subagent.ts'
 
 /** A local descriptor is required in addition to the runtime's tree ownership. */
 export function localSubagentIdentity(ctx: Context, agent: Agent) {
-  if (agent.session.header.origin !== 'subagent') return undefined
-  const view = ctx.get('sessionProjections', false)?.snapshot(agent.session, ['subagent', 'acpExecution']).values
-  const identity = view?.subagent
-  return view?.acpExecution?.externalSubagent !== true && identity != null && agent.session.isOwnSeq(identity.seq)
-    ? identity
-    : undefined
+  return readMemberIdentity(ctx, agent)?.identity
+}
+
+/** A missing snapshot must not be treated as proof that a member is unmanaged. */
+export function readMemberIdentity(ctx: Context, agent: Agent) {
+  if (agent.session.header.origin !== 'subagent') return { identity: undefined }
+  const view = currentProjections(ctx.get('sessionProjections', false), agent.session, ['subagent', 'acpExecution'])
+  if (!view) return undefined
+  const identity = view.subagent
+  return {
+    identity:
+      view.acpExecution?.externalSubagent !== true && identity != null && agent.session.isOwnSeq(identity.seq)
+        ? identity
+        : undefined,
+  }
 }
 
 // Cordis returns a new caller-traced proxy on each service lookup. Compare the

@@ -8,6 +8,16 @@ import { AcpLocalSettlementError, type LocalSettlementOwner } from './local-sett
 import type { ProfileRecovery } from './profile-recovery.ts'
 import { StreamHandoff } from './stream-handoff.ts'
 
+// DSH also routes background requests (titles, reports and reviews) to model providers.
+// Reject them before reading a session and again before a queued call starts execution.
+export function assertConversationRequest(options: GenerateOptions): void {
+  if (options.purpose !== undefined)
+    throw LlmError.fromFailure({
+      message: 'This ACP Agent cannot run auxiliary DSH model requests.',
+      code: 'ACP_AUXILIARY_CALL',
+    })
+}
+
 export interface HandoffOwner {
   stream: StreamHandoff
   generation: ProfileGeneration | undefined
@@ -91,11 +101,7 @@ export class ProfileStreamDispatch {
     generation: ProfileGeneration | undefined,
     confirmedSwitch?: ConfirmedNamedModelSwitch,
   ): AsyncGenerator<StreamChunk> {
-    if (options.purpose !== undefined)
-      throw LlmError.fromFailure({
-        message: 'ACP does not execute auxiliary title or compaction requests',
-        code: 'ACP_AUXILIARY_CALL',
-      })
+    assertConversationRequest(options)
     const key = String(options.sessionId ?? '')
     if (key.length > 0) {
       const session = this.host.session(key)

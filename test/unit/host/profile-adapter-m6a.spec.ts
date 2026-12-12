@@ -1,3 +1,4 @@
+import { liveProjectionSnapshot } from '../../support/projections.ts'
 import { drain, seam } from '../../support/profile-adapter.ts'
 import { firstTurnOptionsRecord, type FirstTurnOptions } from '../../../src/domain/session/first-turn-options.ts'
 import type { SessionEventLike, SessionLike } from '../../../src/domain/session/session-facts.ts'
@@ -181,7 +182,10 @@ describe('ACP M6a session configuration convergence', () => {
     const services = {
       agents: { get: (id: string) => (id === 'child' ? liveChild : parent) },
       subagents: { rootOf: () => parent },
-      sessionProjections: { snapshot: () => ({ values: { subagent: { seq: 0 } } }) },
+      sessionProjections: {
+        getProjections: () =>
+          liveProjectionSnapshot({ acpExecution: { externalSubagent: false }, subagent: { seq: 0 } }),
+      },
       acpDelegationPolicy: {
         modeFor: () => ({
           followParent: [
@@ -266,7 +270,6 @@ describe('ACP M6a session configuration convergence', () => {
       undefined,
       undefined,
       ctx,
-      undefined,
       continuity,
     )
     try {
@@ -527,7 +530,6 @@ describe('ACP M6a session configuration convergence', () => {
     'drift',
     'lost-peer',
     'replaced-peer',
-    'automatic-result',
     'missing-session',
     'outdated-binding',
     'no-sidecar',
@@ -571,12 +573,6 @@ describe('ACP M6a session configuration convergence', () => {
     const calls: Array<[string, string | boolean]> = []
     const prompted = { value: 0 }
     const runtime = runtimeFor(calls, [active], prompted, { confirm: outcome !== 'wrong-ack' })
-    if (outcome === 'automatic-result')
-      runtime.start = async () => {
-        Object.assign(runtime, {
-          pendingAgentTurnFailure: { acpSessionId: runtime.acpSessionId, error: new Error('Automatic turn failed') },
-        })
-      }
     if (outcome === 'missing-session') Object.assign(runtime, { acpSessionId: undefined })
     const original = runtime.prompt.bind(runtime)
     runtime.prompt = async (...args) => {
@@ -692,7 +688,6 @@ describe('ACP M6a session configuration convergence', () => {
           drift: 'ACP_PROMPT_NOT_DISPATCHED',
           'lost-peer': 'ACP_PROMPT_NOT_DISPATCHED',
           'replaced-peer': 'ACP_PROMPT_NOT_DISPATCHED',
-          'automatic-result': 'ACP_CONFIG_UNSUPPORTED',
           'missing-session': 'ACP_SESSION_UNAVAILABLE',
           'no-sidecar': 'ACP_BINDING_UNAVAILABLE',
           'outdated-binding': 'ACP_RECONCILIATION_REQUIRED',

@@ -17,7 +17,7 @@ After Stop, a peer identifying itself as `codebuddy-code` reloads the original s
 
 Session controls, Teams and model discovery share the [model, reasoning and mode classifiers](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/src/contract/config-options.ts). Normalize for classification and send the Agent’s original option ID on the wire.
 
-The model menu follows the Agent’s catalog. Manually hiding individual models, as proposed in [#80](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues/80), is out of scope.
+The model menu lists the models advertised by the Agent. When there are more than four choices, use the DSH search box to filter by name or ID. Filtering does not permanently hide models.
 
 For other examples in `src/agents/`, see Devin and Codex for probe parameters, Claude for notifications, and Antigravity for executable overrides.
 
@@ -38,11 +38,11 @@ Optional AI approval backends live in `src/host/approval-review/`. Devin owns it
 
 The runtime, Host and persistence modules manage processes, timeouts and cancellation, session continuity, forks and recovery, pending tool results, tool catalog versions, approval targets and writes to storage. Agent modules report the protocol differences for the current connection. The shared modules act on them.
 
-The protocol layer manages Qwen’s active turns and heartbeats. The domain layer parses delegations from Devin and Claude. When moving either behavior, move its event producers and consumers together and retain negative cases for cancellation, disablement, late notifications, and cross-session activity.
+The domain layer parses delegations from Devin and Claude. Move event producers and consumers together and keep tests for cancellation, disablement, late notifications and cross-session activity.
 
-## Qwen Code deprecation
+## Existing Qwen Code profiles
 
-Qwen Code now appears in the unverified catalog. Existing profiles can continue to use the current alpha. Qwen-specific protocol, permission and background task integration is scheduled for removal in the next RC.
+Starting with `0.3.0-rc.1.1`, Qwen Code remains in the unverified catalog for generic ACP connections. Upgrades preserve settings and history. Support for its custom questions, background jobs, scheduled notifications and Windows npm launcher has ended. Check the connection again. If the old `.cmd` launcher fails, specify an executable and its arguments.
 
 ## Removed Kimi support
 
@@ -52,7 +52,7 @@ The official Registry snapshot is retained unchanged; catalog composition filter
 
 ## Devin tool bridge and tested version
 
-CI checks the session tool bridge with Devin CLI `3000.14.30821`. At runtime, the adapter uses the CLI’s advertised transport capabilities to supply the bridge through standard ACP session `mcpServers`. The CLI version helps identify the build when reporting an issue. Before opening a session, the client also checks the negotiated ACP protocol version. It currently implements ACP v1. HTTP loopback routing preserves existing proxy exclusions and adds only `127.0.0.1`.
+CI checks the session tool bridge with a [pinned Devin CLI release](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/scripts/devin-ci-release.ts). At runtime, the adapter uses the CLI’s advertised transport capabilities to supply the bridge through standard ACP session `mcpServers`. The CLI version helps identify the build when reporting an issue. Before opening a session, the client also checks the negotiated ACP protocol version. It currently implements ACP v1. HTTP loopback routing preserves existing proxy exclusions and adds only `127.0.0.1`.
 
 Existing user MCP configuration and launchers are not automatically deleted. Each new session supplies its own bridge; generic stdio transport remains available for Agents without HTTP support. Devin requests use manual approval by default. The supported local CLI can use [AI approval](permission-policy.en.md#ai-approval) in plugin details.
 

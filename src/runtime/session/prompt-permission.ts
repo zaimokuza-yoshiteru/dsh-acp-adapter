@@ -1,7 +1,6 @@
 import type * as acp from '@agentclientprotocol/sdk'
 import { isOpenCodeChildPermission, isOpenCodePeer } from '../../agents/opencode.ts'
 import { devinPermissionIdentity, isDevinMcpRequest } from '../../agents/devin.ts'
-import { qwenPermissionIdentity } from '../../agents/qwen.ts'
 import {
   discardPermissionResponse,
   permissionResponseCurrent,
@@ -92,11 +91,7 @@ export async function resolvePromptPermission(
   const lease = scope.lease()
   const currentPeerIdentity = () => {
     const previous = snapshots?.get(params.toolCall.toolCallId)
-    const peer = scope.agent()
-    return (
-      devinPermissionIdentity(peer, previous, params.toolCall) ??
-      qwenPermissionIdentity(peer?.name, previous, params.toolCall)
-    )
+    return devinPermissionIdentity(scope.agent(), previous, params.toolCall)
   }
   const inspectPromise = Promise.resolve(lease?.inspectPermission?.(request, currentPeerIdentity()))
   const targetSignal = lease?.permissionSignal?.(request)

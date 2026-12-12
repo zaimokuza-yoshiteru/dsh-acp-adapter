@@ -25,6 +25,7 @@ import { afterEach, expect, it } from 'vitest'
 import type { NativeFileToolName } from '../../../src/contract/delegation.ts'
 import { nativeFileToolNames } from '../../../src/contract/delegation.ts'
 import { createDshToolBridge, createDshToolBridgeKey } from '../../../src/host/tools/bridge.ts'
+import { AcpSessionFacts } from '../../../src/host/composition/session-facts.ts'
 import { registerNonFileGuard } from '../../../src/host/tools/native-file-routing.ts'
 
 const cleanup: Array<() => Promise<unknown>> = []
@@ -39,6 +40,7 @@ async function localHost(Filesystem = OfficialLocalFileSystem, Subprocess = Loca
   await ctx.plugin(SessionStore)
   await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
+  await ctx.plugin(AcpSessionFacts)
   await ctx.plugin(SystemPrompt)
   if (baseSandbox) {
     const hostRequire = createRequire(createRequire(import.meta.url).resolve('@deepseek-ai/dsh/package.json'))
@@ -59,7 +61,7 @@ async function localHost(Filesystem = OfficialLocalFileSystem, Subprocess = Loca
   await ctx.plugin(FileTools)
   await ctx.plugin(SearchTools, { sampleOverCapGlobResults: false })
   await ctx.plugin(AgentRegistry)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop)
   const { agent } = await ctx.agents.create({
     sessionId: SessionId('routing-owner'),
     agentOptions: { provider: 'no-model', model: 'none' },
@@ -136,6 +138,40 @@ it('revokes a removed project grant on its own lease while preserving other tool
   expect(await refreshed.list()).toContain('read')
 })
 
+it.each(['host', 'environment'])(
+  'withdraws the local project grant when %s changes with the same local cwd',
+  async (key) => {
+    const f = await localHost()
+    await f.ctx.plugin(TodoTool, { allowParallelInProgress: false })
+    f.refresh()
+    f.setProjectTools(['todo_write'])
+    const localKey = f.key()
+    const local = await f.open()
+    expect(local.lease.openCodeProjectToolNames?.()).toEqual(['todo_write'])
+
+    const cwd = process.cwd()
+    const remote = { cwd, [key]: { id: 'offline-build', cwd: '/build' } }
+    f.agent.session.append('workspace-root/change', remote)
+    expect(f.ctx.workingDirectory.get(f.agent.session)).toBe(cwd)
+    expect(f.key()).not.toEqual(localKey)
+    expect(local.lease.openCodeProjectToolNames?.()).toEqual([])
+    expect(local.lease.needsRefresh?.()).toBe(true)
+    expect(await local.list()).not.toContain('todo_write')
+    const call = { name: 'todo_write', arguments: { todos: [{ content: 'Check status', status: 'pending' }] } }
+    expect((await local.client.callTool(call)).isError).toBe(true)
+    const fresh = await f.open()
+    expect(fresh.lease.openCodeProjectToolNames).toBeUndefined()
+    expect(await fresh.list()).toContain('todo_write')
+    expect((await fresh.client.callTool(call)).isError).not.toBe(true)
+    expect((await f.agent.session.readEvents()).filter((event) => event.type === 'todo/write')).toHaveLength(1)
+
+    f.agent.session.append('workspace-root/change', { cwd })
+    expect(f.key()).toEqual(localKey)
+    expect(local.lease.openCodeProjectToolNames?.()).toEqual([])
+    expect((await f.open()).lease.openCodeProjectToolNames?.()).toEqual(['todo_write'])
+  },
+)
+
 it('routes selected official local tools in both MCP list and call while preserving the native Host root', async () => {
   const f = await localHost()
   const first = await f.open()
@@ -157,7 +193,7 @@ it('routes selected official local tools in both MCP list and call while preserv
   expect(await (await f.open()).list()).toEqual([...nativeFileToolNames].sort())
 })
 
-it('keeps environment-selected DSH reads on MCP when a profile delegates local reads', async () => {
+it('keeps host-selected DSH reads on MCP when a profile delegates local reads', async () => {
   const f = await localHost()
   await f.ctx.plugin(TodoTool, { allowParallelInProgress: false })
   f.refresh()
@@ -167,11 +203,11 @@ it('keeps environment-selected DSH reads on MCP when a profile delegates local r
   expect(await (await f.open()).list()).not.toContain('read')
 
   const host = createRequire(createRequire(import.meta.url).resolve('@deepseek-ai/dsh/package.json'))
-  const bundle = pathToFileURL(host.resolve('@deepseek-ai/dsh-client-ui-environment/package.json')).href
+  const bundle = pathToFileURL(host.resolve('@deepseek-ai/dsh-client-ui-exec-host/package.json')).href
   await f.ctx.plugin(Loader, { baseUrl: bundle })
-  await f.ctx.loader.create({ name: '@deepseek-ai/dsh-environment' })
+  await f.ctx.loader.create({ name: '@deepseek-ai/dsh-exec-host' })
   const routing = await f.ctx.loader.create({
-    name: '@deepseek-ai/dsh-tool-environment',
+    name: '@deepseek-ai/dsh-tool-exec-host',
     config: { allowHostSwitch: true },
   })
   await f.ctx.loader.await()
@@ -182,7 +218,7 @@ it('keeps environment-selected DSH reads on MCP when a profile delegates local r
   expect(current.lease.openCodeProjectToolNames?.()).toEqual(['todo_write'])
   f.agent.session.append('workspace-root/change', {
     cwd: process.cwd(),
-    environment: { id: 'offline-build', cwd: '/build' },
+    host: { id: 'offline-build', cwd: '/build' },
   })
   // This file exists locally. A remote selection with an offline host must fail at the selected host.
   const result = await current.client.callTool({ name: 'read', arguments: { file_path: 'package.json' } })

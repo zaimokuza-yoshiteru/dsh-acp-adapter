@@ -51,7 +51,7 @@ async function mountIm(ctx: Context, dispatch: { agentPreset: string; provider: 
 
 // The upstream scaffold provides the optional IM host and its simulated
 // platform. Its regular Agent loop persists and consumes each actual IM input.
-it('accepts a fresh message from the original alpha.4 source dispatcher and revokes its proof on withdrawal', async () => {
+it('accepts a fresh message from the original source dispatcher and revokes its proof on withdrawal', async () => {
   const candidate = process.env.DSH_E2E_ADAPTER_DIRECTORY
   const adapter = candidate
     ? resolve(candidate, 'lib/host/composition/im-continuation.js')

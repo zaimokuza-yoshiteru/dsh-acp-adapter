@@ -1,6 +1,7 @@
 import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import type { AcpRemoteService } from '../../src/remote/service.ts'
-import { openMemberSettings, openNativeMembers } from './native-team-ui.ts'
+import { waitForMemberActions, openMemberSettings, openNativeMembers } from './native-team-ui.ts'
+import { activityRow } from './session-panel.ts'
 import { treeMember, treeMembers } from './subagent-tree.ts'
 import { acpPermissionAudit } from './acp-permission-audit.ts'
 import { teamBoundaryDiagnostics } from './team-boundary-diagnostics.ts'
@@ -113,7 +114,8 @@ it('keeps ordinary subagents available while native Team task mode is off', asyn
       calls: [{ type: 'tool-call', id: ToolCallId('team-off-task-list'), name: 'team_task_list', arguments: '{}' }],
     })
     expect(result.results[0]?.result).toMatchObject({ isError: true, error: { info: { code: 'UNKNOWN_TOOL' } } })
-    expect(await page.locator('[data-team-panel]').count()).toBe(0)
+    const panel = await openNativeMembers(page)
+    expect(await panel.locator('[data-session-panel-section="shared-tasks"]').count()).toBe(0)
   } finally {
     await browser.close()
     await host.close()
@@ -563,7 +565,7 @@ it('keeps one ACP Agent across multiple models, isolates approvals and prevents 
   }
 }, 120_000)
 
-it('offers team preferences at the native lead and adds member controls when an ACP child is bound', async () => {
+it('keeps navigation native and limits ACP controls to the managed child on a mixed team', async () => {
   const { host, browser, page, send } = await setup(true, true)
   try {
     const ready = host.whenTurnSettled(30_000)
@@ -585,17 +587,20 @@ it('offers team preferences at the native lead and adds member controls when an 
     const native = await spawn('native-reviewer', 'native-control', 'native-a')
     expect((await native.result).stopReason).toBe('completed')
     const catalog = await openNativeMembers(page)
-    await catalog.getByRole('treeitem', { name: 'native-reviewer' }).first().waitFor()
+    await activityRow(catalog, 'subagents', native.childId).getByText('native-reviewer', { exact: true }).waitFor()
     expect(await service.teamMembers(lead.id)).toEqual([])
-    await catalog.locator('[data-acp-team-management]').getByRole('button').waitFor()
+    expect(await catalog.locator('[data-acp-team-management]').count()).toBe(0)
 
     const acp = await spawn('acp-reviewer', 'acp-devin', 'mock-model-a')
     expect((await acp.result).stopReason).toBe('completed')
-    await catalog.getByRole('treeitem', { name: 'acp-reviewer' }).first().waitFor()
+    await activityRow(catalog, 'subagents', acp.childId).getByText('acp-reviewer', { exact: true }).waitFor()
+    for (const id of [acp.childId, native.childId]) {
+      await activityRow(catalog, 'subagents', id).locator('[data-subagent-open-aside]').waitFor()
+    }
+    expect((await service.teamMembers(lead.id)).map((member) => member.sessionId)).toEqual([acp.childId])
     const dialog = await openMemberSettings(page)
-    const row = dialog.locator('[data-acp-managed-member="acp-reviewer"]')
-    await row.getByText('Mock Model A', { exact: true }).waitFor()
-    expect(await dialog.locator('[data-acp-managed-member]').count()).toBe(1)
+    await waitForMemberActions(dialog)
+    expect(await dialog.locator('[data-acp-managed-member]').count()).toBe(0)
     expect(await service.teamMemberModels(lead.id, acp.childId)).toMatchObject({ currentModel: 'mock-model-a' })
     expect(await service.backendOf(lead.id)).toEqual({ state: 'established', provider: 'native-control' })
   } finally {
@@ -656,8 +661,8 @@ it('preserves native Teams model inheritance and switching with the ACP plugin i
     )
     expect(await page.getByRole('dialog').count()).toBe(0)
     const panel = await openNativeMembers(page)
-    await panel.getByRole('treeitem', { name: 'native-first' }).first().waitFor()
-    await panel.getByRole('treeitem', { name: 'native-second' }).first().waitFor()
+    await activityRow(panel, 'subagents', first.childId).getByText('native-first', { exact: true }).waitFor()
+    await activityRow(panel, 'subagents', second.childId).getByText('native-second', { exact: true }).waitFor()
     expect(host.ctx.tools.get('subagent', lead)).toBeDefined()
     expect(host.ctx.tools.get('subagent_fork', lead)).toBeDefined()
   } finally {
