@@ -144,6 +144,25 @@ describe('session control owner lifecycle', () => {
     }
   })
 
+  it('defers the selected mode after an idle native exit while the same Host still owns the runtime', async () => {
+    const f = await fixture()
+    try {
+      expect(await f.adapter.agentSessionSnapshot('controls')).toMatchObject({ freshness: 'live' })
+      Object.defineProperty(f.runtime, 'idleNativeProcessExited', { value: true })
+      expect(await f.adapter.agentSessionSnapshot('controls')).toMatchObject({
+        freshness: 'stale',
+        editable: false,
+        modeWritable: true,
+      })
+      const saved = await f.adapter.setAgentSessionOption('controls', { kind: 'mode', id: 'plan' })
+      expect(saved.pendingModeId).toBe('plan')
+      expect(f.runtime.setMode).not.toHaveBeenCalled()
+      expect(f.close).not.toHaveBeenCalled()
+    } finally {
+      await f.cleanup()
+    }
+  })
+
   it('releases a disconnected composer’s first-turn guard from a committed cold binding', async () => {
     const key = firstTurnIntentKey('controls', 'acp-test')
     const local = beginFirstTurnIntent(key, 0, { kind: 'mode', id: 'plan' })
