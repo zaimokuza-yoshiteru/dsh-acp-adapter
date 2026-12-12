@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { stableStringify } from '../../persistence/sidecar-values.ts'
+import { stableStringify } from '../../contract/json-values.ts'
 import type { AcpSessionNotification } from '../../protocol/v1/types.ts'
 
 /** Compare Agent-replayed history in order, without retaining prompts or tool results. */

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { readActivityWindow } from '../../../src/client/data/activity-window.ts'
+import { readActivityWindow, readActivityWindowBatch } from '../../../src/client/data/activity-window.ts'
 import type { AcpActivityView } from '../../../src/contract/remote.ts'
 
 const row = (activitySeq: number, revisionSeq = activitySeq): AcpActivityView => ({
@@ -92,6 +92,29 @@ describe('visible-turn activity paging', () => {
       readActivityWindow(remote as never, 'session-1', 'session-1', 'visible', abort.signal, publish),
     ).rejects.toMatchObject({ name: 'AbortError' })
     expect(publish).not.toHaveBeenCalled()
+  })
+
+  it('falls back to single-window paging only for a missing batch endpoint', async () => {
+    const windows = ['one', 'two'].map((anchor) => ({ anchor, signal: new AbortController().signal }))
+    const fetch = (error: { code: string; message?: string }) =>
+      readActivityWindowBatch(
+        { activityCurrentWindows: async () => ({ ok: false, error }) } as never,
+        'session-1',
+        'owner',
+        windows,
+      )
+    for (const code of ['gateway/invocation-unavailable', 'gateway/method-unavailable'])
+      await expect(fetch({ code })).resolves.toBeUndefined()
+    for (const error of [
+      { code: 'remote-access/denied' },
+      { code: 'dsh-acp/user-rejected' },
+      {
+        code: 'gateway/internal',
+        message:
+          'client api: dshAcp/activityCurrentWindows failed: transport failure for /api/dshAcp/activityCurrentWindows: HTTP 500',
+      },
+    ])
+      await expect(fetch(error)).rejects.toBe(error)
   })
 
   it('surfaces a failed page and refuses a non-advancing cursor', async () => {

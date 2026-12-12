@@ -497,6 +497,7 @@ export class AcpClientConnection {
   private readonly terminalHandlers: AcpConnectionOptions['terminalHandlers']
   private readonly hostOperationsAllowed: () => boolean
   private readonly enablePlanUpdates: boolean
+  private readonly enableSessionCursors: boolean
   private readonly enableClaudeDraftSubagents: boolean
   private readonly onCapabilityDegraded: AcpConnectionOptions['onCapabilityDegraded']
   private readonly onQwenTurnStart: AcpConnectionOptions['onQwenTurnStart']
@@ -580,6 +581,7 @@ export class AcpClientConnection {
     this.terminalHandlers = options.terminalHandlers
     this.hostOperationsAllowed = options.hostOperationsAllowed ?? (() => true)
     this.enablePlanUpdates = options.enablePlanUpdates === true
+    this.enableSessionCursors = options.enableSessionCursors === true
     this.enableClaudeDraftSubagents = options.enableClaudeDraftSubagents === true
     this.onCapabilityDegraded = options.onCapabilityDegraded
     this.onQwenTurnStart = options.onQwenTurnStart
@@ -1254,7 +1256,7 @@ export class AcpClientConnection {
               ...(this.onElicitationRequest === undefined ? {} : { elicitation: { form: {} } }),
               ...(this.fileSystemHandlers === undefined ? {} : { fs: { readTextFile: true, writeTextFile: true } }),
               ...(this.terminalHandlers === undefined ? {} : { terminal: true }),
-              session: { cursors: {} },
+              ...(this.enableSessionCursors ? { session: { cursors: {} } } : {}),
               // Claude AIR uses its own lifecycle. Standard ACP subagents
               // also require session messages and child request ownership.
               ...(this.enableClaudeDraftSubagents

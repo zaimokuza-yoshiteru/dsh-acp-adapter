@@ -1851,6 +1851,7 @@ export class AcpSessionRuntime {
     const fileSystemHandlers = this.options.createFileSystemHandlers?.({ cwd: this.options.cwd, env: launch.env })
     const terminalHandlers = this.options.createTerminalHandlers?.({ cwd: this.options.cwd, env: launch.env })
     const connection = new AcpClientConnection(spec, {
+      enableSessionCursors: true,
       hostOperationsAllowed: () =>
         this.launchRestore === undefined && !this.forkReplayRead && !connectionAbort.signal.aborted,
       ...(this.options.onProcessWarn === undefined ? {} : { onProcessWarn: this.options.onProcessWarn }),
