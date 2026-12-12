@@ -261,6 +261,21 @@ function operationFilePath(detail: Record<string, unknown>, target: unknown): st
   return absolute.endsWith(`/${parts.join('/')}`) ? location.path : undefined
 }
 
+// A settled root's relative file_path would open under the session's *current*
+// directory. Keep the recorded location when proven, otherwise display only a label.
+function deferredFilePreview(row: AcpActivityView, t: ActivityNodeProps['t']) {
+  const file = row.detailPaths?.[0]
+  if (!file) return {}
+  const absolute = isAbsoluteWorkspacePath(file)
+  const detail = !absolute && row.detailPaths?.length === 1 ? detailValue(row) : undefined
+  const path = record(detail) ? operationFilePath(detail, file) : undefined
+  return {
+    toolName: row.detailOperation ?? t('activity.title.fileNamed', { file: file.split(/[\\/]/).at(-1) ?? file }),
+    rawInput: absolute || path !== undefined ? { file_path: file } : { description: file },
+    ...(path !== undefined && { locations: [{ path }] }),
+  }
+}
+
 function diffLabels(t: ActivityNodeProps['t']) {
   return {
     codeLabel: t('activity.code'),
@@ -688,16 +703,7 @@ export function ActivityRow(props: {
         props.renderTool?.({
           ...row,
           rawDetail: JSON.stringify({
-            ...(row.detailPaths?.[0] === undefined
-              ? {}
-              : {
-                  toolName:
-                    row.detailOperation ??
-                    props.t('activity.title.fileNamed', {
-                      file: row.detailPaths[0].split(/[\\/]/).at(-1) ?? row.detailPaths[0],
-                    }),
-                  rawInput: { file_path: row.detailPaths[0] },
-                }),
+            ...deferredFilePreview(row, props.t),
             rawOutput: props.t(failed ? 'activity.detailLoadFailed' : 'activity.detailLoading'),
           }),
         }),

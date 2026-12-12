@@ -14,7 +14,7 @@ function pick(tools, file) {
     const props=schema.properties??{}
     const key=['file_path','filePath','path','AbsolutePath','absolute_path','target_file','file','TargetFile','FilePath','Path'].find(k=>props[k])
     if (key)return {name,args:{[key]:file}}
-    const cmd=process.platform==='win32'?'Get-Content -LiteralPath .\\review.txt':'cat review.txt'
+    const cmd=process.platform==='win32'?'Get-Content review.txt':'cat review.txt'
     if(name==='exec_command')return {name,args:{cmd}}
     if(name==='shell_command')return {name,args:{command:cmd}}
     if(name==='shell')return {name,args:{command:process.platform==='win32'?['powershell','-NoProfile','-Command',cmd]:['cat','review.txt']}}

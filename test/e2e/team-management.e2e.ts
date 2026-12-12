@@ -95,7 +95,8 @@ it(
       await page.goto(host.authenticatedUrl)
       await connectFreshWorkspace(page, host.workspaceCwd)
       const send = async (text: string) => {
-        const input = page.locator('[data-composer-input]').first()
+        const leadComposer = page.locator('[data-composer-card]:visible:not([data-sidebar-chat] *)').first()
+        const input = leadComposer.locator('[data-composer-input]')
         // Clear through the native editor first, then commit Unicode text as an
         // input event. keyboard.type() mixes insertText for CJK with key events
         // for ASCII and can outrun Lexical's select-all selection update.
@@ -103,7 +104,7 @@ it(
         await input.press('End')
         await page.keyboard.insertText(text)
         await expect.poll(() => input.innerText()).toBe(text)
-        await page.getByRole('button', { name: 'Send message', exact: true }).click()
+        await leadComposer.getByRole('button', { name: 'Send message', exact: true }).click()
       }
       setupAnswers = installTeamFixtureApprovals(host, {
         initialPrompt: 'E2E_TEAM_START',
@@ -171,7 +172,8 @@ it(
       await expect.poll(() => control.textContent()).toMatch(/Plan/i)
       await control.click()
       const modeMenu = page.getByRole('menu')
-      await modeMenu.getByRole('menuitem', { name: /^(?:Session Mode|Mode|模式)(?:\s|$)/ }).click()
+      // With one primary mode group, the menu lists the choices directly.
+      await modeMenu.getByText('Session Mode', { exact: true }).waitFor()
       await modeMenu.getByRole('menuitem', { name: /^ask(?:\s|$)/i }).click()
       await expect
         .poll(

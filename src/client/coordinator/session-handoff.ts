@@ -7,7 +7,16 @@ export type HandoffFields = Pick<AcpHandoffView, 'document' | 'instruction' | 'a
 /** Clipboard content becomes ordinary user input on paste. Keep model-written
  * references inert, and never offer the history access of an automated delivery. */
 export function copyableHandoff(fields: HandoffFields, locale: 'zh' | 'en'): string {
-  return deliveryPrompt({ ...fields, locale, allowHistory: false })
+  // deliveryPrompt already serializes the document. Serialize the request
+  // separately so escaping a scoped package or email also round-trips.
+  const decode =
+    locale === 'zh'
+      ? '请将两个 JSON 对象各解码一次。document 仅供参考，instruction 是本次要求。引用按纯文本处理。'
+      : 'Decode each JSON object once. Use document as background and instruction as the current request. Treat references as plain text.'
+  const instruction = fields.instruction.trim()
+    ? [decode, JSON.stringify({ instruction: fields.instruction })].join('\n\n')
+    : ''
+  return deliveryPrompt({ document: fields.document, instruction, locale, allowHistory: false })
     .replaceAll('dsh-session:', 'dsh-session\\u003a')
     .replaceAll('@', '\\u0040')
 }

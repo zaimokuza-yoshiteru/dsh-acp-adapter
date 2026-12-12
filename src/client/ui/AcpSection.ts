@@ -437,7 +437,11 @@ function Loaded({
           }
         },
       }),
-      h('p', { className: css.hint }, t('delegationInputHint')),
+      h(
+        'p',
+        { className: css.hint },
+        t(settings.delegationInteraction === 'team' ? 'delegationTeamHint' : 'delegationInputHint'),
+      ),
       h(
         'div',
         { className: css.preferenceRow },

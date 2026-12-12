@@ -604,6 +604,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
     teamCtx.effect(
       () =>
         followNativeSubagentUi(teamCtx.slots, () => {
+          const owner = new AbortController()
           const unmount = teamCtx.effect(function* () {
             yield teamCtx.slots.inject('conversation.input.model.options', () =>
               teamCtx.slots.register(
@@ -623,6 +624,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
                   key: 'acp-delegation',
                   locale: 'acpActivity',
                   inject: () => ({
+                    ownerSignal: owner.signal,
                     remote: acpRemote,
                     loadMembers,
                     isCurrent: (sessionId: SessionId) => isConversationRetained(sessions, sessionId),
@@ -661,6 +663,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
             )
           }, 'dsh-acp: native subagent settings')
           return () => {
+            owner.abort()
             void unmount()
           }
         }),

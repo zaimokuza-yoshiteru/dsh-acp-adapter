@@ -263,9 +263,52 @@ describe('ACP activity conversation node', () => {
       const preview = renderTool.mock.calls[0]![0]
       expect(JSON.parse(preview.rawDetail!)).toMatchObject({
         toolName: operation ?? 'File change · sample.ts',
-        rawInput: { file_path: 'dir/sample.ts' },
+        rawInput: { description: 'dir/sample.ts' },
       })
+      expect(nativeActivityToolBlock(preview).args.has('file_path')).toBe(false)
       expect(openFile).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each([
+    ['src/file.ts', ['/old/src/file.ts'], '/old/src/file.ts'],
+    ['src/file.ts', ['C:\\old\\src\\file.ts'], 'C:\\old\\src\\file.ts'],
+    ['src/file.ts', ['/old/lib/file.ts'], undefined],
+    ['src/file.ts', ['/a/src/file.ts', '/b/src/file.ts'], undefined],
+    ['src/file.ts', ['src/file.ts'], undefined],
+    ['src/../file.ts', ['/old/file.ts'], undefined],
+    ['/old/src/file.ts', [], '/old/src/file.ts'],
+  ] as const)(
+    'preserves only the original target of a deferred root %s with locations %j',
+    (path, locations, expected) => {
+      const renderTool = vi.fn((_row: AcpActivityView) => null)
+      ActivityRow({
+        row: {
+          ...journalRow(1),
+          kind: 'tool',
+          status: 'completed',
+          detailDeferred: true,
+          detailPaths: [path],
+          detailOperation: 'edit',
+          rawDetail: JSON.stringify({ locations: locations.map((path) => ({ path })), rawOutput: 'private output' }),
+        },
+        t: activityTranslate('en'),
+        openFile: vi.fn(),
+        renderTool,
+        useDisclosure: () => ({ expanded: false, toggle() {}, setExpanded() {} }),
+      })
+      const preview = renderTool.mock.calls[0]![0]
+      expect(preview.rawDetail).not.toContain('private output')
+      const block = nativeActivityToolBlock(preview)
+      expect(block.name).toBe('edit')
+      if (expected === undefined) {
+        expect(block.args.text('description')).toBe(path)
+        expect(block.args.has('file_path')).toBe(false)
+        expect(block.args.has('path')).toBe(false)
+      } else {
+        expect(block.args.text('file_path')).toBe(path)
+        if (path !== expected) expect(block).toMatchObject({ meta: { path: expected } })
+      }
     },
   )
 

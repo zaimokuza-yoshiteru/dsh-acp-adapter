@@ -43,7 +43,7 @@ it('runs the installed Agent through DSH and renders one long session in four na
  if(server&&cfg.providerKind==='responses'){
   const dir=join(home,'codex');mkdirSync(dir,{recursive:true});env.CODEX_HOME=dir;env.CODEX_API_KEY='';env.OPENAI_API_KEY='not-a-real-key'
   writeFileSync(join(dir,'auth.json'),JSON.stringify({OPENAI_API_KEY:'not-a-real-key'}))
-  writeFileSync(join(dir,'config.toml'),['model = "gpt-5.4-mini"','model_provider = "fixture"','web_search = "disabled"','[model_providers.fixture]','name = "SmolLM2 offline"','base_url = '+JSON.stringify(server.url+'/v1'),'wire_api = "responses"','supports_websockets = false','request_max_retries = 0','stream_max_retries = 0','[analytics]','enabled = false'].join('\n'))
+  writeFileSync(join(dir,'config.toml'),['model = "gpt-5.4-mini"','model_provider = "fixture"','web_search = "disabled"',...(process.platform==='win32'?['approval_policy = "on-request"','approvals_reviewer = "user"','sandbox_mode = "read-only"','[windows]','sandbox = "unelevated"']:[]),'[model_providers.fixture]','name = "SmolLM2 offline"','base_url = '+JSON.stringify(server.url+'/v1'),'wire_api = "responses"','supports_websockets = false','request_max_retries = 0','stream_max_retries = 0','[analytics]','enabled = false'].join('\n'))
  }
  if(server&&cfg.providerKind==='anthropic'){
   Object.assign(env,{CLAUDE_CONFIG_DIR:join(home,'claude'),ANTHROPIC_BASE_URL:server.url,ANTHROPIC_AUTH_TOKEN:'not-a-real-key',CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:'1',ANTHROPIC_MODEL:'claude-sonnet-4-5',DISABLE_TELEMETRY:'1'})
@@ -78,6 +78,7 @@ it('runs the installed Agent through DSH and renders one long session in four na
  const model=options.find((o:any)=>o.id===cfg.model)?.id??options.find((o:any)=>preferred.test(o.id))?.id??options[0].id
  if(route==='devin'&&model!=='swe-2-flash-medium')throw Error('Free Devin model not offered')
  report.model=model
+ if(process.platform==='win32'&&route==='codex')report.policy='Isolated Windows read-only, on-request, user'
  await ctx.agentDefaultModel.saveSelection({provider,model})
  browser=await launchBrowser({headless:true,channel:process.env.DSH_E2E_BROWSER_CHANNEL||undefined})
  page=await newEnglishPage(browser,945)
@@ -132,7 +133,7 @@ it('runs the installed Agent through DSH and renders one long session in four na
  }
  } catch(err:any){if(!report.turns.length) throw err; report.stopped=report.stage; N=report.turns.length }
  report.stage='render';persist()
- const focus=report.turns.findLast((t:any)=>t.tools)?.n??N
+ const focus=report.turns.find((t:any)=>t.n===26&&t.tools&&t.verifiedRead)?.n??report.turns.findLast((t:any)=>t.tools)?.n??N
  report.focusTurn=focus
  for(const mode of ['compact','standard','detailed','verbose']){
   report.stage=mode
@@ -142,6 +143,12 @@ it('runs the installed Agent through DSH and renders one long session in four na
   const users=page.locator('[data-chat-flow-kind="user"]')
   const last=users.filter({hasText:'FLOW_'+route.toUpperCase()+'_'+String(N).padStart(3,'0')}).last()
   await last.waitFor({timeout:20000})
+  await pause(550)
+  await last.scrollIntoViewIfNeeded()
+  await page.mouse.move(1080,18)
+  await pause(300)
+  const ending=await last.evaluate((el:any)=>({y:el.getBoundingClientRect().y,h:innerHeight}))
+  await shot(mode+'-tail')
   const earlier=page.getByRole('button',{name:'Load earlier',exact:true})
   let pages=0
   while(await users.count()<N&&pages++<12){
@@ -149,13 +156,9 @@ it('runs the installed Agent through DSH and renders one long session in four na
     await earlier.click({timeout:12000})
     await until(async()=>await users.count()>prev)
   }
-  const nav=page.getByRole('navigation',{name:'Turn navigation',exact:true})
-  if(N>=20&&await nav.locator(':scope > div').first().isVisible()) {
-   await nav.locator(':scope > div').first().evaluate((el:any)=>{el.scrollTop=el.scrollHeight})
-   await nav.getByRole('button',{name:'Jump to turn '+focus,exact:true}).click({timeout:4500}).catch(()=>{})
-  }
+  await pause(880)
   const prompt=users.nth(focus-1)
-  await prompt.scrollIntoViewIfNeeded()
+  await prompt.evaluate((el:any)=>el.scrollIntoView({block:'center',behavior:'instant'}))
   await page.mouse.move(1080,18)
   await pause(480)
   const inspect=()=>page.evaluate((num:number)=>{
@@ -166,9 +169,12 @@ it('runs the installed Agent through DSH and renders one long session in four na
    const userEntries=nodes('[data-chat-flow-kind="user"]').map(e=>e.innerText.match(/FLOW_[A-Z]+_(\d{3})/)?.[1]).filter(Boolean)
    return {unique:new Set(userEntries).size,toolRows:rows.length,visibleTools:rows.filter(onscreen).length,displayedTurns:[...new Set(nodes('[data-chat-turn]').filter(onscreen).map(e=>e.dataset.chatTurn))],expanded:document.querySelector('[data-turn-process="'+num+'"]')?.getAttribute('aria-expanded'),grouped:nodes('[data-step-process]').filter(e=>!e.hasAttribute('data-group-expanded-mode')&&!!e.closest(sel)).length,over:document.documentElement.scrollWidth-innerWidth}
   },focus)
-  const view:any=report.views[mode]={mode,pages,users:await users.count(),initial:await inspect()}
+  const view:any=report.views[mode]={mode,pages,ending,users:await users.count(),initial:await inspect()}
   if(!view.initial.displayedTurns.includes(String(focus))){
      await prompt.evaluate((n:any)=>n.scrollIntoView({block:'center',behavior:'instant'}));await pause(380);view.initial=await inspect()
+  }
+  for(let attempt=0;attempt<5&&!view.initial.displayedTurns.includes(String(focus));attempt++){
+    await pause(680);await prompt.evaluate((n:any)=>n.scrollIntoView({block:'center',behavior:'instant'}));await pause(500);view.initial=await inspect()
   }
   await shot(mode);persist()
   const toggle=page.locator('[data-turn-process="'+focus+'"]').first()
@@ -176,8 +182,11 @@ it('runs the installed Agent through DSH and renders one long session in four na
   for(const button of await page.locator('[data-chat-turn="'+focus+'"][data-step-process]:not([data-group-expanded-mode]) > div > button').all())
    if(await button.isVisible()&&await button.getAttribute('aria-expanded')==='false')await button.click()
   const detail=page.locator('[data-chat-turn="'+focus+'"] [data-chat-call-id]').last()
-  if(await detail.count())await detail.scrollIntoViewIfNeeded({timeout:3000}).catch(()=>{})
+  if(await detail.count())await detail.evaluate((el:any)=>el.scrollIntoView({block:'center',behavior:'instant'}))
   await pause(280);view.open=await inspect()
+  if(view.open.visibleTools===0&&await detail.count()){
+    await pause(700);await detail.scrollIntoViewIfNeeded({timeout:3000}).catch(()=>{});await pause(600);view.open=await inspect()
+  }
   await shot(mode+'-open');persist()
  }
  report.stage='validate';persist()

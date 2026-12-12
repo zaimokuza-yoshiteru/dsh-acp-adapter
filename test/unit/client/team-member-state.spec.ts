@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
+import { en, zh, type AcpLocaleKey } from '../../../src/client/ui/locales.ts'
 const hooks = vi.hoisted(() => ({
   active: false,
   index: 0,
@@ -73,6 +74,7 @@ it('loads the root preference before any members and rechecks its write permissi
         remote,
         isCurrent: () => true,
         useSessionAccess: () => true,
+        useProjection: () => false,
         sessionAccessSource: (_id: string, action: string) => ({
           getSnapshot: () => action === 'dshAcp/teamInteraction' || writable,
         }),
@@ -99,6 +101,49 @@ it('loads the root preference before any members and rechecks its write permissi
     ['lead', null],
   ])
 })
+
+it.each([
+  [false, 'Global · Lead only', '沿用全局设置 · 仅 Lead', 'teamBackgroundLeadHint'],
+  [true, 'Global · Background', '沿用全局设置 · 后台运行', 'delegationInputHint'],
+  [undefined, 'Global · Depends on Teams', '沿用全局设置 · 视团队模式而定', 'delegationTeamHint'],
+] as const)(
+  'shows the effective inherited background setting when Agent Teams is %s',
+  (enabled, english, chinese, hint) => {
+    hooks.active = true
+    for (const [dictionary, label] of [
+      [en, english],
+      [zh, chinese],
+    ] as const) {
+      const render = (interaction: 'team' | null) => {
+        hooks.index = 0
+        hooks.values = [{ interaction, defaultInteraction: 'team', availableBeforeMembers: true }]
+        return flatten(
+          TeamInteractionSetting({
+            sessionId: 'lead',
+            useSessionAccess: () => true,
+            useProjection: (key: string, select: (value: unknown) => unknown) => {
+              expect(key).toBe('agentTeam')
+              return select(enabled === undefined ? undefined : { enabled })
+            },
+            t: (key: AcpLocaleKey, params?: { mode: string }) => dictionary[key].replace('{mode}', params?.mode ?? ''),
+          } as never),
+        )
+      }
+      const inherited = render(null)
+      expect(inherited.find((node) => node.type === 'select')?.props.value).toBe('')
+      expect(inherited.find((node) => node.type === 'option' && node.props.value === '')?.props.children).toEqual([
+        label,
+      ])
+      expect(inherited.find((node) => node.type === 'p')?.props.children).toEqual([dictionary[hint]])
+      const explicit = render('team')
+      expect(explicit.find((node) => node.type === 'select')?.props.value).toBe('team')
+      expect(explicit.find((node) => node.type === 'option' && node.props.value === 'team')?.props.children).toEqual([
+        dictionary.teamInputBackground,
+      ])
+      expect(explicit.find((node) => node.type === 'p')?.props.children).toEqual([dictionary.delegationInputHint])
+    }
+  },
+)
 
 it.each([
   ['native-only', undefined, false],
@@ -162,4 +207,26 @@ it('opens the native global settings only on request and closes all controls on 
   expect(dismiss).toHaveBeenCalledOnce()
   expect(openModels).toHaveBeenCalledOnce()
   expect(AcpDelegationPane({ ...props, useSessionAccess: () => false } as never)).toBeNull()
+})
+
+it('dismisses an open DSH pane when its native owner disappears and leaves closed panes alone', () => {
+  hooks.active = true
+  const owner = new AbortController()
+  const render = (dismiss: () => void) => {
+    AcpDelegationPane({
+      sessionId: 'lead',
+      ownerSignal: owner.signal,
+      useSessionAccess: () => true,
+      t: (key: string) => key,
+      dismiss,
+    } as never)
+    return hooks.effects.shift()!() as () => void
+  }
+  const closed = vi.fn()
+  render(closed)()
+  const open = vi.fn()
+  render(open)
+  owner.abort()
+  expect(open).toHaveBeenCalledOnce()
+  expect(closed).not.toHaveBeenCalled()
 })

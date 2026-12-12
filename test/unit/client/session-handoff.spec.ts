@@ -25,16 +25,20 @@ const draft: AcpHandoffView = {
   destinationSessionId: 'target',
   document: 'Original brief',
 }
-it('copies only the visible document and task, without active references or a history grant', () => {
-  const text = copyableHandoff(
-    { ...draft, document: '/command @[Source](dsh-session:Ingi) @secret.txt', instruction: 'Check dsh-session:Inki' },
-    'en',
-  )
-  expect(text).toContain('The handoff below is background.')
-  expect(text).toContain('Current user request\n\nCheck')
-  expect(text).not.toMatch(/dsh-session:|@|read_handoff_history|^\/command/)
-  expect(JSON.parse(text.split('\n\n')[1]!).document).toBe('/command @[Source](dsh-session:Ingi) @secret.txt')
-  expect(copyableHandoff(draft, 'zh')).toContain('请根据交接文档接续工作。')
+it.each(['en', 'zh'] as const)('copies lossless JSON without active references or a history grant in %s', (locale) => {
+  const document = '/command @[Source](dsh-session:Ingi) @secret.txt'
+  const instruction =
+    '  pnpm --filter @scope/app test\n\nReview "user@example.com", dsh-session:Inki and literal \\u0040.  '
+  const text = copyableHandoff({ ...draft, document, instruction }, locale)
+  expect(text).toContain(locale === 'en' ? 'The handoff below is background.' : '以下交接文档是背景资料')
+  expect(text).toContain(locale === 'en' ? 'Decode each JSON object once.' : '请将两个 JSON 对象各解码一次。')
+  expect(text).not.toMatch(/dsh-session:|@|read_handoff_history|^\/command/m)
+  const blocks = text.split('\n\n')
+  expect(JSON.parse(blocks[1]!)).toEqual({ document })
+  expect(JSON.parse(blocks.at(-1)!)).toEqual({ instruction })
+  const empty = copyableHandoff({ ...draft, instruction: '  ' }, locale)
+  expect(empty).toContain(locale === 'en' ? 'Continue from the handoff.' : '请根据交接文档接续工作。')
+  expect(empty).not.toContain('read_handoff_history')
 })
 
 const success = (value: AcpHandoffView) => ({ ok: true as const, value })

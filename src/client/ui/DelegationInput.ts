@@ -25,16 +25,26 @@ export function DelegationInput({
   t,
   value,
   inherited,
+  teamEnabled,
   disabled,
   onChange,
 }: {
   t: AcpTranslate
   value: DelegationInteraction | null
   inherited?: DelegationInteraction
+  teamEnabled?: boolean | undefined
   disabled: boolean
   onChange(value: DelegationInteraction | null): void
 }) {
   const choices = inherited ? shortLabels : labels
+  // Only the inherited background setting depends on Agent Teams. An
+  // explicit selection of 'team' applies to this lead even with Teams off.
+  const inheritedLabel =
+    inherited === 'team' && teamEnabled !== true
+      ? teamEnabled === false
+        ? 'teamInputLead'
+        : 'teamInputConditional'
+      : inherited && shortLabels[inherited]
   return h(
     'label',
     { className: css.preferenceRow },
@@ -50,7 +60,7 @@ export function DelegationInput({
           else if (isDelegationInteraction(next)) onChange(next)
         },
       },
-      inherited && h('option', { value: '' }, t('teamInteractionDefault', { mode: t(choices[inherited]) })),
+      inheritedLabel && h('option', { value: '' }, t('teamInteractionDefault', { mode: t(inheritedLabel) })),
       ...delegationInteractions.map((mode) => h('option', { key: mode, value: mode }, t(choices[mode]))),
     ),
   )

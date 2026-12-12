@@ -1,4 +1,4 @@
-import { createElement as h, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createElement as h, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { IconChevronRightOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { GlobalStandardProps, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-model-selection/client'
@@ -25,6 +25,7 @@ type AcpTeamManagementActions = {
   sessionAccessSource: SessionAccessSource
   openAside(lead: SessionId, member: SessionId): boolean
   openModels: (() => void) | undefined
+  ownerSignal: AbortSignal
 }
 type InterruptFeedback = Awaited<ReturnType<typeof interruptTeam>> | 'unavailable'
 
@@ -99,13 +100,32 @@ export function AcpDelegationOption({
 
 type PaneProps = PropsRuntime<'conversation.input.model.pane'> & PropsLocale<'acpActivity'> & AcpTeamManagementActions
 
+// DSH closes a detail pane on Tab and handles arrows as menu movement.
+// Inside this multi-control pane, let native selects and inner Tab stops work first.
+function onPaneKeyDown(event: KeyboardEvent<HTMLDivElement>): void {
+  if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+    if ((event.target as HTMLElement).tagName === 'SELECT') event.stopPropagation()
+    return
+  }
+  if (event.key !== 'Tab') return
+  const controls = Array.from(event.currentTarget.querySelectorAll('button:enabled, select:enabled'))
+  const current = controls.indexOf(event.target as Element)
+  if (current >= 0 && controls[current + (event.shiftKey ? -1 : 1)]) event.stopPropagation()
+}
+
 export function AcpDelegationPane(props: PaneProps): ReactNode {
-  const { sessionId, useSessionAccess, dismiss, t, openModels } = props
+  const { sessionId, useSessionAccess, dismiss, t, openModels, ownerSignal } = props
   const canRead = useSessionAccess(sessionId, 'dshAcp/teamMembers')
+  // An unloaded keyed slot has no way to handle Escape. Close its native shell first.
+  useEffect(() => {
+    if (!canRead || ownerSignal.aborted) return dismiss()
+    ownerSignal.addEventListener('abort', dismiss, { once: true })
+    return () => ownerSignal.removeEventListener('abort', dismiss)
+  }, [ownerSignal, canRead, dismiss])
   if (!canRead) return null
   return h(
     'div',
-    { key: sessionId, className: css.pane, 'data-acp-delegation': '' },
+    { key: sessionId, className: css.pane, onKeyDown: onPaneKeyDown, 'data-acp-delegation': '' },
     openModels &&
       h(
         'button',
@@ -354,13 +374,16 @@ export function TeamInteractionSetting({
   remote,
   isCurrent,
   useSessionAccess,
+  useProjection,
   sessionAccessSource,
   t,
 }: Pick<AcpTeamManagementActions, 'remote' | 'isCurrent' | 'sessionAccessSource'> & {
   sessionId: SessionId
   useSessionAccess: GlobalStandardProps['useSessionAccess']
+  useProjection: PaneProps['useProjection']
   t: Copy
 }): ReactNode {
+  const teamEnabled = useProjection('agentTeam', (team) => team?.enabled)
   const canRead = useSessionAccess(sessionId, 'dshAcp/teamInteraction')
   const canWrite = useSessionAccess(sessionId, 'dshAcp/setTeamInteraction')
   const [view, setView] = useState<AcpTeamInteractionView | null>(null)
@@ -414,6 +437,13 @@ export function TeamInteractionSetting({
       if (epoch.current === revision) setSaving(false)
     }
   }
+  const inheritedBackground = view?.interaction === null && view.defaultInteraction === 'team'
+  const hint =
+    inheritedBackground && teamEnabled !== true
+      ? teamEnabled === false
+        ? 'teamBackgroundLeadHint'
+        : 'delegationTeamHint'
+      : 'delegationInputHint'
   return h(
     'div',
     null,
@@ -422,10 +452,11 @@ export function TeamInteractionSetting({
         t,
         value: view.interaction,
         inherited: view.defaultInteraction,
+        teamEnabled,
         disabled: !canWrite || saving,
         onChange: save,
       }),
-    view && h('p', { className: css.hint }, t('delegationInputHint')),
+    view && h('p', { className: css.hint }, t(hint)),
     failed && h('p', { role: 'alert', className: css.error }, t('teamInteractionFailed')),
   )
 }

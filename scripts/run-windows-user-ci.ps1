@@ -146,6 +146,21 @@ try {
       if ($remaining) { throw 'Audit account still has a workspace access entry after revocation' }
     }
   }
+  if ($createdUser) {
+    Invoke-AuditCleanup 'per-run tools' {
+      # Only descendants left by the fresh local user created above.
+      $temporarySid=$account.SID.Value
+      Start-Sleep -Seconds 3
+      foreach ($p in @(Get-CimInstance Win32_Process -Filter "Name = 'node.exe' OR Name = 'chrome.exe' OR Name = 'chrome-headless-shell.exe' OR Name = 'opencode.exe' OR Name = 'devin.exe' OR Name = 'agy.exe' OR Name = 'claude-agent-acp.exe' OR Name = 'codex-acp.exe' OR Name = 'esbuild.exe' OR Name = 'pnpm.exe'")) {
+        $owner = Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid -ErrorAction SilentlyContinue
+        if ($owner -and $owner.Sid -eq $temporarySid) {
+          Write-Host "Closing test-only $($p.Name)"
+          Invoke-CimMethod -InputObject $p -MethodName Terminate -ErrorAction SilentlyContinue | Out-Null
+        }
+      }
+      Start-Sleep -Seconds 3
+    }
+  }
   if ($createdProfileSid) {
     # The CLI can resolve Known Folders even after its parent is killed. Remove only the profile created by this run.
     Invoke-AuditCleanup 'ordinary-user profile' {
@@ -170,7 +185,7 @@ try {
   Invoke-AuditCleanup 'audit directory' {
     # Windows can briefly report ENOTEMPTY or a sharing violation as handles close.
     # Use the runner's Node so the cleanup process itself is outside the audit directory.
-    node -e "require('node:fs').rmSync(process.argv[1], { recursive: true, force: true, maxRetries: 8, retryDelay: 250 })" $auditRoot
+    node -e "const fs=require('node:fs'),p=require('node:path'),root=process.argv[1],clear=d=>fs.rmSync(d,{recursive:true,force:true,maxRetries:10,retryDelay:300});for(const entry of fs.readdirSync(root))clear(p.join(root,entry));clear(root)" $auditRoot
     if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $auditRoot)) { throw 'Could not remove the audit directory' }
   }
   if ($Live -and $traceRunSucceeded -and $traceCopyFailed) {

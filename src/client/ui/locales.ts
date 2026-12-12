@@ -107,6 +107,9 @@ const zh = {
   teamInputLead: '仅 Lead',
   teamInputAll: 'Lead 和成员',
   teamInputBackground: '后台运行',
+  teamInputConditional: '视团队模式而定',
+  teamBackgroundLeadHint:
+    '未开启 Agent Teams 时，只有成员在后台运行，Lead 仍可询问。如需 Lead 也在后台运行，请在此选择「后台运行」。',
   teamRestoreModel: '将 {name} 恢复为原模型 {model}',
   teamOpenAside: '在侧边栏打开 {name}',
   teamSelectAside: '在侧边栏打开成员会话',
@@ -166,7 +169,9 @@ const zh = {
     '此设置适用于 ACP Lead 和成员的后续请求。后台运行时，遇到需要人工的操作会拒绝并报告原因。交互模式可等待用户回答。',
   delegationMembers: '仅 Lead 可询问',
   delegationInteractive: 'Lead 和成员均可询问',
-  delegationTeam: '整个团队在后台运行',
+  delegationTeam: '团队后台运行',
+  delegationTeamHint:
+    'ACP 成员在后台运行。只有开启 Agent Teams 后，ACP Lead 才会随成员一起在后台运行。后台运行时，需要人工确认的操作会被拒绝并报告原因。',
   delegationFollowMode: '同一 Agent 配置的成员沿用上级明确选择的原生模式',
   profileExecutionPreferences: '委派模式与文件工具',
   delegatedNativeMode: '委派成员的默认原生模式 ID',
@@ -819,6 +824,9 @@ const en: Record<AcpLocaleKey, string> = {
   teamInputLead: 'Lead only',
   teamInputAll: 'Lead and members',
   teamInputBackground: 'Background',
+  teamInputConditional: 'Depends on Teams',
+  teamBackgroundLeadHint:
+    'With Agent Teams off, members run in the background and the lead can still ask. Choose Background here to include the lead.',
   teamRestoreModel: 'Restore {name} to its original model {model}',
   teamOpenAside: 'Open {name} in sidebar',
   teamSelectAside: 'Open a member in the sidebar',
@@ -880,7 +888,9 @@ const en: Record<AcpLocaleKey, string> = {
     'Applies to subsequent requests from ACP leads and members. Background runs decline operations that require a person and report the reason. Interactive runs can wait for an answer.',
   delegationMembers: 'Only the lead can ask',
   delegationInteractive: 'Lead and members can ask',
-  delegationTeam: 'Entire team in background',
+  delegationTeam: 'Team background mode',
+  delegationTeamHint:
+    'ACP members run in the background. ACP leads join them only when Agent Teams is on. Background runs decline steps that need human input and report the reason.',
   delegationFollowMode: 'Use the parent’s explicitly selected native mode for members on the same Agent profile',
   profileExecutionPreferences: 'Delegated mode and file tools',
   delegatedNativeMode: 'Default native mode ID for delegated members',

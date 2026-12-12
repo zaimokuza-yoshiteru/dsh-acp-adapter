@@ -308,8 +308,10 @@ it('keeps legacy SSH delivery manual and copies the edited draft without history
           },
         })
       })
-      await documentField.fill('Edited draft @[source](dsh-session:Ingi)')
-      await editor.getByRole('textbox', { name: /What should happen next/ }).fill('Verify the tests')
+      const document = 'Edited draft @[source](dsh-session:Ingi)'
+      const instruction = 'Verify the tests with pnpm --filter @scope/app test and check dsh-session:Ingi'
+      await documentField.fill(document)
+      await editor.getByRole('textbox', { name: /What should happen next/ }).fill(instruction)
       await editor.getByRole('button', { name: 'Send', exact: true }).click()
       const copy = editor.getByRole('button', { name: 'Copy handoff', exact: true })
       await copy.waitFor()
@@ -317,9 +319,11 @@ it('keeps legacy SSH delivery manual and copies the edited draft without history
       await copy.click()
       await editor.getByText(/Document and task copied/).waitFor()
       expect(clipboard).toHaveLength(1)
-      expect(clipboard[0]).toContain('Edited draft')
-      expect(clipboard[0]).toContain('Verify the tests')
-      expect(clipboard[0]).not.toMatch(/SOURCE_ONLY|dsh-session:|read_handoff_history/)
+      expect(clipboard[0]).toContain('Decode each JSON object once.')
+      const blocks = clipboard[0]!.split(/\r?\n\r?\n/u)
+      expect(JSON.parse(blocks[1]!)).toEqual({ document })
+      expect(JSON.parse(blocks.at(-1)!)).toEqual({ instruction })
+      expect(clipboard[0]).not.toMatch(/SOURCE_ONLY|dsh-session:|@|read_handoff_history/)
       expect(targetPrompts()).toHaveLength(0)
       expect(await hasHistoryTool(id)).toBe(false)
       if (evidence) await page.screenshot({ path: join(evidence, 'handoff-manual-copy.png'), animations: 'disabled' })
