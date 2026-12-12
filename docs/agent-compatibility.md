@@ -17,7 +17,7 @@ CodeBuddy 的握手名称是 `codebuddy-code`。部分版本省略 `agentInfo`�
 
 模型、思考档和模式的分类集中在 [config-options.ts](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/src/contract/config-options.ts)，由普通会话、Teams 和模型发现共用。分类时可以归一化，向 Agent 写入时使用它公布的原始 ID。
 
-模型菜单展示 Agent 公布的目录。[#80](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues/80) 提出的手动隐藏模型已决定不做。
+模型菜单展示 Agent 公布的目录，不提供逐项隐藏功能。
 
 `src/agents/` 中也有其他可参考的实现。探测参数可参考 Devin 和 Codex，通知扩展可参考 Claude，覆盖可执行文件路径可参考 Antigravity。
 
@@ -52,7 +52,7 @@ Qwen Code 已移出已验证适配列表。它仍可从官方目录作为未验�
 
 ## Devin 工具桥与测试版本
 
-CI 固定使用 Devin CLI `3000.14.30821` 检查会话工具桥。运行时按 CLI 实际声明的传输能力，经标准 ACP 会话级 `mcpServers` 传入工具桥。CLI 版本号可用于定位问题。客户端在建立会话前还会核对协商的 ACP 协议版本，目前实现 ACP v1。HTTP 回环地址沿用现有代理排除项，只追加 `127.0.0.1`。
+CI 使用[固定的 Devin CLI 版本](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/scripts/devin-ci-release.ts)检查会话工具桥。运行时按 CLI 实际声明的传输能力，经标准 ACP 会话级 `mcpServers` 传入工具桥。CLI 版本号可用于定位问题。客户端在建立会话前还会核对协商的 ACP 协议版本，目前实现 ACP v1。HTTP 回环地址沿用现有代理排除项，只追加 `127.0.0.1`。
 
 此前安装留下的用户 MCP 配置和启动器不会被自动删除。新版会话直接提供自己的工具桥；通用 stdio 传输仍为不支持 HTTP 的 Agent 保留。Devin 默认由用户审批。本地官方 CLI 可使用插件详情的 [AI 审批](permission-policy.md#ai-审批)。
 

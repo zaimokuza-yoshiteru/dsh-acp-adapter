@@ -15,6 +15,7 @@ import {
 } from '../../contract/model-selection.ts'
 import type { IndependentSessionRequests } from '../../persistence/independent-session.ts'
 import { createHandoffDestination, transferLocation } from '../handoff/destination.ts'
+import { hasLocalToolHost, transferHostError } from '../handoff/execution-host.ts'
 import { sameTransferLocation, type AcpTransferLocation } from '../../contract/handoff.ts'
 
 const taskSource = 'dsh-acp-adapter/agent-task'
@@ -95,6 +96,7 @@ interface ToolDeps {
     check: () => void,
     existingOnly: boolean,
   ) => Promise<string>
+  readonly checkTaskHosts: (source: string, destination?: string) => void
   readonly submit: (id: string, args: Arguments, source: string, key: string, identity: string) => Promise<void>
   readonly submitted: (id: string, key: string) => Promise<boolean>
 }
@@ -133,6 +135,7 @@ export async function createIndependentSession(
   const key = createHash('sha256')
     .update(JSON.stringify([ownerInput, args.agent, args.model, args.task ?? null]))
     .digest('hex')
+  if (args.task !== undefined) deps.checkTaskHosts(source)
   const receipt = deps.requests.reserve(source, key, args.agent, args.model, identity)
   let { sessionId, phase } = receipt
   if (phase === 'creating') {
@@ -148,6 +151,8 @@ export async function createIndependentSession(
     requireCurrent()
     deps.requests.advance(source, key, 'submitting', 'queued', sessionId)
   } else if (phase === 'created') {
+    // A refusal is retryable and must not look like a lost submission receipt.
+    deps.checkTaskHosts(source, sessionId)
     deps.requests.advance(source, key, 'created', 'submitting', sessionId)
     await deps.submit(sessionId, args, source, key, identity)
     deps.requests.advance(source, key, 'submitting', 'queued', sessionId)
@@ -198,6 +203,7 @@ export function installCreateAgentSession(
           const decision = await next()
           if (decision.kind !== 'enter') return decision
           for (const { source } of decision.messages) {
+            if (source.kind === taskSource && !hasLocalToolHost(scope, agent.session)) throw transferHostError(scope)
             if (
               source.kind === taskSource &&
               (closing ||
@@ -222,6 +228,10 @@ export function installCreateAgentSession(
         models: (provider) => scope.llm.listModels(provider),
         create: (source, target, id, check, existingOnly) =>
           createHandoffDestination(scope, source, target, id, check, { existingOnly }),
+        checkTaskHosts: (source, destination) => {
+          if (!hasLocalToolHost(scope, source) || (destination !== undefined && !hasLocalToolHost(scope, destination)))
+            throw transferHostError(scope)
+        },
         submit: async (id, args, sourceSessionId, requestKey, profileIdentity) => {
           const target = scope.agents.get(SessionId(id))
           const origin = scope.agents.get(SessionId(sourceSessionId))
@@ -275,7 +285,7 @@ export function installCreateAgentSession(
         }
         const tool = defineTool({
           name: 'create_agent_session',
-          environment: 'independent',
+          host: 'independent',
           description:
             "Create an independent ACP chat for the workspace owner's current request. It starts without history. Identical calls in this request reuse the chat.",
           parameters: {

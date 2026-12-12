@@ -159,8 +159,9 @@ export function agyUsageFields(payload: unknown): AccountFields {
 
 export function agyUsageFailure(diagnostic: string): AccountFields {
   const empty = { plan: null, credits: null, windows: [] }
-  if (/eligibility check failed:.*(?:not eligible|not currently available in your location)/i.test(diagnostic))
-    return { ...empty, reason: 'ineligible' }
+  if (/eligibility check failed:.*not (?:currently )?available in your location/i.test(diagnostic))
+    return { ...empty, reason: 'location' }
+  if (/eligibility check failed:.*not eligible/i.test(diagnostic)) return { ...empty, reason: 'ineligible' }
   if (
     /api[ -]key/i.test(diagnostic) &&
     /(?:not (?:available|supported)|unsupported|unavailable|AI Studio)/i.test(diagnostic)

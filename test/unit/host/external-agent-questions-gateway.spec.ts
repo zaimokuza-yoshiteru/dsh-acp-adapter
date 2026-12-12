@@ -1,3 +1,4 @@
+import { liveProjectionSnapshot } from '../../support/projections.ts'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { expect, it } from 'vitest'
@@ -55,7 +56,11 @@ it('keeps child details owner-only and re-delivers the same native wait after a 
   } as never)
   ctx.provide('sessionProjections', {
     register: () => () => {},
-    snapshot: () => ({ values: { subagent: { seq: 1, label: 'Private child' } } }),
+    getProjections: () =>
+      liveProjectionSnapshot({
+        acpExecution: { externalSubagent: false },
+        subagent: { seq: 1, label: 'Private child' },
+      }),
   } as never)
   let rpc: ((endpoint: string, payload: unknown, signal: AbortSignal, peer: PeerScope) => Promise<unknown>) | undefined
   ctx.provide('connection', {

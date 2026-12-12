@@ -32,7 +32,7 @@ import { AgentSessionMenu } from '../../../src/client/ui/AgentSessionMenu.ts'
 import { AcpAgentControl } from '../../../src/client/ui/AcpAgentControl.ts'
 import { AcpRecoveryDock } from '../../../src/client/ui/AcpRecoveryDock.ts'
 import { ManagedModelRecovery } from '../../../src/client/ui/ManagedModelRecovery.ts'
-import { TeamMemberModelControl } from '../../../src/client/ui/TeamMemberModelControl.ts'
+import { RestoreMemberModel } from '../../../src/client/ui/RestoreMemberModel.ts'
 import type { AcpAgentSessionSnapshotView, AcpRecoveryView } from '../../../src/contract/remote.ts'
 
 // Exercise selection handlers with the same grant updates used by a mounted DSH client.
@@ -155,25 +155,9 @@ function setup(owner = false) {
     } as never)
     return nodes(control).find((node) => node.type === AgentSessionMenu)!
   }
-  const model = (status: 'inactive' | 'running' = 'inactive', blocked = false, memberBlocked = false) => {
-    seed([
-      false,
-      {
-        currentModel: 'a',
-        pendingModel: null,
-        writable: true,
-        ...(blocked ? { unavailableReason: 'model-switch' } : {}),
-        models: [
-          { id: 'a', name: 'A' },
-          { id: 'b', name: 'B' },
-        ],
-      },
-      false,
-      false,
-      null,
-      0,
-    ])
-    return TeamMemberModelControl({
+  const model = (status: 'inactive' | 'running' = 'inactive', pendingModel: string | null = 'b') => {
+    seed([])
+    return RestoreMemberModel({
       ...common,
       lead: 'lead',
       member: {
@@ -181,15 +165,15 @@ function setup(owner = false) {
         profileId: 'codex',
         name: 'Child',
         model: 'a',
+        pendingModel,
         modelWritable: true,
-        ...(memberBlocked ? { modelUnavailableReason: 'model-switch' } : {}),
+        modelUnavailableReason: 'model-switch',
         status,
         description: null,
       },
-      initialModel: 'a',
-      sessionReady: true,
       isCurrent: () => true,
-      onMenuOpen: () => {},
+      reload: vi.fn(),
+      reportFailure: vi.fn(),
     } as never)
   }
   const recovery = (
@@ -245,9 +229,6 @@ function select(tree: Tree, kind: string) {
     .flatMap((group) => group.choices)
     .find((item) => item.write.kind === kind)!
   ;(tree.props.onSelect as (choice: unknown) => void)(choice)
-}
-function modelMenu(value: unknown): Tree {
-  return nodes(value).find((node) => Array.isArray(node.props.items))!
 }
 function recoveryButton(value: unknown, label: string): Tree {
   return nodes(value).find(
@@ -341,47 +322,33 @@ it('rechecks actual grants in an already-open mode menu and updates after revoca
   expect(h.remote.setAgentSessionOption).toHaveBeenCalledOnce()
 })
 
-it('requires both lead and child model-write grants and rechecks an open member menu before dispatch', () => {
+it('rechecks lead, child and native write grants before restoring an old pending member model', () => {
   const h = setup()
-  const action = ['dshAcp/setTeamMemberModel']
-  grants(h.state, 'lead', action)
-  expect((modelMenu(h.model()).props.items as { disabled: boolean }[]).every((item) => item.disabled)).toBe(true)
-  grants(h.state, 'child', action)
-  expect((modelMenu(h.model()).props.items as { disabled: boolean }[]).every((item) => item.disabled)).toBe(true)
-  grants(h.state, 'child', [...action, 'subagents/selectModelByUser'])
-  const opened = modelMenu(h.model())
-  expect((opened.props.items as { disabled: boolean }[]).some((item) => item.disabled)).toBe(false)
-  grants(h.state, 'lead', [])
-  ;(opened.props.onSelect as (id: string) => void)('b')
+  const action = 'dshAcp/setTeamMemberModel'
+  grants(h.state, 'lead', ['dshAcp/teamMembers', action])
+  expect(h.model()).toBeNull()
+  grants(h.state, 'child', [action])
+  expect(h.model()).toBeNull()
+  grants(h.state, 'child', [action, 'subagents/selectModelByUser'])
+  const restore = nodes(h.model())[0]!.props.onClick as () => void
+  grants(h.state, 'lead', [action])
+  restore()
+  grants(h.state, 'lead', ['dshAcp/teamMembers', action])
+  grants(h.state, 'child', [action])
+  restore()
   expect(h.remote.setTeamMemberModel).not.toHaveBeenCalled()
-  grants(h.state, 'lead', action)
-  ;(modelMenu(h.model()).props.onSelect as (id: string) => void)('b')
-  expect(h.remote.setTeamMemberModel).toHaveBeenCalledExactlyOnceWith('lead', 'child', 'b')
+  grants(h.state, 'child', [action, 'subagents/selectModelByUser'])
+  restore()
+  restore()
+  expect(h.remote.setTeamMemberModel).toHaveBeenCalledExactlyOnceWith('lead', 'child', 'a')
 })
 
-it('keeps native owner model controls enabled without granting a busy member a write', () => {
+it('exposes no override for a running member or one without a pending change', () => {
   const h = setup(true)
-  expect((modelMenu(h.model()).props.items as { disabled: boolean }[]).some((item) => item.disabled)).toBe(false)
-  const busy = modelMenu(h.model('running'))
-  expect((busy.props.items as { disabled: boolean }[]).every((item) => item.disabled)).toBe(true)
-  ;(busy.props.onSelect as (id: string) => void)('b')
+  expect(h.model('running')).toBeNull()
+  expect(h.model('inactive', null)).toBeNull()
+  expect(h.model()).not.toBeNull()
   expect(h.remote.setTeamMemberModel).not.toHaveBeenCalled()
-})
-
-it('explains member model-switch refusal and permits only restoring the current model', () => {
-  for (const fromMember of [false, true]) {
-    const h = setup(true)
-    const menu = modelMenu(h.model('inactive', !fromMember, fromMember))
-    expect(menu.props.items).toEqual([
-      { id: 'a', label: 'A', disabled: false },
-      { id: 'b', label: 'B', disabled: true },
-    ])
-    expect(menu.props.footer).toEqual([{ type: 'label', id: 'read-only', text: 'teamModelSwitchUnavailable' }])
-    ;(menu.props.onSelect as (id: string) => void)('b')
-    expect(h.remote.setTeamMemberModel).not.toHaveBeenCalled()
-    ;(menu.props.onSelect as (id: string) => void)('a')
-    expect(h.remote.setTeamMemberModel).toHaveBeenCalledExactlyOnceWith('lead', 'child', 'a')
-  }
 })
 
 it('requires confirmation before blank rebind and rechecks grants at the final confirmation', () => {

@@ -1,3 +1,4 @@
+import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
@@ -17,6 +18,7 @@ describe('ACP delegation context at Host request admission', () => {
     { provider: 'acp-unknown', teams: true },
   ])('retains native authorship and live member identity ($provider, Teams $teams)', async ({ provider, teams }) => {
     const ctx = new Context()
+    await ctx.plugin(MemorySessionDataService)
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt, {})
     await ctx.plugin(ToolRuntime)

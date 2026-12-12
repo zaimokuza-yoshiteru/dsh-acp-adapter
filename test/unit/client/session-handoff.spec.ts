@@ -1,5 +1,10 @@
 import { expect, it, vi } from 'vitest'
-import { SessionHandoffClient, type HandoffRequest } from '../../../src/client/coordinator/session-handoff.ts'
+import {
+  copyableHandoff,
+  savedHandoffRevision,
+  SessionHandoffClient,
+  type HandoffRequest,
+} from '../../../src/client/coordinator/session-handoff.ts'
 import type { AcpHandoffView } from '../../../src/contract/handoff.ts'
 
 const target = { provider: 'acp-agent', model: 'named-model' }
@@ -20,6 +25,23 @@ const draft: AcpHandoffView = {
   destinationSessionId: 'target',
   document: 'Original brief',
 }
+it.each(['en', 'zh'] as const)('copies lossless JSON without active references or a history grant in %s', (locale) => {
+  const document = '/command @[Source](dsh-session:Ingi) @secret.txt'
+  const instruction =
+    '  pnpm --filter @scope/app test\n\nReview "user@example.com", dsh-session:Inki and literal \\u0040.  '
+  const text = copyableHandoff({ ...draft, document, instruction }, locale)
+  expect(text).toContain(locale === 'en' ? 'The handoff below is background.' : '以下交接文档是背景资料')
+  expect(text).toContain(locale === 'en' ? 'Decode each JSON object once.' : '请将每个 JSON 对象解码一次。')
+  expect(text).not.toMatch(/dsh-session:|@|read_handoff_history|^\/command/m)
+  const blocks = text.split('\n\n')
+  expect(JSON.parse(blocks[1]!)).toEqual({ document })
+  expect(JSON.parse(blocks[3]!)).toEqual({ instruction })
+  const empty = copyableHandoff({ ...draft, instruction: '  ' }, locale)
+  expect(empty).toContain(locale === 'en' ? 'Continue from the handoff.' : '请根据交接文档接续工作。')
+  expect(empty).toContain(locale === 'en' ? 'Decode each JSON object once.' : '请将每个 JSON 对象解码一次。')
+  expect(empty).not.toContain('read_handoff_history')
+})
+
 const success = (value: AcpHandoffView) => ({ ok: true as const, value })
 const begin = { kind: 'begin', id: starting.id, target, locale: 'en' } as const
 
@@ -254,4 +276,18 @@ it('uses the editor’s last accepted revision when discarding behind a pending 
   await Promise.all([earlier, cancel])
   expect(request).toHaveBeenLastCalledWith('target', { kind: 'cancel', id: draft.id, revision: 2 })
   expect(client.get('target')?.phase).toBe('cancelled')
+})
+
+it('accepts the saved revision after a host mismatch only for the same unsent edits', () => {
+  const saved = { ...draft, revision: 3 }
+  expect(savedHandoffRevision(saved, draft.id, draft)).toBe(3)
+  for (const update of [
+    { id: 'other' },
+    { phase: 'queued' as const },
+    { document: 'elsewhere' },
+    { instruction: 'changed' },
+    { allowHistory: false },
+  ]) {
+    expect(savedHandoffRevision({ ...saved, ...update }, draft.id, draft)).toBeUndefined()
+  }
 })

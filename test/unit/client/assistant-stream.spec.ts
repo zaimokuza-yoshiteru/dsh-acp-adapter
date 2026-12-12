@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots'
 import { acpForkMessage } from '../../../src/contract/fork-messages.ts'
 import {
@@ -10,6 +10,7 @@ import type { AcpNormalizationCacheEntry } from '../../../src/client/ui/acp-chat
 import type { ChatConversationViewNode, ChatNode, ChatSnapshot } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type {
   ConversationGroupDefinition,
+  GroupKey,
   ConversationViewDefinition,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { AcpActivityView } from '../../../src/client/data/acp-remote.ts'
@@ -1290,6 +1291,10 @@ describe('native assistant renderer composition', () => {
         publish: () => {},
       }),
     } as unknown as ConversationViewDefinition
+    const history = { key: 'earlier' as GroupKey, data: {}, members: [] }
+    const activeKey = 'activity-group' as GroupKey
+    const historyEntry = { kind: 'group', key: history.key }
+    let removeActive = false
     const group = {
       create: () => ({ changed: false }),
       update: (context: { state: { changed: boolean } }, input: { kind: string }) => {
@@ -1300,11 +1305,13 @@ describe('native assistant renderer composition', () => {
       buildGroups: ({ state }: { state: { changed: boolean } }) => {
         if (!state.changed) return null
         state.changed = false
-        const key = 'activity-group'
-        const snapshot = { key, data: {}, members: [] }
+        const snapshot = { key: activeKey, data: {}, members: [] }
+        const entries = [historyEntry, { kind: 'group', key: activeKey }]
+        if (removeActive)
+          return { entries: [historyEntry], groups: { kind: 'apply', upserts: [], removes: [activeKey] } }
         return latestInput?.kind === 'replace'
-          ? { entries: [{ kind: 'group', key }], groups: { kind: 'replace', snapshots: [snapshot] } }
-          : { entries: [{ kind: 'group', key }], groups: { kind: 'apply', upserts: [snapshot], removes: [] } }
+          ? { entries, groups: { kind: 'replace', snapshots: [history, snapshot] } }
+          : { entries, groups: { kind: 'apply', upserts: [snapshot], removes: [] } }
       },
     } as unknown as ConversationGroupDefinition
     const projection = createChatProjection(view, group)
@@ -1333,7 +1340,14 @@ describe('native assistant renderer composition', () => {
       ({ nodes: { values: () => nodes }, timeline: empty.timeline }) as ChatSnapshot
     const unavailable = new Map([[activityWindowKey(data), { rows: [], unavailable: true }]])
     commitChatProjection(projection, stageChatProjection(projection, snapshot([assistant]), unavailable))
+    expect(projection.groupSources.size).toBe(0)
     const before = projection.groupedView.entries
+    const earlier = projection.groupedView.groupSource(history.key)
+    expect(earlier.getSnapshot()).toBe(history)
+    const historySet = vi.spyOn(earlier, 'set')
+    const active = projection.groupedView.groupSource(activeKey)
+    const observed: unknown[] = []
+    const unsubscribe = active.subscribe(() => observed.push([active.getSnapshot(), projection.groupedView.entries]))
     const ready = new Map([
       [
         activityWindowKey(data),
@@ -1353,8 +1367,16 @@ describe('native assistant renderer composition', () => {
     ])
     commitChatProjection(projection, stageChatProjection(projection, snapshot([assistant]), ready))
     expect(projection.groupedView.entries).not.toBe(before)
-    expect(projection.groupedView.entries).toEqual([{ kind: 'group', key: 'activity-group' }])
+    expect(projection.groupedView.entries).toEqual([historyEntry, { kind: 'group', key: activeKey }])
+    expect(projection.groupedView.groupSource(activeKey)).toBe(active)
+    expect(observed).toEqual([[expect.objectContaining({ key: activeKey }), projection.groupedView.entries]])
     expect(projection.groupRevision.getSnapshot()).toBe(2)
+    removeActive = true
+    commitChatProjection(projection, stageChatProjection(projection, snapshot([assistant]), unavailable))
+    expect(observed[1]).toEqual([undefined, [historyEntry]])
+    expect(projection.groupSources.has(activeKey)).toBe(false)
+    expect(historySet).not.toHaveBeenCalled()
+    unsubscribe()
   })
   it('preserves a later native answer while adding ACP tool counts to the same Turn', () => {
     const data = {

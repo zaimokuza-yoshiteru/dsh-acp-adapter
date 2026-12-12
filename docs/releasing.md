@@ -1,6 +1,6 @@
 # 发布与回退
 
-本指南记录需要人工判断的发布与恢复步骤。兼容边界见[原生复用说明](native-reuse.md)，验证范围见 [E2E 指南](../test/e2e/README.md)。版本摘要维护在 [CHANGELOG](../CHANGELOG.md)，实际验证证据归对应 PR 和 CI；本地日志、配置与候选包留在 gitignored `.local/`。旧版全仓评估、RC 图册及 Orca/T3 Code 对照可在[历史提交](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/tree/8bdf24c47aaa1858435af9cd2a55585098396e12/docs/assessments)查阅。
+兼容边界见[原生复用说明](native-reuse.md)，验证范围见 [E2E 指南](../test/e2e/README.md)。版本摘要维护在 [CHANGELOG](../CHANGELOG.md)，实际验证证据归对应 PR 和 CI。本地日志、配置与候选包留在 gitignored `.local/`。
 
 仅修改文档时，通过 PR 和分支要求的检查合并即可；不改版本、不创建标签或运行发布工作流。
 
@@ -11,7 +11,7 @@
 3. 标签触发 [publish 工作流](../.github/workflows/publish.yml)：它冻结本次 Registry 输入，执行测试、构建、打包及独立安装检查，再经现有 `npm-publish` 环境保护发布 CI tarball。手动运行也必须选择对应标签。
 4. npm 发布成功后，独立的 `github-release` job 核对精确版本和 tarball 校验值，创建或复用 GitHub Release，并附加**同一份**包；它不重新打包，也不覆盖内容不同的同名资产。alpha、RC、稳定版分别使用 npm `alpha`、`next`、`latest` 通道。
 
-准备新版本时，同步更新中英文 README 的安装配对，以及 `docs/plugin-detail*.md` 中的宿主版本、完整包名和 `blob/v<插件版本>/README…` 链接。打包测试会对照当前 manifest 核对详情页。发布后可用 `npm view @zaimokuza/dsh-acp-adapter dist-tags --json` 检查各渠道的实际指向。只填写包名会读取 `latest`，DSH 查到的版本不一定适合当前宿主。
+准备新版本时，同步更新中英文 README 和 `docs/plugin-detail*.md` 中的宿主版本、完整包名和版本文档链接。发布前标明候选状态和本地包安装方式，保留可直接安装的 Alpha 与 RC。打标签前检查两份 README 在发布后的安装指引，并确认详情页的 `blob/v<插件版本>/README…` 链接与标签一致。打包测试会对照当前 manifest 核对详情页。发布后用 `npm view @zaimokuza/dsh-acp-adapter dist-tags --json` 检查各渠道指向，确认可以按完整包名安装后，再同步两份 README 的安装表。表中各保留一组最新的 Alpha 与 RC 配对，移除已发布版本的候选说明。省略版本号会读取 `latest`，可能与宿主不兼容。
 
 发布后核对 npm 上的实际版本、integrity 和下载地址，再核对 GitHub Release 资产。下游清单应使用已发布包的校验值；本地 pnpm 打包与 CI npm 包可能因 manifest 元数据而不同。GitHub 自动生成的 Source code ZIP/TAR 是源码归档，不是预构建插件包。
 
@@ -40,8 +40,10 @@ node scripts/github-release.ts --tag v0.1.6-alpha.2.0 --backfill --changelog CHA
 
 ## 桌面版本与回退
 
+跨宿主升级先备份配置、会话和插件数据库，再按[迁移验证步骤](../test/e2e/README.md#版本迁移的补充验证)核对旧会话恢复、审计保留和误降级拒绝。DSH 0.3 会跳过不兼容的旧插件。回退需要使用与旧插件匹配的宿主，并按宿主的迁移说明处理其数据。
+
 更新桌面安装包时，先确认精确适配器版本已能从 npm 获取，再更新桌面项目的版本与 Registry integrity 清单，并用其锁定工具链打包、验收。只发布适配器不会更新已有桌面 ZIP；一个平台的结果不覆盖其他平台。
 
-如果宿主选用了原生 SQLite 会话存储，从 DSH 0.2.3-alpha.2 升至 alpha.3 前，先停用该存储的所有 DSH 进程，备份 `<root>/.segments/sessions.sqlite` 及同目录下现有的 `sessions.sqlite-wal` 和 `sessions.sqlite-shm`。首次打开会把数据库从 v1 升至 v3，回退旧宿主需要恢复备份。默认 JSONL 存储可跳过此步。[DSH SQLite 迁移指南](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.3-alpha.3/docs/upgrade-guide/v0.2.3-alpha.2/sqlite-event-rows/guide.zh.md)
+仍需跨越 DSH 0.2.3-alpha.2 → alpha.3 的原生 SQLite 用户，请先按 [DSH SQLite 迁移指南](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.3-alpha.3/docs/upgrade-guide/v0.2.3-alpha.2/sqlite-event-rows/guide.zh.md) 停机备份宿主数据库及相关日志。
 
 回退时通过 DSH 原生插件管理安装此前已验证的精确版本，保留会话数据，并按 README 重启宿主、刷新页面。若目标插件早于数据库压缩支持，先用当前版本工具[还原新建或已转换的插件数据库](storage-maintenance.md)，成功后再安装旧版。桌面回退还需同步恢复版本和 integrity 清单，重新生成并验收安装产物。

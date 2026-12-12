@@ -1928,6 +1928,42 @@ describe(' option 快照（acpOptionsSnapshotOf 有界标准化 + option_snapsho
     expect(record.currentModeId).toBeNull()
   })
 
+  it('keeps bounded display names for config-only modes and discards names before any id', async () => {
+    const mode = {
+      type: 'select' as const,
+      id: 'policy',
+      category: 'mode',
+      name: 'Mode',
+      currentValue: 'build',
+      options: [
+        { value: 'build', name: 'Build' },
+        { value: 'plan', name: 'Plan' },
+      ],
+    }
+    const record = acpOptionsSnapshotOf([mode], undefined, 'fingerprint', TIME_BASE, { modes: null })
+    const id = SessionId('config-only-modes')
+    await store.writeOptionSnapshot(id, record)
+    const persisted = await store.readOptionSnapshot(id)
+    expect(persisted).toMatchObject({
+      fingerprint: 'fingerprint',
+      modes: null,
+      options: [{ values: ['build', 'plan'], modeNames: ['Build', 'Plan'] }],
+    })
+    const older = {
+      ...record,
+      options: [{ id: 'policy', category: 'mode', name: 'Mode', value: 'build', values: ['build', 'plan'] }],
+    }
+    expect(toOptionsSnapshotRecord(older)).toEqual(older)
+    const wide = Array.from({ length: ACP_SNAPSHOT_VALUES_LIMIT }, (_, i) => ({
+      value: String(i) + 'X'.repeat(145),
+      name: 'N'.repeat(256),
+    }))
+    const limited = acpOptionsSnapshotOf([{ ...mode, options: wide }], undefined, 'fingerprint', TIME_BASE)
+    expect(limited.options[0]?.values).toEqual(wide.map((entry) => entry.value))
+    expect(limited.options[0]?.modeNames).toBeUndefined()
+    expect(JSON.stringify(limited).length).toBeLessThanOrEqual(ACP_SNAPSHOT_TOTAL_CODE_UNITS)
+  })
+
   it('preserves exact 511/512-character identifiers within the existing serialized snapshot budget', () => {
     const id511 = 'a'.repeat(ACP_CONFIG_IDENTIFIER_MAX - 1)
     const id512 = 'b'.repeat(ACP_CONFIG_IDENTIFIER_MAX)

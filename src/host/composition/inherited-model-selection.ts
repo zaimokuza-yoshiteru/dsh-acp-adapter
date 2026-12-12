@@ -1,3 +1,4 @@
+import { currentProjections } from './current-projections.ts'
 import { selectSessionModel } from './session-model-selection.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -22,7 +23,7 @@ export function installInheritedModelSelection(
       const existing = header?.provider === provider && isAcpAgentManagedModel(header.model)
       if (!adapter || (!existing && header !== undefined)) return
       if (!existing) {
-        const pick = child.sessionProjections.snapshot(agent.session, ['modelSelection']).values.modelSelection
+        const pick = currentProjections(child.sessionProjections, agent.session, ['modelSelection'])?.modelSelection
         if (!pick) return
         if (pick.next !== null) {
           // The native manager records the launch selection immediately after the child's descriptor.

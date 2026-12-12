@@ -1,3 +1,4 @@
+import { activityRow, closeSessionPanel } from './session-panel.ts'
 import { checkEstablishedMemberModel } from './established-member-model.ts'
 import { openNativeMemberAside, openNativeMembers } from './native-team-ui.ts'
 import { treeMember, treeMembers } from './subagent-tree.ts'
@@ -168,11 +169,13 @@ describe.each([
             .getByRole('button', { name: 'View request · calculator', exact: true })
             .waitFor({ timeout: 20_000 })
         const panel = await openNativeMembers(page)
-        await panel.locator('[data-team-task]').getByText('Compute fixture', { exact: true }).waitFor()
-        await panel.getByRole('treeitem', { name: /\bcalculator\b/ }).waitFor()
+        await panel
+          .locator('[data-session-panel-section="shared-tasks"] [data-activity-row]')
+          .getByText('Compute fixture', { exact: true })
+          .waitFor()
+        await activityRow(panel, 'subagents', member.id).getByRole('button').waitFor()
         if (profile === 'devin' && decision === 'allow') await verifyTaskBoard(panel, host, lead)
-        await page.keyboard.press('Escape')
-        await panel.waitFor({ state: 'hidden' })
+        await closeSessionPanel(page)
         if (profile !== 'codex') {
           await page.getByRole('button', { name: 'View request · calculator', exact: true }).click()
           await page.locator('[data-acp-team-approvals]').waitFor()
@@ -430,8 +433,10 @@ describe.each([
 /** The native task board observes Host mutations and owns expansion and readiness display. */
 async function verifyTaskBoard(panel: Locator, host: AdapterWorld, lead: Agent) {
   const task = required(host.ctx.agentTeams.listTasks(lead).find((task) => task.subject === 'Compute fixture'))
-  const compute = panel.locator(`[data-team-task="${task.id}"]`)
-  const blocked = panel.locator('[data-team-task]').filter({ hasText: 'Blocked fixture' })
+  const compute = activityRow(panel, 'shared-tasks', task.id)
+  const blockedTask = required(host.ctx.agentTeams.listTasks(lead).find((item) => item.subject === 'Blocked fixture'))
+  const blocked = activityRow(panel, 'shared-tasks', blockedTask.id)
+  await expect.poll(() => blocked.getAttribute('data-activity-status')).toBe('waiting')
   expect(await panel.getByRole('button', { name: 'Complete', exact: true }).count()).toBe(0)
   await blocked.getByRole('img', { name: 'Blocked by dependencies', exact: true }).waitFor()
   const toggle = compute.locator('button[aria-expanded]')
@@ -446,7 +451,10 @@ async function verifyTaskBoard(panel: Locator, host: AdapterWorld, lead: Agent) 
   await expect(
     host.ctx.agentTeams.updateTask(lead, { taskId: task.id, expectedRevision: task.revision, action: 'complete' }),
   ).rejects.toThrow()
-  await compute.locator('[data-team-task-details]').getByText('Concurrent update', { exact: true }).waitFor()
+  await panel
+    .locator(`[data-activity-content="${task.id}"] [data-team-task-details]`)
+    .getByText('Concurrent update', { exact: true })
+    .waitFor()
   const current = () => required(host.ctx.agentTeams.listTasks(lead).find((item) => item.id === task.id))
   await host.ctx.agentTeams.updateTask(lead, {
     taskId: task.id,
@@ -454,6 +462,7 @@ async function verifyTaskBoard(panel: Locator, host: AdapterWorld, lead: Agent) 
     action: 'complete',
   })
   await compute.getByRole('img', { name: 'Completed', exact: true }).waitFor()
+  expect(await compute.getAttribute('data-activity-status')).toBe('done')
   await blocked.getByRole('img', { name: 'Pending', exact: true }).waitFor()
   expect(await blocked.getByRole('img', { name: 'Blocked by dependencies', exact: true }).count()).toBe(0)
   await host.ctx.agentTeams.updateTask(lead, {
@@ -462,5 +471,6 @@ async function verifyTaskBoard(panel: Locator, host: AdapterWorld, lead: Agent) 
     action: 'reopen',
   })
   await compute.getByRole('img', { name: 'Pending', exact: true }).waitFor()
+  expect(await compute.getAttribute('data-activity-status')).toBe('waiting')
   await blocked.getByRole('img', { name: 'Blocked by dependencies', exact: true }).waitFor()
 }

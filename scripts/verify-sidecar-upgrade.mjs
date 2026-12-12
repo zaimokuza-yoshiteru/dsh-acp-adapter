@@ -1,27 +1,18 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { pathToFileURL } from 'node:url'
+import { candidateManifest, repo, unpackBundle, upgradeInputs } from './upgrade-host.mjs'
 
-const [released, candidate] = process.argv.slice(2)
-assert(released && candidate, 'Usage: node scripts/verify-sidecar-upgrade.mjs RELEASED.tgz CANDIDATE.tgz')
 const release = '0.2.3-alpha.4.3'
 const integrity = 'sha512-ebKrM62AEfC6oqAy07XW/Apn3lQ6gMGAInV5fTYZiIS1zw5wzEqDNUjmnEMpR8vk0QgGtu9vJXTtT9Z4j3DdIA=='
-assert.equal('sha512-' + createHash('sha512').update(readFileSync(released)).digest('base64'), integrity)
+const { released, candidate, releasedProject } = upgradeInputs(process.argv.slice(2), release, integrity)
 
-// Both published bundles resolve the checkout's pinned DSH dependencies through their parent directory.
-const scratch = resolve(dirname(fileURLToPath(import.meta.url)), '../.local')
-mkdirSync(scratch, { recursive: true })
-const sandbox = mkdtempSync(join(scratch, 'sidecar-upgrade-'))
-function unpack(tarball, name) {
-  const directory = join(sandbox, name)
-  mkdirSync(directory)
-  execFileSync('tar', ['-xzf', resolve(tarball), '-C', directory])
-  return (file) => pathToFileURL(join(directory, 'package', file))
-}
+// This checks the on-disk sidecar format. The CLI upgrade gate separately boots both published Hosts.
+const sandbox = mkdtempSync(join(tmpdir(), 'dsh-acp-sidecar-upgrade-'))
 const session = 'sidecar-upgrade-test'
 async function open(sidecar, root, fn) {
   const store = sidecar.createAcpSidecar({ root })
@@ -104,9 +95,10 @@ async function assertOldReaderBlocked(old, root) {
 }
 
 try {
-  const oldFile = unpack(released, 'release')
-  const newFile = unpack(candidate, 'candidate')
-  assert.equal(JSON.parse(readFileSync(oldFile('package.json'), 'utf8')).version, release)
+  const previous = unpackBundle(sandbox, released, 'release', releasedProject, release)
+  const next = unpackBundle(sandbox, candidate, 'candidate', repo, candidateManifest.version)
+  const oldFile = (file) => pathToFileURL(join(previous, file))
+  const newFile = (file) => pathToFileURL(join(next, file))
   const old = await import(oldFile('lib/persistence/sidecar.js'))
   const current = await import(newFile('lib/persistence/sidecar.js'))
   const oldEvents = await import(oldFile('lib/domain/policy/events.js'))

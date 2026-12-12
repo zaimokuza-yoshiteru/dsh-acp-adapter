@@ -1,6 +1,11 @@
-import { waitForTeamReady, openMemberSettings, closeMemberSettings, memberSettingsDialog } from './native-team-ui.ts'
+import {
+  waitForTeamReady,
+  openMemberSettings,
+  closeMemberSettings,
+  memberSettingsPane,
+  openNativeMemberAside,
+} from './native-team-ui.ts'
 import { treeMember, treeMembers } from './subagent-tree.ts'
-import type { Locator } from 'playwright'
 import type { AcpRemoteService } from '../../src/remote/service.js'
 import { required } from './required.ts'
 import type { TestBrowser } from './browser.ts'
@@ -22,7 +27,7 @@ import {
 } from './team-fixture-approval.ts'
 
 it(
-  'shows per-profile mode menus with dormant mode persistence and approval protection and preserves Lead approval layout',
+  'keeps dormant mode recovery in the member session and interrupts only running members from the lead menu',
   async () => {
     const host = await launchAdapterWorld({ teams: true })
     let browser!: TestBrowser
@@ -90,7 +95,8 @@ it(
       await page.goto(host.authenticatedUrl)
       await connectFreshWorkspace(page, host.workspaceCwd)
       const send = async (text: string) => {
-        const input = page.locator('[data-composer-input]').first()
+        const leadComposer = page.locator('[data-composer-card]:visible:not([data-sidebar-chat] *)').first()
+        const input = leadComposer.locator('[data-composer-input]')
         // Clear through the native editor first, then commit Unicode text as an
         // input event. keyboard.type() mixes insertText for CJK with key events
         // for ASCII and can outrun Lexical's select-all selection update.
@@ -98,7 +104,7 @@ it(
         await input.press('End')
         await page.keyboard.insertText(text)
         await expect.poll(() => input.innerText()).toBe(text)
-        await page.getByRole('button', { name: 'Send message', exact: true }).click()
+        await leadComposer.getByRole('button', { name: 'Send message', exact: true }).click()
       }
       setupAnswers = installTeamFixtureApprovals(host, {
         initialPrompt: 'E2E_TEAM_START',
@@ -109,34 +115,12 @@ it(
       const lead = required(host.ctx.agents.list().find((a) => treeMember(host.ctx, a)?.role === 'lead'))
       const childId = required((await treeMembers(host.ctx, lead)).find((m) => m.role === 'teammate')).id
       const url = page.url()
-      const panel = memberSettingsDialog(page)
-      const modeMenu = page.getByRole('menu')
-      const evidence = join(root, '.local/shared-session-menu')
-      mkdirSync(evidence, { recursive: true })
-      const enterMode = async () => {
-        await modeMenu.getByRole('menuitem', { name: /^(?:Session Mode|Mode|模式)(?:\s|$)/ }).click()
-      }
-      // Capture the pre-session/new window before waiting for the child approval
-      // gate, which can outlast the mock's deliberate startup delay.
+      const panel = memberSettingsPane(page)
       await openMemberSettings(page)
-      const row = panel.locator('[data-acp-managed-member="calculator"]')
-      const managementPanel = memberSettingsDialog(page)
-      await row.waitFor()
-      // The frame itself, as well as its contents, must remain inside the adapter's CSS scope.
-      expect(
-        await managementPanel.evaluate((card) =>
-          card.parentElement?.closest('[data-plugin]')?.getAttribute('data-plugin'),
-        ),
-      ).toBe('@zaimokuza/dsh-acp-adapter')
-      await panel.getByRole('heading', { name: 'ACP member settings', exact: true }).click()
-      await expect.poll(() => managementPanel.count()).toBe(1)
+      await panel.getByRole('combobox', { name: /When human input is needed/ }).waitFor()
+      expect(await panel.locator('[data-acp-managed-member],[data-acp-mode-group]').count()).toBe(0)
+      expect(await page.getByRole('heading', { name: 'ACP member settings', exact: true }).count()).toBe(0)
       await closeMemberSettings(page)
-      await expect.poll(() => managementPanel.count()).toBe(0)
-      await openMemberSettings(page)
-      await managementPanel.waitFor()
-      expect(await row.getByRole('button', { name: 'Choose a model for calculator', exact: true }).isDisabled()).toBe(
-        true,
-      )
       await vi.waitFor(
         () =>
           expect(
@@ -149,53 +133,6 @@ it(
       setupAnswers.finish()
       setupAnswers = undefined
       writeFileSync(policyGate, 'ready')
-      // The catalog must load automatically once the child's binding is ready.
-      await row.getByText('Mock Model A', { exact: true }).waitFor()
-      expect(await row.innerText()).not.toContain('not authorized')
-      expect(await row.getByText('Mock Model A', { exact: true }).count()).toBe(1)
-      expect(await row.getByRole('textbox').count()).toBe(0)
-      expect(await row.getByRole('button', { name: 'Interrupt turn', exact: true }).count()).toBe(0)
-      await row.getByRole('button', { name: /^(?:Session|会话) ·/ }).click()
-      await enterMode()
-      await modeMenu.getByRole('menuitem', { name: /^Plan(?:\s|$)/i }).waitFor()
-      await expect.poll(() => modeMenu.evaluate((element) => element.contains(document.activeElement))).toBe(true)
-      for (const item of await modeMenu
-        .getByRole('menuitem')
-        .filter({ hasNotText: /Back to session settings|返回会话设置/ })
-        .all())
-        expect(await item.isDisabled()).toBe(true)
-      expect(await modeMenu.innerText()).not.toMatch(/Model:|Reasoning:/)
-      await modeMenu.screenshot({ path: join(evidence, 'member-readonly.png') })
-      await page.keyboard.press('Escape')
-      await page.evaluate(
-        () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
-      )
-      await expect.poll(() => page.getByRole('menu').count()).toBe(0)
-      expect(await memberSettingsDialog(page).count()).toBe(1)
-      expect(
-        await row.getByRole('button', { name: /^(?:Session|会话) ·/ }).evaluate((el) => el === document.activeElement),
-      ).toBe(true)
-      const group = panel.locator('[data-acp-mode-group="devin"]')
-      expect(await panel.locator('[data-acp-mode-group]').count()).toBe(1)
-      await group.getByRole('button', { name: 'Change modes together', exact: true }).click()
-      await enterMode()
-      await modeMenu.getByRole('menuitem', { name: /^Plan(?:\s|$)/i }).waitFor()
-      await expect.poll(() => modeMenu.evaluate((element) => element.contains(document.activeElement))).toBe(true)
-      for (const item of await modeMenu
-        .getByRole('menuitem')
-        .filter({ hasNotText: /Back to session settings|返回会话设置/ })
-        .all())
-        expect(await item.isDisabled()).toBe(true)
-      await page.keyboard.press('Escape')
-      await page.evaluate(
-        () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
-      )
-      expect(
-        await group
-          .getByRole('button', { name: 'Change modes together', exact: true })
-          .evaluate((el) => el === document.activeElement),
-      ).toBe(true)
-      await closeMemberSettings(page)
       await expect(
         (host.ctx.get('dshAcp') as AcpRemoteService).setTeamMemberMode(lead.id, childId, 'plan'),
       ).rejects.toThrow()
@@ -226,106 +163,28 @@ it(
       rmSync(policyGate, { force: true })
       expect(page.url()).toBe(url)
       await page.reload()
-      await openMemberSettings(page)
-      await row.getByText('Mock Model A', { exact: true }).waitFor()
-      const beforeModeNotice = await row.boundingBox()
-      expect(required(await row.locator('[data-member-mode-notice]').boundingBox()).height).toBeGreaterThanOrEqual(18)
-      await row.getByRole('button', { name: /^(?:Session|会话) ·/ }).click()
-      await enterMode()
-      await modeMenu.getByRole('menuitem', { name: /^plan(?:\s|$)/i }).waitFor()
-      await modeMenu.getByRole('menuitem', { name: /^plan(?:\s|$)/i }).click()
-      await row
-        .locator('[data-member-pending-mode]')
-        .getByText(/current: Code|当前：Code/)
-        .waitFor()
-      expect(await row.boundingBox()).toMatchObject({
-        x: beforeModeNotice!.x,
-        width: beforeModeNotice!.width,
-      })
-      expect(await row.locator('[data-member-mode-notice]').evaluate((el) => el.scrollHeight <= el.clientHeight)).toBe(
-        true,
-      )
-      const original = await (host.ctx.get('dshAcp') as AcpRemoteService).agentSessionSnapshot(childId)
-      expect(original.pendingModeId).toBe('plan')
-      expect(await modeMenu.count()).toBe(0)
-      expect(await memberSettingsDialog(page).count()).toBe(1)
-      await row.getByRole('button', { name: /^(?:Session|会话) · Plan$/ }).click()
-      await modeMenu.screenshot({ path: join(evidence, 'member-settings.png') })
-      await enterMode()
-      await modeMenu.screenshot({ path: join(evidence, 'member-options.png') })
-      const menuBox = required(await modeMenu.boundingBox())
-      expect(menuBox.x).toBeGreaterThanOrEqual(12)
-      expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(await page.evaluate(() => innerWidth - 12))
-      expect(
-        await modeMenu
-          .getByRole('menuitem', { name: /^Plan(?:\s|$)/ })
-          .locator('svg')
-          .count(),
-      ).toBe(1)
-      expect(
-        await modeMenu
-          .getByRole('menuitem', { name: /^Code(?:\s|$)/ })
-          .locator('svg')
-          .count(),
-      ).toBe(0)
-      await page.keyboard.press('Escape')
-      const styleOf = (button: Locator) =>
-        button.evaluate((el) => {
-          const css = getComputedStyle(el)
-          return {
-            font: css.fontFamily,
-            size: css.fontSize,
-            border: css.borderWidth,
-            radius: css.borderRadius,
-            height: css.height,
-          }
-        })
-      expect(await styleOf(row.getByRole('button', { name: 'Choose a model for calculator', exact: true }))).toEqual(
-        await styleOf(row.getByRole('button', { name: /^(?:Session|会话) ·/ })),
-      )
-      const typography = (locator: Locator) =>
-        locator.evaluate((el) => {
-          const css = getComputedStyle(el)
-          return [css.fontFamily, css.fontSize, css.fontWeight, css.lineHeight]
-        })
-      expect(await typography(row.getByRole('button', { name: /^(?:Session|会话) ·/ }))).toEqual(
-        await typography(row.getByText('Mode', { exact: true })),
-      )
-      expect(await panel.getByRole('button', { name: 'Interrupt all running members', exact: true }).isDisabled()).toBe(
-        true,
-      )
-      mkdirSync(join(root, '.local/team-management'), { recursive: true })
-      await page.screenshot({ path: join(root, '.local/team-management/mode-pending.en.png') })
-      expect(await selectMemberMode('smart')).toMatchObject({
-        sessionId: childId,
-        freshness: 'stale',
-        editable: false,
-        currentModeId: 'accept-edits',
-        pendingModeId: 'smart',
-      })
-      await group.getByRole('button', { name: 'Change modes together', exact: true }).click()
-      await enterMode()
+
+      // A legacy pending mode can still be replaced through the member's own menu.
+      await expect(selectMemberMode('plan')).resolves.toMatchObject({ pendingModeId: 'plan' })
+      await openNativeMemberAside(page, 'calculator')
+      const sidebar = page.locator('[data-sidebar-chat]')
+      const control = sidebar.locator('[data-acp-agent-menu-trigger]')
+      await expect.poll(() => control.textContent()).toMatch(/Plan/i)
+      await control.click()
+      const modeMenu = page.getByRole('menu')
+      // With one primary mode group, the menu lists the choices directly.
+      await modeMenu.getByText('Session Mode', { exact: true }).waitFor()
       await modeMenu.getByRole('menuitem', { name: /^ask(?:\s|$)/i }).click()
-      await row
-        .locator('[data-member-pending-mode]')
-        .getByText(/current: Code|当前：Code/)
-        .waitFor()
-      await row.getByRole('button', { name: /^(?:Session|会话) · Ask$/ }).waitFor()
-      expect(await row.boundingBox()).toMatchObject({
-        x: beforeModeNotice!.x,
-        width: beforeModeNotice!.width,
-      })
-      expect(await row.locator('[data-member-mode-notice]').evaluate((el) => el.scrollHeight <= el.clientHeight)).toBe(
-        true,
-      )
+      await expect
+        .poll(
+          async () => (await (host.ctx.get('dshAcp') as AcpRemoteService).agentSessionSnapshot(childId)).pendingModeId,
+        )
+        .toBe('ask')
       await page.reload()
-      await openMemberSettings(page)
-      await row
-        .locator('[data-member-pending-mode]')
-        .getByText(/current: Code|当前：Code/)
-        .waitFor()
-      await row.getByRole('button', { name: /^(?:Session|会话) · Ask$/ }).waitFor()
-      await closeMemberSettings(page)
+      await page.locator('[data-composer-input]').first().waitFor()
+      expect((await (host.ctx.get('dshAcp') as AcpRemoteService).agentSessionSnapshot(childId)).pendingModeId).toBe(
+        'ask',
+      )
       setupAnswers = installTeamFixtureApprovals(host, {
         root: lead,
         entries: [
@@ -383,20 +242,14 @@ it(
       await lead.whenIdle()
       setupAnswers.finish()
       setupAnswers = undefined
+
+      expect(
+        (await (host.ctx.get('dshAcp') as AcpRemoteService).agentSessionSnapshot(childId)).pendingModeId,
+      ).toBeNull()
       await openMemberSettings(page)
-      await row.getByRole('button', { name: /^(?:Session|会话) · Ask$/ }).waitFor()
-      expect(await row.locator('[data-member-pending-mode]').count()).toBe(0)
-      if (!retain) await page.setViewportSize({ width: 680, height: 900 })
-      expect(await memberSettingsDialog(page).evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
-      // No child menu owns this key. The catalog behind the Modal must yield
-      // to the foreground dialog instead of consuming its first Escape.
-      expect(await page.getByRole('menu').count()).toBe(0)
-      const nativeVisibility = await page.locator('[data-session-panel-toggle]').first().getAttribute('aria-expanded')
-      await page.keyboard.press('Escape')
-      await expect.poll(() => memberSettingsDialog(page).count()).toBe(0)
-      expect(await page.locator('[data-session-panel-toggle]').first().getAttribute('aria-expanded')).toBe(
-        nativeVisibility,
-      )
+      await panel.getByRole('button', { name: 'Open calculator in sidebar', exact: true }).waitFor()
+      expect(await panel.getByRole('button', { name: 'Interrupt all running members' }).count()).toBe(0)
+      await closeMemberSettings(page)
       if (!retain) await page.setViewportSize({ width: 1440, height: 719 })
       await page.getByRole('button', { name: 'New session', exact: true }).last().click()
       // Navigation replaces the old composer asynchronously. Do not type into
@@ -475,19 +328,18 @@ it(
       }
       await openMemberSettings(page)
       await host.ctx.settings.replace('locale', { preference: 'zh' })
-      await panel.getByRole('heading', { name: 'ACP 成员设置', exact: true }).waitFor()
+      await panel.getByRole('combobox', { name: '需要人工时', exact: true }).waitFor()
       const approvals = page.locator('[data-acp-team-approvals]')
       await approvals.getByText('2 项待审批', { exact: true }).waitFor()
       await expect.poll(() => approvals.locator('[data-team-pending-member]').count()).toBe(2)
       expect(
         await page.locator('[data-slot="conversation.session.header.utilities"] [data-acp-team-management]').count(),
       ).toBe(0)
-      const popupBox = required(await memberSettingsDialog(page).boundingBox())
+      const popupBox = required(await memberSettingsPane(page).boundingBox())
       expect(popupBox.x).toBeGreaterThanOrEqual(0)
       expect(popupBox.x + popupBox.width).toBeLessThanOrEqual(await page.evaluate(() => innerWidth))
-      // Member cards contain only mode controls, with one batch entry for this ACP profile.
-      expect(await panel.getByRole('textbox').count()).toBe(0)
-      expect(await panel.getByRole('button', { name: '批量调整模式', exact: true }).count()).toBe(1)
+      expect(await panel.locator('[data-acp-managed-member],[data-acp-mode-group]').count()).toBe(0)
+      await panel.getByRole('combobox', { name: '在侧边栏打开成员会话', exact: true }).waitFor()
       await closeMemberSettings(page)
       const allowAll = required(await approvals.getByRole('button', { name: '全部允许', exact: true }).boundingBox())
       const collapse = required(await approvals.getByRole('button', { name: '收起', exact: true }).boundingBox())
@@ -506,18 +358,10 @@ it(
       expect(font).toMatchObject({ size: '15px', line: '24px' })
       expect(font.family).toBe(font.parentFamily)
       await openMemberSettings(page)
-      await expect.poll(() => panel.getByRole('button', { name: /^(?:Session|会话) ·/ }).count()).toBe(2)
       expect(errors).toEqual([])
       if (!retain) {
         const interrupt = panel.getByRole('button', { name: '中断所有运行中的成员', exact: true })
-        expect(await interrupt.count()).toBe(1)
-        expect(
-          await panel.locator('[data-acp-mode-group]').getByRole('button', { name: '中断所有运行中的成员' }).count(),
-        ).toBe(0)
-        const batchBox = required(await group.getByRole('button', { name: '批量调整模式', exact: true }).boundingBox())
-        expect(batchBox.height).toBe(24)
-        const firstCardBox = required(await panel.locator('[data-acp-managed-member]').first().boundingBox())
-        expect(firstCardBox.y - (batchBox.y + batchBox.height)).toBeGreaterThanOrEqual(12)
+        await interrupt.waitFor()
         const dshAcp = host.ctx.get('dshAcp') as AcpRemoteService
         const initialReadFailure = vi
           .spyOn(dshAcp, 'teamMembers')
@@ -525,12 +369,12 @@ it(
         const interruptSpy = vi.spyOn(host.ctx.subagents, 'interruptByUser')
         const failedLookupCount = initialReadFailure.mock.calls.length
         await interrupt.click()
-        const teamPanel = memberSettingsDialog(page)
+        const teamPanel = memberSettingsPane(page)
         await teamPanel.getByText('无法读取成员状态，未发送中断，请重试。', { exact: true }).waitFor()
         await expect.poll(() => initialReadFailure.mock.calls.length).toBe(failedLookupCount + 1)
         expect(initialReadFailure.mock.calls).toHaveLength(failedLookupCount + 1)
         expect(interruptSpy).not.toHaveBeenCalled()
-        expect(await teamPanel.locator('[data-acp-managed-member]').count()).toBe(2)
+        expect(await interrupt.isEnabled()).toBe(true)
         initialReadFailure.mockRestore()
 
         const readMembers = dshAcp.teamMembers.bind(dshAcp)
@@ -551,21 +395,20 @@ it(
         })
         await interrupt.click()
         await teamPanel.getByRole('status').filter({ hasText: '已向 2 位成员发送中断请求。' }).waitFor()
-        await teamPanel.getByRole('alert').filter({ hasText: '无法读取成员状态，请刷新重试。' }).waitFor()
+        await teamPanel.getByRole('button', { name: '无法读取成员状态，点击重试。' }).waitFor()
         await expect.poll(() => membershipReads > 1).toBe(true)
         expect(await teamPanel.getByRole('status').filter({ hasText: '已向 2 位成员发送中断请求。' }).count()).toBe(1)
-        expect(await teamPanel.getByRole('alert').filter({ hasText: '无法读取成员状态，请刷新重试。' }).count()).toBe(1)
+        expect(await teamPanel.getByRole('button', { name: '无法读取成员状态，点击重试。' }).count()).toBe(1)
         const demoMembers = (await treeMembers(host.ctx, demoLead)).filter((m) => m.role === 'teammate')
         expect(interruptSpy.mock.calls.map((args) => args[0]).sort()).toEqual(demoMembers.map((m) => m.id).sort())
         expect(interruptSpy.mock.calls.every((args) => args.length === 1)).toBe(true)
         interruptSpy.mockRestore()
         allowMetadataRefresh = true
-        await teamPanel.getByRole('button', { name: '刷新', exact: true }).click()
-        await teamPanel.getByText('正在读取 ACP 成员设置…', { exact: true }).waitFor()
+        await teamPanel.getByRole('button', { name: '无法读取成员状态，点击重试。', exact: true }).click()
         await expect.poll(() => explicitRefreshReads > 0).toBe(true)
         expect(membershipReads).toBeGreaterThan(2)
         finishMetadataRefresh()
-        await teamPanel.getByText('正在读取 ACP 成员设置…', { exact: true }).waitFor({ state: 'detached' })
+        await teamPanel.getByRole('combobox', { name: '在侧边栏打开成员会话', exact: true }).waitFor()
         await expect.poll(() => teamPanel.getByRole('alert').count()).toBe(0)
         refreshReadFailure.mockRestore()
         await expect.poll(() => approvals.locator('[data-team-pending-member]').count()).toBe(0)
@@ -588,24 +431,14 @@ it(
           { freshness: 'stale', modeWritable: true },
           { freshness: 'stale', modeWritable: true },
         ])
-        await expect.poll(() => interrupt.isDisabled()).toBe(true)
+        await expect.poll(() => interrupt.count()).toBe(0)
         expect(demoLead.status).toBe('running')
-        await panel.getByRole('button', { name: '批量调整模式', exact: true }).click()
-        await enterMode()
-        await modeMenu.getByRole('menuitem', { name: /^plan(?:\s|$)/i }).click()
-        // The batch performs separate membership, snapshot and write RPCs for each dormant member.
-        await group
-          .getByRole('status')
-          .filter({ hasText: /^已保存 2 位成员的模式。$/ })
-          .waitFor({ timeout: 15_000 })
-        await expect.poll(() => panel.locator('[data-member-pending-mode]').count()).toBe(2)
-        expect(await panel.locator('[data-member-pending-mode]').allTextContents()).toEqual([
-          '下次请求生效；当前：Code',
-          '下次请求生效；当前：Code',
-        ])
-        expect(await group.getByText('查看各成员结果', { exact: true }).count()).toBe(0)
-        await expect.poll(() => panel.getByRole('button', { name: /^(?:Session|会话) · Plan$/ }).count()).toBe(2)
-        await page.screenshot({ path: join(root, '.local/team-management/mode-pending.zh.png') })
+        const analyst = required(demoMembers.find((member) => member.name === 'analyst'))
+        await dshAcp.setTeamMemberMode(demoLead.id, analyst.id, 'plan')
+        expect((await dshAcp.agentSessionSnapshot(analyst.id)).pendingModeId).toBe('plan')
+        // The other member is not included in a single-session change.
+        const reviewer = required(demoMembers.find((member) => member.name === 'reviewer'))
+        expect((await dshAcp.agentSessionSnapshot(reviewer.id)).pendingModeId).toBeNull()
         // With native Teams still installed, a fresh native-model session owns neither ACP control.
         class NativeFixture extends LlmAdapter {
           providerInfo(id: string) {
@@ -720,21 +553,8 @@ it(
               (await (host.ctx.get('dshAcp') as AcpRemoteService).agentSessionSnapshot(demoChild.id)).freshness,
           )
           .toBe('stale')
+        await (host.ctx.get('dshAcp') as AcpRemoteService).setTeamMemberMode(demoLead.id, demoChild.id, 'smart')
         await openMemberSettings(page)
-        await panel
-          .locator('[data-acp-managed-member="analyst"]')
-          .getByRole('button', { name: /^(?:Session|会话) ·/ })
-          .click()
-        await enterMode()
-        await modeMenu.getByRole('menuitem', { name: /^smart(?:\s|$)/i }).click()
-        await panel
-          .locator('[data-member-pending-mode]')
-          .getByText(/current: Code|当前：Code/)
-          .waitFor()
-        await panel.getByRole('button', { name: /^(?:Session|会话) · Smart$/ }).waitFor()
-        const modeButtons = await panel.getByRole('button', { name: /^(?:Session|会话) ·/ }).all()
-        const boxes = await Promise.all(modeButtons.map((button) => button.boundingBox()))
-        expect(Math.abs(required(boxes[0]).y - required(boxes[1]).y)).toBeLessThan(2)
         mkdirSync(join(root, '.local/team-management'), { recursive: true })
         writeFileSync(
           join(root, '.local/team-management/instance.json'),
@@ -744,14 +564,6 @@ it(
             2,
           ),
         )
-        await panel.getByRole('button', { name: /^(?:Session|会话) · Smart$/ }).click()
-        await enterMode()
-        expect(
-          await modeMenu
-            .getByRole('menuitem', { name: /^Smart(?:\s|$)/ })
-            .locator('svg')
-            .count(),
-        ).toBe(1)
         await page.screenshot({ path: join(root, '.local/team-management/preview.png') })
         console.log('TEAM_MANAGEMENT_READY', page.url())
         await new Promise((resolve) => process.once('SIGTERM', resolve))

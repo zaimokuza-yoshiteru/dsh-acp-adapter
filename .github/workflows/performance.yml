@@ -1,0 +1,55 @@
+name: Windows DSH Web 100-turn comparison
+
+on:
+  push:
+    branches: [codex/alpha030-review-1212]
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    name: Native and scripted ACP · 100 turns each
+    if: github.repository == 'zaimokuza-yoshiteru/dsh-acp-adapter' && github.actor == 'zaimokuza-yoshiteru'
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: deepseek-ai/deepseek-harness
+          ref: refs/tags/dsh-v0.3.0-alpha.1
+          path: h
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Verify both revisions and run as a fresh ordinary user
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ((git rev-parse HEAD) -cne $env:GITHUB_SHA) { throw 'Unexpected adapter revision' }
+          if ((git -C h rev-parse HEAD) -cne '741a7ae1a55f760398cf93ae3fd9dbd97cb07e90') { throw 'Unexpected DSH revision' }
+          if ((git -C h describe --tags --exact-match HEAD) -cne 'dsh-v0.3.0-alpha.1') { throw 'Missing DSH tag' }
+          Copy-Item -LiteralPath .ci-measure/measure.ps1 -Destination scripts/windows-user-ci.ps1 -Force
+          ./scripts/run-windows-user-ci.ps1
+      - name: Collect synthetic screenshots and measurements only
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-web-100-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 3
+          if-no-files-found: warn
+          path: |
+            results/metadata.json
+            results/comparison-100.json
+            results/failure-100.json
+            results/*-render-counts.json
+            results/native-control-*.png
+            results/acp-devin-*.png
+            results/failure-100.png

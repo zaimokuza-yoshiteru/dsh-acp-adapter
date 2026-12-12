@@ -1,13 +1,69 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
-import { SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
-import { pluginRecordOf } from '@deepseek-ai/dsh-session-store'
+import {
+  checkSessionLog,
+  SessionId,
+  SessionLogOffset,
+  type CheckSessionLogResult,
+  type Session,
+  type SessionSeq,
+} from '@deepseek-ai/dsh-session'
+import { ArraySessionData, ReadonlyArraySessionData } from '@deepseek-ai/dsh-session-data'
+import { pluginRecordOf, Session as StoredSession } from '@deepseek-ai/dsh-session-store'
 import { SessionAlreadyOwnedError, SessionPersistenceNotFoundError } from '@deepseek-ai/dsh-session-persistence'
 import type {} from '@deepseek-ai/dsh-session-projection-cache'
+import { currentProjections } from './current-projections.ts'
 import { handoffWorkspaces } from '../handoff/destination.ts'
 import { firstTurnOptionsRecord } from '../../domain/session/first-turn-options.ts'
 import { unsentModelSwitchRecord } from '../../domain/session/unsent-model-switch.ts'
 import type { AcpSidecar } from '../../persistence/sidecar.ts'
+
+/**
+ * Cache.write needs a Session. Its readonlyView and every state must end at the
+ * physical log, even for an interrupted turn. Replay the surface in a separate
+ * memory array so Session.fromData's resume marker cannot enter that log or view.
+ * Neither array owns a persistence handle or enters the Session Store.
+ */
+class HistoricalSession extends ReadonlyArraySessionData implements Session {
+  readonly id = this.header.id
+  readonly firstLiveSeq = this.seq
+  readonly firstLifecycleSeq = this.seq
+  readonly currentBatchPublication = undefined
+  readonly surface: Session['surface']
+  readonly requestHeader: Session['requestHeader']
+  readonly requestContext: Session['requestContext']
+  readonly toolHistory: Session['toolHistory']
+  readonly deriveMessages: Session['deriveMessages']
+  readonly deriveEventMessage: Session['deriveEventMessage']
+
+  constructor(ctx: Context, log: CheckSessionLogResult) {
+    super(log, ctx.sessionData)
+    const replay = StoredSession.fromData(new ArraySessionData({ ...log, events: [...log.events] }, ctx.sessionData), {
+      mode: 'restore',
+      projections: ctx.sessions.messageProjections,
+    })
+    this.surface = replay.surface
+    this.requestHeader = replay.requestHeader.bind(replay)
+    this.requestContext = replay.requestContext.bind(replay)
+    this.toolHistory = replay.toolHistory.bind(replay)
+    this.deriveMessages = replay.deriveMessages.bind(replay)
+    this.deriveEventMessage = replay.deriveEventMessage.bind(replay)
+  }
+
+  ownEvents() {
+    return this.events.slice(this.inheritedEventCount)
+  }
+
+  isOwnSeq(seq: SessionSeq) {
+    return seq >= this.inheritedEventCount && seq < this.seq
+  }
+
+  override append(): never {
+    throw new Error('A historical ACP session is read-only.')
+  }
+}
+
+const listKeys = ['sessionListMetadata'] as const
 
 /** Older option and retry checkpoints could leave a completed ACP conversation listed as blank. */
 export async function repairHiddenAcpSessions(
@@ -17,6 +73,7 @@ export async function repairHiddenAcpSessions(
 ): Promise<void> {
   const storage = ctx.sessionPersistence
   const cache = ctx.sessionProjectionCache
+  const projections = ctx.sessionProjections
   const workspaces = handoffWorkspaces(ctx)
   if (!workspaces) return
   const repaired = new Set<SessionId>()
@@ -28,83 +85,78 @@ export async function repairHiddenAcpSessions(
   for (const { dshSessionId } of bindings) {
     if (signal.aborted) return
     const id = SessionId(dshSessionId)
-    if (ctx.sessions.get(id) || workspaces.archivedSessionIds.includes(id)) continue
+    const unavailable = () => ctx.sessions.get(id) || workspaces.archivedSessionIds.includes(id)
+    if (unavailable()) continue
     try {
       const record = await storage.stat(id, { signal })
       if (record?.formatStatus !== 'current' || record.location?.kind !== 'jsonl') continue
-      const metadata = () => cache.cachedSnapshot(record.header, ['sessionListMetadata'])
+      const metadata = () => projections.getProjectionsFromCache(record.header, listKeys)
       const previous = metadata()
-      if (previous?.values.sessionListMetadata?.blank !== true) continue
+      const row = previous?.meta.sessionListMetadata
+      if (!row?.registered || row.error || previous?.values.sessionListMetadata?.blank !== true) continue
       const readSignal = AbortSignal.any([signal, AbortSignal.timeout(30_000)])
-      const reader = await storage.open(id, 'read', { signal: readSignal })
-      let physical
-      try {
-        physical = await reader.read(undefined, undefined, { signal: readSignal })
-      } finally {
-        await reader.close()
-      }
-      const own = (event: { seq: number }) => event.seq >= reader.inheritedEventCount
-      const firstTurn = physical.events.find((event) => own(event) && event.type === 'turn/start')
+      const data = await ctx.sessionData.open(id, { mode: 'read', signal: readSignal })
+      // A read open can synthesize turn closers. Ignore those and refold without
+      // the stale checkpoint that the persisted provider may have seeded.
+      const end = data.persistedEventCount
+      if (end === undefined || end > data.seq || readSignal.aborted) continue
+      const events = await data.readEvents(SessionLogOffset(0), end)
+      const own = (event: { seq: number }) => event.seq >= data.inheritedEventCount
+      const firstTurn = events.find((event) => own(event) && event.type === 'turn/start')
       if (
         !firstTurn ||
-        previous.asOfSeq >= firstTurn.seq ||
-        !physical.events.some(
+        row.seq >= firstTurn.seq ||
+        !events.some(
           (event) =>
             own(event) &&
             event.type === 'user/message' &&
             event.data.source.kind === 'user' &&
             event.data.content.some((part) => part.type !== 'text' || part.text.trim().length > 0),
         ) ||
-        !physical.events.some((event) => {
+        !events.some((event) => {
           const record = own(event) && pluginRecordOf(event)
           return record && (record.type === firstTurnOptionsRecord || record.type === unsentModelSwitchRecord)
         })
       )
         continue
-      if (readSignal.aborted || ctx.sessions.get(id)) continue
-      // Recompute the physical cut independently. A prepared Session would append a synthetic end-seed.
-      const rebuilt = ctx.sessionProjections.restore(
-        {},
-        physical.events,
-        SessionLogOffset(0),
-        reader.header,
-        reader.inheritedEventCount,
-      ).snapshot
-      if (rebuilt.values.sessionListMetadata?.blank !== false) continue
-      const lease = await storage.open(id, 'write', { signal: readSignal })
-      try {
+      if (readSignal.aborted || unavailable()) continue
+      const log = checkSessionLog(id, data.header, events, data.inheritedEventCount, 'shared-frozen')
+      const session = new HistoricalSession(ctx, log)
+      if (
+        session.seq !== end ||
+        currentProjections(projections, session, listKeys)?.sessionListMetadata?.blank !== false
+      )
+        continue
+
+      // A *persistence* handle only holds exclusive ownership on a current
+      // JSONL. A sessionData write open would persist interrupted-turn closers.
+      // Recheck before claiming ownership (a legacy artifact can migrate on open)
+      // and again inside the lease to catch a concurrent writer.
+      const unchanged = async () => {
         const current = await storage.stat(id, { signal: readSignal })
+        return (
+          current?.formatStatus === 'current' &&
+          current.revision === record.revision &&
+          current.location?.path === record.location?.path &&
+          !readSignal.aborted &&
+          !unavailable()
+        )
+      }
+      if (!(await unchanged())) continue
+      {
+        await using lease = await storage.open(id, 'write', { signal: readSignal })
+        if (lease.inheritedEventCount !== data.inheritedEventCount || !(await unchanged())) continue
+        const beforeWrite = metadata()
         if (
-          current?.revision !== record.revision ||
-          readSignal.aborted ||
-          ctx.sessions.get(id) ||
-          workspaces.archivedSessionIds.includes(id) ||
-          metadata()?.asOfSeq !== previous.asOfSeq ||
-          metadata()?.values.sessionListMetadata?.blank !== true
+          beforeWrite?.meta.sessionListMetadata?.seq !== row.seq ||
+          beforeWrite.values.sessionListMetadata?.blank !== true
         )
           continue
-        const confirmed = () => {
-          const row = metadata()
-          return row?.asOfSeq === rebuilt.asOfSeq && row.values.sessionListMetadata?.blank === false
-        }
-        const settled = Promise.withResolvers<void>()
-        const wake = () => settled.resolve()
-        const off = ctx.on('domain/changed', (change) => {
-          if (change.key === id && confirmed()) wake()
-        })
-        readSignal.addEventListener('abort', wake, { once: true })
-        try {
-          const projected = cache.coldSnapshot(reader.header, reader.inheritedEventCount, physical.events)
-          if (projected.asOfSeq !== rebuilt.asOfSeq || projected.values.sessionListMetadata?.blank !== false) continue
-          if (!confirmed() && !readSignal.aborted) await settled.promise
-          if (confirmed()) repaired.add(id)
-        } finally {
-          off()
-          readSignal.removeEventListener('abort', wake)
-        }
-      } finally {
-        await lease.close()
+        await cache.write(session)
       }
+      const confirmed = metadata()
+      if (confirmed?.meta.sessionListMetadata?.seq === end - 1 && confirmed.values.sessionListMetadata?.blank === false)
+        repaired.add(id)
     } catch (error) {
       if (signal.aborted) return
       if (error instanceof SessionAlreadyOwnedError || error instanceof SessionPersistenceNotFoundError) continue
@@ -116,7 +168,12 @@ export async function repairHiddenAcpSessions(
   for (const summary of listed.items) {
     if (signal.aborted) return
     // The native visibility event upserts the actual list row and checks Session access per recipient.
-    if (summary.blank || !repaired.has(summary.sessionId) || workspaces.archivedSessionIds.includes(summary.sessionId))
+    if (
+      summary.blank ||
+      !repaired.has(summary.sessionId) ||
+      ctx.sessions.get(summary.sessionId) ||
+      workspaces.archivedSessionIds.includes(summary.sessionId)
+    )
       continue
     try {
       ctx.emit('api-session/added', summary)

@@ -155,9 +155,8 @@ it.each(['devin', 'codex'].flatMap((profile) => ['allow', 'reject'].map((decisio
         releaseBootstrap?.()
       }
       const lead = required(host.ctx.agents.list().find((agent) => treeMember(host.ctx, agent)?.role === 'lead'))
-      const memberIds = new Set<string>(
-        (await treeMembers(host.ctx, lead)).filter((member) => member.role === 'teammate').map((member) => member.id),
-      )
+      const teammates = (await treeMembers(host.ctx, lead)).filter((member) => member.role === 'teammate')
+      const memberIds = new Set<string>(teammates.map((member) => member.id))
       expect(memberIds.size).toBe(8)
       if (profile === 'devin') {
         expect(bootstrapRoot).toBe(lead)
@@ -226,7 +225,20 @@ it.each(['devin', 'codex'].flatMap((profile) => ['allow', 'reject'].map((decisio
         'true',
       )
       releaseSecondChildRead()
-      await expect.poll(() => card.locator('[data-team-pending-member]').count(), { timeout: 30000 }).toBe(8)
+      const pending = card.locator('[data-team-pending-member]')
+      const expectPending = (members: typeof teammates) =>
+        expect
+          .poll(() => pending.evaluateAll((rows) => rows.map((row) => row.getAttribute('aria-label')).sort()), {
+            timeout: 30_000,
+          })
+          .toEqual(members.map(({ name, id }) => `${name} (${id})`).sort())
+      await expectPending(teammates)
+      const askedIds = () =>
+        memberAudit('asked')
+          .map((entry) => entry.data.requestId)
+          .sort()
+      const initialRequests = askedIds()
+      expect(new Set(initialRequests).size).toBe(8)
       expect(childReads).toBeGreaterThanOrEqual(2)
       const url = page.url()
       mkdirSync(join(root, '.local/team-approvals'), { recursive: true })
@@ -248,10 +260,20 @@ it.each(['devin', 'codex'].flatMap((profile) => ['allow', 'reject'].map((decisio
         .locator('[data-team-pending-member="worker-8"]')
         .getByRole('button', { name: decision === 'allow' ? 'Allow once' : 'Reject', exact: true })
         .click()
-      await expect.poll(() => card.locator('[data-team-pending-member]').count()).toBe(7)
-      // Pending requests survive transport replacement; stale carriers must not be answered.
+      const answered = required(teammates.find((member) => member.name === 'worker-8'))
+      const unanswered = teammates.filter((member) => member.id !== answered.id)
+      const answer = required(memberAudit('asked').find((entry) => entry.sessionId === answered.id))
+      const expectPendingAfterAnswer = async () => {
+        await expectPending(unanswered)
+        expect(askedIds()).toEqual(initialRequests)
+        expect(memberAudit('decided')).toMatchObject([
+          { sessionId: answered.id, data: { requestId: answer.data.requestId, selectedOptionKind: outcome } },
+        ])
+      }
+      await expectPendingAfterAnswer()
+      // Restoring all seven identities after a new connection may require a fresh catalog read.
       await page.reload()
-      await expect.poll(() => card.locator('[data-team-pending-member]').count()).toBe(7)
+      await expectPendingAfterAnswer()
       await page.setViewportSize({ width: 680, height: 900 })
       expect(await card.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
       await host.ctx.settings.replace('locale', { preference: 'zh' })
@@ -280,7 +302,7 @@ it.each(['devin', 'codex'].flatMap((profile) => ['allow', 'reject'].map((decisio
       await expect.poll(() => memberAudit('asked').length, { timeout: 10_000 }).toBe(9)
       // The batch is bounded to the original request identities.
       expect(memberAudit('decided')).toHaveLength(8)
-      await expect.poll(() => card.locator('[data-team-pending-member]').count(), { timeout: 10_000 }).toBe(1)
+      await expectPending([required(teammates.find((member) => member.name === 'worker-1'))])
       await card.locator('[data-team-approval-reason]').filter({ hasText: 'echo E2E_TEAM_LATE_PERMISSION' }).waitFor()
       expect(memberAudit('decided')).toHaveLength(8)
       await card.getByRole('button', { name: '拒绝', exact: true }).click()

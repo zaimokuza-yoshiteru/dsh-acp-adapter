@@ -83,6 +83,8 @@ export function undeliveredHistoryText(
     if (message.role === 'user') {
       if (current.has(String(message.id))) continue
       const kind = (message.source as { readonly kind?: unknown } | undefined)?.kind
+      // A previous recall has no current caller or fresh access decision.
+      if (kind === 'session-reference') continue
       // Host instructions and context snapshots are re-supplied through their own channels.
       if (kind === 'agent-instructions' || kind === 'runtime-context' || kind === 'skill-catalog') continue
     }

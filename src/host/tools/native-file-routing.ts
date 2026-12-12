@@ -7,6 +7,11 @@ import { nativeFileToolNames, type NativeFileToolName } from '../../contract/del
 import type { StepToolAdmission } from './step-tool-admissions.ts'
 import { currentTool } from './current-tool.ts'
 
+// Grants and local file substitution are decided before a concrete execution host is resolved.
+export function hasDynamicToolHost(tool: ToolDefinition): boolean {
+  return tool.host === 'explicit' || tool.resolveHost !== undefined
+}
+
 /** Supplied by the installed profile after matching the local launcher and workspace. */
 export type ReadNativeFileTools = () => readonly NativeFileToolName[] | undefined
 
@@ -188,9 +193,9 @@ export function nativeFileRoutes(
       const definition = definitions.get(name)
       if (
         !definition ||
-        // A shared environment entry can resolve the target for each call, even after this step was admitted.
+        // A shared execution host entry can resolve the target for each call, even after this step was admitted.
         definition.origin !== undefined ||
-        definition.resolveEnvironment !== undefined ||
+        hasDynamicToolHost(definition) ||
         !admission.toolStep.declares(definition) ||
         currentTool(tools, name, agent) !== definition ||
         currentTool(tools, name) !== definition

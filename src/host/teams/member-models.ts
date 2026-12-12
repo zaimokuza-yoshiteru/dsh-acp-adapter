@@ -1,3 +1,4 @@
+import { currentProjections } from '../composition/current-projections.ts'
 import { selectSessionModel } from '../composition/session-model-selection.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ModelSelection } from '@deepseek-ai/dsh-agent'
@@ -52,7 +53,10 @@ export function createMemberModels(ctx: Context, { sidecar, adapterFor }: Member
     const agent = ctx.get('agents', false)?.get(id as never)
     const session = agent?.session ?? sessions?.get(id as never)
     if (session === undefined) return undefined
-    const projection = ctx.get('sessionProjections')?.snapshot(session, ['modelSelection']).values.modelSelection
+    const projection = currentProjections(ctx.get('sessionProjections', false), session, [
+      'modelSelection',
+    ])?.modelSelection
+    if (!projection) throw new Error('ACP_TEAM_MODELS_UNAVAILABLE')
     return {
       session,
       sessionSeq: session.seq,

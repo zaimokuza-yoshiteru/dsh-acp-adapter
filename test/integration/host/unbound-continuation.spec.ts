@@ -49,7 +49,7 @@ async function harness(
   await ctx.plugin(ToolRuntime)
   await ctx.plugin(NativeExecutor)
   await ctx.plugin(AgentRegistry)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop)
   await ctx.plugin(AcpSessionFacts)
   installAcpBackendGuard(ctx, { sidecar, ownsProvider: (provider) => provider === 'acp-unbound' })
   const sessionId = SessionId('unbound-continuation')

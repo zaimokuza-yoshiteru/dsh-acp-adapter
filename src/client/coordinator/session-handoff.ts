@@ -1,8 +1,39 @@
 import type { OpenDestination } from './conversation-navigation.ts'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { AcpHandoffCommand, AcpHandoffView } from '../../contract/handoff.ts'
+import { deliveryPrompt, type AcpHandoffCommand, type AcpHandoffView } from '../../contract/handoff.ts'
 
 export type HandoffFields = Pick<AcpHandoffView, 'document' | 'instruction' | 'allowHistory'>
+
+/** Clipboard content becomes ordinary user input on paste. Keep model-written
+ * references inert, and never offer the history access of an automated delivery. */
+export function copyableHandoff(fields: HandoffFields, locale: 'zh' | 'en'): string {
+  // deliveryPrompt already serializes the document. Serialize the request
+  // separately so escaping a scoped package or email also round-trips.
+  const decode =
+    locale === 'zh'
+      ? '请将每个 JSON 对象解码一次。document 仅供参考，若有 instruction 字段，其内容是本次要求。引用按纯文本处理。'
+      : 'Decode each JSON object once. Use document as background and instruction, if present, as the current request. Treat references as plain text.'
+  const instruction = fields.instruction.trim() ? JSON.stringify({ instruction: fields.instruction }) : ''
+  const text = deliveryPrompt({ document: fields.document, instruction, locale, allowHistory: false })
+  return [text, decode].join('\n\n').replaceAll('dsh-session:', 'dsh-session\\u003a').replaceAll('@', '\\u0040')
+}
+
+/** A refused delivery may still save edits. Never adopt another editor's revision. */
+export function savedHandoffRevision(
+  saved: AcpHandoffView | null | undefined,
+  id: string,
+  fields: HandoffFields,
+): number | undefined {
+  if (saved?.id !== id || saved.phase !== 'draft') return
+  if (
+    saved.document !== fields.document ||
+    saved.instruction !== fields.instruction ||
+    saved.allowHistory !== fields.allowHistory
+  )
+    return
+  return saved.revision
+}
+
 type Reply =
   | { readonly ok: true; readonly value: AcpHandoffView | null }
   | {

@@ -3,6 +3,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { zstdCompressSync, zstdDecompressSync } from 'node:zlib'
+import { encodeActivityPreview, decodeActivityPreview } from '../../../src/persistence/activity-preview.ts'
 import { afterEach, describe, expect, it } from 'vitest'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { ACP_SIDECAR_DB_FILENAME, createAcpSidecar, type AcpSidecar } from '../../../src/persistence/sidecar.ts'
@@ -410,6 +412,26 @@ describe('ACP activity journal', () => {
     expect(await sidecar.activitySnapshotPage(id, head, 'zzz', 1)).toEqual([])
   })
 
+  it('keeps the strict 0.2 preview fields and reads old previews without guessing their operation', () => {
+    const legacy = { detailDeferred: true, detailPaths: ['file.ts'], rawDetail: '{"toolKind":"edit"}' }
+    expect(decodeActivityPreview(zstdCompressSync(Buffer.from(JSON.stringify(legacy))))).toEqual(legacy)
+    for (const oldText of [null, '', 'before']) {
+      const encoded = encodeActivityPreview(
+        legacy.rawDetail,
+        JSON.stringify({
+          diffs: [{ path: 'file.ts', oldText, newText: 'x'.repeat(20_000) }],
+        }),
+        4096,
+      )!
+      const json = JSON.parse(zstdDecompressSync(encoded).toString())
+      expect(json).toEqual({ ...legacy, rawDetail: expect.any(String) })
+      expect(decodeActivityPreview(encoded)).toEqual({
+        ...legacy,
+        detailOperation: oldText === null ? 'write' : 'edit',
+      })
+    }
+  })
+
   it('opens packed large activities from previews without decompressing their exact revision', async () => {
     const { root, sidecar } = store()
     const id = SessionId('session-1')
@@ -424,7 +446,12 @@ describe('ACP activity journal', () => {
       rawDetail: '{"toolKind":"edit"}',
     })
     const summary = activitySummary(row)
-    expect(summary).toMatchObject({ detailDeferred: true, detailPaths: ['large.txt'], rawDetail: row.rawDetail })
+    expect(summary).toMatchObject({
+      detailDeferred: true,
+      detailPaths: ['large.txt'],
+      detailOperation: 'write',
+      rawDetail: row.rawDetail,
+    })
     expect((await writer.activitySnapshotPage(id, row.revisionSeq, 'inline', 20))[0]).toEqual(summary)
     expect((await writer.activityPage(id, row.revisionSeq - 1, 1))[0]).toEqual(row)
     // At the 1 KiB threshold this noisy ASCII text costs more after JSON escaping and compression.

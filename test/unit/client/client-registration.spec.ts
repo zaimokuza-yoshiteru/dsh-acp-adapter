@@ -141,12 +141,14 @@ describe('client contribution', () => {
       'acp-automatic-handoff-input',
       'acp-effective-route',
       'acp-prompt-anchor',
+      'acp-tool-files',
     ])
     expect(injections).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ name: 'plugins.bundle.config', key: '@zaimokuza/dsh-acp-adapter' }),
         expect.objectContaining({ key: 'acp-activity' }),
         expect.objectContaining({ key: 'acp-inline-activity' }),
+        expect.objectContaining({ name: 'conversation.chat.turnTail', id: 'dsh-acp-tool-files' }),
         expect.objectContaining({ id: 'dsh-acp-agent-control' }),
         expect.objectContaining({ name: 'conversation.input.dock', id: 'dsh-acp-unrouted-history' }),
       ]),

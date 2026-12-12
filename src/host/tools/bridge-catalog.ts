@@ -1,6 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { ToolSchema } from '@deepseek-ai/dsh-llm'
 import { RUN_CODE_NAME, type ToolDefinition } from '@deepseek-ai/dsh-tools'
+import { hasLocalToolHost } from '../handoff/execution-host.ts'
 import { currentTool } from './current-tool.ts'
 import { nativeFileRoutes, type ReadNativeFileTools } from './native-file-routing.ts'
 import type { ReadStepToolAdmission } from './step-tool-admissions.ts'
@@ -35,6 +36,7 @@ export function bridgeDefinitions(
   schemas: readonly ToolSchema[] | undefined,
   readAdmission?: ReadStepToolAdmission,
   readNativeFileTools?: ReadNativeFileTools,
+  readOpenCodeProjectTools?: () => readonly string[],
 ) {
   if (schemas === undefined) return undefined
   const agent = ctx.get('agents', false)?.get(sessionId as never)
@@ -64,7 +66,13 @@ export function bridgeDefinitions(
   const routed = readRoutes()
   const advertised = new Map(definitions)
   for (const name of routed) advertised.delete(name)
-  return { agent, tools, teamContext, definitions: advertised, visible, routed, readRoutes }
+  // SSH retains the local workspace path, including for host-independent tools.
+  // Consult the current selection both for the cache key and on every lease check.
+  const readProjectTools = () => {
+    const selected = readOpenCodeProjectTools?.()
+    return selected?.length && hasLocalToolHost(ctx, agent.session) ? selected : []
+  }
+  return { agent, tools, teamContext, definitions: advertised, visible, routed, readRoutes, readProjectTools }
 }
 
 /** Registry-owned identity keys track scoped tool and visible schema changes. */
@@ -86,13 +94,20 @@ export function createDshToolBridgeKey(readAdmission?: ReadStepToolAdmission) {
     readNativeFileTools?: ReadNativeFileTools,
     readOpenCodeProjectTools?: () => readonly string[],
   ): unknown => {
-    const bridge = bridgeDefinitions(ctx, sessionId, schemas, readAdmission, readNativeFileTools)
+    const bridge = bridgeDefinitions(
+      ctx,
+      sessionId,
+      schemas,
+      readAdmission,
+      readNativeFileTools,
+      readOpenCodeProjectTools,
+    )
     return bridge === undefined
       ? undefined
       : JSON.stringify([
           identity(bridge.agent),
           [...bridge.routed].sort(),
-          ...(readOpenCodeProjectTools ? [readOpenCodeProjectTools()] : []),
+          ...(readOpenCodeProjectTools ? [bridge.readProjectTools()] : []),
           schemaValueKey([...bridge.definitions.keys()].map((name) => bridge.visible.get(name)!)),
           ...[...bridge.definitions].map(([name, definition]) => [name, identity(definition)]),
         ])

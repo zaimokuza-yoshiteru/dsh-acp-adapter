@@ -79,7 +79,7 @@ async function fixture(mode: 'native' | 'ptc' = 'native') {
   await ctx.plugin(SystemPrompt, {})
   const toolsFiber = await ctx.plugin(ToolsService)
   await ctx.plugin(AgentRegistry)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop)
   ctx.provide('workingDirectory', { ensure: async () => process.cwd() } as never)
   if (mode === 'ptc') await ctx.plugin(BindingProbeRuntime)
   const removeRoot =

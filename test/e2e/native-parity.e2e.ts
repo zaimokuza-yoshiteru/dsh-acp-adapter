@@ -7,7 +7,8 @@ import type {} from '@deepseek-ai/dsh-api-workspace-controller'
 import type {} from '@deepseek-ai/dsh-app-boot'
 import type {} from '@deepseek-ai/dsh-tool-present/types'
 import type { AcpRemoteService } from '../../src/remote/service.js'
-import { required } from './required.ts'
+import { required, requiredProjection } from './required.ts'
+import { activityRow, openSessionPanel, closeSessionPanel } from './session-panel.ts'
 import type { DownloadTestBrowser } from './browser.ts'
 import { launchBrowser, newEnglishPage } from './browser.ts'
 import type { ObservedEvent } from './types.ts'
@@ -1677,7 +1678,7 @@ describe.each(profiles)('native product parity: %s protocol fixture', (profile) 
           await page.screenshot({ path: join(process.env.DSH_E2E_SCREENSHOTS, `${profile}-native-plan-diff.png`) })
         }
         const current = required(host.ctx.agents.get(id))
-        expect(host.ctx.sessionProjections.snapshot(current.session, ['todos']).values.todos).toEqual([
+        expect(requiredProjection(host, current.session, 'todos')).toEqual([
           { content: 'E2E_PLAN_REMAINS', status: 'in_progress' },
         ])
       }
@@ -3001,8 +3002,21 @@ describe.each(profiles)('native product parity: %s protocol fixture', (profile) 
       })
     const parent = required(host.ctx.sessions.get(child.header.parentSession!))
     await expect
-      .poll(() => host.ctx.sessionProjections.snapshot(parent, ['subagentCatalog']).values.subagentCatalog)
-      .toEqual(expect.arrayContaining([expect.objectContaining({ id: child.header.id })]))
+      .poll(() => requiredProjection(host, parent, 'subagentCatalog'))
+      .toEqual(expect.arrayContaining([expect.objectContaining({ id: child.header.id, mode: 'one-shot' })]))
+    // ACP publishes a local one-shot transcript. It can open from the native
+    // panel even though it cannot accept input or resume the external Agent.
+    const record = activityRow(await openSessionPanel(page), 'subagents', child.header.id)
+    await record.locator('[data-activity-action="goto"]').waitFor()
+    expect(await record.locator('[data-stop-state]').count()).toBe(0)
+    await record.getByRole('button').click()
+    const transcript = page.locator(`[data-conversation-session="${child.header.id}"]:visible`)
+    await transcript.getByText('External Agent record', { exact: true }).waitFor()
+    await transcript.getByText('E2E_CHILD_RESULT', { exact: profile === 'claude' }).waitFor()
+    expect(await page.locator('[data-composer-input][contenteditable="true"]:visible').count()).toBe(0)
+    await page.locator(`[data-row-key="session:${parent.id}"]`).click()
+    await page.locator(`[data-conversation-session="${parent.id}"]:visible`).waitFor()
+    await closeSessionPanel(page)
     await expandProcess()
     await page.getByRole('button', { name: 'Open read-only record', exact: true }).first().click()
     const sidebar = page.locator('[data-sidebar-chat]')
@@ -3038,7 +3052,17 @@ describe.each(profiles)('native product parity: %s protocol fixture', (profile) 
       const { settled } = await send('E2E_NATIVE')
       await settled
       await page.getByText('E2E_NATIVE_DONE', { exact: true }).waitFor()
-      expect(await page.locator('[data-acp-team-management]').count()).toBe(0)
+      await closeSessionPanel(page)
+      const [panel, preference] = await Promise.all([
+        openSessionPanel(page),
+        page.waitForResponse((reply) => new URL(reply.url()).pathname === '/api/dshAcp/teamInteraction'),
+      ])
+      expect(preference.ok()).toBe(true)
+      expect(await preference.json()).toMatchObject({
+        result: { ok: true, value: { availableBeforeMembers: false } },
+      })
+      expect(await panel.locator('[data-acp-team-management]').count()).toBe(0)
+      await closeSessionPanel(page)
       expect(await page.locator('[data-acp-agent-menu-trigger]').count()).toBe(0)
       expect(observed).toContain('native-control')
       expect(calls).toEqual(['pre', 'post'])

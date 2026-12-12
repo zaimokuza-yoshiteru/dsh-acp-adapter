@@ -15,6 +15,7 @@ $workspace = (Get-Location).Path
 $developerKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock'
 $developerProperty = 'AllowDevelopmentWithoutDevLicense'
 $previousDeveloperMode = Get-ItemPropertyValue -Path $developerKey -Name $developerProperty -ErrorAction SilentlyContinue
+$createdAuditRoot = $false
 $createdUser = $false
 $createdProfileSid = $null
 $child = $null
@@ -34,6 +35,7 @@ function Invoke-AuditCleanup([string]$Operation, [scriptblock]$Action) {
 }
 try {
   New-Item -ItemType Directory -Path $auditRoot | Out-Null
+  $createdAuditRoot = $true
   if ($Live) {
     if (!$runnerTraceDirectory) { throw 'Live Windows CI requires a dedicated trace output directory' }
     New-Item -ItemType Directory -Path (Join-Path $auditRoot 'devin-live-diagnostics') -Force | Out-Null
@@ -45,11 +47,12 @@ try {
   $auditPassword = ConvertTo-SecureString ('Aa1!' + [guid]::NewGuid().ToString('N')) -AsPlainText -Force
   $account = New-LocalUser -Name $auditUser -Password $auditPassword -AccountNeverExpires -PasswordNeverExpires
   $createdUser = $true
-  if ($usesLogin) {
-    $sid = $account.SID.Value
-    if (Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$sid'") { throw 'CI requires a fresh ordinary-user profile' }
-    $createdProfileSid = $sid
+  # Start-Process loads a profile for every mode, including credential-free checks.
+  $sid = $account.SID.Value
+  if (!$sid -or (Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$sid'")) {
+    throw 'CI requires a fresh ordinary-user profile'
   }
+  $createdProfileSid = $sid
   $usersGroup = Get-LocalGroup -SID 'S-1-5-32-545'
   if (!(Get-LocalGroupMember -Group $usersGroup | Where-Object { $_.SID -eq $account.SID })) {
     Add-LocalGroupMember -Group $usersGroup -Member $account
@@ -146,7 +149,7 @@ try {
       if ($remaining) { throw 'Audit account still has a workspace access entry after revocation' }
     }
   }
-  if ($createdProfileSid) {
+  if ($createdUser -and $createdProfileSid) {
     # The CLI can resolve Known Folders even after its parent is killed. Remove only the profile created by this run.
     Invoke-AuditCleanup 'ordinary-user profile' {
       $filter = "SID='$createdProfileSid'"
@@ -167,11 +170,13 @@ try {
     }
   }
   if ($createdUser) { Invoke-AuditCleanup 'ordinary-user account' { Remove-LocalUser -SID $account.SID } }
-  Invoke-AuditCleanup 'audit directory' {
-    # Windows can briefly report ENOTEMPTY or a sharing violation as handles close.
-    # Use the runner's Node so the cleanup process itself is outside the audit directory.
-    node -e "require('node:fs').rmSync(process.argv[1], { recursive: true, force: true, maxRetries: 8, retryDelay: 250 })" $auditRoot
-    if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $auditRoot)) { throw 'Could not remove the audit directory' }
+  if ($createdAuditRoot) {
+    Invoke-AuditCleanup 'audit directory' {
+      # Wait for outstanding handles without masking permission or directory errors.
+      # The runner's Node lives outside the directory being removed.
+      node -e "require('node:fs/promises').rm(process.argv[1], { recursive: true, force: true, maxRetries: 12, retryDelay: 300 }).catch(e => { console.error(e.code, e.syscall); process.exitCode = 1 })" $auditRoot
+      if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $auditRoot)) { throw 'Could not remove the audit directory' }
+    }
   }
   if ($Live -and $traceRunSucceeded -and $traceCopyFailed) {
     $cleanupFailures.Add('Failed to preserve safe Devin live diagnostics')

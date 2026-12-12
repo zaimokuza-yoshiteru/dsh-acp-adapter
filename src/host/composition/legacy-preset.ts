@@ -1,14 +1,16 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type { SessionHandle } from '@deepseek-ai/dsh-session-persistence'
-import type {} from '@deepseek-ai/dsh-session-projection-cache'
+import type {} from '@deepseek-ai/dsh-session-projection'
+import type { AcpSidecar } from '../../persistence/sidecar.ts'
 import type { Config } from './config.ts'
 
 const legacyId = 'acp-adapter'
-const presetKeys = ['agentPreset', 'sessionListMetadata'] as const
+const presetKeys = ['agentPreset', 'agentPresetSelectable'] as const
 
 // A fork's inherited log can include earlier mode selections. The registry folds those
-// records too. Read through that prefix and stop once the child's own first turn locks its mode.
+// records too. A turn locks only a preset already recorded: an imported or headless log
+// can first record its preset before a much later desktop turn.
 async function recordedPreset(
   handle: SessionHandle,
   signal: AbortSignal,
@@ -16,11 +18,13 @@ async function recordedPreset(
 ): Promise<string | undefined> {
   let preset = handle.header.agentPreset
   for (let offset = 0; ;) {
-    const { events } = await handle.read(offset, 16, { signal })
+    // Most sessions lock in the first page. Bound later pages as well, but
+    // avoid reopening a long imported history every 16 events.
+    const { events } = await handle.read(offset, offset === 0 ? 16 : 256, { signal })
     if (events.length === 0) return preset
     for (const event of events) {
       if (event.type === 'agent-preset/selected') preset = event.data.agentPreset
-      if (event.type === 'turn/start' && event.seq >= handle.inheritedEventCount) return preset
+      if (preset !== undefined && event.type === 'turn/start' && event.seq >= handle.inheritedEventCount) return preset
     }
     if (offset === 0 && events.length === 16) onExtendedScan?.()
     offset = events.at(-1)!.seq + 1
@@ -32,13 +36,13 @@ export async function hasLegacyPresetSession(
   ctx: Context,
   signal: AbortSignal,
   onExtendedScan?: () => void,
+  bindings?: Pick<AcpSidecar, 'readLatestBinding'>,
 ): Promise<boolean> {
   const sessions = ctx.sessions
   const liveLegacy = () => sessions.list().some((session) => ctx.agentPresets.presetForSession(session) === legacyId)
   if (liveLegacy()) return true
   const storage = ctx.sessionPersistence
   const records = await storage.list({ signal })
-  const cache = ctx.get('sessionProjectionCache', false)
   let coldEntries = 0
   for (const { header, eventCount, formatStatus, location } of records) {
     signal.throwIfAborted()
@@ -47,16 +51,42 @@ export async function hasLegacyPresetSession(
       if (header.agentPreset === legacyId) return true
       continue
     }
-    const projection = cache?.cachedSnapshot(header, presetKeys)
-    if (projection && Object.hasOwn(projection.values, 'agentPreset')) {
-      // The mode is locked after a turn. A complete checkpoint also settles a blank conversation.
-      if (
-        (!header.isSeeded && projection.values.sessionListMetadata?.blank === false) ||
-        (eventCount !== undefined && projection.asOfSeq === eventCount - 1)
-      ) {
-        if (projection.values.agentPreset === legacyId) return true
+    const projection = ctx.sessionProjections.getProjectionsFromCache(header, presetKeys)
+    const preset = projection?.values.agentPreset
+    const row = projection?.meta.agentPreset
+    if (preset !== undefined && row?.registered && !row.error) {
+      // Each row has its own watermark. A lock ahead of the preset could freeze a later
+      // selection, and a fork can inherit its parent's lock before the child's own turns.
+      const selection = projection?.meta.agentPresetSelectable
+      const locked =
+        !header.isSeeded &&
+        preset !== null &&
+        projection?.values.agentPresetSelectable === false &&
+        selection?.registered &&
+        !selection.error &&
+        selection.seq <= row.seq
+      const complete = eventCount !== undefined && row.seq === eventCount - 1
+      if (complete || (locked && (eventCount === undefined || row.seq < eventCount))) {
+        if (preset === legacyId) return true
         continue
       }
+    }
+    // Stock SQLite has no per-session file. Even a read open rehydrates cold
+    // archives and resets their idle clock. Treat earlier ACP evidence only as
+    // a reason to offer the retired preset, never as the session's current one.
+    if (formatStatus === 'current' && !location && eventCount !== undefined) {
+      const retained = ctx.sessionProjections.getProjectionsFromCache(header, ['agentPreset', 'acpExecution'], {
+        acceptLowerFormatVersion: true,
+      })
+      if (
+        header.agentPreset === legacyId ||
+        preset === legacyId ||
+        retained?.values.agentPreset === legacyId ||
+        retained?.values.acpExecution?.ownModelRequest === 'acp' ||
+        (await bindings?.readLatestBinding(header.id)) !== undefined
+      )
+        return true
+      continue
     }
     // Opening a JSONL artifact in the stock SQLite backend can migrate it, even in read mode.
     // Preserve availability until the Host owns that conversion or a user chooses a mode policy.
@@ -74,7 +104,11 @@ export async function hasLegacyPresetSession(
 }
 
 /** Publish only the dependency of the old preset. Its stock Loader row owns registration and user overrides. */
-export function installLegacyPreset(ctx: Context, config: Config): void {
+export function installLegacyPreset(
+  ctx: Context,
+  config: Config,
+  bindings?: Pick<AcpSidecar, 'readLatestBinding'>,
+): void {
   ctx.inject(['agentPresets', 'sessionPersistence', 'sessions'], async (scope) => {
     const abort = new AbortController()
     scope.effect(() => async () => {
@@ -97,12 +131,17 @@ export function installLegacyPreset(ctx: Context, config: Config): void {
     const refresh = () => {
       apply()
       if (config.legacyAcpPreset?.get() !== undefined || scope.agentPresets.defaultId === legacyId) return
-      checked ??= hasLegacyPresetSession(scope, abort.signal, () => {
-        if (legacy || abort.signal.aborted) return
-        legacy = true
-        apply()
-        ready.resolve()
-      })
+      checked ??= hasLegacyPresetSession(
+        scope,
+        abort.signal,
+        () => {
+          if (legacy || abort.signal.aborted) return
+          legacy = true
+          apply()
+          ready.resolve()
+        },
+        bindings,
+      )
         .then((found) => {
           legacy = found
         })

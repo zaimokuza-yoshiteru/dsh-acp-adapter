@@ -1,66 +1,28 @@
 // Exercise published and candidate tarballs on the same durable profile and ACP session.
 // RELEASED_PROJECT supplies the previous Host's installed dependencies for a cross-Host upgrade.
 import assert from 'node:assert/strict'
-import { spawnSync, execFileSync } from 'node:child_process'
-import { createHash, randomUUID } from 'node:crypto'
-import {
-  mkdtempSync,
-  mkdirSync,
-  readFileSync,
-  writeFileSync,
-  symlinkSync,
-  unlinkSync,
-  rmSync,
-  existsSync,
-} from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, unlinkSync, rmSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { createRequire } from 'node:module'
-import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { acpReplayPayloadOf } from '../src/domain/session/acp-replay-payload.ts'
+import {
+  adapter,
+  candidateManifest,
+  digest,
+  json,
+  repo,
+  runHostPhase,
+  startHost,
+  trace,
+  turn,
+  unpackBundle,
+  upgradeInputs,
+} from './upgrade-host.mjs'
 
 const script = fileURLToPath(import.meta.url)
-const repo = resolve(dirname(script), '..')
-const adapter = '@zaimokuza/dsh-acp-adapter'
 const legacy = 'acp-adapter'
 const native = ['standard', 'ptc', 'minimal', 'cordis']
-const releaseSha = 'bdfff76b59cf4220df81a79ae4f1db45f64229ab7a13c90dda49174191d4425a'
-
-function json(file) {
-  return JSON.parse(readFileSync(file, 'utf8'))
-}
-
-async function turn(ctx, id, text, preset = legacy, outcome = 'completed') {
-  const signal = AbortSignal.timeout(45_000)
-  const end = Promise.withResolvers()
-  const off = ctx.on('session/event', (session, event) => {
-    if (session.id === id && event.type === 'turn/end') end.resolve(event.data.reason)
-  })
-  const abort = () => end.reject(signal.reason)
-  signal.addEventListener('abort', abort, { once: true })
-  void end.promise.catch(() => {})
-  try {
-    const result = await ctx.sessionController.prompt(
-      {
-        sessionId: id,
-        requestId: randomUUID(),
-        mode: 'queue',
-        content: [{ type: 'text', text }],
-      },
-      signal,
-    )
-    assert.equal(result.accepted, true)
-    const reason = await end.promise
-    assert.equal(reason.kind, outcome, JSON.stringify(reason))
-    const agent = ctx.agents.get(id)
-    await agent.whenIdle()
-    await ctx.sessions.flush(agent.session)
-    assert.equal(ctx.agentPresets.presetForSession(agent.session), preset)
-  } finally {
-    signal.removeEventListener('abort', abort)
-    off()
-  }
-}
 
 // Run each phase in a fresh published Host process. History and receipts are created by
 // the installed plugin, never synthesized or edited in the test.
@@ -142,17 +104,7 @@ async function windowsStatePhase(ctx, directory, phase) {
 }
 
 async function worker(phase, directory, hostProject) {
-  assert.equal(process.env.DSH_HOME, join(directory, 'home'))
-  const host = createRequire(join(hostProject, 'package.json'))
-  const { runProfile } = await import(pathToFileURL(host.resolve('@deepseek-ai/dsh/profile-boot')).href)
-  const { loadLayeredEnv } = await import(pathToFileURL(host.resolve('@deepseek-ai/dsh-app-boot')).href)
-  const overlay = join(directory, 'phase.patch.yml')
-  const { ctx, shutdown } = await runProfile({
-    environment: loadLayeredEnv('dsh'),
-    profile: 'web',
-    patchFiles: [overlay],
-    args: ['--no-open', '--port', '0'],
-  })
+  const { ctx, shutdown } = await startHost(directory, hostProject)
   try {
     if (phase.endsWith('-windows-state')) return await windowsStatePhase(ctx, directory, phase)
     const rows = (await ctx.agentPresets.remoteExportList()).presets
@@ -225,44 +177,16 @@ async function worker(phase, directory, hostProject) {
   }
 }
 
-function trace(directory) {
-  return readFileSync(join(directory, 'trace'), 'utf8')
-    .trim()
-    .split('\n')
-    .map((line) => JSON.parse(line))
-}
-
-function verify(released, candidate, releasedProject, windowsState) {
-  const sha = (file) => createHash('sha256').update(readFileSync(file)).digest('hex')
-  if (windowsState) {
-    assert.equal(
-      createHash('sha512').update(readFileSync(released)).digest('base64'),
-      'gChG72iG+UisvrdN04dFXFBKY2Wy2QuUVABl8kdr5XHSMwAOahOvAZ/emfayfTtkzA1pd97I8VeewC7v4N+qlQ==',
-      'expected the published 0.2.3-alpha.4.2 tarball',
-    )
-  } else assert.equal(sha(released), releaseSha, 'expected the published 0.2.3-alpha.3.2 tarball')
-  assert.notEqual(sha(candidate), sha(released), 'candidate must differ from the previous package')
+function verify(args, windowsState) {
+  const version = windowsState ? '0.2.3-alpha.4.2' : '0.2.3-alpha.3.2'
+  const integrity = windowsState
+    ? 'sha512-gChG72iG+UisvrdN04dFXFBKY2Wy2QuUVABl8kdr5XHSMwAOahOvAZ/emfayfTtkzA1pd97I8VeewC7v4N+qlQ=='
+    : 'sha256-vf/3a1nPQiDfgaea5PHbRfZCKat6E8kN2kkXQZHUQlo='
+  const { released, candidate, releasedProject } = upgradeInputs(args, version, integrity)
   const sandbox = mkdtempSync(join(tmpdir(), 'dsh-acp-preset-upgrade-'))
   try {
-    const unpack = (file, name, hostProject) => {
-      const dest = join(sandbox, name)
-      mkdirSync(dest)
-      execFileSync('tar', ['-xzf', file, '-C', dest])
-      const bundle = join(dest, 'package')
-      const manifest = json(join(bundle, 'package.json'))
-      const modules = join(hostProject, 'node_modules')
-      assert.equal(manifest.name, adapter)
-      assert.equal(
-        json(join(modules, '@deepseek-ai/dsh/package.json')).version,
-        manifest.engines.dsh,
-        `Expected DSH ${manifest.engines.dsh} in ${hostProject} for ${name}`,
-      )
-      symlinkSync(modules, join(bundle, 'node_modules'), 'junction')
-      return bundle
-    }
-    const oldBundle = unpack(released, 'release', releasedProject)
-    const newBundle = unpack(candidate, 'candidate', repo)
-    if (windowsState) assert.equal(json(join(oldBundle, 'package.json')).version, '0.2.3-alpha.4.2')
+    const oldBundle = unpackBundle(sandbox, released, 'release', releasedProject, version)
+    const newBundle = unpackBundle(sandbox, candidate, 'candidate', repo, candidateManifest.version)
     const groups = windowsState
       ? [['state', ['seed-windows-state', 'resume-windows-state', 'move-windows-state']]]
       : [
@@ -301,35 +225,10 @@ function verify(released, candidate, releasedProject, windowsState) {
             ...(phase === 'explicit-off' ? [{ id: 'dsh-acp-adapter', config: { legacyAcpPreset: false } }] : []),
           ]),
         )
-        const env = {
-          PATH: process.env.PATH,
-          ...(process.platform === 'win32' && { TEMP: tmpdir(), TMP: tmpdir() }),
-          DSH_HOME: home,
-          HOME: directory,
-          USERPROFILE: phase === 'move-windows-state' ? join(directory, 'new-home') : directory,
-          ...(phase === 'move-windows-state' &&
-            process.platform !== 'win32' && { CODEX_HOME: join(directory, 'new-home') }),
-          DSH_AGENTS_HOME: join(directory, 'agents-home'),
-          DSH_TELEMETRY_DISABLED: '1',
-          ...(process.platform === 'win32' && { SYSTEMROOT: process.env.SYSTEMROOT, ComSpec: process.env.ComSpec }),
-        }
-        const hostProject = seeding ? releasedProject : repo
-        const run = spawnSync(process.execPath, [script, '--worker', phase, directory, hostProject], {
-          cwd: workspace,
-          env,
-          encoding: 'utf8',
-          timeout: 90000,
-          maxBuffer: 8 * 1024 * 1024,
-        })
-        assert.ifError(run.error)
-        if (run.status !== 0)
-          throw new Error(phase + ' failed\n' + run.stdout.slice(-3000) + '\n' + run.stderr.slice(-4000))
-        const record = run.stdout.split('\n').findLast((line) => line.startsWith('{"phase":'))
-        assert(record, phase + ' did not report a completed check')
-        console.log(record)
+        runHostPhase(script, phase, directory, seeding ? releasedProject : repo)
       }
     }
-    console.log(JSON.stringify({ releasedSha256: sha(released), candidateSha256: sha(candidate) }))
+    console.log(JSON.stringify({ releasedSha256: digest(released), candidateSha256: digest(candidate) }))
   } finally {
     rmSync(sandbox, { recursive: true, force: true })
   }
@@ -338,10 +237,5 @@ function verify(released, candidate, releasedProject, windowsState) {
 if (process.argv[2] === '--worker') await worker(process.argv[3], process.argv[4], process.argv[5])
 else {
   const windowsState = process.argv[2] === '--windows-state'
-  const args = process.argv.slice(windowsState ? 3 : 2)
-  assert(
-    args.length === 2 || args.length === 3,
-    'usage: node scripts/verify-legacy-preset-upgrade.mjs [--windows-state] RELEASED.tgz CANDIDATE.tgz [RELEASED_PROJECT]',
-  )
-  verify(resolve(args[0]), resolve(args[1]), resolve(args[2] ?? repo), windowsState)
+  verify(process.argv.slice(windowsState ? 3 : 2), windowsState)
 }

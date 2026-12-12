@@ -141,6 +141,7 @@ it.each(['member', 'session-option'] as const)(
       const choices = teamModeChoices(cold)
       expect(cold).toMatchObject({ freshness: 'stale', modeWritable: true })
       expect(choices.map((choice) => choice.id)).toEqual(['code', target, prefix])
+      expect(choices.map((choice) => choice.name)).toEqual(modes.map((mode) => mode.name))
       const selected = choices[1]!
       expect(selected.id).toBe(target)
       for (const bad of [

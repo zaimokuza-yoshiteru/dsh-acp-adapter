@@ -98,7 +98,6 @@ export interface ChatProjection {
   groupedEntries: readonly unknown[] | undefined
   nodes: Map<string, ChatConversationViewNode>
   timeline: ChatSnapshot['timeline'] | undefined
-  dirtySources: Set<SnapshotSource<unknown>>
   normalizationCache: Map<string, AcpNormalizationCacheEntry>
 }
 
@@ -138,6 +137,7 @@ const emptyProjectionBinding: ProjectionBinding = {
 
 interface ChatProjectionChange {
   readonly nodes: ChatConversationViewNode[]
+  readonly nextNodes: Map<string, ChatConversationViewNode>
   readonly upserts: ChatConversationViewNode[]
   readonly replace: boolean
   readonly changed: boolean
@@ -165,7 +165,6 @@ export function createChatProjection(
     groupedEntries: undefined,
     nodes: new Map(),
     timeline: undefined,
-    dirtySources: new Set(),
     normalizationCache: new Map(),
   }
   projection.groupedView = {
@@ -193,6 +192,7 @@ export function stageChatProjection(
   const removed = [...projection.nodes.keys()].some((key) => !nextNodes.has(key))
   return {
     nodes,
+    nextNodes,
     upserts,
     replace: projection.initial || removed,
     changed: projection.initial || removed || upserts.length > 0 || projection.timeline !== original.timeline,
@@ -211,11 +211,20 @@ export function commitChatProjection(projection: ChatProjection, change: ChatPro
     chat = projection.builder.apply({ upserts: change.upserts, timeline: change.timeline })
   } else chat = projection.chatSource.getSnapshot()
   projection.initial = false
-  projection.nodes = new Map(change.nodes.map((node) => [node.key, node]))
+  projection.nodes = change.nextNodes
   projection.timeline = change.timeline
   const dirty = projection.chatSource.set(chat)
   let groupsChanged = false
-  const removedSourceKeys: GroupKey[] = []
+  // DSH supplies disjoint removes and upserts. Update only observed keys in
+  // that delta and finish installing the batch before notifying any reader.
+  const dirtySources: ReturnType<typeof groupSource>[] = []
+  const refreshGroup = (key: GroupKey) => {
+    const source = projection.groupSources.get(key)
+    if (source === undefined) return
+    const snapshot = projection.snapshots.get(key)
+    if (source.set(snapshot)) dirtySources.push(source)
+    if (snapshot === undefined) projection.groupSources.delete(key)
+  }
   const input = projection.builder.groupInput?.()
   const state = projection.groupState
   const updatedState =
@@ -226,27 +235,26 @@ export function commitChatProjection(projection: ChatProjection, change: ChatPro
     if (update !== null && update !== undefined) {
       groupsChanged = true
       if (update.groups.kind === 'replace') {
-        for (const key of projection.snapshots.keys()) projection.snapshots.delete(key)
+        projection.snapshots.clear()
         for (const snapshot of update.groups.snapshots)
           projection.snapshots.set(snapshot.key, snapshot as GroupSnapshot<ConversationGroupData<'chat'>>)
+        for (const key of projection.groupSources.keys()) refreshGroup(key)
       } else {
-        for (const key of update.groups.removes) projection.snapshots.delete(key)
-        for (const snapshot of update.groups.upserts)
+        for (const key of update.groups.removes) {
+          projection.snapshots.delete(key)
+          refreshGroup(key)
+        }
+        for (const snapshot of update.groups.upserts) {
           projection.snapshots.set(snapshot.key, snapshot as GroupSnapshot<ConversationGroupData<'chat'>>)
+          refreshGroup(snapshot.key)
+        }
       }
       if (update.entries !== undefined) projection.groupedEntries = update.entries
-      for (const [key, source] of projection.groupSources) {
-        if (source.set(projection.snapshots.get(key))) projection.dirtySources.add(source as SnapshotSource<unknown>)
-        if (!projection.snapshots.has(key)) removedSourceKeys.push(key)
-      }
-      for (const key of projection.snapshots.keys()) groupSource(projection, key)
     }
   }
   projection.builder.publish?.()
   if (dirty) projection.chatSource.publish()
-  for (const source of projection.dirtySources) source.publish()
-  projection.dirtySources.clear()
-  for (const key of removedSourceKeys) projection.groupSources.delete(key)
+  for (const source of dirtySources) source.publish()
   if (groupsChanged) {
     projection.groupRevision.set(projection.groupRevision.getSnapshot() + 1)
     projection.groupRevision.publish()
@@ -278,7 +286,7 @@ function NormalizedChat({
     () => ({ nodes: { values: () => selectedChat.nodes }, timeline: selectedChat.timeline }) as ChatSnapshot,
     [selectedChat.nodes, selectedChat.timeline],
   )
-  const [windows, setWindows] = useState<ReadonlyMap<string, ActivityWindow>>(new Map())
+  const [windows, setWindows] = useState<ReadonlyMap<string, ActivityWindow>>(() => new Map())
   const projectionRef = useRef<ChatProjection | undefined>(undefined)
   const projectionModeRef = useRef<SnapshotSource<number> | undefined>(undefined)
   if (projectionModeRef.current === undefined) projectionModeRef.current = new SnapshotSource(0)
@@ -375,7 +383,7 @@ function NormalizedChat({
       projectionModeSource.set(projectionModeSource.getSnapshot() + 1)
       projectionModeSource.publish()
     }
-  }, [projection, change, props])
+  }, [projection, change])
   const binding = useMemo(() => ({ projectionRef, projectionModeSource }), [])
   const adapters = useProjectedChatHooks(props, binding)
   // Native history rows memoize their flow owner, including forkAt. A journal
@@ -385,17 +393,20 @@ function NormalizedChat({
     const sessionId = props.sessionId
     return fork === undefined ? undefined : (seq: number) => fork(sessionId, seq)
   }, [dependencies.forkAt, props.sessionId])
-  return h(
-    ProjectionContext.Provider,
-    { value: binding },
-    h(Native, {
-      ...props,
-      ...adapters,
-      ...(hasAcp && forkAt !== undefined && [...anchors.values()].some((data) => !data.historicalLookup)
-        ? { forkAt }
-        : {}),
-    } as unknown as EntryProps),
+  const projectedFork =
+    hasAcp && forkAt !== undefined && [...anchors.values()].some((data) => !data.historicalLookup) ? forkAt : undefined
+  // DSH subscribes to the projection itself. Keep its view mounted while
+  // staging journal updates so it never paints the previous snapshot again.
+  const content = useMemo(
+    () =>
+      h(Native, {
+        ...props,
+        ...adapters,
+        ...(projectedFork === undefined ? {} : { forkAt: projectedFork }),
+      } as unknown as EntryProps),
+    [Native, props, adapters, projectedFork],
   )
+  return h(ProjectionContext.Provider, { value: binding }, content)
 }
 
 /** Replace only Session data hooks; native viewport behavior stays on the flow. */
@@ -423,38 +434,30 @@ function useProjectedChatHooks(props: NativeChatProps, { projectionRef, projecti
       selector: (snapshot: unknown) => unknown,
       equal?: (left: unknown, right: unknown) => boolean,
     ) => {
-      void equal
-      const base = nativePropsRef.current.useConversation((snapshot: unknown) => snapshot)
       useSyncExternalStore(projectionModeSource.subscribe, projectionModeSource.getSnapshot)
       const current = projectionRef.current
       const chatSource = current?.chatSource ?? emptyChatSource
-      const chatSnapshot = useSyncExternalStore(chatSource.subscribe, chatSource.getSnapshot)
+      useSyncExternalStore(chatSource.subscribe, chatSource.getSnapshot)
       const groupRevision = current?.groupRevision ?? emptyGroupRevisionSource
-      const groupsSnapshot = useSyncExternalStore(groupRevision.subscribe, groupRevision.getSnapshot)
-      const conversation = useMemo(() => {
-        const active = current
-        const conversation = base as {
-          readonly views: { get(target: 'chat'): unknown; grouped(target: string): unknown }
-        }
-        if (active === undefined || base == null) return base
-        void chatSnapshot
-        void groupsSnapshot
-        return {
-          ...conversation,
+      useSyncExternalStore(groupRevision.subscribe, groupRevision.getSnapshot)
+      return nativePropsRef.current.useConversation((base) => {
+        const active = projectionRef.current
+        if (active === undefined || base == null) return base == null ? base : selector(base)
+        return selector({
+          ...base,
           views: {
-            ...conversation.views,
+            ...base.views,
             get: (target: string) =>
-              target === 'chat' ? active.chatSource.getSnapshot() : conversation.views.get(target as 'chat'),
+              target === 'chat' ? active.chatSource.getSnapshot() : base.views.get(target as 'chat'),
             grouped: (target: string) =>
               target === 'chat'
                 ? active.group === undefined
                   ? undefined
                   : active.groupedView
-                : conversation.views.grouped(target),
+                : base.views.grouped(target),
           },
-        }
-      }, [base, current, chatSnapshot, groupsSnapshot])
-      return conversation == null ? conversation : selector(conversation)
+        })
+      }, equal)
     }
     const useChatNode = (key: string, selector?: (node: ChatConversationViewNode | undefined) => unknown) => {
       const nativeSelector =

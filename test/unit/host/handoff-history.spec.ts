@@ -348,7 +348,7 @@ describe('history handed to an independent session', () => {
 
   it('resolves the grant from the executing destination and rechecks it after the source read', async () => {
     const { tool, offered, dest, row, grant, historyFor, exec } = historyFixture()
-    expect(tool.environment).toBe('independent')
+    expect(tool.host).toBe('independent')
     expect(await offered()).toBe(true)
     expect(JSON.parse(await tool.execute({}, exec)).messages).toHaveLength(2)
     expect(historyFor.mock.calls.every(([id]) => id === dest)).toBe(true)

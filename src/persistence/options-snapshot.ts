@@ -8,7 +8,7 @@
 /// <reference types="node" />
 
 import type { SessionConfigOption } from '@agentclientprotocol/sdk'
-import { ACP_CONFIG_IDENTIFIER_MAX, acpSelectOption } from '../contract/config-options.ts'
+import { ACP_CONFIG_IDENTIFIER_MAX, acpConfigOptionKind, acpSelectOption } from '../contract/config-options.ts'
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -39,6 +39,8 @@ interface AcpOptionsSnapshotOption {
   readonly name: string
   readonly value: string | boolean
   readonly values: readonly string[] | null
+  /** Presentation only, aligned with values. Old snapshots contain ids alone. */
+  readonly modeNames?: readonly string[]
 }
 
 /**
@@ -91,17 +93,19 @@ function snapshotOptionOf(option: SessionConfigOption): AcpOptionsSnapshotOption
   if (option.type === 'select') {
     if (typeof option.currentValue !== 'string' || !Array.isArray(option.options)) return undefined
     const values: string[] = []
+    const modeNames: string[] | undefined = acpConfigOptionKind(option) === 'mode' ? [] : undefined
     for (const entry of option.options) {
       const nested = 'options' in entry ? entry.options : [entry]
       for (const item of nested) {
         if (typeof item.value !== 'string' || item.value.length > ACP_CONFIG_IDENTIFIER_MAX) continue
         if (values.length >= ACP_SNAPSHOT_VALUES_LIMIT) break
         values.push(item.value)
+        modeNames?.push(typeof item.name === 'string' ? snapshotField(item.name) : '')
       }
       if (values.length >= ACP_SNAPSHOT_VALUES_LIMIT) break
     }
     if (option.currentValue.length > ACP_CONFIG_IDENTIFIER_MAX) return undefined
-    return { ...base, value: option.currentValue, values }
+    return { ...base, value: option.currentValue, values, ...(modeNames?.length && { modeNames }) }
   }
   if (option.type === 'boolean') {
     if (typeof option.currentValue !== 'boolean') return undefined
@@ -226,6 +230,16 @@ export function acpOptionsSnapshotOf(
   })
   let record = build(options, normalizedModes, normalizedUsage)
   while (JSON.stringify(record).length > ACP_SNAPSHOT_TOTAL_CODE_UNITS) {
+    // Never let display names displace a prior control, value, or legacy mode.
+    if (record.options.some((option) => option.modeNames)) {
+      const withoutLabels = record.options.map((option) => {
+        if (!option.modeNames) return option
+        const { modeNames: _, ...rest } = option
+        return rest
+      })
+      record = build(withoutLabels, record.modes, record.contextUsage)
+      continue
+    }
     const list = [...record.options]
     const dropIndex = list.findLastIndex((option) =>
       reservedModel ? option !== reservedModel : !isLegacyModelSnapshotOption(option),
@@ -293,8 +307,16 @@ export function toOptionsSnapshotRecord(raw: unknown): AcpOptionsSnapshotRecord 
         !(entry.values as unknown[]).every((v) => typeof v === 'string' && v.length <= ACP_CONFIG_IDENTIFIER_MAX))
     )
       return undefined
+    const names = entry.modeNames
+    const keepNames =
+      Array.isArray(names) &&
+      Array.isArray(entry.values) &&
+      names.length === entry.values.length &&
+      acpConfigOptionKind({ id: entry.id, category: entry.category }) === 'mode' &&
+      names.every((name) => typeof name === 'string' && name.length <= ACP_SNAPSHOT_FIELD_MAX)
     options.push({
       id: entry.id,
+      ...(keepNames && { modeNames: names as string[] }),
       category: entry.category as string | null,
       name: entry.name,
       value: entry.value as string | boolean,

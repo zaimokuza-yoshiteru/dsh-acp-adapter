@@ -1,3 +1,4 @@
+import { liveProjectionSnapshot } from '../../support/projections.ts'
 import { describe, expect, it } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -73,7 +74,7 @@ function harness() {
       return rows
     },
   }
-  const projections = { snapshot: (session: Agent['session']) => ({ values: facts.get(session.id) }) }
+  const projections = { getProjections: (session: Agent['session']) => liveProjectionSnapshot(facts.get(session.id)) }
   const services: Record<string, unknown> = {
     agents,
     subagents,
@@ -91,12 +92,35 @@ function harness() {
     setListing: (value: typeof listing) => {
       listing = value
     },
+    projections,
     pending,
     read: createApprovalChildrenReader(ctx, (provider) => provider === 'acp-test', pending),
   }
 }
 
 describe('managed ACP approval descendants', () => {
+  it.each([{ registered: false }, { error: true }, { seq: -1 }])(
+    'does not forward a pending approval with incomplete ownership %o',
+    async (fault) => {
+      const h = harness()
+      h.add('root')
+      const worker = h.add('worker', 'root')
+      const receipt = { requestId: 'ask', toolCallId: 'write' }
+      const finish = h.pending.open(worker, receipt)
+      const read = h.projections.getProjections
+      h.projections.getProjections = (session) => {
+        const view = read(session)
+        view.meta.acpExecution = { registered: true, error: false, seq: 0, ...fault }
+        return view
+      }
+      expect(h.pending.current(worker)).toEqual(receipt)
+      const rows = await h.read('root')
+      expect(rows).toEqual([])
+      expect(h.pending.current(worker)).toEqual(receipt)
+      finish()
+    },
+  )
+
   it('only publishes the unique active receipt belonging to the currently owned child instance', async () => {
     const h = harness()
     h.add('root')

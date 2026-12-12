@@ -213,6 +213,79 @@ it('delivers an edited handoff without history when a stale client grants it aft
   expect(await f.mount().historyFor(destination)).toBeUndefined()
 })
 
+it.each(['source', 'destination', 'both', 'unavailable'] as const)(
+  'keeps edits retryable without delivery when the tool host changes on %s',
+  async (where) => {
+    const f = fixture()
+    let local = false
+    const set = vi.fn()
+    f.root.provide('toolExecHosts', {
+      set,
+      selectionOf(session: { id: string }) {
+        if (local) return undefined
+        if (where === 'unavailable') throw new Error('private host information')
+        if (where === 'source' && session.id !== 'original') return undefined
+        if (where === 'destination' && session.id === 'original') return undefined
+        return { host: 'ssh-dev', cwd: '/project' }
+      },
+    } as never)
+    await f.begin()
+    f.source.finish('summary')
+    const draft = (await f.service.action('original', { kind: 'status' }, f.allow))!
+    const id = draft.destinationSessionId!
+    const edits = { id: f.id, document: 'edited before debounce', instruction: 'continue here', allowHistory: true }
+    const send = (revision: number) => f.service.action(id, { kind: 'send', revision, ...edits }, f.allow)
+    await expect(send(draft.revision)).rejects.toMatchObject({
+      code: 'session/agent-busy',
+      details: { reason: 'HANDOFF_EXECUTION_HOST' },
+    })
+    const saved = (await f.service.action(id, { kind: 'status' }, f.allow))!
+    expect(saved).toMatchObject({ ...edits, phase: 'draft', destinationSessionId: id })
+    expect(saved.revision).toBeGreaterThan(draft.revision)
+    expect(f.sessions.get(id)!.agent.followup).not.toHaveBeenCalled()
+    expect(await f.service.historyFor(id)).toBeUndefined()
+    local = true
+    expect(await send(saved.revision)).toMatchObject({ phase: 'queued' })
+    expect(f.sessions.get(id)!.agent.followup).toHaveBeenCalledTimes(1)
+    expect(f.create).toHaveBeenCalledTimes(1)
+    expect(set).not.toHaveBeenCalled()
+  },
+)
+
+it('rechecks the target tool host for an already queued delivery', async () => {
+  const f = fixture()
+  let remote = false
+  const directory = f.root.get('workingDirectory')!
+  Object.assign(directory, { host: () => (remote ? { id: 'ssh', cwd: '/project' } : undefined) })
+  await f.begin()
+  f.source.finish('summary')
+  const draft = (await f.service.action('original', { kind: 'status' }, f.allow))!
+  const id = draft.destinationSessionId!
+  await f.service.action(
+    id,
+    { kind: 'send', id: f.id, revision: draft.revision, document: 'reviewed', instruction: '', allowHistory: false },
+    f.allow,
+  )
+  const queued = f.sessions.get(id)!.agent.followup.mock.calls[0]![0]
+  const agent = f.sessions.get(id)!.agent as unknown as Agent
+  remote = true
+  await expect(
+    f.root.waterfall(
+      scopeTarget(agent, undefined),
+      'agent/pre-step',
+      {
+        agent,
+        messages: [queued],
+        turn: 1,
+        step: 1,
+        signal: new AbortController().signal,
+        modelSelection: f.target,
+      },
+      async () => ({ kind: 'enter' as const, messages: [queued] }),
+    ),
+  ).rejects.toMatchObject({ code: 'ACP_SESSION_EXECUTION_HOST' })
+})
+
 it('omits the history tool hint when a queued delivery is admitted after withdrawal', async () => {
   let enabled = true
   const f = fixture(() => enabled)

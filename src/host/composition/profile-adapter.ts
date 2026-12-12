@@ -36,6 +36,7 @@ import { profilePermissionHandlers, type AcpNativeQuestionBinding } from './prof
 
 import { activityRawDetail } from './notification-activities.ts'
 import { sameTransferLocation } from '../../contract/handoff.ts'
+import { hasLocalToolHost } from '../handoff/execution-host.ts'
 import { createCodeBuddyReviewRecorder } from './codebuddy-review.ts'
 import { SessionControls, acpSelectValues } from './session-controls.ts'
 import type {
@@ -144,6 +145,7 @@ import { StreamHandoff } from './stream-handoff.ts'
 import type { ConfirmedNamedModelSwitch, NamedModelSteps } from './named-model-compaction.ts'
 import type { DispatchLedgerStore } from '../../runtime/session/dispatch-ledger.ts'
 import { admitCurrentStep } from '../../domain/session/current-step-admission.ts'
+import { admitSessionReferences } from './session-reference-guard.ts'
 import { AcpAdmissionError } from '../../domain/session/current-step-admission.ts'
 import type { CurrentStepProof, SessionLike } from '../../domain/session/current-step-admission.ts'
 import { type ExternalDelegationObservation } from '../../domain/subagent/external-delegation.ts'
@@ -1679,6 +1681,7 @@ export class AcpProfileAdapter extends LlmAdapter {
         if (error instanceof AcpAdmissionError) throw LlmError.fromFailure({ message: error.message, code: error.code })
         throw error
       }
+      const references = admitSessionReferences(self.hostRoot, sessionKey, messages)
       // The route ID can survive replacement of the CLI between pre-step and prepareCall.
       // Verify the immutable generation before acquiring a transport or sending any context.
       if (
@@ -1697,8 +1700,15 @@ export class AcpProfileAdapter extends LlmAdapter {
           ? [source.launchScope]
           : [],
       )
+      const transferring = messages.some(
+        ({ source }) =>
+          source.kind === 'dsh-acp-adapter/agent-task' || (source.kind === 'acp-handoff' && source.part === 'delivery'),
+      )
       const verifyTransferLocation = (beforeWire = false) => {
-        if (launchScopes.some((expected) => !sameTransferLocation(session?.transferLocation, expected))) {
+        if (
+          (transferring && self.hostRoot && !hasLocalToolHost(self.hostRoot, sessionKey)) ||
+          launchScopes.some((expected) => !sameTransferLocation(session?.transferLocation, expected))
+        ) {
           const error = new AcpPromptNotDispatchedError(false, 'working-location')
           if (beforeWire) throw error
           throw LlmError.fromFailure({ message: error.message, code: error.code }, { cause: error })
@@ -2931,6 +2941,7 @@ export class AcpProfileAdapter extends LlmAdapter {
         const verifyImContinuation = () => {
           if (imFence && !imProof?.(imFence)) throw new AcpPromptNotDispatchedError(options.signal?.aborted === true)
         }
+        if (references) await references.checkAudience(options.signal)
         verifyTransferLocation()
         verifyHistoryTarget?.()
         verifyImContinuation()
@@ -3199,6 +3210,7 @@ export class AcpProfileAdapter extends LlmAdapter {
         handoff.resume = async (nextOptions) => {
           let nextProof: CurrentStepProof | undefined
           let nextMessages: readonly UserMessage[]
+          let steeringReferences: ReturnType<typeof admitSessionReferences>
           let nextPrompt: Awaited<ReturnType<typeof prepareAcpPrompt>>
           let nextSystem: string | undefined
           try {
@@ -3206,6 +3218,7 @@ export class AcpProfileAdapter extends LlmAdapter {
               nextProof = proof
             })
             if (nextProof?.turn !== admissionProof?.turn) return false
+            steeringReferences = admitSessionReferences(self.hostRoot, sessionKey, nextMessages)
             const modelContextSnapshots = session?.currentModelContextSnapshots?.()
             nextSystem = hostSystemPrompt(nextOptions)
             nextPrompt = await prepareAcpPrompt(nextMessages, {
@@ -3221,6 +3234,7 @@ export class AcpProfileAdapter extends LlmAdapter {
             // Agents may emit new tools before acknowledging injection, so the
             // request boundary, rather than its response, owns their projection.
             await contentDeliveryTail
+            if (steeringReferences && !remoteSettled) await steeringReferences.checkAudience(nextOptions.signal)
             if (remoteSettled) return false
           } catch (error) {
             throw new SteeringFailure(error, false)
@@ -3228,6 +3242,7 @@ export class AcpProfileAdapter extends LlmAdapter {
           let restoreProjection: (() => void) | undefined
           let missingDirectory: LlmError | undefined
           const applyProjectionAtDispatch = (): void => {
+            if (steeringReferences && !steeringReferences.actorsAllowed()) throw new AcpPromptNotDispatchedError()
             missingDirectory = self.unavailableLocalWorkingDirectory(runtimeCwd)
             if (missingDirectory) throw missingDirectory
             verifyDispatchModel?.()
@@ -3385,15 +3400,18 @@ export class AcpProfileAdapter extends LlmAdapter {
             projection: validatedPrompt.projection,
             hostBodySignal,
             ...(self.executionHost() === 'local' ||
+            references ||
             verifyDispatchModel ||
             verifyFirstOptions ||
             verifyMemberMode ||
             imFence ||
             launchScopes.length ||
+            transferring ||
             verifiedLaunch ||
             verifyHistoryTarget
               ? {
                   beforeDispatch: () => {
+                    if (references && !references.actorsAllowed()) throw new AcpPromptNotDispatchedError()
                     self.assertLocalWorkingDirectory(runtimeCwd, true)
                     if (verifiedLaunch) {
                       const latest = self.readConfig()
@@ -5269,6 +5287,7 @@ export class AcpProfileAdapter extends LlmAdapter {
         const current = this.readConfig()
         const selected =
           openCodeProjectToolSelection(this.profileId, current, this.subprocess, cwd).length > 0 &&
+          (!this.hostRoot || hasLocalToolHost(this.hostRoot, sessionId)) &&
           current !== undefined &&
           this.launchIdentity(current) === this.launchIdentity(profile)
         return prepareAgentLaunch(

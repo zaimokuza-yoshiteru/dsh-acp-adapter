@@ -1,6 +1,8 @@
 # 原生功能回归
 
-浏览器用例启动目标 DSH Loader、构建后的 UI 和可控的 ACP 子进程。它们验证宿主与插件的集成。真实服务的模型行为需要单独运行[真实 Agent 冒烟](#真实-agent-冒烟)。过往版本的通过结果与已知失败见[历史回归记录](REGRESSION.md)。
+浏览器用例启动目标 DSH Loader、构建后的 UI 和可控的 ACP 子进程。它们验证宿主与插件的集成。真实服务的模型行为需要单独运行[真实 Agent 冒烟](#真实-agent-冒烟)。
+
+历史验收按当时的宿主、Agent 和账号查阅，包括 [RC.3.1 及更早的跨平台回归](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/v0.2.2-rc.3.1/test/e2e/REGRESSION.md)、[早期真实 Agent 测试配置](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/v0.2.2-rc.3.1/test/e2e/README.md#真实-agent-冒烟) 和 [RC.4 的 Devin Teams 验收](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/v0.2.3-alpha.4.5/test/e2e/REGRESSION.md)。当前版本的结果见对应的 CI 或 PR。
 
 ## 选择场景
 
@@ -10,18 +12,18 @@
 
 按改动选择测试文件。命令示例为 `pnpm test:e2e test/e2e/acp-model-switch.e2e.ts`。要验证同一个已解包候选，将 `DSH_E2E_ADAPTER_DIRECTORY` 指向包含其 `package.json` 与构建产物的目录。
 
-| 改动               | 首选场景与观察点                                                                                                                                                                                                                         |
-| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 连接、目录与配置   | [插件详情与配置](plugin-panel.e2e.ts)、[目录与键盘](registry-catalog.e2e.ts)、[认证状态改变后重检](probe-refresh-health.e2e.ts)、[缺少模型目录的 Agent 完成首轮](generic-agent.e2e.ts)                                                   |
-| 会话与切模         | [原生选择器](native-model-picker.e2e.ts)、[原 ACP 会话的确认、断线、取消与重发](acp-model-switch.e2e.ts)、[专用预设](acp-preset.e2e.ts)、[继承默认路由的成员与预设](managed-default.e2e.ts)、[中英文模型菜单](managed-model-menu.e2e.ts) |
-| 创造与插件停启     | [原生创造入口、技能读取、安装审批及工具热加载](creator-flow.e2e.ts)、[启停与卸载](plugin-lifecycle.e2e.ts)                                                                                                                               |
-| 输入与恢复         | [宿主指令与运行中输入](host-instruction-delivery.e2e.ts)、[待发输入与恢复](recovery-queue.e2e.ts)、[工具完成后的补存](settlement.e2e.ts)、[既有历史](imported-history.e2e.ts)                                                            |
-| 消息与活动         | [已提交回复与通知](committed-replies.e2e.ts)、[消息分段](stream-segments.e2e.ts)、[首次载入](activity-journal-startup.e2e.ts)、[原生终端、单次编辑 Diff 与计划](native-parity.e2e.ts)                                                    |
-| 审批、分叉与 Teams | [权限隔离](permission-isolation.e2e.ts)、[外部审批策略](external-permission-policy.e2e.ts)、[分叉与子会话审批](fork-approval-contracts.e2e.ts)、[成员模型](team-model-selection.e2e.ts)、[任务与消息](agent-teams.e2e.ts)                |
-| 桌面与触屏交互     | [工作步骤显示偏好](native-work-details.e2e.ts)、[成员设置与导航](product-controls.e2e.ts)、[触屏添加 Agent](catalog-menu-touch.e2e.ts)、[悬停与触屏布局](hover-responsive.e2e.ts)                                                        |
-| 可选工具           | [官方会话搜索与持久终端](optional-host-tools.e2e.ts)、[语音与思考翻译](optional-input-ui.e2e.ts)、[定时任务](schedule-tools.e2e.ts)、[工作目录与 worktree](worktree-tools.e2e.ts)、[Ralph](ralph.e2e.ts)                                 |
+| 改动               | 首选场景与观察点                                                                                                                                                                                                                                                |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 连接、目录与配置   | [插件详情与配置](plugin-panel.e2e.ts)、[目录与键盘](registry-catalog.e2e.ts)、[认证状态改变后重检](probe-refresh-health.e2e.ts)、[缺少模型目录的 Agent 完成首轮](generic-agent.e2e.ts)                                                                          |
+| 会话与切模         | [原生选择器](native-model-picker.e2e.ts)、[原 ACP 会话的确认、断线、取消与重发](acp-model-switch.e2e.ts)、[专用预设](acp-preset.e2e.ts)、[继承默认路由的成员与预设](managed-default.e2e.ts)、[中英文模型菜单](managed-model-menu.e2e.ts)                        |
+| 创造与插件停启     | [原生创造入口、技能读取、安装审批及工具热加载](creator-flow.e2e.ts)、[启停与卸载](plugin-lifecycle.e2e.ts)                                                                                                                                                      |
+| 输入与恢复         | [宿主指令与运行中输入](host-instruction-delivery.e2e.ts)、[待发输入与恢复](recovery-queue.e2e.ts)、[工具完成后的补存](settlement.e2e.ts)、[内置导入、独立会话和原草稿](imported-history.e2e.ts)                                                                 |
+| 消息与活动         | [已提交回复与通知](committed-replies.e2e.ts)、[消息分段](stream-segments.e2e.ts)、[首次载入](activity-journal-startup.e2e.ts)、[原生终端、单次编辑 Diff 与计划](native-parity.e2e.ts)                                                                           |
+| 审批、分叉与 Teams | [权限隔离](permission-isolation.e2e.ts)、[外部审批策略](external-permission-policy.e2e.ts)、[分叉与子会话审批](fork-approval-contracts.e2e.ts)、[成员模型](team-model-selection.e2e.ts)、[任务与消息](agent-teams.e2e.ts)                                       |
+| 桌面与触屏交互     | [工作步骤显示偏好](native-work-details.e2e.ts)、[会话面板与成员侧栏](product-controls.e2e.ts)、[后台任务](terminal-jobs.e2e.ts)、[触屏添加 Agent](catalog-menu-touch.e2e.ts)、[悬停与触屏布局](hover-responsive.e2e.ts)、[Windows 桌面验收](windows-desktop.md) |
+| 可选工具           | [官方会话搜索与持久终端](optional-host-tools.e2e.ts)、[语音与思考翻译](optional-input-ui.e2e.ts)、[定时任务](schedule-tools.e2e.ts)、[工作目录与 worktree](worktree-tools.e2e.ts)、[Ralph](ralph.e2e.ts)                                                        |
 
-alpha.4 会话恢复覆盖[真实 IM 分派器与本地模拟渠道](im-continuation.e2e.ts)、[宿主续跑组件冷恢复](session-auto-resume.e2e.ts)和[工作区归档后的交接访问](session-handoff.e2e.ts)。[OpenCode 目录选择](opencode-project-picker.e2e.ts)验证设置交互，实际 Agent 执行时的项目授权另见下方专项。
+会话恢复覆盖[真实 IM 分派器与本地模拟渠道](im-continuation.e2e.ts)、[宿主续跑组件冷恢复](session-auto-resume.e2e.ts)和[工作区归档后的交接访问](session-handoff.e2e.ts)。[OpenCode 目录选择](opencode-project-picker.e2e.ts)验证设置交互，实际 Agent 执行时的项目授权另见下方专项。
 
 运行 `pnpm test:e2e test/e2e/recovery-queue.e2e.ts` 可复测工作区改名后的断线续聊。该场景还将临时目录实际移走，核对未发送的草稿、原绑定与 Agent 通信记录，再把目录移回。设置 `DSH_ACP_UI_EVIDENCE` 可保存界面和 Host 记录。
 
@@ -95,9 +97,11 @@ pnpm test:e2e
 
 普通 CI 将全部协议夹具分配给三个独立 runner，片内仍串行且不重试。`scripts/e2e-shards.ts` 从实际文件清单生成分组，新增 `.e2e.ts` 自动纳入；较大的 native parity 夹具按 Claude、Codex、Devin 分配，各 profile 恰好运行一次。三个分片全部成功才通过原有 Native UI 必需检查，opt-in 真实 Agent 场景继续按原规则跳过。`node scripts/e2e-shards.ts` 可查看完整分配；`pnpm test:e2e --ci-shard 1/3` 可顺序复现某片，该模式不接受额外文件或名称过滤。默认 `pnpm test:e2e` 仍运行完整清单。依赖 store 与 Chromium 缓存只保存下载内容，Host 每片仍从准确源码标签构建，不复用用户 profile 或认证。
 
-`DSH_UPSTREAM_CHECKOUT` 可指定其他源码目录。`pnpm test:e2e -t 'claude'` 可只运行一种协议夹具。默认使用 Playwright Chromium；`DSH_E2E_BROWSER_CHANNEL=chrome` 可使用本机已安装 Chrome。`DSH_E2E_NODE` 可指定宿主支持的另一份 Node 运行时，但原生依赖必须针对该 Node ABI 构建。插件构建与常规测试仍遵循 `.nvmrc`。
+`DSH_UPSTREAM_CHECKOUT` 可指定其他源码目录。`pnpm test:e2e -t 'claude'` 按测试标题筛选。如要限定真实 Agent，请使用对应的专项入口。默认使用 Playwright Chromium。`DSH_E2E_BROWSER_CHANNEL=chrome` 可使用本机已安装 Chrome。`DSH_E2E_NODE` 可指定宿主支持的另一份 Node 运行时，但原生依赖必须针对该 Node ABI 构建。插件构建与常规测试仍遵循 `.nvmrc`。
 
-`DSH_E2E_ELECTRON=/绝对路径/Electron pnpm test:e2e` 将同一组场景运行在真实 Electron 窗口中，使用独立临时用户目录，以及与桌面端一致的 sandbox、contextIsolation 和禁用 nodeIntegration 设置。它覆盖适配器在 Electron 中的渲染、交互和宿主通信，不替代桌面仓库对打包、preload、专有协议、升级和跨平台成品的测试；不支持保留窗口模式。
+`DSH_E2E_ELECTRON=/绝对路径/Electron pnpm test:e2e test/e2e/plugin-panel.e2e.ts` 会在真实 Electron 窗口中验证插件面板。通过 [launchBrowser](browser.ts) 启动的用例可使用这个入口，使用独立临时用户目录，开启 sandbox 和 contextIsolation，关闭 nodeIntegration。保留窗口模式走 Chromium。安装包、preload、专有协议与升级还需在桌面客户端另行验收。
+
+[长会话回归](long-conversation.e2e.ts) 默认运行 12 轮脚本化的原生与 ACP 对话，比较工具结果和渲染稳定性。运行 `DSH_E2E_LONG_FLOW=1 pnpm test:e2e test/e2e/long-conversation.e2e.ts` 可检查 100 轮对话的分页、重载和续聊。用 `DSH_E2E_LONG_FLOW_EVIDENCE` 指定本地证据目录。这两种负载都使用可控输入。报告真实 Agent 差异时请另附每款 CLI 的独立记录。
 
 测试使用临时工作区和独立 DSH_HOME，结束后销毁浏览器、Agent 进程与测试目录。失败截图写入 gitignored `.local/e2e-failures/`。断言使用原生组件的数据标记及可访问名称，不依赖 CSS 哈希、整页像素截图或真实模型措辞；默认不重试失败测试。浏览器回归期间不要并行运行 build、pack 或默认安装检查：prepack 会清理并重建共享的 `lib` 目录；应按顺序执行，或向安装检查传入已生成的 tarball。
 
@@ -117,13 +121,13 @@ CI 的产品命令以普通用户运行。Windows hosted runner 的管理员身�
 DSH_E2E_LIVE_CATALOG=antigravity DSH_E2E_LIVE_ANTIGRAVITY_MODEL="$AGY_TEST_MODEL" pnpm test:e2e test/e2e/live-catalog-onboarding.e2e.ts
 ```
 
-可选 `antigravity`（`agy acp`，Gemini 3.8 Flash / Low）、`codebuddy`（`hy4flash-free`）或 `devin`（`DEVIN_TEST_MODEL`）。用例从目录保存默认配置，等待自动检查，在隔离工作区发一条算术题，核对 DSH 请求、同一会话中 Agent 确认的模型及答案，再刷新确认答案仍在。模型缺失时结束。Devin 使用本机现有登录的临时凭据副本。可设置 `DSH_E2E_EVIDENCE_DIR` 保存添加、检查通过和回复画面。
+可选 `antigravity`（`agy acp`，指定 `DSH_E2E_LIVE_ANTIGRAVITY_MODEL`）、`codebuddy`（`hy4flash-free`）或 `devin`（`DEVIN_TEST_MODEL`）。用例从目录保存默认配置，等待自动检查，在隔离工作区发一条算术题，核对 DSH 请求、同一会话中 Agent 确认的模型及答案，再刷新确认答案仍在。模型缺失时结束。Devin 使用本机现有登录的临时凭据副本。可设置 `DSH_E2E_EVIDENCE_DIR` 保存添加、检查通过和回复画面。
 
 Antigravity 需要先把本次授权使用的目录模型 ID 赋给 `AGY_TEST_MODEL`。
 
 对 CodeBuddy 同时设置 `DSH_E2E_LIVE_CODEBUDDY_PRESELECT=1`，可验证旧 ACP 模式在首条消息前预选 Accept Edits，以及 Agent 在该会话中确认的选项。
 
-用 `DSH_E2E_LIVE_ACCOUNT_DETAILS=1 pnpm test:e2e test/e2e/live-account-details.e2e.ts` 检查插件详情。此用例需要本机已有 Codex、Devin 和 Antigravity 登录，读取套餐与可用额度。Antigravity 套餐名按 CLI 实际返回值断言。
+用 `DSH_E2E_LIVE_ACCOUNT_DETAILS=1 pnpm test:e2e test/e2e/live-account-details.e2e.ts` 检查插件详情。此用例需要本机已有 Codex、Devin 和 Antigravity 登录，读取套餐与可用额度。Antigravity 套餐名按 CLI 实际返回值断言。 真实套餐测试默认要求 Antigravity 返回额度。只有用官方 CLI 确认当前账号或地区不符合条件时，才设置 `DSH_E2E_LIVE_AGY_EXPECT=ineligible` 复核不可用提示与空窗口。这个负例不能替代有额度账号的正例。
 
 Windows 常规 CI 在独立目录安装目录快照指定的 Codex、Claude、CodeBuddy（WorkBuddy Code CLI）、Qwen 和 Copilot，通过发布版 DSH 的本地进程服务运行插件模型探测。日志区分安装、启动、会话建立和 Agent 要求登录。另检查 Codex 未登录状态；这些检查无需服务商密钥。
 
@@ -142,8 +146,6 @@ node scripts/check-agy-account.mjs --tgz $tarball --live (Get-Command agy.exe).S
 ```
 
 省略 `--live` 会编译并运行无需登录的本地夹具，Windows 需要可从 PATH 调用的 Clang，macOS/Linux 需要 `cc`。
-
-`test/e2e/long-conversation.e2e.ts` 默认的 12 轮是确定性 scripted ACP/Native composer 负载与渲染回归，不代表真实模型长会话。100 轮 opt-in 分支会在同一会话重新加载后验证分页、历史渲染与续聊持久化。它们都不能替代下面的真实 Agent/Teams 验证。
 
 `live-agents.e2e.ts` 的 `DSH_E2E_LIVE_PROFILES` 支持 `claude`、`codex` 和 `devin`。启用后遇到不支持的名字会在启动 Agent 前报错。其他 Agent 请使用各自的专项入口。
 
@@ -215,19 +217,45 @@ Claude 使用 DeepSeek 等第三方服务时，应同时核对 `ANTHROPIC_BASE_U
 
 ## 版本迁移的补充验证
 
-ACP 与 DSH 的桥接边界见[原生复用说明](../../docs/native-reuse.md)；工具桥回归验证其通过 ToolRuntime 和 hooks 执行 DSH 工具。
+### 原生 Web CLI 跨宿主升级
+
+从插件根目录运行。先安装当前分支依赖，使用与本次提交一致的候选包。在已取得旧版标签的仓库中按以下步骤准备独立的旧宿主。此处使用 pnpm 10.34.9，`CANDIDATE_TGZ` 为候选包的路径。CI 对应[两个原生 CLI 的升级步骤](../../.github/workflows/ci.yml)。
+
+```sh
+set -eu
+candidate="${CANDIDATE_TGZ:?Set CANDIDATE_TGZ to the local candidate tarball}"
+mkdir -p .local
+dir="$(mktemp -d "$PWD/.local/cli-upgrade.XXXXXX")"
+releasedProject="$dir/baseline"
+mkdir "$releasedProject"
+git archive b760457d3e45d66bef82976c5b900c515b2fedea package.json pnpm-lock.yaml pnpm-workspace.yaml | tar -x -C "$releasedProject"
+(cd "$releasedProject" && pnpm install --frozen-lockfile)
+released="$(npm pack --ignore-scripts --silent --pack-destination "$dir" @zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.5)"
+node scripts/verify-cli-upgrade.mjs "$dir/$released" "$candidate" "$releasedProject"
+```
+
+脚本校验旧包完整性，用 DSH `0.2.3-alpha.4` 安装插件 `0.2.3-alpha.4.5` 并创建会话。DSH `0.3.0-alpha.1` 先跳过不兼容的旧插件，再安装 `0.3.0-alpha.1.1` 并恢复同一 ACP 会话。核对内置 DeepSeek 导入只注册一次、旧审计记录保留、误装旧版被拒后仍能重启、卸载后数据库仍在。两个宿主使用隔离的同一份 Web 配置和模拟 Agent，不消耗真实模型用量。
+
+### Windows、旧数据库与历史预设
+
+[Windows 普通用户脚本](../../scripts/windows-user-ci.ps1)用 `0.2.3-alpha.4.2` 的锁文件、pnpm 10.7.0 和复制模式安装旧宿主。下列脚本的最后一个参数均为已安装对应旧宿主的独立项目目录。
+
+- `node scripts/verify-legacy-preset-upgrade.mjs --windows-state "$old42" "$candidate" "$project42"` 使用 `0.2.3-alpha.4.2` 发布包建立会话，再由新宿主恢复并检查状态目录变化。其他系统上的复跑只覆盖相应的状态逻辑。
+- `node scripts/verify-sidecar-upgrade.mjs "$old43" "$candidate" "$project42"` 使用 `0.2.3-alpha.4.3` 发布包和相同的旧运行时依赖，核对插件数据库的历史、压缩及还原。此项不启动完整宿主。
+- 单独复测历史预设时，使用 `node scripts/verify-legacy-preset-upgrade.mjs "$old32" "$candidate" "$project32"`。需要 `0.2.3-alpha.3.2` 发布包和 DSH `0.2.3-alpha.3` 依赖。此项独立于 Windows 状态检查。
+
+## 其他真实 Agent 专项
+
+ACP 与 DSH 的桥接边界见[原生复用说明](../../docs/native-reuse.md)。
 
 真实主信息流专项：`DSH_E2E_LIVE_STREAM=1 DSH_E2E_LIVE_CODEX_MODEL=<已选择的模型> pnpm test:e2e live-main-stream`。在隔离工作区让真实 Codex ACP 执行一次 `printf`，验证原生 Bash、调用计数、结果详情及刷新恢复；不读写用户文件。需要本机已有登录，会消耗该 Agent 的用量，默认跳过。
 
 ### Qwen Code（弃用兼容回归）
 
-真实 Qwen Code 专项需要官方 `@qwen-code/qwen-code`（命令 `qwen`）；千问桌面应用或 `@qianwenai/qianwen-cli` 的 `qianwen` 命令不提供此 ACP 接口。专项默认跳过：`DSH_E2E_LIVE_QWEN=1 DSH_E2E_LIVE_QWEN_COMMAND=/absolute/path/to/@qwen-code/qwen-code/cli-entry.js pnpm exec vitest run test/integration/process/qwen-live.spec.ts`。可用 `DSH_E2E_LIVE_QWEN_MODEL` 指定当前会话目录中的精确模型 ID；每个新会话在首个 prompt 前校验并选择，缺失或空值即失败，未设置时沿用原行为，不修改用户 CLI 默认配置。定时任务测试仅为临时 CLI 进程选择 `default` 审批模式，只允许一次参数完全匹配的测试任务。它不经过浏览器与 Host，直接驱动 `AcpSessionRuntime`，在临时工作区验证 `ask_user_question` 问答、后台 shell 任务完成后承接 `_qwencode/start_turn` 轮次，以及无整轮终态标记的 `cron` 输出进入结果未知、保留输入不派发的路径。未知／缺失原因和 hold 丢失的确定性负向场景由协议夹具覆盖；不能用模型自述或快照空闲替代终态。Agent 进程只继承系统基础变量和 `DSH_E2E_LIVE_QWEN_ENV_KEYS` 显式列出的变量；Qwen 使用本机已有的认证配置，会消耗所配置模型服务的用量。协议回归见 `test/unit/runtime/session-runtime-qwen.spec.ts` 与 `test/fixtures/fake-qwen-agent.mjs`。
+Qwen 保留旧配置兼容，已移出验证目录。按要验证的层次选择用例。
 
-Qwen 的无密钥 Host 与界面回归独立于上述 live 检查：`pnpm test:e2e qwen-code` 通过真实 Loader 加载构建插件，验证原生问答卡的单选、多选、自定义、翻页、取消和 Host cancellation，以及模型与推理目录和实际 ACP 配置值。它使用确定性 ACP 子进程，不读取认证或调用模型。后台 jobs 的原生注册、通知和 AgentLoop 接线另由 `test/integration/host/qwen-task-jobs.spec.ts` 验证；运行时协议夹具覆盖取消未确认、慢工具前置等待和混合消息的顺序发送。测试替身通过不能推定真实 Qwen CLI 或全部平台已验收。
-
-`test/e2e/qwen-terminal-outcome.e2e.ts` 单独验证构建插件的原生 AgentLoop 与持久化：未知结束原因、匹配轮次的 `turnComplete:true, partial:true` 后接 `end_turn` 均保留部分输出并进入结果未知，阻止后续请求派发；普通 `end_turn` 和 `partial:false` 为正常结算对照。此无密钥协议夹具不经过浏览器，也不证明真实模型会产生这些异常；partial／未知原因的异常路径未做真实模型故障注入。上游错误若没有任何机器可读的不完整标记，适配器仍无法可靠识别。
-
-缺结束通知的回归另覆盖已宣布的自动轮次：已经承接时缺少 end，以及 end 缺失导致连接关闭后宿主才承接。运行时按当前轮次的通知／工具活动判断缺报告，正在执行的 Host 工具与人类问答不会被固定总时限截断；已结束但尚未承接的输出与终态继续保留。超时沿原生 attempt、WAL 和结果未知门禁结算，不能初始化新连接后把唤醒或保留输入重新发送。整体关闭时尚未承接的失败保存 durable gate；没有原生轮次 owner 的前缀不伪造为成功历史，亦不承诺跨 Host 重启恢复。
+- **无密钥**运行 `pnpm test:e2e qwen-code`，通过 DSH Loader 与可控 ACP 子进程检查问答、取消和模型目录。[后台任务](../integration/host/qwen-task-jobs.spec.ts)、[通知顺序与缺失](../unit/runtime/session-runtime-qwen.spec.ts)、[不完整结果](qwen-terminal-outcome.e2e.ts)分别检查后台任务和运行时。缺失或不完整的终态必须保留已有输出，阻止重复派发。用例通过不能推断真实 CLI 的表现。
+- **真实 CLI** 直接调用 `AcpSessionRuntime`，验证问答、后台任务和定时通知，默认跳过。需要本机登录的官方 `@qwen-code/qwen-code`，会消耗模型用量。执行 `DSH_E2E_LIVE_QWEN=1 DSH_E2E_LIVE_QWEN_COMMAND=/absolute/path/to/@qwen-code/qwen-code/cli-entry.js pnpm exec vitest run test/integration/process/qwen-live.spec.ts`。用 `DSH_E2E_LIVE_QWEN_MODEL` 指定目录中的精确模型 ID，额外的环境变量名由 `DSH_E2E_LIVE_QWEN_ENV_KEYS` 指定。临时定时任务使用 `default` 审批模式，只允许一次完全匹配的测试请求。
 
 ## ACP live continuation opt-in
 

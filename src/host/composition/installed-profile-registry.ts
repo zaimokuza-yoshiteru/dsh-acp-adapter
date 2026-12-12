@@ -30,6 +30,7 @@ import { externalAgentPermissionQuestions } from './external-agent-questions.ts'
 import { AcpProfileAdapter } from './profile-adapter.ts'
 import { installWorkingDirectoryGuard } from './working-directory-guard.ts'
 import { installAcpForkTools } from './fork-tools.ts'
+import { installLegacyPreset } from './legacy-preset.ts'
 import { repairHiddenAcpSessions } from './repair-hidden-sessions.ts'
 import { ACP_PROFILE_INSTANCE, profileLaunchIdentityHash } from '../../domain/session/launch-fingerprint.ts'
 import type { SubprocessSeamResolution } from '../../runtime/process/subprocess.ts'
@@ -48,6 +49,7 @@ import { HandoffPickerDefault } from '../handoff/picker-default.ts'
 import { auditTimelineRowOf } from './audit-row.ts'
 import { projectApprovalReviewPage } from './review-history.ts'
 import { installAcpBackendGuard } from './backend-guard.ts'
+import { installSessionReferenceGuard } from './session-reference-guard.ts'
 import { NamedModelSteps } from './named-model-compaction.ts'
 import { retryModelSwitchInput } from './retry-model-switch-input.ts'
 import { createNativeForkRegistrar } from './native-fork.ts'
@@ -296,7 +298,7 @@ export async function installInstalledProfileRegistry(
   }
   const historyRepair =
     sidecar &&
-    ctx.inject(['sessionPersistence', 'sessionProjectionCache', 'sessionController'], (scope) => {
+    ctx.inject(['sessionPersistence', 'sessionProjectionCache', 'sessionData', 'sessionController'], (scope) => {
       const lifetime = new AbortController()
       const repair = repairHiddenAcpSessions(scope, sidecar, lifetime.signal).catch(() => {
         if (!lifetime.signal.aborted) scope.logger.warn('Could not check historical ACP sessions for the session list.')
@@ -334,6 +336,7 @@ export async function installInstalledProfileRegistry(
         return await adapter.confirmModelSwitch(sessionId, owner, binding, target, signal, requireKnownAgent)
       },
     })
+  installSessionReferenceGuard(ctx, ownsProvider)
   // The additive composition has no AgentLoop constructor to hand this seam
   // down. Resolve the host-owned service at the composition boundary instead;
   // keeping the explicit option is useful for isolated tests and embedders.
@@ -1130,6 +1133,7 @@ export async function installInstalledProfileRegistry(
       return id === undefined ? undefined : profileAdapters.get(id)
     })
   ctx.on('loader/volatile-update', refreshConfig)
+  if (options.installRemote) installLegacyPreset(ctx, config, sidecar)
 
   return {
     ready: ready.promise,

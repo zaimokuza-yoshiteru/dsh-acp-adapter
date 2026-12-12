@@ -1,7 +1,7 @@
 import { user } from '../../support/profile-adapter.ts'
 import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { withSessionFacts } from '../../support/session-facts.ts'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as projectProbe from '../../../src/host/composition/opencode-project-probe.ts'
 import { tmpdir } from 'node:os'
 import { sharedTestSubprocess } from '../../fixtures/subprocess-seam-testing.ts'
@@ -152,7 +152,14 @@ describe('AcpProfileAdapter generation and dispatch boundaries', () => {
     expect(spawned).toBe(false)
     expect(ledger.records).toHaveLength(0)
   })
-  it('clears the exact dispatch guard when the working directory changes immediately before transmission', async () => {
+  it.each(['cwd', 'host'])('clears the dispatch guard when %s changes at the wire', async (change) => {
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    let remote = false
+    ctx.provide('sessions', { get: () => ({ id: 'transfer' }) } as never)
+    ctx.provide('workingDirectory', {
+      host: () => (remote ? { id: 'ssh-dev', cwd: '/workspace' } : undefined),
+    } as never)
     const launchScope = { workspaceId: null, cwd: '/workspace' }
     const message = createUserMessage({
       source: {
@@ -180,7 +187,8 @@ describe('AcpProfileAdapter generation and dispatch boundaries', () => {
         start: async () => undefined,
         prompt: async (...args) => {
           sawGuard = ledger.records.length === 1
-          live.transferLocation = { ...launchScope, cwd: '/different' }
+          if (change === 'cwd') live.transferLocation = { ...launchScope, cwd: '/different' }
+          else remote = true
           args[6]?.beforeDispatch?.()
           wireAttempts++
           return { stopReason: 'end_turn' } as never
@@ -193,6 +201,15 @@ describe('AcpProfileAdapter generation and dispatch boundaries', () => {
           ledger.records = ledger.records.filter((r) => r.key !== key)
         },
       },
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      ctx,
     )
     await expect(
       (async () => {
@@ -310,16 +327,24 @@ describe('AcpProfileAdapter generation and dispatch boundaries', () => {
   })
 
   it.each([
-    { cached: 'absent', measured: true, selected: true, module: true },
-    { cached: 'expired', measured: true, selected: true, module: true },
-    { cached: 'verified', measured: false, selected: true, module: false },
-    { cached: 'absent', measured: false, selected: true, module: false },
-    { cached: 'absent', measured: true, selected: false, module: false },
-  ])('prepares a project launch with $cached discovery, measured=$measured, selected=$selected', async (test) => {
+    { cached: 'absent', measured: true, selected: true, module: true, remote: false },
+    { cached: 'absent', measured: true, selected: true, module: false, remote: true },
+    { cached: 'expired', measured: true, selected: true, module: true, remote: false },
+    { cached: 'verified', measured: false, selected: true, module: false, remote: false },
+    { cached: 'absent', measured: false, selected: true, module: false, remote: false },
+    { cached: 'absent', measured: true, selected: false, module: false, remote: false },
+  ])('project launch $cached, measured=$measured, selected=$selected, remote=$remote', async (test) => {
     using probe = vi
       .spyOn(projectProbe, 'probeOpenCodeProjectPermissions')
       .mockResolvedValue(test.measured ? { binary: process.execPath, identity: 'a'.repeat(64) } : undefined)
     const directory = tmpdir()
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    ctx.provide('sessions', { get: () => ({ id: 'project-launch' }) } as never)
+    ctx.provide('workingDirectory', {
+      get: () => directory,
+      host: () => (test.remote ? { id: 'ssh-build', cwd: '/build' } : undefined),
+    } as never)
     const originalConfig = '{"permission":{"bash":"ask"}}'
     const config = {
       ...profile('opencode', { OPENCODE_CONFIG_CONTENT: originalConfig }),
@@ -380,12 +405,21 @@ describe('AcpProfileAdapter generation and dispatch boundaries', () => {
         close: async () => {},
       }),
       durableSidecar,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      ctx,
     )
     for await (const _chunk of adapter.stream(request('project-launch', [message]))) {
       /* drain */
     }
     expect(injected).toBe(test.module)
-    expect(probe).toHaveBeenCalledTimes(test.selected ? 1 : 0)
+    expect(probe).toHaveBeenCalledTimes(test.selected && !test.remote ? 1 : 0)
     expect(prompts).toBe(1)
   })
 
