@@ -1,6 +1,6 @@
-import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
-import { Session as SessionStoreEntry } from '@deepseek-ai/dsh-session-store'
-import { detachedSession } from '../../support/session.ts'
+import { liveProjectionSnapshot } from '../../support/projections.ts'
+import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { detachedSession, restoreDetachedSession } from '../../support/session.ts'
 import { devinPermissionIdentity, isDevinMcpRequest } from '../../../src/agents/devin.ts'
 import { qwenPermissionIdentity } from '../../../src/agents/qwen.ts'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
@@ -92,7 +92,7 @@ function restoreFeedbackSession(
     source.inheritedEventCount,
     eventState,
   )
-  return SessionStoreEntry.fromData(new ArraySessionData(log), { mode: 'restore' })
+  return restoreDetachedSession(log)
 }
 
 afterEach(async () => {
@@ -323,9 +323,11 @@ function createBridgeFixture(
       namesOf: (value: unknown) => ({ self: value === rootAgent ? 'lead' : 'worker' }),
     },
     sessionProjections: {
-      snapshot: () => ({
-        values: { subagent: { seq: 0, mode: 'continuable' }, acpExecution: { externalSubagent: false } },
-      }),
+      getProjections: () =>
+        liveProjectionSnapshot({
+          subagent: { seq: 0, mode: 'continuable' },
+          acpExecution: { externalSubagent: false },
+        }),
     },
     agentTeams: { isEnabled: () => true },
     agents: {
@@ -539,6 +541,7 @@ describe('session-owned native Teams MCP bridge', () => {
 
   it('keeps real ToolRuntime exclusive calls behind pending calls and ahead of later parallel calls', async () => {
     const dsh = new CordisContext()
+    await dsh.plugin(MemorySessionDataService)
     await dsh.plugin(SessionProjectionRegistry)
     const systemPromptFiber = await dsh.plugin(SystemPrompt, {})
     const runtimeFiber = await dsh.plugin(ToolRuntime)
@@ -700,6 +703,7 @@ describe('session-owned native Teams MCP bridge', () => {
 
   it('reports terminal evidence only after real successful concludesTurn execution', async () => {
     const dsh = new CordisContext()
+    await dsh.plugin(MemorySessionDataService)
     await dsh.plugin(SessionProjectionRegistry)
     const systemPromptFiber = await dsh.plugin(SystemPrompt, {})
     const runtimeFiber = await dsh.plugin(ToolRuntime)
@@ -1826,6 +1830,7 @@ describe('session-owned native Teams MCP bridge', () => {
     'uses official assembled %s schemas as the bridge directory and preserves ToolRuntime execution limits',
     async (mode) => {
       const dsh = new CordisContext()
+      await dsh.plugin(MemorySessionDataService)
       await dsh.plugin(SessionProjectionRegistry)
       const systemPromptFiber = await dsh.plugin(SystemPrompt, {})
       const ptcFiber = mode === 'native' ? undefined : await dsh.plugin(BridgeFakePtcRuntime)

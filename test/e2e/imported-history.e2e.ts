@@ -63,7 +63,7 @@ class NativeImportFixture extends LlmAdapter {
 }
 
 it('keeps an imported history and its draft when the Host default is ACP', async () => {
-  const host = await launchAdapterWorld({ optionalBundles: ['deepseek-chat-import'] })
+  const host = await launchAdapterWorld()
   let browser: TestBrowser | undefined
   try {
     const { workspace } = await host.ctx.workspaceController.create({ path: host.workspaceCwd })

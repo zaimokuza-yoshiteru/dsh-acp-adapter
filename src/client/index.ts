@@ -45,7 +45,9 @@ import type {} from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import { UnroutedHistoryDock } from './ui/UnroutedHistoryDock.ts'
 import { UnsentModelSwitchInput } from './ui/UnsentModelSwitchInput.ts'
 import { SessionHandoffClient } from './coordinator/session-handoff.ts'
+import { SessionTransferNotice } from './ui/SessionTransferNotice.ts'
 import { HandoffComposer, HandoffDock } from './ui/SessionHandoff.ts'
+import { AcpToolFiles, acpToolFilesDefinition } from './ui/AcpToolFiles.ts'
 import { automaticHandoffInputDefinition } from './ui/handoff-input-definition.ts'
 import { readDefaultAgentPreset } from './coordinator/native-session-navigation.ts'
 import { CrossBackendCoordinator } from './coordinator/cross-backend-coordinator.ts'
@@ -65,16 +67,13 @@ import {
   selectExternalSubagentRecord,
 } from './ui/AcpExternalSubagentComposer.ts'
 import type { SessionAccessSource } from './ui/session-action-access.ts'
-import {
-  AcpTeamManagementAction,
-  AcpTeamManagementOverlay,
-  type AcpTeamManagementInjected,
-} from './ui/AcpTeamManagement.ts'
+import { AcpDelegationOption, AcpDelegationPane } from './ui/AcpTeamManagement.ts'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type {} from '@deepseek-ai/dsh-client-ui-subagent/client'
 import { CreatedAgentSessions } from './ui/CreatedAgentSessions.ts'
 import { AcpTeamApprovals } from './ui/AcpTeamApprovals.ts'
 import type { AcpTeamApprovalActions } from './ui/AcpTeamApprovals.ts'
+import { memberAddress } from './ui/team-projection.ts'
 import { followNativeSubagentUi } from './ui/native-team-ui-lifecycle.ts'
 import { resolveCrossBackendLocation } from './data/cross-backend-controller.ts'
 import { AcpPanelController } from './data/controller.ts'
@@ -275,6 +274,18 @@ async function registerUi(ctx: ClientContext): Promise<void> {
   ctx.uiConversation.events.register(createAcpEffectiveRouteDefinition())
   ctx.uiConversation.events.register(acpPromptAnchorDefinition)
   ctx.uiConversation.events.register(automaticHandoffInputDefinition)
+  ctx.uiConversation.events.register(acpToolFilesDefinition)
+  ctx.slots.inject('conversation.chat.turnTail', () =>
+    ctx.slots.register(
+      {
+        name: 'conversation.chat.turnTail',
+        id: 'dsh-acp-tool-files',
+        locale: 'acpActivity',
+        inject: () => ({ hooks: { showCodeDiff: ctx.configForms.developerTools.enabled } }),
+      },
+      AcpToolFiles,
+    ),
+  )
   ctx.effect(
     () => followAcpActivityDefinitions(managedRoutes, (definition) => ctx.uiConversation.events.register(definition)),
     'dsh-acp: route-owned activity history',
@@ -501,6 +512,21 @@ async function registerUi(ctx: ClientContext): Promise<void> {
     },
     () => ctx.layout.beginNavigation(),
   )
+  ctx.slots.inject('conversation.input.dock', () =>
+    ctx.slots.register(
+      {
+        name: 'conversation.input.dock',
+        id: 'dsh-acp-session-transfer-notice',
+        order: 87,
+        locale: 'acpActivity',
+        inject: () => ({
+          ...composerDefault,
+          hooks: { routeOwnership: managedRoutes.store, agentSettings: settingsScope },
+        }),
+      },
+      SessionTransferNotice,
+    ),
+  )
   ctx.on('connection/reset', () => handoffs.reconnect())
   ctx.effect(() => () => handoffs.dispose(), 'dsh-acp: session handoffs')
   const coordinator = new CrossBackendCoordinator(ctx, managedRoutes.store, handoffs, navigation)
@@ -547,6 +573,8 @@ async function registerUi(ctx: ClientContext): Promise<void> {
                     owner.sessionId === id && !owner.pendingInteraction ? true : null,
                   inject: () => ({
                     client: handoffs,
+                    language: (): 'zh' | 'en' =>
+                      ctx.locale.resolveText({ en: 'en', zh: 'zh' }) === 'zh' ? 'zh' : 'en',
                     ...transitionModelLabels,
                     hooks: { agentSettings: settingsScope },
                   }),
@@ -566,65 +594,69 @@ async function registerUi(ctx: ClientContext): Promise<void> {
       for (const dispose of mounted.values()) dispose()
     }
   })
-  // The native catalog owns discovery/navigation; ACP contributes only its settings action.
+  // DSH owns the member tree and model preferences. Only mount the extra actions on demand.
   ctx.inject(['remote.subagents', 'uiSession', 'uiSession.sessionStatus'], (teamCtx) => {
     const loadMembers = async (sessionId: SessionId) => {
       const result = await acpRemote.teamMembers(sessionId)
       if (!result.ok) throw Object.assign(new Error(result.error.message), { code: result.error.code })
       return result.value
     }
-    const preferenceAvailable = async (sessionId: SessionId) => {
-      const result = await acpRemote.teamInteraction(sessionId)
-      return result.ok && result.value?.availableBeforeMembers === true
-    }
     teamCtx.effect(
       () =>
         followNativeSubagentUi(teamCtx.slots, () => {
           const unmount = teamCtx.effect(function* () {
-            const request = createSnapshotStore<SessionId | null>(null)
-            yield () => {
-              request.set(null)
-            }
-            yield teamCtx.slots.inject('shell.overlay', () =>
+            yield teamCtx.slots.inject('conversation.input.model.options', () =>
               teamCtx.slots.register(
                 {
-                  name: 'shell.overlay',
-                  id: 'acp-team-settings',
+                  name: 'conversation.input.model.options',
+                  id: 'acp-delegation',
                   locale: 'acpActivity',
-                  inject: (): AcpTeamManagementInjected => ({
-                    hooks: { managementRequest: request },
-                    closeManagement: () => request.set(null),
+                  inject: () => ({ remote: acpRemote, loadMembers, owns: managedRoutes.owns }),
+                },
+                AcpDelegationOption,
+              ),
+            )
+            yield teamCtx.slots.inject('conversation.input.model.pane', () =>
+              teamCtx.slots.register(
+                {
+                  name: 'conversation.input.model.pane',
+                  key: 'acp-delegation',
+                  locale: 'acpActivity',
+                  inject: () => ({
                     remote: acpRemote,
-                    streamFactory: ctx.remote,
                     loadMembers,
-                    isCurrent: (sessionId) => isConversationRetained(sessions, sessionId),
-                    status: teamCtx.uiSession.sessionStatus,
+                    isCurrent: (sessionId: SessionId) => isConversationRetained(sessions, sessionId),
                     sessionAccessSource,
-                    async interruptMember(member) {
+                    openModels:
+                      ctx.get('pluginNavigation', false) &&
+                      ctx.slots
+                        .entries('plugins.item')
+                        .some(
+                          (entry) =>
+                            entry.module === '@deepseek-ai/dsh-client-ui-settings-subagent' &&
+                            entry.options.id === 'subagent',
+                        )
+                        ? () => ctx.get('pluginNavigation', false)?.openList()
+                        : undefined,
+                    async interruptMember(member: SessionId) {
                       const result = await teamCtx.remote.subagents.interruptByUser(member)
                       if (!result.ok) throw new Error(result.error.message)
                     },
+                    openAside: (lead: SessionId, id: SessionId) => {
+                      if (
+                        !isConversationRetained(sessions, lead) ||
+                        !sessionAccessSource(lead, 'dshAcp/teamMembers')?.getSnapshot() ||
+                        !sessionAccessSource(id, 'session/follow')?.getSnapshot()
+                      )
+                        return false
+                      const address = memberAddress(lead, id, sessions.list.getSnapshot().projectionsBySession)
+                      if (!address) return false
+                      openSubagentAside(ctx.sidebarRight, address)
+                      return true
+                    },
                   }),
                 },
-                AcpTeamManagementOverlay,
-              ),
-            )
-            yield teamCtx.slots.inject('conversation.session.panel.section', () =>
-              teamCtx.slots.register(
-                {
-                  name: 'conversation.session.panel.section',
-                  id: 'acp-team-settings',
-                  label: () => teamCtx.locale.bind('acpActivity')('teamSection'),
-                  order: 210,
-                  locale: 'acpActivity',
-                  inject: () => ({
-                    loadMembers,
-                    preferenceAvailable,
-                    status: teamCtx.uiSession.sessionStatus,
-                    openManagement: (sessionId: SessionId) => request.set(sessionId),
-                  }),
-                },
-                AcpTeamManagementAction,
+                AcpDelegationPane,
               ),
             )
           }, 'dsh-acp: native subagent settings')

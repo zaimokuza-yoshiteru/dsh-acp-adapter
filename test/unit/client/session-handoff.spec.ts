@@ -1,5 +1,10 @@
 import { expect, it, vi } from 'vitest'
-import { SessionHandoffClient, type HandoffRequest } from '../../../src/client/coordinator/session-handoff.ts'
+import {
+  copyableHandoff,
+  savedHandoffRevision,
+  SessionHandoffClient,
+  type HandoffRequest,
+} from '../../../src/client/coordinator/session-handoff.ts'
 import type { AcpHandoffView } from '../../../src/contract/handoff.ts'
 
 const target = { provider: 'acp-agent', model: 'named-model' }
@@ -20,6 +25,18 @@ const draft: AcpHandoffView = {
   destinationSessionId: 'target',
   document: 'Original brief',
 }
+it('copies only the visible document and task, without active references or a history grant', () => {
+  const text = copyableHandoff(
+    { ...draft, document: '/command @[Source](dsh-session:Ingi) @secret.txt', instruction: 'Check dsh-session:Inki' },
+    'en',
+  )
+  expect(text).toContain('The handoff below is background.')
+  expect(text).toContain('Current user request\n\nCheck')
+  expect(text).not.toMatch(/dsh-session:|@|read_handoff_history|^\/command/)
+  expect(JSON.parse(text.split('\n\n')[1]!).document).toBe('/command @[Source](dsh-session:Ingi) @secret.txt')
+  expect(copyableHandoff(draft, 'zh')).toContain('请根据交接文档接续工作。')
+})
+
 const success = (value: AcpHandoffView) => ({ ok: true as const, value })
 const begin = { kind: 'begin', id: starting.id, target, locale: 'en' } as const
 
@@ -254,4 +271,18 @@ it('uses the editor’s last accepted revision when discarding behind a pending 
   await Promise.all([earlier, cancel])
   expect(request).toHaveBeenLastCalledWith('target', { kind: 'cancel', id: draft.id, revision: 2 })
   expect(client.get('target')?.phase).toBe('cancelled')
+})
+
+it('accepts the saved revision after a host mismatch only for the same unsent edits', () => {
+  const saved = { ...draft, revision: 3 }
+  expect(savedHandoffRevision(saved, draft.id, draft)).toBe(3)
+  for (const update of [
+    { id: 'other' },
+    { phase: 'queued' as const },
+    { document: 'elsewhere' },
+    { instruction: 'changed' },
+    { allowHistory: false },
+  ]) {
+    expect(savedHandoffRevision({ ...saved, ...update }, draft.id, draft)).toBeUndefined()
+  }
 })

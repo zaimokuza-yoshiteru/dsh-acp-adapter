@@ -84,7 +84,7 @@ try {
   } finally {
     $childEnvironment.Clear()
   }
-  $timeoutMs = if ($Live) { 9 * 60000 } else { 30 * 60000 }
+  $timeoutMs = if ($Live) { 9 * 60000 } else { 48 * 60000 }
   if (!$child.WaitForExit($timeoutMs)) { throw 'Ordinary-user CI timed out' }
   $child.WaitForExit()
   Write-Host "Ordinary-user CI exit code: $($child.ExitCode)"

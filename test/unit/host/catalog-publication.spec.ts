@@ -1,3 +1,4 @@
+import { liveProjectionSnapshot } from '../../support/projections.ts'
 import { expect, it, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Session, SessionHeader } from '@deepseek-ai/dsh-session'
@@ -28,7 +29,9 @@ function fixture() {
       injected = fn
     },
     logger: { warn: vi.fn() },
-    sessionProjections: { snapshot: () => ({ values: { subagentCatalog: available ? rows : undefined } }) },
+    sessionProjections: {
+      getProjections: () => liveProjectionSnapshot({ subagentCatalog: available ? rows : undefined }),
+    },
   } as unknown as Context
   const publish = installExternalChildCatalog(ctx, { get: () => (loaded ? parent : undefined), flush })
   const header = (id: string) => ({ id, parentSession: 'parent', createdAt: 123 }) as SessionHeader

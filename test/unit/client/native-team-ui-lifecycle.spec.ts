@@ -8,7 +8,8 @@ function declareConversation(slots: SlotCore): () => void {
     {
       name: 'root',
       children: {
-        'conversation.session.panel.section': { kind: 'list', scope: 'session' },
+        'conversation.session.panel.activity.icon': { kind: 'keyed', scope: 'session', inline: true },
+        'conversation.input.model.options': { kind: 'list', scope: 'session' },
         'shell.overlay': { kind: 'list', scope: 'root' },
         'conversation.input.dock': { kind: 'list', scope: 'session' },
       },
@@ -16,20 +17,26 @@ function declareConversation(slots: SlotCore): () => void {
     Native as never,
   )
 }
-function nativeTeam(slots: SlotCore): () => void {
+function nativeTeam(
+  slots: SlotCore,
+  module = '@deepseek-ai/dsh-client-ui-subagent',
+  key = 'subagents',
+  priority = 0,
+): () => void {
   return slots.register(
     {
-      name: 'conversation.session.panel.section',
-      id: 'subagents',
-      label: () => 'Subagents',
-    },
+      name: 'conversation.session.panel.activity.icon',
+      key,
+      module,
+      priority,
+    } as never,
     Native,
   )
 }
 function fixture(slots: SlotCore) {
   const released = vi.fn()
   const mount = vi.fn(() => {
-    const management = slots.register({ name: 'conversation.session.panel.section', id: 'acp-settings' }, Native)
+    const management = slots.register({ name: 'conversation.input.model.options', id: 'acp-delegation' }, Native)
     return () => {
       released()
       management()
@@ -37,8 +44,8 @@ function fixture(slots: SlotCore) {
   })
   const active = () =>
     slots
-      .entries('conversation.session.panel.section')
-      .filter((entry) => entry.options.id === 'acp-settings')
+      .entries('conversation.input.model.options')
+      .filter((entry) => entry.options.id === 'acp-delegation')
       .map((entry) => entry.options.id)
   return { mount, released, active }
 }
@@ -48,14 +55,16 @@ it('follows native catalog late mount, hot disable and remount without a second 
   const releaseRoot = declareConversation(slots)
   const { mount, released, active } = fixture(slots)
   const stop = followNativeSubagentUi(slots, mount)
-  const unrelated = slots.register({ name: 'conversation.session.panel.section', id: 'unrelated' }, Native)
+  const unrelated = nativeTeam(slots, undefined, 'other')
+  const override = nativeTeam(slots, 'third-party', 'subagents', -1)
+  const oldSection = slots.register({ name: 'conversation.input.model.options', id: 'subagents' }, Native)
   await Promise.resolve()
   expect(mount).not.toHaveBeenCalled()
   expect(active()).toEqual([])
 
   let releaseTeam = nativeTeam(slots)
   await Promise.resolve()
-  expect(active()).toEqual(['acp-settings'])
+  expect(active()).toEqual(['acp-delegation'])
   unrelated()
   await Promise.resolve()
   expect(mount).toHaveBeenCalledTimes(1)
@@ -66,7 +75,7 @@ it('follows native catalog late mount, hot disable and remount without a second 
 
   releaseTeam = nativeTeam(slots)
   await Promise.resolve()
-  expect(active()).toEqual(['acp-settings'])
+  expect(active()).toEqual(['acp-delegation'])
   expect(mount).toHaveBeenCalledTimes(2)
   stop()
   stop()
@@ -77,6 +86,8 @@ it('follows native catalog late mount, hot disable and remount without a second 
   await Promise.resolve()
   expect(mount).toHaveBeenCalledTimes(2)
   afterStop()
+  override()
+  oldSection()
   releaseRoot()
 })
 
@@ -92,7 +103,7 @@ it('replaces controls when the native owner is hot replaced within one notificat
   await Promise.resolve()
   expect(released).toHaveBeenCalledTimes(1)
   expect(mount).toHaveBeenCalledTimes(2)
-  expect(active()).toEqual(['acp-settings'])
+  expect(active()).toEqual(['acp-delegation'])
   stop()
   replacement()
   releaseRoot()
@@ -112,7 +123,7 @@ it('releases subscriptions and controls when the native conversation declaration
   nativeTeam(slots)
   await Promise.resolve()
   expect(mount).toHaveBeenCalledTimes(2)
-  expect(active()).toEqual(['acp-settings'])
+  expect(active()).toEqual(['acp-delegation'])
   stop()
   releaseRoot()
 })

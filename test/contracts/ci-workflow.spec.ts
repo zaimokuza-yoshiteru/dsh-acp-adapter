@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
@@ -100,6 +101,75 @@ describe('CI coverage and isolation', () => {
     const installGate = readFileSync(new URL('../../scripts/install-gate.ts', import.meta.url), 'utf8')
     expect(installGate).toContain("npm_config_store_dir: join(tempRoot, 'pnpm-store')")
   })
+
+  it('installs the frozen Windows upgrade baseline before both old readers run as the ordinary user', () => {
+    const steps = workflow.jobs['published-compatibility'].steps
+    const baseline = steps.find((step: { with?: { path?: string } }) => step.with?.path === '.local/upgrade-baseline')
+    expect(baseline).toMatchObject({
+      if: "runner.os == 'Windows'",
+      with: {
+        ref: '94784c3e7193ee0ed3c3d42361a27d64d9f98ff1',
+        'persist-credentials': false,
+        'sparse-checkout-cone-mode': false,
+        'sparse-checkout': '/package.json\n/pnpm-lock.yaml\n/pnpm-workspace.yaml\n',
+      },
+    })
+    const ordinary = steps.findIndex((step: { run?: string }) => step.run === './scripts/run-windows-user-ci.ps1')
+    expect(ordinary).toBeGreaterThan(steps.indexOf(baseline))
+    const script = readFileSync(new URL('../../scripts/windows-user-ci.ps1', import.meta.url), 'utf8')
+    expect(script).toContain("Join-Path '.local/upgrade-baseline' $file")
+    expect(script).toContain('pnpm@10.7.0')
+    expect(script).toContain('Push-Location $releasedProject')
+    const install = 'node $legacyPnpm install --frozen-lockfile --package-import-method=copy'
+    expect(script).toContain(install)
+    for (const command of [
+      'verify-legacy-preset-upgrade.mjs --windows-state (Join-Path $AuditRoot $previous[0].filename)',
+      'verify-sidecar-upgrade.mjs (Join-Path $AuditRoot $baseline[0].filename)',
+    ]) {
+      const check = 'node scripts/' + command + ' $packed[0].filename $releasedProject'
+      expect(script.indexOf(check)).toBeGreaterThan(script.indexOf(install))
+    }
+  })
+
+  it('upgrades from the pinned release using the Linux tarball verified after transfer', () => {
+    const steps = workflow.jobs['install-transferred-tarball'].steps
+    const baseline = steps.find((step: { with?: { path?: string } }) => step.with?.path === '.local/upgrade-baseline')
+    expect(baseline).toMatchObject({
+      with: {
+        ref: 'b760457d3e45d66bef82976c5b900c515b2fedea',
+        'persist-credentials': false,
+        'sparse-checkout-cone-mode': false,
+        'sparse-checkout': '/package.json\n/pnpm-lock.yaml\n/pnpm-workspace.yaml\n',
+      },
+    })
+    const upgrade = steps.find((step: { run?: string }) => step.run?.includes('node scripts/verify-cli-upgrade.mjs'))
+    expect(steps.indexOf(upgrade)).toBeGreaterThan(steps.indexOf(baseline))
+    expect(upgrade.env.TARBALL).toBe('${{ steps.verified.outputs.tarball }}')
+    expect(upgrade.run).toContain('cd "$baseline" && pnpm install --frozen-lockfile')
+    expect(upgrade.run).toContain('@zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.5')
+    expect(upgrade.run).toContain('node scripts/verify-cli-upgrade.mjs "$RUNNER_TEMP/$release" "$TARBALL" "$baseline"')
+  })
+
+  it.each([
+    ['verify-legacy-preset-upgrade.mjs', ['--windows-state'], '0.2.3-alpha.4'],
+    ['verify-legacy-preset-upgrade.mjs', [], '0.2.3-alpha.3'],
+    ['verify-sidecar-upgrade.mjs', [], '0.2.3-alpha.4'],
+    ['verify-cli-upgrade.mjs', [], '0.2.3-alpha.4'],
+  ] as const)(
+    'rejects an omitted or mismatched released project before unpacking in %s %j',
+    (script, options, version) => {
+      const run = (...args: string[]) => {
+        const result = spawnSync(process.execPath, ['scripts/' + script, ...options, 'old.tgz', 'new.tgz', ...args], {
+          cwd: root,
+          encoding: 'utf8',
+        })
+        expect(result.status).toBe(1)
+        return result.stderr
+      }
+      expect(run()).toContain('Expected RELEASED.tgz CANDIDATE.tgz RELEASED_PROJECT')
+      expect(run(root)).toContain('Expected DSH ' + version + ' in ')
+    },
+  )
 
   it('covers every fixture once and every native parity profile once across all shards', () => {
     const files = e2eInventory(root)

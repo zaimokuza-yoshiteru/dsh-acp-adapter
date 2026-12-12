@@ -59,7 +59,7 @@ async function localHost(Filesystem = OfficialLocalFileSystem, Subprocess = Loca
   await ctx.plugin(FileTools)
   await ctx.plugin(SearchTools, { sampleOverCapGlobResults: false })
   await ctx.plugin(AgentRegistry)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop)
   const { agent } = await ctx.agents.create({
     sessionId: SessionId('routing-owner'),
     agentOptions: { provider: 'no-model', model: 'none' },
@@ -157,7 +157,7 @@ it('routes selected official local tools in both MCP list and call while preserv
   expect(await (await f.open()).list()).toEqual([...nativeFileToolNames].sort())
 })
 
-it('keeps environment-selected DSH reads on MCP when a profile delegates local reads', async () => {
+it('keeps host-selected DSH reads on MCP when a profile delegates local reads', async () => {
   const f = await localHost()
   await f.ctx.plugin(TodoTool, { allowParallelInProgress: false })
   f.refresh()
@@ -167,11 +167,11 @@ it('keeps environment-selected DSH reads on MCP when a profile delegates local r
   expect(await (await f.open()).list()).not.toContain('read')
 
   const host = createRequire(createRequire(import.meta.url).resolve('@deepseek-ai/dsh/package.json'))
-  const bundle = pathToFileURL(host.resolve('@deepseek-ai/dsh-client-ui-environment/package.json')).href
+  const bundle = pathToFileURL(host.resolve('@deepseek-ai/dsh-client-ui-exec-host/package.json')).href
   await f.ctx.plugin(Loader, { baseUrl: bundle })
-  await f.ctx.loader.create({ name: '@deepseek-ai/dsh-environment' })
+  await f.ctx.loader.create({ name: '@deepseek-ai/dsh-exec-host' })
   const routing = await f.ctx.loader.create({
-    name: '@deepseek-ai/dsh-tool-environment',
+    name: '@deepseek-ai/dsh-tool-exec-host',
     config: { allowHostSwitch: true },
   })
   await f.ctx.loader.await()
@@ -182,7 +182,7 @@ it('keeps environment-selected DSH reads on MCP when a profile delegates local r
   expect(current.lease.openCodeProjectToolNames?.()).toEqual(['todo_write'])
   f.agent.session.append('workspace-root/change', {
     cwd: process.cwd(),
-    environment: { id: 'offline-build', cwd: '/build' },
+    host: { id: 'offline-build', cwd: '/build' },
   })
   // This file exists locally. A remote selection with an offline host must fail at the selected host.
   const result = await current.client.callTool({ name: 'read', arguments: { file_path: 'package.json' } })

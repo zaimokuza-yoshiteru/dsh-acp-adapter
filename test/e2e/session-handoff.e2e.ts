@@ -287,6 +287,54 @@ it('creates a blank session by default without requesting source content or chan
   )
 })
 
+it('keeps legacy SSH delivery manual and copies the edited draft without history or active references', async () => {
+  await withHandoff(
+    'legacy-ssh',
+    async ({ host, page, choose, preview, editor, documentField, targetPrompts, hasHistoryTool, evidence }) => {
+      await choose()
+      const id = await preview()
+      const agent = required(host.ctx.agents.get(SessionId(id)))
+      const cwd = host.ctx.workingDirectory.get(agent.session)
+      const legacy = { cwd, environment: { id: 'legacy-test-host', cwd } }
+      agent.session.append('workspace-root/change', legacy)
+      const clipboard: string[] = []
+      await page.exposeFunction('captureHandoff', (text: string) => clipboard.push(text))
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, 'clipboard', {
+          configurable: true,
+          value: {
+            writeText: async (text: string) =>
+              (window as unknown as { captureHandoff: (text: string) => Promise<void> }).captureHandoff(text),
+          },
+        })
+      })
+      await documentField.fill('Edited draft @[source](dsh-session:Ingi)')
+      await editor.getByRole('textbox', { name: /What should happen next/ }).fill('Verify the tests')
+      await editor.getByRole('button', { name: 'Send', exact: true }).click()
+      const copy = editor.getByRole('button', { name: 'Copy handoff', exact: true })
+      await copy.waitFor()
+      expect(clipboard).toHaveLength(0)
+      await copy.click()
+      await editor.getByText(/Document and task copied/).waitFor()
+      expect(clipboard).toHaveLength(1)
+      expect(clipboard[0]).toContain('Edited draft')
+      expect(clipboard[0]).toContain('Verify the tests')
+      expect(clipboard[0]).not.toMatch(/SOURCE_ONLY|dsh-session:|read_handoff_history/)
+      expect(targetPrompts()).toHaveLength(0)
+      expect(await hasHistoryTool(id)).toBe(false)
+      if (evidence) await page.screenshot({ path: join(evidence, 'handoff-manual-copy.png'), animations: 'disabled' })
+      await editor.getByRole('button', { name: 'Discard handoff', exact: true }).click()
+      await editor.waitFor({ state: 'hidden' })
+      const migration = page.locator('[data-acp-legacy-tool-environment]:visible')
+      await migration.waitFor()
+      if (evidence) await page.screenshot({ path: join(evidence, 'handoff-legacy-host.png'), animations: 'disabled' })
+      agent.session.append('workspace-root/change', { cwd })
+      await migration.waitFor({ state: 'hidden' })
+      expect(targetPrompts()).toHaveLength(0)
+    },
+  )
+})
+
 it('discards a handoff preview without delivering content or granting access to history', async () => {
   await withHandoff(
     'discard',

@@ -241,6 +241,34 @@ describe('ACP activity conversation node', () => {
     expect(setExpanded).not.toHaveBeenCalled()
   })
 
+  it.each(['write', 'edit', undefined] as const)(
+    'keeps deferred %s tool previews accurate without retrieving the file',
+    (operation) => {
+      const renderTool = vi.fn((_row: AcpActivityView) => null)
+      const openFile = vi.fn()
+      ActivityRow({
+        row: {
+          ...journalRow(1),
+          kind: 'tool',
+          status: 'completed',
+          detailDeferred: true,
+          detailPaths: ['dir/sample.ts'],
+          ...(operation && { detailOperation: operation }),
+        },
+        t: activityTranslate('en'),
+        openFile,
+        renderTool,
+        useDisclosure: () => ({ expanded: false, toggle() {}, setExpanded() {} }),
+      })
+      const preview = renderTool.mock.calls[0]![0]
+      expect(JSON.parse(preview.rawDetail!)).toMatchObject({
+        toolName: operation ?? 'File change · sample.ts',
+        rawInput: { file_path: 'dir/sample.ts' },
+      })
+      expect(openFile).not.toHaveBeenCalled()
+    },
+  )
+
   it('renders identified Markdown through the native Markdown disclosure and keeps its label on deferred snapshots', () => {
     const row: AcpActivityView = {
       ...journalRow(1),

@@ -5,7 +5,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { SUBAGENT_DESCRIPTOR_VERSION } from '@deepseek-ai/dsh-subagent'
 import { expect, it } from 'vitest'
 import { ACP_AGENT_MANAGED_MODEL_ID } from '../../src/contract/model-selection.ts'
-import { required } from './required.ts'
+import { required, requiredProjection } from './required.ts'
 import { launchAdapterWorld, root, type AdapterWorld } from './scaffold.ts'
 
 const provider = 'acp-default-fixture'
@@ -41,7 +41,7 @@ it.each(['standard', 'acp-adapter'])(
       })
       const parent = required(host.ctx.agents.get(sessionId))
       expect(host.ctx.agentPresets.presetForSession(parent.session)).toBe(preset)
-      const firstChoice = host.ctx.sessionProjections.snapshot(parent.session, ['modelSelection']).values.modelSelection
+      const firstChoice = requiredProjection(host, parent.session, 'modelSelection')
       const settled = host.whenTurnSettled()
       await host.ctx.sessionController.prompt(
         {

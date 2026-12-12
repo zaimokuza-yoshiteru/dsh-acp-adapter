@@ -1,3 +1,4 @@
+import { currentProjections } from '../composition/current-projections.ts'
 import { selectSessionModel } from '../composition/session-model-selection.ts'
 import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
@@ -8,7 +9,7 @@ import { acpAgentIdFromRoute } from '../../contract/agent-config.ts'
 import { changesModelRoute } from '../../contract/model-transition.ts'
 import type { AcpSidecar } from '../../persistence/sidecar.ts'
 import { hostLocale } from '../composition/host-locale.ts'
-import { localSubagentIdentity } from '../subagent/tree.ts'
+import { readMemberIdentity } from '../subagent/tree.ts'
 
 /** Match the native child manager's durability barrier and recheck ownership after reading the exact append. */
 async function restoreMemberRoute(
@@ -49,7 +50,15 @@ export function installMemberRouteGuard(
       if (!header || !provider || acpAgentIdFromRoute(provider) === undefined) return next()
       const changing = changesModelRoute(header.config, modelSelection)
       if (!changing && owns(provider)) return next()
-      if (localSubagentIdentity(ctx, agent)?.mode !== 'continuable') return next()
+      const member = readMemberIdentity(ctx, agent)
+      if (!member)
+        throw LlmError.fromFailure({
+          code: 'ACP_MODEL_SWITCH_UNAVAILABLE',
+          message: hostLocale(ctx)?.toLowerCase().startsWith('zh')
+            ? '暂时无法确认成员身份，请稍后重试。此次输入尚未发送。'
+            : 'Could not verify the member. Try again later. This input was not sent.',
+        })
+      if (member.identity?.mode !== 'continuable') return next()
       const facts = ctx.get('acpSessionFacts', false)?.read(session)
       if (facts?.soleRequestProvider == null) return next()
       signal.throwIfAborted()
@@ -58,7 +67,7 @@ export function installMemberRouteGuard(
         signal.throwIfAborted()
         if (stored?.status !== 'ok' || stored.binding.provider !== provider) return next()
       }
-      const original = ctx.sessionProjections.snapshot(session, ['modelSelection']).values.modelSelection?.lastUsed
+      const original = currentProjections(ctx.sessionProjections, session, ['modelSelection'])?.modelSelection?.lastUsed
       const restored =
         changing &&
         original &&

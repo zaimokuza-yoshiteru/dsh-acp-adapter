@@ -1,4 +1,5 @@
-import { openMemberSettings, closeMemberSettings, memberSettingsDialog, openNativeMembers } from './native-team-ui.ts'
+import { openMemberSettings, closeMemberSettings, memberSettingsPane, openNativeMembers } from './native-team-ui.ts'
+import { activityRow } from './session-panel.ts'
 import { treeMembers } from './subagent-tree.ts'
 import type { AcpRemoteService } from '../../src/remote/service.js'
 import { required } from './required.ts'
@@ -12,7 +13,7 @@ import { launchAdapterWorld, root } from './scaffold.ts'
 import { installTeamFixtureApprovals, teamMemberSetupSteps } from './team-fixture-approval.ts'
 import { acpPermissionAudit } from './acp-permission-audit.ts'
 
-it('keeps ACP member settings readable in native dialogs, with localized failure and narrow scrolling', async () => {
+it('renders the native delegation pane without duplicate member cards at narrow and desktop widths', async () => {
   let hostToClose: Awaited<ReturnType<typeof launchAdapterWorld>> | undefined
   let browser!: TestBrowser
   let passed = false
@@ -146,62 +147,13 @@ it('keeps ACP member settings readable in native dialogs, with localized failure
         decisionVia: 'native-approval',
       })
     }
-    const panel = memberSettingsDialog(page)
-    setStage('open ACP settings through native catalog')
-    await openMemberSettings(page)
-    const cards = panel.locator('[data-acp-managed-member]')
-    await expect.poll(() => cards.count()).toBe(2)
-    await page.getByText('Loading ACP member settings…', { exact: true }).waitFor({ state: 'hidden' })
-    const previousNames = await cards.evaluateAll((elements) =>
-      elements.map((element) => element.getAttribute('data-acp-managed-member')),
-    )
-    expect(previousNames).toEqual(names.map(([name]) => name))
-    expect(await cards.getByRole('button', { name: /Open .*session/ }).count()).toBe(0)
-    const service = host.ctx.get('dshAcp') as AcpRemoteService
-    await expect(service.setTeamMemberModel(lead.id, members[0].id, 'mock-model-b')).rejects.toMatchObject({
-      code: 'dsh-acp/model-switch-unavailable',
-    })
-    await service.setTeamMemberMode(lead.id, members[0].id, 'plan')
-    await panel.getByRole('button', { name: 'Refresh', exact: true }).click()
-    await cards
-      .first()
-      .getByRole('button', { name: /^(?:Session|会话) · Plan$/ })
-      .waitFor()
-    const teamMembers = service.teamMembers.bind(service)
-    let releaseRefresh!: () => void
-    const refreshGate = new Promise<void>((resolve) => {
-      releaseRefresh = resolve
-    })
-    const heldRefresh = vi.spyOn(service, 'teamMembers').mockImplementation(async (sessionId) => {
-      await refreshGate
-      return teamMembers(sessionId)
-    })
-    await panel.getByRole('button', { name: 'Refresh', exact: true }).click()
-    try {
-      await page.getByText('Loading ACP member settings…', { exact: true }).waitFor()
-      expect(
-        await cards.evaluateAll((elements) =>
-          elements.map((element) => element.getAttribute('data-acp-managed-member')),
-        ),
-      ).toEqual(previousNames)
-    } finally {
-      releaseRefresh()
-      heldRefresh.mockRestore()
-    }
-    await page.getByText('Loading ACP member settings…', { exact: true }).waitFor({ state: 'hidden' })
-    const verifyMenu = async () => {
-      const mode = cards.first().getByRole('button', { name: /^(?:Session|会话) ·/ })
-      await mode.click()
-      const menu = page.getByRole('menu')
-      await menu.waitFor()
-      const bounds = required(await menu.boundingBox())
-      expect(bounds.x).toBeGreaterThanOrEqual(0)
-      expect(bounds.x + bounds.width).toBeLessThanOrEqual(required(page.viewportSize()).width)
-      await page.keyboard.press('Escape')
-      await menu.waitFor({ state: 'hidden' })
-      expect(await panel.isVisible()).toBe(true)
-      expect(await mode.evaluate((element) => element === document.activeElement)).toBe(true)
-    }
+
+    const savedModels = () =>
+      host.ctx.settings.describe().find((item) => item.ns === 'subagent-model-selection-settings')?.value
+    const defaults = structuredClone(savedModels())
+    expect(defaults).toBeDefined()
+    const panel = memberSettingsPane(page)
+    setStage('open delegation through native model menu')
     const scrollEvidence: unknown[] = []
     for (const [locale, theme] of [
       ['en', 'light'],
@@ -212,34 +164,47 @@ it('keeps ACP member settings readable in native dialogs, with localized failure
       localeTheme = `${locale}.${theme}`
       await host.ctx.settings.replace('locale', { preference: locale })
       await host.ctx.settings.replace('ui-theme', { preference: theme })
-      await panel
-        .getByRole('heading', { name: locale === 'en' ? 'ACP member settings' : 'ACP 成员设置', exact: true })
-        .waitFor()
       await expect.poll(() => page.evaluate(() => document.documentElement.style.colorScheme)).toBe(theme)
       for (const width of [1440, 390]) {
         setStage(`verify settings and menus ${width}px (${localeTheme})`)
         await page.setViewportSize({ width, height: 640 })
+
+        await openMemberSettings(page)
+        const modelLink = panel.getByRole('button', {
+          name: locale === 'en' ? /Plugins → Subagent/ : /插件 → 子智能体/,
+        })
+        await modelLink.waitFor()
+        const aside = panel.getByRole('combobox', {
+          name: locale === 'en' ? 'Open a member in the sidebar' : '在侧边栏打开成员会话',
+          exact: true,
+        })
+        await aside.waitFor()
+        expect(await panel.locator('[data-acp-managed-member], [data-acp-member-model]').count()).toBe(0)
+        expect(await panel.getByRole('button', { name: /Interrupt all|中断所有/ }).count()).toBe(0)
         expect(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
-        for (const card of await cards.all()) {
-          expect(await card.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
-          const notice = card.locator('[data-member-mode-notice]')
-          expect(await notice.evaluate((element) => element.scrollHeight <= element.clientHeight)).toBe(true)
-          const bounds = required(await card.boundingBox())
-          expect(bounds.width).toBeGreaterThan(0)
-        }
-        if (width === 390) {
-          const first = required(await cards.first().boundingBox())
-          const second = required(await cards.last().boundingBox())
-          expect(second.y).toBeGreaterThanOrEqual(first.y + first.height)
-        }
-        await verifyMenu()
-        const model = cards.first().locator('[data-acp-member-model] button')
-        await model.click()
-        const menu = page.getByRole('menu')
-        await menu.getByRole('menuitem', { name: 'Mock Model B', exact: true }).waitFor()
-        expect(await menu.getByRole('menuitem', { name: 'Mock Model B', exact: true }).isDisabled()).toBe(true)
-        await page.keyboard.press('Escape')
-        expect(await panel.isVisible()).toBe(true)
+        const input = panel.getByRole('combobox', {
+          name: locale === 'en' ? 'When human input is needed' : '需要人工时',
+          exact: true,
+        })
+        expect(await input.inputValue()).toBe('')
+        const layout = await input.evaluate((select: HTMLSelectElement) => {
+          const style = getComputedStyle(select)
+          const canvas = select.ownerDocument.createElement('canvas').getContext('2d')!
+          canvas.font = style.font
+          return {
+            width: select.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+            longest: Math.max(...Array.from(select.options, (option) => canvas.measureText(option.text).width)),
+            selected: select.selectedOptions[0]?.text,
+          }
+        })
+        expect(layout.selected).toBe(locale === 'en' ? 'Global · Lead and members' : '沿用全局设置 · Lead 和成员')
+        expect(layout.width).toBeGreaterThanOrEqual(layout.longest + 12)
+
+        const bounds = required(await page.locator('[data-model-menu]').boundingBox())
+        expect(bounds.x).toBeGreaterThanOrEqual(0)
+        expect(bounds.x + bounds.width).toBeLessThanOrEqual(width)
+        await aside.scrollIntoViewIfNeeded()
+        scrollEvidence.push({ locale, theme, width, bounds, layout })
         if (screenshotDir !== undefined) {
           mkdirSync(screenshotDir, { recursive: true })
           await page.screenshot({
@@ -248,70 +213,41 @@ it('keeps ACP member settings readable in native dialogs, with localized failure
             animations: 'disabled',
           })
         }
+
+        await closeMemberSettings(page)
       }
-      // Failed refresh preserves the visible settings but cannot leave stale controls writable.
-      const failedRead = vi
-        .spyOn(service, 'teamMembers')
-        .mockRejectedValue(new Error('E2E_MEMBER_SETTINGS_UNAVAILABLE'))
-      try {
-        await panel.getByRole('button', { name: locale === 'en' ? 'Refresh' : '刷新', exact: true }).click()
-        await panel.getByRole('alert').waitFor()
-        expect(
-          await cards.evaluateAll((elements) =>
-            elements.map((element) => element.getAttribute('data-acp-managed-member')),
-          ),
-        ).toEqual(previousNames)
-        await cards
-          .first()
-          .getByRole('button', { name: /^(?:Session|会话) ·/ })
-          .click()
-        const menu = page.getByRole('menu')
-        await menu.getByRole('menuitem', { name: /^(?:Session Mode|Mode|模式)(?:\s|$)/ }).click()
-        for (const option of await menu
-          .getByRole('menuitem')
-          .filter({ hasNotText: /Back to session settings|返回会话设置/ })
-          .all())
-          expect(await option.isDisabled()).toBe(true)
-        await page.keyboard.press('Escape')
-        await page.setViewportSize({ width: 390, height: 430 })
-        const footer = panel.getByRole('button', { name: locale === 'en' ? 'Close' : '关闭', exact: true }).last()
-        const footerBefore = required(await footer.boundingBox())
-        const scroll = await cards.last().evaluate((element) => {
-          let parent = element.parentElement
-          while (parent !== null && parent.getAttribute('role') !== 'dialog') {
-            if (getComputedStyle(parent).overflowY === 'auto' && parent.scrollHeight > parent.clientHeight) {
-              parent.scrollTop = parent.scrollHeight
-              return { top: parent.scrollTop, height: parent.clientHeight, total: parent.scrollHeight }
-            }
-            parent = parent.parentElement
-          }
-          throw new Error('Native Modal content did not provide a scrollable surface')
-        })
-        expect(scroll.top).toBeGreaterThan(0)
-        expect(await footer.boundingBox()).toEqual(footerBefore)
-        expect(footerBefore.y + footerBefore.height).toBeLessThanOrEqual(430)
-        scrollEvidence.push({ locale, theme, scroll, footer: footerBefore })
-        if (screenshotDir !== undefined)
-          await page.screenshot({
-            path: join(screenshotDir, `team-settings.error.${locale}.${theme}.390.png`),
-            fullPage: true,
-            animations: 'disabled',
-          })
-      } finally {
-        failedRead.mockRestore()
-      }
-      await panel.getByRole('button', { name: locale === 'en' ? 'Refresh' : '刷新', exact: true }).click()
-      await panel.getByRole('alert').waitFor({ state: 'hidden' })
     }
     if (screenshotDir !== undefined)
       writeFileSync(join(screenshotDir, 'team-settings.scroll-geometry.json'), JSON.stringify(scrollEvidence, null, 2))
     await closeMemberSettings(page)
+    await page.setViewportSize({ width: 1440, height: 800 })
     const native = await openNativeMembers(page)
     for (const [name, description] of names) {
-      const row = native.getByRole('treeitem', { name })
-      await row.waitFor()
-      expect(await row.innerText()).toContain(description)
+      const member = required(members.find((entry) => entry.name === name))
+      const row = activityRow(native, 'subagents', member.id)
+      await row.getByText(description, { exact: true }).waitFor()
     }
+
+    expect(await native.locator('[data-acp-team-management]').count()).toBe(0)
+    await openMemberSettings(page)
+    const choices = panel.getByRole('combobox', { name: '在侧边栏打开成员会话', exact: true })
+    await choices.waitFor()
+    for (const [name] of names) expect(await choices.locator('option').allTextContents()).toContain(name)
+    await choices.selectOption({ label: names[1][0] })
+    const target = required(members.find((entry) => entry.name === names[1][0]))
+    await page.locator(`[data-sidebar-chat] [data-conversation-session="${target.id}"]`).waitFor()
+    setStage('check read-only navigation to native Subagent model settings')
+    const composer = page.locator(`[data-conversation-session="${lead.id}"] [data-composer-card]:visible`)
+    await composer.getByRole('button', { name: /^选择模型/ }).click()
+    await page.locator('[data-model-menu-pane="acp-delegation"]').click()
+    await panel.getByRole('button', { name: /插件 → 子智能体/ }).click()
+    const plugins = page.locator('[data-plugin-panel]')
+    await plugins.getByRole('button', { name: '查看 子智能体', exact: true }).click()
+    await plugins.getByRole('button', { name: /^子智能体默认模型/ }).waitFor()
+    await plugins.getByRole('switch', { name: '允许 Agent 为子智能体选择模型' }).waitFor()
+    expect(savedModels()).toEqual(defaults)
+    if (screenshotDir)
+      await page.screenshot({ path: join(screenshotDir, 'team-native-model-settings.zh.png'), animations: 'disabled' })
     setStage('test assertions passed')
     passed = true
   } catch (error) {
@@ -324,11 +260,11 @@ it('keeps ACP member settings readable in native dialogs, with localized failure
         .innerText()
         .catch((cause) => `Could not read page text: ${String(cause)}`) ?? Promise.resolve('No page was created'),
       evidencePage
-        ?.locator('[data-acp-team-panel]')
+        ?.locator('[data-acp-delegation]')
         .count()
         .catch(() => -1) ?? Promise.resolve(-1),
       evidencePage
-        ?.locator('[data-acp-member-model] button')
+        ?.locator('[data-model-menu-pane="acp-delegation"]')
         .count()
         .catch(() => -1) ?? Promise.resolve(-1),
       evidencePage

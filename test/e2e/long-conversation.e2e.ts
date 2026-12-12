@@ -828,6 +828,15 @@ describe('long conversation native renderer comparison', () => {
           expect(readFileSync(join(workspace, LONG_FLOW_FILE), 'utf8')).toContain('LONG_FLOW_SEED')
         if (spec.kind === 'edit')
           expect(readFileSync(join(workspace, LONG_FLOW_FILE), 'utf8')).toContain('LONG_FLOW_007_EDITED')
+        if (provider === acpProvider && (spec.kind === 'edit' || spec.kind === 'run-code')) {
+          const changes = allEvents
+            .slice(turnEventOffset)
+            .filter((event) => String(event.type) === 'plugin:dsh-acp-adapter/tool-files')
+          expect(changes.map((event) => event.data)).toEqual([{ turn: index, files: [LONG_FLOW_FILE] }])
+          expect(changes[0]?.ignorable).toBe(true)
+          expect(callEvents).toHaveLength(0)
+          expect(resultEvents).toHaveLength(0)
+        }
         if (spec.kind === 'run-code') {
           const bytes = readFileSync(join(workspace, LONG_FLOW_FILE), 'utf8')
           expect(bytes).toContain('LONG_FLOW_008_PTC_EDITED')
@@ -848,6 +857,20 @@ describe('long conversation native renderer comparison', () => {
                 .locator('[data-subcalls] [data-chat-call-id]')
                 .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-chat-call-id')))
             await expect.poll(ids).toEqual(children.map((event) => event.data.subCallId))
+            const labels = () => row.locator('[data-subcalls] [data-chat-call-id]').allTextContents()
+            await expect.poll(labels).toEqual(children.map(() => expect.stringContaining(LONG_FLOW_FILE)))
+            const summaries = page.locator('[data-acp-tool-files]')
+            if (provider === acpProvider) {
+              await expect
+                .poll(() =>
+                  summaries.evaluateAll((nodes) =>
+                    nodes.map((node) => [node.getAttribute('data-acp-tool-files'), node.textContent]),
+                  ),
+                )
+                .toEqual(['7', '8'].map((turn) => [turn, expect.stringContaining(LONG_FLOW_FILE)]))
+            } else {
+              expect(await summaries.count()).toBe(0)
+            }
             await row.scrollIntoViewIfNeeded()
             await capture(tag)
             if (expand) await header.click()
@@ -914,7 +937,7 @@ describe('long conversation native renderer comparison', () => {
       !sessionEvents.some((event) => String(event.type) === 'workspace/changes')
     )
       limitations.push(
-        'Real read/edit executions are checked against workspace bytes; workspace-change history is unavailable through the current official Host recorder interface.',
+        'Real edits are checked against workspace bytes. The turn-local ACP file list is not a native workspace/changes diff or a Git net change.',
       )
     const artifacts: RunEvidence = {
       provider,

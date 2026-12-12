@@ -46,6 +46,7 @@ export const sessionFactsSchema = z.object({
   lastModelSelectionSeq: z.number().int().nonnegative().optional(),
   firstTurnOptions: firstTurnOptionsSchema.optional(),
   delegationInteraction: z.enum(delegationInteractions).nullable().optional(),
+  legacyToolEnvironment: z.literal(true).optional(),
   preselectionRevision: z.number().int().positive().optional(),
   unsentModelSwitch: unsentModelSwitchSchema.extend({ failureSeq: z.number().int().nonnegative() }).optional(),
 })
@@ -150,6 +151,15 @@ export function applySessionFact(previous: SessionFacts, event: SessionEventLike
     }
   }
   const data = typeof event.data === 'object' && event.data !== null ? (event.data as Record<string, unknown>) : {}
+  // Pre-0.3 SSH selections used environment. DSH now reads only host and would
+  // otherwise interpret such an event as local. Track only the last selection.
+  if (event.type === 'workspace-root/change') {
+    if (data.environment != null && data.host === undefined)
+      return state.legacyToolEnvironment ? state : { ...state, legacyToolEnvironment: true }
+    if (!state.legacyToolEnvironment) return state
+    const { legacyToolEnvironment: _cleared, ...rest } = state
+    return rest
+  }
   if (event.type === 'subagent/descriptor' && previous.inheritedRemaining === 0)
     return {
       ...state,

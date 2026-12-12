@@ -2,10 +2,11 @@ import {
   waitForTeamReady,
   openMemberSettings,
   closeMemberSettings,
-  memberSettingsDialog,
+  memberSettingsPane,
   openNativeMembers,
   openNativeMemberAside,
 } from './native-team-ui.ts'
+import { activityRow } from './session-panel.ts'
 import { treeMembers } from './subagent-tree.ts'
 import { basename, dirname, join } from 'node:path'
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
@@ -17,18 +18,18 @@ import { launchBrowser, newEnglishPage } from './browser.ts'
 import type { TestBrowser } from './browser.ts'
 import type { AcpRemoteService } from '../../src/remote/service.js'
 import type {} from '@deepseek-ai/dsh-plugin-manager'
-import { required } from './required.ts'
+import { required, requiredProjection } from './required.ts'
 import { acpPermissionAudit } from './acp-permission-audit.ts'
 import { installTeamFixtureApprovals, teamMemberSetupSteps, teamStartSteps } from './team-fixture-approval.ts'
 
-/** An ACP root exposes one member settings entry in the native panel, including before its first member. */
+/** A lead can set and reset the policy before creating a member. */
 async function expectRootMemberSettings(page: Page): Promise<void> {
-  const catalog = await openNativeMembers(page)
-  const row = catalog.locator('[data-acp-team-management]')
-  const button = row.getByRole('button', { name: 'ACP member settings', exact: true })
-  await button.waitFor()
-  expect(await button.isEnabled()).toBe(true)
-  expect(await page.locator('[data-acp-team-management]').count()).toBe(1)
+  const pane = await openMemberSettings(page)
+  const policy = pane.getByRole('combobox', { name: /When human input is needed/ })
+  await policy.waitFor()
+  expect(await policy.inputValue()).toBe('')
+  expect(await page.locator('[data-acp-team-management], [data-acp-managed-member]').count()).toBe(0)
+  await closeMemberSettings(page)
 }
 
 /** Native subagent creation returning does not mean the independent child has finished setup. */
@@ -56,13 +57,9 @@ it('refreshes member controls during a running lead, retries metadata failures a
     'native-catalog',
   )
   const observations: Record<string, unknown> = {}
-  const publicApiLimits: string[] = []
   mkdirSync(evidenceDirectory, { recursive: true })
   const saveObservations = () =>
-    writeFileSync(
-      join(evidenceDirectory, 'contracts.json'),
-      JSON.stringify({ observations, publicApiLimits, strictAcceptance: diagnostics }, null, 2),
-    )
+    writeFileSync(join(evidenceDirectory, 'contracts.json'), JSON.stringify({ observations }, null, 2))
   try {
     await host.ctx.settings.replace('dsh-acp-adapter', {
       delegationInteraction: 'interactive',
@@ -108,8 +105,9 @@ it('refreshes member controls during a running lead, retries metadata failures a
     await page.locator('[data-composer-input]').first().waitFor()
     await leadControl.waitFor()
     const emptyCatalog = await openNativeMembers(page)
-    expect(await emptyCatalog.locator('[data-subagents-section]').count()).toBe(0)
-    await emptyCatalog.locator('[data-acp-team-management]').getByRole('button').waitFor()
+    expect(await emptyCatalog.locator('[data-session-panel-section="subagents"]').count()).toBe(0)
+    expect(await emptyCatalog.locator('[data-acp-team-management]').count()).toBe(0)
+    await expectRootMemberSettings(page)
     const styles = page.locator('head style[data-plugin="@zaimokuza/dsh-acp-adapter"][data-path]')
     const activeStyles = await styles.evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-path')).sort())
     expect(activeStyles).toContain('src/client/ui/AcpTeamManagement.module.css')
@@ -150,96 +148,40 @@ it('refreshes member controls during a running lead, retries metadata failures a
     setup = undefined
     writeFileSync(permissionGate, 'ready')
     await page.getByRole('button', { name: 'Stop generating', exact: true }).first().waitFor()
-    await openNativeMembers(page)
-    const trigger = page.locator('[data-acp-team-management]').getByRole('button')
-    await trigger.waitFor()
+    const trigger = page.getByRole('button', { name: /^Select model/ }).first()
     // The held lead cannot finish on its own. The control must update before it stops.
     const url = page.url()
     const failedMetadata = vi.spyOn(service, 'teamMembers').mockRejectedValue(new Error('E2E_METADATA_UNAVAILABLE'))
-    await trigger.focus()
-    await page.keyboard.press('Enter')
-    const panel = memberSettingsDialog(page)
+    await trigger.click()
+    const entry = page.locator('[data-model-menu-pane="acp-delegation"]')
+    await entry.press('Enter')
+    const panel = memberSettingsPane(page)
+    const retry = panel.getByRole('button', { name: 'Cannot read member state. Try again.', exact: true })
     try {
-      await panel.getByText('Cannot read member state. Refresh to retry.', { exact: true }).waitFor()
+      await retry.waitFor()
       expect((await treeMembers(host.ctx, lead)).some((member) => member.name === 'calculator')).toBe(true)
       expect(await panel.locator('[data-acp-managed-member]').count()).toBe(0)
     } finally {
       failedMetadata.mockRestore()
     }
-    await panel.getByRole('button', { name: 'Refresh', exact: true }).click()
-    await panel.locator('[data-acp-mode-group="devin"]').waitFor()
-    await panel.getByText('Cannot read member state. Refresh to retry.', { exact: true }).waitFor({ state: 'detached' })
-    const sessionControl = panel.locator('[data-acp-managed-member="calculator"]').getByRole('button', {
-      name: /^(?:Session|会话) ·/,
-    })
-    await page.emulateMedia({ reducedMotion: 'no-preference' })
-    expect(await sessionControl.locator('svg').evaluate((el) => getComputedStyle(el).transitionDuration)).not.toBe('0s')
-    await page.emulateMedia({ reducedMotion: 'reduce' })
-    expect(await sessionControl.locator('svg').evaluate((el) => getComputedStyle(el).transitionDuration)).toBe('0s')
-    await page.emulateMedia({ reducedMotion: 'no-preference' })
-    await sessionControl.focus()
-    await page.keyboard.press('Enter')
-    const menu = page.getByRole('menu')
-    await menu.waitFor()
-    await expect.poll(() => menu.evaluate((element) => element.contains(document.activeElement))).toBe(true)
+    await retry.click()
+    await panel.getByRole('button', { name: 'Open calculator in sidebar', exact: true }).waitFor()
+    await retry.waitFor({ state: 'detached' })
+    expect(await panel.locator('[data-acp-mode-group]').count()).toBe(0)
+    // Escape returns to the native root menu; a second Escape restores trigger focus.
     await page.keyboard.press('Escape')
-    await menu.waitFor({ state: 'hidden' })
-    expect(await memberSettingsDialog(page).count()).toBe(1)
-    expect(await sessionControl.evaluate((element) => element === document.activeElement)).toBe(true)
-    const closes = panel.getByRole('button', { name: 'Close', exact: true })
-    await closes.last().focus()
-    await page.keyboard.press('Tab')
-    expect(await closes.first().evaluate((element) => element === document.activeElement)).toBe(true)
-    await page.keyboard.press('Shift+Tab')
-    expect(await closes.last().evaluate((element) => element === document.activeElement)).toBe(true)
-    const observeReturnFocus = async (method: 'close-button' | 'escape') => {
-      await panel.waitFor({ state: 'hidden' })
-      const focus = await page.evaluate(() => {
-        const active = document.activeElement
-        return {
-          tag: active?.tagName,
-          body: active === document.body,
-          nativeTrigger:
-            active !== null && active.closest('[data-acp-team-management], [data-session-panel-toggle]') !== null,
-          modalOrMenu: active !== null && active.closest('[role="dialog"], [role="menu"]') !== null,
-          connected: active?.isConnected,
-        }
-      })
-      expect(focus.modalOrMenu).toBe(false)
-      if (!focus.nativeTrigger)
-        publicApiLimits.push(`Native Modal did not return focus to its catalog trigger after ${method}`)
-      await page.keyboard.press('Tab')
-      const tabReachedControl = await page.evaluate(() => {
-        const active = document.activeElement
-        return (
-          active instanceof HTMLElement &&
-          active !== document.body &&
-          active.isConnected &&
-          active.getClientRects().length > 0 &&
-          active.closest('[inert], [hidden]') === null
-        )
-      })
-      expect(tabReachedControl).toBe(true)
-      observations[method] = { ...focus, tabReachedControl }
-      saveObservations()
-    }
-    await page.keyboard.press('Enter')
-    await observeReturnFocus('close-button')
-    await openMemberSettings(page)
-    // The state panel can remain docked behind the foreground dialog.
-    await panel.getByRole('heading', { name: 'ACP member settings', exact: true }).click()
-    expect(await panel.isVisible()).toBe(true)
+    await entry.waitFor()
     await page.keyboard.press('Escape')
-    await observeReturnFocus('escape')
+    await page.locator('[data-model-menu]').waitFor({ state: 'hidden' })
+    await expect.poll(() => trigger.evaluate((el) => document.activeElement === el)).toBe(true)
+    observations['model-menu'] = { returnedToTrigger: true }
+    saveObservations()
     await openNativeMemberAside(page, 'calculator')
     expect(page.url()).toBe(url)
-    expect(await memberSettingsDialog(page).count()).toBe(0)
+    expect(await memberSettingsPane(page).count()).toBe(0)
     expect(
       await page.locator('[data-slot="conversation.session.header.utilities"] [data-acp-team-management]').count(),
     ).toBe(0)
-    // The diagnostic run is deliberately stricter than the current upstream API.
-    // Normal CI checks usable keyboard paths and records limitations without certifying them as fixed UX.
-    if (diagnostics) expect(publicApiLimits).toEqual([])
   } finally {
     setup?.dispose()
     await browser?.close()
@@ -309,17 +251,27 @@ it('keeps ACP child controls and approvals across Team mode changes and native c
     await childApproval.getByRole('button', { name: 'Reject', exact: true }).waitFor()
     // Disabling Team removes task capability, never the established child or its pending user decision.
     const tasks = host.ctx.agentTeams.listTasks(lead)
-    const projectedTasks = host.ctx.sessionProjections.snapshot(lead.session, ['agentTeam']).values.agentTeam?.tasks
+    const projectedTasks = required(requiredProjection(host, lead.session, 'agentTeam')).tasks
+    expect(projectedTasks).toHaveLength(tasks.length)
+    const catalog = await openNativeMembers(page)
+    const member = activityRow(catalog, 'subagents', child.id)
+    const task = activityRow(
+      catalog,
+      'shared-tasks',
+      required(tasks.find((item) => item.subject === 'Compute fixture')).id,
+    )
+    await member.getByRole('button').waitFor()
+    await task.waitFor()
     await host.ctx.agentTeams.setEnabled(lead, false)
+    await task.waitFor({ state: 'detached' })
+    await member.getByRole('button').waitFor()
     expect(host.ctx.agentTeams.isEnabled(lead)).toBe(false)
     expect(() => host.ctx.agentTeams.listTasks(lead)).toThrow(expect.objectContaining({ code: 'TEAM_DISABLED' }))
-    expect(host.ctx.sessionProjections.snapshot(lead.session, ['agentTeam']).values.agentTeam?.tasks).toEqual(
-      projectedTasks,
-    )
+    expect(requiredProjection(host, lead.session, 'agentTeam')?.tasks).toEqual(projectedTasks)
     expect((await treeMembers(host.ctx, lead)).some((member) => member.id === child.id)).toBe(true)
     expect(await childApproval.getByRole('button', { name: 'Reject', exact: true }).count()).toBe(1)
     await openMemberSettings(page)
-    await memberSettingsDialog(page).locator('[data-acp-managed-member="calculator"]').waitFor()
+    await memberSettingsPane(page).getByRole('button', { name: 'Open calculator in sidebar', exact: true }).waitFor()
     expect(
       await page.locator('[data-slot="conversation.session.header.utilities"] [data-acp-team-management]').count(),
     ).toBe(0)
@@ -328,11 +280,15 @@ it('keeps ACP child controls and approvals across Team mode changes and native c
         (entry) => entry.moduleName === '@deepseek-ai/dsh-client-ui-subagent',
       ),
     )
+    expect(await member.count()).toBe(1)
     expect(await host.ctx.pluginManager.setPluginEnabled(nativeUi.entryId, false)).toMatchObject({
       application: 'applied',
     })
-    await expect.poll(() => page.locator('[data-subagents-section]').count()).toBe(0)
-    await expect.poll(() => memberSettingsDialog(page).count()).toBe(0)
+    await member.waitFor({ state: 'detached' })
+    expect(await catalog.isVisible()).toBe(true)
+    expect(await catalog.locator('[data-session-panel-section="subagents"]').count()).toBe(0)
+    await expect.poll(() => memberSettingsPane(page).count()).toBe(0)
+    await closeMemberSettings(page)
     await expect.poll(() => page.locator('[data-acp-team-management]').count()).toBe(0)
     expect(await childApproval.getByRole('button', { name: 'Reject', exact: true }).count()).toBe(1)
     expect((await treeMembers(host.ctx, lead)).some((member) => member.id === child.id)).toBe(true)
@@ -340,8 +296,11 @@ it('keeps ACP child controls and approvals across Team mode changes and native c
       application: 'applied',
     })
     await openMemberSettings(page)
-    await memberSettingsDialog(page).locator('[data-acp-managed-member="calculator"]').waitFor()
+    await memberSettingsPane(page).getByRole('button', { name: 'Open calculator in sidebar', exact: true }).waitFor()
     await closeMemberSettings(page)
+    await openNativeMembers(page)
+    await member.getByRole('button').waitFor()
+    expect(await catalog.locator('[data-acp-team-management]').count()).toBe(0)
     await childApproval.getByRole('button', { name: 'Reject', exact: true }).click()
     await expect
       .poll(
@@ -356,7 +315,8 @@ it('keeps ACP child controls and approvals across Team mode changes and native c
     await host.ctx.agentTeams.setEnabled(lead, true)
     expect(host.ctx.agentTeams.listTasks(lead)).toEqual(tasks)
     await openNativeMembers(page)
-    expect(await page.locator('[data-team-panel]').count()).toBe(1)
+    await task.waitFor()
+    await member.getByRole('button').waitFor()
     expect((await treeMembers(host.ctx, lead)).some((member) => member.id === child.id)).toBe(true)
     expect(page.url()).toBe(url)
     expect(errors).toEqual([])

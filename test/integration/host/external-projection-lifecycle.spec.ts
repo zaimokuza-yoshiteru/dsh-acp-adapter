@@ -1,4 +1,5 @@
-import { detachedSession } from '../../support/session.ts'
+import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { boundSession } from '../../support/session.ts'
 import { afterEach, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -40,8 +41,9 @@ async function fixture(repair = false, catalogBarrier = false) {
   roots.push(home)
   const ctx = new Context()
   contexts.push(ctx)
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
-  const parent = detachedSession(SessionId('parent'), [], {
+  const parent = boundSession(ctx, SessionId('parent'), [], {
     version: SESSION_FORMAT_VERSION,
     id: SessionId('parent'),
     createdAt: 1,
@@ -205,7 +207,7 @@ async function fixture(repair = false, catalogBarrier = false) {
     ctx.provide('workingDirectory', { get: () => home } as never)
     await ctx.plugin(SubagentRuntime)
     await vi.waitFor(() =>
-      expect(ctx.sessionProjections.snapshot(parent, ['subagentCatalog']).values.subagentCatalog).toEqual([]),
+      expect(ctx.sessionProjections.getProjections(parent, ['subagentCatalog']).values.subagentCatalog).toEqual([]),
     )
   }
   const adapter = ctx.plugin({

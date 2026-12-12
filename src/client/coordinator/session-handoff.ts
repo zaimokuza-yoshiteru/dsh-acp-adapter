@@ -1,8 +1,33 @@
 import type { OpenDestination } from './conversation-navigation.ts'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { AcpHandoffCommand, AcpHandoffView } from '../../contract/handoff.ts'
+import { deliveryPrompt, type AcpHandoffCommand, type AcpHandoffView } from '../../contract/handoff.ts'
 
 export type HandoffFields = Pick<AcpHandoffView, 'document' | 'instruction' | 'allowHistory'>
+
+/** Clipboard content becomes ordinary user input on paste. Keep model-written
+ * references inert, and never offer the history access of an automated delivery. */
+export function copyableHandoff(fields: HandoffFields, locale: 'zh' | 'en'): string {
+  return deliveryPrompt({ ...fields, locale, allowHistory: false })
+    .replaceAll('dsh-session:', 'dsh-session\\u003a')
+    .replaceAll('@', '\\u0040')
+}
+
+/** A refused delivery may still save edits. Never adopt another editor's revision. */
+export function savedHandoffRevision(
+  saved: AcpHandoffView | null | undefined,
+  id: string,
+  fields: HandoffFields,
+): number | undefined {
+  if (saved?.id !== id || saved.phase !== 'draft') return
+  if (
+    saved.document !== fields.document ||
+    saved.instruction !== fields.instruction ||
+    saved.allowHistory !== fields.allowHistory
+  )
+    return
+  return saved.revision
+}
+
 type Reply =
   | { readonly ok: true; readonly value: AcpHandoffView | null }
   | {

@@ -4,9 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
 import type { RemoteAccessFrame, RemoteAccessGrant } from '@deepseek-ai/dsh-api-remote-access/types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { AcpAgentSessionSnapshotView, AcpTeamMemberView } from '../../../src/client/data/acp-remote.ts'
 import { sessionActionAccess, type SessionAccessSource } from '../../../src/client/ui/session-action-access.ts'
-import { applyTeamMode } from '../../../src/client/ui/team-mode-controls.ts'
 
 type Baseline = Extract<RemoteAccessFrame, { type: 'baseline' }>
 interface NativeAccessState {
@@ -23,7 +21,7 @@ const { ClientAccessState } = (await import(pathToFileURL(join(accessPackage, 'l
   ClientAccessState: new (initial?: Baseline) => NativeAccessState
 }
 
-const action = 'dshAcp/setTeamMemberMode'
+const action = 'dshAcp/setTeamMemberModel'
 const grant = (id: string, actions: readonly string[] = [action]): RemoteAccessGrant => ({
   resource: { kind: 'session', id: id as SessionId },
   actions,
@@ -43,30 +41,6 @@ const allow = (state: NativeAccessState, id: string): void => {
 const revoke = (state: NativeAccessState, id: string): void => {
   state.update({ type: 'remove', resource: { kind: 'session', id: id as SessionId } })
 }
-
-const member = (sessionId: string, patch: Partial<AcpTeamMemberView> = {}): AcpTeamMemberView => ({
-  sessionId,
-  profileId: 'codex',
-  name: sessionId,
-  status: 'inactive',
-  model: null,
-  description: null,
-  ...patch,
-})
-const snapshot = (sessionId: string): AcpAgentSessionSnapshotView => ({
-  sessionId,
-  profileId: 'codex',
-  freshness: 'live',
-  editable: true,
-  configOptions: null,
-  modes: [
-    { id: 'code', name: 'Code' },
-    { id: 'plan', name: 'Plan' },
-  ],
-  currentModeId: 'code',
-  contextUsage: null,
-  note: null,
-})
 
 describe('session action access from the published native Client snapshot', () => {
   it('preserves owner answers without inventing access for IDs outside the captured set', () => {
@@ -187,147 +161,5 @@ describe('session action access from the published native Client snapshot', () =
     expect(empty.allows('lead')).toBe(false)
     empty.subscribe(changed)()
     expect(changed).not.toHaveBeenCalled()
-  })
-})
-
-describe('native access revalidation at Team mode dispatch', () => {
-  it('does not read membership or mode metadata for a member without write authority', async () => {
-    const state = new ClientAccessState(baseline('lead'))
-    const access = sessionActionAccess(sourceOf(state), ['lead', 'child'], action)
-    const members = vi.fn(async () => [member('child')])
-    const read = vi.fn(async (id: string) => snapshot(id))
-    const write = vi.fn(async () => {})
-    const result = await applyTeamMode({
-      targets: ['child'],
-      profileId: 'codex',
-      mode: 'plan',
-      isCurrent: () => true,
-      canWrite: (id) => access.allows('lead') && access.allows(id),
-      members,
-      snapshot: read,
-      write,
-    })
-    expect(result).toEqual({ applied: 0, skipped: 1, failed: 0, members: [{ sessionId: 'child', reason: 'Stale' }] })
-    expect(members).not.toHaveBeenCalled()
-    expect(read).not.toHaveBeenCalled()
-    expect(write).not.toHaveBeenCalled()
-  })
-
-  it.each(['lead', 'child'])('does not write when %s authority is revoked during the mode read', async (revoked) => {
-    const state = new ClientAccessState(baseline('lead', 'child'))
-    const access = sessionActionAccess(sourceOf(state), ['lead', 'child'], action)
-    const entered = Promise.withResolvers<void>()
-    const modeRead = Promise.withResolvers<AcpAgentSessionSnapshotView>()
-    const write = vi.fn(async () => {})
-    const result = applyTeamMode({
-      targets: ['child'],
-      profileId: 'codex',
-      mode: 'plan',
-      isCurrent: () => true,
-      canWrite: (id) => access.allows('lead') && access.allows(id),
-      members: async () => [member('child')],
-      snapshot: async () => {
-        entered.resolve()
-        return await modeRead.promise
-      },
-      write,
-    })
-    await entered.promise
-    revoke(state, revoked)
-    modeRead.resolve(snapshot('child'))
-    expect(await result).toEqual({
-      applied: 0,
-      skipped: 1,
-      failed: 0,
-      members: [{ sessionId: 'child', reason: 'Stale' }],
-    })
-    expect(write).not.toHaveBeenCalled()
-  })
-
-  it.each(['members', 'snapshot'])(
-    'skips a member revoked during the %s read and continues the other captured member',
-    async (phase) => {
-      const state = new ClientAccessState(baseline('lead', 'first', 'second'))
-      const access = sessionActionAccess(sourceOf(state), ['lead', 'first', 'second'], action)
-      const entered = Promise.withResolvers<void>()
-      const released = Promise.withResolvers<void>()
-      let membershipReads = 0
-      const read = vi.fn(async (id: string) => {
-        if (phase === 'snapshot' && id === 'first') {
-          entered.resolve()
-          await released.promise
-        }
-        return snapshot(id)
-      })
-      const write = vi.fn(async () => {})
-      const result = applyTeamMode({
-        targets: ['first', 'second'],
-        profileId: 'codex',
-        mode: 'plan',
-        isCurrent: () => true,
-        canWrite: (id) => access.allows('lead') && access.allows(id),
-        members: async () => {
-          if (phase === 'members' && membershipReads++ === 0) {
-            entered.resolve()
-            await released.promise
-          }
-          return [member('first'), member('second')]
-        },
-        snapshot: read,
-        write,
-      })
-      await entered.promise
-      revoke(state, 'first')
-      released.resolve()
-      expect(await result).toEqual({
-        applied: 1,
-        skipped: 1,
-        failed: 0,
-        members: [
-          { sessionId: 'first', reason: 'Stale' },
-          { sessionId: 'second', reason: 'Applied' },
-        ],
-      })
-      expect(read.mock.calls.map(([id]) => id)).toEqual(phase === 'members' ? ['second'] : ['first', 'second'])
-      expect(write).toHaveBeenCalledExactlyOnceWith('second', { kind: 'mode', id: 'plan' })
-    },
-  )
-
-  it('preserves captured-target, profile and running-state checks after native authorization', async () => {
-    const ids = ['lead', 'allowed', 'denied', 'foreign', 'running', 'gone', 'late']
-    const state = new ClientAccessState(baseline(...ids.filter((id) => id !== 'denied')))
-    const access = sessionActionAccess(sourceOf(state), ids, action)
-    const read = vi.fn(async (id: string) => snapshot(id))
-    const write = vi.fn(async () => {})
-    const result = await applyTeamMode({
-      targets: ['allowed', 'allowed', 'denied', 'foreign', 'running', 'gone'],
-      profileId: 'codex',
-      mode: 'plan',
-      isCurrent: () => true,
-      canWrite: (id) => access.allows('lead') && access.allows(id),
-      members: async () => [
-        member('allowed'),
-        member('denied'),
-        member('foreign', { profileId: 'generic' }),
-        member('running', { status: 'running' }),
-        member('late'),
-      ],
-      snapshot: read,
-      write,
-    })
-    expect(result).toEqual({
-      applied: 1,
-      skipped: 4,
-      failed: 0,
-      members: [
-        { sessionId: 'allowed', reason: 'Applied' },
-        { sessionId: 'denied', reason: 'Stale' },
-        { sessionId: 'foreign', reason: 'Missing' },
-        { sessionId: 'running', reason: 'Inactive' },
-        { sessionId: 'gone', reason: 'Missing' },
-      ],
-    })
-    expect(read).toHaveBeenCalledExactlyOnceWith('allowed')
-    expect(write).toHaveBeenCalledExactlyOnceWith('allowed', { kind: 'mode', id: 'plan' })
   })
 })

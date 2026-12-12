@@ -59,6 +59,36 @@ const previewSchema = z
   })
   .strict()
 
+// The 0.2 reader rejects new top-level preview fields. Use its optional
+// diagnostic string for a small, versioned descriptor only for deferred file
+// rows. The exact raw record and diff live in the unchanged detail frame.
+const filePreviewSchema = z
+  .object({
+    acpFilePreview: z.literal(1),
+    operation: z.enum(['write', 'edit']),
+    rawDetail: z.string().optional(),
+  })
+  .strict()
+
+function previewDetails(
+  preview: z.infer<typeof previewSchema>,
+): Pick<DeferredActivityDetails, 'rawDetail' | 'detailOperation'> {
+  const raw = preview.rawDetail
+  if (raw === undefined) return {}
+  if (preview.detailPaths?.length && raw.startsWith('{"acpFilePreview":1,')) {
+    try {
+      const descriptor = filePreviewSchema.parse(JSON.parse(raw))
+      return {
+        detailOperation: descriptor.operation,
+        ...(descriptor.rawDetail === undefined ? {} : { rawDetail: redactActivityDetail(descriptor.rawDetail) }),
+      }
+    } catch {
+      // An older diagnostic may contain text that resembles our descriptor.
+    }
+  }
+  return { rawDetail: redactActivityDetail(raw) }
+}
+
 /** Keep only previews that fit inside the compression saving. Exact detail is always retained independently. */
 export function encodeActivityPreview(
   raw: string | null,
@@ -71,7 +101,10 @@ export function encodeActivityPreview(
     raw === null ? undefined : redactActivityDetail(raw),
   )
   if (!preview) return null
-  const json = Buffer.from(JSON.stringify(preview))
+  const { detailOperation, ...stored } = preview
+  if (detailOperation)
+    stored.rawDetail = JSON.stringify({ acpFilePreview: 1, operation: detailOperation, rawDetail: preview.rawDetail })
+  const json = Buffer.from(JSON.stringify(stored))
   if (json.length > maxPreviewBytes) return null
   const frame = zstdCompressSync(json, { params: { [constants.ZSTD_c_checksumFlag]: 1 } })
   return frame.byteLength < availableBytes ? frame : null
@@ -84,7 +117,7 @@ export function decodeActivityPreview(frame: unknown): DeferredActivityDetails {
       const preview = previewSchema.parse(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)))
       return {
         detailDeferred: true,
-        ...(preview.rawDetail === undefined ? {} : { rawDetail: redactActivityDetail(preview.rawDetail) }),
+        ...previewDetails(preview),
         ...(preview.detailPaths === undefined ? {} : { detailPaths: preview.detailPaths }),
       }
     }

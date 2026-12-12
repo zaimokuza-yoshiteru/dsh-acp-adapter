@@ -1,5 +1,22 @@
 import type { Page, Locator } from 'playwright'
 
+export function activityRow(
+  panel: Locator,
+  section: 'subagents' | 'shared-tasks' | 'background-jobs',
+  id: string,
+): Locator {
+  return panel.locator(`[data-session-panel-section="${section}"] [data-activity-row="${id}"]`)
+}
+
+export async function stopActivity(row: Locator, beforeConfirmation: () => void): Promise<void> {
+  await row.hover()
+  await row.locator('button[data-stop-state="idle"]').click()
+  const confirm = row.locator('button[data-stop-state="armed"]')
+  await confirm.waitFor()
+  beforeConfirmation()
+  await confirm.click()
+}
+
 /** The session panel may already be open for this conversation. */
 export async function openSessionPanel(page: Page): Promise<Locator> {
   const trigger = page.locator('[data-session-panel-toggle]').first()
@@ -23,11 +40,17 @@ export async function dockSessionBeside(page: Page, sessionId: string) {
   const transfer = await page.evaluateHandle(() => new DataTransfer())
   try {
     await row.dispatchEvent('dragstart', { dataTransfer: transfer })
-    const zone = page.locator('[data-session-drop-zone]').first()
+    // Sidebar and composer now share DropZone. Target the sidebar explicitly
+    // so the drag cannot insert a reference into the current draft.
+    const zone = page
+      .locator('[data-drop-zone]')
+      .filter({ hasText: /^(?:Open in sidebar|在侧边栏打开)$/ })
+      .first()
     await zone.waitFor()
     await zone.dispatchEvent('dragover', { dataTransfer: transfer })
     await zone.dispatchEvent('drop', { dataTransfer: transfer })
     await row.dispatchEvent('dragend', { dataTransfer: transfer })
+    await zone.waitFor({ state: 'detached' })
   } finally {
     await transfer.dispose()
   }

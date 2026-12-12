@@ -1,3 +1,4 @@
+import { liveProjectionSnapshot } from '../../support/projections.ts'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -65,7 +66,7 @@ async function fixture() {
   ctx.provide('agents', agents as never)
   ctx.provide('sessionProjections', {
     register: () => () => {},
-    snapshot: (session: Agent['session']) => ({ values: facts.get(session.id) }),
+    getProjections: (session: Agent['session']) => liveProjectionSnapshot(facts.get(session.id)),
   } as never)
   await ctx.plugin(NativeQuestions.default)
   const native = ctx.get('userQuestions') as unknown as AcpNativeUserQuestionService

@@ -1,3 +1,4 @@
+import { liveProjectionSnapshot } from '../../support/projections.ts'
 import { withSessionFacts } from '../../support/session-facts.ts'
 import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
@@ -120,7 +121,9 @@ describe('ACP backend guard', () => {
       throw new Error('native compactor')
     })
     try {
-      ctx.provide('sessionProjections', { snapshot: () => ({ values: {} }) })
+      ctx.provide('sessionProjections', {
+        getProjections: () => liveProjectionSnapshot({ subagent: null, acpExecution: { externalSubagent: false } }),
+      })
       ctx.provide('acpSessionFacts', { read: (owner: { facts: unknown }) => owner.facts })
       ctx.on('agent/pre-step', compact)
       await ctx.plugin((scope) => {

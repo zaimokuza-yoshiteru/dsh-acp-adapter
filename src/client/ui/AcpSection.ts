@@ -1,7 +1,7 @@
 /** Agent configuration and connection health on the DSH plugin detail page. */
 
 import { createElement as h, useEffect, useRef, useState } from 'react'
-import { delegationInteractions, isDelegationInteraction } from '../../contract/delegation.ts'
+import { DelegationInput } from './DelegationInput.ts'
 import type { ReactNode } from 'react'
 import type { RenderFactorySlot, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import {
@@ -41,12 +41,6 @@ interface AcpSectionProps {
 
 /** Which editor card is open; the add flow carries its seed draft (empty or a one-click template). */
 type EditorState = { readonly key: number } & ({ mode: 'add'; seed: AgentDraft } | { mode: 'edit'; id: string })
-
-const delegationLabels = {
-  members: 'delegationMembers',
-  interactive: 'delegationInteractive',
-  team: 'delegationTeam',
-} as const
 
 /** Wait for the native plugin detail slot to supply its configuration store and actions. */
 export function AcpSection(props: AcpSectionProps): ReactNode {
@@ -429,29 +423,20 @@ function Loaded({
       'details',
       { key: 'delegation', className: css.preferenceDetails },
       h('summary', null, t('delegationSettings')),
-      h(
-        'label',
-        { className: css.preferenceRow },
-        t('delegationInput'),
-        h(
-          'select',
-          {
-            value: settings.delegationInteraction ?? 'members',
-            disabled: readOnly || savingTool,
-            onChange: async (event: InputEvent) => {
-              const value = event.target.value
-              if (!isDelegationInteraction(value)) return
-              setSavingTool(true)
-              try {
-                if ((await panel.setDelegationInteraction(value)) !== undefined) panel.notifyOutcome?.('save-failed')
-              } finally {
-                setSavingTool(false)
-              }
-            },
-          },
-          ...delegationInteractions.map((mode) => h('option', { key: mode, value: mode }, t(delegationLabels[mode]))),
-        ),
-      ),
+      h(DelegationInput, {
+        t,
+        value: settings.delegationInteraction ?? 'members',
+        disabled: readOnly || savingTool,
+        onChange: async (value) => {
+          if (value === null) return
+          setSavingTool(true)
+          try {
+            if ((await panel.setDelegationInteraction(value)) !== undefined) panel.notifyOutcome?.('save-failed')
+          } finally {
+            setSavingTool(false)
+          }
+        },
+      }),
       h('p', { className: css.hint }, t('delegationInputHint')),
       h(
         'div',

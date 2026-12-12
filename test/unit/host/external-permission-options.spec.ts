@@ -1,3 +1,4 @@
+import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { detachedSession } from '../../support/session.ts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
@@ -60,6 +61,7 @@ function decided(records: readonly AcpPermissionAuditRecord[]) {
 async function fixture({ service = true, profile = 'antigravity', policy = 'ask', locale = 'en' } = {}) {
   const ctx = new Context()
   contexts.push(ctx)
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(ApprovalService, { policy: 'ask' })
   const fiber = service ? await ctx.plugin(AcpPermissionPolicy) : undefined

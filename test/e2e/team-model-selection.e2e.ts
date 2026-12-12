@@ -1,4 +1,4 @@
-import { openMemberSettings, closeMemberSettings, memberSettingsDialog, openNativeMembers } from './native-team-ui.ts'
+import { openMemberSettings, closeMemberSettings, openNativeMembers } from './native-team-ui.ts'
 import { treeMember, treeMembers } from './subagent-tree.ts'
 import type { AcpRemoteService } from '../../src/remote/service.js'
 import { required } from './required.ts'
@@ -181,28 +181,17 @@ it('rejects unsupported teammate model changes without disturbing approvals, wak
       pendingModel: null,
       unavailableReason: 'model-switch',
     })
-    const panel = memberSettingsDialog(page)
-    await openMemberSettings(page)
-    const row = panel.locator('[data-acp-managed-member="calculator"]')
-    const modelButton = row.getByRole('button', { name: 'Choose a model for calculator', exact: true })
-    await expect.poll(() => modelButton.textContent()).toBe('Mock Model A')
-    await modelButton.click()
-    const modelMenu = page.getByRole('menu')
-    await modelMenu.getByRole('menuitem', { name: 'Mock Model B', exact: true }).waitFor()
-    expect(await modelMenu.getByRole('menuitem', { name: 'Mock Model B', exact: true }).isEnabled()).toBe(false)
-    await modelMenu
-      .getByText(
-        'An ACP member that has started cannot switch models yet. Select its current model to cancel a pending change.',
-        { exact: true },
-      )
-      .waitFor()
-    await page.keyboard.press('Escape')
-    await closeMemberSettings(page)
+    const assertNoDuplicatePicker = async () => {
+      const pane = await openMemberSettings(page)
+      await pane.getByRole('button', { name: 'Open calculator in sidebar', exact: true }).waitFor()
+      expect(await pane.locator('[data-acp-managed-member], [data-acp-member-model]').count()).toBe(0)
+      expect(await pane.getByRole('button', { name: /Restore calculator/ }).count()).toBe(0)
+      await closeMemberSettings(page)
+    }
+    await assertNoDuplicatePicker()
     capture('reload-model-picker')
     await page.reload()
-    await openMemberSettings(page)
-    await expect.poll(() => modelButton.textContent()).toBe('Mock Model A')
-    await closeMemberSettings(page)
+    await assertNoDuplicatePicker()
     // A refused selection does not become a dormant intent. Both wakes retain A.
     const countModelA = () => (readFileSync(log, 'utf8').match(/team model=mock-model-a/g) ?? []).length
     const wakeDecisions = () =>
@@ -307,7 +296,7 @@ it('rejects unsupported teammate model changes without disturbing approvals, wak
       )
     await expect.poll(secondReady, { timeout: 30000 }).toBeDefined()
     capture('second-member-management-ready')
-    await openMemberSettings(page)
+    const pane = await openMemberSettings(page)
     const sibling = required((await treeMembers(host.ctx, lead)).find((member) => member.name === 'calculator-b'))
     await expect
       .poll(
@@ -330,13 +319,11 @@ it('rejects unsupported teammate model changes without disturbing approvals, wak
       'mock-model-a',
     )
 
-    // Keep controls mounted across a member turn; the model restriction and
-    // current model survive status refreshes and nested menu focus changes.
-    const managementPanel = memberSettingsDialog(page)
-    await openMemberSettings(page)
-    await modelButton.click()
-    await page.getByRole('menu').getByRole('menuitem', { name: 'Mock Model A', exact: true }).click()
-    expect(await row.locator('[data-member-model-notice]').textContent()).toBe('')
+    const chooser = pane.getByRole('combobox', { name: 'Open a member in the sidebar', exact: true })
+    await chooser.waitFor()
+    expect(await chooser.locator('option').allTextContents()).toEqual(
+      expect.arrayContaining(['calculator', 'calculator-b']),
+    )
     const secondACount = countModelA()
     capture('final-model-a-continuation')
     const continuationAfter = events.length
@@ -369,22 +356,11 @@ it('rejects unsupported teammate model changes without disturbing approvals, wak
     await waitForTeamSettlement(events, { parentId: lead.id, childId: child.id, after: continuationAfter })
     await lead.whenIdle()
     continuation.finish()
-    await expect.poll(() => modelButton.textContent(), { timeout: 30000 }).toBe('Mock Model A')
-    await expect.poll(() => row.locator('[data-member-model-notice]').textContent(), { timeout: 30000 }).toBe('')
-    await expect.poll(() => modelButton.isEnabled(), { timeout: 30000 }).toBe(true)
-    await modelButton.click()
-    await expect(
-      page.getByRole('menu').getByRole('menuitem', { name: 'Mock Model B', exact: true }).isEnabled(),
-    ).resolves.toBe(false)
-    await page.keyboard.press('Escape')
-    await expect.poll(() => page.getByRole('menu').count()).toBe(0)
-    await expect.poll(() => managementPanel.count()).toBe(1)
-    await expect.poll(() => modelButton.evaluate((button) => button.getAttribute('aria-expanded'))).toBe('false')
-    await expect.poll(() => modelButton.evaluate((button) => button === document.activeElement)).toBe(true)
-    await page.keyboard.press('Escape')
-    await expect.poll(() => managementPanel.count()).toBe(0)
-    await openNativeMembers(page)
-    expect(await page.locator('[data-acp-team-management]').getByRole('button').isEnabled()).toBe(true)
+    await chooser.waitFor()
+    expect(await pane.getByRole('button', { name: /Restore calculator/ }).count()).toBe(0)
+    await closeMemberSettings(page)
+    const catalog = await openNativeMembers(page)
+    expect(await catalog.locator('[data-acp-team-management]').count()).toBe(0)
     capture('completed')
   } catch (error) {
     capture()

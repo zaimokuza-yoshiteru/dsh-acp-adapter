@@ -233,7 +233,14 @@ function toolActivityRawDetail(
   detail: Record<string, unknown>,
   delegations: readonly ExternalDelegationLiveFact[],
 ): string {
-  if (delegations.length === 0) return activityRawDetail(detail)
+  if (delegations.length === 0) {
+    const raw = activityRawDetail(detail)
+    if (raw.length <= ACP_ACTIVITY_RAW_MAX || !detail.hostProgramCalls) return raw
+    // Clipping the serialized JSON would also discard every settled subcall.
+    const compact = { toolName: 'run_code', hostProgramCalls: detail.hostProgramCalls, detailsOmitted: true }
+    const withInput = activityRawDetail({ ...compact, rawInput: detail.rawInput })
+    return withInput.length <= ACP_ACTIVITY_RAW_MAX ? withInput : activityRawDetail(compact)
+  }
   const externalDelegationDetails = compactExternalDelegationDetails(delegations)
   const rawDetail = activityRawDetail({ ...detail, externalDelegations: externalDelegationDetails })
   if (rawDetail.length <= ACP_ACTIVITY_RAW_MAX) return rawDetail

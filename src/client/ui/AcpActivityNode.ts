@@ -3,10 +3,21 @@ import type { PropsRenderFactories } from '@deepseek-ai/dsh-client-ui-slots/clie
 import { PartialArguments } from '@deepseek-ai/dsh-util-values'
 import { windowsPathForComparison } from '../../contract/windows-path.ts'
 import { isAbsoluteWorkspacePath } from '@deepseek-ai/dsh-util-workspace-path'
+import { maxProgramCalls } from '../../contract/program-calls.ts'
+import { isToolFileLabel } from '../../contract/tool-files.ts'
 import { activityDiffsOf } from '../../contract/activity-diffs.ts'
 import { activityHostTerminalOutcome } from '../../contract/terminal-outcome.ts'
 import { activityHostToolControlOutcome } from '../../contract/tool-control-outcome.ts'
-import { createElement as h, useCallback, useEffect, useRef, useState, useSyncExternalStore, useMemo } from 'react'
+import {
+  createElement as h,
+  Fragment,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  useMemo,
+} from 'react'
 import type { ReactNode } from 'react'
 import type { ToolCallBlock, ChatNodeViewProps, ChatConversationViewNode } from '@deepseek-ai/dsh-client-ui-chat/client'
 import {
@@ -326,12 +337,8 @@ export function usesNativeActivityToolProjection(row: Pick<AcpActivityView, 'kin
   return row.kind === 'tool' && row.status !== 'unfinished'
 }
 
-function sameActivityOwner(left: AcpActivityView, right: AcpActivityView): boolean {
-  return (
-    left.dshSessionId === right.dshSessionId &&
-    left.ownerDshSessionId === right.ownerDshSessionId &&
-    left.promptAnchorMessageId === right.promptAnchorMessageId
-  )
+function rootKey(row: AcpActivityView, toolCallId: string): string {
+  return JSON.stringify([row.dshSessionId, row.ownerDshSessionId, row.promptAnchorMessageId, toolCallId])
 }
 
 function toolCallIdOfRoot(row: AcpActivityView): string | undefined {
@@ -356,15 +363,13 @@ function toolContentIdentity(row: AcpActivityView): { readonly toolCallId: strin
 }
 
 /** Only adapter-owned metadata identifies a fallback; Agent titles remain wire data. */
-function emptyToolPlaceholder(row: AcpActivityView): boolean {
-  const detail = detailValue(row)
+function emptyToolPlaceholder(row: AcpActivityView, detail: unknown): boolean {
   if (row.kind !== 'tool' || !record(detail) || detail.titleSource !== 'adapter-fallback') return false
   const { titleSource: _titleSource, ...content } = detail
   return !hasMeaningfulDetail(content)
 }
 
-function activityTitle(row: AcpActivityView, t: ActivityNodeProps['t']): string {
-  const detail = detailValue(row)
+function activityTitle(row: AcpActivityView, t: ActivityNodeProps['t'], detail: unknown = detailValue(row)): string {
   if (row.kind === 'tool' && record(detail) && detail.titleSource === 'adapter-fallback')
     return t('activity.title.tool')
   if (toolContentIdentity(row) === undefined) return row.presentation
@@ -392,29 +397,33 @@ export function visibleActivityRows(
   rows: readonly AcpActivityView[],
   currentSessionId?: string,
 ): readonly ActivityPresentationRow[] {
-  const projectionRows = rows.filter((row) => projectionMetadata(detailValue(row)))
-  const delegationWindows = projectionRows.flatMap((projectionRow) => {
-    const detail = detailValue(projectionRow)
-    if (!projectionMetadata(detail) || typeof detail.sourceToolCallId !== 'string') return []
-    const anchoredRootId = `${projectionRow.promptAnchorMessageId}:tool:${detail.sourceToolCallId}`
-    const legacyRootId = `tool:${detail.sourceToolCallId}`
-    const root = rows.find(
-      (row) =>
-        row.kind === 'tool' &&
-        sameActivityOwner(row, projectionRow) &&
-        (row.activityId === anchoredRootId || row.activityId === legacyRootId),
-    )
-    return root === undefined ? [] : [{ root, projectionRow, toolCallId: detail.sourceToolCallId }]
-  })
-  // ACP tool content is a child asset of its tool call, not another operation.
-  // The parent row already retains the update detail, while the sidecar keeps
-  // every child revision for audit. Keep only one top-level Chat row per tool.
-  const visibleToolRoots = rows
-    .filter((row) => row.kind === 'tool')
-    .flatMap((row) => {
-      const toolCallId = toolCallIdOfRoot(row)
-      return toolCallId === undefined ? [] : [{ row, toolCallId }]
-    })
+  // Index the first root for each owner once. Content and projection rows
+  // may arrive before the root, and different turns may reuse a tool id.
+  const roots = new Map<string, AcpActivityView>()
+  const projections = new Map<string, AcpActivityView>()
+  const hidden = new Set<AcpActivityView>()
+  for (const row of rows) {
+    if (row.kind === 'tool') {
+      const id = toolCallIdOfRoot(row)
+      if (id !== undefined) {
+        const key = rootKey(row, id)
+        if (!roots.has(key)) roots.set(key, row)
+      }
+    }
+    const detail = detailValue(row)
+    if (emptyToolPlaceholder(row, detail)) hidden.add(row)
+    if (!projectionMetadata(detail)) continue
+    hidden.add(row)
+    if (typeof detail.sourceToolCallId === 'string') {
+      const key = rootKey(row, detail.sourceToolCallId)
+      if (!projections.has(key)) projections.set(key, row)
+    }
+  }
+  const children = new Map<AcpActivityView, AcpActivityView>()
+  for (const [key, projection] of projections) {
+    const root = roots.get(key)
+    if (root) children.set(root, projection)
+  }
   return rows
     .filter((row) => {
       // Devin can publish an id-only child lifecycle row before the actual
@@ -427,20 +436,12 @@ export function visibleActivityRows(
       )
         return false
       if (row.kind === 'plan' && isIdentifiedPlanActivity(row.activityId) && row.status === 'cancelled') return false
-      if (emptyToolPlaceholder(row)) return false
-      if (projectionRows.includes(row)) return false
+      if (hidden.has(row)) return false
       const contentIdentity = row.kind === 'tool' ? undefined : toolContentIdentity(row)
-      if (
-        contentIdentity !== undefined &&
-        visibleToolRoots.some(
-          (root) => sameActivityOwner(root.row, row) && root.toolCallId === contentIdentity.toolCallId,
-        )
-      )
-        return false
-      return true
+      return contentIdentity === undefined || !roots.has(rootKey(row, contentIdentity.toolCallId))
     })
     .map((row) => {
-      const projection = delegationWindows.find((window) => window.root === row)?.projectionRow
+      const projection = children.get(row)
       const projectedChild = projection === undefined ? undefined : completedProjectedChild(projection)
       return projectedChild === undefined ? row : { ...row, projectedChild }
     })
@@ -689,7 +690,14 @@ export function ActivityRow(props: {
           rawDetail: JSON.stringify({
             ...(row.detailPaths?.[0] === undefined
               ? {}
-              : { toolName: 'edit', rawInput: { file_path: row.detailPaths[0] } }),
+              : {
+                  toolName:
+                    row.detailOperation ??
+                    props.t('activity.title.fileNamed', {
+                      file: row.detailPaths[0].split(/[\\/]/).at(-1) ?? row.detailPaths[0],
+                    }),
+                  rawInput: { file_path: row.detailPaths[0] },
+                }),
             rawOutput: props.t(failed ? 'activity.detailLoadFailed' : 'activity.detailLoading'),
           }),
         }),
@@ -864,7 +872,12 @@ function AcpActivityContent({
 
 /** Reconstruct only the bounded, connected tree recorded by the Host. Old journals may lack it. */
 function programSubCalls(value: unknown): ToolCallBlock[] {
-  if (!record(value) || typeof value.rootCallId !== 'string' || !Array.isArray(value.calls) || value.calls.length > 32)
+  if (
+    !record(value) ||
+    typeof value.rootCallId !== 'string' ||
+    !Array.isArray(value.calls) ||
+    value.calls.length > maxProgramCalls
+  )
     return []
   const children = new Map<string, ToolCallBlock[]>()
   const ids = new Set([value.rootCallId])
@@ -887,6 +900,10 @@ function programSubCalls(value: unknown): ToolCallBlock[] {
     const nested = children.get(row.callId) ?? []
     children.set(row.parentCallId, siblings)
     children.set(row.callId, nested)
+    const argsRaw =
+      isToolFileLabel(row.file) && !row.file.includes('/') && ['read', 'write', 'edit'].includes(row.name)
+        ? JSON.stringify({ file_path: row.file })
+        : '{}'
     siblings.push({
       kind: 'tool-result',
       callId: row.callId,
@@ -895,8 +912,8 @@ function programSubCalls(value: unknown): ToolCallBlock[] {
       seq: row.seq,
       time: row.time,
       callTime: null,
-      call: { name: row.name, argsRaw: '' },
-      args: PartialArguments.fromText(''),
+      call: { name: row.name, argsRaw },
+      args: PartialArguments.fromText(argsRaw),
       content: [],
       isError: row.isError,
       subCalls: nested,
@@ -916,10 +933,10 @@ export function nativeActivityToolBlock(
   externalAgentLabel?: string,
   externalAgentStatusLabel?: (status: string) => string,
   translateOutput?: ActivityNodeProps['t'],
+  value: unknown = detailValue(row),
 ): ToolCallBlock {
   if (row.status === 'unfinished')
     throw new Error('An ACP activity without a reported result cannot be projected as a native tool result')
-  const value = detailValue(row)
   const detail = record(value) ? value : {}
   const externalDelegations = Array.isArray(detail.externalDelegations)
     ? detail.externalDelegations.flatMap((item) =>
@@ -936,7 +953,7 @@ export function nativeActivityToolBlock(
   const raw = detail.rawInput
   const mcp = record(raw) && typeof raw.tool === 'string' && record(raw.arguments)
   let input: unknown = mcp ? raw.arguments : raw
-  const presentation = translateOutput === undefined ? row.presentation : activityTitle(row, translateOutput)
+  const presentation = translateOutput === undefined ? row.presentation : activityTitle(row, translateOutput, value)
   let name = typeof detail.toolName === 'string' ? detail.toolName : presentation
   if (detail.toolSource === 'claude:Edit') name = 'edit'
   else if (detail.toolSource === 'claude:Write') name = 'write'
@@ -1054,6 +1071,7 @@ function NativeActivityTool({
 }): ReactNode {
   // locale.bind() keeps its identity when the language changes. Resolve this
   // presentation on every render; the disclosure owner below remains stable.
+  const detail = useMemo(() => detailValue(row), [row.rawDetail, row.rawDetailRef])
   const block = nativeActivityToolBlock(
     row,
     t('activity.externalAgent'),
@@ -1065,6 +1083,7 @@ function NativeActivityTool({
       return t(`activity.externalAgentStatus.${statusKey}` as AcpLocaleKey)
     },
     t,
+    detail,
   )
   const props: NativeToolOwner = {
     ...nativeOwner(owner),
@@ -1087,22 +1106,20 @@ function NativeActivityTool({
       (block.name === 'edit' && block.args.has('replace_all') && typeof block.args.value('replace_all') !== 'boolean')
     )
       return ''
-    const detail = detailValue(row)
     if (!record(detail)) return ''
     const output = activityToolOutput(detail.rawOutput, detail.content, t)
     const hasDisplayCaption = textContent(detail.content).some((text) => text.trim() !== '')
     return output.hasUnrepresentedSupplement || hasDisplayCaption
       ? joinActivityToolOutput(output.items.filter((item) => item.kind !== 'diff'))
       : ''
-  }, [block, row, t])
+  }, [block, detail, t])
   const deferredWait = useMemo(() => {
-    const detail = detailValue(row)
     return (
       activityHostToolControlOutcome(detail, row) !== undefined &&
       record(detail) &&
       !(Array.isArray(detail.content) && detail.content.length > 0)
     )
-  }, [row])
+  }, [row, detail])
   // locale.bind() retains identity across native locale changes. Cache only
   // protocol facts; resolve human copy on every render. The authenticated
   // control message and receipt remain in the journal/diagnostics, not the card.
@@ -1115,9 +1132,11 @@ function NativeActivityTool({
     : undefined
   // Keep this owner stable as streamed or deferred content arrives. Changing
   // between the direct tree and this wrapper would discard a user's open state.
-  if (block.subCalls.length === 0) {
+  // A program and its source use independent native disclosure hooks, even
+  // before the program starts any subcalls.
+  if (block.subCalls.length === 0 && block.name !== 'run_code' && block.name !== 'cua_run_code') {
     const card = h(NativeToolWithSupplement, { owner, props, supplement, control })
-    const terminal = terminalDetail(row, detailValue(row))
+    const terminal = terminalDetail(row, detail)
     return h(
       NativeTerminalOutputNotice.Provider,
       {
@@ -1129,7 +1148,11 @@ function NativeActivityTool({
       card,
     )
   }
-  return owner.renderFactorySlot('acp.native-tool', props)
+  const tree = owner.renderFactorySlot('acp.native-tool', props)
+  const omitted = record(detail) && record(detail.hostProgramCalls) ? detail.hostProgramCalls.omitted : undefined
+  return block.subCalls.length > 0 && typeof omitted === 'number' && Number.isSafeInteger(omitted) && omitted > 0
+    ? h(Fragment, null, tree, h('span', { className: css.status }, t('activity.subCallsOmitted', { count: omitted })))
+    : tree
 }
 
 /** One disclosure invocation owns both the native row and its extra content.

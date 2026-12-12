@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { projectionRevision } from '../../../src/client/ui/team-projection.ts'
+import { memberAddress, projectionRevision } from '../../../src/client/ui/team-projection.ts'
 
 const sid = (value: string) => value as SessionId
 const snapshots = (patch = {}) =>
@@ -54,4 +54,25 @@ it('ignores unrelated catalogs and Team task selection, and terminates malformed
     ),
   ).not.toThrow()
   expect(projectionRevision(sid('missing'), {})).toBe('[["missing",null,null,null,null]]')
+})
+
+it('opens managed chats with the direct parent and excludes other roots and unverified branches', () => {
+  const find = (patch = {}) => memberAddress(sid('lead'), sid('nested'), snapshots(patch))
+  const address = { parentSessionId: 'member', childSessionId: 'nested', mode: 'continuable' }
+  expect(find()).toEqual(address)
+  const tree = snapshots()
+  for (const state of ['idle', 'loading']) {
+    expect(find({ lead: { ...tree[sid('lead')], state } })).toEqual(address)
+  }
+  expect(find({ lead: { ...tree[sid('lead')], state: 'migration-required' } })).toBeUndefined()
+  expect(memberAddress(sid('unrelated'), sid('nested'), snapshots())).toBeUndefined()
+  for (const mode of ['external', 'unknown', 'one-shot']) {
+    expect(find({ member: { state: 'ready', values: { subagentCatalog: [{ id: 'nested', mode }] } } })).toBeUndefined()
+  }
+  expect(
+    find({ member: { state: 'error', values: { subagentCatalog: [{ id: 'nested', mode: 'continuable' }] } } }),
+  ).toBeUndefined()
+  expect(
+    find({ member: { state: 'ready', values: { subagentCatalog: [{ id: 'lead', mode: 'continuable' }] } } }),
+  ).toBeUndefined()
 })

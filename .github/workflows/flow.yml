@@ -1,0 +1,51 @@
+name: DSH long session Windows
+on:
+  push:
+    branches: [codex/real-flow-030-1212]
+permissions:
+  contents: read
+jobs:
+  view:
+    if: github.repository == 'zaimokuza-yoshiteru/dsh-acp-adapter' && github.actor == 'zaimokuza-yoshiteru'
+    strategy:
+      fail-fast: false
+      matrix:
+        agent: [opencode, claude, codex, devin, antigravity, codebuddy]
+    runs-on: windows-2022
+    environment: devin-e2e
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: deepseek-ai/deepseek-harness
+          ref: 741a7ae1a55f760398cf93ae3fd9dbd97cb07e90
+          path: h
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Run single CLI and four transcript views in an ordinary profile
+        shell: pwsh
+        env:
+          FLOW_AGENT: ${{ matrix.agent }}
+          WINDSURF_API_KEY: ${{ matrix.agent == 'devin' && secrets.DEVIN_CLI_TOKEN || '' }}
+        run: |
+          Copy-Item .ci-flow/worker.ps1 scripts/windows-user-ci.ps1 -Force
+          Set-Content .ci-flow/selected.txt $env:FLOW_AGENT
+          if ($env:FLOW_AGENT -eq 'devin') {
+            ./scripts/run-windows-user-ci.ps1 -DevinAccount
+          } else {
+            ./scripts/run-windows-user-ci.ps1
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: flow-${{ matrix.agent }}
+          retention-days: 3
+          path: |
+            results/*.png
+            results/receipt.json

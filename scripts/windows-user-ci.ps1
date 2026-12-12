@@ -83,15 +83,38 @@ if ($Live) {
   node scripts/check-devin-mcp.ts $devinExe ([Environment]::GetFolderPath('ApplicationData'))
   $packed = @(npm pack --ignore-scripts --json | Out-String | ConvertFrom-Json)
   if ($packed.Count -ne 1) { throw 'Expected one packed adapter' }
+  # The .4.2 and .4.3 releases have identical runtime dependencies. Keep them
+  # separate from the candidate's Host, including the baseline pnpm version.
+  $releasedProject = Join-Path $AuditRoot 'old'
+  Invoke-PackageCheck 'Install the released Windows Host as an ordinary user' {
+    $legacyManager = Join-Path $AuditRoot 'pnpm-old'
+    New-Item -ItemType Directory -Path $releasedProject | Out-Null
+    foreach ($file in 'package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml') {
+      Copy-Item -LiteralPath (Join-Path '.local/upgrade-baseline' $file) -Destination $releasedProject
+    }
+    npm install --prefix $legacyManager --ignore-scripts --no-audit --no-fund pnpm@10.7.0
+    $legacyPnpm = Join-Path $legacyManager 'node_modules/pnpm/bin/pnpm.cjs'
+    Push-Location $releasedProject
+    try {
+      $manifest = Get-Content -Raw -LiteralPath 'package.json' | ConvertFrom-Json
+      $managerVersion = (node $legacyPnpm --version | Out-String).Trim()
+      if ($manifest.version -cne '0.2.3-alpha.4.2' -or $manifest.packageManager -cne "pnpm@$managerVersion") {
+        throw 'Unexpected Windows baseline or pnpm version'
+      }
+      node $legacyPnpm install --frozen-lockfile --package-import-method=copy --store-dir (Join-Path $AuditRoot 'pnpm-store')
+    } finally {
+      Pop-Location
+    }
+  }
   Invoke-PackageCheck 'Compact and restore sidecar history across published plugin versions' {
     $baseline = @(npm pack --ignore-scripts --json --pack-destination $AuditRoot "@zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.3" | Out-String | ConvertFrom-Json)
     if ($baseline.Count -ne 1) { throw 'Expected one released adapter for the sidecar upgrade test' }
-    node scripts/verify-sidecar-upgrade.mjs (Join-Path $AuditRoot $baseline[0].filename) $packed[0].filename
+    node scripts/verify-sidecar-upgrade.mjs (Join-Path $AuditRoot $baseline[0].filename) $packed[0].filename $releasedProject
   }
   Invoke-PackageCheck 'Upgrade and resume the original Windows session' {
     $previous = @(npm pack --ignore-scripts --json --pack-destination $AuditRoot "@zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.2" | Out-String | ConvertFrom-Json)
     if ($previous.Count -ne 1) { throw 'Expected one released adapter for the Windows upgrade test' }
-    node scripts/verify-legacy-preset-upgrade.mjs --windows-state (Join-Path $AuditRoot $previous[0].filename) $packed[0].filename
+    node scripts/verify-legacy-preset-upgrade.mjs --windows-state (Join-Path $AuditRoot $previous[0].filename) $packed[0].filename $releasedProject
   }
   Invoke-PackageCheck 'Official Windows Agent catalog launchers' { node scripts/check-windows-agent-catalog.mjs $AuditRoot }
   $script:verifiedSignedOutCli = $null

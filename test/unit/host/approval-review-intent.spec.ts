@@ -1,3 +1,4 @@
+import { liveProjectionSnapshot } from '../../support/projections.ts'
 import { describe, expect, it, vi } from 'vitest'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -37,13 +38,12 @@ function harness() {
   const agents = { get: (id: string) => live.get(id) }
   const subagents = { rootOf: () => root }
   const sessionProjections = {
-    snapshot: () => ({
-      values: {
+    getProjections: () =>
+      liveProjectionSnapshot({
         subagent: { seq: 0 },
         subagentCatalog: [{ id: child.id, mode: 'continuable' }],
         acpExecution: { externalSubagent: false },
-      },
-    }),
+      }),
   }
   let tasks: { id: string; ownerId: string; status: string; revision: number }[] = []
   const agentTeams = { isEnabled: () => true, listTasks: () => tasks }

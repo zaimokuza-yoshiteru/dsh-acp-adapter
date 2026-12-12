@@ -15,13 +15,13 @@
 | 连接、目录与配置   | [插件详情与配置](plugin-panel.e2e.ts)、[目录与键盘](registry-catalog.e2e.ts)、[认证状态改变后重检](probe-refresh-health.e2e.ts)、[缺少模型目录的 Agent 完成首轮](generic-agent.e2e.ts)                                                   |
 | 会话与切模         | [原生选择器](native-model-picker.e2e.ts)、[原 ACP 会话的确认、断线、取消与重发](acp-model-switch.e2e.ts)、[专用预设](acp-preset.e2e.ts)、[继承默认路由的成员与预设](managed-default.e2e.ts)、[中英文模型菜单](managed-model-menu.e2e.ts) |
 | 创造与插件停启     | [原生创造入口、技能读取、安装审批及工具热加载](creator-flow.e2e.ts)、[启停与卸载](plugin-lifecycle.e2e.ts)                                                                                                                               |
-| 输入与恢复         | [宿主指令与运行中输入](host-instruction-delivery.e2e.ts)、[待发输入与恢复](recovery-queue.e2e.ts)、[工具完成后的补存](settlement.e2e.ts)、[既有历史](imported-history.e2e.ts)                                                            |
+| 输入与恢复         | [宿主指令与运行中输入](host-instruction-delivery.e2e.ts)、[待发输入与恢复](recovery-queue.e2e.ts)、[工具完成后的补存](settlement.e2e.ts)、[内置导入、独立会话和原草稿](imported-history.e2e.ts)                                          |
 | 消息与活动         | [已提交回复与通知](committed-replies.e2e.ts)、[消息分段](stream-segments.e2e.ts)、[首次载入](activity-journal-startup.e2e.ts)、[原生终端、单次编辑 Diff 与计划](native-parity.e2e.ts)                                                    |
 | 审批、分叉与 Teams | [权限隔离](permission-isolation.e2e.ts)、[外部审批策略](external-permission-policy.e2e.ts)、[分叉与子会话审批](fork-approval-contracts.e2e.ts)、[成员模型](team-model-selection.e2e.ts)、[任务与消息](agent-teams.e2e.ts)                |
-| 桌面与触屏交互     | [工作步骤显示偏好](native-work-details.e2e.ts)、[成员设置与导航](product-controls.e2e.ts)、[触屏添加 Agent](catalog-menu-touch.e2e.ts)、[悬停与触屏布局](hover-responsive.e2e.ts)                                                        |
+| 桌面与触屏交互     | [工作步骤显示偏好](native-work-details.e2e.ts)、[会话面板与成员侧栏](product-controls.e2e.ts)、[后台任务](terminal-jobs.e2e.ts)、[触屏添加 Agent](catalog-menu-touch.e2e.ts)、[悬停与触屏布局](hover-responsive.e2e.ts)                  |
 | 可选工具           | [官方会话搜索与持久终端](optional-host-tools.e2e.ts)、[语音与思考翻译](optional-input-ui.e2e.ts)、[定时任务](schedule-tools.e2e.ts)、[工作目录与 worktree](worktree-tools.e2e.ts)、[Ralph](ralph.e2e.ts)                                 |
 
-alpha.4 会话恢复覆盖[真实 IM 分派器与本地模拟渠道](im-continuation.e2e.ts)、[宿主续跑组件冷恢复](session-auto-resume.e2e.ts)和[工作区归档后的交接访问](session-handoff.e2e.ts)。[OpenCode 目录选择](opencode-project-picker.e2e.ts)验证设置交互，实际 Agent 执行时的项目授权另见下方专项。
+会话恢复覆盖[真实 IM 分派器与本地模拟渠道](im-continuation.e2e.ts)、[宿主续跑组件冷恢复](session-auto-resume.e2e.ts)和[工作区归档后的交接访问](session-handoff.e2e.ts)。[OpenCode 目录选择](opencode-project-picker.e2e.ts)验证设置交互，实际 Agent 执行时的项目授权另见下方专项。
 
 运行 `pnpm test:e2e test/e2e/recovery-queue.e2e.ts` 可复测工作区改名后的断线续聊。该场景还将临时目录实际移走，核对未发送的草稿、原绑定与 Agent 通信记录，再把目录移回。设置 `DSH_ACP_UI_EVIDENCE` 可保存界面和 Host 记录。
 
@@ -117,13 +117,13 @@ CI 的产品命令以普通用户运行。Windows hosted runner 的管理员身�
 DSH_E2E_LIVE_CATALOG=antigravity DSH_E2E_LIVE_ANTIGRAVITY_MODEL="$AGY_TEST_MODEL" pnpm test:e2e test/e2e/live-catalog-onboarding.e2e.ts
 ```
 
-可选 `antigravity`（`agy acp`，Gemini 3.8 Flash / Low）、`codebuddy`（`hy4flash-free`）或 `devin`（`DEVIN_TEST_MODEL`）。用例从目录保存默认配置，等待自动检查，在隔离工作区发一条算术题，核对 DSH 请求、同一会话中 Agent 确认的模型及答案，再刷新确认答案仍在。模型缺失时结束。Devin 使用本机现有登录的临时凭据副本。可设置 `DSH_E2E_EVIDENCE_DIR` 保存添加、检查通过和回复画面。
+可选 `antigravity`（`agy acp`，指定 `DSH_E2E_LIVE_ANTIGRAVITY_MODEL`）、`codebuddy`（`hy4flash-free`）或 `devin`（`DEVIN_TEST_MODEL`）。用例从目录保存默认配置，等待自动检查，在隔离工作区发一条算术题，核对 DSH 请求、同一会话中 Agent 确认的模型及答案，再刷新确认答案仍在。模型缺失时结束。Devin 使用本机现有登录的临时凭据副本。可设置 `DSH_E2E_EVIDENCE_DIR` 保存添加、检查通过和回复画面。
 
 Antigravity 需要先把本次授权使用的目录模型 ID 赋给 `AGY_TEST_MODEL`。
 
 对 CodeBuddy 同时设置 `DSH_E2E_LIVE_CODEBUDDY_PRESELECT=1`，可验证旧 ACP 模式在首条消息前预选 Accept Edits，以及 Agent 在该会话中确认的选项。
 
-用 `DSH_E2E_LIVE_ACCOUNT_DETAILS=1 pnpm test:e2e test/e2e/live-account-details.e2e.ts` 检查插件详情。此用例需要本机已有 Codex、Devin 和 Antigravity 登录，读取套餐与可用额度。Antigravity 套餐名按 CLI 实际返回值断言。
+用 `DSH_E2E_LIVE_ACCOUNT_DETAILS=1 pnpm test:e2e test/e2e/live-account-details.e2e.ts` 检查插件详情。此用例需要本机已有 Codex、Devin 和 Antigravity 登录，读取套餐与可用额度。Antigravity 套餐名按 CLI 实际返回值断言。 真实套餐测试默认要求 Antigravity 返回额度。只有用官方 CLI 确认当前账号或地区不符合条件时，才设置 `DSH_E2E_LIVE_AGY_EXPECT=ineligible` 复核不可用提示与空窗口。这个负例不能替代有额度账号的正例。
 
 Windows 常规 CI 在独立目录安装目录快照指定的 Codex、Claude、CodeBuddy（WorkBuddy Code CLI）、Qwen 和 Copilot，通过发布版 DSH 的本地进程服务运行插件模型探测。日志区分安装、启动、会话建立和 Agent 要求登录。另检查 Codex 未登录状态；这些检查无需服务商密钥。
 
@@ -215,7 +215,36 @@ Claude 使用 DeepSeek 等第三方服务时，应同时核对 `ANTHROPIC_BASE_U
 
 ## 版本迁移的补充验证
 
-ACP 与 DSH 的桥接边界见[原生复用说明](../../docs/native-reuse.md)；工具桥回归验证其通过 ToolRuntime 和 hooks 执行 DSH 工具。
+### 原生 Web CLI 跨宿主升级
+
+从插件根目录运行。先安装当前分支依赖，使用与本次提交一致的候选包。在已取得旧版标签的仓库中按以下步骤准备独立的旧宿主。此处使用 pnpm 10.34.9，`CANDIDATE_TGZ` 为候选包的路径。CI 对应[两个原生 CLI 的升级步骤](../../.github/workflows/ci.yml)。
+
+```sh
+set -eu
+candidate="${CANDIDATE_TGZ:?Set CANDIDATE_TGZ to the local candidate tarball}"
+mkdir -p .local
+dir="$(mktemp -d "$PWD/.local/cli-upgrade.XXXXXX")"
+releasedProject="$dir/baseline"
+mkdir "$releasedProject"
+git archive b760457d3e45d66bef82976c5b900c515b2fedea package.json pnpm-lock.yaml pnpm-workspace.yaml | tar -x -C "$releasedProject"
+(cd "$releasedProject" && pnpm install --frozen-lockfile)
+released="$(npm pack --ignore-scripts --silent --pack-destination "$dir" @zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.5)"
+node scripts/verify-cli-upgrade.mjs "$dir/$released" "$candidate" "$releasedProject"
+```
+
+脚本校验旧包完整性，用 DSH `0.2.3-alpha.4` 安装插件 `0.2.3-alpha.4.5` 并创建会话。DSH `0.3.0-alpha.1` 先跳过不兼容的旧插件，再安装 `0.3.0-alpha.1.1` 并恢复同一 ACP 会话。核对内置 DeepSeek 导入只注册一次、旧审计记录保留、误装旧版被拒后仍能重启、卸载后数据库仍在。两个宿主使用隔离的同一份 Web 配置和模拟 Agent，不消耗真实模型用量。
+
+### Windows、旧数据库与历史预设
+
+[Windows 普通用户脚本](../../scripts/windows-user-ci.ps1)用 `0.2.3-alpha.4.2` 的锁文件、pnpm 10.7.0 和复制模式安装旧宿主。下列脚本的最后一个参数均为已安装对应旧宿主的独立项目目录。
+
+- `node scripts/verify-legacy-preset-upgrade.mjs --windows-state "$old42" "$candidate" "$project42"` 使用 `0.2.3-alpha.4.2` 发布包建立会话，再由新宿主恢复并检查状态目录变化。其他系统上的复跑只覆盖相应的状态逻辑。
+- `node scripts/verify-sidecar-upgrade.mjs "$old43" "$candidate" "$project42"` 使用 `0.2.3-alpha.4.3` 发布包和相同的旧运行时依赖，核对插件数据库的历史、压缩及还原。此项不启动完整宿主。
+- 单独复测历史预设时，使用 `node scripts/verify-legacy-preset-upgrade.mjs "$old32" "$candidate" "$project32"`。需要 `0.2.3-alpha.3.2` 发布包和 DSH `0.2.3-alpha.3` 依赖。此项独立于 Windows 状态检查。
+
+## 其他真实 Agent 专项
+
+ACP 与 DSH 的桥接边界见[原生复用说明](../../docs/native-reuse.md)。
 
 真实主信息流专项：`DSH_E2E_LIVE_STREAM=1 DSH_E2E_LIVE_CODEX_MODEL=<已选择的模型> pnpm test:e2e live-main-stream`。在隔离工作区让真实 Codex ACP 执行一次 `printf`，验证原生 Bash、调用计数、结果详情及刷新恢复；不读写用户文件。需要本机已有登录，会消耗该 Agent 的用量，默认跳过。
 

@@ -36,7 +36,7 @@ export type AcpAccountWindow = {
 export interface AcpAccountUsageView {
   readonly status: 'ready' | 'available' | 'unavailable' | 'unsupported' | 'signin-required'
   readonly provider: AcpAccountProvider | null
-  readonly reason?: 'local-only' | 'cli-upgrade' | 'ineligible' | 'api-key'
+  readonly reason?: 'local-only' | 'cli-upgrade' | 'location' | 'ineligible' | 'api-key'
   readonly checkedAt: number | null
   readonly plan: string | null
   /** A decimal balance in provider units, or the explicit access reported in place of a balance. */
@@ -370,6 +370,7 @@ export interface AcpActivityView {
   readonly detailDeferred?: boolean
   /** Small file metadata for a stable collapsed tool summary. No file contents. */
   readonly detailPaths?: readonly string[]
+  readonly detailOperation?: 'write' | 'edit'
   /** Complete, normalized display fields. Independent from bounded raw diagnostics. */
   readonly display?: {
     readonly diffs?:
