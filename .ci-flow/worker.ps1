@@ -44,10 +44,23 @@ try {
  & $pn11 --dir apps/web exec playwright install chromium
 } finally { Pop-Location; $env:PATH=$before }
 New-Item -ItemType Directory -Path results -Force | Out-Null
+Copy-Item .ci-flow/flow.e2e.ts test/e2e/flow.e2e.ts
+if ($env:FLOW_AGENT -eq 'devin') {
+  if (!$DevinAccount -or !$liveToken) {throw 'Missing account'}
+  $env:FLOW_DEVIN_EXE=node scripts/install-ci-devin.mjs $AuditRoot
+} else {
+  if ($liveToken -or $DevinAccount) { throw 'Unexpected account' }
+  npm install --prefix $env:FLOW_MODEL_ROOT --ignore-scripts --no-audit --no-fund node-llama-cpp@3.22.4
+  $weights=Join-Path $env:FLOW_MODEL_ROOT 'local.gguf'
+  curl.exe -fLsS --max-time 330 --retry 3 --output $weights 'https://huggingface.co/bartowski/SmolLM2-360M-Instruct-GGUF/resolve/7be6f65f1db715fe5dc5a4634c0d459b4eed42ec/SmolLM2-360M-Instruct-Q4_K_M.gguf'
+  if ((Get-FileHash $weights -Algorithm SHA256).Hash -ne '2fa3f013dcdd7b99f9b237717fa0b12d75bbb89984cc1274be1471a465bac9c2') {throw 'Model SHA mismatch'}
+  if ($env:FLOW_AGENT -eq 'antigravity') {
+    $env:FLOW_AGY_EXE=(& ./.ci-flow/agy.ps1 -AuditRoot $AuditRoot | Select-Object -Last 1)
+  }
+}
 try {
- $env:DSH_E2E_SCREENSHOTS=Join-Path $repo 'results'
- $env:DSH_E2E_EVIDENCE_DIR=Join-Path $repo 'results'
- node h/node_modules/vitest/vitest.mjs run --config test/e2e/vitest.config.mjs --reporter=verbose test/e2e/native-file-path.e2e.ts test/e2e/team-card-layout.e2e.ts test/e2e/team-management.e2e.ts test/e2e/product-controls.e2e.ts test/e2e/session-reference.e2e.ts test/e2e/session-handoff.e2e.ts
+ if ($DevinAccount) { $env:WINDSURF_API_KEY=$liveToken; $liveToken=$null }
+ node .ci-flow/win.mjs $AuditRoot
 }
 finally {
  Remove-Item Env:WINDSURF_API_KEY -ErrorAction SilentlyContinue

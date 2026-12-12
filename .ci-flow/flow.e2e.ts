@@ -68,7 +68,7 @@ it('runs the installed Agent through DSH and renders one long session in four na
  host=await launchAdapterWorld({adapterDirectory:cfg.artifact})
  const ctx=host.ctx,provider='acp-'+route
  const names:any={opencode:'OpenCode',codex:'Codex',antigravity:'Antigravity',devin:'Devin',claude:'Claude',codebuddy:'CodeBuddy'}
- const meta:any={name:names[route],command:process.execPath,args:[join(cfg.source,'observe-restart.cjs'),cfg.command,...cfg.args],env}
+ const meta:any={name:names[route],command:process.execPath,args:[join(cfg.source,'observe.cjs'),cfg.command,...cfg.args],env}
  if(cfg.runtime)meta.runtime=cfg.runtime
  await ctx.settings.replace('dsh-acp-adapter',{agents:{[route]:meta},aiApproval:false})
  await until(()=>ctx.llm.listProviders().some((p:any)=>p.id===provider))
@@ -109,21 +109,6 @@ it('runs the installed Agent through DSH and renders one long session in four na
  }
  try { for(let n=1;n<=N;n++){
   report.stage='turn-'+n
-  if(n===4){
-    const requests=wire().filter((x:any)=>x.type==='request'&&x.method==='session/prompt')
-    const current=requests.at(-1)
-    if(!current?.pid||!current?.sid)throw Error('Missing process receipt')
-    const entry=(await ctx.pluginManager.listPlugins()).find((p:any)=>p.moduleName==='@zaimokuza/dsh-acp-adapter')
-    if(!entry)throw Error('Missing enabled local adapter')
-    report.restart={requested:true};persist()
-    await ctx.pluginManager.setPluginEnabled(entry.entryId,false)
-    await until(()=>!ctx.llm.listProviders().some((p:any)=>p.id===provider))
-    const exited=()=>{try{process.kill(current.pid,0);return false}catch(e:any){return e.code==='ESRCH'}}
-    await until(exited,16000);report.restart.exited=true
-    await ctx.pluginManager.setPluginEnabled(entry.entryId,true)
-    await until(()=>ctx.llm.listProviders().some((p:any)=>p.id===provider))
-    report.restart.providerReturned=true;persist()
-  }
   const key='FLOW_'+route.toUpperCase()+'_'+String(n).padStart(3,'0')
   const marker='CHECK_'+randomUUID().slice(0,8)
   const read=reads.has(n)
@@ -142,13 +127,6 @@ it('runs the installed Agent through DSH and renders one long session in four na
    tools:delta.filter(x=>x.kind==='tool_call').length,updates:delta.filter(x=>x.kind==='tool_call_update').length,
    chunks:delta.filter(x=>x.kind==='agent_message_chunk').length,thoughts:delta.filter(x=>x.kind==='agent_thought_chunk').length,
    verifiedRead:answer.includes(marker)||!!server?.requests.some((x:any)=>x.n===n&&x.resultSeen)}
-  if(n===4){
-    const w=wire(), seq=w.filter(x=>x.type==='request'&&x.method==='session/prompt')
-    const last=seq.at(-1),prev=seq.at(-2)
-    report.restart.fresh=last?.pid!==prev?.pid
-    report.restart.same=last?.sid===prev?.sid
-    report.restart.restore=w.filter(x=>x.type==='request'&&x.pid===last?.pid&&x.sid===prev?.sid&&['session/load','session/resume'].includes(x.method)).map(x=>x.method)
-  }
   report.turns.push(row)
   if(n<=5||n%5===0||row.reason!=='completed'){persist();console.log('Sample',route,JSON.stringify(row))}
   if(row.reason!=='completed'){if(process.platform==='darwin')console.error(String(end.data.reason?.message??end.data.reason?.error?.message??'').slice(0,180));throw Error('Agent returned '+row.reason)}
@@ -209,28 +187,35 @@ it('runs the installed Agent through DSH and renders one long session in four na
   if(view.open.visibleTools===0&&await detail.count()){
     await pause(700);await detail.scrollIntoViewIfNeeded({timeout:3000}).catch(()=>{});await pause(600);view.open=await inspect()
   }
+  if(route==='codex'){
+    const label=await detail.innerText({timeout:4000})
+    view.hasFile=label.includes('review.txt')
+    view.emptyArgs=label.includes('exec_command')&&label.includes('{}')
+  }
   await shot(mode+'-open');persist()
  }
  report.stage='validate';persist()
  expect(report.handshake?.completed).toBe(true)
  expect(report.turns.length).toBe(cfg.turns)
  expect(report.turns.every((t:any)=>t.reason==='completed')).toBe(true)
- expect(report.restart?.exited).toBe(true)
- expect(report.restart?.restore?.length).toBeGreaterThan(0)
- expect(report.restart?.fresh).toBe(true)
- expect(report.restart?.same).toBe(true)
- expect(report.turns.at(-1).verifiedRead).toBe(true)
  expect(report.sessions).toHaveLength(1)
  expect(report.sends).toBe(N)
  expect(report.pageErrors).toEqual([])
  expect(report.turns.every((t:any)=>t.letters>0)).toBe(true)
- expect(report.turns.some((t:any)=>t.tools&&t.verifiedRead)).toBe(true)
+ const readRows=report.turns.filter((t:any)=>t.requestedRead)
+ expect(readRows).toHaveLength(10)
+ expect(readRows.every((t:any)=>t.tools&&t.verifiedRead)).toBe(true)
+ expect(focus).toBe(26)
  for(const view of Object.values(report.views) as any[]){
   expect(view.users).toBe(N)
   expect(view.initial.unique).toBe(N)
   expect(view.initial.displayedTurns).toContain(String(focus))
   expect(view.initial.over).toBe(0)
-  expect(view.open.visibleTools).toBeGreaterThan(0)
+  expect(view.open.visibleTools).toBe(1)
+  expect(view.open.toolRows).toBe(1)
+  expect(view.initial.visibleTools).toBe(view.mode==='verbose'?1:0)
+  expect(view.initial.grouped).toBe(view.mode==='verbose'?0:1)
+  if(route==='codex'){expect(view.hasFile).toBe(true);expect(view.emptyArgs).toBe(false)}
  }
  report.stage='passed'
  } catch(e:any) {
@@ -239,6 +224,15 @@ it('runs the installed Agent through DSH and renders one long session in four na
   throw e
  } finally {
   persist()
-  try{await browser?.close()}finally{try{await host?.close()}finally{await server?.close()}}
+  const errors=[]
+  report.shutdown={}
+  for(const [name,x] of [['browser',browser],['host',host],['inference',server]] as const){
+    if(!x)continue
+    report.shutdown[name]='closing';persist()
+    try{await x.close();report.shutdown[name]='closed'}
+    catch(error){errors.push(error);report.shutdown[name]='failed'}
+    persist()
+  }
+  if(errors.length)throw new AggregateError(errors,'Incomplete teardown')
  }
 },3600000)

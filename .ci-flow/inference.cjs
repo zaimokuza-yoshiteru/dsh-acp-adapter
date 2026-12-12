@@ -31,14 +31,19 @@ async function engine() {
  const weights=await llama.loadModel({modelPath})
  const context=await weights.createContext({contextSize:1536,threads:4})
  let queue=Promise.resolve()
- return {close:async()=>await llama.dispose(), infer(prompt,budget) {
+ return {close:async()=>{
+    await queue
+    await context.dispose()
+    await weights.dispose()
+    await llama.dispose()
+   }, infer(prompt,budget) {
    const request = queue.then(async()=>{
     const seq=context.getSequence(), session=new LlamaChatSession({contextSequence:seq})
     try {
       const output=await session.prompt(prompt,{temperature:0.35,maxTokens:budget})
       if(!output.trim())throw Error('empty model output')
       return output.trim()
-    } finally {session.dispose();seq.dispose()}
+    } finally {session.dispose({disposeSequence:false});await seq.dispose()}
    })
    queue=request.catch(()=>{})
    return request

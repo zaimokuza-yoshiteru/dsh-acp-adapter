@@ -61,7 +61,7 @@ try{
  else if(route==='codebuddy')cli=nodeCli('codebuddy','@tencent-ai/codebuddy-code','2.185.0',['--acp','--model',model])
  else if(route==='codex')cli=nodeCli('codex','@agentclientprotocol/codex-acp','2.7.0',[])
  const sha=crypto.createHash('sha256').update(fs.readFileSync(cli.command===process.execPath?cli.args[0]:cli.command)).digest('hex')
- const cfg={...cli,route,model,providerKind,env,tempHome,sha,turns:4,source:path.resolve('.ci-flow'),artifact:process.cwd(),out:path.resolve('results/receipt.json'),free:route==='devin',runtime:route==='opencode'?undefined:route}
+ const cfg={...cli,route,model,providerKind,env,tempHome,sha,turns:100,source:path.resolve('.ci-flow'),artifact:process.cwd(),out:path.resolve('results/receipt.json'),free:route==='devin',runtime:route==='opencode'?undefined:route}
  process.env.FLOW_CONFIG=path.join(root,'config.json')
  fs.writeFileSync(process.env.FLOW_CONFIG,JSON.stringify(cfg))
  execFileSync(process.execPath,['h/node_modules/vitest/vitest.mjs','run','--config','test/e2e/vitest.config.mjs','--reporter=verbose','test/e2e/flow.e2e.ts'],{stdio:'inherit',timeout:2600000})
