@@ -164,6 +164,13 @@ try {
           if ((Get-CimInstance -ClassName Win32_UserProfile -Filter $filter) -or (Test-Path -LiteralPath $profileDirectory)) { throw 'CI profile still exists' }
           break
         }
+        if (!$observed) {
+          $observed = $true
+          Write-Host "Temporary profile loaded, references $($ownedProfile.refCount)"
+          Get-Process -IncludeUserName -ErrorAction SilentlyContinue | Where-Object {
+            $_.UserName -eq "$env:COMPUTERNAME\$auditUser"
+          } | ForEach-Object { Write-Host "CI user remaining: $($_.ProcessName)" }
+        }
         if ([DateTime]::UtcNow -ge $deadline) { throw 'CI profile still loaded' }
         Start-Sleep -Milliseconds 500
       } while ($true)

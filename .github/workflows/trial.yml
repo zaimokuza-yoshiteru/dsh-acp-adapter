@@ -1,0 +1,29 @@
+name: Check ordinary CI account lifetime
+on:
+  push:
+    branches: [codex/alpha030-wincheck-1212]
+permissions:
+  contents: read
+jobs:
+  lifetime:
+    if: github.repository == 'zaimokuza-yoshiteru/dsh-acp-adapter' && github.actor == 'zaimokuza-yoshiteru'
+    runs-on: windows-2022
+    timeout-minutes: 6
+    strategy:
+      fail-fast: false
+      matrix:
+        probe: [simple, scoped]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Check isolated account release
+        shell: pwsh
+        run: |
+          Copy-Item .ci-measure/probe.ps1 scripts/windows-user-ci.ps1 -Force
+          Set-Content -LiteralPath .ci-measure/probe.txt -Value '${{ matrix.probe }}'
+          ./scripts/run-windows-user-ci.ps1
