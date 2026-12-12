@@ -7,6 +7,7 @@ $PSNativeCommandUseErrorActionPreference = $true
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = [Security.Principal.WindowsPrincipal]::new($identity)
 if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Package CI must not run as administrator' }
+. (Join-Path $PSScriptRoot 'windows-ci-job.ps1')
 Write-Output "Ordinary-user CI: $($identity.Name)"
 $env:USERPROFILE = [Environment]::GetFolderPath('UserProfile')
 $env:HOME = $env:USERPROFILE

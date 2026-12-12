@@ -11,6 +11,8 @@ if ($env:WINDSURF_API_KEY -or $env:DEEPSEEK_API_KEY -or $env:OPENAI_API_KEY -or 
   throw 'This test must run without provider credentials'
 }
 
+. (Join-Path $PSScriptRoot 'windows-ci-job.ps1')
+$env:GITHUB_STEP_SUMMARY = Join-Path $AuditRoot 'summary.md'
 $repo = (Get-Location).Path
 $env:USERPROFILE = [Environment]::GetFolderPath('UserProfile')
 $env:HOME = $env:USERPROFILE

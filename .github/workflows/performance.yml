@@ -2,7 +2,7 @@ name: Windows DSH Web 100-turn comparison
 
 on:
   push:
-    branches: [codex/alpha030-review-1212]
+    branches: [codex/alpha030-win-lifetime-1212]
 
 permissions:
   contents: read

@@ -164,7 +164,7 @@ try {
           if ((Get-CimInstance -ClassName Win32_UserProfile -Filter $filter) -or (Test-Path -LiteralPath $profileDirectory)) { throw 'CI profile still exists' }
           break
         }
-        if ([DateTime]::UtcNow -ge $deadline) { throw 'CI profile still loaded' }
+        if ([DateTime]::UtcNow -ge $deadline) { throw "CI profile still loaded (references: $($ownedProfile.refCount))" }
         Start-Sleep -Milliseconds 500
       } while ($true)
     }
