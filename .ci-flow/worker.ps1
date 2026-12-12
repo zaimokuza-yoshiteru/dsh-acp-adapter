@@ -32,47 +32,16 @@ $env:FLOW_MODEL_ROOT=Join-Path $AuditRoot 'inference'
 npm install --prefix $manager --ignore-scripts --no-audit --no-fund pnpm@10.34.9
 pnpm install --frozen-lockfile --package-import-method=copy --store-dir (Join-Path $AuditRoot 'pn10store')
 pnpm build
-$pm11=Join-Path $AuditRoot 'pm11'
-npm install --prefix $pm11 --ignore-scripts --no-audit --no-fund pnpm@11.28.5
-$pn11=Join-Path $pm11 'node_modules/.bin/pnpm.cmd'
-$before=$env:PATH
-$env:PATH=(Split-Path $pn11)+';'+$before
-Push-Location h
+$openCodePrefix = Join-Path $AuditRoot 'OpenCode CLI'
+New-Item -ItemType Directory -Path $openCodePrefix | Out-Null
+Set-Content -LiteralPath (Join-Path $openCodePrefix 'package.json') -Value '{"private":true,"allowScripts":{"@opencode/cli@2.4.5":true}}'
+npm install --prefix $openCodePrefix --no-audit --no-fund --strict-allow-scripts "@opencode/cli@2.4.5"
+# postinstall replaces the tarball's text placeholder with the native PE binary.
+$openCodeExe = Join-Path $openCodePrefix 'node_modules\@opencode\cli\bin\opencode.exe'
+if ((& $openCodeExe --version | Out-String).Trim() -notmatch '^(?:opencode v)?2\.4\.5$') { throw 'OpenCode postinstall did not supply the pinned native executable' }
+$env:DSH_TEST_OPENCODE_PACKAGE_COMMAND = Join-Path $openCodePrefix 'node_modules\.bin\opencode.cmd'
 try {
- & $pn11 install --frozen-lockfile --package-import-method=copy --store-dir (Join-Path $AuditRoot 'pn11store')
- & $pn11 run build:artifacts
- & $pn11 --dir apps/web exec playwright install chromium
-} finally { Pop-Location; $env:PATH=$before }
-New-Item -ItemType Directory -Path results -Force | Out-Null
-$electron=Join-Path $AuditRoot 'electron.zip'
-$desktop=Join-Path $AuditRoot 'electron'
-curl.exe -fsSL --retry 3 --max-time 360 --output $electron https://github.com/electron/electron/releases/download/v44.11.5/electron-v44.11.5-win32-x64.zip
-if ((Get-FileHash $electron -Algorithm SHA256).Hash -ne '2938040ee81382bb8a99954425a316fee17f23d55f5be0ef413275f7e793c8af') {throw 'Mismatched Electron binary'}
-Expand-Archive -LiteralPath $electron -DestinationPath $desktop
-$env:DSH_E2E_ELECTRON=Join-Path $desktop 'electron.exe'
-Copy-Item .ci-flow/flow.e2e.ts test/e2e/flow.e2e.ts
-if ($env:FLOW_AGENT -eq 'devin') {
-  if (!$DevinAccount -or !$liveToken) {throw 'Missing account'}
-  $env:FLOW_DEVIN_EXE=node scripts/install-ci-devin.mjs $AuditRoot
-} else {
-  if ($liveToken -or $DevinAccount) { throw 'Unexpected account' }
-  npm install --prefix $env:FLOW_MODEL_ROOT --ignore-scripts --no-audit --no-fund node-llama-cpp@3.22.4
-  $weights=Join-Path $env:FLOW_MODEL_ROOT 'local.gguf'
-  curl.exe -fLsS --max-time 330 --retry 3 --output $weights 'https://huggingface.co/bartowski/SmolLM2-360M-Instruct-GGUF/resolve/7be6f65f1db715fe5dc5a4634c0d459b4eed42ec/SmolLM2-360M-Instruct-Q4_K_M.gguf'
-  if ((Get-FileHash $weights -Algorithm SHA256).Hash -ne '2fa3f013dcdd7b99f9b237717fa0b12d75bbb89984cc1274be1471a465bac9c2') {throw 'Model SHA mismatch'}
-  if ($env:FLOW_AGENT -eq 'antigravity') {
-    $env:FLOW_AGY_EXE=(& ./.ci-flow/agy.ps1 -AuditRoot $AuditRoot | Select-Object -Last 1)
-  }
-}
-try {
- if ($DevinAccount) { $env:WINDSURF_API_KEY=$liveToken; $liveToken=$null }
- $capturePassed=$true
- try { node .ci-flow/win.mjs $AuditRoot } catch { $capturePassed=$false; Write-Warning "See Electron receipt" }
- Remove-Item Env:DSH_E2E_ELECTRON
- $env:DSH_E2E_SCREENSHOTS=Join-Path $repo 'results'
- $env:DSH_E2E_EVIDENCE_DIR=Join-Path $repo 'results'
- node h/node_modules/vitest/vitest.mjs run --config test/e2e/vitest.config.mjs --reporter=verbose test/e2e/native-file-path.e2e.ts test/e2e/team-card-layout.e2e.ts test/e2e/team-management.e2e.ts test/e2e/product-controls.e2e.ts test/e2e/session-reference.e2e.ts test/e2e/session-handoff.e2e.ts
- if (!$capturePassed) { throw "Electron case failed" }
+ pnpm exec vitest run --no-file-parallelism --reporter=verbose test/unit/host/opencode-project-probe.spec.ts test/unit/host/edited-launch.spec.ts test/integration/process/opencode-package.spec.ts test/unit/client/reference-scope.spec.ts test/unit/client/team-member-state.spec.ts test/unit/client/session-handoff.spec.ts test/unit/host/confirmed-tool-files.spec.ts test/unit/client/ui-contracts.spec.ts test/contracts/architecture.spec.ts
 }
 finally {
  Remove-Item Env:WINDSURF_API_KEY -ErrorAction SilentlyContinue
