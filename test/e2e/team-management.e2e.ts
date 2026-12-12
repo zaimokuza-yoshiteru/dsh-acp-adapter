@@ -202,24 +202,28 @@ it(
       const memberApprovals = page.locator('[data-acp-team-approvals]')
       await memberApprovals.getByRole('button', { name: 'Allow once', exact: true }).waitFor()
       expect(await memberApprovals.getByRole('button', { name: 'Allow once', exact: true }).count()).toBe(1)
+      const selectMemberMode = (value: string) =>
+        (host.ctx.get('dshAcp') as AcpRemoteService).setAgentSessionOption(childId, {
+          kind: 'config',
+          id: 'mode',
+          value,
+        })
+      await expect(selectMemberMode('smart')).rejects.toThrow()
       await memberApprovals.getByRole('button', { name: 'Allow once', exact: true }).click()
       await expect
         .poll(
           async () => {
             const snapshot = await (host.ctx.get('dshAcp') as AcpRemoteService).agentSessionSnapshot(childId)
-            return { freshness: snapshot.freshness, modeWritable: snapshot.modeWritable }
+            return {
+              freshness: snapshot.freshness,
+              modeWritable: snapshot.modeWritable,
+              pendingModeId: snapshot.pendingModeId,
+            }
           },
           { timeout: 15000 },
         )
-        .toEqual({ freshness: 'stale', modeWritable: true })
+        .toEqual({ freshness: 'stale', modeWritable: true, pendingModeId: null })
       rmSync(policyGate, { force: true })
-      await expect(
-        (host.ctx.get('dshAcp') as AcpRemoteService).setAgentSessionOption(childId, {
-          kind: 'config',
-          id: 'mode',
-          value: 'plan',
-        }),
-      ).rejects.toThrow()
       expect(page.url()).toBe(url)
       await page.reload()
       await openMemberSettings(page)
@@ -292,6 +296,13 @@ it(
       )
       mkdirSync(join(root, '.local/team-management'), { recursive: true })
       await page.screenshot({ path: join(root, '.local/team-management/mode-pending.en.png') })
+      expect(await selectMemberMode('smart')).toMatchObject({
+        sessionId: childId,
+        freshness: 'stale',
+        editable: false,
+        currentModeId: 'accept-edits',
+        pendingModeId: 'smart',
+      })
       await group.getByRole('button', { name: 'Change modes together', exact: true }).click()
       await enterMode()
       await modeMenu.getByRole('menuitem', { name: /^ask(?:\s|$)/i }).click()

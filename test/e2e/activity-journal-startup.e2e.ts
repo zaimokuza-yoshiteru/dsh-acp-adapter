@@ -1,4 +1,5 @@
-import { mkdir, writeFile, access } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { launchBrowser, newEnglishPage } from './browser.ts'
@@ -50,11 +51,15 @@ it.each(['en', 'zh'] as const)('keeps %s activity quiet while the initial ACP bi
         })
       : undefined
   const follow = service.activityFollow.bind(service)
+  let opened = false
   let pendingReads = 0
   let failedOwnerReads = 0
   const observedFollow = vi.spyOn(service, 'activityFollow').mockImplementation(async function* (...args) {
     try {
-      yield* follow(...args)
+      for await (const frame of follow(...args)) {
+        if (frame.type === 'opened') opened = true
+        yield frame
+      }
     } catch (error) {
       if (typeof error === 'object' && error !== null && 'code' in error) {
         if (error.code === 'dsh-acp/activity-binding-pending') pendingReads++
@@ -97,15 +102,11 @@ it.each(['en', 'zh'] as const)('keeps %s activity quiet while the initial ACP bi
     void settled.catch(() => {})
     await send.click()
 
-    await expect
-      .poll(() =>
-        access(join(bindingGate, 'waiting')).then(
-          () => true,
-          () => false,
-        ),
-      )
-      .toBe(true)
-    await expect.poll(() => pendingReads).toBeGreaterThanOrEqual(2)
+    // Starting the ACP process and reading ownership can take longer than Vitest's default poll.
+    const startupWait = { timeout: 10_000 }
+    await expect.poll(() => existsSync(join(bindingGate, 'waiting')), startupWait).toBe(true)
+    await expect.poll(() => pendingReads, startupWait).toBeGreaterThanOrEqual(2)
+    expect(opened).toBe(false)
     expect(failedOwnerReads).toBe(locale === 'zh' ? 1 : 0)
     expect(
       await page.evaluate(() => (window as typeof window & { startupActivityHints?: string[] }).startupActivityHints),
@@ -113,6 +114,7 @@ it.each(['en', 'zh'] as const)('keeps %s activity quiet while the initial ACP bi
     expect(await page.locator('[data-acp-activity]').count()).toBe(0)
     await writeFile(join(bindingGate, 'continue'), 'continue')
     await page.getByText('E2E_RENDER_READY', { exact: true }).waitFor()
+    await expect.poll(() => opened, startupWait).toBe(true)
     expect(
       await page.evaluate(() => (window as typeof window & { startupActivityHints?: string[] }).startupActivityHints),
     ).toEqual([])
