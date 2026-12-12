@@ -204,6 +204,7 @@ class AcpActivityRemoteJournal extends RemoteJournalStream<ActivityWindowPage, A
 }
 
 type WindowEntry = {
+  priorities?: Set<() => boolean>
   readonly ownerDshSessionId: string
   readonly promptAnchorMessageId: string
   ready: boolean
@@ -276,6 +277,33 @@ function waitForRetry(entry: HubEntry, delay: number): Promise<boolean> {
   })
 }
 
+/** Wait for foreground data to settle in the native React flow before starting
+ * offscreen reads. Keep a bounded fallback for failed reads and hidden windows. */
+function afterForegroundPage(loadRest: () => void): () => void {
+  let scheduled = false
+  let done = false
+  const resume = () => {
+    if (done) return
+    done = true
+    clearTimeout(timeout)
+    loadRest()
+  }
+  const timeout = setTimeout(resume, 250)
+  return () => {
+    if (scheduled || done) return
+    scheduled = true
+    if (typeof requestAnimationFrame === 'undefined') return resume()
+    // Data arrives ahead of the React commit. Yield through layout and paint,
+    // then admit background RPCs when the browser has idle time.
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        if (typeof requestIdleCallback === 'function') requestIdleCallback(resume)
+        else setTimeout(resume, 0)
+      }),
+    )
+  }
+}
+
 /** One live ACP journal per DSH session. Nodes only subscribe to projections. */
 export class AcpActivityJournalHub {
   private readonly entries = new Map<string, HubEntry>()
@@ -323,6 +351,7 @@ export class AcpActivityJournalHub {
     ownerDshSessionId: string,
     promptAnchorMessageId: string,
     listener: () => void,
+    prioritize?: () => boolean,
   ): {
     readonly snapshot: () => readonly AcpActivityView[]
     readonly ready: () => boolean
@@ -345,6 +374,9 @@ export class AcpActivityJournalHub {
       entry.windows.set(anchorKey, { ownerDshSessionId, promptAnchorMessageId, ready: false, loading: true })
     this.startEntry(sessionId, entry)
     const window = entry.windows.get(anchorKey)
+    // Each lease can be released independently, even when callers share a predicate.
+    const priority = prioritize && (() => prioritize())
+    if (window && priority) (window.priorities ??= new Set()).add(priority)
     if (window !== undefined && entry.ready) this.scheduleWindows(sessionId, entry)
     let released = false
     return {
@@ -389,6 +421,7 @@ export class AcpActivityJournalHub {
       release: () => {
         if (released) return
         released = true
+        if (priority) window?.priorities?.delete(priority)
         const listeners = entry!.listenersByAnchor.get(anchorKey)
         listeners?.delete(listener)
         if (listeners?.size === 0) {
@@ -535,40 +568,56 @@ export class AcpActivityJournalHub {
     queueMicrotask(() => {
       entry.windowsScheduled = false
       if (this.entries.get(sessionId) !== entry || !entry.ready) return
-      const byOwner = new Map<string, WindowLoad[]>()
+      const visible: WindowLoad[] = []
+      const background: WindowLoad[] = []
       for (const [key, window] of entry.windows) {
         if (window.controller || window.ready || window.error !== undefined) continue
         const controller = new AbortController()
         window.controller = controller
-        const group = byOwner.get(window.ownerDshSessionId) ?? []
-        group.push({ key, window, controller })
-        byOwner.set(window.ownerDshSessionId, group)
+        const queue = window.priorities && [...window.priorities].some((test) => test()) ? visible : background
+        queue.push({ key, window, controller })
       }
-      for (const [owner, loads] of byOwner) {
-        for (let i = 0; i < loads.length; i += ACP_ACTIVITY_WINDOW_BATCH_LIMIT) {
-          const group = loads.slice(i, i + ACP_ACTIVITY_WINDOW_BATCH_LIMIT)
-          const batch =
-            group.length > 1 && !entry.batchUnavailable && typeof this.remote.activityCurrentWindows === 'function'
-              ? readActivityWindowBatch(
-                  this.remote,
-                  sessionId,
-                  owner,
-                  group.map(({ window, controller }) => ({
-                    anchor: window.promptAnchorMessageId,
-                    signal: controller.signal,
-                  })),
-                ).then((pages) => {
-                  if (!pages) entry.batchUnavailable = true
-                  return pages
-                })
-              : undefined
-          for (const job of group) {
-            const firstPage = batch?.then((pages) => pages?.get(job.window.promptAnchorMessageId))
-            this.startWindow(sessionId, entry, job, firstPage)
-          }
+      if (!visible.length) return this.loadWindows(sessionId, entry, background)
+      const firstPage = background.length
+        ? afterForegroundPage(() => this.loadWindows(sessionId, entry, background))
+        : undefined
+      this.loadWindows(sessionId, entry, visible, firstPage)
+    })
+  }
+
+  private loadWindows(sessionId: string, entry: HubEntry, jobs: WindowLoad[], firstPageReady?: () => void): void {
+    const byOwner = new Map<string, WindowLoad[]>()
+    for (const job of jobs) {
+      if (job.controller.signal.aborted) continue
+      const owner = job.window.ownerDshSessionId
+      const group = byOwner.get(owner) ?? []
+      group.push(job)
+      byOwner.set(owner, group)
+    }
+    for (const [owner, loads] of byOwner) {
+      for (let i = 0; i < loads.length; i += ACP_ACTIVITY_WINDOW_BATCH_LIMIT) {
+        const group = loads.slice(i, i + ACP_ACTIVITY_WINDOW_BATCH_LIMIT)
+        const batch =
+          group.length > 1 && !entry.batchUnavailable && typeof this.remote.activityCurrentWindows === 'function'
+            ? readActivityWindowBatch(
+                this.remote,
+                sessionId,
+                owner,
+                group.map(({ window, controller }) => ({
+                  anchor: window.promptAnchorMessageId,
+                  signal: controller.signal,
+                })),
+              ).then((pages) => {
+                if (!pages) entry.batchUnavailable = true
+                return pages
+              })
+            : undefined
+        for (const job of group) {
+          const firstPage = batch?.then((pages) => pages?.get(job.window.promptAnchorMessageId))
+          this.startWindow(sessionId, entry, job, firstPage, firstPageReady)
         }
       }
-    })
+    }
   }
 
   private startWindow(
@@ -576,6 +625,7 @@ export class AcpActivityJournalHub {
     entry: HubEntry,
     { key, window, controller }: WindowLoad,
     firstPage?: Promise<AcpActivityWindowPageView | undefined>,
+    firstPageReady?: () => void,
   ): void {
     window.loading = true
     delete window.error
@@ -594,6 +644,7 @@ export class AcpActivityJournalHub {
         if (!current()) return
         entry.store.merge(rows)
         this.notifyActivities(entry, rows)
+        firstPageReady?.()
       },
       firstPage,
     )
