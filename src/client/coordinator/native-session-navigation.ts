@@ -290,7 +290,7 @@ export function independentSessionNavigation(
 }
 
 /**
- * The alpha.2 ui-subagent resource provider owns retention, restoration and rendering.
+ * The ui-subagent resource provider owns retention, restoration and rendering.
  * Keep its wire address here; do not import the upstream private source helper or
  * mount another Conversation implementation. Both direct-parent identity and mode
  * are required so a restored tab cannot turn a read-only projection into a live child.

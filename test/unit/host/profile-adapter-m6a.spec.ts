@@ -1,3 +1,4 @@
+import { liveProjectionSnapshot } from '../../support/projections.ts'
 import { drain, seam } from '../../support/profile-adapter.ts'
 import { firstTurnOptionsRecord, type FirstTurnOptions } from '../../../src/domain/session/first-turn-options.ts'
 import type { SessionEventLike, SessionLike } from '../../../src/domain/session/session-facts.ts'
@@ -181,7 +182,10 @@ describe('ACP M6a session configuration convergence', () => {
     const services = {
       agents: { get: (id: string) => (id === 'child' ? liveChild : parent) },
       subagents: { rootOf: () => parent },
-      sessionProjections: { snapshot: () => ({ values: { subagent: { seq: 0 } } }) },
+      sessionProjections: {
+        getProjections: () =>
+          liveProjectionSnapshot({ acpExecution: { externalSubagent: false }, subagent: { seq: 0 } }),
+      },
       acpDelegationPolicy: {
         modeFor: () => ({
           followParent: [

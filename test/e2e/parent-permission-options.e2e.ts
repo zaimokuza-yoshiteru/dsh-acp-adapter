@@ -15,7 +15,8 @@ import { launchAdapterWorld, root } from './scaffold.ts'
 import { launchBrowser, newEnglishPage } from './browser.ts'
 import { required } from './required.ts'
 import { acpPermissionAudit } from './acp-permission-audit.ts'
-import { dockSessionBeside, openSessionPanel } from './session-panel.ts'
+import { openNativeMemberAside } from './native-team-ui.ts'
+import { dockSessionBeside } from './session-panel.ts'
 
 const directory =
   process.env.DSH_E2E_PARENT_APPROVAL_EVIDENCE_DIRECTORY ??
@@ -764,9 +765,7 @@ it('withdraws a child approval in two owner windows and refocuses the live reque
     )
     // The regular member-catalog action belongs to the user. Visiting its
     // approval and subsequently looking at a new one must preserve that tab.
-    const catalog = await openSessionPanel(world.page)
-    const memberRow = catalog.getByRole('treeitem', { name: /^Permission worker binary-old\b/ })
-    await memberRow.getByRole('button', { name: /sidebar/i }).click()
+    await openNativeMemberAside(world.page, 'permission-binary-old')
     const manualTitle = world.page
       .getByRole('tab')
       .filter({ has: world.page.getByText('Permission worker binary-old', { exact: true }) })
@@ -936,6 +935,9 @@ it('cancels the exact child request before a late native answer returns, without
     await release.promise
   })
   try {
+    const draft = world.page.locator(`[data-conversation-session="${world.parent.id}"] [data-composer-input]`)
+    const unsent = 'Unsent parent message'
+    await writeComposerDraft(world.page, draft, unsent)
     const first = await world.spawn('cancelled')
 
     await assertChoices(world, 'cancelled', first.child)
@@ -951,14 +953,18 @@ it('cancels the exact child request before a late native answer returns, without
       data: { outcome: 'cancelled' },
     })
     expect(world.effects('cancelled')).toEqual([])
+    await expect.poll(() => draft.innerText()).toBe(unsent)
     const dismissed = await world.spawn('ui-cancel')
     const dismissCard = await assertChoices(world, 'ui-cancel', dismissed.child)
+    await dismissCard.getByRole('radio', { name: 'Allow', exact: true }).click()
     await dismissCard.getByRole('button', { name: 'Cancel', exact: true }).click()
     await dismissed.activation.result
     expect(world.effects('ui-cancel')).toEqual([])
     expect(
       acpPermissionAudit(world, 'decided').find((entry) => entry.sessionId === dismissed.child.id)?.data.outcome,
     ).toBe('cancelled')
+    // Withdrawing a fixed-choice permission must never append an answer to the user's message.
+    await expect.poll(() => draft.innerText()).toBe(unsent)
     const next = await world.spawn('after-cancel')
     const nextCard = await assertChoices(world, 'after-cancel', next.child)
     expect(await nextCard.locator('[role="radio"][aria-checked="true"]').count()).toBe(0)

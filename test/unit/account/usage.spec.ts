@@ -184,9 +184,17 @@ describe('Agent account reads', () => {
       '1.5.25',
       'Eligibility check failed: Your current account is not eligible for Antigravity, because it is not currently available in your location.',
       'unavailable',
+      'location',
+      2,
+    ],
+    [
+      '1.5.30',
+      'Eligibility check failed: Your current account is not eligible for Antigravity.',
+      'unavailable',
       'ineligible',
       2,
     ],
+    ['1.5.30', 'Permission denied while requesting usage.', 'unavailable', undefined, 2],
     [
       '1.5.25',
       "error: usage is not available with a Gemini API key; see https://aistudio.google.com/usage for the key's usage",

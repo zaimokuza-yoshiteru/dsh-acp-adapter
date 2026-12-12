@@ -344,8 +344,15 @@
 .preferenceDetails .preferenceRow {
   margin-block: 10px 6px;
 }
-.preferenceDetails select {
-  max-width: 60%;
+/* Move a long choice below its label before the selected value is clipped. */
+.preferenceRow:has(> select) {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.preferenceRow > select {
+  max-width: 100%;
+  min-height: 30px;
+  box-sizing: border-box;
   border: 0.5px solid var(--dsw-alias-border-l2);
   border-radius: var(--dsw-radius-sm);
   padding: 4px 8px;
@@ -425,7 +432,7 @@
 @media (pointer: coarse) {
   .input input,
   .textarea,
-  .preferenceDetails select {
+  .preferenceRow > select {
     font-size: 16px;
   }
 }

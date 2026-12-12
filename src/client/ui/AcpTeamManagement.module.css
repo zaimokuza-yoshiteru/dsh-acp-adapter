@@ -1,161 +1,66 @@
-.dialog {
-  width: min(600px, 100%);
-  max-height: 100%;
-}
-.content {
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-.footer {
-  display: flex;
-  flex: 1;
-  align-items: flex-start;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.interrupt {
-  flex: 1 1 min-content;
-  min-width: min(100%, 170px);
-}
-.memberHeader,
-.groupHeader {
+.option {
   display: flex;
   align-items: center;
-  gap: 8px;
-}
-.roster {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-.member {
-  display: grid;
-  min-width: 0;
+  justify-content: space-between;
+  gap: 6px;
   box-sizing: border-box;
-  padding: 14px 12px;
-  border: 0.5px solid var(--dsw-alias-border-l1);
+  width: 100%;
+  min-height: 34px;
+  padding: 4px 8px;
+  border: 0;
   border-radius: var(--dsw-radius-md);
-  gap: 10px;
-}
-.memberHeader {
-  flex-wrap: wrap;
-}
-.memberName {
-  padding: 0;
-  height: auto;
-  min-height: 0;
-  text-align: left;
-  white-space: normal;
-  font-size: 13px;
-  font-weight: 500;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-xs-13);
+  text-align: start;
   overflow-wrap: anywhere;
+  cursor: pointer;
 }
-.memberHeader .hint {
+.option > svg {
+  flex: none;
+  color: var(--dsw-alias-label-tertiary);
+}
+.option:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.option:focus-visible,
+.option:not(:disabled):hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+.pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 6px;
+}
+.pane > div {
+  padding: 0 8px;
+}
+.actions:empty {
+  display: none;
+}
+.actions > select {
+  width: 100%;
+  min-height: 30px;
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-layer-1);
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  font: var(--dsw-font-xs-13);
+}
+.hint,
+.error {
   margin: 0;
-}
-.hint {
+  padding: 4px 0;
   color: var(--dsw-alias-label-secondary);
   font-size: 12px;
   line-height: 18px;
   overflow-wrap: anywhere;
-  margin: 6px 0;
+}
+.pane > .hint {
+  padding: 0 8px;
 }
 .error {
   color: var(--dsw-alias-state-error-primary);
-  font-size: 12px;
-  line-height: 18px;
-  overflow-wrap: anywhere;
-  margin: 6px 0;
-}
-.settings {
-  display: grid;
-  gap: 0;
-}
-.settingRow {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: start;
-  gap: 8px;
-  min-width: 0;
-  min-height: 28px;
-}
-.settingLabel {
-  padding-top: 5px;
-  color: var(--dsw-alias-label-secondary);
-  font-size: 12px;
-  line-height: 18px;
-}
-.settingValue {
-  display: flex;
-  justify-content: flex-end;
-  min-width: 0;
-}
-.modelControl,
-.modeControl {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  min-width: 0;
-  width: 100%;
-}
-.modelControl button,
-.modeControl button {
-  max-width: 100%;
-  font-size: 12px;
-  line-height: 18px;
-  font-weight: 400;
-}
-/* Reserve a baseline line; longer pending/error messages wrap without clipping. */
-.settingNotice {
-  box-sizing: border-box;
-  min-height: 18px;
-  width: 100%;
-  color: var(--dsw-alias-label-secondary);
-  font-size: 12px;
-  line-height: 18px;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.settingNotice {
-  text-align: right;
-  height: auto;
-  min-height: 18px;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.settingNotice > span {
-  display: block;
-}
-.noticeError {
-  color: var(--dsw-alias-state-error-primary);
-}
-.resultDetails {
-  font-size: 12px;
-  line-height: 18px;
-  overflow-wrap: anywhere;
-}
-@media (max-width: 480px) {
-  .roster {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-.groupHeader {
-  padding-block: 12px;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  font-size: 13px;
-}
-.groupHeader > strong {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.groupHeader button {
-  height: 24px;
-  min-height: 24px;
-  padding: 0 6px;
-  font-size: 12px;
-  line-height: 18px;
-  font-weight: 400;
 }

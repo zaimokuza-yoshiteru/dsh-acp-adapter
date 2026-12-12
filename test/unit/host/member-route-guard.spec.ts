@@ -1,4 +1,5 @@
-import { detachedSession } from '../../support/session.ts'
+import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { detachedSession, boundSession } from '../../support/session.ts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { AgentModel, modelSelectionProjectionDefinition, type ModelSelection } from '@deepseek-ai/dsh-agent'
@@ -59,19 +60,21 @@ async function harness(
   const ctx = new Context()
   contexts.push(ctx)
   await ctx.plugin(SessionStore)
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(AcpSessionFacts)
   const projection = await ctx.sessionProjections.register(modelSelectionProjectionDefinition)
   await ctx.sessionProjections.register(subagentIdentityProjectionDefinition)
   const route = options.route ?? original
-  const parent = detachedSession(SessionId('parent'))
-  const empty = detachedSession(SessionId('member'))
+  const parent = boundSession(ctx, SessionId('parent'))
+  const empty = boundSession(ctx, SessionId('member'))
   const seeded = options.history?.startsWith('inherited') === true
   if (seeded) appendRequest(parent, route, true)
   const session =
     options.member === 'primary'
       ? empty
-      : detachedSession(
+      : boundSession(
+          ctx,
           empty.id,
           parent.snapshotEvents(),
           {
@@ -130,6 +133,16 @@ const failure = (message: RegExp) => ({ code: 'ACP_MODEL_SWITCH_UNAVAILABLE', me
 const boundTo = (provider: string) => ({ status: 'ok' as const, binding: { provider } as AcpBindingRecord })
 
 describe('pre-step route guard for an established ACP teammate', () => {
+  it('does not forward input when member ownership cannot be checked', async () => {
+    const h = await harness()
+    vi.spyOn(SessionProjectionRegistry.prototype, 'getProjections').mockReturnValueOnce({
+      error: 'unavailable',
+    } as never)
+    await expect(h.run()).rejects.toMatchObject(failure(/verify the member/))
+    expect(h.next).not.toHaveBeenCalled()
+    expect(h.flush).not.toHaveBeenCalled()
+  })
+
   it('blocks the input and confirms restoration of the exact selection from the persisted member log', async () => {
     const h = await harness()
     const seq = h.session.seq

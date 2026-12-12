@@ -47,7 +47,7 @@ async function harness() {
   await ctx.plugin(WorkingDirectory, { defaultDirectory: root })
   await ctx.plugin(ToolRuntime)
   await ctx.plugin(AgentRegistry)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop)
   await ctx.plugin(JobsLocal.default, {})
   // Keep the real completion reporter loaded: a missing wait would wake this
   // idle owner and enqueue another turn, not just alter a mock event flag.

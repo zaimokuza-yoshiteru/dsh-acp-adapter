@@ -1,4 +1,6 @@
-import { detachedSession } from '../../support/session.ts'
+import { AcpSessionFacts } from '../../../src/host/composition/session-facts.ts'
+import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { boundSession } from '../../support/session.ts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry, { AgentModel, modelSelectionProjectionDefinition, type Agent } from '@deepseek-ai/dsh-agent'
@@ -19,13 +21,15 @@ async function harness() {
   const ctx = new Context()
   contexts.push(ctx)
   await ctx.plugin(SessionStore)
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(AgentRegistry)
+  await ctx.plugin(AcpSessionFacts)
   const projection = await ctx.sessionProjections.register(modelSelectionProjectionDefinition)
   const route = { provider: 'acp-demo', model: 'model-a' }
   await ctx.sessionProjections.register(subagentIdentityProjectionDefinition)
-  const empty = detachedSession(SessionId('model-cold-member'))
-  const source = detachedSession(empty.id, [], {
+  const empty = boundSession(ctx, SessionId('model-cold-member'))
+  const source = boundSession(ctx, empty.id, [], {
     ...empty.header,
     origin: 'subagent',
     parentSession: SessionId('root'),
@@ -61,7 +65,7 @@ async function harness() {
     const session = ctx.sessions.get(source.id) ?? source
     return {
       cursor: session.seq - 1,
-      projections: ctx.sessionProjections.snapshot(session),
+      projections: ctx.sessionProjections.getProjections(session),
       events: session.snapshotEvents(),
       [Symbol.dispose]() {},
     }
@@ -84,7 +88,7 @@ async function harness() {
     }),
   })
   const restore = (seed = source.snapshotEvents()) => {
-    const restored = detachedSession(source.id, seed, source.header)
+    const restored = boundSession(ctx, source.id, seed, source.header)
     const beforePublication = restored.seq
     const detachSession = ctx.sessions.enter(restored)
     ctx.sessions.announce(restored)

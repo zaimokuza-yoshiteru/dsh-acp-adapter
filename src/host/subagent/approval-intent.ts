@@ -1,3 +1,4 @@
+import { currentProjections } from '../composition/current-projections.ts'
 import { createHash } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -212,10 +213,9 @@ export class ApprovalReviewIntents {
         parent &&
         tree &&
         this.ctx.get('subagents', false)?.rootOf(parent) === tree.root &&
-        this.ctx
-          .get('sessionProjections', false)
-          ?.snapshot(parent.session, ['subagentCatalog'])
-          .values.subagentCatalog?.some((entry) => entry.id === child.id && entry.mode !== 'external')
+        currentProjections(this.ctx.get('sessionProjections', false), parent.session, [
+          'subagentCatalog',
+        ])?.subagentCatalog?.some((entry) => entry.id === child.id && entry.mode !== 'external')
       )
     const verified = !!(tree && tree.root !== child && localSubagentIdentity(this.ctx, child) && hasLiveParent())
     const classify = (input: UserMessage): TaskRole => {

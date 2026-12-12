@@ -5,35 +5,45 @@ import { openSessionPanel as openNativeMembers } from './session-panel.ts'
 export { openNativeMembers }
 export { closeSessionPanel as closeNativeMembers } from './session-panel.ts'
 
-export function memberSettingsDialog(page: Page): Locator {
-  return page.getByRole('dialog').filter({ has: page.locator('[data-acp-team-panel]') })
+export function memberSettingsPane(page: Page): Locator {
+  return page.locator('[data-model-menu] [data-acp-delegation]')
 }
 
-/** Open the ACP section of the native Session panel. */
+/** The native model dropdown owns focus, navigation and dismissal. */
 export async function openMemberSettings(page: Page): Promise<Locator> {
-  const dialog = memberSettingsDialog(page)
-  if (await dialog.isVisible()) return dialog
-  await openNativeMembers(page)
-  await page.locator('[data-acp-team-management]').getByRole('button').click()
-  await dialog.waitFor()
-  return dialog
+  const pane = memberSettingsPane(page)
+  if (await pane.isVisible()) return pane
+  const root = page.locator('[data-model-menu]')
+  if (!(await root.isVisible())) {
+    await page
+      .getByRole('button', { name: /^(Select model|选择模型)/ })
+      .first()
+      .click()
+  }
+  await root.locator('[data-model-menu-pane="acp-delegation"]').click()
+  await pane.waitFor()
+  return pane
 }
 
 export async function closeMemberSettings(page: Page): Promise<void> {
-  const dialog = memberSettingsDialog(page)
-  await dialog
-    .getByRole('button', { name: /^(?:Close|关闭)$/, exact: true })
-    .last()
-    .click()
-  await dialog.waitFor({ state: 'hidden' })
+  const pane = memberSettingsPane(page)
+  if (await pane.isVisible()) {
+    await page.keyboard.press('Escape')
+    await pane.waitFor({ state: 'hidden' })
+  }
+  const root = page.locator('[data-model-menu]')
+  if (await root.isVisible()) await page.keyboard.press('Escape')
+  await root.waitFor({ state: 'hidden' })
 }
 
-/** Use the native row's sidebar action, preserving the current main conversation. */
+/** Open alongside the lead without replacing the native member directory. */
 export async function openNativeMemberAside(page: Page, name: string): Promise<void> {
-  if (await memberSettingsDialog(page).isVisible()) await closeMemberSettings(page)
-  const catalog = await openNativeMembers(page)
-  const row = catalog.getByRole('treeitem', { name }).first()
-  await row.getByRole('button', { name: /sidebar|侧栏|侧边栏/i }).click()
+  const pane = await openMemberSettings(page)
+  const single = pane.getByRole('button', { name: `Open ${name} in sidebar`, exact: true })
+  const multiple = pane.getByRole('combobox', { name: 'Open a member in the sidebar', exact: true })
+  await single.or(multiple).waitFor()
+  if (await single.isVisible()) await single.click()
+  else await multiple.selectOption({ label: name })
   await page.locator('[data-sidebar-chat]').waitFor()
 }
 

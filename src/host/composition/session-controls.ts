@@ -306,11 +306,12 @@ export class SessionControls<Runtime extends SessionControlRuntime> {
             name: option.name,
             ...(option.category === null ? {} : { category: option.category }),
             currentValue: option.value,
-            options: (option.values ?? []).map((value) => ({
+            options: (option.values ?? []).map((value, index) => ({
               value,
               name:
                 (acpConfigOptionKind(option) === 'mode'
-                  ? snapshot.modes?.availableModes.find((mode) => mode.id === value)?.name
+                  ? (snapshot.modes?.availableModes.find((mode) => mode.id === value)?.name ??
+                    (option.modeNames?.[index] || value))
                   : undefined) ?? value,
             })),
           },

@@ -146,3 +146,27 @@
   font-size: var(--dsh-content-font-size-secondary, 13px);
   overflow-wrap: anywhere;
 }
+
+.changedFiles {
+  min-width: 0;
+  padding: 8px 10px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-card-fill);
+  overflow-wrap: anywhere;
+}
+
+.changedFiles ul {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+}
+
+.changedFiles li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+}

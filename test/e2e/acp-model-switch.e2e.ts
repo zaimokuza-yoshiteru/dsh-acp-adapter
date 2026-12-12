@@ -7,6 +7,7 @@ import type { SessionRequestId } from '@deepseek-ai/dsh-api-session-controller'
 import { expect, it, vi } from 'vitest'
 import type { AcpRemoteService } from '../../src/remote/service.ts'
 import { ACP_AGENT_MANAGED_MODEL_ID } from '../../src/contract/model-selection.ts'
+import { requiredProjection } from './required.ts'
 import { launchAdapterWorld, root } from './scaffold.ts'
 
 type WireEvent = {
@@ -153,7 +154,7 @@ it('keeps the first unsent image available to retry on a model that supports it'
       freshness: 'live',
       managedModel: { optionId: 'model', confirmed: 'fixture/text' },
     })
-    const failure = host.ctx.sessionProjections.snapshot(session).values.acpExecution?.unsentModelSwitch
+    const failure = requiredProjection(host, session, 'acpExecution')?.unsentModelSwitch
     expect(failure).toBeDefined()
     const switchResult = await controls.setAgentSessionOption(sessionId, {
       kind: 'config',
@@ -384,7 +385,7 @@ it.each([false, true])(
         await run.choose('a')
         run.fault('none')
         const session = run.agent.session
-        const ticket = host.ctx.sessionProjections.snapshot(session).values.acpExecution?.unsentModelSwitch
+        const ticket = requiredProjection(host, session, 'acpExecution')?.unsentModelSwitch
         expect(ticket).toBeDefined()
         const settled = host.whenTurnSettled()
         const controls = host.ctx.get('dshAcp') as AcpRemoteService
@@ -474,7 +475,7 @@ it.each(['refuse', 'unconfirmed', 'disconnect-before', 'disconnect-after'])(
       ).rejects.toThrow()
       expect((await run.submit('SECOND')).kind).toBe('error')
       expect(run.prompts()).toHaveLength(1)
-      const ticket = host.ctx.sessionProjections.snapshot(session).values.acpExecution?.unsentModelSwitch
+      const ticket = requiredProjection(host, session, 'acpExecution')?.unsentModelSwitch
       expect(ticket).toBeDefined()
       run.fault('none')
       const settled = host.whenTurnSettled()
@@ -549,7 +550,7 @@ it('keeps input available when the original Agent reloads with a renamed model s
     expect(loads.at(-1)).toMatchObject({ selectorId: 'llm_model', model: 'a' })
     expect(run.events().filter((entry) => entry.method === 'session/set_config_option')).toHaveLength(0)
     expect(run.prompts()).toHaveLength(1)
-    const unsent = host.ctx.sessionProjections.snapshot(session).values.acpExecution?.unsentModelSwitch
+    const unsent = requiredProjection(host, session, 'acpExecution')?.unsentModelSwitch
     expect(unsent).toBeDefined()
     run.fault('none')
     const settled = host.whenTurnSettled()
@@ -583,7 +584,7 @@ it('retries a verified final-lease failure once without duplicating the native u
     run.fault('refuse-second-lease')
     expect((await run.submit('SECOND')).kind).toBe('error')
     expect(run.prompts()).toHaveLength(1)
-    const ticket = host.ctx.sessionProjections.snapshot(session).values.acpExecution?.unsentModelSwitch
+    const ticket = requiredProjection(host, session, 'acpExecution')?.unsentModelSwitch
     expect(ticket).toBeDefined()
     const users = () =>
       session.snapshotEvents().filter((ev) => ev.type === 'user/message' && ev.data.source.kind === 'user')
@@ -618,7 +619,7 @@ it('keeps a delivered protocol failure out of the resend path and permits an exp
     await select('b')
     run.fault('prompt-error')
     expect((await run.submit('SECOND')).kind).toBe('error')
-    expect(host.ctx.sessionProjections.snapshot(session).values.acpExecution?.unsentModelSwitch).toBeUndefined()
+    expect(requiredProjection(host, session, 'acpExecution')?.unsentModelSwitch).toBeUndefined()
     expect((await controls.agentSessionSnapshot(session.id)).managedModel?.recovery).toBe('possibly-delivered')
     run.fault('none')
     expect((await select('a')).managedModel?.recovery).toBeUndefined()
