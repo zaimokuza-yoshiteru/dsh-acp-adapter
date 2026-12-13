@@ -118,7 +118,7 @@ it.each(isolationModes)('keeps ACP preset controls scoped with %s isolation', as
     const mainId = SessionId((await mainComposer.getAttribute('data-conversation-session'))!)
     const card = page.locator(`[data-conversation-session="${mainId}"]`)
     const nativePermission = card.locator('[data-slot="conversation.input.permission"] button').first()
-    const agentMode = card.getByRole('button', { name: /^(Code|Plan|Confirm Agent setting)$/ })
+    const agentMode = card.locator('[data-acp-agent-menu-trigger]')
     if (isolated) {
       await expect.poll(() => page.locator('iframe[data-realm="@zaimokuza/dsh-acp-adapter"]').count()).toBe(1)
       expect(
@@ -127,7 +127,7 @@ it.each(isolationModes)('keeps ACP preset controls scoped with %s isolation', as
           .evaluateAll((styles) => styles.some((style) => style.textContent?.startsWith('@scope'))),
       ).toBe(true)
     }
-    await expect.poll(() => agentMode.innerText()).toBe('Code')
+    await expect.poll(() => agentMode.textContent()).toBe('Code · Brief')
     expect(await nativePermission.isVisible()).toBe(false)
     const extra = card.locator('[data-acp-expanded-setting]')
     expect(await extra.count()).toBe(0)
@@ -158,8 +158,14 @@ it.each(isolationModes)('keeps ACP preset controls scoped with %s isolation', as
     await page.evaluate(() => globalThis.__DSH_ACP_COMPOSER_PROBE__!.shadowPermission(true))
     await expect.poll(() => page.getByRole('button', { name: 'External permission control' }).count()).toBe(2)
     await page.evaluate(() => globalThis.__DSH_ACP_COMPOSER_PROBE__!.shadowPermission(false))
+    // Wait for the external permission control to disappear in both composers.
+    await expect.poll(() => page.getByRole('button', { name: 'External permission control' }).count()).toBe(0)
+    await expect.poll(() => agentMode.textContent()).toBe('Code · Brief')
     await agentMode.click()
+    await expect.poll(() => agentMode.getAttribute('aria-expanded')).toBe('true')
     await page.getByRole('menuitem', { name: /^Plan\b/ }).waitFor()
+    const description = page.getByRole('menuitem', { name: /^Plan\b/ }).locator('small')
+    expect(await description.evaluate((el) => getComputedStyle(el).display)).toBe('block')
     await expectAnchoredMenu(page.getByRole('menu'), agentMode, card.locator('[data-composer-card]'))
     await page.screenshot({ path: join(evidence, 'agent-options-before-first-message.png') })
     expect(await page.getByRole('menuitem', { name: 'DSH tool permissions', exact: true }).count()).toBe(0)
@@ -196,7 +202,7 @@ it.each(isolationModes)('keeps ACP preset controls scoped with %s isolation', as
     expect(await risk.getByRole('button', { name: 'Enable Full access', exact: true }).isDisabled()).toBe(true)
     await risk.getByRole('button', { name: 'Cancel', exact: true }).click()
     expect(await otherPermission.getAttribute('aria-label')).not.toMatch(/Full access/i)
-    expect(await agentMode.innerText()).toBe('Code')
+    expect(await agentMode.textContent()).toBe('Code · Brief')
     expect(await nativePermission.count()).toBe(0)
     await host.ctx.sessionController.selectModel({
       sessionId: companionId,
@@ -272,7 +278,7 @@ it.each(isolationModes)('keeps ACP preset controls scoped with %s isolation', as
     } finally {
       await stored.close()
     }
-    await expect.poll(() => agentMode.innerText()).toBe('Plan')
+    await expect.poll(() => agentMode.textContent()).toBe('Plan · Brief')
     restoreWrite()
     restoreWrite = undefined
     await page.evaluate(() => globalThis.__DSH_ACP_COMPOSER_PROBE__!.closeCompanion())

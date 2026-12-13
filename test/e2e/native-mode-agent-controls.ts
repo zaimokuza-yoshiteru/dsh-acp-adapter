@@ -25,7 +25,7 @@ export async function checkNativeModeControls(
     const agent = required(host.ctx.agents.get(sessionId))
     expect(await host.ctx.agentPresets.select(agent, preset)).toBe(preset)
     await host.ctx.sessionController.selectModel({ sessionId, provider: 'acp-local', model: 'main/business' })
-    const usage = main.getByRole('button', { name: 'View plan and quota' })
+    const usage = main.getByRole('button', { name: 'View usage guide' })
     await usage.waitFor()
     expect(await main.locator('[data-acp-review-state]').count()).toBe(0)
     const mode = main.locator('[data-acp-agent-menu-trigger]')
@@ -80,9 +80,9 @@ export async function checkNativeModeControls(
       await host.ctx.settings.replace('locale', { preference: 'en' })
     }
     await usage.click()
-    const plan = page.getByRole('region', { name: /Plan and quota/ })
+    const plan = page.getByRole('region', { name: /Usage guide/ })
     await plan.getByRole('link').first().waitFor()
-    await plan.getByRole('button', { name: 'Close plan details' }).click()
+    await plan.getByRole('button', { name: 'Close usage guide' }).click()
     await page.mouse.move(0, 0)
     await page.screenshot({ path: join(evidence, 'native-mode-' + preset + '.png'), animations: 'disabled' })
   }

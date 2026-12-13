@@ -312,7 +312,9 @@ export class SessionControls<Runtime extends SessionControlRuntime> {
                 (acpConfigOptionKind(option) === 'mode'
                   ? (snapshot.modes?.availableModes.find((mode) => mode.id === value)?.name ??
                     (option.modeNames?.[index] || value))
-                  : undefined) ?? value,
+                  : value === option.value
+                    ? option.selectedName
+                    : undefined) ?? value,
             })),
           },
     )

@@ -1,6 +1,7 @@
 import type * as acp from '@agentclientprotocol/sdk'
 import { LlmError } from '@deepseek-ai/dsh-llm'
-import { isAcpModelOrReasoningOption } from '../../contract/config-options.ts'
+import { acpModelSelection } from '../../contract/model-selection.ts'
+import { acpSelectOption, isAcpModelOrReasoningOption } from '../../contract/config-options.ts'
 import type { AcpAgentSessionOptionWrite, AcpAgentSessionSnapshotView } from '../../contract/remote.ts'
 import type { FirstTurnOptions } from '../../domain/session/first-turn-options.ts'
 
@@ -9,6 +10,23 @@ interface OptionSource {
   readonly modes?: acp.SessionModeState | undefined
   readonly currentModeId?: string | undefined
 }
+
+/** Probe sessions are disposable. An explicitly probed model may withdraw any option,
+ * including the canonical mode. Never revive it from the initial legacy mode list. */
+export function discoveredSessionOptions(
+  source: OptionSource & { readonly modelConfigOptions?: Readonly<Record<string, readonly acp.SessionConfigOption[]>> },
+  model: string | undefined,
+): OptionSource {
+  const selection = model && acpModelSelection(model)
+  const catalog = source.modelConfigOptions
+  if (!catalog || !selection || selection.kind !== 'declared-model') return source
+  if (!Object.hasOwn(catalog, selection.value)) return {}
+  return {
+    configOptions: catalog[selection.value],
+    modes: acpSelectOption(source.configOptions, 'mode') ? undefined : source.modes,
+  }
+}
+
 interface OptionWriter extends OptionSource {
   setConfigOption?(id: string, value: string | boolean, signal?: AbortSignal): Promise<void>
   setMode?(id: string, signal?: AbortSignal): Promise<void>
@@ -43,8 +61,8 @@ export function confirmsAgentOption(source: OptionSource, choice: AcpAgentSessio
 
 export function updatedPreselection(
   previous: readonly AcpAgentSessionOptionWrite[],
-  choice: AcpAgentSessionOptionWrite,
-): AcpAgentSessionOptionWrite[] {
+  choice: FirstTurnOptions['choices'][number],
+): FirstTurnOptions['choices'] {
   return [
     ...previous.filter((item) => item.kind !== choice.kind || (item.kind === 'config' && item.id !== choice.id)),
     choice,
@@ -98,7 +116,9 @@ export function withPreselection(
   const selectedMode = pending.choices.find((choice) => choice.kind === 'mode')
   return {
     ...snapshot,
-    preselected: pending.choices,
+    preselected: pending.choices.map((choice) =>
+      choice.kind === 'config' ? { kind: choice.kind, id: choice.id, value: choice.value } : choice,
+    ),
     ...(snapshot.preselection
       ? {
           currentModeId: selectedMode?.id ?? snapshot.currentModeId,
@@ -107,7 +127,14 @@ export function withPreselection(
               const chosen = pending.choices.find((choice) => choice.kind === 'config' && choice.id === option.id)
               if (chosen?.kind === 'config' && option.type === 'boolean' && typeof chosen.value === 'boolean')
                 return { ...option, currentValue: chosen.value }
-              if (chosen?.kind === 'config' && option.type === 'select' && typeof chosen.value === 'string')
+              if (
+                chosen?.kind === 'config' &&
+                option.type === 'select' &&
+                typeof chosen.value === 'string' &&
+                option.options.some((entry) =>
+                  ('options' in entry ? entry.options : [entry]).some((item) => item.value === chosen.value),
+                )
+              )
                 return { ...option, currentValue: chosen.value }
               return option
             }) ?? null,

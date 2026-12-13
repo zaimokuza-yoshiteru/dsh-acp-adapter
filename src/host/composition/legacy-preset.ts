@@ -120,7 +120,9 @@ export function installLegacyPreset(
     let release: (() => void) | undefined
     const apply = () => {
       if (abort.signal.aborted) return
-      const enabled = config.legacyAcpPreset?.get() ?? (scope.agentPresets.defaultId === legacyId || legacy)
+      // A registry update can race a second window saving the preference.
+      // Keep DSH's default resolvable until the user selects another default.
+      const enabled = scope.agentPresets.defaultId === legacyId || (config.legacyAcpPreset?.get() ?? legacy)
       if (enabled && !release) release = scope.provide('dshAcpLegacyPreset', true)
       if (!enabled && release) {
         release()

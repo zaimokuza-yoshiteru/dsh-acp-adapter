@@ -7,6 +7,7 @@
  * @module @zaimokuza/dsh-acp-adapter/client/logic
  */
 
+import { hasPlainPrototype } from '@deepseek-ai/dsh-util-values'
 import {
   isNativeFileWorkspace,
   type DelegationInteraction,
@@ -64,9 +65,8 @@ export const ACP_ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/
 const ACP_SECRET_ENV_KEY_PATTERN = /KEY|PASSWORD|SECRET|TOKEN|^(?:DEFAULT_AUTH_REQUEST|CODEX_CONFIG)$/i
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
-  const proto: unknown = Object.getPrototypeOf(value)
-  return proto === Object.prototype || proto === null
+  // Isolated clients receive RPC records from the parent document's JavaScript realm.
+  return hasPlainPrototype(value) && !Array.isArray(value)
 }
 
 // ---------- Editor drafts: staged text parsed only on save ----------

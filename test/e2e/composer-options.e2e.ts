@@ -1,0 +1,216 @@
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import { expect, it, vi } from 'vitest'
+import { connectFreshWorkspace, writeComposerDraft } from '#host-support'
+import type { AcpRemoteService } from '../../src/remote/service.ts'
+import { launchBrowser, newEnglishPage, type TestBrowser } from './browser.ts'
+import { required } from './required.ts'
+import { launchAdapterWorld, root } from './scaffold.ts'
+
+/** Real Loader, slots and native model selector. ACP and account data are controlled fixtures. */
+it('tracks model-specific speed through selection, acknowledgement, reload, reset and withdrawal', async () => {
+  const host = await launchAdapterWorld()
+  let browser: TestBrowser | undefined
+  let restore: (() => void) | undefined
+  const evidence = join(root, '.local/composer-1213')
+  mkdirSync(evidence, { recursive: true })
+  try {
+    const peer = join(root, 'test/mock-agent/mock-agent.ts')
+    const wrapper = join(host.workspaceCwd, 'devin')
+    const direct = process.platform !== 'win32'
+    if (direct)
+      writeFileSync(wrapper, '#!/usr/bin/env node\nimport(' + JSON.stringify(pathToFileURL(peer).href) + ')\n', {
+        mode: 0o755,
+      })
+    const reply = join(host.workspaceCwd, 'speed-response')
+    const provider = 'acp-devin'
+    const luna = 'gpt-5-6-luna-medium'
+    const flash = 'deepseek-v4-flash-high'
+    writeFileSync(reply, 'confirm')
+    await host.ctx.settings.replace('dsh-acp-adapter', {
+      agents: {
+        devin: {
+          command: direct ? wrapper : process.execPath,
+          args: direct ? ['acp'] : [peer],
+          name: 'Devin',
+          runtime: 'devin',
+          env: {
+            HOME: host.workspaceCwd,
+            MOCK_SCENARIO: 'regression',
+            MOCK_PROFILE: 'devin',
+            MOCK_NATIVE_COMMANDS: '1',
+            MOCK_SPEED_RESPONSE: reply,
+            MOCK_MODEL_OPTIONS: JSON.stringify([
+              { value: 'swe-2-high', name: 'SWE-2' },
+              { value: luna, name: 'GPT-5.6 Luna' },
+              { value: flash, name: 'DeepSeek V4 Flash' },
+            ]),
+            MOCK_MODEL_THOUGHT_LEVELS: JSON.stringify({
+              'swe-2-high': ['high'],
+              [luna]: ['medium', 'high'],
+              [flash]: ['high'],
+            }),
+          },
+        },
+      },
+    })
+    await vi.waitFor(() => expect(host.ctx.llm.listProviders().some((item) => item.id === provider)).toBe(true))
+    const service = host.ctx.get('dshAcp') as AcpRemoteService
+    const proto: AcpRemoteService = Object.getPrototypeOf(service)
+    const account = vi.spyOn(proto, 'accountUsage').mockImplementation(async () => ({
+      provider: 'devin',
+      status: 'ready',
+      plan: 'Pro',
+      credits: null,
+      checkedAt: Date.now(),
+      windows: [
+        { key: 'primary', minutes: 1440, remainingPercent: 72, resetsAt: null },
+        { key: 'secondary', minutes: 10080, remainingPercent: 45, resetsAt: null },
+      ],
+    }))
+    restore = () => account.mockRestore()
+    await service.health({ agentId: 'devin', recheck: true })
+    expect((await host.ctx.llm.listModels(provider)).map((item) => item.id)).toContain(luna)
+    await host.ctx.agentDefaultModel.saveSelection({ provider, model: luna })
+    browser = await launchBrowser({ headless: true, channel: process.env.DSH_E2E_BROWSER_CHANNEL })
+    const page = await newEnglishPage(browser)
+    const errors: string[] = []
+    page.on('pageerror', (error) => errors.push(error.message))
+    const capture = async (name: string) => {
+      await page.mouse.move(0, 0)
+      const box = required(await card.boundingBox())
+      const screen = required(page.viewportSize())
+      const x = Math.max(0, Math.floor(box.x) - 12)
+      const y = Math.max(0, Math.floor(box.y) - (/menu|speed|withdrawn/.test(name) ? 415 : 12))
+      const clip =
+        screen.width > 720
+          ? { x, y, width: Math.min(screen.width - x, Math.ceil(box.width) + 24), height: screen.height - y }
+          : undefined
+      await page.screenshot({ path: join(evidence, name + '.png'), animations: 'disabled', ...(clip ? { clip } : {}) })
+    }
+    await page.goto(host.authenticatedUrl)
+    await connectFreshWorkspace(page, host.workspaceCwd)
+    const main = page.locator('[data-conversation-session]:visible').first()
+    const sessionId = SessionId(required(await main.getAttribute('data-conversation-session')))
+    const card = main.locator('[data-composer-card]').first()
+    const trigger = card.locator('[data-acp-agent-menu-trigger]')
+    const speed = page.getByRole('menuitem', { name: /^Speed/ })
+    const choice = (name: string) => page.getByRole('menuitem', { name, exact: true })
+    const expectLabel = async (text: string) => {
+      await expect.poll(() => trigger.textContent()).toBe(text)
+      await expect.poll(() => trigger.isEnabled()).toBe(true)
+    }
+    const setSpeed = async (value: string) => {
+      await trigger.click()
+      await speed.click()
+      await choice(value).click()
+      await expect.poll(() => trigger.getAttribute('aria-expanded')).toBe('false')
+    }
+    const send = async (marker: string) => {
+      await writeComposerDraft(page, card.locator('[data-composer-input]'), marker)
+      const done = host.whenTurnSettled()
+      await main.getByRole('button', { name: 'Send message', exact: true }).click()
+      expect(await done).toBe(sessionId)
+    }
+    const readSpeed = async () =>
+      (await service.agentSessionSnapshot(sessionId)).configOptions?.find((o) => o.id === 'speed')?.currentValue
+    await expectLabel('Code · Standard')
+    await trigger.click()
+    await page.getByRole('menuitem', { name: /^Smart/ }).click()
+    await expectLabel('Smart · Standard')
+    await trigger.focus()
+    await page.keyboard.press('Enter')
+    await speed.focus()
+    await page.keyboard.press('ArrowRight')
+    await choice('Fast').waitFor()
+    expect(await choice('Ultrafast').count()).toBe(0)
+    await choice('Fast').press('Enter')
+    await expectLabel('Smart · Fast')
+    await expect.poll(() => trigger.evaluate((el) => el === document.activeElement)).toBe(true)
+    await host.ctx.sessionController.selectModel({ sessionId, provider, model: flash })
+    await expectLabel('Smart')
+    await trigger.click()
+    expect(await speed.count()).toBe(0)
+    await page.keyboard.press('Escape')
+    await host.ctx.sessionController.selectModel({ sessionId, provider, model: luna })
+    await expectLabel('Smart · Standard')
+    await send('E2E_SPEED_INITIAL')
+    await page.getByText('Selected speed standard', { exact: true }).first().waitFor()
+    await expectLabel('Smart · Standard')
+    if (direct) await card.locator('[data-dsh-acp-quota]').waitFor()
+    expect(await card.locator('[data-slot="conversation.input.permission"] button').count()).toBe(0)
+    await host.ctx.settings.replace('locale', { preference: 'zh' })
+    await trigger.click()
+    await page.getByRole('menuitem', { name: 'Agent 命令', exact: true }).waitFor()
+    await capture('composer-menu-zh')
+    await speed.click()
+    await choice('Fast').waitFor()
+    await capture('composer-speed-zh')
+    await choice('Fast').click()
+    await expectLabel('Smart · Fast')
+    expect(await readSpeed()).toBe('fast')
+    await capture('composer-fast-zh')
+    await page.reload()
+    await expectLabel('Smart · Fast')
+    await host.ctx.settings.replace('ui-theme', { preference: 'dark' })
+    await expect.poll(() => page.evaluate(() => document.documentElement.style.colorScheme)).toBe('dark')
+    await host.ctx.settings.update('dsh-acp-adapter', { expandAgentSettings: true })
+    const expanded = card.locator('[data-acp-expanded-setting="config:speed"]')
+    await expanded.waitFor()
+    await expectLabel('Smart')
+    expect(await expanded.textContent()).toBe('Fast')
+    await capture('composer-expanded-zh-dark')
+    await expanded.focus()
+    await page.setViewportSize({ width: 390, height: 844 })
+    await expanded.waitFor({ state: 'hidden' })
+    await expectLabel('Smart · Fast')
+    await expect.poll(() => trigger.evaluate((el) => el === document.activeElement)).toBe(true)
+    await capture('composer-390-zh-dark')
+    await trigger.click()
+    await speed.waitFor()
+    await capture('composer-menu-390-zh-dark')
+    await speed.click()
+    await choice('Standard').waitFor()
+    const bounds = required(await choice('Standard').boundingBox())
+    expect(bounds.x).toBeGreaterThanOrEqual(0)
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(390)
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Escape')
+    await host.ctx.settings.update('dsh-acp-adapter', { expandAgentSettings: false })
+    await host.ctx.settings.replace('locale', { preference: 'en' })
+    await page.setViewportSize({ width: 1440, height: 960 })
+    await main.getByRole('button', { name: 'Send message', exact: true }).waitFor()
+    for (const fault of ['reject', 'unconfirmed']) {
+      writeFileSync(reply, fault)
+      await setSpeed('Standard')
+      const failed = page.getByRole('alert').getByText('Saving failed. Try again.', { exact: true })
+      await failed.waitFor()
+      await expectLabel('Smart · Fast')
+      expect(await readSpeed()).toBe('fast')
+      await failed.waitFor({ state: 'hidden' })
+    }
+    writeFileSync(reply, 'confirm')
+    await send('E2E_SPEED_RESET')
+    await expectLabel('Smart · Standard')
+    expect(await readSpeed()).toBe('standard')
+    await setSpeed('Fast')
+    await expectLabel('Smart · Fast')
+    await send('E2E_SPEED_WITHDRAW')
+    await expectLabel('Smart')
+    expect(await readSpeed()).toBeUndefined()
+    await trigger.click()
+    await page.getByRole('menuitem', { name: /^Smart/ }).waitFor()
+    expect(await speed.count()).toBe(0)
+    await capture('composer-withdrawn-en-dark')
+    expect(errors).toEqual([])
+  } finally {
+    restore?.()
+    try {
+      await browser?.close()
+    } finally {
+      await host.close()
+    }
+  }
+})

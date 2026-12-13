@@ -38,13 +38,27 @@ DSH 0.3.0-rc.1 桌面下载 · [macOS（Apple 芯片）](https://download.deepse
 
 </details>
 
+<details>
+<summary>本地试装候选包 0.3.0-rc.1.2</summary>
+
+下文介绍的是 `@zaimokuza/dsh-acp-adapter@0.3.0-rc.1.2`。试装需要 DSH `0.3.0-rc.1` 和本地候选包。备份配置和数据后退出 DSH，将下方路径替换为安装包的绝对路径，按使用环境选择一条命令。
+
+```sh
+dsh plugin --profile desktop add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-rc.1.2.tgz" --save-exact
+npx @deepseek-ai/dsh@0.3.0-rc.1 plugin --profile web add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-rc.1.2.tgz" --save-exact
+```
+
+</details>
+
 ## 连接 Agent
 
 1. 在运行 DSH 的电脑上安装 Agent CLI，按需登录。
 2. 打开 **插件 → ACP 适配器**，从[官方 Agent 目录](https://agentclientprotocol.com/registry)选择 Agent，或手动填写启动命令。保存后插件会检查连接。若检查失败，按提示处理并点击**重新检查**。
 3. 新建会话，在模型菜单选择 Agent 和模型。可选模型超过 4 个时，用搜索框按名称或 ID 筛选。如果连接成功但 Agent 没有列出模型，选择「Agent 当前配置」。
 
-有账号查询和设置修改权限时，支持的配置会在模型旁显示仪表图标。点击可查看账号信息或用量指南。
+有账户查询和设置修改权限时，点击输入框左下角的额度条或仪表图标，也可在插件详情中展开对应 Agent 的账户信息。打开插件详情本身不会发起用量查询。
+
+左下角优先显示当前模型适用的最短账户时段。若个人席位已用尽，优先显示席位为零。点击可查看套餐、其他时段、更新时间和重置时间。可核实为同一登录的 Devin 或 Codex 上次结果可在更新时保留，最长 10 分钟，任何时段提前重置则随之失效。未返回的额度保持未知。
 
 以下六项在目录中标为「已验证适配」。具体能力取决于 CLI 版本、平台和账号。
 
@@ -59,12 +73,20 @@ DSH 0.3.0-rc.1 桌面下载 · [macOS（Apple 芯片）](https://download.deepse
 
 WorkBuddy Code CLI 与 CodeBuddy 共用入口。WorkBuddy 桌面内嵌程序和云任务 API 有各自的接入方式。[腾讯 ACP 文档](https://www.codebuddy.cn/docs/cli/acp)
 
-Qwen 保留在未验证目录，按通用 ACP 协议连接。本版移除了专用问答、后台任务、定时通知及 Windows npm 启动器适配。[旧配置说明](docs/agent-compatibility.md#qwen-code-旧配置)
+Qwen 保留在未验证目录，按通用 ACP 协议连接。从 `0.3.0-rc.1.1` 起移除了专用问答、后台任务、定时通知及 Windows npm 启动器适配。[旧配置说明](docs/agent-compatibility.md#qwen-code-旧配置)
+
+### 查看账户与用量
+
+- **Devin** · 主动查看时，宿主用本机标准 CLI 登录向 Devin 查询每日、每周剩余比例和按需余额（美元）。仅展示当前套餐返回的数据。也可到 [Devin 用量页](https://app.devin.ai/settings/usage) 核对。
+- **Codex、Antigravity、Claude Agent** · 显示当前 CLI 可核实的订阅额度和重置时间。Claude 自定义服务、API 密钥等配置请查看对应服务商。
+- **OpenCode** · 在设置或选择 Go 模型后的输入框中查看本机 Console 登录的 Go 额度。其他模型使用对应供应商的指南。
+- **CodeBuddy、GitHub Copilot** · 分别提供套餐页和用量指南。打开网页后请核对登录账户。
 
 ## 选择模式与权限
 
 日常任务用**标准模式**，通过对话创建插件用**创造模式**。在 **设置 → 通用设置** 开启**代码工作工具**后，可在新会话中选择 PTC 或极简模式。
 
+- 选择 Agent 声明的会话选项后，左下角显示确认值，例如 **Smart · Fast**。Speed 随模型变化，切换模型后以新的声明为准。首轮预选在连接后核实。
 - **Agent 权限**在输入框的模式菜单中调整。首次发送前可预选探测到的模式。Agent 决定哪些自带工具和 MCP 调用需要询问。
 - **DSH 工具**通过 MCP 提供给 Agent。即使同意了 Agent 的请求，DSH 仍会检查工具、参数和沙箱。具备权限时，可用 `/permission <preset>` 更改本会话的 DSH 工具策略。[权限范围与项目授权](docs/permission-policy.md)
 - 若每次询问都需要**人工确认**，请关闭 AI 审批，并核对 Agent 的原生模式。在 macOS 和 Linux 上，部分本机 Devin、OpenCode 配置可在插件详情启用独立审查，可能消耗模型用量。[AI 审批范围](docs/permission-policy.md#ai-审批)
@@ -137,9 +159,13 @@ Qwen 保留在未验证目录，按通用 ACP 协议连接。本版移除了专�
 
 **回收存储空间**
 
-在 **插件详情 → ACP 插件存储 → 下次启动时整理** 安排整理，退出共享该库的所有 DSH 实例后重新打开。整理保留工具历史和审批记录。回退旧版前请核对[存储还原步骤](docs/storage-maintenance.md)和配套的 DSH 版本。
+在 **插件详情 → 维护与兼容 → ACP 插件存储 → 下次启动时整理** 安排整理，退出共享该库的所有 DSH 实例后重新打开。整理保留工具历史和审批记录。回退旧版前请核对[存储还原步骤](docs/storage-maintenance.md)和配套的 DSH 版本。
 
-在 **ACP 诊断** 中导出安全摘要 JSON。DSH 原生会话 ZIP 可能包含消息、工具参数、路径和附件，分享前请脱敏。[反馈问题](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues)时附上错误编号和版本号。
+**查看记录和导出摘要**
+
+在已建立的 ACP 会话中，点击标题栏的 **更多操作 → 排障与反馈**。输入栏出现恢复提示时，也可以点提示旁的 **排障**。请先看上次刷新时的状态和时间，再核对历史异常。搜索仅覆盖已加载的记录，可点击 **加载更早记录** 扩大范围。查看记录不会重发消息或处理审批。
+
+选择 **导出安全摘要**，核对范围后点 **下载 JSON**。默认导出最近记录，也可从头开始。审计记录和活动修订各最多 5,000 条，搜索和筛选不影响导出。文件只下载到本机。**复制技术详情** 可能包含命令和路径，DSH 原生会话 ZIP 还可能包含消息、工具参数和附件。分享前请检查并脱敏。[反馈问题](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues)时请附上错误编号和版本号。
 
 ## 扩展与维护
 

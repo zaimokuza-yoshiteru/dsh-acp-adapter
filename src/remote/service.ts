@@ -45,7 +45,7 @@ import type {
   AcpHealthRequest,
   AcpStorageView,
   AcpAuditTimelinePage,
-  AcpDiagnosticView,
+  AcpAuditTimelineRequest,
   AcpActivityFilterView,
   AcpActivityPageView,
   AcpActivityWindowPageView,
@@ -186,15 +186,23 @@ export class AcpRemoteService extends TypertRemoteService {
 
   /** Global account metadata is visible only to a caller who can manage Host settings. */
   @Remote
-  async accountUsage(agentId: string, refresh?: boolean): Promise<AcpAccountUsageView> {
+  async accountUsage(agentId: string, refresh?: boolean, peek?: boolean): Promise<AcpAccountUsageView> {
     const principal = principalOf(this.ctx.invocation)
     const requireSettingsAccess = () => {
-      if (!this.access.canManageSettings(principal))
+      if (
+        !this.access.canManageSettings(principal) ||
+        (principal !== undefined &&
+          this.ctx.get('remoteAccess')?.decide({
+            principal,
+            action: 'dshAcp/accountUsage',
+            resources: [{ kind: 'global' }],
+          }).kind !== 'allow')
+      )
         throw acpRemoteFailure('user-rejected', 'Host settings access is required to view account usage')
     }
     requireSettingsAccess()
     if (!ACP_AGENT_ID_PATTERN.test(agentId)) throw badRequest('Invalid ACP Agent ID')
-    const result = await this.accounts.read(agentId, refresh === true)
+    const result = await this.accounts.read(agentId, refresh === true, peek === true)
     requireSettingsAccess()
     return result
   }
@@ -287,16 +295,7 @@ export class AcpRemoteService extends TypertRemoteService {
 
   /** Read a bounded sidecar page. Raw payloads never cross the Remote boundary. */
   @Remote
-  async auditTimeline(
-    sessionId: string,
-    request?: {
-      readonly afterSeq?: number
-      readonly limit?: number
-      readonly view?: AcpDiagnosticView
-      readonly captureSnapshot?: boolean
-      readonly snapshotHead?: number
-    },
-  ): Promise<AcpAuditTimelinePage> {
+  async auditTimeline(sessionId: string, request?: AcpAuditTimelineRequest): Promise<AcpAuditTimelinePage> {
     return this.journal.auditTimeline(sessionId, request)
   }
 
@@ -348,6 +347,7 @@ export class AcpRemoteService extends TypertRemoteService {
     sessionId: string,
     request?: {
       readonly afterRevision?: number
+      readonly recent?: boolean
       readonly limit?: number
       readonly filter?: AcpActivityFilterView
       readonly snapshotHead?: number

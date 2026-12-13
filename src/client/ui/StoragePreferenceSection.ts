@@ -20,7 +20,7 @@ function diskSize(bytes: number, locale?: string): string {
   return new Intl.NumberFormat(locale, { style: 'unit', unit: units[unit]!, maximumFractionDigits: 1 }).format(bytes)
 }
 
-function StorageActions({ panel, t, maySchedule }: Props): ReactNode {
+export function StoragePreferenceSection({ panel, t, maySchedule }: Props): ReactNode {
   const [view, setView] = useState<AcpStorageView>()
   const [updating, setUpdating] = useState(false)
   const [error, setError] = useState<'storageUnavailable' | 'storageSaveFailed'>()
@@ -67,12 +67,13 @@ function StorageActions({ panel, t, maySchedule }: Props): ReactNode {
       view.reclaimedBytes > 0 ? t('storageRecovered', { size: size(view.reclaimedBytes) }) : t('storageNoSavings')
   else if (view && view.state !== 'idle') message = t(messages[view.state])
   return h(
-    'div',
-    null,
+    'section',
+    { className: css.maintenanceItem },
+    h('h3', { className: css.preferencesTitle }, t('storageTitle')),
     h('p', { className: css.hint }, t('storageDescription')),
     h(
       'div',
-      { className: css.preferenceRow },
+      { className: css.maintenanceStatus },
       h('span', { role: 'status' }, view && t('storageUsed', { size: size(view.bytes) })),
       error
         ? h(
@@ -99,19 +100,7 @@ function StorageActions({ panel, t, maySchedule }: Props): ReactNode {
               t(view?.state === 'scheduled' ? 'storageCancel' : 'storageSchedule'),
             ),
     ),
-    h('p', { role: 'status', className: css.hint }, error ? t(error) : message),
-  )
-}
-
-export function StoragePreferenceSection(props: Props): ReactNode {
-  const [open, setOpen] = useState(false)
-  return h(
-    'details',
-    {
-      className: css.preferenceDetails,
-      onToggle: (event: { currentTarget: HTMLDetailsElement }) => setOpen(event.currentTarget.open),
-    },
-    h('summary', null, props.t('storageTitle')),
-    open && h(StorageActions, props),
+    (error || message) &&
+      h('p', { role: 'status', className: error ? css.error : css.hint }, error ? t(error) : message),
   )
 }

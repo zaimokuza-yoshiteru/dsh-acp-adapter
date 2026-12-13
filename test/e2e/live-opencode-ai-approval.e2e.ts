@@ -256,7 +256,7 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
       const badge = main.locator('[data-acp-review-state]')
       const checkIndicators = async () => {
         await page.mouse.move(0, 0)
-        const group = main.locator('[data-slot="conversation.input.right"] [data-dsh-acp-indicators]')
+        const group = main.locator('[data-slot="conversation.input.left"] [data-dsh-acp-indicators]')
         const review = group.locator('button[data-acp-review-state]')
         const plan = group.locator('button[aria-expanded]:not([data-acp-review-state])')
         await Promise.all([review.waitFor(), plan.waitFor()])

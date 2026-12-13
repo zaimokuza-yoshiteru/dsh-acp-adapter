@@ -1,6 +1,17 @@
 import type { AcpRecoveryView } from '../../contract/remote.ts'
 import type { AcpRemoteLike } from './acp-remote.ts'
 
+export function auditAccessDenied(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    (error.code === 'dsh-acp/user-rejected' ||
+      error.code === 'remote-access/denied' ||
+      error.code === 'dsh-acp/auth-required')
+  )
+}
+
 export interface AuditRecoverySnapshot {
   readonly recovery: AcpRecoveryView
   readonly waitStage: 'human' | 'agent' | 'tool' | 'reconnect' | 'unknown'
@@ -15,6 +26,7 @@ export async function readAuditRecovery(
 ): Promise<AuditRecoverySnapshot | null> {
   const seat = pendingHuman?.(sessionId)
   const result = await remote.recoverySnapshot(sessionId, true)
+  if (!result.ok && auditAccessDenied(result.error)) throw result.error
   if (!result.ok || result.value.dshSessionId !== sessionId) return null
   const recovery = result.value
   const stage = recovery.waitStage

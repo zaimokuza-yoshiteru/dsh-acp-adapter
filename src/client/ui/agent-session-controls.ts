@@ -2,6 +2,7 @@ import type { ViewerPageTarget } from '@deepseek-ai/dsh-experimental-liveshare-p
 import type { AcpAgentSessionSnapshotView, AcpAgentSessionOptionWrite } from '../data/acp-remote.ts'
 import type { AcpLocaleKey } from './locales.ts'
 import { acpConfigOptionKind, acpSelectOption, normalizeAcpConfigOptionKey } from '../../contract/config-options.ts'
+import { acpModelSelection } from '../../contract/model-selection.ts'
 import { teamModeChoices, teamModeLabel } from '../../contract/session-modes.ts'
 import { disambiguateModelLabels } from '../../contract/model-labels.ts'
 
@@ -59,6 +60,39 @@ export function expandedAgentControlGroups(groups: readonly AgentControlGroup[],
   return primary ? secondary.slice(0, 2) : secondary.length > 1 ? secondary.slice(0, 1) : []
 }
 
+/** ACP adapters can model the same switch as a boolean or as an On/Off select. */
+export function showAgentToggleName(group: AgentControlGroup): boolean {
+  return (
+    group.choices.some((item) => item.write.kind === 'config' && typeof item.write.value === 'boolean') ||
+    (group.choices.length === 2 &&
+      group.choices.every(({ label }) =>
+        /^(?:on|off|yes|no|enabled|disabled|true|false|开|关|开启|关闭|启用|禁用)$/i.test(label.trim()),
+      ))
+  )
+}
+
+/** The closed composer always reflects the current snapshot. Keep only a group id
+ * as a display preference, never a cached value that can survive a reset. */
+export function agentControlSummary(
+  groups: readonly AgentControlGroup[],
+  primary: AgentControlGroup | undefined,
+  inline: readonly AgentControlGroup[],
+  preferredId?: string,
+) {
+  const secondary = groups.filter((group) => group.id !== primary?.id && !inline.includes(group) && group.current)
+  const visible =
+    secondary.find((group) => group.id === preferredId) ??
+    secondary.find((group) =>
+      ['config:speed', 'config:fast_mode', 'config:fast'].includes(normalizeAcpConfigOptionKey(group.id)),
+    ) ??
+    secondary[0]
+  return {
+    visible,
+    more: Math.max(0, secondary.length - 1),
+    details: secondary.map((group) => group.name + ' · ' + group.current),
+  }
+}
+
 /** Recovery can restore only a previously delivered model which this Agent still offers. */
 export function lastSuccessfulModelChoice(snapshot: AcpAgentSessionSnapshotView) {
   const model = snapshot.managedModel
@@ -81,8 +115,16 @@ export function lastSuccessfulModelChoice(snapshot: AcpAgentSessionSnapshotView)
 }
 
 /** Normalize ACP settings once; native Menu owns selection styling and keyboard navigation. */
-export function agentControlMenuGroups(snapshot: AcpAgentSessionSnapshotView, t: Translate): AgentControlGroup[] {
+export function agentControlMenuGroups(
+  snapshot: AcpAgentSessionSnapshotView,
+  t: Translate,
+  model?: string,
+): AgentControlGroup[] {
   const groups: AgentControlGroup[] = []
+  // DSH may already show the next model while the bound Agent still reports the previous one.
+  const target = model ? acpModelSelection(model) : undefined
+  const reported = acpSelectOption(snapshot.configOptions, 'model')
+  const switching = target?.kind === 'declared-model' && reported && target.value !== reported.currentValue
   const disabled = !snapshot.editable || (snapshot.freshness !== 'live' && snapshot.preselection !== true)
   const deferredModes = snapshot.modeWritable === true ? teamModeChoices(snapshot) : []
   const disabledFor = (write: AcpAgentSessionOptionWrite) =>
@@ -111,6 +153,7 @@ export function agentControlMenuGroups(snapshot: AcpAgentSessionSnapshotView, t:
     })
   }
   for (const option of snapshot.configOptions ?? []) {
+    if (switching && normalizeAcpConfigOptionKey(option.category ?? '') === 'model_config') continue
     const kind = acpConfigOptionKind(option)
     if (option.id === snapshot.managedModel?.optionId || kind === 'model' || kind === 'reasoning') continue
     const choices: AgentControlChoice[] =

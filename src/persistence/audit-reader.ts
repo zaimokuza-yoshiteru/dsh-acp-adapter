@@ -126,6 +126,7 @@ export class AuditReader {
     afterSeq: number,
     limit: number,
     throughSeq: number,
+    newestFirst?: boolean,
   ): Promise<{
     readonly entries: readonly AcpSidecarEntry[]
     readonly scannedThrough: number
@@ -143,9 +144,14 @@ export class AuditReader {
     const db = this.openAudit(sessionId)
     if (db === undefined)
       return { entries: [], scannedThrough: afterSeq, scannedRecords: 0, unreadableRecords: 0, hasMore: false }
+    // Use the session/sequence index in either direction. Look ahead by one
+    // physical row so a malformed record cannot hide earlier readable facts.
+    const order = newestFirst ? 'DESC' : 'ASC'
     const rows = db
-      .prepare('SELECT * FROM audit WHERE dsh_session_id = ? AND seq > ? AND seq <= ? ORDER BY seq ASC LIMIT ?')
-      .all(sessionId, afterSeq, throughSeq, limit) as unknown as AuditRow[]
+      .prepare(`SELECT * FROM audit WHERE dsh_session_id = ? AND seq > ? AND seq <= ? ORDER BY seq ${order} LIMIT ?`)
+      .all(sessionId, afterSeq, throughSeq, limit + 1) as unknown as AuditRow[]
+    const hasMore = rows.length > limit
+    if (hasMore) rows.pop()
     const entries: AcpSidecarEntry[] = []
     let unreadableRecords = 0
     for (const row of rows) {
@@ -154,11 +160,6 @@ export class AuditReader {
       else entries.push(entry)
     }
     const scannedThrough = rows.at(-1)?.seq ?? afterSeq
-    const hasMore =
-      scannedThrough < throughSeq &&
-      db
-        .prepare('SELECT 1 AS present FROM audit WHERE dsh_session_id = ? AND seq > ? AND seq <= ? LIMIT 1')
-        .get(sessionId, scannedThrough, throughSeq) !== undefined
     if (unreadableRecords > 0)
       this.warn(`dsh-acp sidecar: skipped ${String(unreadableRecords)} malformed audit row(s) in support snapshot`)
     return { entries, scannedThrough, scannedRecords: rows.length, unreadableRecords, hasMore }

@@ -48,3 +48,9 @@ export async function returnToConversation(page: Page, sessionId?: string): Prom
   }
   await page.locator('[data-composer-input]').first().waitFor({ state: 'visible' })
 }
+
+/** Management commands are in the native menu portal, outside the row. */
+export async function manageAgent(row: Locator, action: 'Edit' | 'Delete' | '编辑') {
+  await row.getByRole('button', { name: action === '编辑' ? /^管理 / : /^Manage / }).click()
+  await row.page().getByRole('menuitem', { name: action, exact: true }).click()
+}

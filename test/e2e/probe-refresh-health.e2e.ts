@@ -7,7 +7,7 @@ import { ACP_PROBE_CACHE_OK_TTL_MS } from '../../src/domain/session/agent-config
 import { launchBrowser, newEnglishPage } from './browser.ts'
 import type { TestBrowser } from './browser.ts'
 import { launchAdapterWorld, root } from './scaffold.ts'
-import { openAcpPluginDetail, returnToConversation } from './plugin-panel.helpers.ts'
+import { manageAgent, openAcpPluginDetail, returnToConversation } from './plugin-panel.helpers.ts'
 import { required } from './required.ts'
 
 it('rechecks the edited Agent exactly once under its new ID in plugin details', async () => {
@@ -51,7 +51,7 @@ it('rechecks the edited Agent exactly once under its new ID in plugin details', 
       if (args?.recheck === true) checked.push(args.agentId)
     })
 
-    await oldRow.getByRole('button', { name: 'Edit', exact: true }).click()
+    await manageAgent(oldRow, 'Edit')
     await detail.getByLabel('ID', { exact: true }).fill(newId)
     await detail
       .getByLabel('Arguments', { exact: true })
@@ -64,7 +64,7 @@ it('rechecks the edited Agent exactly once under its new ID in plugin details', 
     await expect.poll(() => [...checked]).toEqual([newId])
     writeFileSync(gate, 'ready')
     const newRow = detail.locator(`[data-dsh-acp-agent="${newId}"]`)
-    await newRow.getByText('Check passed', { exact: true }).waitFor()
+    await newRow.getByText('Connection check passed', { exact: true }).waitFor()
     expect(await oldRow.count()).toBe(0)
     expect(checked).toEqual([newId])
     const protocol = readFileSync(newLog, 'utf8')
@@ -149,7 +149,7 @@ it('keeps a verified catalog and live session usable while reporting failed refr
     const failed = required((await remote.health()).providers.find((entry) => entry.id === profile))
     const detail = await openAcpPluginDetail(page)
     const row = detail.locator(`[data-dsh-acp-agent="${profile}"]`)
-    await expect.poll(async () => /Check passed|not signed in/.test(await row.innerText())).toBe(true)
+    await expect.poll(async () => /Connection check passed|not signed in/.test(await row.innerText())).toBe(true)
     const failedText = await row.innerText()
     // A failed check is labelled as such, distinct from an Agent that was never checked.
     expect(failedText).toContain('Last check failed')
@@ -171,7 +171,7 @@ it('keeps a verified catalog and live session usable while reporting failed refr
         return check?.status === 'ok' && check.at >= recoveryStarted
       })
       .toBe(true)
-    await recoveryRow.getByText('Check passed', { exact: true }).waitFor()
+    await recoveryRow.getByText('Connection check passed', { exact: true }).waitFor()
     const recovered = required((await remote.health()).providers.find((entry) => entry.id === profile))
     await page.screenshot({ path: join(evidence, 'recovered.png'), fullPage: true })
     const recoveredText = await recoveryRow.innerText()

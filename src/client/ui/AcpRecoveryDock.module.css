@@ -110,6 +110,7 @@
   margin: 0;
   max-height: 180px;
   overflow: auto;
+  overscroll-behavior: contain;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
   word-break: break-word;
@@ -122,6 +123,11 @@
     SFMono-Regular,
     Menlo,
     monospace;
+}
+
+.raw:focus-visible {
+  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
 }
 
 .choices:not(:first-child) {

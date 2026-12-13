@@ -2,6 +2,7 @@
 // panel settings, health response decoding, bound sessions, and error text.
 
 import { execFileSync } from 'node:child_process'
+import { runInNewContext } from 'node:vm'
 import { describe, expect, it } from 'vitest'
 import {
   ACP_AGENT_ID_PATTERN,
@@ -789,6 +790,16 @@ describe('panelSettingsOf', () => {
 })
 
 describe('decodeHealthResponse', () => {
+  it('accepts plain health responses across isolated document realms and rejects inherited rows', () => {
+    const response = runInNewContext('JSON.parse(body)', { body: JSON.stringify({ providers: [okRow] }) })
+    expect(decodeHealthResponse(response)).toEqual([okRow])
+    expect(decodeHealthResponse(runInNewContext('({ providers: [] })'))).toEqual([])
+    expect(decodeHealthResponse(runInNewContext('new (class Response { providers = [] })()'))).toBeUndefined()
+    expect(decodeHealthResponse(Object.create({ providers: [] }))).toBeUndefined()
+    expect(decodeHealthResponse(Object.create(Object.create(null), { providers: { value: [] } }))).toBeUndefined()
+    expect(decodeHealthResponse({ providers: [Object.create(okRow)] })).toBeUndefined()
+  })
+
   it('reads older health rows without making their CLI version a source of review models', () => {
     const priorHost = { ...okRow, reviewVersionUnsupported: true }
     expect(decodeHealthResponse({ providers: [priorHost] })).toEqual([okRow])

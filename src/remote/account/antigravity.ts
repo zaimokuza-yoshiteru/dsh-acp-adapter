@@ -91,6 +91,7 @@ async function readStatusLine(
     signal.addEventListener('abort', finished, { once: true })
     if (signal.aborted) finished()
     await Promise.race([ready.promise, terminal.done])
+    if (latest.plan && !latest.windows.length) return { ...latest, reason: 'quota-not-reported' }
     return latest
   } finally {
     signal.removeEventListener('abort', finished)

@@ -51,13 +51,14 @@ it.skipIf(!supportsLocalApprovalReview(process.platform))(
       await page.goto(host.authenticatedUrl)
       await connectFreshWorkspace(page, host.workspaceCwd)
       const english = await openAcpPluginDetail(page)
+      await english.getByText(en.approvalSettings, { exact: true }).click()
       const englishRegion = english.getByRole('region', { name: en.aiApproval, exact: true })
       const toggle = englishRegion.getByRole('switch', { name: en.aiApproval, exact: true })
       await toggle.waitFor()
       expect(await toggle.getAttribute('aria-checked')).toBe('false')
       const card = english.locator('[data-dsh-acp-agent="local"]')
       await card.getByRole('button', { name: 'Re-check', exact: true }).click()
-      await card.getByText('Check passed', { exact: true }).waitFor()
+      await card.getByText('Connection check passed', { exact: true }).waitFor()
       const notice = englishRegion.getByText(en.reviewNoModels, { exact: true })
       expect(await toggle.isDisabled()).toBe(true)
       await notice.waitFor()
@@ -69,6 +70,7 @@ it.skipIf(!supportsLocalApprovalReview(process.platform))(
       await page.setViewportSize({ width: 390, height: 844 })
       await page.reload()
       const chinese = await openAcpPluginDetail(page, 'zh')
+      await chinese.getByText(zh.approvalSettings, { exact: true }).click()
       const chineseRegion = chinese.getByRole('region', { name: zh.aiApproval, exact: true })
       const chineseNotice = chineseRegion.getByText(zh.reviewNoModels, { exact: true })
       await chineseNotice.waitFor()
@@ -98,6 +100,7 @@ it.skipIf(!supportsLocalApprovalReview(process.platform))(
         .toMatchObject({ aiApproval: true, highRiskAction: 'ask' })
       await page.reload()
       const reopened = await openAcpPluginDetail(page, 'zh')
+      await reopened.getByText(zh.approvalSettings, { exact: true }).click()
       await expect
         .poll(() =>
           reopened.getByRole('switch', { name: zh.reviewAskHighRisk, exact: true }).getAttribute('aria-checked'),

@@ -13,7 +13,7 @@
  * @module @zaimokuza/dsh-acp-adapter/contract/remote
  */
 
-export type AcpAccountProvider = 'codex' | 'devin' | 'antigravity'
+export type AcpAccountProvider = 'codex' | 'devin' | 'antigravity' | 'claude' | 'opencode'
 
 export type { AcpStorageView } from './storage.ts'
 export type { AcpReviewHistoryEntry, AcpReviewHistoryResponse } from './review-history.ts'
@@ -34,9 +34,21 @@ export type AcpAccountWindow = {
 )
 
 export interface AcpAccountUsageView {
-  readonly status: 'ready' | 'available' | 'unavailable' | 'unsupported' | 'signin-required'
+  /** The previous verified snapshot survived a temporary transport failure. checkedAt is still the original time. */
+  readonly stale?: true
+  /** Unless stale is set, partial reads retain only fields reported by this query. */
+  readonly status: 'ready' | 'partial' | 'available' | 'unavailable' | 'unsupported' | 'signin-required'
   readonly provider: AcpAccountProvider | null
-  readonly reason?: 'local-only' | 'cli-upgrade' | 'location' | 'ineligible' | 'api-key'
+  readonly reason?:
+    | 'local-only'
+    | 'cli-upgrade'
+    | 'location'
+    | 'ineligible'
+    | 'api-key'
+    | 'codex-api-key'
+    | 'quota-failed'
+    | 'quota-not-reported'
+    | 'window-expired'
   readonly checkedAt: number | null
   readonly plan: string | null
   /** A decimal balance in provider units, or the explicit access reported in place of a balance. */
@@ -344,8 +356,24 @@ export interface AcpAuditTimelineEntry {
 
 export type AcpDiagnosticView = 'issues' | 'operations' | 'technical'
 
+export interface AcpAuditTimelineRequest {
+  readonly afterSeq?: number
+  readonly limit?: number
+  readonly view?: AcpDiagnosticView
+  /** Filtered views may scan from the newest durable record. Export and live readers default to ascending. */
+  readonly newestFirst?: boolean
+  /** Exclusive upper cursor for newest-first reads. */
+  readonly beforeSeq?: number
+  /** Start a bounded export at the latest records instead of the first stored record. */
+  readonly recent?: boolean
+  readonly captureSnapshot?: boolean
+  readonly snapshotHead?: number
+}
+
 /** Cursor-paged ACP audit ledger. Cursor is the last scanned per-session seq, including filtered-out records. */
 export interface AcpAuditTimelinePage {
+  /** Present on the opening page of an explicitly requested recent export. */
+  readonly omittedEarlier?: boolean
   readonly sessionId: string
   readonly entries: readonly AcpAuditTimelineEntry[]
   /** Fixed durable high-water mark used by every page in one export. */
@@ -442,6 +470,10 @@ export interface AcpActivityWindowsView {
 }
 
 export interface AcpActivityPageView {
+  /** Physically scanned but unreadable revisions in a support snapshot. */
+  readonly unreadableRecords?: number
+  /** Present on the opening page of an explicitly requested recent export. */
+  readonly omittedEarlier?: boolean
   readonly sessionId: string
   readonly activities: readonly AcpActivityView[]
   readonly head: number

@@ -2,7 +2,7 @@
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  min-width: 0;
+  flex: none;
   color: var(--dsw-alias-label-tertiary);
 }
 .reviewBadge,
@@ -30,6 +30,67 @@
 }
 .trigger {
   anchor-name: var(--acp-plan-anchor);
+  border-radius: var(--dsw-radius-sm);
+  min-width: 28px;
+  width: auto;
+}
+.meter {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  padding-inline: 6px;
+  font-size: 12px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-secondary);
+}
+.meter progress {
+  width: 38px;
+  height: 5px;
+  accent-color: var(--dsw-alias-state-business-primary);
+}
+.trigger[data-stale] .meter {
+  color: var(--dsw-alias-state-warn-label);
+}
+@container (max-width: 560px) {
+  .meter {
+    gap: 4px;
+    padding-inline: 3px;
+  }
+  .meter progress {
+    width: 26px;
+  }
+}
+@container (max-width: 420px) {
+  .period {
+    display: none;
+  }
+}
+@media not (forced-colors: active) {
+  .meter progress {
+    appearance: none;
+    border: 0;
+    border-radius: var(--dsw-radius-sm);
+    overflow: hidden;
+    background: var(--dsw-alias-interactive-bg-active);
+  }
+  .meter progress::-webkit-progress-bar {
+    background: transparent;
+  }
+  .meter progress::-webkit-progress-value {
+    background: var(--dsw-alias-state-business-primary);
+  }
+  .meter progress::-moz-progress-bar {
+    background: var(--dsw-alias-state-business-primary);
+  }
+}
+.panel [data-dsh-acp-account-details] {
+  gap: 8px 12px;
+}
+.notice[data-updating] {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  order: -1;
 }
 .trigger[aria-expanded='true'],
 .trigger:active {
@@ -50,12 +111,12 @@
   }
 }
 .panel {
-  --plan-width: min(302px, calc(100vw - 16px));
+  --plan-width: min(326px, calc(100vw - 16px));
   position: fixed;
   position-anchor: var(--acp-plan-anchor);
   top: calc(anchor(bottom) + 6px);
   bottom: 8px;
-  left: clamp(8px, calc(anchor(right) - var(--plan-width)), calc(100vw - var(--plan-width) - 8px));
+  left: clamp(8px, anchor(left), calc(100vw - var(--plan-width) - 8px));
   align-self: start;
   width: var(--plan-width);
   height: fit-content;
@@ -93,8 +154,33 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 4px;
+  margin-bottom: 8px;
 }
 .close {
   flex: 0 0 28px;
+}
+/* In settings the trigger shares the Agent's action row. The details wrap below its siblings. */
+.disclosure {
+  display: contents;
+}
+.disclosure > [data-dsh-acp-account-details] {
+  order: 1;
+  flex: 1 0 100%;
+  max-width: none;
+  gap: 6px 12px;
+}
+.notice {
+  flex: 1 0 100%;
+}
+.external {
+  margin-inline-start: 2px;
+  vertical-align: text-bottom;
+}
+.footer {
+  display: flex;
+  flex: 1 0 100%;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 2px 8px;
 }

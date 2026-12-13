@@ -333,14 +333,15 @@ export function TeamInteractionSetting({
   const teamEnabled = useProjection('agentTeam', (team) => team?.enabled)
   const canRead = useSessionAccess(sessionId, 'dshAcp/teamInteraction')
   const canWrite = useSessionAccess(sessionId, 'dshAcp/setTeamInteraction')
-  const [view, setView] = useState<AcpTeamInteractionView | null>(null)
+  const [view, setView] = useState<AcpTeamInteractionView | null>()
   const [failed, setFailed] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [attempt, setAttempt] = useState(0)
   const epoch = useRef(0)
   const writing = useRef(false)
   useEffect(() => {
     const revision = ++epoch.current
-    setView(null)
+    setView(undefined)
     setFailed(false)
     setSaving(false)
     if (!canRead) return
@@ -357,7 +358,7 @@ export function TeamInteractionSetting({
     return () => {
       epoch.current++
     }
-  }, [sessionId, remote, canRead])
+  }, [sessionId, remote, canRead, attempt])
   if (!canRead) return null
   const save = async (value: AcpTeamInteractionView['interaction']) => {
     if (
@@ -394,6 +395,7 @@ export function TeamInteractionSetting({
   return h(
     'div',
     null,
+    view === undefined && !failed && h('p', { role: 'status', className: css.hint }, t('teamInteractionLoading')),
     view &&
       h(DelegationInput, {
         t,
@@ -404,6 +406,26 @@ export function TeamInteractionSetting({
         onChange: save,
       }),
     view && h('p', { className: css.hint }, t(hint)),
-    failed && h('p', { role: 'alert', className: css.error }, t('teamInteractionFailed')),
+    failed &&
+      h(
+        'div',
+        { className: css.retry },
+        h('p', { role: 'alert', className: css.error }, t('teamInteractionFailed')),
+        h(
+          'button',
+          {
+            type: 'button',
+            className: css.option,
+            onClick: () => {
+              if (
+                isCurrent(sessionId) &&
+                sessionAccessSource(sessionId, 'dshAcp/teamInteraction')?.getSnapshot() === true
+              )
+                setAttempt((value) => value + 1)
+            },
+          },
+          t('activity.retry'),
+        ),
+      ),
   )
 }

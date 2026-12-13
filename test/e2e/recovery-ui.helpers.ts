@@ -10,7 +10,8 @@ export const loadFailureMarker = (directory: string) => join(directory, 'remote-
 export async function expectAutomaticRecovery(page: Page): Promise<void> {
   const notice = page.getByRole('status').filter({ hasText: 'Sending a new message will try to reconnect' })
   await notice.waitFor()
-  expect(await notice.getByRole('button').count()).toBe(0)
+  // No recovery decision is required. The sole optional action only reads history.
+  expect((await notice.getByRole('button').allTextContents()).every((label) => label === 'Troubleshoot')).toBe(true)
   expect(await page.getByRole('dialog').count()).toBe(0)
 }
 

@@ -1,7 +1,6 @@
 import { createElement as h, Fragment, useLayoutEffect, useRef, type ComponentProps } from 'react'
 import { Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
-
-const adapterPackage = '@zaimokuza/dsh-acp-adapter'
+import { adapterPackage } from './portal-scope.ts'
 
 /** DSH's native Modal portals to the body without retaining its caller's package scope. */
 export function ScopedModal(props: ComponentProps<typeof Modal>) {

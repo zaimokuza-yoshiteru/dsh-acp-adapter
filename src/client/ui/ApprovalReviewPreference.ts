@@ -5,21 +5,7 @@ import type { AcpPanelSnapshot } from '../data/stores/panel-store.ts'
 import type { ApprovalReviewSelection } from '../../contract/approval-review.ts'
 import css from './AcpSection.module.css'
 
-export function ApprovalReviewPreference({
-  t,
-  snapshot,
-  panel,
-  readOnly,
-}: {
-  t: AcpTranslate
-  snapshot: AcpPanelSnapshot
-  panel: AcpSectionWire
-  readOnly: boolean
-}): ReactNode {
-  const { settings, health } = snapshot
-  const [menu, setMenu] = useState<'choose' | 'enable' | undefined>(undefined)
-  const [saving, setSaving] = useState(false)
-  const [failed, setFailed] = useState(false)
+function reviewOptions({ settings, health }: AcpPanelSnapshot) {
   const candidates = health.rows.flatMap((row) => {
     const identity = row.reviewIdentity
     const profile = settings.agents[row.id]
@@ -49,6 +35,33 @@ export function ApprovalReviewPreference({
         selection.model === saved.model &&
         selection.identity === saved.identity,
     )
+  return { saved, choices, current }
+}
+
+export function approvalSummary(snapshot: AcpPanelSnapshot, t: AcpTranslate): string {
+  if (!snapshot.settings.aiApproval) return t('approvalOff')
+  const { current, saved } = reviewOptions(snapshot)
+  if (current && !snapshot.health.localReviewUnavailable) return t('approvalReviewer', { model: current.label })
+  if (snapshot.health.localReviewUnavailable || (saved && snapshot.health.status === 'ready')) return t('reviewCheck')
+  return t('approvalOn')
+}
+
+export function ApprovalReviewPreference({
+  t,
+  snapshot,
+  panel,
+  readOnly,
+}: {
+  t: AcpTranslate
+  snapshot: AcpPanelSnapshot
+  panel: AcpSectionWire
+  readOnly: boolean
+}): ReactNode {
+  const { settings, health } = snapshot
+  const [menu, setMenu] = useState<'choose' | 'enable' | undefined>(undefined)
+  const [saving, setSaving] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const { saved, choices, current } = reviewOptions(snapshot)
   const single = choices.length === 1 && !saved ? choices[0] : undefined
   const selection = current ?? single
   const askBeforeDecline =

@@ -39,6 +39,16 @@
   padding: 16px var(--acp-question-inset) 8px;
 }
 
+/* The operation and choices scroll independently. The local layer covers the
+   bottom shadow when the final line becomes visible, including in dark mode. */
+.header,
+.content {
+  background:
+    linear-gradient(var(--dsw-specific-input-major), var(--dsw-specific-input-major)) bottom / 100% 12px no-repeat local,
+    linear-gradient(transparent, var(--dsw-alias-border-l2)) bottom / 100% 8px no-repeat scroll;
+  scroll-padding-block: 8px;
+}
+
 .header:focus-visible {
   outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: -2px;
@@ -221,6 +231,13 @@
 
   .card {
     --acp-question-inset: 16px;
+  }
+}
+
+@container (max-width: 36rem) {
+  .content {
+    border-block: 0.5px solid var(--dsw-alias-border-l1);
+    padding-block: 6px;
   }
 }
 

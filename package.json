@@ -1,6 +1,6 @@
 {
   "name": "@zaimokuza/dsh-acp-adapter",
-  "version": "0.3.0-rc.1.1",
+  "version": "0.3.0-rc.1.2",
   "description": "Use AI agents from the DSH session UI.",
   "icon": "./icon.svg",
   "keywords": [
@@ -73,6 +73,7 @@
         "@deepseek-ai/dsh-api-workspace-controller",
         "@deepseek-ai/dsh-client-locale",
         "@deepseek-ai/dsh-client-ui-chat",
+        "@deepseek-ai/dsh-client-ui-context-menu",
         "@deepseek-ai/dsh-client-ui-conversation",
         "@deepseek-ai/dsh-client-ui-layout",
         "@deepseek-ai/dsh-client-ui-renderer",
@@ -113,6 +114,7 @@
     "@modelcontextprotocol/client": "2.5.0",
     "@modelcontextprotocol/node": "2.1.2",
     "@modelcontextprotocol/server": "2.5.0",
+    "undici": "8.12.4",
     "yaml": "2.9.1",
     "zod": "4.6.6"
   },
@@ -134,6 +136,7 @@
     "@deepseek-ai/dsh-client-locale": "0.3.0-rc.1",
     "@deepseek-ai/dsh-client-store": "0.3.0-rc.1",
     "@deepseek-ai/dsh-client-ui-chat": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-context-menu": "0.3.0-rc.1",
     "@deepseek-ai/dsh-client-ui-conversation": "0.3.0-rc.1",
     "@deepseek-ai/dsh-client-ui-layout": "0.3.0-rc.1",
     "@deepseek-ai/dsh-client-ui-model-selection": "0.3.0-rc.1",
@@ -238,6 +241,9 @@
       "optional": true
     },
     "@deepseek-ai/dsh-client-ui-chat": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-client-ui-context-menu": {
       "optional": true
     },
     "@deepseek-ai/dsh-client-ui-conversation": {
@@ -429,6 +435,7 @@
     "@deepseek-ai/dsh-client-locale": "0.3.0-rc.1",
     "@deepseek-ai/dsh-client-store": "0.3.0-rc.1",
     "@deepseek-ai/dsh-client-ui-chat": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-context-menu": "0.3.0-rc.1",
     "@deepseek-ai/dsh-client-ui-conversation": "0.3.0-rc.1",
     "@deepseek-ai/dsh-client-ui-directory-picker-browse": "0.3.0-rc.1",
     "@deepseek-ai/dsh-client-ui-directory-picker-native": "0.3.0-rc.1",

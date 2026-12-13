@@ -13,19 +13,25 @@ export type AcpTranslate = (key: AcpLocaleKey, params?: Record<string, string | 
 /** The framework-synthesized selector hook over the entry's store (PropsStore share). */
 export type UsePanelStore = <S>(selector: (snapshot: AcpPanelSnapshot) => S, equal?: (a: S, b: S) => boolean) => S
 
+export interface PresetStatus {
+  registered: boolean
+  isDefault: boolean
+  broken: boolean
+}
+
 /** The controller wire handed to the section (bound in apply; plain callbacks). */
 export interface AcpSectionWire {
   formatLocale?(): string
   storageUsage(): Promise<AcpStorageView>
   scheduleStorageCompaction(enabled: boolean): Promise<AcpStorageView>
-  accountUsage(id: string, refresh: boolean): Promise<AcpAccountUsageView>
+  accountUsage(id: string, refresh: boolean, peek?: boolean): Promise<AcpAccountUsageView>
   /** Passing true probes the configured Agents. The default reads their saved health. */
   refreshHealth(recheck?: boolean): void
   refreshAgentHealth(agentId: string): void
   saveAgent(editingId: string | undefined, draft: AgentDraft): Promise<string | undefined>
   deleteAgent(id: string): Promise<string | undefined>
   notifyOutcome?(outcome: 'saved' | 'save-failed' | 'deleted' | 'delete-failed'): void
-  defaultAgentPreset(): Promise<string | undefined>
+  legacyPresetStatus(): Promise<PresetStatus | undefined>
   setSessionTool(name: 'createAgentSessionTool' | 'handoffHistoryTool', enabled: boolean): Promise<string | undefined>
   setDelegationInteraction(value: DelegationInteraction): Promise<string | undefined>
   setFollowParentMode(value: boolean): Promise<string | undefined>
@@ -36,7 +42,7 @@ export interface AcpSectionWire {
   selectReviewModel(selection: ApprovalReviewSelection, enable: boolean): Promise<string | undefined>
   /**
    * 删除确认提示：该 profile 的既有会话 binding 计数；undefined = 计数不可
-   * 得（RPC 失败/畸形），确认块退回无计数的基础文案（不冒充 0）。
+   * 得（RPC 失败/畸形），提示影响未知并提供重试。
    */
   countBoundSessions(id: string): Promise<number | undefined>
 }

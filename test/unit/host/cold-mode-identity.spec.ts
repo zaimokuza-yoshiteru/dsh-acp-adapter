@@ -79,6 +79,17 @@ it.each(['member', 'session-option'] as const)(
               currentValue: mode,
               options: modes,
             },
+            {
+              id: 'speed',
+              name: 'Speed',
+              category: 'model_config',
+              type: 'select',
+              currentValue: 'fast',
+              options: [
+                { value: 'standard', name: 'Standard' },
+                { value: 'fast', name: 'Fast' },
+              ],
+            },
           ])
         },
         start: async () => undefined,
@@ -142,11 +153,19 @@ it.each(['member', 'session-option'] as const)(
       expect(cold).toMatchObject({ freshness: 'stale', modeWritable: true })
       expect(choices.map((choice) => choice.id)).toEqual(['code', target, prefix])
       expect(choices.map((choice) => choice.name)).toEqual(modes.map((mode) => mode.name))
+      expect(cold.configOptions?.find((option) => option.id === 'speed')).toMatchObject({
+        currentValue: 'fast',
+        options: [
+          { value: 'standard', name: 'standard' },
+          { value: 'fast', name: 'Fast' },
+        ],
+      })
       const selected = choices[1]!
       expect(selected.id).toBe(target)
       for (const bad of [
         { kind: 'mode' as const, id: target },
         { kind: 'config' as const, id: 'theme', value: target },
+        { kind: 'config' as const, id: 'speed', value: 'standard' },
         { kind: 'config' as const, id: 'mode', value: 'unknown' },
       ])
         await expect(nextAdapter.setAgentSessionOption(sessionId, bad)).rejects.toMatchObject({

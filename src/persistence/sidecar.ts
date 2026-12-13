@@ -314,6 +314,7 @@ export interface AcpSidecar {
     filter?: AcpActivityFilter,
     throughRevision?: number,
   ): Promise<readonly AcpActivityRecord[]>
+  activityPageScan: ActivityJournal['activityPageScan']
   /** Latest rows in one visible conversation window, without replaying superseded revisions. */
   activityCurrentPage(
     sessionId: SessionId,
@@ -378,6 +379,7 @@ export interface AcpSidecar {
     afterSeq: number,
     limit: number,
     throughSeq: number,
+    newestFirst?: boolean,
   ): Promise<{
     readonly entries: readonly AcpSidecarEntry[]
     readonly scannedThrough: number
@@ -385,6 +387,8 @@ export interface AcpSidecar {
     readonly unreadableRecords: number
     readonly hasMore: boolean
   }>
+  /** Exclusive lower cursor of the most recent bounded support snapshot. */
+  supportSnapshotStart(sessionId: SessionId, ledger: 'audit' | 'activity', head: number, limit: number): number
   /** Flush queued audit records and return the fixed durable high-water mark. */
   auditHead(sessionId: SessionId): Promise<number>
   /**
@@ -1728,6 +1732,10 @@ class SidecarStore implements AcpSidecar {
     return this.activity.activityPage(sessionId, afterSeq, limit, filter, throughRevision)
   }
 
+  activityPageScan(sessionId: SessionId, after: number, limit: number, head: number) {
+    return this.activity.activityPageScan(sessionId, after, limit, head)
+  }
+
   activityCurrentPage(
     sessionId: SessionId,
     afterActivitySeq: number,
@@ -2063,8 +2071,21 @@ class SidecarStore implements AcpSidecar {
     afterSeq: number,
     limit: number,
     throughSeq: number,
+    newestFirst?: boolean,
   ): ReturnType<AuditReader['listPageScan']> {
-    return this.audit.listPageScan(sessionId, afterSeq, limit, throughSeq)
+    return this.audit.listPageScan(sessionId, afterSeq, limit, throughSeq, newestFirst)
+  }
+
+  supportSnapshotStart(sessionId: SessionId, ledger: 'audit' | 'activity', head: number, limit: number): number {
+    assertSafeSessionId(sessionId)
+    // A sparse journal may have fewer records than its sequence suggests.
+    // Seek the first omitted row using the appropriate session index.
+    const db = ledger === 'audit' ? this.openAudit(sessionId) : this.openIfExists()
+    const sql =
+      ledger === 'audit'
+        ? 'SELECT seq AS cursor FROM audit WHERE dsh_session_id = ? AND seq <= ? ORDER BY seq DESC LIMIT 1 OFFSET ?'
+        : 'SELECT revision_seq AS cursor FROM activity_journal WHERE dsh_session_id = ? AND revision_seq <= ? ORDER BY revision_seq DESC LIMIT 1 OFFSET ?'
+    return Number(db?.prepare(sql).get(sessionId, head, limit)?.cursor ?? 0)
   }
 
   async auditHead(sessionId: SessionId): Promise<number> {

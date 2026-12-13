@@ -5,7 +5,7 @@
   min-width: 0;
   max-width: 220px;
   height: 28px;
-  padding: 0 4px 0 8px;
+  padding: 0 4px 0 12px;
   border: none;
   border-radius: var(--dsw-radius-sm);
   outline: none;
@@ -30,7 +30,7 @@
 }
 
 @media (hover: hover) {
-  .trigger:hover:not(:disabled) {
+  .trigger:hover:not(:disabled, [aria-disabled='true']) {
     background: var(--dsw-alias-interactive-bg-hover);
   }
 }
@@ -39,16 +39,44 @@
   box-shadow: 0 0 0 2px var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
 }
 
-.trigger:disabled {
+.trigger:disabled,
+.trigger[aria-disabled='true'] {
   color: var(--dsw-alias-label-dimmed);
   cursor: default;
 }
 
+.triggerIcon {
+  display: inline-flex;
+  flex: none;
+}
+
+.summary,
+.more {
+  color: var(--dsw-alias-label-tertiary);
+  font-weight: 400;
+}
+
+.more {
+  flex: none;
+  font-size: 11px;
+}
+
+.summary,
 .triggerLabel {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Preserve the switch state even when a long Agent-provided name is clipped. */
+.toggleLabel {
+  display: flex;
+  gap: 3px;
+}
+.toggleLabel > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .chevron {
@@ -67,10 +95,12 @@
   }
 }
 
+/* The native portal renders these labels at the root of their own @scope. */
+:scope.settingRow,
 .settingRow {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   width: 100%;
 }
 .settingName,
@@ -84,30 +114,71 @@
 }
 .currentValue {
   max-width: 50%;
-  color: var(--dsw-alias-label-caption);
-}
-.settingRow > svg {
-  flex-shrink: 0;
+  color: var(--dsw-alias-label-tertiary);
 }
 .menuAnchor {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 12px;
   min-width: 0;
   max-width: 100%;
 }
 .menuAnchor [data-acp-expanded-setting] {
-  max-width: 112px;
+  max-width: 124px;
 }
+
+/* DSH's InputBar row is the size container. Retain both reported values
+   as the model selector compacts, even in a narrow desktop side panel. */
+@container (max-width: 560px) {
+  .menuAnchor {
+    gap: 8px;
+  }
+  .trigger:not(.retryTrigger) {
+    gap: 3px;
+    padding-inline: 4px 2px;
+    max-width: 160px;
+  }
+}
+@container (max-width: 420px) {
+  .trigger:not(.retryTrigger) {
+    max-width: 136px;
+    font-size: 12px;
+  }
+  .triggerIcon svg {
+    width: 14px;
+    height: 14px;
+  }
+  .chevron {
+    width: 12px;
+  }
+}
+@container (max-width: 340px) {
+  .trigger:not(.retryTrigger) {
+    max-width: 112px;
+  }
+  .trigger:has(.summary) .triggerIcon {
+    display: none;
+  }
+}
+
 .confirmActions {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
 }
+:scope.choice,
+.choice {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .choiceDescription {
+  display: block;
+  margin-top: 2px;
   font-size: 12px;
-  color: var(--dsw-alias-label-caption);
+  line-height: 17px;
+  color: var(--dsw-alias-label-tertiary);
 }
 
 .commands {

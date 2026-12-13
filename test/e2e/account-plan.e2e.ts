@@ -8,6 +8,7 @@ import type { AcpAccountUsageView } from '../../src/contract/account-usage.ts'
 import type { AcpRemoteService } from '../../src/remote/service.ts'
 import { launchBrowser, newEnglishPage, type TestBrowser } from './browser.ts'
 import { openCompanion } from './companion.ts'
+import { openAcpPluginDetail } from './plugin-panel.helpers.ts'
 import { required } from './required.ts'
 import { launchAdapterWorld, root } from './scaffold.ts'
 
@@ -16,6 +17,10 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
   let browser: TestBrowser | undefined
   let restore: (() => void) | undefined
   const late = Promise.withResolvers<void>()
+  const firstBeta = Promise.withResolvers<void>()
+  const startedBeta = Promise.withResolvers<void>()
+  const refresh = Promise.withResolvers<void>()
+  const detailRefresh = Promise.withResolvers<void>()
   try {
     // Direct local ACP launch makes these profiles eligible. The account RPC returns
     // synthetic plans, so this permanent regression uses no login or billing endpoint.
@@ -36,6 +41,9 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
         alpha: { ...profile, name: 'Alpha' },
         beta: { ...profile, name: 'Beta' },
         buddy: { ...profile, name: 'CodeBuddy', command: buddy, args: ['--acp'] },
+        // Settings-only fixtures. No executable or real login is needed for the stubbed account RPC.
+        plans: { ...profile, name: 'Devin', command: join(host.workspaceCwd, 'devin'), args: ['acp'] },
+        usage: { ...profile, name: 'Antigravity', command: join(host.workspaceCwd, 'agy'), args: ['acp'] },
       },
     })
     const service = host.ctx.get('dshAcp') as AcpRemoteService
@@ -48,20 +56,67 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
     await host.ctx.agentDefaultModel.saveSelection({ provider: 'acp-alpha', model: 'mock-model-a' })
     const prototype: AcpRemoteService = Object.getPrototypeOf(service)
     const calls: string[] = []
-    const read = vi.spyOn(prototype, 'accountUsage').mockImplementation(async (id): Promise<AcpAccountUsageView> => {
-      calls.push(id)
-      if (id === 'alpha' && calls.length === 1) await late.promise
-      return {
-        status: 'ready',
-        provider: 'codex',
-        checkedAt: 1,
-        plan: id === 'alpha' ? 'Alpha trial' : 'Beta team',
-        credits: '24226.0462905000',
-        windows: [{ key: 'primary', minutes: 300, remainingPercent: 72, resetsAt: null }],
-      }
-    })
+    let extended = false
+    const nextBeta: AcpAccountUsageView[] = []
+    const previews = new Map<string, AcpAccountUsageView>()
+    let holdRefresh = false
+    let holdDetails = false
+    const plan = { checkedAt: Date.now(), plan: 'Pro', credits: null, windows: [] }
+    const read = vi
+      .spyOn(prototype, 'accountUsage')
+      .mockImplementation(async (id, active, peek): Promise<AcpAccountUsageView> => {
+        if (peek) {
+          expect(active).toBe(false)
+          return (
+            previews.get(id) ?? {
+              ...plan,
+              plan: null,
+              checkedAt: null,
+              status: 'available',
+              provider: id === 'plans' ? 'devin' : 'codex',
+            }
+          )
+        }
+        if (id === 'beta' && holdRefresh) await refresh.promise
+        if (id === 'plans' && holdDetails) await detailRefresh.promise
+        calls.push(id)
+        if (id === 'alpha' && calls.length === 1) await late.promise
+        if (id === 'beta' && calls.filter((agent) => agent === 'beta').length === 1) {
+          startedBeta.resolve()
+          await firstBeta.promise
+          previews.set('beta', {
+            ...plan,
+            provider: 'codex',
+            status: 'ready',
+            plan: 'Beta team',
+            windows: [{ key: 'primary', minutes: 300, remainingPercent: 72, resetsAt: null }],
+          })
+        }
+        if (id === 'beta' && nextBeta.length) return required(nextBeta.shift())
+        if (id === 'plans' && extended)
+          return {
+            ...plan,
+            status: 'ready',
+            provider: 'devin',
+            credits: '-0.001234',
+            windows: [
+              { key: 'primary', minutes: 1440, remainingPercent: 0, resetsAt: 1900000000000 },
+              { key: 'secondary', minutes: 10080, remainingPercent: 72, resetsAt: 1900000000000 },
+            ],
+          }
+        if (id === 'plans') return { ...plan, status: 'ready', provider: 'devin' }
+        if (id === 'usage') return { ...plan, status: 'partial', provider: 'antigravity', reason: 'quota-not-reported' }
+        return {
+          status: 'ready',
+          provider: 'codex',
+          checkedAt: Date.now(),
+          plan: id === 'alpha' ? 'Alpha trial' : 'Beta team',
+          credits: '24226.0462905000',
+          windows: [{ key: 'primary', minutes: 300, remainingPercent: 72, resetsAt: null }],
+        }
+      })
     restore = () => read.mockRestore()
-    browser = await launchBrowser({ headless: true })
+    browser = await launchBrowser({ headless: true, channel: process.env.DSH_E2E_BROWSER_CHANNEL })
     const page = await newEnglishPage(browser)
     const errors: string[] = []
     page.on('pageerror', (error) => errors.push(error.message))
@@ -87,10 +142,33 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
       provider: 'acp-beta',
       model: 'mock-model-a',
     })
+    await mainPanel.waitFor({ state: 'hidden' })
+    expect(calls).toEqual(['alpha'])
+    // Closing a cold lookup does not silently lose its verified result.
+    await trigger.click()
+    await startedBeta.promise
+    await trigger.click()
+    await mainPanel.waitFor({ state: 'hidden' })
+    firstBeta.resolve()
+    await expect.poll(() => trigger.innerText()).toContain('72%')
+    expect(calls).toEqual(['alpha', 'beta'])
+    await trigger.click()
     await mainPanel.getByText('Beta team', { exact: true }).waitFor()
+    await mainPanel.getByText('24,226.05', { exact: true }).waitFor()
+    await main.locator('[data-slot="conversation.input.left"] [data-dsh-acp-quota]').waitFor()
+    expect(await trigger.innerText()).toContain('72%')
+    expect(await trigger.getAttribute('aria-description')).toContain('5-hour')
+    previews.set('beta', {
+      ...plan,
+      provider: 'codex',
+      status: 'ready',
+      plan: 'Beta team',
+      windows: [{ key: 'primary', minutes: 300, remainingPercent: 72, resetsAt: null }],
+    })
     expect(await mainPanel.getByText('24,226.05', { exact: true }).count()).toBe(1)
     const quota = mainPanel.getByRole('progressbar', { name: '5-hour', exact: true })
     expect(await quota.getAttribute('value')).toBe('72')
+    await mainPanel.getByText(/Local CLI · As of/).waitFor()
     await page.emulateMedia({ forcedColors: 'active' })
     try {
       expect(await quota.evaluate((element) => getComputedStyle(element).appearance)).not.toBe('none')
@@ -153,24 +231,109 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
     const evidence = join(root, '.local/e2e-account-plan')
     mkdirSync(evidence, { recursive: true })
     await page.evaluate(() => globalThis.__DSH_ACP_COMPOSER_PROBE__!.shadowPermission(false))
+    holdRefresh = true
     await trigger.click()
     await mainPanel.getByText('Beta team', { exact: true }).waitFor()
+    await mainPanel.getByText('Updating… Showing the last result').waitFor()
+    expect(await quota.getAttribute('value')).toBe('72')
+    await mainPanel.screenshot({ path: join(evidence, 'composer-updating.png'), animations: 'disabled' })
+    holdRefresh = false
+    refresh.resolve()
+    await mainPanel.getByText('24,226.05', { exact: true }).waitFor()
     expect(await mainPanel.innerText()).not.toContain('Alpha trial')
-    await page.screenshot({ path: join(evidence, 'composer-plan.png') })
+    await mainPanel.screenshot({ path: join(evidence, 'composer-plan.png'), animations: 'disabled' })
+    nextBeta.push({
+      ...plan,
+      status: 'ready',
+      provider: 'codex',
+      plan: 'Enterprise',
+      windows: [
+        { key: 'primary', minutes: 300, remainingPercent: 72, resetsAt: null },
+        { key: 'secondary', minutes: 10080, remainingPercent: 45, resetsAt: null },
+        { key: 'individualLimit', scope: 'seat', minutes: null, remainingPercent: 0, resetsAt: null },
+        { key: 'primary:1', bucketName: 'Review', minutes: 15, remainingPercent: 80, resetsAt: null },
+      ],
+    })
+    await trigger.click()
+    await trigger.click()
+    await mainPanel.getByText('Enterprise', { exact: true }).waitFor()
+    expect(await mainPanel.getByRole('progressbar').count()).toBe(4)
+    expect(await mainPanel.getByRole('progressbar', { name: 'Seat limit' }).getAttribute('value')).toBe('0')
+    expect(await trigger.getAttribute('aria-description')).toContain('Seat limit')
+    expect(await trigger.innerText()).toContain('0%')
+    await mainPanel.screenshot({ path: join(evidence, 'composer-enterprise.png'), animations: 'disabled' })
     await page.setViewportSize({ width: 390, height: 844 })
+    await page.locator('[data-sidebar-collapsed="true"]').waitFor()
     await expect
       .poll(async () => {
         const box = await mainPanel.boundingBox()
         return box && box.x >= 0 && box.x + box.width <= 390
       })
       .toBe(true)
+    // The four-row panel is exactly at the flip threshold on a 390px viewport.
+    // Require a reachable panel on either side, then verify the short panel's preferred side below.
+    const panelBox = required(await mainPanel.boundingBox())
+    const anchorBox = required(await trigger.boundingBox())
+    expect(panelBox.y).toBeGreaterThanOrEqual(0)
+    expect(panelBox.y + panelBox.height).toBeLessThanOrEqual(844)
+    expect(
+      Math.min(
+        Math.abs(panelBox.y - anchorBox.y - anchorBox.height),
+        Math.abs(anchorBox.y - panelBox.y - panelBox.height),
+      ),
+    ).toBeLessThanOrEqual(7)
+    await page.screenshot({ path: join(evidence, 'composer-enterprise-390.png'), animations: 'disabled' })
+    await trigger.click()
+    await trigger.click()
+    await mainPanel.getByText('24,226.05', { exact: true }).waitFor()
     await assertButtonAnchor()
-    const readsBeforeReopen = read.mock.calls.length
+    const stale = { ...required(previews.get('beta')), status: 'partial', stale: true, reason: 'quota-failed' } as const
+    nextBeta.push(stale)
+    await trigger.click()
+    await trigger.click()
+    await mainPanel.getByText('Update failed. Showing the last result').waitFor()
+    expect(await quota.getAttribute('value')).toBe('72')
+    await page.screenshot({ path: join(evidence, 'composer-stale-390.png'), animations: 'disabled' })
+    previews.delete('beta')
+    nextBeta.push(
+      { ...plan, status: 'partial', provider: 'codex', reason: 'quota-failed' },
+      {
+        ...plan,
+        status: 'ready',
+        provider: 'codex',
+        credits: '0',
+        windows: [{ key: 'primary', minutes: 300, remainingPercent: 0, resetsAt: null }],
+      },
+    )
+    const readsBeforeReopen = calls.length
     await trigger.click()
     expect(await trigger.getAttribute('aria-expanded')).toBe('false')
     await trigger.click()
-    await vi.waitFor(() => expect(read.mock.calls.slice(readsBeforeReopen)).toEqual([['beta', true]]))
-    await mainPanel.getByRole('button', { name: 'Close plan details' }).click()
+    await vi.waitFor(() => expect(calls.slice(readsBeforeReopen)).toEqual(['beta']))
+    await mainPanel.getByText('The quota check failed. Remaining quota is unknown.').waitFor()
+    expect(await mainPanel.getByText('Pro', { exact: true }).count()).toBe(1)
+    expect(await mainPanel.getByRole('progressbar').count()).toBe(0)
+    expect(await mainPanel.locator('time').count()).toBe(1)
+    await assertButtonAnchor()
+    // During the native sidebar transition the panel may fit the viewport but still be covered.
+    await expect
+      .poll(() =>
+        mainPanel.evaluate((panel) => {
+          const { left, right, top } = panel.getBoundingClientRect()
+          return [left + 12, right - 12].every((x) => panel.contains(document.elementFromPoint(x, top + 16)))
+        }),
+      )
+      .toBe(true)
+    await page.screenshot({ path: join(evidence, 'composer-partial-390.png'), animations: 'disabled' })
+    await mainPanel.getByRole('button', { name: 'Retry', exact: true }).press('Enter')
+    await mainPanel.getByText('0% remaining', { exact: true }).waitFor()
+    expect(await mainPanel.getByText('0', { exact: true }).count()).toBe(1)
+    expect(await quota.getAttribute('value')).toBe('0')
+    expect(await mainPanel.getByRole('button', { name: 'Retry' }).count()).toBe(0)
+    expect(calls.slice(readsBeforeReopen)).toEqual(['beta', 'beta'])
+    expect(await trigger.innerText()).toContain('0%')
+    expect(await mainPanel.evaluate((element) => element.contains(document.activeElement))).toBe(true)
+    await page.keyboard.press('Escape')
     expect(await trigger.getAttribute('aria-expanded')).toBe('false')
     await trigger.press('Space')
     await expect
@@ -194,13 +357,75 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
     await trigger.click()
     await mainPanel.getByText('Beta team', { exact: true }).waitFor()
     await host.ctx.sessionController.selectModel({ sessionId: SessionId(id), provider: 'acp-buddy', model: buddyModel })
-    await mainPanel.getByRole('link', { name: 'Usage guide (China)', exact: true }).waitFor()
-    await mainPanel.getByRole('link', { name: 'Usage guide (International)', exact: true }).waitFor()
+    await mainPanel.waitFor({ state: 'hidden' })
+    await main.getByRole('button', { name: 'View usage guide', exact: true }).click()
+    await mainPanel.getByRole('link', { name: 'Plan and usage (China)', exact: true }).waitFor()
+    await mainPanel.getByRole('link', { name: 'Plan and usage (International)', exact: true }).waitFor()
     expect(await mainPanel.innerText()).not.toContain('Beta team')
+    await main.getByRole('button', { name: 'View usage guide', exact: true }).waitFor()
+    await mainPanel.getByText('CodeBuddy · Usage guide', { exact: true }).waitFor()
+    expect(await mainPanel.locator('time, progress').count()).toBe(0)
+    await mainPanel.getByRole('button', { name: 'Close usage guide' }).click()
     expect(calls).not.toContain('buddy')
+
+    const previousReads = calls.length
+    const detail = await openAcpPluginDetail(page)
+    const row = (name: string) => detail.locator(`[data-dsh-acp-account="${name}"]`)
+    const devin = row('plans')
+    const toggle = devin.getByRole('button', { name: 'View plan and quota with your local Devin sign-in', exact: true })
+    await toggle.waitFor()
+    expect(await toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(await detail.locator('[data-dsh-acp-account-details]').count()).toBe(0)
+    await row('buddy').getByRole('button', { name: 'View usage guide' }).click()
+    await row('buddy').getByRole('link', { name: 'Plan and usage (China)' }).waitFor()
+    expect(calls).toHaveLength(previousReads)
+    await toggle.press('Enter')
+    const link = devin.getByRole('link', { name: 'View Devin usage', exact: true })
+    await link.waitFor()
+    expect(await link.getAttribute('href')).toBe('https://app.devin.ai/settings/usage')
+    expect(await link.getAttribute('rel')).toContain('noreferrer')
+    await devin.getByText(/daily and weekly quotas and any on-demand balance/).waitFor()
+    expect(await devin.locator('progress').count()).toBe(0)
+    expect(await devin.locator('time').count()).toBe(1)
+    expect(calls.slice(previousReads)).toEqual(['plans'])
+    previews.set('plans', {
+      ...plan,
+      provider: 'devin',
+      status: 'ready',
+      windows: [{ key: 'primary', minutes: 1440, remainingPercent: 48, resetsAt: null }],
+    })
+    holdDetails = true
+    extended = true
+    await devin.getByRole('button', { name: 'Refresh account information' }).click()
+    await devin.getByText('Updating… Showing the last result').waitFor()
+    await devin.getByText('48% remaining').waitFor()
+    await devin
+      .locator('[data-dsh-acp-account-details]')
+      .screenshot({ path: join(evidence, 'detail-updating-390.png') })
+    holdDetails = false
+    detailRefresh.resolve()
+    await devin.getByText('On-demand balance (USD)', { exact: true }).waitFor()
+    await devin.getByText('-0.001234', { exact: true }).waitFor()
+    expect(await devin.getByRole('progressbar', { name: 'Daily' }).getAttribute('value')).toBe('0')
+    expect(await devin.getByRole('progressbar', { name: 'Weekly' }).getAttribute('value')).toBe('72')
+    expect(await devin.getByText(/Only your plan/).count()).toBe(0)
+    await link.waitFor()
+    expect(calls.slice(previousReads)).toEqual(['plans', 'plans'])
+    await devin.locator('[data-dsh-acp-account-details]').screenshot({ path: join(evidence, 'devin-details-390.png') })
+    await toggle.click()
+    expect(await devin.locator('[data-dsh-acp-account-details]').count()).toBe(0)
+    const agy = row('usage')
+    await agy.getByRole('button', { name: 'View plan and quota' }).click()
+    await agy.getByText('The CLI did not report a quota. Remaining quota is unknown.').waitFor()
+    expect(await agy.locator('progress').count()).toBe(0)
+    expect(await agy.getByRole('button', { name: 'Retry' }).count()).toBe(1)
+    expect(calls.slice(previousReads)).toEqual(['plans', 'plans', 'usage'])
     expect(errors).toEqual([])
   } finally {
+    firstBeta.resolve()
     late.resolve()
+    refresh.resolve()
+    detailRefresh.resolve()
     restore?.()
     await browser?.close()
     await host.close()

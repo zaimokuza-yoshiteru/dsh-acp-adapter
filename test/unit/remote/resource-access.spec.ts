@@ -12,6 +12,7 @@ import type {} from '@deepseek-ai/dsh-api-gateway'
 import { createTeamManagement } from '../../../src/host/teams/management.ts'
 import { createAcpSidecar } from '../../../src/persistence/sidecar.ts'
 import { projectApprovalReviewPage } from '../../../src/host/composition/review-history.ts'
+import { AccountUsageService } from '../../../src/remote/account/service.ts'
 import { AcpRemoteService, type AcpRemoteServiceDeps } from '../../../src/remote/service.ts'
 import type { AcpApprovalChildView, AcpTeamMemberView } from '../../../src/contract/remote.ts'
 import { AcpNativeForkError } from '../../../src/domain/session/native-fork-error.ts'
@@ -310,6 +311,33 @@ describe('ACP resources through the published Gateway and Peer', () => {
     await expect(h.call(h.owner, 'accountUsage', args)).resolves.toMatchObject({ status: 'unsupported' })
   })
 
+  it.each(['dshAcp/accountUsage', 'settings/mutate'] as const)(
+    'withdraws account data if the caller loses %s while awaiting a response',
+    async (revoked) => {
+      const h = await fixture()
+      const access = ['dshAcp/accountUsage', 'settings/mutate'] as const
+      h.hold([], true, [], access)
+      const started = Promise.withResolvers<void>()
+      const finish = Promise.withResolvers<void>()
+      const read = vi.spyOn(AccountUsageService.prototype, 'read').mockImplementation(async () => {
+        started.resolve()
+        await finish.promise
+        return { provider: 'codex', status: 'ready', checkedAt: 1, plan: 'Team', credits: '0', windows: [] }
+      })
+      const call = h.call(h.restricted, 'accountUsage', { agentId: 'codex', refresh: false, peek: true })
+      await started.promise
+      h.hold(
+        [],
+        true,
+        [],
+        access.filter((action) => action !== revoked),
+      )
+      finish.resolve()
+      await expect(call).rejects.toMatchObject({ code: 'dsh-acp/user-rejected' })
+      expect(read).toHaveBeenCalledExactlyOnceWith('codex', false, true)
+      read.mockRestore()
+    },
+  )
   it('requires global settings management before observing or scheduling storage maintenance', async () => {
     const view = { bytes: 4096, reclaimedBytes: 0, state: 'idle' as const }
     const storage = { status: vi.fn(() => view), schedule: vi.fn(() => ({ ...view, state: 'scheduled' as const })) }

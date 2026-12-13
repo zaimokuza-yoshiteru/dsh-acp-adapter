@@ -1,3 +1,5 @@
+import type { AccountRead } from './login.ts'
+import { readDevinQuota } from './devin.ts'
 import { tmpdir } from 'node:os'
 import type { Readable, Writable } from 'node:stream'
 import type { AcpAgentConfig } from '../../contract/agent-config.ts'
@@ -8,7 +10,7 @@ import { agyUsageFields, agyUsageFailure, codexFields, devinPlan, record, type A
 
 const MAX_OUTPUT_BYTES = 512 * 1024
 
-async function* lines(stream: Readable, maxBytes = MAX_OUTPUT_BYTES) {
+export async function* lines(stream: Readable, maxBytes = MAX_OUTPUT_BYTES) {
   stream.setEncoding('utf8')
   let bytes = 0
   let tail = ''
@@ -23,13 +25,13 @@ async function* lines(stream: Readable, maxBytes = MAX_OUTPUT_BYTES) {
   if (tail) yield tail
 }
 
-async function collect(stream: Readable, maxBytes?: number): Promise<string> {
+export async function collect(stream: Readable, maxBytes?: number): Promise<string> {
   let text = ''
   for await (const line of lines(stream, maxBytes)) text += line + '\n'
   return text
 }
 
-async function codexAccount(stdin: Writable, stdout: Readable): Promise<AccountFields> {
+async function codexAccount(stdin: Writable, stdout: Readable, request?: AccountRead): Promise<AccountFields> {
   const input = lines(stdout)
   function send(method: string, id?: number, params?: object) {
     stdin.write(JSON.stringify({ method, id, params }) + '\n')
@@ -40,7 +42,10 @@ async function codexAccount(stdin: Writable, stdout: Readable): Promise<AccountF
       if (line.done) throw new Error('Codex account query closed')
       if (!line.value.trim()) continue
       const message = record(JSON.parse(line.value))
-      if (message.id === id) return message.result
+      if (message.id !== id) continue
+      // Never use a JSON-RPC error (or its potentially sensitive message) as account data.
+      if ('error' in message || !('result' in message)) throw new Error('Codex account request failed')
+      return message.result
     }
   }
   send('initialize', 1, { clientInfo: { name: 'dsh_acp_adapter', version: '1' } })
@@ -49,8 +54,25 @@ async function codexAccount(stdin: Writable, stdout: Readable): Promise<AccountF
   send('account/read', 2, { refreshToken: false })
   const account = await reply(2)
   if (record(record(account).account).type !== 'chatgpt') return codexFields(account, null)
-  send('account/rateLimits/read', 3)
-  return codexFields(account, await reply(3))
+  try {
+    send('account/rateLimits/read', 3)
+    const fields = codexFields(account, await reply(3))
+    if (request?.checkFileStore && fields.windows.length) {
+      // Only the active CLI knows which credential store it selected. Keep the
+      // enum alone. A missing/unsupported setting disables offline previews.
+      try {
+        send('config/read', 4, { includeLayers: false })
+        const config = record(record(await reply(4)).config)
+        request.fileBacked = config.cli_auth_credentials_store === 'file'
+      } catch {
+        request.fileBacked = false
+      }
+    }
+    return fields
+  } catch {
+    // The account RPC already succeeded. Keep only that reply's sanitized plan.
+    return codexFields(account, null)
+  }
 }
 
 /** Use the configured ACP wrapper's official CLI forwarding command, including its bundled Codex. */
@@ -59,6 +81,7 @@ export async function readAccountCli(
   profile: AcpAgentConfig,
   provider: 'codex' | 'devin' | 'antigravity',
   signal: AbortSignal,
+  request?: AccountRead,
 ): Promise<AccountFields> {
   const args = {
     codex: ['cli', 'app-server'],
@@ -94,10 +117,12 @@ export async function readAccountCli(
       return agyUsageFields(JSON.parse(output))
     }
     stderr?.on('error', () => {}).resume()
-    if (provider === 'codex') return await codexAccount(stdin, stdout)
+    if (provider === 'codex') return await codexAccount(stdin, stdout, request)
     stdin.end()
     const output = await collect(stdout)
     if ((await Promise.race([done, stopped.promise]))?.exitCode !== 0) throw new Error('Devin account unavailable')
+    if (request?.explicit) return readDevinQuota(seam, profile, output, signal, request)
+    if (request) request.passive = true
     return devinPlan(output)
   } finally {
     signal.removeEventListener('abort', interrupt)

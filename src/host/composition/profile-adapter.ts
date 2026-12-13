@@ -127,9 +127,10 @@ import {
   lastConfirmedBindingModel,
   readManagedModelFeedback,
 } from './managed-model-feedback.ts'
-import { firstTurnOptionsSchema } from '../../domain/session/first-turn-options.ts'
+import { firstTurnOptionsForModel, firstTurnOptionsSchema } from '../../domain/session/first-turn-options.ts'
 import {
   confirmFirstTurnOptions,
+  discoveredSessionOptions,
   confirmSessionOptions,
   offersFirstTurnOption,
   preselectionUnavailable,
@@ -177,7 +178,7 @@ import {
 import { SessionReviewActivity, type ApprovalReviewConnection } from '../approval-review/session-activity.ts'
 import { type ReviewDestination, ApprovalReviewScope } from '../approval-review/scope.ts'
 import { approvalReviewInput, type ApprovalReviewIntents } from '../subagent/approval-intent.ts'
-import { acpSelectOption } from '../../contract/config-options.ts'
+import { acpSelectOption, normalizeAcpConfigOptionKey } from '../../contract/config-options.ts'
 import {
   acpDeclaredModelRoute,
   acpModelConfigOption,
@@ -928,18 +929,25 @@ export class AcpProfileAdapter extends LlmAdapter {
       (session.facts.hasSemanticHistory && session.facts.firstTurnOptions?.provider !== provider)
     )
       return
-    const pending = session.facts.firstTurnOptions?.provider === provider ? session.facts.firstTurnOptions : undefined
+    const model = session.firstTurnAcpModel?.(provider)
+    const pending =
+      session.facts.firstTurnOptions?.provider === provider
+        ? firstTurnOptionsForModel(session.facts.firstTurnOptions, model)
+        : undefined
     const runtime = this.runtimeForSession(sessionId)
     if (runtime && (this.runtimeBindings.get(runtime)?.committedPromptOrdinal ?? 0) > 0) return
     const probe = this.probeSnapshot(provider)?.result
-    const source = runtime ?? (probe?.kind === 'ok' ? probe : undefined)
+    const source = runtime ?? (probe?.kind === 'ok' ? discoveredSessionOptions(probe, model) : undefined)
     return withPreselection(
       {
         ...this.sessionControls.liveAgentSessionSnapshot(sessionId, source ?? {}),
         ...this.nativeCommandView(sessionId),
         ...this.approvalReviewStatus(sessionId, runtime),
         preselection: true,
-        preselectionRevision: session.facts.preselectionRevision ?? 0,
+        preselectionRevision: Math.max(
+          session.facts.preselectionRevision ?? 0,
+          (session.facts.lastModelSelectionSeq ?? -1) + 1,
+        ),
         freshness: 'stale',
         editable: !session.facts.turnOpen && !this.handoffs.has(sessionId) && !this.closing,
       },
@@ -961,17 +969,23 @@ export class AcpProfileAdapter extends LlmAdapter {
     if (!authorized() || !preview?.editable || !generation || !session?.writeFirstTurnOptions)
       throw preselectionUnavailable()
     const probe = generation.probe.probeSnapshot?.(provider)?.result
-    const source = this.runtimeForSession(sessionId) ?? (probe?.kind === 'ok' ? probe : undefined)
+    const model = session.firstTurnAcpModel?.(provider)
+    const source =
+      this.runtimeForSession(sessionId) ?? (probe?.kind === 'ok' ? discoveredSessionOptions(probe, model) : undefined)
+    const option = choice?.kind === 'config' && source?.configOptions?.find((entry) => entry.id === choice.id)
+    const scoped = model && option && normalizeAcpConfigOptionKey(option.category ?? '') === 'model_config'
     const previous = session.facts.firstTurnOptions
     const choices =
       choice === null
         ? []
         : updatedPreselection(
-            previous?.generation === generation.id && previous.provider === provider ? previous.choices : [],
-            choice,
+            previous?.generation === generation.id && previous.provider === provider
+              ? firstTurnOptionsForModel(previous, model).choices
+              : [],
+            scoped && choice.kind === 'config' ? { ...choice, forModel: model } : choice,
           )
     const parsed = firstTurnOptionsSchema.safeParse({ provider, generation: generation.id, choices })
-    if (!parsed.success || !authorized() || expectedRevision !== (session.facts.preselectionRevision ?? 0))
+    if (!parsed.success || !authorized() || expectedRevision !== preview.preselectionRevision)
       throw preselectionUnavailable()
     // A click can outlive the menu that displayed it. Keep the exact intent even if discovery has
     // just changed, so an immediate send still requires the real Agent to confirm the user's choice.
@@ -1656,7 +1670,9 @@ export class AcpProfileAdapter extends LlmAdapter {
       verifyTransferLocation()
       const sessionFacts = session?.facts
       const firstTurnDraft =
-        sessionFacts?.firstTurnOptions?.provider === options.provider ? sessionFacts.firstTurnOptions : undefined
+        sessionFacts?.firstTurnOptions?.provider === options.provider
+          ? firstTurnOptionsForModel(sessionFacts.firstTurnOptions, options.model)
+          : undefined
       const pendingFirstOptions = firstTurnDraft?.choices.length ? firstTurnDraft : undefined
       const selectionRevision = sessionFacts?.preselectionRevision
       const retries = messages.filter((message) => message.source.kind === managedModelResendSource)

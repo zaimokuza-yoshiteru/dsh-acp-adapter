@@ -17,6 +17,7 @@ import { launchAdapterWorld, root } from './scaffold.ts'
 async function controls(page: Page, language: 'en' | 'zh') {
   const copy = language === 'en' ? en : zh
   const detail = await openAcpPluginDetail(page, language)
+  await detail.getByText(copy.approvalSettings, { exact: true }).click()
   const section = detail.getByRole('region', { name: copy.aiApproval, exact: true })
   const toggle = section.getByRole('switch', { name: copy.aiApproval, exact: true })
   await toggle.waitFor()

@@ -204,6 +204,12 @@ export function acpSessionView(
           provider
       )
     },
+    firstTurnAcpModel: (provider) => {
+      const agent = ctx.get('agents', false)?.get(session.id)
+      if (agent?.session !== session) return
+      const route = agent.model.current() ?? ctx.get('agentDefaultModel', false)?.currentSelection()
+      return route?.provider === provider ? route.model : undefined
+    },
     managedModelRoute: (provider, source) => {
       const agent = ctx.get('agents', false)?.get(session.id)
       const route = source === 'committed' ? session.requestHeader()?.config : agent?.model.current()

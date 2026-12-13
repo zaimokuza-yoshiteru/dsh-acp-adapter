@@ -9,13 +9,16 @@ import { openAcpPluginDetail } from './plugin-panel.helpers.ts'
 import { launchAdapterWorld, root } from './scaffold.ts'
 
 // Electron's helper cannot emulate touch input; the Desktop checks are separate.
-it.skipIf(Boolean(process.env.DSH_E2E_ELECTRON))(
-  'keeps the native ACP catalog menu reachable through the 390px touch drawer without changing drafts',
-  async () => {
-    const host = await launchAdapterWorld()
+it.skipIf(Boolean(process.env.DSH_E2E_ELECTRON)).each(['default', 'scriptandstyle'] as const)(
+  'keeps the native ACP catalog menu reachable through the 390px touch drawer without changing drafts with %s isolation',
+  async (isolation) => {
+    const isolated = isolation === 'scriptandstyle'
+    const host = await launchAdapterWorld({
+      extraPatches: isolated ? ['- id: dsh-acp-adapter\n  __unstable_enable_client_isolation: scriptandstyle\n'] : [],
+    })
     let browser: TestBrowser | undefined
     let page: Page | undefined
-    const evidence = join(root, '.local/rc1-catalog-menu/touch')
+    const evidence = join(root, isolated ? '.local/rc1-catalog-menu/isolated' : '.local/rc1-catalog-menu/touch')
     mkdirSync(evidence, { recursive: true })
     const errors: string[] = []
     const requests: string[] = []
@@ -46,6 +49,7 @@ it.skipIf(Boolean(process.env.DSH_E2E_ELECTRON))(
       await page.locator('[data-sidebar-opener]:visible').tap()
       const detail = await openAcpPluginDetail(page)
       await expect.poll(() => detail.evaluate((element) => element.closest('[inert]') === null)).toBe(true)
+      if (isolated) await page.locator('iframe[data-realm="@zaimokuza/dsh-acp-adapter"]').waitFor({ state: 'attached' })
       const settingsBefore = host.ctx.settings.describe().find((item) => item.ns === 'dsh-acp-adapter')?.value
       const add = detail.getByRole('button', { name: 'Add Agent', exact: true })
       const menu = page.getByRole('menu')
@@ -56,7 +60,25 @@ it.skipIf(Boolean(process.env.DSH_E2E_ELECTRON))(
         await expect.poll(() => touchPage.evaluate(() => document.documentElement.style.colorScheme)).toBe(theme)
         await add.tap()
         await menu.waitFor({ state: 'visible' })
+        if (isolated) {
+          const owner = '@zaimokuza/dsh-acp-adapter'
+          expect(await add.evaluate((el) => el.closest('[data-plugin]')?.getAttribute('data-plugin'))).toBe(owner)
+          const popup = await menu.evaluate((el) => {
+            const card = el.closest('[data-menu-popup]')!
+            return {
+              owner: card.closest('[data-plugin]')?.getAttribute('data-plugin'),
+              widthRule: getComputedStyle(card).getPropertyValue('--catalog-width'),
+            }
+          })
+          expect(popup).toMatchObject({ owner, widthRule: expect.stringContaining('anchor-size') })
+        }
         await expectCatalogMenuFits(menu)
+        const search = page.getByRole('searchbox', { name: 'Search names or commands' })
+        expect(await search.evaluate((el) => el === document.activeElement)).toBe(false)
+        await page.touchscreen.tap(2, 420)
+        await menu.waitFor({ state: 'hidden' })
+        await add.tap()
+        await menu.waitFor({ state: 'visible' })
         await page.screenshot({ path: join(evidence, `catalog-390-${theme}.png`), animations: 'disabled' })
 
         // Exercise both a scrolling catalog row and the pinned manual entry.
@@ -69,18 +91,14 @@ it.skipIf(Boolean(process.env.DSH_E2E_ELECTRON))(
         await name.waitFor({ state: 'visible' })
         const draft = `Unsent catalog draft ${theme}`
         await name.fill(draft)
-        await add.tap()
-        await menu.waitFor({ state: 'visible' })
-        await expectCatalogMenuFits(menu)
-        // The native viewport margin is outside the menu and contains no action.
-        // A real touch outside dismisses without selecting or discarding the editor.
-        await page.touchscreen.tap(2, 420)
-        await menu.waitFor({ state: 'hidden' })
+        expect(await add.count()).toBe(0)
+        await detail.getByText('Sessions and collaboration', { exact: true }).tap()
         expect(await name.inputValue()).toBe(draft)
         await page.screenshot({ path: join(evidence, `draft-390-${theme}.png`), animations: 'disabled' })
         await detail.getByRole('button', { name: 'Cancel', exact: true }).tap()
       }
       expect(host.ctx.settings.describe().find((item) => item.ns === 'dsh-acp-adapter')?.value).toEqual(settingsBefore)
+      expect(await detail.getByText(/Could not reach the ACP service/).count()).toBe(0)
       expect(requests).toEqual([])
       expect(errors).toEqual([])
       passed = true

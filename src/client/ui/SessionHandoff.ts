@@ -377,15 +377,19 @@ function Draft({
       },
     },
     h('div', { className: css.header }, h('strong', null, t('handoffRecipient', { target: targetName }))),
-    h('textarea', {
-      'aria-label': t('handoffDocument'),
-      className: css.document,
-      rows: 5,
-      maxLength: 65536,
-      value: fields.document,
-      disabled: busy,
-      onChange: (e: ChangeEvent<HTMLTextAreaElement>) => edit({ document: e.target.value }),
-    }),
+    h(
+      'label',
+      { className: css.task },
+      t('handoffDocument'),
+      h('textarea', {
+        className: css.document,
+        rows: 5,
+        maxLength: 65536,
+        value: fields.document,
+        disabled: busy,
+        onChange: (e: ChangeEvent<HTMLTextAreaElement>) => edit({ document: e.target.value }),
+      }),
+    ),
     h(
       'label',
       { className: css.task },
@@ -433,7 +437,12 @@ function Draft({
             ? h(Button, { size: 'sm', disabled: busy, onClick: () => void save() }, t('handoffRetrySave'))
             : null,
       ),
-    copy?.fields === fields && h('span', { role: 'status' }, t(copy.ok ? 'handoffCopied' : 'handoffCopyFailed')),
+    copy?.fields === fields &&
+      h(
+        'p',
+        { role: 'status', className: copy.ok ? css.copyStatus : css.error },
+        t(copy.ok ? 'handoffCopied' : 'handoffCopyFailed'),
+      ),
     h(
       'div',
       { className: css.actions },
@@ -441,7 +450,7 @@ function Draft({
         h(
           Button,
           {
-            variant: 'outline',
+            variant: 'primary',
             type: 'button',
             disabled: busy || !fields.document.trim(),
             onClick: async () => {
@@ -462,7 +471,11 @@ function Draft({
         },
         t('handoffDiscard'),
       ),
-      h(Button, { variant: 'primary', type: 'submit', disabled: busy || !fields.document.trim() }, t('handoffSend')),
+      h(
+        Button,
+        { variant: manual ? 'outline' : 'primary', type: 'submit', disabled: busy || !fields.document.trim() },
+        t('handoffSend'),
+      ),
     ),
   )
 }

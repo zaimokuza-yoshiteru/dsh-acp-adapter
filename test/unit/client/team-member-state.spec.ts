@@ -103,7 +103,7 @@ it('loads the root preference before any members and rechecks its write permissi
 })
 
 it.each([
-  [false, 'Global · Lead only', '沿用全局设置 · 仅 Lead', 'teamBackgroundLeadHint'],
+  [false, 'Global · Lead only', '沿用全局设置 · 仅主会话', 'teamBackgroundLeadHint'],
   [true, 'Global · Background', '沿用全局设置 · 后台运行', 'delegationInputHint'],
   [undefined, 'Global · Depends on Teams', '沿用全局设置 · 视团队模式而定', 'delegationTeamHint'],
 ] as const)(
@@ -229,4 +229,40 @@ it('dismisses an open DSH pane when its native owner disappears and leaves close
   owner.abort()
   expect(open).toHaveBeenCalledOnce()
   expect(closed).not.toHaveBeenCalled()
+})
+
+it('distinguishes a pending policy read from unavailable settings and rechecks access on retry', async () => {
+  hooks.active = true
+  let allowed = true
+  const remote = {
+    teamInteraction: vi.fn().mockRejectedValueOnce(new Error()).mockResolvedValue({ ok: true, value: null }),
+  }
+  const render = () => {
+    hooks.index = 0
+    hooks.effects = []
+    return flatten(
+      TeamInteractionSetting({
+        sessionId: 'lead',
+        remote,
+        isCurrent: () => true,
+        useSessionAccess: () => true,
+        useProjection: () => false,
+        sessionAccessSource: () => ({ getSnapshot: () => allowed }),
+        t: (key: string) => key,
+      } as never),
+    )
+  }
+  expect(render().some((n) => n.props.role === 'status')).toBe(true)
+  hooks.effects.shift()!()
+  await vi.waitFor(() => expect(hooks.values[1]).toBe(true))
+  const retry = render().find((n) => n.type === 'button')!.props.onClick as () => void
+  allowed = false
+  retry()
+  expect(hooks.values[3]).toBe(0)
+  allowed = true
+  retry()
+  expect(hooks.values[3]).toBe(1)
+  hooks.effects.shift()!()
+  await vi.waitFor(() => expect(hooks.values[0]).toBeNull())
+  expect(render().some((n) => n.props.role === 'alert' || n.props.role === 'status')).toBe(false)
 })

@@ -10,13 +10,14 @@ import { expect, it, vi } from 'vitest'
 import { en, zh } from '../../src/client/ui/locales.ts'
 import type { AcpRemoteService } from '../../src/remote/service.ts'
 import { launchBrowser, newEnglishPage, type TestBrowser } from './browser.ts'
-import { openAcpPluginDetail } from './plugin-panel.helpers.ts'
+import { manageAgent, openAcpPluginDetail } from './plugin-panel.helpers.ts'
 import { required } from './required.ts'
 import { launchAdapterWorld, root } from './scaffold.ts'
 
 async function approvalSettings(page: Page, language: 'en' | 'zh') {
   const copy = language === 'en' ? en : zh
   const detail = await openAcpPluginDetail(page, language)
+  await detail.getByText(copy.approvalSettings, { exact: true }).click()
   const region = detail.getByRole('region', { name: copy.aiApproval, exact: true })
   const toggle = region.getByRole('switch', { name: copy.aiApproval, exact: true })
   await toggle.waitFor()
@@ -149,7 +150,7 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_REVIEW_SETTINGS !== '1')(
       const ask = english.region.getByRole('switch', { name: en.reviewAskHighRisk, exact: true })
       expect(await ask.getAttribute('aria-checked')).toBe('false')
       await english.region.getByText(en.reviewDenyOnDecline, { exact: true }).waitFor()
-      await page.locator('[data-dsh-acp-agent="local"]').getByRole('button', { name: 'Edit', exact: true }).click()
+      await manageAgent(page.locator('[data-dsh-acp-agent="local"]'), 'Edit')
       await page.getByRole('button', { name: /^Environment variables/ }).click()
       const environment = page.getByLabel('Environment', { exact: true })
       await environment.fill((await environment.inputValue()) + '\nLANG=zh_CN.UTF-8')

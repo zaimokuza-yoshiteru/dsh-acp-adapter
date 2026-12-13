@@ -16,6 +16,7 @@ export function AgentForm(props: {
   t: AcpTranslate
   initial: AgentDraft
   editingId: string | undefined
+  showCommand?: boolean
   agents: Record<string, AcpAgentConfig>
   readOnly: boolean
   panel: AcpSectionWire
@@ -29,6 +30,9 @@ export function AgentForm(props: {
   const [draft, setDraft] = useState<AgentDraft>(() => props.initial)
   const [busy, setBusy] = useState(false)
   const form = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    form.current?.focus()
+  }, [])
   const [invalidSubmissions, setInvalidSubmissions] = useState(0)
   useEffect(() => {
     if (invalidSubmissions > 0) form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
@@ -42,7 +46,7 @@ export function AgentForm(props: {
   // immediately because command and route identity are required there.
   // A template without a prefilled command needs that field at once.
   const [advancedOpen, setAdvancedOpen] = useState(
-    () => props.initial.runtime === undefined || props.initial.command.trim() === '',
+    () => props.showCommand === true || props.initial.runtime === undefined || props.initial.command.trim() === '',
   )
   const [optionsOpen, setOptionsOpen] = useState(false)
   const executionPreferences = useRef<HTMLDetailsElement>(null)
@@ -108,7 +112,14 @@ export function AgentForm(props: {
 
   return h(
     'div',
-    { ref: form, className: css.editor },
+    {
+      ref: form,
+      'data-dsh-acp-editor': '',
+      className: css.editor,
+      tabIndex: -1,
+      role: 'group',
+      'aria-label': t(props.editingId === undefined ? 'editorTitleAdd' : 'editorTitleEdit'),
+    },
     h(
       'div',
       { className: css.editorHeader },
@@ -214,7 +225,12 @@ export function AgentForm(props: {
     h(
       'details',
       { ref: executionPreferences, className: css.preferenceDetails },
-      h('summary', null, t('profileExecutionPreferences')),
+      h(
+        'summary',
+        null,
+        h(IconChevronDownOutlineMedium, { size: 14, className: css.chevron }),
+        t('profileExecutionPreferences'),
+      ),
       h(
         'div',
         { className: css.advancedFields },
@@ -266,7 +282,12 @@ export function AgentForm(props: {
       ? h(
           'details',
           { ref: projectPermissions, className: css.preferenceDetails },
-          h('summary', null, t('openCodeProjectPermissions')),
+          h(
+            'summary',
+            null,
+            h(IconChevronDownOutlineMedium, { size: 14, className: css.chevron }),
+            t('openCodeProjectPermissions'),
+          ),
           h(
             'div',
             { className: css.advancedFields },

@@ -9,7 +9,7 @@ import { it, expect, vi } from 'vitest'
 import { connectFreshWorkspace, writeComposerDraft } from '#host-support'
 import { launchAdapterWorld, root } from './scaffold.ts'
 import { expectCatalogMenuFits } from './catalog-menu.helpers.ts'
-import { backToPluginList, openAcpPluginDetail, openNativeSettings } from './plugin-panel.helpers.ts'
+import { backToPluginList, manageAgent, openAcpPluginDetail, openNativeSettings } from './plugin-panel.helpers.ts'
 
 it('focuses the invalid executable and explains where to put arguments in both narrow-screen locales', async () => {
   const host = await launchAdapterWorld()
@@ -106,6 +106,19 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     await menu.getByText(/^Catalog entries · Unverified ·/).waitFor()
     expect(await detail.getByRole('textbox').count()).toBe(0)
     expect(await menu.getByRole('textbox').count()).toBe(0)
+    const search = page.getByRole('searchbox', { name: 'Search names or commands' })
+    await expect.poll(() => search.evaluate((el) => el === document.activeElement)).toBe(true)
+    await expectCatalogMenuFits(menu)
+    await search.fill('  AgY  ')
+    await expect
+      .poll(() => menu.getByRole('menuitem').allTextContents())
+      .toEqual(['Google Antigravity', 'Add manually'])
+    await expectCatalogMenuFits(menu)
+    await search.fill('no-such-cli')
+    await page.getByText('No matches. You can add an Agent manually.').waitFor()
+    await expectCatalogMenuFits(menu)
+    await page.getByRole('button', { name: 'Clear search', exact: true }).click()
+    await menu.getByText(verifiedHeading, { exact: true }).waitFor()
     const items = await menu.getByRole('menuitem').allTextContents()
     expect(items.slice(0, testedNames.length).map((text) => text.split(' · ')[0])).toEqual(testedNames)
     const menuText = await menu.innerText()
@@ -120,11 +133,16 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     // A clipped CSS anchor hides the native portal even if its footer still holds focus.
     await menu.getByRole('menuitem').last().focus()
     const trigger = required(await addButton.boundingBox(), 'open catalog trigger')
+    await page.screenshot({
+      path: join(evidence, 'catalog-verified.png'),
+      clip: { x: trigger.x - 8, y: trigger.y - 8, width: trigger.width + 16, height: Math.min(478, 1000 - trigger.y) },
+      animations: 'disabled',
+    })
     await page.setViewportSize({ width: 1680, height: Math.floor(trigger.y) - 1 })
     await menu.waitFor({ state: 'detached' })
     expect(await addButton.getAttribute('aria-expanded')).toBe('false')
     expect(await addButton.evaluate((node) => node === document.activeElement)).toBe(true)
-    expect(await detail.getByRole('switch', { name: 'AI approval', exact: true }).isDisabled()).toBe(true)
+    expect(await detail.getByText('AI approval off', { exact: true }).count()).toBe(1)
     await page.keyboard.press('Shift+Tab')
     expect(await addButton.evaluate((node) => node === document.activeElement)).toBe(false)
     expect(
@@ -198,7 +216,12 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
       await detail.getByRole('button', { name: 'Add Agent', exact: true }).click()
       await page.getByRole('menuitem', { name }).click()
     }
-    await select(/^Claude Agent ·/)
+    await addButton.click()
+    expect(await search.inputValue()).toBe('')
+    await search.fill('claude-agent-acp')
+    await search.press('Enter')
+    await detail.getByLabel('Display name', { exact: true }).waitFor()
+    expect(await addButton.count()).toBe(0)
     await detail.getByRole('button', { name: 'Connection settings', exact: true }).click()
     expect(await detail.getByLabel('Executable', { exact: true }).inputValue()).toBe('claude-agent-acp')
     const guide = detail.getByRole('link', { name: 'View installation guide', exact: true })
@@ -283,7 +306,10 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
       .fill(`HOME=${host.workspaceCwd}\nFAST_AGENT_MODEL=my-choice\nMOCK_SCENARIO=regression`)
     await detail.getByRole('button', { name: 'Save', exact: true }).click()
     await page.getByRole('alert').filter({ hasText: 'Saved' }).waitFor()
-    await detail.locator('[data-dsh-acp-agent="my-fast"]').getByText('Check passed', { exact: true }).waitFor()
+    await detail
+      .locator('[data-dsh-acp-agent="my-fast"]')
+      .getByText('Connection check passed', { exact: true })
+      .waitFor()
     expect(checkedAgents()).toEqual(['my-fast'])
     const saved = (
       host.ctx.settings.describe().find((row) => row.ns === 'dsh-acp-adapter')?.value as {
@@ -293,7 +319,7 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     expect(saved.runtime).toBeUndefined()
     expect(saved.catalogId).toBe('fast-agent')
     expect(saved.env.FAST_AGENT_MODEL).toBe('my-choice')
-    await detail.getByRole('button', { name: 'Edit', exact: true }).click()
+    await manageAgent(detail, 'Edit')
     expect(await detail.getByLabel('Environment', { exact: true }).count()).toBe(0)
     await detail.getByRole('button', { name: /^Environment variables(?: \(\d+\))?$/ }).click()
     expect(await detail.getByLabel('Environment', { exact: true }).inputValue()).toContain('FAST_AGENT_MODEL=my-choice')
@@ -340,6 +366,9 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     await detail.getByRole('button', { name: '保存', exact: true }).click()
     const launchError = detail.getByRole('alert').filter({ hasText: cacheKey })
     await launchError.waitFor()
+    await detail.getByRole('button', { name: '修改命令', exact: true }).click()
+    expect(await detail.getByLabel('可执行命令', { exact: true }).inputValue()).toBe(longCommand)
+    await detail.getByRole('button', { name: '取消', exact: true }).click()
     expect(await launchError.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
     await page.setViewportSize({ width: 1680, height: 1000 })
     await detail.getByRole('button', { name: '添加 Agent', exact: true }).click()
@@ -373,17 +402,17 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     expect(checkedAgents()).toEqual(['my-fast', 'antigravity-acp', 'manual-agent'])
     writeFileSync(authFile, 'authenticated')
     await manual.getByRole('button', { name: '重新检查', exact: true }).click()
-    await manual.getByText('检查通过', { exact: true }).waitFor()
+    await manual.getByText('连接检查通过', { exact: true }).waitFor()
     expect(checkedAgents()).toEqual(['my-fast', 'antigravity-acp', 'manual-agent', 'manual-agent'])
     const signedOut = join(host.workspaceCwd, 'replacement-login-state')
     writeFileSync(signedOut, 'signed-out')
-    await manual.getByRole('button', { name: '编辑', exact: true }).click()
+    await manageAgent(manual, '编辑')
     await detail.getByRole('button', { name: /^环境变量(?:（\d+）)?$/ }).click()
     const env = detail.getByLabel('环境变量', { exact: true })
     await env.fill((await env.inputValue()).replace(authFile, signedOut))
     await detail.getByRole('button', { name: '保存', exact: true }).click()
     await manual.getByText('上次检查未通过', { exact: true }).waitFor()
-    expect(await manual.getByText('检查通过', { exact: true }).count()).toBe(0)
+    expect(await manual.getByText('连接检查通过', { exact: true }).count()).toBe(0)
     expect(checkedAgents()).toEqual(['my-fast', 'antigravity-acp', 'manual-agent', 'manual-agent', 'manual-agent'])
     await backToPluginList(detail, 'zh')
     const currentSettings = await openNativeSettings(page, 'zh')
@@ -417,8 +446,10 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
         .count(),
     ).toBe(0)
     const profile = page.locator('[data-dsh-acp-agent="my-fast"]')
-    await profile.getByRole('button', { name: 'Delete', exact: true }).click()
-    await profile.getByText(/^Delete Agent ".+"\? It will no longer be available in the model menu\.$/).waitFor()
+    await manageAgent(profile, 'Delete')
+    await profile
+      .getByText(/^Delete Agent ".+"\? It will be removed from the model menu\. Chat history is kept\.$/)
+      .waitFor()
     expect(
       await profile
         .getByRole('button', { name: 'Cancel', exact: true })
@@ -427,10 +458,11 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     await page.keyboard.press('Escape')
     expect(
       await profile
-        .getByRole('button', { name: 'Delete', exact: true })
+        .getByRole('button', { name: /^Manage / })
         .evaluate((button) => button === button.ownerDocument.activeElement),
     ).toBe(true)
     await page.keyboard.press('Enter')
+    await page.getByRole('menuitem', { name: 'Delete', exact: true }).press('Enter')
     await profile.getByRole('button', { name: 'Confirm deletion', exact: true }).click()
     await page.getByRole('alert').filter({ hasText: 'Deleted' }).waitFor()
     await backToPluginList(detail)

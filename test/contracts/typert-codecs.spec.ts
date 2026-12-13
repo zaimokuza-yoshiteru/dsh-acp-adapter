@@ -73,13 +73,25 @@ describe('generated RPC codecs from the published factory generator', () => {
     })
 
     it(`${face}: transports explicit account credit access alongside decimal balances`, () => {
-      const codec = descriptors.find((d) => d.method === 'accountUsage')!.result.create()
+      const account = descriptors.find((d) => d.method === 'accountUsage')!
+      const codec = account.result.create()
+      const peek = account.parameters[2]!.codec.create()
+      expect(peek.parse(true)).toBe(true)
+      expect(() => peek.parse('true')).toThrow()
       const base = { status: 'ready', provider: 'codex', checkedAt: 1, plan: 'Business', windows: [] }
       for (const credits of ['0', '1.25', { kind: 'unlimited' }, { kind: 'available' }, null]) {
         const view = { ...base, credits }
         expect(codec.parse(view)).toEqual(view)
       }
       expect(() => codec.parse({ ...base, credits: { kind: 'unknown' } })).toThrow()
+      for (const reason of ['quota-failed', 'quota-not-reported']) {
+        const partial = { ...base, status: 'partial', credits: null, reason }
+        expect(codec.parse(partial)).toEqual(partial)
+      }
+      const stale = { ...base, status: 'partial', reason: 'quota-failed', credits: '0', stale: true }
+      expect(codec.parse(stale)).toEqual(stale)
+      expect(() => codec.parse({ ...stale, stale: 'true' })).toThrow()
+      expect(() => codec.parse({ ...base, credits: null, reason: 'raw CLI diagnostic' })).toThrow()
     })
 
     it(`${face}: carries the current command directory and its connection identity through both session reads`, () => {

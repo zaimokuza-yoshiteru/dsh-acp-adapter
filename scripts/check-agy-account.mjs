@@ -94,7 +94,8 @@ function checkQuota(native, view) {
     assert.ok(item, 'DSH did not return a native quota window')
     if (typeof bucket.remaining_fraction === 'number') {
       assert.ok(
-        item.remainingPercent === Math.round(bucket.remaining_fraction * 10000) / 100,
+        item.remainingPercent ===
+          (Math.round(bucket.remaining_fraction * 10000) / 100 || bucket.remaining_fraction * 100),
         'Quota percentages differ',
       )
     } else {
@@ -267,7 +268,9 @@ try {
   if (!live) {
     const evidence = join(local, 'windows-account-e2e')
     await mkdir(evidence, { recursive: true })
-    await row.screenshot({ path: join(evidence, 'fixture-quota.png'), animations: 'disabled' })
+    await row
+      .locator('[data-dsh-acp-account-details]')
+      .screenshot({ path: join(evidence, 'fixture-quota.png'), animations: 'disabled' })
     assert.equal((await readFile(marker, 'utf8')).trim(), 'usage', 'Only the selected profile should run usage')
     await (
       await open('region')
@@ -286,7 +289,9 @@ try {
       'Unexpected signed-out account state',
     )
     if (signedOutCli) {
-      await signedOutRow.screenshot({ path: join(evidence, 'official-signedout.png'), animations: 'disabled' })
+      await signedOutRow
+        .locator('[data-dsh-acp-account-details]')
+        .screenshot({ path: join(evidence, 'official-signedout.png'), animations: 'disabled' })
       console.log('Signed-out CLI: packed DSH returned signin-required and the browser displayed the sign-in notice')
     }
     await (

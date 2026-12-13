@@ -10,6 +10,8 @@ import { launchAdapterWorld, root } from './scaffold.ts'
 import { ACP_PACKAGE, returnToConversation } from './plugin-panel.helpers.ts'
 import { acpPermissionAudit } from './acp-permission-audit.ts'
 import { required } from './required.ts'
+import { closeAudit, openAudit, sessionActions } from './audit-entry.ts'
+import { en } from '../../src/client/ui/locales.ts'
 
 /** Assert the native discovery action opens the existing bundle entry, not a second ACP settings surface. */
 async function openAcpFromNativeMore(page: Page): Promise<void> {
@@ -27,7 +29,7 @@ async function openAcpFromNativeMore(page: Page): Promise<void> {
   expect(await detail.locator('[data-dsh-acp-panel]').count()).toBe(1)
 }
 
-it('keeps ACP drafts and diagnostics scoped through alpha.2 native navigation without extra ACP work', async () => {
+it('keeps ACP drafts and diagnostics scoped through native navigation without extra ACP work', async () => {
   const host = await launchAdapterWorld()
   let browser: TestBrowser | undefined
   const createdSessions: string[] = []
@@ -114,7 +116,8 @@ it('keeps ACP drafts and diagnostics scoped through alpha.2 native navigation wi
     expect(await settled).toBe(sessionId)
     await page.getByText('E2E_DONE mock-model-a', { exact: true }).waitFor()
     await page.getByRole('tab', { name: 'Trajectory', exact: true }).waitFor()
-    await page.getByRole('tab', { name: 'ACP Diagnostics', exact: true }).waitFor()
+    const diagnosticsTab = page.getByRole('tab', { name: /^(?:ACP Diagnostics|Troubleshooting and feedback)$/ })
+    expect(await diagnosticsTab.count()).toBe(0)
     expect(promptCount()).toBe(1)
 
     await page.getByRole('button', { name: 'More conversation views', exact: true }).click()
@@ -128,29 +131,45 @@ it('keeps ACP drafts and diagnostics scoped through alpha.2 native navigation wi
     await returnToConversation(page, sessionId)
     await page.getByRole('button', { name: 'Collapse right sidebar', exact: true }).click()
 
-    // The native width budget folds later Views. The adapter's Session-visible
-    // View must remain selectable through More, without its own menu.
+    // The native View overflow remains independent from Session actions at 390px.
     await page.setViewportSize({ width: 390, height: 844 })
     const moreViews = page.getByRole('button', { name: 'More conversation views', exact: true })
     await moreViews.click()
-    await page.getByRole('menuitem', { name: 'ACP Diagnostics', exact: true }).click()
-    const diagnostics = page.getByRole('region', { name: 'ACP Diagnostics', exact: true })
-    await diagnostics.waitFor({ state: 'visible' })
-    // RC.4 keeps the launcher label fixed even while its active View is folded.
-    await expect.poll(() => moreViews.getAttribute('aria-label')).toBe('More conversation views')
+    await page.getByRole('menuitem', { name: 'Browse other plugins', exact: true }).waitFor()
+    const action = page.getByRole('menuitem', { name: en.auditOpen, exact: true })
+    expect(await action.count()).toBe(0)
+    await page.keyboard.press('Escape')
+    await page.getByRole('menu').waitFor({ state: 'hidden' })
+
+    const trigger = sessionActions(page)
+    await trigger.focus()
+    await page.keyboard.press('Enter')
+    await action.waitFor()
+    expect(await action.count()).toBe(1)
+    await capture('native-acp-support-menu-narrow.png')
+    await action.press('Enter')
+    const diagnostics = page.getByRole('region', { name: en.auditTitle, exact: true })
+    await diagnostics.waitFor()
+    const dialog = page.getByRole('dialog', { name: en.auditTitle, exact: true })
+    await expect.poll(() => dialog.evaluate((node) => node.contains(document.activeElement))).toBe(true)
+    const search = diagnostics.getByRole('searchbox', { name: en.auditSearch, exact: true })
+    await search.fill('preserved-on-resize')
+    await capture('native-acp-diagnostics-narrow.png')
     await page.setViewportSize({ width: 1680, height: 1000 })
-    const diagnosticsTab = page.getByRole('tab', { name: 'ACP Diagnostics', exact: true })
-    await diagnosticsTab.waitFor({ state: 'visible' })
-    await expect.poll(() => diagnosticsTab.getAttribute('aria-selected')).toBe('true')
+    await expect.poll(() => search.inputValue()).toBe('preserved-on-resize')
+    expect(await search.evaluate((node) => node === document.activeElement)).toBe(true)
+    expect(await diagnosticsTab.count()).toBe(0)
     await capture('native-acp-diagnostics-wide.png')
-    await page.getByRole('tab', { name: 'Chat', exact: true }).click()
+    await closeAudit(page)
+    await expect.poll(() => trigger.evaluate((node) => node === document.activeElement)).toBe(true)
+    expect(await page.getByRole('tab', { name: 'Chat', exact: true }).getAttribute('aria-selected')).toBe('true')
     await page.getByText('E2E_DONE mock-model-a', { exact: true }).waitFor()
     await expect.poll(() => [...createdSessions]).toEqual(createdBeforeNavigation)
     expect(promptCount()).toBe(1)
     expect(acpPermissionAudit(host, 'asked')).toHaveLength(0)
     expect(await page.locator('[data-question-key]:visible').count()).toBe(0)
 
-    // Keep Diagnostics selected while switching to genuine native history.
+    // A programmatic selection can change while the modal owns keyboard and pointer input.
     // This independent local adapter performs one deterministic native turn.
     const nativeRoute = 'native-navigation-fixture'
     const nativeModel = 'native-navigation-model'
@@ -172,10 +191,10 @@ it('keeps ACP drafts and diagnostics scoped through alpha.2 native navigation wi
       }
     }
     host.ctx.effect(() => host.ctx.llm.registerAdapter([nativeRoute], new NativeFixture()))
-    await diagnosticsTab.click()
-    await diagnostics.waitFor({ state: 'visible' })
     await host.ctx.agentDefaultModel.saveSelection({ provider: nativeRoute, model: nativeModel })
-    await page.getByRole('button', { name: 'New session', exact: true }).last().click()
+    await openAudit(page)
+    await page.getByRole('button', { name: 'New session', exact: true }).last().dispatchEvent('click')
+    await dialog.waitFor({ state: 'detached' })
     await page.getByText('Into the Unknown', { exact: true }).waitFor()
     await expect.poll(() => conversation.getAttribute('data-conversation-session')).not.toBe(sessionId)
     const nativeSessionId = required(await conversation.getAttribute('data-conversation-session'))
@@ -193,15 +212,20 @@ it('keeps ACP drafts and diagnostics scoped through alpha.2 native navigation wi
     await conversation.getByText(nativeReply, { exact: true }).waitFor()
     await expect.poll(() => diagnosticsTab.count()).toBe(0)
     await diagnostics.waitFor({ state: 'hidden' })
+    await trigger.click()
+    await page.getByRole('menu').waitFor()
+    expect(await action.count()).toBe(0)
     await capture('native-session-hides-acp-diagnostics.png')
+    await page.keyboard.press('Escape')
     expect(nativeCalls).toEqual([{ provider: nativeRoute, model: nativeModel }])
     expect(promptCount()).toBe(1)
 
     await returnToConversation(page, sessionId)
-    await diagnosticsTab.waitFor({ state: 'visible' })
-    await expect.poll(() => diagnosticsTab.getAttribute('aria-selected')).toBe('true')
-    await diagnostics.waitFor({ state: 'visible' })
-    await capture('native-return-restores-acp-diagnostics.png')
+    expect(await diagnostics.count()).toBe(0)
+    await openAudit(page)
+    expect(await search.inputValue()).toBe('')
+    await capture('native-return-reopens-acp-diagnostics.png')
+    await closeAudit(page)
     expect(nativeCalls).toEqual([{ provider: nativeRoute, model: nativeModel }])
     expect(promptCount()).toBe(1)
     expect(errors).toEqual([])

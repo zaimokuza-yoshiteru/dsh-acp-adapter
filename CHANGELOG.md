@@ -4,6 +4,22 @@
 
 This log also covers release candidates. Check [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) for published installation commands, dates and package checksums.
 
+## 0.3.0-rc.1.2
+
+### 中文
+
+- 适用于 DSH `0.3.0-rc.1`。输入框左下角显示 Agent 已确认的模式和选项，例如 **Smart · Fast**。速度选项跟随当前模型，切换或恢复会话时重新核对。
+- 在输入框查看适用的短时段剩余额度，点击可查看套餐、其他时段和个人席位。在插件详情中也能按需查询。对于可核实的同一 Devin 或 Codex 登录，刷新期间可预览有效的上次结果。未返回的额度保持未知。
+- 添加 Agent 时可搜索名称或命令，列表与按钮同宽。优化维护、兼容、审批和团队设置的窄屏与键盘操作，修复隔离模式下的菜单排版和连接误报。
+- 通过会话标题栏的 **排障与反馈** 查看近期记录、加载更早记录或导出脱敏摘要。需要恢复时可从提示直达排障页面。交接、排队与重试提示更明确。
+
+### English
+
+- Targets DSH `0.3.0-rc.1`. The composer shows confirmed Agent settings such as **Smart · Fast**. Speed follows the selected model and is checked again when you switch models or resume a session.
+- See the shortest applicable quota window in the composer. Open it or the Agent’s details to check plans, other windows and seat limits. During refresh, supported Devin and Codex logins can show a valid previous result for the same verified account. Missing usage stays unknown.
+- Search by name or command when adding an Agent. The list matches the button width. Maintenance, compatibility, approval and team controls work better on narrow screens and with a keyboard. Isolated views now preserve menu layouts and avoid false connection warnings.
+- Open diagnostics from the conversation header or recovery notice to review recent activity, load older records and export a redacted summary. Handoff, queue and retry messages clarify what happens next.
+
 ## 0.3.0-rc.1.1
 
 ### 中文

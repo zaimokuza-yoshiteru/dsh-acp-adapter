@@ -201,7 +201,7 @@ it('renders the native delegation pane without duplicate member cards at narrow 
             selected: select.selectedOptions[0]?.text,
           }
         })
-        expect(layout.selected).toBe(locale === 'en' ? 'Global · Lead and members' : '沿用全局设置 · Lead 和成员')
+        expect(layout.selected).toBe(locale === 'en' ? 'Global · Lead and members' : '沿用全局设置 · 主会话和成员')
         expect(layout.width).toBeGreaterThanOrEqual(layout.longest + 12)
 
         const bounds = required(await page.locator('[data-model-menu]').boundingBox())

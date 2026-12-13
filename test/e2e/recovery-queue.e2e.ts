@@ -15,6 +15,8 @@ import { connectFreshWorkspace, writeComposerDraft } from '#host-support'
 import { launchAdapterWorld, root } from './scaffold.ts'
 import { handoffWorkspaces } from '../../src/host/handoff/destination.ts'
 import { required } from './required.ts'
+import { openAudit, closeAudit } from './audit-entry.ts'
+import { en } from '../../src/client/ui/locales.ts'
 import { createAcpSidecar } from '../../src/persistence/sidecar.ts'
 import type { AcpRemoteService } from '../../src/remote/service.js'
 
@@ -124,6 +126,15 @@ it('keeps native queued input operable across ACP crash recovery and closes pend
     await waitForEndCount(sessionId, 1)
     await expectAutomaticRecovery(page)
     await capture('queue-recovery')
+    const shortcut = page.getByRole('status').getByRole('button', { name: en.auditShortcut, exact: true })
+    await shortcut.click()
+    const support = page.getByRole('dialog', { name: en.auditTitle, exact: true })
+    await support.getByText(en.recoveryContinueOnSend, { exact: true }).waitFor()
+    await capture('queue-recovery-troubleshooting')
+    await closeAudit(page)
+    await expect.poll(() => shortcut.evaluate((node) => node === document.activeElement)).toBe(true)
+    expect((await remote.recoverySnapshot(sessionId)).kind).toBe('outcome-unknown')
+    expect(promptCount()).toBe(1)
     await expect.poll(() => queued.count()).toBe(1)
     await expect
       .poll(() => queued.getByRole('button', { name: 'Remove queued message', exact: true }).isEnabled())
@@ -248,9 +259,10 @@ it('keeps native queued input operable across ACP crash recovery and closes pend
     const approval = page.locator('[data-question-key], [data-approval-key]')
     await approval.waitFor({ state: 'visible' })
     expect((await remote.recoverySnapshot(sessionId, true)).waitStage).toBe('permission')
-    await page.getByText('ACP Diagnostics', { exact: true }).click()
-    await page.getByText('At last refresh, a request was waiting for a human answer.', { exact: true }).waitFor()
-    await page.getByRole('tab', { name: 'Chat', exact: true }).click()
+    const audit = await openAudit(page)
+    await audit.getByText(en['auditWait.human'], { exact: true }).waitFor()
+    await closeAudit(page)
+    await approval.waitFor({ state: 'visible' })
     await capture('permission-pending')
     release('release-permission-crash')
     await permissionStarted

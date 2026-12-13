@@ -1,4 +1,5 @@
 .section {
+  container: acp-panel / inline-size;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -21,8 +22,36 @@
   flex-direction: column;
   gap: 10px;
   min-width: 0;
+  padding-block: 4px 16px;
+}
+.maintenanceItem {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.maintenanceItem + .maintenanceItem {
+  margin-top: 6px;
   padding-top: 16px;
-  border-top: 0.5px solid var(--dsw-alias-border-l2);
+  border-block-start: 0.5px solid var(--dsw-alias-border-l1);
+}
+.maintenanceItem > .hint {
+  max-inline-size: 78ch;
+  color: var(--dsw-alias-label-secondary);
+}
+.maintenanceStatus {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  min-width: 0;
+  min-height: 30px;
+  font: var(--dsw-font-xs-13);
+}
+.maintenanceStatus > button {
+  margin-inline-start: auto;
+  min-height: 30px;
 }
 .preferencesTitle {
   margin: 0;
@@ -81,6 +110,16 @@
 .addMenu {
   flex: 1 1 0;
   min-width: min(180px, 100%);
+}
+/* The native search rule sets a 216px minimum after its anchor-width rule.
+   Size the actual portaled card, keeping DSH placement and viewport margins. */
+/* With DSH style isolation the card itself is the scope root. */
+:scope.catalogMenu[data-match-anchor-width][data-anchor-side],
+.catalogMenu[data-match-anchor-width][data-anchor-side] {
+  --catalog-width: min(anchor-size(width), calc(100vw - 24px));
+  width: var(--catalog-width);
+  min-width: var(--catalog-width);
+  max-width: var(--catalog-width);
 }
 .catalogEntry {
   display: flex;
@@ -185,21 +224,20 @@
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
 }
 .rowCard {
-  border: 0.5px solid var(--dsw-alias-border-l2);
-  border-radius: var(--dsw-radius-md);
-  padding: 12px 14px;
+  min-width: 0;
+  padding-block: 10px;
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
 .rowHead {
+  min-width: 0;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px;
 }
 .accountRow {
   max-width: 38rem;
@@ -271,6 +309,7 @@
   }
 }
 .rowIdentity {
+  margin-inline-end: auto;
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
@@ -289,7 +328,6 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 4px;
-  margin-left: auto;
 }
 .maskedEnvRows {
   list-style: none;
@@ -301,6 +339,7 @@
 }
 .maskedEnvRow {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   font-size: 12px;
@@ -338,8 +377,23 @@
   font-size: 13px;
 }
 .preferenceDetails summary {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  font-size: 12px;
+  line-height: 18px;
+  list-style: none;
   color: var(--dsw-alias-label-secondary);
   cursor: pointer;
+}
+.preferenceDetails summary::-webkit-details-marker {
+  display: none;
+}
+.preferenceDetails[open] > summary .chevron {
+  transform: rotate(180deg);
+}
+.preferenceDetails[open] > .advancedFields {
+  margin-top: 8px;
 }
 .preferenceDetails .preferenceRow {
   margin-block: 10px 6px;
@@ -375,6 +429,7 @@
   cursor: pointer;
 }
 @media (hover: hover) {
+  .preferenceDetails summary:hover,
   .advancedToggle:hover {
     color: var(--dsw-alias-label-primary);
   }
@@ -430,6 +485,12 @@
   border-color: var(--dsw-alias-state-error-primary);
 }
 @media (pointer: coarse) {
+  .maintenanceStatus > button,
+  .rowActions > button,
+  .preferenceDetails summary,
+  .advancedToggle {
+    min-height: 36px;
+  }
   .input input,
   .textarea,
   .preferenceRow > select {
@@ -438,6 +499,7 @@
 }
 .editorActions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
 }
@@ -459,6 +521,7 @@
   border-radius: var(--dsw-radius-sm);
 }
 .deleteText {
+  overflow-wrap: anywhere;
   flex: 1 1 100%;
   margin: 0;
   font-size: 12px;
@@ -466,10 +529,94 @@
   color: var(--dsw-alias-state-error-primary);
 }
 
+.settings {
+  border-block-end: 0.5px solid var(--dsw-alias-border-l2);
+}
+.settingGroup {
+  border-block-start: 0.5px solid var(--dsw-alias-border-l2);
+}
+.settingGroup > summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding-block: 4px;
+  gap: 8px;
+  list-style: none;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+.settingGroup > summary:focus-visible,
+.preferenceDetails summary:focus-visible,
+.guideLink:focus-visible {
+  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+  border-radius: var(--dsw-radius-sm);
+}
+.settingGroup > summary::-webkit-details-marker {
+  display: none;
+}
+.settingGroup > summary > svg {
+  flex: none;
+  color: var(--dsw-alias-label-secondary);
+}
+.settingGroup[open] > summary > svg {
+  transform: rotate(180deg);
+}
+.settingValue {
+  margin-inline-start: auto;
+  text-align: end;
+  max-width: 55%;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--dsw-alias-label-secondary);
+}
+@media (hover: hover) {
+  .settingGroup > summary:hover .settingValue {
+    color: var(--dsw-alias-label-primary);
+  }
+}
+.diagnostic {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.diagnostic code {
+  font-size: 12px;
+  user-select: all;
+}
+.deleteImpact {
+  flex-basis: 100%;
+  margin: 0;
+  font: var(--dsw-font-xs-13);
+  overflow-wrap: anywhere;
+}
+.rowCard + .rowCard {
+  border-block-start: 0.5px solid var(--dsw-alias-border-l2);
+}
+@container acp-panel (max-width:460px) {
+  .rowIdentity {
+    flex-basis: 100%;
+  }
+  .rowActions {
+    margin-inline-start: auto;
+  }
+  .settingGroup > summary {
+    font-size: 13px;
+  }
+  .settingValue {
+    font-size: 12px;
+  }
+}
+
 /* Forced colors suppress box shadows, including the usual keyboard focus ring. */
 @media (forced-colors: active) {
   .addButton:focus-visible,
   .approvalButton:focus-visible,
+  .preferenceDetails summary:focus-visible,
   .advancedToggle:focus-visible {
     outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   }

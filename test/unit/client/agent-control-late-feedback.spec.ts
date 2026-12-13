@@ -209,7 +209,7 @@ function setup(beforeFirstTurn = false) {
     nativeStopLabel: () => 'Stop',
     useRouteOwnership: (select: (value: AcpOwnedRoutesView) => unknown) =>
       select({ providers: ['acp-codex'], historicalProviders: [] }),
-    getDefaultProvider: async () => 'acp-codex',
+    getDefaultSelection: async () => ({ provider: 'acp-codex', model: 'a' }),
     watchDefaultProvider: () => () => {},
     feedback,
   } as Props
