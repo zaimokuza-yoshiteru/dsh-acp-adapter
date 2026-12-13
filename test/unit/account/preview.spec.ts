@@ -309,7 +309,10 @@ it.each(['keyring', 'auto', 'ephemeral', 'unknown'])(
 
 it('never starts an automatic CLI with missing login evidence, explicit tokens or a redirected account source', async () => {
   const f = await account()
-  for (const env of [{ OPENAI_API_KEY: 'fixture' }, { CODEX_PATH: '/other/codex' }] as Record<string, string>[]) {
+  for (const env of [{ OPENAI_API_KEY: 'fixture' }, { CODEX_PATH: join(tmpdir(), 'other', 'codex') }] as Record<
+    string,
+    string
+  >[]) {
     f.profiles.set('work', { ...f.profile, env: { ...f.profile.env, ...env } })
     expect(await f.automatic()).toEqual(absent)
   }
