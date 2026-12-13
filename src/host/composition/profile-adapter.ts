@@ -785,6 +785,10 @@ export class AcpProfileAdapter extends LlmAdapter {
     return this.models.subscribeDiscoveryChanges(listener)
   }
 
+  probeInFlight(routeId: string, key: string): boolean {
+    return this.models.currentProbeGeneration()?.probe.probeInFlight?.(routeId, key) ?? false
+  }
+
   probeSnapshot(routeId: string): AcpProbeCacheEntry | undefined {
     return this.models.probeSnapshot(routeId)
   }

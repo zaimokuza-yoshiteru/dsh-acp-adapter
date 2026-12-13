@@ -27,6 +27,7 @@ import type {
 
 export interface AcpProbeCacheLike {
   probeSnapshot(routeId: string): AcpProbeSnapshotLike | undefined
+  probeInFlight?(routeId: string, key: string): boolean
   invalidateProbe(routeId: string): void
   /** 触发一次重探（结果落缓存）；reject = 探测失败（失败条目已落缓存）。 */
   listModels(routeId: string): Promise<unknown>

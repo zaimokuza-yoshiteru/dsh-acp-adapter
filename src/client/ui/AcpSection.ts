@@ -102,6 +102,14 @@ function Loaded({
     panel.refreshHealth()
   }, [panel])
 
+  // Follow only work the Host already started. One read per panel, stopped on settle or unmount.
+  const health = snapshot.health
+  useEffect(() => {
+    if (health.status !== 'ready' || health.checkingAgentIds.length || !health.rows.some((row) => row.checking)) return
+    const timer = setTimeout(() => panel.refreshHealth(), 750)
+    return () => clearTimeout(timer)
+  }, [panel, health])
+
   const settings = snapshot.settings
   const closeEditor = (key: number, changed: boolean): void => {
     if (editor?.key === key && (editor.mode === 'add' || !settings.agents[editor.id])) restoreAdd.current = true
@@ -166,7 +174,8 @@ function Loaded({
       ),
     )
   const refreshing = snapshot.health.status === 'loading'
-  const checkingAnyAgent = snapshot.health.checkingAgentIds.length > 0
+  const checkingAnyAgent =
+    health.checkingAgentIds.length > 0 || (health.status === 'ready' && health.rows.some((row) => row.checking))
   const checkAll = ids.length > 1
   const retryHealth = snapshot.health.status === 'unreachable' || snapshot.health.hostVersion !== undefined
 
@@ -268,7 +277,7 @@ function Loaded({
                 },
               },
               h(IconRefreshOutlineMedium, { size: 14 }),
-              t(refreshing ? 'refreshing' : checkAll ? 'refreshAll' : 'activity.detailRetry'),
+              t(refreshing && checkingAnyAgent ? 'refreshing' : checkAll ? 'refreshAll' : 'activity.detailRetry'),
             )
           : null,
       ),

@@ -135,11 +135,6 @@ export class AgentHealth {
           signal.throwIfAborted()
           authorizeRecheck()
         }
-        const snapshot = probeCache.probeSnapshot(acpRouteId(id))
-        // Health is a last-explicit-check view, not the model catalogue's
-        // runtime cache. Keep a result while it still belongs to the exact
-        // saved configuration; configuration edits invalidate it by key.
-        const matchingSnapshot = snapshot?.key === acpProbeConfigKey(config) ? snapshot : undefined
         // Opening Settings is a read-only cache view: resolving PATH is
         // side-effect free, while `--version` is a subprocess and therefore
         // belongs exclusively to an explicit recheck. Never make a panel
@@ -150,12 +145,19 @@ export class AgentHealth {
         const executable = await this.resolved.checkExecutable(config.command, searchEnv, signal)
         signal.throwIfAborted()
         authorizeRecheck()
+        // Read progress and outcome together after the asynchronous PATH lookup.
+        // Keep the last settled result across TTL expiry, but never across launch keys.
+        const route = acpRouteId(id)
+        const key = acpProbeConfigKey(config)
+        const snapshot = probeCache.probeSnapshot(route)
+        const matchingSnapshot = snapshot?.key === key ? snapshot : undefined
+        const checking = probeCache.probeInFlight?.(route, key)
         const result = matchingSnapshot?.result
         const cachedAgentVersion = result?.kind === 'ok' ? result.agentInfo?.version?.trim() || null : null
         const version =
           cachedAgentVersion ??
           (recheck && executable ? await this.readExecutableVersion(config.command, searchEnv, signal) : null)
-        // Readiness is the last explicit outcome for this exact configuration.
+        // Readiness is the last completed outcome for this exact configuration.
         // Runtime consumers independently re-probe after their bounded TTL.
         // 版本参考共用同一绑定事实：runtime 绑定 → catalogIdOf → 快照
         // version；普通 profile 按 agent id 直查。
@@ -184,6 +186,7 @@ export class AgentHealth {
           loginHint: config.loginHint ?? null,
           executable,
           version,
+          ...(checking && { checking: true as const }),
           probe: probeRow(matchingSnapshot, referenceVersion, this.resolved.imageInputAvailable),
           ...(reviewModels?.length ? { reviewIdentity: profileLaunchIdentityHash(id, config) } : {}),
           ...(reviewModels && candidate === 'devin' ? { devinReviewModels: reviewModels } : {}),

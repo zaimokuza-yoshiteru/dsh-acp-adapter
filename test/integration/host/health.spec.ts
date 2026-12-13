@@ -383,6 +383,31 @@ describe('AcpRemoteService current public surface', () => {
     expect((instance as unknown as Record<string, unknown>).options).toBeUndefined()
   })
 
+  it('reports matching discovery separately from the last result, without launching or exposing a key', async () => {
+    const launch = vi.fn()
+    let current = DEVIN
+    const { instance } = service({
+      registry: {
+        agents: () => new Map([['devin', current]]),
+        probeCacheFor: () => ({
+          probeInFlight: (route, key) => route === 'acp-devin' && key === PROBE.key,
+          probeSnapshot: () => PROBE,
+          invalidateProbe: launch,
+          listModels: launch,
+        }),
+      },
+      queryVersion: launch,
+    })
+    const first = await instance.health()
+    expect(first.providers[0]).toMatchObject({ checking: true, state: 'ready', probe: { status: 'ok' } })
+    expect(JSON.stringify(first)).not.toContain(PROBE.key)
+    current = { ...DEVIN, args: ['changed'] }
+    const next = (await instance.health()).providers[0]
+    expect(next?.checking).toBeUndefined()
+    expect(next?.state).toBe('saved-unverified')
+    expect(launch).not.toHaveBeenCalled()
+  })
+
   it('publishes rechecked models only after the probe settles, including failures; read-only health does not refresh', async () => {
     const changed = vi.fn()
     const probe = vi.fn(async () => {

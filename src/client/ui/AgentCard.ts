@@ -51,7 +51,6 @@ export function AgentCard(props: {
     if (!expanded && previouslyExpanded.current) trigger.current?.focus({ preventScroll: true })
     previouslyExpanded.current = expanded
   }, [expanded])
-  const checkingAgent = props.health.checkingAgentIds.includes(id)
   const refreshingPanel = props.health.status === 'loading'
   const checkError = props.health.agentErrors[id]
   const healthRow = healthRowOf(props.health.rows, id)
@@ -60,6 +59,11 @@ export function AgentCard(props: {
   // It does not claim to track the Agent's login or installation afterwards.
   const lastCheckFailed = state !== 'ready' && (healthRow?.probe.status === 'error' || checkError !== undefined)
   const retired = healthRow?.unavailableReason === 'agent-retired'
+  const checkingAgent =
+    !retired &&
+    (props.health.checkingAgentIds.includes(id) ||
+      (healthRow?.checking && props.health.status === 'ready' && checkError === undefined))
+  const readingHealth = !healthRow && (props.health.status === 'idle' || refreshingPanel)
   const statusText = retired
     ? t('stateAgentRetired')
     : lastCheckFailed
@@ -68,7 +72,7 @@ export function AgentCard(props: {
         ? t('stateSavedUnverified')
         : stateText(t, state)
   const statusTone = state === 'ready' ? 'success' : retired || lastCheckFailed ? 'warning' : 'neutral'
-  const diagnostic = healthDiagnostic(t, config.command, healthRow, checkError)
+  const diagnostic = checkingAgent ? undefined : healthDiagnostic(t, config.command, healthRow, checkError)
 
   const accountProvider = props.mayReadAccount ? accountUsageProvider(id, config) : undefined
   const accountLinks = accountUsageLinks(id, config)
@@ -96,7 +100,11 @@ export function AgentCard(props: {
         h(
           'span',
           { role: 'status' },
-          h(Tag, { tone: checkingAgent ? 'neutral' : statusTone }, checkingAgent ? t('refreshing') : statusText),
+          h(
+            Tag,
+            { tone: checkingAgent ? 'neutral' : statusTone },
+            checkingAgent ? t('refreshing') : readingHealth ? t('readingHealth') : statusText,
+          ),
         ),
       ),
       account,
@@ -111,9 +119,9 @@ export function AgentCard(props: {
             disabled: props.readOnly || checkingAgent || refreshingPanel || retired,
             onClick: props.onCheck,
           },
-          t(refreshingPanel ? 'refreshing' : 'refresh'),
+          t('refresh'),
         ),
-        launchFailed && !props.editorOpen && !props.readOnly && !confirming
+        launchFailed && !checkingAgent && !props.editorOpen && !props.readOnly && !confirming
           ? h(Button, { variant: 'outline', size: 'sm', onClick: props.onEdit }, t('fixCommand'))
           : null,
         h(Menu, {

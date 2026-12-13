@@ -154,6 +154,46 @@ function panel(health: (request?: AcpHealthRequest) => Promise<unknown>, prefere
 }
 
 describe('AcpPanelController targeted health checks', () => {
+  it('keeps passive progress separate from explicit checks and drops late reads after an edit', async () => {
+    const pending = deferred<{ ok: true; value: AcpHealthView }>()
+    const health = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        value: view([{ ...row('devin', 'old'), checking: true }, row('generic', '1')]),
+      })
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce({ ok: true, value: view([row('generic', '2')]) })
+    const { controller, store, publishAgent } = panel(health)
+    await controller.refreshHealth()
+    const follow = controller.refreshHealth()
+    expect(store.getSnapshot().health).toMatchObject({
+      status: 'ready',
+      checkingAgentIds: [],
+      rows: [{ checking: true }, { id: 'generic' }],
+    })
+    await controller.refreshAgentHealth('generic')
+    publishAgent('devin', { name: 'Edited', command: 'new-command', args: [], env: {} })
+    pending.resolve({ ok: true, value: view([row('devin', 'old'), row('generic', '1')]) })
+    await follow
+    expect(store.getSnapshot().health.rows).toEqual([row('generic', '2')])
+    expect(health.mock.calls).toEqual([[undefined], [undefined], [{ recheck: true, agentId: 'generic' }]])
+    controller.dispose()
+  })
+
+  it('marks all configured cards only for an explicit full check and clears progress on error', async () => {
+    const health = vi.fn().mockResolvedValue({ ok: false, error: { message: 'unreachable' } })
+    const { controller, store } = panel(health)
+    const read = controller.refreshHealth()
+    expect(store.getSnapshot().health.checkingAgentIds).toEqual([])
+    await read
+    const all = controller.refreshHealth(true)
+    expect(store.getSnapshot().health.checkingAgentIds).toEqual(['devin', 'generic'])
+    await all
+    expect(store.getSnapshot().health).toMatchObject({ status: 'unreachable', checkingAgentIds: [] })
+    controller.dispose()
+  })
+
   it('allows different agents concurrently, deduplicates the same agent, and merges only its row', async () => {
     const devin = deferred<{ ok: true; value: AcpHealthView }>()
     const generic = deferred<{ ok: true; value: AcpHealthView }>()

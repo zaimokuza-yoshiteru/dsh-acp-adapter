@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { connectFreshWorkspace, writeComposerDraft } from '#host-support'
@@ -9,6 +9,71 @@ import type { TestBrowser } from './browser.ts'
 import { launchAdapterWorld, root } from './scaffold.ts'
 import { manageAgent, openAcpPluginDetail, returnToConversation } from './plugin-panel.helpers.ts'
 import { required } from './required.ts'
+
+it('follows model discovery already in progress without requiring or starting another check', async () => {
+  const host = await launchAdapterWorld()
+  let browser: TestBrowser | undefined
+  const gate = join(host.workspaceCwd, 'allow-discovery')
+  const auth = join(host.workspaceCwd, 'discovery-auth')
+  const log = join(host.workspaceCwd, 'discovery-protocol.jsonl')
+  try {
+    writeFileSync(auth, 'authenticated')
+    writeFileSync(gate, 'ready')
+    await host.ctx.settings.replace('dsh-acp-adapter', {
+      agents: {
+        cold: {
+          name: 'Cold discovery',
+          command: process.execPath,
+          args: [join(root, 'test/e2e/rename-probe-agent.ts'), gate],
+          env: { MOCK_PROBE_AUTH_FILE: auth, MOCK_PROBE_LOG_FILE: log },
+        },
+      },
+    })
+    const remote = host.ctx.get('dshAcp') as AcpRemoteService
+    const registry = (remote as unknown as { resolved: { registry: AcpHealthRegistryLike } }).resolved.registry
+    const cache = required(registry.probeCacheFor('cold'))
+    expect(cache.probeSnapshot('acp-cold')).toBeUndefined()
+    browser = await launchBrowser({ headless: true })
+    const page = await newEnglishPage(browser)
+    const rechecks: string[] = []
+    page.on('request', (req) => {
+      if (new URL(req.url()).pathname === '/api/dshAcp/health' && req.postDataJSON()?.payload?.args?.request?.recheck)
+        rechecks.push('recheck')
+    })
+    await page.goto(host.authenticatedUrl)
+    // The native model directory discovers the route before the user visits Plugins.
+    await expect.poll(() => cache.probeSnapshot('acp-cold')?.result.kind, { timeout: 15000 }).toBe('ok')
+
+    // Hold a second directory read across panel mount. This avoids relying on the
+    // browser's connection limit allowing plugin inventory to load during startup.
+    renameSync(gate, gate + '.previous')
+    writeFileSync(auth, 'signed-out')
+    cache.invalidateProbe('acp-cold')
+    const discovery = host.ctx.llm.listModels('acp-cold').catch(() => undefined)
+    try {
+      const detail = await openAcpPluginDetail(page)
+      const row = detail.locator('[data-dsh-acp-agent="cold"]')
+      await row.getByRole('status').getByText('Checking…', { exact: true }).waitFor()
+      expect(await row.getByRole('button', { name: 'Re-check', exact: true }).isDisabled()).toBe(true)
+      writeFileSync(gate, 'ready')
+      await row.getByText('Last check failed', { exact: true }).waitFor()
+      await row.getByRole('alert').filter({ hasText: 'not signed in' }).waitFor()
+      expect(rechecks).toEqual([])
+      const events = readFileSync(log, 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line).event)
+      expect(events.filter((name) => name === 'initialize')).toHaveLength(2)
+      expect(events).not.toContain('session/prompt')
+    } finally {
+      writeFileSync(gate, 'ready')
+      await discovery
+    }
+  } finally {
+    await browser?.close()
+    await host.close()
+  }
+})
 
 it('rechecks the edited Agent exactly once under its new ID in plugin details', async () => {
   const host = await launchAdapterWorld()

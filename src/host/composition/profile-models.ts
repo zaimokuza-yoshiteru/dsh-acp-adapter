@@ -34,6 +34,7 @@ export interface ProfileGeneration {
   readonly probe: {
     listModels(provider: string): Promise<readonly LlmModelInfo[]>
     probeSnapshot?(provider: string): AcpProbeCacheEntry | undefined
+    probeInFlight?(provider: string, key: string): boolean
     invalidateProbe?(provider: string): void
     configOptions?(provider: string): readonly acp.SessionConfigOption[] | undefined
     configOptionsForModel?(provider: string, model: string): readonly acp.SessionConfigOption[] | undefined

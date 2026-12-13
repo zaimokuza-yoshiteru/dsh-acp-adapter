@@ -4,6 +4,20 @@
 
 This log also covers release candidates. Check [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) for published installation commands, dates and package checksums.
 
+## 0.3.0-rc.1.3
+
+### 中文
+
+- 适用于 DSH `0.3.0-rc.1`。打开插件详情时，如果 DSH 正在检测 Agent，卡片会显示「检测中…」，完成后自动显示检查结果。查看进度不会重复启动 Agent。
+- 「检查全部 Agent」期间，各卡片会显示检测状态。更改启动配置后，旧配置的检测结果不会覆盖新状态。
+- 从旧版 RC 升级时，展开插件详情的「版本」，勾选「显示预发布版本」，在目标版本旁点击「更新」。
+
+### English
+
+- Requires DSH `0.3.0-rc.1`. When you open plugin details during an Agent check, the card shows “Checking…” and updates when the check finishes. Viewing progress does not start another Agent process.
+- **Check all Agents** now shows progress on each card. Results from an earlier launch configuration can no longer overwrite the new status.
+- To upgrade from an earlier RC, expand **Versions** in plugin details, select **Show prereleases**, then choose **Update** beside the version you want.
+
 ## 0.3.0-rc.1.2
 
 ### 中文

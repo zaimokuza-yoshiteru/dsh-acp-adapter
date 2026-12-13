@@ -359,6 +359,11 @@ export class AcpStubAdapter extends LlmAdapter {
     this.lastGoodCatalog.delete(provider)
   }
 
+  /** A saved profile can replace a running launch under the same route. */
+  probeInFlight(provider: string, key: string): boolean {
+    return this.inflight.get(provider)?.key === key
+  }
+
   /** Last cached probe outcome for the health endpoint; undefined when never probed. */
   probeSnapshot(provider: string): AcpProbeCacheEntry | undefined {
     return this.cache.get(provider)
