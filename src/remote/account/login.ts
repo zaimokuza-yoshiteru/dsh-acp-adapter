@@ -10,6 +10,9 @@ import type { AcpAgentConfig } from '../../contract/agent-config.ts'
  * abandoned auth.json. */
 export interface AccountRead {
   explicit: boolean
+  readonly automatic?: boolean
+  /** Recheck both the calling principal and the observed login before an automatic lookup. */
+  confirmLogin?(): Promise<void>
   checkFileStore?: boolean
   fileBacked?: boolean
   loginDigest?: string
@@ -32,17 +35,20 @@ export function devinLoginFile(env: AcpAgentConfig['env']): string | undefined {
   return join(root, 'devin', 'credentials.toml')
 }
 
+export function standardAccountEnvironment(env: AcpAgentConfig['env']): boolean {
+  return Object.keys(env).every((key) =>
+    /^(?:HOME|USERPROFILE|CODEX_HOME|PATH|LANG|LANGUAGE|LC_\w+|TZ|(?:HTTPS?|ALL|NO)_PROXY)$/.test(
+      process.platform === 'win32' ? key.toUpperCase() : key,
+    ),
+  )
+}
+
 function codexHome(env: AcpAgentConfig['env']) {
   const windows = process.platform === 'win32'
   const overrides = windows ? Object.fromEntries(Object.entries(env).map(([k, v]) => [k.toUpperCase(), v])) : env
   // Inline credentials, alternate providers and wrapper overrides cannot be
   // tied to a file on this Host. Their live results remain usable once.
-  if (
-    Object.keys(overrides).some(
-      (k) => !/^(?:HOME|USERPROFILE|CODEX_HOME|PATH|LANG|LANGUAGE|LC_\w+|TZ|(?:HTTPS?|ALL|NO)_PROXY)$/.test(k),
-    )
-  )
-    return
+  if (!standardAccountEnvironment(env)) return
   const home =
     overrides.CODEX_HOME ??
     process.env.CODEX_HOME ??

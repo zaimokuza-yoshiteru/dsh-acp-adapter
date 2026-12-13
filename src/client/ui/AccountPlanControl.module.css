@@ -44,6 +44,13 @@
   font-variant-numeric: tabular-nums;
   color: var(--dsw-alias-label-secondary);
 }
+.loadingMeter {
+  width: 38px;
+  height: 5px;
+  margin-inline: 6px;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-interactive-bg-active);
+}
 .meter progress {
   width: 38px;
   height: 5px;
@@ -57,7 +64,8 @@
     gap: 4px;
     padding-inline: 3px;
   }
-  .meter progress {
+  .meter progress,
+  .loadingMeter {
     width: 26px;
   }
 }

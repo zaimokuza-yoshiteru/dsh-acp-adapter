@@ -4,6 +4,22 @@
 
 This log also covers release candidates. Check [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) for published installation commands, dates and package checksums.
 
+## 0.3.0-rc.1.4
+
+### 中文
+
+- 适用于 DSH `0.3.0-rc.1`。有账户查询和设置管理权限时，若能核实 Devin 或 Codex 的本机文件登录，输入框左下角会自动显示剩余额度。点击可立即刷新并查看套餐和其他时段。
+- 输入框可见时每 5 分钟刷新一次，额度提前重置时会重新查询。页面隐藏时暂停，返回时按需更新。同一配置的并发查询会合并。
+- 更新期间可显示同一登录仍有效的上次结果。账户、配置或授权变化后停止复用。明确的零显示为 0%，没有可用额度数据时保留仪表图标。
+- 从旧版 RC 升级时，展开插件详情的「版本」，勾选「显示预发布版本」，在目标版本旁点击「更新」。
+
+### English
+
+- Requires DSH `0.3.0-rc.1`. With permission to check usage and manage settings, the composer now shows remaining quota automatically for verified local file sign-ins with Devin or Codex. Click the meter to refresh and see the plan and other limits.
+- The visible composer refreshes every five minutes or at an earlier quota reset. Checks pause while hidden and resume when due. Concurrent requests for the same profile share a lookup.
+- The previous result can stay visible during an update while the same sign-in remains valid. Changes to the account, configuration or access invalidate it. A reported zero shows as 0%. When no limit is available, the gauge remains accessible.
+- To upgrade from an earlier RC, expand **Versions** in plugin details, select **Show prereleases**, then choose **Update** beside the target version.
+
 ## 0.3.0-rc.1.3
 
 ### 中文

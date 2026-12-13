@@ -1,11 +1,12 @@
 import {
+  ACCOUNT_AUTO_REFRESH_MS,
   accountUsageProvider,
   accountPreviewExpiresAt,
   type AcpAccountProvider,
   type AcpAccountUsageView,
 } from '../../contract/account-usage.ts'
 import { profileLaunchIdentityHash } from '../../domain/session/launch-fingerprint.ts'
-import { loginRevision, type AccountRead } from './login.ts'
+import { loginRevision, standardAccountEnvironment, type AccountRead } from './login.ts'
 import { acpRouteId, type AcpAgentConfig } from '../../contract/agent-config.ts'
 import type { SubprocessSeamResolution } from '../../runtime/process/subprocess.ts'
 import { readClaudeAccount } from './claude.ts'
@@ -20,6 +21,8 @@ const UNSUPPORTED: AcpAccountUsageView = { ...EMPTY, provider: null, status: 'un
 interface AccountEntry {
   key: string
   snapshot?: { revision: string; loginDigest: string | undefined; value: AcpAccountUsageView }
+  // Failed automatic checks share only their cooldown, never account data.
+  failure?: { revision: string; at: number }
   pending?: { promise: Promise<AcpAccountUsageView>; request: AccountRead }
   stop: AbortController
 }
@@ -53,7 +56,13 @@ export class AccountUsageService {
     private readonly generations?: () => Readonly<Record<string, string>>,
   ) {}
 
-  async read(id: string, refresh: boolean, peek = false): Promise<AcpAccountUsageView> {
+  async read(
+    id: string,
+    refresh: boolean,
+    peek = false,
+    automatic = false,
+    authorize?: () => void,
+  ): Promise<AcpAccountUsageView> {
     const profiles = this.profiles()
     const generations = this.generations?.()
     const key = (agent: string, profile: AcpAgentConfig, versions = generations) =>
@@ -86,39 +95,87 @@ export class AccountUsageService {
         accountUsageProvider(id, active, this.platform, process.env) === provider
       )
     }
-    // A passive UI render never starts, joins or waits for a live account query.
+    // A preview never starts, joins or waits for a live account query.
     if (peek) {
       if (!entry.snapshot) return empty
       const revision = await loginRevision(provider, profile)
       return current() ? (preview(entry, revision) ?? empty) : UNSUPPORTED
     }
+    if (automatic && ((provider !== 'devin' && provider !== 'codex') || !standardAccountEnvironment(profile.env)))
+      return empty
     if (entry.pending) {
-      // An explicit click may join a passive Devin plan lookup before auth status returns.
       const pending = entry.pending
-      pending.request.explicit ||= refresh
+      // A manual read can show an uncacheable plan; a background caller may
+      // only see the verified snapshot that survives it, never its raw result.
+      if (automatic && !pending.request.automatic) {
+        await pending.promise
+        authorize?.()
+        return current() ? this.read(id, false, false, true, authorize) : UNSUPPORTED
+      }
+      if (!pending.request.automatic) pending.request.explicit ||= refresh
       const value = await pending.promise
-      if (refresh && pending.request.passive && current()) return this.read(id, true)
+      // A different caller may own the shared query. Check this caller again
+      // before returning its result or retrying with a more permissive mode.
+      authorize?.()
+      if (!current()) return UNSUPPORTED
+      // A click bypasses cache hits, cooldowns and automatic eligibility checks.
+      if (refresh && (pending.request.passive || (pending.request.automatic && value.status === 'available')))
+        return this.read(id, true, false, false, authorize)
       return value
     }
     if (!refresh && provider !== 'devin' && provider !== 'codex') return empty
     this.entries.set(id, entry)
-    const request: AccountRead = { explicit: refresh }
+    const request: AccountRead = { explicit: refresh, automatic }
     const run = async (): Promise<AcpAccountUsageView> => {
       const revision = await loginRevision(provider, profile)
       if (!current()) return UNSUPPORTED
       const previous = preview(entry, revision)
-      if (!request.explicit && previous && Date.now() - (previous.checkedAt ?? 0) < 60_000) {
+      const now = Date.now()
+      if (
+        entry.failure &&
+        (entry.failure.revision !== revision ||
+          entry.failure.at > now ||
+          now - entry.failure.at >= ACCOUNT_AUTO_REFRESH_MS)
+      )
+        delete entry.failure
+      if (automatic) {
+        if (!revision) return empty
+        if (entry.failure || (previous && now - (previous.checkedAt ?? 0) < ACCOUNT_AUTO_REFRESH_MS)) {
+          request.passive = true
+          return previous ?? empty
+        }
+        request.confirmLogin = async () => {
+          const latest = await loginRevision(provider, profile)
+          if (!current() || latest !== revision) throw new Error('Account source changed')
+          authorize?.()
+        }
+      } else if (!request.explicit && previous && now - (previous.checkedAt ?? 0) < 60_000) {
         request.passive = true
         return previous
       }
+      authorize?.()
       request.checkFileStore = revision !== undefined
       const value = await this.query(profile, provider, entry.stop.signal, request)
       const latest = await loginRevision(provider, profile)
       if (!current()) return UNSUPPORTED
       if (revision !== latest) {
         delete entry.snapshot
-        return { ...EMPTY, provider, status: 'unavailable', checkedAt: Date.now() }
+        delete entry.failure
+        return automatic ? empty : { ...EMPTY, provider, status: 'unavailable', checkedAt: Date.now() }
       }
+      authorize?.()
+      if (
+        latest &&
+        request.fileBacked &&
+        hasAccountFields(value) &&
+        value.status === 'ready' &&
+        accountPreviewExpiresAt(value) > Date.now()
+      ) {
+        delete entry.failure
+        entry.snapshot = { revision: latest, loginDigest: request.loginDigest, value }
+        return value
+      }
+      if (latest && (automatic || request.explicit)) entry.failure = { revision: latest, at: Date.now() }
       const prior = preview(entry, latest)
       // Only a classified transport failure can leave the old snapshot visible.
       // In particular a missing meter, rejected token, new plan or unclassified
@@ -137,12 +194,10 @@ export class AccountUsageService {
         entry.snapshot = { revision: latest, loginDigest, value: stale }
         return stale
       }
-      if (latest && request.fileBacked && hasAccountFields(value) && value.status === 'ready') {
-        entry.snapshot = { revision: latest, loginDigest, value }
-      } else {
-        delete entry.snapshot
-      }
-      return value
+      delete entry.snapshot
+      // Explicit requests can display the current CLI's diagnostics or plan
+      // alone. Automatic reads require proven ownership of usable data.
+      return automatic ? empty : value
     }
     const operation = run().finally(() => {
       this.inFlight.delete(operation)

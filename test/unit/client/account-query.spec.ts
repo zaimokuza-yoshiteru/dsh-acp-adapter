@@ -1,0 +1,185 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { ACCOUNT_AUTO_REFRESH_MS as period, type AcpAccountUsageView } from '../../../src/contract/account-usage.ts'
+import { watchAccount, type AccountResult } from '../../../src/client/ui/account-query.ts'
+
+const empty: AcpAccountUsageView = {
+  provider: 'devin',
+  status: 'available',
+  checkedAt: null,
+  plan: null,
+  credits: null,
+  windows: [],
+}
+const usage = (remainingPercent: number, resetsAt: number | null = null): AcpAccountUsageView => ({
+  ...empty,
+  status: 'ready',
+  checkedAt: Date.now(),
+  plan: 'Pro',
+  windows: [{ key: 'primary', minutes: 1440, remainingPercent, resetsAt }],
+})
+const advance = (ms = 0) => vi.advanceTimersByTimeAsync(ms)
+const dispose: (() => void)[] = []
+beforeEach(() => {
+  vi.useFakeTimers({ now: new Date('2026-12-13T12:00:00Z') })
+})
+afterEach(() => {
+  for (const close of dispose.splice(0)) close()
+  vi.useRealTimers()
+})
+
+function fixture(initial: AcpAccountUsageView = empty, mode: Parameters<typeof watchAccount>[3] = 'mount') {
+  let cache = initial
+  const calls: string[] = []
+  let load: () => Promise<AcpAccountUsageView> = async () => usage(66)
+  const read = async (_id: string, refresh: boolean, peek?: boolean, automatic?: boolean) => {
+    calls.push(peek ? 'peek' : automatic ? 'auto' : refresh ? 'manual' : 'other')
+    if (peek) return cache
+    cache = await load()
+    return cache
+  }
+  const events: AccountResult[] = []
+  const watcher = watchAccount('profile', 'devin', read, mode, (state) => events.push(state))
+  dispose.push(watcher.dispose)
+  return {
+    watcher,
+    events,
+    calls,
+    read,
+    reads: () => calls.filter((x) => x !== 'peek'),
+    last: () => events.at(-1),
+    load: (fn: typeof load) => {
+      load = fn
+    },
+    replace: (value: AcpAccountUsageView) => {
+      cache = value
+    },
+  }
+}
+
+it('starts only when visible, respects the last check time, pauses and catches up once', async () => {
+  const f = fixture()
+  await advance(period)
+  expect(f.calls).toEqual([])
+  f.watcher.visible(true)
+  await advance()
+  expect(f.calls).toEqual(['peek', 'auto'])
+  expect(f.last()?.view?.windows[0]?.remainingPercent).toBe(66)
+  await advance(period - 1000)
+  f.watcher.focus()
+  await advance()
+  expect(f.reads()).toEqual(['auto'])
+  f.watcher.visible(false)
+  const hidden = f.calls.length
+  await advance(period * 2)
+  expect(f.calls).toHaveLength(hidden)
+  expect(f.last()?.view).toBeUndefined()
+  f.watcher.visible(true)
+  await advance()
+  expect(f.reads()).toEqual(['auto', 'auto'])
+  await advance(period + 5)
+  expect(f.reads()).toEqual(['auto', 'auto', 'auto'])
+  f.watcher.dispose()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('retains a verified zero during refresh and does not carry the expired period across its reset', async () => {
+  const before = usage(0, Date.now() + period + 2000)
+  const f = fixture(before)
+  const pending = Promise.withResolvers<AcpAccountUsageView>()
+  f.load(() => pending.promise)
+  f.watcher.visible(true)
+  await advance(period + 30)
+  expect(f.last()).toEqual({ phase: 'reading', view: before })
+  await advance(2000)
+  expect(f.last()?.view).toBeUndefined()
+  expect(f.reads()).toEqual(['auto'])
+  pending.resolve(usage(98))
+  await advance()
+  expect(f.last()?.view?.windows[0]?.remainingPercent).toBe(98)
+})
+
+it('refreshes at an early reset, retaining no invalid number while waiting', async () => {
+  const f = fixture(usage(3, Date.now() + 12500))
+  f.watcher.visible(true)
+  await advance(12490)
+  expect(f.reads()).toEqual([])
+  await advance(20)
+  expect(f.reads()).toEqual(['auto'])
+  expect(f.last()?.view?.windows[0]?.remainingPercent).toBe(66)
+})
+
+it('rejects late results after permissions or the selection change and never broadcasts values', async () => {
+  const f = fixture()
+  const pending = Promise.withResolvers<AcpAccountUsageView>()
+  f.load(() => pending.promise)
+  f.watcher.visible(true)
+  await advance()
+  f.watcher.dispose()
+  pending.resolve(usage(22))
+  await advance()
+  expect(f.events.every((event) => !event.view)).toBe(true)
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('does not perform another live read on close, or fetch from the settings view on a timer', async () => {
+  const closed = fixture(empty, 'close')
+  closed.watcher.visible(true)
+  await advance()
+  expect(closed.calls).toEqual(['peek'])
+  closed.watcher.dispose()
+  const details = fixture(empty, 'details')
+  await advance(period + 100)
+  expect(details.reads()).toEqual(['manual'])
+})
+
+it('keeps valid manual details that have never been eligible for an automatic preview', async () => {
+  const partial: AcpAccountUsageView = {
+    ...empty,
+    checkedAt: Date.now(),
+    status: 'partial',
+    reason: 'quota-failed',
+    plan: 'Pro',
+  }
+  const f = fixture(empty, 'open')
+  f.load(async () => partial)
+  f.watcher.visible(true)
+  await advance()
+  f.replace(empty)
+  await advance(period + 1)
+  expect(f.calls).toEqual(['peek', 'manual'])
+  expect(f.last()).toEqual({ phase: 'done', view: partial })
+})
+
+it('does not spin or poll billing when usage is unavailable', async () => {
+  const f = fixture()
+  f.load(async () => empty)
+  f.watcher.visible(true)
+  await advance(period - 1)
+  f.watcher.focus()
+  await advance()
+  expect(f.reads()).toEqual(['auto'])
+  expect(f.last()?.view?.windows).toEqual([])
+  await advance(20)
+  expect(f.reads()).toEqual(['auto', 'auto'])
+})
+it.each(['unchanged', 'unavailable'])(
+  'bounds repeated lookups across composers when the automatic reply is %s',
+  async (result) => {
+    const prior = { ...usage(43), checkedAt: Date.now() - period - 1000 }
+    let requests = 0
+    const read = async (_id: string, _refresh: boolean, peek?: boolean) => {
+      if (peek) return prior
+      requests++
+      return result === 'unchanged' ? prior : empty
+    }
+    for (let i = 0; i < 2; i++) {
+      const watcher = watchAccount('shared', 'devin', read, 'mount', () => {})
+      dispose.push(watcher.dispose)
+      watcher.visible(true)
+      await advance(25)
+    }
+    expect(requests).toBe(2)
+    await advance(60_000)
+    expect(requests).toBe(2)
+  },
+)

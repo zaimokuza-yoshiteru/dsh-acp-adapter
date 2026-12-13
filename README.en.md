@@ -40,6 +40,18 @@ DSH 0.3.0-rc.1 desktop downloads · [macOS (Apple silicon)](https://download.dee
 
 </details>
 
+<details>
+<summary>Try the local 0.3.0-rc.1.4 candidate</summary>
+
+This guide covers `@zaimokuza/dsh-acp-adapter@0.3.0-rc.1.4`. To try it with DSH `0.3.0-rc.1`, back up your profile and data, then quit DSH. Replace the example path with the absolute path to the local tarball and run the command for your profile.
+
+```sh
+dsh plugin --profile desktop add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-rc.1.4.tgz" --save-exact
+npx @deepseek-ai/dsh@0.3.0-rc.1 plugin --profile web add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-rc.1.4.tgz" --save-exact
+```
+
+</details>
+
 ## Connect an Agent
 
 1. Install the Agent CLI on the computer running DSH and sign in if required.
@@ -47,6 +59,8 @@ DSH 0.3.0-rc.1 desktop downloads · [macOS (Apple silicon)](https://download.dee
 3. Start a session and choose the Agent and model. With more than four models, use the search box to filter by name or ID. If the connection succeeds but the Agent lists no models, select **Agent current configuration**.
 
 With permission to query accounts and edit settings, select the quota meter or gauge at the lower left of the composer, or expand the Agent’s account details on the plugin page. Opening the plugin page does not query balances.
+
+Starting with `0.3.0-rc.1.4`, the visible composer loads the meter automatically for verified local file sign-ins with Devin or Codex. It refreshes every five minutes or at an earlier quota reset. Hidden pages pause checks and catch up only when due. The gauge remains available if the Host cannot verify a sign-in or obtain a limit.
 
 The meter shows the shortest applicable account period. An exhausted personal seat takes precedence. Open it for the plan, other periods, update time and reset times. A verified Devin or Codex sign-in can show the previous result during an update for up to ten minutes or until the first reset, whichever comes first. Missing limits remain unknown.
 
@@ -67,7 +81,7 @@ Qwen Code remains in the unverified catalog for generic ACP connections. Version
 
 ### Check your account and usage
 
-- **Devin** · When you open the panel, the Host uses your standard local CLI sign-in to ask Devin for daily and weekly limits and any on-demand balance in USD. Only reported values appear. You can also check [Devin usage](https://app.devin.ai/settings/usage).
+- **Devin** · The Host uses your standard local CLI sign-in to ask Devin for daily and weekly limits and any on-demand balance in USD. Only reported values appear. You can also check [Devin usage](https://app.devin.ai/settings/usage).
 - **Codex, Antigravity and Claude Agent** · View subscription limits and resets reported by the local CLI. For a custom Claude service or API key, check with its provider.
 - **OpenCode** · Check Go limits for your local Console sign-in in settings or in the composer with a Go model selected. Other models link to provider guidance.
 - **CodeBuddy and GitHub Copilot** · Open the plan page or usage guide. Check which account is signed into your browser.

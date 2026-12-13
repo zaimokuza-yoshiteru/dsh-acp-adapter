@@ -24,7 +24,7 @@ export interface AcpSectionWire {
   formatLocale?(): string
   storageUsage(): Promise<AcpStorageView>
   scheduleStorageCompaction(enabled: boolean): Promise<AcpStorageView>
-  accountUsage(id: string, refresh: boolean, peek?: boolean): Promise<AcpAccountUsageView>
+  accountUsage(id: string, refresh: boolean, peek?: boolean, automatic?: boolean): Promise<AcpAccountUsageView>
   /** Passing true probes the configured Agents. The default reads their saved health. */
   refreshHealth(recheck?: boolean): void
   refreshAgentHealth(agentId: string): void

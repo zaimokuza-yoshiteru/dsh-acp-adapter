@@ -51,23 +51,28 @@ async function codexAccount(stdin: Writable, stdout: Readable, request?: Account
   send('initialize', 1, { clientInfo: { name: 'dsh_acp_adapter', version: '1' } })
   if (!(await reply(1))) throw new Error('Codex account query handshake failed')
   send('initialized')
+  async function fileStore() {
+    // Keyring credentials can coexist with an abandoned auth.json. Keep only
+    // the resolved enum, never raw configuration or diagnostics.
+    try {
+      send('config/read', 4, { includeLayers: false })
+      return record(record(await reply(4)).config).cli_auth_credentials_store === 'file'
+    } catch {
+      return false
+    }
+  }
+  if (request?.automatic) {
+    if (!request.checkFileStore || !(await fileStore())) throw new Error('Unverified Codex login store')
+    await request.confirmLogin?.()
+  }
   send('account/read', 2, { refreshToken: false })
   const account = await reply(2)
   if (record(record(account).account).type !== 'chatgpt') return codexFields(account, null)
   try {
+    await request?.confirmLogin?.()
     send('account/rateLimits/read', 3)
     const fields = codexFields(account, await reply(3))
-    if (request?.checkFileStore && fields.windows.length) {
-      // Only the active CLI knows which credential store it selected. Keep the
-      // enum alone. A missing/unsupported setting disables offline previews.
-      try {
-        send('config/read', 4, { includeLayers: false })
-        const config = record(record(await reply(4)).config)
-        request.fileBacked = config.cli_auth_credentials_store === 'file'
-      } catch {
-        request.fileBacked = false
-      }
-    }
+    if (request?.checkFileStore && fields.windows.length) request.fileBacked = request.automatic || (await fileStore())
     return fields
   } catch {
     // The account RPC already succeeded. Keep only that reply's sanitized plan.
@@ -121,7 +126,7 @@ export async function readAccountCli(
     stdin.end()
     const output = await collect(stdout)
     if ((await Promise.race([done, stopped.promise]))?.exitCode !== 0) throw new Error('Devin account unavailable')
-    if (request?.explicit) return readDevinQuota(seam, profile, output, signal, request)
+    if (request?.explicit || request?.automatic) return readDevinQuota(seam, profile, output, signal, request)
     if (request) request.passive = true
     return devinPlan(output)
   } finally {

@@ -7,6 +7,7 @@ import type { AcpAccountProvider, AcpAccountUsageView } from './remote.ts'
 
 export type { AcpAccountUsageView, AcpAccountWindow, AcpAccountProvider } from './remote.ts'
 
+export const ACCOUNT_AUTO_REFRESH_MS = 5 * 60_000
 export const ACCOUNT_PREVIEW_TTL_MS = 10 * 60_000
 
 /** An earlier snapshot stops being meaningful as soon as any of its windows rolls over. */

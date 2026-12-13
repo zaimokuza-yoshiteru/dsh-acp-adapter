@@ -1,0 +1,162 @@
+import {
+  ACCOUNT_AUTO_REFRESH_MS,
+  accountPreviewExpiresAt,
+  type AcpAccountProvider,
+  type AcpAccountUsageView,
+} from '../../contract/account-usage.ts'
+import type { AcpSectionWire } from './agent-settings-types.ts'
+
+type Read = AcpSectionWire['accountUsage']
+export interface AccountResult {
+  view?: AcpAccountUsageView
+  phase: 'idle' | 'reading' | 'done' | 'failed' | 'expired'
+}
+
+// Only announce invalidation within this client. Never exchange values between entry points.
+const listeners = new Set<(source: Read, agent: string) => void>()
+
+/** One lifetime per authorization, selection and display mode. Only the Host can
+ * establish that the current login still owns a snapshot. */
+export function watchAccount(
+  id: string,
+  provider: AcpAccountProvider,
+  read: Read,
+  mode: 'mount' | 'open' | 'close' | 'details',
+  emit: (result: AccountResult) => void,
+) {
+  const canPreview = provider === 'codex' || provider === 'devin'
+  let automatic = mode !== 'details' && canPreview
+  let visible = mode === 'details'
+  let active = true
+  let refreshing = false
+  let revision = 0
+  let last: AcpAccountUsageView | undefined
+  let attemptedPreview: number | null | undefined
+  // Closing an explicit lookup must not issue a second live request. The
+  // outstanding read will announce its completion to the collapsed control.
+  let due = mode === 'close' ? Date.now() + ACCOUNT_AUTO_REFRESH_MS : 0
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let expiry: ReturnType<typeof setTimeout> | undefined
+
+  function reusable() {
+    return last?.status === 'ready' || last?.stale === true
+  }
+
+  function schedule() {
+    clearTimeout(timer)
+    if (!automatic || !visible || !active || refreshing) return
+    timer = setTimeout(() => void sync('auto'), Math.max(0, due - Date.now()))
+  }
+
+  function display(view: AcpAccountUsageView | undefined, phase: AccountResult['phase']): void {
+    clearTimeout(expiry)
+    last = view
+    if (view?.checkedAt && (view.windows.length || view.plan !== null || view.credits !== null)) {
+      const expires = accountPreviewExpiresAt(view)
+      if (expires <= Date.now()) return display(undefined, refreshing ? 'reading' : 'expired')
+      expiry = setTimeout(() => {
+        if (!active || last !== view) return
+        display(undefined, refreshing ? 'reading' : 'expired')
+        due = 0
+        schedule()
+      }, expires - Date.now())
+    }
+    emit(view ? { phase, view } : { phase })
+  }
+
+  async function sync(reason: 'manual' | 'auto' | 'verify') {
+    if (!active || refreshing || (reason !== 'manual' && !visible)) return
+    const version = ++revision
+    const manual = reason === 'manual'
+    refreshing = manual
+    if (manual) display(last, 'reading')
+    if (canPreview) {
+      const previous = await read(id, false, true).catch(() => null)
+      if (!active || version !== revision) return
+      const now = Date.now()
+      const usable = previous?.provider === provider && accountPreviewExpiresAt(previous) > now
+      if (usable) {
+        // A sibling composer may invalidate us after the Host returns an unchanged
+        // preview. Keep our local deadline for a snapshot we already tried.
+        if (previous.stale) {
+          if (!last?.stale) due = now + ACCOUNT_AUTO_REFRESH_MS
+        } else if (previous.checkedAt !== attemptedPreview) {
+          due = (previous.checkedAt ?? now) + ACCOUNT_AUTO_REFRESH_MS
+        }
+        if (mode === 'open') automatic = true
+        display(previous, manual ? 'reading' : 'done')
+      } else if (!last || last.windows.length || last.plan !== null || last.credits !== null) {
+        if (last) due = 0
+        display(undefined, manual ? 'reading' : last ? 'expired' : 'idle')
+      }
+      if (!manual) {
+        if (!previous || previous.provider !== provider) {
+          // Transport errors may mean the caller lost access. Never fall through to a live lookup.
+          display(undefined, 'failed')
+          due = now + ACCOUNT_AUTO_REFRESH_MS
+          return schedule()
+        }
+        if (reason === 'verify' || !automatic || !visible || due > now) return schedule()
+      }
+    }
+    if (!manual && (!automatic || !visible)) return
+    refreshing = true
+    if (!manual) {
+      attemptedPreview = last?.checkedAt
+      display(last, 'reading')
+    }
+    const current = await (manual ? read(id, true) : read(id, false, false, true)).catch(() => null)
+    refreshing = false
+    if (canPreview) for (const listener of listeners) if (listener !== invalidate) listener(read, id)
+    if (!active || version !== revision) return
+    if (!manual && !visible) {
+      display(undefined, 'idle')
+      return
+    }
+    due = Date.now() + ACCOUNT_AUTO_REFRESH_MS
+    if (current && (current.provider === provider || (manual && !current.provider))) {
+      display(current, 'done')
+    } else {
+      display(undefined, 'failed')
+    }
+    // A manual partial result can include a valid week or plan without a
+    // reusable preview. Do not replace it with an empty automatic result.
+    if (manual && mode === 'open') automatic = canPreview && reusable()
+    schedule()
+  }
+
+  function invalidate(source: Read, agent: string) {
+    if (source === read && agent === id) void sync('verify')
+  }
+  if (canPreview) listeners.add(invalidate)
+  // Revalidate the login without fetching usage. Only visible composers may
+  // replenish an expired/missing snapshot, and never on the 30s metadata tick.
+  const check = canPreview
+    ? setInterval(() => {
+        if (visible && reusable()) void sync('verify')
+      }, 30_000)
+    : undefined
+  if (mode === 'open' || mode === 'details') void sync('manual')
+  return {
+    visible(next: boolean) {
+      if (visible === next) return
+      visible = next
+      if (visible) {
+        if (canPreview && !refreshing) void sync(automatic ? 'auto' : 'verify')
+      } else {
+        clearTimeout(timer)
+        if (!refreshing) revision++
+      }
+    },
+    focus() {
+      if (visible && canPreview) void sync(automatic ? 'auto' : 'verify')
+    },
+    dispose() {
+      active = false
+      listeners.delete(invalidate)
+      clearInterval(check)
+      clearTimeout(timer)
+      clearTimeout(expiry)
+    },
+  }
+}

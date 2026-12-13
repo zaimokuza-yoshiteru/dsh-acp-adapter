@@ -186,7 +186,12 @@ export class AcpRemoteService extends TypertRemoteService {
 
   /** Global account metadata is visible only to a caller who can manage Host settings. */
   @Remote
-  async accountUsage(agentId: string, refresh?: boolean, peek?: boolean): Promise<AcpAccountUsageView> {
+  async accountUsage(
+    agentId: string,
+    refresh?: boolean,
+    peek?: boolean,
+    automatic?: boolean,
+  ): Promise<AcpAccountUsageView> {
     const principal = principalOf(this.ctx.invocation)
     const requireSettingsAccess = () => {
       if (
@@ -202,7 +207,16 @@ export class AcpRemoteService extends TypertRemoteService {
     }
     requireSettingsAccess()
     if (!ACP_AGENT_ID_PATTERN.test(agentId)) throw badRequest('Invalid ACP Agent ID')
-    const result = await this.accounts.read(agentId, refresh === true, peek === true)
+    // Peeks remain side-effect free even if a caller supplies another flag.
+    const result = peek
+      ? await this.accounts.read(agentId, false, true)
+      : await this.accounts.read(
+          agentId,
+          !automatic && refresh === true,
+          false,
+          automatic === true,
+          requireSettingsAccess,
+        )
     requireSettingsAccess()
     return result
   }
