@@ -8,6 +8,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { mock } from 'node:test'
 import { parseArgs } from 'node:util'
 import { chromium } from 'playwright-core'
 import { initProfile, loadLayeredEnv, loadProfileDirectory } from '@deepseek-ai/dsh-app-boot'
@@ -34,7 +35,7 @@ const manifest = fileURLToPath(import.meta.resolve('@deepseek-ai/dsh/package.jso
 const requireHost = createRequire(manifest)
 const plugin = '@zaimokuza/dsh-acp-adapter'
 const profileDir = join(home, 'profiles', profileName)
-const resetTime = '2026-12-15T03:00:00Z'
+const resetTime = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString()
 const fixtureData = {
   groups: [
     {
@@ -51,6 +52,8 @@ const marker = join(home, 'usage-calls.txt')
 const originalCwd = process.cwd()
 let host
 let browser
+let usage
+let completed = false
 
 function nativeQuota(exe) {
   const exec = (args) =>
@@ -227,6 +230,14 @@ try {
     const networkCode = /net::ERR_[A-Z_]+/.exec(String(error))?.[0] ?? 'navigation error'
     throw new Error('DSH Web bootstrap failed (' + networkCode + ')')
   }
+  // Passive reads do not return Antigravity quotas. Observe the exact RPC triggered
+  // by the click without starting a second CLI query or changing the Host response.
+  usage = mock.method(Object.getPrototypeOf(host.ctx.get('dshAcp')), 'accountUsage')
+  const clickedUsage = async (id) => {
+    const reads = usage.mock.calls.filter(({ arguments: [agent, refresh] }) => agent === id && refresh === true)
+    assert.equal(reads.length, 1, 'Expected one explicit account query for the selected profile')
+    return await reads[0].result
+  }
   const detail = await openAcpPluginDetail(page)
   const open = async (id) => {
     const row = detail.locator('[data-dsh-acp-account="' + id + '"]')
@@ -236,7 +247,7 @@ try {
   if (!live) assert.ok(!existsSync(marker), 'Opening plugin details queried quota before user action')
   const row = await open('antigravity')
   await row.locator('li').first().waitFor({ timeout: 40_000 })
-  const view = await host.ctx.get('dshAcp').accountUsage('antigravity')
+  const view = await clickedUsage('antigravity')
   checkQuota(expected, view)
   assert.equal(await row.locator('li').count(), view.windows.length)
   for (const [index, item] of view.windows.entries()) {
@@ -283,7 +294,7 @@ try {
     await signedOutRow
       .getByText('No signed-in account found in the Agent CLI', { exact: true })
       .waitFor({ timeout: 35_000 })
-    const signedOut = await host.ctx.get('dshAcp').accountUsage('signedout')
+    const signedOut = await clickedUsage('signedout')
     assert.ok(
       signedOut.provider === 'antigravity' && signedOut.status === 'signin-required',
       'Unexpected signed-out account state',
@@ -317,7 +328,9 @@ try {
     const { verifyOfficePreviews } = await import('./check-office-preview.mjs')
     await verifyOfficePreviews({ host, page, home })
   }
+  completed = true
 } finally {
+  usage?.mock.restore()
   try {
     await browser?.close()
   } finally {
@@ -325,8 +338,17 @@ try {
       await host?.shutdown.shutdown(0)
     } finally {
       process.chdir(originalCwd)
-      await rm(extraction, { recursive: true, force: true, maxRetries: 3 })
-      await rm(home, { recursive: true, force: true, maxRetries: 3 })
+      // Windows may retain directory handles briefly after the browser exits.
+      // Report cleanup failures without replacing an earlier assertion failure.
+      const cleanup = await Promise.allSettled(
+        [extraction, home].map((path) => rm(path, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 })),
+      )
+      for (const item of cleanup) {
+        if (item.status === 'rejected') {
+          if (completed) throw item.reason
+          console.warn('Account check cleanup failed', item.reason.code)
+        }
+      }
     }
   }
 }
