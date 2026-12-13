@@ -8,6 +8,7 @@ import { connectFreshWorkspace, writeComposerDraft } from '#host-support'
 import { launchBrowser, newEnglishPage, type TestBrowser } from './browser.ts'
 import { launchAdapterWorld, root } from './scaffold.ts'
 import { required } from './required.ts'
+import { closeAudit, openAudit } from './audit-entry.ts'
 import type { ObservedEvent } from './types.ts'
 
 async function openView(page: Page, name: string, from: 'tab' | 'menu' = 'tab'): Promise<void> {
@@ -152,9 +153,9 @@ it('mounts official Statistics across reload, hot toggles and narrow view naviga
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1)
         await page.screenshot({ path: join(evidence, `stats-${width}-${preference}.png`), animations: 'disabled' })
       }
-      await openView(page, 'ACP Diagnostics', from)
-      await page.getByRole('region', { name: 'ACP Diagnostics', exact: true }).waitFor()
-      await openView(page, 'Statistics', from)
+      await openAudit(page)
+      await closeAudit(page)
+      // Troubleshooting must leave the active native View and its state intact.
       await assertTurns(2)
     }
     await page.reload()

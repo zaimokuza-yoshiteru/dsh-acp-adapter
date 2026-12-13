@@ -27,11 +27,12 @@ import { composerSelection, useComposerDefault, type ComposerDefaultProvider } f
 import { ApprovalReviewHistory, type ReadApprovalReviews } from './ApprovalReviewHistory.ts'
 import { ApprovalReviewBadge } from './ApprovalReviewBadge.ts'
 import type { ComposerReviewStatus } from '../data/stores/composer-review.ts'
-import { AccountUsageRow } from './AccountUsageRow.ts'
+import { accountLabels, accountIndicator, AccountUsageContent } from './AccountUsageRow.ts'
 import type { AcpSectionWire } from './AcpSection.ts'
+import { useAccountQuery } from './use-account-query.ts'
 import css from './AccountPlanControl.module.css'
 
-type Props = PropsRuntime<'conversation.input.right'> &
+type Props = PropsRuntime<'conversation.input.left'> &
   PropsLocale<'acpActivity'> &
   Pick<ComposerDefaultProvider, 'watchDefaultProvider'> & {
     getDefaultSelection(): Promise<{ provider: string; model: string } | undefined>
@@ -45,7 +46,7 @@ type Props = PropsRuntime<'conversation.input.right'> &
     formatLocale?(): string
   }
 
-/** Session-scoped review eligibility and a user-opened plan panel beside the model selector. */
+/** Session-scoped review eligibility and a user-opened plan panel after the Agent settings. */
 export function AccountPlanControl({
   sessionId,
   useProjection,
@@ -69,6 +70,7 @@ export function AccountPlanControl({
   const selection = composerSelection(useProjection('modelSelection'), fallback)
   const provider = selection?.provider
   const owned = useRouteOwnership((routes) => includesRoute(routes.providers, provider))
+  const generation = useRouteOwnership((routes) => (provider ? routes.generations?.[provider] : undefined))
   const id = provider && owned ? acpAgentIdFromRoute(provider) : undefined
   const config = useAccountSettings((snapshot) =>
     id && snapshot.status === 'ready' && snapshot.writable ? snapshot.value?.agents?.[id] : undefined,
@@ -79,33 +81,47 @@ export function AccountPlanControl({
   const mayManage = useRemoteAccess('settings/mutate')
   const permitted = mayRead && mayManage
   const review = useReviewStatus((current) => (owned && current && current.provider === provider ? current.view : null))
-  const queries = config && id ? accountUsageProvider(id, config) : undefined
+  const available = config && id ? accountUsageProvider(id, config) : undefined
+  // A Go subscription belongs to OpenCode Console, never to a BYOK model.
+  const queries = available === 'opencode' && !selection?.model?.startsWith('opencode-go/') ? undefined : available
+  const targetKey =
+    config && id ? JSON.stringify([sessionId, id, generation, selection?.model, acpProbeConfigKey(config)]) : null
+  const [openedFor, setOpenedFor] = useState<string | null>(null)
   const links = config && id ? accountUsageLinks(id, config, selection?.model) : []
   const open = usePlanOpen((value) => value)
   const target = Boolean(queries || links.length)
+  const labels = accountLabels(target ? queries : null, t)
   const anchor = useRef<HTMLButtonElement>(null)
   const surface = useRef<HTMLDivElement>(null)
   useDismissOnOutsidePointer(anchor, open, setOpen, surface)
   const closeButton = useRef<HTMLButtonElement>(null)
   const keyboardOpen = useRef(false)
   const instanceId = useId()
+  // Switching models or replacing a profile cannot authorize a login-file read.
+  const requiresClick = openedFor !== targetKey
+  const query = useAccountQuery(permitted ? targetKey : null, id, queries, read, open && !requiresClick, true)
+  const indicator = accountIndicator(query.view, selection?.model, t, formatLocale?.() ?? 'en')
+  const description = indicator ? [labels.check, indicator.details].join(' · ') : labels.check
   const panelId = `dsh-acp-plan-${sessionId}-${instanceId}`
   const anchorStyle: CSSProperties & Record<'--acp-plan-anchor', string> = {
     '--acp-plan-anchor': `--acp-plan-${instanceId.replaceAll(':', '')}`,
   }
   useLayoutEffect(() => {
-    if (!permitted && open) setOpen(false)
+    if ((!permitted || requiresClick) && open) {
+      setOpen(false)
+      keyboardOpen.current = false
+    }
     if (permitted && open && keyboardOpen.current) {
       closeButton.current?.focus({ preventScroll: true })
       keyboardOpen.current = false
     }
-  }, [permitted, open, setOpen])
+  }, [permitted, open, setOpen, requiresClick])
   useEffect(() => {
     if (reviewSession !== undefined && (reviewSession !== sessionId || !canReadReview || !owned))
       setReviewSession(undefined)
   }, [canReadReview, owned, reviewSession, sessionId])
   const reviewOpen = Boolean(review && canReadReview && reviewSession === sessionId)
-  const showPlan = permitted && (target || open)
+  const showPlan = permitted && target
   if (!showPlan && !review) return null
   const close = () => {
     setOpen(false)
@@ -139,12 +155,12 @@ export function AccountPlanControl({
       }),
     showPlan &&
       h(Tooltip, {
-        label: t('accountCheck'),
+        label: description,
         side: 'top',
         delayMs: 500,
         portal: true,
         disabled: open,
-        children: h<ComponentProps<'button'>>(
+        children: h<ComponentProps<'button'> & { 'data-stale': true | undefined }>(
           'button',
           {
             type: 'button',
@@ -153,10 +169,13 @@ export function AccountPlanControl({
             className: css.trigger,
             'aria-expanded': open,
             'aria-controls': open ? panelId : undefined,
-            'aria-label': t('accountCheck'),
+            'aria-label': labels.check,
+            'aria-description': indicator?.details,
+            'data-stale': query.view?.stale || undefined,
             onClick: (event: MouseEvent<HTMLButtonElement>) => {
               if (open) return close()
               keyboardOpen.current = event.detail === 0
+              setOpenedFor(targetKey)
               setOpen(true)
             },
             onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => {
@@ -166,10 +185,19 @@ export function AccountPlanControl({
               }
             },
           },
-          h(IconGaugeOutlineMedium, { size: 14 }),
+          indicator
+            ? h(
+                'span',
+                { className: css.meter, 'data-dsh-acp-quota': '' },
+                h('span', { className: css.period }, indicator.period),
+                indicator.value !== null && h('progress', { value: indicator.value, max: 100, 'aria-hidden': true }),
+                h('span', null, indicator.amount),
+                query.view?.stale && h('span', { 'aria-hidden': true }, '!'),
+              )
+            : h(IconGaugeOutlineMedium, { size: 16 }),
         ),
       }),
-    open && showPlan
+    open && showPlan && !requiresClick
       ? h(
           Portal,
           null,
@@ -192,11 +220,7 @@ export function AccountPlanControl({
             h(
               'header',
               { className: css.header },
-              h(
-                'strong',
-                { id: `${panelId}-title` },
-                config ? `${config.name} · ${t('accountTitle')}` : t('accountTitle'),
-              ),
+              h('strong', { id: `${panelId}-title` }, config ? `${config.name} · ${labels.title}` : labels.title),
               h(
                 'button',
                 {
@@ -204,19 +228,20 @@ export function AccountPlanControl({
                   ref: closeButton,
                   onClick: close,
                   className: css.close,
-                  'aria-label': t('accountClose'),
+                  'aria-label': labels.close,
                 },
                 h(IconCloseOutlineMedium, { size: 16 }),
               ),
             ),
             target && config && id
-              ? h(AccountUsageRow, {
+              ? h(AccountUsageContent, {
                   locale: formatLocale?.(),
                   key: `${id}:${acpProbeConfigKey(config)}`,
                   id,
+                  provider: queries,
                   read: queries ? read : undefined,
                   links,
-                  expanded: true,
+                  query,
                   t,
                 })
               : h('span', { role: 'status' }, t('accountNotProvided')),

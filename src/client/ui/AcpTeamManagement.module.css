@@ -59,3 +59,13 @@
 .error {
   color: var(--dsw-alias-state-error-primary);
 }
+.retry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.retry > button {
+  width: auto;
+}

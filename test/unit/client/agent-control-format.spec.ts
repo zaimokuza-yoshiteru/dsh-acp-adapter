@@ -4,6 +4,8 @@ import {
   expandedAgentControlGroups,
   agentControlLabel,
   agentControlMenuGroups,
+  agentControlSummary,
+  showAgentToggleName,
   formatContextTokenCount,
   lastSuccessfulModelChoice,
   primaryAgentControlGroup,
@@ -35,6 +37,80 @@ const snapshot = (overrides: Partial<AcpAgentSessionSnapshotView> = {}): AcpAgen
 })
 
 describe('ACP Agent control presentation', () => {
+  it('shows the selected secondary value, follows Agent resets and never borrows another model’s speed', () => {
+    const model = {
+      type: 'select' as const,
+      id: 'model',
+      name: 'Model',
+      category: 'model',
+      currentValue: 'luna',
+      options: [],
+    }
+    const speed = {
+      type: 'select' as const,
+      id: 'speed',
+      name: 'Speed',
+      category: 'model_config',
+      currentValue: 'fast',
+      options: [
+        { value: 'standard', name: 'Standard' },
+        { value: 'fast', name: 'Fast' },
+      ],
+    }
+    const input = snapshot({ configOptions: [model, speed] })
+    const summarize = (value: AcpAgentSessionSnapshotView, target = 'luna') => {
+      const groups = agentControlMenuGroups(value, t, target)
+      return agentControlSummary(groups, primaryAgentControlGroup(groups), [], 'config:speed')
+    }
+    expect(summarize(input)).toMatchObject({ visible: { current: 'Fast' }, details: ['Speed · Fast'], more: 0 })
+    expect(summarize(input, 'flash').visible).toBeUndefined()
+    expect(
+      summarize({ ...input, configOptions: [model, { ...speed, currentValue: 'standard' }] }).visible?.current,
+    ).toBe('Standard')
+    expect(summarize({ ...input, configOptions: [model] }).visible).toBeUndefined()
+    const groups = agentControlMenuGroups(input, t, 'luna')
+    const primary = primaryAgentControlGroup(groups)
+    expect(showAgentToggleName(groups.find(({ id }) => id === 'config:speed')!)).toBe(false)
+    const fast = agentControlMenuGroups(
+      snapshot({
+        configOptions: [
+          {
+            ...speed,
+            id: 'fast-mode',
+            name: 'Fast mode',
+            currentValue: 'disabled',
+            options: [
+              { value: 'enabled', name: 'On' },
+              { value: 'disabled', name: 'Off' },
+            ],
+          },
+        ],
+      }),
+      t,
+    ).find(({ id }) => id === 'config:fast-mode')!
+    expect(showAgentToggleName(fast)).toBe(true)
+    expect(agentControlSummary(groups, primary, expandedAgentControlGroups(groups, primary)).visible).toBeUndefined()
+  })
+
+  it.each([
+    ['codex', ['collaboration_mode', 'fast-mode']],
+    ['claude', ['fast']],
+    ['codebuddy', ['sandbox', 'multitask']],
+    ['devin', ['speed']],
+    ['opencode', []],
+    ['antigravity', []],
+  ] as const)('keeps %s control groups available in compact mode', (profileId, ids) => {
+    const groups = agentControlMenuGroups(
+      snapshot({ profileId, configOptions: ids.map((id) => ({ type: 'boolean', id, name: id, currentValue: false })) }),
+      (key) => zh[key],
+    )
+    const summary = agentControlSummary(groups, primaryAgentControlGroup(groups), [], ids[0] && 'config:' + ids[0])
+    expect(summary.details).toEqual(ids.map((id) => id + ' · ' + zh.agentControlOff))
+    expect(summary.more).toBe(Math.max(0, ids.length - 1))
+    expect(summary.visible?.name).toBe(ids[0])
+    expect(summary.visible?.current).toBe(ids.length ? zh.agentControlOff : undefined)
+  })
+
   it('expands reported settings without duplicating the primary control or leaving an empty menu', () => {
     const settings = ['mode', 'one', 'two', 'three'].map((id) => ({
       kind: 'config' as const,
@@ -460,6 +536,7 @@ describe('ACP Agent control presentation', () => {
       group: 'Work modes',
       description: 'Plan before acting',
     })
+    expect(showAgentToggleName(groups[2]!)).toBe(true)
     expect(groups[2]?.choices).toMatchObject([
       { label: 'Off', current: true, write: { kind: 'config', id: 'fast', value: false } },
       { label: 'On', current: false, write: { kind: 'config', id: 'fast', value: true } },

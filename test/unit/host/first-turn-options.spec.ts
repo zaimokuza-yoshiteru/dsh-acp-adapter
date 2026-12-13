@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 import { snapshotJsonValue } from '@deepseek-ai/dsh-util-values'
-import { confirmFirstTurnOptions, offersFirstTurnOption } from '../../../src/host/composition/first-turn-options.ts'
+import {
+  confirmFirstTurnOptions,
+  discoveredSessionOptions,
+  offersFirstTurnOption,
+  withPreselection,
+} from '../../../src/host/composition/first-turn-options.ts'
 import { applySessionFact, initialSessionFacts } from '../../../src/domain/session/session-facts.ts'
 import { firstTurnOptionsRecord, type FirstTurnOptions } from '../../../src/domain/session/first-turn-options.ts'
 
@@ -14,6 +19,73 @@ const modes = {
 }
 
 describe('first Agent settings', () => {
+  it('uses the exact probed model controls and rejects missing, removed and inherited options', () => {
+    const speed = {
+      id: 'speed',
+      name: 'Speed',
+      category: 'model_config',
+      type: 'select' as const,
+      currentValue: 'standard',
+      options: [
+        { value: 'standard', name: 'Standard' },
+        { value: 'ultrafast', name: 'Ultrafast' },
+      ],
+    }
+    const luna = {
+      ...speed,
+      options: [
+        { value: 'standard', name: 'Standard' },
+        { value: 'fast', name: 'Fast' },
+      ],
+    }
+    const source = { configOptions: [speed], modes, modelConfigOptions: { luna: [luna], flash: [] } }
+    const next = discoveredSessionOptions(source, 'luna')
+    const fast = { kind: 'config' as const, id: 'speed', value: 'fast' }
+    expect(offersFirstTurnOption(next, fast)).toBe(true)
+    expect(offersFirstTurnOption(next, { ...fast, value: 'ultrafast' })).toBe(false)
+    expect(discoveredSessionOptions(source, 'flash')).toEqual({ configOptions: [], modes })
+    expect(discoveredSessionOptions(source, 'unavailable')).toEqual({})
+    expect(discoveredSessionOptions(source, 'constructor')).toEqual({})
+    expect(
+      discoveredSessionOptions({ ...source, configOptions: [{ ...speed, category: 'mode' }] }, 'flash').modes,
+    ).toBeUndefined()
+    expect(discoveredSessionOptions({ configOptions: [speed] }, 'luna').configOptions).toEqual([speed])
+    const view = withPreselection(
+      {
+        preselection: true,
+        sessionId: 's',
+        profileId: 'agent',
+        freshness: 'stale',
+        editable: true,
+        configOptions: [speed],
+        modes: null,
+        currentModeId: null,
+        contextUsage: null,
+        note: null,
+      },
+      { ...intent, choices: [{ ...fast, forModel: 'luna' }] },
+    )
+    expect(view.preselected).toEqual([fast])
+    expect(view.configOptions?.[0]?.currentValue).toBe('standard')
+  })
+
+  it('retires only model-bound choices on same-provider model changes, preserving modes and effort-only switches', () => {
+    const choices = [...intent.choices, { kind: 'config' as const, id: 'speed', value: 'fast', forModel: 'luna' }]
+    const event = { type: firstTurnOptionsRecord, seq: 0, ignorable: true, data: { ...intent, choices } }
+    const pending = applySessionFact(initialSessionFacts(), event)
+    const select = (model: string, seq: number) => ({
+      type: 'model/selection',
+      seq,
+      data: { provider: intent.provider, model, reasoningEffort: 'high' },
+    })
+    const same = applySessionFact(pending, select('luna', 1))
+    expect(same.firstTurnOptions?.choices).toEqual(choices)
+    const switched = applySessionFact(same, select('flash', 2))
+    expect(switched.firstTurnOptions).toEqual(intent)
+    expect(switched.preselectionRevision).toBe(3)
+    expect(applySessionFact(switched, select('luna', 3)).firstTurnOptions).toEqual(intent)
+  })
+
   it('keeps legacy mode confirmation and cancellation bound to the first session', async () => {
     const gate = Promise.withResolvers<void>()
     const runtime = {

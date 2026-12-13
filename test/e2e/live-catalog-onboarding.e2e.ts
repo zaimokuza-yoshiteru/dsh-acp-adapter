@@ -58,7 +58,7 @@ for (const { agent, id, label, model: presetModel } of cases) {
         await capture('add')
         await detail.getByRole('button', { name: 'Save', exact: true }).click()
         const row = detail.locator(`[data-dsh-acp-agent="${id}"]`)
-        await row.getByText('Check passed', { exact: true }).waitFor({ timeout: 90_000 })
+        await row.getByText('Connection check passed', { exact: true }).waitFor({ timeout: 90_000 })
         await capture('ready')
 
         const provider = `acp-${id}`

@@ -1,3 +1,8 @@
+import {
+  auditHeaderVisible,
+  auditProjectionProvider,
+  auditSessionRefreshKeyOf,
+} from '../../../src/client/ui/AcpAuditEntry.ts'
 import { describe, expect, it } from 'vitest'
 import type { AcpLocaleKey } from '../../../src/client/ui/locales.ts'
 import type { AcpAuditTimelineEntry } from '../../../src/contract/remote.ts'
@@ -5,10 +10,8 @@ import { auditTimelineRowOf } from '../../../src/host/composition/audit-row.ts'
 import {
   auditEntryMatchesFilter,
   auditEntryMatchesQuery,
-  auditHeaderVisible,
-  auditProjectionProvider,
-  auditSessionRefreshKeyOf,
   auditSummaryOf,
+  auditStatusText,
   auditRecordedCause,
   createAcpAuditView,
 } from '../../../src/client/ui/AcpAuditHeaderAction.ts'
@@ -31,6 +34,28 @@ const translate = (key: AcpLocaleKey) => en[key]
 const owns = (provider: string | undefined): boolean => provider === 'acp-codex'
 
 describe('ACP audit header utility behavior', () => {
+  it('distinguishes idle, unclear active work, pending policy checks and local settlement', () => {
+    const healthy = { kind: 'healthy' } as const
+    const snapshot = { recovery: healthy, waitStage: 'unknown' } as Parameters<typeof auditStatusText>[1]
+    expect(auditStatusText(translate, snapshot, false)).toBe(en.auditIdle)
+    expect(auditStatusText(translate, snapshot, true)).toBe(en['auditWait.unknown'])
+    expect(auditStatusText(translate, snapshot)).toBeNull()
+    const permission = { ...snapshot, recovery: { ...snapshot.recovery, waitStage: 'permission' as const } }
+    expect(auditStatusText(translate, permission, false)).toBe(en['auditWait.unknown'])
+    expect(auditStatusText(translate, { ...permission, waitStage: 'human' }, false)).toBe(en['auditWait.human'])
+    for (const [localStatus, expected] of [
+      ['finishing-tools', en.recoveryFinishingTools],
+      ['saving-results', en.recoverySavingResults],
+      ['storage-error', en.recoveryStorageError],
+    ] as const) {
+      const recovery = { ...snapshot.recovery, localStatus }
+      expect(auditStatusText(translate, { ...snapshot, recovery }, false)).toBe(expected)
+      expect(
+        auditStatusText(translate, { ...snapshot, recovery: { ...recovery, kind: 'outcome-unknown' } }, false),
+      ).toBe(en.recoveryOutcomeUnknown)
+    }
+  })
+
   it('searches explicit recorded causes and does not fabricate missing or truncated causes', () => {
     const missing = entry({ detail: '{"outcome":"error"}', severity: 'error' })
     expect(auditRecordedCause(translate, missing)).toBeNull()

@@ -37,7 +37,6 @@ import { composeNativeSlot, type EntryProps } from './native-tool-renderer.ts'
 import { forkDisplayCopy } from '../../contract/fork-messages.ts'
 import { createForkToolDisplay } from './fork-tool-display.ts'
 import { nativeHeaderViewRegistration, ownsNativeHeaderViews } from './native-header-views.ts'
-import type { AcpAuditViewVisibility } from './audit-view-visibility.ts'
 export { uniqueViewTabs } from './native-header-views.ts'
 import { activityViewport } from './activity-viewport.ts'
 import { ActivityAnchorSubscriptions } from './activity-anchor-subscriptions.ts'
@@ -52,7 +51,6 @@ export { activityBoundaries, finalAnswerStart } from './acp-chat-normalization.t
 
 type Dependencies = Pick<ActivityNodeProps, 'journalHub' | 't' | 'onOpenProjectedChild' | 'jsonStringWrapping'> & {
   readonly forkAt?: (sessionId: string, seq: number) => void
-  readonly auditVisibility?: AcpAuditViewVisibility
 }
 type NativeChatProps = ChatViewSlotProps & PropsRenderFactories
 
@@ -530,15 +528,6 @@ export function installAcpAssistantStream(ctx: Context, dependencies: Dependenci
   const localizeForkTool = createForkToolDisplay(() =>
     ctx.locale.resolveText({ en: 'en', zh: 'zh' }) === 'zh' ? 'zh' : 'en',
   )
-  if (dependencies.auditVisibility !== undefined) {
-    composeNativeSlot(
-      ctx,
-      'conversation.session',
-      (entry) => entry.children?.['conversation.view'] !== undefined && entry.inject !== undefined,
-      (Native, props) => h(Native, props),
-      (entry) => nativeHeaderViewRegistration(entry, dependencies.auditVisibility),
-    )
-  }
   composeNativeSlot(
     ctx,
     'conversation.view',
@@ -563,7 +552,7 @@ export function installAcpAssistantStream(ctx: Context, dependencies: Dependenci
     'conversation.session.header',
     ownsNativeHeaderViews,
     (Native, props) => h(Native, props),
-    (entry) => nativeHeaderViewRegistration(entry, dependencies.auditVisibility),
+    nativeHeaderViewRegistration,
   )
   // A shared Host persists a single message. Resolve its ACP copy in the viewer's
   // locale whenever DSH renders the failure, including when reopening a side chat.

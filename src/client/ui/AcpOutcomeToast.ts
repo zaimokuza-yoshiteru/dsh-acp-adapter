@@ -8,6 +8,10 @@ import css from './AcpOutcomeToast.module.css'
 
 const copy: Record<AcpUiOutcome, AcpLocaleKey> = {
   saved: 'toastProfileSaved',
+  'audit-access-denied': 'auditAccessDenied',
+  'support-download': 'auditExportComplete',
+  'support-incomplete': 'auditExportPartial',
+  'support-failed': 'auditExportFailed',
   'save-failed': 'toastProfileSaveFailed',
   'permission-audit-failed': 'toastPermissionAuditFailed',
   deleted: 'toastProfileDeleted',
@@ -37,7 +41,8 @@ export function AcpOutcomeToast({
   const snapshot = useSyncExternalStore(feedback.subscribe, feedback.getSnapshot, feedback.getSnapshot)
   if (snapshot === null) return null
   const info = snapshot.outcome === 'agent-permission-mode'
-  const success = snapshot.outcome === 'saved' || snapshot.outcome === 'deleted'
+  const success =
+    snapshot.outcome === 'support-download' || snapshot.outcome === 'saved' || snapshot.outcome === 'deleted'
   const message =
     snapshot.outcome === 'delegated-question-unavailable'
       ? snapshot.message

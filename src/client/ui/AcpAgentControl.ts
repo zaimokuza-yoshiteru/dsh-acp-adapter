@@ -1,4 +1,4 @@
-import { selectedAgentProvider, useComposerDefault, type ComposerDefaultProvider } from './composer-provider.ts'
+import { composerSelection, useComposerDefault, type ComposerDefaultProvider } from './composer-provider.ts'
 import { createElement as h, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
 import type { ViewerPageTarget } from '@deepseek-ai/dsh-experimental-liveshare-protocol'
@@ -35,7 +35,8 @@ import {
 
 type AgentControlProps = PropsRuntime<'conversation.input.left'> &
   PropsLocale<'acpActivity'> &
-  ComposerDefaultProvider & {
+  Pick<ComposerDefaultProvider, 'watchDefaultProvider'> & {
+    getDefaultSelection(): Promise<{ provider: string; model: string } | undefined>
     readonly remote: AcpRemoteLike
     readonly streamFactory: RemoteStreamFactory
     readonly publishReview: (provider: string, view: AcpSessionApprovalReviewView) => () => void
@@ -72,7 +73,7 @@ export function AcpAgentControl({
   useAgentSettings,
   publishReview,
   nativeStopLabel,
-  getDefaultProvider,
+  getDefaultSelection,
   watchDefaultProvider,
   feedback,
   sessionAccessSource,
@@ -84,7 +85,9 @@ export function AcpAgentControl({
   const running = useSession((state) => state.running)
   const optionWriteAllowed = useAccess('dshAcp/setAgentSessionOption')
   const clearAllowed = useAccess('dshAcp/clearAgentPreselection')
-  const provider = selectedAgentProvider(projection, useComposerDefault(getDefaultProvider, watchDefaultProvider))
+  const selection = composerSelection(projection, useComposerDefault(getDefaultSelection, watchDefaultProvider))
+  const provider = selection?.provider
+  const model = selection?.model
   const isAcp = useRouteOwnership((routes) => includesRoute(routes.providers, provider))
   const selectedProvider = isAcp ? provider : undefined
   const view: (Window & { __DSH_LIVESHARE_VIEWER__?: ViewerPageTarget }) | null | undefined = page?.defaultView
@@ -103,6 +106,7 @@ export function AcpAgentControl({
     null,
   )
   const [readFailed, setReadFailed] = useState(false)
+  const [preferredSetting, setPreferredSetting] = useState<string | undefined>(undefined)
   const epoch = useRef(0)
   const viewSignal = useRef<AbortController | null>(null)
   const [retry, setRetry] = useState(0)
@@ -112,6 +116,7 @@ export function AcpAgentControl({
     setBusy(false)
     setError(null)
     setReadFailed(false)
+    setPreferredSetting(undefined)
     setSnapshot(null)
     if (selectedProvider === undefined || sessionId === undefined) return
     const abort = new AbortController()
@@ -150,7 +155,7 @@ export function AcpAgentControl({
       abort.abort()
       void stream.dispose()
     }
-  }, [selectedProvider, supportsPreselection, remote, streamFactory, sessionId, retry, intentKey])
+  }, [selectedProvider, model, supportsPreselection, remote, streamFactory, sessionId, retry, intentKey])
 
   useLayoutEffect(() => {
     if (
@@ -197,12 +202,34 @@ export function AcpAgentControl({
       optionWriteAllowed &&
       (!snapshot.preselection || snapshot.preselectionRevision !== undefined),
   }
-  const groups = agentControlMenuGroups(visibleSnapshot, t)
+  const groups = agentControlMenuGroups(visibleSnapshot, t, model)
   const primary = supportsPreselection ? primaryAgentControlGroup(groups) : undefined
   const label = primary
     ? (primary.choices.find((choice) => choice.current)?.label ?? primary.name)
     : agentControlLabel(snapshot, t)
   const footer = [...agentControlFooter(snapshot, t)]
+  const unavailableChoice =
+    snapshot.preselection &&
+    snapshot.preselected?.some(
+      (write) =>
+        !groups.some((group) =>
+          group.choices.some(
+            (choice) =>
+              choice.current &&
+              choice.write.kind === write.kind &&
+              choice.write.id === write.id &&
+              (write.kind === 'mode' || (choice.write.kind === 'config' && choice.write.value === write.value)),
+          ),
+        ),
+    )
+  const unconfirmed = Boolean((intent && !busy) || unavailableChoice)
+  const status =
+    snapshot.preselection && snapshot.preselected?.length
+      ? t('agentControlPreselected')
+      : snapshot.freshness === 'stale' && !snapshot.preselection
+        ? t('agentStateStale')
+        : undefined
+  if (snapshot.preselection && status && !unconfirmed) footer.push({ type: 'label', id: 'preselection', text: status })
   const nativeCommands = readFailed ? undefined : snapshot.nativeCommands
   if (snapshot.freshness === 'stale' && !snapshot.preselection && !running)
     footer.push({
@@ -230,10 +257,11 @@ export function AcpAgentControl({
   if (running || (!visibleSnapshot.editable && snapshot.freshness === 'live'))
     footer.push({ type: 'label', id: 'read-only', text: t(running ? 'agentControlRunning' : 'agentControlReadOnly') })
   if (error !== null) footer.push({ type: 'label', id: 'error', text: localizedDiagnostic(t, error.key, error.detail) })
-  if (intent && !busy) footer.push({ type: 'label', id: 'unconfirmed', text: t('agentControlUnconfirmed') })
+  if (unconfirmed) footer.push({ type: 'label', id: 'unconfirmed', text: t('agentControlUnconfirmed') })
   const submit = async (
     action: (signal?: AbortSignal) => Promise<{ ok: true } | { ok: false; error: { message: string } }>,
     preselection?: AgentControlChoice['write'] | null,
+    settingId?: string,
   ): Promise<void> => {
     const current = epoch.current
     // Submitted operations outlive this view; only their local error state is generation-scoped.
@@ -267,7 +295,10 @@ export function AcpAgentControl({
         : await action()
       if (!result.ok) {
         if (!token || !view?.aborted) reportFailure(result.error.message)
-      } else if (intentKey && token) finishFirstTurnIntent(intentKey, token)
+      } else {
+        if (intentKey && token) finishFirstTurnIntent(intentKey, token)
+        if (current === epoch.current && (settingId || preselection === null)) setPreferredSetting(settingId)
+      }
     } catch (reason) {
       if (!token || !view?.aborted) reportFailure(reason instanceof Error ? reason.message : String(reason))
     } finally {
@@ -292,6 +323,7 @@ export function AcpAgentControl({
     void submit(
       (signal) => remote.setAgentSessionOption(snapshot.preselection ? target : sessionId, item.write, signal),
       snapshot.preselection ? item.write : undefined,
+      item.write.kind === 'config' && primary?.id !== 'config:' + item.write.id ? 'config:' + item.write.id : undefined,
     )
   }
   const actions = []
@@ -322,7 +354,10 @@ export function AcpAgentControl({
     pendingIntent: intent !== null,
     actions,
     footer,
-    label: intent && !busy ? t('agentControlChooseSetting') : label,
+    preferredSetting,
+    status,
+    unconfirmed,
+    label: unconfirmed ? t('agentControlChooseSetting') : label,
     t,
     open,
     disabled: busy,

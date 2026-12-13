@@ -22,7 +22,7 @@ The DSH native approval service defaults to `ask`. The `never` policy rejects re
 
 ## Team-scoped rules and background runs
 
-In the lead chat, open **Select model → Subagents → When human input is needed**. This setting affects subsequent requests from ACP leads and members managed by the adapter in this team. You can set it before creating the first member. Choose **Global** to restore the default from **Plugin details → Delegation and teams**.
+In the lead chat, open **Select model → Subagents → When human input is needed**. This setting affects subsequent requests from ACP leads and members managed by the adapter in this team. You can set it before creating the first member. Choose **Global** to restore the default from **Plugin details → Sessions and collaboration → Delegation and teams**.
 
 - **Lead only** is the initial default. Only the lead can ask you. Members work in the background.
 - **Lead and members** lets members wait for human input. Review pending requests in the lead chat or open the member chat.
@@ -36,7 +36,7 @@ Independent reviews can still call a model and consume review tokens. In a backg
 
 ## Session tools
 
-Open **Plugin details → Session tools** to manage two independent, plugin-wide switches. Both are on by default.
+Open **Plugin details → Sessions and collaboration → Session tools** to manage two independent, plugin-wide switches. Both are on by default.
 
 - **Allow models to start Agent chats** lets a model use `create_agent_session` during a workspace owner’s request in a main chat. It can start an independent chat with a configured Agent and one of its listed models. The new chat starts without the original history. An optional first task may incur model charges. Subagents and guests cannot use this tool to start chats.
 - With **Allow handoff recipients to read the original chat** on, new handoff drafts have the history checkbox selected by default. **To send only the summary and your instructions, clear the checkbox before sending.** After you send the handoff, the authorized recipient can use `read_handoff_history` to search earlier user and assistant messages from completed turns by keyword or speaker. Each read checks the grant, workspace, directories and sharing scope. Turning the switch off also blocks further reads through this tool by earlier recipients. Already delivered content stays in the chat.
@@ -74,7 +74,7 @@ In a test with CodeBuddy 2.185.0, native `auto` performed a write covered by `pe
 
 ## AI approval
 
-1. In **Plugin details → AI approval**, choose a reviewer profile and model, then enable review. It is off by default and supports eligible local Devin and OpenCode sessions on macOS and Linux. Windows and SSH retain their usual approval paths.
+1. In **Plugin details → Approvals → AI approval**, choose a reviewer profile and model, then enable review. It is off by default and supports eligible local Devin and OpenCode sessions on macOS and Linux. Windows and SSH retain their usual approval paths.
 2. A separate process with no tools assesses the operation’s effects and the user’s authorization. The provider receives the redacted task and operation, which may include paths or edits. Review uses the profile’s current account and can consume review tokens.
 3. On first enablement, an authorized operation below high risk is allowed once. A high-risk action or one that explicitly conflicts with the task is declined once. Turn on **Ask me before AI declines an action** to decide these requests yourself. The configuration values are `highRiskAction: deny` and `highRiskAction: ask`, respectively. An older configuration with only `aiApproval: true` retains manual review.
 4. A shield on the composer shows review is available. A clock shows a review in progress. With audit access, select the badge to inspect the action, model judgment and final decision source for each request. A refusal and any suggested alternative also appear in the chat. Parameters and explanations are redacted. Missing information in older records is marked unavailable, while existing backups retain their original contents.

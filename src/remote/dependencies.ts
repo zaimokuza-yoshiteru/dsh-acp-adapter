@@ -185,6 +185,7 @@ export interface AcpRemoteServiceDeps {
   }
   /** Host-projected, bounded sidecar rows. Raw persistence payloads stay host-side. */
   auditTimeline?: {
+    readonly recentStart?: (sessionId: string, head: number) => number
     readonly list: (
       sessionId: string,
       afterSeq: number,
@@ -198,6 +199,7 @@ export interface AcpRemoteServiceDeps {
       afterSeq: number,
       limit: number,
       throughSeq: number,
+      newestFirst?: boolean,
     ) => Promise<{
       readonly entries: readonly AcpAuditTimelineEntry[]
       readonly scannedThrough: number
@@ -209,6 +211,17 @@ export interface AcpRemoteServiceDeps {
   /** Host-owned ACP activity journal. All reads are bounded and session-scoped;
    * raw sidecar handles never cross the Remote boundary. */
   activityTimeline?: {
+    readonly scanPage?: (
+      sessionId: string,
+      afterRevision: number,
+      limit: number,
+      head: number,
+    ) => Promise<{
+      readonly activities: readonly AcpActivityView[]
+      readonly scannedThrough: number
+      readonly unreadableRecords: number
+    }>
+    readonly recentStart?: (sessionId: string, head: number) => number
     readonly currentPage?: (
       sessionId: string,
       afterActivitySeq: number,

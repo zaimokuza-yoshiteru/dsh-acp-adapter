@@ -16,7 +16,7 @@
 //   hostComposition  src/host/composition/**   —— 注册表组合、llm-stub、入口壳
 //   hostEntry        src/index.ts              —— 包入口（只允许 re-export hostComposition）
 //   clientData       src/client/data/**        —— 面板/选择器逻辑（仅可下行 import contract；
-//                                             store slices 可使用 Alpha 公共 dsh-client-store）
+//                                             公共 DSH 数据依赖按下方清单检查）
 //   clientUi         src/client/ui/**          —— UI 组件与样式（可 import react + 岛的文案类型）
 //   clientEntry      src/client/index.ts       —— client 入口
 //
@@ -45,8 +45,8 @@
 //   - protocol 及以下各层不得 import domain/host/remote（依赖只向下流）
 //   - client/* 的相对 import 只允许逃向 src/contract/（共享 wire 类型）；react 只允许出现在
 //     clientUi
-//   - clientData 只许同层 + contract import；另显式允许 DSH 公共 store 与
-//     RemoteJournalStream 两个基础设施边
+//   - clientData 只许同层 + contract 和清单中的 DSH 公共数据依赖
+//     仅 Remote 解码入口使用 dsh-util-values 校验隔离窗口的普通对象
 //
 // 实现：fs 直读 src/**/*.ts，正则抽静态 import/export-from 与动态 import 的
 // specifier，相对 specifier 解析回 src 相对路径定层后对照白名单。先例：
@@ -343,6 +343,8 @@ describe(' 分层架构守卫', () => {
       .filter((i) => layerOf(i.fromFile) === 'clientData')
       .filter(
         (i) =>
+          // Reuse DSH's realm-safe JSON prototype check at the RPC boundary only.
+          !(i.fromFile === 'client/data/logic.ts' && i.specifier === '@deepseek-ai/dsh-util-values') &&
           ![
             '@deepseek-ai/dsh-client-store',
             '@deepseek-ai/dsh-util-crypto',

@@ -49,7 +49,7 @@ import { SessionTransferNotice } from './ui/SessionTransferNotice.ts'
 import { HandoffComposer, HandoffDock } from './ui/SessionHandoff.ts'
 import { AcpToolFiles, acpToolFilesDefinition } from './ui/AcpToolFiles.ts'
 import { automaticHandoffInputDefinition } from './ui/handoff-input-definition.ts'
-import { readDefaultAgentPreset } from './coordinator/native-session-navigation.ts'
+import { readLegacyPresetStatus } from './coordinator/native-session-navigation.ts'
 import { CrossBackendCoordinator } from './coordinator/cross-backend-coordinator.ts'
 import { AcpNativeForkCoordinator, type NativeForkFailure } from './coordinator/native-fork.ts'
 import { createNativeForkJournal } from './coordinator/native-fork-journal.ts'
@@ -84,11 +84,12 @@ import { AcpPermissionQuestion, createAcpPermissionQuestionStore } from './ui/ac
 import { isAcpPermissionQuestion } from './ui/permission-question-carrier.ts'
 import { nativeRequestAttribute, revealChildRequest } from './ui/reveal-child-request.ts'
 import { actionableChildRequest, teamRequestSource } from './ui/team-approval-actions.ts'
-import type { AcpSectionWire, AcpTranslate } from './ui/AcpSection.ts'
+import type { AcpSectionWire } from './ui/AcpSection.ts'
 import { ACP_SETTINGS_NS } from './data/logic.ts'
 import type { AcpSettings } from './data/logic.ts'
-import { AcpAuditVisibilityGate, createAcpAuditView } from './ui/AcpAuditHeaderAction.ts'
-import { AcpAuditViewVisibility } from './ui/audit-view-visibility.ts'
+import { IconQuestionOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { createAcpAuditEntry } from './ui/AcpAuditEntry.ts'
+import { AcpAuditNavigation, auditAccessCurrent } from './ui/audit-view-visibility.ts'
 import { createAcpJsonStringWrapping, type AcpJsonStringWrapping } from './ui/json-tree.ts'
 import { en, zh } from './ui/locales.ts'
 import type { AcpRemoteLike, AcpRecoveryView } from './data/acp-remote.ts'
@@ -106,6 +107,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
 
 export const inject = [
   'uiConversation',
+  'contextMenus',
   'modules',
   'slots',
   'locale',
@@ -244,8 +246,8 @@ async function registerUi(ctx: ClientContext): Promise<void> {
       if (!result.ok) throw result.error
       return result.value
     },
-    accountUsage: async (id, refresh) => {
-      const result = await acpRemote.accountUsage(id, refresh)
+    accountUsage: async (id, refresh, peek) => {
+      const result = await acpRemote.accountUsage(id, refresh, peek)
       if (!result.ok) throw new Error('Account information unavailable')
       return result.value
     },
@@ -258,7 +260,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
     saveAgent: (editingId, draft) => panelController.saveAgent(editingId, draft),
     deleteAgent: (id) => panelController.deleteAgent(id),
     notifyOutcome: feedback.report,
-    defaultAgentPreset: () => readDefaultAgentPreset(ctx),
+    legacyPresetStatus: () => readLegacyPresetStatus(ctx),
     setSessionTool: (name, enabled) => panelController.setSessionTool(name, enabled),
     setDelegationInteraction: (value) => panelController.setDelegationInteraction(value),
     setFollowParentMode: (enabled) => panelController.setFollowParentMode(enabled),
@@ -269,7 +271,6 @@ async function registerUi(ctx: ClientContext): Promise<void> {
     selectReviewModel: (selection, enable) => panelController.selectReviewModel(selection, enable),
     countBoundSessions: (id) => panelController.countBoundSessions(id),
   }
-  const settingsT = ctx.locale.bind('settings.acp') as AcpTranslate
   ctx.uiConversation.events.register(createAcpEffectiveRouteDefinition())
   ctx.uiConversation.events.register(acpPromptAnchorDefinition)
   ctx.uiConversation.events.register(automaticHandoffInputDefinition)
@@ -350,20 +351,34 @@ async function registerUi(ctx: ClientContext): Promise<void> {
       AcpSection,
     ),
   )
-  const auditVisibility = new AcpAuditViewVisibility()
-  // The view registration follows the plugin, not a React session gate. A gate
-  // can unmount after Native has withdrawn its Session binding but before scope
-  // cleanup; changing the global view roster there re-enters all old bindings.
-  ctx.slots.inject('conversation.view', () =>
+  const audit = new AcpAuditNavigation(
+    (target) =>
+      ctx.sidebarRight.mounted.getSnapshot() === target.sessionId &&
+      isConversationRetained(sessions, target.sessionId) &&
+      auditAccessCurrent(target, sessionAccessSource),
+  )
+  const auditT = ctx.locale.bind('acpActivity')
+  ctx.effect(() => {
+    const unregister = ctx.contextMenus.register(audit.menu(ctx.locale, () => auditT('auditOpen')))
+    return () => {
+      unregister()
+      audit.dispose()
+    }
+  }, 'dsh-acp: session troubleshooting')
+  ctx.slots.inject('contextMenu.icon', () =>
+    ctx.slots.register({ name: 'contextMenu.icon', key: 'dsh-acp.troubleshooting' }, IconQuestionOutlineRegular),
+  )
+  ctx.slots.inject('conversation.session.header.utilities', () =>
     ctx.slots.register(
       {
-        name: 'conversation.view',
-        id: 'dsh-acp-audit',
-        order: 20,
-        label: () => settingsT('auditOpen'),
+        name: 'conversation.session.header.utilities',
+        id: 'dsh-acp-troubleshooting',
+        order: 100,
         locale: 'acpActivity',
         inject: () => ({
-          remote: acpRemote,
+          hooks: { routeOwnership: managedRoutes.store, mountedSession: ctx.sidebarRight.mounted },
+          claim: audit.claim,
+          feedback,
           pendingHuman: (id: string) => {
             const pending = ctx
               .get('uiSession', false)
@@ -377,28 +392,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
           },
         }),
       },
-      createAcpAuditView(acpRemote, jsonStringWrapping),
-    ),
-  )
-  // The same per-session source filters both native header navigation and body
-  // selection; ordinary model sessions retain the native view set and fallback.
-  ctx.slots.inject('conversation.session.header.utilities', () =>
-    ctx.slots.register(
-      {
-        name: 'conversation.session.header.utilities',
-        id: 'dsh-acp-audit-visibility',
-        order: 100,
-        inject: (): {
-          readonly remote: AcpRemoteLike
-          readonly onVisibilityChange: typeof auditVisibility.setVisible
-          readonly hooks: { routeOwnership: typeof managedRoutes.store }
-        } => ({
-          remote: acpRemote,
-          hooks: { routeOwnership: managedRoutes.store },
-          onVisibilityChange: auditVisibility.setVisible,
-        }),
-      },
-      AcpAuditVisibilityGate,
+      createAcpAuditEntry(acpRemote, jsonStringWrapping),
     ),
   )
   installMemberModelPickerGuard(
@@ -413,7 +407,6 @@ async function registerUi(ctx: ClientContext): Promise<void> {
     journalHub,
     t: ctx.locale.bind('acpActivity'),
     jsonStringWrapping,
-    auditVisibility,
     onOpenProjectedChild: openProjectedChild,
     forkAt: (sessionId, seq) => {
       void nativeFork.fork(sessionId as SessionId, seq)
@@ -870,17 +863,18 @@ async function registerUi(ctx: ClientContext): Promise<void> {
           remote: acpRemote,
           sessionAccessSource,
           streamFactory: ctx.remote,
-          hooks: { routeOwnership: managedRoutes.store },
+          hooks: { routeOwnership: managedRoutes.store, auditTarget: audit.target },
+          openAudit: audit.open,
           createNewSession: openIndependentSession,
         }),
       },
       AcpRecoveryDock,
     ),
   )
-  ctx.slots.inject('conversation.input.right', () =>
+  ctx.slots.inject('conversation.input.left', () =>
     ctx.slots.register(
       {
-        name: 'conversation.input.right',
+        name: 'conversation.input.left',
         id: 'dsh-acp-account-plan',
         order: 90,
         locale: 'acpActivity',
@@ -928,6 +922,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
           },
           nativeStopLabel: () => ctx.locale.bind('conversation')('input.stop'),
           feedback,
+          getDefaultSelection,
           ...composerDefault,
         }),
       },

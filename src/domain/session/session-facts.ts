@@ -5,7 +5,7 @@ import type { AcpActivityPresentation } from '../policy/activity-presentation.ts
 import { acpReplayPayloadOf, acpReplayPayloadSchema } from './acp-replay-payload.ts'
 import type { ModelContextSnapshot } from './model-context-snapshots.ts'
 import { EXTERNAL_SUBAGENT_DESCRIPTOR_PROVIDER } from '../../contract/external-subagent.ts'
-import { firstTurnOptionsRecord, firstTurnOptionsSchema } from './first-turn-options.ts'
+import { firstTurnOptionsForModel, firstTurnOptionsRecord, firstTurnOptionsSchema } from './first-turn-options.ts'
 import { delegationInteractionRecord, delegationInteractions } from '../../contract/delegation.ts'
 import { unsentModelSwitchRecord, unsentModelSwitchSchema } from './unsent-model-switch.ts'
 
@@ -101,6 +101,10 @@ export function applySessionFact(previous: SessionFacts, event: SessionEventLike
         (event.data as { provider?: string } | null)?.provider !== state.firstTurnOptions.provider))
   )
     state = withFirstTurnOptions(state, event.seq)
+  if (state.firstTurnOptions && event.type === 'model/selection') {
+    const next = firstTurnOptionsForModel(state.firstTurnOptions, (event.data as { model?: string } | null)?.model)
+    if (next !== state.firstTurnOptions) state = withFirstTurnOptions(state, event.seq, next)
+  }
   if (
     state.unsentModelSwitch !== undefined &&
     ['turn/start', 'agent/inbox/spliced', 'user/message', 'request/header', 'workspace-root/change'].includes(
@@ -223,6 +227,7 @@ export interface SessionLike {
     signal?: AbortSignal,
   ): Promise<(() => boolean) | undefined>
   firstTurnAcpRoute?(provider: string): boolean
+  firstTurnAcpModel?(provider: string): string | undefined
   writeFirstTurnOptions?(options: z.infer<typeof firstTurnOptionsSchema>): void
   readCommittedModelRetry?(
     failureSeq: number,

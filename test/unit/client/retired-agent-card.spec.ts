@@ -34,7 +34,7 @@ function text(value: unknown): string {
   if (Array.isArray(value)) return value.map(text).join(' ')
   return isNode(value) ? text(value.props.children) : ''
 }
-function renderPanel(snapshot: AcpPanelSnapshot, locale = en) {
+function renderPanel(snapshot: AcpPanelSnapshot, locale = en, mayManage = true) {
   const panel: AcpSectionWire = {
     accountUsage: vi.fn(),
     storageUsage: vi.fn(),
@@ -44,7 +44,7 @@ function renderPanel(snapshot: AcpPanelSnapshot, locale = en) {
     saveAgent: vi.fn(),
     deleteAgent: vi.fn(),
     setAiApproval: vi.fn(),
-    defaultAgentPreset: vi.fn(),
+    legacyPresetStatus: vi.fn(),
     setLegacyAcpPreset: vi.fn(),
     setDelegationInteraction: vi.fn(),
     setFollowParentMode: vi.fn(),
@@ -57,6 +57,7 @@ function renderPanel(snapshot: AcpPanelSnapshot, locale = en) {
   const tree = expand(
     AcpSection({
       t: (key, params) => locale[key].replace(/\{(\w+)\}/g, (_, name: string) => String(params?.[name] ?? '')),
+      useRemoteAccess: (action) => action !== 'settings/mutate' || mayManage,
       useStore: (selector) => selector(snapshot),
       panel,
     }),
@@ -106,6 +107,14 @@ it.each([zh, en])(
         agentErrors: {},
       },
     }
+    const restricted = renderPanel(snapshot, locale, false)
+    expect(text(restricted.tree)).toContain(locale.readOnly)
+    expect(nodes(restricted.tree).filter((node) => node.props['data-dsh-acp-account'] !== undefined)).toHaveLength(0)
+    expect(
+      nodes(restricted.tree)
+        .filter((node) => node.type === 'Button' && text(node) === locale.refresh)
+        .map((node) => node.props.disabled),
+    ).toEqual([true, true, true])
     const off = renderPanel(snapshot, locale)
     const switches = nodes(off.tree).filter((node) => node.type === 'Switch' && node.props.label === locale.aiApproval)
     expect(switches).toHaveLength(1)
@@ -117,14 +126,17 @@ it.each([zh, en])(
       expect(text(firstVisit.tree)).toContain(step)
       expect(text(off.tree)).not.toContain(step)
     }
-    const reviewMenu = (tree: unknown) =>
-      nodes(tree).find(
+    const reviewMenu = (tree: unknown) => {
+      const menus = nodes(tree).filter(
         (node) =>
           node.type === 'Menu' &&
-          node.props.listClassName !== undefined &&
-          (node.props.items as { label: string }[]).some((item) => item.label === 'Work · Fast'),
+          isNode(node.props.anchor) &&
+          node.props.anchor.props['aria-label'] === locale.reviewModel,
       )
-    expect(reviewMenu(off.tree)).toBeDefined()
+      expect(menus).toHaveLength(1)
+      return menus[0]!
+    }
+    expect(reviewMenu(off.tree).props.items).toContainEqual(expect.objectContaining({ label: 'Work · Fast' }))
     ;(switches[0]!.props.onChange as (next: boolean) => void)(true)
     expect(off.panel.setAiApproval).not.toHaveBeenCalled()
     const on = renderPanel({ ...snapshot, settings: { ...snapshot.settings, aiApproval: true } }, locale)
@@ -135,7 +147,7 @@ it.each([zh, en])(
     expect(text(on.tree)).toContain(locale.reviewAskOnDecline)
     ;(disposition.props.onChange as (next: boolean) => void)(false)
     expect(on.panel.setHighRiskAction).toHaveBeenCalledWith('deny')
-    const menu = reviewMenu(on.tree)!
+    const menu = reviewMenu(on.tree)
     expect(text(menu.props.anchor)).toContain(locale.reviewLegacy)
     const choices = menu.props.items as { id: string; label: string }[]
     expect(choices.map((c) => c.label)).toEqual(['Team Devin · Reviewer Two', 'Work · Fast'])
@@ -152,8 +164,7 @@ it.each([zh, en])(
       },
       locale,
     )
-    const names = nodes(duplicate.tree).find((node) => node.type === 'Menu' && node.props.listClassName !== undefined)!
-      .props.items as { label: string }[]
+    const names = reviewMenu(duplicate.tree).props.items as { label: string }[]
     expect(names.map((item) => item.label)).toEqual([
       'Work · Fast (work / work/fast)',
       'Work · Fast (other / work/fast)',
@@ -170,6 +181,7 @@ it.each([zh, en])(
       locale,
     )
     expect(text(missing.tree)).toContain(locale.reviewModelMissing)
+    expect(text(missing.tree)).toContain(locale.reviewCheck)
     const offlineChoice = nodes(missing.tree).find(
       (node) => node.type === 'Switch' && node.props.label === locale.reviewAskHighRisk,
     )!
@@ -233,9 +245,9 @@ it.each([zh, en])('shows a localized retired configuration and keeps explicit de
   const row = nodes(tree).find((node) => node.props['data-dsh-acp-agent'] === 'old')
   const buttons = nodes(row).filter((node) => node.type === 'Button')
   expect(buttons.find((node) => text(node) === locale.refresh)?.props.disabled).toBe(true)
-  const remove = buttons.find((node) => text(node) === locale.remove)
-  expect(remove).toBeDefined()
-  expect(remove?.props.disabled).toBe(false)
+  const actions = nodes(row).find((node) => node.type === 'Menu')!
+  const remove = (actions.props.items as { id: string }[]).find((item: { id: string }) => item.id === 'delete')
+  expect(remove).toMatchObject({ label: locale.remove, disabled: false, danger: true })
 })
 
 it('recovers a failed Host health read even when the user has no configured Agent', () => {

@@ -2,7 +2,7 @@ import { mkdirSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { launchBrowser, newEnglishPage, type TestBrowser } from './browser.ts'
-import { openAcpPluginDetail } from './plugin-panel.helpers.ts'
+import { manageAgent, openAcpPluginDetail } from './plugin-panel.helpers.ts'
 import { launchAdapterWorld } from './scaffold.ts'
 
 it('chooses an OpenCode project directory from the Host and persists only the saved single-tool rule', async () => {
@@ -25,7 +25,7 @@ it('chooses an OpenCode project directory from the Host and persists only the sa
     mkdirSync(folder)
     const project = realpathSync(folder)
     const detail = await openAcpPluginDetail(page)
-    await detail.getByRole('button', { name: 'Edit', exact: true }).click()
+    await manageAgent(detail, 'Edit')
     await detail.getByText('OpenCode project tool permissions', { exact: true }).click()
     await detail.getByRole('button', { name: 'Add project tool permission' }).click()
     const field = detail.getByRole('textbox', { name: 'Project directory (rule 1)' })
@@ -83,7 +83,7 @@ it('keeps a native chooser failure actionable when switching the settings langua
     })
     await page.goto(host.authenticatedUrl)
     const detail = await openAcpPluginDetail(page)
-    await detail.getByRole('button', { name: 'Edit', exact: true }).click()
+    await manageAgent(detail, 'Edit')
     await detail.getByText('OpenCode project tool permissions', { exact: true }).click()
     await detail.getByRole('button', { name: 'Add project tool permission' }).click()
     await detail.getByRole('button', { name: 'Choose project directory' }).click()

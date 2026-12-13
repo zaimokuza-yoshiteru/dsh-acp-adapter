@@ -55,10 +55,18 @@ DSH 原生组件显示助手回复、问题、Diff、计划、任务及终端。
 
 每次程序调用最多显示 64 个有 DSH 执行记录的子调用。详情过大时，列表可能提前截断。ACP `usage_update` 用于显示上下文占用。若无法区分累计用量与单轮用量、输入与缓存，这些数字不会计入 DSH 的精确计费。
 
+账户信息由运行 Agent 的本地宿主按需查询，只有能管理宿主设置并获准查询账户的用户可查看。连接检查不查询余额。缺失值留空，查询和重置时间采用查看者的时区。
+
+输入框左侧和详情页共用额度展示。预览只查宿主内存和本机登录文件的元数据，不启动 CLI。Devin 和 Codex 在主动查询确认登录来自受支持的本地文件后，才可按 Agent、注册代次、启动配置和文件版本复用结果。最长保留 10 分钟，最早的额度重置时间优先。打开时先校验预览，再启动查询。登录或授权发生变化时停止复用。仅在核实为同一用户、团队和套餐的 Devin 临时通信错误时保留上次数据并标出更新失败。其他失败只展示本次可核实的字段。
+
+- Devin 先用 `auth status` 核对本地登录。用户主动查看额度时，插件只读标准目录的 `devin/credentials.toml`，通过宿主代理策略向固定的 `https://server.codeium.com` 请求 `GetUserStatus`。禁止重定向，核对用户、团队和套餐后才显示数据。此接口供 CLI 使用，可能变更。自定义登录目录、内联密钥、其他服务地址或查询失败时可通过 [Devin 用量页](https://app.devin.ai/settings/usage) 核对。[各套餐限制不同](https://docs.devin.ai/admin/billing/self-serve)。按需余额保留正负号，单位为美元。登录文件内容和身份字段不会写入插件库或发往客户端。
+- Codex 的 ChatGPT 额度响应优先提供套餐，额度查询失败时保留本次登录查询的套餐。Antigravity 仅显示 CLI 返回的有效额度。
+- 直启的 Claude Agent 通过同一启动器的 `--cli` 发出实验性 `get_usage` 控制请求。仅查询可识别的官方账户。OpenCode 通过同一 CLI 的独立 `experimental.usage.limits` 接口读取本机 Console 的 Go 额度。两者都不发送聊天提示。第三方模型、会话积分消耗与上下文占用不能用于计算订阅余额。
+
 增量终端输出使用 DSH 的后台任务服务。取消回执只表示已收到请求。需等到任务报告最终状态后才能确认执行结果。
 
-诊断默认关闭；打开后归对应 Host 或单次测试所有。DSH 原生会话 ZIP 与插件安全摘要包含不同数据。[导出与脱敏](../README.md#排障与反馈)
+已建立的 ACP 会话通过标题栏 **更多操作 → 排障与反馈** 读取当前会话的记录，无需开启开发者工具。查看记录需有对应会话的读取权限，切换会话时关闭对话框。额外的协议跟踪默认关闭，开启后仅归对应 Host 或单次测试所有。DSH 原生会话 ZIP 与插件安全摘要包含不同数据。[导出与脱敏](../README.md#排障与反馈)
 
 ## Agent 差异与旧版预设
 
-通用 Agent 共用连接、会话、工具审批和恢复路径；特有参数、协议通知与身份匹配归 `src/agents/`。旧版 `acp-adapter` 预设仅在默认值、已存历史或迁移状态需要时注册。导入旧聊天后若缺少识别信息，请在插件详情的 **旧版会话 → 旧 ACP 模式** 选择**启用**。如需关闭，请先更换仍引用旧模式的 DSH 默认值。[Agent 兼容与贡献](agent-compatibility.md) · [验证场景](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/test/e2e/README.md) · [发布与回退](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/docs/releasing.md)
+通用 Agent 共用连接、会话、工具审批和恢复路径；特有参数、协议通知与身份匹配归 `src/agents/`。旧版 `acp-adapter` 预设仅在默认值、已存历史或迁移状态需要时注册。导入旧聊天后若缺少识别信息，请在插件详情的 **维护与兼容 → 旧 ACP 模式** 选择**启用**。如需关闭，请先更换仍引用旧模式的 DSH 默认值。[Agent 兼容与贡献](agent-compatibility.md) · [验证场景](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/test/e2e/README.md) · [发布与回退](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/docs/releasing.md)

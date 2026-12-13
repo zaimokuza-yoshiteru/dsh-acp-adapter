@@ -26,6 +26,24 @@ describe('manual account usage guides', () => {
     ).toBeUndefined()
   })
 
+  it('only queries direct Claude ACP and OpenCode CLI profiles', () => {
+    for (const [command, args, provider] of [
+      ['claude-agent-acp', [], 'claude'],
+      ['opencode', ['acp'], 'opencode'],
+    ] as const) {
+      const config = { ...buddy, command, args: [...args] }
+      expect(accountUsageProvider('custom', config)).toBe(provider)
+      for (const extra of [
+        { args: [...args, '--custom'] },
+        { command: './' + command },
+        { command: 'npx' },
+        { runtime: 'devin' as const },
+      ])
+        expect(accountUsageProvider('custom', { ...config, ...extra })).toBeUndefined()
+    }
+    expect(links({}).every((link) => link.url.endsWith('/profile/plan'))).toBe(true)
+  })
+
   it('offers both CodeBuddy sites when login region is unknown, even with a localized CLI', () => {
     expect(links({ env: { LANG: 'zh_CN.UTF-8' } }).map((link) => link.site)).toEqual(['cn', 'intl'])
     expect(
@@ -70,9 +88,11 @@ describe('manual account usage guides', () => {
   it('only links OpenCode billing for a concrete OpenCode provider model', () => {
     const config = { command: '/installed/opencode', args: ['acp'] }
     for (const model of ['opencode-go/sample', 'opencode/sample'])
-      expect(links(config, model)[0]?.url).toBe('https://opencode.ai/docs/console/billing/')
+      expect(links(config, model)).toEqual([
+        { site: 'opencode-billing', url: 'https://opencode.ai/docs/console/billing/' },
+      ])
     for (const model of [undefined, 'opencode-go/', 'openrouter/vendor/model', 'dsh-acp:current-config'])
-      expect(links(config, model)[0]?.url).toBe('https://opencode.ai/docs/providers/')
+      expect(links(config, model)).toEqual([{ site: 'opencode-providers', url: 'https://opencode.ai/docs/providers/' }])
   })
 
   it('covers the official Claude launcher without inferring billing from a model or login', () => {

@@ -182,6 +182,26 @@ function freshModes() {
   }
 }
 
+/** Controlled composer test. The initial catalog, selected model and no-speed model differ. */
+function updateSpeed(options: MockConfigOption[], model: string) {
+  if (!process.env.MOCK_SPEED_RESPONSE) return
+  const old = options.findIndex((entry) => entry.id === 'speed')
+  if (old >= 0) options.splice(old, 1)
+  const index = MODEL_OPTIONS.findIndex((entry) => entry.value === model)
+  if (index < 0 || index > 1) return
+  options.push({
+    type: 'select',
+    category: 'model_config',
+    id: 'speed',
+    name: 'Speed',
+    currentValue: 'standard',
+    options: [
+      { value: 'standard', name: 'Standard' },
+      index === 0 ? { value: 'ultrafast', name: 'Ultrafast' } : { value: 'fast', name: 'Fast' },
+    ],
+  })
+}
+
 function freshConfigOptions() {
   // Default fixture: mode (five choices), model (three choices), optional thought level.
   const options: MockConfigOption[] = [
@@ -228,6 +248,7 @@ function freshConfigOptions() {
       options: levels.map((value) => ({ value, name: value[0].toUpperCase() + value.slice(1) })),
     })
   }
+  updateSpeed(options, MODEL_OPTIONS[0].value)
   return options
 }
 
@@ -909,8 +930,15 @@ function handleSetConfigOption(msg: MockRequest) {
     log(`set_config_option configId=${configId} value=${JSON.stringify(value)} (refused by scenario)`)
     return respondError(msg.id, -32603, 'config write refused by scenario (config-write-fail)')
   }
+  if (configId === 'speed' && process.env.MOCK_SPEED_RESPONSE) {
+    if (!option.options.some((item) => item.value === value)) return respondError(msg.id, -32602, 'Unsupported speed')
+    const reply = fs.readFileSync(process.env.MOCK_SPEED_RESPONSE, 'utf8')
+    if (reply === 'reject') return respondError(msg.id, -32603, 'Speed refused')
+    if (reply === 'unconfirmed') return respond(msg.id, { configOptions: session.configOptions })
+  }
   option.currentValue = value
   if ((option.category === 'model' || configId === 'model') && typeof value === 'string') {
+    if (session.configOptions) updateSpeed(session.configOptions, value)
     const levels = thoughtLevelsForModel(value)
     const thought = session.configOptions?.find((candidate) => candidate.id === 'thought_level')
     if (levels !== undefined && thought?.type === 'select') {

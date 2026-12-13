@@ -3,9 +3,20 @@ import { isAnonymousCodeBuddyLaunch } from './codebuddy-profile.ts'
 import { isLocalOpenCodeReviewProfile, isOpenCodeReviewModel } from './opencode-review.ts'
 import { isLocalDevinReviewProfile } from './devin-review.ts'
 
-import type { AcpAccountProvider } from './remote.ts'
+import type { AcpAccountProvider, AcpAccountUsageView } from './remote.ts'
 
 export type { AcpAccountUsageView, AcpAccountWindow, AcpAccountProvider } from './remote.ts'
+
+export const ACCOUNT_PREVIEW_TTL_MS = 10 * 60_000
+
+/** An earlier snapshot stops being meaningful as soon as any of its windows rolls over. */
+export function accountPreviewExpiresAt(view: AcpAccountUsageView): number {
+  if (view.checkedAt === null) return 0
+  return view.windows.reduce(
+    (expiry, window) => Math.min(expiry, window.resetsAt ?? expiry),
+    view.checkedAt + ACCOUNT_PREVIEW_TTL_MS,
+  )
+}
 
 function absolutePath(value: string, platform?: string): boolean {
   const windows = /^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)/.test(value)
@@ -24,6 +35,14 @@ export function accountUsageProvider(
   if (retiredAgentReason(id, config)) return undefined
   const runtime = effectiveRuntimeOf(id, config)
   const file = config.command.split(/[\\/]/).at(-1)?.toLowerCase()
+  if (!runtime && isLocalOpenCodeReviewProfile(config, platform === 'win32' || platform === undefined))
+    return 'opencode'
+  if (
+    (!runtime || runtime === 'claude') &&
+    /^claude-agent-acp(?:\.(?:cmd|exe))?$/.test(file ?? '') &&
+    config.args.length === 0
+  )
+    return 'claude'
   if ((runtime === undefined || runtime === 'devin') && isLocalDevinReviewProfile(config)) return 'devin'
   if (
     (runtime === undefined || runtime === 'codex') &&
@@ -55,12 +74,12 @@ export function accountUsageProvider(
 
 interface AcpAccountUsageLink {
   readonly url: string
-  readonly site: 'cn' | 'intl' | 'provider'
+  readonly site: 'cn' | 'intl' | 'provider' | 'opencode-billing' | 'opencode-providers'
 }
 
 const codeBuddySites = {
-  cn: { site: 'cn', url: 'https://www.codebuddy.cn/docs/ide/Account/usage' },
-  intl: { site: 'intl', url: 'https://www.codebuddy.ai/docs/ide/Account/usage' },
+  cn: { site: 'cn', url: 'https://www.codebuddy.cn/profile/plan' },
+  intl: { site: 'intl', url: 'https://www.codebuddy.ai/profile/plan' },
 } as const
 
 function codeBuddyUsageLinks(edition?: string, endpoint?: string): readonly AcpAccountUsageLink[] {
@@ -114,7 +133,7 @@ export function accountUsageLinks(
     const billedByOpenCode = provider === 'opencode' || provider === 'opencode-go'
     return [
       {
-        site: 'provider',
+        site: billedByOpenCode ? 'opencode-billing' : 'opencode-providers',
         url: billedByOpenCode ? 'https://opencode.ai/docs/console/billing/' : 'https://opencode.ai/docs/providers/',
       },
     ]

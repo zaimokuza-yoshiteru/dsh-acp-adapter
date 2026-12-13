@@ -4,7 +4,7 @@
 export type DiagnosticTranslate<K extends string> = (key: K, params?: Record<string, string | number>) => string
 
 /** Stable references are safe to retain while locale-specific host prose is not. */
-function diagnosticReference(message: string | undefined): string | undefined {
+export function diagnosticReference(message: string | undefined): string | undefined {
   if (message === undefined) return undefined
   return (
     message.match(/\bacperr-\d{8}T\d{6}Z-(?:[0-9a-f]{32}|[0-9a-z]+-[0-9a-f]{6,16})\b/i)?.[0] ??

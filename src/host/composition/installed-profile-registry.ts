@@ -1,6 +1,7 @@
 /** Live ACP routes derived from native volatile plugin configuration. */
 /// <reference types="node" />
 
+import { ACP_SUPPORT_EXPORT_ROW_LIMIT } from '../../contract/diagnostics.ts'
 import { localProfileFileTools, openCodeProjectToolSelection } from './local-profile-file-tools.ts'
 import { installCreateAgentSession } from '../tools/create-agent-session.ts'
 import { currentHostVersionMismatch } from './host-version.ts'
@@ -529,6 +530,12 @@ export async function installInstalledProfileRegistry(
   const controlsChanged = (sessionId: string): void => {
     for (const notify of controlSubscribers.get(sessionId) ?? []) notify()
   }
+  // The native picker can change a model (or its effort) without changing
+  // provider or starting a prompt. Cordis owns this listener's lifetime.
+  ctx.on('session/event', (session, event) => {
+    if (event.type === 'model/selection' && controlSubscribers.has(session.id) && ownsProvider(event.data.provider))
+      controlsChanged(session.id)
+  })
   // A turn finishing or a browser leaving the conversation does not dispose
   // the host session. Its actual teardown releases ACP processes and jobs.
   const disposeSessionRuntimeCleanup = installAcpSessionRuntimeCleanup(ctx, async (session) => {
@@ -688,6 +695,8 @@ export async function installInstalledProfileRegistry(
       recentApprovalReviews: (sessionId, beforeSeq) =>
         sidecar.readPermissionHistory(sessionId as never, projectApprovalReviewPage, beforeSeq),
       auditTimeline: {
+        recentStart: (sessionId, head) =>
+          sidecar.supportSnapshotStart(sessionId as never, 'audit', head, ACP_SUPPORT_EXPORT_ROW_LIMIT),
         list: async (sessionId, afterSeq, limit, throughSeq) => {
           const rows = await sidecar.listPage(sessionId as never, afterSeq, limit, throughSeq)
           return rows.map(auditTimelineRowOf)
@@ -695,12 +704,15 @@ export async function installInstalledProfileRegistry(
         hasMore: async (sessionId, seq, throughSeq) =>
           (await sidecar.listPage(sessionId as never, seq, 1, throughSeq)).length > 0,
         head: async (sessionId) => sidecar.auditHead(sessionId as never),
-        scanPage: async (sessionId, afterSeq, limit, throughSeq) => {
-          const page = await sidecar.listPageScan(sessionId as never, afterSeq, limit, throughSeq)
+        scanPage: async (sessionId, afterSeq, limit, throughSeq, newestFirst) => {
+          const page = await sidecar.listPageScan(sessionId as never, afterSeq, limit, throughSeq, newestFirst)
           return { ...page, entries: page.entries.map(auditTimelineRowOf) }
         },
       },
       activityTimeline: {
+        scanPage: (sessionId, after, limit, head) => sidecar.activityPageScan(sessionId as never, after, limit, head),
+        recentStart: (sessionId, head) =>
+          sidecar.supportSnapshotStart(sessionId as never, 'activity', head, ACP_SUPPORT_EXPORT_ROW_LIMIT),
         snapshotPage: (sessionId, throughRevision, afterActivityId, limit) =>
           sidecar.activitySnapshotPage(sessionId as never, throughRevision, afterActivityId, limit),
         snapshot: (sessionId, limit, filter) => sidecar.activitySnapshot(sessionId as never, limit, filter),

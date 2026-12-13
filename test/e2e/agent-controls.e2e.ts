@@ -360,7 +360,7 @@ describe.each(profiles)('Agent controls: %s', (profile) => {
           expect(
             await page
               .getByRole('menuitem', { name: /^Plan(?:\s|$)/ })
-              .locator('svg')
+              .locator('[data-acp-choice-current]')
               .count(),
           ).toBe(1)
           expect(await ask.isEnabled()).toBe(true)

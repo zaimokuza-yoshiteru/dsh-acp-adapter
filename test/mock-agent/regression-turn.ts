@@ -531,6 +531,15 @@ export async function regressionTurn(
         },
       })
       say('E2E_RICH_DONE')
+    } else if (process.env.MOCK_SPEED_RESPONSE && prompt.includes('E2E_SPEED_')) {
+      const speed = session.configOptions?.find((item) => item.id === 'speed')
+      if (!speed || !session.configOptions) throw new Error('Expected a speed setting')
+      say('Selected speed ' + speed.currentValue)
+      if (prompt.includes('E2E_SPEED_RESET')) speed.currentValue = 'standard'
+      if (prompt.includes('E2E_SPEED_WITHDRAW'))
+        session.configOptions = session.configOptions.filter((item) => item.id !== 'speed')
+      sendUpdate(session.id, { sessionUpdate: 'config_option_update', configOptions: session.configOptions })
+      sendUpdate(session.id, { sessionUpdate: 'usage_update', used: 15400, size: 1_000_000 })
     } else if (prompt.includes('E2E_CONTROLS_WAIT')) {
       say('E2E_CONTROLS_RUNNING')
       while (!session.turn.cancelled && !fs.existsSync(process.env.MOCK_CONTROLS_READY_FILE ?? '')) {

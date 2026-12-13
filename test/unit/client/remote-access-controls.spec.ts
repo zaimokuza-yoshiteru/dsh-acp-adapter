@@ -176,11 +176,12 @@ function setup(owner = false) {
       reportFailure: vi.fn(),
     } as never)
   }
+  const openAudit = vi.fn()
   const recovery = (
     confirmRebind = false,
     kind: AcpRecoveryView['kind'] = 'outcome-unknown',
     cause: string | null = null,
-    { open = true, failedRetry = false } = {},
+    { open = true, failedRetry = false, auditSession = '' } = {},
   ) => {
     seed([
       { dshSessionId: 'lead', kind, cause, detail: null },
@@ -194,7 +195,13 @@ function setup(owner = false) {
       0,
       confirmRebind,
     ])
-    return AcpRecoveryDock({ ...common, createNewSession } as never)
+    return AcpRecoveryDock({
+      ...common,
+      createNewSession,
+      openAudit,
+      useAuditTarget: (select: (owner: { sessionId: string } | null) => unknown) =>
+        select(auditSession ? { sessionId: auditSession } : null),
+    } as never)
   }
   const imported = (nativeModels: string[] = ['m']) => {
     seed([])
@@ -219,7 +226,7 @@ function setup(owner = false) {
       openIndependent: createNewSession,
     } as never)
   }
-  return { state, remote, control, model, recovery, managedRecovery, imported, createNewSession }
+  return { state, remote, control, model, recovery, managedRecovery, imported, createNewSession, openAudit }
 }
 function groups(tree: Tree): { choices: { disabled: boolean; write: { kind: string } }[] }[] {
   return tree.props.groups as never
@@ -429,7 +436,7 @@ it.each([
 })
 
 it.each([false, true])(
-  'replaces the default explanation with one alert after a failed retry (dialog open: %s)',
+  'retains the original reason in recovery details and shows a single failed retry alert (dialog open: %s)',
   (open) => {
     const h = setup(true)
     const view = h.recovery(false, 'session-lost', 'id-not-found', { open, failedRetry: true }) as Tree
@@ -437,8 +444,13 @@ it.each([false, true])(
     const surface = open ? dialog : banner
     const alerts = nodes(surface).filter(({ props }) => props.role === 'alert')
     expect(alerts.map(({ props }) => props.children)).toEqual([['recoveryReconnectFailed']])
-    expect(surface.props.description).toBeUndefined()
-    expect(nodes(surface).flatMap(({ props }) => props.children ?? [])).not.toContain('recoverySessionLost')
+    if (open) {
+      expect(dialog.props.description).toBe('recoverySessionLost')
+      const diagnostic = nodes(dialog).find((node) => node.type === 'pre')
+      expect(diagnostic?.props).toMatchObject({ role: 'region', tabIndex: 0, 'aria-label': 'recoveryDiagnostics' })
+    } else {
+      expect(nodes(banner).flatMap(({ props }) => props.children ?? [])).not.toContain('recoverySessionLost')
+    }
   },
 )
 
@@ -447,6 +459,20 @@ it('offers no recovery decisions for an interrupted turn before its automatic re
   const view = h.recovery(false, 'outcome-unknown', 'transport-disconnected')
   expect(nodes(view).flatMap(({ props }) => props.children ?? [])).toContain('recoveryContinueOnSend')
   expect(nodes(view).some(({ props }) => typeof props.onClick === 'function')).toBe(false)
+})
+
+it('opens read-only troubleshooting only for the verified Session without retry or reset', () => {
+  const h = setup(true)
+  const notice = (auditSession: string) =>
+    h.recovery(false, 'outcome-unknown', 'transport-disconnected', { auditSession, open: false })
+  expect(recoveryButton(notice('other'), 'auditShortcut')).toBeUndefined()
+  const view = notice('lead')
+  expect(nodes(view).filter(({ props }) => typeof props.onClick === 'function')).toHaveLength(1)
+  ;(recoveryButton(view, 'auditShortcut').props.onClick as () => void)()
+  expect(h.openAudit).toHaveBeenCalledExactlyOnceWith({ sessionId: 'lead' })
+  expect(h.remote.retryOriginal).not.toHaveBeenCalled()
+  expect(h.remote.rebindRecoveryBlank).not.toHaveBeenCalled()
+  expect(h.createNewSession).not.toHaveBeenCalled()
 })
 
 it('offers only available model and creation actions in an imported history', () => {

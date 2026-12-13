@@ -1,112 +1,178 @@
-import { describe, expect, it, vi } from 'vitest'
-import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
-import type { ViewTab } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type { StoredEntry } from '@deepseek-ai/dsh-client-ui-slots'
-import { AcpAuditViewVisibility } from '../../../src/client/ui/audit-view-visibility.ts'
-import { nativeHeaderViewRegistration } from '../../../src/client/ui/native-header-views.ts'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import { AcpAuditNavigation, auditAccessCurrent } from '../../../src/client/ui/audit-view-visibility.ts'
+import { createAcpAuditEntry } from '../../../src/client/ui/AcpAuditEntry.ts'
+import { createAcpJsonStringWrapping } from '../../../src/client/ui/json-tree.ts'
+import { en, zh } from '../../../src/client/ui/locales.ts'
 
-function fixture() {
-  const visibility = new AcpAuditViewVisibility()
-  const raw = [
-    { id: 'chat', label: 'Chat' },
-    { id: 'chat', label: 'Chat' },
-    { id: 'trajectory', label: 'Trajectory' },
-    { id: 'dsh-acp-audit', label: 'ACP Diagnostics' },
-  ]
-  const listeners = new Set<() => void>()
-  const views: ObservableSnapshot<readonly ViewTab[]> = {
-    getSnapshot: () => raw,
-    subscribe: (listener) => {
-      listeners.add(listener)
-      return () => {
-        listeners.delete(listener)
-      }
-    },
-  }
-  const action = vi.fn()
-  const entry = {
-    inject: () => ({ hooks: { conversationViews: views, inspectCall: 'untouched' }, openView: action }),
-  } as unknown as StoredEntry
-  const header = nativeHeaderViewRegistration(entry, visibility)
-  const body = nativeHeaderViewRegistration(entry, visibility)
-  const face = (registration: typeof header, sessionId: string, actions: object) =>
-    (
-      registration.inject as (
-        id: string,
-        actions: object,
-      ) => {
-        hooks: { conversationViews: typeof views; inspectCall: unknown }
-        openView: typeof action
-      }
-    )(sessionId, actions)
-  return { visibility, header, body, face, views, listeners, action }
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+function target(sessionId: SessionId) {
+  return { sessionId, canExport: true, canReadRecovery: true }
 }
 
-describe('session-owned diagnostic view presentation', () => {
-  it('filters the same diagnostic tab from header and body while preserving native navigation and hooks', () => {
-    const f = fixture(),
-      actions = {},
-      gate = {}
-    const header = f.face(f.header, 'acp', actions)
-    const body = f.face(f.body, 'acp', actions)
-    const read = () => [header, body].map((face) => face.hooks.conversationViews.getSnapshot().map((tab) => tab.id))
-    expect(read()).toEqual([
-      ['chat', 'trajectory'],
-      ['chat', 'trajectory'],
-    ])
-    expect(body.openView).toBe(f.action)
-    expect(body.hooks.inspectCall).toBe('untouched')
-    f.visibility.setVisible('acp', true, gate)
-    expect(read()).toEqual([
-      ['chat', 'trajectory', 'dsh-acp-audit'],
-      ['chat', 'trajectory', 'dsh-acp-audit'],
-    ])
-    // A formerly selected diagnostic view becomes unavailable to both native
-    // resolveActiveView consumers; neither receives a stale diagnostic entry.
-    f.visibility.setVisible('acp', false, gate)
-    expect(read()).toEqual([
-      ['chat', 'trajectory'],
-      ['chat', 'trajectory'],
-    ])
-    expect(f.views.getSnapshot().map((tab) => tab.id)).toContain('dsh-acp-audit')
+function fixture() {
+  const acp = SessionId('acp')
+  const other = SessionId('other')
+  let current: string | undefined = acp
+  const locale = createSnapshotStore(en)
+  const navigation = new AcpAuditNavigation(({ sessionId }) => sessionId === current)
+  const menu = navigation.menu(locale, () => locale.getSnapshot().auditOpen)
+  const present = vi.fn<(isCurrent: () => boolean) => void>()
+  const items = (sessionId = acp) => menu.resolve({ sessionId }, new AbortController().signal)
+  const frames: Array<() => void> = []
+  vi.stubGlobal('requestAnimationFrame', (callback: () => void) => frames.push(callback))
+  return {
+    navigate: (sessionId?: string) => {
+      current = sessionId
+    },
+    navigation,
+    menu,
+    locale,
+    acp,
+    other,
+    present,
+    items,
+    frames,
+  }
+}
+
+describe('session-scoped troubleshooting', () => {
+  it('publishes an observed, localized Session Header action only to the verified target', async () => {
+    const { navigation, menu, locale, acp, other, present, items, frames } = fixture()
+    expect(menu.target).toBe('sessionHeader')
+    expect(await items()).toEqual([])
+    const changed = vi.fn()
+    const unwatch = menu.observe!({ sessionId: acp }).map((source) => source.subscribe(changed))
+    const retire = navigation.claim(target(acp), present)
+    expect(changed).toHaveBeenCalledOnce()
+    expect(await items(other)).toEqual([])
+    expect(await items()).toMatchObject([{ label: en.auditOpen }])
+    locale.set(zh)
+    expect(changed).toHaveBeenCalledTimes(2)
+    const rows = await items()
+    expect(rows).toMatchObject([{ label: zh.auditOpen }])
+    await rows[0]!.run!()
+    expect(present).not.toHaveBeenCalled()
+    frames.shift()!()
+    expect(present).toHaveBeenCalledOnce()
+    const active = present.mock.calls[0]![0]
+    expect(active()).toBe(true)
+    retire()
+    expect(active()).toBe(false)
+    expect(await items()).toEqual([])
+    expect(changed).toHaveBeenCalledTimes(3)
+    unwatch.forEach((stop) => stop())
   })
 
-  it('keeps per-scope snapshots stable and prevents native or side references taking another session visibility', () => {
-    const f = fixture(),
-      acpActions = {},
-      nativeActions = {},
-      gate = {},
-      sideGate = {}
-    const acp = f.face(f.header, 'acp', acpActions).hooks.conversationViews
-    const native = f.face(f.header, 'native', nativeActions).hooks.conversationViews
-    expect(f.face(f.header, 'acp', acpActions).hooks.conversationViews).toBe(acp)
-    expect(acp.getSnapshot()).toBe(acp.getSnapshot())
-    const acpChanged = vi.fn(),
-      nativeChanged = vi.fn()
-    const stopAcp = acp.subscribe(acpChanged),
-      stopNative = native.subscribe(nativeChanged)
-    f.visibility.setVisible('acp', true, gate)
-    expect(acpChanged).toHaveBeenCalledOnce()
-    expect(nativeChanged).not.toHaveBeenCalled()
-    f.visibility.setVisible('acp', false, sideGate)
-    f.visibility.setVisible('native', false, sideGate)
-    expect(f.visibility.visible('acp')).toBe(true)
-    expect(native.getSnapshot().map((tab) => tab.id)).toEqual(['chat', 'trajectory'])
-    expect(acpChanged).toHaveBeenCalledOnce()
-    stopAcp()
-    stopNative()
-    expect(f.listeners.size).toBe(0)
+  it('ignores captured actions if access is withdrawn, including before the next React commit', async () => {
+    const { navigate, navigation, acp, other, present, items, frames } = fixture()
+    navigation.claim(target(other), present)
+    expect(navigation.target.getSnapshot()).toBeNull()
+    navigation.claim(target(acp), present)
+    const owner = navigation.target.getSnapshot()!
+    navigation.open(owner)
+    const active = present.mock.calls[0]![0]
+    await (
+      await items()
+    )[0]!.run!()
+    navigate()
+    expect(active()).toBe(false)
+    expect(await items()).toEqual([])
+    navigation.open(owner)
+    frames.shift()!()
+    expect(present).toHaveBeenCalledOnce()
   })
 
-  it('retires only the reporting gate instance and permits a same-session remount', () => {
-    const visibility = new AcpAuditViewVisibility(),
-      first = {},
-      next = {}
-    visibility.setVisible('session', true, first)
-    visibility.setVisible('session', true, next)
-    visibility.setVisible('session', false, first)
-    expect(visibility.visible('session')).toBe(true)
-    visibility.setVisible('session', false, next)
-    expect(visibility.visible('session')).toBe(false)
+  it('does not retarget old menu or recovery actions across remounts or plugin disposal', async () => {
+    const { navigation, acp, present, items, frames } = fixture()
+    const retire = navigation.claim(target(acp), present)
+    const oldShortcut = navigation.target.getSnapshot()!
+    await (
+      await items()
+    )[0]!.run!()
+    const replacement = vi.fn()
+    navigation.claim(target(acp), replacement)
+    retire()
+    frames.shift()!()
+    navigation.open(oldShortcut)
+    expect(present).not.toHaveBeenCalled()
+    expect(replacement).not.toHaveBeenCalled()
+    const newShortcut = navigation.target.getSnapshot()!
+    navigation.open(newShortcut)
+    expect(replacement).toHaveBeenCalledOnce()
+    await (
+      await items()
+    )[0]!.run!()
+    navigation.dispose()
+    frames.shift()!()
+    navigation.open(newShortcut)
+    navigation.claim(target(acp), present)
+    expect(navigation.target.getSnapshot()).toBeNull()
+    expect(replacement).toHaveBeenCalledOnce()
+  })
+
+  it('invalidates a pending export when any contributing grant is withdrawn', () => {
+    const owner = target(SessionId('acp'))
+    const missing = new Set<string>()
+    const allowed = (id: string, action: string) => ({
+      getSnapshot: () => id === owner.sessionId && !missing.has(action),
+      subscribe: () => () => {},
+    })
+    expect(auditAccessCurrent(owner, allowed)).toBe(true)
+    expect(auditAccessCurrent(owner, () => undefined)).toBe(false)
+    for (const action of ['backendOf', 'auditTimeline', 'activityPage', 'recoverySnapshot']) {
+      missing.clear()
+      missing.add('dshAcp/' + action)
+      expect(auditAccessCurrent(owner, allowed)).toBe(false)
+      const auditOnly = { ...owner, canExport: false, canReadRecovery: false }
+      expect(auditAccessCurrent(auditOnly, allowed)).toBe(action === 'activityPage' || action === 'recoverySnapshot')
+    }
+  })
+
+  it('stops blank, removed, native, unmounted, or unreadable Sessions before the backend lookup', () => {
+    const backendOf = vi.fn()
+    const entry = createAcpAuditEntry({ backendOf } as never, createAcpJsonStringWrapping())
+    const render = ({
+      blank = false,
+      removed = false,
+      main = true,
+      mounted = true,
+      provider = 'acp-active',
+      denied = '',
+    } = {}) =>
+      entry({
+        sessionId: 's',
+        useSession: (select: (snapshot: object) => unknown) => select({ blank, removed }),
+        useSessionRetainInfo: (select: (snapshot: object) => unknown) =>
+          select({ retainedBy: { mainView: Number(main) } }),
+        useMountedSession: (select: (id: string) => unknown) => select(mounted ? 's' : 'elsewhere'),
+        useAccess: (action: string) => action !== denied,
+        useProjection: () => ({ lastUsed: { provider } }),
+        useRouteOwnership: (select: (snapshot: object) => unknown) =>
+          select({ providers: ['acp-active'], historicalProviders: ['acp-retired'] }),
+      } as never)
+    for (const missing of [
+      { blank: true },
+      { removed: true },
+      { main: false },
+      { mounted: false },
+      { provider: 'native' },
+      { denied: 'dshAcp/backendOf' },
+      { denied: 'dshAcp/auditTimeline' },
+    ])
+      expect(render(missing)).toBeNull()
+    expect(backendOf).not.toHaveBeenCalled()
+    expect(render({ denied: 'dshAcp/activityPage' })).toMatchObject({
+      props: { canExport: false, canReadRecovery: true },
+    })
+    expect(render({ denied: 'dshAcp/recoverySnapshot' })).toMatchObject({
+      props: { canExport: true, canReadRecovery: false },
+    })
+    expect(render()).not.toBeNull()
+    expect(render({ provider: 'acp-retired' })).not.toBeNull()
   })
 })

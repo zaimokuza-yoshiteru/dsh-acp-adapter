@@ -282,13 +282,20 @@ describe('retired preset history detection', () => {
     const ctx = new Context()
     const list = vi.fn()
     try {
-      ctx.provide('agentPresets', { defaultId: standard } as never)
+      const registry = { defaultId: standard as string }
+      ctx.provide('agentPresets', registry as never)
       ctx.provide('sessionPersistence', { list } as never)
       ctx.provide('sessions', { list } as never)
       let enabled = true
       installLegacyPreset(ctx, { legacyAcpPreset: { get: () => enabled } } as never)
       await expect.poll(() => ctx.get('dshAcpLegacyPreset', false)).toBe(true)
       enabled = false
+      await ctx.parallel('loader/volatile-update', [])
+      expect(ctx.get('dshAcpLegacyPreset', false)).toBeUndefined()
+      registry.defaultId = legacy
+      await ctx.parallel('loader/volatile-update', [])
+      expect(ctx.get('dshAcpLegacyPreset', false)).toBe(true)
+      registry.defaultId = standard
       await ctx.parallel('loader/volatile-update', [])
       expect(ctx.get('dshAcpLegacyPreset', false)).toBeUndefined()
       expect(list).not.toHaveBeenCalled()

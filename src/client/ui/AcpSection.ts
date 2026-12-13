@@ -1,33 +1,22 @@
 /** Agent configuration and connection health on the DSH plugin detail page. */
 
 import { createElement as h, useEffect, useRef, useState } from 'react'
-import { DelegationInput } from './DelegationInput.ts'
+import { AgentPreferences } from './AgentPreferences.ts'
+import { AgentCatalogMenu } from './AgentCatalogMenu.ts'
 import type { ReactNode } from 'react'
 import type { RenderFactorySlot, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
-import {
-  IconPlusOutlineMedium,
-  IconRefreshOutlineMedium,
-  Menu,
-  Switch,
-} from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { draftFromCatalogEntry, emptyDraft, sortedAgentIds } from '../data/logic.ts'
+import { IconRefreshOutlineMedium } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { sortedAgentIds } from '../data/logic.ts'
 import { localizedDiagnostic } from '../data/diagnostics.ts'
-import { catalogEntries, type AcpCatalogEntry } from '../data/catalog.ts'
+
 import type { AcpAgentConfig, AgentDraft } from '../data/logic.ts'
 import css from './AcpSection.module.css'
-import { ApprovalReviewPreference } from './ApprovalReviewPreference.ts'
-import { StoragePreferenceSection } from './StoragePreferenceSection.ts'
+
 import type {} from '@deepseek-ai/dsh-client-ui-directory-picker-browse/client'
 import type {} from '@deepseek-ai/dsh-client-ui-directory-picker-native/client'
 import { AgentCard } from './AgentCard.ts'
 import { AgentForm } from './AgentForm.ts'
-import type {
-  AcpSectionWire,
-  AcpTranslate,
-  DirectoryPicker,
-  InputEvent,
-  UsePanelStore,
-} from './agent-settings-types.ts'
+import type { AcpSectionWire, AcpTranslate, DirectoryPicker, UsePanelStore } from './agent-settings-types.ts'
 export type { AcpSectionWire, AcpTranslate } from './agent-settings-types.ts'
 
 interface AcpSectionProps {
@@ -40,7 +29,9 @@ interface AcpSectionProps {
 }
 
 /** Which editor card is open; the add flow carries its seed draft (empty or a one-click template). */
-type EditorState = { readonly key: number } & ({ mode: 'add'; seed: AgentDraft } | { mode: 'edit'; id: string })
+type EditorState = { readonly key: number } & (
+  { mode: 'add'; seed: AgentDraft } | { mode: 'edit'; id: string; original: AcpAgentConfig }
+)
 
 /** Wait for the native plugin detail slot to supply its configuration store and actions. */
 export function AcpSection(props: AcpSectionProps): ReactNode {
@@ -48,6 +39,8 @@ export function AcpSection(props: AcpSectionProps): ReactNode {
   const available = props.useProjectDirectoryFlow?.((value) => value)
   const mayBrowse = props.useRemoteAccess?.('directoryPicker/list')
   const mayPick = props.useRemoteAccess?.('directoryPicker/pick')
+  const mayManage = props.useRemoteAccess?.('settings/mutate')
+  const mayReadAccount = props.useRemoteAccess?.('dshAcp/accountUsage')
   const mayReadStorage = props.useRemoteAccess?.('dshAcp/storageUsage')
   const maySchedule = props.useRemoteAccess?.('dshAcp/scheduleStorageCompaction')
   const kind = (globalThis as { __DSH_DIRECTORY_PICKER_BACKEND__?: { kind?: string } }).__DSH_DIRECTORY_PICKER_BACKEND__
@@ -66,12 +59,16 @@ export function AcpSection(props: AcpSectionProps): ReactNode {
     useStore,
     panel,
     picker,
+    mayManage: mayManage === true,
+    mayReadAccount: mayReadAccount === true,
     mayReadStorage: mayReadStorage === true,
     maySchedule: maySchedule === true,
   })
 }
 
 function Loaded({
+  mayManage,
+  mayReadAccount,
   mayReadStorage,
   maySchedule,
   picker,
@@ -79,6 +76,8 @@ function Loaded({
   useStore,
   panel,
 }: {
+  mayManage: boolean
+  mayReadAccount: boolean
   mayReadStorage: boolean
   maySchedule: boolean
   t: AcpTranslate
@@ -89,46 +88,23 @@ function Loaded({
   const snapshot = useStore((value) => value)
   const [editor, setEditor] = useState<EditorState | null>(null)
   const editorKey = useRef(0)
-  // Delegate placement, scrolling, focus and keyboard interaction to the native Menu.
-  const [defaultModeConflict, setDefaultModeConflict] = useState(false)
-  const [savingTool, setSavingTool] = useState(false)
-  const [savingLayout, setSavingLayout] = useState(false)
-  const [savingPreset, setSavingPreset] = useState(false)
-  const [addMenuOpen, setAddMenuOpen] = useState(false)
+  const section = useRef<HTMLDivElement>(null)
   const addTrigger = useRef<HTMLButtonElement>(null)
-  const addFooter = useRef<HTMLSpanElement>(null)
+  const restoreAdd = useRef(false)
   useEffect(() => {
-    const trigger = addTrigger.current
-    if (!addMenuOpen || trigger === null) return
-    const close = () => {
-      if (addFooter.current?.closest('[role="menu"]')?.contains(trigger.ownerDocument.activeElement))
-        trigger.focus({ preventScroll: true })
-      setAddMenuOpen(false)
+    if (!editor && restoreAdd.current) {
+      restoreAdd.current = false
+      addTrigger.current?.focus()
     }
-    const observer = new IntersectionObserver(([entry]) => {
-      if (entry?.intersectionRatio === 0) close()
-    })
-    observer.observe(trigger)
-    // Scrolling the trigger into view can queue a scroll event that arrives after the click.
-    const anchorAtOpen = trigger.getBoundingClientRect()
-    const onScroll = (event: Event) => {
-      if (!(event.target instanceof Node) || !event.target.contains(trigger)) return
-      const anchor = trigger.getBoundingClientRect()
-      if (anchor.top !== anchorAtOpen.top || anchor.left !== anchorAtOpen.left) close()
-    }
-    const doc = trigger.ownerDocument
-    doc.addEventListener('scroll', onScroll, true)
-    return () => {
-      observer.disconnect()
-      doc.removeEventListener('scroll', onScroll, true)
-    }
-  }, [addMenuOpen])
+  }, [editor])
   // Opening the panel reads saved health. Adding an Agent or choosing Re-check runs a probe.
   useEffect(() => {
     panel.refreshHealth()
   }, [panel])
 
+  const settings = snapshot.settings
   const closeEditor = (key: number, changed: boolean): void => {
+    if (editor?.key === key && (editor.mode === 'add' || !settings.agents[editor.id])) restoreAdd.current = true
     setEditor((previous) => (previous?.key === key ? null : previous))
     if (changed) panel.notifyOutcome?.('saved')
   }
@@ -136,29 +112,23 @@ function Loaded({
     setEditor({ key: ++editorKey.current, mode: 'add', seed })
   }
   const openEdit = (id: string): void => {
-    if (editor?.mode === 'edit' && editor.id === id) setEditor(null)
-    else setEditor({ key: ++editorKey.current, mode: 'edit', id })
+    const original = settings.agents[id]
+    if (original) setEditor({ key: ++editorKey.current, mode: 'edit', id, original })
   }
   const onDeleted = (id: string): void => {
     // Only the deleted row's own editor closes; an unrelated add/edit draft survives.
     setEditor((previous) => (previous?.mode === 'edit' && previous.id === id ? null : previous))
-    const add = addTrigger.current
-    const focused = add?.ownerDocument.activeElement
+    const doc = section.current?.ownerDocument
+    const focused = doc?.activeElement
     if (
-      add &&
-      (focused === add.ownerDocument.body ||
-        focused?.closest('[data-dsh-acp-agent]')?.getAttribute('data-dsh-acp-agent') === id)
+      doc &&
+      (focused === doc.body || focused?.closest('[data-dsh-acp-agent]')?.getAttribute('data-dsh-acp-agent') === id)
     ) {
-      add.focus({ preventScroll: true })
+      const editor = section.current?.querySelector<HTMLElement>('[data-dsh-acp-editor]')
+      ;(editor ?? addTrigger.current)?.focus()
     }
     panel.notifyOutcome?.('deleted')
   }
-  // singleton 冲突的「打开已有配置」出口：关掉当前草稿，改开已有 profile 的编辑器
-  const openExisting = (id: string): void => {
-    setEditor({ key: ++editorKey.current, mode: 'edit', id })
-  }
-
-  const settings = snapshot.settings
   const children: ReactNode[] = []
 
   if (settings.status !== 'ready') {
@@ -170,10 +140,10 @@ function Loaded({
           : 'settingsInvalid'
     const cls = settings.status === 'invalid' ? css.error : css.hint
     children.push(h('p', { key: 'status', className: cls }, t(key)))
-    return h('div', { className: css.section, 'data-dsh-acp-panel': '' }, children)
+    return h('div', { ref: section, className: css.section, 'data-dsh-acp-panel': '' }, children)
   }
 
-  const readOnly = !settings.writable
+  const readOnly = !settings.writable || !mayManage
   const agents = settings.agents
   const ids = sortedAgentIds(agents)
   children.push(h('h2', { key: 'agents-title', className: css.sectionTitle }, t('agentConfiguration')))
@@ -200,6 +170,9 @@ function Loaded({
   const checkAll = ids.length > 1
   const retryHealth = snapshot.health.status === 'unreachable' || snapshot.health.hostVersion !== undefined
 
+  // Keep the keyed editor mounted if another window removes or renames this profile.
+  // Never let an old draft overwrite the replacement.
+  if (editor?.mode === 'edit' && !agents[editor.id]) ids.push(editor.id)
   if (ids.length === 0 && editor?.mode !== 'add') {
     children.push(
       h(
@@ -218,8 +191,9 @@ function Loaded({
         'ul',
         { key: 'rows', className: css.rows },
         ids.map((id) => {
-          const config = agents[id] as AcpAgentConfig
           const editing = editor?.mode === 'edit' && editor.id === id
+          const config = editing ? editor.original : agents[id]!
+          const stale = editing && JSON.stringify(config) !== JSON.stringify(agents[id])
           return h(AgentCard, {
             picker,
             key: id,
@@ -227,11 +201,14 @@ function Loaded({
             id,
             config,
             health: snapshot.health,
+            mayReadAccount,
+            editorOpen: editor !== null,
             readOnly,
             editing,
+            stale,
             agents,
             panel,
-            editorKey: editor?.mode === 'edit' && editor.id === id ? editor.key : -1,
+            editorKey: editing ? editor.key : -1,
             onCheck: () => {
               if (checkAll) panel.refreshAgentHealth(id)
               else panel.refreshHealth(true)
@@ -241,7 +218,7 @@ function Loaded({
             },
             onDeleted,
             onCloseEditor: closeEditor,
-            onOpenAgent: openExisting,
+            onOpenAgent: openEdit,
           })
         }),
       ),
@@ -264,7 +241,7 @@ function Loaded({
           panel,
           editorKey: editor.key,
           onClose: closeEditor,
-          onOpenAgent: openExisting,
+          onOpenAgent: openEdit,
         }),
       ),
     )
@@ -273,236 +250,30 @@ function Loaded({
   // Match the native Models settings footer: two equal-width dashed entry
   // points below the rows. The template chooser itself is the host Menu
   // primitive, so its surface and interaction stay native across themes.
-  const customAgentItemId = 'custom'
-  const entries = addMenuOpen ? catalogEntries() : []
-  const verified = entries.filter((entry) => entry.verification === 'adapter-tested')
-  const unverified = entries.filter((entry) => entry.verification === 'unverified')
-  const catalogItem = (entry: AcpCatalogEntry) => ({
-    id: entry.id,
-    label: h(
-      'span',
-      { className: css.catalogEntry, title: entry.name },
-      h('span', { className: css.catalogName }, entry.name),
-      entry.version === undefined ? null : h('span', { className: css.catalogVersion }, ` · ${entry.version}`),
-    ),
-  })
-  children.push(
-    h(
-      'div',
-      { key: 'actions', className: css.addActions },
-      h(Menu, {
-        open: addMenuOpen,
-        portal: true,
-        dense: true,
-        autoFocus: true,
-        className: css.addMenu ?? '',
-        minWidthFromAnchor: true,
-        items: [
-          ...(verified.length === 0
-            ? []
-            : [
-                {
-                  type: 'label' as const,
-                  id: 'verified-label',
-                  text: t('catalogVerified', { count: verified.length }),
-                },
-              ]),
-          ...verified.map(catalogItem),
-          ...(verified.length === 0 || unverified.length === 0
-            ? []
-            : [{ type: 'separator' as const, id: 'verification-divider' }]),
-          ...(unverified.length === 0
-            ? []
-            : [
-                {
-                  type: 'label' as const,
-                  id: 'unverified-label',
-                  text: t('catalogUnverified', { count: unverified.length }),
-                },
-              ]),
-          ...unverified.map(catalogItem),
-        ],
-        footer: [
-          { id: customAgentItemId, label: h('span', { className: css.catalogEntry, ref: addFooter }, t('addCustom')) },
-        ],
-        onClose: () => {
-          setAddMenuOpen(false)
-        },
-        onSelect: (id: string) => {
-          setAddMenuOpen(false)
-          if (id === customAgentItemId) {
-            openAdd(emptyDraft())
-            return
-          }
-          const seed = draftFromCatalogEntry(id)
-          if (seed !== undefined) openAdd(seed)
-        },
-        anchor: h(
-          'button',
-          {
-            type: 'button',
-            ref: addTrigger,
-            className: css.addButton,
-            disabled: readOnly,
-            'aria-haspopup': 'menu',
-            'aria-expanded': addMenuOpen,
-            onClick: () => setAddMenuOpen((previous) => !previous),
-          },
-          h(IconPlusOutlineMedium, { size: 14 }),
-          t('addAgent'),
-        ),
-      }),
-      checkAll || retryHealth
-        ? h(
-            'button',
-            {
-              type: 'button',
-              className: css.addButton,
-              disabled: refreshing || checkingAnyAgent,
-              onClick: () => {
-                panel.refreshHealth(checkAll)
-              },
-            },
-            h(IconRefreshOutlineMedium, { size: 14 }),
-            t(refreshing ? 'refreshing' : checkAll ? 'refreshAll' : 'activity.detailRetry'),
-          )
-        : null,
-    ),
-  )
-
-  children.push(
-    h(
-      'div',
-      { key: 'composer-layout', className: css.preferenceRow },
-      h('span', null, t('expandAgentSettings')),
-      h(Switch, {
-        label: t('expandAgentSettings'),
-        checked: settings.expandAgentSettings === true,
-        disabled: readOnly || savingLayout,
-        onChange: async (enabled: boolean) => {
-          setSavingLayout(true)
-          try {
-            const error = await panel.setExpandAgentSettings(enabled)
-            if (error !== undefined) panel.notifyOutcome?.('save-failed')
-          } finally {
-            setSavingLayout(false)
-          }
-        },
-      }),
-    ),
-  )
-  children.push(
-    h(
-      'details',
-      { key: 'session-tools', className: css.preferenceDetails },
-      h('summary', null, t('sessionTools')),
-      ...(['createAgentSessionTool', 'handoffHistoryTool'] as const).map((name) =>
-        h(
-          'div',
-          { key: name, className: css.preferenceRow },
-          h('span', null, t(name)),
-          h(Switch, {
-            label: t(name),
-            checked: settings[name] !== false,
-            disabled: readOnly || savingTool,
-            onChange: async (enabled: boolean) => {
-              setSavingTool(true)
-              try {
-                if ((await panel.setSessionTool(name, enabled)) !== undefined) panel.notifyOutcome?.('save-failed')
-              } finally {
-                setSavingTool(false)
-              }
-            },
-          }),
-        ),
-      ),
-    ),
-  )
-  children.push(
-    h(
-      'details',
-      { key: 'delegation', className: css.preferenceDetails },
-      h('summary', null, t('delegationSettings')),
-      h(DelegationInput, {
-        t,
-        value: settings.delegationInteraction ?? 'members',
-        disabled: readOnly || savingTool,
-        onChange: async (value) => {
-          if (value === null) return
-          setSavingTool(true)
-          try {
-            if ((await panel.setDelegationInteraction(value)) !== undefined) panel.notifyOutcome?.('save-failed')
-          } finally {
-            setSavingTool(false)
-          }
-        },
-      }),
-      h(
-        'p',
-        { className: css.hint },
-        t(settings.delegationInteraction === 'team' ? 'delegationTeamHint' : 'delegationInputHint'),
-      ),
+  if (editor?.mode !== 'add')
+    children.push(
       h(
         'div',
-        { className: css.preferenceRow },
-        h('span', null, t('delegationFollowMode')),
-        h(Switch, {
-          label: t('delegationFollowMode'),
-          checked: settings.followParentMode === true,
-          disabled: readOnly || savingTool,
-          onChange: async (enabled: boolean) => {
-            setSavingTool(true)
-            try {
-              if ((await panel.setFollowParentMode(enabled)) !== undefined) panel.notifyOutcome?.('save-failed')
-            } finally {
-              setSavingTool(false)
-            }
-          },
-        }),
+        { key: 'actions', className: css.addActions },
+        h(AgentCatalogMenu, { t, addTrigger, readOnly: readOnly || editor !== null, openAdd }),
+        checkAll || retryHealth
+          ? h(
+              'button',
+              {
+                type: 'button',
+                className: css.addButton,
+                disabled: refreshing || checkingAnyAgent || (checkAll && readOnly),
+                onClick: () => {
+                  panel.refreshHealth(checkAll)
+                },
+              },
+              h(IconRefreshOutlineMedium, { size: 14 }),
+              t(refreshing ? 'refreshing' : checkAll ? 'refreshAll' : 'activity.detailRetry'),
+            )
+          : null,
       ),
-    ),
-  )
-  children.push(h(ApprovalReviewPreference, { key: 'ai-approval', t, snapshot, panel, readOnly }))
-  if (mayReadStorage && !readOnly) children.push(h(StoragePreferenceSection, { key: 'storage', panel, t, maySchedule }))
-  children.push(
-    h(
-      'details',
-      { key: 'legacy-preset', className: css.preferenceDetails },
-      h('summary', null, t('legacySessions')),
-      h(
-        'label',
-        { className: css.preferenceRow },
-        t('legacyPreset'),
-        h(
-          'select',
-          {
-            value: String(settings.legacyAcpPreset ?? 'auto'),
-            disabled: readOnly || savingPreset,
-            onChange: async (event: InputEvent) => {
-              const { value } = event.target
-              setSavingPreset(true)
-              setDefaultModeConflict(false)
-              try {
-                if (value === 'false' && (await panel.defaultAgentPreset()) === 'acp-adapter') {
-                  setDefaultModeConflict(true)
-                  return
-                }
-                const result = await panel.setLegacyAcpPreset(value === 'auto' ? undefined : value === 'true')
-                if (result !== undefined) panel.notifyOutcome?.('save-failed')
-              } finally {
-                setSavingPreset(false)
-              }
-            },
-          },
-          h('option', { value: 'auto' }, t('legacyPresetAuto')),
-          h('option', { value: 'true' }, t('legacyPresetOn')),
-          h('option', { value: 'false' }, t('legacyPresetOff')),
-        ),
-      ),
-      defaultModeConflict
-        ? h('p', { role: 'alert', className: css.notice }, t('legacyPresetIsDefault'))
-        : h('p', { className: css.hint }, t('legacyPresetHelp')),
-    ),
-  )
-  return h('div', { className: css.section, 'data-dsh-acp-panel': '' }, children)
+    )
+
+  children.push(h(AgentPreferences, { key: 'preferences', t, panel, snapshot, readOnly, mayReadStorage, maySchedule }))
+  return h('div', { ref: section, className: css.section, 'data-dsh-acp-panel': '' }, children)
 }

@@ -35,6 +35,14 @@ export async function sourcePresetUnavailable(ctx: Context, preset: string): Pro
   return row === undefined || row.broken !== undefined
 }
 
+export async function readLegacyPresetStatus(ctx: Context) {
+  const registry = ctx.get('remote.agentPresets') as TypertClientRemote['agentPresets'] | undefined
+  const roster = await registry?.list?.().catch(() => undefined)
+  if (!roster?.ok || !roster.value.presets.some((preset) => preset.isDefault)) return undefined
+  const row = roster.value.presets.find((preset) => preset.id === 'acp-adapter')
+  return { registered: row !== undefined, broken: row?.broken !== undefined, isDefault: row?.isDefault === true }
+}
+
 export async function readDefaultAgentPreset(ctx: Context): Promise<string | undefined> {
   const registry = ctx.get('remote.agentPresets') as TypertClientRemote['agentPresets'] | undefined
   const roster = await registry?.list?.().catch(() => undefined)

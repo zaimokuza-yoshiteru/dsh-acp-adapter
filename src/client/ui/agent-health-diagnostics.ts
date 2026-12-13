@@ -1,4 +1,4 @@
-import { localizedDiagnostic } from '../data/diagnostics.ts'
+import { diagnosticReference } from '../data/diagnostics.ts'
 import type { AcpProviderHealth } from '../data/logic.ts'
 import type { AcpLocaleKey } from './locales.ts'
 import type { AcpTranslate } from './agent-settings-types.ts'
@@ -9,11 +9,14 @@ export function healthDiagnostic(
   command: string,
   health: AcpProviderHealth | undefined,
   transportError?: string | undefined,
-): string | undefined {
+): { message: string; reference?: string | undefined } | undefined {
   if (transportError !== undefined) {
-    return localizedDiagnostic(t, 'healthCheckTransportFailed', transportError)
+    return {
+      message: t('healthCheckTransportFailed', { reference: '' }),
+      reference: diagnosticReference(transportError),
+    }
   }
-  if (health?.unavailableReason === 'agent-retired') return t('agentRetired')
+  if (health?.unavailableReason === 'agent-retired') return { message: t('agentRetired') }
   if (health?.probe.status !== 'error') return undefined
   const key: AcpLocaleKey =
     health.probe.failureKind === 'spawn-failure'
@@ -29,7 +32,7 @@ export function healthDiagnostic(
               : health.probe.failureKind === 'aborted'
                 ? 'probeCancelled'
                 : 'probeProtocolError'
-  return localizedDiagnostic(t, key, health.probe.message, { command })
+  return { message: t(key, { command, reference: '' }), reference: diagnosticReference(health.probe.message) }
 }
 
 /**

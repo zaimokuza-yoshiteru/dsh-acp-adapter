@@ -420,6 +420,38 @@ export class ActivityJournal {
     }
   }
 
+  /** Export snapshots must advance even over corrupt or unrecognized revisions.
+   * The ordinary reconnect reader retains its existing error semantics. */
+  async activityPageScan(sessionId: SessionId, after: number, limit: number, head: number) {
+    assertSafeSessionId(sessionId)
+    if (
+      !Number.isSafeInteger(after) ||
+      after < 0 ||
+      !Number.isSafeInteger(limit) ||
+      limit < 1 ||
+      limit > 200 ||
+      !Number.isSafeInteger(head) ||
+      head < after
+    )
+      throw new TypeError('dsh-acp activity snapshot cursor or limit is invalid')
+    const db = this.openIfExists()
+    const rows = db ? this.activityPageRows(db, sessionId, after, limit, {}, head) : []
+    const activities: AcpActivityRecord[] = []
+    for (const row of rows) {
+      let detail
+      try {
+        detail = decodeActivityDetails(row)
+      } catch {
+        // A damaged compressed frame does not invalidate the other revisions.
+        continue
+      }
+      const activity = rowToActivity(row, detail)
+      if (activity) activities.push(activity)
+    }
+    const scannedThrough = Number(rows.at(-1)?.revision_seq ?? after)
+    return { activities, scannedThrough, unreadableRecords: rows.length - activities.length }
+  }
+
   activityCurrentPage(
     sessionId: SessionId,
     afterActivitySeq: number,

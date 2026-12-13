@@ -121,11 +121,18 @@ describe('Agent account reads', () => {
       { ok: true, seam: { spawn: vi.fn(), resolveExecutable: vi.fn() } },
       () => new Map([['custom', devin]]),
     )
-    expect((await remote.read('custom', true)).status).toBe('unsupported')
+    expect(await remote.read('custom', true)).toMatchObject({
+      status: 'unsupported',
+      reason: 'local-only',
+      checkedAt: null,
+      plan: null,
+      windows: [],
+    })
   })
 
   it.each(['win32', 'linux', 'darwin'])('reads headless Antigravity quota on demand on %s', async (platform) => {
     const command = platform === 'win32' ? 'C:\\Program Files\\Agy\\agy.exe' : '/opt/bin/agy'
+    const resetTime = new Date(Date.now() + 86400000).toISOString()
     const profile = { ...agy, command: 'agy', env: { GEMINI_HOME: 'user-profile' } }
     const body = {
       status: 'SUCCESS',
@@ -137,8 +144,9 @@ describe('Agent account reads', () => {
             {
               buckets: [
                 { id: 'gemini-5h', window: '5h', remaining_fraction: 0, reset_time: '1970-01-01T00:00:00Z' },
-                { id: '3p-weekly', window: 'weekly', remaining_fraction: 0.65, reset_time: '2026-12-09T00:00:00Z' },
+                { id: '3p-weekly', window: 'weekly', remaining_fraction: 0.65, reset_time: resetTime },
                 { id: 'count-only', remaining_amount: 12 },
+                { id: 'tiny', remaining_fraction: 0.00001 },
                 { id: 'empty' },
                 { id: 'invalid', remaining_amount: -3 },
                 { id: 'gemini-5h', remaining_fraction: 1 },
@@ -164,8 +172,9 @@ describe('Agent account reads', () => {
       credits: null,
       windows: [
         { key: 'gemini-5h', minutes: 300, remainingPercent: 0, resetsAt: null },
-        { key: '3p-weekly', minutes: 10080, remainingPercent: 65, resetsAt: Date.parse('2026-12-09T00:00:00Z') },
+        { key: '3p-weekly', minutes: 10080, remainingPercent: 65, resetsAt: Date.parse(resetTime) },
         { key: 'count-only', minutes: null, remainingPercent: null, remainingCount: 12, resetsAt: null },
+        { key: 'tiny', minutes: null, remainingPercent: 0.001, resetsAt: null },
       ],
     })
     expect(resolveExecutable).toHaveBeenCalledOnce()
@@ -231,6 +240,27 @@ describe('Agent account reads', () => {
     ).toBe('Pro')
   })
 
+  it.each([
+    ['Pro', 'partial'],
+    [null, 'unavailable'],
+  ] as const)('distinguishes empty Antigravity groups from an exhausted allowance (plan %s)', async (plan, status) => {
+    const reply = { status: 'SUCCESS', command: { name: 'usage', data: { plan_tier: plan, groups: [] } } }
+    const reader = service(new Map([['id', agy]]), {
+      resolveExecutable: async (command) => command,
+      spawn: ({ argv }) => cliOutput(argv[1] === '--version' ? '1.5.25' : JSON.stringify(reply)),
+    })
+    expect(await reader.read('id', true)).toEqual({
+      provider: 'antigravity',
+      checkedAt: expect.any(Number),
+      status,
+      reason: 'quota-not-reported',
+      plan,
+      credits: null,
+      windows: [],
+    })
+    await reader.close()
+  })
+
   it('cancels a pending agy usage query when the profile is removed', async () => {
     const current = new Map([['id', { ...agy, command: 'agy' }]])
     const p = pipes()
@@ -269,9 +299,10 @@ describe('Agent account reads', () => {
         msg.id === 1
           ? {}
           : msg.id === 2
-            ? { account: { type: 'chatgpt', email: 'hidden', planType: 'pro' } }
+            ? { account: { type: 'chatgpt', email: 'hidden', planType: 'plus' } }
             : {
                 rateLimits: {
+                  planType: 'pro',
                   secondary: {},
                   primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: 1850000000 },
                   credits: { hasCredits: true, unlimited: false, balance: '0' },
@@ -295,9 +326,41 @@ describe('Agent account reads', () => {
       windows: [{ key: 'primary', remainingPercent: 0, minutes: 300, resetsAt: 1850000000000 }],
     })
     expect(p.waitForExit).toHaveBeenCalled()
-    expect(
-      codexFields({ account: { type: 'apiKey' } }, { rateLimits: { credits: { balance: '42' } } }).credits,
-    ).toBeNull()
+    expect(codexFields({ account: { type: 'apiKey' } }, { rateLimits: { credits: { balance: '42' } } })).toEqual({
+      reason: 'codex-api-key',
+      plan: null,
+      credits: null,
+      windows: [],
+    })
+  })
+
+  it.each([
+    [{ error: { code: -32000, message: 'private@example.test' } }, 'quota-failed'],
+    [{ error: { code: -32000 }, result: { rateLimits: { primary: { usedPercent: 5 } } } }, 'quota-failed'],
+    [{ result: null }, 'quota-failed'],
+    [{ result: { rateLimits: {} } }, 'quota-not-reported'],
+  ] as const)('keeps only the current Codex plan after an incomplete quota reply %j', async (reply, reason) => {
+    const codex = { name: 'Codex', command: 'codex-acp', args: [], env: {} }
+    const p = pipes()
+    p.stdin.on('data', (raw) => {
+      const { id } = JSON.parse(String(raw))
+      if (id === undefined) return
+      const account = { type: 'chatgpt', planType: 'Pro', email: 'private@example.test' }
+      if (id === 3) p.stdout.write(JSON.stringify({ id, ...reply }) + '\n')
+      else p.stdout.write(JSON.stringify({ id, result: id === 1 ? {} : { account } }) + '\n')
+    })
+    const reader = service(new Map([['codex', codex]]), { spawn: () => p })
+    expect(await reader.read('codex', true)).toEqual({
+      provider: 'codex',
+      status: 'partial',
+      reason,
+      checkedAt: expect.any(Number),
+      plan: 'Pro',
+      credits: null,
+      windows: [],
+    })
+    expect(p.waitForExit).toHaveBeenCalled()
+    await reader.close()
   })
 
   it.each([
@@ -333,6 +396,26 @@ describe('Agent account reads', () => {
   ])('respects workspace credit access when a raw balance is not authoritative', (credits, expected) => {
     expect(codexFields({ account: { type: 'chatgpt' } }, { rateLimits: { credits } }).credits).toEqual(expected)
   })
+
+  it.each([
+    ['pro', 'plus', 'free', 'pro'],
+    ['unknown', 'plus', 'free', 'plus'],
+    [null, 'unknown', 'free', 'free'],
+    ['invalid@example.test', null, 'plus', 'plus'],
+    [null, null, 'unknown', null],
+  ])(
+    'prefers the live Codex plan (%s), then its default meter (%s), then the login (%s)',
+    (live, metered, login, expected) => {
+      const result = codexFields(
+        { account: { type: 'chatgpt', planType: login } },
+        {
+          rateLimits: { planType: live },
+          rateLimitsByLimitId: { review: { planType: 'team' }, codex: { planType: metered } },
+        },
+      )
+      expect(result.plan).toBe(expected)
+    },
+  )
 
   it('includes default metered windows when the legacy snapshot supplies only a fixed balance', () => {
     const response = codexFields(
@@ -381,6 +464,25 @@ describe('Agent account reads', () => {
     })
   })
 
+  it('restricts Devin to auth status and never infers a balance or quota from unstructured text', async () => {
+    const spawn = vi.fn((_spec: AcpSubprocessSpawnSpec) =>
+      cliOutput('Email: private@example.test\nPlan: Pro\nDaily: 10%\nWeekly: 25%\nBalance: 5'),
+    )
+    const reader = service(new Map([['devin', devin]]), { spawn })
+    expect(await reader.read('devin', true)).toEqual({
+      status: 'ready',
+      provider: 'devin',
+      plan: 'Pro',
+      checkedAt: expect.any(Number),
+      credits: null,
+      windows: [],
+    })
+    expect(spawn.mock.calls.map(([spec]) => spec.argv)).toEqual([
+      ['devin', 'auth', 'status', '--process-model', 'in-process'],
+    ])
+    await reader.close()
+  })
+
   it('coalesces reads and drops previous evidence on refresh, profile replacement or removal', async () => {
     const profiles = new Map([['id', devin]])
     const first = pipes(),
@@ -391,14 +493,18 @@ describe('Agent account reads', () => {
     const one = reader.read('id', false),
       two = reader.read('id', true)
     first.stdout.end('Email: hidden@example.test\nTier: 1\nPlan: Enterprise\n')
-    expect(await one).toEqual(await two)
-    expect((await reader.read('id', false)).plan).toBe('Enterprise')
+    const initial = await one
+    expect(initial).toEqual(await two)
+    expect(initial.plan).toBe('Enterprise')
+    // A plan alone cannot establish which account or team supplied it.
+    expect((await reader.read('id', false, true)).status).toBe('available')
     expect(spawn).toHaveBeenCalledTimes(1)
     const refresh = reader.read('id', true)
     next.stdout.end('Logged in (cached)')
     expect(await refresh).toMatchObject({ status: 'unavailable', plan: null })
     profiles.set('id', { ...devin, env: { XDG_DATA_HOME: '/another' } })
     const again = reader.read('id', false)
+    await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(3))
     profiles.delete('id')
     changed.stdout.end('Plan: old')
     expect((await again).status).toBe('unsupported')
@@ -409,8 +515,15 @@ describe('Agent account reads', () => {
 
   it('stops a pending account pipe on unload and never serves a late result', async () => {
     const p = pipes()
-    const reader = service(new Map([['id', devin]]), { spawn: () => p })
+    const started = Promise.withResolvers<void>()
+    const reader = service(new Map([['id', devin]]), {
+      spawn: () => {
+        started.resolve()
+        return p
+      },
+    })
     const pending = reader.read('id', true)
+    await started.promise
     await reader.close()
     expect((await pending).status).toBe('unsupported')
     expect(p.waitForExit).toHaveBeenCalled()
@@ -454,10 +567,11 @@ describe('Agent account reads', () => {
       ])
       expect(spec.env).toMatchObject({ BROWSER: '/usr/bin/false' })
       expect((await lstat(spec.cwd)).mode & 0o777).toBe(0o700)
+      const resetTime = new Date(Date.now() + 86400000).toISOString()
       await report({ email: 'private', plan_tier: null, quota: {} })
       await report({
         email: 'private',
-        quota: { weekly: { remaining_fraction: 0.5, reset_time: '2026-11-28T00:00:00Z' } },
+        quota: { weekly: { remaining_fraction: 0.5, reset_time: resetTime } },
       })
       await report({ plan_tier: 'Pro' })
       expect(await reading).toEqual({
@@ -466,7 +580,7 @@ describe('Agent account reads', () => {
         checkedAt: expect.any(Number),
         plan: 'Pro',
         credits: null,
-        windows: [{ key: 'weekly', remainingPercent: 50, minutes: null, resetsAt: Date.parse('2026-11-28T00:00:00Z') }],
+        windows: [{ key: 'weekly', remainingPercent: 50, minutes: null, resetsAt: Date.parse(resetTime) }],
       })
       expect(terminal.terminate).toHaveBeenCalledOnce()
       await expect(lstat(spec.cwd)).rejects.toMatchObject({ code: 'ENOENT' })
@@ -540,4 +654,18 @@ it('keeps Codex seat allowance separate from metered windows and credits, includ
     windows: [{ remainingPercent: 70 }, { scope: 'seat', remainingPercent: 0 }],
   })
   expect(read({ individualLimit: { remainingPercent: 101 } }).windows).toEqual([])
+  const enterprise = codexFields(
+    { account: { type: 'chatgpt', planType: 'enterprise' } },
+    {
+      rateLimitsByLimitId: {
+        codex: { individualLimit: seat },
+        extra: { limitName: 'Review', individualLimit: { remainingPercent: 0 }, primary: { usedPercent: 100 } },
+      },
+    },
+  )
+  expect(enterprise.windows).toMatchObject([
+    { key: 'individualLimit', scope: 'seat', remainingPercent: 63 },
+    { key: 'primary:1', bucketName: 'Review', remainingPercent: 0 },
+    { key: 'individualLimit:1', bucketName: 'Review', scope: 'seat', remainingPercent: 0 },
+  ])
 })

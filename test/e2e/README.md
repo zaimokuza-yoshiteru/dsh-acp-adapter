@@ -27,7 +27,9 @@
 
 运行 `pnpm test:e2e test/e2e/recovery-queue.e2e.ts` 可复测工作区改名后的断线续聊。该场景还将临时目录实际移走，核对未发送的草稿、原绑定与 Agent 通信记录，再把目录移回。设置 `DSH_ACP_UI_EVIDENCE` 可保存界面和 Host 记录。
 
-打开或刷新「ACP 诊断」可查看取样时正在等待 Agent 回复、宿主工具结果、人工答复或原会话重连。人工等待需要取样前后该会话仍有同一张可答卡，且宿主正在处理对应类型的请求。无足够证据时显示阶段未知。诊断导出仅记录阶段枚举。
+在已建立的 ACP 会话中打开 **更多操作 → 排障与反馈**，或点恢复提示中的 **排障**。[原生导航](native-navigation.e2e.ts)覆盖键盘操作、切换宽度时的焦点与查询、切换会话时关闭对话框。[待发输入与恢复](recovery-queue.e2e.ts)检查排障不会重发消息或回答待批请求。
+
+对话框显示取样时的会话状态。运行中的任务可能在等待 Agent 回复、宿主工具结果、人工答复或原会话重连。人工等待需要取样前后该会话仍有同一张可答卡，且宿主正在处理对应类型的请求。任务已空闲时显示空闲状态。安全摘要只记录等待阶段枚举，不含待批请求正文。
 
 `activity-grouping.e2e.ts` 和 `native-slot-anchors.e2e.ts` 直接使用宿主 assembler 或 jsdom。要检查桌面或触屏呈现，请运行相应浏览器场景。ACP 编辑卡的 Diff、原生整轮文件摘要与文件交付各自有独立的数据来源，核对时须看具体卡片。
 
@@ -127,7 +129,15 @@ Antigravity 需要先把本次授权使用的目录模型 ID 赋给 `AGY_TEST_MO
 
 对 CodeBuddy 同时设置 `DSH_E2E_LIVE_CODEBUDDY_PRESELECT=1`，可验证旧 ACP 模式在首条消息前预选 Accept Edits，以及 Agent 在该会话中确认的选项。
 
-用 `DSH_E2E_LIVE_ACCOUNT_DETAILS=1 pnpm test:e2e test/e2e/live-account-details.e2e.ts` 检查插件详情。此用例需要本机已有 Codex、Devin 和 Antigravity 登录，读取套餐与可用额度。Antigravity 套餐名按 CLI 实际返回值断言。 真实套餐测试默认要求 Antigravity 返回额度。只有用官方 CLI 确认当前账号或地区不符合条件时，才设置 `DSH_E2E_LIVE_AGY_EXPECT=ineligible` 复核不可用提示与空窗口。这个负例不能替代有额度账号的正例。
+用 `pnpm test:e2e test/e2e/composer-options.e2e.ts` 在真实 DSH 中以受控 ACP 检查 Speed 选择、拒绝、恢复、切模、撤回、键盘及窄屏回显。截图中的额度为合成数据。
+
+用 `pnpm test:e2e test/e2e/account-plan.e2e.ts` 在模拟账户下检查会话弹层和设置页，包括按需展开、仅指南、Devin 套餐与网页入口、Codex 额度查询失败后重试和明确的零值、Antigravity 空额度。截图只含测试数据。
+
+仅在获准使用本机 Codex、Devin 和 Antigravity 登录后，运行 `DSH_E2E_LIVE_ACCOUNT_DETAILS=1 pnpm test:e2e test/e2e/live-account-details.e2e.ts`。该用例探测 Codex 连接，从会话和设置分别读取 ChatGPT 套餐与额度。在设置中展开 Devin 后，使用标准本机登录查询同账户额度并核对网页链接。Pro 默认要求日、周两个窗口。可用 `DSH_E2E_LIVE_DEVIN_EXPECT=with-balance` 同时验证按需余额。已知只提供套餐的环境显式设为 `plan-only`，不能代替额度正例。CodeBuddy 只检查套餐页入口。此用例不保存账户截图或原始输出。
+
+可在已获准的账户用例上叠加 `DSH_E2E_LIVE_ACCOUNT_PREVIEW=1`，核对 Devin 和 Codex 的本地文件登录预览。若已确认当前 Claude 没有订阅窗口或 OpenCode 不返回 Go 额度，可分别用 `DSH_E2E_LIVE_CLAUDE_NO_QUOTA=1` 和 `DSH_E2E_LIVE_OPENCODE_NO_QUOTA=<本机 opencode 可执行文件绝对路径>` 验证缺失提示。企业共享和席位的样本在受控测试中验证。
+
+Antigravity 默认要求返回可用额度，套餐名按实际返回值断言。macOS 可通过 CLI 状态栏补充套餐名。只有用官方 CLI 确认当前地区受限或账号不符合条件时，才分别设置 `DSH_E2E_LIVE_AGY_EXPECT=location` 或 `DSH_E2E_LIVE_AGY_EXPECT=ineligible` 检查对应提示和空额度。负例不能替代有额度账号的正例。
 
 Windows 常规 CI 在独立目录安装目录快照指定的 Codex、Claude、CodeBuddy（WorkBuddy Code CLI）和 Copilot，通过发布版 DSH 的本地进程服务运行插件模型探测。日志区分安装、启动、会话建立和 Agent 要求登录。另检查 Codex 未登录状态；这些检查无需服务商密钥。
 
@@ -234,7 +244,7 @@ released="$(npm pack --ignore-scripts --silent --pack-destination "$dir" @zaimok
 node scripts/verify-cli-upgrade.mjs "$dir/$released" "$candidate" "$releasedProject"
 ```
 
-脚本校验旧包完整性，用 DSH `0.2.3-alpha.4` 安装插件 `0.2.3-alpha.4.5` 并创建会话。DSH `0.3.0-rc.1` 先跳过不兼容的旧插件，再安装 `0.3.0-rc.1.1` 并恢复同一 ACP 会话。核对内置 DeepSeek 导入只注册一次、旧审计记录保留、误装旧版被拒后仍能重启、卸载后数据库仍在。两个宿主使用隔离的同一份 Web 配置和模拟 Agent，不消耗真实模型用量。
+脚本校验旧包完整性，用 DSH `0.2.3-alpha.4` 安装插件 `0.2.3-alpha.4.5` 并创建会话。DSH `0.3.0-rc.1` 先跳过不兼容的旧插件，再安装当前候选包并恢复同一 ACP 会话。核对内置 DeepSeek 导入只注册一次、旧审计记录保留、误装旧版被拒后仍能重启、卸载后数据库仍在。两个宿主使用隔离的同一份 Web 配置和模拟 Agent，不消耗真实模型用量。
 
 ### Windows、旧数据库与历史预设
 

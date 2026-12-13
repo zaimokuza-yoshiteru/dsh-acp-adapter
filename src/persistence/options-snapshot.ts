@@ -41,6 +41,8 @@ interface AcpOptionsSnapshotOption {
   readonly values: readonly string[] | null
   /** Presentation only, aligned with values. Old snapshots contain ids alone. */
   readonly modeNames?: readonly string[]
+  /** Only the selected label of an Agent-specific select. Never an authority for writes. */
+  readonly selectedName?: string
 }
 
 /**
@@ -93,19 +95,35 @@ function snapshotOptionOf(option: SessionConfigOption): AcpOptionsSnapshotOption
   if (option.type === 'select') {
     if (typeof option.currentValue !== 'string' || !Array.isArray(option.options)) return undefined
     const values: string[] = []
-    const modeNames: string[] | undefined = acpConfigOptionKind(option) === 'mode' ? [] : undefined
+    const kind = acpConfigOptionKind(option)
+    const modeNames: string[] | undefined = kind === 'mode' ? [] : undefined
+    let selectedName: string | undefined
     for (const entry of option.options) {
       const nested = 'options' in entry ? entry.options : [entry]
       for (const item of nested) {
         if (typeof item.value !== 'string' || item.value.length > ACP_CONFIG_IDENTIFIER_MAX) continue
         if (values.length >= ACP_SNAPSHOT_VALUES_LIMIT) break
         values.push(item.value)
+        if (
+          kind === undefined &&
+          item.value === option.currentValue &&
+          typeof item.name === 'string' &&
+          item.name &&
+          item.name !== item.value
+        )
+          selectedName = snapshotField(item.name)
         modeNames?.push(typeof item.name === 'string' ? snapshotField(item.name) : '')
       }
       if (values.length >= ACP_SNAPSHOT_VALUES_LIMIT) break
     }
     if (option.currentValue.length > ACP_CONFIG_IDENTIFIER_MAX) return undefined
-    return { ...base, value: option.currentValue, values, ...(modeNames?.length && { modeNames }) }
+    return {
+      ...base,
+      value: option.currentValue,
+      values,
+      ...(modeNames?.length && { modeNames }),
+      ...(selectedName && { selectedName }),
+    }
   }
   if (option.type === 'boolean') {
     if (typeof option.currentValue !== 'boolean') return undefined
@@ -231,6 +249,15 @@ export function acpOptionsSnapshotOf(
   let record = build(options, normalizedModes, normalizedUsage)
   while (JSON.stringify(record).length > ACP_SNAPSHOT_TOTAL_CODE_UNITS) {
     // Never let display names displace a prior control, value, or legacy mode.
+    if (record.options.some((option) => option.selectedName)) {
+      const withoutLabels = record.options.map((option) => {
+        if (!option.selectedName) return option
+        const { selectedName: _, ...rest } = option
+        return rest
+      })
+      record = build(withoutLabels, record.modes, record.contextUsage)
+      continue
+    }
     if (record.options.some((option) => option.modeNames)) {
       const withoutLabels = record.options.map((option) => {
         if (!option.modeNames) return option
@@ -317,6 +344,14 @@ export function toOptionsSnapshotRecord(raw: unknown): AcpOptionsSnapshotRecord 
     options.push({
       id: entry.id,
       ...(keepNames && { modeNames: names as string[] }),
+      ...(typeof entry.selectedName === 'string' &&
+        entry.selectedName.length <= ACP_SNAPSHOT_FIELD_MAX &&
+        typeof entry.value === 'string' &&
+        Array.isArray(entry.values) &&
+        entry.values.includes(entry.value) &&
+        acpConfigOptionKind({ id: entry.id, category: entry.category }) === undefined && {
+          selectedName: entry.selectedName,
+        }),
       category: entry.category as string | null,
       name: entry.name,
       value: entry.value as string | boolean,

@@ -1,0 +1,19 @@
+.dialog {
+  width: min(960px, 100%);
+  height: min(760px, 100%);
+  max-height: 100%;
+}
+
+.content {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+/* The native Modal provides its own header and body. Reserve its title and
+   close control, then give the list and record pane the remaining height. */
+.content > :last-child {
+  flex: 1;
+  min-height: 0;
+}

@@ -1,13 +1,9 @@
-import { retainsConversation } from '../coordinator/native-session-navigation.ts'
-/** ACP diagnostics and session-scoped visibility for the native view list. */
-import { createElement as h, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createElement as h, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import type { SnapshotSelectorHook } from '@deepseek-ai/dsh-client-store'
-import type { SessionSnapshot, UseProjection } from '@deepseek-ai/dsh-api-session-controller/client'
-import type { UseSessionRetainInfo } from '@deepseek-ai/dsh-client-ui-session/client'
-import type { ConvViewProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type { AcpUiFeedback } from '../data/feedback.ts'
+import { auditRecords, auditRequest, refreshedAuditSelection, type AuditRecords } from '../data/audit-pages.ts'
 import {
-  IconCloseOutlineMedium,
+  Pill,
   IconSearchOutlineMedium,
   Input,
   JsonTree,
@@ -19,14 +15,17 @@ import type { TagTone } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { AcpAuditSummaryCode, AcpAuditTimelineEntry } from '../data/acp-remote.ts'
 import type { AcpRemoteLike } from '../data/acp-remote.ts'
 import type { AcpLocaleKey } from './locales.ts'
-import { publicAuditStatusLabels, readAuditRecovery, type AuditRecoverySnapshot } from '../data/audit-status.ts'
-import { includesRoute, type UseRouteOwnership } from '../data/managed-routes.ts'
-import type { OwnsAcpRoute } from '../coordinator/cross-backend-coordinator.ts'
+import {
+  auditAccessDenied,
+  publicAuditStatusLabels,
+  readAuditRecovery,
+  type AuditRecoverySnapshot,
+} from '../data/audit-status.ts'
 import type { AcpDiagnosticView } from '../../contract/remote.ts'
 import { isApprovalReviewFailureCode } from '../../contract/approval-review.ts'
 import { matchesDiagnosticView } from '../../contract/diagnostics.ts'
-import { AcpSupportExportError, collectAcpSupportExport, downloadAcpSupportExport } from '../data/acp-support-export.ts'
-import { recoveryText } from './AcpRecoveryDock.ts'
+import { useAuditSupport } from './AcpAuditSupport.ts'
+import { localSettlementText, recoveryText } from './AcpRecoveryDock.ts'
 import css from './AcpAuditHeaderAction.module.css'
 import { acpJsonTreeLabels, type AcpJsonStringWrapping } from './json-tree.ts'
 declare const __DSH_ACP_ADAPTER_VERSION__: string
@@ -34,17 +33,14 @@ declare const __DSH_ACP_ADAPTER_VERSION__: string
 type Translate = (key: AcpLocaleKey, params?: Record<string, string | number>) => string
 type Filter = AcpDiagnosticView
 
-interface AcpAuditVisibilityGateProps {
-  sessionId?: string
-  useSession?: SnapshotSelectorHook<SessionSnapshot>
-  useSessionRetainInfo: UseSessionRetainInfo
-  useProjection: UseProjection
-  remote?: AcpRemoteLike
-  useRouteOwnership: UseRouteOwnership
-  onVisibilityChange(sessionId: string, visible: boolean, owner: object): void
-}
-
-interface AcpAuditViewProps extends ConvViewProps {
+interface AcpAuditViewProps {
+  sessionId: string
+  running?: boolean
+  canExport?: boolean
+  canReadRecovery?: boolean
+  onClose?: () => void
+  isCurrent?: () => boolean
+  feedback?: AcpUiFeedback
   remote?: AcpRemoteLike
   pendingHuman?: (sessionId: string) => object | undefined
   t?: Translate
@@ -52,45 +48,6 @@ interface AcpAuditViewProps extends ConvViewProps {
 }
 
 type LoadedAcpAuditViewProps = Omit<AcpAuditViewProps, 't'> & { readonly t: Translate }
-
-export function auditHeaderVisible(
-  backend: { readonly state: string; readonly provider?: string; readonly acpBinding?: true } | null | undefined,
-  ownsRoute: OwnsAcpRoute,
-): boolean {
-  return backend?.state === 'established' && (backend.acpBinding === true || ownsRoute(backend.provider))
-}
-
-/** 原生模型会话在本地投影门直接旁路，不发 ACP Remote 请求。 */
-export function auditProjectionProvider(selection: unknown): string | undefined {
-  if (typeof selection !== 'object' || selection === null || !('lastUsed' in selection)) return undefined
-  const provider = (selection as { lastUsed?: { provider?: unknown } | null }).lastUsed?.provider
-  return typeof provider === 'string' ? provider : undefined
-}
-
-/** 首轮建立 binding 或宿主恢复后触发一次可见性复核。 */
-export function auditSessionRefreshKeyOf(
-  snapshot:
-    | {
-        readonly blank: boolean
-        readonly promptAttempted: boolean
-        readonly awaitingFirstTurn: boolean
-        readonly running: boolean
-        readonly openState: string
-        readonly lastAgentError: string | null
-      }
-    | null
-    | undefined,
-): string {
-  if (snapshot === null || snapshot === undefined) return 'absent'
-  return [
-    snapshot.blank,
-    snapshot.promptAttempted,
-    snapshot.awaitingFirstTurn,
-    snapshot.running,
-    snapshot.openState,
-    snapshot.lastAgentError ?? '',
-  ].join('|')
-}
 
 export function auditEntryMatchesFilter(entry: AcpAuditTimelineEntry, filter: Filter): boolean {
   return matchesDiagnosticView(entry, filter)
@@ -254,185 +211,135 @@ function auditDetailOf(detail: string): AuditDetail {
   return { kind: 'text', value: detail }
 }
 
-/**
- * Main-view retention determines diagnostic visibility; sidebar references
- * cannot claim or withdraw another view's entry. The global registration stays
- * stable while the native header and body filter their per-session view source.
- */
-export function AcpAuditVisibilityGate(props: AcpAuditVisibilityGateProps): ReactNode {
-  const { sessionId, useSession, useSessionRetainInfo, useProjection, remote, onVisibilityChange, useRouteOwnership } =
-    props
-  const owner = useMemo(() => ({}), [])
-  const mainView = useSessionRetainInfo(retainsConversation)
-  const sessionRefreshKey =
-    useSession === undefined ? 'absent' : useSession((snapshot) => auditSessionRefreshKeyOf(snapshot))
-  const projectionSelection = useProjection('modelSelection')
-  const [verified, setVerified] = useState<{
-    sessionId: string
-    provider: string | undefined
-    ownership: 'active' | 'historical'
-  } | null>(null)
-  const projectedProvider = auditProjectionProvider(projectionSelection)
-  const ownership = useRouteOwnership((routes) => {
-    if (includesRoute(routes.providers, projectedProvider)) return 'active'
-    if (includesRoute(routes.historicalProviders, projectedProvider)) return 'historical'
-    return null
-  })
-  const projectedAcp = mainView && sessionId !== undefined && ownership !== null
-  // Withdraw the tab immediately on navigation or a registration handoff.
-  const visible =
-    projectedAcp &&
-    verified !== null &&
-    verified.sessionId === sessionId &&
-    verified.provider === projectedProvider &&
-    verified.ownership === ownership
-
-  useEffect(() => {
-    let disposed = false
-    if (sessionId === undefined || remote === undefined || !projectedAcp) {
-      setVerified(null)
-      return
-    }
-    void remote
-      .backendOf(sessionId)
-      .then((result) => {
-        if (!disposed)
-          setVerified(
-            result.ok && auditHeaderVisible(result.value, (id) => ownership === 'active' && projectedProvider === id)
-              ? { sessionId, provider: projectedProvider, ownership }
-              : null,
-          )
-      })
-      .catch(() => {
-        if (!disposed) setVerified(null)
-      })
-    return () => {
-      disposed = true
-    }
-  }, [sessionId, remote, projectedAcp, sessionRefreshKey, ownership, projectedProvider])
-
-  useEffect(() => {
-    if (sessionId === undefined) return
-    onVisibilityChange(sessionId, visible, owner)
-    return () => {
-      onVisibilityChange(sessionId, false, owner)
-    }
-  }, [sessionId, visible, onVisibilityChange, owner])
-  return null
+export function auditStatusText(t: Translate, snapshot: AuditRecoverySnapshot, running?: boolean): string | null {
+  const { recovery, waitStage } = snapshot
+  if (recovery.kind !== 'healthy') return recoveryText((key) => t(key), recovery)
+  const settlement = localSettlementText((key) => t(key), recovery)
+  if (settlement) return settlement
+  if (waitStage !== 'unknown' || recovery.waitStage !== undefined || running === true)
+    return t(`auditWait.${waitStage}`)
+  return running === false ? t('auditIdle') : null
 }
 
-/** 与轨迹同级的全高会话视图；筛选和详情均在页面内完成。 */
 function AcpAuditView(props: AcpAuditViewProps): ReactNode {
   if (props.t === undefined) return null
-  return h(AcpAuditLoadedView, { ...props, t: props.t })
+  // Losing either permission retires the previous snapshot and export controller.
+  const key = JSON.stringify([props.sessionId, props.canExport, props.canReadRecovery])
+  return h(AcpAuditLoadedView, { ...props, key, t: props.t })
 }
 
 function AcpAuditLoadedView(props: LoadedAcpAuditViewProps): ReactNode {
-  const { sessionId, remote, t, jsonStringWrapping } = props
+  const { sessionId, remote, t, jsonStringWrapping, running, isCurrent } = props
+  const revoked = useRef(false)
+  const [denied, setDenied] = useState(false)
+  const currentAccess = () => !revoked.current && isCurrent?.() !== false
+  const onDenied = () => {
+    if (!currentAccess()) return
+    revoked.current = true
+    setDenied(true)
+    props.feedback?.report('audit-access-denied')
+    props.onClose?.()
+  }
+  const support = useAuditSupport({ ...props, isCurrent: currentAccess, onDenied })
   const [loading, setLoading] = useState(false)
-  const [entries, setEntries] = useState<readonly AcpAuditTimelineEntry[]>([])
-  const [cursor, setCursor] = useState<number | null>(0)
-  const [hasMore, setHasMore] = useState(false)
+  const [records, setRecords] = useState<AuditRecords>()
   const [error, setError] = useState(false)
   const [filter, setFilter] = useState<Filter>('issues')
-  const [recoverySnapshot, setRecoverySnapshot] = useState<AuditRecoverySnapshot | null>()
+  const [checked, setChecked] = useState<{ snapshot: AuditRecoverySnapshot | null; at: number }>()
+  const [refresh, setRefresh] = useState(0)
   const [query, setQuery] = useState('')
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle')
-  const [exportState, setExportState] = useState<'idle' | 'loading' | 'downloaded' | 'failed'>('idle')
-  const [exportError, setExportError] = useState<'unavailable' | 'invalid-page' | 'session-changed' | null>(null)
-  const exportEpoch = useRef(0)
-  const exportLoading = useRef(false)
-  const exportController = useRef<AbortController | undefined>(undefined)
-  const currentSessionId = useRef(sessionId)
-  currentSessionId.current = sessionId
   const copyEpoch = useRef(0)
-  const [selectedSeq, setSelectedSeq] = useState<number | null>(null)
+  const [selected, setSelected] = useState<AcpAuditTimelineEntry | null>(null)
+  const selectedSeq = selected?.seq
   const requestEpoch = useRef(0)
-  const recoveryEpoch = useRef(0)
   const loadingRef = useRef(false)
-
-  const load = useCallback(
-    (reset: boolean): void => {
-      if (sessionId === undefined || remote === undefined || loadingRef.current) return
-      requestEpoch.current += 1
-      const epoch = requestEpoch.current
-      loadingRef.current = true
-      setLoading(true)
-      setError(false)
-      const afterSeq = reset ? 0 : (cursor ?? 0)
-      if (reset) {
-        const statusEpoch = ++recoveryEpoch.current
-        void readAuditRecovery(remote, sessionId, props.pendingHuman).then(
-          (snapshot) => {
-            if (statusEpoch === recoveryEpoch.current) setRecoverySnapshot(snapshot)
-          },
-          () => {
-            if (statusEpoch === recoveryEpoch.current) setRecoverySnapshot(null)
-          },
-        )
-      }
-      void remote
-        .auditTimeline(sessionId, { afterSeq, limit: 50, view: filter })
-        .then((result) => {
-          if (epoch !== requestEpoch.current) return
-          if (!result.ok || result.value.sessionId !== sessionId) {
-            setError(true)
-            return
-          }
-          setEntries((previous) => (reset ? result.value.entries : [...previous, ...result.value.entries]))
-          setCursor(result.value.nextCursor)
-          setHasMore(result.value.hasMore)
-        })
-        .catch(() => {
-          if (epoch === requestEpoch.current) setError(true)
-        })
-        .finally(() => {
-          if (epoch === requestEpoch.current) {
-            loadingRef.current = false
-            setLoading(false)
-          }
-        })
-    },
-    [sessionId, remote, cursor, filter, props.pendingHuman],
-  )
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const closeRef = useRef<HTMLButtonElement>(null)
+  const focusRow = useRef<HTMLTableRowElement | null>(null)
+  const newest = filter !== 'technical'
+  const entries = records?.entries ?? []
+  const hasMore = records?.next != null
 
   useEffect(() => {
-    exportEpoch.current += 1
-    exportLoading.current = false
-    setExportState('idle')
-    setExportError(null)
-    setFilter('issues')
-    return () => {
-      exportEpoch.current += 1
-      exportController.current?.abort()
-      exportController.current = undefined
+    if (!remote || props.canReadRecovery === false) return
+    let active = true
+    const publish = (snapshot: AuditRecoverySnapshot | null) => {
+      if (active && currentAccess()) setChecked({ snapshot, at: Date.now() })
     }
-  }, [sessionId, remote])
+    void readAuditRecovery(remote, sessionId, props.pendingHuman).then(publish, (error: unknown) => {
+      if (active && auditAccessDenied(error)) onDenied()
+      else publish(null)
+    })
+    return () => {
+      active = false
+    }
+  }, [sessionId, remote, running, refresh, props.canReadRecovery])
+
+  const load = (reset: boolean, previous?: AuditRecords): void => {
+    if (!remote || loadingRef.current || !currentAccess()) return
+    const epoch = ++requestEpoch.current
+    loadingRef.current = true
+    setLoading(true)
+    setError(false)
+    const current = () => requestEpoch.current === epoch && currentAccess()
+    void remote
+      .auditTimeline(sessionId, auditRequest(filter, reset ? undefined : previous))
+      .then((result) => {
+        if (!current()) return
+        if (!result.ok || result.value.sessionId !== sessionId) {
+          if (!result.ok && auditAccessDenied(result.error)) return onDenied()
+          if (result.ok) {
+            setRecords(undefined)
+            setSelected(null)
+            setChecked({ snapshot: null, at: Date.now() })
+          }
+          setError(true)
+          return
+        }
+        const page = result.value
+        const next = auditRecords(page, previous, reset, newest)
+        setRecords(next)
+        if (reset && scrollRef.current) scrollRef.current.scrollTop = 0
+        if (reset) setSelected((selection) => refreshedAuditSelection(next, selection))
+      })
+      .catch((error: unknown) => {
+        if (!current()) return
+        if (auditAccessDenied(error)) onDenied()
+        else setError(true)
+      })
+      .finally(() => {
+        if (current()) {
+          loadingRef.current = false
+          setLoading(false)
+        }
+      })
+  }
 
   useEffect(() => {
-    requestEpoch.current += 1
     loadingRef.current = false
-    setEntries([])
-    setCursor(0)
-    setHasMore(false)
+    setRecords(undefined)
     setError(false)
-    setRecoverySnapshot(undefined)
     setQuery('')
-    setSelectedSeq(null)
+    setSelected(null)
     load(true)
     return () => {
       requestEpoch.current += 1
-      recoveryEpoch.current += 1
     }
-    // `load` changes with paging state; reset belongs only to a new binding.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId, remote, filter])
+
+  useEffect(() => {
+    if (selectedSeq !== undefined) closeRef.current?.focus({ preventScroll: true })
+    else if (focusRow.current) {
+      focusRow.current.focus({ preventScroll: true })
+      focusRow.current = null
+    }
+  }, [selectedSeq])
 
   // Resolve localized search text at render time; direct locale bindings may retain identity.
   const visible = entries.filter(
     (entry) => auditEntryMatchesFilter(entry, filter) && auditEntryMatchesQuery(t, entry, query),
   )
-  const selected = useMemo(() => entries.find((entry) => entry.seq === selectedSeq) ?? null, [entries, selectedSeq])
   const selectedCause =
     selected && (selected.severity !== 'info' || selected.summaryCode === 'permission.ai-review-result')
       ? (auditRecordedCause(t, selected) ?? (selected.severity !== 'info' ? t('auditNoCause') : null))
@@ -444,8 +351,9 @@ function AcpAuditLoadedView(props: LoadedAcpAuditViewProps): ReactNode {
       ++copyEpoch.current
     }
   }, [sessionId, selectedSeq])
+  if (denied) return h('p', { role: 'alert', className: css.error }, t('auditAccessDenied'))
   const copySelected = async (): Promise<void> => {
-    if (selected === null) return
+    if (selected === null || !currentAccess()) return
     const generation = copyEpoch.current
     try {
       const copied = await writeClipboard(
@@ -456,55 +364,18 @@ function AcpAuditLoadedView(props: LoadedAcpAuditViewProps): ReactNode {
       if (generation === copyEpoch.current) setCopyState('failed')
     }
   }
-  const startSupportExport = async (): Promise<void> => {
-    if (sessionId === undefined || remote === undefined || exportLoading.current) return
-    const epoch = ++exportEpoch.current
-    const selectedSession = sessionId
-    const controller = new AbortController()
-    exportController.current = controller
-    exportLoading.current = true
-    setExportState('loading')
-    setExportError(null)
-    try {
-      const result = await collectAcpSupportExport(
-        remote,
-        selectedSession,
-        __DSH_ACP_ADAPTER_VERSION__,
-        () =>
-          exportEpoch.current === epoch && currentSessionId.current === selectedSession && !controller.signal.aborted,
-        Date.now,
-        controller.signal,
-        props.pendingHuman,
-      )
-      if (exportEpoch.current !== epoch || currentSessionId.current !== selectedSession || controller.signal.aborted)
-        return
-      downloadAcpSupportExport(result)
-      setExportState('downloaded')
-    } catch (error: unknown) {
-      if (exportEpoch.current !== epoch || currentSessionId.current !== selectedSession || controller.signal.aborted)
-        return
-      setExportError(error instanceof AcpSupportExportError ? error.code : 'unavailable')
-      setExportState('failed')
-    } finally {
-      if (exportController.current === controller) exportController.current = undefined
-      if (exportEpoch.current === epoch) exportLoading.current = false
-    }
-  }
   const labels: readonly [Filter, AcpLocaleKey][] = [
     ['issues', 'auditIssues'],
     ['operations', 'auditOperations'],
     ['technical', 'auditTechnical'],
   ]
-  const recovery = recoverySnapshot?.recovery
-  // Use the same host-owned composer geometry and independent scrollers as
-  // TrajectoryView, including suppression of the chat width-drag handles.
+  const snapshot = checked?.snapshot
+  const recovery = snapshot?.recovery
+  const status = snapshot ? auditStatusText(t, snapshot, running) : null
+  const needsRecovery = recovery && recovery.kind !== 'healthy'
   return h(
     'section',
-    {
-      className: css.root,
-      'data-conversation-composer-overlay': '',
-      'aria-label': t('auditTitle'),
-    },
+    { className: css.root, 'aria-label': t('auditTitle') },
     h(
       'div',
       { className: css.toolbar, role: 'toolbar', 'aria-label': t('auditTitle') },
@@ -513,83 +384,124 @@ function AcpAuditLoadedView(props: LoadedAcpAuditViewProps): ReactNode {
         { className: css.toolbarInner },
         h(
           'div',
-          { className: css.filters },
-          ...labels.map(([value, key]) =>
-            h(
-              'button',
-              {
-                key: value,
-                type: 'button',
-                className: value === filter ? css.filterActive : css.filter,
-                'aria-pressed': value === filter,
-                onClick: () => setFilter(value),
-              },
-              t(key),
-            ),
-          ),
+          { className: css.current },
+          needsRecovery
+            ? h('strong', null, t('auditCurrentState'))
+            : status
+              ? h('strong', { role: 'status' }, status)
+              : null,
+          checked ? h('span', { className: css.muted }, t('auditChecked', { time: timeOf(checked.at) })) : null,
         ),
         h(
           'div',
-          { className: css.toolbarEnd },
-          h(
-            'button',
-            { type: 'button', className: css.refresh, disabled: loading, onClick: () => load(true) },
-            t(loading ? 'auditLoadingShort' : 'auditRefresh'),
-          ),
-          h(
-            'button',
-            {
-              type: 'button',
-              className: css.refresh,
-              disabled: sessionId === undefined || remote === undefined || exportState === 'loading',
-              onClick: () => void startSupportExport(),
-            },
-            t('auditExport'),
-          ),
-          h(Input, {
-            icon: h(IconSearchOutlineMedium, { size: 16 }),
-            type: 'search',
-            className: css.search!,
-            value: query,
-            placeholder: t('auditSearchPlaceholder'),
-            'aria-label': t('auditSearch'),
-            onChange: (event: { currentTarget: { value: string } }) => setQuery(event.currentTarget.value),
-          }),
+          { className: css.actions },
+          !support.open
+            ? h(
+                Button,
+                {
+                  variant: 'ghost',
+                  size: 'sm',
+                  disabled: loading,
+                  onClick: () => {
+                    setRefresh((value) => value + 1)
+                    load(true, records)
+                  },
+                },
+                t(loading ? 'auditLoadingShort' : 'auditRefresh'),
+              )
+            : null,
+          support.toggle,
         ),
       ),
+      support.open
+        ? null
+        : h(
+            'div',
+            { className: css.toolbarInner },
+            h(
+              'div',
+              { className: css.filters },
+              ...labels.map(([value, key]) =>
+                h(
+                  Pill,
+                  {
+                    key: value,
+                    active: filter === value,
+                    'aria-pressed': filter === value,
+                    onClick: () => setFilter(value),
+                  },
+                  t(key),
+                ),
+              ),
+            ),
+            h(Input, {
+              icon: h(IconSearchOutlineMedium, { size: 16 }),
+              type: 'search',
+              className: css.search!,
+              value: query,
+              placeholder: t('auditSearchPlaceholder'),
+              'aria-label': t('auditSearch'),
+              onChange: (event: { currentTarget: { value: string } }) => {
+                setQuery(event.currentTarget.value)
+                if (selected && !auditEntryMatchesQuery(t, selected, event.currentTarget.value)) {
+                  focusRow.current = null
+                  setSelected(null)
+                }
+              },
+            }),
+          ),
     ),
+    // At narrow widths the selected record replaces the list. Refresh errors
+    // belong to both panes, even when an older record is still readable.
+    !support.open && (error || snapshot === null)
+      ? h(
+          'div',
+          { className: css.error, role: 'alert' },
+          error && h('p', null, t('auditUnavailable')),
+          snapshot === null && h('p', null, t('auditRecoveryUnavailable')),
+        )
+      : null,
+    support.panel,
     h(
       'div',
-      { className: css.split },
+      { className: css.split, hidden: support.open },
       h(
         'div',
-        { className: css.tablePane, 'data-audit-scroll': true },
-        h('p', { className: css.muted }, t('auditScope')),
-        recoverySnapshot ? h('p', { className: css.muted }, t(`auditWait.${recoverySnapshot.waitStage}`)) : null,
-        recoverySnapshot === null
-          ? h('p', { className: css.error, role: 'alert' }, t('auditRecoveryUnavailable'))
-          : null,
-        !recovery || recovery.kind === 'healthy'
-          ? null
-          : h(
+        { className: css.tablePane, 'data-audit-scroll': true, ref: scrollRef },
+        props.canReadRecovery === false ? h('p', { className: css.muted }, t('auditExportMissingStatus')) : null,
+        needsRecovery
+          ? h(
               'div',
               { className: css.currentIssue, role: 'status' },
-              h('strong', null, t('auditCurrentState')),
-              h(
-                'p',
-                null,
-                recoveryText((key) => t(key), recovery),
-              ),
+              h('p', null, status),
               h('p', null, t('auditRecoveryAction')),
+              props.onClose
+                ? h(Button, { variant: 'outline', size: 'sm', onClick: props.onClose }, t('auditBack'))
+                : null,
               h(
                 'details',
                 null,
                 h('summary', null, t('auditTechnical')),
                 h('pre', { className: css.detailPayload }, recovery.detail ?? recovery.cause ?? t('auditNoCause')),
               ),
-            ),
-        loading && entries.length === 0 ? h('p', { className: css.muted }, t('auditLoading')) : null,
-        !error ? null : h('p', { className: css.error, role: 'alert' }, t('auditUnavailable')),
+            )
+          : snapshot?.waitStage === 'human' && props.onClose
+            ? h(Button, { variant: 'outline', size: 'sm', onClick: props.onClose }, t('auditBack'))
+            : null,
+        h(
+          'div',
+          { className: css.ledgerMeta },
+          h('span', null, t('auditScope')),
+          h(
+            'span',
+            null,
+            [t(newest ? 'auditNewest' : 'auditOldest'), t('auditLoaded', { count: entries.length })].join(' · '),
+          ),
+        ),
+        records?.skipped ? h('p', { className: css.error }, t('auditSkipped')) : null,
+        loading && entries.length === 0
+          ? h('div', { className: css.skeleton, role: 'status', 'aria-label': t('auditLoading') })
+          : null,
         !loading && !error && visible.length === 0
           ? h(
               'p',
@@ -612,7 +524,10 @@ function AcpAuditLoadedView(props: LoadedAcpAuditViewProps): ReactNode {
             null,
             ...visible.map((entry) => {
               const isSelected = entry.seq === selectedSeq
-              const select = (): void => setSelectedSeq(isSelected ? null : entry.seq)
+              const select = (row: HTMLTableRowElement): void => {
+                focusRow.current = row
+                setSelected(isSelected ? null : entry)
+              }
               return h(
                 'tr',
                 {
@@ -620,11 +535,11 @@ function AcpAuditLoadedView(props: LoadedAcpAuditViewProps): ReactNode {
                   tabIndex: 0,
                   'data-selected': isSelected || undefined,
                   'aria-selected': isSelected,
-                  onClick: select,
-                  onKeyDown: (event: { key: string; preventDefault(): void }) => {
+                  onClick: (event: { currentTarget: HTMLTableRowElement }) => select(event.currentTarget),
+                  onKeyDown: (event: { currentTarget: HTMLTableRowElement; key: string; preventDefault(): void }) => {
                     if (event.key !== 'Enter' && event.key !== ' ') return
                     event.preventDefault()
-                    select()
+                    select(event.currentTarget)
                   },
                 },
                 h(
@@ -649,7 +564,7 @@ function AcpAuditLoadedView(props: LoadedAcpAuditViewProps): ReactNode {
                     h('span', { className: css.summary }, auditSummaryOf(t, entry)),
                     h(
                       'time',
-                      { className: css.time, dateTime: new Date(entry.time).toISOString() },
+                      { className: css.time, dateTime: new Date(entry.time).toJSON() ?? undefined },
                       timeOf(entry.time),
                     ),
                   ),
@@ -660,12 +575,18 @@ function AcpAuditLoadedView(props: LoadedAcpAuditViewProps): ReactNode {
         ),
         hasMore
           ? h(
-              'button',
-              { type: 'button', className: css.more, disabled: loading, onClick: () => load(false) },
-              t('auditLoadMore'),
+              Button,
+              {
+                variant: 'outline',
+                size: 'sm',
+                className: css.more,
+                disabled: loading,
+                onClick: () => load(false, records),
+              },
+              t(newest ? 'auditEarlier' : 'auditLoadMore'),
             )
           : null,
-        !hasMore && entries.length > 0 ? h('p', { className: css.end }, t('auditPageEnd')) : null,
+        !hasMore && !records?.skipped && entries.length > 0 ? h('p', { className: css.end }, t('auditPageEnd')) : null,
       ),
       selected === null
         ? null
@@ -680,27 +601,11 @@ function AcpAuditLoadedView(props: LoadedAcpAuditViewProps): ReactNode {
                 { className: css.detailsTitle },
                 h(Tag, { tone: entryTone(selected) }, categoryLabel(t, selected.category)),
                 h('span', { className: css.detailsLocation }, `#${String(selected.seq)}`),
-                h(
-                  Button,
-                  {
-                    variant: 'ghost',
-                    onClick: () => {
-                      void copySelected()
-                    },
-                  },
-                  t(copyState === 'copied' ? 'auditCopied' : 'auditCopy'),
-                ),
-                copyState === 'failed' ? h('span', { role: 'status' }, t('auditCopyFailed')) : null,
               ),
               h(
-                'button',
-                {
-                  type: 'button',
-                  className: css.close,
-                  'aria-label': t('auditClose'),
-                  onClick: () => setSelectedSeq(null),
-                },
-                h(IconCloseOutlineMedium, { size: 14 }),
+                Button,
+                { ref: closeRef, variant: 'ghost', size: 'sm', onClick: () => setSelected(null) },
+                t('auditCloseDetails'),
               ),
             ),
             h(
@@ -721,6 +626,19 @@ function AcpAuditLoadedView(props: LoadedAcpAuditViewProps): ReactNode {
                 { className: css.overview },
                 h('div', null, h('dt', null, t('auditTime')), h('dd', null, timeOf(selected.time))),
                 h('div', null, h('dt', null, t('auditSequence')), h('dd', null, String(selected.seq))),
+              ),
+              h(
+                'div',
+                { className: css.copy },
+                h('p', { className: css.muted }, t('auditCopyPrivacy')),
+                h(
+                  Button,
+                  { variant: 'outline', size: 'sm', onClick: () => void copySelected() },
+                  t(copyState === 'copied' ? 'auditCopied' : 'auditCopy'),
+                ),
+                copyState === 'failed'
+                  ? h('span', { role: 'status', className: css.error }, t('auditCopyFailed'))
+                  : null,
               ),
               selected.detail === null
                 ? h('p', { className: css.noDetails }, t('auditNoDetails'))
@@ -747,22 +665,6 @@ function AcpAuditLoadedView(props: LoadedAcpAuditViewProps): ReactNode {
             ),
           ),
     ),
-    exportState === 'loading'
-      ? h('p', { role: 'status' }, t('auditExportLoading'))
-      : exportState === 'failed'
-        ? h(
-            'p',
-            { role: 'alert', className: css.error },
-            t(exportError === 'session-changed' ? 'auditExportSessionChanged' : 'auditExportFailed'),
-          )
-        : exportState === 'downloaded'
-          ? h(
-              'div',
-              { 'data-support-export-summary': true },
-              h('p', { role: 'status' }, t('auditExportComplete')),
-              h('p', null, t('auditExportPrivacy')),
-            )
-          : null,
   )
 }
 
