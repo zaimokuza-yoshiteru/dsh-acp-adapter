@@ -669,3 +669,31 @@ it('keeps Codex seat allowance separate from metered windows and credits, includ
     { key: 'individualLimit:1', bucketName: 'Review', scope: 'seat', remainingPercent: 0 },
   ])
 })
+
+it('keeps automatic queries out of Claude, OpenCode, Antigravity and CodeBuddy, even on a local Host', async () => {
+  const spawn = vi.fn(),
+    resolveExecutable = vi.fn(),
+    spawnTerminal = vi.fn()
+  const profiles = new Map<string, AcpAgentConfig>([
+    ['claude', { name: 'Claude', command: 'claude-agent-acp', args: [], env: {} }],
+    ['go', { name: 'OpenCode', command: 'opencode', args: ['acp'], env: {} }],
+    ['agy', agy],
+    ['codebuddy', { name: 'CodeBuddy', command: 'codebuddy', args: ['--acp'], env: {} }],
+  ])
+  const reader = service(profiles, { spawn, resolveExecutable, spawnTerminal })
+  try {
+    for (const id of profiles.keys()) {
+      expect(await reader.read(id, false, false, true)).toMatchObject({
+        status: id === 'codebuddy' ? 'unsupported' : 'available',
+        checkedAt: null,
+        plan: null,
+        windows: [],
+      })
+    }
+    expect(spawn).not.toHaveBeenCalled()
+    expect(resolveExecutable).not.toHaveBeenCalled()
+    expect(spawnTerminal).not.toHaveBeenCalled()
+  } finally {
+    await reader.close()
+  }
+})

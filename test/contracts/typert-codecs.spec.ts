@@ -78,6 +78,11 @@ describe('generated RPC codecs from the published factory generator', () => {
       const peek = account.parameters[2]!.codec.create()
       expect(peek.parse(true)).toBe(true)
       expect(() => peek.parse('true')).toThrow()
+      const automatic = account.parameters[3]!.codec.create()
+      expect(automatic.parse(undefined)).toBeUndefined()
+      expect(automatic.parse(true)).toBe(true)
+      expect(automatic.parse(false)).toBe(false)
+      expect(() => automatic.parse('true')).toThrow()
       const base = { status: 'ready', provider: 'codex', checkedAt: 1, plan: 'Business', windows: [] }
       for (const credits of ['0', '1.25', { kind: 'unlimited' }, { kind: 'available' }, null]) {
         const view = { ...base, credits }

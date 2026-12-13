@@ -3,7 +3,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
-import { ACCOUNT_PREVIEW_TTL_MS, accountPreviewExpiresAt } from '../../../src/contract/account-usage.ts'
+import {
+  ACCOUNT_AUTO_REFRESH_MS,
+  ACCOUNT_PREVIEW_TTL_MS,
+  accountPreviewExpiresAt,
+} from '../../../src/contract/account-usage.ts'
 import type { AcpAgentConfig } from '../../../src/contract/agent-config.ts'
 import { AccountUsageService } from '../../../src/remote/account/service.ts'
 
@@ -75,7 +79,8 @@ async function account() {
     await rm(home, { recursive: true, force: true })
   })
   const peek = (id = 'work') => service.read(id, false, true)
-  const refresh = () => service.read('work', true)
+  const refresh = (authorize?: () => void) => service.read('work', true, false, false, authorize)
+  const automatic = (authorize?: () => void) => service.read('work', false, false, true, authorize)
   function suspend() {
     const started = Promise.withResolvers<void>()
     const finish = Promise.withResolvers<void>()
@@ -85,7 +90,7 @@ async function account() {
     }
     return { started: started.promise, resume: () => finish.resolve() }
   }
-  return { state, login, config, profiles, profile, spawn, methods, peek, refresh, suspend }
+  return { state, login, config, profiles, profile, spawn, methods, peek, refresh, automatic, suspend }
 }
 
 const absent = { status: 'available', checkedAt: null, provider: 'codex', plan: null, credits: null, windows: [] }
@@ -221,7 +226,10 @@ it('keeps a valid weekly and personal limit when a freshly read short period has
       individualLimit: { remainingPercent: 0 },
     },
   }
-  expect(await f.refresh()).toMatchObject({
+  const automatic = f.automatic()
+  const explicit = f.refresh()
+  expect(await automatic).toEqual(absent)
+  expect(await explicit).toMatchObject({
     status: 'partial',
     reason: 'window-expired',
     windows: [
@@ -230,4 +238,140 @@ it('keeps a valid weekly and personal limit when a freshly read short period has
     ],
   })
   expect(await f.peek()).toEqual(absent)
+})
+
+it('shares a cold automatic lookup, verifies the store first and lets a click bypass the five-minute cache', async () => {
+  const f = await account()
+  const now = 1_900_000_000_000
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+  const hold = f.suspend()
+  const first = f.automatic()
+  await hold.started
+  const second = f.automatic()
+  const click = f.refresh()
+  try {
+    expect(await f.peek()).toEqual(absent)
+  } finally {
+    hold.resume()
+  }
+  const result = await first
+  expect(await second).toEqual(result)
+  expect(await click).toEqual(result)
+  expect(result).toMatchObject({
+    status: 'ready',
+    checkedAt: now,
+    windows: [{ remainingPercent: 0 }, { scope: 'seat', remainingPercent: 88 }],
+  })
+  expect(f.methods).toEqual(['initialize', 'initialized', 'config/read', 'account/read', 'account/rateLimits/read'])
+  expect(await f.peek()).toEqual(result)
+  clock.mockReturnValue(now + ACCOUNT_AUTO_REFRESH_MS - 1)
+  expect(await f.automatic()).toEqual(result)
+  expect(f.spawn).toHaveBeenCalledOnce()
+  clock.mockReturnValue(now + ACCOUNT_AUTO_REFRESH_MS)
+  f.state.usage = { rateLimits: { primary: { usedPercent: 31 } } }
+  expect((await f.automatic()).windows).toMatchObject([{ remainingPercent: 69 }])
+  expect(f.spawn).toHaveBeenCalledTimes(2)
+  f.state.usage = { rateLimits: { primary: { usedPercent: 10 } } }
+  const cached = f.automatic()
+  const forced = f.refresh()
+  expect((await cached).windows).toMatchObject([{ remainingPercent: 69 }])
+  expect((await forced).windows).toMatchObject([{ remainingPercent: 90 }])
+  expect(f.spawn).toHaveBeenCalledTimes(3)
+})
+
+it.each(['keyring', 'auto', 'ephemeral', 'unknown'])(
+  'does not query a %s login automatically and cools down failed attempts',
+  async (store) => {
+    const f = await account()
+    const now = 1_900_000_000_000
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+    f.state.store = store
+    expect(await f.automatic()).toEqual(absent)
+    expect(await f.peek()).toEqual(absent)
+    expect(f.methods).toEqual(['initialize', 'initialized', 'config/read'])
+    clock.mockReturnValue(now + ACCOUNT_AUTO_REFRESH_MS - 1)
+    expect(await f.automatic()).toEqual(absent)
+    expect(f.spawn).toHaveBeenCalledOnce()
+    clock.mockReturnValue(now + ACCOUNT_AUTO_REFRESH_MS)
+    expect(await f.automatic()).toEqual(absent)
+    expect(f.spawn).toHaveBeenCalledTimes(2)
+    const explicit = f.refresh()
+    const joined = f.automatic()
+    expect((await explicit).windows).toHaveLength(2)
+    expect(await joined).toEqual(absent)
+    expect(f.spawn).toHaveBeenCalledTimes(3)
+    f.state.store = 'file'
+    await writeFile(f.config, 'new-source')
+    expect((await f.automatic()).windows).toHaveLength(2)
+    expect(f.spawn).toHaveBeenCalledTimes(4)
+  },
+)
+
+it('never starts an automatic CLI with missing login evidence, explicit tokens or a redirected account source', async () => {
+  const f = await account()
+  for (const env of [{ OPENAI_API_KEY: 'fixture' }, { CODEX_PATH: '/other/codex' }] as Record<string, string>[]) {
+    f.profiles.set('work', { ...f.profile, env: { ...f.profile.env, ...env } })
+    expect(await f.automatic()).toEqual(absent)
+  }
+  f.profiles.set('work', f.profile)
+  await rm(f.login)
+  expect(await f.automatic()).toEqual(absent)
+  expect(f.spawn).not.toHaveBeenCalled()
+})
+
+it('never fetches automatic limits after revoked authority or after a change to the login while checking it', async () => {
+  const f = await account()
+  await expect(
+    f.automatic(() => {
+      if (f.methods.includes('config/read')) throw new Error('test access revoked')
+    }),
+  ).rejects.toThrow('test access revoked')
+  expect(f.methods).not.toContain('account/read')
+  expect(f.methods).not.toContain('account/rateLimits/read')
+  expect(await f.peek()).toEqual(absent)
+  const hold = f.suspend()
+  const update = f.automatic()
+  await hold.started
+  try {
+    await writeFile(f.login, 'replacement login during lookup')
+  } finally {
+    hold.resume()
+  }
+  expect(await update).toEqual(absent)
+  expect(await f.peek()).toEqual(absent)
+})
+
+it('does not launch a manual retry for a second caller revoked while joining an automatic lookup', async () => {
+  const f = await account()
+  f.state.store = 'keyring'
+  let allowed = true
+  const automatic = f.automatic()
+  const manual = f.refresh(() => {
+    if (!allowed) throw new Error('manual access revoked')
+  })
+  allowed = false
+  const denied = expect(manual).rejects.toThrow('manual access revoked')
+  expect(await automatic).toEqual(absent)
+  await denied
+  expect(f.spawn).toHaveBeenCalledOnce()
+  expect(f.methods).toEqual(['initialize', 'initialized', 'config/read'])
+})
+
+it('ignores the five-minute cache after a reset, a registration change or a different login', async () => {
+  const f = await account()
+  const now = 1_900_000_000_000
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+  f.state.usage = { rateLimits: { primary: { usedPercent: 10, resetsAt: now / 1000 + 10 } } }
+  expect((await f.automatic()).windows).toMatchObject([{ remainingPercent: 90 }])
+  clock.mockReturnValue(now + 10_000)
+  f.state.usage = { rateLimits: { primary: { usedPercent: 0 } } }
+  expect((await f.automatic()).windows).toMatchObject([{ remainingPercent: 100 }])
+  f.state.generation = 'second'
+  f.state.usage = { rateLimits: { primary: { usedPercent: 42 } } }
+  expect((await f.automatic()).windows).toMatchObject([{ remainingPercent: 58 }])
+  await writeFile(f.login, 'changed-login')
+  f.state.account = { type: 'apiKey' }
+  expect(await f.automatic()).toEqual(absent)
+  expect(await f.peek()).toEqual(absent)
+  expect(f.spawn).toHaveBeenCalledTimes(4)
 })

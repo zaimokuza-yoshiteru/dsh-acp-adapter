@@ -1,4 +1,5 @@
 import { PassThrough } from 'node:stream'
+import { ACCOUNT_AUTO_REFRESH_MS } from '../../../src/contract/account-usage.ts'
 import { AccountUsageService } from '../../../src/remote/account/service.ts'
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -167,7 +168,7 @@ it('distinguishes omitted buckets, hidden buckets, exact zero and large balances
   ).toBeUndefined()
 })
 
-it('only queries live quota on a click, including when a passive plan check is pending', async () => {
+it('keeps a legacy passive read plan-only and lets an explicit click upgrade a pending check', async () => {
   mockHttp(status())
   const spawn = vi.fn(() => {
     const stdout = new PassThrough(),
@@ -251,6 +252,76 @@ it('retains the original observation time on a temporary outage and withdraws ol
     await writeFile(file, 'changed')
     expect((await peek()).status).toBe('available')
   } finally {
+    await reader.close()
+  }
+})
+
+it('uses the verified Devin endpoint for automatic reads and retains only a verified prior snapshot on temporary failure', async () => {
+  const now = 1_890_000_000_000
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+  let output = auth()
+  const spawn = vi.fn(() => {
+    const stdout = new PassThrough()
+    stdout.end(output)
+    return {
+      stdin: new PassThrough(),
+      stdout,
+      stderr: new PassThrough(),
+      done: Promise.resolve({ exitCode: 0, signal: null }),
+      terminate: vi.fn(),
+      waitForExit: async () => true,
+    }
+  })
+  const reader = new AccountUsageService(
+    { ok: true, seam: { spawn, localExecution: true, resolveExecutable: vi.fn() } },
+    () =>
+      new Map([
+        ['devin', profile],
+        ['override', { ...profile, env: { DEVIN_API_KEY: 'test' } }],
+      ]),
+  )
+  const automatic = () => reader.read('devin', false, false, true)
+  const absent = { provider: 'devin', status: 'available', checkedAt: null, plan: null, credits: null, windows: [] }
+  try {
+    expect(await reader.read('override', false, false, true)).toEqual(absent)
+    expect(spawn).not.toHaveBeenCalled()
+    mockHttp(status())
+    const [first, second] = await Promise.all([automatic(), automatic()])
+    expect(first).toEqual(second)
+    expect(first).toMatchObject({
+      provider: 'devin',
+      checkedAt: now,
+      plan: 'Pro',
+      credits: '-0.123456',
+      windows: [{ remainingPercent: 0 }, { remainingPercent: 73.4 }],
+    })
+    expect(await automatic()).toEqual(first)
+    expect(spawn).toHaveBeenCalledOnce()
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(send.mock.calls[0]![0]).toBe(endpoint + '/exa.seat_management_pb.SeatManagementService/GetUserStatus')
+    clock.mockReturnValue(now + ACCOUNT_AUTO_REFRESH_MS)
+    mockHttp({}, 503)
+    const stale = await automatic()
+    expect(stale).toEqual({ ...first, status: 'partial', reason: 'quota-failed', stale: true })
+    expect(await automatic()).toEqual(stale)
+    expect(send).toHaveBeenCalledTimes(2)
+    mockHttp({}, 401)
+    await reader.read('devin', true)
+    expect(await automatic()).toEqual(absent)
+    expect(send).toHaveBeenCalledTimes(3)
+    await writeFile(file, keyText + '\n')
+    output = auth().replace(identity.team, 'unverified')
+    mockHttp(status())
+    expect(await automatic()).toEqual(absent)
+    expect(await reader.read('devin', false, true)).toEqual(absent)
+    expect(send).toHaveBeenCalledTimes(4)
+    await writeFile(file, keyText)
+    output = auth().replace(endpoint, 'https://other.example.test')
+    expect(await automatic()).toEqual(absent)
+    expect(send).toHaveBeenCalledTimes(4)
+    expect(spawn).toHaveBeenCalledTimes(5)
+  } finally {
+    clock.mockRestore()
     await reader.close()
   }
 })

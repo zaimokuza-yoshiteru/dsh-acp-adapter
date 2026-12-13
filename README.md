@@ -40,13 +40,27 @@ DSH 0.3.0-rc.1 桌面下载 · [macOS（Apple 芯片）](https://download.deepse
 
 </details>
 
+<details>
+<summary>本地试装候选包 0.3.0-rc.1.4</summary>
+
+下文介绍的是 `@zaimokuza/dsh-acp-adapter@0.3.0-rc.1.4`。试装需要 DSH `0.3.0-rc.1` 和本地候选包。备份配置和数据后退出 DSH，将下方路径替换为安装包的绝对路径，按使用环境选择一条命令。
+
+```sh
+dsh plugin --profile desktop add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-rc.1.4.tgz" --save-exact
+npx @deepseek-ai/dsh@0.3.0-rc.1 plugin --profile web add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-rc.1.4.tgz" --save-exact
+```
+
+</details>
+
 ## 连接 Agent
 
 1. 在运行 DSH 的电脑上安装 Agent CLI，按需登录。
 2. 打开 **插件 → ACP 适配器**，从[官方 Agent 目录](https://agentclientprotocol.com/registry)选择 Agent，或手动填写启动命令。保存后插件会检查连接。若检查失败，按提示处理并点击**重新检查**。
 3. 新建会话，在模型菜单选择 Agent 和模型。可选模型超过 4 个时，用搜索框按名称或 ID 筛选。如果连接成功但 Agent 没有列出模型，选择「Agent 当前配置」。
 
-有账户查询和设置修改权限时，点击输入框左下角的额度条或仪表图标，也可在插件详情中展开对应 Agent 的账户信息。打开插件详情本身不会发起用量查询。
+有账户查询和设置修改权限时，点击输入框左下角的额度条或仪表图标可刷新详情。也可在插件详情中展开对应 Agent 的账户信息。打开插件详情本身不会发起用量查询。
+
+从 `0.3.0-rc.1.4` 起，输入框可见时会自动查询能核实本机文件登录的 Devin 和 Codex 额度。首次显示无需点击，此后每 5 分钟刷新，额度提前重置时会提前查询。页面隐藏时暂停，返回时只补查到期的数据。无法核实或没有可展示额度时保留仪表图标。
 
 左下角优先显示当前模型适用的最短账户时段。若个人席位已用尽，优先显示席位为零。点击可查看套餐、其他时段、更新时间和重置时间。可核实为同一登录的 Devin 或 Codex 上次结果可在更新时保留，最长 10 分钟，任何时段提前重置则随之失效。未返回的额度保持未知。
 
@@ -67,7 +81,7 @@ Qwen 保留在未验证目录，按通用 ACP 协议连接。从 `0.3.0-rc.1.1` 
 
 ### 查看账户与用量
 
-- **Devin** · 主动查看时，宿主用本机标准 CLI 登录向 Devin 查询每日、每周剩余比例和按需余额（美元）。仅展示当前套餐返回的数据。也可到 [Devin 用量页](https://app.devin.ai/settings/usage) 核对。
+- **Devin** · 宿主用本机标准 CLI 登录向 Devin 查询每日、每周剩余比例和按需余额（美元）。仅展示当前套餐返回的数据。也可到 [Devin 用量页](https://app.devin.ai/settings/usage) 核对。
 - **Codex、Antigravity、Claude Agent** · 显示当前 CLI 可核实的订阅额度和重置时间。Claude 自定义服务、API 密钥等配置请查看对应服务商。
 - **OpenCode** · 在设置或选择 Go 模型后的输入框中查看本机 Console 登录的 Go 额度。其他模型使用对应供应商的指南。
 - **CodeBuddy、GitHub Copilot** · 分别提供套餐页和用量指南。打开网页后请核对登录账户。

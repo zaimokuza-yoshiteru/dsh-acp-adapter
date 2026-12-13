@@ -195,8 +195,10 @@ export async function readDevinQuota(
     const version = /^devin (\d+\.\d+\.\d+)(?:\s|$)/.exec(line ?? '')?.[1]
     if (!version || signal.aborted) return failed
     if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0') return failed
+    await request?.confirmLogin?.()
     const login = await readLogin(file)
     if (!login || signal.aborted) return failed
+    await request?.confirmLogin?.()
     // The same CLI profile can move to a different team with the same plan.
     // A temporary outage must not carry that team's old balance across the switch.
     if (request)

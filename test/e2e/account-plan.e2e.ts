@@ -18,7 +18,6 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
   let restore: (() => void) | undefined
   const late = Promise.withResolvers<void>()
   const firstBeta = Promise.withResolvers<void>()
-  const startedBeta = Promise.withResolvers<void>()
   const refresh = Promise.withResolvers<void>()
   const detailRefresh = Promise.withResolvers<void>()
   try {
@@ -35,19 +34,22 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
     )
     const buddy = join(host.workspaceCwd, process.platform === 'win32' ? 'codebuddy.cmd' : 'codebuddy')
     copyFileSync(command, buddy)
+    // Devin accepts devin(.exe), not a Windows .cmd wrapper. Keep that fixture settings-only there.
+    const devinCli = join(host.workspaceCwd, 'devin')
+    const directDevin = process.platform !== 'win32'
+    if (directDevin) copyFileSync(command, devinCli)
     const profile = { command, args: [], env: { HOME: host.workspaceCwd } }
     await host.ctx.settings.replace('dsh-acp-adapter', {
       agents: {
         alpha: { ...profile, name: 'Alpha' },
         beta: { ...profile, name: 'Beta' },
         buddy: { ...profile, name: 'CodeBuddy', command: buddy, args: ['--acp'] },
-        // Settings-only fixtures. No executable or real login is needed for the stubbed account RPC.
-        plans: { ...profile, name: 'Devin', command: join(host.workspaceCwd, 'devin'), args: ['acp'] },
+        plans: { ...profile, name: 'Devin', command: devinCli, args: ['acp'] },
         usage: { ...profile, name: 'Antigravity', command: join(host.workspaceCwd, 'agy'), args: ['acp'] },
       },
     })
     const service = host.ctx.get('dshAcp') as AcpRemoteService
-    for (const id of ['alpha', 'beta']) {
+    for (const id of directDevin ? ['alpha', 'beta', 'plans'] : ['alpha', 'beta']) {
       await service.health({ agentId: id, recheck: true })
       expect((await host.ctx.llm.listModels(`acp-${id}`)).some((model) => model.id === 'mock-model-a')).toBe(true)
     }
@@ -55,18 +57,31 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
     const buddyModel = required((await host.ctx.llm.listModels('acp-buddy'))[0]).id
     await host.ctx.agentDefaultModel.saveSelection({ provider: 'acp-alpha', model: 'mock-model-a' })
     const prototype: AcpRemoteService = Object.getPrototypeOf(service)
-    const calls: string[] = []
+    const calls: string[] = [] // Explicit reads only. Background requests must never consume the retry fixtures.
+    const automaticReads: string[] = []
     let extended = false
     const nextBeta: AcpAccountUsageView[] = []
     const previews = new Map<string, AcpAccountUsageView>()
     let holdRefresh = false
     let holdDetails = false
     const plan = { checkedAt: Date.now(), plan: 'Pro', credits: null, windows: [] }
+    const savePreview = (id: string, remainingPercent: number): AcpAccountUsageView => {
+      const devin = id === 'plans'
+      const snapshot: AcpAccountUsageView = {
+        ...plan,
+        provider: devin ? 'devin' : 'codex',
+        status: 'ready',
+        checkedAt: Date.now(),
+        plan: devin ? 'Pro' : id === 'alpha' ? 'Alpha trial' : 'Beta team',
+        windows: [{ key: 'primary', minutes: devin ? 1440 : 300, remainingPercent, resetsAt: null }],
+      }
+      previews.set(id, snapshot)
+      return snapshot
+    }
     const read = vi
       .spyOn(prototype, 'accountUsage')
-      .mockImplementation(async (id, active, peek): Promise<AcpAccountUsageView> => {
+      .mockImplementation(async (id, _active, peek, automatic): Promise<AcpAccountUsageView> => {
         if (peek) {
-          expect(active).toBe(false)
           return (
             previews.get(id) ?? {
               ...plan,
@@ -77,21 +92,16 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
             }
           )
         }
+        if (automatic) {
+          automaticReads.push(id)
+          if (id === 'alpha') await late.promise
+          return savePreview(id, id === 'plans' ? 48 : id === 'alpha' ? 13 : 64)
+        }
+        calls.push(id)
         if (id === 'beta' && holdRefresh) await refresh.promise
         if (id === 'plans' && holdDetails) await detailRefresh.promise
-        calls.push(id)
-        if (id === 'alpha' && calls.length === 1) await late.promise
-        if (id === 'beta' && calls.filter((agent) => agent === 'beta').length === 1) {
-          startedBeta.resolve()
-          await firstBeta.promise
-          previews.set('beta', {
-            ...plan,
-            provider: 'codex',
-            status: 'ready',
-            plan: 'Beta team',
-            windows: [{ key: 'primary', minutes: 300, remainingPercent: 72, resetsAt: null }],
-          })
-        }
+        if (id === 'alpha') await late.promise
+        if (id === 'beta' && calls.filter((agent) => agent === 'beta').length === 1) await firstBeta.promise
         if (id === 'beta' && nextBeta.length) return required(nextBeta.shift())
         if (id === 'plans' && extended)
           return {
@@ -106,14 +116,7 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
           }
         if (id === 'plans') return { ...plan, status: 'ready', provider: 'devin' }
         if (id === 'usage') return { ...plan, status: 'partial', provider: 'antigravity', reason: 'quota-not-reported' }
-        return {
-          status: 'ready',
-          provider: 'codex',
-          checkedAt: Date.now(),
-          plan: id === 'alpha' ? 'Alpha trial' : 'Beta team',
-          credits: '24226.0462905000',
-          windows: [{ key: 'primary', minutes: 300, remainingPercent: 72, resetsAt: null }],
-        }
+        return { ...savePreview(id, id === 'alpha' ? 13 : 72), credits: '24226.0462905000' }
       })
     restore = () => read.mockRestore()
     browser = await launchBrowser({ headless: true, channel: process.env.DSH_E2E_BROWSER_CHANNEL })
@@ -127,9 +130,20 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
     const trigger = main.getByRole('button', { name: 'View plan and quota' })
     const draft = main.locator('[data-composer-input]')
     const mainPanel = page.locator(`[role="region"][id^="dsh-acp-plan-${id}-"]`)
+    const evidence = join(root, '.local/e2e-account-plan')
+    mkdirSync(evidence, { recursive: true })
+    const expectClosedMeter = async (value: number, period: string) => {
+      await trigger.locator(`[data-dsh-acp-quota] progress[value="${value}"]`).waitFor()
+      expect(await trigger.innerText()).toContain(`${value}%`)
+      expect(await trigger.getAttribute('aria-description')).toContain(period)
+      expect(await trigger.getAttribute('aria-expanded')).toBe('false')
+      expect(await mainPanel.count()).toBe(0)
+    }
     await trigger.waitFor()
+    await vi.waitFor(() => expect(automaticReads).toContain('alpha'), { timeout: 10_000 })
     expect(await trigger.innerText()).toBe('')
-    expect(await trigger.locator('svg').count()).toBe(1)
+    expect(await trigger.getAttribute('aria-busy')).toBe('true')
+    expect(await trigger.locator('progress').count()).toBe(0)
     await trigger.hover()
     const tooltip = page.getByRole('tooltip').filter({ hasText: 'View plan and quota' })
     await tooltip.waitFor()
@@ -143,14 +157,37 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
       model: 'mock-model-a',
     })
     await mainPanel.waitFor({ state: 'hidden' })
+    // No click on Beta. A late automatic or explicit Alpha answer must not replace Beta's 5-hour quota.
+    await expectClosedMeter(64, '5-hour')
+    expect(automaticReads.filter((agent) => agent === 'beta')).toEqual(['beta'])
     expect(calls).toEqual(['alpha'])
-    // Closing a cold lookup does not silently lose its verified result.
+    late.resolve()
+    await vi.waitFor(() => expect(previews.has('alpha')).toBe(true))
+    await page.mouse.move(0, 0)
+    await trigger.hover()
+    await tooltip.filter({ hasText: '64%' }).waitFor()
+    await expectClosedMeter(64, '5-hour')
+    await page.mouse.move(0, 0)
+    await tooltip.waitFor({ state: 'hidden' })
+    await main
+      .locator('[data-composer-card]')
+      .first()
+      .screenshot({ path: join(evidence, 'codex-automatic.png') })
+    // The click refreshes even a fresh preview. Closing mid-request keeps it until the new result arrives.
+    const beforeOpen = read.mock.calls.length
     await trigger.click()
-    await startedBeta.promise
+    await vi.waitFor(() => expect(calls).toEqual(['alpha', 'beta']))
+    await mainPanel.getByText('Updating… Showing the last result').waitFor()
+    expect(read.mock.calls.slice(beforeOpen).map(([, active, peek]) => [active, !!peek])).toEqual([
+      [false, true],
+      [true, false],
+    ])
     await trigger.click()
     await mainPanel.waitFor({ state: 'hidden' })
+    await expectClosedMeter(64, '5-hour')
     firstBeta.resolve()
-    await expect.poll(() => trigger.innerText()).toContain('72%')
+    await expectClosedMeter(72, '5-hour')
+    expect(automaticReads.filter((agent) => agent === 'beta')).toEqual(['beta'])
     expect(calls).toEqual(['alpha', 'beta'])
     await trigger.click()
     await mainPanel.getByText('Beta team', { exact: true }).waitFor()
@@ -158,13 +195,6 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
     await main.locator('[data-slot="conversation.input.left"] [data-dsh-acp-quota]').waitFor()
     expect(await trigger.innerText()).toContain('72%')
     expect(await trigger.getAttribute('aria-description')).toContain('5-hour')
-    previews.set('beta', {
-      ...plan,
-      provider: 'codex',
-      status: 'ready',
-      plan: 'Beta team',
-      windows: [{ key: 'primary', minutes: 300, remainingPercent: 72, resetsAt: null }],
-    })
     expect(await mainPanel.getByText('24,226.05', { exact: true }).count()).toBe(1)
     const quota = mainPanel.getByRole('progressbar', { name: '5-hour', exact: true })
     expect(await quota.getAttribute('value')).toBe('72')
@@ -197,10 +227,10 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
       expect(panel.right).toBeGreaterThan(button.left)
     }
     await assertButtonAnchor()
-    late.resolve()
     expect(await mainPanel.innerText()).not.toContain('Alpha')
     await draft.click()
     await mainPanel.waitFor({ state: 'hidden' })
+    await expectClosedMeter(72, '5-hour')
     expect(await draft.evaluate((el) => el.contains(document.activeElement))).toBe(true)
     await writeComposerDraft(page, draft, 'Keep this draft')
     await main.locator('[data-slot="conversation.input.model"] button').first().click()
@@ -228,8 +258,6 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
     expect(await secondTrigger.evaluate((el) => el === document.activeElement)).toBe(true)
     expect(await mainPanel.isVisible()).toBe(false)
     await page.evaluate(() => globalThis.__DSH_ACP_COMPOSER_PROBE__!.closeCompanion())
-    const evidence = join(root, '.local/e2e-account-plan')
-    mkdirSync(evidence, { recursive: true })
     await page.evaluate(() => globalThis.__DSH_ACP_COMPOSER_PROBE__!.shadowPermission(false))
     holdRefresh = true
     await trigger.click()
@@ -308,6 +336,9 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
     const readsBeforeReopen = calls.length
     await trigger.click()
     expect(await trigger.getAttribute('aria-expanded')).toBe('false')
+    // The Host no longer verifies this preview. Closing must neither retain the meter nor start a fallback query.
+    await trigger.locator('[data-dsh-acp-quota]').waitFor({ state: 'hidden' })
+    expect(automaticReads.filter((agent) => agent === 'beta')).toEqual(['beta'])
     await trigger.click()
     await vi.waitFor(() => expect(calls.slice(readsBeforeReopen)).toEqual(['beta']))
     await mainPanel.getByText('The quota check failed. Remaining quota is unknown.').waitFor()
@@ -344,6 +375,9 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
     await page.keyboard.press('Escape')
     expect(await trigger.getAttribute('aria-expanded')).toBe('false')
     await trigger.click()
+    await mainPanel.getByText('24,226.05', { exact: true }).waitFor()
+    // A remounted client must recover the fresh Host preview without another billing query.
+    const beforeRemount = read.mock.calls.length
     const manager = host.ctx.pluginManager
     expect(await manager.setBundleEnabled('@zaimokuza/dsh-acp-adapter', false)).toMatchObject({
       application: 'applied',
@@ -352,10 +386,26 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
     expect(await page.getByRole('region', { name: 'Plan and quota' }).count()).toBe(0)
     expect(await draft.textContent()).toContain('Keep this draft')
     expect(await manager.setBundleEnabled('@zaimokuza/dsh-acp-adapter', true)).toMatchObject({ application: 'applied' })
-    await trigger.waitFor()
-    expect(await trigger.getAttribute('aria-expanded')).toBe('false')
+    await expectClosedMeter(72, '5-hour')
+    expect(read.mock.calls.slice(beforeRemount).some(([agent, , peek]) => agent === 'beta' && peek)).toBe(true)
     await trigger.click()
-    await mainPanel.getByText('Beta team', { exact: true }).waitFor()
+    await mainPanel.getByText('24,226.05', { exact: true }).waitFor()
+    expect(automaticReads.filter((agent) => agent === 'beta')).toEqual(['beta'])
+    if (directDevin) {
+      const manualBeforeDevin = calls.length
+      await host.ctx.sessionController.selectModel({
+        sessionId: SessionId(id),
+        provider: 'acp-plans',
+        model: 'mock-model-a',
+      })
+      await expectClosedMeter(48, 'Daily')
+      expect(automaticReads.filter((agent) => agent === 'plans')).toEqual(['plans'])
+      expect(calls).toHaveLength(manualBeforeDevin)
+      await main
+        .locator('[data-composer-card]')
+        .first()
+        .screenshot({ path: join(evidence, 'devin-automatic.png') })
+    }
     await host.ctx.sessionController.selectModel({ sessionId: SessionId(id), provider: 'acp-buddy', model: buddyModel })
     await mainPanel.waitFor({ state: 'hidden' })
     await main.getByRole('button', { name: 'View usage guide', exact: true }).click()
@@ -366,8 +416,9 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
     await mainPanel.getByText('CodeBuddy · Usage guide', { exact: true }).waitFor()
     expect(await mainPanel.locator('time, progress').count()).toBe(0)
     await mainPanel.getByRole('button', { name: 'Close usage guide' }).click()
-    expect(calls).not.toContain('buddy')
-
+    expect(read.mock.calls.some(([agent]) => agent === 'buddy')).toBe(false)
+    previews.delete('plans')
+    const previousAutomatic = automaticReads.length
     const previousReads = calls.length
     const detail = await openAcpPluginDetail(page)
     const row = (name: string) => detail.locator(`[data-dsh-acp-account="${name}"]`)
@@ -420,6 +471,18 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
     expect(await agy.locator('progress').count()).toBe(0)
     expect(await agy.getByRole('button', { name: 'Retry' }).count()).toBe(1)
     expect(calls.slice(previousReads)).toEqual(['plans', 'plans', 'usage'])
+    expect(automaticReads).toHaveLength(previousAutomatic)
+    // Check transport flags outside the stub. A rejected RPC could otherwise hide an assertion failure.
+    const previewed = new Set<string>()
+    for (const [agent, active, peek, automatic] of read.mock.calls) {
+      if (automatic) {
+        expect(previewed.has(agent)).toBe(true)
+        expect([active, peek]).toEqual([false, false])
+      } else if (peek) {
+        expect(active).toBe(false)
+        previewed.add(agent)
+      } else expect(active).toBe(true)
+    }
     expect(errors).toEqual([])
   } finally {
     firstBeta.resolve()

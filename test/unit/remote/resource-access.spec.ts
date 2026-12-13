@@ -311,6 +311,35 @@ describe('ACP resources through the published Gateway and Peer', () => {
     await expect(h.call(h.owner, 'accountUsage', args)).resolves.toMatchObject({ status: 'unsupported' })
   })
 
+  it('authorizes automatic quota reads before dispatch and keeps peeks passive', async () => {
+    const h = await fixture()
+    const args = { agentId: 'codex', refresh: false, peek: false, automatic: true }
+    const read = vi.spyOn(AccountUsageService.prototype, 'read').mockResolvedValue({
+      status: 'available',
+      provider: 'codex',
+      checkedAt: null,
+      plan: null,
+      credits: null,
+      windows: [],
+    })
+    try {
+      h.hold([], true, [], ['settings/mutate'])
+      await expect(h.call(h.restricted, 'accountUsage', args)).rejects.toMatchObject({ code: 'remote-access/denied' })
+      h.hold([], true, [], ['dshAcp/accountUsage'])
+      await expect(h.call(h.restricted, 'accountUsage', args)).rejects.toMatchObject({ code: 'dsh-acp/user-rejected' })
+      expect(read).not.toHaveBeenCalled()
+      h.hold([], true, [], ['settings/mutate', 'dshAcp/accountUsage'])
+      await h.call(h.restricted, 'accountUsage', args)
+      expect(read).toHaveBeenCalledExactlyOnceWith('codex', false, false, true, expect.any(Function))
+      await h.call(h.restricted, 'accountUsage', { ...args, peek: true })
+      expect(read).toHaveBeenLastCalledWith('codex', false, true)
+      await h.call(h.restricted, 'accountUsage', { agentId: 'codex', refresh: true })
+      expect(read).toHaveBeenLastCalledWith('codex', true, false, false, expect.any(Function))
+    } finally {
+      read.mockRestore()
+    }
+  })
+
   it.each(['dshAcp/accountUsage', 'settings/mutate'] as const)(
     'withdraws account data if the caller loses %s while awaiting a response',
     async (revoked) => {

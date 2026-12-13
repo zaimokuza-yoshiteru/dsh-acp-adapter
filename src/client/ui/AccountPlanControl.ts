@@ -97,11 +97,14 @@ export function AccountPlanControl({
   const closeButton = useRef<HTMLButtonElement>(null)
   const keyboardOpen = useRef(false)
   const instanceId = useId()
-  // Switching models or replacing a profile cannot authorize a login-file read.
+  // A new target can only request the restricted automatic meter. Its details stay closed.
   const requiresClick = openedFor !== targetKey
-  const query = useAccountQuery(permitted ? targetKey : null, id, queries, read, open && !requiresClick, true)
+  const query = useAccountQuery(permitted ? targetKey : null, id, queries, read, open && !requiresClick, anchor)
   const indicator = accountIndicator(query.view, selection?.model, t, formatLocale?.() ?? 'en')
-  const description = indicator ? [labels.check, indicator.details].join(' · ') : labels.check
+  const pending = query.phase === 'reading'
+  const description = [labels.check, indicator?.details, pending && t(indicator ? 'accountUpdating' : 'accountReading')]
+    .filter(Boolean)
+    .join(' · ')
   const panelId = `dsh-acp-plan-${sessionId}-${instanceId}`
   const anchorStyle: CSSProperties & Record<'--acp-plan-anchor', string> = {
     '--acp-plan-anchor': `--acp-plan-${instanceId.replaceAll(':', '')}`,
@@ -170,6 +173,7 @@ export function AccountPlanControl({
             'aria-expanded': open,
             'aria-controls': open ? panelId : undefined,
             'aria-label': labels.check,
+            'aria-busy': pending || undefined,
             'aria-description': indicator?.details,
             'data-stale': query.view?.stale || undefined,
             onClick: (event: MouseEvent<HTMLButtonElement>) => {
@@ -194,7 +198,9 @@ export function AccountPlanControl({
                 h('span', null, indicator.amount),
                 query.view?.stale && h('span', { 'aria-hidden': true }, '!'),
               )
-            : h(IconGaugeOutlineMedium, { size: 16 }),
+            : pending && (queries === 'devin' || queries === 'codex')
+              ? h('span', { className: css.loadingMeter, 'aria-hidden': true })
+              : h(IconGaugeOutlineMedium, { size: 16 }),
         ),
       }),
     open && showPlan && !requiresClick

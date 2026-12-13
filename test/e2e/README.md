@@ -131,7 +131,7 @@ Antigravity 需要先把本次授权使用的目录模型 ID 赋给 `AGY_TEST_MO
 
 用 `pnpm test:e2e test/e2e/composer-options.e2e.ts` 在真实 DSH 中以受控 ACP 检查 Speed 选择、拒绝、恢复、切模、撤回、键盘及窄屏回显。截图中的额度为合成数据。
 
-用 `pnpm test:e2e test/e2e/account-plan.e2e.ts` 在模拟账户下检查会话弹层和设置页，包括按需展开、仅指南、Devin 套餐与网页入口、Codex 额度查询失败后重试和明确的零值、Antigravity 空额度。截图只含测试数据。
+用 `pnpm test:e2e test/e2e/account-plan.e2e.ts` 在模拟账户下检查会话弹层和设置页，包括未点击时的 Codex 额度、跨账号迟到响应、热重载、按需展开、仅指南、Devin 套餐与网页入口、Codex 额度查询失败后重试和明确的零值、Antigravity 空额度。macOS 和 Linux 另测 Devin 输入框自动查询。用 `test/unit/client/account-query.spec.ts` 的模拟时钟验证 5 分钟刷新、隐藏暂停和提前重置。截图只含测试数据。
 
 仅在获准使用本机 Codex、Devin 和 Antigravity 登录后，运行 `DSH_E2E_LIVE_ACCOUNT_DETAILS=1 pnpm test:e2e test/e2e/live-account-details.e2e.ts`。该用例探测 Codex 连接，从会话和设置分别读取 ChatGPT 套餐与额度。在设置中展开 Devin 后，使用标准本机登录查询同账户额度并核对网页链接。Pro 默认要求日、周两个窗口。可用 `DSH_E2E_LIVE_DEVIN_EXPECT=with-balance` 同时验证按需余额。已知只提供套餐的环境显式设为 `plan-only`，不能代替额度正例。CodeBuddy 只检查套餐页入口。此用例不保存账户截图或原始输出。
 
