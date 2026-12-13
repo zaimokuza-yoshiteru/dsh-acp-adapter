@@ -2058,7 +2058,15 @@ describe.each(profiles)('native product parity: %s protocol fixture', (profile) 
       await page.getByText('Reconnecting to recovery status…', { exact: true }).waitFor()
       await reconnectStarted
       const reconnectingStatus = page.getByRole('status').filter({ hasText: 'Reconnecting to recovery status…' })
-      expect(await reconnectingStatus.getByRole('button').count()).toBe(0)
+      // While the recovery stream is paused, only read-only diagnostics may open.
+      const troubleshoot = reconnectingStatus.getByRole('button', { name: 'Troubleshoot', exact: true })
+      await troubleshoot.waitFor()
+      expect(await reconnectingStatus.getByRole('button').count()).toBe(1)
+      await troubleshoot.click()
+      await page.getByRole('dialog', { name: 'Troubleshooting and feedback', exact: true }).waitFor()
+      await closeAudit(page)
+      await expect.poll(() => troubleshoot.evaluate((node) => node === document.activeElement)).toBe(true)
+      expect(await page.getByRole('button', { name: 'Recovery options', exact: true }).count()).toBe(0)
       releaseRecoveryReconnect()
       await page.getByRole('button', { name: 'Recovery options', exact: true }).waitFor()
     } catch (error) {
