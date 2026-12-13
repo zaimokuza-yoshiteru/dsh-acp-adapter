@@ -11,7 +11,7 @@
 | DSH 版本                                                                                         | 可直接安装的插件                             | 发行说明                                                                                      |
 | ------------------------------------------------------------------------------------------------ | -------------------------------------------- | --------------------------------------------------------------------------------------------- |
 | [0.3.0-alpha.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-alpha.1) | `@zaimokuza/dsh-acp-adapter@0.3.0-alpha.1.1` | [Alpha](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.3.0-alpha.1.1) |
-| [0.3.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.1)       | `@zaimokuza/dsh-acp-adapter@0.3.0-rc.1.2`    | [RC](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.3.0-rc.1.2)       |
+| [0.3.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.1)       | `@zaimokuza/dsh-acp-adapter@0.3.0-rc.1.3`    | [RC](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.3.0-rc.1.3)       |
 
 **已安装 RC 的用户**可在插件详情中展开「版本」，勾选「显示预发布版本」，再点目标版本右侧的「更新」。顶部推荐只包含正式版。
 
@@ -27,28 +27,16 @@
 **桌面端**在应用菜单的「管理 dsh 命令…」安装 CLI，完全退出应用，运行以下命令后再打开应用。
 
 ```sh
-dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.3.0-rc.1.2 --save-exact
+dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.3.0-rc.1.3 --save-exact
 ```
 
 **Web 端**需要 pnpm 和 Node.js 24.22.3–24.x 或 ≥26.13.1。
 
 ```sh
-npx @deepseek-ai/dsh@0.3.0-rc.1 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.3.0-rc.1.2 --save-exact
+npx @deepseek-ai/dsh@0.3.0-rc.1 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.3.0-rc.1.3 --save-exact
 ```
 
 DSH 0.3.0-rc.1 桌面下载 · [macOS（Apple 芯片）](https://download.deepseek.com/dsh-desk/bin/mac-arm64/stable/deepseek-harness-0.3.0-rc.1-mac-arm64.dmg) · [Windows x64](https://download.deepseek.com/dsh-desk/bin/win-x64/stable/deepseek-harness-0.3.0-rc.1-win-x64.exe)
-
-</details>
-
-<details>
-<summary>本地试装候选包 0.3.0-rc.1.3</summary>
-
-下文介绍的是 `@zaimokuza/dsh-acp-adapter@0.3.0-rc.1.3`。试装需要 DSH `0.3.0-rc.1` 和本地候选包。备份配置和数据后退出 DSH，将下方路径替换为安装包的绝对路径，按使用环境选择一条命令。
-
-```sh
-dsh plugin --profile desktop add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-rc.1.3.tgz" --save-exact
-npx @deepseek-ai/dsh@0.3.0-rc.1 plugin --profile web add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-rc.1.3.tgz" --save-exact
-```
 
 </details>
 
