@@ -118,17 +118,29 @@ export class AcpPanelController {
    *   面板按钮路径）；false/省略 = 只读缓存视图（面板打开路径，不 spawn probe）。
    */
   async refreshHealth(recheck = false): Promise<void> {
-    if (this.health.status === 'loading' || this.health.checkingAgentIds.length > 0) return
-    this.health = {
-      ...this.health,
-      status: 'loading',
-      message: undefined,
-      checkingAgentIds: [],
-      agentErrors: {},
+    if (this.disposed || this.health.status === 'loading' || this.health.checkingAgentIds.length > 0) return
+    // A passive progress read must not lock unrelated cards or replace a newer edit/check.
+    if (!recheck && this.health.status === 'ready' && this.health.rows.some((row) => row.checking))
+      return this.readHealth(false, this.health)
+    const checkingAgentIds = recheck ? Object.keys(this.scopeSnapshot.value?.agents ?? {}).sort() : []
+    this.health = { ...this.health, status: 'loading', message: undefined, checkingAgentIds, agentErrors: {} }
+    this.sink?.healthLoading(checkingAgentIds)
+    try {
+      await this.readHealth(recheck)
+    } finally {
+      this.changedDuringRead.clear()
+      for (const id of this.pendingChecks) {
+        this.pendingChecks.delete(id)
+        void this.refreshAgentHealth(id, 'saved')
+      }
     }
-    this.sink?.healthLoading()
+  }
+
+  private async readHealth(recheck: boolean, following?: HealthState): Promise<void> {
+    const stale = () => this.disposed || (following !== undefined && this.health !== following)
     try {
       const result = await this.remote.health(recheck ? { recheck: true } : undefined)
+      if (stale()) return
       if (!result.ok) {
         this.failHealth(result.error.message)
         return
@@ -147,20 +159,13 @@ export class AcpPanelController {
         fetchedAt,
         message: undefined,
         checkingAgentIds: [],
-        agentErrors: {},
+        agentErrors: following?.agentErrors ?? {},
         ...(hostVersion === undefined ? {} : { hostVersion }),
         ...(result.value?.localReviewUnavailable === true ? { localReviewUnavailable: true } : {}),
       }
       this.sink?.healthReady(this.health)
     } catch (error: unknown) {
-      this.failHealth(errorMessageOf(error))
-    } finally {
-      // A panel-wide read replaces all rows. Check Agents saved during it after it settles.
-      this.changedDuringRead.clear()
-      for (const id of this.pendingChecks) {
-        this.pendingChecks.delete(id)
-        void this.refreshAgentHealth(id, 'saved')
-      }
+      if (!stale()) this.failHealth(errorMessageOf(error))
     }
   }
 

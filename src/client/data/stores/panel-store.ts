@@ -63,10 +63,10 @@ const initialPanelState = (): AcpPanelSnapshot => ({
 /** The panel's complete write set — every glue publish routes through one of these. */
 const panelActions = {
   /** A health refresh started (concurrent refreshes fold in the glue). */
-  healthLoading(draft: AcpPanelSnapshot): void {
+  healthLoading(draft: AcpPanelSnapshot, checkingAgentIds: string[]): void {
     draft.health.status = 'loading'
     draft.health.message = undefined
-    draft.health.checkingAgentIds = []
+    draft.health.checkingAgentIds = checkingAgentIds
     draft.health.agentErrors = {}
   },
   /** A refresh landed: rows replace wholesale, the error clears. */

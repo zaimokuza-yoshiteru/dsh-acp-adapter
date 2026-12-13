@@ -228,6 +228,8 @@ export interface AcpProviderHealth {
   readonly version: string | null
   /** 五态状态（派生规则见 src/domain/session/agent-state.ts）。 */
   readonly state: AcpAgentConfigState
+  /** Same configuration is being probed. State and diagnostics describe the last completed check. */
+  readonly checking?: true
   /** Configuration refusal is not a protocol probe or process failure. */
   readonly unavailableReason?: 'agent-retired'
   /**

@@ -13,6 +13,8 @@
 | [0.3.0-alpha.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-alpha.1) | `@zaimokuza/dsh-acp-adapter@0.3.0-alpha.1.1` | [Alpha](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.3.0-alpha.1.1) |
 | [0.3.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.1)       | `@zaimokuza/dsh-acp-adapter@0.3.0-rc.1.2`    | [RC](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.3.0-rc.1.2)       |
 
+**已安装 RC 的用户**可在插件详情中展开「版本」，勾选「显示预发布版本」，再点目标版本右侧的「更新」。顶部推荐只包含正式版。
+
 升级前退出 DSH，备份配置和数据目录。新宿主会跳过不兼容的旧插件。安装匹配版本后重启，再打开原会话。
 
 **仅保存旧版 SSH 环境的会话会在本机执行。** 要远程运行支持 SSH 的 DSH 工具，请先[启用主机选项](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.1/packages/experimental/client-ui-exec-host/README.zh.md#use-this-package)，再新建会话并选择主机和目录。Agent 进程、登录和自带工具沿用原配置。[宿主迁移说明](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.1/docs/upgrade-guide/v0.2.3-alpha.4/exec-host-rename/guide.zh.md)
@@ -35,6 +37,18 @@ npx @deepseek-ai/dsh@0.3.0-rc.1 plugin --profile web add @zaimokuza/dsh-acp-adap
 ```
 
 DSH 0.3.0-rc.1 桌面下载 · [macOS（Apple 芯片）](https://download.deepseek.com/dsh-desk/bin/mac-arm64/stable/deepseek-harness-0.3.0-rc.1-mac-arm64.dmg) · [Windows x64](https://download.deepseek.com/dsh-desk/bin/win-x64/stable/deepseek-harness-0.3.0-rc.1-win-x64.exe)
+
+</details>
+
+<details>
+<summary>本地试装候选包 0.3.0-rc.1.3</summary>
+
+下文介绍的是 `@zaimokuza/dsh-acp-adapter@0.3.0-rc.1.3`。试装需要 DSH `0.3.0-rc.1` 和本地候选包。备份配置和数据后退出 DSH，将下方路径替换为安装包的绝对路径，按使用环境选择一条命令。
+
+```sh
+dsh plugin --profile desktop add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-rc.1.3.tgz" --save-exact
+npx @deepseek-ai/dsh@0.3.0-rc.1 plugin --profile web add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-rc.1.3.tgz" --save-exact
+```
 
 </details>
 

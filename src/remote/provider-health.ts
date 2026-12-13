@@ -97,6 +97,7 @@ export function sharedProviderStatus(row: AcpProviderHealth): AcpProviderHealth 
     executable: row.executable,
     version: null,
     state: row.state,
+    ...(row.checking && { checking: true as const }),
     ...(row.unavailableReason && { unavailableReason: row.unavailableReason }),
     probe:
       probe.status === 'ok'
