@@ -1,15 +1,15 @@
 ---
 name: adapter-review
-description: Review ACP behavior, user decisions and native UI against the actual producer and consumer.
+description: Review a change crossing the DSH and ACP boundary for regressions in user decisions, effects or recovery.
 ---
 
-# Review affected paths
+# Review the affected boundary
 
-For local work include uncommitted files. For a PR verify its base and head. Trace changed interfaces from the shipped entry through the pinned Host and Agent. Consult [native reuse](../../../docs/native-reuse.md), applicable requirements and implemented source. Scope the checks below to reachable behavior.
+Trace a changed decision from its producer to the user-visible result, including untracked inputs for local work or the actual base and head for a PR. Pick the relevant failure mode.
 
-- Follow user decisions from setup to recovery. Preserve required approvals, show unavailable actions and avoid duplicate switches or submissions. Verify current connection capabilities, native admission, handoff and restoration. CLI support alone cannot establish ACP support.
-- Inspect Agent-facing context, tools, schemas and results. Make permissions and effects explicit, preserve retrieval paths for omitted details and avoid duplicating context. DSH skills grant no tools or permissions.
-- Distinguish retries from new requests and unknown remote acceptance from confirmed effects awaiting persistence. Check stable error identifiers, safe recovery and externally observable outcomes including a negative case.
-- Track mutable state to its Host or service owner. Exercise enable, revoke, late mount and disposal. Cordis sibling cleanup can overlap. Pause a dependent operation, unload and verify accepted work and durable writes settle before resources disappear. Preserve pending approvals and cross-reinstall recovery.
-- Reuse DSH primitives, tokens and localized text. Inspect actual screenshots at desktop and 390 CSS px, light and dark. Check keyboard focus, touch, hover, viewport edges and dismissal. Preserve important state, accessible names, actions and error details. Check affected platform chrome locally where available.
-- Review diagnostics and docs for privacy and actual serialized behavior. Use [validation](../adapter-validation/SKILL.md) and report findings with location, impact, evidence and limits.
+- **Agent differences** — Verify the [live peer, advertised capability and request](../../../docs/agent-compatibility.md) against the consumer. Try a similar request from another tool or session. A CLI feature alone proves nothing about ACP.
+- **Authority** — Identify who approves, executes and audits the action. Check what the Agent actually receives. A DSH skill grants no permissions. Revocation or a late answer must not grant new access.
+- **Recovery** — Distinguish unknown remote acceptance from an accepted effect awaiting persistence. Check replay and cancellation for duplicate effects. Cordis can dispose siblings concurrently, so inspect in-flight writes and pending approvals across unload.
+- **Interface** — Compare the [native interaction](../../../docs/native-reuse.md) with the adapter. Can the user see the effective choice, understand an unavailable action and recover without resubmitting?
+
+Report actionable findings with location, trigger, impact and evidence. Separate unverified risks from reproduced failures.

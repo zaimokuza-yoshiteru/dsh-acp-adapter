@@ -4,6 +4,18 @@
 
 This log also covers release candidates. Check [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) for published installation commands, dates and package checksums.
 
+## 0.3.0-rc.1.5
+
+### 中文
+
+- 适用于 DSH `0.3.0-rc.1`。修复 Claude Agent 的 `AskUserQuestion` 额外显示一道「其他」题、在原题输入文字后意外取消的问题。现在可以在同一张题卡上选择或输入答案。[#133](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues/133)
+- 多选题可同时提交勾选项和自填文字。若旧版 Claude 明确说明文字会替代勾选项，题卡会保留这一提示。
+
+### English
+
+- Requires DSH `0.3.0-rc.1`. Claude Agent’s `AskUserQuestion` now accepts a selection or typed answer on the same card. This fixes the extra “Other” question and the cancellation when you typed an answer on the original card. [#133](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues/133)
+- Multi-select questions send both checked options and typed text. If an older Claude version says that text replaces the selections, the card shows that warning.
+
 ## 0.3.0-rc.1.4
 
 ### 中文

@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import { join } from 'node:path'
 import { waitForFileGate as waitForMarker } from './file-gate.ts'
 import { replayCodeBuddyBash } from './codebuddy-bash-replay.ts'
+import { claudeQuestionFixture } from '../fixtures/claude-question.ts'
 import { creatorTurn } from './creator-turn.ts'
 import { presetTurn } from './preset-turn.ts'
 import { teamTurn } from './team-turn.ts'
@@ -561,6 +562,18 @@ export async function regressionTurn(
       await cancelled
       log('regression cancelled')
       return respond(msg.id, { stopReason: 'cancelled' })
+    } else if (profile === 'claude' && prompt.includes('E2E_CLAUDE_ASK_')) {
+      const { tool, request } = claudeQuestionFixture(session.id, prompt.includes('E2E_CLAUDE_ASK_BATCH'))
+      sendUpdate(session.id, { sessionUpdate: 'tool_call', ...tool })
+      const answer = await Promise.race([sendAgentRequest('elicitation/create', request), cancelled.then(() => null)])
+      if (!answer) return respond(msg.id, { stopReason: 'cancelled' })
+      log(`claude answer=${JSON.stringify(answer)}`)
+      sendUpdate(session.id, {
+        sessionUpdate: 'tool_call_update',
+        toolCallId: tool.toolCallId,
+        status: answer.action === 'accept' ? 'completed' : 'failed',
+      })
+      say(answer.action === 'accept' ? 'Answer received' : 'Tool use aborted')
     } else if (prompt.includes('E2E_PERMISSION')) {
       const options = [
         { optionId: 'permit-single', kind: 'allow_once', name: 'Allow this operation' },

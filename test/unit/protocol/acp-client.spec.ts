@@ -1,27 +1,4 @@
 import type { AcpSubprocessHandle } from '../../../src/runtime/process/subprocess.ts'
-// acp-client.spec.ts — 随附测试：AcpClientConnection 的真实 ACP 协议回归。
-//
-// 覆盖：
-//   - 握手：happy / minimal-caps / no-config-options（initialize 幂等、能力记录）
-//   - typed 方法面：newSession / loadSession / listSessions / setConfigOption / setMode /
-//     prompt / cancel / authenticate（间接）/ close
-//   - prompt 的 session/update 回调流；permission 默认 fail closed 与自定义 handler
-//   - 错误分类：timeout（slow-response）、crash（crash-mid-turn，exit code+signal 且已流
-//     chunk 不丢）、spawn-failure（ENOENT）、auth_required（-32000，内联 agent）、
-//     protocol-error（-32601）、garbage-stdout 由 SDK 回送 JSON-RPC parse error 后续 RPC 仍可用
-//   - 拆除梯子：EOF 不退 → SIGTERM（devin 口径）；eof-exit 对照纯 EOF；SIGTERM 不退 →
-//     SIGKILL；重复 close 幂等；close 后调用被拒
-// - ：never-resolve 矩阵（每个 RPC 在预算内 timeout → connection poison →
-//     拒绝复用 → 后台拆除无孤儿）；abort 矩阵（在飞中止 = aborted/user-rejected +
-//     poison；进场前已中止不 poison）；prompt 正常 cancel 不 poison；预算常量钉版
-//   - stderr 环形缓冲（行数/字节上限）与默认/自定义脱敏
-//   - probe：configOptions 收集、临时 cwd、超时/spawn-failure 分类、拆除无残留；
-//     权限分离钉（probe 全程只发 initialize/session/new，绝不触发 authenticate）
-//
-// 孤儿进程防线：本文件所有 spawn 的 argv 都带 SPEC_TAG（含本 worker pid），
-// afterEach 兜底 close 全部连接，afterAll 对每条真实 handle 断言托管范围已清空。
-// 内联 node -e agent 的脚本体内嵌 SPEC_TAG 注释，同样可被 ps 扫描命中。
-
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -104,28 +81,29 @@ interface MockHandle {
   logPath: string
 }
 
-// spawn mock agent：env 全权由 spec 携带（本模块不做环境继承），argv 带 SPEC_TAG 供 ps 断言
+function mockSpec(scenario: string, env: Record<string, string> = {}) {
+  const seq = ++spawnSeq
+  return {
+    argv: [process.execPath, MOCK_AGENT_PATH, `${SPEC_TAG}-m${seq}`],
+    cwd: logDir,
+    env: { MOCK_SCENARIO: scenario, MOCK_LOG: path.join(logDir, `mock-${seq}.log`), ...env },
+    subprocess,
+  } satisfies AcpConnectionSpec
+}
+
+function requestMethods(logPath: string): string[] {
+  return Array.from(fs.readFileSync(logPath, 'utf8').matchAll(/--> (\S+) id=/g), (match) => match[1]!)
+}
+
 function connectMock(
   scenario: string,
   opts: { env?: Record<string, string>; conn?: AcpConnectionOptions } = {},
 ): MockHandle {
-  const seq = ++spawnSeq
-  const logPath = path.join(logDir, `mock-${String(seq)}.log`)
-  const conn = track(
-    new AcpClientConnection(
-      {
-        argv: [process.execPath, MOCK_AGENT_PATH, `${SPEC_TAG}-m${String(seq)}`],
-        cwd: logDir,
-        env: { MOCK_SCENARIO: scenario, MOCK_LOG: logPath, ...opts.env },
-        subprocess,
-      },
-      { eofGraceMs: 150, termGraceMs: 500, ...opts.conn },
-    ),
-  )
-  return { conn, logPath }
+  const spec = mockSpec(scenario, opts.env)
+  const conn = track(new AcpClientConnection(spec, { eofGraceMs: 150, termGraceMs: 500, ...opts.conn }))
+  return { conn, logPath: spec.env.MOCK_LOG }
 }
 
-// spawn 内联 node -e agent（脚本内嵌 SPEC_TAG 注释），用于 mock 覆盖不到的场景
 function connectInline(script: string, opts: AcpConnectionOptions = {}): AcpClientConnection {
   return track(
     new AcpClientConnection(
@@ -463,7 +441,21 @@ describe('握手（happy / minimal-caps / no-config-options）', () => {
   })
 
   it('forwards caller-supplied MCP definitions to session setup without invoking authenticate', async () => {
-    const script = `let b=''; const send=(m)=>process.stdout.write(JSON.stringify(m)+'\\n'); process.stdin.on('data',d=>{b+=d;let i;while((i=b.indexOf('\\n'))>=0){const l=b.slice(0,i);b=b.slice(i+1);if(!l.trim())continue;const m=JSON.parse(l);if(m.method==='initialize')send({jsonrpc:'2.0',id:m.id,result:{protocolVersion:1,agentInfo:{name:'mcp-forward',version:'1'},agentCapabilities:{mcpCapabilities:{http:true},sessionCapabilities:{resume:{},fork:{}}}}});else if(m.method==='session/new'||m.method==='session/load'||m.method==='session/resume'||m.method==='session/fork'){process.stderr.write(JSON.stringify({method:m.method,mcpServers:m.params.mcpServers})+'\\n');send({jsonrpc:'2.0',id:m.id,result:m.method==='session/fork'?{sessionId:'child'}:{sessionId:'session-1'}})}else if(m.method==='authenticate')throw new Error('authenticate must not be called')}});setInterval(()=>{},1<<30);`
+    const script = `
+      const send = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\\n')
+      require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
+        const { id, method, params } = JSON.parse(line)
+        if (id === undefined || !method) return
+        process.stderr.write('request=' + JSON.stringify({ method, mcpServers: params?.mcpServers }) + '\\n')
+        if (method === 'initialize') return send(id, {
+          protocolVersion: 1,
+          agentInfo: { name: 'mcp-forward', version: '1' },
+          agentCapabilities: { mcpCapabilities: { http: true }, sessionCapabilities: { resume: {}, fork: {} } },
+        })
+        if (method === 'authenticate') throw new Error('authenticate must not be called')
+        send(id, { sessionId: method === 'session/fork' ? 'child' : 'session-1' })
+      })
+    `
     const conn = connectInline(script)
     const server: acp.McpServer = { type: 'http', name: 'remote', url: 'https://example.invalid/mcp', headers: [] }
     await conn.initialize()
@@ -471,11 +463,15 @@ describe('握手（happy / minimal-caps / no-config-options）', () => {
     await conn.loadSession('session-1', { mcpServers: [server] })
     await conn.resumeSession('session-1', { mcpServers: [server] })
     await conn.forkSession('session-1', { mcpServers: [server] })
-    await waitFor(() => conn.stderrLines().filter((line) => line.includes('mcpServers')).length === 4, 2_000)
-    const lines = conn.stderrLines().filter((line) => line.includes('mcpServers'))
-    expect(lines).toHaveLength(4)
-    expect(lines.every((line) => line.includes('https://example.invalid/mcp'))).toBe(true)
-    expect(lines.some((line) => line.includes('authenticate'))).toBe(false)
+    const requests = () => conn.stderrLines().filter((line) => line.startsWith('request='))
+    await waitFor(() => requests().length >= 5, 2_000)
+    expect(requests().map((line) => JSON.parse(line.slice('request='.length)))).toEqual([
+      { method: 'initialize' },
+      ...['session/new', 'session/load', 'session/resume', 'session/fork'].map((method) => ({
+        method,
+        mcpServers: [server],
+      })),
+    ])
   }, 10_000)
 
   it('minimal-caps：最小能力握手正常；未声明的 loadSession 分类为 protocol-error，连接仍可用', async () => {
@@ -505,16 +501,12 @@ describe('握手（happy / minimal-caps / no-config-options）', () => {
     expect(session.configOptions).toBeUndefined()
   })
 
-  it.each([false, true])('negotiates identified plans only when enabled on this connection (%s)', async (enabled) => {
+  it.each([false, true])('identified plans (%s) do not enable Claude draft subagents', async (enabled) => {
     const { conn, logPath } = connectMock('happy', { conn: enabled ? { enablePlanUpdates: true } : {} })
     await conn.initialize()
-    expect(fs.readFileSync(logPath, 'utf8')).toContain('initialize identifiedPlans=' + String(enabled))
-  })
-
-  it('standard ACP connections do not advertise the Claude private draft capability', async () => {
-    const { conn, logPath } = connectMock('happy')
-    await conn.initialize()
-    expect(fs.readFileSync(logPath, 'utf8')).toContain('initialize nativeSubagentSessions=false')
+    const log = fs.readFileSync(logPath, 'utf8')
+    expect(log).toContain('initialize identifiedPlans=' + String(enabled))
+    expect(log).toContain('initialize nativeSubagentSessions=false')
   })
 })
 
@@ -675,7 +667,7 @@ describe('prompt 流与 typed 方法', () => {
     expect(fs.readFileSync(logPath, 'utf8')).toContain('session/fork parent=mock-session-1 child=mock-session-2')
   })
 
-  it('cancel：turn 中途取消 → stopReason=cancelled，mock 侧确认收到', async () => {
+  it('cancels a streaming turn and accepts another prompt on the same connection', async () => {
     const { conn, logPath } = connectMock('happy', { env: { MOCK_STEP_DELAY_MS: '50' } })
     await conn.initialize()
     const session = await conn.newSession()
@@ -688,6 +680,8 @@ describe('prompt 流与 typed 方法', () => {
     expect(resp.stopReason).toBe('cancelled')
     expect(updates.length).toBeLessThan(HAPPY_TURN_KINDS.length)
     expect(fs.readFileSync(logPath, 'utf8')).toContain('session/cancel sessionId=mock-session-1 turnActive=true')
+    expect(conn.poisonedBy).toBeUndefined()
+    await expect(conn.prompt(session.sessionId, PROMPT_BLOCKS)).resolves.toMatchObject({ stopReason: 'end_turn' })
   })
 
   it('permission-flow：未接审批桥时默认 fail closed（回 cancelled）', async () => {
@@ -1176,7 +1170,7 @@ describe('拆除梯子', () => {
   })
 })
 
-describe(' 全 RPC deadline 与 connection poison（never-resolve 矩阵）', () => {
+describe('RPC deadlines and connection reuse', () => {
   // 测试用小预算（生产默认 30s/15s 太慢）；mock 的 never-resolve 对指定方法永不应答
   const NEVER_BUDGET_MS = 150
 
@@ -1195,9 +1189,7 @@ describe(' 全 RPC deadline 与 connection poison（never-resolve 矩阵）', ()
   // poison 断言：触发 op 记录 + 下一次调用立即拒（protocol-error）+ 后台拆除进程死亡
   async function expectPoisoned(conn: AcpClientConnection, op: string): Promise<void> {
     expect(conn.poisonedBy).toBe(op)
-    const t0 = Date.now()
     const error = await expectReject(conn.listSessions())
-    expect(Date.now() - t0).toBeLessThan(100)
     expect(error).toBeInstanceOf(AcpClientError)
     const acpErr = error as AcpClientError
     expect(acpErr.kind).toBe('protocol-error')
@@ -1212,67 +1204,28 @@ describe(' 全 RPC deadline 与 connection poison（never-resolve 矩阵）', ()
     expect(DEFAULT_SESSION_WRITE_TIMEOUT_MS).toBe(15_000)
   })
 
-  it('session/new 永不应答 → 预算内 timeout → poison → 拒绝复用 → 后台拆除无孤儿', async () => {
-    const { conn } = connectNever(['session/new'])
-    await conn.initialize()
-    const error = await expectReject(conn.newSession({}, { timeoutMs: NEVER_BUDGET_MS }))
-    expectTimeoutKind(error, 'session/new')
-    await expectPoisoned(conn, 'session/new')
-  })
+  const budget = { timeoutMs: NEVER_BUDGET_MS }
+  const requests: Record<string, (conn: AcpClientConnection) => Promise<unknown>> = {
+    'session/new': (conn) => conn.newSession({}, budget),
+    'session/load': (conn) => conn.loadSession('mock-session-1', {}, budget),
+    'session/resume': (conn) => conn.resumeSession('mock-session-1', {}, budget),
+    'session/list': (conn) => conn.listSessions({}, budget),
+    'session/set_config_option': async (conn) =>
+      conn.setConfigOption((await conn.newSession()).sessionId, 'model', 'mock-model-b', budget),
+    'session/set_mode': async (conn) => conn.setMode((await conn.newSession()).sessionId, 'plan', budget),
+    'session/prompt': async (conn) =>
+      conn.prompt((await conn.newSession()).sessionId, PROMPT_BLOCKS, undefined, budget),
+  }
 
-  it('session/load 永不应答 → 预算内 timeout → poison', async () => {
-    const { conn } = connectNever(['session/load'])
+  it.each(Object.entries(requests))('%s times out, refuses reuse and stops the Agent', async (method, request) => {
+    const { conn, logPath } = connectNever([method])
     await conn.initialize()
-    const error = await expectReject(conn.loadSession('mock-session-1', {}, { timeoutMs: NEVER_BUDGET_MS }))
-    expectTimeoutKind(error, 'session/load')
-    await expectPoisoned(conn, 'session/load')
-  })
-
-  it('session/resume 永不应答 → 预算内 timeout → poison', async () => {
-    const { conn } = connectNever(['session/resume'])
-    await conn.initialize()
-    const error = await expectReject(conn.resumeSession('mock-session-1', {}, { timeoutMs: NEVER_BUDGET_MS }))
-    expectTimeoutKind(error, 'session/resume')
-    await expectPoisoned(conn, 'session/resume')
-  })
-
-  it('session/list 永不应答 → 预算内 timeout → poison', async () => {
-    const { conn } = connectNever(['session/list'])
-    await conn.initialize()
-    const error = await expectReject(conn.listSessions({}, { timeoutMs: NEVER_BUDGET_MS }))
-    expectTimeoutKind(error, 'session/list')
-    await expectPoisoned(conn, 'session/list')
-  })
-
-  it('session/set_config_option 永不应答 → 预算内 timeout → poison', async () => {
-    const { conn } = connectNever(['session/set_config_option'])
-    await conn.initialize()
-    const session = await conn.newSession()
-    const error = await expectReject(
-      conn.setConfigOption(session.sessionId, 'model', 'mock-model-b', { timeoutMs: NEVER_BUDGET_MS }),
+    expectTimeoutKind(await expectReject(request(conn)), method)
+    await expectPoisoned(conn, method)
+    // The reuse attempt must be rejected locally, including when the original request was itself a list.
+    expect(requestMethods(logPath).filter((name) => name === 'session/list')).toHaveLength(
+      method === 'session/list' ? 1 : 0,
     )
-    expectTimeoutKind(error, 'session/set_config_option')
-    await expectPoisoned(conn, 'session/set_config_option')
-  })
-
-  it('session/set_mode 永不应答 → 预算内 timeout → poison', async () => {
-    const { conn } = connectNever(['session/set_mode'])
-    await conn.initialize()
-    const session = await conn.newSession()
-    const error = await expectReject(conn.setMode(session.sessionId, 'plan', { timeoutMs: NEVER_BUDGET_MS }))
-    expectTimeoutKind(error, 'session/set_mode')
-    await expectPoisoned(conn, 'session/set_mode')
-  })
-
-  it('session/prompt 无默认预算，但显式 timeoutMs 生效：永不应答 → timeout → poison', async () => {
-    const { conn } = connectNever(['session/prompt'])
-    await conn.initialize()
-    const session = await conn.newSession()
-    const error = await expectReject(
-      conn.prompt(session.sessionId, PROMPT_BLOCKS, undefined, { timeoutMs: NEVER_BUDGET_MS }),
-    )
-    expectTimeoutKind(error, 'session/prompt')
-    await expectPoisoned(conn, 'session/prompt')
   })
 
   it('initialize 永不应答 → initializeTimeoutMs 预算内 timeout，启动回滚拆除无孤儿', async () => {
@@ -1284,15 +1237,15 @@ describe(' 全 RPC deadline 与 connection poison（never-resolve 矩阵）', ()
   })
 })
 
-describe(' abort 语义', () => {
+describe('RPC abort', () => {
   it('RPC 在飞时 caller abort → aborted 分类（taxonomy user-rejected）+ poison + 后台拆除', async () => {
-    const { conn } = connectMock('never-resolve', { env: { MOCK_NEVER_METHODS: '["session/list"]' } })
+    const { conn, logPath } = connectMock('never-resolve', { env: { MOCK_NEVER_METHODS: '["session/list"]' } })
     await conn.initialize()
     const controller = new AbortController()
     const pending = conn.listSessions({}, { signal: controller.signal })
     // 先挂观察再 abort，避免 rejection 先于 handler
     const observed = expectReject(pending)
-    await sleep(30) // 让帧确实发出（在飞状态）
+    await waitFor(() => requestMethods(logPath).includes('session/list'))
     controller.abort(new Error('caller gave up'))
     const error = await observed
     expect(error).toBeInstanceOf(AcpClientError)
@@ -1313,25 +1266,10 @@ describe(' abort 语义', () => {
     expect(error).toBeInstanceOf(AcpClientError)
     expect((error as AcpClientError).kind).toBe('aborted')
     expect(conn.poisonedBy).toBeUndefined()
-    // 帧未发出
-    expect(fs.readFileSync(logPath, 'utf8')).not.toContain('--> session/list')
+    expect(requestMethods(logPath)).toEqual(['initialize'])
     // 连接未污染：never 列表只挂 session/list，session/new 照常
     const session = await conn.newSession()
     expect(session.sessionId).toBe('mock-session-1')
-  })
-
-  it('prompt 的正常取消（session/cancel → cancelled settle）不 poison，连接可复用', async () => {
-    const { conn } = connectMock('happy', { env: { MOCK_STEP_DELAY_MS: '50' } })
-    await conn.initialize()
-    const session = await conn.newSession()
-    const pending = conn.prompt(session.sessionId, PROMPT_BLOCKS)
-    await sleep(30) // turn 起跑
-    await conn.cancel(session.sessionId)
-    const resp = await pending
-    expect(resp.stopReason).toBe('cancelled')
-    expect(conn.poisonedBy).toBeUndefined()
-    const again = await conn.prompt(session.sessionId, PROMPT_BLOCKS)
-    expect(again.stopReason).toBe('end_turn')
   })
 })
 
@@ -1400,22 +1338,6 @@ describe('stderr 环形缓冲与脱敏', () => {
 })
 
 describe('probe', () => {
-  const probeSpec = (
-    scenario: string,
-    extraEnv: Record<string, string> = {},
-  ): { spec: AcpConnectionSpec; tag: string } => {
-    const seq = ++spawnSeq
-    return {
-      tag: `${SPEC_TAG}-probe${String(seq)}`,
-      spec: {
-        argv: [process.execPath, MOCK_AGENT_PATH, `${SPEC_TAG}-probe${String(seq)}`],
-        cwd: logDir,
-        env: { MOCK_SCENARIO: scenario, MOCK_LOG: path.join(logDir, `probe-${String(seq)}.log`), ...extraEnv },
-        subprocess,
-      },
-    }
-  }
-
   it.each([
     {
       scenario: 'cleanup-close-delete',
@@ -1436,21 +1358,16 @@ describe('probe', () => {
       methods: ['initialize', 'session/new'],
     },
   ])('$scenario observes advertised cleanup and preserves a successful probe', async (row) => {
-    const { spec } = probeSpec(row.scenario)
+    const spec = mockSpec(row.scenario)
     const result = await AcpClientConnection.probe(spec, { timeoutMs: 5000, eofGraceMs: 100, termGraceMs: 300 })
     expect(result.agentInfo?.name).toBe('dsh-mock-acp-agent')
     expect(result.cleanup).toMatchObject({ close: row.close, delete: row.delete })
     if (row.delete === 'failed') expect(result.cleanup?.message).toContain('session/delete failed')
-    const log = fs.readFileSync(spec.env['MOCK_LOG'] as string, 'utf8')
-    const methods = log
-      .split('\n')
-      .filter((line) => line.includes('--> '))
-      .map((line) => (line.split('--> ')[1] ?? '').split(' ')[0])
-    expect(methods).toEqual(row.methods)
+    expect(requestMethods(spec.env.MOCK_LOG)).toEqual(row.methods)
   })
 
-  it('happy：独立短生命周期收集 configOptions/modes/agentInfo，结束后无进程残留', async () => {
-    const { spec } = probeSpec('happy')
+  it('probes the catalog and cleans up without authentication or a prompt', async () => {
+    const spec = mockSpec('happy')
     const result = await AcpClientConnection.probe(spec, { timeoutMs: 5000, eofGraceMs: 100, termGraceMs: 300 })
     expect(result.sessionId).toBe('mock-session-1')
     expect(result.agentInfo?.name).toBe('dsh-mock-acp-agent')
@@ -1458,11 +1375,11 @@ describe('probe', () => {
     expect(result.modes?.currentModeId).toBe('accept-edits')
     expect(result.configOptions?.map((o) => o.id)).toEqual(['mode', 'model'])
     expect(result.configOptions?.find((o) => o.category === 'model')?.currentValue).toBe('mock-model-a')
-    // probe 返回前已完成连接的有界拆除；进程树级事实由共享 subprocess seam 与 install-gate 验证。
+    expect(requestMethods(spec.env.MOCK_LOG)).toEqual(['initialize', 'session/new', 'session/delete'])
   })
 
   it('按模型探测 Agent 确认的配置快照，不把首个模型的推理强度复制给整个目录', async () => {
-    const { spec } = probeSpec('happy', {
+    const spec = mockSpec('happy', {
       MOCK_MODEL_THOUGHT_LEVELS: JSON.stringify({
         'mock-model-a': ['high'],
         'mock-model-b': ['low', 'high', 'max'],
@@ -1491,25 +1408,23 @@ describe('probe', () => {
   })
 
   it('no-config-options：configOptions 为 undefined（降级信号），modes 仍在', async () => {
-    const { spec } = probeSpec('no-config-options')
+    const spec = mockSpec('no-config-options')
     const result = await AcpClientConnection.probe(spec, { timeoutMs: 5000, eofGraceMs: 100, termGraceMs: 300 })
     expect(result.configOptions).toBeUndefined()
     expect(result.modes?.currentModeId).toBe('accept-edits')
   })
 
   it('rejects an unsupported ACP protocol before trusting the catalog or opening a session', async () => {
-    const { spec } = probeSpec('happy', { MOCK_PROTOCOL_VERSION: '2', MOCK_AGENT_VERSION: 'nightly' })
+    const spec = mockSpec('happy', { MOCK_PROTOCOL_VERSION: '2', MOCK_AGENT_VERSION: 'nightly' })
     await expect(AcpClientConnection.probe(spec, { eofGraceMs: 100 })).rejects.toMatchObject({
       category: 'protocol-incompatible',
       probePhase: 'initialize',
     })
-    const log = fs.readFileSync(spec.env.MOCK_LOG!, 'utf8')
-    expect(log).toContain('--> initialize')
-    expect(log).not.toContain('--> session/new')
+    expect(requestMethods(spec.env.MOCK_LOG)).toEqual(['initialize'])
   })
 
   it('slow-response：probe 超时分类为 timeout 且拆除无残留', async () => {
-    const { spec } = probeSpec('slow-response', { MOCK_SLOW_INIT_MS: '1500' })
+    const spec = mockSpec('slow-response', { MOCK_SLOW_INIT_MS: '1500' })
     const err = await expectReject(
       AcpClientConnection.probe(spec, { timeoutMs: 200, eofGraceMs: 100, termGraceMs: 300 }),
     )
@@ -1526,22 +1441,5 @@ describe('probe', () => {
     )
     expect(err).toBeInstanceOf(AcpClientError)
     expect((err as AcpClientError).kind).toBe('spawn-failure')
-  })
-
-  it('权限分离钉：probe 全程只发 initialize/session/new + 清理帧，绝不触发 authenticate', async () => {
-    // 钉死 权限分离口径：模型列表探测（probe 路径）不得要求任何认证态——
-    // authenticate 是会话路径的显式用户动作，probe 若暗中触发会把"看模型列表"
-    // 与"授权凭据"两个权限域混为一谈。以 mock 的请求日志逐方法断言，而非只断言
-    // "不含 authenticate"：方法序列收窄到恰为握手两帧 + 清理帧（happy 广告
-    // delete 不广告 close，故恰一帧 session/delete），未来新增帧必须显式改本钉。
-    const { spec } = probeSpec('happy')
-    await AcpClientConnection.probe(spec, { timeoutMs: 5000, eofGraceMs: 100, termGraceMs: 300 })
-    const log = fs.readFileSync(spec.env['MOCK_LOG'] as string, 'utf8')
-    const methods = log
-      .split('\n')
-      .filter((line) => line.includes('--> '))
-      .map((line) => (line.split('--> ')[1] ?? '').split(' ')[0])
-    expect(methods).toEqual(['initialize', 'session/new', 'session/delete'])
-    expect(methods).not.toContain('authenticate')
   })
 })

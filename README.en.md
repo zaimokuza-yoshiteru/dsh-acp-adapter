@@ -11,7 +11,7 @@ Check your DSH version in **About**. Paste the matching package name into **Plug
 | DSH version                                                                                      | Published plugin                             | Release notes                                                                                 |
 | ------------------------------------------------------------------------------------------------ | -------------------------------------------- | --------------------------------------------------------------------------------------------- |
 | [0.3.0-alpha.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-alpha.1) | `@zaimokuza/dsh-acp-adapter@0.3.0-alpha.1.1` | [Alpha](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.3.0-alpha.1.1) |
-| [0.3.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.1)       | `@zaimokuza/dsh-acp-adapter@0.3.0-rc.1.4`    | [RC](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.3.0-rc.1.4)       |
+| [0.3.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.1)       | `@zaimokuza/dsh-acp-adapter@0.3.0-rc.1.5`    | [RC](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.3.0-rc.1.5)       |
 
 **Upgrading an installed RC?** Expand **Versions** in plugin details, select **Show prereleases**, then choose **Update** beside the release you want. The summary only recommends stable releases.
 
@@ -27,13 +27,13 @@ These commands use the RC. For Alpha, use both versions from the Alpha row. To i
 On **Desktop**, install the CLI from **Manage dsh command…** in the app menu. Quit the app completely, run this command and reopen the app.
 
 ```sh
-dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.3.0-rc.1.4 --save-exact
+dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.3.0-rc.1.5 --save-exact
 ```
 
 For **Web**, install pnpm and Node.js 24.22.3–24.x or ≥26.13.1.
 
 ```sh
-npx @deepseek-ai/dsh@0.3.0-rc.1 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.3.0-rc.1.4 --save-exact
+npx @deepseek-ai/dsh@0.3.0-rc.1 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.3.0-rc.1.5 --save-exact
 ```
 
 DSH 0.3.0-rc.1 desktop downloads · [macOS (Apple silicon)](https://download.deepseek.com/dsh-desk/bin/mac-arm64/stable/deepseek-harness-0.3.0-rc.1-mac-arm64.dmg) · [Windows x64](https://download.deepseek.com/dsh-desk/bin/win-x64/stable/deepseek-harness-0.3.0-rc.1-win-x64.exe)
@@ -46,11 +46,7 @@ DSH 0.3.0-rc.1 desktop downloads · [macOS (Apple silicon)](https://download.dee
 2. Open **Plugins → ACP adapter**. Choose an Agent from the [official catalog](https://agentclientprotocol.com/registry) or enter its command manually. Saving starts a connection check. If it fails, resolve the issue shown and select **Re-check**.
 3. Start a session and choose the Agent and model. With more than four models, use the search box to filter by name or ID. If the connection succeeds but the Agent lists no models, select **Agent current configuration**.
 
-With permission to query accounts and edit settings, select the quota meter or gauge at the lower left of the composer, or expand the Agent’s account details on the plugin page. Opening the plugin page does not query balances.
-
-Starting with `0.3.0-rc.1.4`, the visible composer loads the meter automatically for verified local file sign-ins with Devin or Codex. It refreshes every five minutes or at an earlier quota reset. Hidden pages pause checks and catch up only when due. The gauge remains available if the Host cannot verify a sign-in or obtain a limit.
-
-The meter shows the shortest applicable account period. An exhausted personal seat takes precedence. Open it for the plan, other periods, update time and reset times. A verified Devin or Codex sign-in can show the previous result during an update for up to ten minutes or until the first reset, whichever comes first. Missing limits remain unknown.
+For the quota meter and plan details, see [Check your account and usage](#check-your-account-and-usage).
 
 The catalog marks these six entries as tested with the adapter. Capabilities vary by CLI version, platform and account.
 
@@ -65,9 +61,15 @@ The catalog marks these six entries as tested with the adapter. Capabilities var
 
 WorkBuddy Code CLI shares the CodeBuddy CLI entry. Tencent provides separate interfaces for the WorkBuddy desktop runtime and cloud task API. [Tencent ACP documentation](https://www.codebuddy.cn/docs/cli/acp)
 
-Qwen Code remains in the unverified catalog for generic ACP connections. Version `0.3.0-rc.1.1` removed its custom questions, background jobs, scheduled notifications and Windows npm launcher support. [Existing profiles](docs/agent-compatibility.en.md#existing-qwen-code-profiles)
+Qwen Code supports generic ACP connections from the unverified catalog. [Migrate existing profiles](docs/agent-compatibility.en.md#existing-qwen-code-profiles)
 
 ### Check your account and usage
+
+With permission to query accounts and edit settings, select the quota meter or gauge at the lower left of the composer for your plan, other limits, update time and resets. The plugin page requests usage only when you expand the Agent’s account details.
+
+Starting with `0.3.0-rc.1.4`, the visible composer automatically checks Devin and Codex usage for verified local file sign-ins. It refreshes every five minutes or at an earlier reset. Hidden pages pause checks and catch up only when due.
+
+The meter shows the shortest applicable period for the current model. An exhausted personal seat takes precedence. While refreshing, the last result for the same sign-in can remain visible for up to ten minutes or until the first reset. A gauge indicates that the limit is unknown.
 
 - **Devin** · The Host uses your standard local CLI sign-in to ask Devin for daily and weekly limits and any on-demand balance in USD. Only reported values appear. You can also check [Devin usage](https://app.devin.ai/settings/usage).
 - **Codex, Antigravity and Claude Agent** · View subscription limits and resets reported by the local CLI. For a custom Claude service or API key, check with its provider.

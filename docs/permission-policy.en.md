@@ -51,7 +51,7 @@ Local file routing changes the DSH MCP directory. Native Agent operations use th
 
 On Windows, you can use the `@opencode/cli` npm package. When the command is `opencode.cmd` and the argument is `acp`, the adapter recognizes the npm launcher and starts the package’s declared `bin/opencode.exe` directly. You can also enter the full path to that executable in the command field.
 
-Edit the local OpenCode profile in the plugin settings and open **OpenCode project tool permissions**. Choose the project directory in the Host file picker or enter its absolute path, then enter the exact DSH MCP tool name, such as `todo_write`. Remove that row and save to revoke the grant. When project tool permissions are configured for a direct `opencode acp` launch, the adapter first checks the local CLI’s permission behavior in isolation. The check uses private temporary configuration and a disposable session to issue synthetic permission requests without calling a model. The working process verifies that it runs the measured OpenCode distribution before generating an exact Build rule for this connection. With a restricted local Build on 2.3.2, writing the to-do list required one confirmation before the grant and none after. Version 2.4.5 supports resuming and uses native approval for tools. Existing user, project and agent Ask or Deny rules take precedence. DSH still checks the arguments and execution. Build already permits many MCP actions by default. If a deployment removes Build’s default allow and no other rule matches, OpenCode asks. A project grant can remove that prompt for the selected tool.
+Edit the local OpenCode profile in the plugin settings and open **OpenCode project tool permissions**. Choose the project directory in the Host file picker or enter its absolute path, then enter the exact DSH MCP tool name, such as `todo_write`. Remove that row and save to revoke the grant. When project tool permissions are configured for a direct `opencode acp` launch, the adapter first checks the local CLI’s permission behavior in isolation. The check uses private temporary configuration and a disposable session to issue synthetic permission requests without calling a model. The working process verifies that it runs the measured OpenCode distribution before generating an exact Build rule for this connection. Resume and project grants vary independently. For example, 2.4.5 supports resuming and uses native approval for tools. Existing user, project and agent Ask or Deny rules take precedence. DSH still checks the arguments and execution. Build already permits many MCP actions by default. If a deployment removes Build’s default allow and no other rule matches, OpenCode asks. A project grant can remove that prompt for the selected tool.
 
 DSH 0.3 can select an execution host for each call. File tools that accept an explicit host or resolve one dynamically stay on DSH MCP. They are ineligible for local file routing and name-based project grants. Host selection retains its own approval rules. Host-independent tools such as `todo_write` remain eligible for project grants.
 
@@ -61,12 +61,7 @@ DSH stores the choices in the Agent profile and loads them through a process-pri
 
 The adapter has no “remember this command for this project” option for Antigravity. Keep the Agent’s ask rules for steps requiring a person. The absence of a prompt alone cannot tell you whether the Agent used AI review.
 
-Shell commands and MCP tools have separate grants. Local tests with official agy 1.5.25 covered two cases.
-
-- ACP Default asked about the **shell command** `npm test` despite a Global Allow. Auto completed it without an ACP permission request. A Project rule for this command remains unverified.
-- After saving a Project rule for the **DSH tool** `todo_write` in the CLI, DSH still asked once in a new session and once after reconnect. This test used DSH 0.2.3-alpha.3 and adapter 0.2.3-alpha.3.3.
-
-The launches specified the Project ID. ACP did not report which rule matched. These tests did not cover enterprise accounts or measure the Agent’s internal review tokens. [ACP tool permissions](https://agentclientprotocol.com/protocol/v1/tool-calls)
+Shell commands and MCP tools have separate grants. ACP may still prompt in a new or reconnected session after a CLI Global Allow or Project rule. The Agent may omit which rule matched. Check how the installed CLI, mode and account handle approvals. [ACP tool permissions](https://agentclientprotocol.com/protocol/v1/tool-calls)
 
 ## Human confirmation in CodeBuddy
 

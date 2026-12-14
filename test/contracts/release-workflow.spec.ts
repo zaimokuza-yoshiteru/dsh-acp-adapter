@@ -1,18 +1,31 @@
 import { execFileSync } from 'node:child_process'
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { loadWorkflow } from '../support/workflows.ts'
 
 const root = new URL('../..', import.meta.url)
 const pkg = JSON.parse(readFileSync(new URL('package.json', root), 'utf8'))
-const verifyRelease = fileURLToPath(new URL('scripts/verify-release.ts', root))
-const actionUseLine = /^\s*(?:-\s*)?uses:.*$/gm
-const pinnedExternalAction = /^\s*(?:-\s*)?uses:\s*[\w.-]+\/[\w.-]+@[a-f0-9]{40}\s+#\s*v\d+(?:\.\d+){0,2}\s*$/
+type Step = { id?: string; uses?: string; run?: string; if?: string; with?: Record<string, string> }
+type Job = { uses?: string; steps?: Step[]; permissions?: Record<string, string> }
 
-function unpinnedActions(workflow: string): string[] {
-  return (workflow.match(actionUseLine) ?? []).filter((line) => !pinnedExternalAction.test(line))
+function verifyRelease(version: string, refType = 'tag', devDependencies = pkg.devDependencies) {
+  const directory = mkdtempSync(join(tmpdir(), 'dsh-acp-release-'))
+  const output = join(directory, 'output')
+  try {
+    mkdirSync(join(directory, 'scripts'))
+    for (const file of ['verify-release.ts', 'dsh-target.ts'])
+      cpSync(new URL(`scripts/${file}`, root), join(directory, 'scripts', file))
+    writeFileSync(join(directory, 'package.json'), JSON.stringify({ ...pkg, version, devDependencies }))
+    execFileSync(process.execPath, [join(directory, 'scripts/verify-release.ts')], {
+      stdio: 'pipe',
+      env: { ...process.env, GITHUB_OUTPUT: output, GITHUB_REF_TYPE: refType, GITHUB_REF_NAME: `v${version}` },
+    })
+    return readFileSync(output, 'utf8')
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
 }
 
 describe('npm release contract', () => {
@@ -21,151 +34,146 @@ describe('npm release contract', () => {
     ['1.2.3-rc.1', 'next'],
     ['1.2.3', 'latest'],
   ])('routes release %s to %s', (version, distTag) => {
-    const directory = mkdtempSync(join(tmpdir(), 'dsh-acp-release-'))
-    const output = join(directory, 'output')
-    try {
-      mkdirSync(join(directory, 'scripts'))
-      for (const file of ['verify-release.ts', 'dsh-target.ts'])
-        cpSync(new URL(`scripts/${file}`, root), join(directory, 'scripts', file))
-      writeFileSync(join(directory, 'package.json'), JSON.stringify({ ...pkg, version }))
-      execFileSync(process.execPath, [join(directory, 'scripts/verify-release.ts'), `v${version}`], {
-        encoding: 'utf8',
-        stdio: 'pipe',
-        env: {
-          ...process.env,
-          GITHUB_OUTPUT: output,
-          GITHUB_REF_TYPE: 'tag',
-          GITHUB_REF_NAME: `v${version}`,
-        },
-      })
-      expect(readFileSync(output, 'utf8')).toContain(`dist-tag=${distTag}\n`)
-      expect(readFileSync(output, 'utf8')).toContain(`tarball=zaimokuza-dsh-acp-adapter-${version}.tgz`)
-    } finally {
-      rmSync(directory, { recursive: true, force: true })
-    }
+    const output = verifyRelease(version)
+    expect(output).toContain(`dist-tag=${distTag}\n`)
+    expect(output).toContain(`tarball=zaimokuza-dsh-acp-adapter-${version}.tgz`)
   })
 
-  it('still blocks local source dependencies from publishing', () => {
-    const directory = mkdtempSync(join(tmpdir(), 'dsh-acp-source-release-'))
-    try {
-      mkdirSync(join(directory, 'scripts'))
-      for (const file of ['verify-release.ts', 'dsh-target.ts'])
-        cpSync(new URL(`scripts/${file}`, root), join(directory, 'scripts', file))
-      writeFileSync(
-        join(directory, 'package.json'),
-        JSON.stringify({
-          ...pkg,
-          devDependencies: { ...pkg.devDependencies, '@deepseek-ai/dsh-llm': 'link:../source' },
-        }),
-      )
-      expect(() =>
-        execFileSync(process.execPath, [join(directory, 'scripts/verify-release.ts'), `v${pkg.version}`], {
-          stdio: 'pipe',
-          env: { ...process.env, GITHUB_REF_TYPE: 'tag' },
-        }),
-      ).toThrow('has not passed the published-package lane')
-    } finally {
-      rmSync(directory, { recursive: true, force: true })
-    }
+  it('blocks local source dependencies from publishing', () => {
+    expect(() =>
+      verifyRelease(pkg.version, 'tag', { ...pkg.devDependencies, '@deepseek-ai/dsh-llm': 'link:../source' }),
+    ).toThrow('has not passed the published-package lane')
   })
 
   it('rejects a branch ref even when its name resembles the expected tag', () => {
-    expect(() =>
-      execFileSync(process.execPath, [verifyRelease], {
-        stdio: 'pipe',
-        env: { ...process.env, GITHUB_REF_TYPE: 'branch', GITHUB_REF_NAME: `v${pkg.version}` },
-      }),
-    ).toThrow()
+    expect(() => verifyRelease(pkg.version, 'branch')).toThrow('ref type: branch')
   })
 
-  it('uses OIDC and never wires a long-lived npm token into the workflow', () => {
-    const workflow = readFileSync(new URL('.github/workflows/publish.yml', root), 'utf8').replaceAll('\r\n', '\n')
-    expect(workflow).toContain("tags:\n      - 'v*'")
-    expect(workflow).toContain('workflow_dispatch:')
-    // The root checkout supplies the pnpm version from its manifest, as in CI.
+  const workflow = loadWorkflow('publish')
+  const { pack, publish, 'github-release': release, 'registry-notification': notification } = workflow.jobs
+
+  it('publishes a verified tag with OIDC only in the protected npm job', () => {
+    expect(workflow.on.push).toEqual({ tags: ['v*'] })
+    expect(workflow.on).toHaveProperty('workflow_dispatch')
+    expect(workflow.permissions).toEqual({ contents: 'read', actions: 'read' })
+    expect(publish).toMatchObject({
+      needs: 'pack',
+      environment: 'npm-publish',
+      permissions: { 'id-token': 'write', contents: 'read' },
+    })
+    expect(JSON.stringify(workflow)).not.toMatch(/NPM_TOKEN|NODE_AUTH_TOKEN|corepack/)
     expect(pkg.packageManager).toMatch(/^pnpm@\d+\.\d+\.\d+$/)
-    expect(workflow).toMatch(/uses: pnpm\/action-setup@[^\n]+\n      - name:/)
-    expect(workflow).not.toContain('corepack')
-    expect(workflow).toContain('id-token: write')
-    expect(workflow).toContain('environment: npm-publish')
-    expect(workflow).toContain('npm publish "dist/npm/${{ needs.pack.outputs.tarball }}"')
-    expect(workflow).not.toMatch(/NPM_TOKEN|NODE_AUTH_TOKEN/)
-  })
-
-  it('pins every external action to a reviewed commit and documents its release tag', () => {
-    const workflow = readFileSync(new URL('.github/workflows/publish.yml', root), 'utf8').replaceAll('\r\n', '\n')
-    const matchedSteps = workflow.match(actionUseLine) ?? []
-    expect(matchedSteps.length).toBeGreaterThan(0)
-    expect(unpinnedActions(workflow)).toEqual([])
-
-    const floatingCheckout = workflow.replace(
-      'actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0',
-      'actions/checkout@v6 # v6.1.0',
-    )
-    expect(unpinnedActions(floatingCheckout)).toEqual([expect.stringContaining('actions/checkout@v6 # v6.1.0')])
-  })
-
-  it('uses the rehearsed cache, pnpm and artifact pins in each consuming workflow', () => {
-    const pinsIn = (file: string) =>
-      readFileSync(new URL(`.github/workflows/${file}.yml`, root), 'utf8').match(
-        /(?:pnpm\/action-setup|actions\/(?:cache|upload-artifact|download-artifact))@[^\s]+/g,
-      ) ?? []
-    const rehearsed = new Set(pinsIn('ci'))
-    expect(rehearsed.size).toBe(4)
-    for (const file of ['publish', 'devin-e2e', 'registry-sync']) {
-      const pins = pinsIn(file)
-      expect(pins.length).toBeGreaterThan(0)
-      for (const pin of pins) expect(rehearsed.has(pin), `${file}: ${pin}`).toBe(true)
+    const manager = pack.steps.find((s: Step) => s.uses?.startsWith('pnpm/action-setup@'))
+    expect(manager).toBeDefined()
+    expect(manager.with?.version).toBeUndefined()
+    for (const job of Object.values<Job>(workflow.jobs)) {
+      if (job !== publish) expect(job.permissions?.['id-token']).toBeUndefined()
+      if (job !== release) expect(job.permissions?.contents).not.toBe('write')
+      if (job !== notification) expect(job.permissions?.issues).not.toBe('write')
     }
   })
 
-  it('checks release eligibility before installing development dependencies', () => {
-    const workflow = readFileSync(new URL('.github/workflows/publish.yml', root), 'utf8')
-    expect(workflow).not.toContain('if: ${{ false }}')
-    expect(workflow).not.toContain('alpha-release-block')
-    expect(workflow).toContain('pnpm install --frozen-lockfile')
-    expect(workflow.indexOf('node scripts/verify-release.ts')).toBeLessThan(
-      workflow.indexOf('pnpm install --frozen-lockfile'),
-    )
+  it('pins external actions consistently across workflows', () => {
+    const pins = new Map<string, string>()
+    for (const file of readdirSync(new URL('.github/workflows/', root)).filter((name) => /\.ya?ml$/.test(name))) {
+      const jobs = loadWorkflow(file).jobs
+      for (const job of Object.values<Job>(jobs)) {
+        for (const { uses } of [job, ...(job.steps ?? [])]) {
+          if (!uses || uses.startsWith('./')) continue
+          expect(uses, file).toMatch(/^[\w./-]+@[a-f0-9]{40}$/)
+          const action = uses.split('@')[0]!
+          expect(uses, file).toBe(pins.get(action) ?? uses)
+          pins.set(action, uses)
+        }
+      }
+    }
+    expect(pins.has('actions/checkout')).toBe(true)
   })
 
-  it('runs validation through prepack once and gates the same tarball before publishing', () => {
-    const workflow = readFileSync(new URL('.github/workflows/publish.yml', root), 'utf8')
-    expect(pkg.scripts.prepack).toBe('pnpm run ci:published')
-    expect(workflow).toContain('npm pack --pack-destination dist/npm')
-    expect(workflow).not.toMatch(/--ignore-scripts|pnpm (?:typecheck|test|build)/)
-    expect(workflow).toContain('node scripts/install-gate.ts --tgz "dist/npm/${{ steps.release.outputs.tarball }}"')
-    expect(workflow.indexOf('npm pack --pack-destination')).toBeLessThan(
-      workflow.indexOf('node scripts/install-gate.ts'),
+  it('validates the tag, freezes the Registry and tests the exact packed artifact before upload', () => {
+    const steps: Step[] = pack.steps
+    const commands = steps.map((step) =>
+      (step.run ?? '')
+        .split('\n')
+        .filter((line) => !line.trimStart().startsWith('#'))
+        .join('\n'),
     )
-    expect(workflow).toContain('needs: pack')
-  })
-
-  it('derives the CI host checkout from the manifest instead of a second version declaration', () => {
-    const workflow = readFileSync(new URL('.github/workflows/ci.yml', root), 'utf8')
-    expect(workflow).toContain('ref: ${{ steps.dsh-target.outputs.tag }}')
-    expect(workflow).toContain('import { DSH_SOURCE_TAG } from "./scripts/dsh-target.ts"')
-    expect(workflow).not.toMatch(/ref: dsh-v/)
-  })
-
-  it('freezes optional Registry inputs before packing and keeps issue reporting outside the publish dependency', () => {
-    const workflow = readFileSync(new URL('.github/workflows/publish.yml', root), 'utf8')
-    expect(workflow).toContain('node scripts/sync-release-registry.ts --reuse')
-    expect(workflow.indexOf('node scripts/sync-release-registry.ts')).toBeLessThan(
-      workflow.indexOf('npm pack --pack-destination'),
-    )
-    expect(workflow).toContain("item.name === 'release-registry-snapshot'")
-    expect(workflow).toContain("if: steps.registry-checkpoint.outputs.result == 'true'")
-    expect(workflow).toContain(
+    const order = [
+      'node scripts/verify-release.ts',
       "node scripts/sync-release-registry.ts --reuse ${{ steps.registry-checkpoint.outputs.result == 'true' && '--require-frozen' || '' }}",
+      'pnpm install --frozen-lockfile',
+      'npm pack --pack-destination dist/npm',
+      'node scripts/install-gate.ts --tgz "dist/npm/${{ steps.release.outputs.tarball }}"',
+    ]
+    let previous = -1
+    for (const command of order) {
+      const index = commands.findIndex((run) => run.includes(command))
+      expect(index, command).toBeGreaterThan(previous)
+      expect(steps[index]?.if).toBeUndefined()
+      expect(steps[index]).not.toHaveProperty('continue-on-error')
+      previous = index
+    }
+    expect(pack.if).toBeUndefined()
+    expect(pack['continue-on-error']).toBeUndefined()
+    expect(pkg.scripts.prepack).toBe('pnpm run ci:published')
+    expect(commands.filter((run) => run.includes('npm pack '))).toHaveLength(1)
+    expect(commands.join('\n')).not.toMatch(/--ignore-scripts|pnpm (?:typecheck|test|build)/)
+    const upload = steps.findIndex(
+      (step) => step.uses?.startsWith('actions/upload-artifact@') && step.with?.name === 'npm-release-tarball',
     )
-    const notification = workflow.split('  registry-notification:')[1]!.split('  publish:')[0]!
-    expect(notification).toContain("if: always() && needs.pack.outputs.registry-status == 'fallback'")
-    expect(notification).toContain('continue-on-error: true')
-    expect(notification).toContain('issues: write')
-    const publish = workflow.split('  publish:')[1]!
-    expect(publish).toContain('needs: pack')
-    expect(publish).not.toContain('registry-notification')
-    expect(publish).not.toContain('issues: write')
+    expect(upload).toBeGreaterThan(previous)
+    expect(steps[upload]?.with?.path).toBe('dist/npm/${{ steps.release.outputs.tarball }}')
+    for (const job of [publish, release])
+      expect(job.steps).toContainEqual(
+        expect.objectContaining({
+          uses: expect.stringMatching(/^actions\/download-artifact@/),
+          with: { name: 'npm-release-tarball', path: 'dist/npm' },
+        }),
+      )
+    expect(
+      publish.steps.some((step: Step) =>
+        step.run?.includes(
+          'npm publish "dist/npm/${{ needs.pack.outputs.tarball }}" --access public --tag "${{ needs.pack.outputs.dist-tag }}"',
+        ),
+      ),
+    ).toBe(true)
+  })
+
+  it('restores the frozen snapshot and keeps fallback reporting independent of publication', () => {
+    expect(pack.steps.find((s: Step) => s.id === 'registry-checkpoint').with.script).toContain(
+      "item.name === 'release-registry-snapshot'",
+    )
+    expect(pack.steps.find((s: Step) => s.uses?.startsWith('actions/download-artifact@'))).toMatchObject({
+      if: "steps.registry-checkpoint.outputs.result == 'true'",
+      with: { name: 'release-registry-snapshot', path: '.local/registry-release' },
+    })
+    expect(notification).toMatchObject({
+      needs: 'pack',
+      if: "always() && needs.pack.outputs.registry-status == 'fallback'",
+      'continue-on-error': true,
+      permissions: { issues: 'write' },
+    })
+  })
+
+  it('gates GitHub writes on successful npm publication', () => {
+    expect(release.if).toBeUndefined()
+    expect(publish.if).toBeUndefined()
+    expect(release.needs).toEqual(['pack', 'publish'])
+    expect(release.permissions).toEqual({ contents: 'write' })
+    const commands = release.steps.map((s: Step) => s.run)
+    expect(commands).toContain(
+      'node scripts/github-release.ts --tarball "dist/npm/${{ needs.pack.outputs.tarball }}" --write',
+    )
+    expect(commands.join('\n')).not.toMatch(/npm publish|--backfill/)
+  })
+
+  it('derives the exact UI host checkout from the manifest', () => {
+    const steps: Step[] = loadWorkflow('ci').jobs['native-ui-shards'].steps
+    expect(steps.find((s) => s.id === 'dsh-target')?.run).toContain(
+      'import { DSH_SOURCE_TAG } from "./scripts/dsh-target.ts"',
+    )
+    expect(steps.find((s) => s.with?.repository === 'deepseek-ai/deepseek-harness')?.with?.ref).toBe(
+      '${{ steps.dsh-target.outputs.tag }}',
+    )
   })
 })

@@ -9,6 +9,7 @@ import { codexModelProbeOptions } from './codex.ts'
 import { devinModelProbeOptions, devinToolDiscoveryInstructions } from './devin.ts'
 import { isOpenCodePeer } from './opencode.ts'
 
+export { isClaudeQuestion } from './claude.ts'
 export { isOpenCodeQuestion } from './opencode.ts'
 
 export function executableOverrideEnvFor(runtime: AcpAgentId | undefined): string | undefined {

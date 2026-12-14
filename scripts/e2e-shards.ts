@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { globSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -6,20 +7,23 @@ export const E2E_SHARD_COUNT = 3
 export const NATIVE_PARITY_FILE = 'test/e2e/native-parity.e2e.ts'
 export const NATIVE_PARITY_PROFILES = ['claude', 'codex', 'devin'] as const
 
-// Approximate seconds from the full CI run. Unknown files are included with a
-// default weight; this balances runners without maintaining a coverage allowlist.
+// Rounded CI timings for the slowest fixtures. These affect placement only.
+const parityWeights = { devin: 205, codex: 150, claude: 140 }
 const fileWeights: Record<string, number> = {
-  'agent-controls': 102,
-  'agent-teams': 82,
-  'stream-segments': 62,
-  'team-approvals': 56,
-  'terminal-jobs': 48,
-  settlement: 45,
-  'schedule-tools': 40,
-  'long-conversation': 27,
-  'teams-boundaries': 26,
-  'permission-isolation': 25,
-  'catalog-recovery': 25,
+  'agent-controls': 105,
+  'parent-permission-options': 95,
+  'acp-model-switch': 90,
+  'session-handoff': 85,
+  'agent-teams': 85,
+  'native-work-details': 55,
+  'stream-segments': 55,
+  'creator-flow': 55,
+  'acp-preset': 50,
+  settlement: 50,
+  'terminal-jobs': 50,
+  'product-controls': 45,
+  'team-approvals': 45,
+  'team-management': 45,
 }
 
 export interface E2eShard {
@@ -46,7 +50,7 @@ export function createE2eShards(files: readonly string[]): E2eShard[] {
     throw new Error('E2E inventory must contain unique files and the native parity fixture')
   const units = files.flatMap<{ file: string; profile: string | undefined; weight: number }>((file) =>
     file === NATIVE_PARITY_FILE
-      ? NATIVE_PARITY_PROFILES.map((profile) => ({ file, profile, weight: profile === 'devin' ? 150 : 90 }))
+      ? NATIVE_PARITY_PROFILES.map((profile) => ({ file, profile, weight: parityWeights[profile] }))
       : [{ file, profile: undefined, weight: fileWeights[file.slice('test/e2e/'.length, -'.e2e.ts'.length)] ?? 15 }],
   )
   units.sort(
@@ -84,7 +88,39 @@ export function e2eInventory(root: string): string[] {
   return [...globSync('test/e2e/**/*.e2e.ts', { cwd: root })].map((file) => file.replaceAll('\\', '/')).sort()
 }
 
+// Only edits to existing guidance qualify. Renames, mode changes and
+// changes to the in-app detail can affect packaging or rendering.
+const guidance = [
+  /^(?:README(?:\.en)?|AGENTS)\.md$/,
+  /^\.agents\/skills\/[\w-]+\/SKILL\.md$/,
+  /^docs\/(?:agent-compatibility|native-reuse|permission-policy|policy-plugins)(?:\.en)?\.md$/,
+  /^docs\/(?:releasing|storage-maintenance)\.md$/,
+  /^test\/e2e\/(?:README|windows-desktop)\.md$/,
+]
+
+export function ciUiShards(base: string | undefined, git: (...args: string[]) => string): (string | number)[] {
+  const full = Array.from({ length: E2E_SHARD_COUNT }, (_, index) => index + 1)
+  if (!base || !/^[0-9a-f]{40}$/.test(base)) return full
+  try {
+    if (git('rev-parse', 'HEAD^1').trim() !== base) return full
+    const diff = git('diff', '--raw', '-z', '--no-renames', '--no-ext-diff', base, 'HEAD', '--').split('\0')
+    if (diff.pop() !== '' || !diff.length || diff.length % 2) return full
+    for (let i = 0; i < diff.length; i += 2) {
+      if (!/^:100644 100644 [a-f0-9]+ [a-f0-9]+ M$/.test(diff[i]!)) return full
+      if (!guidance.some((rule) => rule.test(diff[i + 1]!))) return full
+    }
+    return ['docs']
+  } catch {
+    console.warn('Unable to verify the comparison. Running the full UI suite.')
+    return full
+  }
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const root = fileURLToPath(new URL('..', import.meta.url))
-  console.log(JSON.stringify(createE2eShards(e2eInventory(root)), null, 2))
+  if (process.argv[2] === '--ci-plan') {
+    const git = (...args: string[]) =>
+      execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+    console.log(JSON.stringify(ciUiShards(process.env.BASE_SHA, git)))
+  } else console.log(JSON.stringify(createE2eShards(e2eInventory(root)), null, 2))
 }

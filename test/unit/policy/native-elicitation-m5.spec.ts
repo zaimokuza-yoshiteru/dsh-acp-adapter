@@ -510,7 +510,7 @@ describe('native ACP form elicitation bridge (M5c)', () => {
       expect(isOpenCodeQuestion('OpenCode', request, tool)).toBe(true)
       const handler = createAcpNativeElicitationHandler({
         getAgent: () => ({}),
-        openCodeQuestion: true,
+        pairedQuestion: 'opencode',
         userQuestions: {
           ask: async ({ questions }) => {
             expect(questions.map((q) => q.id)).toEqual(['q0'])

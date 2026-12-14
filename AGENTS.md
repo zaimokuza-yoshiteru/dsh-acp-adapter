@@ -1,8 +1,9 @@
-# Working on the ACP adapter
+# ACP adapter
 
-DSH owns input admission, host tools and presentation. Each ACP Agent owns its model loop and tools. Follow [native reuse](docs/native-reuse.md) and the exact published DSH packages pinned in package.json. Use a matching DSH_UPSTREAM_CHECKOUT for source and browser checks. Prefer native entry points when they preserve permissions, continuity and persistence without extra setup.
+- For DSH 0.3.0 Alpha and RC, develop and target PRs on `0.3.0-alpha`. Promote verified deployments to `main` per [releasing](docs/releasing.md).
+- Use Node from `.nvmrc`, pnpm and the exact DSH target from `package.json`. DSH owns input, Host tools and presentation. Agents own their model loop and tools. See [native reuse](docs/native-reuse.md) for the boundary.
+- Share `lib/` carefully. Type generation writes to it. Build, prepack and stale-build checks can replace it. Finish these before starting Host consumers and keep the build stable until they close.
+- Use isolated profiles and synthetic inputs by default. Keep credentials and history out of logs. Keep local evidence under ignored `.local/`.
+- Update the existing owner of a fact. Keep release history in `CHANGELOG.md`, current behavior in the matching Chinese and English guides, and one-off observations in the task report.
 
-- Use Node from .nvmrc and pnpm from package.json. Run focused checks for changed behavior. See [validation](.agents/skills/adapter-validation/SKILL.md) for commands and evidence, [review](.agents/skills/adapter-review/SKILL.md) for integration risks and [release](.agents/skills/adapter-release/SKILL.md) for publication.
-- Coordinate writers and readers of shared lib/, generated types and running Host profiles across tasks. Build before Host checks. Never rebuild or run prepack or check:stale-build while a consumer is active. Independent read-only checks can run in parallel.
-- Keep scratch profiles, logs and artifacts under ignored .local/. Protect credentials and history. Use isolated fixtures by default. Real Agent calls must stay within the authorized account, model and usage scope.
-- State what changed, how it was verified and any untested cases. Distinguish controlled fixtures, real Agent observations and historical results.
+Use [review](.agents/skills/adapter-review/SKILL.md) for integration risks, [validation](.agents/skills/adapter-validation/SKILL.md) to choose checks and [release](.agents/skills/adapter-release/SKILL.md) for publication.

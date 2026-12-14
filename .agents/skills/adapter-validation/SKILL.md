@@ -1,18 +1,16 @@
 ---
 name: adapter-validation
-description: Select checks for ACP adapter changes and diagnose failures in the Host, browser or Agent.
+description: Choose checks for ACP adapter changes or diagnose a failing adapter test.
 ---
 
-# Validate changes
+# Validate the changed behavior
 
-Check the working diff including untracked inputs, [shared resources](../../../AGENTS.md), package scripts and the [E2E guide](../../../test/e2e/README.md). Match evidence to affected paths.
+Start with the smallest check that would catch the regression. Extend it for a different consumer or failure mode.
 
-- Module behavior → pnpm exec vitest run with the owning spec and relevant adjacent contracts. Check selected counts.
-- Public types, imports or config → pnpm typecheck and relevant compatibility checks. For exports, workers or installation, run pnpm build and the built-artifact or install smoke.
-- Native UI or Host → build the plugin, then pnpm test:e2e test/e2e/<scenario>.e2e.ts with the matching DSH scaffold. Its build:artifacts produces a runnable scaffold. build:check consumes existing artifacts. Verify the published dependency separately.
-- Optional capabilities → check affected off, on, revoked and remounted states. Observe admission, visibility and cleanup separately.
-- Live provider → select profiles explicitly and inspect defaults and costs. Unfiltered suites can include credentialed Devin. Separate no-credential discovery and live model calls.
+- Logic or contracts — `pnpm exec vitest run <spec>`. Verify the selected count and a meaningful negative case.
+- Types, configuration or tooling — `pnpm typecheck`.
+- Exports, workers or package contents — `pnpm build`, then exercise the affected built entry or installation.
+- Host or UI — choose a matching scaffold and scenario from the [E2E guide](../../../test/e2e/README.md). Inspect affected layouts, themes and focus. For races, pause work at the boundary and observe settlement after the transition.
+- Published-package compatibility — `pnpm ci:published` already builds, checks types and runs the serial suite.
 
-Reuse evidence when relevant source, generated inputs, lockfile, toolchain, Host, fixtures and provider environment still match. Rerun invalidated checks. For releases include the frozen Registry snapshot and exact artifact.
-
-Diagnose async failures by observing readiness, completion and resource ownership. Prefer isolated roots, atomic ports, explicit barriers and awaited cleanup. Trace request IDs and side effects before attributing replay. Distinguish task budgets from product limits. Report commands, inputs, failures, retries, skipped and pending checks with their scope.
+Use explicit profiles for live tests within the authorized account and usage scope. Reuse evidence while relevant inputs and environments match. Summarize results and gaps once, distinguishing fixtures, real processes and model calls.

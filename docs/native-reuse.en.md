@@ -2,7 +2,7 @@
 
 [简体中文](native-reuse.md)
 
-This branch targets DSH `0.3.0-rc.1`. Use the published packages pinned in `package.json` for compatibility and the upstream source scaffold for native UI and integration tests. DSH admits input, manages conversations, executes host tools and presents results. Each external Agent owns its model, private context and tools. The adapter associates each input, permission and result with its executor.
+Use the exact DSH version in `package.json` under `engines.dsh`. The published packages define compatibility. Native UI and integration tests use the matching upstream source. DSH admits input, manages conversations, executes host tools and presents results. Each external Agent owns its model, private context and tools. The adapter associates each input, permission and result with its executor.
 
 ## Sessions and input
 
@@ -55,11 +55,9 @@ A tool diff covers a single call. With Coding Tools enabled, the turn shows the 
 
 Each program call can show up to 64 subcalls recorded by DSH. Large entries can shorten the list. ACP `usage_update` reports context occupancy. Counts with unknown cumulative, per-turn or cache semantics cannot supply exact DSH billing.
 
-Only users authorized to read account usage and manage Host settings can request account data. Connection checks do not query balances. Missing values stay unknown. Times use the viewer’s local time zone.
+The Host running the Agent handles usage requests. Connection checks never query balances. The composer and plugin details share one view, with concurrent automatic lookups combined per profile. Times use the viewer’s time zone. See [access, refresh and expiry rules](../README.en.md#check-your-account-and-usage).
 
-The composer and plugin details share the same quota view. With a supported file-backed sign-in, a visible Devin or Codex composer requests usage on first display and every five minutes or at an earlier reset. Returning to the foreground checks whether a refresh is due. Concurrent automatic requests for the same profile share one lookup. Clicking requests an immediate update. Plugin details and other Agents still require an explicit action.
-
-Preview checks use Host memory and local file metadata without launching a CLI. The client revalidates a visible, reusable result every 30 seconds. Reuse requires a verified file-backed login for Devin or Codex. Entries are scoped by Agent, registration generation, launch configuration and file revision. They expire after ten minutes or at the first reset, whichever comes first. Opening the view checks the preview before refreshing. Changes to access or login invalidate reuse. Only a temporary Devin transport failure with a matching user, team and plan can retain a previous value labeled as stale. Other failures show only fields verified during the current query.
+Previews use Host memory and sign-in file metadata without launching a CLI. Only Devin and Codex support reuse. Scope entries by Agent, registration generation, launch configuration and sign-in file revision. Validate before display, recheck visible reusable results every 30 seconds and invalidate on login or access changes. Only a temporary Devin transport failure with the same verified user, team and plan can retain a stale result with a warning. Other failures show only currently verified fields.
 
 - Devin first checks the local sign-in with `auth status`. For quota checks, the Host reads the standard `devin/credentials.toml` and requests `GetUserStatus` only from `https://server.codeium.com` using DSH proxy settings. Redirects are blocked. The user, team and plan must match. This CLI service can change. For custom login directories, inline keys, other servers or failed queries, use the [Devin usage page](https://app.devin.ai/settings/usage). [Limits vary by plan](https://docs.devin.ai/admin/billing/self-serve). On-demand balances are signed USD amounts. Login file contents and identity fields stay out of the plugin database and client response.
 - Codex prefers the current ChatGPT quota response for the plan and falls back to the current account response on failure. Antigravity shows only valid CLI limits.
