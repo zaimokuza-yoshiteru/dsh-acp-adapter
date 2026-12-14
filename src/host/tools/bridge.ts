@@ -14,7 +14,7 @@ import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline'
 import type { ApprovalReviewIntents } from '../subagent/approval-intent.ts'
 import type { ReadStepToolAdmission } from './step-tool-admissions.ts'
 import { currentTool } from './current-tool.ts'
-import { hasDynamicToolHost, type ReadNativeFileTools } from './native-file-routing.ts'
+import { dshPatchSyntaxError, hasDynamicToolHost, type ReadNativeFileTools } from './native-file-routing.ts'
 import { nativeFileToolNames } from '../../contract/delegation.ts'
 import { ToolDirectoryOwner } from './tool-directory-owner.ts'
 import type { ToolSchema } from '@deepseek-ai/dsh-llm'
@@ -25,8 +25,12 @@ import { AcpHostSettlementError } from '../../runtime/session/mcp-lease.ts'
 import type { AcpMcpLease } from '../../runtime/session/mcp-lease.ts'
 import { bridgeToolIdentity } from './bridge-tool-identity.ts'
 import { withDshTeamPermissionPresentation } from '../../domain/policy/permissions.ts'
-import { isAntigravityInteractionCall, antigravityPresentationTool } from '../../agents/antigravity.ts'
-import { codeBuddyDeferredInput } from '../../agents/codebuddy.ts'
+import {
+  isAntigravityInteractionCall,
+  antigravityPresentationTool,
+  antigravityToolIdentity,
+} from '../../agents/antigravity.ts'
+import { codeBuddyConflictsWithTool, codeBuddyDeferredInput } from '../../agents/codebuddy.ts'
 import { codexConflictsWithTool } from '../../agents/codex.ts'
 import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
 import { toolFilesRecord } from '../../contract/tool-files.ts'
@@ -1505,6 +1509,22 @@ export async function createDshToolBridge(
         : undefined
     },
     inspectPermission,
+    invalidPatchFeedback(call) {
+      // A matching qualified name must not override contradictory MCP metadata.
+      if (codeBuddyConflictsWithTool(call, serverName, 'apply_patch')) return
+      if (
+        call._meta &&
+        Object.hasOwn(call._meta, 'mcp') &&
+        antigravityToolIdentity(call, serverName).tool !== 'apply_patch'
+      )
+        return
+      const error = dshPatchSyntaxError(ctx, agent, definitions.get('apply_patch'), call.rawInput)
+      if (!error) return
+      return {
+        text: 'DSH rejected the previous apply_patch request. ' + error,
+        isCurrentOwner: () => ctx.get('agents', false)?.get(agent.id) === agent,
+      }
+    },
     permissionSignal(request) {
       return directory.permissionSignal(request)
     },

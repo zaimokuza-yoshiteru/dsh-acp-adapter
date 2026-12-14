@@ -7,6 +7,7 @@ export interface AcpPermissionCheck {
     | 'inactive-prompt'
     | 'identity-unmatched'
     | 'invalid-tool-name'
+    | 'invalid-patch'
   readonly toolName?: string
   readonly identitySource?:
     | 'codex-input'

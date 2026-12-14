@@ -3,6 +3,7 @@ import { isOpenCodeChildPermission, isOpenCodePeer } from '../../agents/opencode
 import { devinPermissionIdentity, isDevinMcpRequest } from '../../agents/devin.ts'
 import {
   discardPermissionResponse,
+  rejectPermissionOnce,
   permissionResponseCurrent,
   type AcpPermissionFeedback,
 } from '../../domain/policy/permissions.ts'
@@ -77,6 +78,7 @@ export async function resolvePromptPermission(
 ): Promise<acp.RequestPermissionResponse> {
   const { snapshots, review, handler, signal } = scope
   const cancelled = (): acp.RequestPermissionResponse => ({ outcome: { outcome: 'cancelled' } })
+  const hasDirectInput = params.toolCall.rawInput !== undefined
   const request = {
     ...params,
     toolCall: permissionToolCall(snapshots, params.toolCall),
@@ -117,10 +119,25 @@ export async function resolvePromptPermission(
       if (onAbort !== undefined) inspectionSignal.removeEventListener('abort', onAbort)
     }
   }
+  // A prior streaming snapshot or a normalized presentation can be incomplete.
+  // Only the current permission request can establish a syntax failure.
+  const patchDenial =
+    inspected?.reason === 'approval-required' &&
+    inspected.verifiedToolName === 'apply_patch' &&
+    targetSignal !== undefined &&
+    !targetSignal.aborted &&
+    request.toolCall.status !== 'failed' &&
+    request.toolCall.status !== 'completed' &&
+    hasDirectInput
+      ? lease?.invalidPatchFeedback?.(request.toolCall)
+      : undefined
   if (scope.onPermissionCheck !== undefined) {
     // Audit stores only the bounded decision facts, never capability names or addresses.
     try {
-      await scope.onPermissionCheck(inspected ?? { reason: 'bridge-unavailable' }, request)
+      await scope.onPermissionCheck(
+        patchDenial ? { ...inspected, reason: 'invalid-patch' } : (inspected ?? { reason: 'bridge-unavailable' }),
+        request,
+      )
     } catch {
       return cancelled()
     }
@@ -141,6 +158,11 @@ export async function resolvePromptPermission(
     return cancelled()
   // Reuse the checked identity and revocation decision recorded in the audit.
   if (inspected?.reason === 'invalid-tool-name') return inspected.response ?? cancelled()
+  if (patchDenial) {
+    if (!patchDenial.isCurrentOwner()) return cancelled()
+    scope.rememberFeedback(patchDenial)
+    return rejectPermissionOnce(request)
+  }
   // Resolve bridge decisions against the original wire identity first; normalize
   // only the request shown by the native approval surface.
   // Native Agent permissions outlive an unrelated MCP bridge. A permission

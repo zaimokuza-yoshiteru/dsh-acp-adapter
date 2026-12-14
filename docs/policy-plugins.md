@@ -52,6 +52,20 @@ export async function apply(ctx: Context): Promise<void> {
 
 真实策略应使用现有机器规则服务，传递 `request.signal`，并在取消时清理自己的资源。它不能打开审批 UI、调用 `approval.request()` 或将工具操作重新执行一次。ACP 参数是外部 Agent 提供的事实，不是可信的企业策略或工具归属证明。
 
+## DSH 补丁预检
+
+收到 `session/request_permission` 时，适配器先确认当前 MCP 连接中的 `apply_patch` 是否来自 DSH 官方文件工具。只有请求本身的 `rawInput` 仅含一个非空字符串 `input`，且能加载该工具实际使用的解析器时，才检查语法。检查上限为 262,144 个 UTF-16 代码单元。预检不读写目标文件，也不判断补丁能否应用到当前文件。
+
+- 语法明确无效时，适配器在进入策略链之前选择唯一的 `reject_once`。没有唯一选项时取消该请求。两种情况都不会弹卡，也不会授予权限。
+- 语法有效、输入为空或有歧义、超过上限、工具身份或解析器无法核实，以及 Agent 自带的同名工具，均沿用原有审批流程。显示标题和策略文案不能证明工具归属。
+- 当前审批回执只包含选项 ID 或取消结果。简短的语法提示随同一 Agent、同一 ACP 会话的下一次独立 `session/prompt` 发送。中断或更换会话可能丢弃提示。
+
+### 验证与反馈
+
+在隔离工作区内，让测试 Agent 对实际公布的 DSH 工具发出两次请求。先用 `{"input":"*** Begin Patch\n"}`，再用 `{"input":"*** Begin Patch\n*** Add File: hello.txt\n+Hello\n*** End Patch"}`。在需要人工审批的配置下，只有第二次应该弹卡。选择拒绝即可完成验证。
+
+在会话顶部选择 **更多操作 → 排障与反馈 → 操作记录**。使用 **导出安全摘要 → 下载 JSON**，在 `audit.rows` 中找到对应时间的 `permission.bridge`。预检拒绝的状态为 `invalid-patch`，正常进入审批的状态为 `approval-required`。反馈时提供附近几条记录的 `summaryCode` 和 `status`、DSH 与插件版本、Agent 名称与版本、策略插件名称与版本，以及工具来源和参数字段名即可。请勿公开原始会话、完整补丁、路径或凭据。
+
 ## 请求与返回契约
 
 | 字段        | 含义                                                                                                                                                       |
