@@ -246,7 +246,7 @@ it('renders the native delegation pane without duplicate member cards at narrow 
     await page.locator('[data-model-menu-pane="acp-delegation"]').click()
     await panel.getByRole('button', { name: /插件 → 子智能体/ }).click()
     const plugins = page.locator('[data-plugin-panel]')
-    await plugins.getByRole('button', { name: '查看 子智能体', exact: true }).click()
+    await plugins.locator('[data-plugin-item-detail="subagent"]').waitFor()
     await plugins.getByRole('button', { name: /^子智能体默认模型/ }).waitFor()
     await plugins.getByRole('switch', { name: '允许 Agent 为子智能体选择模型' }).waitFor()
     expect(savedModels()).toEqual(defaults)

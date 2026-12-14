@@ -4,6 +4,18 @@
 
 This log also covers release candidates. Check [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) for published installation commands, dates and package checksums.
 
+## 0.3.0-rc.2.1
+
+### 中文
+
+- 适用于 DSH `0.3.0-rc.2`。在主会话的子智能体菜单中点击模型设置，可直接打开 DSH 的「子智能体」页。打开页面不会改变默认模型。
+- 当 ACP 审批请求明确指向当前会话的 DSH `apply_patch` 工具，并携带可校验的补丁时，适配器会先用宿主解析器检查语法。格式有误时拒绝本次请求，在排查记录中说明原因，并在同一会话下一次发送时提示 Agent。Agent 自带的工具和无法确认来源的请求仍沿用原有流程。[#136](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues/136)
+
+### English
+
+- Requires DSH `0.3.0-rc.2`. The model settings link in the lead session’s Subagents menu now opens DSH’s Subagent page directly and leaves the default model unchanged.
+- When an ACP approval request identifies the current session’s DSH `apply_patch` tool and includes a checkable patch, the adapter checks its syntax with the host parser before approval. It declines malformed patches, records a diagnostic and gives the Agent feedback on the next prompt in the same session. Agent-owned tools and requests of uncertain origin keep their existing behavior. [#136](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues/136)
+
 ## 0.3.0-rc.1.5
 
 ### 中文

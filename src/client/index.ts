@@ -630,7 +630,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
                             entry.module === '@deepseek-ai/dsh-client-ui-settings-subagent' &&
                             entry.options.id === 'subagent',
                         )
-                        ? () => ctx.get('pluginNavigation', false)?.openList()
+                        ? () => ctx.get('pluginNavigation', false)?.openItem('subagent')
                         : undefined,
                     async interruptMember(member: SessionId) {
                       const result = await teamCtx.remote.subagents.interruptByUser(member)
