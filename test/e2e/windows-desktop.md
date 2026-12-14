@@ -1,20 +1,45 @@
 # Windows 桌面验收 · Windows desktop checks
 
-GitHub 的 `windows-2022` 任务在临时普通用户下启动发布版 DSH，加载本次打包的 ACP 插件，用 Edge 测试文件面板，并直接调用 DSH 的 Windows Computer Use 驱动。无需模型账号。Windows Server 的桌面状态随作业记录。
+[常规 Windows CI](../../scripts/windows-user-ci.ps1) 使用临时普通用户、发布版 DSH Web、已打包插件和 Edge。下方命令在当前 Windows 账号下复现桌面与模拟额度检查。需要 Edge 和 PATH 中的 Clang，无需模型登录。
 
-The Windows job runs the published DSH Host with the packed adapter, opens its file panel in Edge and calls the Windows Computer Use provider. No model login is needed. The job records the runner's desktop state.
+[Windows CI](../../scripts/windows-user-ci.ps1) runs the published DSH Web host and packed plugin as a temporary standard user. To repeat the desktop and simulated quota checks under your own Windows account, use Edge and Clang on PATH. No model login is required.
 
-DSH 0.3 的 Windows 驱动通过共享进程提供桌面能力。若临时账号借用另一用户的活动桌面，截图能力查询可能失败。[验收脚本](../../scripts/check-windows-cua.mjs) 在同一账号下单独调用 `GraphicsCaptureSession.IsSupported()`。仅当系统对照与 DSH 均返回 `0x8007000E`，且本次驱动栈指向该调用时，才将截图标为未验证，继续检查窗口、授权与无障碍读取。锁屏另行验证。其他错误会使作业失败。
+```powershell
+pnpm install --frozen-lockfile
+pnpm build
+New-Item -ItemType Directory -Force .local | Out-Null
+$tarball = (npm pack --ignore-scripts --json --pack-destination .local | ConvertFrom-Json).filename
+$candidate = Join-Path .local $tarball
+$env:DSH_E2E_BROWSER_CHANNEL = 'msedge'
+node scripts/check-agy-account.mjs --tgz $candidate
+```
 
-The Windows driver in DSH 0.3 uses a shared process. When the test account shares another user’s active desktop, the [check](../../scripts/check-windows-cua.mjs) compares a failed capability query with an independent call to `GraphicsCaptureSession.IsSupported()` under the same account. Only matching `0x8007000E` errors and a matching helper stack leave capture unverified. Window discovery, consent and accessibility checks still run. A locked desktop has its own check. Other errors fail the job.
+## 如何判读 · Reading the result
 
-| 检查 / Check | 可验证的结果 / Observable result                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Office       | 从会话右栏「文件 / Files」依次打开三个 [Office 样例](fixtures/office)。DOCX 和 PPTX 的第一页可见，且文本层包含 `Office render content 123`。XLSX 应显示名为 `Render` 的工作表和表格画布。只读预览前后文件字节相同。 / Open all three files in the session sidebar. Verify the first rendered page and its text for DOCX/PPTX and the sheet name and grid for XLSX. File bytes must match after preview.                                                                                           |
-| Computer Use | `getCapabilities` 检查实际 helper。`sessionLocked` 为 true 或 null 时，`listApps` 应返回原生锁屏错误。桌面已解锁时，只授权临时双色测试窗口，验证窗口枚举与无障碍状态。有截图能力时，检查图像尺寸和左右色块。 / Check native capabilities. A locked or unknown input desktop must refuse discovery. On an unlocked desktop, grant session-only access to the fixture and verify its window and accessibility state. Where screen recording is available, verify both colors in the returned image. |
+- [Office](../../scripts/check-office-preview.mjs)　从「文件」打开三个[样例](fixtures/office)。DOCX 和 PPTX 显示第一页且文本层包含 `Office render content 123`，XLSX 显示 `Render` 工作表和表格。预览前后文件字节应一致。
 
-如需对照 Windows 桌面客户端，在同一工作区的原生 DSH 会话和 ACP 会话各打开同一份文件。在已解锁的 Windows 上启用 DSH 的 Computer Use，在记事本临时窗口写入 `DSH CUA sample`。让主会话通过 Computer Use 选择该窗口，仅允许本会话，读取无障碍树并截取窗口。核对文字和截图。原生和 ACP 都失败时，先查看宿主的驱动加载、桌面锁定状态或文件预览错误。原生成功而 ACP 无法打开相同文件或无法发现工具时，保留文件路径、工具名称和 ACP 会话错误以定位插件转发。
+  Open the three samples in Files. Check page one and the text layer for DOCX and PPTX, the sheet name and grid for XLSX, and unchanged bytes for all three.
 
-To compare the desktop client, open the same document in a native DSH session and an ACP session in the same workspace. On an unlocked desktop, enable Computer Use, type `DSH CUA sample` in a disposable Notepad window and ask the main session to select it, read its accessibility tree and capture it. Choose session-only consent and check the text and image. For failures on both routes, inspect Host driver, lock state and preview errors. If only ACP fails, record the file path, tool name and ACP error.
+- [Computer Use](../../scripts/check-windows-cua.mjs)　桌面已锁或状态未知时，验证原生驱动拒绝枚举。桌面解锁时，仅为临时测试窗口提供本会话授权，验证窗口发现与无障碍状态。有截图能力时还要核对图像尺寸和两侧色块。
 
-The three Office fixtures come from [DeepSeek Agent Harness, dsh-v0.2.3-alpha.4](https://github.com/deepseek-ai/deepseek-harness/tree/dsh-v0.2.3-alpha.4/scripts/fixtures/office-render), copyright 2026 DeepSeek. See [the fixture license](fixtures/office/LICENSE).
+  Locked or unknown desktops must refuse discovery. On an unlocked desktop, grant session-only access to the fixture, then verify window discovery and accessibility. When capture is available, verify both colors and image dimensions.
+
+- **截图未验证 · Capture unverified**　锁屏、无录屏能力或临时账号共享其他用户桌面时可能出现。若能力查询报错，只有共享桌面且同账号的 WinRT 对照和驱动都报告 `0x8007000E`、调用栈也匹配时，才继续其余检查。
+
+  A passing job can leave capture unverified. A failed capability query is tolerated only on a shared desktop with matching WinRT and driver errors and a matching capture stack. Keep helper logs private.
+
+## 单独验证 · Separate checks
+
+常规 CI 另测[目录启动](../../scripts/check-windows-agent-catalog.mjs)与[官方 Antigravity 未登录状态](../../scripts/check-windows-agy.ps1)。若获准读取现有 Google 账号，可单独运行以下命令，比较 CLI 和插件返回的额度窗口、剩余量、重置时间和套餐。此模式跳过 Office 和桌面驱动检查。
+
+CI also checks catalog launchers and the signed-out Antigravity CLI. With permission to use an existing Google login, compare the plugin against `agy usage --json` using the command below. This mode skips Office and driver checks.
+
+```powershell
+node scripts/check-agy-account.mjs --tgz $candidate --live (Get-Command agy.exe).Source
+```
+
+验收桌面客户端时，在同一工作区的原生和 ACP 会话打开相同样例，再分别读取并截取仅含测试文字的临时记事本窗口。两条路径均失败时先查宿主和锁屏状态。仅 ACP 失败时核对工具转发与会话错误。
+
+To verify the packaged app, compare native and ACP sessions in one workspace using the same file and a disposable Notepad window containing only test text. If both fail, check the Host and desktop state. For ACP-only failures, inspect tool forwarding and the session error.
+
+Office fixtures © 2026 DeepSeek · [Source](https://github.com/deepseek-ai/deepseek-harness/tree/dsh-v0.2.3-alpha.4/scripts/fixtures/office-render) · [License](fixtures/office/LICENSE)

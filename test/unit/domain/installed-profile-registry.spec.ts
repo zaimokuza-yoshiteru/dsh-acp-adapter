@@ -1,28 +1,4 @@
 import { withSessionFacts } from '../../support/session-facts.ts'
-// installed-profile-registry.spec.ts — settings schema/纯函数核心 + 注册/替换调用序列。
-//
-// 覆盖：
-//   - 纯函数：acpRouteId / acpAgentIdFromRoute /
-//     acpRegistrationFacts（排序归一）/
-//     acpProbeConfigKey（env 键序无关、name/loginHint 不参与、
-//     runtime 参与——runtime 绑定变化必须重探）
-// - runtime 身份：effectiveRuntimeOf 绑定解析
-//     （runtime 命中 / id 回退 / 普通 profile 无专有 runtime）
-//   - acpSettingsSchema：空 section 默认值、字段默认值补齐、loginHint/runtime 保留、未知键剥离、
-//     各类非法输入拒绝（坏 id/空 name/空 command/坏 args/坏 env/非法 runtime）；
-// 内置 runtime singleton 跨条目拒绝（点名已有 profile；generic profile 多实例不受限）
-//   - installInstalledProfileRegistry（假 ctx.llm 记录调用、内存 settings fake 走真 schema）：
-// 空配置 dormant → 首个 agent 只触发 registerAdapter（不再注册
-//     Models 目录条目——Settings → Models 页零 ACP 行）；
-//     增删 agent → 同一 adapter 实例 replace；改名（displayName 是注册事实）→ replace 同路由集；
-//     仅 loginHint 变 → 不动；删空 → replace([])；键重排 → 不动；非法写入被拒且路由不变；
-//     resolveRoute 命中/未命中；删除 profile → 路由撤下、resolveRoute 归 undefined、
-//     adapter.listModels 对该路由响亮拒绝（目录失效，不静默改用其他 profile）
-// - agent 配置改动审计
-//     （added/changed/removed 摘要、env 只记键名、首帧/卸载期跳过、回调抛错只 warn）
-//
-// 纯内存测试：不 spawn 进程（probe 行为在 llm-stub.spec.ts 用真 mock 覆盖）。
-
 import { ApprovalReviewScope } from '../../../src/host/approval-review/scope.ts'
 import { AcpProfileAdapter } from '../../../src/host/composition/profile-adapter.ts'
 import { Config } from '../../../src/host/composition/config.ts'
@@ -323,7 +299,7 @@ describe('runtime 身份与配置兼容', () => {
     expect(effectiveRuntimeOf('codebuddy-cli', resolved.agents['codebuddy-cli'])).toBe('codebuddy')
   })
 
-  it('：codex 与 claude 配置共存——各自解析到自己的 runtime，profile id（backend 身份）独立', () => {
+  it('Codex 与 Claude 共存时按各自的 runtime 绑定独立路由', () => {
     // 手写配置经 schema 入 settings（catalog 预填的等价形状；runtime 显式绑定）
     const resolved = acpSettingsSchema({
       agents: {
@@ -338,14 +314,14 @@ describe('runtime 身份与配置兼容', () => {
         },
       },
     })
-    // runtime 字段明确绑定身份（codex ↔ codex、claude ↔ claude），profile id 独立
-    // acp-codex 与 acp-claude-acp 是不同 backend。
     expect(effectiveRuntimeOf('codex', resolved.agents['codex'])).toBe('codex')
     expect(effectiveRuntimeOf('claude-acp', resolved.agents['claude-acp'])).toBe('claude')
-    expect(acpRouteId('codex')).toBe('acp-codex')
+    expect(acpRegistrationFacts(resolved.agents).map((entry) => entry.provider)).toEqual([
+      'acp-claude-acp',
+      'acp-codex',
+    ])
     // 用户改 id 后 runtime 绑定不漂移
     expect(effectiveRuntimeOf('my-codex', { runtime: 'codex' })).toBe('codex')
-    // 两 profile 的 probe 缓存键独立（command/env 键集合不同），互不串扰
     expect(acpProbeConfigKey(resolved.agents['codex'] as AcpAgentConfig)).not.toBe(
       acpProbeConfigKey(resolved.agents['claude-acp'] as AcpAgentConfig),
     )
@@ -392,14 +368,12 @@ describe('runtime 身份与配置兼容', () => {
   })
 
   it('runtime 参与 probe 缓存键（runtime 绑定变化必须重探）', () => {
-    const base = acpProbeConfigKey(devinAgent)
-    expect(acpProbeConfigKey({ ...devinAgent, runtime: 'devin' })).not.toBe(base)
-    expect(acpProbeConfigKey({ ...devinAgent, runtime: 'devin' })).not.toBe(
-      acpProbeConfigKey({ ...devinAgent, runtime: 'claude' }),
-    )
-    expect(acpProbeConfigKey({ ...devinAgent, runtime: 'devin' })).toBe(
-      acpProbeConfigKey({ ...devinAgent, runtime: 'devin' }),
-    )
+    const profile = { ...devinAgent, runtime: 'devin' as const }
+    const key = acpProbeConfigKey(profile)
+    expect(key).not.toBe(acpProbeConfigKey(devinAgent))
+    expect(key).not.toBe(acpProbeConfigKey({ ...profile, runtime: 'claude' }))
+    const restored = acpSettingsSchema({ agents: { devin: profile } })
+    expect(acpProbeConfigKey(restored.agents.devin!)).toBe(key)
   })
 })
 
@@ -620,27 +594,27 @@ describe('纯函数：registration facts / probe 配置 hash', () => {
     expect(JSON.stringify(reordered)).toBe(JSON.stringify(facts))
   })
 
-  it('acpProbeConfigKey：env 键序无关；command/args/env 值/runtime 敏感；name/loginHint 不参与', () => {
+  it('keys probe results by launch inputs without exposing environment values', () => {
     const base = acpProbeConfigKey(devinAgent)
-    expect(acpProbeConfigKey({ ...devinAgent, env: {} })).toBe(base)
-    const withEnv = acpProbeConfigKey({ ...devinAgent, env: { A: '1', B: '2' } })
-    expect(acpProbeConfigKey({ ...devinAgent, env: { B: '2', A: '1' } })).toBe(withEnv)
     expect(acpProbeConfigKey({ ...devinAgent, command: 'devin2' })).not.toBe(base)
     expect(acpProbeConfigKey({ ...devinAgent, args: ['acp', '--verbose'] })).not.toBe(base)
-    expect(acpProbeConfigKey({ ...devinAgent, env: { A: '1' } })).not.toBe(base)
     expect(acpProbeConfigKey({ ...devinAgent, name: 'Renamed' })).toBe(base)
     expect(acpProbeConfigKey({ ...devinAgent, loginHint: 'other login' })).toBe(base)
-    // 键口径 secret-free：env 值只带短 hash，值变化会 bust，明文不进入 key
-    expect(acpProbeConfigKey({ ...devinAgent, env: { A: '1', B: '2' } })).not.toBe(
-      acpProbeConfigKey({ ...devinAgent, env: { A: 'rotated', B: 'rotated-too' } }),
-    )
-    expect(acpProbeConfigKey({ ...devinAgent, env: { A: '1', B: '2', C: '3' } })).not.toBe(withEnv)
-    // 边界：runtime 是 runtime 绑定（变了则 ref 集合变），进 probe 缓存键；
-    // 键形状含 {command, args, envKeys, envHashes, runtime}（值只有 hash；
-    // runtime 缺席归 null）
-    expect(JSON.parse(base)).toEqual({ command: 'devin', args: ['acp'], envKeys: [], envHashes: [], runtime: null })
-    expect(JSON.parse(withEnv)).toMatchObject({ command: 'devin', args: ['acp'], envKeys: ['A', 'B'], runtime: null })
-    expect(JSON.parse(withEnv).envHashes).toHaveLength(2)
+
+    const env = { A: 'first-sensitive-value', B: 'second-sensitive-value' }
+    const withEnv = acpProbeConfigKey({ ...devinAgent, env })
+    expect(withEnv).not.toBe(base)
+    expect(withEnv).not.toContain(env.A)
+    expect(withEnv).not.toContain(env.B)
+    expect(acpProbeConfigKey({ ...devinAgent, env: { B: env.B, A: env.A } })).toBe(withEnv)
+    const changes: Record<string, string>[] = [
+      { A: 'rotated', B: env.B },
+      { A: env.A, B: 'rotated' },
+      { A: env.B, B: env.A },
+      { A: env.A, C: env.B },
+      { ...env, C: '3' },
+    ]
+    for (const changed of changes) expect(acpProbeConfigKey({ ...devinAgent, env: changed })).not.toBe(withEnv)
   })
 })
 

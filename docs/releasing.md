@@ -1,6 +1,10 @@
 # 发布与回退
 
-仅改文档时，通过 PR 和分支要求的检查后即可合并。保留当前版本，无需打标签或运行发布工作流。
+## 开发分支
+
+以 `package.json` 的 `engines.dsh` 为准。上游为 `0.3.0-alpha.*` 或 `0.3.0-rc.*` 时，统一使用 `0.3.0-alpha` 作为开发分支。功能、修复和发布准备都从该分支开始，PR 也合入该分支。完成部署和安装验证后，再通过 PR 将已发布内容及对应文档合入 `main`。
+
+仅改文档时保留当前版本，无需打标签或运行发布工作流。文档 PR 同样遵守上述分支范围。
 
 ## 发布适配器
 
@@ -10,16 +14,16 @@
 | RC       | `next`   |
 | 稳定版   | `latest` |
 
-### 合并前
+### 准备发布提交
 
 1. 对照[原生复用说明](native-reuse.md)核实兼容边界。按 [E2E 指南](../test/e2e/README.md)在 PR 中分别说明 Web、桌面端、协议夹具和真实 Agent 的验证范围。日志、配置与候选包留在已忽略的 `.local/`。
 2. 核对 `package.json` 中的插件版本、宿主版本和依赖。在 [CHANGELOG](../CHANGELOG.md) 中为该版本写中英文摘要，发布工作流会用到它。
 3. 更新两份 README 和 `docs/plugin-detail*.md`。安装表暂时保留已发布的 Alpha 和 RC，另列本地候选包的安装方式。确认详情页的 `blob/v<插件版本>/README…` 链接指向本次标签。打包测试会核对详情页和清单。
-4. 通过受保护分支的必需检查后合并，核对合并后的提交和准备发布的内容。
+4. PR 通过必需检查后合入开发分支。核对合并后的提交内容，记录提交 SHA，确认该提交的 CI 通过。
 
 ### 打标签与发布
 
-从已核对的合并提交创建并推送 `v<version>` 标签。版本必须与 `package.json` 一致。每个发布版本只用一次，禁止移动标签。
+在开发分支上用已验证的提交 SHA 创建并推送 `v<version>` 标签。版本必须与 `package.json` 一致。每个发布版本只用一次，禁止移动标签。
 
 [发布工作流](../.github/workflows/publish.yml)依次执行以下步骤。手动运行时也要选择该版本标签。
 
@@ -35,8 +39,12 @@ npm view '@zaimokuza/dsh-acp-adapter@<version>' version dist.integrity dist.tarb
 ```
 
 1. 核对 npm 通道、版本、下载地址和校验值，确认 GitHub Release 中的 `.tgz` 与 npm 下载包一致。GitHub 自动生成的 Source code ZIP/TAR 只包含源码。
-2. 在匹配版本的 DSH 中用完整包名安装。成功后更新两份 README 的安装表，各保留一组最新的 Alpha 与 RC，移除候选说明。省略版本号会读取 `latest`，可能与宿主不兼容。
-3. 下游清单使用已发布包的校验值。本地 pnpm 包与 CI 的 npm 包可能因清单元数据不同而有不同校验值。
+2. 在匹配版本的 DSH 中用完整包名验证安装和启动。省略版本号会读取 `latest`，可能与宿主不兼容。下游清单使用已发布包的校验值。本地 pnpm 包与 CI 的 npm 包可能因清单元数据不同而有不同校验值。
+3. npm、GitHub Release 和安装验证均成功后，通过 PR 在开发分支更新两份 README 的安装表，各保留一组最新的 Alpha 与 RC，移除候选说明。
+
+### 将已部署版本合入 main
+
+从 `0.3.0-alpha` 向 `main` 发起 PR，附上版本标签、发布工作流和安装验证结果。合并前核对 PR 的最新提交与发布标签之间的差异，确保只增加了本次发布的文档和记录。若开发分支已包含后续未发布工作，从该标签另建分支，仅带入本次发布的文档与记录，再向 `main` 发起 PR。通过必需检查后合并。
 
 ## 失败恢复与历史补录
 
@@ -54,6 +62,8 @@ node scripts/github-release.ts --tag v0.1.6-alpha.2.0 --backfill --changelog CHA
 ## Agent 目录快照
 
 目录快照随插件包发布，运行时不联网刷新。发布前的 Registry 同步只有完整验证通过才替换本次构建输入。网络或校验失败时沿用该标签中的已验证快照。实际使用的 JSON、哈希和报告保存在 `release-registry-snapshot` CI artifact，工作流重试应复用它。同步成功可能改变包内容却不回写 Git tag，因此复现发行须使用归档快照或实际发布 tarball，不能只 checkout 标签。
+
+如需离线演练同一次运行的快照复用，在 [Manual checks](../.github/workflows/manual-checks.yml) 勾选 `registry_checkpoint`，首次成功后重跑该任务。
 
 要更新仓库里的回退基线，手动运行 [registry sync 工作流](../.github/workflows/registry-sync.yml)，检查 `registry-snapshot-for-review` 的报告，只将成功验证的两个 JSON 通过普通 PR 放回 `assets/registry/`。`fallback` 结果不代表新目录。目录快照校验也不等于逐个 Agent 的运行验收。
 

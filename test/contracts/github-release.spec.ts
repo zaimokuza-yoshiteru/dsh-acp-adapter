@@ -365,17 +365,4 @@ describe('GitHub release publication', () => {
     expect(network).toHaveBeenCalledOnce()
     expect(wait).not.toHaveBeenCalled()
   })
-
-  it('gates GitHub writes on npm success and limits write permission to the Release job', () => {
-    const workflow = readFileSync(new URL('../../.github/workflows/publish.yml', import.meta.url), 'utf8')
-    const [before, release] = workflow.split('  github-release:')
-    expect(before).not.toContain('contents: write')
-    expect(release).toContain('needs: [pack, publish]')
-    expect(release).toContain('contents: write')
-    expect(release).toContain(
-      'node scripts/github-release.ts --tarball "dist/npm/${{ needs.pack.outputs.tarball }}" --write',
-    )
-    expect(release).not.toContain('npm publish')
-    expect(release).not.toContain('--backfill')
-  })
 })

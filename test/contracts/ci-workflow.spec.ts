@@ -2,8 +2,9 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { parse } from 'yaml'
+import { loadWorkflow } from '../support/workflows.ts'
 import {
+  ciUiShards,
   createE2eShards,
   e2eInventory,
   E2E_SHARD_COUNT,
@@ -14,12 +15,13 @@ import {
 } from '../../scripts/e2e-shards.ts'
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
-const workflow = parse(readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8'))
+const workflow = loadWorkflow('ci')
+const manual = loadWorkflow('manual-checks')
 
 describe('CI coverage and isolation', () => {
   it('uses a fixed offline Registry checkpoint across manual attempts with read-only permissions', () => {
-    expect(workflow.on.workflow_dispatch.inputs.registry_checkpoint).toMatchObject({ type: 'boolean', default: false })
-    const job = workflow.jobs['registry-checkpoint']
+    expect(manual.on.workflow_dispatch.inputs.registry_checkpoint).toMatchObject({ type: 'boolean', default: false })
+    const job = manual.jobs['registry-checkpoint']
     expect(job.if).toBe("github.event_name == 'workflow_dispatch' && inputs.registry_checkpoint")
     expect(job.permissions).toEqual({ contents: 'read', actions: 'read' })
     expect(job.needs).toBeUndefined()
@@ -43,21 +45,84 @@ describe('CI coverage and isolation', () => {
     expect(freeze.run).toContain('sha256sum -c "$RUNNER_TEMP/restored.sha256"')
   })
 
-  it('runs one candidate workflow and skips tag/feature pushes without skipping main validation', () => {
-    expect(workflow.on.push).toEqual({ branches: ['main'] })
-    expect(workflow.on).toHaveProperty('pull_request')
+  it('checks all pull requests and restricts push CI to main and the shared Alpha and RC development branch', () => {
+    expect(workflow.on.push).toEqual({ branches: ['main', '0.3.0-alpha'] })
+    expect(workflow.on).toHaveProperty('pull_request', null)
     expect(workflow.on).toHaveProperty('workflow_dispatch')
     expect(workflow.concurrency).toEqual({
-      group: 'ci-${{ github.event.pull_request.number || github.ref }}',
+      group: 'ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}',
       'cancel-in-progress': true,
     })
-    const publish = parse(readFileSync(new URL('../../.github/workflows/publish.yml', import.meta.url), 'utf8'))
-    expect(publish.concurrency['cancel-in-progress']).toBe(false)
+    expect(workflow.permissions).toEqual({ contents: 'read' })
+    expect(workflow.jobs['published-compatibility'].name).toBe('DSH npm compatibility (${{ matrix.os }})')
+    expect(workflow.jobs['published-compatibility'].strategy.matrix.os).toEqual([
+      'ubuntu-24.04',
+      'macos-15',
+      'windows-2022',
+    ])
+    expect(JSON.stringify(workflow)).not.toContain('secrets.')
+    expect(loadWorkflow('publish').concurrency['cancel-in-progress']).toBe(false)
+  })
+
+  it('isolates the account comparison and requires explicit authorization for live Devin usage', () => {
+    expect(Object.keys(manual.on)).toEqual(['workflow_dispatch'])
+    expect(manual.on.workflow_dispatch.inputs.devin_account).toMatchObject({ type: 'boolean', default: false })
+    const live = loadWorkflow('devin-e2e')
+    expect(Object.keys(live.on)).toEqual(['workflow_dispatch'])
+    expect(live.on.workflow_dispatch.inputs.allow_model_usage).toMatchObject({ type: 'boolean', default: false })
+    for (const [job, flag] of [
+      [manual.jobs['windows-devin-account'], 'inputs.devin_account'],
+      [live.jobs['real-devin'], 'inputs.allow_model_usage == true'],
+    ]) {
+      expect(job.environment).toBe('devin-e2e')
+      expect(job.if).toBe(
+        `github.event_name == 'workflow_dispatch' && ${flag} && github.repository == 'zaimokuza-yoshiteru/dsh-acp-adapter'`,
+      )
+    }
+  })
+
+  it('selects only the catalog for verified guidance edits and defaults to every shard', () => {
+    const base = 'a'.repeat(40)
+    const all = Array.from({ length: E2E_SHARD_COUNT }, (_, i) => i + 1)
+    const edit = (path: string, change = '100644 100644 abc def M') => `:${change}\0${path}\0`
+    const plan = (diff: string, parent = base) =>
+      ciUiShards(base, (command) => (command === 'rev-parse' ? parent : diff))
+    const docs = edit('README.md') + edit('README.en.md') + edit('.agents/skills/adapter-review/SKILL.md')
+    expect(plan(docs)).toEqual(['docs'])
+    expect(plan(docs, 'b'.repeat(40))).toEqual(all)
+    expect(ciUiShards(undefined, () => docs)).toEqual(all)
+    for (const path of [
+      'src/index.ts',
+      'pnpm-lock.yaml',
+      'docs/plugin-detail.md',
+      'docs/new.md',
+      'test/e2e/registry-catalog.e2e.ts',
+      '.github/workflows/ci.yml',
+      'src/index.ts\nREADME.md',
+    ]) {
+      expect(plan(docs + edit(path))).toEqual(all)
+    }
+    for (const change of [
+      '100644 120000 abc def T',
+      '000000 100644 000 def A',
+      '100644 000000 abc 000 D',
+      '100644 100755 abc def M',
+    ]) {
+      expect(plan(edit('README.md', change))).toEqual(all)
+    }
+    expect(plan('')).toEqual(all)
+    expect(plan(docs.slice(0, -1))).toEqual(all)
   })
 
   it('keeps the existing required check and fails it when any independent runner does not succeed', () => {
     const shards = workflow.jobs['native-ui-shards']
-    expect(shards.strategy.matrix.shard).toEqual(Array.from({ length: E2E_SHARD_COUNT }, (_, index) => index + 1))
+    expect(shards.needs).toBe('ui-plan')
+    expect(shards.strategy.matrix.shard).toBe('${{ fromJSON(needs.ui-plan.outputs.shards) }}')
+    const planner = workflow.jobs['ui-plan']
+    expect(planner.outputs.shards).toBe('${{ steps.plan.outputs.shards }}')
+    const plan = planner.steps.find((step: { id?: string }) => step.id === 'plan')
+    expect(plan.env.BASE_SHA).toBe('${{ github.event.pull_request.base.sha }}')
+    expect(plan.run).toContain('node scripts/e2e-shards.ts --ci-plan')
     expect(shards.strategy['fail-fast']).toBe(false)
     const evidence = shards.steps.find((step: { uses?: string }) => step.uses?.startsWith('actions/upload-artifact@'))
     expect(evidence.if).toBe('failure()')
@@ -67,12 +132,18 @@ describe('CI coverage and isolation', () => {
     expect(shards.steps.filter((step: { run?: string }) => step.run === 'pnpm typecheck:e2e')).toMatchObject([
       { if: 'matrix.shard == 1' },
     ])
-    expect(shards.steps).toContainEqual(
-      expect.objectContaining({
-        run: 'node scripts/test-e2e.mjs --ci-shard "${{ matrix.shard }}/3"',
-      }),
-    )
+    expect(shards.steps.filter((step: { run?: string }) => step.run?.includes('scripts/test-e2e.mjs'))).toMatchObject([
+      { if: "matrix.shard == 'docs'", run: 'node scripts/test-e2e.mjs test/e2e/registry-catalog.e2e.ts' },
+      {
+        if: "matrix.shard != 'docs'",
+        run: 'node scripts/test-e2e.mjs --ci-shard "${{ matrix.shard }}/${{ strategy.job-total }}"',
+      },
+    ])
     const required = workflow.jobs['native-ui']
+    for (const job of [planner, shards, required]) {
+      expect(job['continue-on-error']).toBeUndefined()
+      for (const step of job.steps) expect(step['continue-on-error']).toBeUndefined()
+    }
     expect(required.name).toBe('Native UI parity (exact source scaffold)')
     expect(required.needs).toBe('native-ui-shards')
     expect(required.if).toBe('always()')
@@ -84,7 +155,11 @@ describe('CI coverage and isolation', () => {
   })
 
   it('caches only dependency content and browser binaries, keyed by lock and toolchain', () => {
-    for (const job of [workflow.jobs['published-compatibility'], workflow.jobs['native-ui-shards']]) {
+    for (const job of [
+      workflow.jobs['published-compatibility'],
+      workflow.jobs['native-ui-shards'],
+      workflow.jobs['install-transferred-tarball'],
+    ]) {
       const caches = job.steps.filter((step: { uses?: string }) => step.uses?.startsWith('actions/cache@'))
       expect(caches.length).toBeGreaterThan(0)
       for (const cache of caches) {
@@ -142,6 +217,9 @@ describe('CI coverage and isolation', () => {
         'sparse-checkout': '/package.json\n/pnpm-lock.yaml\n/pnpm-workspace.yaml\n',
       },
     })
+    const verify = steps.find((step: { id?: string }) => step.id === 'verified')
+    expect(verify.env.EXPECTED_SHA256).toBe('${{ needs.published-compatibility.outputs.linux-sha256 }}')
+    expect(verify.run).toContain('sha256sum -c "$manifest"')
     const upgrade = steps.find((step: { run?: string }) => step.run?.includes('node scripts/verify-cli-upgrade.mjs'))
     expect(steps.indexOf(upgrade)).toBeGreaterThan(steps.indexOf(baseline))
     expect(upgrade.env.TARBALL).toBe('${{ steps.verified.outputs.tarball }}')
@@ -177,7 +255,6 @@ describe('CI coverage and isolation', () => {
     expect(shards).toHaveLength(E2E_SHARD_COUNT)
     const ordinary = shards.flatMap((shard) => shard.files.filter((file) => file !== NATIVE_PARITY_FILE))
     expect(ordinary.sort()).toEqual(files.filter((file) => file !== NATIVE_PARITY_FILE).sort())
-    expect(new Set(ordinary).size).toBe(ordinary.length)
     expect(shards.flatMap((shard) => shard.nativeParityProfiles).sort()).toEqual([...NATIVE_PARITY_PROFILES].sort())
     expect(
       shards.every((shard) => shard.nativeParityProfiles.length > 0 && shard.files.includes(NATIVE_PARITY_FILE)),
