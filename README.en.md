@@ -40,6 +40,18 @@ DSH 0.3.0-rc.1 desktop downloads · [macOS (Apple silicon)](https://download.dee
 
 </details>
 
+<details>
+<summary>Try the local 0.3.0-rc.1.5 candidate</summary>
+
+This guide covers `@zaimokuza/dsh-acp-adapter@0.3.0-rc.1.5`. To try it with DSH `0.3.0-rc.1`, back up your profile and data, then quit DSH. Replace the example path with the absolute path to the local tarball and run the command for your profile.
+
+```sh
+dsh plugin --profile desktop add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-rc.1.5.tgz" --save-exact
+npx @deepseek-ai/dsh@0.3.0-rc.1 plugin --profile web add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-rc.1.5.tgz" --save-exact
+```
+
+</details>
+
 ## Connect an Agent
 
 1. Install the Agent CLI on the computer running DSH and sign in if required.
