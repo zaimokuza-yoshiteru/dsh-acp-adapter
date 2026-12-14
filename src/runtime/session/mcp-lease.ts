@@ -1,5 +1,6 @@
 import type { CorrelatedMcpIdentity } from '../../agents/mcp-tool.ts'
 import type * as acp from '@agentclientprotocol/sdk'
+import type { AcpPermissionFeedback } from '../../domain/policy/permissions.ts'
 import type { AcpPermissionCheck } from '../../domain/policy/permission-check.ts'
 import type { AcpHostToolControlOutcome } from '../../contract/tool-control-outcome.ts'
 
@@ -71,6 +72,8 @@ export interface AcpMcpLease {
     request: acp.RequestPermissionRequest,
     peerIdentity?: CorrelatedMcpIdentity,
   ): Promise<PermissionInspection> | PermissionInspection
+  /** Only for verified DSH apply_patch calls with direct permission arguments. */
+  invalidPatchFeedback?(call: acp.ToolCallUpdate): AcpPermissionFeedback | undefined
   /** Captured target/prompt lifetime while an approval decision is pending. */
   permissionSignal?(request: acp.RequestPermissionRequest): AbortSignal | undefined
   /** Revalidate the captured target after audit or a manual answer. */

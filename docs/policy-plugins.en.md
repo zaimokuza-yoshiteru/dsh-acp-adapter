@@ -52,6 +52,20 @@ The composition plugin's Cordis lifecycle owns the service and rule registration
 
 A real provider should use its existing machine policy service, pass `request.signal`, and clean up its resources on cancellation. It must not open approval UI, invoke `approval.request()`, or execute the operation again. ACP parameters are facts supplied by the external Agent, not trusted proof of enterprise policy or tool ownership.
 
+## DSH patch syntax check
+
+On `session/request_permission`, the adapter verifies that the current MCP connection exposes the official DSH file tool for `apply_patch`. It checks syntax only when the request itself supplies a single non-blank string field `rawInput.input` and the adapter can load the executing tool's own parser. The check accepts up to 262,144 UTF-16 code units. It does not read or write target files or check whether the patch applies to their contents.
+
+- On a definite syntax error, the adapter selects the unique `reject_once` before calling any policy provider. If no unique rejection exists, it cancels the request. Neither path opens an approval card or grants access.
+- Valid patches, empty or conflicting arguments, oversized inputs, unverified tools or parsers, and Agent-native tools keep their existing approval flow. Display titles and policy messages cannot establish ownership.
+- The current permission reply carries only an option ID or cancellation. A short syntax explanation can accompany the next independently admitted `session/prompt` for the same Agent and ACP session. Cancellation or replacement can discard it.
+
+### Check the behavior and report a problem
+
+In an isolated workspace, have a test Agent request permission for the advertised DSH tool twice. Send `{"input":"*** Begin Patch\n"}`, then `{"input":"*** Begin Patch\n*** Add File: hello.txt\n+Hello\n*** End Patch"}`. With manual approval enabled, only the second request should show a card. Choose **Reject** to finish the check.
+
+From the session header, choose **More actions → Troubleshooting and feedback → Operations**. Select **Export safe summary → Download JSON** and look in `audit.rows` for `permission.bridge` at the relevant time. The syntax check records `invalid-patch` when it blocks a request. A request that proceeds to approval records `approval-required`. Share only the nearby `summaryCode` and `status` values, versions of DSH, the adapter, the Agent and the policy plugin, the tool's origin and its argument key names. Keep session archives, raw patches, paths and credentials private.
+
 ## Request and result contract
 
 | Field       | Meaning                                                                                                                                                                                                                                |

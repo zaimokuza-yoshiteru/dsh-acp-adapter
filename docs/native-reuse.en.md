@@ -44,7 +44,7 @@ For references from another or unknown workspace, the composer identifies the re
 
 DSH 0.3 shows members, shared tasks and background jobs in the Session panel. The lead’s **Select model → Subagents** menu offers session-specific human input settings. Select a row in the Session panel to switch to that member, or use the button at the end of the row to open the chat in the sidebar. The model menu offers group interruption only while an accessible member is running. Disabling the native subagent UI removes these controls. Existing pending requests remain visible in the lead chat.
 
-- The model link opens the DSH plugin list. Select **Subagent** there. New members use the global default when no model is specified. Delegation tools with their own model keep that setting. Enable **Allow agents to choose models for Subagents** to let the Agent select an authorized model for an individual delegation.
+- The model link opens **Subagent** settings directly in DSH. Opening the page leaves your settings unchanged. New members use the global default when no model is specified. Delegation tools with their own model keep that setting. Enable **Allow agents to choose models for Subagents** to let the Agent select an authorized model for an individual delegation.
 - Open a member’s Agent menu to adjust its mode. Create a new member if an established ACP member cannot change models. To cancel a pending model change from an earlier release, restore the original model under **Select model → Subagents**.
 
 Web and Desktop include DeepSeek chat import. An imported chat has no original ACP binding. A native model can continue the conversation. Choosing an independent ACP session leaves the draft in the imported chat.

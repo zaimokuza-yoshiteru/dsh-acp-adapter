@@ -36,8 +36,8 @@ function probeCapture() {
 
 function helperLogPath() {
   const hostRequire = createRequire(import.meta.resolve('@deepseek-ai/dsh/package.json'))
-  const bundleRequire = createRequire(hostRequire.resolve('@deepseek-ai/dsh-cua-bundle/package.json'))
-  const pkg = bundleRequire.resolve('@deepseek-ai/dsh-cua-windows/package.json')
+  const webRequire = createRequire(hostRequire.resolve('@deepseek-ai/dsh-web-app/package.json'))
+  const pkg = webRequire.resolve('@deepseek-ai/dsh-cua-windows/package.json')
   return join(dirname(pkg), 'native', 'bin', 'win-' + process.arch, 'dsh-cua-windows.log')
 }
 
