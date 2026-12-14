@@ -2,7 +2,7 @@ import type * as acp from '@agentclientprotocol/sdk'
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 import type { Locator, Page } from 'playwright'
 import { LlmAdapter } from '@deepseek-ai/dsh-llm'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { connectFreshWorkspaceZh, writeComposerDraft } from '#host-support'
@@ -511,7 +511,7 @@ it('keeps OpenCode custom answers on one page, independent fields separate and p
             locale: 'zh-CN',
             ...(permission ? { hostToolName: 'bash' } : {}),
             ...(openCode && isOpenCodeQuestion('OpenCode', openCode.request, openCode.tool)
-              ? { openCodeQuestion: true }
+              ? { pairedQuestion: 'opencode' }
               : {}),
           })
           const params: acp.CreateElicitationRequest = {
@@ -601,6 +601,81 @@ it('keeps OpenCode custom answers on one page, independent fields separate and p
       expect(outcome).toEqual(expected)
     }
     expect(errors).toEqual([])
+  } finally {
+    await browser?.close()
+    await host.close()
+  }
+})
+
+it('round-trips Claude AskUserQuestion custom answers through native DSH pages and ACP', async () => {
+  const host = await launchAdapterWorld()
+  let browser: TestBrowser | undefined
+  const log = join(host.workspaceCwd, 'claude-questions.log')
+  const evidence = join(root, '.local/e2e-acp-elicitation-detail', process.env.DSH_E2E_ELECTRON ? 'electron' : 'web')
+  mkdirSync(evidence, { recursive: true })
+  try {
+    await host.ctx.settings.replace('locale', { preference: 'zh' })
+    await host.ctx.settings.replace('dsh-acp-adapter', {
+      agents: {
+        'claude-acp': {
+          name: 'Claude question fixture',
+          runtime: 'claude',
+          command: process.execPath,
+          args: [join(root, 'test/mock-agent/mock-agent.ts')],
+          env: {
+            HOME: host.workspaceCwd,
+            MOCK_SCENARIO: 'regression',
+            MOCK_PROFILE: 'claude',
+            MOCK_AGENT_NAME: '@agentclientprotocol/claude-agent-acp',
+            MOCK_AGENT_VERSION: '0.113.0',
+            MOCK_LOG: log,
+          },
+        },
+      },
+    })
+    const provider = 'acp-claude-acp'
+    await expect.poll(() => host.ctx.llm.listProviders().some((entry) => entry.id === provider)).toBe(true)
+    await host.ctx.agentDefaultModel.saveSelection({ provider, model: 'mock-model-a' })
+    browser = await launchBrowser({ headless: true, channel: process.env.DSH_E2E_BROWSER_CHANNEL })
+    const page = await newEnglishPage(browser)
+    page.setDefaultTimeout(15_000)
+    await page.goto(host.authenticatedUrl)
+    await connectFreshWorkspaceZh(page, host.workspaceCwd)
+    const card = page.locator('div[data-question-key] > section')
+    const answers = () =>
+      [...readFileSync(log, 'utf8').matchAll(/claude answer=(.+)/g)].map((match) => JSON.parse(match[1]!))
+    for (const mode of ['SINGLE', 'BATCH'] as const) {
+      await writeComposerDraft(page, page.locator('[data-composer-input]').first(), `E2E_CLAUDE_ASK_${mode}`)
+      const settled = host.whenTurnSettled(35_000)
+      void settled.catch(() => undefined)
+      await page.getByRole('button', { name: '发送消息', exact: true }).click()
+      await card.getByRole('radio', { name: 'Two', exact: true }).waitFor()
+      expect(await card.locator('h2').innerText()).toBe('Branch stack')
+      if (mode === 'SINGLE') {
+        await card.getByPlaceholder('输入你的答案').fill('My custom branch')
+        await card.screenshot({ path: join(evidence, 'claude-single.png'), animations: 'disabled' })
+        expect(await card.getByText('1 / 1', { exact: true }).count()).toBe(1)
+      } else {
+        await card.getByRole('radio', { name: 'Two', exact: true }).click()
+        await card.getByRole('checkbox', { name: 'Linux', exact: true }).click()
+        await card.getByRole('checkbox', { name: 'macOS', exact: true }).click()
+        await card.getByPlaceholder('输入你的答案').fill('Windows')
+        expect(await card.getByText('2 / 2', { exact: true }).count()).toBe(1)
+        await card.screenshot({ path: join(evidence, 'claude-batch.png'), animations: 'disabled' })
+      }
+      await card.locator('footer button').last().click()
+      await settled
+      await card.waitFor({ state: 'hidden' })
+      await page.locator('[data-composer-input][contenteditable="true"]').waitFor()
+      expect(answers().at(-1)).toEqual({
+        action: 'accept',
+        content:
+          mode === 'SINGLE'
+            ? { question_0_custom: 'My custom branch' }
+            : { question_0: 'Two', question_1: ['Linux', 'macOS'], question_1_custom: 'Windows' },
+      })
+    }
+    expect(answers()).toHaveLength(2)
   } finally {
     await browser?.close()
     await host.close()

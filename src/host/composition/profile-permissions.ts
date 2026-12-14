@@ -25,7 +25,7 @@ import {
   type AcpNativeQuestionUnavailable,
   type AcpNativeUserQuestionService,
 } from '../../domain/policy/elicitation.ts'
-import { isOpenCodeQuestion } from '../../agents/compatibility.ts'
+import { isClaudeQuestion, isOpenCodeQuestion } from '../../agents/compatibility.ts'
 import type { checkedReviewModels } from './llm-stub.ts'
 import type { LiveDiagnosticTrace } from '../../contract/live-diagnostic-trace.ts'
 import type { ReviewInferenceObserver } from '../approval-review/backend.ts'
@@ -159,7 +159,8 @@ export function profilePermissionHandlers(
       if (binding?.userQuestions === undefined) return { action: 'cancel' }
       return await createAcpNativeElicitationHandler({
         ...(humanQuestionAllowed && { humanQuestionAllowed }),
-        ...(isOpenCodeQuestion(agentTool?.agentName, params, agentTool?.toolCall) ? { openCodeQuestion: true } : {}),
+        ...(isOpenCodeQuestion(agentTool?.agentName, params, agentTool?.toolCall) && { pairedQuestion: 'opencode' }),
+        ...(isClaudeQuestion(agentTool?.agentName, params, agentTool?.toolCall) && { pairedQuestion: 'claude' }),
         userQuestions: binding.userQuestions,
         ...(binding.permissionQuestions === undefined ? {} : { permissionQuestions: binding.permissionQuestions }),
         getAgent: binding.getAgent,
