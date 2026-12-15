@@ -558,22 +558,56 @@ function requestId(): string {
 }
 
 /** Render names as user-facing text while keeping the response map exact. */
-function optionLabels(options: readonly acp.PermissionOption[], copy: PermissionCopy): readonly string[] {
+function optionLabels(
+  options: readonly acp.PermissionOption[],
+  copy: PermissionCopy,
+  surface: 'permission' | 'devin' | 'interaction',
+): readonly string[] {
   // Option names can specify different authority at their end. Keep the complete
   // choice; audit redaction and display truncation must not erase that scope.
-  const names = options.map((option) => visibleCommand(option.name).trim() || copy.agentOption)
+  const names = options.map((option) => visibleCommand(option.name).trim())
   const counts = new Map<string, number>()
   for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1)
+  // Antigravity also transports ordinary questions as allow_once options.
+  // Only permission choices need a scope when the Agent's labels are ambiguous.
+  const scopes = new Map<acp.PermissionOption['kind'], string>([
+    ['allow_once', copy.allowOnce],
+    ['allow_always', copy.allowAlways],
+    ['reject_once', copy.rejectOnce],
+    ['reject_always', copy.rejectAlways],
+  ])
+  const withScope = (name: string, index: number) => {
+    if (surface === 'interaction') return name || copy.agentOption
+    const { kind, optionId } = options[index]!
+    const scope =
+      surface === 'devin' && kind === 'allow_once' && devinChangesPermissionMode(optionId)
+        ? copy.changePermissionMode
+        : scopes.get(kind)
+    if (!scope) return name || copy.agentOption
+    // A bare verb is already part of the localized scope. Keep any more specific wording.
+    if (
+      scope !== copy.changePermissionMode &&
+      ((kind.startsWith('allow_') && ['Allow', '允许'].includes(name)) ||
+        (kind.startsWith('reject_') && ['Reject', 'Deny', '拒绝'].includes(name)))
+    )
+      return scope
+    return name && name !== scope ? `${name} · ${scope}` : scope
+  }
+  const choices = names.map((name, index) => (name && counts.get(name) === 1 ? name : withScope(name, index)))
+  const scopeCollision = choices.some((choice, index) => choice !== names[index] && counts.has(choice))
+  counts.clear()
+  for (const choice of choices) counts.set(choice, (counts.get(choice) ?? 0) + 1)
   const seen = new Map<string, number>()
-  const labels = names.map((name) => {
+  const labels = choices.map((name) => {
     if (counts.get(name) === 1) return name
     const ordinal = (seen.get(name) ?? 0) + 1
     seen.set(name, ordinal)
     return `${name} · ${copy.option(ordinal)}`
   })
-  // An Agent name can equal another option's generated disambiguator. Prefix
-  // the complete set on collision so every response still maps to one option.
-  return new Set(labels).size === labels.length ? labels : labels.map((label, index) => `${index + 1}. ${label}`)
+  // Agent wording may itself match another generated scope or ordinal. Restore
+  // each option's actual scope before numbering the full set in that rare case.
+  if (!scopeCollision && new Set(labels).size === labels.length) return labels
+  return names.map((name, index) => `${index + 1}. ${withScope(name, index)}`)
 }
 
 /** Preserve custom Agent wording. Standard button labels only need their one-time scope. */
@@ -949,7 +983,11 @@ export function createAcpNativePermissionHandler(
                 .join('\n\n'),
           ...(nativeInteractionQuestion ? {} : { header: text.permission }),
           ...(detail === undefined ? {} : { detail }),
-          options: optionLabels(params.options, text).map((label) => ({ label })),
+          options: optionLabels(
+            params.options,
+            text,
+            nativeInteractionQuestion ? 'interaction' : realDevin ? 'devin' : 'permission',
+          ).map((label) => ({ label })),
         }
       }
       const question = render(copy)
