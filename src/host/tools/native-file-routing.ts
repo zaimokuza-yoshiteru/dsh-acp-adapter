@@ -5,6 +5,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { nativeFileToolNames, type NativeFileToolName } from '../../contract/delegation.ts'
 import type { StepToolAdmission } from './step-tool-admissions.ts'
+import { plainToolRecord } from '../../agents/mcp-tool.ts'
 import { currentTool } from './current-tool.ts'
 
 // Grants and local file substitution are decided before a concrete execution host is resolved.
@@ -54,17 +55,18 @@ function namedExport(module: unknown, key: string): unknown {
   return typeof module === 'object' && module !== null ? Reflect.get(module, key) : undefined
 }
 
-function globalProvider(
+function providerAtScope(
   ctx: Context,
   scopeOf: (context: Context) => object | undefined,
   packageName: string,
+  scope?: object,
 ): Fiber | undefined {
   const apply = namedExport(moduleOf(ctx, packageName), 'apply')
   if (typeof apply !== 'function') return undefined
   return Array.from(ctx.registry.get(apply as Plugin)?.fibers ?? []).find(
     (fiber) =>
       fiber.state === activeFiber &&
-      scopeOf(fiber.ctx) === undefined &&
+      scopeOf(fiber.ctx) === scope &&
       service(fiber.ctx, 'tools') === service(ctx, 'tools'),
   )
 }
@@ -85,6 +87,91 @@ function registersFileTool(fiber: Fiber, name: NativeFileToolName): boolean {
   return name === 'apply_patch'
     ? (Reflect.get(config, 'applyPatch') ?? Reflect.get(config, 'edit')) === true
     : Reflect.get(config, name) === true
+}
+
+function nativeToolScopes(ctx: Context, agent: Agent) {
+  // scopeOf uses a module-local symbol. A positive match on the *real* Agent
+  // proves this copy understands the Host's scope before we infer anything
+  // from an apparently unscoped plugin. Missing optional peers keep MCP intact.
+  const toolRequire = createRequire(require.resolve('@deepseek-ai/dsh-tools'))
+  const { scopeOf, scopeChainOf } = toolRequire('@deepseek-ai/dsh-scope') as typeof import('@deepseek-ai/dsh-scope')
+  const toolsOwner = service(ctx, 'tools')
+  if (
+    !toolsOwner?.value ||
+    service(agent.ctx, 'tools') !== toolsOwner ||
+    Object.getPrototypeOf(toolsOwner.value)?.constructor !==
+      namedExport(moduleOf(ctx, '@deepseek-ai/dsh-tools'), 'ToolsService')
+  )
+    return
+  if (scopeOf(agent.ctx) !== agent || !providerAtScope(ctx, scopeOf, '@deepseek-ai/dsh-tool-registry-native')) return
+  return { scopeOf, scopeChainOf }
+}
+
+/** Parse only an unambiguous wire argument with the executing suite's own parser.
+ * An Agent tool, scoped override or unknown provider may speak another patch dialect. */
+export function dshPatchSyntaxError(
+  ctx: Context,
+  agent: Agent,
+  definition: ToolDefinition | undefined,
+  rawInput: unknown,
+): string | undefined {
+  const args = plainToolRecord(rawInput)
+  const input = args?.input
+  // Bound synchronous parsing of untrusted input. Larger patches keep normal approval.
+  if (
+    !args ||
+    !Object.hasOwn(args, 'input') ||
+    Object.keys(args).length !== 1 ||
+    typeof input !== 'string' ||
+    input.length > 262_144 ||
+    !input.trim()
+  )
+    return
+  if (
+    !definition ||
+    definition.name !== 'apply_patch' ||
+    definition.origin !== undefined ||
+    hasDynamicToolHost(definition)
+  )
+    return
+  try {
+    const tools = ctx.get('tools', false)
+    const scopes = nativeToolScopes(ctx, agent)
+    if (!scopes || !tools || currentTool(tools, 'apply_patch', agent) !== definition) return
+    const { scopeOf, scopeChainOf } = scopes
+    // Standard DSH installs file tools on an enclosing preset. The definition
+    // in the provider's own scope must also be the one advertised to this Agent.
+    let suite: Fiber | undefined
+    for (const scope of [...scopeChainOf(agent), undefined]) {
+      const owner = providerAtScope(ctx, scopeOf, '@deepseek-ai/dsh-tool-fs', scope)
+      if (owner && registersFileTool(owner, 'apply_patch') && currentTool(tools, 'apply_patch', scope) === definition) {
+        suite = owner
+        break
+      }
+    }
+    if (!suite) return
+    const base = suite.entry?.parent.tree.ctx.baseUrl ?? import.meta.url
+    const fileTools = createRequire(base).resolve('@deepseek-ai/dsh-tool-fs')
+    if (suite.runtime?.callback !== namedExport(require(fileTools), 'apply')) return
+    const { parsePatch, PatchParseError } = createRequire(fileTools)('@deepseek-ai/dsh-fs-patch') as {
+      parsePatch(input: string): unknown
+      PatchParseError: new (...args: never[]) => Error & { lineNumber: number; reason: string }
+    }
+    try {
+      parsePatch(input)
+    } catch (error) {
+      if (!(error instanceof PatchParseError)) return
+      // Some parser explanations interpolate a path. Only copy fixed header diagnostics.
+      const detail =
+        error.reason === "Expected '*** Begin Patch'" || error.reason === "Expected '*** End Patch'"
+          ? ': ' + error.reason
+          : ''
+      return 'Invalid patch at line ' + error.lineNumber + detail
+    }
+  } catch {
+    // An optional peer or its precise registration could not be verified.
+    return
+  }
 }
 
 /** DSH does not enumerate scoped ToolGuard callbacks. Its public Cordis
@@ -147,22 +234,10 @@ export function nativeFileRoutes(
   )
     return routed
 
-  // scopeOf uses a module-local symbol. A positive match on the *real* Agent
-  // proves this copy understands the Host's scope before we infer anything
-  // from an apparently unscoped plugin. Missing optional peers keep MCP intact.
   try {
-    const toolRequire = createRequire(require.resolve('@deepseek-ai/dsh-tools'))
-    const { scopeOf, scopeChainOf } = toolRequire('@deepseek-ai/dsh-scope') as typeof import('@deepseek-ai/dsh-scope')
-    const toolsOwner = service(ctx, 'tools')
-    if (
-      !toolsOwner?.value ||
-      service(agent.ctx, 'tools') !== toolsOwner ||
-      Object.getPrototypeOf(toolsOwner.value)?.constructor !==
-        namedExport(moduleOf(ctx, '@deepseek-ai/dsh-tools'), 'ToolsService')
-    )
-      return routed
-    if (scopeOf(agent.ctx) !== agent || !globalProvider(ctx, scopeOf, '@deepseek-ai/dsh-tool-registry-native'))
-      return routed
+    const scopes = nativeToolScopes(ctx, agent)
+    if (!scopes) return routed
+    const { scopeOf, scopeChainOf } = scopes
     const subprocess = service(ctx, 'subprocess')
     if (
       !subprocess?.value ||
@@ -180,8 +255,8 @@ export function nativeFileRoutes(
       return routed
     const tools = ctx.get('tools', false)
     if (!tools) return routed
-    const suite = globalProvider(ctx, scopeOf, '@deepseek-ai/dsh-tool-fs')
-    const search = globalProvider(ctx, scopeOf, '@deepseek-ai/dsh-tool-fs-search')
+    const suite = providerAtScope(ctx, scopeOf, '@deepseek-ai/dsh-tool-fs')
+    const search = providerAtScope(ctx, scopeOf, '@deepseek-ai/dsh-tool-fs-search')
     // Cordis dispatch returns callbacks without calling them. Where a dispatch
     // observer itself would receive instrumentation, preserve the DSH path.
     const observesFiles = () =>

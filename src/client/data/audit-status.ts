@@ -49,6 +49,7 @@ export const publicAuditStatusLabels = {
   'inactive-prompt': 'auditPromptInactive',
   'identity-unmatched': 'auditIdentityUnmatched',
   'invalid-tool-name': 'auditInvalidToolName',
+  'invalid-patch': 'auditInvalidPatch',
   'not-coordination': 'auditNotCoordination',
   'allow-once-unavailable': 'auditAllowOnceMissing',
   ok: 'auditStatusOk',

@@ -44,6 +44,22 @@ describe('ACP diagnostic facts', () => {
     },
   )
 
+  it('shows a malformed DSH patch in both Issues and Operations', () => {
+    const value = row({
+      kind: 'permission',
+      data: {
+        phase: 'bridge',
+        toolName: 'apply_patch',
+        reason: 'invalid-patch',
+        agentSessionId: 'agent',
+        toolCallId: 'call',
+      },
+    })
+    expect(value).toMatchObject({ summaryCode: 'permission.bridge', status: 'invalid-patch', subject: 'apply_patch' })
+    expect(matchesDiagnosticView(value, 'issues')).toBe(true)
+    expect(matchesDiagnosticView(value, 'operations')).toBe(true)
+  })
+
   it('does not turn a missing legacy decision kind into permission to execute', () => {
     expect(
       row({

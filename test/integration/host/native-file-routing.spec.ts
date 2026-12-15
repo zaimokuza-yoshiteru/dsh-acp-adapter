@@ -1,3 +1,6 @@
+import type * as acp from '@agentclientprotocol/sdk'
+import type { AcpPermissionFeedback } from '../../../src/domain/policy/permissions.ts'
+import { resolvePromptPermission } from '../../../src/runtime/session/prompt-permission.ts'
 import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
@@ -119,6 +122,108 @@ async function localHost(Filesystem = OfficialLocalFileSystem, Subprocess = Loca
     },
   }
 }
+
+it('rejects only definite syntax errors from the advertised DSH patch implementation before approval', async () => {
+  const f = await localHost()
+  const { lease } = await f.open()
+  const name = 'mcp__' + lease.servers[0]!.name + '__apply_patch'
+  const malformed = { input: '*** Begin Patch\n' }
+  const reject = { optionId: 'decline-this', kind: 'reject_once', name: 'Decline' } as const
+  const allow = { optionId: 'ok', kind: 'allow_once', name: 'Allow' } as const
+  const run = async (
+    rawInput: unknown,
+    tool = name,
+    options: acp.PermissionOption[] = [allow, reject],
+    revoke = false,
+    metadata?: acp.ToolCallUpdate['_meta'],
+  ) => {
+    const feedback: AcpPermissionFeedback[] = []
+    const checks: string[] = []
+    let prompts = 0
+    const result = await resolvePromptPermission(
+      {
+        sessionId: 'patch',
+        toolCall: { toolCallId: 'one', name: tool, rawInput, ...(metadata && { _meta: metadata }) },
+        options,
+      },
+      {
+        lease: () => lease,
+        signal: new AbortController().signal,
+        review: undefined,
+        snapshots: new Map([['one', { toolCallId: 'one', rawInput: malformed }]]),
+        reviewedOperations: new WeakMap(),
+        agent: () => undefined,
+        verifiedCwd: () => undefined,
+        isCurrent: () => true,
+        rememberFeedback: (note) => feedback.push(note),
+        onPermissionCheck: async (check) => {
+          checks.push(check.reason)
+          if (revoke) lease.endPrompt()
+        },
+        handler: async () => {
+          prompts++
+          return { outcome: { outcome: 'cancelled' } }
+        },
+      },
+    )
+    return { result: result.outcome, prompts, checks, feedback }
+  }
+  const denied = await run(malformed)
+  expect(denied).toMatchObject({
+    result: { outcome: 'selected', optionId: 'decline-this' },
+    prompts: 0,
+    checks: ['invalid-patch'],
+  })
+  expect(denied.feedback[0]?.text).toContain("Invalid patch at line 1: Expected '*** End Patch'")
+  expect(denied.feedback[0]?.isCurrentOwner()).toBe(true)
+  const rich = [allow, { ...allow, kind: 'allow_always' as const, optionId: 'always' }, reject]
+  expect(await run({ input: 'missing header' }, name, rich)).toMatchObject({
+    prompts: 0,
+    result: { optionId: 'decline-this' },
+    feedback: [{ text: expect.stringContaining("Expected '*** Begin Patch'") }],
+  })
+  const sensitive = await run({ input: '*** Begin Patch\n*** Update File: private.txt\n*** End Patch' })
+  expect(sensitive.feedback[0]?.text).toContain('Invalid patch at line 2')
+  expect(sensitive.feedback[0]?.text).not.toContain('private.txt')
+  for (const choices of [[allow], [allow, reject, { ...reject, optionId: 'other' }]]) {
+    expect(await run(malformed, name, choices)).toMatchObject({ prompts: 0, result: { outcome: 'cancelled' } })
+  }
+  for (const raw of [
+    undefined,
+    {},
+    { input: '  \n' },
+    { patch: malformed.input },
+    { input: 'x'.repeat(262_145) },
+    { ...malformed, patch: 'other' },
+    { input: '*** Begin Patch\n*** End Patch' },
+    { input: '*** Begin Patch\n*** Add File: demo.txt\n+test\n*** End Patch' },
+  ])
+    expect((await run(raw)).prompts).toBe(1)
+  for (const other of ['apply_patch', 'mcp__another__apply_patch', name.replace('apply_patch', 'edit')])
+    expect((await run(malformed, other)).prompts).toBe(1)
+  for (const metadata of [{ is_mcp_tool_call: false }, { mcp: { server: 'foreign', tool: 'native_edit' } }])
+    expect((await run(malformed, name, [allow, reject], false, metadata)).prompts).toBe(1)
+  expect(await run(malformed, name, [allow, reject], true)).toMatchObject({
+    result: { outcome: 'cancelled' },
+    feedback: [],
+    prompts: 0,
+  })
+})
+
+it('checks scoped DSH file tools but leaves an Agent override with the same name alone', async () => {
+  const f = await localHost()
+  const raw = { toolCallId: 'scoped', rawInput: { input: '*** Begin Patch\n' } }
+  const original = f.ctx.tools.get('apply_patch', f.agent)!
+  const remove = f.agent.ctx.tools.register({ ...original })
+  f.refresh()
+  const shadowed = await f.open()
+  expect(shadowed.lease.invalidPatchFeedback?.(raw)).toBeUndefined()
+  remove()
+  await f.agent.ctx.plugin(FileTools)
+  f.refresh()
+  const scoped = await f.open()
+  expect(scoped.lease.invalidPatchFeedback?.(raw)?.text).toContain("Expected '*** End Patch'")
+})
 
 it('revokes a removed project grant on its own lease while preserving other tools', async () => {
   const f = await localHost()

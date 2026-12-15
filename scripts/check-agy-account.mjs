@@ -123,7 +123,6 @@ try {
   assert.equal(pkg.engines.dsh, requireHost('./package.json').version)
   const checkWindowsDesktop = process.platform === 'win32' && !live
   const bundles = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', plugin]
-  if (checkWindowsDesktop) bundles.push('@deepseek-ai/dsh-cua-bundle')
   initProfile(profileDir, bundles)
   // The native Plugins inventory discovers installed packages through the profile manifest.
   const profileManifestPath = join(profileDir, 'package.json')
@@ -193,7 +192,13 @@ try {
       { id: 'web-runtime', config: { openBrowser: false, printUrl: false, surfaceContext: true } },
       { id: 'workspace-controller', config: { documentsDirectory: join(home, 'Documents') } },
       ...(checkWindowsDesktop
-        ? [{ id: 'cua-windows', config: { agentPreset: false, screenshotTarget: { longEdge: 512, maxBytes: 524288 } } }]
+        ? [
+            { id: 'ui-cua', config: { enabled: true } },
+            {
+              id: 'cua-windows',
+              config: { agentPreset: false, screenshotTarget: { longEdge: 512, maxBytes: 524288 } },
+            },
+          ]
         : []),
       { id: 'dsh-acp-adapter', config: { agents: profiles } },
     ]),
