@@ -3,7 +3,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type * as acp from '@agentclientprotocol/sdk'
-import { AcpSessionRuntime, type AcpSessionRuntimeOptions } from '../../../src/runtime/session/session-runtime.ts'
+import {
+  AcpSessionRuntime,
+  type AcpPromptOptions,
+  type AcpSessionRuntimeOptions,
+} from '../../../src/runtime/session/session-runtime.ts'
 import type { SubprocessSeam } from '../../../src/runtime/process/subprocess.ts'
 import { sharedTestSubprocess } from '../../fixtures/subprocess-seam-testing.ts'
 import { createAcpNativePermissionHandler, discardPermissionResponse } from '../../../src/domain/policy/permissions.ts'
@@ -33,6 +37,7 @@ afterEach(async () => {
 function createRuntime(
   onPermissionRequest: NonNullable<AcpSessionRuntimeOptions['onPermissionRequest']>,
   mode:
+    | { request: Partial<acp.ToolCallUpdate>; changes?: readonly Partial<acp.ToolCallUpdate>[] }
     | 'raw-input'
     | 'generic-metadata'
     | 'opencode-child'
@@ -40,8 +45,6 @@ function createRuntime(
     | 'content-json-prefixed'
     | 'content-json-unrelated'
     | 'content-json-late'
-    | 'renamed-tool'
-    | 'reverted-input'
     | 'devin-mcp-bare-name'
     | 'devin-mcp-uncorrelated'
     | 'devin-mcp-verified'
@@ -55,12 +58,13 @@ function createRuntime(
 ): AcpSessionRuntime {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-runtime-permission-snapshot-'))
   roots.push(root)
-  const devin = mode.startsWith('devin-mcp-')
+  const race = typeof mode === 'object' ? mode : undefined
+  const devin = typeof mode === 'string' && mode.startsWith('devin-mcp-')
   const peer = devin
     ? { name: 'affogato', title: 'Devin Agent', version: '3000.16.16' }
     : { name: mode === 'opencode-child' ? 'OpenCode' : 'permission-snapshot', version: '1' }
   const initialInput =
-    mode === 'raw-input' || mode === 'reverted-input' || devin || mode === 'bridge-tool'
+    race || mode === 'raw-input' || devin || mode === 'bridge-tool'
       ? `rawInput:{command:'printf SNAPSHOT_OK'},`
       : `content:[{type:'content',content:{type:'text',text:'{\\"command\\":\\"printf SNAPSHOT_OK\\"}'}}],`
   const permissionCallId =
@@ -96,28 +100,32 @@ function createRuntime(
   const firstPrompt =
     mode === 'content-json-late'
       ? `permission(permissionId);setTimeout(()=>{${updates}},40);`
-      : `${updates}permission(permissionId);` +
-        (mode === 'renamed-tool'
-          ? `setTimeout(()=>send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'${updateSessionId}',update:{sessionUpdate:'tool_call_update',toolCallId:'shared-call',title:'Different operation'}}}),40);`
-          : mode === 'reverted-input'
-            ? `setTimeout(()=>{for(const command of ['printf SNAPSHOT_OK', 'printf REQUESTED'])send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'${updateSessionId}',update:{sessionUpdate:'tool_call_update',toolCallId:'shared-call',rawInput:{command}}}})},40);`
-            : '')
-  const requestContent =
-    mode === 'reverted-input'
-      ? ",rawInput:{command:'printf REQUESTED'}"
-      : mode === 'raw-input'
-        ? ''
-        : `,content:[{type:'content',content:{type:'text',text:'Requesting approval to run the visible command'}}]`
+      : `${updates}permission(permissionId);`
+  // Release these wire updates only when the approval or audit has actually started.
+  const pendingChanges = race?.changes?.length
+    ? `const waiting = setInterval(() => {
+        if (!require('node:fs').existsSync('advance')) return
+        clearInterval(waiting)
+        for (const change of ${JSON.stringify(race.changes)})
+          send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'${updateSessionId}',update:{sessionUpdate:'tool_call_update',toolCallId:'shared-call',...change}}})
+      }, 5)`
+    : ''
+  const requestContent = race
+    ? `,...${JSON.stringify(race.request)}`
+    : mode === 'raw-input'
+      ? ''
+      : `,content:[{type:'content',content:{type:'text',text:'Requesting approval to run the visible command'}}]`
   const capturePrompt =
-    echoPermissionResult === 'capture-prompts'
+    race || echoPermissionResult === 'capture-prompts'
       ? `require('node:fs').appendFileSync('prompts.jsonl',JSON.stringify(m.params.prompt)+'\\n');`
       : ''
   const replyMeta = mode === 'generic-metadata' ? ",_meta:{source:'background_task_completed'}" : ''
   const permissionEcho =
-    echoPermissionResult === true || mode === 'generic-metadata'
+    race || echoPermissionResult === true || mode === 'generic-metadata'
       ? `send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'${updateSessionId}',update:{sessionUpdate:'agent_message_chunk'${replyMeta},content:{type:'text',text:JSON.stringify(m.result)}}}});`
       : ''
-  const denyOption = typeof echoPermissionResult === 'string' ? ",{optionId:'deny',name:'Deny',kind:'reject_once'}" : ''
+  const denyOption =
+    race || typeof echoPermissionResult === 'string' ? ",{optionId:'deny',name:'Deny',kind:'reject_once'}" : ''
   const retryFirstDenial =
     echoPermissionResult === 'capture-prompts'
       ? `if (m.id === 101 && m.result?.outcome?.optionId === 'deny') {
@@ -150,7 +158,9 @@ function createRuntime(
           ${capturePrompt}
           const permissionId = 100 + ++promptSeq
           promptIds.set(permissionId, m.id)
-          if (promptSeq === 1) { ${firstPrompt} } else permission(permissionId)
+          if (promptSeq === 1) { ${firstPrompt} ${pendingChanges} }
+          else if (${!!race}) send({jsonrpc:'2.0',id:m.id,result:{stopReason:'end_turn'}})
+          else permission(permissionId)
         } else if (promptIds.has(m.id)) {
           ${retryFirstDenial}
           ${permissionEcho}
@@ -181,6 +191,34 @@ function createRuntime(
   })
   runtimes.push(runtime)
   return runtime
+}
+
+function permissionRace(changes: readonly Partial<acp.ToolCallUpdate>[]) {
+  const observed = Promise.withResolvers<void>()
+  const advance = vi.fn(async () => {
+    fs.writeFileSync(path.join(roots.at(-1)!, 'advance'), '')
+    await observed.promise
+  })
+  async function reply(runtime: AcpSessionRuntime, options?: AcpPromptOptions) {
+    const received: string[] = []
+    let remaining = changes.length
+    await runtime.prompt(
+      PROMPT,
+      ({ update }) => {
+        if (update.sessionUpdate === 'tool_call_update' && advance.mock.calls.length && --remaining === 0)
+          observed.resolve()
+        if (update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text')
+          received.push(update.content.text)
+      },
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      options,
+    )
+    return JSON.parse(received.join('')).outcome
+  }
+  return { advance, reply }
 }
 
 async function permissionBridge(profile?: 'devin') {
@@ -1018,16 +1056,133 @@ describe('AcpSessionRuntime prompt-scoped permission snapshots', () => {
     expect(phases).toEqual(['asked', 'decided'])
   })
 
-  it('invalidates a pending AI decision when the Agent changes only the reviewed title', async () => {
-    const input = { task: () => 'Check the current files' }
-    const runtime = createRuntime(async (_request, _signal, _deny, review) => {
-      expect(review?.current()).toBe(true)
-      await vi.waitFor(() => expect(review?.current()).toBe(false))
-      return { outcome: { outcome: 'cancelled' } }
-    }, 'renamed-tool')
-    await runtime.prompt(PROMPT, () => undefined, undefined, undefined, undefined, undefined, {
-      reviewInput: () => input,
+  const original = { rawInput: { command: 'printf REQUESTED' } }
+  const changed = { rawInput: { command: 'printf CHANGED' } }
+  const progress = { status: 'in_progress', rawOutput: { phase: 'waiting' } } as const
+  it.each([
+    ['human', 'changed', [changed]],
+    ['human', 'restored', [changed, original]],
+    ['human', 'completed', [{ status: 'completed' }]],
+    ['human', 'progress', [progress]],
+    ['policy', 'changed', [changed]],
+    ['policy', 'progress', [progress]],
+    ['audit', 'failed', [{ status: 'failed' }]],
+  ] as const)('revalidates the %s answer without an AI review context (%s)', async (via, scenario, changes) => {
+    const { advance, reply } = permissionRace(changes)
+    const owner = {}
+    const phases: string[] = []
+    const active = vi.fn()
+    const handler = createAcpNativePermissionHandler({
+      getAgent: () => owner,
+      approval: {
+        ...(via === 'policy' && {
+          evaluateBinary: async () => {
+            await advance()
+            return 'allow-once' as const
+          },
+        }),
+        request: async ({ signal }) => {
+          if (via === 'human') {
+            await advance()
+            active(!signal?.aborted)
+          }
+          return 'allowed-once'
+        },
+      },
+      audit: {
+        append: async ({ data }) => {
+          phases.push(data.phase)
+          if (via === 'audit' && data.phase === 'decided') await advance()
+        },
+      },
     })
+    const runtime = createRuntime(handler, { request: original, changes })
+    expect(await reply(runtime)).toEqual(
+      scenario === 'progress' ? { outcome: 'selected', optionId: 'allow' } : { outcome: 'cancelled' },
+    )
+    expect(advance).toHaveBeenCalledOnce()
+    if (via === 'human') await vi.waitFor(() => expect(active).toHaveBeenCalledWith(scenario === 'progress'))
+    if (via === 'audit') await vi.waitFor(() => expect(phases).toContain('decision-withdrawn'))
+  })
+
+  it.each(['request', 'snapshot'] as const)('never opens a card for a terminal %s', async (source) => {
+    const shown = vi.fn(async () => ({ outcome: { outcome: 'selected' as const, optionId: 'allow' } }))
+    const runtime = createRuntime(
+      shown,
+      { request: { status: source === 'request' ? 'failed' : 'in_progress' } },
+      source === 'snapshot' ? 'completed' : 'in_progress',
+    )
+    expect(await permissionRace([]).reply(runtime)).toEqual({ outcome: 'cancelled' })
+    expect(shown).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['changed', { rawInput: { input: '*** Begin Patch\n*** End Patch' } }],
+    ['completed', { status: 'completed' }],
+    ['progress', progress],
+  ] as const)(
+    'rechecks the patch before rejecting and sending next-turn feedback after a %s update during audit',
+    async (scenario, change) => {
+      const changes = [change]
+      const { advance, reply } = permissionRace(changes)
+      const signal = new AbortController().signal
+      const shown = vi.fn(async () => ({ outcome: { outcome: 'cancelled' as const } }))
+      const checks: string[] = []
+      const runtime = createRuntime(
+        shown,
+        { request: { name: 'mcp__dsh__apply_patch', rawInput: { input: '*** Begin Patch\n' } }, changes },
+        'in_progress',
+        {
+          signal,
+          servers: [],
+          beginPrompt() {},
+          endPrompt() {},
+          async close() {},
+          inspectPermission: () => ({ reason: 'approval-required', verifiedToolName: 'apply_patch' }),
+          permissionSignal: () => signal,
+          validatePermissionDecision: () => true,
+          invalidPatchFeedback: () => ({ text: 'Invalid patch at line 1', isCurrentOwner: () => true }),
+        },
+        async (check) => {
+          checks.push(check.reason)
+          await advance()
+        },
+      )
+      const current = scenario === 'progress'
+      const outcome = await reply(runtime)
+      expect(checks).toEqual(['invalid-patch'])
+      expect(shown).not.toHaveBeenCalled()
+      await runtime.prompt(PROMPT, () => {})
+      const prompts = fs
+        .readFileSync(path.join(roots.at(-1)!, 'prompts.jsonl'), 'utf8')
+        .trim()
+        .split('\n')
+      expect(prompts).toHaveLength(2)
+      expect({ outcome, queued: prompts[1]!.includes('Invalid patch at line 1') }).toEqual({
+        outcome: current ? { outcome: 'selected', optionId: 'deny' } : { outcome: 'cancelled' },
+        queued: current,
+      })
+    },
+  )
+
+  it.each([
+    ['a title change', [{ title: 'Different operation' }]],
+    ['a change back to the original input', [{ rawInput: { command: 'printf SNAPSHOT_OK' } }, original]],
+  ] as const)('invalidates a pending AI decision after %s', async (_name, changes) => {
+    const { advance, reply } = permissionRace(changes)
+    const input = { task: () => 'Check the current files' }
+    const observed = vi.fn()
+    const runtime = createRuntime(
+      async (_request, _signal, _deny, review) => {
+        observed(review?.current(), review?.toolCall.rawInput)
+        await advance()
+        observed(review?.current())
+        return { outcome: { outcome: 'cancelled' } }
+      },
+      { request: original, changes },
+    )
+    await reply(runtime, { reviewInput: () => input })
+    await vi.waitFor(() => expect(observed.mock.calls).toEqual([[true, original.rawInput], [false]]))
   })
 
   it('binds origin verification to the actual connection and checks again after reconnecting', async () => {
@@ -1072,19 +1227,6 @@ describe('AcpSessionRuntime prompt-scoped permission snapshots', () => {
       expect(review?.current()).toBe(true)
       return { outcome: { outcome: 'cancelled' } }
     }, 'opencode-child')
-    await runtime.prompt(PROMPT, () => undefined, undefined, undefined, undefined, undefined, {
-      reviewInput: () => input,
-    })
-  })
-
-  it('keeps a permission invalid after a streamed argument overrides the request and then changes back', async () => {
-    const input = { task: () => 'Check the current files' }
-    const runtime = createRuntime(async (_request, _signal, _deny, review) => {
-      expect(review?.toolCall.rawInput).toEqual({ command: 'printf REQUESTED' })
-      expect(review?.current()).toBe(true)
-      await vi.waitFor(() => expect(review?.current()).toBe(false))
-      return { outcome: { outcome: 'cancelled' } }
-    }, 'reverted-input')
     await runtime.prompt(PROMPT, () => undefined, undefined, undefined, undefined, undefined, {
       reviewInput: () => input,
     })

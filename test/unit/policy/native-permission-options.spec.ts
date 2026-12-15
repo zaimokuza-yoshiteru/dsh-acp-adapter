@@ -305,6 +305,90 @@ describe('complete ACP permission choices', () => {
     expect(ask).toHaveBeenCalledTimes(options.length)
   })
 
+  it.each(['en', 'zh'] as const)(
+    'shows each ambiguous permission scope without changing its wire ID (%s)',
+    async (locale) => {
+      const options = [
+        option('basic', 'Allow', 'allow_once'),
+        option('standing', 'Allow', 'allow_always'),
+        option('once', 'Approve', 'allow_once'),
+        option('persistent', ' Approve ', 'allow_always'),
+        option('no', '', 'reject_once'),
+        option('never', '  ', 'reject_always'),
+        option('unchanged', 'Allow for this project', 'allow_always'),
+      ]
+      const expected = {
+        en: [
+          'Allow once',
+          'Always allow',
+          'Approve · Allow once',
+          'Approve · Always allow',
+          'Reject once',
+          'Always reject',
+          'Allow for this project',
+        ],
+        zh: [
+          '本次允许',
+          '持续允许',
+          'Approve · 本次允许',
+          'Approve · 持续允许',
+          '本次拒绝',
+          '持续拒绝',
+          'Allow for this project',
+        ],
+      }
+      let index = 0
+      const ask = vi.fn<AcpNativeUserQuestionService['ask']>(async ({ questions }) => ({
+        answers: [{ id: questions[0]!.id, selected: [expected[locale][index++]!] }],
+      }))
+      const handle = createAcpNativePermissionHandler({
+        locale,
+        permissionQuestions: { ask },
+        getAgent: () => livePermissionAgent,
+      })
+      for (const choice of options) {
+        await expect(handle(request(options))).resolves.toEqual({
+          outcome: { outcome: 'selected', optionId: choice.optionId },
+        })
+      }
+      const card = ask.mock.calls[0]![0].questions[0]!
+      expect(card.options?.map(({ label }) => label)).toEqual(expected[locale])
+      expect(card.acpTranslation?.labels).toEqual(expected[locale === 'zh' ? 'en' : 'zh'])
+    },
+  )
+
+  it('keeps the real scope visible when a supplied name matches a generated scope', async () => {
+    const ask = vi.fn<AcpNativeUserQuestionService['ask']>(async () => ({ answers: [] }))
+    await createAcpNativePermissionHandler({ userQuestions: { ask }, getAgent: () => livePermissionAgent })(
+      request([option('once', '', 'allow_once'), option('persistent', 'Allow once', 'allow_always')]),
+    )
+    expect(ask.mock.calls[0]![0].questions[0]!.options).toEqual([
+      { label: '1. Allow once' },
+      { label: '2. Allow once · Always allow' },
+    ])
+  })
+
+  it('does not describe a Devin mode change as a one-time grant or infer an unknown scope', async () => {
+    const ask = vi.fn<AcpNativeUserQuestionService['ask']>(async () => ({ answers: [] }))
+    const handle = createAcpNativePermissionHandler({
+      permissionProfile: 'devin',
+      permissionQuestions: { ask },
+      getAgent: () => livePermissionAgent,
+    })
+    await expect(
+      handle(
+        request([
+          option('plan_bypass', '', 'allow_once'),
+          option('unrecognized', '', 'other' as acp.PermissionOption['kind']),
+        ]),
+      ),
+    ).resolves.toEqual({ outcome: { outcome: 'cancelled' } })
+    expect(ask.mock.calls[0]![0].questions[0]!.options).toEqual([
+      { label: 'Change permission mode' },
+      { label: 'Agent option' },
+    ])
+  })
+
   it('preserves long option scope and the full permission payload on the question', async () => {
     const target = `/workspace/${'deep/'.repeat(60)}specific-file.txt`
     const first = `Authorize ${'project directory '.repeat(15)}for this turn only`

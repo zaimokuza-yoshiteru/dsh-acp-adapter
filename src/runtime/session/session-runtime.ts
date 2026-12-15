@@ -11,7 +11,12 @@ import type * as acp from '@agentclientprotocol/sdk/unstable'
 import type { observeReviewReply, ReviewReplyActivity } from './review-reply-activity.ts'
 import { isOpenCodePeer } from '../../agents/opencode.ts'
 import { codexElicitationPolicyAvailable } from '../../agents/codex.ts'
-import { mergeToolCallSnapshot, raceAbort, resolvePromptPermission } from './prompt-permission.ts'
+import {
+  mergeToolCallSnapshot,
+  raceAbort,
+  resolvePromptPermission,
+  type PendingPermission,
+} from './prompt-permission.ts'
 import type { AcpHistoryForkPoint } from '../../contract/fork-point.ts'
 import { AcpPromptForkPoints, AcpSessionForkCursors } from './fork-point.ts'
 import { CodexForkReplay } from './codex-fork-replay.ts'
@@ -401,7 +406,7 @@ export class AcpSessionRuntime {
   /** One map per active prompt. Tool call ids are only meaningful inside this
    * lifetime for permission enrichment and must never leak into another turn. */
   private promptToolSnapshots: Map<string, acp.ToolCallUpdate> | undefined
-  private readonly reviewedOperations = new WeakMap<acp.ToolCallUpdate, acp.ToolCallUpdate>()
+  private readonly reviewedOperations = new WeakMap<acp.ToolCallUpdate, PendingPermission>()
   private readonly preToolCalls = new AgyPreToolCalls()
   private readonly cancelGraceMs: number
   private readonly retiredMcpLeases = new Set<AcpMcpLease>()
@@ -1871,17 +1876,16 @@ export class AcpSessionRuntime {
         const prior = snapshots.get(update.toolCallId)
         const next = mergeToolCallSnapshot(prior, update)
         snapshots.set(update.toolCallId, next)
-        const reviewed = prior && this.reviewedOperations.get(prior)
-        if (reviewed && update.status !== 'completed' && update.status !== 'failed') {
-          // Compare the patch to the actual permission payload. It may have overridden
-          // streamed arguments. Once an operation changes, a later reversal cannot revive it.
-          const patched = mergeToolCallSnapshot(reviewed, update)
-          if (
-            (['kind', 'name', 'title', 'rawInput', 'content', 'locations', '_meta'] as const).every((key) =>
-              isDeepStrictEqual(reviewed[key], patched[key]),
-            )
+        const pending = prior && this.reviewedOperations.get(prior)
+        if (pending) {
+          // Compare to the permission payload, which can override an earlier
+          // snapshot. Once invalidated, even an identical update cannot revive it.
+          const patched = mergeToolCallSnapshot(pending.call, update)
+          const changed = (['kind', 'name', 'title', 'rawInput', 'content', 'locations', '_meta'] as const).some(
+            (key) => !isDeepStrictEqual(pending.call[key], patched[key]),
           )
-            this.reviewedOperations.set(next, reviewed)
+          if (changed || patched.status === 'completed' || patched.status === 'failed') pending.controller.abort()
+          else this.reviewedOperations.set(next, pending)
         }
       }
     }

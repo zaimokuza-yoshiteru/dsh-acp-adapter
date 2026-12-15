@@ -54,7 +54,7 @@ A real provider should use its existing machine policy service, pass `request.si
 
 ## DSH patch syntax check
 
-On `session/request_permission`, the adapter verifies that the current MCP connection exposes the official DSH file tool for `apply_patch`. It checks syntax only when the request itself supplies a single non-blank string field `rawInput.input` and the adapter can load the executing tool's own parser. The check accepts up to 262,144 UTF-16 code units. It does not read or write target files or check whether the patch applies to their contents.
+On `session/request_permission`, the adapter verifies that the current MCP connection exposes the official DSH `apply_patch` tool and loads that tool’s own parser. The request itself must supply the arguments in `rawInput` or in an exact, verified MCP wrapper (CodeBuddy `rawInput.params` or Codex `rawInput.arguments`). The arguments must contain only a non-blank `input` string of at most 262,144 UTF-16 code units. Earlier tool updates can supply context to a policy or a card. They may be incomplete, so they cannot trigger a syntax rejection on their own. The check never reads or writes target files or tests whether the patch applies to their contents.
 
 - On a definite syntax error, the adapter selects the unique `reject_once` before calling any policy provider. If no unique rejection exists, it cancels the request. Neither path opens an approval card or grants access.
 - Valid patches, empty or conflicting arguments, oversized inputs, unverified tools or parsers, and Agent-native tools keep their existing approval flow. Display titles and policy messages cannot establish ownership.
@@ -83,7 +83,7 @@ Return one of the following strings or an object of the form `{ decision, reason
 | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `allow-once`     | Selects the original ID only when there is exactly one `allow_once`. Missing or multiple once scopes retain complete human choice. Never converts to a standing grant.                                                |
 | `deny-once`      | Selects the original ID of a unique `reject_once`. If rejection cannot be represented uniquely, cancels without a human fallback that could allow the operation.                                                      |
-| `not-applicable` | Ends the policy chain and retains complete human choice. Call and return `next()` to defer to another provider.                                                                                                       |
+| `not-applicable` | Ends the policy chain and returns to the existing approval flow. Call and return `next()` to defer to another provider.                                                                                               |
 | `cancelled`      | Cancels authorization without falling back to a human grant.                                                                                                                                                          |
 | `failed`         | Cancels authorization and uses native feedback to state that the rule was unavailable and the operation was not authorized. Exceptions and invalid results receive this treatment without exposing exception details. |
 
@@ -110,7 +110,7 @@ The event supplies the executing Agent, the ACP session and tool call, and a can
 This event uses Cordis waterfall, not an aggregate vote:
 
 1. Providers normally run in registration order. Explicit `{ prepend: true }` puts a listener before existing listeners. Scope filtering uses the original Agent identity and its ancestors; sibling sessions do not receive one another's requests.
-2. A provider without an applicable rule should `return next()`. The end of the chain returns `not-applicable` to providers. When every provider defers and AI approval is enabled, eligible OpenCode requests go to the selected review model. A provider that returns `not-applicable` directly sends the request to a person.
+2. A provider without an applicable rule should `return next()`. The end of the chain returns `not-applicable` to providers. When every provider defers and AI approval is enabled, eligible OpenCode requests go to the selected review model. Returning `not-applicable` directly skips the adapter’s AI review. Requests with additional choices retain the full card. Ordinary binary requests go through the native DSH approval chain, where another configured handler may answer.
 3. Returning a result without calling `next()` prevents later providers from running. Returning `not-applicable` also ends the chain; it does not automatically skip that provider.
 4. This is ordered delegation, **not a global deny-overrides policy across plugins**. An earlier allow can prevent a later deny from being evaluated. Deployment owners must own the ordering, and providers should not rewrite a downstream decision after invoking `next()`.
 

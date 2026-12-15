@@ -4,6 +4,8 @@
 
 The Agent decides when to request permission for its own tools and MCP calls. DSH executes tools exposed by the session and checks each call against its current tool definitions and execution rules. [Integrate your own policy plugin](policy-plugins.en.md).
 
+For blank or duplicate approval labels, check the scope shown with each choice. An “always” choice can affect future calls. If the Agent changes the operation or marks it complete or failed while approval is pending, the adapter cancels the request. Review the updated operation in a fresh request.
+
 ## Agent modes and DSH tool permissions in a conversation
 
 When you select an ACP model, the composer shows the Agent’s modes and settings. Before sending the first message, you can preselect options found during the connection check. Some idle sessions let you choose the next mode from the last reported options while disconnected. Reconnect to change other settings. Controls are read-only during a turn or if you only have viewing rights.

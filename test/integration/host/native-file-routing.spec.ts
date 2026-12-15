@@ -99,12 +99,12 @@ async function localHost(Filesystem = OfficialLocalFileSystem, Subprocess = Loca
       step = capture()
     },
     key: () => key(ctx, agent.id, step.toolStep.declarations, readSelected, readProjectTools),
-    async open() {
+    async open(wireProfile?: string) {
       const lease = (await createDshToolBridge(
         ctx,
         agent.id,
         { mcpCapabilities: { http: true } },
-        undefined,
+        wireProfile,
         step.toolStep.declarations,
         readStep,
         undefined,
@@ -123,19 +123,29 @@ async function localHost(Filesystem = OfficialLocalFileSystem, Subprocess = Loca
   }
 }
 
-it('rejects only definite syntax errors from the advertised DSH patch implementation before approval', async () => {
+async function patchApproval(wireProfile?: string) {
   const f = await localHost()
-  const { lease } = await f.open()
-  const name = 'mcp__' + lease.servers[0]!.name + '__apply_patch'
+  const { lease } = await f.open(wireProfile)
+  const server = lease.servers[0]!.name
+  const name = 'mcp__' + server + '__apply_patch'
   const malformed = { input: '*** Begin Patch\n' }
   const reject = { optionId: 'decline-this', kind: 'reject_once', name: 'Decline' } as const
   const allow = { optionId: 'ok', kind: 'allow_once', name: 'Allow' } as const
   const run = async (
     rawInput: unknown,
-    tool = name,
-    options: acp.PermissionOption[] = [allow, reject],
-    revoke = false,
-    metadata?: acp.ToolCallUpdate['_meta'],
+    {
+      tool = name,
+      options = [allow, reject],
+      revoke = false,
+      metadata,
+      snapshot = malformed,
+    }: {
+      tool?: string
+      options?: acp.PermissionOption[]
+      revoke?: boolean
+      metadata?: acp.ToolCallUpdate['_meta']
+      snapshot?: unknown
+    } = {},
   ) => {
     const feedback: AcpPermissionFeedback[] = []
     const checks: string[] = []
@@ -150,7 +160,7 @@ it('rejects only definite syntax errors from the advertised DSH patch implementa
         lease: () => lease,
         signal: new AbortController().signal,
         review: undefined,
-        snapshots: new Map([['one', { toolCallId: 'one', rawInput: malformed }]]),
+        snapshots: new Map([['one', { toolCallId: 'one', rawInput: snapshot }]]),
         reviewedOperations: new WeakMap(),
         agent: () => undefined,
         verifiedCwd: () => undefined,
@@ -168,6 +178,11 @@ it('rejects only definite syntax errors from the advertised DSH patch implementa
     )
     return { result: result.outcome, prompts, checks, feedback }
   }
+  return { run, name, server, malformed, allow, reject }
+}
+
+it('rejects only definite syntax errors from the advertised DSH patch implementation before approval', async () => {
+  const { run, name, malformed, allow, reject } = await patchApproval()
   const denied = await run(malformed)
   expect(denied).toMatchObject({
     result: { outcome: 'selected', optionId: 'decline-this' },
@@ -177,7 +192,7 @@ it('rejects only definite syntax errors from the advertised DSH patch implementa
   expect(denied.feedback[0]?.text).toContain("Invalid patch at line 1: Expected '*** End Patch'")
   expect(denied.feedback[0]?.isCurrentOwner()).toBe(true)
   const rich = [allow, { ...allow, kind: 'allow_always' as const, optionId: 'always' }, reject]
-  expect(await run({ input: 'missing header' }, name, rich)).toMatchObject({
+  expect(await run({ input: 'missing header' }, { options: rich })).toMatchObject({
     prompts: 0,
     result: { optionId: 'decline-this' },
     feedback: [{ text: expect.stringContaining("Expected '*** Begin Patch'") }],
@@ -186,7 +201,7 @@ it('rejects only definite syntax errors from the advertised DSH patch implementa
   expect(sensitive.feedback[0]?.text).toContain('Invalid patch at line 2')
   expect(sensitive.feedback[0]?.text).not.toContain('private.txt')
   for (const choices of [[allow], [allow, reject, { ...reject, optionId: 'other' }]]) {
-    expect(await run(malformed, name, choices)).toMatchObject({ prompts: 0, result: { outcome: 'cancelled' } })
+    expect(await run(malformed, { options: choices })).toMatchObject({ prompts: 0, result: { outcome: 'cancelled' } })
   }
   for (const raw of [
     undefined,
@@ -200,13 +215,55 @@ it('rejects only definite syntax errors from the advertised DSH patch implementa
   ])
     expect((await run(raw)).prompts).toBe(1)
   for (const other of ['apply_patch', 'mcp__another__apply_patch', name.replace('apply_patch', 'edit')])
-    expect((await run(malformed, other)).prompts).toBe(1)
+    expect((await run(malformed, { tool: other })).prompts).toBe(1)
   for (const metadata of [{ is_mcp_tool_call: false }, { mcp: { server: 'foreign', tool: 'native_edit' } }])
-    expect((await run(malformed, name, [allow, reject], false, metadata)).prompts).toBe(1)
-  expect(await run(malformed, name, [allow, reject], true)).toMatchObject({
+    expect((await run(malformed, { metadata })).prompts).toBe(1)
+  expect(await run(malformed, { revoke: true })).toMatchObject({
     result: { outcome: 'cancelled' },
     feedback: [],
     prompts: 0,
+  })
+})
+
+it.each(['codebuddy', 'codex'])('checks only the exact current %s MCP patch envelope', async (profile) => {
+  const { run, server, malformed, name } = await patchApproval(profile)
+  const call =
+    profile === 'codebuddy'
+      ? { tool: 'DeferExecuteTool', metadata: { 'codebuddy.ai/toolName': 'DeferExecuteTool' } }
+      : { tool: 'apply_patch', metadata: { is_mcp_tool_call: true } }
+  const wrap = (args: unknown, target = server) =>
+    profile === 'codebuddy'
+      ? { toolName: 'mcp__' + target + '__apply_patch', params: args }
+      : { server: target, tool: 'apply_patch', arguments: args }
+  const raw = wrap(malformed)
+  expect(await run(raw, call)).toMatchObject({
+    result: { outcome: 'selected', optionId: 'decline-this' },
+    prompts: 0,
+    checks: ['invalid-patch'],
+    feedback: [{ text: expect.stringContaining("Expected '*** End Patch'") }],
+  })
+  for (const input of [
+    wrap({ input: '*** Begin Patch\n*** End Patch' }),
+    wrap({ ...malformed, extra: true }),
+    wrap({ input: 'x'.repeat(262_145) }),
+    wrap(malformed, 'other'),
+    { ...raw, extra: true },
+    { ...raw, input: 'another' },
+  ])
+    expect(await run(input, call)).toMatchObject({ prompts: 1, feedback: [] })
+  expect(await run(undefined, { ...call, snapshot: raw })).toMatchObject({ prompts: 1, feedback: [] })
+  expect(await run(raw, { ...call, tool: 'edit' })).toMatchObject({ prompts: 1, feedback: [] })
+  for (const extra of [{ 'codebuddy.ai/toolName': 'Bash' }, { reviewer: 'required' }])
+    expect(await run(raw, { ...call, metadata: { ...call.metadata, ...extra } })).toMatchObject({
+      prompts: 1,
+      feedback: [],
+    })
+  if (profile === 'codebuddy') expect((await run(raw, { tool: call.tool })).checks).toEqual(['invalid-patch'])
+  if (profile === 'codex') expect((await run(raw, { tool: name })).prompts).toBe(1)
+  expect(await run(raw, { ...call, revoke: true })).toMatchObject({
+    result: { outcome: 'cancelled' },
+    prompts: 0,
+    feedback: [],
   })
 })
 
