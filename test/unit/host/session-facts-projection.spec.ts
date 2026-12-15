@@ -648,7 +648,14 @@ describe('ACP execution SessionProjection integration', () => {
     view.publishPlan!([], b)
     expect(dock()).toMatchObject({ todos: [], acpPlanDock: null })
     view.publishPlan!(entries('Legacy'))
-    expect(dock()).toMatchObject({ todos: entries('Legacy'), acpPlanDock: null })
+    expect(dock()).toMatchObject({ todos: entries('Legacy'), acpPlanDock: { legacy: true } })
+    view.publishPlan!(entries('Different'), b)
+    expect(dock().todos).toEqual(entries('Legacy'))
+    view.publishPlan!(entries('Update'))
+    expect(dock().todos).toEqual(entries('Update'))
+    session.append('todo/write', { todos: entries('Update') })
+    view.publishPlan!([])
+    expect(dock()).toMatchObject({ todos: entries('Update'), acpPlanDock: null })
   })
 
   it('uses only the compact replay marker shape in checkpoint state', async () => {

@@ -6,7 +6,7 @@ import { acpAgentIdFromRoute } from '../../contract/agent-config.ts'
 import type {} from '../../contract/external-subagent.ts'
 import type { ManagedAcpRouteCatalog } from '../data/managed-routes.ts'
 import { selectedAgentProvider, useComposerDefault, type ComposerDefaultProvider } from './composer-provider.ts'
-import { composeNativeSlot, type EntryProps } from './native-tool-renderer.ts'
+import { composeStockSlot, type EntryProps } from './native-tool-renderer.ts'
 
 type Props = {
   Native: ComponentType<EntryProps>
@@ -88,28 +88,8 @@ export function installNativePermissionControl(
   ] as const
   for (const { slot, module, id, render } of surfaces) {
     const registrant = 'acp-' + (id ?? 'native-permission')
-    composeNativeSlot(
-      ctx,
-      slot,
-      (entry) => {
-        if (entry.module !== module || entry.options.id !== id || (entry.options.priority ?? 0) !== 0) return false
-        const winner = ctx.slots.entriesOfSlot(slot).find((row) => row.options.id === id)
-        return (
-          (winner === entry || winner?.registrant === registrant) &&
-          ctx.slots
-            .entries(slot)
-            .every(
-              (row) =>
-                row.options.id !== id ||
-                row === entry ||
-                row.registrant === registrant ||
-                (row.options.priority ?? 0) > 0,
-            )
-        )
-      },
-      (Native, nativeProps) => h(render, { Native, nativeProps, routes, defaults, explain }),
-      () => ({ priority: -Number.MIN_VALUE }),
-      registrant,
+    composeStockSlot(ctx, slot, module, { id }, registrant, (Native, nativeProps) =>
+      h(render, { Native, nativeProps, routes, defaults, explain }),
     )
   }
 }

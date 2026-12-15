@@ -8,6 +8,7 @@ export interface AcpPermissionCheck {
     | 'identity-unmatched'
     | 'invalid-tool-name'
     | 'invalid-patch'
+    | 'worktree-unsupported'
   readonly toolName?: string
   readonly identitySource?:
     | 'codex-input'

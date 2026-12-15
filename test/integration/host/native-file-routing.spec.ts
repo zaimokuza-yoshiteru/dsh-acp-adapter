@@ -123,8 +123,24 @@ async function localHost(Filesystem = OfficialLocalFileSystem, Subprocess = Loca
   }
 }
 
-async function patchApproval(wireProfile?: string) {
-  const f = await localHost()
+type LocalHost = Awaited<ReturnType<typeof localHost>>
+
+async function mountExecHost(f: LocalHost, config: { allowHostSwitch?: boolean; style?: string } = {}) {
+  const host = createRequire(createRequire(import.meta.url).resolve('@deepseek-ai/dsh/package.json'))
+  const bundle = pathToFileURL(host.resolve('@deepseek-ai/dsh-client-ui-exec-host/package.json')).href
+  await f.ctx.plugin(Loader, { baseUrl: bundle })
+  await f.ctx.loader.create({ name: '@deepseek-ai/dsh-exec-host' })
+  const routing = await f.ctx.loader.create({
+    name: '@deepseek-ai/dsh-tool-exec-host',
+    config,
+  })
+  await f.ctx.loader.await()
+  f.refresh()
+  return routing
+}
+
+async function patchApproval(wireProfile?: string, host?: LocalHost) {
+  const f = host ?? (await localHost())
   const { lease } = await f.open(wireProfile)
   const server = lease.servers[0]!.name
   const name = 'mcp__' + server + '__apply_patch'
@@ -142,7 +158,7 @@ async function patchApproval(wireProfile?: string) {
     }: {
       tool?: string
       options?: acp.PermissionOption[]
-      revoke?: boolean
+      revoke?: boolean | (() => Promise<void>)
       metadata?: acp.ToolCallUpdate['_meta']
       snapshot?: unknown
     } = {},
@@ -168,7 +184,8 @@ async function patchApproval(wireProfile?: string) {
         rememberFeedback: (note) => feedback.push(note),
         onPermissionCheck: async (check) => {
           checks.push(check.reason)
-          if (revoke) lease.endPrompt()
+          if (typeof revoke === 'function') await revoke()
+          else if (revoke) lease.endPrompt()
         },
         handler: async () => {
           prompts++
@@ -224,6 +241,100 @@ it('rejects only definite syntax errors from the advertised DSH patch implementa
     prompts: 0,
   })
 })
+
+it('checks patch syntax through the official switch view without making host tools local', async () => {
+  const f = await localHost()
+  const routing = await mountExecHost(f)
+  const wrapped = f.ctx.tools.get('apply_patch', f.agent)!
+  expect(wrapped.origin?.name).toBe('apply_patch')
+  expect(wrapped.resolveHost).toBeTypeOf('function')
+  f.set(['apply_patch'])
+  f.setProjectTools(['apply_patch'])
+  const current = await f.open()
+  expect(await current.list()).toContain('apply_patch')
+  expect(current.lease.openCodeProjectToolNames).toBeUndefined()
+  const { run, malformed } = await patchApproval(undefined, f)
+  const invalid = {
+    prompts: 0,
+    checks: ['invalid-patch'],
+    result: { outcome: 'selected', optionId: 'decline-this' },
+  }
+  expect(await run(malformed)).toMatchObject(invalid)
+  expect(await run({ input: '*** Begin Patch\n*** End Patch' })).toMatchObject({ prompts: 1, feedback: [] })
+  expect(await run({ ...malformed, host: 'local' })).toMatchObject({ prompts: 1, feedback: [] })
+
+  f.agent.session.append('workspace-root/change', {
+    cwd: process.cwd(),
+    host: { id: 'offline-build', cwd: '/build' },
+  })
+  const remote = await patchApproval(undefined, f)
+  expect(await remote.run(malformed)).toMatchObject(invalid)
+  // If routing changes while the audit write is pending, do not send a
+  // decision (or retain a parser message) for the retired tool.
+  const revoke = async () => {
+    f.ctx.loader.remove(routing)
+    await f.ctx.loader.await()
+  }
+  expect(await remote.run(malformed, { revoke })).toMatchObject({
+    checks: ['invalid-patch'],
+    result: { outcome: 'cancelled' },
+    feedback: [],
+  })
+  expect(current.lease.invalidPatchFeedback?.({ toolCallId: 'stale', rawInput: malformed })).toBeUndefined()
+})
+
+it('leaves parameter-style argument conversion and scoped copies on the regular approval path', async () => {
+  const f = await localHost()
+  const routing = await mountExecHost(f, { style: 'parameter' })
+  const { run, malformed } = await patchApproval(undefined, f)
+  expect(await run(malformed)).toMatchObject({ prompts: 1, feedback: [] })
+  f.ctx.loader.remove(routing)
+  await f.ctx.loader.await()
+  const original = f.ctx.tools.get('apply_patch', f.agent)!
+  f.agent.ctx.tools.register({ ...original })
+  await f.ctx.loader.create({ name: '@deepseek-ai/dsh-tool-exec-host' })
+  await f.ctx.loader.await()
+  f.refresh()
+  const shadowed = await patchApproval(undefined, f)
+  expect(await shadowed.run(malformed)).toMatchObject({ prompts: 1, feedback: [] })
+})
+
+it.each(['setHosts', 'setRoot'] as const)(
+  'does not trust a scoped %s overlay above official providers',
+  async (select) => {
+    const f = await localHost()
+    await f.agent.ctx.plugin(FileTools)
+    await mountExecHost(f)
+    const original = f.ctx.tools.get('apply_patch', f.agent)!.origin!
+    const baseline = await patchApproval(undefined, f)
+    expect((await baseline.run(baseline.malformed)).checks).toEqual(['invalid-patch'])
+
+    let resolved = false
+    const overlay =
+      select === 'setRoot'
+        ? { ...original }
+        : {
+            ...original,
+            origin: original,
+            resolveHost() {
+              resolved = true
+              return undefined
+            },
+          }
+    f.agent.ctx.tools[select]({
+      register: () => {
+        throw new Error('read-only')
+      },
+      include: () => () => {},
+      get: (name) => (name === overlay.name ? overlay : undefined),
+      getAll: () => [overlay],
+    })
+    f.refresh()
+    const scoped = await patchApproval(undefined, f)
+    expect(await scoped.run(scoped.malformed)).toMatchObject({ prompts: 1, feedback: [] })
+    expect(resolved).toBe(false)
+  },
+)
 
 it.each(['codebuddy', 'codex'])('checks only the exact current %s MCP patch envelope', async (profile) => {
   const { run, server, malformed, name } = await patchApproval(profile)
@@ -364,16 +475,7 @@ it('keeps host-selected DSH reads on MCP when a profile delegates local reads', 
   f.set(['read'])
   expect(await (await f.open()).list()).not.toContain('read')
 
-  const host = createRequire(createRequire(import.meta.url).resolve('@deepseek-ai/dsh/package.json'))
-  const bundle = pathToFileURL(host.resolve('@deepseek-ai/dsh-client-ui-exec-host/package.json')).href
-  await f.ctx.plugin(Loader, { baseUrl: bundle })
-  await f.ctx.loader.create({ name: '@deepseek-ai/dsh-exec-host' })
-  const routing = await f.ctx.loader.create({
-    name: '@deepseek-ai/dsh-tool-exec-host',
-    config: { allowHostSwitch: true },
-  })
-  await f.ctx.loader.await()
-  f.refresh()
+  const routing = await mountExecHost(f, { allowHostSwitch: true })
 
   const current = await f.open()
   expect(await current.list()).toEqual(expect.arrayContaining(['read', 'change_host', 'todo_write']))

@@ -14,6 +14,8 @@ import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline'
 import type { ApprovalReviewIntents } from '../subagent/approval-intent.ts'
 import type { ReadStepToolAdmission } from './step-tool-admissions.ts'
 import { currentTool } from './current-tool.ts'
+import { nativeToolProvider } from './native-tool-provider.ts'
+import { acpWorktreeUnsupported } from '../../contract/fork-messages.ts'
 import { dshPatchSyntaxError, hasDynamicToolHost, type ReadNativeFileTools } from './native-file-routing.ts'
 import { nativeFileToolNames } from '../../contract/delegation.ts'
 import { ToolDirectoryOwner } from './tool-directory-owner.ts'
@@ -1513,6 +1515,24 @@ export async function createDshToolBridge(
         : undefined
     },
     inspectPermission,
+    worktreeRefusal(name, call) {
+      const definition = definitions.get(name)
+      if (
+        !definition ||
+        codeBuddyConflictsWithTool(call, serverName, name) ||
+        codexConflictsWithTool(call, serverName, name) ||
+        (call._meta && Object.hasOwn(call._meta, 'mcp') && antigravityToolIdentity(call, serverName).tool !== name) ||
+        !nativeToolProvider(ctx, agent, definition, '@deepseek-ai/dsh-experimental-tool-worktree')
+      )
+        return
+      return {
+        text: `DSH blocked ${name} before approval. ${acpWorktreeUnsupported.en}`,
+        isCurrentOwner: () => ctx.get('agents', false)?.get(agent.id) === agent,
+        notify() {
+          ctx.emit('api-session/error', agent.id, `${acpWorktreeUnsupported.en} (ACP_WORKTREE_FORK_REQUIRED)`)
+        },
+      }
+    },
     invalidPatchFeedback(call) {
       // A matching qualified name must not override contradictory MCP metadata.
       if (codeBuddyConflictsWithTool(call, serverName, 'apply_patch')) return

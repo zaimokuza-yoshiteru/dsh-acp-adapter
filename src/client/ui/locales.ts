@@ -1,5 +1,9 @@
 import { approvalReviewFailures, permissionAuditFailureMessage } from '../../contract/approval-review.ts'
-import { acpDirectoryForkMessage, acpForkUnsupportedReason } from '../../contract/fork-messages.ts'
+import {
+  acpDirectoryForkMessage,
+  acpForkUnsupportedReason,
+  acpWorktreeUnsupported,
+} from '../../contract/fork-messages.ts'
 import { acpRouteNames } from '../../contract/model-labels.ts'
 
 /**
@@ -79,6 +83,7 @@ const zh = {
   auditIdentityUnmatched: '无法匹配当前连接的工具身份',
   auditInvalidToolName: '已拒绝当前连接中不存在的工具调用',
   auditInvalidPatch: 'DSH 补丁语法有误，已阻止本次调用',
+  auditWorktreeUnsupported: acpWorktreeUnsupported.zh,
   auditNotCoordination: '普通工具，保留 Agent 审批',
   auditApprovalRequired: '工具桥已将 Agent 的授权请求转交审批',
   auditAllowOnceMissing: 'Agent 未提供允许一次选项',
@@ -727,6 +732,7 @@ const zh = {
   'activity.terminal.expandAria': '展开其余 {count} 行输出',
   'activity.tool.plan': '更新计划',
   'activity.plan.named': '计划 · {name}',
+  'activity.timeline.scope': '报告只统计 DSH 主循环的工具调用。若显示「无活动」，可在对话中查看 Agent 的操作。',
   'activity.plan.dock': '当前待办来自计划「{name}」',
   'activity.title.tool': 'Agent 工具活动',
   'activity.title.terminal': '终端活动',
@@ -877,6 +883,7 @@ const en: Record<AcpLocaleKey, string> = {
   auditIdentityUnmatched: 'Tool identity did not match the current connection',
   auditInvalidToolName: 'Rejected a tool call absent from the current connection',
   auditInvalidPatch: 'Blocked this call because the DSH patch syntax was invalid',
+  auditWorktreeUnsupported: acpWorktreeUnsupported.en,
   auditNotCoordination: 'Ordinary tool; Agent approval is preserved',
   auditApprovalRequired: 'Tool bridge forwarded the Agent’s permission request for approval',
   auditAllowOnceMissing: 'Agent did not offer allow once',
@@ -1574,6 +1581,8 @@ const en: Record<AcpLocaleKey, string> = {
   'activity.terminal.expandAria': 'Expand the remaining {count} output lines',
   'activity.tool.plan': 'Updated plan',
   'activity.plan.named': 'Plan · {name}',
+  'activity.timeline.scope':
+    'Reports count only tool calls in the DSH model loop. Check the conversation for ACP activity.',
   'activity.plan.dock': 'Current checklist from plan “{name}”',
   'activity.title.tool': 'Agent tool activity',
   'activity.title.terminal': 'Terminal activity',

@@ -1,5 +1,5 @@
 import { Context } from '@deepseek-ai/cordis'
-import type { EffectMeta, Fiber, FiberState, Plugin } from '@deepseek-ai/cordis'
+import type { EffectMeta, Fiber } from '@deepseek-ai/cordis'
 import { createRequire } from 'node:module'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
@@ -7,6 +7,15 @@ import { nativeFileToolNames, type NativeFileToolName } from '../../contract/del
 import type { StepToolAdmission } from './step-tool-admissions.ts'
 import { plainToolRecord } from '../../agents/mcp-tool.ts'
 import { currentTool } from './current-tool.ts'
+import {
+  moduleOf,
+  namedExport,
+  service,
+  providerAtScope,
+  nativeToolScopes,
+  nativeToolProvider,
+  someToolEffect,
+} from './native-tool-provider.ts'
 
 // Grants and local file substitution are decided before a concrete execution host is resolved.
 export function hasDynamicToolHost(tool: ToolDefinition): boolean {
@@ -16,10 +25,6 @@ export function hasDynamicToolHost(tool: ToolDefinition): boolean {
 /** Supplied by the installed profile after matching the local launcher and workspace. */
 export type ReadNativeFileTools = () => readonly NativeFileToolName[] | undefined
 
-const require = createRequire(import.meta.url)
-// Cordis publishes FiberState as a type-only const enum. Check the value
-// against its declaration without importing a missing JavaScript binding.
-const activeFiber: FiberState.ACTIVE = 2
 const nonFileGuards = new WeakSet<EffectMeta>()
 
 /** Record just this registration. A second guard in the very same fiber still
@@ -31,44 +36,6 @@ export function registerNonFileGuard(ctx: Context, guard: Parameters<Context['to
   const effect = typeof dispose === 'function' && (Reflect.get(dispose, Context.effect) as EffectMeta | undefined)
   if (effect && effect.label === 'tools.guard()') nonFileGuards.add(effect)
   return dispose
-}
-
-function service(ctx: Context, name: string) {
-  const isolate = ctx[Context.isolate]?.[name]
-  return isolate && ctx.reflect.store[isolate]
-}
-
-function moduleOf(ctx: Context, name: string): unknown {
-  // An entry can use the Host's own module graph. Its namespace identifies the
-  // loaded callback even when an embedder links a different copy of this package.
-  for (const entry of ctx.get('loader', false)?.entries() ?? []) {
-    if (entry.options.name === name && entry.fiber?.state === activeFiber) return entry.moduleNamespace
-  }
-  try {
-    return require(name)
-  } catch {
-    return undefined
-  }
-}
-
-function namedExport(module: unknown, key: string): unknown {
-  return typeof module === 'object' && module !== null ? Reflect.get(module, key) : undefined
-}
-
-function providerAtScope(
-  ctx: Context,
-  scopeOf: (context: Context) => object | undefined,
-  packageName: string,
-  scope?: object,
-): Fiber | undefined {
-  const apply = namedExport(moduleOf(ctx, packageName), 'apply')
-  if (typeof apply !== 'function') return undefined
-  return Array.from(ctx.registry.get(apply as Plugin)?.fibers ?? []).find(
-    (fiber) =>
-      fiber.state === activeFiber &&
-      scopeOf(fiber.ctx) === scope &&
-      service(fiber.ctx, 'tools') === service(ctx, 'tools'),
-  )
 }
 
 function localFilesystem(ctx: Context): 'bare' | 'sandbox' | undefined {
@@ -87,24 +54,6 @@ function registersFileTool(fiber: Fiber, name: NativeFileToolName): boolean {
   return name === 'apply_patch'
     ? (Reflect.get(config, 'applyPatch') ?? Reflect.get(config, 'edit')) === true
     : Reflect.get(config, name) === true
-}
-
-function nativeToolScopes(ctx: Context, agent: Agent) {
-  // scopeOf uses a module-local symbol. A positive match on the *real* Agent
-  // proves this copy understands the Host's scope before we infer anything
-  // from an apparently unscoped plugin. Missing optional peers keep MCP intact.
-  const toolRequire = createRequire(require.resolve('@deepseek-ai/dsh-tools'))
-  const { scopeOf, scopeChainOf } = toolRequire('@deepseek-ai/dsh-scope') as typeof import('@deepseek-ai/dsh-scope')
-  const toolsOwner = service(ctx, 'tools')
-  if (
-    !toolsOwner?.value ||
-    service(agent.ctx, 'tools') !== toolsOwner ||
-    Object.getPrototypeOf(toolsOwner.value)?.constructor !==
-      namedExport(moduleOf(ctx, '@deepseek-ai/dsh-tools'), 'ToolsService')
-  )
-    return
-  if (scopeOf(agent.ctx) !== agent || !providerAtScope(ctx, scopeOf, '@deepseek-ai/dsh-tool-registry-native')) return
-  return { scopeOf, scopeChainOf }
 }
 
 /** Parse only an unambiguous wire argument with the executing suite's own parser.
@@ -127,32 +76,12 @@ export function dshPatchSyntaxError(
     !input.trim()
   )
     return
-  if (
-    !definition ||
-    definition.name !== 'apply_patch' ||
-    definition.origin !== undefined ||
-    hasDynamicToolHost(definition)
+  if (definition?.name !== 'apply_patch') return
+  const fileTools = nativeToolProvider(ctx, agent, definition, '@deepseek-ai/dsh-tool-fs', (owner) =>
+    registersFileTool(owner, 'apply_patch'),
   )
-    return
+  if (!fileTools) return
   try {
-    const tools = ctx.get('tools', false)
-    const scopes = nativeToolScopes(ctx, agent)
-    if (!scopes || !tools || currentTool(tools, 'apply_patch', agent) !== definition) return
-    const { scopeOf, scopeChainOf } = scopes
-    // Standard DSH installs file tools on an enclosing preset. The definition
-    // in the provider's own scope must also be the one advertised to this Agent.
-    let suite: Fiber | undefined
-    for (const scope of [...scopeChainOf(agent), undefined]) {
-      const owner = providerAtScope(ctx, scopeOf, '@deepseek-ai/dsh-tool-fs', scope)
-      if (owner && registersFileTool(owner, 'apply_patch') && currentTool(tools, 'apply_patch', scope) === definition) {
-        suite = owner
-        break
-      }
-    }
-    if (!suite) return
-    const base = suite.entry?.parent.tree.ctx.baseUrl ?? import.meta.url
-    const fileTools = createRequire(base).resolve('@deepseek-ai/dsh-tool-fs')
-    if (suite.runtime?.callback !== namedExport(require(fileTools), 'apply')) return
     const { parsePatch, PatchParseError } = createRequire(fileTools)('@deepseek-ai/dsh-fs-patch') as {
       parsePatch(input: string): unknown
       PatchParseError: new (...args: never[]) => Error & { lineNumber: number; reason: string }
@@ -197,19 +126,11 @@ function hasFileExecutionPolicy(
       ),
     ],
   ])
-  function inspect(fiber: Fiber) {
-    if (!scopes.has(scopeOf(fiber.ctx))) return false
-    function affected(effect: EffectMeta): boolean {
-      if (effect.label === 'tools.guard()' && !nonFileGuards.has(effect)) return true
-      const owners = standard.get(effect.label)
-      if (owners && (!fiber.runtime || !owners.includes(fiber.runtime.callback))) return true
-      return effect.children.some(affected)
-    }
-    return fiber.getEffects().some(affected)
-  }
-  if (inspect(ctx[Context.root].fiber)) return true
-  for (const runtime of ctx.registry.values()) for (const fiber of runtime.fibers) if (inspect(fiber)) return true
-  return false
+  return someToolEffect(ctx, scopes, scopeOf, (fiber, effect) => {
+    if (effect.label === 'tools.guard()' && !nonFileGuards.has(effect)) return true
+    const owners = standard.get(effect.label)
+    return !!owners && (!fiber.runtime || !owners.includes(fiber.runtime.callback))
+  })
 }
 
 /** Only the official unscoped root and suites establish the original registration.

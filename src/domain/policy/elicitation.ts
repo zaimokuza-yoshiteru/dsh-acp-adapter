@@ -360,6 +360,26 @@ function validateValues(
   return out
 }
 
+const codexScopeTitles = {
+  zh: { once: '仅允许一次', session: '在本次会话中允许', always: '始终允许，不再询问' },
+  en: { once: 'Allow once', session: 'Allow for this session', always: "Always allow, don't ask again" },
+}
+
+/** A plain Codex authorization form with a recognized one-time scope, no unrelated questions. */
+export function codexOnceApproval(params: acp.CreateElicitationRequest, schema = schemaOf(params)) {
+  const scope = schema.fields[0]
+  if (
+    params._meta?.codex_approval_kind === 'mcp_tool_call' &&
+    schema.valid &&
+    schema.fields.length === 1 &&
+    scope?.name === 'persist' &&
+    scope.type === 'string' &&
+    scope.options?.some((option) => option.value === 'once') &&
+    scope.options.every((option) => Object.hasOwn(codexScopeTitles.en, option.value))
+  )
+    return validateValues(params, [{ name: 'persist', value: 'once' }])
+}
+
 /** The narrow structural face of DSH's native user-question service. */
 export interface AcpNativeUserQuestionService {
   ask(request: {
@@ -433,9 +453,7 @@ export function createAcpNativeElicitationHandler(
     const message =
       params.message.trim().length > 4_096 ? `${params.message.trim().slice(0, 4_096)}…` : params.message.trim()
     const zh = deps.locale?.toLowerCase().startsWith('zh') === true
-    const scopeTitles: Record<string, string> = zh
-      ? { once: '仅允许一次', session: '在本次会话中允许', always: '始终允许，不再询问' }
-      : { once: 'Allow once', session: 'Allow for this session', always: "Always allow, don't ask again" }
+    const scopeTitles: Record<string, string> = zh ? codexScopeTitles.zh : codexScopeTitles.en
     const claude = deps.pairedQuestion === 'claude'
     const presented = deps.pairedQuestion
       ? schema.fields.filter((field) => !field.name.endsWith('_custom'))
@@ -523,17 +541,8 @@ export function createAcpNativeElicitationHandler(
       const agent = deps.getAgent()
       if (agent === undefined) return { action: 'cancel' }
       const scope = schema.fields[0]
-      if (
-        deps.evaluateOnce &&
-        deps.hostToolName &&
-        params._meta?.codex_approval_kind === 'mcp_tool_call' &&
-        schema.fields.length === 1 &&
-        scope?.name === 'persist' &&
-        scope.type === 'string' &&
-        scope.options?.some((option) => option.value === 'once') &&
-        scope.options.every((option) => Object.hasOwn(scopeTitles, option.value))
-      ) {
-        const once = validateValues(params, [{ name: 'persist', value: 'once' }])
+      if (deps.evaluateOnce && deps.hostToolName) {
+        const once = codexOnceApproval(params, schema)
         if (once !== undefined) {
           let decision: AcpExternalPolicyOutcome
           try {

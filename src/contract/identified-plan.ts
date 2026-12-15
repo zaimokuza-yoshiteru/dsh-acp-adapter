@@ -14,6 +14,6 @@ export interface AcpPlanOwner {
 
 declare module '@deepseek-ai/dsh-session-projection/types' {
   interface SessionProjectionMap {
-    acpPlanDock: SessionProjectionSummaryExcluded<AcpPlanOwner> | null
+    acpPlanDock: SessionProjectionSummaryExcluded<AcpPlanOwner | { legacy: true }> | null
   }
 }
