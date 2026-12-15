@@ -32,13 +32,13 @@ export function mergeToolCallSnapshot(
   return structuredClone(next)
 }
 
-/** Permission requests may omit details already published for the same opaque call id. */
-function permissionToolCall(
-  snapshots: ReadonlyMap<string, acp.ToolCallUpdate> | undefined,
-  request: acp.ToolCallUpdate,
-): acp.ToolCallUpdate {
-  const prior = snapshots?.get(request.toolCallId)
-  return prior === undefined ? structuredClone(request) : mergeToolCallSnapshot(prior, request)
+export interface PendingPermission {
+  readonly call: acp.ToolCallUpdate
+  readonly controller: AbortController
+}
+
+function finished(call: acp.ToolCallUpdate): boolean {
+  return call.status === 'completed' || call.status === 'failed'
 }
 
 export async function raceAbort<T>(pending: Promise<T>, signal: AbortSignal | undefined, onAbort: () => T): Promise<T> {
@@ -61,7 +61,7 @@ interface PromptPermissionScope {
   review: AcpPromptOptions | undefined
   signal: AbortSignal | undefined
   snapshots: Map<string, acp.ToolCallUpdate> | undefined
-  reviewedOperations: WeakMap<acp.ToolCallUpdate, acp.ToolCallUpdate>
+  reviewedOperations: WeakMap<acp.ToolCallUpdate, PendingPermission>
   handler: NonNullable<AcpSessionRuntimeOptions['onPermissionRequest']>
   onPermissionCheck: AcpSessionRuntimeOptions['onPermissionCheck']
   lease(): AcpMcpLease | undefined
@@ -76,20 +76,39 @@ export async function resolvePromptPermission(
   params: acp.RequestPermissionRequest,
   scope: PromptPermissionScope,
 ): Promise<acp.RequestPermissionResponse> {
-  const { snapshots, review, handler, signal } = scope
+  const { snapshots, reviewedOperations } = scope
+  const id = params.toolCall.toolCallId
+  if (!snapshots) return { outcome: { outcome: 'cancelled' } }
+  const previous = snapshots.get(id) ?? { toolCallId: id }
+  // The lifetime of the requested operation applies equally to human, policy
+  // and AI answers. A subsequent request for the same call replaces this one.
+  reviewedOperations.get(previous)?.controller.abort()
+  if (finished(previous) || finished(params.toolCall)) return { outcome: { outcome: 'cancelled' } }
+  const call = mergeToolCallSnapshot(previous, params.toolCall)
+  const controller = new AbortController()
+  snapshots.set(id, previous)
+  reviewedOperations.set(previous, { call, controller })
+  const signal = scope.signal ? AbortSignal.any([scope.signal, controller.signal]) : controller.signal
+  try {
+    return await decidePermission(params, scope, call, signal)
+  } finally {
+    const latest = snapshots.get(id)
+    if (latest && reviewedOperations.get(latest)?.call === call) reviewedOperations.delete(latest)
+  }
+}
+
+async function decidePermission(
+  params: acp.RequestPermissionRequest,
+  scope: PromptPermissionScope,
+  toolCall: acp.ToolCallUpdate,
+  signal: AbortSignal,
+): Promise<acp.RequestPermissionResponse> {
+  const { snapshots, review, handler } = scope
   const cancelled = (): acp.RequestPermissionResponse => ({ outcome: { outcome: 'cancelled' } })
   const hasDirectInput = params.toolCall.rawInput !== undefined
-  const request = {
-    ...params,
-    toolCall: permissionToolCall(snapshots, params.toolCall),
-  }
+  const request = { ...params, toolCall }
   const input = review?.reviewInput?.()
   const receipt = review?.onReviewReply && input ? observeReviewReply(review.onReviewReply) : undefined
-  if (input && snapshots && request.toolCall.status !== 'completed' && request.toolCall.status !== 'failed') {
-    const previous = snapshots.get(request.toolCall.toolCallId) ?? { toolCallId: request.toolCall.toolCallId }
-    snapshots.set(request.toolCall.toolCallId, previous)
-    scope.reviewedOperations.set(previous, request.toolCall)
-  }
   const lease = scope.lease()
   const currentPeerIdentity = () => {
     const previous = snapshots?.get(params.toolCall.toolCallId)
@@ -97,28 +116,9 @@ export async function resolvePromptPermission(
   }
   const inspectPromise = Promise.resolve(lease?.inspectPermission?.(request, currentPeerIdentity()))
   const targetSignal = lease?.permissionSignal?.(request)
-  const inspectionSignal =
-    targetSignal === undefined
-      ? signal
-      : AbortSignal.any(signal === undefined ? [targetSignal] : [signal, targetSignal])
-  let inspected: Awaited<typeof inspectPromise>
-  if (inspectionSignal === undefined) inspected = await inspectPromise
-  else {
-    const abortToken = Symbol('permission-abort')
-    let onAbort: (() => void) | undefined
-    const aborted = new Promise<typeof abortToken>((resolve) => {
-      onAbort = () => resolve(abortToken)
-      if (inspectionSignal?.aborted) onAbort()
-      else inspectionSignal.addEventListener('abort', onAbort, { once: true })
-    })
-    try {
-      const result = await Promise.race([inspectPromise, aborted])
-      if (result === abortToken) return cancelled()
-      inspected = result
-    } finally {
-      if (onAbort !== undefined) inspectionSignal.removeEventListener('abort', onAbort)
-    }
-  }
+  const inspectionSignal = targetSignal ? AbortSignal.any([signal, targetSignal]) : signal
+  const inspected = await raceAbort(inspectPromise, inspectionSignal, () => undefined)
+  if (inspectionSignal.aborted) return cancelled()
   // A prior streaming snapshot or a normalized presentation can be incomplete.
   // Only the current permission request can establish a syntax failure.
   const patchDenial =
@@ -126,8 +126,6 @@ export async function resolvePromptPermission(
     inspected.verifiedToolName === 'apply_patch' &&
     targetSignal !== undefined &&
     !targetSignal.aborted &&
-    request.toolCall.status !== 'failed' &&
-    request.toolCall.status !== 'completed' &&
     hasDirectInput
       ? lease?.invalidPatchFeedback?.(request.toolCall)
       : undefined
@@ -149,7 +147,7 @@ export async function resolvePromptPermission(
     (targetSignal !== undefined || inspected?.reason === 'approval-required') &&
     lease?.validatePermissionDecision?.(request, currentPeerIdentity()) === false
   if (
-    inspectionSignal?.aborted ||
+    inspectionSignal.aborted ||
     inspected?.reason === 'inactive-connection' ||
     inspected?.reason === 'inactive-prompt' ||
     (ownedByBridge && (lease !== scope.lease() || lease?.signal.aborted)) ||
@@ -169,9 +167,7 @@ export async function resolvePromptPermission(
   // for this bridge instead remains revocable while the user is answering;
   // a late answer cannot authorize a retired capability.
   const approvalSignal =
-    ownedByBridge && lease !== undefined
-      ? AbortSignal.any(inspectionSignal === undefined ? [lease.signal] : [inspectionSignal, lease.signal])
-      : inspectionSignal
+    ownedByBridge && lease !== undefined ? AbortSignal.any([inspectionSignal, lease.signal]) : inspectionSignal
   const verifiedToolName =
     inspected?.reason === 'approval-required' && targetSignal !== undefined ? inspected.verifiedToolName : undefined
   const sessionModel = input?.model?.()
@@ -194,8 +190,7 @@ export async function resolvePromptPermission(
       current: () => {
         if (!scope.isCurrent(input)) return false
         if (isOpenCodePeer(scope.agent()?.name) && sessionModel !== input.model?.()) return false
-        const latest = snapshots?.get(request.toolCall.toolCallId)
-        return latest !== undefined && scope.reviewedOperations.get(latest) === request.toolCall
+        return !approvalSignal.aborted
       },
       humanOnly:
         isOpenCodeChildPermission(
@@ -214,7 +209,7 @@ export async function resolvePromptPermission(
   // Recheck after the race, even when the answer resolved in the same microtask as cancellation.
   const response = await raceAbort(pending, approvalSignal, cancelled)
   if (
-    approvalSignal?.aborted ||
+    approvalSignal.aborted ||
     (ownedByBridge && lease !== scope.lease()) ||
     decisionRevoked() ||
     !permissionResponseCurrent(response)
