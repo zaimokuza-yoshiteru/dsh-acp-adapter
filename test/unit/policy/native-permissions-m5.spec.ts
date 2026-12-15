@@ -112,7 +112,7 @@ describe('native ACP permission bridge', () => {
 
   it('localizes question details and disambiguation while retaining Agent labels and option ids', async () => {
     const ask = vi.fn<AcpNativeUserQuestionService['ask']>(async ({ questions }) => ({
-      answers: [{ id: questions[0]!.id, selected: ['Same · 选项 2'] }],
+      answers: [{ id: questions[0]!.id, selected: ['Same · 本次拒绝'] }],
     }))
     const handler = createAcpNativePermissionHandler({
       userQuestions: { ask },
@@ -126,7 +126,7 @@ describe('native ACP permission bridge', () => {
       header: '授权请求',
       question: 'Run command\n命令: echo hello',
       detail: '```\n{\n  "rawInput": {\n    "command": "echo hello"\n  }\n}\n```',
-      options: [{ label: 'Same · 选项 1' }, { label: 'Same · 选项 2' }],
+      options: [{ label: 'Same · 持续允许' }, { label: 'Same · 本次拒绝' }],
     })
   })
 
@@ -784,16 +784,16 @@ describe('native ACP permission bridge', () => {
     expect(ask).not.toHaveBeenCalled()
   })
 
-  it('shows complete names and uses short ordinal disambiguation', async () => {
+  it('shows complete names and distinguishes ambiguous permissions by scope', async () => {
     const longName = 'x'.repeat(500)
-    const { handler, ask } = bridge('Same · option 2')
+    const { handler, ask } = bridge('Same · Always reject')
     await expect(
       handler(
         params([option('first-secret-id', 'Same', 'allow_once'), option('second-secret-id', 'Same', 'reject_always')]),
       ),
     ).resolves.toEqual({ outcome: { outcome: 'selected', optionId: 'second-secret-id' } })
     const question = ask.mock.calls[0]?.[0]
-    expect(question?.questions[0]?.options).toEqual([{ label: 'Same · option 1' }, { label: 'Same · option 2' }])
+    expect(question?.questions[0]?.options).toEqual([{ label: 'Same · Allow once' }, { label: 'Same · Always reject' }])
     const long = bridge(longName)
     await expect(long.handler(params([option('long-id', longName, 'allow_always')]))).resolves.toEqual({
       outcome: { outcome: 'selected', optionId: 'long-id' },
@@ -805,12 +805,13 @@ describe('native ACP permission bridge', () => {
     'keeps adversarial disambiguated labels unique and maps them exactly (%s)',
     async (locale) => {
       const suffix = locale === 'zh' ? '选项' : 'option'
+      const repeated = locale === 'zh' ? 'Run · 本次允许' : 'Run · Allow once'
       const options = [
         option('allow-first', 'Run', 'allow_once'),
-        option('reject-second', 'Run', 'reject_once'),
-        option('allow-always-third', `Run · ${suffix} 1`, 'allow_always'),
-        option('reject-always-fourth', `Run · ${suffix} 2`, 'reject_always'),
-        option('allow-fifth', `Run · ${suffix} 1 · ${suffix} 3`, 'allow_once'),
+        option('allow-second', 'Run', 'allow_once'),
+        option('allow-always-third', `${repeated} · ${suffix} 1`, 'allow_always'),
+        option('reject-always-fourth', `${repeated} · ${suffix} 2`, 'reject_always'),
+        option('allow-fifth', `${repeated} · ${suffix} 1 · ${suffix} 3`, 'allow_once'),
       ]
       let labels: string[] = []
       let selectedIndex = 0
@@ -830,17 +831,13 @@ describe('native ACP permission bridge', () => {
         })
       }
       expect(new Set(labels).size).toBe(options.length)
-      expect(labels).toEqual(
-        locale === 'zh'
-          ? ['1. Run · 选项 1', '2. Run · 选项 2', '3. Run · 选项 1', '4. Run · 选项 2', '5. Run · 选项 1 · 选项 3']
-          : [
-              '1. Run · option 1',
-              '2. Run · option 2',
-              '3. Run · option 1',
-              '4. Run · option 2',
-              '5. Run · option 1 · option 3',
-            ],
-      )
+      expect(labels).toEqual([
+        `1. ${repeated}`,
+        `2. ${repeated}`,
+        `3. ${repeated} · ${suffix} 1 · ${locale === 'zh' ? '持续允许' : 'Always allow'}`,
+        `4. ${repeated} · ${suffix} 2 · ${locale === 'zh' ? '持续拒绝' : 'Always reject'}`,
+        `5. ${repeated} · ${suffix} 1 · ${suffix} 3 · ${locale === 'zh' ? '本次允许' : 'Allow once'}`,
+      ])
     },
   )
 

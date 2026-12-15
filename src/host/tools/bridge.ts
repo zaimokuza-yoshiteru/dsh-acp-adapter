@@ -30,8 +30,12 @@ import {
   antigravityPresentationTool,
   antigravityToolIdentity,
 } from '../../agents/antigravity.ts'
-import { codeBuddyConflictsWithTool, codeBuddyDeferredInput } from '../../agents/codebuddy.ts'
-import { codexConflictsWithTool } from '../../agents/codex.ts'
+import {
+  codeBuddyConflictsWithTool,
+  codeBuddyDeferredInput,
+  exactCodeBuddyDeferredArguments,
+} from '../../agents/codebuddy.ts'
+import { codexConflictsWithTool, exactCodexMcpArguments } from '../../agents/codex.ts'
 import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
 import { toolFilesRecord } from '../../contract/tool-files.ts'
 import { confirmedToolFiles } from './tool-files.ts'
@@ -1518,7 +1522,16 @@ export async function createDshToolBridge(
         antigravityToolIdentity(call, serverName).tool !== 'apply_patch'
       )
         return
-      const error = dshPatchSyntaxError(ctx, agent, definitions.get('apply_patch'), call.rawInput)
+      // A permission envelope may carry additional approval context. Only unwrap
+      // the exact wire shape that established this tool's identity, never a
+      // presentation reconstructed from earlier streaming updates.
+      const wrapped =
+        wireProfile === 'codebuddy'
+          ? exactCodeBuddyDeferredArguments(call, serverName, 'apply_patch')
+          : wireProfile === 'codex'
+            ? exactCodexMcpArguments(call, serverName, 'apply_patch')
+            : undefined
+      const error = dshPatchSyntaxError(ctx, agent, definitions.get('apply_patch'), wrapped ?? call.rawInput)
       if (!error) return
       return {
         text: 'DSH rejected the previous apply_patch request. ' + error,

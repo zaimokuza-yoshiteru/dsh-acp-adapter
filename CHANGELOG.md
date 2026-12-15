@@ -4,6 +4,20 @@
 
 This log also covers release candidates. Check [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) for published installation commands, dates and package checksums.
 
+## 0.3.0-rc.2.2
+
+### 中文
+
+- 适用于 DSH `0.3.0-rc.2`。等待审批时，如果 Agent 改变操作内容或报告操作已结束，适配器会取消旧请求。即使未启用 AI 审批，旧选择也不会授权变更后的操作。
+- 审批选项同名或名称为空时，卡片会标明允许或拒绝的有效范围，方便区分本次和长期选择。
+- 针对已核实的 DSH `apply_patch`，补丁预检也能识别 CodeBuddy 和 Codex 在 ACP 审批请求中直接提供的特定 MCP 参数格式。仅从先前工具更新补全的参数仍走原有审批流程。[#136](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues/136)
+
+### English
+
+- Requires DSH `0.3.0-rc.2`. If the Agent changes the operation or reports that it has finished while a decision is pending, the adapter cancels the stale request. This also protects approvals when AI review is off.
+- When approval labels are blank or identical, the card distinguishes a one-time choice from a persistent one.
+- The syntax check for verified DSH `apply_patch` calls now recognizes specific CodeBuddy and Codex MCP arguments supplied directly in an ACP permission request. Arguments available only from earlier tool updates keep the existing approval flow. [#136](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues/136)
+
 ## 0.3.0-rc.2.1
 
 ### 中文

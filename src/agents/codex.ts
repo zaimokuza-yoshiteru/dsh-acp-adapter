@@ -26,6 +26,19 @@ export function codexMcpInput(call: ToolCallUpdate, serverName: string): { tool?
   return input?.server === serverName && typeof input.tool === 'string' ? { tool: input.tool } : {}
 }
 
+/** A plain request_permission envelope has no extra fields or approval context. */
+export function exactCodexMcpArguments(call: ToolCallUpdate, serverName: string, tool: string) {
+  const input = plainToolRecord(call.rawInput)
+  if (
+    !input ||
+    Object.keys(input).length !== 3 ||
+    !['server', 'tool', 'arguments'].every((key) => Object.hasOwn(input, key))
+  )
+    return
+  if (!call._meta || Object.keys(call._meta).length !== 1) return
+  if (codexMcpInput(call, serverName)?.tool === tool) return plainToolRecord(input.arguments)
+}
+
 export function codexElicitationTool(
   request: CreateElicitationRequest,
   call: ToolCallUpdate | undefined,

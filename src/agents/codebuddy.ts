@@ -44,6 +44,16 @@ export function codeBuddyDeferredInput(
   return { tool, params }
 }
 
+/** For preflight, a deferred request must contain only the named tool and its arguments. */
+export function exactCodeBuddyDeferredArguments(call: ToolCallUpdate, serverName: string, tool: string) {
+  const input = plainToolRecord(call.rawInput)
+  if (!input || Object.keys(input).length !== 2 || !Object.hasOwn(input, 'toolName') || !Object.hasOwn(input, 'params'))
+    return
+  if (Object.keys(call._meta ?? {}).some((key) => key !== 'codebuddy.ai/toolName')) return
+  const deferred = codeBuddyDeferredInput(call, serverName)
+  if (deferred?.tool === tool) return deferred.params
+}
+
 /** The CLI can identify a native tool separately from the displayed ACP name. */
 export function codeBuddyConflictsWithTool(call: ToolCallUpdate, serverName: string, tool: string): boolean {
   const meta = call._meta

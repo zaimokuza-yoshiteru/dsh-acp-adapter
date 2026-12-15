@@ -40,6 +40,18 @@ DSH 0.3.0-rc.2 桌面下载 · [macOS（Apple 芯片）](https://download.deepse
 
 </details>
 
+<details>
+<summary>本地试装候选包 0.3.0-rc.2.2</summary>
+
+下文介绍的是 `@zaimokuza/dsh-acp-adapter@0.3.0-rc.2.2`。试装需要 DSH `0.3.0-rc.2` 和本地候选包。备份配置和数据后退出 DSH，将下方路径替换为安装包的绝对路径，按使用环境选择一条命令。
+
+```sh
+dsh plugin --profile desktop add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-rc.2.2.tgz" --save-exact
+npx @deepseek-ai/dsh@0.3.0-rc.2 plugin --profile web add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-rc.2.2.tgz" --save-exact
+```
+
+</details>
+
 ## 连接 Agent
 
 1. 在运行 DSH 的电脑上安装 Agent CLI，按需登录。
