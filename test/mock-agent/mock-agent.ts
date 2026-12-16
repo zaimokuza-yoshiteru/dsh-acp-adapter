@@ -482,6 +482,12 @@ function announceNativeCommands(sessionId: string): void {
       availableCommands: [
         { name: 'plan', description: 'Make a native plan', input: { hint: 'topic' } },
         { name: 'status', description: 'Show native status' },
+        {
+          name: 'workspace:' + 'configuration'.repeat(5),
+          description: '检查工作区配置与 Agent settings',
+          input: { hint: '--scope=' + 'a'.repeat(80) },
+        },
+        { name: 'help', description: 'List commands' },
       ],
     })
   }

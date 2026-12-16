@@ -9,6 +9,7 @@ This log also covers release candidates. Check [GitHub Releases](https://github.
 ### 中文
 
 - 修复 OpenCode 等 Agent 在问答中选择推荐项后整组答案被取消的问题。仅在普通问题中恢复唯一匹配的选项，工具审批仍要求精确匹配。感谢 [#144](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/pull/144) 的贡献。[#143](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues/143)
+- 会话中的「Agent 命令」面板在宽屏分栏显示命令与说明，窄屏自动上下排列。可按参数搜索，筛选时搜索框保持原位。
 - 在标准模式下，Agent 回传原始工具回执时，电脑操作卡片可展示 DSH 已记录的子调用。聊天模式遵循 DSH 的网页工具限制。
 - 适用于 DSH `0.3.0-rc.3`。重启后，输入框上方会区分自动继续消息已排队、等待确认和已送达。手动输入优先。上次请求结果不明时，插件会暂停自动继续，等你核对。
 - LiveShare 访客不能直接驱动外部 Agent，包括在分叉会话中。共享对话只允许查询所有参与者都可读的单一会话事件。过期的分享不再阻止所有者搜索。
@@ -19,6 +20,7 @@ This log also covers release candidates. Check [GitHub Releases](https://github.
 ### English
 
 - Selecting a recommended answer in OpenCode or another Agent no longer cancels the whole form. Only unambiguous choices in ordinary questions are restored. Tool approvals still require exact matches. Thanks for [#144](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/pull/144). [#143](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues/143)
+- The Agent commands panel shows names and descriptions side by side on wide screens and stacks them on narrow screens. Search also matches arguments and stays in place as results change.
 - In Standard mode, Computer Use shows recorded child calls when the Agent echoes the original tool receipt. Chat follows DSH’s web-only tool selection.
 - Requires DSH `0.3.0-rc.3`. After a restart, the composer shows whether an automatic continuation is queued, awaiting confirmation or delivered. Manual input takes priority. If the previous request’s outcome is unknown, automatic continuation pauses for review.
 - LiveShare visitors cannot directly drive external Agents, including in forks. Shared chats can query events from a single session readable by everyone. Expired shares no longer block the owner’s searches.

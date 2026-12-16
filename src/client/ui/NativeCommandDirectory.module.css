@@ -1,0 +1,104 @@
+/* Match the Host's guide dialog. The overlay already reserves the frame and viewport insets. */
+.dialog[role='dialog'] {
+  width: min(640px, 100%);
+  max-height: 100%;
+}
+
+.content {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+
+.content > p {
+  color: var(--dsw-alias-label-secondary);
+}
+
+/* Let the native body shrink before the header or search field. */
+.content > :last-child {
+  min-height: 0;
+}
+
+.commands {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  gap: 8px;
+  container: command-directory / inline-size;
+}
+
+.search {
+  flex: none;
+}
+
+/* Size against the unfiltered directory so typing never moves the search field. */
+.results {
+  box-sizing: border-box;
+  height: clamp(88px, calc(var(--acp-command-count) * 66px), 432px);
+  min-height: 56px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+  font: var(--dsw-font-s-14);
+  color: var(--dsw-alias-label-primary);
+}
+
+.results:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
+  border-radius: var(--dsw-radius-md);
+}
+
+.results[role='status'] {
+  display: grid;
+  place-items: center;
+  text-align: center;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.results li {
+  display: grid;
+  grid-template-columns: minmax(0, 28%) minmax(0, 1fr);
+  gap: 4px 16px;
+  align-items: baseline;
+  padding: 11px 4px;
+  overflow-wrap: anywhere;
+}
+
+.results li + li {
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+.results code {
+  font: inherit;
+  font-family: var(--ds-font-family-code, ui-monospace, monospace);
+  font-weight: 500;
+}
+
+.results p {
+  margin: 0;
+}
+
+.results small {
+  display: block;
+  font: var(--dsw-font-xxs-12);
+  color: var(--dsw-alias-label-secondary);
+}
+
+.results p + small {
+  margin-top: 2px;
+}
+
+@container command-directory (max-width: 440px) {
+  .results {
+    height: clamp(112px, calc(var(--acp-command-count) * 92px), 448px);
+  }
+
+  .results li {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 2px;
+  }
+}
