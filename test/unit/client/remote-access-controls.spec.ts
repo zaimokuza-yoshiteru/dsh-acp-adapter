@@ -181,10 +181,10 @@ function setup(owner = false) {
     confirmRebind = false,
     kind: AcpRecoveryView['kind'] = 'outcome-unknown',
     cause: string | null = null,
-    { open = true, failedRetry = false, auditSession = '' } = {},
+    { open = true, failedRetry = false, auditSession = '', auto = '', running = false, provider = 'acp-codex' } = {},
   ) => {
     seed([
-      { dshSessionId: 'lead', kind, cause, detail: null },
+      kind === 'healthy' ? null : { dshSessionId: 'lead', kind, cause, detail: null },
       open,
       null,
       failedRetry ? { action: 'reconnect', detail: 'Session lookup failed' } : null,
@@ -199,6 +199,13 @@ function setup(owner = false) {
       ...common,
       createNewSession,
       openAudit,
+      useSession: (select: (value: object) => unknown) => select({ running, openState: 'ready' }),
+      useProjection: (key: string, select: (value: object) => unknown) => {
+        if (key === 'inbox')
+          return select({ 'next-turn': auto === 'queued' ? [{ source: { kind: 'session-auto-resume' } }] : [] })
+        if (key === 'acpExecution') return select(auto ? { autoResume: { status: auto, provider } } : {})
+        return common.useProjection()
+      },
       useAuditTarget: (select: (owner: { sessionId: string } | null) => unknown) =>
         select(auditSession ? { sessionId: auditSession } : null),
     } as never)
@@ -453,6 +460,27 @@ it.each([false, true])(
     }
   },
 )
+
+it('keeps continuation receipts read-only and scoped to the authorized route and recovery outcome', () => {
+  const h = setup()
+  const status = (auto: string, running = false, provider = 'acp-codex') =>
+    nodes(h.recovery(false, 'healthy', null, { auto, running, provider })).flatMap(({ props }) => props.children ?? [])
+  expect(status('delivered')).not.toContain('autoResumeDelivered')
+  grants(h.state, 'lead', ['dshAcp/recoveryFollow'])
+  expect(status('queued')).toContain('autoResumeQueued')
+  expect(status('pending', true)).toContain('autoResumePending')
+  expect(status('pending')).toContain('autoResumeUnconfirmed')
+  expect(status('unconfirmed')).toContain('autoResumeUnconfirmed')
+  expect(status('delivered')).toContain('autoResumeDelivered')
+  expect(status('delivered', false, 'acp-other')).not.toContain('autoResumeDelivered')
+  const failed = h.recovery(false, 'outcome-unknown', 'transport-disconnected', { auto: 'delivered' })
+  const text = nodes(failed).flatMap(({ props }) => props.children ?? [])
+  expect(text).toContain('recoveryContinueOnSend')
+  expect(text).not.toContain('autoResumeDelivered')
+  grants(h.state, 'lead', [])
+  expect(status('delivered')).not.toContain('autoResumeDelivered')
+  expect(h.remote.retryOriginal).not.toHaveBeenCalled()
+})
 
 it('offers no recovery decisions for an interrupted turn before its automatic reconnect', () => {
   const h = setup(true)

@@ -9,6 +9,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import type {} from '../handoff/service.ts'
 import { handoffWorkspaces, observedWorkingDirectory, transferLocation } from '../handoff/destination.ts'
 import { sameTransferLocation } from '../../contract/handoff.ts'
+import { sessionAudience } from '../composition/session-audience.ts'
 
 import { handoffHistoryPage, handoffHistoryUnavailable as unavailable } from './handoff-history-page.ts'
 
@@ -60,16 +61,6 @@ function recordPrincipal(principals: Set<Principal>, message: UserMessage) {
     principals.add(message.source.principal)
 }
 
-/** A tool result becomes part of the shared destination transcript. Every share
- * that publishes it must also publish the source, including on an owner's turn. */
-async function audienceCanRead(ctx: Context, destination: string, source: string) {
-  const shares: { list(): Promise<{ shares: readonly { sessionIds: readonly string[] }[] }> } | undefined =
-    ctx.get('liveshareShares')
-  if (!shares) return true
-  const list = await shares.list()
-  return list.shares.every((row) => !row.sessionIds.includes(destination) || row.sessionIds.includes(source))
-}
-
 function historyAuthority(scope: Context) {
   const entering = new WeakMap<Session, { turn: number; principals: Set<Principal> }>()
   scope.on(
@@ -87,7 +78,13 @@ function historyAuthority(scope: Context) {
     { global: true },
   )
 
-  return async (agent: Agent, source: string, signal: AbortSignal, requireTurn: boolean) => {
+  return async (
+    agent: Agent,
+    source: string,
+    signal: AbortSignal,
+    requireTurn: boolean,
+    audience = sessionAudience(scope, agent.id, new Set([source])),
+  ) => {
     using destination = await scope.sessionQuery.observeSession(agent.id, { signal, projectionMode: 'none' })
     signal.throwIfAborted()
     if (destination.header.id !== agent.id) throw unavailable()
@@ -106,6 +103,7 @@ function historyAuthority(scope: Context) {
       }
     }
     const checkActors = () => {
+      if (!audience.current()) throw unavailable()
       const live = entering.get(agent.session)
       if (start?.type === 'turn/start' && live?.turn === start.data.turn)
         live.principals.forEach((principal) => principals.add(principal))
@@ -120,7 +118,7 @@ function historyAuthority(scope: Context) {
           throw unavailable()
       }
     }
-    if (!(await audienceCanRead(scope, agent.id, source))) throw unavailable()
+    if (!(await audience.canRead())) throw unavailable()
     checkActors()
     return checkActors
   }
@@ -152,7 +150,8 @@ export function installHandoffHistory(ctx: Context, currentActivation: () => boo
         if (!active() || !agent || scope.agents.get(agent.id) !== agent) throw unavailable()
         const grant = await scope.acpHandoffs.historyFor(agent.id)
         if (!grant) throw unavailable()
-        await requireAuthority(agent, grant.sourceSessionId, signal, true)
+        const audience = sessionAudience(scope, agent.id, new Set([grant.sourceSessionId]))
+        await requireAuthority(agent, grant.sourceSessionId, signal, true, audience)
         using source = await scope.sessionQuery.observeSession(SessionId(grant.sourceSessionId), {
           signal,
           projectionMode: 'none',
@@ -166,7 +165,7 @@ export function installHandoffHistory(ctx: Context, currentActivation: () => boo
           throw unavailable()
         // Delivery can await storage. Check the destination audience afterwards,
         // then revalidate the receipt synchronously before producing any source text.
-        const checkActors = await requireAuthority(agent, grant.sourceSessionId, signal, true)
+        const checkActors = await requireAuthority(agent, grant.sourceSessionId, signal, true, audience)
         checkActors()
         signal.throwIfAborted()
         if (

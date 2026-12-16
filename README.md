@@ -110,23 +110,23 @@ Qwen Code 可从未验证目录尝试通用 ACP 连接。[迁移旧配置](docs/
 
 按 [DSH 0.3.0-rc.2 的插件清单](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.2/packages/util/official-bundles/src/plugin-manager.ts)归类。多数功能可在 **插件** 或 **插件 → 更多** 中开启。工具类功能还需当前模式开放，且 Agent 能通过 MCP 调用。具体验证场景见[测试指南](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/test/e2e/README.md)。
 
-| 功能                              | 在 ACP 会话中                              | 使用条件与限制                                                                                           |
-| --------------------------------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
-| 语音输入、语音朗读                | 转写到草稿，朗读已完成的回复               | 可选本机转写。云端识别上传录音，朗读上传文字，均由 DeepSeek 计费。                                       |
-| 思考过程机器翻译                  | 翻译展开的思考内容                         | 所选翻译服务会收到 Agent 上报并由你展开的思考原文。                                                      |
-| 开发者工具                        | 会话诊断与统计                             | Agent 未上报的用量可能显示为零。启用后默认记录未经脱敏的宿主 `fetch` 请求与响应，分享前请检查敏感信息。  |
-| Office 只读预览                   | 桌面端预览文件                             | 仅适用于支持原生渲染的桌面环境。不会向 Agent 添加工具。                                                  |
-| 连接器                            | 管理账号和 MCP 服务器                      | 关闭「连接器」只隐藏管理页。要停用工具，请关闭对应连接器或服务器。                                       |
-| 自定义插件索引、DSH 徽章技能      | 在「发现」中安装插件，按需加载 `dsh-badge` | 创造模式可使用 `plugin_market`。徽章需要当前模式提供 DSH 技能加载能力。                                  |
-| 会话搜索                          | 检索工作区历史                             | 仅限有权读取的会话。在「添加插件」中输入 `@deepseek-ai/dsh-experimental-session-search`。                |
-| 持久终端                          | 运行和中断终端命令                         | 主 Agent 默认还可读取本会话中你打开的终端。可用 `readUserTerminals: false` 关闭读取。                    |
-| 时间线                            | 由 Agent 通过时间线工具维护任务树          | 有活动任务树时，默认收起 ACP 待办。报告不统计 Agent 自有工具。ACP 模型无法生成定时报告。                 |
-| 自动授权审查、随对话更新的标题    | **不支持**用当前 ACP 模型执行              | 自动审查失败时工具不会执行。自动标题需另配原生提供方和模型。                                             |
-| 会话续跑                          | 重启后可发送新的继续消息                   | 可能再次消耗模型用量。已发送的操作仍须核对送达状态。                                                     |
-| Ralph 循环                        | 每轮新建 ACP 子会话，传递交接内容          | 在「添加插件」中输入 `@deepseek-ai/dsh-experimental-ralph-bundle`。                                      |
-| 变更请求与工作树、独立 Git 工作树 | 查看关联的 PR 或 MR，在工作树中开始会话    | Web 和桌面端通过「变更请求与工作树」启用工作树工具。已绑定的会话切换工作树需 Agent 支持 `session/fork`。 |
-| 主机                              | 为支持 SSH 的 DSH 工具选择执行主机         | 在 profile 中启用后新建会话。不会迁移 Agent 进程和自带工具。                                             |
-| LiveShare 会话分享                | 需配置分享服务和访问范围                   | 访客审批和分叉 ACP 会话仍待实测。请单独核对 Agent 自带工具的权限。                                       |
+| 功能                              | 在 ACP 会话中                              | 使用条件与限制                                                                                                            |
+| --------------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
+| 语音输入、语音朗读                | 转写到草稿，朗读已完成的回复               | 可选本机转写。云端识别上传录音，朗读上传文字，均由 DeepSeek 计费。                                                        |
+| 思考过程机器翻译                  | 翻译展开的思考内容                         | 所选翻译服务会收到 Agent 上报并由你展开的思考原文。                                                                       |
+| 开发者工具                        | 会话诊断与统计                             | 统计合计中的零可能表示 ACP 用量未知。上下文占用不能换算为用量。宿主 `fetch` 日志默认未脱敏，分享前请检查。                |
+| Office 只读预览                   | 桌面端预览文件                             | 仅适用于支持原生渲染的桌面环境。不会向 Agent 添加工具。                                                                   |
+| 连接器                            | 管理账号和 MCP 服务器                      | 活动记录会保留 MCP 服务名，方便区分同名工具。关闭管理页不影响服务，请单独停用连接器或服务器。                             |
+| 自定义插件索引、DSH 徽章技能      | 在「发现」中安装插件，按需加载 `dsh-badge` | 创造模式可使用 `plugin_market`。徽章需要当前模式提供 DSH 技能加载能力。                                                   |
+| 会话搜索                          | 检索工作区历史                             | 共享对话只可查本会话或所有参与者可读的单一会话事件。在「添加插件」中输入 `@deepseek-ai/dsh-experimental-session-search`。 |
+| 持久终端                          | 运行和中断终端命令                         | 接管后 Agent 仍可读，交还后才可写或发信号。设置 `readUserTerminals: false` 可阻止读取你自己创建的终端。                   |
+| 时间线                            | 由 Agent 通过时间线工具维护任务树          | 有活动任务树时，默认收起 ACP 待办。报告不统计 Agent 自有工具。ACP 模型无法生成定时报告。                                  |
+| 自动授权审查、随对话更新的标题    | **不支持**用当前 ACP 模型执行              | DSH 审查失败会阻止工具，请改为人工审批。自动标题需另配原生提供方和模型，会发送用户提示词并可能计费。                      |
+| 会话续跑                          | 重启后可发送新的继续消息                   | 排队和送达分开显示。上次派发结果不明时请先核对。手动输入优先，继续调用可能计费。                                          |
+| Ralph 循环                        | 每轮新建 ACP 子会话，传递交接内容          | 在「添加插件」中输入 `@deepseek-ai/dsh-experimental-ralph-bundle`。                                                       |
+| 变更请求与工作树、独立 Git 工作树 | 查看关联的 PR 或 MR，在工作树中开始会话    | 已打开的面板会在本地 DSH Shell 成功切分支或推送后复查仓库。已绑定会话切换工作树需支持 `session/fork`。                    |
+| 主机                              | 为支持 SSH 的 DSH 工具选择执行主机         | 在 profile 中启用后新建会话。不会迁移 Agent 进程和自带工具。                                                              |
+| LiveShare 会话分享                | 需配置分享服务和访问范围                   | 访客无法直接驱动 ACP，包括分叉会话。外部 Agent 自带工具不受 DSH 访客策略约束，请由所有者在本地发起。                      |
 
 配置指南 · [主机](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.2/packages/experimental/client-ui-exec-host/README.zh.md#use-this-package) · [电脑操作 MCP 服务器](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.2/packages/computer-use/cua-mcp/README.zh.md#use-this-package) · [LiveShare 会话分享](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.2/packages/experimental/liveshare/README.zh.md#default-visibility-and-enabling)
 

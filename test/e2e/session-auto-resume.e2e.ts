@@ -4,7 +4,7 @@ import type { AgentHandle } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { expect, it, vi } from 'vitest'
-import { required } from './required.ts'
+import { required, requiredProjection } from './required.ts'
 import { launchAdapterWorld, root } from './scaffold.ts'
 
 it('admits the optional Host continuation without dispatching the interrupted ACP input twice', async () => {
@@ -60,11 +60,29 @@ it('admits the optional Host continuation without dispatching the interrupted AC
     // Restart the shipped bundle on the marked, cold Session. Its own restore worker issues the followup.
     const manager = host.ctx.pluginManager
     expect(await manager.setBundleEnabled(bundle, false)).toMatchObject({ application: 'applied' })
+    const transitions: string[] = []
+    const stop = host.ctx.on('session/event', (session, event) => {
+      if (session.id !== id) return
+      if (
+        event.type === 'agent/inbox/spliced' &&
+        event.data.inserted.some((message) => String(message.source.kind) === 'session-auto-resume')
+      )
+        transitions.push('queued')
+      if (event.type === 'request/header')
+        transitions.push(requiredProjection(host, session, 'acpExecution')?.autoResume?.status ?? 'missing')
+    })
     const settled = host.whenTurnSettled()
     void settled.catch(() => {})
     expect(await manager.setBundleEnabled(bundle, true)).toMatchObject({ application: 'applied' })
     expect(await settled).toBe(id)
-    const events = required(host.ctx.agents.get(id)).session.snapshotEvents()
+    stop()
+    const live = required(host.ctx.agents.get(id)).session
+    const events = live.snapshotEvents()
+    expect(transitions).toEqual(['queued', 'pending'])
+    expect(requiredProjection(host, live, 'acpExecution')?.autoResume).toEqual({
+      provider: selection.provider,
+      status: 'delivered',
+    })
     const resumed = events.slice(events.findLastIndex((event) => event.type === 'turn/start'))
     const messages = resumed.flatMap((event) => (event.type === 'user/message' ? [event.data] : []))
     const continuation = messages.find((message) => String(message.source.kind) === 'session-auto-resume')

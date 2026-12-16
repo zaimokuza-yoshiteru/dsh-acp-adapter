@@ -4,6 +4,7 @@ import { SUBAGENT_DESCRIPTOR_VERSION } from '@deepseek-ai/dsh-subagent'
 import type { AcpActivityPresentation } from '../policy/activity-presentation.ts'
 import { acpReplayPayloadOf, acpReplayPayloadSchema } from './acp-replay-payload.ts'
 import type { ModelContextSnapshot } from './model-context-snapshots.ts'
+import { isAutoResumeMessage } from '../../contract/message-source.ts'
 import { EXTERNAL_SUBAGENT_DESCRIPTOR_PROVIDER } from '../../contract/external-subagent.ts'
 import { firstTurnOptionsForModel, firstTurnOptionsRecord, firstTurnOptionsSchema } from './first-turn-options.ts'
 import { delegationInteractionRecord, delegationInteractions } from '../../contract/delegation.ts'
@@ -28,7 +29,11 @@ const stepSchema = z.object({
 
 /** ACP-only execution facts; the host owns folding, persistence and invalidation. */
 export const sessionFactsSchema = z.object({
+  ownerSessionId: z.string().optional(),
+  latestOwnResumeId: z.string().optional(),
+  autoResume: z.object({ messageId: z.string(), delivered: z.literal(true).optional() }).optional(),
   turnOpen: z.boolean(),
+  lastTurnSettled: z.boolean(),
   turnSeen: z.boolean(),
   hasSemanticHistory: z.boolean(),
   priorSemanticHistory: z.boolean(),
@@ -52,9 +57,11 @@ export const sessionFactsSchema = z.object({
 })
 export type SessionFacts = z.infer<typeof sessionFactsSchema>
 
-export function initialSessionFacts(inheritedEventCount = 0): SessionFacts {
+export function initialSessionFacts(inheritedEventCount = 0, ownerSessionId?: string): SessionFacts {
   return {
+    ...(ownerSessionId && { ownerSessionId }),
     turnOpen: false,
+    lastTurnSettled: false,
     turnSeen: false,
     hasSemanticHistory: false,
     priorSemanticHistory: false,
@@ -83,6 +90,11 @@ const semanticEventTypes = ['user/message', 'assistant/message', 'tool/call', 't
 /** One committed event; unrelated events retain identity and no transcript is cached. */
 export function applySessionFact(previous: SessionFacts, event: SessionEventLike): SessionFacts {
   let state = previous
+  if (event.type === 'agent/inbox/spliced' && state.inheritedRemaining === 0) {
+    const inputs = (event.data as { inserted?: { id?: unknown }[] } | null)?.inserted
+    const latest = Array.isArray(inputs) ? inputs.findLast(isAutoResumeMessage) : undefined
+    if (typeof latest?.id === 'string') state = { ...state, latestOwnResumeId: latest.id }
+  }
   if (event.type === delegationInteractionRecord && event.ignorable === true && state.inheritedRemaining === 0) {
     const result = sessionFactsSchema.shape.delegationInteraction.safeParse(
       (event.data as { interaction?: unknown } | null)?.interaction,
@@ -129,8 +141,32 @@ export function applySessionFact(previous: SessionFacts, event: SessionEventLike
       inheritedRemaining: state.inheritedRemaining - 1,
       forkReplay: acpReplayPayloadOf(event) ?? (semanticEventTypes.includes(event.type) ? null : state.forkReplay),
     }
-  if (previous.inheritedRemaining === 0 && !state.acpReplaySeen && acpReplayPayloadOf(event) !== undefined)
-    state = { ...state, acpReplaySeen: true }
+  if (previous.inheritedRemaining === 0) {
+    const resume = state.autoResume
+    if (
+      resume &&
+      (event.type === 'turn/start' ||
+        event.type === 'workspace-root/change' ||
+        event.type === 'model/selection' ||
+        (event.type === 'user/message' &&
+          (event.data as { source?: { kind?: string } } | null)?.source?.kind === 'user'))
+    ) {
+      const { autoResume: _cleared, ...rest } = state
+      state = rest
+    }
+    const marker = !state.acpReplaySeen || resume ? acpReplayPayloadOf(event) : undefined
+    if (marker) {
+      if (!state.acpReplaySeen) state = { ...state, acpReplaySeen: true }
+      if (
+        resume &&
+        state.turnOpen &&
+        marker.ownerDshSessionId === state.ownerSessionId &&
+        marker.activityAnchorMessageId === resume.messageId &&
+        state.soleRequestProvider === `acp-${marker.profileId}`
+      )
+        state = { ...state, autoResume: { ...resume, delivered: true } }
+    }
+  }
   if (event.type === 'request/header' && previous.inheritedRemaining === 0 && state.soleRequestProvider !== '') {
     const header = (event.data as { header?: { config?: { provider?: unknown } } } | null)?.header
     const provider = typeof header?.config?.provider === 'string' ? header.config.provider : ''
@@ -140,12 +176,23 @@ export function applySessionFact(previous: SessionFacts, event: SessionEventLike
   if (event.type === 'model/selection' && previous.inheritedRemaining === 0)
     state = { ...state, lastModelSelectionSeq: event.seq }
   if (event.type === 'turn/start')
-    return { ...state, turnOpen: true, turnSeen: true, priorSemanticHistory: state.hasSemanticHistory }
+    return {
+      ...state,
+      turnOpen: true,
+      turnSeen: true,
+      lastTurnSettled: !state.turnOpen && state.lastTurnSettled,
+      priorSemanticHistory: state.hasSemanticHistory,
+    }
   if (event.type === 'turn/end') {
-    const reason = (event.data as { reason?: { kind?: string } } | null)?.reason
+    const reason = (event.data as { reason?: { kind?: string; reason?: { kind?: string } } } | null)?.reason
     return {
       ...state,
       turnOpen: false,
+      // Mirror the optional Host worker's interrupted-turn predicate at dequeue time.
+      lastTurnSettled:
+        previous.inheritedRemaining === 0 &&
+        reason?.kind !== 'interrupted' &&
+        !(reason?.kind === 'aborted' && reason.reason?.kind === 'disposed'),
       completedWithoutModel:
         state.completedWithoutModel ||
         (previous.inheritedRemaining === 0 &&
@@ -184,6 +231,15 @@ export function applySessionFact(previous: SessionFacts, event: SessionEventLike
   }
   if (event.type === 'user/message' && typeof data.id === 'string' && data.id.length > 0) {
     const id = data.id
+    const step = state.openSteps.at(-1)
+    if (
+      previous.inheritedRemaining === 0 &&
+      state.turnOpen &&
+      step &&
+      step.directInput === undefined &&
+      isAutoResumeMessage(data)
+    )
+      state = { ...state, autoResume: { messageId: id } }
     state = {
       ...state,
       openSteps: state.openSteps.map((step) =>

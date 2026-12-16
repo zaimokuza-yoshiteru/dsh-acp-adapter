@@ -29,6 +29,7 @@ import type { NativeFileToolName } from '../../../src/contract/delegation.ts'
 import { nativeFileToolNames } from '../../../src/contract/delegation.ts'
 import { createDshToolBridge, createDshToolBridgeKey } from '../../../src/host/tools/bridge.ts'
 import { AcpSessionFacts } from '../../../src/host/composition/session-facts.ts'
+import { installSessionQueryGuard } from '../../../src/host/tools/session-query-guard.ts'
 import { registerNonFileGuard } from '../../../src/host/tools/native-file-routing.ts'
 
 const cleanup: Array<() => Promise<unknown>> = []
@@ -536,6 +537,7 @@ it('routes only read and search with the stock Loader filesystem, sandbox policy
 it('retains Host tools for a current scoped guard or pre-execute policy until the registration ends', async () => {
   const f = await localHost()
   const baseline = f.key()
+  installSessionQueryGuard(f.ctx, () => true)
   registerNonFileGuard(f.agent.ctx, (exec) => (exec.name === 'subagent_fork' ? 'blocked' : undefined))
   f.set(['read'])
   const routed = f.key()

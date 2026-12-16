@@ -9,7 +9,14 @@ export function ownsNativeHeaderViews(entry: StoredEntry): boolean {
 }
 
 /** The pinned shell lists raw view registrations; rendering elects one entry per id. */
-export function uniqueViewTabs<T extends { id: string }>(tabs: readonly T[]): readonly T[] {
+export function uniqueViewTabs<T extends { id: string }>(tabs: readonly T[], composedStats = false): readonly T[] {
+  // RC.2 lists raw registrations by priority. Our higher-ranked renderer
+  // must not promote Statistics ahead of Trajectory or change narrow navigation.
+  if (composedStats) {
+    const shadow = tabs.findIndex((tab) => tab.id === 'stats')
+    if (shadow >= 0 && tabs.findLastIndex((tab) => tab.id === 'stats') !== shadow)
+      tabs = tabs.filter((_, index) => index !== shadow)
+  }
   const unique = tabs.filter((tab, index) => tabs.findIndex((value) => value.id === tab.id) === index)
   return unique.length === tabs.length ? tabs : unique
 }
@@ -17,7 +24,10 @@ export function uniqueViewTabs<T extends { id: string }>(tabs: readonly T[]): re
 /** Adapt the source rather than a component Hook, so a replacement header can
  * borrow the same navigation face without losing deduplication. The cache belongs
  * to this one composition mount and keeps useSyncExternalStore snapshots stable. */
-export function nativeHeaderViewRegistration(entry: StoredEntry): Record<string, unknown> {
+export function nativeHeaderViewRegistration(
+  entry: StoredEntry,
+  composedStats: () => boolean,
+): Record<string, unknown> {
   const inject = entry.inject
   if (inject === undefined) return {}
   type Source = ObservableSnapshot<readonly ViewTab[]>
@@ -26,14 +36,14 @@ export function nativeHeaderViewRegistration(entry: StoredEntry): Record<string,
     let mapped = sources.get(source)
     if (!mapped) {
       let previous = source.getSnapshot()
-      let snapshot = uniqueViewTabs(previous)
+      let snapshot = uniqueViewTabs(previous, composedStats())
       mapped = {
         subscribe: (listener) => source.subscribe(listener),
         getSnapshot: () => {
           const next = source.getSnapshot()
           if (next !== previous) {
             previous = next
-            snapshot = uniqueViewTabs(next)
+            snapshot = uniqueViewTabs(next, composedStats())
           }
           return snapshot
         },

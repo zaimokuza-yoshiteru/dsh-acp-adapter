@@ -5,7 +5,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
 import { createScope } from '@deepseek-ai/dsh-scope'
 import type { LlmCallConfig } from '@deepseek-ai/dsh-llm'
-import { HarnessError, LlmError, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, HarnessError, LlmError, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { AcpSidecar, AcpBindingLookup } from '../../../src/persistence/sidecar.ts'
 import { installAcpBackendGuard } from '../../../src/host/composition/backend-guard.ts'
@@ -175,6 +175,56 @@ describe('ACP backend guard', () => {
       ] as const) {
         await expect(run(from, to, history)).rejects.toThrow('native compactor')
       }
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('consumes a stale automatic wakeup only after an owned session has already continued', async () => {
+    const ctx = new Context()
+    try {
+      ctx.provide('sessionProjections', {
+        getProjections: () => liveProjectionSnapshot({ subagent: null, acpExecution: { externalSubagent: false } }),
+      })
+      ctx.provide('acpSessionFacts', { read: (owner: { facts: unknown }) => owner.facts })
+      await ctx.plugin((scope) => {
+        installAcpBackendGuard(scope, {
+          sidecar: sidecar(undefined),
+          ownsProvider: (provider) => provider === 'acp-codex',
+        })
+      })
+      const pending = createUserMessage({
+        source: { kind: 'session-auto-resume' } as never,
+        content: [{ type: 'text', text: 'continue' }],
+      })
+      const run = (provider: string, reason?: object) => {
+        const session = withSessionFacts({
+          header: {},
+          requestHeader: () => ({ config: config(provider) }),
+          snapshotEvents: () => [
+            { type: 'turn/start', data: { turn: 1 } },
+            ...(reason ? [{ type: 'turn/end', data: { reason } }] : []),
+            { type: 'turn/start', data: { turn: 2 } },
+          ],
+        })
+        const agent = { session } as unknown as Agent
+        Object.assign(agent, { ctx: createScope(ctx, agent).ctx })
+        return agentEvents(ctx, agent).waterfall(
+          'agent/pre-step',
+          {
+            turn: 2,
+            step: 1,
+            modelSelection: config(provider),
+            messages: [pending],
+            signal: new AbortController().signal,
+          },
+          async () => ({ kind: 'enter', messages: [pending] }),
+        )
+      }
+      expect(await run('acp-codex', { kind: 'completed' })).toEqual({ kind: 'enter', messages: [] })
+      expect(await run('native', { kind: 'completed' })).toEqual({ kind: 'enter', messages: [pending] })
+      for (const previous of [undefined, { kind: 'interrupted' }, { kind: 'aborted', reason: { kind: 'disposed' } }])
+        expect(await run('acp-codex', previous)).toEqual({ kind: 'enter', messages: [pending] })
     } finally {
       await ctx.fiber.dispose()
     }

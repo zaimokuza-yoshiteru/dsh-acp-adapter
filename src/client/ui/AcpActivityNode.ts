@@ -932,8 +932,30 @@ function programSubCalls(value: unknown): ToolCallBlock[] {
   return reachable(roots) === value.calls.length ? roots : []
 }
 
-/** Presentation-only normalization. These blocks never enter the agent loop,
- * session event log, model context, tool execution or permission system. */
+/** A wire label can disambiguate tools in history, never authorize one.
+ * Preserve foreign server names even if a tool looks like a local shell/file operation.
+ * Legacy transports prepended the same nonce to both the server and the tool. */
+function activityToolName(name: string, server: unknown) {
+  const qualified = /^mcp__([A-Za-z0-9_.-]{1,64}?)__(.+)$/.exec(name)
+  if (qualified && server === undefined) {
+    server = qualified[1]
+    name = qualified[2]!
+  }
+  const bridge = typeof server === 'string' && /^dshteam_([a-f0-9]{16})$/.exec(server)
+  if (bridge && name.startsWith(`${bridge[1]}_`)) name = name.slice(17)
+  if (server === 'dsh' || bridge) {
+    // A DSH connector keeps its qualified name inside the bridge envelope.
+    const nested = /^mcp__([A-Za-z0-9_.-]{1,64}?)__(.+)$/.exec(name)
+    if (!nested) return { name }
+    server = nested[1]
+    name = nested[2]!
+  }
+  if (server === undefined) return { name }
+  const source = typeof server === 'string' && /^[A-Za-z0-9_.-]{1,64}$/.test(server) ? `MCP · ${server}` : 'MCP'
+  return { name, source }
+}
+
+/** These display blocks never enter the agent loop, model context or permission system. */
 export function nativeActivityToolBlock(
   row: AcpActivityView,
   externalAgentLabel?: string,
@@ -964,13 +986,16 @@ export function nativeActivityToolBlock(
   if (detail.toolSource === 'claude:Edit') name = 'edit'
   else if (detail.toolSource === 'claude:Write') name = 'write'
   if (mcp) name = String(raw.tool)
-  name = name.replace(/^mcp__.+?__/, '').replace(/^[a-f0-9]{8,}_/, '')
+  const reported = activityToolName(name, mcp ? raw.server : undefined)
+  name = reported.name
   const command = record(input) ? (input.command ?? input.cmd) : undefined
   const terminal = terminalDetail(row, value)
   const diffs = activityDiffs(row, value)
   const file = record(input) ? (input.file_path ?? input.path) : undefined
   let meta: unknown
-  if (typeof command === 'string' && (!mcp || /^(bash|pwsh|exec_command|shell)$/i.test(name))) {
+  if (reported.source) {
+    name = `${reported.source} · ${name}`
+  } else if (typeof command === 'string' && (!mcp || /^(bash|pwsh|exec_command|shell)$/i.test(name))) {
     name = /^(pwsh|powershell)$/i.test(name) ? 'pwsh' : 'bash'
     input = {
       ...(record(input) ? input : {}),

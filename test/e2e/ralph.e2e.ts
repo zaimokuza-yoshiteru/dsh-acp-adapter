@@ -9,14 +9,16 @@ import { expect, it, vi } from 'vitest'
 import { connectFreshWorkspace, writeComposerDraft } from '#host-support'
 import { launchBrowser, newEnglishPage, type TestBrowser } from './browser.ts'
 import { launchAdapterWorld, root, type AdapterWorld } from './scaffold.ts'
+import { acpPermissionAudit } from './acp-permission-audit.ts'
 import { required } from './required.ts'
 
 interface RecordEntry {
   kind: string
+  objective?: string
   sessionId?: string
   text?: string
   report?: { status: string }
-  result?: { isError?: boolean }
+  result?: { isError?: boolean; content?: unknown }
 }
 
 it('runs native Ralph with distinct fresh ACP children, bounded handoff, structured completion and cancellation', async () => {
@@ -36,7 +38,7 @@ it('runs native Ralph with distinct fresh ACP children, bounded handoff, structu
   try {
     host = await launchAdapterWorld({ optionalBundles: ['ralph-bundle'] })
     const owned = host
-    await owned.ctx.settings.replace('dsh-acp-adapter', {
+    const fixture = {
       agents: {
         'ralph-fixture': {
           name: 'Offline Ralph ACP',
@@ -45,7 +47,8 @@ it('runs native Ralph with distinct fresh ACP children, bounded handoff, structu
           env: { HOME: owned.workspaceCwd, RALPH_FIXTURE_LOG: log },
         },
       },
-    })
+    }
+    await owned.ctx.settings.replace('dsh-acp-adapter', fixture)
     await vi.waitFor(() =>
       expect(owned.ctx.llm.listProviders().some((entry) => entry.id === 'acp-ralph-fixture')).toBe(true),
     )
@@ -68,22 +71,22 @@ it('runs native Ralph with distinct fresh ACP children, bounded handoff, structu
     expect(provider.capabilities.outputSchema).toBe(true)
     expect(provider.inheritsParentContext).toBe(false)
     owned.ctx.on('subagent/start', (child) => children.push(required(owned.ctx.agents.get(child.id))))
-    const result = await owned.ctx.tools
-      .execute({
-        signal: new AbortController().signal,
-        calls: [
-          {
-            type: 'tool-call',
-            id: ToolCallId('ralph-acp-complete'),
-            name: 'ralph',
-            arguments: JSON.stringify({ objective: 'RALPH_COMPLETE_OBJECTIVE', maxRounds: 2 }),
-          },
-        ],
-        agent: parent,
+    await writeComposerDraft(
+      page,
+      page.locator('[data-composer-input]').first(),
+      'Run a Ralph loop for RALPH_COMPLETE_OBJECTIVE.',
+    )
+    await page.getByRole('button', { name: 'Send message', exact: true }).click()
+    await expect
+      .poll(() => records().find((entry) => entry.kind === 'error' || entry.kind === 'ralph-result'), {
+        timeout: 30_000,
       })
-      .then((batch) => required(batch.results[0]).result)
-    expect(result.isError).toBe(false)
+      .toMatchObject({ kind: 'ralph-result' })
+    const result = required(records().find((entry) => entry.kind === 'ralph-result')?.result)
+    expect(result.isError).not.toBe(true)
     expect(JSON.stringify(result.content)).toContain('Ralph worker reported completion after 2 rounds.')
+    await page.getByText('RALPH_PARENT_COMPLETED', { exact: true }).waitFor()
+    expect(records().filter((entry) => entry.kind === 'ralph-start')).toHaveLength(1)
     expect(children).toHaveLength(2)
     expect(new Set(children.map((child) => child.id)).size).toBe(2)
     for (const child of children) {
@@ -128,6 +131,14 @@ it('runs native Ralph with distinct fresh ACP children, bounded handoff, structu
       await expect
         .poll(() => records().filter((entry) => entry.kind === 'held-child').length, { timeout: 30_000 })
         .toBe(1)
+      await expect
+        .poll(() => acpPermissionAudit(owned, 'decided'))
+        .toMatchObject([
+          {
+            sessionId: required(children.at(-1)).id,
+            data: { decisionVia: 'unattended-delegation', optionId: 'reject-ralph' },
+          },
+        ])
       abort.abort()
       const cancelled = await pending
       expect(cancelled.isError).toBe(true)
@@ -142,6 +153,38 @@ it('runs native Ralph with distinct fresh ACP children, bounded handoff, structu
       abort.abort()
       await pending
     }
+    // The default unattended worker rejected once. Exercise the interactive
+    // policy in this isolated scaffold only, without answering its approval.
+    await owned.ctx.settings.replace('dsh-acp-adapter', { ...fixture, delegationInteraction: 'interactive' })
+    // A real Stop in the parent must interrupt a worker's unanswered ACP
+    // approval. Neither the MCP call nor the approval may be replayed.
+    await writeComposerDraft(
+      page,
+      page.locator('[data-composer-input]').first(),
+      'Run a Ralph loop for RALPH_APPROVAL_OBJECTIVE.',
+    )
+    await page.getByRole('button', { name: 'Send message', exact: true }).click()
+    await expect.poll(() => acpPermissionAudit(owned, 'asked').length, { timeout: 20_000 }).toBe(2)
+    const worker = required(records().find((entry) => entry.kind === 'approval-child'))
+    expect(children).toHaveLength(4)
+    expect(acpPermissionAudit(owned, 'asked')[1]?.sessionId).toBe(children.at(-1)?.id)
+    expect(acpPermissionAudit(owned, 'decided')).toHaveLength(1)
+    await page.getByRole('button', { name: 'Stop generating', exact: true }).click()
+    await expect.poll(() => parent.status, { timeout: 20_000 }).toBe('idle')
+    await expect.poll(() => owned.ctx.agents.get(required(children.at(-1)).id) === undefined).toBe(true)
+    expect(records().filter((entry) => entry.kind === 'cancel' && entry.sessionId === worker.sessionId)).toHaveLength(1)
+    expect(
+      records()
+        .filter((entry) => entry.kind === 'ralph-start')
+        .map((row) => row.objective),
+    ).toEqual(['RALPH_COMPLETE_OBJECTIVE', 'RALPH_APPROVAL_OBJECTIVE'])
+    expect(records().filter((entry) => entry.kind === 'structured-output')).toHaveLength(2)
+    expect(acpPermissionAudit(owned, 'asked')).toHaveLength(2)
+    expect(acpPermissionAudit(owned, 'decided').filter((row) => row.data.outcome === 'selected')).toMatchObject([
+      { sessionId: required(children[2]).id, data: { decisionVia: 'unattended-delegation', optionId: 'reject-ralph' } },
+    ])
+    expect(JSON.stringify(records().filter((row) => row.kind === 'approval-answer'))).not.toContain('approve-ralph')
+    expect(records().filter((entry) => entry.kind === 'error')).toEqual([])
   } finally {
     abort.abort()
     await browser?.close()

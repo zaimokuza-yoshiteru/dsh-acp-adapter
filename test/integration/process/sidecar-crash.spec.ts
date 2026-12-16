@@ -72,7 +72,20 @@ describe('崩溃恢复（kill -9 + WAL）', () => {
       const store = createAcpSidecar({ root })
       expectDatabaseIntegrity(root)
 
-      const entries = await store.list(SessionId('sess-crash'))
+      // On a cold restart only the unconfirmed request requires manual review.
+      const interrupted = SessionId('sess-crash')
+      expect(await store.blockUnconfirmedAutoResume(SessionId('sess-before-dispatch'))).toBe(false)
+      expect(await store.blockUnconfirmedAutoResume(SessionId('sess-settled'))).toBe(false)
+      expect(await store.blockUnconfirmedAutoResume(interrupted)).toBe(true)
+      expect(await store.readRecoveryState(interrupted)).toMatchObject({
+        kind: 'outcome-unknown',
+        cause: 'dispatch-unconfirmed',
+        disconnectedDispatchKey: 'dispatch-at-crash',
+        provider: 'acp-codex',
+      })
+      expect(await store.hasUncertainDispatch(interrupted)).toBe(true)
+
+      const entries = await store.list(interrupted)
       const permissions = entries.filter((entry) => entry.kind === 'permission')
       // 已 commit 的第一批 5 条全部仍在（崩溃点在第二批中段，第二批落了多少不计，只断首批不丢）
       expect(permissions.length).toBeGreaterThanOrEqual(5)

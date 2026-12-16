@@ -1,4 +1,6 @@
 import type {} from '@deepseek-ai/dsh-plugin-manager'
+import type {} from '@deepseek-ai/dsh-settings'
+import type {} from '@deepseek-ai/dsh-tools'
 import type { SessionRequestId } from '@deepseek-ai/dsh-api-session-controller'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { randomUUID } from 'node:crypto'
@@ -16,12 +18,19 @@ export async function launchOptionalToolWorld(
   optionalBundles: readonly OptionalBundle[],
   fixture: {
     profile?: string
+    extraPatches?: readonly string[]
     script?: string
     remoteAuthority?: string | undefined
+    terminalShell?: { path: string; name: string; args: string[] }
     env?: Record<string, string>
   } = {},
 ) {
-  const host = await launchAdapterWorld({ optionalBundles, remoteAuthority: fixture.remoteAuthority })
+  const host = await launchAdapterWorld({
+    optionalBundles,
+    ...(fixture.extraPatches && { extraPatches: fixture.extraPatches }),
+    remoteAuthority: fixture.remoteAuthority,
+    ...(fixture.terminalShell && { terminalShell: fixture.terminalShell }),
+  })
   try {
     const resultsPath = join(host.workspaceCwd, 'optional-tools-results.jsonl')
     const agentLog = join(host.workspaceCwd, 'optional-agent.log')

@@ -210,7 +210,7 @@ const zh = {
   legacyPresetHelp:
     '旧会话可能依赖「Agent 预设定义」组件。新会话可直接从模型菜单选择 Agent。关闭后如需续聊旧会话，请重新启用旧模式。',
   aiApprovalHelp:
-    '所选模型会收到脱敏后的任务和操作，对支持的请求作出一次性审批。每次审查可能消耗模型额度。若 OpenCode 的每个 Ask 都需要人工答复，请关闭 AI 审批。',
+    '这里仅审批 ACP 请求，与 DSH 自动授权审查相互独立。所选模型会收到脱敏后的任务和操作，审批仅限本次。每次审查可能消耗模型额度。若 OpenCode 的每个 Ask 都需要人工答复，请关闭 AI 审批。',
   reviewAskOnDecline: '模型建议拒绝或无法判断时，由你确认。',
   reviewDenyOnDecline: '模型建议拒绝时，只拒绝本次操作。无法判断时由你确认。',
   reviewAskHighRisk: 'AI 判定应拒绝时由我确认',
@@ -474,6 +474,10 @@ const zh = {
   'subagent.openRecord': '打开只读记录',
   incompatibleInstruction: 'ACP 已停用；请使用与插件兼容的 DSH 版本，再重新加载插件。普通模型会话不受影响',
   recoveryTitle: 'ACP 会话需要恢复',
+  autoResumeQueued: '自动继续消息已在 DSH 排队，尚未送达 Agent。',
+  autoResumePending: 'DSH 正在自动继续，等待 Agent 确认收到消息。',
+  autoResumeDelivered: 'Agent 已收到自动继续消息。请查看回复确认先前任务的结果。',
+  autoResumeUnconfirmed: '自动继续消息是否送达尚未确认。再次发送前，请先核对先前任务的结果。',
   recoveryContinueOnSend: '上次请求的结果尚未确认。发送新消息时会尝试重连原会话，上次请求不会重发。',
   recoveryReconnected: '已接回原 Agent 会话，可以直接发送新消息。上一条请求的执行结果仍未确认。',
   recoveryOutcomeUnknown: '上次请求的结果尚未确认。重连后可以继续对话，上次请求不会重发。',
@@ -732,6 +736,8 @@ const zh = {
   'activity.terminal.expandAria': '展开其余 {count} 行输出',
   'activity.tool.plan': '更新计划',
   'activity.plan.named': '计划 · {name}',
+  statsUsageUnknown: 'ACP 用量未知',
+  statsUsageExplanation: 'DSH 只合计已记录的用量。ACP 上下文占用无法换算为单次请求用量，合计为零也可能有实际消耗。',
   'activity.timeline.scope': '报告只统计 DSH 主循环的工具调用。若显示「无活动」，可在对话中查看 Agent 的操作。',
   'activity.plan.dock': '当前待办来自计划「{name}」',
   'activity.title.tool': 'Agent 工具活动',
@@ -1034,7 +1040,7 @@ const en: Record<AcpLocaleKey, string> = {
   legacyPresetHelp:
     'Older sessions may need the Agent preset component. For new sessions, choose an Agent in the model menu. Re-enable legacy mode to resume older sessions.',
   aiApprovalHelp:
-    'The selected model receives the redacted task and action and can make a one-time decision on eligible requests. Each review may consume model quota. Keep AI approval off if every OpenCode Ask requires a human response.',
+    'This applies to ACP requests independently of DSH Auto Review. The model receives the redacted task and action for a one-time decision. Each review may consume model quota. Keep AI approval off if every OpenCode Ask requires a human response.',
   reviewAskOnDecline: 'You decide when the model recommends declining or cannot decide.',
   reviewDenyOnDecline: 'A denial applies to one action. You decide when the review is inconclusive.',
   reviewAskHighRisk: 'Ask me before AI declines an action',
@@ -1309,6 +1315,10 @@ const en: Record<AcpLocaleKey, string> = {
   incompatibleInstruction:
     'ACP is disabled. Use a compatible DSH version, then reload the plugin. Native model sessions are unaffected.',
   recoveryTitle: 'ACP session recovery required',
+  autoResumeQueued: 'DSH queued the automatic continuation. It hasn’t reached the Agent yet.',
+  autoResumePending: 'Waiting for the Agent to acknowledge the automatic continuation.',
+  autoResumeDelivered: 'The Agent received the automatic continuation. Check the reply for the earlier task’s outcome.',
+  autoResumeUnconfirmed: 'Automatic continuation delivery is unconfirmed. Check the earlier task before sending again.',
   recoveryContinueOnSend:
     'The previous request’s outcome is unknown. Sending a new message will try to reconnect this conversation without resending the previous request.',
   recoveryReconnected:
@@ -1581,6 +1591,9 @@ const en: Record<AcpLocaleKey, string> = {
   'activity.terminal.expandAria': 'Expand the remaining {count} output lines',
   'activity.tool.plan': 'Updated plan',
   'activity.plan.named': 'Plan · {name}',
+  statsUsageUnknown: 'ACP usage unknown',
+  statsUsageExplanation:
+    'DSH totals include recorded usage only. ACP context occupancy cannot measure individual requests. A zero total may still include unreported usage.',
   'activity.timeline.scope':
     'Reports count only tool calls in the DSH model loop. Check the conversation for ACP activity.',
   'activity.plan.dock': 'Current checklist from plan “{name}”',

@@ -205,16 +205,18 @@ export class AcpPromptNotDispatchedError extends Error {
 
   constructor(
     readonly cancelled = false,
-    reason?: 'agent-settings' | 'working-location',
+    reason?: 'agent-settings' | 'working-location' | { readonly message: string },
   ) {
     super(
       cancelled
         ? 'The ACP prompt was cancelled before it was sent.'
-        : reason === 'agent-settings'
-          ? 'The Agent settings changed before this request was sent. Review the settings and retry.'
-          : reason === 'working-location'
-            ? 'The working location selected for this request changed. Restore it before retrying.'
-            : 'The ACP connection changed before this request was sent. Retry to continue the original session.',
+        : typeof reason === 'object'
+          ? reason.message
+          : reason === 'agent-settings'
+            ? 'The Agent settings changed before this request was sent. Review the settings and retry.'
+            : reason === 'working-location'
+              ? 'The working location selected for this request changed. Restore it before retrying.'
+              : 'The ACP connection changed before this request was sent. Retry to continue the original session.',
     )
     this.name = 'AcpPromptNotDispatchedError'
   }
@@ -245,6 +247,8 @@ export interface AcpPromptOptions {
     model?: () => string | undefined
     capture?: () => Pick<AcpPermissionReviewContext, 'task' | 'current'> | undefined
   }
+  /** Revalidate asynchronous grants after draining Host work. Refusal must prove non-dispatch. */
+  readonly recheckAccess?: (signal: AbortSignal) => Promise<void>
   /** Recheck the admitted input after local Host work has drained and immediately before SDK dispatch. */
   readonly beforeDispatch?: () => void
   /** Host execution lifetime, distinct from directory/input handoff cancellation. */
@@ -1128,6 +1132,7 @@ export class AcpSessionRuntime {
             })
           const candidate = this.beginModelProjection(content, promptOptions.projection)
           const blocks = [...context, ...candidate.content]
+          const recheck = promptOptions.recheckAccess
           const response = await connection.prompt(
             sessionId,
             blocks,
@@ -1137,6 +1142,7 @@ export class AcpSessionRuntime {
             },
             {
               beforeDispatchSignal: setupSignal,
+              ...(recheck && { recheckAccess: () => raceAbort(recheck(setupSignal), setupSignal, () => undefined) }),
               beforeDispatch: () => {
                 promptOptions.beforeDispatch?.()
                 // Host work has drained. Resolve ownership and consume the pending reasons

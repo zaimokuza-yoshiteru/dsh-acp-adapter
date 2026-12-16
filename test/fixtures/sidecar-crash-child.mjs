@@ -29,6 +29,20 @@ function asked(index) {
   })
 }
 
+// A process can die with a recorded intent and no proof of the remote outcome.
+// The settled control shares its key but belongs to another session.
+for (const session of [dshSessionId, 'sess-settled']) {
+  await sidecar.beginDispatch({
+    key: 'dispatch-at-crash',
+    dshSessionId: session,
+    provider: 'acp-codex',
+    model: 'fixture',
+    state: 'dispatch-uncertain',
+    createdAt: 1,
+  })
+}
+await sidecar.settleDispatch(SessionId('sess-settled'), 'dispatch-at-crash')
+
 // 第一批：5 条逐条 commit（durable），随后报告父进程可以动手杀
 for (let index = 0; index < 5; index += 1) {
   await sidecar.append(SessionId(dshSessionId), { kind: 'permission', time: index + 1, data: asked(index) })

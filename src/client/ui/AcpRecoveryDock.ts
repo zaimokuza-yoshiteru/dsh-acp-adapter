@@ -1,4 +1,4 @@
-import { createElement as h, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createElement as h, Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { SnapshotSelectorHook } from '@deepseek-ai/dsh-client-store'
 import type { AuditTarget } from './audit-view-visibility.ts'
@@ -23,6 +23,7 @@ import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/clie
 import { resolveCrossBackendLocation } from '../data/cross-backend-controller.ts'
 import { acpModelSelection, isAcpAgentManagedModel } from '../../contract/model-selection.ts'
 import { ManagedModelRecovery } from './ManagedModelRecovery.ts'
+import { isAutoResumeMessage } from '../../contract/message-source.ts'
 import { acpDirectoryForkMessage } from '../../contract/fork-messages.ts'
 
 type RecoveryDockProps = PropsRuntime<'conversation.input.dock'> &
@@ -200,6 +201,11 @@ export function AcpRecoveryDock({
     [snapshot.openState, snapshot.running, snapshot.promptAttempted, snapshot.lastAgentError ?? ''].join('|'),
   )
   const projection = useProjection('modelSelection')
+  const resume = useProjection('acpExecution', (view) => view?.autoResume)
+  const queued = useProjection('inbox', (inbox) => inbox?.['next-turn'].some(isAutoResumeMessage) === true)
+  const canReadRecovery = useAccess('dshAcp/recoveryFollow')
+  const currentProvider = projection?.next?.provider ?? projection?.lastUsed?.provider
+  const ownsCurrent = useRouteOwnership((routes) => includesRoute(routes.providers, currentProvider))
   const ownership = useRouteOwnership((routes) => {
     if (projectionIsAcp(projection, (id) => includesRoute(routes.providers, id))) return 'active'
     if (projectionIsAcp(projection, (id) => includesRoute(routes.historicalProviders, id))) return 'historical'
@@ -340,21 +346,43 @@ export function AcpRecoveryDock({
         ? acpModelSelection(next.model)
         : undefined
     const target = selection?.kind === 'declared-model' ? selection.value : undefined
-    return ownership === 'active' && route && (target !== undefined || isAcpAgentManagedModel(route.model))
-      ? h(ManagedModelRecovery, {
-          key: sessionId,
-          target,
-          sessionId,
-          remote,
-          streamFactory,
-          t,
-          running,
-          writable: modelWritable && modelSelectable,
-          mayCreate: createAllowed,
-          createNewSession,
-          sessionAccessSource,
-        })
-      : null
+    const managed =
+      ownership === 'active' && route && (target !== undefined || isAcpAgentManagedModel(route.model))
+        ? h(ManagedModelRecovery, {
+            key: sessionId,
+            target,
+            sessionId,
+            remote,
+            streamFactory,
+            t,
+            running,
+            writable: modelWritable && modelSelectable,
+            mayCreate: createAllowed,
+            createNewSession,
+            sessionAccessSource,
+          })
+        : null
+    // DSH's startup status means followup was enqueued. Only an ACP receipt
+    // tied to that exact message proves delivery. A real recovery gate wins.
+    if (!canReadRecovery || !ownsCurrent) return managed
+    const status = queued === true ? 'queued' : resume?.provider === currentProvider ? resume?.status : undefined
+    if (!status) return managed
+    const label: Record<typeof status, AcpLocaleKey> = {
+      queued: 'autoResumeQueued',
+      pending: running ? 'autoResumePending' : 'autoResumeUnconfirmed',
+      delivered: 'autoResumeDelivered',
+      unconfirmed: 'autoResumeUnconfirmed',
+    }
+    return h(
+      Fragment,
+      null,
+      h(
+        'div',
+        { className: css.dock, role: 'status' },
+        h('div', { className: `${css.surface} ${css.localStatus}` }, t(label[status])),
+      ),
+      managed,
+    )
   }
 
   const nextMessage = continuationNotice(recovery)

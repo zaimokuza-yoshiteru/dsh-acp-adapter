@@ -552,7 +552,10 @@ export function installAcpAssistantStream(ctx: Context, dependencies: Dependenci
     'conversation.session.header',
     ownsNativeHeaderViews,
     (Native, props) => h(Native, props),
-    nativeHeaderViewRegistration,
+    (entry) =>
+      nativeHeaderViewRegistration(entry, () =>
+        ctx.slots.entriesOfSlot('conversation.view').some((view) => view.registrant === 'acp-stats-usage'),
+      ),
   )
   // A shared Host persists a single message. Resolve its ACP copy in the viewer's
   // locale whenever DSH renders the failure, including when reopening a side chat.

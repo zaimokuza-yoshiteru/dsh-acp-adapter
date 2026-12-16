@@ -48,9 +48,9 @@ const unroutedHistoryView: AcpExecutionView = { externalSubagent: false, complet
 
 const acpExecutionProjection = {
   key: 'acpExecution',
-  stateVersion: 13,
+  stateVersion: 14,
   stateSchema: sessionFactsSchema,
-  init: (_header, inheritedEventCount) => initialSessionFacts(inheritedEventCount),
+  init: (header, inheritedEventCount) => initialSessionFacts(inheritedEventCount, header.id),
   apply: applySessionFact,
   wire: {
     viewSchema: z.object({
@@ -58,6 +58,9 @@ const acpExecutionProjection = {
       legacyToolEnvironment: z.literal(true).optional(),
       completedWithoutModel: z.literal(true).optional(),
       ownModelRequest: z.enum(['recorded', 'acp']).optional(),
+      autoResume: z
+        .object({ provider: z.string(), status: z.enum(['pending', 'delivered', 'unconfirmed']) })
+        .optional(),
       unsentModelSwitch: z.object({ failureSeq: z.number() }).optional(),
     }),
     view(state) {
@@ -67,6 +70,14 @@ const acpExecutionProjection = {
         view = state.soleRequestProvider && state.acpReplaySeen ? ownAcpRequestView : ownRequestView
       else if (state.completedWithoutModel && !state.turnOpen && !state.acpReplaySeen && !state.unsentModelSwitch)
         view = unroutedHistoryView
+      if (!state.externalSubagent && state.soleRequestProvider && state.autoResume)
+        view = {
+          ...view,
+          autoResume: {
+            provider: state.soleRequestProvider,
+            status: state.autoResume.delivered ? 'delivered' : state.turnOpen ? 'pending' : 'unconfirmed',
+          },
+        }
       if (!state.externalSubagent && !state.turnOpen && state.unsentModelSwitch !== undefined)
         view = { ...view, unsentModelSwitch: { failureSeq: state.unsentModelSwitch.failureSeq } }
       return state.legacyToolEnvironment ? { ...view, legacyToolEnvironment: true as const } : view

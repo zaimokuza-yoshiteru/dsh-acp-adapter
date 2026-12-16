@@ -40,6 +40,40 @@ describe('current-step ACP admission', () => {
     expect(proof[0]?.projectionFiltered).toBe(true)
   })
 
+  it('lets a manual follow-up supersede queued restart messages without removing plugin context', () => {
+    const continuation = () =>
+      createUserMessage({
+        source: { kind: 'session-auto-resume' } as never,
+        content: [{ type: 'text', text: 'continue' }],
+      })
+    const first = continuation()
+    const latest = continuation()
+    const context = createUserMessage({
+      source: { kind: 'test-plugin', plugin: 'review' },
+      content: [{ type: 'text', text: 'context' }],
+    })
+    const direct = user('continue')
+    for (const messages of [
+      [first, latest, context],
+      [first, direct, latest, context],
+      [direct, latest, context],
+    ]) {
+      const session = withSessionFacts({
+        snapshotEvents: () => [
+          { type: 'step/start', seq: 0, data: { turn: 2, step: 0 } },
+          ...messages.map((data, index) => ({ type: 'user/message', seq: index + 1, data })),
+        ],
+      })
+      const anchor = messages.includes(direct) ? direct : latest
+      expect(
+        admitCurrentStep(request(messages), session, (proof) => {
+          expect(proof.anchorMessageId).toBe(anchor.id)
+          expect(proof.acceptedMessageIds).toEqual([anchor.id, context.id])
+        }),
+      ).toEqual([anchor, context])
+    }
+  })
+
   it('fails closed when no step is open', () => {
     const message = user('current')
     expect(() =>

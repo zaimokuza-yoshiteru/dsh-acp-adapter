@@ -1,5 +1,5 @@
 import { Context } from '@deepseek-ai/cordis'
-import type { EffectMeta, Fiber } from '@deepseek-ai/cordis'
+import type { EffectMeta, Events, Fiber } from '@deepseek-ai/cordis'
 import { createRequire } from 'node:module'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
@@ -25,7 +25,7 @@ export function hasDynamicToolHost(tool: ToolDefinition): boolean {
 /** Supplied by the installed profile after matching the local launcher and workspace. */
 export type ReadNativeFileTools = () => readonly NativeFileToolName[] | undefined
 
-const nonFileGuards = new WeakSet<EffectMeta>()
+const nonFilePolicies = new WeakSet<EffectMeta>()
 
 /** Record just this registration. A second guard in the very same fiber still
  * needs to preserve the Host tool, since a guard can inspect its arguments. */
@@ -34,7 +34,19 @@ export function registerNonFileGuard(ctx: Context, guard: Parameters<Context['to
     if (!nativeFileToolNames.some((name) => name === exec.name)) return guard(exec)
   })
   const effect = typeof dispose === 'function' && (Reflect.get(dispose, Context.effect) as EffectMeta | undefined)
-  if (effect && effect.label === 'tools.guard()') nonFileGuards.add(effect)
+  if (effect && effect.label === 'tools.guard()') nonFilePolicies.add(effect)
+  return dispose
+}
+
+/** Keep the file bypass structural, including when the same fiber also
+ * installs unrelated middleware that must retain the native DSH tools. */
+export function registerNonFileExecution(ctx: Context, handler: Events['tools/execute']) {
+  const dispose = ctx.on('tools/execute', function (exec, next) {
+    if (nativeFileToolNames.some((name) => name === exec.name)) return next()
+    return handler.call(this, exec, next)
+  })
+  const effect = Reflect.get(dispose, Context.effect) as EffectMeta | undefined
+  if (effect?.label === 'ctx.on("tools/execute")') nonFilePolicies.add(effect)
   return dispose
 }
 
@@ -127,7 +139,8 @@ function hasFileExecutionPolicy(
     ],
   ])
   return someToolEffect(ctx, scopes, scopeOf, (fiber, effect) => {
-    if (effect.label === 'tools.guard()' && !nonFileGuards.has(effect)) return true
+    if (nonFilePolicies.has(effect)) return false
+    if (effect.label === 'tools.guard()') return true
     const owners = standard.get(effect.label)
     return !!owners && (!fiber.runtime || !owners.includes(fiber.runtime.callback))
   })

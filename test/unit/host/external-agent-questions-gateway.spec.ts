@@ -29,7 +29,7 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
   }
 }
 
-it('keeps child details owner-only and re-delivers the same native wait after a client reconnect', async () => {
+it('keeps child approvals owner-only through viewer revocation and owner reconnect', async () => {
   const ctx = new Context()
   const root = {
     id: SessionId('root'),
@@ -55,7 +55,9 @@ it('keeps child details owner-only and re-delivers the same native wait after a 
     ],
   } as never)
   ctx.provide('sessionProjections', {
-    register: () => () => {},
+    register: (projection: { init(header: unknown, inherited: number): unknown }) => ({
+      stateOf: () => projection.init(root.session.header, 0),
+    }),
     getProjections: () =>
       liveProjectionSnapshot({
         acpExecution: { externalSubagent: false },
@@ -85,10 +87,14 @@ it('keeps child details owner-only and re-delivers the same native wait after a 
     }) as never)
     await ctx.plugin(Remotes)
     ctx.typert.resources.register('session', { field: 'sessionId' })
-    ctx.remoteAccess.registerPolicy('acp-question-viewer', {
+    const revokeViewer = ctx.remoteAccess.registerPolicy('acp-question-viewer', {
       bindings: () => [
         {
-          role: { name: 'root-reader', resource: 'session', actions: ['event:api-session/error'] },
+          role: {
+            name: 'root-reader',
+            resource: 'session',
+            actions: ['event:api-session/error', 'userQuestions/answer'],
+          },
           resource: { kind: 'session', id: SessionId('root') },
         },
       ],
@@ -104,7 +110,9 @@ it('keeps child details owner-only and re-delivers the same native wait after a 
     expect(guestReady.value).toMatchObject({ type: 'ready' })
     const ownerEvents = await open(owner, firstOwnerAbort.signal)
     const ownerReady = await ownerEvents.next()
-    const native = ctx.get('userQuestions') as unknown as AcpNativeUserQuestionService
+    const native = ctx.get('userQuestions') as unknown as AcpNativeUserQuestionService & {
+      answer(agent: Agent, callId: string, answer: unknown): boolean
+    }
     const pending = externalAgentPermissionQuestions(ctx, () => child, native).ask({
       agent: child,
       questions: [
@@ -133,14 +141,24 @@ it('keeps child details owner-only and re-delivers the same native wait after a 
       args: { clientId, eventId: first.eventId, outcome: { kind: 'result', value } },
     })
     const answer = { answers: [{ id: 'scope', selected: ['Session'] }] }
-    expect(
-      await rpc!(
-        '$events/result',
-        result((guestReady.value as { clientId: string }).clientId, answer),
-        abort.signal,
-        guest,
-      ),
-    ).toMatchObject({ ok: false, error: { code: 'gateway/invocation-unavailable' } })
+    // RC.2 grants readers userQuestions/answer for timed questions. The
+    // blocking ACP request must never appear among those continued waits.
+    const answerAccess = () =>
+      ctx.remoteAccess.decide({
+        principal: guest.principal,
+        action: 'userQuestions/answer',
+        resources: [{ kind: 'session', id: root.id }],
+      }).kind
+    expect(answerAccess()).toBe('allow')
+    expect(first.request).not.toHaveProperty('wait')
+    expect(native.answer(root, first.eventId, answer)).toBe(false)
+    const tryGuestAnswer = () =>
+      rpc!('$events/result', result((guestReady.value as { clientId: string }).clientId, answer), abort.signal, guest)
+    const denied = { ok: false, error: { code: 'gateway/invocation-unavailable' } }
+    expect(await tryGuestAnswer()).toMatchObject(denied)
+    revokeViewer()
+    expect(answerAccess()).toBe('deny')
+    expect(await tryGuestAnswer()).toMatchObject(denied)
 
     firstOwnerAbort.abort()
     await ownerEvents.return?.()

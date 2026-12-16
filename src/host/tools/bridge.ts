@@ -14,6 +14,7 @@ import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline'
 import type { ApprovalReviewIntents } from '../subagent/approval-intent.ts'
 import type { ReadStepToolAdmission } from './step-tool-admissions.ts'
 import { currentTool } from './current-tool.ts'
+import { revisitForgePanel } from './forge-panel.ts'
 import { nativeToolProvider } from './native-tool-provider.ts'
 import { acpWorktreeUnsupported } from '../../contract/fork-messages.ts'
 import { dshPatchSyntaxError, hasDynamicToolHost, type ReadNativeFileTools } from './native-file-routing.ts'
@@ -949,8 +950,11 @@ export async function createDshToolBridge(
               throw new ToolBatchExecutionError(new Error('ACP_HOST_TOOL_RESULT_MISMATCH'), batch)
             }
             result = batch.results[0].result
-            if (!result.isError && !bodySignal.aborted && sameAdmission() && directory.isDefinitionLive(definition))
+            if (!result.isError && !bodySignal.aborted && sameAdmission() && directory.isDefinitionLive(definition)) {
               recordSpawn?.(result.meta)
+              if (callAdmission && directory.prompt === executedPrompt)
+                revisitForgePanel(ctx, agent, definition, args.command, result, bodySignal)
+            }
             if (toolErrorInfoCode(result.error) === TOOL_ABORTED_BEFORE_DISPATCH)
               callRecord.abortedBeforeDispatch = true
             if (diagnosticEnabled && diagnosticBase !== undefined) {

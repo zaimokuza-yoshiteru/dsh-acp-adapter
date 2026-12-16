@@ -529,6 +529,17 @@ describe('undelivered conversation for a first Agent session', () => {
       expect(text).not.toContain(absent)
   })
 
+  it('does not reintroduce a superseded wakeup or a LiveShare visitor as earlier owner input', () => {
+    const viewer = asContextUserMessage({
+      ...text('visitor request'),
+      source: { kind: 'user', principal: { kind: 'share-viewer' } },
+    })
+    const wakeup = message('user', 'old', 'obsolete continuation', 'session-auto-resume')
+    const human = text('ordinary user says session-auto-resume')
+    expect(undeliveredHistoryText([], [viewer, wakeup, human])).toEqual(undeliveredHistoryText([], [human]))
+    expect(undeliveredHistoryText([], [viewer, wakeup])).toBeUndefined()
+  })
+
   it('returns nothing when only the current input exists', () => {
     const current = message('user', 'now', 'present input')
     expect(undeliveredHistoryText([current], [current])).toBeUndefined()

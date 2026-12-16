@@ -146,8 +146,9 @@ import {
 import { StreamHandoff } from './stream-handoff.ts'
 import type { ConfirmedNamedModelSwitch, NamedModelSteps } from './named-model-compaction.ts'
 import type { DispatchLedgerStore } from '../../runtime/session/dispatch-ledger.ts'
+import { isAutoResumeMessage } from '../../contract/message-source.ts'
 import { admitCurrentStep } from '../../domain/session/current-step-admission.ts'
-import { admitSessionReferences } from './session-reference-guard.ts'
+import { admitAcpInput } from './session-reference-guard.ts'
 import { AcpAdmissionError } from '../../domain/session/current-step-admission.ts'
 import type { CurrentStepProof, SessionLike } from '../../domain/session/current-step-admission.ts'
 import { type ExternalDelegationObservation } from '../../domain/subagent/external-delegation.ts'
@@ -1638,7 +1639,17 @@ export class AcpProfileAdapter extends LlmAdapter {
         if (error instanceof AcpAdmissionError) throw LlmError.fromFailure({ message: error.message, code: error.code })
         throw error
       }
-      const references = admitSessionReferences(self.hostRoot, sessionKey, messages)
+      let references = admitAcpInput(self.hostRoot, sessionKey, messages)
+      // After a crash the dispatch guard can be the only durable evidence.
+      // A Host restart instruction cannot authorize reconnect or a new session.
+      // The ledger still checks for races atomically at the send boundary.
+      if (messages.some(isAutoResumeMessage) && (await durableSidecar.blockUnconfirmedAutoResume(sessionKey as never)))
+        throw LlmError.fromFailure({
+          code: 'ACP_RECOVERY_REQUIRED',
+          message: hostLocale(self.hostRoot)?.startsWith('zh')
+            ? '上次请求的结果尚未确认。自动继续已暂停，请先核对上次操作。'
+            : 'Automatic continuation paused. Check the outcome of the previous ACP request.',
+        })
       // The route ID can survive replacement of the CLI between pre-step and prepareCall.
       // Verify the immutable generation before acquiring a transport or sending any context.
       if (
@@ -1701,6 +1712,8 @@ export class AcpProfileAdapter extends LlmAdapter {
           throw managedModelUnavailable()
         originalInputSeq = recovered.ticket.committed.inputSeq
         messages = messages.map((input) => (input.id === retry.id ? recovered.input : input))
+        // The retry notice itself does not carry the sender of the original input.
+        references = admitAcpInput(self.hostRoot, sessionKey, messages)
       }
       const captureRemoteCancellationHook = (proof: CurrentStepProof | undefined) =>
         proof === undefined
@@ -3090,7 +3103,7 @@ export class AcpProfileAdapter extends LlmAdapter {
         handoff.resume = async (nextOptions) => {
           let nextProof: CurrentStepProof | undefined
           let nextMessages: readonly UserMessage[]
-          let steeringReferences: ReturnType<typeof admitSessionReferences>
+          let steeringReferences: ReturnType<typeof admitAcpInput>
           let nextPrompt: Awaited<ReturnType<typeof prepareAcpPrompt>>
           let nextSystem: string | undefined
           try {
@@ -3098,7 +3111,7 @@ export class AcpProfileAdapter extends LlmAdapter {
               nextProof = proof
             })
             if (nextProof?.turn !== admissionProof?.turn) return false
-            steeringReferences = admitSessionReferences(self.hostRoot, sessionKey, nextMessages)
+            steeringReferences = admitAcpInput(self.hostRoot, sessionKey, nextMessages)
             const modelContextSnapshots = session?.currentModelContextSnapshots?.()
             nextSystem = hostSystemPrompt(nextOptions)
             nextPrompt = await prepareAcpPrompt(nextMessages, {
@@ -3274,6 +3287,21 @@ export class AcpProfileAdapter extends LlmAdapter {
             ...(approvalReviewAgent(self.profileId, profile) !== undefined ? { reviewInput: () => reviewInput } : {}),
             projection: validatedPrompt.projection,
             hostBodySignal,
+            ...(references && {
+              recheckAccess: async (signal: AbortSignal) => {
+                try {
+                  await references.checkAudience(signal)
+                } catch (error) {
+                  // The dispatch ledger is armed by now. Retire exactly this unsent request.
+                  throw new AcpPromptNotDispatchedError(
+                    signal.aborted,
+                    error instanceof LlmError && error.code === 'ACP_SESSION_REFERENCE_DENIED'
+                      ? { message: error.message }
+                      : undefined,
+                  )
+                }
+              },
+            }),
             ...(self.executionHost() === 'local' ||
             references ||
             verifyDispatchModel ||

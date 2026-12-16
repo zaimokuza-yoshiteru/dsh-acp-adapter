@@ -29,6 +29,7 @@ import {
 import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import { AcpActivityNode } from './ui/AcpActivityNode.ts'
+import { installStatsSupport } from './ui/statistics.ts'
 import { installTimelineSupport } from './ui/timeline.ts'
 import {
   acpPromptAnchorDefinition,
@@ -779,6 +780,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
     ),
   )
   installTimelineSupport(ctx, managedRoutes)
+  installStatsSupport(ctx)
   ctx.effect(() => coordinator.start(), 'dsh-acp: model transition coordinator')
   ctx.slots.inject('shell.overlay', () =>
     ctx.slots.register(

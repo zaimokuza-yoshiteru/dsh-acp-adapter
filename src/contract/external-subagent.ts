@@ -13,6 +13,9 @@ export interface AcpExecutionView {
   readonly completedWithoutModel?: true | undefined
   /** Own request, with ACP provenance when its single provider produced an ACP reply. */
   readonly ownModelRequest?: 'recorded' | 'acp' | undefined
+  /** The latest automatic continuation only. Never a receipt for the interrupted input. */
+  readonly autoResume?:
+    { readonly provider: string; readonly status: 'pending' | 'delivered' | 'unconfirmed' } | undefined
   /** A claimed user input that the Agent has not received. */
   readonly unsentModelSwitch?: { readonly failureSeq: number } | undefined
 }

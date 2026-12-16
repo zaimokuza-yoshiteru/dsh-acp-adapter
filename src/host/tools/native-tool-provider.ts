@@ -114,7 +114,7 @@ function isSwitchCopy(entry: ToolDefinition, host: Fiber | undefined) {
   )
 }
 
-/** Identify the package providing this exact entry for a denial-only preflight.
+/** Identify the package providing this exact entry for a preflight or display hint.
  * Never use this to grant access, substitute a local tool or change routing. */
 export function nativeToolProvider(
   ctx: Context,

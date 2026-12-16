@@ -27,6 +27,7 @@ export type OptionalBundle =
   | 'session-search'
   | 'session-auto-resume'
   | 'session-titles-bundle'
+  | 'forge-bundle'
   | 'badge-skill-bundle'
   | 'ralph-bundle'
 

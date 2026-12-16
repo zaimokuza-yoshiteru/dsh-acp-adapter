@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import LlmRuntime, { createUserMessage } from '@deepseek-ai/dsh-llm'
 import SessionStore from '@deepseek-ai/dsh-session-store'
+import { buildForkCreation } from '@deepseek-ai/dsh-session-data'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
@@ -31,7 +32,12 @@ const user = (text: string) => createUserMessage({ content: [{ type: 'text', tex
 
 // The published AgentLoop, session log, projections, guard, adapter and Sidecar are real; only the ACP wire is scripted.
 async function harness(
-  options: { failFirstStart?: boolean; failFirstPrompt?: () => Error; usageByTurn?: readonly unknown[] } = {},
+  options: {
+    onFirstPrompt?: () => void
+    failFirstStart?: boolean
+    failFirstPrompt?: () => Error
+    usageByTurn?: readonly unknown[]
+  } = {},
 ) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'acp-unbound-'))
   cleanup.push(() => fs.rmSync(root, { recursive: true, force: true }))
@@ -76,6 +82,7 @@ async function harness(
       close: async () => undefined,
       prompt: async (input, onUpdate) => {
         prompts.push(JSON.stringify(input))
+        if (prompts.length === 1) options.onFirstPrompt?.()
         if (options.failFirstPrompt !== undefined && prompts.length === 1) throw options.failFirstPrompt()
         onUpdate({
           sessionId: 'remote-session',
@@ -97,7 +104,134 @@ async function harness(
   return { ctx, agent, sidecar, prompts, lastTurnEnd }
 }
 
+function restart(text: string) {
+  return createUserMessage({
+    source: { kind: 'session-auto-resume' } as never,
+    content: [{ type: 'text', text }],
+  })
+}
+
 describe('same-profile continuation of a session ACP never bound', () => {
+  it.each(['followup', 'steer'] as const)(
+    'drains a manual %s queued during a restart with a restored and a fresh automatic message',
+    async (mode) => {
+      const h = await harness({ onFirstPrompt: () => h.agent[mode](user('manual during restart')) })
+      // RC.2 returns interrupted claims to the next-turn head. Its optional
+      // startup worker can then enqueue a fresh restart and wake the driver.
+      h.agent.inbox.append('next-turn', restart('restored continuation'))
+      h.agent.followup(restart('fresh continuation'))
+      await h.agent.whenIdle()
+      expect(h.agent.inbox.nextTurn).toEqual([])
+      expect(h.agent.inbox.nextStep).toEqual([])
+      expect(h.prompts).toHaveLength(2)
+      expect(h.prompts[0]).toContain('fresh continuation')
+      expect(h.prompts[1]).toContain('manual during restart')
+      expect(h.prompts.join('')).not.toContain('restored continuation')
+      expect(
+        h.agent.session.snapshotEvents().filter((event) => event.type === 'turn/start').length,
+      ).toBeLessThanOrEqual(2)
+    },
+  )
+
+  it('preserves the order and identity of ordinary inputs even when one repeats the restart text', async () => {
+    const h = await harness()
+    const first = user('continue after restart')
+    const second = user('second queued question')
+    h.agent.inbox.append('next-turn', restart('continue after restart'))
+    h.agent.inbox.append('next-turn', first)
+    h.agent.inbox.append('next-turn', restart('obsolete restart'))
+    h.agent.followup(second)
+    await h.agent.whenIdle()
+    const manual = h.agent.session
+      .snapshotEvents()
+      .flatMap((event) => (event.type === 'user/message' && event.data.source.kind === 'user' ? [event.data.id] : []))
+    expect(manual).toEqual([first.id, second.id])
+    expect(h.prompts).toHaveLength(2)
+    expect(h.prompts[0]).toContain('continue after restart')
+    expect(h.prompts[1]).toContain('second queued question')
+    expect(h.prompts.join('')).not.toContain('obsolete restart')
+  })
+
+  it('keeps an automatic wakeup out of undelivered history when a manual next-step input supersedes it', async () => {
+    const h = await harness({ failFirstStart: true })
+    h.agent.followup(user('earlier unbound input'))
+    await h.agent.whenIdle()
+    h.agent.inbox.append('next-turn', restart('obsolete restart instruction'))
+    h.agent.steer(user('manual next-step input'))
+    await h.agent.whenIdle()
+    expect(h.prompts).toHaveLength(1)
+    expect(h.prompts[0]).toContain('earlier unbound input')
+    expect(h.prompts[0]).toContain('manual next-step input')
+    expect(h.prompts[0]).not.toContain('obsolete restart instruction')
+  })
+
+  it('does not strand a followup behind an automatic message added during a running turn', async () => {
+    const h = await harness({
+      onFirstPrompt: () => {
+        h.agent.followup(restart('stale restart while running'))
+        h.agent.followup(user('manual after stale restart'))
+      },
+    })
+    h.agent.followup(user('original manual input'))
+    await h.agent.whenIdle()
+    expect(h.agent.inbox.nextTurn).toEqual([])
+    expect(h.prompts).toHaveLength(2)
+    expect(h.prompts[0]).toContain('original manual input')
+    expect(h.prompts[1]).toContain('manual after stale restart')
+    expect(h.prompts.join('')).not.toContain('stale restart while running')
+  })
+
+  it.each(['steer', 'followup'] as const)(
+    'keeps the parent restart queued while a fork dispatches only its own new input (%s)',
+    async (mode) => {
+      const h = await harness()
+      const pending = restart('parent automatic continuation')
+      h.agent.inbox.append('next-turn', pending)
+      const source = h.agent.session
+      const id = SessionId('queued-fork')
+      const { header, options } = buildForkCreation(source.readonlyView(), id, {
+        at: source.snapshotEvents().at(-1)!.seq,
+      })
+      const child = await h.ctx.agents.create({
+        sessionId: id,
+        meta: header,
+        ...options,
+        agentOptions: { provider: 'acp-unbound', model: 'scripted' },
+      })
+      try {
+        expect(child.agent.session.inheritedEventCount).toBeGreaterThan(0)
+        expect(child.agent.inbox.nextTurn).toEqual([])
+        expect(h.agent.inbox.nextTurn).toEqual([pending])
+        // The scripted Agent has no native fork support. Exercise an explicit
+        // fresh binding for just this child, leaving the parent untouched.
+        await h.sidecar.writeRecoveryState({
+          dshSessionId: id,
+          kind: 'healthy',
+          lastUserAction: 'rebind-blank',
+          updatedAt: Date.now(),
+        })
+        child.agent.followup(user('fork-specific question'))
+        await child.agent.whenIdle()
+        expect(child.agent.inbox.nextTurn).toEqual([])
+        expect(child.agent.session.snapshotEvents().findLast((event) => event.type === 'turn/end')).toMatchObject({
+          data: { reason: { kind: 'completed' } },
+        })
+        expect(h.prompts).toHaveLength(1)
+        expect(h.prompts[0]).toContain('fork-specific question')
+        expect(h.prompts[0]).not.toContain('parent automatic continuation')
+        expect(h.agent.inbox.nextTurn).toEqual([pending])
+        h.agent[mode](user('manual parent follow-up'))
+        await h.agent.whenIdle()
+        expect(h.agent.inbox.nextTurn).toEqual([])
+        expect(h.prompts).toHaveLength(2)
+        expect(h.prompts[1]).toContain('manual parent follow-up')
+        expect(h.prompts[1]).not.toContain('parent automatic continuation')
+      } finally {
+        await child.dispose()
+      }
+    },
+  )
+
   it('lets another plugin answer an ACP-routed session for several turns, then hands a later turn to ACP', async () => {
     const h = await harness()
     let intercept = true

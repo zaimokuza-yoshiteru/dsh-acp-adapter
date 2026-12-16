@@ -110,6 +110,42 @@ describe('native ACP permission bridge', () => {
     },
   )
 
+  it('shows sidebar access only for verified DSH terminal requests and preserves all approval facts', async () => {
+    const approval = { request: vi.fn<AcpNativeApprovalService['request']>(async () => 'rejected') }
+    const ask = vi.fn<AcpNativeUserQuestionService['ask']>(async () => ({ answers: [] }))
+    const options = [option('a', 'Allow', 'allow_once'), option('r', 'Reject', 'reject_once')]
+    const deps = { approval, userQuestions: { ask }, getAgent: () => livePermissionAgent }
+    const read = {
+      ...params(options),
+      toolCall: {
+        toolCallId: 'r',
+        name: 'user_terminal_read',
+        kind: 'read' as const,
+        rawInput: { id: 'tab-2', lines: 8 },
+      },
+    }
+    await createAcpNativePermissionHandler(deps)(read)
+    expect(approval.request.mock.lastCall![0].reason).not.toContain('chat history')
+    await createAcpNativePermissionHandler({ ...deps, verifiedToolName: read.toolCall.name })(read)
+    const shared = approval.request.mock.lastCall![0]
+    expect(shared.displayReason?.en).toContain('chat history')
+    expect(shared.displayReason?.zh).toContain('敏感信息')
+    expect(shared.reason).toContain('"lines": 8')
+    expect(shared.toolArgs).toEqual(read.toolCall.rawInput)
+
+    const send = createAcpNativePermissionHandler({ ...deps, verifiedToolName: 'terminal_send', locale: 'zh' })
+    const rawInput = { sessionId: 'pty-1', text: 'x\n', submit: false }
+    await send({
+      ...params([...options, option('all', 'Always allow', 'allow_always')]),
+      toolCall: { toolCallId: 's', name: 'terminal_send', kind: 'execute', rawInput },
+    })
+    const question = ask.mock.lastCall![0].questions[0]!
+    expect(question.question).toContain('交还给 Agent')
+    expect(question.question).not.toContain('未提供命令')
+    expect(question.question).toContain(JSON.stringify(rawInput, null, 2))
+    expect(question.detail).toContain('pty-1')
+  })
+
   it('localizes question details and disambiguation while retaining Agent labels and option ids', async () => {
     const ask = vi.fn<AcpNativeUserQuestionService['ask']>(async ({ questions }) => ({
       answers: [{ id: questions[0]!.id, selected: ['Same · 本次拒绝'] }],
