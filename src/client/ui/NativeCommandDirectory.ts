@@ -20,7 +20,8 @@ export function NativeCommandDirectory({
   const [query, setQuery] = useState('')
   const list = useRef<HTMLUListElement>(null)
   const needle = query.trim().toLowerCase()
-  const commands = directory.commands.filter(({ name, description, inputHint }) =>
+  // A peer may advertise the same name with different descriptions or arguments.
+  const commands = Array.from(directory.commands.entries()).filter(([, { name, description, inputHint }]) =>
     `/${name} ${description} ${inputHint ?? ''}`.toLowerCase().includes(needle),
   )
   return h(ScopedModal, {
@@ -55,10 +56,10 @@ export function NativeCommandDirectory({
         ? h(
             'ul',
             { ref: list, className: css.results, tabIndex: 0, 'aria-label': t('agentCommands') },
-            ...commands.map((command) =>
+            ...commands.map(([index, command]) =>
               h(
                 'li',
-                { key: command.name },
+                { key: index },
                 h('code', null, '/' + command.name),
                 h(
                   'div',

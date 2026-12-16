@@ -480,6 +480,8 @@ function announceNativeCommands(sessionId: string): void {
     sendUpdate(sessionId, {
       sessionUpdate: 'available_commands_update',
       availableCommands: [
+        { name: 'review', description: 'Review a commit' },
+        { name: 'review', description: 'Review a branch' },
         { name: 'plan', description: 'Make a native plan', input: { hint: 'topic' } },
         { name: 'status', description: 'Show native status' },
         {
