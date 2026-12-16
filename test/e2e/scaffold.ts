@@ -27,12 +27,19 @@ export type OptionalBundle =
   | 'session-search'
   | 'session-auto-resume'
   | 'session-titles-bundle'
+  | 'read-aloud-bundle'
+  | 'office-frame-forwarding-bundle'
+  | 'plugin-market-bundle'
   | 'forge-bundle'
   | 'badge-skill-bundle'
   | 'ralph-bundle'
 
 export function optionalBundleName(bundle: OptionalBundle) {
-  return bundle === 'session-auto-resume' || bundle === 'timeline' || bundle === 'client-ui-exec-host'
+  return bundle === 'session-auto-resume' ||
+    bundle === 'timeline' ||
+    bundle === 'client-ui-exec-host' ||
+    bundle === 'read-aloud-bundle' ||
+    bundle === 'office-frame-forwarding-bundle'
     ? `@deepseek-ai/dsh-${bundle}`
     : `@deepseek-ai/dsh-experimental-${bundle}`
 }

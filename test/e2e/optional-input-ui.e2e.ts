@@ -423,3 +423,80 @@ it.skipIf(Boolean(process.env.DSH_E2E_ELECTRON))(
     }
   },
 )
+
+it('reads only the selected ACP answer and stops a local stream without exposing desktop Office actions on Web', async () => {
+  const host = await launchAdapterWorld({
+    optionalBundles: ['read-aloud-bundle', 'office-frame-forwarding-bundle'],
+    extraPatches: [
+      '- id: text-to-speech\n  config:\n    defaultProvider: offline\n- id: text-to-speech-deepseek\n  disabled: true\n',
+    ],
+  })
+  let browser: TestBrowser | undefined
+  let withdraw: (() => Promise<void>) | undefined
+  try {
+    const office: { availability(): Promise<{ local: boolean }> } = host.ctx.get('officePreview', false)
+    expect(await office.availability()).toEqual({ local: false })
+    const speech: {
+      register(provider: {
+        info: {
+          id: string
+          name: string
+          location: string
+          audio: { encoding: string; sampleRate: number }
+          maxCharacters: number
+          voices: string[]
+        }
+        synthesize(input: { text: string }, signal: AbortSignal): AsyncIterable<Uint8Array>
+      }): () => Promise<void>
+    } = host.ctx.get('textToSpeech', false)
+    await configureAgent(host, host.workspaceCwd)
+    browser = await launchBrowser(browserOptions)
+    const page = await newEnglishPage(browser)
+    await page.goto(host.authenticatedUrl)
+    await connectFreshWorkspace(page, host.workspaceCwd)
+    const settled = host.whenTurnSettled(35_000)
+    void settled.catch(() => undefined)
+    await submit(page, 'OPTIONAL_UI_READING')
+    await settled
+    const reply = page.getByText('The garden opens at noon.', { exact: true })
+    await reply.waitFor()
+    const button = page.locator('[data-read-aloud]')
+    expect(await button.count()).toBe(0)
+    const spoken: string[] = []
+    let cancelled = false
+    withdraw = speech.register({
+      info: {
+        id: 'offline',
+        name: 'Local fixture',
+        location: 'host-local',
+        audio: { encoding: 'pcm-s16le', sampleRate: 24000 },
+        maxCharacters: 512,
+        voices: ['local'],
+      },
+      async *synthesize(input, signal) {
+        spoken.push(input.text)
+        yield new Uint8Array(4800)
+        if (!signal.aborted)
+          await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }))
+        cancelled = signal.aborted
+      },
+    })
+    await reply.hover()
+    await button.waitFor()
+    expect(spoken).toEqual([])
+    await button.click()
+    await expect.poll(() => spoken).toEqual(['The garden opens at noon.'])
+    await button.click()
+    await expect.poll(() => cancelled).toBe(true)
+    await expect.poll(() => button.getAttribute('data-read-aloud')).toBe('idle')
+    await capture(host, page, 'read-aloud', button)
+    await withdraw()
+    withdraw = undefined
+    await button.waitFor({ state: 'detached' })
+    expect(spoken).toHaveLength(1)
+  } finally {
+    await browser?.close()
+    await withdraw?.()
+    await host.close()
+  }
+})

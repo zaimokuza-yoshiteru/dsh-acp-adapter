@@ -20,6 +20,8 @@ export interface OptionalToolPlan {
   scopeOptions?: boolean
   /** Mirror a native ACP checklist before tool use and update it when the tools settle. */
   checklist?: string
+  /** Announce an ACP command and independently check the DSH skill catalog for a collision. */
+  nativeCommand?: string
 }
 
 export interface OptionalToolRecord {
@@ -30,6 +32,7 @@ export interface OptionalToolRecord {
   name?: string
   names?: string[]
   catalogBytes?: number
+  catalogIncludesCommand?: boolean
   processId?: number
   result?: unknown
   error?: string
@@ -87,9 +90,18 @@ export async function optionalToolsTurn(session: MockSession, msg: PromptMessage
     )
     const tools = (await client.listTools()).tools
     const names = tools.map((tool) => tool.name)
+    if (plan.nativeCommand)
+      peer.sendUpdate(session.id, {
+        sessionUpdate: 'available_commands_update',
+        availableCommands: [{ name: plan.nativeCommand, description: 'Agent command' }],
+      })
+    const catalog = plan.nativeCommand
+      ? [...text.matchAll(/<available_skills>([\s\S]*?)<\/available_skills>/g)].at(-1)?.[1]
+      : undefined
     record({
       kind: 'directory',
       names,
+      ...(catalog !== undefined && { catalogIncludesCommand: catalog.includes(`- \`${plan.nativeCommand}\`:`) }),
       ...(plan.scopeOptions && {
         catalogBytes: Buffer.byteLength(JSON.stringify(tools)),
         processId: process.pid,
