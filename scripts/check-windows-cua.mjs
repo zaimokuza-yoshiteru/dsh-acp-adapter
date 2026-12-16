@@ -81,7 +81,9 @@ async function verifyCaptureFailure(desktop, failure, offset) {
 
 async function allowFixtureOnce(page) {
   const deadline = Date.now() + 40_000
-  const card = page.locator('[data-approval-key]').filter({ hasText: /\bdsh-cua-fixture(?:\.exe)?\b/i })
+  // Playwright concatenates the status, subject and heading when matching the whole card.
+  const subject = page.locator('[data-approval-scroll] strong').filter({ hasText: /^dsh-cua-fixture(?:\.exe)?$/i })
+  const card = page.locator('[data-approval-key]').filter({ has: subject })
   const notice = page.locator('[data-cua-first-use]')
   await card.or(notice).first().waitFor({ timeout: 40_000 })
   if (await notice.isVisible()) {
