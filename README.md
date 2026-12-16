@@ -11,13 +11,13 @@
 | DSH 版本                                                                                         | 可直接安装的插件                             | 发行说明                                                                                      |
 | ------------------------------------------------------------------------------------------------ | -------------------------------------------- | --------------------------------------------------------------------------------------------- |
 | [0.3.0-alpha.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-alpha.1) | `@zaimokuza/dsh-acp-adapter@0.3.0-alpha.1.1` | [Alpha](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.3.0-alpha.1.1) |
-| [0.3.0-rc.2](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.2)       | `@zaimokuza/dsh-acp-adapter@0.3.0-rc.2.2`    | [RC](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.3.0-rc.2.2)       |
+| [0.3.0-rc.3](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.3)       | `@zaimokuza/dsh-acp-adapter@0.3.0-rc.3.1`    | [RC](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.3.0-rc.3.1)       |
 
-**已安装 RC 的用户**可在插件详情中展开「版本」，勾选「显示预发布版本」，再点目标版本右侧的「更新」。顶部推荐只包含正式版。若仍使用 DSH RC.1，请保留[与 RC.1 匹配的版本](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.3.0-rc.1.5)。
+**已安装 RC 的用户**可在插件详情中展开「版本」，勾选「显示预发布版本」，再点目标版本右侧的「更新」。顶部推荐只包含正式版。仍使用较早宿主时，请保留对应版本。DSH RC.2 使用 [0.3.0-rc.2.2](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.3.0-rc.2.2)，RC.1 使用 [0.3.0-rc.1.5](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.3.0-rc.1.5)。
 
 升级前退出 DSH，备份配置和数据目录。新宿主会跳过不兼容的旧插件。安装匹配版本后重启，再打开原会话。
 
-**仅保存旧版 SSH 环境的会话会在本机执行。** 要远程运行支持 SSH 的 DSH 工具，请先[启用主机选项](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.2/packages/experimental/client-ui-exec-host/README.zh.md#use-this-package)，再新建会话并选择主机和目录。Agent 进程、登录和自带工具沿用原配置。[宿主迁移说明](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.2/docs/upgrade-guide/v0.2.3-alpha.4/exec-host-rename/guide.zh.md)
+**仅保存旧版 SSH 环境的会话会在本机执行。** 要远程运行支持 SSH 的 DSH 工具，请先[启用主机选项](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/experimental/client-ui-exec-host/README.zh.md#use-this-package)，再新建会话并选择主机和目录。Agent 进程、登录和自带工具沿用原配置。[宿主迁移说明](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/docs/upgrade-guide/v0.2.3-alpha.4/exec-host-rename/guide.zh.md)
 
 <details>
 <summary>命令行安装与桌面下载</summary>
@@ -27,28 +27,16 @@
 **桌面端**在应用菜单的「管理 dsh 命令…」安装 CLI，完全退出应用，运行以下命令后再打开应用。
 
 ```sh
-dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.3.0-rc.2.2 --save-exact
+dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.3.0-rc.3.1 --save-exact
 ```
 
 **Web 端**需要 pnpm 和 Node.js 24.22.3–24.x 或 ≥26.13.1。
 
 ```sh
-npx @deepseek-ai/dsh@0.3.0-rc.2 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.3.0-rc.2.2 --save-exact
+npx @deepseek-ai/dsh@0.3.0-rc.3 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.3.0-rc.3.1 --save-exact
 ```
 
-DSH 0.3.0-rc.2 桌面下载 · [macOS（Apple 芯片）](https://download.deepseek.com/dsh-desk/bin/mac-arm64/stable/deepseek-harness-0.3.0-rc.2-mac-arm64.dmg) · [Windows x64](https://download.deepseek.com/dsh-desk/bin/win-x64/stable/deepseek-harness-0.3.0-rc.2-win-x64.exe)
-
-</details>
-
-<details>
-<summary>本地试装候选包 0.3.0-rc.3.1</summary>
-
-上表列出已发布的版本。试装 `@zaimokuza/dsh-acp-adapter@0.3.0-rc.3.1` 需要 DSH `0.3.0-rc.3` 和本地候选包。备份配置和数据后退出 DSH，将示例路径替换为安装包的绝对路径，按使用环境选择一条命令。
-
-```sh
-dsh plugin --profile desktop add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-rc.3.1.tgz" --save-exact
-npx @deepseek-ai/dsh@0.3.0-rc.3 plugin --profile web add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-rc.3.1.tgz" --save-exact
-```
+DSH 0.3.0-rc.3 桌面下载 · [macOS（Apple 芯片）](https://download.deepseek.com/dsh-desk/bin/mac-arm64/stable/deepseek-harness-0.3.0-rc.3-mac-arm64.dmg) · [Windows x64](https://download.deepseek.com/dsh-desk/bin/win-x64/stable/deepseek-harness-0.3.0-rc.3-win-x64.exe)
 
 </details>
 
