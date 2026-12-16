@@ -522,6 +522,25 @@ describe('native ACP form elicitation bridge (M5c)', () => {
       await expect(handler(request)).resolves.toEqual({ action: 'accept', content })
     })
 
+    it.each(['A (Recommended)', 'A（推荐）'])('maps a unique DSH recommendation suffix back to %s', async (label) => {
+      const { request } = openCodeQuestionFixture()
+      const properties = request.requestedSchema.properties as Record<
+        string,
+        { oneOf?: { const: string; title: string; description: string }[] }
+      >
+      properties.q0!.oneOf = [
+        { const: label, title: label, description: 'Use plan A' },
+        { const: 'B', title: 'B', description: 'Use plan B' },
+      ]
+      const stripped = label.replace(/\s*(?:\((?:recommended|推荐)\)|（(?:recommended|推荐)）)\s*$/i, '')
+      const handler = createAcpNativeElicitationHandler({
+        getAgent: () => ({}),
+        pairedQuestion: 'opencode',
+        userQuestions: { ask: async () => ({ answers: [{ id: 'q0', selected: [stripped] }] }) },
+      })
+      await expect(handler(request)).resolves.toEqual({ action: 'accept', content: { q0: label } })
+    })
+
     it('requires the live OpenCode call, its original input and the whole generated schema', () => {
       const { tool, request } = openCodeQuestionFixture()
       expect(isOpenCodeQuestion('another-agent', request, tool)).toBe(false)
