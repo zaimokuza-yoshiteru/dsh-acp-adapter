@@ -547,25 +547,31 @@ it('refreshes the followed Forge checkout after a successful ACP shell branch ch
   let browser: TestBrowser | undefined
   const stop = new AbortController()
   try {
-    execFileSync('git', ['init', '-q', '-b', 'baseline'], { cwd: world.workspaceCwd })
+    // Linux remounts only the session workspace under /tmp. Keep .git
+    // inside that directory and the scaffold's DSH home outside it.
+    const workspace = 'workspace'
+    execFileSync('git', ['init', '-q', '-b', 'baseline', workspace], { cwd: world.workspaceCwd })
     browser = await launchBrowser({ headless: true })
     const page = await newEnglishPage(browser)
     await page.goto(world.authenticatedUrl)
-    await connectFreshWorkspace(page, world.workspaceCwd)
+    await connectFreshWorkspace(page, world.workspaceCwd, workspace)
     const owner = await bootstrap(world, page, 'forge-bootstrap')
+    const cwd = required(owner.session.header.cwd)
+    expect(existsSync(join(cwd, '.git', 'HEAD'))).toBe(true)
     const panel: {
       follow(
         session: Agent['session'],
         signal: AbortSignal,
-      ): AsyncIterable<{ checkout: { checkout?: { branch: string | null } } }>
+      ): AsyncIterable<{ checkout: { state: string; checkout?: { branch: string | null } } }>
       revisit(id: Agent['id'], signal: AbortSignal): Promise<void>
     } = world.ctx.get('forgePanel', false)
-    let branch: string | null | undefined
+    let checkout: { state: string; branch: string | null | undefined } | undefined
     const following = (async () => {
-      for await (const state of panel.follow(owner.session, stop.signal)) branch = state.checkout.checkout?.branch
+      for await (const state of panel.follow(owner.session, stop.signal))
+        checkout = { state: state.checkout.state, branch: state.checkout.checkout?.branch }
     })()
     try {
-      await expect.poll(() => branch).toBe('baseline')
+      await expect.poll(() => checkout).toEqual({ state: 'ready', branch: 'baseline' })
       const revisit = vi.spyOn(panel, 'revisit')
       const name = process.platform === 'win32' ? 'pwsh' : 'bash'
       await runApproved(world, page, owner, {
@@ -581,7 +587,7 @@ it('refreshes the followed Forge checkout after a successful ACP shell branch ch
         { kind: 'foreground', exitCode: 0 },
       ])
       expect(results[0]).not.toMatchObject({ exitCode: 0 })
-      await expect.poll(() => branch).toBe('acp-feature')
+      await expect.poll(() => checkout).toEqual({ state: 'ready', branch: 'acp-feature' })
       expect(revisit.mock.calls.map(([id]) => id)).toEqual([owner.id])
     } finally {
       stop.abort()
