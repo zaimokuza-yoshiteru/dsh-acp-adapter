@@ -598,9 +598,9 @@ export function createAcpNativeElicitationHandler(
             continue
           }
           let match = field.options.find((option) => option.label === label)
-          if (!match && claude) {
+          if (!match) {
             // DSH QuestionComposer.submittedLabel removes an unambiguous
-            // recommendation suffix. Claude still expects the original label.
+            // recommendation suffix. The Agent still expects the original label.
             const suffix = /\s*(?:\((?:recommended|推荐)\)|（(?:recommended|推荐)）)\s*$/i
             const matches = field.options.filter((option) => option.label.replace(suffix, '') === label)
             if (matches.length === 1) match = matches[0]
