@@ -38,6 +38,7 @@ import {
   exactCodeBuddyDeferredArguments,
 } from '../../agents/codebuddy.ts'
 import { codexConflictsWithTool, exactCodexMcpArguments } from '../../agents/codex.ts'
+import { plainToolRecord } from '../../agents/mcp-tool.ts'
 import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
 import { toolFilesRecord } from '../../contract/tool-files.ts'
 import { confirmedToolFiles } from './tool-files.ts'
@@ -1405,13 +1406,19 @@ export async function createDshToolBridge(
       const reportedTool = identity.tool ?? (identity.source === 'name' ? call.name : undefined)
       // A status-only update may echo a receipt. An explicit or previously
       // resolved identity must agree with the Host program that issued it.
+      // The activity renderer also reads unmarked MCP envelopes. They may
+      // contradict a receipt, but must never establish permission identity.
+      const input = plainToolRecord(call.rawInput)
+      const displayed = typeof input?.tool === 'string' && plainToolRecord(input.arguments) ? input.tool : undefined
       const conflict =
+        (displayed !== undefined &&
+          (input?.server !== serverName || (reportedTool !== undefined && displayed !== reportedTool))) ||
         (identity.source !== undefined && !reportedTool) ||
         (previousName !== undefined && reportedTool !== undefined && reportedTool !== previousName)
       const receipt = programCallReceipts.claim(
         call.toolCallId,
         call.rawOutput,
-        conflict ? null : (reportedTool ?? previousName),
+        conflict ? null : (reportedTool ?? displayed ?? previousName),
       )
       if (receipt === null) {
         presented.delete(call.toolCallId)

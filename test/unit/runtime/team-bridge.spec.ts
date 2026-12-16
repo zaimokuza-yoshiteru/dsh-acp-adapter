@@ -1967,6 +1967,13 @@ describe('session-owned native Teams MCP bridge', () => {
           lease.presentTool!({ toolCallId: name, name })
           expect(claim(name, reply)).toBeUndefined()
         }
+        const envelope = (toolCallId: string, server: string, tool: string) =>
+          lease.presentTool!({ toolCallId, rawInput: { server, tool, arguments: {} } })
+        envelope('foreign', 'other-server', RUN_CODE_NAME)
+        expect(claim('foreign', reply)).toBeUndefined()
+        envelope('other-program', server.name, 'cua_run_code')
+        expect(claim('other-program', reply)).toBeUndefined()
+        envelope('call-1', server.name, RUN_CODE_NAME)
         expect(claim('call-1', reply)).toEqual({
           rootCallId: settled[0]!.data.rootCallId,
           calls: settled.toReversed().map(({ data, seq, time }) => ({
@@ -1992,6 +1999,15 @@ describe('session-owned native Teams MCP bridge', () => {
         expect(claim('call-1', failed)).toBeUndefined()
         expect(claim('call-error', failed)).toMatchObject({ calls: [{ name: 'file_read', isError: true }] })
         expect(executions).toBe(3)
+        const changed = await client.callTool({
+          name: RUN_CODE_NAME,
+          arguments: { code: 'two reads', description: 'Check delayed identity' },
+        })
+        expect(claim('changed', changed)).toMatchObject({ calls: expect.any(Array) })
+        expect(Reflect.get(envelope('changed', server.name, RUN_CODE_NAME), hostProgramCalls)).toBeUndefined()
+        expect(Reflect.get(envelope('changed', 'foreign', 'bash'), hostProgramCalls)).toBeNull()
+        expect(claim('changed', changed)).toBeUndefined()
+        expect(claim('call-error', failed)).toBeDefined()
         lease.endPrompt({ stopReason: 'end_turn' })
         expect(claim('call-error', failed)).toBeUndefined()
         lease.beginPrompt(new AbortController().signal)
