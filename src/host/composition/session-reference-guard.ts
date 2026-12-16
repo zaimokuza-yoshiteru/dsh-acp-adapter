@@ -1,5 +1,5 @@
 import type { Context, Events } from '@deepseek-ai/cordis'
-import { agentEvents } from '@deepseek-ai/dsh-agent'
+import { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-api-remote-access'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
 import { LlmError, type UserMessage } from '@deepseek-ai/dsh-llm'
@@ -115,6 +115,41 @@ async function claimedSources(ctx: Context, messages: readonly UserMessage[]) {
 /** Check mentions before the native resolver can read or spill another
  * session. Check the resulting snapshots again before the loop appends them. */
 export function installSessionReferenceGuard(ctx: Context, ownsProvider: (provider: string) => boolean): void {
+  // A rejected turn stops the Host driver. Before DSH claims one queued
+  // prompt, discard only a viewer prefix that would strand a direct prompt.
+  // Leave mixed next-step claims to the resolver guard below.
+  const reportDiscard = (agent: Agent) => {
+    const error = viewerDenied(ctx)
+    ctx.emit('api-session/error', agent.id, `${error.message} (${error.code})`)
+  }
+  const unblockOwner = (agent: Agent) => {
+    const { nextStep, nextTurn } = agent.inbox
+    if (nextStep.length || nextTurn.length < 2 || !isShareViewerMessage(nextTurn[0]!)) return
+    const first = nextTurn.findIndex((message) => !isShareViewerMessage(message))
+    if (first < 1) return
+    const owner = nextTurn[first]!
+    if (owner.source.kind !== 'user' && String(owner.source.kind) !== 'im') return
+    const provider = agent.model.current()?.provider
+    if (!provider || !ownsProvider(provider)) return
+    agent.inbox.splice('next-turn', 0, first, [])
+    reportDiscard(agent)
+  }
+  ctx.on('agent/status', ({ agent, status }) => {
+    if (status === 'running') unblockOwner(agent)
+  })
+  ctx.on('agent/turn-stopping', ({ agent, signal }) => {
+    if (!signal.aborted) unblockOwner(agent)
+  })
+  // The steering observer checks the queue in a microtask. A viewer must
+  // never interrupt an in-flight request before the next pre-step runs.
+  ctx.on('agent/inbox/inserted', ({ agent, message }) => {
+    if (agent.status !== 'running' || !isShareViewerMessage(message)) return
+    const provider = agent.model.current()?.provider
+    if (!provider || !ownsProvider(provider)) return
+    const pending = agent.inbox.nextStep.find((item) => item.id === message.id)
+    if (pending && isShareViewerMessage(pending) && agent.inbox.remove(pending.id)) reportDiscard(agent)
+  })
+
   const gate =
     (resolveMentions: boolean): Events['agent/pre-step'] =>
     async ({ agent, modelSelection, messages, signal, turn, step }, next) => {

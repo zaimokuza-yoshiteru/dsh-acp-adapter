@@ -488,6 +488,55 @@ describe('LiveShare input on an ACP route', () => {
     },
   )
 
+  it.each(['wake', 'running'])('keeps queued owner turns moving past viewer input at %s', async (boundary) => {
+    const h = await harness()
+    const notices: string[] = []
+    h.ctx.on('api-session/error', (_id, message) => {
+      notices.push(message)
+    })
+    const owner = user('OWNER_REQUEST')
+    const enqueue = () => {
+      h.agent.inbox.append('next-turn', user('VIEWER_REQUEST', viewer))
+      h.agent.inbox.append('next-turn', user(mention, viewer))
+    }
+    if (boundary === 'wake') {
+      enqueue()
+      await h.send(owner)
+    } else {
+      h.afterDrain.mockImplementationOnce(() => {
+        enqueue()
+        h.agent.followup(owner)
+      })
+      await h.send(user('FIRST_REQUEST'))
+    }
+    expect(notices).toEqual([expect.stringContaining('ACP_LIVESHARE_VIEWER_UNSUPPORTED')])
+    expect(h.read).not.toHaveBeenCalled()
+    expect(h.prompts).toHaveLength(boundary === 'wake' ? 1 : 2)
+    expect(h.prompts.at(-1)!.split('OWNER_REQUEST')).toHaveLength(2)
+    expect(h.prompts.join('')).not.toContain('VIEWER_REQUEST')
+    expect(h.agent.inbox.nextTurn).toEqual([])
+    const sent = h.agent.session
+      .snapshotEvents()
+      .filter((event) => event.type === 'user/message' && event.data.id === owner.id)
+    expect(sent).toHaveLength(1)
+  })
+
+  it('rejects viewer steering without interrupting an active owner prompt', async () => {
+    const h = await harness({ noResolver: true })
+    const notices: string[] = []
+    h.ctx.on('api-session/error', (_id, message) => {
+      notices.push(message)
+    })
+    h.afterDrain.mockImplementationOnce(() => h.agent.steer(user('VIEWER_REQUEST', viewer)))
+    await h.send(user('OWNER_REQUEST'))
+    expect(notices).toEqual([expect.stringContaining('ACP_LIVESHARE_VIEWER_UNSUPPORTED')])
+    expect(h.prompts).toHaveLength(1)
+    expect(h.prompts[0]).toContain('OWNER_REQUEST')
+    expect(h.prompts[0]).not.toContain('VIEWER_REQUEST')
+    expect(h.agent.inbox.nextStep).toEqual([])
+    expect(h.errors).toEqual([])
+  })
+
   it('resolves only the original owner mention and checks its audience in a mixed claim', async () => {
     const h = await harness()
     h.shares([targetId, sourceId])
