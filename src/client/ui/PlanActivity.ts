@@ -1,5 +1,4 @@
 import { createElement as h, type ReactNode } from 'react'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { MarkdownText, StateDot } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { isIdentifiedPlanActivity } from '../../contract/identified-plan.ts'
 import type { AcpActivityView } from '../../contract/remote.ts'
@@ -19,16 +18,6 @@ export function planTitle(row: AcpActivityView, t: Translate): string {
   return isIdentifiedPlanActivity(row.activityId)
     ? t('activity.plan.named', { name: row.presentation })
     : t('activity.tool.plan')
-}
-
-/** Only the currently projected checklist owns the shared DSH todo dock. */
-export function AcpPlanDockLabel({
-  useProjection,
-  t,
-}: PropsRuntime<'conversation.input.dock'> & PropsLocale<'acpActivity'>): ReactNode {
-  const label = useProjection('acpPlanDock', (owner) => owner?.label)
-  const hasTodos = useProjection('todos', (todos) => Boolean(todos?.length))
-  return label && hasTodos ? h('div', { className: css.planDockLabel }, t('activity.plan.dock', { name: label })) : null
 }
 
 function isLegacyEntry(item: unknown): item is PlanEntry {

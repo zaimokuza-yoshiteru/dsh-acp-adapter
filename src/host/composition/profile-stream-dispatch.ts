@@ -11,11 +11,17 @@ import { StreamHandoff } from './stream-handoff.ts'
 // DSH also routes background requests (titles, reports and reviews) to model providers.
 // Reject them before reading a session and again before a queued call starts execution.
 export function assertConversationRequest(options: GenerateOptions): void {
-  if (options.purpose !== undefined)
-    throw LlmError.fromFailure({
-      message: 'This ACP Agent cannot run auxiliary DSH model requests.',
-      code: 'ACP_AUXILIARY_CALL',
-    })
+  const purpose: string | undefined = options.purpose
+  if (purpose === undefined) return
+  const message =
+    purpose === 'auto-review'
+      ? 'DSH Auto Review cannot use this ACP model. Select manual approval and review the action before retrying.'
+      : purpose === 'session-title'
+        ? 'DSH title generation requires a separate non-ACP provider and model. The configured provider receives user prompts and may charge for them.'
+        : purpose === 'timeline-report'
+          ? 'DSH cannot generate a timeline report with this ACP model. Open Timeline to inspect the task tree.'
+          : 'This ACP Agent cannot run auxiliary DSH model requests.'
+  throw LlmError.fromFailure({ message, code: 'ACP_AUXILIARY_CALL' })
 }
 
 export interface HandoffOwner {

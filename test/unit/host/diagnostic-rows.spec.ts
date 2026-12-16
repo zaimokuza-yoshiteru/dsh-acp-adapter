@@ -44,18 +44,21 @@ describe('ACP diagnostic facts', () => {
     },
   )
 
-  it('shows a malformed DSH patch in both Issues and Operations', () => {
+  it.each([
+    ['apply_patch', 'invalid-patch'],
+    ['enter_worktree', 'worktree-unsupported'],
+  ] as const)('shows a preflight refusal for %s in both Issues and Operations', (toolName, reason) => {
     const value = row({
       kind: 'permission',
       data: {
         phase: 'bridge',
-        toolName: 'apply_patch',
-        reason: 'invalid-patch',
+        toolName,
+        reason,
         agentSessionId: 'agent',
         toolCallId: 'call',
       },
     })
-    expect(value).toMatchObject({ summaryCode: 'permission.bridge', status: 'invalid-patch', subject: 'apply_patch' })
+    expect(value).toMatchObject({ summaryCode: 'permission.bridge', status: reason, subject: toolName })
     expect(matchesDiagnosticView(value, 'issues')).toBe(true)
     expect(matchesDiagnosticView(value, 'operations')).toBe(true)
   })

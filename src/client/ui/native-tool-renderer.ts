@@ -114,6 +114,43 @@ export function observeNativeSlotAnchors(document: Document, aliases: ReadonlyMa
   }
 }
 
+// Only wrap the stock winner. A higher priority third-party entry keeps the
+// cell, even if installed after us. List ids and keyed slots are independent.
+export function composeStockSlot(
+  ctx: Context,
+  slot:
+    | 'conversation.view'
+    | 'conversation.input.permission'
+    | 'conversation.input.overlay'
+    | 'conversation.input.dock'
+    | 'sidebar.right.pane.tab',
+  module: string,
+  cell: { id?: string | undefined; key?: string },
+  registrant: string,
+  wrap: (Native: ComponentType<EntryProps>, props: EntryProps) => ReactNode,
+): void {
+  const matches = (entry: StoredEntry) => entry.options.id === cell.id && entry.options.key === cell.key
+  composeNativeSlot(
+    ctx,
+    slot,
+    (entry) => {
+      if (entry.module !== module || !matches(entry) || (entry.options.priority ?? 0) !== 0) return false
+      const winner = ctx.slots.entriesOfSlot(slot).find(matches)
+      return (
+        (winner === entry || winner?.registrant === registrant) &&
+        ctx.slots
+          .entries(slot)
+          .every(
+            (row) => !matches(row) || row === entry || row.registrant === registrant || (row.options.priority ?? 0) > 0,
+          )
+      )
+    },
+    wrap,
+    () => ({ priority: -Number.MIN_VALUE }),
+    registrant,
+  )
+}
+
 /** Shadow a native entry through the public slot API, preserving its full tree. */
 export function composeNativeSlot(
   ctx: Context,

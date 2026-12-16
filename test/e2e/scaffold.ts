@@ -16,6 +16,8 @@ type NativeScaffoldOptions = NonNullable<Parameters<typeof launchWebScaffold>[0]
 
 /** Names from the pinned Host's optional bundle inventory, resolved from its npm installation. */
 export type OptionalBundle =
+  | 'timeline'
+  | 'client-ui-exec-host'
   | 'voice-input-bundle'
   | 'auto-review'
   | 'inspector-profile'
@@ -25,14 +27,27 @@ export type OptionalBundle =
   | 'session-search'
   | 'session-auto-resume'
   | 'session-titles-bundle'
+  | 'read-aloud-bundle'
+  | 'office-frame-forwarding-bundle'
+  | 'plugin-market-bundle'
+  | 'forge-bundle'
   | 'badge-skill-bundle'
   | 'ralph-bundle'
+
+export function optionalBundleName(bundle: OptionalBundle) {
+  return bundle === 'session-auto-resume' ||
+    bundle === 'timeline' ||
+    bundle === 'client-ui-exec-host' ||
+    bundle === 'read-aloud-bundle' ||
+    bundle === 'office-frame-forwarding-bundle'
+    ? `@deepseek-ai/dsh-${bundle}`
+    : `@deepseek-ai/dsh-experimental-${bundle}`
+}
 
 function optionalBundleDirectory(bundle: OptionalBundle): string {
   const requireAdapter = createRequire(join(root, 'package.json'))
   const requireHost = createRequire(requireAdapter.resolve('@deepseek-ai/dsh/package.json'))
-  const packageName =
-    bundle === 'session-auto-resume' ? `@deepseek-ai/dsh-${bundle}` : `@deepseek-ai/dsh-experimental-${bundle}`
+  const packageName = optionalBundleName(bundle)
   const manifestPath = requireHost.resolve(`${packageName}/package.json`)
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
     version: string
@@ -93,6 +108,11 @@ export async function launchAdapterWorld({
       ...[...new Set(optionalBundles)].map((bundle) => ({ dir: optionalBundleDirectory(bundle), enabled: true })),
     ]
     const patches: string[] = []
+    if (optionalBundles.includes('client-ui-exec-host')) {
+      const file = join(directory, 'empty-ssh-config')
+      writeFileSync(file, '')
+      patches.push(`- id: exec-host-ssh-config\n  config:\n    file: ${JSON.stringify(file)}\n`)
+    }
     if (teams) patches.push('- id: agent-team\n  config:\n    defaultEnabled: true\n')
     if (teamMembers !== undefined)
       patches.push(`- id: subagent\n  config:\n    maxActiveSubagents: ${Math.max(1, teamMembers - 1)}\n`)

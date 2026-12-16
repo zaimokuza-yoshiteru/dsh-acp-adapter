@@ -3,6 +3,7 @@ import type { AttachmentStore, ImageAttachmentLimits, ImageAttachmentRef } from 
 import type * as acp from '@agentclientprotocol/sdk'
 import type { RequestMessage } from '@deepseek-ai/dsh-llm'
 import type { UserMessage } from '@deepseek-ai/dsh-session'
+import { isAutoResumeMessage, isShareViewerMessage } from '../../contract/message-source.ts'
 import { currentModelContextSnapshots, type ModelContextSnapshot } from './model-context-snapshots.ts'
 import {
   generatedContextBlock,
@@ -81,7 +82,9 @@ export function undeliveredHistoryText(
   for (const message of projected) {
     if (message.role !== 'user' && message.role !== 'assistant') continue
     if (message.role === 'user') {
-      if (current.has(String(message.id))) continue
+      // A stale wakeup or a visitor input must not reappear as owner history
+      // when the first ACP binding is created after an earlier failed turn.
+      if (current.has(String(message.id)) || isAutoResumeMessage(message) || isShareViewerMessage(message)) continue
       const kind = (message.source as { readonly kind?: unknown } | undefined)?.kind
       // A previous recall has no current caller or fresh access decision.
       if (kind === 'session-reference') continue

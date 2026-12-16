@@ -95,6 +95,11 @@ it('mounts official Statistics across reload, hot toggles and narrow view naviga
     }
     const assertTurns = async (count: number): Promise<void> => {
       await stats.waitFor()
+      await table
+        .locator('tfoot')
+        .getByText(/ACP usage unknown/)
+        .waitFor({ state: 'attached' })
+      expect(await table.locator('tfoot tr').getAttribute('title')).toContain('recorded usage only')
       await expect.poll(() => table.locator('tbody tr[data-turn]').count()).toBe(count)
       await table.locator('tfoot').getByText(`· ${count} turns · ${count} steps`, { exact: true }).waitFor()
       for (let turn = 1; turn <= count; turn++) {
@@ -111,6 +116,11 @@ it('mounts official Statistics across reload, hot toggles and narrow view naviga
     expect(log().filter((event) => event.type === 'assistant/message')).toHaveLength(1)
     expect(log().filter((event) => event.type === 'tool/call')).toHaveLength(0)
     await openView(page, 'Statistics')
+    expect(await page.locator('[data-conversation-tabs]').getByRole('tab').allTextContents()).toEqual([
+      'Chat',
+      'Trajectory',
+      'Statistics',
+    ])
     const totals = page.getByRole('switch', { name: 'Show total row', exact: true })
     expect(await totals.isChecked()).toBe(false)
     await totals.click()
@@ -144,8 +154,10 @@ it('mounts official Statistics across reload, hot toggles and narrow view naviga
         await expect.poll(() => activePage.evaluate(() => document.documentElement.style.colorScheme)).toBe(preference)
         await openView(page, 'Statistics', from)
         await assertTurns(2)
-        // These checks cover the native container and navigation, not table
-        // legibility. The screenshots retain the native table layout for inspection.
+        // RC.2 switches to cards on phones. Keep the explanation visible in both layouts.
+        const caption = table.locator('tfoot').getByText(/ACP usage unknown/)
+        await caption.waitFor({ state: 'visible' })
+        expect(await caption.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true)
         const box = required(await stats.boundingBox())
         expect(box.x).toBeGreaterThanOrEqual(-1)
         expect(box.x + box.width).toBeLessThanOrEqual(width + 1)
@@ -192,8 +204,7 @@ it('mounts official Statistics across reload, hot toggles and narrow view naviga
           narrowViewport: {
             width: 390,
             verified: ['native view mounting and switching', 'unreported usage', 'container boundary'],
-            limitation:
-              'At 390px the native table clips column headings and step text. See the screenshots for readability.',
+            layout: 'Native cards with the unreported usage caption visible in both themes.',
           },
         },
         null,

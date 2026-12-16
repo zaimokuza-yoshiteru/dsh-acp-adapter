@@ -721,6 +721,19 @@ describe('ACP M6a session configuration convergence', () => {
           { type: 'step/start', seq: events.length + 1, data: { turn: 2, step: 1 } },
           { type: 'user/message', seq: events.length + 2, data: notice },
         )
+        // A notice itself has no principal. Older tickets can still name a LiveShare viewer's input.
+        const read = input.readCommittedModelRetry
+        input.readCommittedModelRetry = async () =>
+          unsent && {
+            ticket: unsent,
+            input: { ...hostMessage, source: { ...hostMessage.source, principal: { kind: 'share-viewer' } } as never },
+          }
+        await expect(
+          drain(adapter.stream(request('first', { model: ACP_CURRENT_CONFIG_MODEL_ID, messages: [notice] }))),
+        ).rejects.toMatchObject({ code: 'ACP_LIVESHARE_VIEWER_UNSUPPORTED' })
+        expect(prompted.value).toBe(0)
+        expect(ledger.records).toEqual([])
+        input.readCommittedModelRetry = read
         await drain(adapter.stream(request('first', { model: ACP_CURRENT_CONFIG_MODEL_ID, messages: [notice] })))
         expect(prompted.value).toBe(1)
         expect(ledger.records).toHaveLength(1)

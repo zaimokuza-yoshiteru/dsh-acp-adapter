@@ -4,6 +4,11 @@ export const acpForkUnsupportedReason = {
   en: 'This Agent’s ACP interface does not advertise session forking (session/fork).',
 } as const
 
+export const acpWorktreeUnsupported = {
+  zh: '当前 Agent 未声明 session/fork，无法在本会话切换工作树。请在目标工作树中新建会话。',
+  en: 'This Agent cannot switch worktrees in this chat (no session/fork). Start a new chat in the target checkout.',
+} as const
+
 type ForkCopy = { readonly en: string; readonly zh: string }
 
 const nextAction = {

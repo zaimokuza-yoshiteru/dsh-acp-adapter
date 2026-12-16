@@ -89,7 +89,7 @@ export function auditTimelineRowOf(entry: AcpSidecarEntry): AcpAuditTimelineEntr
         summaryCode = 'permission.bridge'
         subject = boundedAuditSubject(data['toolName'] ?? data['toolCallId'])
         status = boundedAuditSubject(data['reason'])
-        if (status === 'invalid-patch') severity = 'warning'
+        if (status === 'invalid-patch' || status === 'worktree-unsupported') severity = 'warning'
         break
       }
       summaryCode = data['phase'] === 'asked' ? 'permission.asked' : 'permission.decided'

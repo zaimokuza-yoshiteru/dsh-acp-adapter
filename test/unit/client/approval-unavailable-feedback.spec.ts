@@ -50,19 +50,22 @@ describe('unsupported child question feedback', () => {
     expect(toast.props.text).not.toContain('ACP_DELEGATED_QUESTION_UNAVAILABLE')
   })
 
-  it('renders an audit failure in the current browser language with the affected session', () => {
+  it.each([
+    ['ACP_PERMISSION_AUDIT_UNAVAILABLE', 'permission-audit-failed', 'toastPermissionAuditFailed'],
+    ['ACP_WORKTREE_FORK_REQUIRED', 'worktree-unsupported', 'auditWorktreeUnsupported'],
+  ] as const)('renders %s in the current browser language with the affected session', (code, outcome, key) => {
     const f = fixture()
     f.mount()
-    f.emit('unopened-child', 'Host message (ACP_PERMISSION_AUDIT_UNAVAILABLE)')
+    f.emit('unopened-child', `Host message (${code})`)
     expect(f.feedback.getSnapshot()).toMatchObject({
-      outcome: 'permission-audit-failed',
+      outcome,
       sourceSession: { id: 'unopened-child' },
     })
     for (const locale of [en, zh]) {
       const t = (key: keyof typeof en, params?: { message: string }) =>
         key === 'toastSessionOutcome' ? params!.message : locale[key]
       const toast = AcpOutcomeToast({ feedback: f.feedback, t } as never) as { props: { text: string } }
-      expect(toast.props.text).toBe(locale.toastPermissionAuditFailed)
+      expect(toast.props.text).toBe(locale[key])
     }
   })
 

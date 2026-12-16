@@ -4,7 +4,6 @@ import { fileURLToPath } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-tools'
 import {
-  RUN_CODE_NAME,
   TOOL_ABORTED_BEFORE_DISPATCH,
   ToolBatchExecutionError,
   ToolRegistryUnavailableError,
@@ -14,6 +13,9 @@ import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline'
 import type { ApprovalReviewIntents } from '../subagent/approval-intent.ts'
 import type { ReadStepToolAdmission } from './step-tool-admissions.ts'
 import { currentTool } from './current-tool.ts'
+import { revisitForgePanel } from './forge-panel.ts'
+import { nativeToolProvider } from './native-tool-provider.ts'
+import { acpWorktreeUnsupported } from '../../contract/fork-messages.ts'
 import { dshPatchSyntaxError, hasDynamicToolHost, type ReadNativeFileTools } from './native-file-routing.ts'
 import { nativeFileToolNames } from '../../contract/delegation.ts'
 import { ToolDirectoryOwner } from './tool-directory-owner.ts'
@@ -36,10 +38,11 @@ import {
   exactCodeBuddyDeferredArguments,
 } from '../../agents/codebuddy.ts'
 import { codexConflictsWithTool, exactCodexMcpArguments } from '../../agents/codex.ts'
+import { plainToolRecord } from '../../agents/mcp-tool.ts'
 import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
 import { toolFilesRecord } from '../../contract/tool-files.ts'
 import { confirmedToolFiles } from './tool-files.ts'
-import { hostProgramCalls, ProgramCallReceipts } from './program-call-receipts.ts'
+import { hostProgramCalls, isProgramTool, ProgramCallReceipts } from './program-call-receipts.ts'
 import { toolContent } from './tool-content.ts'
 import { generatedContextBlock } from '../../runtime/text-block-boundary.ts'
 import { ToolExecutionScheduler } from './tool-execution-scheduler.ts'
@@ -920,7 +923,8 @@ export async function createDshToolBridge(
             if (bodySignal.aborted) onDispatchAbort()
           }
           // Only the Host program scope can produce DSH PTC child events.
-          const programStart = definition.name === RUN_CODE_NAME && callAdmission ? agent.session.seq : undefined
+          const programTool = isProgramTool(definition.name) ? definition.name : undefined
+          const programStart = programTool && callAdmission ? agent.session.seq : undefined
           let result: ToolExecutionResult
           let batch: ToolBatchResult
           try {
@@ -947,8 +951,11 @@ export async function createDshToolBridge(
               throw new ToolBatchExecutionError(new Error('ACP_HOST_TOOL_RESULT_MISMATCH'), batch)
             }
             result = batch.results[0].result
-            if (!result.isError && !bodySignal.aborted && sameAdmission() && directory.isDefinitionLive(definition))
+            if (!result.isError && !bodySignal.aborted && sameAdmission() && directory.isDefinitionLive(definition)) {
               recordSpawn?.(result.meta)
+              if (callAdmission && directory.prompt === executedPrompt)
+                revisitForgePanel(ctx, agent, definition, args.command, result, bodySignal)
+            }
             if (toolErrorInfoCode(result.error) === TOOL_ABORTED_BEFORE_DISPATCH)
               callRecord.abortedBeforeDispatch = true
             if (diagnosticEnabled && diagnosticBase !== undefined) {
@@ -1149,8 +1156,8 @@ export async function createDshToolBridge(
             }
           }
           const programMeta =
-            programEvents && directory.prompt === executedPrompt && sameAdmission()
-              ? programCallReceipts.issue(hostCallId, programEvents)
+            programTool && programEvents && directory.prompt === executedPrompt && sameAdmission()
+              ? programCallReceipts.issue(programTool, hostCallId, programEvents)
               : undefined
           return { content, isError: result.isError, ...(programMeta && { _meta: programMeta }) }
         } finally {
@@ -1289,6 +1296,7 @@ export async function createDshToolBridge(
       onSuccessfulToolResult = undefined
       adapterPromptOrdinal = undefined
       presented.clear()
+      programCallReceipts.clear()
     },
     async drainPrompt() {
       const pending = [...drainingPrompts]
@@ -1395,18 +1403,30 @@ export async function createDshToolBridge(
       if (wireProfile === 'antigravity' && isAntigravityInteractionCall(call)) return call
       const identity = identityOf(call)
       const previousName = presented.get(call.toolCallId)
-      const reportedTool = identity.tool ?? previousName
-      const program =
-        (identity.source !== undefined &&
-          identity.tool === undefined &&
-          !(identity.source === 'name' && call.name === RUN_CODE_NAME)) ||
-        (reportedTool !== undefined && reportedTool !== RUN_CODE_NAME)
-          ? undefined
-          : programCallReceipts.claim(call.toolCallId, call.rawOutput)
-      if (program !== undefined) {
-        presented.set(call.toolCallId, RUN_CODE_NAME)
-        // The Host consumer reads this symbol after the presentation callback.
-        return Object.assign({ ...call, name: RUN_CODE_NAME, title: RUN_CODE_NAME }, { [hostProgramCalls]: program })
+      const reportedTool = identity.tool ?? (identity.source === 'name' ? call.name : undefined)
+      // A status-only update may echo a receipt. An explicit or previously
+      // resolved identity must agree with the Host program that issued it.
+      // The activity renderer also reads unmarked MCP envelopes. They may
+      // contradict a receipt, but must never establish permission identity.
+      const input = plainToolRecord(call.rawInput)
+      const displayed = typeof input?.tool === 'string' && plainToolRecord(input.arguments) ? input.tool : undefined
+      const conflict =
+        (displayed !== undefined &&
+          (input?.server !== serverName || (reportedTool !== undefined && displayed !== reportedTool))) ||
+        (identity.source !== undefined && !reportedTool) ||
+        (previousName !== undefined && reportedTool !== undefined && reportedTool !== previousName)
+      const receipt = programCallReceipts.claim(
+        call.toolCallId,
+        call.rawOutput,
+        conflict ? null : (reportedTool ?? displayed ?? previousName),
+      )
+      if (receipt === null) {
+        presented.delete(call.toolCallId)
+        call = Object.assign({ ...call }, { [hostProgramCalls]: null })
+      } else if (receipt !== undefined) {
+        const { toolName, program } = receipt
+        presented.set(call.toolCallId, toolName)
+        return Object.assign({ ...call, name: toolName, title: toolName }, { [hostProgramCalls]: program })
       }
       const deferred = wireProfile === 'codebuddy' ? codeBuddyDeferredInput(call, serverName) : undefined
       const acceptedDeferred =
@@ -1513,6 +1533,24 @@ export async function createDshToolBridge(
         : undefined
     },
     inspectPermission,
+    worktreeRefusal(name, call) {
+      const definition = definitions.get(name)
+      if (
+        !definition ||
+        codeBuddyConflictsWithTool(call, serverName, name) ||
+        codexConflictsWithTool(call, serverName, name) ||
+        (call._meta && Object.hasOwn(call._meta, 'mcp') && antigravityToolIdentity(call, serverName).tool !== name) ||
+        !nativeToolProvider(ctx, agent, definition, '@deepseek-ai/dsh-experimental-tool-worktree')
+      )
+        return
+      return {
+        text: `DSH blocked ${name} before approval. ${acpWorktreeUnsupported.en}`,
+        isCurrentOwner: () => ctx.get('agents', false)?.get(agent.id) === agent,
+        notify() {
+          ctx.emit('api-session/error', agent.id, `${acpWorktreeUnsupported.en} (ACP_WORKTREE_FORK_REQUIRED)`)
+        },
+      }
+    },
     invalidPatchFeedback(call) {
       // A matching qualified name must not override contradictory MCP metadata.
       if (codeBuddyConflictsWithTool(call, serverName, 'apply_patch')) return
@@ -1580,6 +1618,7 @@ export async function createDshToolBridge(
         }
         directory.endPrompt()
         presented.clear()
+        programCallReceipts.clear()
         // Revoke execution and stop admission immediately, but keep admitted
         // HTTP responses alive until their handlers have delivered settlement.
         // Destroying sockets first loses the cancellation/result tail even

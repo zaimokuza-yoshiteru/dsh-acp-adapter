@@ -879,12 +879,20 @@ export class AcpClientConnection {
     prompt: acp.ContentBlock[],
     onUpdate?: SessionUpdateListener,
     options: AcpRpcOptions & {
+      readonly recheckAccess?: () => Promise<void>
       readonly beforeDispatch?: () => void
       readonly beforeDispatchSignal?: AbortSignal
       readonly onRequestAttempt?: () => void
     } = {},
   ): Promise<acp.PromptResponse> {
     await this.drainPromptHostOperations(sessionId, options.beforeDispatchSignal)
+    // Pending Host work can outlive an access grant. Keep this local wait outside
+    // the RPC budget and finish it before the synchronous send and receipt boundary.
+    if (options.recheckAccess) {
+      options.beforeDispatchSignal?.throwIfAborted()
+      await options.recheckAccess()
+      options.beforeDispatchSignal?.throwIfAborted()
+    }
     options.beforeDispatch?.()
     if (onUpdate !== undefined) this.updateListeners.add(onUpdate)
     this.terminalPromptSessionIds.delete(sessionId)

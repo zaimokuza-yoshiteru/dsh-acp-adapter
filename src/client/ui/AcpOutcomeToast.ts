@@ -14,6 +14,7 @@ const copy: Record<AcpUiOutcome, AcpLocaleKey> = {
   'support-failed': 'auditExportFailed',
   'save-failed': 'toastProfileSaveFailed',
   'permission-audit-failed': 'toastPermissionAuditFailed',
+  'worktree-unsupported': 'auditWorktreeUnsupported',
   deleted: 'toastProfileDeleted',
   'delete-failed': 'toastProfileDeleteFailed',
   'member-model-check-failed': 'teamModelSaveFailed',
@@ -55,6 +56,7 @@ export function AcpOutcomeToast({
       : sourceLabel
   return h(Toast, {
     key: `acp-outcome-${snapshot.sequence}`,
+    ...(snapshot.outcome === 'worktree-unsupported' && { holdMs: 6500 }),
     text:
       snapshot.sourceSession === undefined
         ? message

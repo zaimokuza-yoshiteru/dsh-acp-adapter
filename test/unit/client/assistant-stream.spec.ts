@@ -582,6 +582,14 @@ describe('native assistant renderer composition', () => {
     root()
   })
 
+  it('keeps Statistics in its original position only when ACP composed its label', () => {
+    const tabs = ['chat', 'stats', 'chat', 'trajectory', 'stats'].map((id) => ({ id }))
+    expect(uniqueViewTabs(tabs, true).map((tab) => tab.id)).toEqual(['chat', 'trajectory', 'stats'])
+    expect(uniqueViewTabs(tabs, false).map((tab) => tab.id)).toEqual(['chat', 'stats', 'trajectory'])
+    const single = [{ id: 'stats' }]
+    expect(uniqueViewTabs(single, true)).toBe(single)
+  })
+
   it('renders stored fork errors in each viewer’s language without rewriting the event or unrelated tool output', () => {
     const slots = new SlotCore()
     const releases = [

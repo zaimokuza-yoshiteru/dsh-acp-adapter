@@ -56,6 +56,8 @@ A real provider should use its existing machine policy service, pass `request.si
 
 On `session/request_permission`, the adapter verifies that the current MCP connection exposes the official DSH `apply_patch` tool and loads that tool’s own parser. The request itself must supply the arguments in `rawInput` or in an exact, verified MCP wrapper (CodeBuddy `rawInput.params` or Codex `rawInput.arguments`). The arguments must contain only a non-blank `input` string of at most 262,144 UTF-16 code units. Earlier tool updates can supply context to a policy or a card. They may be incomplete, so they cannot trigger a syntax rejection on their own. The check never reads or writes target files or tests whether the patch applies to their contents.
 
+With Host enabled, preflight also recognizes the official DSH `switch` wrapper after verifying the original tool, parameter definition and execution function. It never selects a host, connects over SSH or grants access. Custom routes, explicit host arguments and unverified wrappers follow normal approval.
+
 - On a definite syntax error, the adapter selects the unique `reject_once` before calling any policy provider. If no unique rejection exists, it cancels the request. Neither path opens an approval card or grants access.
 - Valid patches, empty or conflicting arguments, oversized inputs, unverified tools or parsers, and Agent-native tools keep their existing approval flow. Display titles and policy messages cannot establish ownership.
 - The current permission reply carries only an option ID or cancellation. A short syntax explanation can accompany the next independently admitted `session/prompt` for the same Agent and ACP session. Cancellation or replacement can discard it.

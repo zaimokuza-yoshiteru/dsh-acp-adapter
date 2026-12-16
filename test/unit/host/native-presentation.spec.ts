@@ -530,6 +530,44 @@ it('assigns pre-ack tools to the new input, retaining late children under their 
   expect(f.runtime.prompt).toHaveBeenCalledOnce()
 })
 
+it('refuses LiveShare steering before the wire and keeps the suspended ACP request available to its owner', async () => {
+  const f = await steeringFixture()
+  try {
+    const viewer = {
+      ...f.second,
+      source: {
+        kind: 'user',
+        rpcId: 'viewer-steer',
+        principal: {
+          kind: 'share-viewer',
+          shareId: 'test-share',
+          actor: { providerId: 'test', tenantId: 'tenant', subjectId: 'reader' },
+        },
+      } as never,
+    }
+    f.events.at(-1)!.data = viewer
+    await expect(f.next([f.first, viewer])[Symbol.asyncIterator]().next()).rejects.toMatchObject({
+      code: 'ACP_STEERING_FAILED',
+      cause: { cause: { code: 'ACP_LIVESHARE_VIEWER_UNSUPPORTED' } },
+    })
+    expect(f.runtime.steer).not.toHaveBeenCalled()
+    expect(f.runtime.prompt).toHaveBeenCalledOnce()
+    f.events.at(-1)!.data = f.second
+    f.runtime.steer.mockImplementation(async (_content, onDispatch) => {
+      onDispatch?.()
+      f.finish.resolve({ stopReason: 'end_turn' })
+      return 'injected'
+    })
+    for await (const _chunk of f.next()) {
+      /* drain the resumed request */
+    }
+    expect(f.runtime.steer).toHaveBeenCalledOnce()
+    expect(f.runtime.prompt).toHaveBeenCalledOnce()
+  } finally {
+    await f.adapter.close()
+  }
+})
+
 it('keeps the healthy suspended owner after local admission fails, then resumes it for valid input', async () => {
   const f = await steeringFixture()
   const closeRuntime = vi.spyOn(f.runtime, 'close')

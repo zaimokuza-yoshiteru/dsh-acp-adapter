@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { RUN_CODE_NAME } from '@deepseek-ai/dsh-tools'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-tool-registry-ptc/types'
 import { isToolFileLabel } from '../../contract/tool-files.ts'
@@ -10,17 +11,31 @@ const PROGRAM_RECEIPT = 'zaimokuza.dsh/program-call'
 /** A Host-only property: JSON received from an ACP peer cannot supply this symbol. */
 export const hostProgramCalls = Symbol('dsh-acp-program-calls')
 
+type ProgramTool = typeof RUN_CODE_NAME | 'cua_run_code'
+export function isProgramTool(name: string): name is ProgramTool {
+  return name === RUN_CODE_NAME || name === 'cua_run_code'
+}
+
+interface ProgramReceipt {
+  readonly toolName: ProgramTool
+  readonly program: AcpProgramCalls
+}
+
 /** Each committed Host program may be identified by exactly one ACP call in this prompt. */
 export class ProgramCallReceipts {
-  private readonly issued = new Map<string, { program: AcpProgramCalls; claimedBy?: string }>()
-  private readonly claimed = new Map<string, string>()
+  private readonly issued = new Map<string, ProgramReceipt & { claimedBy?: string }>()
+  private readonly roots = new Map<string, { name: ProgramTool; receipt?: string } | null>()
 
   clear(): void {
     this.issued.clear()
-    this.claimed.clear()
+    this.roots.clear()
   }
 
-  issue(rootCallId: string, events: readonly SessionEvent[]): Record<string, string> | undefined {
+  issue(
+    toolName: ProgramTool,
+    rootCallId: string,
+    events: readonly SessionEvent[],
+  ): Record<string, string> | undefined {
     if (this.issued.size >= 256) return
     // The native tree keeps first-appearance order when asynchronous result logging settles out of order.
     const children = new Map<string, AcpProgramCalls['calls'][number] | undefined>()
@@ -68,21 +83,33 @@ export class ProgramCallReceipts {
     }
     if (calls.length === 0) return
     const receipt = randomUUID()
-    this.issued.set(receipt, { program: { rootCallId, calls, ...(omitted && { omitted }) } })
+    this.issued.set(receipt, { toolName, program: { rootCallId, calls, ...(omitted && { omitted }) } })
     return { [PROGRAM_RECEIPT]: receipt }
   }
 
-  claim(toolCallId: string, rawOutput: unknown): AcpProgramCalls | undefined {
+  // A tool's identity and its receipt can arrive in separate ACP updates.
+  // null invalidates a previously rendered tree. Absence leaves it alone.
+  claim(toolCallId: string, rawOutput: unknown, reported?: string | null): ProgramReceipt | null | undefined {
+    if (!toolCallId) return
+    const prior = this.roots.get(toolCallId)
+    if (prior === null) return
+    if (reported !== undefined) {
+      if (reported === null || !isProgramTool(reported) || (prior && prior.name !== reported)) {
+        this.roots.set(toolCallId, null)
+        return prior?.receipt ? null : undefined
+      }
+      if (!prior) this.roots.set(toolCallId, { name: reported })
+    }
     const payload = plainToolRecord(rawOutput)
     const result = payload?.error === null ? plainToolRecord(payload.result) : payload
     const receipt = plainToolRecord(result?._meta)?.[PROGRAM_RECEIPT]
-    if (!toolCallId || typeof receipt !== 'string') return
+    if (typeof receipt !== 'string') return
     const entry = this.issued.get(receipt)
     if (!entry || (entry.claimedBy !== undefined && entry.claimedBy !== toolCallId)) return
-    const prior = this.claimed.get(toolCallId)
-    if (prior !== undefined && prior !== receipt) return
+    if ((reported ?? prior?.name ?? entry.toolName) !== entry.toolName) return
+    if (prior?.receipt !== undefined && prior.receipt !== receipt) return
     entry.claimedBy = toolCallId
-    this.claimed.set(toolCallId, receipt)
-    return entry.program
+    this.roots.set(toolCallId, { name: entry.toolName, receipt })
+    return { toolName: entry.toolName, program: entry.program }
   }
 }

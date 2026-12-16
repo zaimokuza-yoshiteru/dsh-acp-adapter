@@ -4,6 +4,30 @@
 
 This log also covers release candidates. Check [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) for published installation commands, dates and package checksums.
 
+## 0.3.0-rc.3.1
+
+### 中文
+
+- 修复 OpenCode 等 Agent 在问答中选择推荐项后整组答案被取消的问题。仅在普通问题中恢复唯一匹配的选项，工具审批仍要求精确匹配。感谢 [#144](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/pull/144) 的贡献。[#143](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues/143)
+- 会话中的「Agent 命令」面板在宽屏分栏显示命令与说明，窄屏自动上下排列。可按参数搜索，筛选同名命令时不会残留无关条目，搜索框保持原位。
+- 在标准模式下，Agent 回传原始工具回执时，电脑操作卡片可展示 DSH 已记录的子调用。工具或服务身份变化时，卡片会移除不再匹配的子调用。聊天模式遵循 DSH 的网页工具限制。
+- 适用于 DSH `0.3.0-rc.3`。重启后，输入框上方会区分自动继续消息已排队、等待确认和已送达。手动输入优先。上次请求结果不明时，插件会暂停自动继续，等你核对。
+- LiveShare 访客不能直接驱动外部 Agent，包括在分叉会话中。被拒的访客插话不会打断当前请求，排在访客消息后面的所有者输入可继续处理。共享对话只允许查询所有参与者都可读的单一会话事件。过期的分享不再阻止所有者搜索。
+- 启用执行主机后，可核实的 DSH 本地补丁仍会在审批前检查语法。已绑定的 Agent 不支持分叉时，切换工作树前会提示另开会话。[#136](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues/136)
+- 时间线开启「替代待办清单」且有活动任务树时，输入框会收起重复的 ACP 待办。对话仍保留原始计划。统计页会标明 ACP 用量未知，避免把合计中的零误解为没有消耗。
+- 终端审批说明接管后的读写权限，活动记录保留 MCP 服务名。通过 DSH 本地 Shell 成功切换分支或推送后，已打开的变更请求面板会重新检查仓库。
+
+### English
+
+- Selecting a recommended answer in OpenCode or another Agent no longer cancels the whole form. Only unambiguous choices in ordinary questions are restored. Tool approvals still require exact matches. Thanks for [#144](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/pull/144). [#143](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues/143)
+- The Agent commands panel shows names and descriptions side by side on wide screens and stacks them on narrow screens. Search matches arguments, filters duplicate names correctly and stays in place as results change.
+- In Standard mode, Computer Use shows recorded child calls when the Agent echoes the original tool receipt. The card drops child calls when the reported tool or server changes. Chat follows DSH’s web-only tool selection.
+- Requires DSH `0.3.0-rc.3`. After a restart, the composer shows whether an automatic continuation is queued, awaiting confirmation or delivered. Manual input takes priority. If the previous request’s outcome is unknown, automatic continuation pauses for review.
+- LiveShare visitors cannot directly drive external Agents, including in forks. Rejected viewer input no longer interrupts active requests or blocks queued owner messages. Shared chats can query events from a single session readable by everyone. Expired shares no longer block the owner’s searches.
+- With execution hosts enabled, verified local DSH patches still get a syntax check before approval. If a bound Agent cannot fork, the adapter suggests starting a new session before switching worktrees. [#136](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues/136)
+- When Timeline replaces the checklist and has an active task tree, the composer hides the duplicate ACP checklist. The original plan stays in the chat. Statistics flags unknown ACP usage so a zero total is easier to interpret.
+- Terminal approvals explain read and write access after takeover. Activity entries retain MCP server names. An open change request panel rechecks the repository after supported local DSH shell commands switch branches or push successfully.
+
 ## 0.3.0-rc.2.2
 
 ### 中文

@@ -80,8 +80,17 @@ async function verifyCaptureFailure(desktop, failure, offset) {
 }
 
 async function allowFixtureOnce(page) {
-  const card = page.locator('[data-approval-key]').filter({ hasText: /dsh-cua-fixture/i })
-  await card.waitFor({ timeout: 40_000 })
+  const deadline = Date.now() + 40_000
+  // Playwright concatenates the status, subject and heading when matching the whole card.
+  const subject = page.locator('[data-approval-scroll] strong').filter({ hasText: /^dsh-cua-fixture(?:\.exe)?$/i })
+  const card = page.locator('[data-approval-key]').filter({ has: subject })
+  const notice = page.locator('[data-cua-first-use]')
+  await card.or(notice).first().waitFor({ timeout: 40_000 })
+  if (await notice.isVisible()) {
+    // This acknowledgement only dismisses onboarding. Check the fixture identity again below.
+    await notice.getByRole('button', { name: /^Got it(?: \(\d+s\))?$/ }).click({ timeout: 5_000 })
+  }
+  await card.waitFor({ timeout: Math.max(1, deadline - Date.now()) })
   const remember = card.getByRole('checkbox', { name: 'Remember my choice for this app', exact: true })
   const persistent = (await remember.count()) !== 0
   if (persistent) assert.equal(await remember.isChecked(), false)

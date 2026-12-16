@@ -277,6 +277,8 @@ export interface AcpSidecar {
   /** Read a dispatch ledger row after restart. */
   readDispatch(sessionId: SessionId, key: string): Promise<AcpDispatchRecord | undefined>
   hasUncertainDispatch(sessionId: SessionId): Promise<boolean>
+  /** Surface a crash-only send guard for manual recovery without replacing an existing decision. */
+  blockUnconfirmedAutoResume(sessionId: SessionId): Promise<boolean>
   readUncertainDispatchKey(sessionId: SessionId): Promise<string | undefined>
   /** Clear a user-reviewed dispatch, or an exact key proven not to have crossed the RPC boundary. */
   clearDispatch(sessionId: SessionId, key?: string): Promise<void>
@@ -1560,6 +1562,40 @@ class SidecarStore implements AcpSidecar {
       }
       throw error
     }
+  }
+
+  async blockUnconfirmedAutoResume(sessionId: SessionId): Promise<boolean> {
+    assertSafeSessionId(sessionId)
+    if (!this.openIfExists()) return false
+    return this.transaction(() => {
+      const guard = this.ensureDb()
+        .prepare(
+          "SELECT dispatch_key, provider FROM dispatch_ledger WHERE dsh_session_id=? AND state='dispatch-uncertain' LIMIT 1",
+        )
+        .get(sessionId)
+      if (!guard) return false
+      // The process may have exited before recording any recovery reason.
+      // Keep the guard, a pending approval and stronger recovery decisions intact.
+      const saved = this.stmtGetRecoveryState?.get(sessionId) as { payload: string } | undefined
+      const previous = saved && toRecoveryState(JSON.parse(saved.payload))
+      if (saved && (previous?.kind !== 'healthy' || previous.lastUserAction === 'rebind-blank')) return true
+      const row = this.stmtGetBinding?.get(sessionId) as BindingRow | undefined
+      const binding = row && this.parseBindingRow(row)
+      this.upsertRecoveryState({
+        dshSessionId: sessionId,
+        kind: 'outcome-unknown',
+        cause: 'dispatch-unconfirmed',
+        provider: String(guard.provider),
+        disconnectedDispatchKey: String(guard.dispatch_key),
+        ...(binding &&
+          binding.provider === guard.provider && {
+            acpSessionId: binding.agentSessionId,
+            generation: binding.generation,
+          }),
+        updatedAt: this.now(),
+      })
+      return true
+    })
   }
 
   async hasUncertainDispatch(sessionId: SessionId): Promise<boolean> {

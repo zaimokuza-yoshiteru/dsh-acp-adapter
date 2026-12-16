@@ -46,6 +46,7 @@ node scripts/e2e-shards.ts
 
 不带过滤条件的 `pnpm test:e2e` 会运行全部已启用的场景。先检查终端里有没有遗留的真实测试开关。复现 CI 分片时使用该任务的参数，例如 `pnpm test:e2e --ci-shard 1/3`，不要附加文件或标题过滤。每片串行执行且不重试。[原生一致性测试](native-parity.e2e.ts)按 Agent 分片。
 
+- **实验性功能**　[终端、搜索与 Forge](optional-host-tools.e2e.ts)和[用户终端](browser-terminal-access.e2e.ts)验证真实宿主权限。[自动继续](session-auto-resume.e2e.ts)和 [Ralph](ralph.e2e.ts)核对回执与取消。[辅助模型](experimental-auxiliary.e2e.ts)与[插件索引和徽章技能](experimental-catalogs.e2e.ts)使用本地提供方和回环索引。[语音、翻译与 Office](optional-input-ui.e2e.ts)和[统计](optional-statistics.e2e.ts)核对原生控件与缺失值。Web 只验 Office 不可用的情况。
 - **连接和输入框**　从[设置与添加](plugin-panel.e2e.ts)、[认证变化后重检](probe-refresh-health.e2e.ts)、[模型切换](acp-model-switch.e2e.ts)、[选项回显](composer-options.e2e.ts)或[模拟账号额度](account-plan.e2e.ts)进入。缓存时钟与刷新时机见[查询单测](../unit/client/account-query.spec.ts)。
 - **会话连续性**　用[待发输入与恢复](recovery-queue.e2e.ts)核对草稿、原会话与重发，用[宿主指令交付](host-instruction-delivery.e2e.ts)区分插话和普通消息。[长会话](long-conversation.e2e.ts)可加 `DSH_E2E_LONG_FLOW=1` 扩大脚本化负载，无需模型登录。
 - **界面与生命周期**　查看[触屏和悬停](hover-responsive.e2e.ts)、[键盘与导航](native-navigation.e2e.ts)、[插件停启](plugin-lifecycle.e2e.ts)。[活动节点](live-activity-definition.e2e.ts)直接用宿主 assembler，[插槽](native-slot-anchors.e2e.ts)用 jsdom，视觉问题需另跑浏览器。

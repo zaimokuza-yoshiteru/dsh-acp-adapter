@@ -7,6 +7,8 @@ import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 export interface OptionalToolStep {
   name: string
   arguments?: Record<string, unknown>
+  /** Some Agents call MCP directly without first issuing session/request_permission. */
+  directMcp?: boolean
   /** Test-owned gate: cancelling this one MCP call must not cancel the ACP turn. */
   cancelFile?: string
 }
@@ -16,6 +18,10 @@ export interface OptionalToolPlan {
   calls: OptionalToolStep[]
   /** Exercise the real multi-scope chooser in approval/cost comparisons. */
   scopeOptions?: boolean
+  /** Mirror a native ACP checklist before tool use and update it when the tools settle. */
+  checklist?: string
+  /** Announce an ACP command and independently check the DSH skill catalog for a collision. */
+  nativeCommand?: string
 }
 
 export interface OptionalToolRecord {
@@ -26,6 +32,7 @@ export interface OptionalToolRecord {
   name?: string
   names?: string[]
   catalogBytes?: number
+  catalogIncludesCommand?: boolean
   processId?: number
   result?: unknown
   error?: string
@@ -83,14 +90,31 @@ export async function optionalToolsTurn(session: MockSession, msg: PromptMessage
     )
     const tools = (await client.listTools()).tools
     const names = tools.map((tool) => tool.name)
+    if (plan.nativeCommand)
+      peer.sendUpdate(session.id, {
+        sessionUpdate: 'available_commands_update',
+        availableCommands: [{ name: plan.nativeCommand, description: 'Agent command' }],
+      })
+    const catalog = plan.nativeCommand
+      ? [...text.matchAll(/<available_skills>([\s\S]*?)<\/available_skills>/g)].at(-1)?.[1]
+      : undefined
     record({
       kind: 'directory',
       names,
+      ...(catalog !== undefined && { catalogIncludesCommand: catalog.includes(`- \`${plan.nativeCommand}\`:`) }),
       ...(plan.scopeOptions && {
         catalogBytes: Buffer.byteLength(JSON.stringify(tools)),
         processId: process.pid,
       }),
     })
+    const sendPlan = (status: 'in_progress' | 'completed') => {
+      if (plan.checklist)
+        peer.sendUpdate(session.id, {
+          sessionUpdate: 'plan',
+          entries: [{ content: plan.checklist, priority: 'high', status }],
+        })
+    }
+    sendPlan('in_progress')
     for (const [index, step] of plan.calls.entries()) {
       if (!names.includes(step.name)) throw new Error(`Official tool missing from tools/list: ${step.name}`)
       const toolCall = {
@@ -102,25 +126,27 @@ export async function optionalToolsTurn(session: MockSession, msg: PromptMessage
         rawInput: step.arguments ?? {},
       }
       peer.sendUpdate(session.id, { sessionUpdate: 'tool_call', ...toolCall })
-      const answer = await peer.sendAgentRequest('session/request_permission', {
-        sessionId: session.id,
-        toolCall,
-        options: [
-          { optionId: 'allow', kind: 'allow_once', name: 'Allow this operation' },
-          { optionId: 'deny', kind: 'reject_once', name: 'Reject this operation' },
-          ...(plan.scopeOptions
-            ? [{ optionId: 'persist', kind: 'allow_always', name: 'Allow future operations' }]
-            : []),
-        ],
-      })
-      record({ kind: 'permission', name: step.name, result: answer })
-      if (answer.outcome.optionId !== 'allow') {
-        peer.sendUpdate(session.id, {
-          sessionUpdate: 'tool_call_update',
-          toolCallId: toolCall.toolCallId,
-          status: 'failed',
+      if (!step.directMcp) {
+        const answer = await peer.sendAgentRequest('session/request_permission', {
+          sessionId: session.id,
+          toolCall,
+          options: [
+            { optionId: 'allow', kind: 'allow_once', name: 'Allow this operation' },
+            { optionId: 'deny', kind: 'reject_once', name: 'Reject this operation' },
+            ...(plan.scopeOptions
+              ? [{ optionId: 'persist', kind: 'allow_always', name: 'Allow future operations' }]
+              : []),
+          ],
         })
-        continue
+        record({ kind: 'permission', name: step.name, result: answer })
+        if (answer.outcome.optionId !== 'allow') {
+          peer.sendUpdate(session.id, {
+            sessionUpdate: 'tool_call_update',
+            toolCallId: toolCall.toolCallId,
+            status: 'failed',
+          })
+          continue
+        }
       }
       const callController = new AbortController()
       const stopWatching = step.cancelFile === undefined ? undefined : cancelAtFile(step.cancelFile, callController)
@@ -148,6 +174,7 @@ export async function optionalToolsTurn(session: MockSession, msg: PromptMessage
         stopWatching?.()
       }
     }
+    sendPlan('completed')
     record({ kind: 'complete' })
     peer.sendUpdate(session.id, {
       sessionUpdate: 'agent_message_chunk',

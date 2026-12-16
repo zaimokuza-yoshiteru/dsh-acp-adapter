@@ -576,6 +576,39 @@ describe('createAcpSidecar 基本读写（v2 envelope 契约）', () => {
     await expect(store.readDispatch(SessionId('sess-dispatch'), 'step-1')).resolves.toMatchObject({ state: 'settled' })
   })
 
+  it('retains an interrupted approval and its guard across restart and manual reconnect', async () => {
+    const id = SessionId('pending-approval')
+    await store.append(id, { kind: 'binding', data: BINDING_A })
+    await store.beginDispatch({
+      key: 'before-approval',
+      dshSessionId: id,
+      model: 'model-a',
+      provider: BINDING_A.provider,
+      state: 'dispatch-uncertain',
+      createdAt: TIME_BASE,
+    })
+    await store.append(id, { kind: 'permission', data: permissionData('pending') })
+    const approvals = async () => (await store.list(id)).filter((entry) => entry.kind === 'permission')
+    const before = await approvals()
+    expect(before).toHaveLength(1)
+    await store.dispose()
+    store = createAcpSidecar({ root, now: () => TIME_BASE + 1 })
+    expect(await store.blockUnconfirmedAutoResume(SessionId('another'))).toBe(false)
+    expect(await store.blockUnconfirmedAutoResume(id)).toBe(true)
+    const gate = await store.readRecoveryState(id)
+    expect(gate).toMatchObject({
+      kind: 'outcome-unknown',
+      cause: 'dispatch-unconfirmed',
+      acpSessionId: BINDING_A.agentSessionId,
+      disconnectedDispatchKey: 'before-approval',
+    })
+    await store.commitOriginalReconnect(id, BINDING_A, gate, 'before-approval', 'resumed')
+    expect(await store.blockUnconfirmedAutoResume(id)).toBe(true)
+    expect(await store.readRecoveryState(id)).toMatchObject({ ...gate, lastUserAction: 'retry-original' })
+    expect(await store.hasUncertainDispatch(id)).toBe(true)
+    expect(await approvals()).toEqual(before)
+  })
+
   it('atomically replaces only the matching disconnect guard and binding generation', async () => {
     const id = SessionId('next-user-input')
     await store.append(id, { kind: 'binding', data: BINDING_A })

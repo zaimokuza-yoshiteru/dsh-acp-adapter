@@ -279,23 +279,28 @@ describe('M3a binding-first ACP provider', () => {
     }
   })
 
-  it.each(['timeline-report', 'auto-review', 'session-title'])(
-    'rejects %s before touching a conversation',
-    async (purpose) => {
-      const lookup = vi.fn(() => undefined)
-      const startRuntime = vi.fn(runtimeFactory({ starts: 0, prompts: 0, restores: 0 }))
-      const adapter = new AcpProfileAdapter('test', profile, seam(), lookup, new Ledger(), undefined, startRuntime)
-      try {
-        // Optional DSH plugins extend the purpose map in their own packages.
-        const options = { ...request('unrelated-session', user('hello')), purpose } as GenerateOptions
-        await expect(drain(adapter.stream(options))).rejects.toMatchObject({ code: 'ACP_AUXILIARY_CALL' })
-        expect(lookup).not.toHaveBeenCalled()
-        expect(startRuntime).not.toHaveBeenCalled()
-      } finally {
-        await adapter.close()
-      }
-    },
-  )
+  it.each([
+    ['timeline-report', 'task tree'],
+    ['auto-review', 'manual approval'],
+    ['session-title', 'separate non-ACP provider and model'],
+    ['unknown-private-purpose', 'auxiliary DSH model requests'],
+  ] as const)('rejects %s before touching a conversation', async (purpose, guidance) => {
+    const lookup = vi.fn(() => undefined)
+    const startRuntime = vi.fn(runtimeFactory({ starts: 0, prompts: 0, restores: 0 }))
+    const adapter = new AcpProfileAdapter('test', profile, seam(), lookup, new Ledger(), undefined, startRuntime)
+    try {
+      // Optional DSH plugins extend the purpose map in their own packages.
+      const options = { ...request('unrelated-session', user('hello')), purpose } as GenerateOptions
+      await expect(drain(adapter.stream(options))).rejects.toMatchObject({
+        code: 'ACP_AUXILIARY_CALL',
+        message: expect.stringContaining(guidance),
+      })
+      expect(lookup).not.toHaveBeenCalled()
+      expect(startRuntime).not.toHaveBeenCalled()
+    } finally {
+      await adapter.close()
+    }
+  })
 
   it('fails closed before any ACP runtime work when the sidecar is absent', async () => {
     const records = { starts: 0, prompts: 0, restores: 0 }
@@ -1407,6 +1412,53 @@ describe('M3a binding-first ACP provider', () => {
       }
     },
   )
+
+  it('blocks restart before launching an Agent when the process died with only the dispatch guard committed', async () => {
+    const fixture = sidecarAt()
+    const id = 'crashed-before-recovery' as never
+    const original = {
+      key: 'original',
+      dshSessionId: id,
+      provider: 'acp-test',
+      model: 'model-a',
+      createdAt: Date.now(),
+      state: 'dispatch-uncertain' as const,
+    }
+    await fixture.sidecar.beginDispatch(original)
+    await fixture.sidecar.dispose()
+    const reopened = createAcpSidecar({ root: fixture.root })
+    const message = createUserMessage({
+      source: { kind: 'session-auto-resume' } as never,
+      content: [{ type: 'text', text: 'Continue after restart.' }],
+    })
+    const live = session(message)
+    const createRuntime = vi.fn(runtimeFactory({ starts: 0, restores: 0, prompts: 0 }))
+    const adapter = new AcpProfileAdapter(
+      'test',
+      profile,
+      seam(),
+      () => live,
+      ledgerFor(reopened),
+      undefined,
+      createRuntime,
+      reopened,
+    )
+    try {
+      expect(await reopened.readRecoveryState(id)).toBeUndefined()
+      await expect(drain(adapter.stream(request(id, message)))).rejects.toMatchObject({ code: 'ACP_RECOVERY_REQUIRED' })
+      expect(createRuntime).not.toHaveBeenCalled()
+      expect(await reopened.readDispatch(id, original.key)).toMatchObject(original)
+      expect(await reopened.readRecoveryState(id)).toMatchObject({
+        kind: 'outcome-unknown',
+        cause: 'dispatch-unconfirmed',
+        disconnectedDispatchKey: original.key,
+      })
+    } finally {
+      await adapter.close()
+      await reopened.dispose()
+      fs.rmSync(fixture.root, { recursive: true, force: true })
+    }
+  })
 
   it.each(['live', 'reopened'] as const)(
     'keeps the original send guard after a read-only manual reconnect and admits an independent input (%s)',

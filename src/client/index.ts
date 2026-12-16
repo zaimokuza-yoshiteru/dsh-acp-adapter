@@ -29,7 +29,8 @@ import {
 import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import { AcpActivityNode } from './ui/AcpActivityNode.ts'
-import { AcpPlanDockLabel } from './ui/PlanActivity.ts'
+import { installStatsSupport } from './ui/statistics.ts'
+import { installTimelineSupport } from './ui/timeline.ts'
 import {
   acpPromptAnchorDefinition,
   createAcpEffectiveRouteDefinition,
@@ -778,12 +779,8 @@ async function registerUi(ctx: ClientContext): Promise<void> {
       CreatedSessionDock,
     ),
   )
-  ctx.slots.inject('conversation.input.dock', () =>
-    ctx.slots.register(
-      { name: 'conversation.input.dock', id: 'dsh-acp-plan-label', order: -1, locale: 'acpActivity' },
-      AcpPlanDockLabel,
-    ),
-  )
+  installTimelineSupport(ctx, managedRoutes)
+  installStatsSupport(ctx)
   ctx.effect(() => coordinator.start(), 'dsh-acp: model transition coordinator')
   ctx.slots.inject('shell.overlay', () =>
     ctx.slots.register(

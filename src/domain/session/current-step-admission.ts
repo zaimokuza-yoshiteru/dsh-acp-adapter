@@ -10,6 +10,7 @@
  */
 import type { GenerateOptions, UserMessage } from '@deepseek-ai/dsh-llm'
 
+import { isAutoResumeMessage } from '../../contract/message-source.ts'
 import type { SessionLike } from './session-facts.ts'
 export type { SessionLike, SessionEventLike } from './session-facts.ts'
 
@@ -62,9 +63,14 @@ export function admitCurrentStep(
   const messagesById = new Map(options.messages.map((message) => [String(message.id), message]))
   // Durable log order is authoritative. The projection order can differ after
   // middleware copies/reorders it, so never forward the projection's order.
-  const admitted = currentIds
+  const inputs = currentIds
     .map((id) => messagesById.get(id))
     .filter((message): message is UserMessage => message !== undefined && message.role === 'user')
+  // A manual follow-up supersedes the optional restart instruction if the Host
+  // claims both together. Keep other plugin context and receipt only what we send.
+  const human = inputs.findLast((message) => message.source.kind === 'user')
+  const continuation = human ? undefined : inputs.findLast(isAutoResumeMessage)
+  const admitted = inputs.filter((message) => message === continuation || !isAutoResumeMessage(message))
   if (admitted.length === 0) throw new AcpAdmissionError('ACP_NO_CURRENT_INPUT')
   const proof: CurrentStepProof = {
     turn: step.turn,
@@ -72,7 +78,7 @@ export function admitCurrentStep(
     startSeq: step.startSeq,
     endSeq: null,
     acceptedMessageIds: admitted.map((message) => String(message.id)),
-    anchorMessageId: String((admitted.findLast((message) => message.source.kind === 'user') ?? admitted.at(-1)!).id),
+    anchorMessageId: String((human ?? continuation ?? admitted.at(-1)!).id),
     projectionFiltered: options.messages.length !== admitted.length,
   }
   onProof?.(proof)

@@ -10,6 +10,11 @@ export interface PermissionInspection extends AcpPermissionCheck {
   readonly response?: acp.RequestPermissionResponse
 }
 
+export interface WorktreeRefusal extends AcpPermissionFeedback {
+  /** Notify only after audit and the final owner/target checks. */
+  notify(): void
+}
+
 export type AcpHostSettlementFailure =
   | 'ACP_HOST_TOOL_RECONCILIATION_REQUIRED'
   | 'ACP_HOST_TOOL_NOT_DISPATCHED'
@@ -74,6 +79,8 @@ export interface AcpMcpLease {
   ): Promise<PermissionInspection> | PermissionInspection
   /** Only for verified DSH apply_patch calls with direct permission arguments. */
   invalidPatchFeedback?(call: acp.ToolCallUpdate): AcpPermissionFeedback | undefined
+  /** Only after the live ACP connection confirms it cannot fork. */
+  worktreeRefusal?(name: 'enter_worktree' | 'exit_worktree', call: acp.ToolCallUpdate): WorktreeRefusal | undefined
   /** Captured target/prompt lifetime while an approval decision is pending. */
   permissionSignal?(request: acp.RequestPermissionRequest): AbortSignal | undefined
   /** Revalidate the captured target after audit or a manual answer. */

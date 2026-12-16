@@ -7,7 +7,7 @@ import {
   permissionResponseCurrent,
   type AcpPermissionFeedback,
 } from '../../domain/policy/permissions.ts'
-import type { AcpMcpLease } from './mcp-lease.ts'
+import type { AcpMcpLease, WorktreeRefusal } from './mcp-lease.ts'
 import type { AcpPromptOptions, AcpSessionRuntimeOptions } from './session-runtime.ts'
 import { observeReviewReply } from './review-reply-activity.ts'
 
@@ -65,6 +65,7 @@ interface PromptPermissionScope {
   handler: NonNullable<AcpSessionRuntimeOptions['onPermissionRequest']>
   onPermissionCheck: AcpSessionRuntimeOptions['onPermissionCheck']
   lease(): AcpMcpLease | undefined
+  worktreeRefusal?(tool: string, call: acp.ToolCallUpdate): WorktreeRefusal | undefined
   agent(): acp.Implementation | null | undefined
   verifiedCwd(): string | undefined
   isCurrent(input: ReviewInput): boolean
@@ -119,21 +120,22 @@ async function decidePermission(
   const inspectionSignal = targetSignal ? AbortSignal.any([signal, targetSignal]) : signal
   const inspected = await raceAbort(inspectPromise, inspectionSignal, () => undefined)
   if (inspectionSignal.aborted) return cancelled()
+  const verifiedToolName =
+    inspected?.reason === 'approval-required' && targetSignal !== undefined ? inspected.verifiedToolName : undefined
   // A prior streaming snapshot or a normalized presentation can be incomplete.
   // Only the current permission request can establish a syntax failure.
   const patchDenial =
-    inspected?.reason === 'approval-required' &&
-    inspected.verifiedToolName === 'apply_patch' &&
-    targetSignal !== undefined &&
-    !targetSignal.aborted &&
-    hasDirectInput
-      ? lease?.invalidPatchFeedback?.(request.toolCall)
+    verifiedToolName === 'apply_patch' && hasDirectInput ? lease?.invalidPatchFeedback?.(request.toolCall) : undefined
+  const worktreeDenial =
+    verifiedToolName !== undefined && lease === scope.lease()
+      ? scope.worktreeRefusal?.(verifiedToolName, request.toolCall)
       : undefined
+  const reason = patchDenial ? 'invalid-patch' : worktreeDenial ? 'worktree-unsupported' : undefined
   if (scope.onPermissionCheck !== undefined) {
     // Audit stores only the bounded decision facts, never capability names or addresses.
     try {
       await scope.onPermissionCheck(
-        patchDenial ? { ...inspected, reason: 'invalid-patch' } : (inspected ?? { reason: 'bridge-unavailable' }),
+        reason ? { ...inspected, reason } : (inspected ?? { reason: 'bridge-unavailable' }),
         request,
       )
     } catch {
@@ -156,9 +158,11 @@ async function decidePermission(
     return cancelled()
   // Reuse the checked identity and revocation decision recorded in the audit.
   if (inspected?.reason === 'invalid-tool-name') return inspected.response ?? cancelled()
-  if (patchDenial) {
-    if (!patchDenial.isCurrentOwner()) return cancelled()
-    scope.rememberFeedback(patchDenial)
+  const refusal = patchDenial ?? worktreeDenial
+  if (refusal) {
+    if (!refusal.isCurrentOwner()) return cancelled()
+    scope.rememberFeedback(refusal)
+    worktreeDenial?.notify()
     return rejectPermissionOnce(request)
   }
   // Resolve bridge decisions against the original wire identity first; normalize
@@ -168,8 +172,6 @@ async function decidePermission(
   // a late answer cannot authorize a retired capability.
   const approvalSignal =
     ownedByBridge && lease !== undefined ? AbortSignal.any([inspectionSignal, lease.signal]) : inspectionSignal
-  const verifiedToolName =
-    inspected?.reason === 'approval-required' && targetSignal !== undefined ? inspected.verifiedToolName : undefined
   const sessionModel = input?.model?.()
   const intent = input?.capture?.()
   let denial: AcpPermissionFeedback | undefined

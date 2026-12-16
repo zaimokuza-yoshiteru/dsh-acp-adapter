@@ -93,6 +93,43 @@ async function fixture(
   return runtime
 }
 
+it('lets Stop leave a pending access check without sending a prompt or cancelling the remote session', async () => {
+  const runtime = await fixture()
+  const controller = new AbortController()
+  const entered = Promise.withResolvers<void>()
+  const grant = Promise.withResolvers<void>()
+  const dispatched = vi.fn()
+  const update = vi.fn()
+  const cancel = vi.spyOn(AcpClientConnection.prototype, 'cancel')
+  try {
+    const pending = runtime.prompt([], update, controller.signal, undefined, undefined, undefined, {
+      recheckAccess: () => {
+        entered.resolve()
+        return grant.promise
+      },
+      beforeDispatch: dispatched,
+    })
+    await entered.promise
+    controller.abort()
+    await expect(pending).rejects.toMatchObject({ code: 'ACP_PROMPT_NOT_DISPATCHED', cancelled: true })
+    grant.resolve()
+    const recheck = vi.fn(async () => undefined)
+    await expect(
+      runtime.prompt([], () => {}, undefined, undefined, undefined, undefined, {
+        recheckAccess: recheck,
+        beforeDispatch: dispatched,
+      }),
+    ).resolves.toMatchObject({ stopReason: 'end_turn' })
+    expect(update).not.toHaveBeenCalled()
+    expect(cancel).not.toHaveBeenCalled()
+    expect(dispatched).toHaveBeenCalledOnce()
+    expect(recheck).toHaveBeenCalledBefore(dispatched)
+  } finally {
+    grant.resolve()
+    cancel.mockRestore()
+  }
+})
+
 it('collects live provider prompt start/end events from the real runtime prompt boundary', async () => {
   const events: LiveDiagnosticEvent[] = []
   const diagnosticTrace = createLiveDiagnosticTrace()

@@ -157,11 +157,13 @@ describe('bounded program receipts', () => {
     'keeps a settled prefix from %i calls even when the root output exceeds the journal envelope',
     (count) => {
       const receipts = new ProgramCallReceipts()
+      const name = count === 33 ? 'cua_run_code' : 'run_code'
       const issued = receipts.issue(
+        name,
         'root',
         Array.from({ length: count }, (_, i) => settled(i + 1)),
       )
-      const program = receipts.claim('tool-id', { _meta: issued })
+      const program = receipts.claim('tool-id', { _meta: issued })?.program
       expect(program?.calls).toHaveLength(Math.min(count, maxProgramCalls))
       expect(program?.omitted ?? 0).toBe(Math.max(0, count - maxProgramCalls))
       expect(program?.calls[0]).toMatchObject({ file: 'sample.ts', name: 'edit' })
@@ -172,7 +174,7 @@ describe('bounded program receipts', () => {
         {
           callId: 'tool-id',
           status: 'completed',
-          name: 'run_code',
+          name,
           hostProgramCalls: program!,
           rawInput: { code: 'inspect(1)' },
           rawOutput: Array(10).fill('x'.repeat(4000)),
@@ -180,6 +182,7 @@ describe('bounded program receipts', () => {
       )
       expect(row?.rawDetail?.length).toBeLessThanOrEqual(16_384)
       expect(JSON.parse(row!.rawDetail!)).toMatchObject({
+        toolName: name,
         hostProgramCalls: program,
         rawInput: { code: 'inspect(1)' },
         detailsOmitted: true,
@@ -187,12 +190,22 @@ describe('bounded program receipts', () => {
     },
   )
 
+  it.each(['run_code', 'cua_run_code'] as const)('does not transfer a %s receipt to another root tool', (name) => {
+    const receipts = new ProgramCallReceipts()
+    const reply = { _meta: receipts.issue(name, 'root', [settled(1, { name: 'cua' })]) }
+    expect(receipts.claim('other', reply, name === 'run_code' ? 'cua_run_code' : 'run_code')).toBeUndefined()
+    expect(receipts.claim('other', reply, 'bash')).toBeUndefined()
+    expect(receipts.claim('right', reply, name)?.toolName).toBe(name)
+    expect(receipts.claim('other', reply, name)).toBeUndefined()
+    expect(receipts.claim('right', reply)?.toolName).toBe(name)
+  })
+
   it('retains only safe filenames and limits encoded size independently of count', () => {
     const receipts = new ProgramCallReceipts()
     const events = Array.from({ length: 60 }, (_, i) => settled(i + 1, { meta: { path: 'x'.repeat(250) } }))
     events[0] = settled(1, { name: 'read', meta: null, arguments: { file_path: 'C:\\work\\report.ts' } })
     events[1] = settled(2, { meta: { path: 'sk-' + 'a'.repeat(24) } })
-    const program = receipts.claim('tool-id', { _meta: receipts.issue('root', events) })!
+    const program = receipts.claim('tool-id', { _meta: receipts.issue('run_code', 'root', events) })!.program
     expect(program.calls[0]?.file).toBe('report.ts')
     expect(program.calls[1]?.file).toBeUndefined()
     expect(program.omitted).toBeGreaterThan(0)

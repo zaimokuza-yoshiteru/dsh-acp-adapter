@@ -82,9 +82,15 @@ it('revokes a title-only manual target without granting identity or cancelling i
   expect(lease.permissionSignal!(native)).toBeUndefined()
 })
 
-it.each(['unchanged', 'ended', 'replaced', 'unattended'] as const)(
-  'rechecks the captured Codex manual elicitation admission at reply time without a tools/change event (%s)',
+it.each(['unchanged', 'ended', 'replaced', 'unattended', 'worktree', 'worktree-revoked', 'worktree-extra'] as const)(
+  'rechecks the captured Codex elicitation admission at reply time without a tools/change event (%s)',
   async (change) => {
+    const worktree = change.startsWith('worktree')
+    const tool = worktree ? 'exit_worktree' : 'target'
+    const notify = vi.fn()
+    const audit = vi.fn(async () => {
+      if (change === 'worktree-revoked') currentAdmission.active = false
+    })
     const target = new AbortController()
     let currentAdmission = { active: true }
     let capturedAdmission: typeof currentAdmission | undefined
@@ -103,6 +109,10 @@ it.each(['unchanged', 'ended', 'replaced', 'unattended'] as const)(
       async close() {},
       elicitationSignal,
       validateElicitationDecision,
+      ...(worktree && {
+        elicitationToolName: () => tool,
+        worktreeRefusal: () => ({ text: 'No session/fork', isCurrentOwner: () => true, notify }),
+      }),
     }
     const shown = Promise.withResolvers<AbortSignal | undefined>()
     const answer = Promise.withResolvers<acp.CreateElicitationResponse>()
@@ -118,12 +128,14 @@ it.each(['unchanged', 'ended', 'replaced', 'unattended'] as const)(
           const line = buffer.slice(0, end); buffer = buffer.slice(end + 1);
           if (!line.trim()) continue;
           const message = JSON.parse(line);
-          if (message.method === 'initialize') send({jsonrpc:'2.0',id:message.id,result:{protocolVersion:1,agentInfo:{name:'codex',version:'fixture'},agentCapabilities:{}}});
+          if (message.method === 'initialize') send({jsonrpc:'2.0',id:message.id,result:{protocolVersion:1,agentInfo:{name:'@agentclientprotocol/codex-acp',version:'fixture'},agentCapabilities:{}}});
           else if (message.method === 'session/new') send({jsonrpc:'2.0',id:message.id,result:{sessionId:'acp'}});
           else if (message.method === 'session/prompt') {
             promptId = message.id;
-            send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'acp',update:{sessionUpdate:'tool_call',toolCallId:'target',title:'Host tool',status:'pending',rawInput:{server:'host',tool:'target'},_meta:{is_mcp_tool_call:true}}}});
-            send({jsonrpc:'2.0',id:900,method:'elicitation/create',params:{mode:'form',sessionId:'acp',toolCallId:'target',message:'Allow the tool?',_meta:{codex_approval_kind:'mcp_tool_call'},requestedSchema:{type:'object',properties:{persist:{type:'string',enum:['once']}},required:['persist']}}});
+            send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'acp',update:{sessionUpdate:'tool_call',toolCallId:'target',title:'Host tool',status:'pending',rawInput:{server:'host',tool:'${tool}'},_meta:{is_mcp_tool_call:true}}}});
+            const properties = {persist:{type:'string',enum:['once']}};
+            if (${change === 'worktree-extra'}) properties.reason = {type:'string'};
+            send({jsonrpc:'2.0',id:900,method:'elicitation/create',params:{mode:'form',sessionId:'acp',toolCallId:'target',message:'Allow the tool?',_meta:{codex_approval_kind:'mcp_tool_call'},requestedSchema:{type:'object',properties,required:['persist']}}});
           } else if (message.id === 900) {
             send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'acp',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:JSON.stringify(message.result)}}}});
             send({jsonrpc:'2.0',id:promptId,result:{stopReason:'end_turn'}});
@@ -140,6 +152,7 @@ it.each(['unchanged', 'ended', 'replaced', 'unattended'] as const)(
       cwd: process.cwd(),
       prepareLaunch: async () => ({ argv, env: {}, spawnPlan: { argv, env: {} } }),
       createMcpLease: async () => lease,
+      onPermissionCheck: audit,
       unattendedQuestionReason: () => (change === 'unattended' ? 'Human approval required' : undefined),
       onPermissionRequest: async () => ({ outcome: { outcome: 'cancelled' } }),
       onElicitationRequest: async (_params, signal) => {
@@ -168,7 +181,19 @@ it.each(['unchanged', 'ended', 'replaced', 'unattended'] as const)(
       expect(onDelegationBlocked).toHaveBeenCalledWith('Human approval required')
       return
     }
+    if (change === 'worktree' || change === 'worktree-revoked') {
+      expect(await Promise.race([prompt.then(() => 'done'), shown.promise.then(() => 'shown')])).toBe('done')
+      expect(audit).toHaveBeenCalledWith(
+        { reason: 'worktree-unsupported', toolName: tool, identitySource: 'codex-input' },
+        expect.objectContaining({ sessionId: 'acp' }),
+      )
+      expect(notify).toHaveBeenCalledTimes(change === 'worktree' ? 1 : 0)
+      expect(JSON.parse(received.join(''))).toEqual({ action: change === 'worktree' ? 'decline' : 'cancel' })
+      return
+    }
     const signal = await shown.promise
+    expect(audit).not.toHaveBeenCalled()
+    expect(notify).not.toHaveBeenCalled()
     expect(signal?.aborted).toBe(false)
     if (change === 'ended') currentAdmission.active = false
     else if (change === 'replaced') currentAdmission = { active: true }
@@ -179,7 +204,9 @@ it.each(['unchanged', 'ended', 'replaced', 'unattended'] as const)(
     expect(elicitationSignal).toHaveBeenCalledOnce()
     expect(validateElicitationDecision).toHaveBeenCalledTimes(2)
     expect(JSON.parse(received.join(''))).toEqual(
-      change === 'unchanged' ? { action: 'accept', content: { persist: 'once' } } : { action: 'cancel' },
+      change === 'unchanged' || change === 'worktree-extra'
+        ? { action: 'accept', content: { persist: 'once' } }
+        : { action: 'cancel' },
     )
   },
 )

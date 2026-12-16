@@ -11,6 +11,7 @@ type Server =
 interface Frame {
   id?: Id
   method?: string
+  result?: unknown
   params?: { sessionId?: string; cwd?: string; mcpServers?: Server[]; prompt?: { type: string; text?: string }[] }
 }
 const sessions = new Map<string, { servers: Server[]; cancelled: boolean }>()
@@ -52,14 +53,39 @@ async function prompt(frame: Frame, id: Id) {
     .map((block) => block.text ?? '')
     .join('\n')
   log({ kind: 'prompt', sessionId, text: promptText })
-  if (!promptText.includes('You are one fresh worker in a foreground Ralph loop.')) {
+  const worker = promptText.includes('You are one fresh worker in a foreground Ralph loop.')
+  const start = !worker && /RALPH_(?:COMPLETE|APPROVAL)_OBJECTIVE/.exec(promptText)?.[0]
+  if (!worker && !start) {
     text(sessionId, 'RALPH_PARENT_HISTORY_MARKER')
-  } else if (promptText.includes('RALPH_CANCEL_OBJECTIVE')) {
-    log({ kind: 'held-child', sessionId })
+  } else if (
+    worker &&
+    (promptText.includes('RALPH_CANCEL_OBJECTIVE') || promptText.includes('RALPH_APPROVAL_OBJECTIVE'))
+  ) {
+    log({ kind: promptText.includes('RALPH_APPROVAL_OBJECTIVE') ? 'approval-child' : 'held-child', sessionId })
+    send({
+      jsonrpc: '2.0',
+      id: 'ralph-approval',
+      method: 'session/request_permission',
+      params: {
+        sessionId,
+        toolCall: {
+          toolCallId: 'held-ralph-tool',
+          title: 'Ralph fixture approval',
+          kind: 'execute',
+          status: 'pending',
+          rawInput: { command: 'echo RALPH_APPROVAL_FIXTURE' },
+        },
+        options: [
+          { optionId: 'approve-ralph', name: 'Allow once', kind: 'allow_once' },
+          { optionId: 'reject-ralph', name: 'Reject once', kind: 'reject_once' },
+        ],
+      },
+    })
+
     while (!session.cancelled) await new Promise((resolve) => setTimeout(resolve, 20))
   } else {
     const server = session.servers[0]
-    if (!server) throw new Error('Fresh Ralph child has no native DSH MCP bridge')
+    if (!server) throw new Error('Ralph fixture has no native DSH MCP bridge')
     const client = new Client({ name: 'ralph-acp-fixture', version: '1' })
     try {
       await client.connect(
@@ -73,19 +99,29 @@ async function prompt(frame: Frame, id: Id) {
             }),
       )
       const names = (await client.listTools()).tools.map((tool) => tool.name)
-      if (!names.includes('structured_output'))
-        throw new Error(`Fresh child lacks structured_output: ${JSON.stringify(names)}`)
-      const first = promptText.includes('Ralph round: 1 of ')
-      const report = {
-        status: first ? 'continue' : 'complete',
-        summary: first ? 'RALPH_ROUND_ONE_HANDOFF' : 'RALPH_COMPLETE_REPORT',
-        evidence: [first ? 'Fixture round one completed.' : 'Fixture structured completion recorded.'],
-        nextSteps: first ? ['Finish the second fixture round.'] : [],
-        blocker: '',
+      if (start) {
+        if (!names.includes('ralph')) throw new Error(`Parent lacks ralph: ${JSON.stringify(names)}`)
+        log({ kind: 'ralph-start', sessionId, objective: start })
+        const result = await client.callTool({ name: 'ralph', arguments: { objective: start, maxRounds: 2 } })
+        log({ kind: 'ralph-result', sessionId, result })
+        if (!session.cancelled && !result.isError) text(sessionId, 'RALPH_PARENT_COMPLETED')
+      } else {
+        if (!names.includes('structured_output'))
+          throw new Error(`Fresh child lacks structured_output: ${JSON.stringify(names)}`)
+        const first = promptText.includes('Ralph round: 1 of ')
+        const report = {
+          status: first ? 'continue' : 'complete',
+          summary: first ? 'RALPH_ROUND_ONE_HANDOFF' : 'RALPH_COMPLETE_REPORT',
+          evidence: [first ? 'Fixture round one completed.' : 'Fixture structured completion recorded.'],
+          nextSteps: first ? ['Finish the second fixture round.'] : [],
+          blocker: '',
+        }
+        const result = await client.callTool({ name: 'structured_output', arguments: report })
+        log({ kind: 'structured-output', sessionId, names, report, result })
+        if (result.isError) throw new Error(`Native structured output failed: ${JSON.stringify(result)}`)
       }
-      const result = await client.callTool({ name: 'structured_output', arguments: report })
-      log({ kind: 'structured-output', sessionId, names, report, result })
-      if (result.isError) throw new Error(`Native structured output failed: ${JSON.stringify(result)}`)
+    } catch (error) {
+      if (!session.cancelled) throw error
     } finally {
       await client.close()
     }
@@ -96,6 +132,10 @@ async function prompt(frame: Frame, id: Id) {
 createInterface({ input: process.stdin }).on('line', (line) => {
   void (async () => {
     const frame = JSON.parse(line) as Frame
+    if (frame.method === undefined) {
+      if (frame.id === 'ralph-approval') log({ kind: 'approval-answer', result: frame.result })
+      return
+    }
     if (frame.method === 'session/cancel') {
       const session = sessions.get(frame.params?.sessionId ?? '')
       if (session) session.cancelled = true

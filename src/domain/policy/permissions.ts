@@ -449,6 +449,7 @@ function permissionFacts(
   surface: 'approval' | 'question',
   profile?: AcpNativeQuestionProfile,
   file?: ReturnType<typeof filePermissionText>,
+  verifiedToolName?: string,
 ): string {
   const command = displayedCommand(tool, copy)
   const title = file?.title ?? tool.title ?? tool.name
@@ -456,7 +457,15 @@ function permissionFacts(
   if (typeof title === 'string' && title.trim() !== '' && title !== command?.value)
     lines.push(visibleCommand(surface === 'approval' ? redactSecretText(title) : title))
   else if (command === undefined) lines.push(copy.actions[tool.kind ?? ''] ?? copy.restrictedOperation)
-  if (tool.kind === 'execute') {
+  // Only a live, verified DSH tool gets sidebar guidance. A same-named Agent tool may have different access.
+  const terminalScope =
+    verifiedToolName && Object.hasOwn(copy.terminalScope, verifiedToolName)
+      ? copy.terminalScope[verifiedToolName as keyof typeof copy.terminalScope]
+      : undefined
+  if (terminalScope) lines.push(terminalScope)
+  // Terminal input can be a keystroke rather than a command. Show it verbatim with its target below.
+  const missingInput = verifiedToolName === 'terminal_send' && typeof recordValue(tool.rawInput)?.text !== 'string'
+  if (tool.kind === 'execute' && (!terminalScope || command !== undefined || missingInput)) {
     lines.push(command === undefined ? copy.unknownCommand : `${command.label}: ${visibleCommand(command.value)}`)
   }
 
@@ -919,6 +928,7 @@ export function createAcpNativePermissionHandler(
               'approval',
               deps.nativeQuestionProfile,
               filePermissionText(params.toolCall, text, realDevin, 'approval'),
+              deps.verifiedToolName,
             ),
             binaryChoiceLine(text.allowOnce, binary.allow),
             binary.reject === undefined ? text.rejectCancels : binaryChoiceLine(text.rejectOnce, binary.reject),
@@ -977,7 +987,14 @@ export function createAcpNativePermissionHandler(
             ? params.toolCall.title!
             : [
                 humanPolicyReason?.(text),
-                permissionFacts(params.toolCall, text, 'question', deps.nativeQuestionProfile, file),
+                permissionFacts(
+                  params.toolCall,
+                  text,
+                  'question',
+                  deps.nativeQuestionProfile,
+                  file,
+                  deps.verifiedToolName,
+                ),
               ]
                 .filter((part) => part !== undefined)
                 .join('\n\n'),

@@ -74,7 +74,7 @@ export function deliveryPrompt(
   const history = !record.allowHistory
     ? ''
     : zh
-      ? '若需核实细节，可用 read_handoff_history 查阅交接前的对话。'
+      ? '若当前模式提供 read_handoff_history，可用它查阅交接前的对话。'
       : 'Use read_handoff_history if available to check earlier conversation details.'
   const instruction = record.instruction.trim() || (zh ? '请根据交接文档接续工作。' : 'Continue from the handoff.')
   return [

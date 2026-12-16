@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, watch, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { expect, it, vi } from 'vitest'
@@ -296,6 +297,67 @@ it('mounts official session search and reads only prior history authorized by th
   }
 }, 90_000)
 
+/** Exercise DSH's own sidebar and its separate web-terminal id. Never infer that id from a tab title. */
+async function checkTerminalHandoff(world: OptionalWorld, page: Page, owner: Agent, sessionId: string) {
+  const controller = world.ctx.terminalController
+  const roster = () => controller.list(owner.id)
+  expect(roster()).toMatchObject([{ origin: 'agent', control: 'agent', state: 'running' }])
+  const { id } = required(roster()[0])
+  const panel = page.locator('[data-sidebar-terminal]')
+  const input = panel.getByRole('textbox', { name: 'Terminal', exact: true })
+  // Only a real keystroke takes over. This shell has a completed prompt and no pending input.
+  await input.press('Enter')
+  const handBack = panel.getByRole('button', { name: 'Hand back to agent', exact: true })
+  await handBack.waitFor()
+  expect(roster()).toMatchObject([{ id, control: 'user' }])
+  const taken = await runApproved(world, page, owner, {
+    label: 'terminal-taken-over',
+    calls: [
+      { name: 'terminal_list' },
+      { name: 'terminal_read', arguments: { sessionId } },
+      { name: 'user_terminal_list' },
+      { name: 'user_terminal_read', arguments: { id } },
+      { name: 'terminal_send', arguments: { sessionId, text: 'echo FORBIDDEN_INPUT' } },
+      { name: 'terminal_signal', arguments: { sessionId, signal: 'SIGINT' } },
+    ],
+  })
+  expect(callResult(taken, 'terminal_list').text).toContain('control=user')
+  expect(callResult(taken, 'user_terminal_list').text).toContain(id)
+  for (const name of ['terminal_read', 'user_terminal_read'])
+    expect(callResult(taken, name)).toMatchObject({
+      isError: false,
+      text: expect.stringContaining('PERSISTENT_NATIVE_SECRET'),
+    })
+  for (const name of ['terminal_send', 'terminal_signal'])
+    expect(callResult(taken, name)).toMatchObject({ isError: true, text: expect.stringContaining('taken over') })
+
+  await handBack.click()
+  // Shell foreground inspection can be unavailable, e.g. on Windows. DSH then asks for confirmation.
+  const confirmation = page.getByRole('dialog').getByRole('button', { name: 'Hand back to agent', exact: true })
+  await expect.poll(async () => roster()[0]?.control === 'agent' || (await confirmation.isVisible())).toBe(true)
+  if (await confirmation.isVisible()) await confirmation.click()
+  await handBack.waitFor({ state: 'hidden' })
+  expect(roster()).toMatchObject([{ id, control: 'agent' }])
+  // Read before sending again. The returned terminal must disappear from the user-only tools immediately.
+  const returned = await runApproved(world, page, owner, {
+    label: 'terminal-handed-back',
+    calls: [
+      { name: 'terminal_list' },
+      { name: 'terminal_read', arguments: { sessionId } },
+      { name: 'user_terminal_list' },
+      { name: 'user_terminal_read', arguments: { id } },
+    ],
+  })
+  expect(callResult(returned, 'terminal_list').text).toContain('control=agent')
+  expect(callResult(returned, 'terminal_read').text).toContain('PERSISTENT_NATIVE_SECRET')
+  expect(callResult(returned, 'terminal_read').text).not.toContain('FORBIDDEN_INPUT')
+  expect(callResult(returned, 'user_terminal_list')).toEqual({ isError: false, text: '(no user terminals)' })
+  expect(callResult(returned, 'user_terminal_read')).toMatchObject({
+    isError: true,
+    text: expect.stringContaining('No user terminal'),
+  })
+}
+
 it('executes official persistent terminal tools with native approval, exact owners and cancellation', async () => {
   const world = await launchOptionalToolWorld(['terminal-bundle'])
   let browser: TestBrowser | undefined
@@ -314,6 +376,7 @@ it('executes official persistent terminal tools with native approval, exact owne
     const approval = page.locator('[data-approval-key]').filter({ hasText: 'terminal_open' }).first()
     await approval.waitFor({ state: 'visible' })
     expect(world.nativeCalls.filter((call) => call.owner === owner.id)).toEqual([])
+    expect(await approval.textContent()).toContain('The Agent can still read its screen')
     await approval.getByRole('button', { name: 'Reject', exact: true }).click()
     const denied = await rejecting
     expect(denied.filter((record) => record.kind === 'call')).toEqual([])
@@ -386,6 +449,8 @@ it('executes official persistent terminal tools with native approval, exact owne
       calls: [{ name: 'terminal_list' }],
     })
     expect(callResult(listed, 'terminal_list').text).toContain(terminalId)
+    await checkTerminalHandoff(world, page, owner, terminalId)
+    await expectShellState('terminal-after-handback')
 
     const otherPage = await newEnglishPage(browser)
     await otherPage.goto(world.authenticatedUrl)
@@ -471,3 +536,109 @@ it('executes official persistent terminal tools with native approval, exact owne
     await world.close()
   }
 }, 120_000)
+
+it('refreshes the followed Forge checkout after a successful ACP shell branch change only', async () => {
+  // The Host strips indexed Git keys from shell children. Keep this empty, local fixture independent of the invoking Git process.
+  vi.stubEnv('GIT_CONFIG_COUNT', '0')
+  const world = await launchOptionalToolWorld(['forge-bundle']).catch((error: unknown) => {
+    vi.unstubAllEnvs()
+    throw error
+  })
+  let browser: TestBrowser | undefined
+  const stop = new AbortController()
+  try {
+    // Linux remounts only the session workspace under /tmp. Keep .git
+    // inside that directory and the scaffold's DSH home outside it.
+    const workspace = 'workspace'
+    execFileSync('git', ['init', '-q', '-b', 'baseline', workspace], { cwd: world.workspaceCwd })
+    browser = await launchBrowser({ headless: true })
+    const page = await newEnglishPage(browser)
+    await page.goto(world.authenticatedUrl)
+    await connectFreshWorkspace(page, world.workspaceCwd, workspace)
+    const owner = await bootstrap(world, page, 'forge-bootstrap')
+    const cwd = required(owner.session.header.cwd)
+    expect(existsSync(join(cwd, '.git', 'HEAD'))).toBe(true)
+    const panel: {
+      follow(
+        session: Agent['session'],
+        signal: AbortSignal,
+      ): AsyncIterable<{ checkout: { state: string; checkout?: { branch: string | null } } }>
+      revisit(id: Agent['id'], signal: AbortSignal): Promise<void>
+    } = world.ctx.get('forgePanel', false)
+    let checkout: { state: string; branch: string | null | undefined } | undefined
+    const following = (async () => {
+      for await (const state of panel.follow(owner.session, stop.signal))
+        checkout = { state: state.checkout.state, branch: state.checkout.checkout?.branch }
+    })()
+    try {
+      await expect.poll(() => checkout).toEqual({ state: 'ready', branch: 'baseline' })
+      const revisit = vi.spyOn(panel, 'revisit')
+      const name = process.platform === 'win32' ? 'pwsh' : 'bash'
+      await runApproved(world, page, owner, {
+        label: 'forge-checkout',
+        calls: ['git switch missing-branch', 'git switch --orphan acp-feature'].map((command) => ({
+          name,
+          arguments: { command, description: 'Check local branch switching' },
+        })),
+      })
+      const results = world.nativeCalls.filter((call) => call.name === name).map((call) => call.value)
+      expect(results).toMatchObject([
+        { kind: 'foreground', exitCode: expect.any(Number) },
+        { kind: 'foreground', exitCode: 0 },
+      ])
+      expect(results[0]).not.toMatchObject({ exitCode: 0 })
+      await expect.poll(() => checkout).toEqual({ state: 'ready', branch: 'acp-feature' })
+      expect(revisit.mock.calls.map(([id]) => id)).toEqual([owner.id])
+    } finally {
+      stop.abort()
+      await following
+    }
+  } finally {
+    vi.unstubAllEnvs()
+    await browser?.close()
+    await world.close()
+  }
+})
+
+it('leaves PR and MR identity, duplicate discovery and dismissal to DSH', async () => {
+  const world = await launchOptionalToolWorld(['forge-bundle'])
+  try {
+    // An unfollowed Session never opens a status poll. Replace only the
+    // network lookup, retaining the real GitHub/GitLab URL codecs and store.
+    type Repository = { forge: string }
+    const forge: {
+      findByHead(
+        repository: Repository,
+        branch: string,
+        signal: AbortSignal,
+      ): Promise<{ repository: Repository; number: number }[]>
+    } = world.ctx.get('forge')
+    const service: {
+      discoverBranch(session: Agent['session'], remote: string, branch: string): Promise<void>
+      changeRequests(session: Agent['session']): { url: string }[]
+      dismiss(session: Agent['session'], url: string): void
+    } = world.ctx.get('forgeSession')
+    const lookup = vi
+      .spyOn(forge, 'findByHead')
+      .mockImplementation(async (repository, branch) => (branch === 'topic' ? [{ repository, number: 12 }] : []))
+    for (const [remote, url] of [
+      ['https://github.com/example/sample.git', 'https://github.com/example/sample/pull/12'],
+      ['https://gitlab.com/example/sample.git', 'https://gitlab.com/example/sample/-/merge_requests/12'],
+    ] as const) {
+      const { session } = await world.create()
+      const visible = () => service.changeRequests(session).map((entry) => entry.url)
+      await service.discoverBranch(session, 'https://example.invalid/repo.git', 'topic')
+      await service.discoverBranch(session, remote, 'unrelated')
+      expect(visible()).toEqual([])
+      await service.discoverBranch(session, remote, 'topic')
+      await service.discoverBranch(session, remote, 'topic')
+      expect(visible()).toEqual([url])
+      service.dismiss(session, url)
+      await service.discoverBranch(session, remote, 'topic')
+      expect(visible()).toEqual([])
+    }
+    expect(lookup).toHaveBeenCalledTimes(8)
+  } finally {
+    await world.close()
+  }
+})

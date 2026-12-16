@@ -115,6 +115,45 @@ function checkpointSeq(rows: CheckpointRows): number {
 }
 
 describe('ACP execution SessionProjection integration', () => {
+  it.each(['match', 'wrong session', 'wrong provider', 'wrong anchor', 'no receipt'] as const)(
+    'only reports delivery of this continuation from its own ACP receipt (%s)',
+    async (scenario) => {
+      const ctx = await harness()
+      const session = await createLiveSession(ctx, { id: SessionId('resume-owner') })
+      const status = () => ctx.sessionProjections.getProjections(session).values.acpExecution?.autoResume
+      const source = createUserMessage({
+        source: { kind: 'session-auto-resume' } as never,
+        content: [{ type: 'text', text: 'private continuation text' }],
+      })
+      session.append('turn/start', { turn: 2 })
+      session.append('step/start', { turn: 2, step: 0 })
+      session.append('user/message', source, { surfaceOp: 'append' })
+      session.append('request/header', {
+        header: { config: { provider: 'acp-codex', model: 'm' } },
+        reason: 'initial',
+      })
+      expect(status()).toEqual({ provider: 'acp-codex', status: 'pending' })
+      const pending = checkpointRowsOf(ctx, session)
+      expect(JSON.stringify(pending.acpExecution)).not.toContain('private continuation text')
+      if (scenario !== 'no receipt')
+        appendReplay(session, 2, 0, {
+          ...replay(scenario === 'wrong session' ? 'foreign' : session.id),
+          profileId: scenario === 'wrong provider' ? 'other' : 'codex',
+          activityAnchorMessageId: scenario === 'wrong anchor' ? 'stale' : source.id,
+        })
+      closeStep(session, 2, 0)
+      const expected = { provider: 'acp-codex', status: scenario === 'match' ? 'delivered' : 'unconfirmed' }
+      expect(status()).toEqual(expected)
+      expect(restoreCheckpoint(ctx, pending, decodedLog(session)).snapshot.values.acpExecution?.autoResume).toEqual(
+        expected,
+      )
+      const fork = await forkLiveSession(ctx, session, SessionId('resume-fork'))
+      expect(ctx.sessionProjections.getProjections(fork).values.acpExecution?.autoResume).toBeUndefined()
+      appendUserStep(session, 3, 0, 'private continuation text')
+      expect(status()).toBeUndefined()
+    },
+  )
+
   it('recovers the legacy SSH warning from an older checkpoint without exposing host details', async () => {
     const ctx = await harness()
     const session = await createLiveSession(ctx, { id: SessionId('legacy-host') })
@@ -609,7 +648,7 @@ describe('ACP execution SessionProjection integration', () => {
     const watermark = checkpointSeq(checkpoint)
     const empty = restoreCheckpoint(ctx, checkpoint, decodedLog(session, []))
     expect(empty.checkpoint.acpExecution?.seq).toBe(-1)
-    expect(empty.checkpoint.acpExecution?.val).toEqual(initialSessionFacts())
+    expect(empty.checkpoint.acpExecution?.val).toEqual(initialSessionFacts(0, session.id))
 
     const truncated = session.snapshotEvents(SessionLogOffset(0), SessionLogOffset(watermark - 1))
     const restored = restoreCheckpoint(ctx, checkpoint, decodedLog(session, truncated))
@@ -648,7 +687,14 @@ describe('ACP execution SessionProjection integration', () => {
     view.publishPlan!([], b)
     expect(dock()).toMatchObject({ todos: [], acpPlanDock: null })
     view.publishPlan!(entries('Legacy'))
-    expect(dock()).toMatchObject({ todos: entries('Legacy'), acpPlanDock: null })
+    expect(dock()).toMatchObject({ todos: entries('Legacy'), acpPlanDock: { legacy: true } })
+    view.publishPlan!(entries('Different'), b)
+    expect(dock().todos).toEqual(entries('Legacy'))
+    view.publishPlan!(entries('Update'))
+    expect(dock().todos).toEqual(entries('Update'))
+    session.append('todo/write', { todos: entries('Update') })
+    view.publishPlan!([])
+    expect(dock()).toMatchObject({ todos: entries('Update'), acpPlanDock: null })
   })
 
   it('uses only the compact replay marker shape in checkpoint state', async () => {

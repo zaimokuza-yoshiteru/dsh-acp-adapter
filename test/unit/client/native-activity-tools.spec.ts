@@ -315,6 +315,31 @@ describe('ACP presentation normalization into native tool blocks', () => {
     expect(block.args.isSealed).toBe(true)
   })
 
+  it('keeps connector names separate from similarly named local tools and matching bridge nonces', () => {
+    const input = { command: 'echo ok', path: '/repo/test' }
+    for (const server of ['alpha', 'beta']) {
+      const name = `MCP · ${server} · bash`
+      for (const detail of [
+        { toolName: `mcp__${server}__bash`, rawInput: input },
+        { rawInput: { server, tool: 'bash', arguments: input } },
+        { toolName: `mcp__dshteam_0867544f17003968__mcp__${server}__bash`, rawInput: input },
+        { rawInput: { server: 'dsh', tool: `mcp__${server}__bash`, arguments: input } },
+      ])
+        expect(normalize(detail)).toMatchObject({ name, call: { name, argsRaw: JSON.stringify(input) } })
+    }
+    expect(normalize({ toolName: 'mcp__other__read', toolKind: 'read', rawInput: { path: '/repo/file' } }).name).toBe(
+      'MCP · other · read',
+    )
+    expect(
+      normalize({ rawInput: { server: 'https://example.test/?token=secret', tool: 'read', arguments: {} } }).name,
+    ).toBe('MCP · read')
+    expect(normalize({ toolName: 'deadbeef_read' }).name).toBe('deadbeef_read')
+    expect(
+      normalize({ rawInput: { server: 'dshteam_0867544f17003968', tool: 'eeeeeeeeeeeeeeee_read', arguments: {} } })
+        .name,
+    ).toBe('eeeeeeeeeeeeeeee_read')
+  })
+
   it('unwraps MCP arguments without mistaking execute-kind tools for shell commands', () => {
     const block = normalize({
       toolKind: 'execute',

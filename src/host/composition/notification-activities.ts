@@ -237,7 +237,11 @@ function toolActivityRawDetail(
     const raw = activityRawDetail(detail)
     if (raw.length <= ACP_ACTIVITY_RAW_MAX || !detail.hostProgramCalls) return raw
     // Clipping the serialized JSON would also discard every settled subcall.
-    const compact = { toolName: 'run_code', hostProgramCalls: detail.hostProgramCalls, detailsOmitted: true }
+    const compact = {
+      toolName: detail.toolName === 'cua_run_code' ? 'cua_run_code' : 'run_code',
+      hostProgramCalls: detail.hostProgramCalls,
+      detailsOmitted: true,
+    }
     const withInput = activityRawDetail({ ...compact, rawInput: detail.rawInput })
     return withInput.length <= ACP_ACTIVITY_RAW_MAX ? withInput : activityRawDetail(compact)
   }

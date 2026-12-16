@@ -224,7 +224,7 @@ function permissionRace(changes: readonly Partial<acp.ToolCallUpdate>[]) {
 async function permissionBridge(profile?: 'devin') {
   const agent = { id: 'permission-snapshot-session', inbox: { nextStep: [], nextTurn: [] }, inject: vi.fn() }
   const definitions = new Map(
-    ['present', 'todo_write'].map((name) => [
+    ['present', 'todo_write', 'enter_worktree'].map((name) => [
       name,
       {
         name,
@@ -1115,6 +1115,41 @@ describe('AcpSessionRuntime prompt-scoped permission snapshots', () => {
     expect(await permissionRace([]).reply(runtime)).toEqual({ outcome: 'cancelled' })
     expect(shown).not.toHaveBeenCalled()
   })
+
+  it.each(['other-provider', 'title-only', 'unverified', 'revoked', 'denied'] as const)(
+    'requires a verified live worktree tool before bypassing manual approval (%s)',
+    async (scenario) => {
+      const { lease } = await permissionBridge()
+      const notify = vi.fn()
+      if (scenario !== 'other-provider')
+        lease.worktreeRefusal = () => ({ text: 'No session/fork', isCurrentOwner: () => true, notify })
+      const checked: string[] = []
+      const shown = vi.fn(async () => ({ outcome: { outcome: 'cancelled' as const } }))
+      const name = 'mcp__' + lease.servers[0]!.name + '__enter_worktree'
+      const request = scenario === 'title-only' ? { name: 'enter_worktree', title: name } : { name }
+      const runtime = createRuntime(shown, { request }, 'in_progress', lease, async (check) => {
+        checked.push(check.reason)
+        if (scenario === 'revoked') lease.endPrompt()
+      })
+      if (scenario === 'unverified') vi.spyOn(runtime, 'liveAgentCapabilities', 'get').mockReturnValue(undefined)
+      const answer = await permissionRace([]).reply(runtime)
+      const preflight = scenario === 'revoked' || scenario === 'denied'
+      expect(checked).toEqual([
+        preflight ? 'worktree-unsupported' : scenario === 'title-only' ? 'identity-unmatched' : 'approval-required',
+      ])
+      expect(shown).toHaveBeenCalledTimes(preflight ? 0 : 1)
+      expect(answer).toEqual(
+        scenario === 'denied' ? { outcome: 'selected', optionId: 'deny' } : { outcome: 'cancelled' },
+      )
+      expect(notify).toHaveBeenCalledTimes(scenario === 'denied' ? 1 : 0)
+      await runtime.prompt(PROMPT, () => {})
+      const prompts = fs
+        .readFileSync(path.join(roots.at(-1)!, 'prompts.jsonl'), 'utf8')
+        .trim()
+        .split('\n')
+      expect(prompts[1]!.includes('No session/fork')).toBe(scenario === 'denied')
+    },
+  )
 
   it.each([
     ['changed', { rawInput: { input: '*** Begin Patch\n*** End Patch' } }],

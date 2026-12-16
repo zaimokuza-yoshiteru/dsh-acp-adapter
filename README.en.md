@@ -11,13 +11,13 @@ Check your DSH version in **About**. Paste the matching package name into **Plug
 | DSH version                                                                                      | Published plugin                             | Release notes                                                                                 |
 | ------------------------------------------------------------------------------------------------ | -------------------------------------------- | --------------------------------------------------------------------------------------------- |
 | [0.3.0-alpha.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-alpha.1) | `@zaimokuza/dsh-acp-adapter@0.3.0-alpha.1.1` | [Alpha](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.3.0-alpha.1.1) |
-| [0.3.0-rc.2](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.2)       | `@zaimokuza/dsh-acp-adapter@0.3.0-rc.2.2`    | [RC](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.3.0-rc.2.2)       |
+| [0.3.0-rc.3](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.3)       | `@zaimokuza/dsh-acp-adapter@0.3.0-rc.3.1`    | [RC](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.3.0-rc.3.1)       |
 
-**Upgrading an installed RC?** Expand **Versions** in plugin details, select **Show prereleases**, then choose **Update** beside the release you want. The summary only recommends stable releases. If you are still on DSH RC.1, keep the [matching RC.1 release](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.3.0-rc.1.5).
+**Upgrading an installed RC?** Expand **Versions** in plugin details, select **Show prereleases**, then choose **Update** beside the release you want. The summary only recommends stable releases. For earlier hosts, keep [0.3.0-rc.2.2](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.3.0-rc.2.2) on DSH RC.2 or [0.3.0-rc.1.5](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.3.0-rc.1.5) on RC.1.
 
 Quit DSH and back up your profile and data directory before upgrading. The new host skips incompatible plugins. Install the matching version, restart DSH and reopen your session.
 
-**Sessions with only a legacy SSH environment run locally.** To run supported DSH tools over SSH, [enable the Host option](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.2/packages/experimental/client-ui-exec-host/README.md#use-this-package), then start a new session and select a host and directory. The Agent process, login and built-in tools keep their configured location. [Host migration guide](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.2/docs/upgrade-guide/v0.2.3-alpha.4/exec-host-rename/guide.md)
+**Sessions with only a legacy SSH environment run locally.** To run supported DSH tools over SSH, [enable the Host option](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/experimental/client-ui-exec-host/README.md#use-this-package), then start a new session and select a host and directory. The Agent process, login and built-in tools keep their configured location. [Host migration guide](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/docs/upgrade-guide/v0.2.3-alpha.4/exec-host-rename/guide.md)
 
 <details>
 <summary>CLI installation and desktop downloads</summary>
@@ -27,16 +27,16 @@ These commands use the RC. For Alpha, use both versions from the Alpha row. To i
 On **Desktop**, install the CLI from **Manage dsh command…** in the app menu. Quit the app completely, run this command and reopen the app.
 
 ```sh
-dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.3.0-rc.2.2 --save-exact
+dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.3.0-rc.3.1 --save-exact
 ```
 
 For **Web**, install pnpm and Node.js 24.22.3–24.x or ≥26.13.1.
 
 ```sh
-npx @deepseek-ai/dsh@0.3.0-rc.2 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.3.0-rc.2.2 --save-exact
+npx @deepseek-ai/dsh@0.3.0-rc.3 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.3.0-rc.3.1 --save-exact
 ```
 
-DSH 0.3.0-rc.2 desktop downloads · [macOS (Apple silicon)](https://download.deepseek.com/dsh-desk/bin/mac-arm64/stable/deepseek-harness-0.3.0-rc.2-mac-arm64.dmg) · [Windows x64](https://download.deepseek.com/dsh-desk/bin/win-x64/stable/deepseek-harness-0.3.0-rc.2-win-x64.exe)
+DSH 0.3.0-rc.3 desktop downloads · [macOS (Apple silicon)](https://download.deepseek.com/dsh-desk/bin/mac-arm64/stable/deepseek-harness-0.3.0-rc.3-mac-arm64.dmg) · [Windows x64](https://download.deepseek.com/dsh-desk/bin/win-x64/stable/deepseek-harness-0.3.0-rc.3-win-x64.exe)
 
 </details>
 
@@ -87,11 +87,11 @@ Use **Standard** for everyday tasks and **Creator** to build plugins through con
 
 ## Working in a session
 
-These controls apply to DSH 0.3.0-rc.2. Check the Agent and workspace before sending. The Agent and its model provider may receive your messages, attachments and referenced chats.
+These controls apply to DSH 0.3.0-rc.3. Check the Agent and workspace before sending. The Agent and its model provider may receive your messages, attachments and referenced chats.
 
 - **Switch models** within the same CodeBuddy or OpenCode profile in a main session when the adapter can verify the Agent’s identity, available models and session recovery support. When changing Agents or returning to a native model, the default choice is **Start blank**. To continue the task, choose **Hand off session** and check the summary and history access before sending. [Session tools and permissions](docs/permission-policy.en.md#session-tools)
 - **Import chats** on Web or Desktop using **Settings → General → Data management → Import DeepSeek chats**. Choose a native model to continue with the imported history. If ACP is the default, select **Create an independent session** after import. When switching to ACP manually, choose **Start blank**. Both keep the original chat and draft intact.
-- Open the menu showing the current mode or **Session** in the composer. Select **Agent commands** to view commands advertised by the connection. DSH may handle a command with the same name in the composer. With AI approval enabled and audit access, select the badge after connecting to view recent approvals.
+- Open the menu showing the current mode or **Session** in the composer. Select **Agent commands** to view commands advertised by the connection. Search by name, description or argument. DSH may handle a command with the same name in the composer. With AI approval enabled and audit access, select the badge after connecting to view recent approvals.
 - **Enter** queues a message during a turn by default. If you set **Send behavior while busy** to **Steer**, use **Cmd/Ctrl+Enter** to queue. Steering can interrupt the current request if the Agent cannot accept input mid-turn. Select **Stop generating** when the draft is empty.
 - Expand each Codex plan separately and respond when the Agent asks to implement it.
 
@@ -101,34 +101,36 @@ These controls apply to DSH 0.3.0-rc.2. Check the Agent and workspace before sen
 - Set the global default model under **Plugins → Subagent**. If you allow Agents to choose models, they can use an authorized model for each delegation.
 - Use **Select model → Subagents → When human input is needed** in the lead session. By default, only the lead can ask. Background ACP members decline or cancel steps that need a person and report the reason. The same menu offers **Interrupt all running members** when you can interrupt a running member. [Team approvals and restoring defaults](docs/permission-policy.en.md#team-scoped-rules-and-background-runs)
 
-On macOS or Windows, turn on **Computer Use** under **Plugins → Built-in plugin configuration**. Access still requires your permission and support from the current mode and Agent. For a standalone MCP server, run `dsh --profile cua-mcp`.
+On macOS and Windows, DSH RC.3 enables **Computer Use** by default and respects an explicit opt-out. Change it under **Plugins → Built-in plugin configuration**. Acknowledging the introduction still leaves the application access decision to you. For a standalone MCP server, run `dsh --profile cua-mcp`.
+
+The built-in Chat preset only offers available DSH web search and fetch tools. This does not constrain the Agent’s own tools or its process working directory.
 
 ## DSH experimental features with ACP
 
 <details>
 <summary>Requirements and limits for 19 official experimental features</summary>
 
-This table follows the [DSH 0.3.0-rc.2 plugin list](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.2/packages/util/official-bundles/src/plugin-manager.ts). Most features are under **Plugins** or **Plugins → More**. Tool access requires a mode that exposes the tool and an Agent that can call it over MCP. See the [test guide](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/test/e2e/README.md) for individual scenarios.
+This table follows the [DSH 0.3.0-rc.3 plugin list](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/util/official-bundles/src/plugin-manager.ts). Most features are under **Plugins** or **Plugins → More**. Tool access requires a mode that exposes the tool and an Agent that can call it over MCP. See the [test guide](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/test/e2e/README.md) for individual scenarios.
 
-| Feature                                                     | In an ACP session                                                | Requirements and limits                                                                                                                     |
-| ----------------------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| Voice input and read aloud                                  | Dictate drafts and listen to completed replies                   | Local transcription is available. DeepSeek charges for cloud recognition and read aloud, which upload audio and text respectively.          |
-| Machine translation of reasoning                            | Translate expanded reasoning                                     | The translation service receives the reasoning text you expand.                                                                             |
-| Developer tools                                             | Session diagnostics and usage statistics                         | Missing usage may appear as zero. Host `fetch` logs are unredacted by default. Check for sensitive data before sharing.                     |
-| Office read-only preview                                    | Preview files on Desktop                                         | Requires native rendering support. Adds no Agent tools.                                                                                     |
-| Connectors                                                  | Manage accounts and MCP servers                                  | Disabling the tab only hides the controls. Turn off each connector or server to stop its tools.                                             |
-| Custom plugin indexes and DSH badge skill                   | Install plugins under **Discover** or load `dsh-badge` on demand | Creator can use `plugin_market`. The badge requires a mode that can load DSH skills.                                                        |
-| Session search                                              | Search workspace history                                         | Only readable sessions are included. Enter `@deepseek-ai/dsh-experimental-session-search` in **Add plugin**.                                |
-| Persistent terminals                                        | Run and interrupt commands                                       | The lead Agent can also read terminals you open in this chat by default. Set `readUserTerminals: false` to disable this.                    |
-| Timeline                                                    | The Agent updates the task tree through Timeline tools           | Replaces DSH Todo by default. ACP models **cannot generate scheduled reports**.                                                             |
-| Auto authorization review and conversation-following titles | **Unavailable with the current ACP model**                       | Failed Auto review blocks the tool call. Configure a native provider and model separately for automatic titles.                             |
-| Session auto-resume                                         | Send a new continuation after restart                            | May consume additional tokens. Check delivery status for earlier operations.                                                                |
-| Ralph loops                                                 | Start a fresh ACP child each round with a handoff                | Enter `@deepseek-ai/dsh-experimental-ralph-bundle` in **Add plugin**.                                                                       |
-| Change requests & worktrees, standalone Git worktrees       | View associated PRs or MRs and start sessions in worktrees       | Enable **Change requests & worktrees** on Web or Desktop. Switching worktrees in a bound session requires Agent support for `session/fork`. |
-| Host                                                        | Route SSH-capable DSH tools to a selected host                   | Enable in the profile and start a new session. The Agent process and built-in tools stay where configured.                                  |
-| LiveShare                                                   | Configure a sharing service and access scope                     | Visitor approvals and forks in ACP sessions remain unverified. Check the Agent’s built-in tool permissions separately.                      |
+| Feature                                                     | In an ACP session                                                | Requirements and limits                                                                                                                         |
+| ----------------------------------------------------------- | ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Voice input and read aloud                                  | Dictate drafts and listen to completed replies                   | Local transcription is available. DeepSeek charges for cloud recognition and read aloud, which upload audio and text respectively.              |
+| Machine translation of reasoning                            | Translate expanded reasoning                                     | The translation service receives the reasoning text you expand.                                                                                 |
+| Developer tools                                             | Session diagnostics and usage statistics                         | A zero total can mean unknown ACP usage. Context occupancy cannot measure usage. Review unredacted Host `fetch` logs before sharing.            |
+| Office read-only preview                                    | Preview files on Desktop                                         | Requires native rendering support. Adds no Agent tools.                                                                                         |
+| Connectors                                                  | Manage accounts and MCP servers                                  | Activity labels retain MCP server names to distinguish identical tool names. Disable each connector or server to stop its tools.                |
+| Custom plugin indexes and DSH badge skill                   | Install plugins under **Discover** or load `dsh-badge` on demand | Creator can use `plugin_market`. The badge requires a mode that can load DSH skills.                                                            |
+| Session search                                              | Search workspace history                                         | Shared chats can only query events in one session readable by everyone. Enter `@deepseek-ai/dsh-experimental-session-search` in **Add plugin**. |
+| Persistent terminals                                        | Run and interrupt commands                                       | Taking control blocks Agent input and signals until handback. Set `readUserTerminals: false` to stop reads of terminals you opened.             |
+| Timeline                                                    | The Agent updates the task tree through Timeline tools           | An active tree hides the ACP checklist by default. Reports omit Agent tools. ACP models cannot generate scheduled reports.                      |
+| Auto authorization review and conversation-following titles | **Unavailable with the current ACP model**                       | Failed DSH reviews block execution. Switch to manual approval. A separate native title model receives user prompts and may charge for them.     |
+| Session auto-resume                                         | Send a new continuation after restart                            | Queueing and delivery are distinct. Check uncertain outcomes before continuing. Manual input takes priority. Further calls may incur charges.   |
+| Ralph loops                                                 | Start a fresh ACP child each round with a handoff                | Enter `@deepseek-ai/dsh-experimental-ralph-bundle` in **Add plugin**.                                                                           |
+| Change requests & worktrees, standalone Git worktrees       | View associated PRs or MRs and start sessions in worktrees       | Open panels recheck local DSH shell branch switches and pushes. Switching worktrees in a bound session requires `session/fork`.                 |
+| Host                                                        | Route SSH-capable DSH tools to a selected host                   | Enable in the profile and start a new session. The Agent process and built-in tools stay where configured.                                      |
+| LiveShare                                                   | Configure a sharing service and access scope                     | Visitors cannot drive ACP directly, including in forks. DSH visitor policies cannot limit Agent tools. Ask the owner to submit locally.         |
 
-Setup guides · [Host](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.2/packages/experimental/client-ui-exec-host/README.md#use-this-package) · [Computer use MCP server](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.2/packages/computer-use/cua-mcp/README.md#use-this-package) · [LiveShare](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.2/packages/experimental/liveshare/README.md#default-visibility-and-enabling)
+Setup guides · [Host](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/experimental/client-ui-exec-host/README.md#use-this-package) · [Computer use MCP server](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/computer-use/cua-mcp/README.md#use-this-package) · [LiveShare](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/experimental/liveshare/README.md#default-visibility-and-enabling)
 
 **Other optional extensions**
 

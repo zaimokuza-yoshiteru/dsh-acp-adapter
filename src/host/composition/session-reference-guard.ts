@@ -1,10 +1,13 @@
-import type { Context } from '@deepseek-ai/cordis'
+import type { Context, Events } from '@deepseek-ai/cordis'
+import { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-api-remote-access'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
 import { LlmError, type UserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { Principal } from '@deepseek-ai/dsh-typert-protocol'
+import { isShareViewerMessage } from '../../contract/message-source.ts'
 import { hostLocale } from './host-locale.ts'
+import { sessionAudience } from './session-audience.ts'
 
 function denied(ctx: Context | undefined) {
   return LlmError.fromFailure({
@@ -15,8 +18,19 @@ function denied(ctx: Context | undefined) {
   })
 }
 
-interface ShareDirectory {
-  list(): Promise<{ shares: readonly { sessionIds: readonly string[] }[] }>
+/** RC.2 confines viewer turns (including forks) through DSH tool guards.
+ * Those guards cannot constrain a subprocess Agent's own private tools. */
+function viewerDenied(ctx: Context | undefined) {
+  return LlmError.fromFailure({
+    code: 'ACP_LIVESHARE_VIEWER_UNSUPPORTED',
+    message: hostLocale(ctx)?.toLowerCase().startsWith('zh')
+      ? 'LiveShare 无法限制外部 Agent 自带的工具，访客输入未发送。请让所有者在本地发起，或使用受 DSH 权限控制的模型。'
+      : 'LiveShare cannot limit an external Agent’s own tools. Viewer input was not sent. Ask the owner to send it locally or use a model with DSH-controlled tools.',
+  })
+}
+
+function assertAcpSenders(ctx: Context | undefined, messages: readonly UserMessage[]) {
+  if (messages.some(isShareViewerMessage)) throw viewerDenied(ctx)
 }
 
 function snapshotSources(ctx: Context | undefined, messages: readonly UserMessage[]): Set<string> {
@@ -39,10 +53,10 @@ function referenceAccess(ctx: Context, destination: string, messages: readonly U
   for (const { source } of messages) {
     if ('principal' in source && source.principal && source.principal.kind !== 'owner') principals.add(source.principal)
   }
-  const needsDirectory = [...principals].some(({ kind }) => String(kind) === 'share-viewer')
+  const audience = sessionAudience(ctx, destination, sources)
   const actorsAllowed = () => {
+    if (!audience.current()) return false
     try {
-      if (needsDirectory && !ctx.get('liveshareShares')) return false
       if (!principals.size) return true
       const policy = ctx.get('remoteAccess')
       if (!policy) return false
@@ -63,26 +77,11 @@ function referenceAccess(ctx: Context, destination: string, messages: readonly U
       return false
     }
   }
-  // Every share of the destination will publish this snapshot in the log,
-  // even when the owner is the only person sending this message.
   const checkAudience = async (signal: AbortSignal | undefined) => {
-    try {
-      signal?.throwIfAborted()
-      const directory: ShareDirectory | undefined = ctx.get('liveshareShares')
-      if (directory) {
-        const { shares } = await directory.list()
-        for (const share of shares) {
-          if (!share.sessionIds.includes(destination)) continue
-          for (const id of sources) if (!share.sessionIds.includes(id)) throw denied(ctx)
-        }
-      }
-    } catch {
-      signal?.throwIfAborted()
-      // Never include a source id, title, or underlying service error.
-      throw denied(ctx)
-    }
     signal?.throwIfAborted()
-    if (!actorsAllowed()) throw denied(ctx)
+    const allowed = await audience.canRead()
+    signal?.throwIfAborted()
+    if (!allowed || !actorsAllowed()) throw denied(ctx)
   }
   return { actorsAllowed, checkAudience }
 }
@@ -90,11 +89,8 @@ function referenceAccess(ctx: Context, destination: string, messages: readonly U
 /** Capture exactly the references admitted to a prompt or steering request,
  * including retries that did not run another pre-step. Retain only the ids
  * and principals so the synchronous RPC boundary can recheck live grants. */
-export function admitSessionReferences(
-  ctx: Context | undefined,
-  destination: string,
-  messages: readonly UserMessage[],
-) {
+export function admitAcpInput(ctx: Context | undefined, destination: string, messages: readonly UserMessage[]) {
+  assertAcpSenders(ctx, messages)
   if (!messages.some(({ source }) => source.kind === 'session-reference')) return
   if (!ctx) throw denied(ctx)
   const access = referenceAccess(ctx, destination, messages, snapshotSources(ctx, messages))
@@ -119,14 +115,63 @@ async function claimedSources(ctx: Context, messages: readonly UserMessage[]) {
 /** Check mentions before the native resolver can read or spill another
  * session. Check the resulting snapshots again before the loop appends them. */
 export function installSessionReferenceGuard(ctx: Context, ownsProvider: (provider: string) => boolean): void {
-  // The resolver also prepends its listener. Install after it, including
-  // when it mounts late, so next() returns the resolved immutable snapshot.
-  ctx.inject(['sessionReferenceResolver'], (scope) => {
-    scope.on(
-      'agent/pre-step',
-      async ({ agent, modelSelection, messages, signal }, next) => {
-        if (!ownsProvider(modelSelection.provider)) return next()
+  // A rejected turn stops the Host driver. Before DSH claims one queued
+  // prompt, discard only a viewer prefix that would strand a direct prompt.
+  // Leave mixed next-step claims to the resolver guard below.
+  const reportDiscard = (agent: Agent) => {
+    const error = viewerDenied(ctx)
+    ctx.emit('api-session/error', agent.id, `${error.message} (${error.code})`)
+  }
+  const unblockOwner = (agent: Agent) => {
+    const { nextStep, nextTurn } = agent.inbox
+    if (nextStep.length || nextTurn.length < 2 || !isShareViewerMessage(nextTurn[0]!)) return
+    const first = nextTurn.findIndex((message) => !isShareViewerMessage(message))
+    if (first < 1) return
+    const owner = nextTurn[first]!
+    if (owner.source.kind !== 'user' && String(owner.source.kind) !== 'im') return
+    const provider = agent.model.current()?.provider
+    if (!provider || !ownsProvider(provider)) return
+    agent.inbox.splice('next-turn', 0, first, [])
+    reportDiscard(agent)
+  }
+  ctx.on('agent/status', ({ agent, status }) => {
+    if (status === 'running') unblockOwner(agent)
+  })
+  ctx.on('agent/turn-stopping', ({ agent, signal }) => {
+    if (!signal.aborted) unblockOwner(agent)
+  })
+  // The steering observer checks the queue in a microtask. A viewer must
+  // never interrupt an in-flight request before the next pre-step runs.
+  ctx.on('agent/inbox/inserted', ({ agent, message }) => {
+    if (agent.status !== 'running' || !isShareViewerMessage(message)) return
+    const provider = agent.model.current()?.provider
+    if (!provider || !ownsProvider(provider)) return
+    const pending = agent.inbox.nextStep.find((item) => item.id === message.id)
+    if (pending && isShareViewerMessage(pending) && agent.inbox.remove(pending.id)) reportDiscard(agent)
+  })
+
+  const gate =
+    (resolveMentions: boolean): Events['agent/pre-step'] =>
+    async ({ agent, modelSelection, messages, signal, turn, step }, next) => {
+      if (!ownsProvider(modelSelection.provider)) return next()
+      try {
+        if (messages.some(isShareViewerMessage)) {
+          // RC.2 claims all steering plus one queued prompt. Rejecting the
+          // whole claim would consume the owner's input too. The terminal
+          // callback reads this same mutable array: keep the original direct
+          // inputs in order, then let the resolver prepare their own recalls.
+          // Already-prepared snapshots have no attributable sender.
+          const direct = messages.filter(
+            (message) =>
+              !isShareViewerMessage(message) &&
+              (message.source.kind === 'user' || String(message.source.kind) === 'im'),
+          )
+          if (!direct.length) throw viewerDenied(ctx)
+          messages.splice(0, messages.length, ...direct)
+          agentEvents(ctx, agent).emit('agent/error', { turn, step, error: viewerDenied(ctx) })
+        }
         if (
+          resolveMentions &&
           messages.some(
             ({ source, content }) =>
               source.kind === 'session-reference' ||
@@ -138,13 +183,31 @@ export function installSessionReferenceGuard(ctx: Context, ownsProvider: (provid
           if (sources.size) await referenceAccess(ctx, agent.id, messages, sources).checkAudience(signal)
         }
         const decision = await next()
-        if (decision.kind === 'enter' && decision.messages.some(({ source }) => source.kind === 'session-reference')) {
+        if (decision.kind !== 'enter') return decision
+        assertAcpSenders(ctx, decision.messages)
+        if (resolveMentions && decision.messages.some(({ source }) => source.kind === 'session-reference')) {
           const sources = snapshotSources(ctx, decision.messages)
           await referenceAccess(ctx, agent.id, [...messages, ...decision.messages], sources).checkAudience(signal)
         }
         return decision
-      },
-      { prepend: true },
-    )
+      } catch (error) {
+        if (
+          !(error instanceof LlmError) ||
+          (error.code !== 'ACP_SESSION_REFERENCE_DENIED' && error.code !== 'ACP_LIVESHARE_VIEWER_UNSUPPORTED')
+        )
+          throw error
+        // Throwing before step/start returns the claim to the queue in RC.2,
+        // blocking the owner's next prompt behind the refused input.
+        agentEvents(ctx, agent).emit('agent/error', { turn, step, error })
+        return { kind: 'reject' }
+      }
+    }
+
+  // Always guard direct senders, including without the optional resolver.
+  // The resolver also prepends its listener. Mount the snapshot checks after
+  // it, including on late installation, so next() returns resolved messages.
+  ctx.on('agent/pre-step', gate(false), { prepend: true })
+  ctx.inject(['sessionReferenceResolver'], (scope) => {
+    scope.on('agent/pre-step', gate(true), { prepend: true })
   })
 }

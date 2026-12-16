@@ -50,6 +50,7 @@ export const publicAuditStatusLabels = {
   'identity-unmatched': 'auditIdentityUnmatched',
   'invalid-tool-name': 'auditInvalidToolName',
   'invalid-patch': 'auditInvalidPatch',
+  'worktree-unsupported': 'auditWorktreeUnsupported',
   'not-coordination': 'auditNotCoordination',
   'allow-once-unavailable': 'auditAllowOnceMissing',
   ok: 'auditStatusOk',

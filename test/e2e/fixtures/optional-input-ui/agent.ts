@@ -66,6 +66,9 @@ async function prompt(frame: Frame, id: Id) {
       chunk(sessionId, ' completed.', true)
       chunk(sessionId, 'COT_DONE')
     }
+  } else if (text.includes('OPTIONAL_UI_READING')) {
+    chunk(sessionId, 'A private reasoning fragment.', true)
+    chunk(sessionId, 'The garden opens at noon.')
   } else if (text.includes('OPTIONAL_UI_PAGE_CARD')) {
     const card = {
       action: 'create_personalized_page',

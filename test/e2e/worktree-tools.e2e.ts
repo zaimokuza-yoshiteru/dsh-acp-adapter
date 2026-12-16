@@ -11,6 +11,7 @@ import { launchBrowser, newEnglishPage, type TestBrowser } from './browser.ts'
 import { OPTIONAL_TOOL_PLAN } from '../mock-agent/optional-tools-turn.ts'
 import type { WorktreePlan } from './fixtures/worktree/agent.ts'
 import { callResult, launchOptionalToolWorld } from './optional-tool-world.ts'
+import { acpPermissionAudit } from './acp-permission-audit.ts'
 import { required } from './required.ts'
 import { root } from './scaffold.ts'
 
@@ -181,7 +182,7 @@ it('forks ACP private history across processes and resumes the native cwd notice
   }
 }, 90_000)
 
-it('rejects native worktree and cd before side effects when the ACP Agent cannot fork its conversation', async () => {
+it('rejects unsupported worktrees before approval and still guards direct MCP and cd calls', async () => {
   const world = await launch(false)
   let browser: TestBrowser | undefined
   try {
@@ -191,26 +192,41 @@ it('rejects native worktree and cd before side effects when the ACP Agent cannot
     mkdirSync(alternate)
     browser = await launchBrowser({ headless: true })
     const { page, owner } = await seedConversation(world, browser, { label: 'unsupported-worktree-seed', calls: [] })
-    const [result] = await Promise.all([
-      world.run(owner, {
-        label: 'unsupported-worktree-guard',
-        calls: [
-          { name: 'enter_worktree', arguments: { name: 'must-not-create', from: 'HEAD' } },
-          { name: 'exit_worktree', arguments: {} },
-        ],
-      }),
-      (async () => {
-        await allowOnce(page, 'enter_worktree')
-        await allowOnce(page, 'exit_worktree')
-      })(),
-    ])
+    const calls = [
+      { name: 'enter_worktree', arguments: { name: 'must-not-create', from: 'HEAD' } },
+      { name: 'exit_worktree', arguments: {} },
+    ]
+    const result = await world.run(owner, { label: 'unsupported-worktree-guard', calls, scopeOptions: true })
     expect(required(result.find((record) => record.kind === 'directory')).names).toEqual(
       expect.arrayContaining(['enter_worktree', 'exit_worktree']),
     )
+    expect(result.filter((record) => record.kind === 'permission')).toMatchObject(
+      calls.map(({ name }) => ({ name, result: { outcome: { outcome: 'selected', optionId: 'deny' } } })),
+    )
+    expect(result.filter((record) => record.kind === 'call')).toEqual([])
+    expect(acpPermissionAudit(world, 'asked')).toEqual([])
+    expect(acpPermissionAudit(world, 'bridge')).toMatchObject(
+      calls.map(({ name }) => ({ sessionId: owner.id, data: { toolName: name, reason: 'worktree-unsupported' } })),
+    )
+    const notice = page.getByRole('alert').filter({ hasText: 'Start a new chat in the target checkout.' })
+    await notice.waitFor({ state: 'visible' })
+    const label = process.env.DSH_E2E_EVIDENCE_LABEL
+    if (label) {
+      await expect.poll(() => notice.evaluate((element) => getComputedStyle(element).opacity)).toBe('1')
+      const folder = join(root, '.local/worktree-tools', label)
+      mkdirSync(folder, { recursive: true })
+      await page.screenshot({ path: join(folder, 'worktree-unsupported.png'), fullPage: true })
+    }
+    const direct = await world.run(owner, {
+      label: 'direct-worktree-guard',
+      calls: calls.map((call) => ({ ...call, directMcp: true })),
+    })
+    const nextPrompt = required(lifecycle(originalCwd).findLast((event) => event.kind === 'prompt')).text
     for (const name of ['enter_worktree', 'exit_worktree']) {
-      expect(callResult(result, name).isError).toBe(true)
-      expect(callResult(result, name).text).toContain('ACP_WORKING_DIRECTORY_UNSUPPORTED')
-      expect(callResult(result, name).text).toContain('session/fork')
+      expect(nextPrompt).toContain(`DSH blocked ${name} before approval`)
+      expect(callResult(direct, name).isError).toBe(true)
+      expect(callResult(direct, name).text).toContain('ACP_WORKING_DIRECTORY_UNSUPPORTED')
+      expect(callResult(direct, name).text).toContain('session/fork')
     }
     expect(await world.ctx.workingDirectory.ensure(owner)).toBe(originalCwd)
     expect(git(originalCwd, 'branch', '--list', 'must-not-create')).toBe('')
