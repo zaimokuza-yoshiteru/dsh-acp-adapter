@@ -1962,6 +1962,11 @@ describe('session-owned native Teams MCP bridge', () => {
         expect(executions).toBe(2)
         const claim = (id: string, output: unknown) =>
           Reflect.get(lease.presentTool!({ toolCallId: id, status: 'completed', rawOutput: output }), hostProgramCalls)
+        // An unqualified or foreign identity must survive a status-only frame.
+        for (const name of ['cua_run_code', 'mcp__foreign__run_code', 'bash']) {
+          lease.presentTool!({ toolCallId: name, name })
+          expect(claim(name, reply)).toBeUndefined()
+        }
         expect(claim('call-1', reply)).toEqual({
           rootCallId: settled[0]!.data.rootCallId,
           calls: settled.toReversed().map(({ data, seq, time }) => ({
@@ -1973,6 +1978,9 @@ describe('session-owned native Teams MCP bridge', () => {
             isError: false,
           })),
         })
+        const renamed = lease.presentTool!({ toolCallId: 'call-1', name: 'cua_run_code' })
+        expect(Reflect.get(renamed, hostProgramCalls)).toBeNull()
+        expect(claim('call-1', reply)).toBeUndefined()
         expect(claim('call-2', reply)).toBeUndefined()
         expect(claim('call-2', { _meta: { 'zaimokuza.dsh/program-call': 'unissued' } })).toBeUndefined()
         expect(events.filter((event) => event.type === 'tool/result')).toHaveLength(0)
@@ -1985,6 +1993,7 @@ describe('session-owned native Teams MCP bridge', () => {
         expect(claim('call-error', failed)).toMatchObject({ calls: [{ name: 'file_read', isError: true }] })
         expect(executions).toBe(3)
         lease.endPrompt({ stopReason: 'end_turn' })
+        expect(claim('call-error', failed)).toBeUndefined()
         lease.beginPrompt(new AbortController().signal)
         expect(claim('call-error', failed)).toBeUndefined()
       } else {

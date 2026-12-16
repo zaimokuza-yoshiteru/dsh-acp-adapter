@@ -241,7 +241,7 @@ export function turnActivities(host: TurnActivityHost) {
         : `fallback:${String(activityFallbackSeq + 1)}`
     let toolCall: AcpToolCallSnapshot | undefined
     if (isToolUpdate) {
-      const program = (update as typeof update & { [hostProgramCalls]?: AcpProgramCalls })[hostProgramCalls]
+      const program = (update as typeof update & { [hostProgramCalls]?: AcpProgramCalls | null })[hostProgramCalls]
       const patch: AcpToolCallPatch = {
         callId: toolId,
         ...(update.title === undefined ? {} : { title: update.title }),

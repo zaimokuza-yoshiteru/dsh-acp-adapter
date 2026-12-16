@@ -41,13 +41,13 @@ DSH 0.3.0-rc.2 desktop downloads · [macOS (Apple silicon)](https://download.dee
 </details>
 
 <details>
-<summary>Try the local candidate 0.3.0-rc.2.3</summary>
+<summary>Try the local candidate 0.3.0-rc.3.1</summary>
 
-The table above lists published versions. To try `@zaimokuza/dsh-acp-adapter@0.3.0-rc.2.3` with DSH `0.3.0-rc.2`, back up your profile and data, then quit DSH. Replace the example path with the absolute path to the candidate tarball and run the command for your profile.
+The table above lists published versions. To try `@zaimokuza/dsh-acp-adapter@0.3.0-rc.3.1` with DSH `0.3.0-rc.3`, back up your profile and data, then quit DSH. Replace the example path with the absolute path to the candidate tarball and run the command for your profile.
 
 ```sh
-dsh plugin --profile desktop add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-rc.2.3.tgz" --save-exact
-npx @deepseek-ai/dsh@0.3.0-rc.2 plugin --profile web add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-rc.2.3.tgz" --save-exact
+dsh plugin --profile desktop add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-rc.3.1.tgz" --save-exact
+npx @deepseek-ai/dsh@0.3.0-rc.3 plugin --profile web add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-rc.3.1.tgz" --save-exact
 ```
 
 </details>
@@ -99,7 +99,7 @@ Use **Standard** for everyday tasks and **Creator** to build plugins through con
 
 ## Working in a session
 
-These controls apply to DSH 0.3.0-rc.2. Check the Agent and workspace before sending. The Agent and its model provider may receive your messages, attachments and referenced chats.
+These controls apply to DSH 0.3.0-rc.3. Check the Agent and workspace before sending. The Agent and its model provider may receive your messages, attachments and referenced chats.
 
 - **Switch models** within the same CodeBuddy or OpenCode profile in a main session when the adapter can verify the Agent’s identity, available models and session recovery support. When changing Agents or returning to a native model, the default choice is **Start blank**. To continue the task, choose **Hand off session** and check the summary and history access before sending. [Session tools and permissions](docs/permission-policy.en.md#session-tools)
 - **Import chats** on Web or Desktop using **Settings → General → Data management → Import DeepSeek chats**. Choose a native model to continue with the imported history. If ACP is the default, select **Create an independent session** after import. When switching to ACP manually, choose **Start blank**. Both keep the original chat and draft intact.
@@ -113,14 +113,16 @@ These controls apply to DSH 0.3.0-rc.2. Check the Agent and workspace before sen
 - Set the global default model under **Plugins → Subagent**. If you allow Agents to choose models, they can use an authorized model for each delegation.
 - Use **Select model → Subagents → When human input is needed** in the lead session. By default, only the lead can ask. Background ACP members decline or cancel steps that need a person and report the reason. The same menu offers **Interrupt all running members** when you can interrupt a running member. [Team approvals and restoring defaults](docs/permission-policy.en.md#team-scoped-rules-and-background-runs)
 
-On macOS or Windows, turn on **Computer Use** under **Plugins → Built-in plugin configuration**. Access still requires your permission and support from the current mode and Agent. For a standalone MCP server, run `dsh --profile cua-mcp`.
+On macOS and Windows, DSH RC.3 enables **Computer Use** by default and respects an explicit opt-out. Change it under **Plugins → Built-in plugin configuration**. Acknowledging the introduction still leaves the application access decision to you. For a standalone MCP server, run `dsh --profile cua-mcp`.
+
+The built-in Chat preset only offers available DSH web search and fetch tools. This does not constrain the Agent’s own tools or its process working directory.
 
 ## DSH experimental features with ACP
 
 <details>
 <summary>Requirements and limits for 19 official experimental features</summary>
 
-This table follows the [DSH 0.3.0-rc.2 plugin list](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.2/packages/util/official-bundles/src/plugin-manager.ts). Most features are under **Plugins** or **Plugins → More**. Tool access requires a mode that exposes the tool and an Agent that can call it over MCP. See the [test guide](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/test/e2e/README.md) for individual scenarios.
+This table follows the [DSH 0.3.0-rc.3 plugin list](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/util/official-bundles/src/plugin-manager.ts). Most features are under **Plugins** or **Plugins → More**. Tool access requires a mode that exposes the tool and an Agent that can call it over MCP. See the [test guide](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/test/e2e/README.md) for individual scenarios.
 
 | Feature                                                     | In an ACP session                                                | Requirements and limits                                                                                                                         |
 | ----------------------------------------------------------- | ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -140,7 +142,7 @@ This table follows the [DSH 0.3.0-rc.2 plugin list](https://github.com/deepseek-
 | Host                                                        | Route SSH-capable DSH tools to a selected host                   | Enable in the profile and start a new session. The Agent process and built-in tools stay where configured.                                      |
 | LiveShare                                                   | Configure a sharing service and access scope                     | Visitors cannot drive ACP directly, including in forks. DSH visitor policies cannot limit Agent tools. Ask the owner to submit locally.         |
 
-Setup guides · [Host](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.2/packages/experimental/client-ui-exec-host/README.md#use-this-package) · [Computer use MCP server](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.2/packages/computer-use/cua-mcp/README.md#use-this-package) · [LiveShare](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.2/packages/experimental/liveshare/README.md#default-visibility-and-enabling)
+Setup guides · [Host](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/experimental/client-ui-exec-host/README.md#use-this-package) · [Computer use MCP server](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/computer-use/cua-mcp/README.md#use-this-package) · [LiveShare](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/experimental/liveshare/README.md#default-visibility-and-enabling)
 
 **Other optional extensions**
 

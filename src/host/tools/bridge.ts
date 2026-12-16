@@ -4,7 +4,6 @@ import { fileURLToPath } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-tools'
 import {
-  RUN_CODE_NAME,
   TOOL_ABORTED_BEFORE_DISPATCH,
   ToolBatchExecutionError,
   ToolRegistryUnavailableError,
@@ -42,7 +41,7 @@ import { codexConflictsWithTool, exactCodexMcpArguments } from '../../agents/cod
 import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
 import { toolFilesRecord } from '../../contract/tool-files.ts'
 import { confirmedToolFiles } from './tool-files.ts'
-import { hostProgramCalls, ProgramCallReceipts } from './program-call-receipts.ts'
+import { hostProgramCalls, isProgramTool, ProgramCallReceipts } from './program-call-receipts.ts'
 import { toolContent } from './tool-content.ts'
 import { generatedContextBlock } from '../../runtime/text-block-boundary.ts'
 import { ToolExecutionScheduler } from './tool-execution-scheduler.ts'
@@ -923,7 +922,8 @@ export async function createDshToolBridge(
             if (bodySignal.aborted) onDispatchAbort()
           }
           // Only the Host program scope can produce DSH PTC child events.
-          const programStart = definition.name === RUN_CODE_NAME && callAdmission ? agent.session.seq : undefined
+          const programTool = isProgramTool(definition.name) ? definition.name : undefined
+          const programStart = programTool && callAdmission ? agent.session.seq : undefined
           let result: ToolExecutionResult
           let batch: ToolBatchResult
           try {
@@ -1155,8 +1155,8 @@ export async function createDshToolBridge(
             }
           }
           const programMeta =
-            programEvents && directory.prompt === executedPrompt && sameAdmission()
-              ? programCallReceipts.issue(hostCallId, programEvents)
+            programTool && programEvents && directory.prompt === executedPrompt && sameAdmission()
+              ? programCallReceipts.issue(programTool, hostCallId, programEvents)
               : undefined
           return { content, isError: result.isError, ...(programMeta && { _meta: programMeta }) }
         } finally {
@@ -1295,6 +1295,7 @@ export async function createDshToolBridge(
       onSuccessfulToolResult = undefined
       adapterPromptOrdinal = undefined
       presented.clear()
+      programCallReceipts.clear()
     },
     async drainPrompt() {
       const pending = [...drainingPrompts]
@@ -1401,18 +1402,24 @@ export async function createDshToolBridge(
       if (wireProfile === 'antigravity' && isAntigravityInteractionCall(call)) return call
       const identity = identityOf(call)
       const previousName = presented.get(call.toolCallId)
-      const reportedTool = identity.tool ?? previousName
-      const program =
-        (identity.source !== undefined &&
-          identity.tool === undefined &&
-          !(identity.source === 'name' && call.name === RUN_CODE_NAME)) ||
-        (reportedTool !== undefined && reportedTool !== RUN_CODE_NAME)
-          ? undefined
-          : programCallReceipts.claim(call.toolCallId, call.rawOutput)
-      if (program !== undefined) {
-        presented.set(call.toolCallId, RUN_CODE_NAME)
-        // The Host consumer reads this symbol after the presentation callback.
-        return Object.assign({ ...call, name: RUN_CODE_NAME, title: RUN_CODE_NAME }, { [hostProgramCalls]: program })
+      const reportedTool = identity.tool ?? (identity.source === 'name' ? call.name : undefined)
+      // A status-only update may echo a receipt. An explicit or previously
+      // resolved identity must agree with the Host program that issued it.
+      const conflict =
+        (identity.source !== undefined && !reportedTool) ||
+        (previousName !== undefined && reportedTool !== undefined && reportedTool !== previousName)
+      const receipt = programCallReceipts.claim(
+        call.toolCallId,
+        call.rawOutput,
+        conflict ? null : (reportedTool ?? previousName),
+      )
+      if (receipt === null) {
+        presented.delete(call.toolCallId)
+        call = Object.assign({ ...call }, { [hostProgramCalls]: null })
+      } else if (receipt !== undefined) {
+        const { toolName, program } = receipt
+        presented.set(call.toolCallId, toolName)
+        return Object.assign({ ...call, name: toolName, title: toolName }, { [hostProgramCalls]: program })
       }
       const deferred = wireProfile === 'codebuddy' ? codeBuddyDeferredInput(call, serverName) : undefined
       const acceptedDeferred =
@@ -1604,6 +1611,7 @@ export async function createDshToolBridge(
         }
         directory.endPrompt()
         presented.clear()
+        programCallReceipts.clear()
         // Revoke execution and stop admission immediately, but keep admitted
         // HTTP responses alive until their handlers have delivered settlement.
         // Destroying sockets first loses the cancellation/result tail even

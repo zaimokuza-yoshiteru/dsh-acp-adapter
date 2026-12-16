@@ -41,13 +41,13 @@ DSH 0.3.0-rc.2 桌面下载 · [macOS（Apple 芯片）](https://download.deepse
 </details>
 
 <details>
-<summary>本地试装候选包 0.3.0-rc.2.3</summary>
+<summary>本地试装候选包 0.3.0-rc.3.1</summary>
 
-上表列出已发布的版本。试装 `@zaimokuza/dsh-acp-adapter@0.3.0-rc.2.3` 需要 DSH `0.3.0-rc.2` 和本地候选包。备份配置和数据后退出 DSH，将示例路径替换为安装包的绝对路径，按使用环境选择一条命令。
+上表列出已发布的版本。试装 `@zaimokuza/dsh-acp-adapter@0.3.0-rc.3.1` 需要 DSH `0.3.0-rc.3` 和本地候选包。备份配置和数据后退出 DSH，将示例路径替换为安装包的绝对路径，按使用环境选择一条命令。
 
 ```sh
-dsh plugin --profile desktop add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-rc.2.3.tgz" --save-exact
-npx @deepseek-ai/dsh@0.3.0-rc.2 plugin --profile web add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-rc.2.3.tgz" --save-exact
+dsh plugin --profile desktop add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-rc.3.1.tgz" --save-exact
+npx @deepseek-ai/dsh@0.3.0-rc.3 plugin --profile web add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-rc.3.1.tgz" --save-exact
 ```
 
 </details>
@@ -99,7 +99,7 @@ Qwen Code 可从未验证目录尝试通用 ACP 连接。[迁移旧配置](docs/
 
 ## 使用会话
 
-以下入口适用于 DSH 0.3.0-rc.2。发送前请核对 Agent 和工作区。消息、附件和引用的聊天内容可能会交给该 Agent 及其模型服务。
+以下入口适用于 DSH 0.3.0-rc.3。发送前请核对 Agent 和工作区。消息、附件和引用的聊天内容可能会交给该 Agent 及其模型服务。
 
 - **切换模型**时，CodeBuddy 和 OpenCode 主会话可在同一配置内原地切换，前提是插件能核验当前 Agent、可选模型和会话恢复能力。更换 Agent 或切回原生模型时，默认选项是「新建空白会话」。如需接续任务，选「交接会话」，发送前核对摘要和历史访问选项。[会话工具与授权](docs/permission-policy.md#会话工具)
 - 在 Web 或桌面端打开 **设置 → 通用设置 → 数据管理 → 导入 DeepSeek 会话**。选原生模型可沿用历史续聊。若默认模型是 ACP，导入后可点「新建独立会话」。手动切换到 ACP 时，选「新建空白会话」。两者都保留原聊天和草稿。
@@ -113,14 +113,16 @@ Qwen Code 可从未验证目录尝试通用 ACP 连接。[迁移旧配置](docs/
 - 在 **插件 → 子智能体** 设置全局默认模型。允许 Agent 选择模型后，它可为单次委派从授权列表中选择模型。
 - 在主会话的 **选择模型 → 子智能体 → 需要人工时** 调整本会话的询问方式。默认仅主会话可询问，后台 ACP 成员会拒绝或取消需要人工确认的步骤并报告原因。有权中断正在运行的成员时，同一菜单会显示「中断所有运行中的成员」。[团队审批与恢复默认值](docs/permission-policy.md#团队范围与后台运行)
 
-在 macOS 或 Windows 上，可通过 **插件 → 内置插件配置 → 自动电脑操作** 开启电脑操作。仍需授权，并由当前模式和 Agent 支持相应工具。如需独立的 MCP 服务器，运行 `dsh --profile cua-mcp`。
+在 macOS 和 Windows 上，DSH RC.3 默认启用**自动电脑操作**，已手动关闭的配置仍然有效。可在 **插件 → 内置插件配置** 中调整。首次使用提示和应用授权是两个步骤，阅读提示后仍需决定是否允许访问。独立 MCP 服务器使用 `dsh --profile cua-mcp`。
+
+内置聊天模式只向 Agent 提供当前可用的 DSH 网页搜索和抓取工具。这不限制 Agent 自带的工具或进程工作目录。
 
 ## DSH 实验性功能与 ACP
 
 <details>
 <summary>查看 19 项官方实验性功能的使用条件和限制</summary>
 
-按 [DSH 0.3.0-rc.2 的插件清单](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.2/packages/util/official-bundles/src/plugin-manager.ts)归类。多数功能可在 **插件** 或 **插件 → 更多** 中开启。工具类功能还需当前模式开放，且 Agent 能通过 MCP 调用。具体验证场景见[测试指南](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/test/e2e/README.md)。
+按 [DSH 0.3.0-rc.3 的插件清单](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/util/official-bundles/src/plugin-manager.ts)归类。多数功能可在 **插件** 或 **插件 → 更多** 中开启。工具类功能还需当前模式开放，且 Agent 能通过 MCP 调用。具体验证场景见[测试指南](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/test/e2e/README.md)。
 
 | 功能                              | 在 ACP 会话中                              | 使用条件与限制                                                                                                            |
 | --------------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
@@ -140,7 +142,7 @@ Qwen Code 可从未验证目录尝试通用 ACP 连接。[迁移旧配置](docs/
 | 主机                              | 为支持 SSH 的 DSH 工具选择执行主机         | 在 profile 中启用后新建会话。不会迁移 Agent 进程和自带工具。                                                              |
 | LiveShare 会话分享                | 需配置分享服务和访问范围                   | 访客无法直接驱动 ACP，包括分叉会话。外部 Agent 自带工具不受 DSH 访客策略约束，请由所有者在本地发起。                      |
 
-配置指南 · [主机](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.2/packages/experimental/client-ui-exec-host/README.zh.md#use-this-package) · [电脑操作 MCP 服务器](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.2/packages/computer-use/cua-mcp/README.zh.md#use-this-package) · [LiveShare 会话分享](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.2/packages/experimental/liveshare/README.zh.md#default-visibility-and-enabling)
+配置指南 · [主机](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/experimental/client-ui-exec-host/README.zh.md#use-this-package) · [电脑操作 MCP 服务器](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/computer-use/cua-mcp/README.zh.md#use-this-package) · [LiveShare 会话分享](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/experimental/liveshare/README.zh.md#default-visibility-and-enabling)
 
 **其他可选扩展**
 
