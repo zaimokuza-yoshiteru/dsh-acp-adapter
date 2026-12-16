@@ -1,9 +1,9 @@
 import type * as acp from '@agentclientprotocol/sdk'
 
 /** The tool update and elicitation captured from @opencode/cli 2.3.2. */
-export function openCodeQuestionFixture(multiple = false) {
+export function openCodeQuestionFixture(multiple = false, firstLabel = 'A') {
   const options = [
-    { const: 'A', title: 'A', description: 'Use plan A' },
+    { const: firstLabel, title: firstLabel, description: 'Use plan A' },
     { const: 'B', title: 'B', description: 'Use plan B' },
   ]
   const props = {
@@ -29,7 +29,7 @@ export function openCodeQuestionFixture(multiple = false) {
           header: 'Plan',
           question: 'Which plan should we use?',
           options: [
-            { label: 'A', description: 'Use plan A' },
+            { label: firstLabel, description: 'Use plan A' },
             { label: 'B', description: 'Use plan B' },
           ],
           ...(multiple ? { multiple } : {}),

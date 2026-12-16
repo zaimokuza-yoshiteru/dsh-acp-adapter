@@ -598,9 +598,9 @@ export function createAcpNativeElicitationHandler(
             continue
           }
           let match = field.options.find((option) => option.label === label)
-          if (!match) {
-            // DSH QuestionComposer.submittedLabel removes an unambiguous
-            // recommendation suffix. The Agent still expects the original label.
+          if (!match && deps.hostToolName === undefined && params._meta?.codex_approval_kind === undefined) {
+            // DSH submits the shorter label for ordinary questions. Restore
+            // only a unique choice and keep tool approvals exact.
             const suffix = /\s*(?:\((?:recommended|推荐)\)|（(?:recommended|推荐)）)\s*$/i
             const matches = field.options.filter((option) => option.label.replace(suffix, '') === label)
             if (matches.length === 1) match = matches[0]

@@ -498,6 +498,46 @@ describe('native ACP form elicitation bridge (M5c)', () => {
     expect(approveDelegatedOnce).toHaveBeenCalledTimes(['approval-error', 'late-abort'].includes(scenario) ? 1 : 0)
   })
 
+  it.each([
+    ['B', { action: 'accept', content: { plan: 'one' } }],
+    ['A', { action: 'accept', content: { plan: 'two' } }],
+    ['A (Recommended)', { action: 'cancel' }],
+  ] as const)('uses the wire value only for a unique submitted title alongside %s', async (other, expected) => {
+    const handler = createAcpNativeElicitationHandler({
+      getAgent: () => ({}),
+      userQuestions: { ask: async () => ({ answers: [{ id: 'plan', selected: ['A'] }] }) },
+    })
+    const oneOf = [
+      { const: 'one', title: 'A（推荐）' },
+      { const: 'two', title: other },
+    ]
+    expect(await handler(form({ plan: { type: 'string', oneOf } }))).toEqual(expected)
+  })
+
+  it.each([
+    { host: true, codex: false },
+    { host: false, codex: true },
+    { host: true, codex: true },
+  ])('requires the exact permission title (host=$host, codex=$codex)', async ({ host, codex }) => {
+    const title = 'Other (Recommended)'
+    const oneOf = [
+      { const: 'once', title: 'Once' },
+      { const: 'other', title },
+    ]
+    const request = {
+      ...form({ persist: { type: 'string', oneOf } }),
+      ...(codex ? { _meta: { codex_approval_kind: 'mcp_tool_call' } } : {}),
+    }
+    const answer = (label: string) =>
+      createAcpNativeElicitationHandler({
+        getAgent: () => ({}),
+        ...(host ? { hostToolName: 'glob' } : {}),
+        userQuestions: { ask: async () => ({ answers: [{ id: 'persist', selected: [label] }] }) },
+      })(request)
+    expect(await answer('Other')).toEqual({ action: 'cancel' })
+    expect(await answer(title)).toEqual({ action: 'accept', content: { persist: 'other' } })
+  })
+
   describe('OpenCode question tool (#75)', () => {
     it.each([
       ['single choice', false, ['B'], undefined, { q0: 'B' }],
@@ -522,23 +562,48 @@ describe('native ACP form elicitation bridge (M5c)', () => {
       await expect(handler(request)).resolves.toEqual({ action: 'accept', content })
     })
 
-    it.each(['A (Recommended)', 'A（推荐）'])('maps a unique DSH recommendation suffix back to %s', async (label) => {
-      const { request } = openCodeQuestionFixture()
-      const properties = request.requestedSchema.properties as Record<
-        string,
-        { oneOf?: { const: string; title: string; description: string }[] }
-      >
-      properties.q0!.oneOf = [
-        { const: label, title: label, description: 'Use plan A' },
-        { const: 'B', title: 'B', description: 'Use plan B' },
-      ]
-      const stripped = label.replace(/\s*(?:\((?:recommended|推荐)\)|（(?:recommended|推荐)）)\s*$/i, '')
+    it.each([
+      ['A（推荐）', false],
+      ['A (Recommended)', false],
+      ['A (RECOMMENDED)', true],
+    ] as const)('restores %s and omits the skipped second question (multi=%s)', async (label, multi) => {
+      const first = openCodeQuestionFixture(multi, label)
+      const second = openCodeQuestionFixture()
+      const tool = {
+        ...first.tool,
+        rawInput: { questions: [...first.tool.rawInput.questions, ...second.tool.rawInput.questions] },
+      }
+      const request = {
+        ...first.request,
+        requestedSchema: {
+          ...first.request.requestedSchema,
+          properties: {
+            ...first.request.requestedSchema.properties,
+            q1: second.request.requestedSchema.properties.q0,
+            q1_custom: second.request.requestedSchema.properties.q0_custom,
+          },
+        },
+      }
+      expect(isOpenCodeQuestion('OpenCode', request, tool)).toBe(true)
       const handler = createAcpNativeElicitationHandler({
         getAgent: () => ({}),
         pairedQuestion: 'opencode',
-        userQuestions: { ask: async () => ({ answers: [{ id: 'q0', selected: [stripped] }] }) },
+        userQuestions: {
+          ask: async ({ questions }) => {
+            expect(questions.map((q) => q.id)).toEqual(['q0', 'q1'])
+            return {
+              answers: [
+                { id: 'q0', selected: multi ? ['A', 'B'] : ['A'] },
+                { id: 'q1', selected: [] },
+              ],
+            }
+          },
+        },
       })
-      await expect(handler(request)).resolves.toEqual({ action: 'accept', content: { q0: label } })
+      await expect(handler(request)).resolves.toEqual({
+        action: 'accept',
+        content: { q0: multi ? [label, 'B'] : label },
+      })
     })
 
     it('requires the live OpenCode call, its original input and the whole generated schema', () => {
