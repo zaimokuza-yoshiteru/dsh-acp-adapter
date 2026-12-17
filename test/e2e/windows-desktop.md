@@ -14,6 +14,28 @@ $env:DSH_E2E_BROWSER_CHANNEL = 'msedge'
 node scripts/check-agy-account.mjs --tgz $candidate
 ```
 
+## 同账号截图 · Same-user capture
+
+在已解锁的交互桌面，用该桌面的普通账号运行以下命令。严格模式只在 DSH 返回当前测试窗口的截图、图像解码尺寸与声明一致且两块颜色正确时通过。锁屏、跨账号、账号未知或无法录屏均会失败。授权仅对本次临时会话生效。
+
+Run the following as the standard user who owns the unlocked desktop. Strict mode requires the DSH screenshot to match the fixture window, decoded dimensions and both colors. A locked desktop, a different or unknown user, or missing support fails this check. Consent lasts only for the disposable session.
+
+```powershell
+node scripts/check-agy-account.mjs --tgz $candidate --require-windows-capture
+```
+
+[系统对照](../../scripts/check-windows-capture.mjs)可单独运行，需要 Clang++ 和带 C++/WinRT 的 Windows SDK。它在当前进程创建双色窗口，用 [Windows Graphics Capture](https://learn.microsoft.com/en-us/windows/win32/api/windows.graphics.capture.interop/nf-windows-graphics-capture-interop-igraphicscaptureiteminterop-createforwindow) 仅读取该窗口。图像留在内存中，不保存或上传。它不加载 DSH 或插件，结果不能代替上面的严格验收。
+
+The independent [system control](../../scripts/check-windows-capture.mjs) requires Clang++ and a Windows SDK with C++/WinRT. It creates its own two-color window and reads that window alone through Windows Graphics Capture. No image is saved or uploaded. This check does not load DSH or the plugin. Use strict mode above to verify the full path.
+
+```powershell
+node scripts/check-windows-capture.mjs
+```
+
+CI 在创建临时账号前，按工作流条件用运行器账号执行系统对照。桌面不可用、系统报告不支持或拒绝访问时，查看任务警告和摘要中的具体原因。本地运行遇到这些情况会返回非零退出码。异常错误、帧超时和像素不符始终失败。
+
+When enabled in CI, the control runs on the runner account before the temporary user exists. An unavailable desktop, unsupported capture or denied access triggers a warning and an explanation in the job summary. Those conditions produce a nonzero exit locally. Unexpected errors, frame timeouts and pixel mismatches always fail.
+
 ## 如何判读 · Reading the result
 
 - [Office](../../scripts/check-office-preview.mjs)　从「文件」打开三个[样例](fixtures/office)。DOCX 和 PPTX 显示第一页且文本层包含 `Office render content 123`，XLSX 显示 `Render` 工作表和表格。预览前后文件字节应一致。
@@ -24,9 +46,9 @@ node scripts/check-agy-account.mjs --tgz $candidate
 
   Locked or unknown desktops must refuse discovery. On an unlocked desktop, grant session-only access to the fixture, then verify window discovery and accessibility. When capture is available, verify both colors and image dimensions.
 
-- **截图未验证 · Capture unverified**　锁屏、无录屏能力或临时账号共享其他用户桌面时可能出现。若能力查询报错，只有共享桌面且同账号的 WinRT 对照和驱动都报告 `0x8007000E`、调用栈也匹配时，才继续其余检查。
+- **截图未验证 · Capture unverified**　锁屏、无录屏能力或临时账号共享其他用户桌面时可能出现。若 DSH 的能力查询报错，只有共享桌面且同账号的 WinRT 对照和驱动都报告 `0x8007000E`、调用栈也匹配时，才继续其余检查。
 
-  A passing job can leave capture unverified. A failed capability query is tolerated only on a shared desktop with matching WinRT and driver errors and a matching capture stack. Keep helper logs private.
+  A passing job can leave capture unverified. A failed DSH capability query is tolerated only on a shared desktop with matching WinRT and driver errors and a matching capture stack. Keep helper logs private.
 
 ## 单独验证 · Separate checks
 
