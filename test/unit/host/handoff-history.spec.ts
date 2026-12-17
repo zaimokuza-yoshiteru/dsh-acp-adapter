@@ -1,10 +1,14 @@
 import { detachedSession } from '../../support/session.ts'
 import { describe, expect, it, vi } from 'vitest'
-import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
+import { NativeToolRegistry, ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
+import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
+import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import { SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
-import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
+import { createAssistantMessage, createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { handoffHistoryPage } from '../../../src/host/tools/handoff-history-page.ts'
 import { installHandoffHistory } from '../../../src/host/tools/handoff-history.ts'
 
@@ -174,17 +178,18 @@ describe('history handed to an independent session', () => {
     )
     let provider = restored === 'other-provider' ? 'other' : 'original'
     const duringRead = vi.fn()
-    const destinationEvents = [{ type: 'turn/start', data: { turn: 1 } }]
+    const destination = detachedSession(dest, undefined, { ...session.header, id: dest, cwd: row.path })
+    destination.append('turn/start', { turn: 1 })
     const onDestinationRead = vi.fn()
     const observeSession = vi.fn(async (id: string) => {
       if (id === dest)
         return {
-          header: { id: dest },
-          cursor: destinationEvents.length - 1,
+          header: destination.header,
+          cursor: destination.seq - 1,
           data: {
             readEvents: async (from: number, to: number) => {
               onDestinationRead(from, to)
-              return destinationEvents.slice(from, to)
+              return destination.readEvents(SessionLogOffset(from), SessionLogOffset(to))
             },
           },
           [Symbol.dispose]() {},
@@ -227,13 +232,7 @@ describe('history handed to an independent session', () => {
       agent: {
         status: 'idle',
         id: dest,
-        session: {
-          id: dest,
-          header: { id: dest, cwd: '/project' },
-          get seq() {
-            return destinationEvents.length
-          },
-        },
+        session: destination,
         inbox: { nextTurn: [], nextStep: [] },
       },
       signal: new AbortController().signal,
@@ -292,7 +291,7 @@ describe('history handed to an independent session', () => {
       decide,
       duringRead,
       onDestinationRead,
-      destinationEvents,
+      destination,
       guestSteers,
       liveAgent,
       directories,
@@ -300,10 +299,69 @@ describe('history handed to an independent session', () => {
     }
   }
 
+  it('reads history between parallel-safe native calls in the same logged batch', async () => {
+    const f = historyFixture()
+    const ctx = new Context()
+    try {
+      await ctx.plugin(MemorySessionDataService)
+      await ctx.plugin(SessionProjectionRegistry)
+      await ctx.plugin(SystemPrompt)
+      await ctx.plugin(ToolRuntime)
+      ctx.tools.setRoot(new NativeToolRegistry())
+      ctx.tools.register(f.tool)
+      ctx.tools.register(
+        defineTool({
+          name: 'probe',
+          description: 'Read a marker.',
+          parameters: {},
+          output: { schema: { type: 'string' }, render: (_, value) => [{ type: 'text', text: value }] },
+          isConcurrencySafe: () => true,
+          execute: async () => 'ok',
+        }),
+      )
+      const agent = f.exec.agent as unknown as Agent
+      const { results } = await ctx.tools.execute({
+        agent,
+        signal: f.exec.signal,
+        toolStep: ToolStep.capture(ctx.tools, agent),
+        log: { turn: 1, step: 1 },
+        calls: ['probe', 'read_handoff_history', 'probe'].map((name, index) => ({
+          type: 'tool-call',
+          id: ToolCallId(String(index)),
+          name,
+          arguments: '{}',
+        })),
+      })
+      expect(results.map(({ result }) => result.value)).toEqual([
+        'ok',
+        JSON.stringify({
+          messages: [
+            { role: 'user', text: 'A' },
+            { role: 'assistant', text: 'B' },
+          ],
+          nextCursor: null,
+        }),
+        'ok',
+      ])
+      expect((await f.destination.readEvents()).map((event) => event.type)).toEqual([
+        'turn/start',
+        'tool/call',
+        'tool/result',
+        'tool/call',
+        'tool/result',
+        'tool/call',
+        'tool/result',
+      ])
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('binds the call to the original turn even while the initial grant is loading', async () => {
     const f = historyFixture()
     f.historyFor.mockImplementationOnce(async () => {
-      f.destinationEvents.push({ type: 'turn/end', data: { turn: 1 } }, { type: 'turn/start', data: { turn: 2 } })
+      f.destination.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+      f.destination.append('turn/start', { turn: 2 })
       return f.grant
     })
     await expect(f.tool.execute({}, f.exec)).rejects.toThrow('unavailable')
@@ -312,7 +370,9 @@ describe('history handed to an independent session', () => {
 
   it('withholds the source when the destination turn changes during its authority read', async () => {
     const f = historyFixture()
-    f.onDestinationRead.mockImplementationOnce(() => f.destinationEvents.push({ type: 'turn/end', data: { turn: 1 } }))
+    f.onDestinationRead.mockImplementationOnce(() =>
+      f.destination.append('turn/end', { turn: 1, reason: { kind: 'completed' } }),
+    )
     await expect(f.tool.execute({}, f.exec)).rejects.toThrow('unavailable')
     expect(f.onDestinationRead).toHaveBeenCalledExactlyOnceWith(0, 1)
     expect(f.duringRead).not.toHaveBeenCalled()
@@ -321,7 +381,8 @@ describe('history handed to an independent session', () => {
   it('does not deliver a page into another turn while a source read is in flight', async () => {
     const f = historyFixture()
     f.duringRead.mockImplementationOnce(() => {
-      f.destinationEvents.push({ type: 'turn/end', data: { turn: 1 } }, { type: 'turn/start', data: { turn: 2 } })
+      f.destination.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+      f.destination.append('turn/start', { turn: 2 })
     })
     await expect(f.tool.execute({}, f.exec)).rejects.toThrow('unavailable')
     expect(f.onDestinationRead).toHaveBeenCalledExactlyOnceWith(0, 1)

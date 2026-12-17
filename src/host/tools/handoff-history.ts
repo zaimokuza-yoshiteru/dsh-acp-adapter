@@ -148,7 +148,9 @@ export function installHandoffHistory(ctx: Context, currentActivation: () => boo
         cursor: { type: 'string', description: 'Copy nextCursor to continue with the same filters.' },
       },
       output: { schema: { type: 'string' }, render: (_, value) => [{ type: 'text', text: value }] },
-      isConcurrencySafe: () => true,
+      // Parallel siblings append tool/call and tool/result while we await the
+      // grant. Keep this read exclusive so its destination log stays stable.
+      isConcurrencySafe: () => false,
       execute: async (read, { agent, signal }) => {
         if (!active() || !agent || scope.agents.get(agent.id) !== agent) throw unavailable()
         // The initial grant can itself read a queued delivery receipt. Do not
