@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { assertFixtureImage, captureDesktopIssue, captureProbeIssue } from '../../scripts/windows-capture.ts'
+import {
+  assertCaptureSurface,
+  assertFixtureImage,
+  captureDesktopIssue,
+  captureProbeIssue,
+} from '../../scripts/windows-capture.ts'
 
 describe('Windows fixture capture', () => {
   it('requires a known active default desktop owned by this user', () => {
@@ -33,6 +38,12 @@ describe('Windows fixture capture', () => {
       ],
     }
     assertFixtureImage(sample, 360, 260)
+    const padded = { ...sample, frameWidth: 346, frameHeight: 253, surfaceWidth: 360, surfaceHeight: 260 }
+    assertCaptureSurface(padded)
+    expect(() => assertCaptureSurface({ ...padded, frameWidth: 361 })).toThrow(/content width/)
+    expect(() => assertCaptureSurface({ ...padded, frameHeight: 0 })).toThrow(/content height/)
+    expect(() => assertCaptureSurface({ ...padded, surfaceWidth: 359 })).toThrow(/capture width/)
+    expect(() => assertFixtureImage(sample, 346, 253)).toThrow(/capture width/)
     expect(() => assertFixtureImage(sample, 0, 260)).toThrow(/width/)
     expect(() => assertFixtureImage(sample, 360, 261)).toThrow(/height/)
     for (const colors of [

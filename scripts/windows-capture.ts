@@ -27,6 +27,20 @@ export function captureProbeIssue(stage: string, hresult: string): string {
 
 type Samples = { width: number; height: number; colors: number[][] }
 
+// WGC can leave padding around the content. A decoded DSH PNG, in contrast,
+// must always match its declared pixel dimensions exactly.
+export function assertCaptureSurface(
+  sample: Samples & { surfaceWidth: number; surfaceHeight: number; frameWidth: number; frameHeight: number },
+) {
+  const { frameWidth, frameHeight, surfaceWidth, surfaceHeight } = sample
+  assert.ok(Number.isSafeInteger(frameWidth) && frameWidth >= 4 && frameWidth <= surfaceWidth, 'Invalid content width')
+  assert.ok(
+    Number.isSafeInteger(frameHeight) && frameHeight >= 4 && frameHeight <= surfaceHeight,
+    'Invalid content height',
+  )
+  assertFixtureImage(sample, surfaceWidth, surfaceHeight)
+}
+
 export function assertFixtureImage(sample: Samples, expectedWidth: number, expectedHeight: number) {
   assert.ok(
     Number.isSafeInteger(sample.width) && sample.width > 0 && sample.width === expectedWidth,

@@ -6,7 +6,7 @@ import { appendFile, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { assertFixtureImage, captureDesktopIssue, captureProbeIssue } from './windows-capture.ts'
+import { assertCaptureSurface, captureDesktopIssue, captureProbeIssue } from './windows-capture.ts'
 
 assert.equal(process.platform, 'win32', 'Use a Windows desktop with the Windows SDK')
 const dir = await mkdtemp(join(tmpdir(), 'dsh-wgc-'))
@@ -44,11 +44,11 @@ try {
   if (!issue) {
     result = run()
     if (result.stage) issue = captureProbeIssue(result.stage, result.hresult)
-    else assertFixtureImage(result, result.frameWidth, result.frameHeight)
+    else assertCaptureSurface(result)
   }
   const status = issue
     ? 'Runner WGC control unverified. ' + issue + '.'
-    : 'Runner WGC control verified both fixture colors at ' + result.width + '×' + result.height + '.'
+    : `Runner WGC control verified both fixture colors. Content ${result.frameWidth}×${result.frameHeight}, surface ${result.width}×${result.height}.`
   console.log(issue && process.env.GITHUB_ACTIONS ? '::warning::' + status : status)
   if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, '- ' + status + '\n')
   if (issue && !process.env.GITHUB_ACTIONS) process.exitCode = 1

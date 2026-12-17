@@ -56,7 +56,7 @@ static int capture_fixture(HWND window) {
             if (size.Width < 4 || size.Height < 4 || size.Width > 4096 || size.Height > 4096) return 3;
             // The first WGC surface can predate the window's final bounds. Never
             // sample a clipped frame or the undefined pixels outside its content.
-            if (size.Width != extent.Width || size.Height != extent.Height) {
+            if (size.Width > extent.Width || size.Height > extent.Height) {
                 fprintf(stderr, "WGC resize %d x %d -> %d x %d\n",
                         extent.Width, extent.Height, size.Width, size.Height);
                 frame.Close();
@@ -66,16 +66,20 @@ static int capture_fixture(HWND window) {
                 UpdateWindow(window);
                 continue;
             }
-            auto image = winrt::Windows::Graphics::Imaging::SoftwareBitmap::CreateCopyFromSurfaceAsync(frame.Surface()).get();
+            auto surface = frame.Surface();
+            auto texture = surface.Description();
+            auto image = winrt::Windows::Graphics::Imaging::SoftwareBitmap::CreateCopyFromSurfaceAsync(surface).get();
             int width = image.PixelWidth(), height = image.PixelHeight();
-            if (width < 4 || height < 4 || width > 4096 || height > 4096) return 3;
+            if (width < size.Width || height < size.Height || width > 4096 || height > 4096) return 3;
             winrt::Windows::Storage::Streams::Buffer pixels(static_cast<uint32_t>(width * height * 4));
             image.CopyToBuffer(pixels);
             if (pixels.Length() != pixels.Capacity()) return 4;
-            auto row = pixels.data() + 4 * width * (height * 3 / 5);
-            auto left = row + 4 * (width / 4), right = row + 4 * (width * 3 / 4);
-            printf(R"({"width":%d,"height":%d,"frameWidth":%d,"frameHeight":%d,"colors":[[%d,%d,%d],[%d,%d,%d]]})",
-                width, height, size.Width, size.Height, left[2], left[1], left[0], right[2], right[1], right[0]);
+            // Row stride follows the surface. Only ContentSize is valid for sampling.
+            auto row = pixels.data() + 4 * width * (size.Height * 3 / 5);
+            auto left = row + 4 * (size.Width / 4), right = row + 4 * (size.Width * 3 / 4);
+            printf(R"({"width":%d,"height":%d,"surfaceWidth":%d,"surfaceHeight":%d,"frameWidth":%d,"frameHeight":%d,"colors":[[%d,%d,%d],[%d,%d,%d]]})",
+                width, height, texture.Width, texture.Height, size.Width, size.Height,
+                left[2], left[1], left[0], right[2], right[1], right[0]);
             return 0;
         }
         fputs("Timed out waiting for a Windows capture frame\n", stderr);
