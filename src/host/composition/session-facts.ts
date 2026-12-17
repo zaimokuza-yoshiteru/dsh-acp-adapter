@@ -1,3 +1,4 @@
+import { observedLength, readObservedEvents } from './observation-events.ts'
 import { currentProjections } from './current-projections.ts'
 import { isDeepStrictEqual } from 'node:util'
 import { Service, type Context } from '@deepseek-ai/cordis'
@@ -143,9 +144,13 @@ export function acpSessionView(
       const query = ctx.get('sessionQuery', false)
       if (!query) return
       using cut = await query.observeSession(session.id, { projectionMode: 'none', ...(signal && { signal }) })
+      if (cut.source !== 'live' || signal?.aborted) return
+      const events = await readObservedEvents(cut)
       if (
-        cut.source !== 'live' ||
-        cut.events.some(
+        signal?.aborted ||
+        ctx.get('sessions', false)?.get(session.id) !== session ||
+        session.seq !== observedLength(cut) ||
+        events.some(
           (e) =>
             e.seq < reply.stepStartSeq &&
             e.type === 'user/message' &&
@@ -154,12 +159,12 @@ export function acpSessionView(
         )
       )
         return
-      const event = cut.events.findLast((e) => e.type === 'assistant/message' && e.data.message.id === reply.replyId)
+      const event = events.findLast((e) => e.type === 'assistant/message' && e.data.message.id === reply.replyId)
       if (
         event?.type !== 'assistant/message' ||
         event.data.interrupted ||
         acpCanonicalHash16(acpReplayPayloadOf(event) ?? null) !== reply.markerHash ||
-        !cut.events.some(
+        !events.some(
           (e) => e.type === 'turn/end' && e.data.turn === event.data.turn && e.data.reason.kind === 'completed',
         )
       )
@@ -183,13 +188,15 @@ export function acpSessionView(
       return () => {
         const current = session.deriveMessages()
         return (
+          !signal?.aborted &&
           ctx.get('sessions', false)?.get(session.id) === session &&
           current.includes(answer) &&
           (!original || current.includes(original))
         )
       }
     },
-    readCommittedModelRetry: (seq, signal) => readCommittedModelRetry(ctx, session, seq, signal),
+    readCommittedModelRetry: (seq, signal, noticeId) =>
+      readCommittedModelRetry(ctx, session, seq, signal, noticeId ? { id: noticeId, stage: 'request' } : undefined),
     recordUndispatchedModelInput: (ticket) => {
       const agent = ctx.get('agents', false)?.get(session.id)
       if (

@@ -1,3 +1,4 @@
+import { observedLength, readObservedEvents } from './observation-events.ts'
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
@@ -245,7 +246,10 @@ export async function proveImContinuation(
     const clockIds = new Set(messages.filter(isClockSnapshot).map((message) => message.id))
     let insertions = 0
     let consumptions = 0
-    for (const event of observation.events) {
+    if (signal?.aborted) return
+    const history = await readObservedEvents(observation)
+    if (signal?.aborted || observation.data.seq !== observedLength(observation)) return
+    for (const event of history) {
       if (event.type === 'agent/inbox/spliced') {
         for (const item of event.data.inserted) {
           // The native clock contributes at pre-step, never through a queued task.
@@ -264,6 +268,7 @@ export async function proveImContinuation(
         const liveKey = imInputKey(ctx, sessionId, messages)
         const live = liveKey === key && admittedDelivery(ctx, sessionId, key)
         return (
+          !signal?.aborted &&
           !!live &&
           live.owner === delivery.owner &&
           live.scope === current.scope &&

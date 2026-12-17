@@ -25,6 +25,20 @@ describe('IM continuation after an interrupted ACP prompt', () => {
     f.inputs[1] = { ...clock, content: [{ type: 'text', text: 'Another task' }] }
     expect(await f.check()).toBe(false)
   })
+  it('does not authorize an IM retry from a partial or superseded observation', async () => {
+    const f = imContinuationFixture()
+    const read = f.history.readEvents
+    f.history.readEvents = async (from, to) => {
+      expect([from, to]).toEqual([0, 2])
+      f.nativeEvents.push(f.inboxEvent)
+      return read(from, to)
+    }
+    expect(await f.check()).toBe(false)
+    // A truncated response would hide the new duplicate even with a fresh cursor.
+    f.history.readEvents = () => read(0, 2)
+    expect(await f.check()).toBe(false)
+  })
+
   it('rechecks live receipt ownership and scope immediately before sending', async () => {
     const f = imContinuationFixture()
     const verify = await f.proof()

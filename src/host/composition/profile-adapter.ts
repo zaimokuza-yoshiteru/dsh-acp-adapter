@@ -1701,7 +1701,7 @@ export class AcpProfileAdapter extends LlmAdapter {
           messages.some((message) => message.source.kind === 'user')
         )
           throw managedModelUnavailable()
-        const recovered = await session?.readCommittedModelRetry?.(retry.source.failureSeq, options.signal)
+        const recovered = await session?.readCommittedModelRetry?.(retry.source.failureSeq, options.signal, retry.id)
         const binding = await durableSidecar.readLatestBinding(sessionKey as never)
         if (
           !recovered?.ticket.committed ||

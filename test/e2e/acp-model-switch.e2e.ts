@@ -591,8 +591,26 @@ it('retries a verified final-lease failure once without duplicating the native u
     expect(users()).toHaveLength(2)
     run.fault('none')
     const settled = host.whenTurnSettled()
-    await controls().retryModelSwitchInput(session.id, ticket!.failureSeq, new AbortController().signal)
-    await settled
+    // Once the notice consumes the projection, the validated live input must
+    // survive a storage read failure until this same Agent admits the retry.
+    const data = session.readonlyView()
+    const read = data.readEvents.bind(data)
+    const ranges = vi.spyOn(data, 'readEvents').mockImplementation(async (from, to) => {
+      if (from === ticket!.failureSeq && !requiredProjection(host, session, 'acpExecution')?.unsentModelSwitch)
+        throw new Error('history temporarily unavailable after admission')
+      return read(from, to)
+    })
+    try {
+      await controls().retryModelSwitchInput(session.id, ticket!.failureSeq, new AbortController().signal)
+      await settled
+      expect({
+        sent: run.prompts().length,
+        retryable: !!requiredProjection(host, session, 'acpExecution')?.unsentModelSwitch,
+      }).toEqual({ sent: 2, retryable: false })
+      expect(ranges.mock.calls.filter(([from]) => from === ticket!.failureSeq)).toHaveLength(1)
+    } finally {
+      ranges.mockRestore()
+    }
     expect(users()).toHaveLength(2)
     expect(run.prompts()).toHaveLength(2)
     expect(run.prompts()[1]).toMatchObject({

@@ -1,5 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { describe, it, expect, vi } from 'vitest'
+import { ACP_AGENT_MANAGED_MODEL_ID } from '../../../src/contract/model-selection.ts'
+import { readCommittedModelRetry } from '../../../src/host/composition/managed-model-resend.ts'
 import { retryModelSwitchInput } from '../../../src/host/composition/retry-model-switch-input.ts'
 import { unsentModelSwitchRecord } from '../../../src/domain/session/unsent-model-switch.ts'
 import {
@@ -14,6 +16,7 @@ function fixture(
   preset = 'acp-adapter',
   switchable = false,
   draft?: { readonly provider: string; readonly ordinal?: number; readonly useDefault?: boolean },
+  gap = 0,
 ) {
   const source = { kind: 'user', rpcId: 'desktop-request', principal: { kind: 'acp-resource-test' as const } }
   const input = {
@@ -28,6 +31,7 @@ function fixture(
   }
   const binding = {
     provider: 'acp-test',
+    profileId: 'test',
     agentSessionId: 'original-session',
     generation: 1,
     bindingEpoch: 2,
@@ -44,6 +48,7 @@ function fixture(
   }
   const events = [
     draft ? { type: 'user/message', data: input } : { type: 'agent/inbox/spliced', data: { inserted: [input] } },
+    ...Array.from({ length: gap }, () => ({ type: 'test/noop', data: {} })),
     { type: 'turn/start', data: { turn: 1 } },
     { type: 'step/start', data: { turn: 1, step: 1 } },
     { type: unsentModelSwitchRecord, ignorable: true, data: receipt },
@@ -54,46 +59,60 @@ function fixture(
   let facts = fold()
   if (draft) facts = { ...facts, firstTurnOptions: { provider: draft.provider, generation: 'g', choices: [] } }
   const view = () => ({ unsentModelSwitch: facts.unsentModelSwitch })
+  const readEvents = vi.fn(async (from: number, to: number) => events.slice(from, to))
   const observation = {
-    header: {},
+    header: { id: 'dsh-session' },
+    source: 'live',
     inheritedEventCount: 0,
-    events,
+    cursor: events.length - 1,
+    data: { readEvents },
     get projections() {
       return { values: { acpExecution: view() } }
     },
-    [Symbol.dispose]() {},
+    [Symbol.dispose]: vi.fn(),
   }
-  const session = { header: {} }
+  const session = { id: observation.header.id, header: observation.header, inheritedEventCount: 0, seq: events.length }
   const agent = {
     ctx: {},
     session,
     model: { current: () => (draft?.useDefault ? undefined : { provider: 'acp-test', model: 'B' }) },
     inbox: { nextTurn: [], nextStep: [] },
     runMaintenance: (task: (signal: AbortSignal) => Promise<void>) => task(new AbortController().signal),
-    followup: vi.fn(() => {
-      facts = applySessionFact(facts, { type: 'agent/inbox/spliced', data: { inserted: [input] }, seq: 6 })
+    followup: vi.fn((_notice: { id: string }) => {
+      facts = applySessionFact(facts, { type: 'agent/inbox/spliced', data: { inserted: [input] }, seq: events.length })
     }),
   }
   const info = vi.fn(async () => ({ inputModalities: ['text', 'image'] }))
   const services = {
-    agents: { get: () => agent },
+    agents: { get: (): typeof agent | undefined => agent },
     agentDefaultModel: { currentSelection: () => ({ provider: 'acp-test', model: 'B' }) },
-    sessions: { get: () => session },
+    sessions: { get: (): typeof session | undefined => session },
+    sessionController: { resolveAgent: vi.fn(async () => ({ agent })) },
     agentPresets: { composedPreset: () => preset, presetForSession: () => preset },
     acpSessionFacts: { read: () => facts },
-    sessionQuery: { observeSession: async () => observation },
+    sessionQuery: { observeSession: vi.fn(async () => observation) },
   }
   const ctx = {
     get: (key: keyof typeof services) => services[key],
     llm: { resolveModelInfo: info },
   } as unknown as Context
+  const intent = {
+    bindingKey: modeIntentBindingKey(binding),
+    optionId: 'model',
+    target: 'B',
+    confirmed: false,
+    revision: 1,
+  }
+  const confirmPending = vi.fn(async () => {})
   const sidecar = {
+    readManagedModelIntent: vi.fn(async () => intent),
     readDispatch: vi.fn(async () => undefined),
     readLatestBinding: vi.fn(async () => ({ status: 'ok', binding })),
     readRecoveryState: vi.fn(async () => undefined),
   }
   const authorized = vi.fn(() => true)
-  const retry = (seq = 3, principal: typeof source.principal | undefined = source.principal) =>
+  const abort = new AbortController()
+  const retry = (seq = 3 + gap, principal: typeof source.principal | undefined = source.principal) =>
     retryModelSwitchInput(
       ctx,
       sidecar as unknown as AcpSidecar,
@@ -101,14 +120,246 @@ function fixture(
       seq,
       principal,
       authorized,
-      new AbortController().signal,
-      undefined,
+      abort.signal,
+      confirmPending,
       () => switchable,
     )
-  return { retry, input, agent, fold, observation, sidecar, authorized, info, ctx }
+  const committed = () => readCommittedModelRetry(ctx, session as never, 3 + gap, abort.signal)
+  return {
+    retry,
+    committed,
+    input,
+    agent,
+    fold,
+    observation,
+    events,
+    readEvents,
+    services,
+    sidecar,
+    binding,
+    confirmPending,
+    intent,
+    authorized,
+    info,
+    ctx,
+    abort,
+  }
 }
 
 describe('explicit retry of an unsent ACP input', () => {
+  it('reads only the ticket and committed input, including after the retry notice clears the projection', async () => {
+    const h = fixture('standard', false, { provider: 'acp-test' }, 66)
+    await h.retry()
+    expect(h.readEvents.mock.calls).toEqual([
+      [69, 70],
+      [0, 1],
+    ])
+    expect(h.observation.projections.values.acpExecution.unsentModelSwitch).toBeUndefined()
+    h.readEvents.mockClear()
+    expect((await h.committed())?.input).toBe(h.input)
+    expect(h.services.sessionQuery.observeSession).toHaveBeenLastCalledWith('dsh-session', {
+      projectionMode: 'none',
+      signal: h.abort.signal,
+    })
+    expect(h.readEvents.mock.calls).toEqual([
+      [69, 70],
+      [0, 1],
+    ])
+    expect(h.observation[Symbol.dispose]).toHaveBeenCalledTimes(2)
+  })
+  it('reuses admission for exactly the live notice, then falls back to durable proof', async () => {
+    const h = fixture('standard', false, { provider: 'acp-test' })
+    await h.retry()
+    const id = h.agent.followup.mock.calls[0]![0].id
+    const read = (stage: 'prepare' | 'request', key = id) =>
+      readCommittedModelRetry(h.ctx, h.agent.session as never, 3, h.abort.signal, { id: key, stage })
+    h.readEvents.mockClear().mockRejectedValue(new Error('cold history unavailable'))
+    await expect(read('prepare', 'another-notice')).rejects.toThrow('cold history unavailable')
+    const replacement = { ...h.agent }
+    const get = vi.spyOn(h.services.agents, 'get').mockReturnValue(replacement)
+    await expect(read('prepare')).rejects.toThrow('cold history unavailable')
+    get.mockRestore()
+    expect((await read('prepare'))?.input).toBe(h.input)
+    expect((await read('request'))?.input).toBe(h.input)
+    expect(h.readEvents).toHaveBeenCalledTimes(2)
+    await expect(read('request')).rejects.toThrow('cold history unavailable')
+  })
+
+  it('does not reuse the in-memory input after cancellation or session withdrawal', async () => {
+    const h = fixture('standard', false, { provider: 'acp-test' })
+    await h.retry()
+    const id = h.agent.followup.mock.calls[0]![0].id
+    const read = () =>
+      readCommittedModelRetry(h.ctx, h.agent.session as never, 3, h.abort.signal, { id, stage: 'prepare' })
+    vi.spyOn(h.services.sessions, 'get').mockReturnValue(undefined)
+    expect(await read()).toBeUndefined()
+    h.abort.abort()
+    await expect(read()).rejects.toThrow()
+  })
+
+  it('pages backwards only for explicit retries of uncommitted inbox entries', async () => {
+    const h = fixture('acp-adapter', false, undefined, 66)
+    expect(await h.committed()).toBeUndefined()
+    expect(h.readEvents.mock.calls).toEqual([[69, 70]])
+    h.readEvents.mockClear()
+    await h.retry()
+    expect(h.readEvents.mock.calls).toEqual([
+      [69, 70],
+      [37, 69],
+      [5, 37],
+      [0, 5],
+    ])
+    expect(h.agent.followup).toHaveBeenCalledWith(h.input)
+  })
+  it.each(['rpc', 'sequence', 'inherited'] as const)(
+    'does not recover a committed input with a mismatched %s',
+    async (mismatch) => {
+      const h = fixture('standard', false, { provider: 'acp-test' })
+      if (mismatch === 'rpc') h.input.source.rpcId = 'another-request'
+      if (mismatch === 'sequence') h.events[0]!.seq = 1
+      if (mismatch === 'inherited') h.agent.session.inheritedEventCount = h.observation.inheritedEventCount = 1
+      expect(await h.committed()).toBeUndefined()
+      await expect(h.retry()).rejects.toThrow()
+      expect(h.agent.followup).not.toHaveBeenCalled()
+      if (mismatch === 'inherited')
+        expect(h.readEvents.mock.calls).toEqual([
+          [3, 4],
+          [3, 4],
+        ])
+    },
+  )
+  it.each(['owner', 'position', 'access', 'abort'] as const)(
+    'stops before the next read when %s changes while the ticket is loading',
+    async (change) => {
+      const h = fixture('standard', false, { provider: 'acp-test' })
+      h.readEvents.mockImplementationOnce(async (from, to) => {
+        if (change === 'owner') h.services.agents.get = () => ({ ...h.agent })
+        if (change === 'position') h.agent.session.seq++
+        if (change === 'access') h.authorized.mockReturnValue(false)
+        if (change === 'abort') h.abort.abort()
+        return h.events.slice(from, to)
+      })
+      await expect(h.retry()).rejects.toThrow()
+      expect(h.readEvents.mock.calls).toEqual([[3, 4]])
+      expect(h.observation[Symbol.dispose]).toHaveBeenCalledOnce()
+      expect(h.info).not.toHaveBeenCalled()
+      expect(h.agent.followup).not.toHaveBeenCalled()
+    },
+  )
+  it('rejects an internal notice when its live session detaches during the input read', async () => {
+    const h = fixture('standard', false, { provider: 'acp-test' })
+    h.readEvents.mockImplementation(async (from, to) => {
+      if (from === 0) h.services.sessions.get = () => undefined
+      return h.events.slice(from, to)
+    })
+    expect(await h.committed()).toBeUndefined()
+    expect(h.readEvents.mock.calls).toEqual([
+      [3, 4],
+      [0, 1],
+    ])
+  })
+  it.each([true, false])(
+    'rechecks the original message after activating a cold session (changed=%s)',
+    async (changed) => {
+      const h = fixture('standard', false, { provider: 'acp-test' })
+      h.services.agents.get = () => undefined
+      h.services.sessions.get = () => undefined
+      h.services.sessionQuery.observeSession.mockResolvedValueOnce({ ...h.observation, source: 'prepared' })
+      h.services.sessionController.resolveAgent.mockImplementation(async () => {
+        h.services.agents.get = () => h.agent
+        h.services.sessions.get = () => h.agent.session
+        if (changed) h.events[0] = { ...h.events[0]!, data: { ...h.input, content: [] } }
+        return { agent: h.agent }
+      })
+      if (changed) await expect(h.retry()).rejects.toThrow()
+      else await h.retry()
+      expect(h.readEvents.mock.calls).toEqual([
+        [3, 4],
+        [0, 1],
+        [3, 4],
+        [0, 1],
+      ])
+      expect(h.agent.followup).toHaveBeenCalledTimes(changed ? 0 : 1)
+    },
+  )
+  it('blocks a dispatch recorded while preparing the resend', async () => {
+    const h = fixture('standard', false, { provider: 'acp-test' })
+    h.sidecar.readDispatch.mockResolvedValueOnce(undefined).mockResolvedValueOnce({} as never)
+    await expect(h.retry()).rejects.toThrow()
+    expect(h.agent.followup).not.toHaveBeenCalled()
+  })
+  it.each(['dispatch', 'binding', 'request', 'sender'] as const)(
+    'rejects a stale cut or request while reading the sidecar (%s)',
+    async (change) => {
+      const h = fixture('standard', false, { provider: 'acp-test' })
+      if (change === 'dispatch')
+        h.sidecar.readDispatch.mockImplementationOnce(async () => {
+          h.agent.session.seq++
+          return undefined
+        })
+      else
+        h.sidecar.readLatestBinding.mockImplementationOnce(async () => {
+          if (change === 'binding') h.agent.session.seq++
+          if (change === 'request') h.input.source.rpcId = 'replacement'
+          if (change === 'sender') h.input.source.principal = { kind: 'other' } as never
+          return h.sidecar.readLatestBinding()
+        })
+      await expect(h.retry()).rejects.toThrow()
+      expect(h.agent.followup).not.toHaveBeenCalled()
+    },
+  )
+  it.each(['recovery read', 'dispatch read', 'unknown outcome', 'blank rebind'] as const)(
+    'rejects a changed binding or recovery status immediately before enqueue (%s)',
+    async (change) => {
+      const h = fixture('standard', false, { provider: 'acp-test' })
+      const replaceBinding = async () => {
+        h.sidecar.readLatestBinding.mockResolvedValue({
+          status: 'ok',
+          binding: { ...h.binding, bindingEpoch: h.binding.bindingEpoch + 1 },
+        })
+        return undefined
+      }
+      if (change === 'recovery read') h.sidecar.readRecoveryState.mockImplementationOnce(replaceBinding)
+      else
+        h.sidecar.readDispatch.mockResolvedValueOnce(undefined).mockImplementationOnce(async () => {
+          if (change === 'dispatch read') return replaceBinding()
+          h.sidecar.readRecoveryState.mockResolvedValue(
+            (change === 'unknown outcome'
+              ? { kind: 'outcome-unknown' }
+              : { kind: 'healthy', lastUserAction: 'rebind-blank' }) as never,
+          )
+          return undefined
+        })
+      await expect(h.retry()).rejects.toMatchObject({ code: 'session/agent-busy' })
+      expect(h.agent.followup).not.toHaveBeenCalled()
+    },
+  )
+  it.each(['confirmed', 'reselected', 'other target', 'withdrawn', 'rebound'] as const)(
+    'accepts only the expected pending model confirmation (%s)',
+    async (result) => {
+      const h = fixture('standard', false, { provider: 'acp-test' })
+      h.agent.model.current = () => ({ provider: 'acp-test', model: ACP_AGENT_MANAGED_MODEL_ID })
+      h.confirmPending.mockImplementation(async () => {
+        h.sidecar.readManagedModelIntent.mockResolvedValue({
+          ...h.intent,
+          confirmed: true,
+          revision: 3,
+          target: result === 'other target' ? 'C' : 'B',
+        })
+        if (result === 'rebound')
+          h.sidecar.readLatestBinding.mockResolvedValue({
+            status: 'ok',
+            binding: { ...h.binding, agentSessionId: 'replacement-session' },
+          })
+        if (result === 'reselected') h.agent.session.seq++
+        if (result === 'withdrawn') h.authorized.mockReturnValue(false)
+      })
+      if (result === 'confirmed') await h.retry()
+      else await expect(h.retry()).rejects.toThrow()
+      expect(h.confirmPending).toHaveBeenCalledWith('test', 'model', 'B')
+      expect(h.agent.followup).toHaveBeenCalledTimes(result === 'confirmed' ? 1 : 0)
+    },
+  )
   it('retries a named model in the original ordinary chat only for a switchable Agent', async () => {
     const unavailable = fixture('standard')
     await expect(unavailable.retry()).rejects.toThrow()
@@ -155,7 +406,7 @@ describe('explicit retry of an unsent ACP input', () => {
   })
   it('never inherits a retry from a fork or accepts a different sequence', async () => {
     const h = fixture()
-    expect(h.fold(h.observation.events.length).unsentModelSwitch).toBeUndefined()
+    expect(h.fold(h.events.length).unsentModelSwitch).toBeUndefined()
     await expect(h.retry(1)).rejects.toThrow()
     h.observation.inheritedEventCount = 4
     await expect(h.retry()).rejects.toThrow()

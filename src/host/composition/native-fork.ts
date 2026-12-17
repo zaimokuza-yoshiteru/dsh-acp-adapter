@@ -1,3 +1,4 @@
+import { observedLength, readObservedEvents } from './observation-events.ts'
 import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import { buildForkSeed, SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
@@ -87,7 +88,14 @@ async function replyForkUnsupported(
   const source = ctx.sessions.get(id)
   if (!source) return false
   using cut = await ctx.sessionQuery.observeSession(id, { projectionMode: 'none' })
-  if (cut.source !== 'live') return false
+  const start = cut.inheritedEventCount
+  const end = observedLength(cut)
+  if (cut.source !== 'live' || !Number.isSafeInteger(atSeq) || atSeq < start || atSeq >= end || source.seq !== end)
+    return false
+  // Ignore the inherited prefix. Read before checking the binding so a slow
+  // history lookup cannot outlive the ownership and recovery checks.
+  const events = await readObservedEvents(cut, start)
+  if (events[atSeq - start]?.type !== 'turn/end') return false
   const [lookup, recovery, uncertain] = await Promise.all([
     sidecar.readLatestBinding(id),
     sidecar.readRecoveryState(id),
@@ -98,17 +106,16 @@ async function replyForkUnsupported(
   if (
     ctx.sessions.get(id) !== source ||
     source.requestHeader()?.config.provider !== binding.provider ||
-    cut.events.length !== source.seq ||
-    cut.events[atSeq]?.type !== 'turn/end'
+    end !== source.seq
   )
     return false
-  for (let seq = atSeq - 1; seq >= cut.inheritedEventCount; seq--) {
-    const event = cut.events[seq]!
+  for (let index = atSeq - start - 1; index >= 0; index--) {
+    const event = events[index]!
     if (event.type === 'turn/start') break
     if (event.type !== 'assistant/message') continue
     const payload = acpReplayPayloadOf(event)
     if (!payload || !forkReplayOwnsBinding(payload, sessionId, binding)) return false
-    const head = cut.events.findLast((item) => item.type === 'turn/start' || item.type === 'turn/end')?.seq === atSeq
+    const head = events.findLast((item) => item.type === 'turn/start' || item.type === 'turn/end')?.seq === atSeq
     if (head)
       return (
         payload.committedPromptOrdinal === binding.committedPromptOrdinal && liveUnsupported(sessionId, source, binding)

@@ -32,7 +32,6 @@ function conversation(id: string, selected: AcpHandoffTarget, established: boole
     session: {
       id,
       header: { id, cwd: '/project' },
-      snapshotEvents: () => events.slice(),
       get seq() {
         return events.length
       },
@@ -104,6 +103,7 @@ function fixture(history = () => true) {
     workspace?.sessionIds.push(request.sessionId)
     return Promise.resolve({ sessionId: request.sessionId })
   })
+  const duringRead = vi.fn((_id: string, _from: number, _to: number) => {})
   const defaultSelection = vi.fn()
   const roots: Context[] = []
   const stores: ReturnType<typeof createAcpSidecar>[] = []
@@ -118,11 +118,29 @@ function fixture(history = () => true) {
       workspaceRegistry: { list: () => workspaces, archivedSessionIds: archived },
       workingDirectory: { get: (session: { id: string }) => directories.get(session.id), set: move, ensure },
       sessionQuery: {
-        observeSession: (id: string) => ({
-          header: sessions.get(id)!.agent.session.header,
-          events: sessions.get(id)!.events.slice(),
-          [Symbol.dispose]() {},
-        }),
+        observeSession: (id: string) => {
+          const { agent, events } = sessions.get(id)!
+          let released = false
+          return {
+            header: agent.session.header,
+            cursor: events.length - 1,
+            data: {
+              header: agent.session.header,
+              get seq() {
+                return events.length
+              },
+              readEvents: async (from: number, to: number) => {
+                duringRead(id, from, to)
+                await Promise.resolve()
+                if (released) throw new Error('Released observation')
+                return events.slice(from, to)
+              },
+            },
+            [Symbol.dispose]() {
+              released = true
+            },
+          }
+        },
       },
       sessionPersistence: { stat },
       agentDefaultModel: { saveSelection: defaultSelection },
@@ -151,6 +169,7 @@ function fixture(history = () => true) {
     mount,
     create,
     defaultSelection,
+    duringRead,
     begin,
     allow,
     target,
@@ -800,5 +819,104 @@ it('budgets the source summary and preserves oversized multilingual edits before
   expect(await f.service.historyFor(id)).toBeUndefined()
   await f.service.action(id, { kind: 'send', id: f.id, revision: saved.revision, ...edits, document: 'short' }, f.allow)
   expect(f.sessions.get(id)!.agent.followup).toHaveBeenCalledOnce()
+  expect(await f.service.historyFor(id)).toBeUndefined()
+})
+
+it.each(['replaced', 'advanced'])('does not summarize a source that was %s during a bounded read', async (change) => {
+  const f = fixture()
+  f.duringRead.mockImplementationOnce(() => {
+    if (change === 'advanced') f.source.append('turn/start', { turn: 2 })
+    else f.sessions.set('original', { ...f.source, agent: { ...f.source.agent } })
+  })
+  await expect(f.begin()).rejects.toMatchObject({ code: 'session/agent-busy' })
+  expect(f.duringRead).toHaveBeenCalledExactlyOnceWith('original', 0, 2)
+  expect(f.source.agent.followup).not.toHaveBeenCalled()
+  expect(f.store.readHandoff('original')).toBeUndefined()
+})
+
+it('leaves a just-finished summary pending until a fresh receipt instead of interrupting or duplicating it', async () => {
+  const f = fixture()
+  await f.begin()
+  f.duringRead.mockImplementationOnce(() => f.source.finish('finished while reading'))
+  const status = () => f.service.action('original', { kind: 'status', id: f.id }, f.allow)
+  expect(await status()).toMatchObject({ phase: 'summarizing' })
+  expect(f.create).not.toHaveBeenCalled()
+  expect(await status()).toMatchObject({ phase: 'draft', document: 'finished while reading' })
+  expect(f.create).toHaveBeenCalledOnce()
+  expect(f.source.agent.followup).toHaveBeenCalledOnce()
+})
+
+it('still cancels the same summary if its step advances during the receipt read', async () => {
+  const f = fixture()
+  await f.begin()
+  f.source.append('turn/start', { turn: 2 })
+  f.source.append('user/message', f.source.agent.inbox.nextTurn.shift())
+  f.duringRead.mockImplementationOnce(() => f.source.append('step/start', { turn: 2, step: 1 }))
+  expect(await f.service.action('original', { kind: 'cancel', id: f.id }, f.allow)).toMatchObject({
+    phase: 'cancelled',
+  })
+  expect(f.source.agent.cancel).toHaveBeenCalledOnce()
+  expect(f.duringRead).toHaveBeenLastCalledWith('original', 2, 6)
+})
+
+it('keeps cancellation retryable when no stable receipt is available', async () => {
+  const f = fixture()
+  await f.begin()
+  f.source.append('turn/start', { turn: 2 })
+  f.source.append('user/message', f.source.agent.inbox.nextTurn.shift())
+  const cancel = () => f.service.action('original', { kind: 'cancel', id: f.id }, f.allow)
+  f.duringRead.mockImplementation(() => f.source.append('step/start', { turn: 2, step: 1 }))
+  await expect(cancel()).rejects.toThrow('changed or is busy')
+  expect(f.source.agent.cancel).not.toHaveBeenCalled()
+  f.duringRead.mockReset()
+  expect(await cancel()).toMatchObject({ phase: 'cancelled' })
+  expect(f.source.agent.cancel).toHaveBeenCalledOnce()
+})
+
+it('does not cancel a later turn while checking the claimed summary receipt', async () => {
+  const f = fixture()
+  await f.begin()
+  f.duringRead.mockClear()
+  f.source.append('turn/start', { turn: 2 })
+  f.source.append('user/message', f.source.agent.inbox.nextTurn.shift())
+  f.duringRead.mockImplementationOnce(() => {
+    f.source.append('turn/end', { turn: 2, reason: { kind: 'completed' } })
+    f.source.append('turn/start', { turn: 3 })
+  })
+  expect(await f.service.action('original', { kind: 'cancel', id: f.id }, f.allow)).toMatchObject({
+    phase: 'cancelled',
+  })
+  expect(f.duringRead).toHaveBeenNthCalledWith(1, 'original', 2, 5)
+  expect(f.duringRead).toHaveBeenLastCalledWith('original', 2, 7)
+  expect(f.source.agent.cancel).not.toHaveBeenCalled()
+})
+
+it('does not queue a second first input if the destination advances during delivery validation', async () => {
+  const f = fixture()
+  await f.begin()
+  f.source.finish('a summary')
+  const draft = (await f.service.action('original', { kind: 'status' }, f.allow))!
+  const id = draft.destinationSessionId!
+  const dest = f.sessions.get(id)!
+  dest.append('model/selection', f.target)
+  f.duringRead.mockImplementation((reading) => {
+    if (reading === id) dest.append('turn/start', { turn: 1 })
+  })
+  await expect(
+    f.service.action(
+      id,
+      {
+        kind: 'send',
+        id: f.id,
+        revision: draft.revision,
+        document: draft.document,
+        instruction: '',
+        allowHistory: true,
+      },
+      f.allow,
+    ),
+  ).rejects.toMatchObject({ code: 'session/agent-busy' })
+  expect(dest.agent.followup).not.toHaveBeenCalled()
+  expect(f.store.readHandoff(id, f.id)?.phase).toBe('draft')
   expect(await f.service.historyFor(id)).toBeUndefined()
 })

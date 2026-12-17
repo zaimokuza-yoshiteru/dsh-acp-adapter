@@ -1,3 +1,5 @@
+import { SessionLogOffset } from '@deepseek-ai/dsh-session'
+import { observedLength, readObservedEvents } from '../composition/observation-events.ts'
 import { currentProjections } from '../composition/current-projections.ts'
 import { selectSessionModel } from '../composition/session-model-selection.ts'
 import type { Context } from '@deepseek-ai/cordis'
@@ -75,7 +77,7 @@ export function createMemberModels(ctx: Context, { sidecar, adapterFor }: Member
     const next = observation.projections?.values.modelSelection?.next
     return {
       session: undefined,
-      sessionSeq: Number(observation.cursor) + 1,
+      sessionSeq: observedLength(observation),
       lastUsed: observation.projections?.values.modelSelection?.lastUsed,
       next: next ?? null,
       recorded: next,
@@ -94,13 +96,15 @@ export function createMemberModels(ctx: Context, { sidecar, adapterFor }: Member
     // any model change, ABA sequence, request or other activity invalidates it.
     using observation = await query.observeSession(id as never)
     if (
-      Number(observation.cursor) + 1 !== cut.sessionSeq ||
+      observedLength(observation) !== cut.sessionSeq ||
       nativeKey(observation.projections?.values.modelSelection?.next) !== saved.nativeSelectionKey
     )
       return false
-    return observation.events
-      .slice(saved.sessionSeq)
-      .every((event) => event.type === 'session/end-seed' && event.data.inherited !== true)
+    const suffix = await readObservedEvents(observation, saved.sessionSeq)
+    return (
+      observation.data.seq === cut.sessionSeq &&
+      suffix.every((event) => event.type === 'session/end-seed' && event.data.inherited !== true)
+    )
   }
   // Agent creation is awaited before queued input can prepare its first step.
   // Native model ownership restores already-live members on late mount; never
@@ -110,8 +114,10 @@ export function createMemberModels(ctx: Context, { sidecar, adapterFor }: Member
     if (localSubagentIdentity(ctx, agent) === undefined || provider === undefined || adapterFor(provider) === undefined)
       return
     const selected = agent.model.current()
-    const selectedSeq = agent.session.seq
-    const owns = () => active && !signal?.aborted && ctx.get('agents', false)?.get(agent.id) === agent
+    const session = agent.session
+    const selectedSeq = session.seq
+    const owns = () =>
+      active && !signal?.aborted && agent.session === session && ctx.get('agents', false)?.get(agent.id) === agent
     const saved = await selectionFor(agent.id, provider, owns)
     if (!owns() || saved === undefined) return
     const cut = await currentCut(agent.id)
@@ -134,15 +140,21 @@ export function createMemberModels(ctx: Context, { sidecar, adapterFor }: Member
     )
       return
     const selection = { provider, model: saved.model }
-    const before = agent.session.seq
+    const before = session.seq
     selectSessionModel(agent, selection)
-    // When select is a no-op, an earlier identical native selection may already be durable.
-    const seq =
-      agent.session.seq > before
-        ? before
-        : agent.session.snapshotEvents().findLast((event) => event.type === 'model/selection')?.seq
-    if (seq === undefined || !owns() || !sessions || !(await sessions.flush(agent.session))) return
-    if ((await hasPersistedModelSelection(ctx, agent, seq, selection)) && owns()) {
+    // A no-op must be matched to the earlier durable selection. A same-value
+    // reselection while reading changes the sequence and invalidates this proof.
+    const after = session.seq
+    const unchanged = () => owns() && session.seq === after
+    let seq: number = before
+    if (after === before) {
+      const events = await session.readEvents(SessionLogOffset(0), before)
+      const prior = events.findLast((event) => event.type === 'model/selection')
+      if (events.length !== before || !prior) return
+      seq = prior.seq
+    }
+    if (!unchanged() || !sessions || !(await sessions.flush(session)) || !unchanged()) return
+    if ((await hasPersistedModelSelection(ctx, agent, seq, selection)) && unchanged()) {
       await sidecar.clearMemberModelSelection(agent.id, saved)
     }
   })

@@ -258,7 +258,7 @@ function createBridgeFixture(
     ? (initialSession ?? createFeedbackSession())
     : {
         seq: 0,
-        snapshotEvents: vi.fn(() => [] as readonly unknown[]),
+        readEvents: vi.fn(async () => [] as readonly unknown[]),
         header: { origin: role === 'teammate' ? 'subagent' : undefined },
         isOwnSeq: () => true,
       }
@@ -994,7 +994,7 @@ describe('session-owned native Teams MCP bridge', () => {
 
   it('retains feedback without retry when acceptance cannot be proven', async () => {
     const fixture = await setup()
-    vi.spyOn(fixture.session, 'snapshotEvents').mockImplementation(() => {
+    vi.spyOn(fixture.session, 'readEvents').mockImplementation(async () => {
       throw new Error('The Session acceptance evidence is unavailable')
     })
     fixture.lease.beginPrompt(new AbortController().signal)
@@ -1036,6 +1036,180 @@ describe('session-owned native Teams MCP bridge', () => {
     expect(fixture.lease.hasRetainedFeedback?.()).toBe(true)
   })
 
+  it.each([false, true])(
+    'retains later batch feedback in order until the first delivery is known (committed=%s)',
+    async (committed) => {
+      const fixture = await setup(undefined, [], true, 'lead', true)
+      const session = fixture.session as Session
+      const item = (text: string) => createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] })
+      const first = item('first')
+      const second = item('second')
+      const deliveries: unknown[] = []
+      fixture.lease.beginPrompt(new AbortController().signal)
+      vi.spyOn(session, 'readEvents').mockRejectedValueOnce(new Error('temporary read failure'))
+      fixture.agent.inject
+        .mockImplementationOnce(() => {
+          if (committed) {
+            session.append('user/message', first, { surfaceOp: 'append' })
+            deliveries.push(first)
+          }
+          throw new Error('uncertain first delivery')
+        })
+        .mockImplementation((message) => {
+          deliveries.push(message)
+        })
+      fixture.execute.mockResolvedValueOnce({
+        content: [],
+        isError: false,
+        additionalContexts: [first, second, second],
+      } as never)
+      const result = await fixture.client.callTool({ name: 'list_agents', arguments: {} })
+      expect(result.isError).toBe(true)
+      expect(deliveries).toEqual(committed ? [first] : [])
+      expect(fixture.lease.hasRetainedFeedback?.()).toBe(true)
+      await Promise.all([fixture.lease.flushHostFeedback!(), fixture.lease.flushHostFeedback!()])
+      await fixture.lease.flushHostFeedback!()
+      expect(deliveries).toEqual([first, second])
+      expect(fixture.lease.hasRetainedFeedback?.()).toBe(false)
+      expect(fixture.execute).toHaveBeenCalledOnce()
+    },
+  )
+
+  it('publishes the shared recovery before a history reader can synchronously reenter flush', async () => {
+    const fixture = await setup(undefined, [], true, 'lead', true)
+    const session = fixture.session as Session
+    const read = session.readEvents.bind(session)
+    let nested: Promise<void> | undefined
+    const observed = vi.spyOn(session, 'readEvents').mockImplementationOnce((from, to) => {
+      nested = fixture.lease.flushHostFeedback!()
+      return read(from, to)
+    })
+    fixture.lease.beginPrompt(new AbortController().signal)
+    fixture.agent.inject.mockImplementationOnce(() => {
+      throw new Error('failed before commit')
+    })
+    const context = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'one' }] })
+    fixture.execute.mockResolvedValueOnce({ content: [], isError: false, additionalContexts: [context] } as never)
+    const result = await fixture.client.callTool({ name: 'list_agents', arguments: {} })
+    await nested
+    expect(result.isError).not.toBe(true)
+    expect(observed).toHaveBeenCalledOnce()
+    expect(fixture.agent.inject).toHaveBeenCalledTimes(2)
+    expect(fixture.lease.hasRetainedFeedback?.()).toBe(false)
+  })
+
+  it.each(['inbox', 'history', 'spliced', 'replaced', 'registry', 'short', 'wrong-seq'] as const)(
+    'rechecks a failed inject after an asynchronous feedback read (%s)',
+    async (scenario) => {
+      const fixture = await setup(undefined, [], true, 'lead', true)
+      const session = fixture.session as Session
+      const context = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'held' }] })
+      const entered = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<void>()
+      const read = session.readEvents.bind(session)
+      const baseline = session.seq
+      const observe = vi.spyOn(session, 'readEvents').mockImplementationOnce(async (from, to) => {
+        const events = await read(from, to)
+        entered.resolve()
+        await release.promise
+        if (scenario === 'short') return []
+        if (scenario === 'wrong-seq') return [events[0]!, events[0]!]
+        return events
+      })
+      fixture.lease.beginPrompt(new AbortController().signal)
+      fixture.agent.inject.mockImplementationOnce(() => {
+        if (scenario === 'short' || scenario === 'wrong-seq') {
+          session.append('step/end', { turn: 1, step: 1 })
+          session.append('step/start', { turn: 1, step: 2 })
+        }
+        if (scenario === 'spliced')
+          session.append('agent/inbox/spliced', { target: 'next-step', start: 0, inserted: [context] })
+        throw new Error('uncertain inject')
+      })
+      const followup = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'next' }] })
+      const additionalContexts = scenario === 'replaced' ? [context, followup] : [context]
+      fixture.execute.mockResolvedValueOnce({ content: [], isError: false, additionalContexts } as never)
+      const response = fixture.client.callTool({ name: 'list_agents', arguments: {} })
+      const replacement = { ...fixture.agent, inject: vi.fn() }
+      try {
+        await Promise.race([entered.promise, response])
+        expect(observe).toHaveBeenCalledWith(baseline, session.seq)
+        if (scenario === 'inbox') fixture.agent.inbox.nextTurn.push(context)
+        if (scenario === 'history') session.append('user/message', context, { surfaceOp: 'append' })
+        if (scenario === 'replaced') fixture.replaceCurrentAgent(replacement)
+        if (scenario === 'registry') delete fixture.services.sessions
+      } finally {
+        release.resolve()
+      }
+      const result = await response
+      expect(fixture.agent.inject).toHaveBeenCalledOnce()
+      expect(replacement.inject).not.toHaveBeenCalled()
+      if (scenario === 'inbox' || scenario === 'spliced') expect(result.isError).not.toBe(true)
+      else {
+        expect(result.isError).toBe(true)
+        expect(fixture.lease.hasRetainedFeedback?.()).toBe(true)
+        if (scenario === 'registry') {
+          await expect(fixture.lease.flushHostFeedback!()).rejects.toMatchObject({
+            code: 'ACP_HOST_FEEDBACK_COMMIT_FAILED',
+          })
+          expect(fixture.agent.inject).toHaveBeenCalledOnce()
+          fixture.services.sessions = { get: () => session }
+        }
+        await fixture.lease.flushHostFeedback!()
+      }
+      expect(replacement.inject.mock.calls).toEqual(scenario === 'replaced' ? [[context], [followup]] : [])
+      expect(fixture.agent.inject).toHaveBeenCalledTimes(['short', 'wrong-seq', 'registry'].includes(scenario) ? 2 : 1)
+      expect(fixture.lease.hasRetainedFeedback?.()).toBe(false)
+      expect(fixture.execute).toHaveBeenCalledOnce()
+    },
+  )
+
+  it.each(['same', 'replaced'] as const)(
+    'joins concurrent feedback flushes and revalidates the restored owner after reading (%s)',
+    async (scenario) => {
+      const fixture = await setup(undefined, [], true, 'lead', true)
+      const context = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'pending' }] })
+      fixture.lease.beginPrompt(new AbortController().signal)
+      fixture.agent.inject.mockImplementation(() => {
+        throw new Error('offline')
+      })
+      fixture.execute.mockResolvedValueOnce({ content: [], isError: false, additionalContexts: [context] } as never)
+      await fixture.client.callTool({ name: 'list_agents', arguments: {} })
+      expect(fixture.lease.hasRetainedFeedback?.()).toBe(true)
+      const session = restoreFeedbackSession(fixture.session as Session)
+      const target = { ...fixture.agent, session, inject: vi.fn() }
+      fixture.replaceCurrentAgent(target)
+      const entered = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<void>()
+      const read = session.readEvents.bind(session)
+      const observe = vi.spyOn(session, 'readEvents').mockImplementationOnce(async (from, to) => {
+        const events = await read(from, to)
+        entered.resolve()
+        await release.promise
+        return events
+      })
+      const other = { ...target, inject: vi.fn() }
+      const both = Promise.allSettled([fixture.lease.flushHostFeedback!(), fixture.lease.flushHostFeedback!()])
+      try {
+        await Promise.race([entered.promise, both])
+        expect(observe).toHaveBeenCalledOnce()
+        if (scenario === 'replaced') fixture.replaceCurrentAgent(other)
+      } finally {
+        release.resolve()
+      }
+      const status = scenario === 'same' ? 'fulfilled' : 'rejected'
+      expect((await both).map((result) => result.status)).toEqual([status, status])
+      expect(fixture.lease.hasRetainedFeedback?.()).toBe(scenario === 'replaced')
+      expect(target.inject).toHaveBeenCalledTimes(scenario === 'same' ? 1 : 0)
+      expect(other.inject).not.toHaveBeenCalled()
+      if (scenario === 'replaced') {
+        await fixture.lease.flushHostFeedback!()
+        expect(other.inject).toHaveBeenCalledExactlyOnceWith(context)
+      }
+      expect(fixture.execute).toHaveBeenCalledOnce()
+    },
+  )
+
   it('retries retained feedback through an Agent restored from the same native Session prefix', async () => {
     const fixture = await setup(undefined, [], true, 'lead', true)
     fixture.lease.beginPrompt(new AbortController().signal)
@@ -1071,15 +1245,15 @@ describe('session-owned native Teams MCP bridge', () => {
   it('retries continuity proof from the original append-only Session after one snapshot read fails', async () => {
     const fixture = await setup(undefined, [], true, 'lead', true)
     const originalSession = fixture.session as Session
-    const nativeSnapshot = originalSession.snapshotEvents.bind(originalSession)
+    const nativeRead = originalSession.readEvents.bind(originalSession)
     let failBaselineReadOnce = true
-    vi.spyOn(originalSession, 'snapshotEvents').mockImplementation(
-      (from = SessionLogOffset(0), to = originalSession.seq) => {
+    vi.spyOn(originalSession, 'readEvents').mockImplementation(
+      async (from = SessionLogOffset(0), to = originalSession.seq) => {
         if (from === SessionLogOffset(0) && to === SessionLogOffset(3) && failBaselineReadOnce) {
           failBaselineReadOnce = false
           throw new Error('temporary native snapshot read failure')
         }
-        return nativeSnapshot(from, to)
+        return nativeRead(from, to)
       },
     )
     fixture.lease.beginPrompt(new AbortController().signal)
@@ -1126,12 +1300,12 @@ describe('session-owned native Teams MCP bridge', () => {
       source: { kind: 'test' } as never,
       content: [{ type: 'text', text: 'commit before observer failure' }],
     })
-    const nativeSnapshot = originalSession.snapshotEvents.bind(originalSession)
+    const nativeRead = originalSession.readEvents.bind(originalSession)
     const originalBoundary = originalSession.seq
-    vi.spyOn(originalSession, 'snapshotEvents').mockImplementation(
-      (from = SessionLogOffset(0), to = originalSession.seq) => {
+    vi.spyOn(originalSession, 'readEvents').mockImplementation(
+      async (from = SessionLogOffset(0), to = originalSession.seq) => {
         if (from === originalBoundary && to > from) return []
-        return nativeSnapshot(from, to)
+        return nativeRead(from, to)
       },
     )
     fixture.agent.inject.mockImplementationOnce(() => {
@@ -1286,7 +1460,7 @@ describe('session-owned native Teams MCP bridge', () => {
     expect(result.isError).toBe(true)
     const replacement = {
       id: 'lead',
-      session: { seq: 0, snapshotEvents: vi.fn(() => []) },
+      session: { seq: 0, readEvents: vi.fn(async () => []) },
       inbox: { nextStep: [], nextTurn: [] },
       steer: vi.fn(),
       inject: vi.fn(),

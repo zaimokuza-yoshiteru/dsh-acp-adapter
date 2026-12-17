@@ -52,6 +52,7 @@ export function imContinuationFixture() {
   const received = { message: next.key, receivedAt: Date.now() + 1_000 }
   const inboxEvent = { type: 'agent/inbox/spliced', data: { inserted: [structuredClone(input)] } }
   const nativeEvents = [inboxEvent, { type: 'user/message', data: input }]
+  const history = { readEvents: async (from: number, to: number) => nativeEvents.slice(from, to) }
   const routed = { dispatch: 'done', outcome: { kind: 'handled', by: 'dispatcher', sessions: [sessionId] } }
   const sources = [
     { id: 'work', bot: 'bot', users: ['member'], chats: ['group'], writable: true, dispatch: { ...composition } },
@@ -68,7 +69,18 @@ export function imContinuationFixture() {
       chat: (key: string) => [first.chat, next.chat].find((c) => c.key === key),
     },
     storageDomain: { get: () => ({ table: () => new Map([['bot|different-platform-event-id', received]]) }) },
-    sessionQuery: { observeSession: async () => ({ events: nativeEvents, [Symbol.dispose]() {} }) },
+    sessionQuery: {
+      observeSession: async () => ({
+        cursor: nativeEvents.length - 1,
+        data: {
+          get seq() {
+            return nativeEvents.length
+          },
+          readEvents: history.readEvents,
+        },
+        [Symbol.dispose]() {},
+      }),
+    },
   }
   const ctx = { get: (name: string) => services[name] } as unknown as Context
   const originalKey = imInputKey(ctx, sessionId, [inbox(first.key)])
@@ -89,6 +101,7 @@ export function imContinuationFixture() {
     received,
     fence,
     nativeEvents,
+    history,
     inboxEvent,
     services,
     routed,

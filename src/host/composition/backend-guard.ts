@@ -189,7 +189,10 @@ export function installAcpBackendGuard(ctx: Context, options: AcpBackendGuardOpt
         decision.kind === 'enter' &&
         decision.messages.some((m) => m.id === input.id)
       ) {
-        const recovered = await readCommittedModelRetry(projectionCtx, agent.session, input.source.failureSeq, signal)
+        const recovered = await readCommittedModelRetry(projectionCtx, agent.session, input.source.failureSeq, signal, {
+          id: input.id,
+          stage: 'prepare',
+        })
         if (recovered?.ticket.committed)
           claims.set(signal, {
             turn,
