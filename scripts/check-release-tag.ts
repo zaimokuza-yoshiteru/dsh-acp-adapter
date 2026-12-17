@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process'
 import { assertRemoteTagMatchesLocal } from './github-release.ts'
 
 const branch = '0.3.0-alpha'
-type Read = <T>(path: string) => T
+type Read = <T>(path: string, jq?: string) => T
 type Rule = {
   id: number
   target: string
@@ -57,7 +57,7 @@ type Suite = {
   rule_evaluations: { enforcement: string; rule_type: string; result: string; rule_source: { id?: number } }[]
 }
 
-export function checkReleaseTag(args: string[], read: Read) {
+export function checkReleaseTag(args: string[], read: Read = get) {
   const [mode, tag, sha] = args
   assert(
     args.length === 3 &&
@@ -102,7 +102,7 @@ export function checkReleaseTag(args: string[], read: Read) {
   }
   assert(current && /^[a-f0-9]{40}$/.test(current.object.sha), 'Missing remote release tag')
   // An annotated tag has its own object SHA in the rule suite. Compare the peeled commit separately.
-  assertRemoteTagMatchesLocal(ref, sha, read)
+  assertRemoteTagMatchesLocal(ref, sha, (path, _body, jq) => read(path, jq))
   const history = read<Pick<Suite, 'id' | 'result'>[]>(
     `rulesets/rule-suites?ref=${encodeURIComponent(ref)}&evaluate_status=active&per_page=100`,
   )
@@ -137,10 +137,12 @@ export function checkReleaseTag(args: string[], read: Read) {
   )
 }
 
-function get<T>(path: string): T {
+function get<T>(path: string, jq?: string): T {
   const url = 'repos/zaimokuza-yoshiteru/dsh-acp-adapter' + (path ? '/' + path : '')
+  const args = ['api', '--hostname', 'github.com', '--method', 'GET', url]
+  if (jq) args.push('--jq', jq)
   try {
-    const response = execFileSync('gh', ['api', '--hostname', 'github.com', '--method', 'GET', url], {
+    const response = execFileSync('gh', args, {
       encoding: 'utf8',
       stdio: 'pipe',
       timeout: 30000,
@@ -154,7 +156,7 @@ function get<T>(path: string): T {
 if (import.meta.main) {
   const args = process.argv.slice(2)
   try {
-    checkReleaseTag(args, get)
+    checkReleaseTag(args)
     console.log(`[release tag] ${args[0]} passed for ${args[1]} at ${args[2]}`)
   } catch (error) {
     console.error(

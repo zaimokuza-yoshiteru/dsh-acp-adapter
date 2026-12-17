@@ -1,5 +1,8 @@
-import { expect, it } from 'vitest'
+import { execFileSync } from 'node:child_process'
+import { expect, it, vi } from 'vitest'
 import { checkReleaseTag } from '../../scripts/check-release-tag.ts'
+
+vi.mock('node:child_process', () => ({ execFileSync: vi.fn() }))
 
 const tag = 'v1.2.3-rc.1'
 const sha = 'a'.repeat(40)
@@ -58,6 +61,22 @@ function fixture() {
   const check = (mode: string) => checkReleaseTag([mode, tag, sha], <T>(path: string) => data[path] as T)
   return { actor, creation, lock, run, suite, data, check }
 }
+
+it('projects the tag commit to its SHA in gh before a large patch can overflow the Node buffer', () => {
+  const { data } = fixture()
+  const repo = 'repos/zaimokuza-yoshiteru/dsh-acp-adapter'
+  const gh = vi.mocked(execFileSync).mockImplementation((_file, args) => {
+    const url = args?.find((arg) => arg.startsWith(repo))
+    if (!url) throw new Error('Unexpected gh request')
+    return JSON.stringify(data[url.slice(repo.length + 1)])
+  })
+  checkReleaseTag(['audit', tag, sha])
+  expect(gh).toHaveBeenCalledWith(
+    'gh',
+    ['api', '--hostname', 'github.com', '--method', 'GET', repo + '/commits/' + ref, '--jq', '{sha: .sha}'],
+    expect.anything(),
+  )
+})
 
 it('requires an unused version on the verified development branch tip', () => {
   const { data, run, check } = fixture()
