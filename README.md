@@ -11,9 +11,9 @@
 | DSH 版本                                                                                         | 可直接安装的插件                             | 发行说明                                                                                      |
 | ------------------------------------------------------------------------------------------------ | -------------------------------------------- | --------------------------------------------------------------------------------------------- |
 | [0.3.0-alpha.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-alpha.1) | `@zaimokuza/dsh-acp-adapter@0.3.0-alpha.1.1` | [Alpha](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.3.0-alpha.1.1) |
-| [0.3.0-rc.3](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.3)       | `@zaimokuza/dsh-acp-adapter@0.3.0-rc.3.2`    | [RC](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.3.0-rc.3.2)       |
+| [0.3.0-rc.4](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.4)       | `@zaimokuza/dsh-acp-adapter@0.3.0-rc.4.1`    | [RC](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.3.0-rc.4.1)       |
 
-**已安装 RC 的用户**可在插件详情中展开「版本」，勾选「显示预发布版本」，再点目标版本右侧的「更新」。顶部推荐只包含正式版。仍使用较早宿主时，请保留对应版本。DSH RC.2 使用 [0.3.0-rc.2.2](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.3.0-rc.2.2)，RC.1 使用 [0.3.0-rc.1.5](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.3.0-rc.1.5)。
+**已安装 RC 的用户**可在插件详情中展开「版本」，勾选「显示预发布版本」，再点目标版本右侧的「更新」。顶部推荐只包含正式版。仍使用较早宿主时，请保留对应版本。DSH RC.3 使用 [0.3.0-rc.3.2](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.3.0-rc.3.2)，RC.2 使用 [0.3.0-rc.2.2](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.3.0-rc.2.2)，RC.1 使用 [0.3.0-rc.1.5](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.3.0-rc.1.5)。
 
 **升级到 DSH RC.4 前**，如果默认模式仍为独立的 **ACP** 预设，请先在「设置 → Agent 预设 → 标准模式」中点击「设为新任务默认」。已升级后遇到 `Unknown agent preset: acp-adapter` 也可以这样恢复新建任务。RC.4 适配器保留旧预设会话的记录，但这些会话只能在[兼容的旧版本](docs/native-reuse.md#agent-差异与旧版预设)中继续。通过原生模式的模型菜单选择 Agent 的会话不受影响。
 
@@ -29,28 +29,16 @@
 **桌面端**在应用菜单的「管理 dsh 命令…」安装 CLI，完全退出应用，运行以下命令后再打开应用。
 
 ```sh
-dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.3.0-rc.3.2 --save-exact
+dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.3.0-rc.4.1 --save-exact
 ```
 
 **Web 端**需要 pnpm 和 Node.js 24.22.3–24.x 或 ≥26.13.1。
 
 ```sh
-npx @deepseek-ai/dsh@0.3.0-rc.3 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.3.0-rc.3.2 --save-exact
+npx @deepseek-ai/dsh@0.3.0-rc.4 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.3.0-rc.4.1 --save-exact
 ```
 
-DSH 0.3.0-rc.3 桌面下载 · [macOS（Apple 芯片）](https://download.deepseek.com/dsh-desk/bin/mac-arm64/stable/deepseek-harness-0.3.0-rc.3-mac-arm64.dmg) · [Windows x64](https://download.deepseek.com/dsh-desk/bin/win-x64/stable/deepseek-harness-0.3.0-rc.3-win-x64.exe)
-
-</details>
-
-<details>
-<summary>本地试装候选包 0.3.0-rc.4.1</summary>
-
-`@zaimokuza/dsh-acp-adapter@0.3.0-rc.4.1` 仅适用于 [DSH `0.3.0-rc.4`](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.4)。仍在使用 RC.3 时请保留插件 `0.3.0-rc.3.2`。试装时将示例路径替换为本地候选包的绝对路径，按使用环境选择一条命令。
-
-```sh
-dsh plugin --profile desktop add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-rc.4.1.tgz" --save-exact
-npx @deepseek-ai/dsh@0.3.0-rc.4 plugin --profile web add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-rc.4.1.tgz" --save-exact
-```
+DSH 0.3.0-rc.4 桌面下载 · [macOS（Apple 芯片）](https://download.deepseek.com/dsh-desk/bin/mac-arm64/stable/deepseek-harness-0.3.0-rc.4-mac-arm64.dmg) · [Windows x64](https://download.deepseek.com/dsh-desk/bin/win-x64/stable/deepseek-harness-0.3.0-rc.4-win-x64.exe)
 
 </details>
 
