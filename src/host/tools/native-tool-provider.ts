@@ -91,6 +91,30 @@ function providerPath(owner: Fiber, packageName: string): string | undefined {
   if (owner.runtime?.callback === namedExport(require(path), 'apply')) return path
 }
 
+// A shell registered inside a preset may come from the Host's module graph
+// without a top-level Loader fiber. The adapter's own import can then be a
+// different instance. Only use this fallback for the Forge display hint.
+function scopedShellProvider(
+  ctx: Context,
+  scopeOf: (ctx: Context) => object | undefined,
+  scope: object,
+  packageName: string,
+): Fiber | undefined {
+  if (packageName !== '@deepseek-ai/dsh-tool-bash' && packageName !== '@deepseek-ai/dsh-tool-pwsh') return
+  for (const runtime of ctx.registry.values()) {
+    for (const fiber of runtime.fibers) {
+      if (
+        fiber.state === activeFiber &&
+        fiber.entry?.options.name === packageName &&
+        scopeOf(fiber.ctx) === scope &&
+        service(fiber.ctx, 'tools') === service(ctx, 'tools') &&
+        providerPath(fiber, packageName)
+      )
+        return fiber
+    }
+  }
+}
+
 // SwitchStyle adds a resolver but passes arguments unchanged, even for a remote
 // target. Never invoke that resolver here. Only DSH can select a host at execution.
 function isSwitchCopy(entry: ToolDefinition, host: Fiber | undefined) {
@@ -148,9 +172,11 @@ export function nativeToolProvider(
     // Standard DSH installs file tools on an enclosing preset. The entry in
     // the provider's own scope must also be the one advertised to this Agent.
     for (const scope of chain) {
-      const owner = providerAtScope(ctx, scopeOf, packageName, scope)
-      if (owner && registers(owner) && currentTool(tools, definition.name, scope) === definition)
-        return providerPath(owner, packageName)
+      if (currentTool(tools, definition.name, scope) !== definition) continue
+      const owner =
+        providerAtScope(ctx, scopeOf, packageName, scope) ??
+        (scope && scopedShellProvider(ctx, scopeOf, scope, packageName))
+      if (owner && registers(owner)) return providerPath(owner, packageName)
     }
   } catch {
     // Missing optional peer, unloaded registration or inconclusive identity.

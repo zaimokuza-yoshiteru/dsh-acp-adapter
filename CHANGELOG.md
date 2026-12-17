@@ -10,12 +10,14 @@ This log also covers release candidates. Check [GitHub Releases](https://github.
 
 - 仅适用于 DSH `0.3.0-rc.4`。DSH 的 Bash 工具在执行时可以省略 `description`，沙箱和审批要求不变。仍在使用 DSH RC.3 的用户请保留插件 `0.3.0-rc.3.2`。
 - 修复 CodeBuddy 或 OpenCode 恢复会话后，选择同一模型却无法重发的问题。点击「重新连接并确认模型」不会发送消息，确认成功后再手动重发。重启时若模型目录仍在加载，插件会保留原选择并在发送前核验。[#151](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues/151)
+- 修复部分原生预设中通过 ACP 成功切换 Git 分支后，Forge 面板仍显示旧分支的问题。
 - 移除独立的 ACP 预设和「旧 ACP 模式」开关。请在 DSH 原生模式的模型菜单中选择 Agent。旧预设会话保留历史，续聊需使用 DSH RC.3 和插件 `0.3.0-rc.3.2` 等兼容组合。若默认模式仍为 ACP，请在升级前改用原生模式。
 
 ### English
 
 - Requires DSH `0.3.0-rc.4`. The DSH Bash tool accepts calls without a `description` at execution time. Sandbox and approval requirements are unchanged. On DSH RC.3, keep plugin `0.3.0-rc.3.2`.
 - Fixed a blocked resend when resuming CodeBuddy or OpenCode with the same model. **Reconnect and confirm model** verifies the selection without sending the message. Once confirmed, resend it manually. After a restart, the adapter retains the selected model while the catalog loads and verifies it before sending. [#151](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues/151)
+- Fixed a stale Forge branch display after a successful Git branch switch through ACP in some native presets.
 - Removed the standalone ACP preset and the **Legacy ACP mode** setting. Choose the Agent in a native DSH mode’s model picker. Sessions tied to the old preset retain their history and require a compatible pair such as DSH RC.3 and plugin `0.3.0-rc.3.2` to resume. If ACP is still your default, switch to a native mode before upgrading.
 
 ## 0.3.0-rc.3.2
