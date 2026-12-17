@@ -3,7 +3,6 @@ import { LlmError } from '@deepseek-ai/dsh-llm'
 import type { LlmCallConfig } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
-import type {} from '@deepseek-ai/dsh-compaction'
 import type {} from '@deepseek-ai/dsh-api-session-controller/types'
 import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
 import { installMemberRouteGuard } from '../teams/member-route-guard.ts'
@@ -220,7 +219,6 @@ export function installAcpBackendGuard(ctx: Context, options: AcpBackendGuardOpt
       if (stableManaged || requiresAcpModelSwitchExit(previous, resolved, options.ownsProvider)) {
         const presets = projectionCtx.get('agentPresets', false)
         const preset = presets?.presetForSession(session)
-        const ordinary = preset !== 'acp-adapter'
         const canSwitchNamed =
           options.canSwitchNamedModel?.(resolved.provider) === true && session.header.origin !== 'subagent'
         if (
@@ -229,10 +227,7 @@ export function installAcpBackendGuard(ctx: Context, options: AcpBackendGuardOpt
           presets === undefined ||
           (!stableManaged &&
             (!isAcpSessionModelSwitch(previous, resolved, preset, canSwitchNamed) ||
-              presets.composedPreset(payload.agent.ctx) !== preset ||
-              (!ordinary &&
-                (presets.serviceFor(payload.agent, 'compaction') !== undefined ||
-                  payload.agent.ctx.get('compaction', false) !== undefined))))
+              presets.composedPreset(payload.agent.ctx) !== preset))
         )
           throw transitionError(
             'ACP_MODEL_SWITCH_UNAVAILABLE',
@@ -285,7 +280,7 @@ export function installAcpBackendGuard(ctx: Context, options: AcpBackendGuardOpt
               lookup.binding,
               resolved,
               payload.signal,
-              !stableManaged && ordinary,
+              !stableManaged,
             )
             payload.signal.throwIfAborted()
             return confirmedKey ?? modeIntentBindingKey(lookup.binding)

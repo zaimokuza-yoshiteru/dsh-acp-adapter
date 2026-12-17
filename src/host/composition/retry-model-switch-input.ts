@@ -6,6 +6,7 @@ import { RemoteError, type Principal } from '@deepseek-ai/dsh-typert-protocol'
 import {
   acpCanonicalHash16,
   modeIntentBindingKey,
+  type AcpBindingData,
   type AcpManagedModelIntent,
   type AcpSidecar,
 } from '../../persistence/sidecar.ts'
@@ -15,6 +16,32 @@ import { managedModelRetryNotice, matchesRetryInput, readModelRetry } from './ma
 import { permitsManagedModelScope, permitsOrdinaryModelScope } from './managed-model.ts'
 import { acpModelSelection } from '../../contract/model-selection.ts'
 import { readSessionFacts } from './session-facts.ts'
+
+interface NamedConfirmation {
+  expected?: { provider: string; model: string }
+  allowed(): boolean
+  verify?: (
+    binding: AcpBindingData,
+    owner: object,
+    target: { provider: string; model: string },
+    signal: AbortSignal,
+    current: () => boolean,
+  ) => Promise<void>
+}
+
+// A log record identifies the input, but must never authorize a future model change.
+// Reopening the chat, changing the selection or restarting the Host requires another confirmation.
+const confirmedInputs = new WeakMap<
+  object,
+  {
+    sidecar: AcpSidecar
+    session: object
+    head: number
+    failureSeq: number
+    bindingKey: string
+    ordinal: number
+  }
+>()
 
 /** A resend re-admits the original Host message; the Agent checks its model again before dispatch. */
 export async function retryModelSwitchInput(
@@ -27,6 +54,7 @@ export async function retryModelSwitchInput(
   signal: AbortSignal,
   confirmPending?: (profile: string, intent: AcpManagedModelIntent) => Promise<void>,
   canSwitchNamed?: (provider: string) => boolean,
+  confirmation?: NamedConfirmation,
 ): Promise<void> {
   const id = SessionId(sessionId)
   const unavailable = () =>
@@ -102,7 +130,6 @@ export async function retryModelSwitchInput(
       const confirmed = await readModelRetry(live, failureSeq, currentOwner, caller)
       if (!currentOwner() || !isDeepStrictEqual(confirmed, retry)) throw unavailable()
     }
-    const legacyPreset = () => ctx.get('agentPresets', false)?.composedPreset(agent.ctx) === 'acp-adapter'
     const firstTurnDraft = () =>
       ticket.committed && !agent.session.header.isSeeded && permitsOrdinaryModelScope(ctx, agent)
         ? readSessionFacts(ctx, agent.session).firstTurnOptions
@@ -111,10 +138,14 @@ export async function retryModelSwitchInput(
       const selected = agent.model.current()
       if (selected) return selected
       const fallback = ctx.get('agentDefaultModel', false)?.currentSelection()
-      return legacyPreset() || firstTurnDraft()?.provider === fallback?.provider ? fallback : undefined
+      return firstTurnDraft()?.provider === fallback?.provider ? fallback : undefined
     }
     const current = currentRoute()
     if (current === undefined) throw unavailable()
+    // Another window may have switched the model before this request reached the Host.
+    // Without an explicit destination a new ticket can only retry its original route.
+    const expected = confirmation?.expected ?? ticket.modelConfirmation
+    if (expected && (expected.provider !== current.provider || expected.model !== current.model)) throw unavailable()
     const assertCurrent = () => {
       if (!currentOwner()) throw unavailable()
       const next = currentRoute()
@@ -145,7 +176,6 @@ export async function retryModelSwitchInput(
         acpCanonicalHash16(bindingKey) !== ticket.bindingKey ||
         (managed && (!permitsManagedModelScope(ctx, agent, current.model) || intent?.bindingKey !== bindingKey)) ||
         (!managed &&
-          !legacyPreset() &&
           !(firstTurnDraft()?.provider === current.provider && binding.committedPromptOrdinal === 0) &&
           !(
             canSwitchNamed?.(current.provider) &&
@@ -156,8 +186,94 @@ export async function retryModelSwitchInput(
         throw unavailable()
       return binding
     }
+    const target = ticket.modelConfirmation
+    const sameTarget = target && current.provider === target.provider && current.model === target.model
+    if (confirmation?.verify && (!sameTarget || !ticket.committed || !confirmation.allowed())) throw unavailable()
+    // An older ticket has no reason. Only probe the same owned, healthy binding.
+    // The actual pre-dispatch check will classify a legacy failure if it recurs.
+    if (
+      confirmation &&
+      ticket.committed &&
+      !managed &&
+      !canSwitchNamed?.(current.provider) &&
+      permitsOrdinaryModelScope(ctx, agent) &&
+      acpModelSelection(current.model).kind === 'declared-model'
+    ) {
+      const bound = await sidecar.readLatestBinding(id)
+      const recovery = await sidecar.readRecoveryState(id)
+      assertCurrent()
+      if (
+        bound?.status !== 'ok' ||
+        bound.binding.provider !== current.provider ||
+        acpCanonicalHash16(modeIntentBindingKey(bound.binding)) !== ticket.bindingKey ||
+        (recovery && (recovery.kind !== 'healthy' || recovery.lastUserAction === 'rebind-blank'))
+      )
+        throw unavailable()
+      if (bound.binding.committedPromptOrdinal > 0) {
+        if (await sidecar.hasUncertainDispatch(id)) throw unavailable()
+        assertCurrent()
+        await ctx.llm.listModels(current.provider)
+        assertCurrent()
+        if (sameTarget && !canSwitchNamed?.(current.provider))
+          throw new RemoteError('session/agent-busy', 'The Agent model catalog is unavailable.', {
+            reason: 'MODEL_CONFIRMATION_REQUIRED',
+          })
+      }
+    }
     const binding = await readRetryBinding()
     assertCurrent()
+    let confirmedModel: ((key: string, ordinal: number) => boolean) | undefined
+    if (sameTarget) {
+      const previous = session.requestHeader()?.config
+      if (
+        !ticket.committed ||
+        !confirmation?.allowed() ||
+        managed ||
+        !permitsOrdinaryModelScope(ctx, agent) ||
+        previous?.provider !== target.provider ||
+        previous.model !== target.model ||
+        !canSwitchNamed?.(current.provider) ||
+        binding.committedPromptOrdinal <= 0 ||
+        (await sidecar.hasUncertainDispatch(id))
+      )
+        throw unavailable()
+      assertCurrent()
+      const key = modeIntentBindingKey(binding)
+      const ordinal = binding.committedPromptOrdinal
+      if (confirmation.verify) {
+        confirmedInputs.delete(agent)
+        await confirmation.verify(binding, session, target, AbortSignal.any([signal, maintenanceSignal]), () => {
+          assertCurrent()
+          return confirmation.allowed() && permitsOrdinaryModelScope(ctx, agent)
+        })
+        const latest = await readRetryBinding()
+        if (
+          modeIntentBindingKey(latest) !== key ||
+          latest.committedPromptOrdinal !== ordinal ||
+          (await sidecar.hasUncertainDispatch(id)) ||
+          (await sidecar.readDispatch(id, ticket.committed.dispatchKey)) ||
+          !confirmation.allowed()
+        )
+          throw unavailable()
+        assertCurrent()
+        confirmedInputs.set(agent, { sidecar, session, head, failureSeq, bindingKey: key, ordinal })
+        return
+      }
+      const proof = confirmedInputs.get(agent)
+      if (
+        proof?.sidecar !== sidecar ||
+        proof.session !== session ||
+        proof.head !== head ||
+        proof.failureSeq !== failureSeq ||
+        proof.bindingKey !== key ||
+        proof.ordinal !== ordinal
+      )
+        throw new RemoteError('session/agent-busy', 'Confirm the model before resending this input.', {
+          reason: 'MODEL_CONFIRMATION_REQUIRED',
+        })
+      confirmedModel = (actualKey, actualOrdinal) =>
+        actualKey === key && actualOrdinal === ordinal && confirmation.allowed() && authorized()
+    }
     if (intent && !intent.confirmed) {
       if (!confirmPending) throw unavailable()
       await confirmPending(binding.profileId, intent)
@@ -179,9 +295,16 @@ export async function retryModelSwitchInput(
         throw unavailable()
     }
     // A successful model confirmation or dispatch lookup does not pin the ACP binding.
-    await readRetryBinding()
+    const latestBinding = await readRetryBinding()
     assertCurrent()
+    if (confirmedModel && !confirmedModel(modeIntentBindingKey(latestBinding), latestBinding.committedPromptOrdinal))
+      throw unavailable()
+    confirmedInputs.delete(agent)
     // This single native insertion consumes the ticket synchronously, before another retry can enter.
-    agent.followup(ticket.committed ? managedModelRetryNotice(failureSeq, { agent, retry }) : message)
+    agent.followup(
+      ticket.committed
+        ? managedModelRetryNotice(failureSeq, { agent, retry: confirmedModel ? { ...retry, confirmedModel } : retry })
+        : message,
+    )
   })
 }

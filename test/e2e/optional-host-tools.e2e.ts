@@ -571,7 +571,7 @@ it('refreshes the followed Forge checkout after a successful ACP shell branch ch
         checkout = { state: state.checkout.state, branch: state.checkout.checkout?.branch }
     })()
     try {
-      await expect.poll(() => checkout).toEqual({ state: 'ready', branch: 'baseline' })
+      await expect.poll(() => checkout, { timeout: 10_000 }).toEqual({ state: 'ready', branch: 'baseline' })
       const revisit = vi.spyOn(panel, 'revisit')
       const name = process.platform === 'win32' ? 'pwsh' : 'bash'
       await runApproved(world, page, owner, {
@@ -587,8 +587,12 @@ it('refreshes the followed Forge checkout after a successful ACP shell branch ch
         { kind: 'foreground', exitCode: 0 },
       ])
       expect(results[0]).not.toMatchObject({ exitCode: 0 })
-      await expect.poll(() => checkout).toEqual({ state: 'ready', branch: 'acp-feature' })
+      expect(readFileSync(join(cwd, '.git', 'HEAD'), 'utf8').trim()).toBe('ref: refs/heads/acp-feature')
       expect(revisit.mock.calls.map(([id]) => id)).toEqual([owner.id])
+      // The shell returns before Forge finishes its sandboxed checkout inspection.
+      // Await the original refresh without triggering another inspection or command.
+      await expect(revisit.mock.results[0]!.value).resolves.toBeUndefined()
+      await expect.poll(() => checkout).toEqual({ state: 'ready', branch: 'acp-feature' })
     } finally {
       stop.abort()
       await following

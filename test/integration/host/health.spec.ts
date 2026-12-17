@@ -676,6 +676,7 @@ describe('AcpRemoteService current public surface', () => {
       'backendOf',
       'boundSessions',
       'clearAgentPreselection',
+      'confirmUnsentModel',
       'createdAgentSessions',
       'handoff',
       'health',

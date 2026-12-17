@@ -623,29 +623,25 @@ describe('cross-backend coordinator', () => {
     stop()
   })
 
-  it('keeps the native pending selection until the ACP preset confirms a same-Agent switch', async () => {
+  it('does not let a stale standard roster entry enable in-place switching for a retired preset', async () => {
     const used = { provider: 'acp-codex', model: 'old' }
     const next = { ...used, model: 'new' }
-    const other = { provider: 'acp-devin', model: 'other' }
     const f = fixture({
       livePreset: 'acp-adapter',
       row: { blank: false, agentPreset: 'standard' },
       projection: { lastUsed: used, next: used },
     })
+    f.routes.set({ providers: [used.provider], switchableProviders: [used.provider], historicalProviders: [] })
     const stop = f.coordinator.start()
     f.projection.set({ lastUsed: used, next })
     await settle()
-    expect(f.coordinator.getSnapshot().pending).toBeNull()
-    expect(f.select).not.toHaveBeenCalled()
+    expect(f.coordinator.getSnapshot().pending?.ticket).toMatchObject({ sourceSelection: used, targetSelection: next })
+    expect(f.select).toHaveBeenCalledWith({ sessionId: 'session-1', ...used })
     expect(f.sessions.create).not.toHaveBeenCalled()
-    f.projection.set({ lastUsed: used, next: other })
-    await settle()
-    expect(f.coordinator.getSnapshot().pending?.ticket).toMatchObject({ sourceSelection: next, targetSelection: other })
-    expect(f.select).toHaveBeenCalledWith({ sessionId: 'session-1', ...next })
     stop()
   })
 
-  it('retains the independent-session handoff for non-ACP presets and unconfirmed model identities', () => {
+  it('requires a handoff without a verified switch or concrete model identities', () => {
     const route = { provider: 'acp-codex', model: 'a' }
     const next = { ...route, model: 'b' }
     for (const preset of [undefined, 'standard', 'cordis', 'ptc', 'minimal', 'custom'])
@@ -656,12 +652,15 @@ describe('cross-backend coordinator', () => {
       [current, next],
     ] as const)
       expect(
-        shouldConfirmBackendTransition({ lastUsed: source, next: target, blank: false, preset: 'acp-adapter' }, owns),
+        shouldConfirmBackendTransition(
+          { lastUsed: source, next: target, blank: false, preset: 'standard', canSwitchSessionModel: true },
+          owns,
+        ),
       ).toBe(true)
   })
 
-  it.each(['standard', 'cordis', 'ptc', 'minimal', 'acp-adapter'])(
-    'continues named or legacy sessions with the same verified Agent in %s and hands off other providers',
+  it.each(['standard', 'cordis', 'ptc', 'minimal'])(
+    'continues named or Agent-managed sessions with the same verified Agent in %s and hands off other providers',
     async (preset) => {
       for (const model of ['small', ACP_AGENT_MANAGED_MODEL_ID]) {
         const source = { provider: 'acp-buddy', model }

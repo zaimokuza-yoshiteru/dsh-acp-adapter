@@ -149,4 +149,4 @@ node scripts/check-devin-live.ts "$(command -v devin)"
 
 ### Windows、旧数据库与历史预设
 
-[Windows 普通用户脚本](../../scripts/windows-user-ci.ps1)给出旧版依赖安装和参数顺序。[预设升级](../../scripts/verify-legacy-preset-upgrade.mjs)带 `--windows-state` 验证 Windows 旧状态目录与原会话恢复，省略该参数则使用更早的预设基线。[数据库升级](../../scripts/verify-sidecar-upgrade.mjs)独立验证历史压缩与还原。按各脚本指定的历史包和宿主配对复测。
+[Windows 普通用户脚本](../../scripts/windows-user-ci.ps1)给出旧版依赖安装和参数顺序。[会话升级](../../scripts/verify-session-upgrade.mjs)带 `--windows-state` 验证 Windows 旧状态目录与原会话恢复。省略该参数时，验证原生模式可恢复，已移除的独立 ACP 预设不再注册，旧会话记录保留且不会自动改用其他模式。[数据库升级](../../scripts/verify-sidecar-upgrade.mjs)独立验证历史压缩与还原。按各脚本指定的历史包和宿主配对复测。

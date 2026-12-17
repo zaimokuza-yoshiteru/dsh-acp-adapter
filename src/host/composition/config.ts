@@ -30,7 +30,6 @@ export interface AcpSettings {
   createAgentSessionTool?: boolean
   handoffHistoryTool?: boolean
   expandAgentSettings?: boolean
-  legacyAcpPreset?: boolean
   highRiskAction?: ReviewHighRiskAction
   devinReviewModel: string
   reviewSelection?: ApprovalReviewSelection
@@ -43,7 +42,6 @@ export interface Config {
   createAgentSessionTool?: Volatile<boolean | undefined>
   handoffHistoryTool?: Volatile<boolean | undefined>
   expandAgentSettings?: Volatile<boolean | undefined>
-  legacyAcpPreset?: Volatile<boolean | undefined>
   highRiskAction?: Volatile<ReviewHighRiskAction | undefined>
   devinReviewModel: Volatile<string>
   reviewSelection?: Volatile<ApprovalReviewSelection | undefined>
@@ -210,9 +208,6 @@ export const acpSettingsSchema: ((value: unknown) => AcpSettings) & { toJSON(): 
     const expandAgentSettings = value['expandAgentSettings']
     if (expandAgentSettings !== undefined && typeof expandAgentSettings !== 'boolean')
       throw new TypeError('dsh-acp settings: "expandAgentSettings" must be a boolean')
-    const legacyAcpPreset = value['legacyAcpPreset']
-    if (legacyAcpPreset !== undefined && typeof legacyAcpPreset !== 'boolean')
-      throw new TypeError('dsh-acp settings: "legacyAcpPreset" must be a boolean')
     const highRiskAction = value['highRiskAction']
     if (highRiskAction !== undefined && highRiskAction !== 'ask' && highRiskAction !== 'deny')
       throw new TypeError('dsh-acp settings: invalid high-risk approval action')
@@ -246,7 +241,6 @@ export const acpSettingsSchema: ((value: unknown) => AcpSettings) & { toJSON(): 
       ...(createAgentSessionTool !== undefined && { createAgentSessionTool }),
       ...(handoffHistoryTool !== undefined && { handoffHistoryTool }),
       ...(expandAgentSettings !== undefined && { expandAgentSettings }),
-      ...(legacyAcpPreset !== undefined && { legacyAcpPreset }),
       ...(highRiskAction && { highRiskAction }),
       devinReviewModel,
       ...(reviewSelection && { reviewSelection }),
@@ -292,7 +286,6 @@ const SettingsSchema = z.object({
   createAgentSessionTool: z.boolean().default(true),
   handoffHistoryTool: z.boolean().default(true),
   expandAgentSettings: z.boolean(),
-  legacyAcpPreset: z.boolean(),
   highRiskAction: HighRiskActionSchema,
   devinReviewModel: z.string().default(DEFAULT_DEVIN_REVIEW_MODEL),
 })
@@ -306,7 +299,6 @@ const NativeConfig = z.object({
   createAgentSessionTool: z.boolean().default(true).volatile(),
   handoffHistoryTool: z.boolean().default(true).volatile(),
   expandAgentSettings: z.boolean().volatile(),
-  legacyAcpPreset: z.boolean().volatile(),
   highRiskAction: HighRiskActionSchema.volatile(),
   devinReviewModel: z.string().default(DEFAULT_DEVIN_REVIEW_MODEL).volatile(),
 })

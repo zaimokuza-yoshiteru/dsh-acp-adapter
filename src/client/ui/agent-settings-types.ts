@@ -13,12 +13,6 @@ export type AcpTranslate = (key: AcpLocaleKey, params?: Record<string, string | 
 /** The framework-synthesized selector hook over the entry's store (PropsStore share). */
 export type UsePanelStore = <S>(selector: (snapshot: AcpPanelSnapshot) => S, equal?: (a: S, b: S) => boolean) => S
 
-export interface PresetStatus {
-  registered: boolean
-  isDefault: boolean
-  broken: boolean
-}
-
 /** The controller wire handed to the section (bound in apply; plain callbacks). */
 export interface AcpSectionWire {
   formatLocale?(): string
@@ -31,12 +25,10 @@ export interface AcpSectionWire {
   saveAgent(editingId: string | undefined, draft: AgentDraft): Promise<string | undefined>
   deleteAgent(id: string): Promise<string | undefined>
   notifyOutcome?(outcome: 'saved' | 'save-failed' | 'deleted' | 'delete-failed'): void
-  legacyPresetStatus(): Promise<PresetStatus | undefined>
   setSessionTool(name: 'createAgentSessionTool' | 'handoffHistoryTool', enabled: boolean): Promise<string | undefined>
   setDelegationInteraction(value: DelegationInteraction): Promise<string | undefined>
   setFollowParentMode(value: boolean): Promise<string | undefined>
   setExpandAgentSettings(enabled: boolean): Promise<string | undefined>
-  setLegacyAcpPreset(enabled: boolean | undefined): Promise<string | undefined>
   setAiApproval(enabled: boolean): Promise<string | undefined>
   setHighRiskAction(action: ReviewHighRiskAction): Promise<string | undefined>
   selectReviewModel(selection: ApprovalReviewSelection, enable: boolean): Promise<string | undefined>

@@ -175,9 +175,10 @@ function verify(directory, { released, candidate, releasedProject }) {
     assert.equal(pkg.engines.dsh, json(join(hostRoot(project), 'package.json')).version)
     const defaults = cli(project, dump).stdout
     assertOnlyBundleCompositionChanged(stock, defaults)
-    assertComposedDump(defaults)
+    const phase = project === releasedProject ? 'upgrade-baseline' : 'current'
+    assertComposedDump(defaults, phase)
     const configured = cli(project, ['--profile', 'web', '--dump-config']).stdout
-    assertComposedDump(configured)
+    assertComposedDump(configured, phase)
     assertAcpConfigSentinel(configured)
     assert.equal(configured.match(/^\s*- id: deepseek-chat-import\s*$/gm)?.length, 1)
   }

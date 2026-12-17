@@ -116,7 +116,7 @@ if ($Live) {
   Invoke-PackageCheck 'Upgrade and resume the original Windows session' {
     $previous = @(npm pack --ignore-scripts --json --pack-destination $AuditRoot "@zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.2" | Out-String | ConvertFrom-Json)
     if ($previous.Count -ne 1) { throw 'Expected one released adapter for the Windows upgrade test' }
-    node scripts/verify-legacy-preset-upgrade.mjs --windows-state (Join-Path $AuditRoot $previous[0].filename) $packed[0].filename $releasedProject
+    node scripts/verify-session-upgrade.mjs --windows-state (Join-Path $AuditRoot $previous[0].filename) $packed[0].filename $releasedProject
   }
   Invoke-PackageCheck 'Official Windows Agent catalog launchers' { node scripts/check-windows-agent-catalog.mjs $AuditRoot }
   $script:verifiedSignedOutCli = $null

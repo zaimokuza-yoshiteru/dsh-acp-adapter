@@ -60,6 +60,9 @@ vi.mock('react', () => ({
 
 import { createAcpAuditView } from '../../../src/client/ui/AcpAuditHeaderAction.ts'
 import { AcpTeamApprovals } from '../../../src/client/ui/AcpTeamApprovals.ts'
+import { UnsentModelSwitchInput } from '../../../src/client/ui/UnsentModelSwitchInput.ts'
+import { AgentPreferences } from '../../../src/client/ui/AgentPreferences.ts'
+import { StoragePreferenceSection } from '../../../src/client/ui/StoragePreferenceSection.ts'
 import { AcpSection, type AcpSectionWire } from '../../../src/client/ui/AcpSection.ts'
 import type { AcpPanelSnapshot } from '../../../src/client/data/stores/panel-store.ts'
 import { en, zh, type AcpLocaleKey } from '../../../src/client/ui/locales.ts'
@@ -87,7 +90,7 @@ function render(component: () => unknown): unknown {
 }
 function unwrap(component: () => unknown): unknown {
   let tree = component() as Element
-  while (typeof tree.type === 'function') tree = tree.type(tree.props) as Element
+  while (typeof tree?.type === 'function') tree = tree.type(tree.props) as Element
   return tree
 }
 function locale() {
@@ -449,6 +452,42 @@ it('translates an existing team approval error without restarting the member rea
   expect(loadChildren).toHaveBeenCalledOnce()
 })
 
+it('keeps storage unloaded after maintenance access is revoked and restored', () => {
+  const copy = locale()
+  const snapshot: AcpPanelSnapshot = {
+    settings: {
+      status: 'ready',
+      writable: true,
+      agents: {},
+      aiApproval: false,
+      devinReviewModel: 'swe-2-high',
+      revision: 1,
+    },
+    health: { status: 'ready', rows: [], fetchedAt: 1, message: undefined, checkingAgentIds: [], agentErrors: {} },
+  }
+  const current = (mayReadStorage = true) =>
+    elements(
+      render(() =>
+        AgentPreferences({
+          t: copy.t,
+          panel: {} as AcpSectionWire,
+          snapshot,
+          readOnly: false,
+          mayReadStorage,
+          maySchedule: false,
+        }),
+      ),
+    )
+  const open = current().find((node) => node.type === 'details' && text(node).includes(en.storageTitle))!
+  ;(open.props.onToggle as (event: { currentTarget: { open: boolean } }) => void)({ currentTarget: { open: true } })
+  expect(current().some((node) => node.type === StoragePreferenceSection)).toBe(true)
+  expect(current(false).some((node) => node.type === StoragePreferenceSection)).toBe(false)
+  copy.switch()
+  const restored = current()
+  expect(restored.some((node) => text(node).includes(zh.storageTitle))).toBe(true)
+  expect(restored.some((node) => node.type === StoragePreferenceSection)).toBe(false)
+})
+
 it.each(['save', 'delete'] as const)(
   'translates a retained %s failure while preserving the configured Agent',
   async (operation) => {
@@ -474,8 +513,6 @@ it.each(['save', 'delete'] as const)(
       deleteAgent: vi.fn(async () => 'PRIVATE_HOST_FAILURE ACP_DELETE_FAILED'),
       countBoundSessions: vi.fn(async () => 0),
       setAiApproval: vi.fn(),
-      legacyPresetStatus: vi.fn(),
-      setLegacyAcpPreset: vi.fn(),
       setDelegationInteraction: vi.fn(),
       setFollowParentMode: vi.fn(),
       setExpandAgentSettings: vi.fn(),
@@ -574,4 +611,137 @@ it('recomputes diagnostic search against the current language with a stable tran
   expect(elements(current()).filter((node) => node.type === 'tr')).toHaveLength(0)
   expect(text(current())).toContain(zh.auditNoMatch)
   expect(remote.auditTimeline).toHaveBeenCalledOnce()
+})
+
+function unsentInput(needsConfirmation = true) {
+  const copy = locale()
+  const confirm = vi.fn(async (_session: string, _seq: number, _signal: AbortSignal): Promise<unknown> => ({
+    ok: true,
+  }))
+  const resend = vi.fn(async (): Promise<unknown> => ({ ok: true }))
+  const target = { provider: 'acp-codebuddy-code', model: 'hy4flash-free' }
+  const denied = new Set<string>()
+  const current = (next: typeof target | null = target) =>
+    render(() =>
+      unwrap(() =>
+        UnsentModelSwitchInput({
+          sessionId: 'test',
+          useAccess: (action: string) => !denied.has(action),
+          sessionAccessSource: (_id: string, action: string) => ({ getSnapshot: () => !denied.has(action) }),
+          useProjection: (key: string, select: (projection: object) => unknown) =>
+            select(
+              key === 'acpExecution'
+                ? { unsentModelSwitch: { failureSeq: 14, modelConfirmation: needsConfirmation ? target : undefined } }
+                : { next, lastUsed: target },
+            ),
+          useSession: (selector: (session: object) => unknown) => selector({ running: false }),
+          remote: { confirmUnsentModel: confirm, retryModelSwitchInput: resend },
+          t: copy.t,
+        } as never),
+      ),
+    )
+  const button = (view: unknown) => elements(view).find((el) => typeof el.props.onClick === 'function')
+  const click = (view: unknown) => (button(view)!.props.onClick as () => Promise<void>)()
+  return { current, target, denied, copy, confirm, resend, button, click }
+}
+
+it('confirms one named model without sending, then only resends the ticket on a separate click', async () => {
+  const h = unsentInput()
+  const start = h.current()
+  expect(text(start)).toContain(h.target.model)
+  expect(text(start)).toContain(en.confirmUnsentModel)
+  expect(text(start)).not.toContain(en.resendUnsentMessage)
+  const check = Promise.withResolvers<unknown>()
+  h.confirm.mockReturnValueOnce(check.promise)
+  const pending = h.click(start)
+  await h.click(start)
+  expect(h.confirm).toHaveBeenCalledExactlyOnceWith('test', 14, expect.any(AbortSignal))
+  expect(h.button(h.current())?.props.disabled).toBe(true)
+  check.resolve({ ok: true })
+  await pending
+  h.copy.switch()
+  const confirmed = h.current()
+  expect(text(confirmed)).toContain(zh.resendUnsentMessage)
+  expect(h.resend).not.toHaveBeenCalled()
+  await Promise.all([h.click(confirmed), h.click(confirmed)])
+  expect(h.resend).toHaveBeenCalledExactlyOnceWith('test', { failureSeq: 14, ...h.target })
+})
+
+it('offers model selection guidance on a failed check without exposing the Host error', async () => {
+  const h = unsentInput()
+  h.confirm.mockResolvedValueOnce({ ok: false, error: { code: 'dsh-acp/config', message: 'PRIVATE_FAILURE' } })
+  await h.click(h.current())
+  expect(text(h.current())).toContain(en.unsentModelFailed)
+  h.copy.switch()
+  expect(text(h.current())).toContain(zh.unsentModelFailed)
+  expect(text(h.current())).not.toContain('PRIVATE_FAILURE')
+  expect(h.resend).not.toHaveBeenCalled()
+  await h.click(h.current())
+  h.resend.mockResolvedValueOnce({
+    ok: false,
+    error: { code: 'session/agent-busy', details: { reason: 'MODEL_CONFIRMATION_REQUIRED' } },
+  })
+  await h.click(h.current())
+  expect(text(h.current())).toContain(zh.confirmUnsentModel)
+  expect(text(h.current())).not.toContain(zh.resendUnsentMessage)
+})
+
+it('checks access at the click boundary and cancels pending confirmation on unmount', async () => {
+  const h = unsentInput()
+  for (const key of [
+    'session/prompt',
+    'dshAcp/retryModelSwitchInput',
+    'session/selectModel',
+    'dshAcp/setAgentSessionOption',
+    'dshAcp/retryOriginal',
+    'dshAcp/confirmUnsentModel',
+  ]) {
+    const start = h.current()
+    h.denied.add(key)
+    await h.click(start)
+    expect(h.button(h.current())).toBeUndefined()
+    h.denied.clear()
+    reset()
+  }
+  expect(h.confirm).not.toHaveBeenCalled()
+  const checking = h.click(h.current())
+  reset()
+  await checking
+  expect(h.confirm.mock.calls[0]![2].aborted).toBe(true)
+  expect(text(h.current())).toContain(en.confirmUnsentModel)
+  expect(h.resend).not.toHaveBeenCalled()
+})
+
+it('allows a new concrete choice on the same Agent and retires an invalidated resend button', async () => {
+  const h = unsentInput()
+  for (const next of [null, { ...h.target, provider: 'acp-other' }, { ...h.target, model: 'dsh-acp:current-config' }]) {
+    expect(h.button(h.current(next))).toBeUndefined()
+  }
+  const other = { ...h.target, model: 'alternative' }
+  const retry = h.current(other)
+  expect(text(retry)).toContain(other.model)
+  expect(text(retry)).toContain(en.resendUnsentMessage)
+  h.resend.mockResolvedValueOnce({
+    ok: false,
+    error: { code: 'session/agent-busy', details: { reason: 'STALE_ACP_MODEL_SWITCH' } },
+  })
+  await h.click(retry)
+  expect(h.resend).toHaveBeenCalledExactlyOnceWith('test', { failureSeq: 14, ...other })
+  expect(h.confirm).not.toHaveBeenCalled()
+  expect(text(h.current(other))).toContain(en.unsentStale)
+  expect(h.button(h.current(other))).toBeUndefined()
+})
+
+it('guides an incompatible image retry to the model menu without reconnecting', async () => {
+  const h = unsentInput(false)
+  h.resend.mockResolvedValueOnce({
+    ok: false,
+    error: { code: 'session/attachment-invalid', details: { reason: 'MODEL_DOES_NOT_SUPPORT_IMAGES' } },
+  })
+  await h.click(h.current())
+  expect(text(h.current())).toContain(en.unsentImageUnsupported)
+  h.copy.switch()
+  expect(text(h.current())).toContain(zh.unsentImageUnsupported)
+  expect(h.confirm).not.toHaveBeenCalled()
+  expect(text(h.current())).toContain(zh.resendUnsentMessage)
 })

@@ -19,6 +19,7 @@ import { AgentHealth } from './health.ts'
 import { SessionJournal } from './journal.ts'
 import { RemoteTeams } from './teams.ts'
 import { RemoteAccess, validateSessionId } from './access.ts'
+import { modelConfirmationSchema } from '../domain/session/unsent-model-switch.ts'
 import { acpRemoteError, acpRemoteFailure, badRequest, preserveAcpFailure } from './errors.ts'
 import { resolveRemoteDependencies } from './dependencies.ts'
 import type { AcpCreatedAgentSession } from '../contract/created-agent-session.ts'
@@ -221,26 +222,55 @@ export class AcpRemoteService extends TypertRemoteService {
     return result
   }
 
+  /** Recheck the original Agent and its named model without enqueueing the input. */
+  @Remote({ resources: { session: (sessionId) => SessionId(sessionId) } })
+  async confirmUnsentModel(sessionId: string, failureSeq: number, signal: AbortSignal): Promise<void> {
+    await this.handleUnsentInput(sessionId, failureSeq, signal, true)
+  }
+
   /** Resend one previously admitted message to its original ACP session. */
   @Remote({ resources: { session: (sessionId) => SessionId(sessionId) } })
-  async retryModelSwitchInput(sessionId: string, failureSeq: number, signal: AbortSignal): Promise<void> {
+  async retryModelSwitchInput(
+    sessionId: string,
+    // Typert uses the parameter name as the wire key, including for legacy numeric requests.
+    failureSeq: number | { failureSeq: number; provider: string; model: string },
+    signal: AbortSignal,
+  ): Promise<void> {
+    if (typeof failureSeq === 'number') return this.handleUnsentInput(sessionId, failureSeq, signal, false)
+    const route = modelConfirmationSchema.safeParse(failureSeq)
+    if (!route.success) throw badRequest('Invalid resend destination')
+    await this.handleUnsentInput(sessionId, failureSeq.failureSeq, signal, false, route.data)
+  }
+
+  private async handleUnsentInput(
+    sessionId: string,
+    failureSeq: number,
+    signal: AbortSignal,
+    only: boolean,
+    expected?: { provider: string; model: string },
+  ) {
     if (!Number.isSafeInteger(failureSeq) || failureSeq < 0) throw badRequest('Invalid unsent input')
     const principal = principalOf(this.ctx.invocation)
-    const authorized = () => this.access.sessionActionAllowed(sessionId, principal, 'session/prompt')
-    if (!authorized()) throw acpRemoteFailure('user-rejected', 'Sending input is not authorized for this session')
+    const canSelect = () =>
+      this.access.sessionActionAllowed(sessionId, principal, 'session/selectModel') &&
+      this.access.sessionActionAllowed(sessionId, principal, 'dshAcp/setAgentSessionOption')
+    const allowed = () =>
+      canSelect() &&
+      this.access.sessionActionAllowed(sessionId, principal, 'dshAcp/confirmUnsentModel') &&
+      this.access.sessionActionAllowed(sessionId, principal, 'dshAcp/retryOriginal')
+    const authorized = () =>
+      this.access.sessionActionAllowed(sessionId, principal, 'session/prompt') &&
+      this.access.sessionActionAllowed(sessionId, principal, 'dshAcp/retryModelSwitchInput') &&
+      (!only || allowed())
+    if (!authorized()) throw acpRemoteFailure('user-rejected', 'The unsent message is not accessible for this session')
     await this.access.requireOwnedSessionAccess(sessionId)
     if (this.resolved.retryModelSwitchInput === undefined)
       throw acpRemoteFailure('config', 'ACP input retry is unavailable')
-    await this.resolved.retryModelSwitchInput(
-      sessionId,
-      failureSeq,
-      principal,
-      authorized,
-      signal,
-      () =>
-        this.access.sessionActionAllowed(sessionId, principal, 'session/selectModel') &&
-        this.access.sessionActionAllowed(sessionId, principal, 'dshAcp/setAgentSessionOption'),
-    )
+    await this.resolved.retryModelSwitchInput(sessionId, failureSeq, principal, authorized, signal, canSelect, {
+      only,
+      allowed,
+      ...(expected && { expected }),
+    })
   }
 
   /** Identify this Host's fork journal owner without exposing paths or granting access. */

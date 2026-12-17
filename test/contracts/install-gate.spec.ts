@@ -53,36 +53,34 @@ describe('DSH clean-install gate contracts', () => {
         name: '@deepseek-ai/dsh-tool-skill'
 `
 
-  it('allows an upgrade to add the optional preset without treating its nested tools as stock rows', () => {
-    const before = stockPreset + adapterRow
-    const after = stockPreset + adapterRow + acpPreset
-    expect(() => assertOnlyBundleCompositionChanged(before, after)).not.toThrow()
-    expect(() => assertOnlyBundleCompositionChanged(stockPreset, after)).not.toThrow()
-    expect(() => assertOnlyBundleCompositionChanged(after, stockPreset)).not.toThrow()
+  it('recognizes both retired preset layouts only when upgrading from older packages', () => {
+    const current = stockPreset + adapterRow
+    const group = '- id: acp-legacy-presets\n  group: true\n  config:\n    - id: preset-acp-adapter\n'
+    for (const previous of [current + acpPreset, current + group]) {
+      expect(() => assertOnlyBundleCompositionChanged(previous, current)).not.toThrow()
+    }
+    expect(() => assertOnlyBundleCompositionChanged(stockPreset, current)).not.toThrow()
+    expect(() => assertOnlyBundleCompositionChanged(current, stockPreset)).not.toThrow()
   })
 
-  it('applies an existing name-qualified profile override to the original native row inside its compatibility group', () => {
-    const legacy = loadOverlayPatches(
-      'dsh',
-      fileURLToPath(new URL('../../legacy-acp-preset.patch.yml', import.meta.url)),
-    )
-    const previousOverride = { id: 'preset-acp-adapter', name: '@deepseek-ai/dsh-agent-preset', disabled: true }
-    const [group] = composeEntries([[...legacy, previousOverride]])
-    expect(group?.group).toBe(true)
-    expect(group?.config).toEqual([expect.objectContaining(previousOverride)])
+  it('ships only the adapter even when the profile has a saved override for the removed preset', () => {
+    const patch = loadOverlayPatches('dsh', fileURLToPath(new URL('../../cordis.patch.yml', import.meta.url)))
+    const override = { id: 'preset-acp-adapter', name: '@deepseek-ai/dsh-agent-preset', disabled: true }
+    const rows = composeEntries([patch, [override]])
+    expect(rows).toEqual([{ id: 'dsh-acp-adapter', name: '@zaimokuza/dsh-acp-adapter', config: {} }])
   })
 
   it('still rejects changes to the user default or a same-id tool in a native preset', () => {
-    const before = stockPreset + adapterRow
-    const changedTool = stockPreset.replace("process.platform === 'win32'", 'true') + adapterRow + acpPreset
-    const changedDefault = stockPreset.replace('preset: standard', 'preset: acp-adapter') + adapterRow + acpPreset
+    const before = stockPreset + adapterRow + acpPreset
+    const changedTool = stockPreset.replace("process.platform === 'win32'", 'true') + adapterRow
+    const changedDefault = stockPreset.replace('preset: standard', 'preset: acp-adapter') + adapterRow
     expect(() => assertOnlyBundleCompositionChanged(before, changedTool)).toThrow(/outside this bundle/)
     expect(() => assertOnlyBundleCompositionChanged(before, changedDefault)).toThrow(/outside this bundle/)
     const changedTag = stockPreset.replace("!!js process.platform === 'win32'", '"process.platform === \'win32\'"')
     expect(() => assertOnlyBundleCompositionChanged(stockPreset, changedTag)).toThrow(/outside this bundle/)
   })
 
-  it('requires both the runtime row and the optional preset to be absent after uninstall', () => {
+  it('requires the current and retired rows to be absent after uninstall', () => {
     expect(() => assertBundleRemoved(stockPreset)).not.toThrow()
     expect(() => assertBundleRemoved(stockPreset + adapterRow)).toThrow(/dsh-acp-adapter remains/)
     expect(() => assertBundleRemoved(stockPreset + acpPreset)).toThrow(/preset-acp-adapter remains/)
@@ -127,6 +125,11 @@ describe('DSH clean-install gate contracts', () => {
       '- id: dsh-acp-adapter\n  name: @zaimokuza/dsh-acp-adapter',
     ].join('\n')
     expect(() => assertComposedDump(dump)).not.toThrow()
+    for (const id of ['preset-acp-adapter', 'acp-legacy-presets']) {
+      const old = dump + '\n- id: ' + id + '\n  disabled: true\n'
+      expect(() => assertComposedDump(old, 'upgrade-baseline')).not.toThrow()
+      expect(() => assertComposedDump(old)).toThrow(/retired preset row/)
+    }
     expect(() => assertComposedDump(dump.replace('id: agent-loop', 'id: agent-loop\n  disabled: true'))).toThrow(
       /stock agent-loop row is disabled/,
     )
@@ -148,19 +151,16 @@ describe('DSH clean-install gate contracts', () => {
   })
 
   it('rejects legacy and development files from a published tarball', () => {
-    const valid = [
-      'package.json',
-      'cordis.patch.yml',
-      'legacy-acp-preset.patch.yml',
-      'lib/index.js',
-      'lib/client.js',
-      'README.md',
-      'LICENSE',
-    ]
+    const valid = ['package.json', 'cordis.patch.yml', 'lib/index.js', 'lib/client.js', 'README.md', 'LICENSE']
     expect(() => assertTarballEntries(valid)).not.toThrow()
-    expect(() => assertTarballEntries(valid.filter((file) => file !== 'legacy-acp-preset.patch.yml'))).toThrow(
-      /legacy-acp-preset/,
-    )
+    expect(() => assertTarballEntries(valid.filter((file) => file !== 'cordis.patch.yml'))).toThrow(/cordis.patch/)
+    for (const retired of [
+      'legacy-acp-preset.patch.yml',
+      'lib/host/composition/legacy-preset-entry.js',
+      'lib/types/host/composition/legacy-preset.d.ts',
+    ]) {
+      expect(() => assertTarballEntries([...valid, retired])).toThrow(/forbidden development/)
+    }
     expect(() => assertTarballEntries([...valid, 'experiments/old/RESULTS.md'])).toThrow(/forbidden development/)
     expect(() => assertTarballEntries([...valid, 'lib/host-compat/agent-loop.js'])).toThrow(/forbidden development/)
   })

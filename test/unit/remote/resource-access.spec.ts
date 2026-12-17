@@ -61,6 +61,7 @@ const actions: readonly RemoteAccessAction[] = [
   'dshAcp/nativeForkScope',
   'dshAcp/nativeForkUnsupported',
   'dshAcp/retryModelSwitchInput',
+  'dshAcp/confirmUnsentModel',
 ]
 
 const member: AcpTeamMemberView = {
@@ -546,7 +547,14 @@ describe('ACP resources through the published Gateway and Peer', () => {
       expect.any(Function),
       expect.any(AbortSignal),
       expect.any(Function),
+      { only: false, allowed: expect.any(Function) },
     )
+    const destination = { provider: 'acp-test', model: 'chosen' }
+    await h.call(h.restricted, 'retryModelSwitchInput', {
+      sessionId: args.sessionId,
+      failureSeq: { failureSeq: args.failureSeq, ...destination },
+    })
+    expect(h.retryModelSwitchInput.mock.lastCall![6].expected).toEqual(destination)
     const canConfirm = h.retryModelSwitchInput.mock.lastCall![5]!
     expect(canConfirm()).toBe(false)
     h.hold(['original'], false, [...actions, 'session/prompt', 'session/selectModel'])
@@ -565,7 +573,45 @@ describe('ACP resources through the published Gateway and Peer', () => {
       expect.any(Function),
       expect.any(AbortSignal),
       expect.any(Function),
+      { only: false, allowed: expect.any(Function) },
     )
+  })
+
+  it('requires model, reconnect and delivery rights on the original session for a no-send confirmation', async () => {
+    const h = await fixture()
+    const args = { sessionId: 'original', failureSeq: 17 }
+    const grants = [
+      ...actions,
+      'session/prompt',
+      'session/selectModel',
+      'dshAcp/setAgentSessionOption',
+      'dshAcp/retryOriginal',
+    ] as const
+    for (const missing of [
+      'session/prompt',
+      'session/selectModel',
+      'dshAcp/retryModelSwitchInput',
+      'dshAcp/setAgentSessionOption',
+      'dshAcp/retryOriginal',
+    ]) {
+      h.hold(
+        ['original'],
+        false,
+        grants.filter((action) => action !== missing),
+      )
+      await expect(h.call(h.restricted, 'confirmUnsentModel', args)).rejects.toMatchObject({
+        code: 'dsh-acp/user-rejected',
+      })
+    }
+    expect(h.retryModelSwitchInput).not.toHaveBeenCalled()
+    h.hold(['original'], false, grants)
+    await h.call(h.restricted, 'confirmUnsentModel', args)
+    const call = h.retryModelSwitchInput.mock.lastCall!
+    expect(call[6].only).toBe(true)
+    expect(call[3]()).toBe(true)
+    h.hold(['different'], false, grants)
+    expect(call[3]()).toBe(false)
+    expect(call[6].allowed()).toBe(false)
   })
   it('discovers a bound ACP grandchild of a cold native lead through the Gateway and SQLite owner gate', async () => {
     using dir = mkdtempDisposableSync(join(tmpdir(), 'acp-mixed-team-'))

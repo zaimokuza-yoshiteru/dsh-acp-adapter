@@ -16,6 +16,7 @@ import os from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { coversClientRequest, PLATFORM_EXTERNALS, PLATFORM_PACKAGES } from './dsh-platform-snapshot.ts'
+import { assertTarballEntries } from './install-gate.ts'
 import { findMissingRelativeRuntimeImports } from './verify-runtime-closure.ts'
 import { DSH_COMPAT_RANGE, DSH_SOURCE_VERSION } from './dsh-target.ts'
 
@@ -61,6 +62,9 @@ const fail = (msg: string) => failures.push(msg)
 // ① manifest：dsh.client 形态 + 依赖区双列
 // ---------------------------------------------------------------------------
 
+if (pkg.dsh?.bundle?.patch !== './cordis.patch.yml' || './legacy-preset' in pkg.exports) {
+  fail('package.json: declare only the runtime patch without the retired preset entry')
+}
 const client = pkg.dsh?.client
 if (typeof client !== 'object' || client === null || Array.isArray(client)) {
   fail('package.json: dsh.client must be an object')
@@ -190,7 +194,6 @@ if (typeof zodRange !== 'string' || !/^\d+\.\d+\.\d+$/.test(zodRange)) {
 
 const REQUIRED_ARTIFACTS = [
   'lib/index.js',
-  'lib/host/composition/legacy-preset-entry.js',
   // Spawned via new URL rather than a static import; require it in the packed artifact.
   'lib/runtime/session/team-mcp-stdio.js',
   'lib/runtime/process/agy-hook-client.js',
@@ -392,13 +395,8 @@ if (packOutput !== null) {
       if (path.endsWith('.js.map') && path !== 'lib/client.js.map')
         fail(`tarball 含宿主半 source map（仅 client bundle 需要）: ${path}`)
     }
-    for (const required of [
-      ...REQUIRED_ARTIFACTS,
-      ...pkg.dsh.bundle.patch.map((path) => path.replace(/^\.\//, '')),
-      'package.json',
-      'README.md',
-      'LICENSE',
-    ]) {
+    assertTarballEntries([...actual])
+    for (const required of REQUIRED_ARTIFACTS) {
       if (!actual.has(required)) fail(`tarball 缺少: ${required}`)
     }
 

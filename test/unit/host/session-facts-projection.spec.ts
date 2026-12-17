@@ -348,7 +348,7 @@ describe('ACP execution SessionProjection integration', () => {
     expect(view?.inheritedEventCount).toBe(0)
   })
 
-  it.each(['standard', 'cordis', 'ptc', 'minimal', 'acp-adapter'])(
+  it.each(['standard', 'cordis', 'ptc', 'minimal'])(
     'binds first-turn Agent settings to the effective model and live %s session',
     async (preset) => {
       const ctx = await harness()
@@ -389,6 +389,9 @@ describe('ACP execution SessionProjection integration', () => {
       composed = 'custom'
       expect(accepts('acp-selected')).toBe(false)
       projected = 'custom'
+      expect(accepts('acp-selected')).toBe(false)
+      composed = 'acp-adapter'
+      projected = 'acp-adapter'
       expect(accepts('acp-selected')).toBe(false)
     },
   )

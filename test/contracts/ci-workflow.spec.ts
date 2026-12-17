@@ -210,7 +210,7 @@ describe('CI coverage and isolation', () => {
     const install = 'node $legacyPnpm install --frozen-lockfile --package-import-method=copy'
     expect(script).toContain(install)
     for (const command of [
-      'verify-legacy-preset-upgrade.mjs --windows-state (Join-Path $AuditRoot $previous[0].filename)',
+      'verify-session-upgrade.mjs --windows-state (Join-Path $AuditRoot $previous[0].filename)',
       'verify-sidecar-upgrade.mjs (Join-Path $AuditRoot $baseline[0].filename)',
     ]) {
       const check = 'node scripts/' + command + ' $packed[0].filename $releasedProject'
@@ -241,8 +241,8 @@ describe('CI coverage and isolation', () => {
   })
 
   it.each([
-    ['verify-legacy-preset-upgrade.mjs', ['--windows-state'], '0.2.3-alpha.4'],
-    ['verify-legacy-preset-upgrade.mjs', [], '0.2.3-alpha.3'],
+    ['verify-session-upgrade.mjs', ['--windows-state'], '0.2.3-alpha.4'],
+    ['verify-session-upgrade.mjs', [], '0.2.3-alpha.3'],
     ['verify-sidecar-upgrade.mjs', [], '0.2.3-alpha.4'],
     ['verify-cli-upgrade.mjs', [], '0.2.3-alpha.4'],
   ] as const)(
