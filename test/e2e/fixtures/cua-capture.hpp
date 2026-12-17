@@ -34,8 +34,10 @@ static int capture_fixture(HWND window) {
         GraphicsCaptureItem item{nullptr};
         winrt::check_hresult(factory->CreateForWindow(window, winrt::guid_of<GraphicsCaptureItem>(), winrt::put_abi(item)));
         stage = "CreateFramePool";
-        auto pool = Direct3D11CaptureFramePool::CreateFreeThreaded(inspectable.as<Direct3D11::IDirect3DDevice>(),
-            DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, item.Size());
+        auto graphics = inspectable.as<Direct3D11::IDirect3DDevice>();
+        constexpr auto format = DirectXPixelFormat::B8G8R8A8UIntNormalized;
+        auto extent = item.Size();
+        auto pool = Direct3D11CaptureFramePool::CreateFreeThreaded(graphics, format, 2, extent);
         auto session = pool.CreateCaptureSession(item);
         session.IsCursorCaptureEnabled(false);
         stage = "StartCapture";
@@ -51,6 +53,19 @@ static int capture_fixture(HWND window) {
                 continue;
             }
             auto size = frame.ContentSize();
+            if (size.Width < 4 || size.Height < 4 || size.Width > 4096 || size.Height > 4096) return 3;
+            // The first WGC surface can predate the window's final bounds. Never
+            // sample a clipped frame or the undefined pixels outside its content.
+            if (size.Width != extent.Width || size.Height != extent.Height) {
+                fprintf(stderr, "WGC resize %d x %d -> %d x %d\n",
+                        extent.Width, extent.Height, size.Width, size.Height);
+                frame.Close();
+                extent = size;
+                pool.Recreate(graphics, format, 2, extent);
+                InvalidateRect(window, nullptr, FALSE);
+                UpdateWindow(window);
+                continue;
+            }
             auto image = winrt::Windows::Graphics::Imaging::SoftwareBitmap::CreateCopyFromSurfaceAsync(frame.Surface()).get();
             int width = image.PixelWidth(), height = image.PixelHeight();
             if (width < 4 || height < 4 || width > 4096 || height > 4096) return 3;

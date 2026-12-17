@@ -34,7 +34,10 @@ try {
     ],
     { cwd: dir, stdio: 'inherit', timeout: 120_000 },
   )
-  const run = (...args) => JSON.parse(execFileSync(exe, args, { cwd: dir, encoding: 'utf8', timeout: 30_000 }))
+  const run = (...args) =>
+    JSON.parse(
+      execFileSync(exe, args, { cwd: dir, encoding: 'utf8', timeout: 30_000, stdio: ['ignore', 'pipe', 'inherit'] }),
+    )
   const desktop = run('--desktop-status')
   let issue = captureDesktopIssue(desktop)
   let result

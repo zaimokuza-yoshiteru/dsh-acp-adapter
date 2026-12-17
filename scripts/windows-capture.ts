@@ -30,11 +30,11 @@ type Samples = { width: number; height: number; colors: number[][] }
 export function assertFixtureImage(sample: Samples, expectedWidth: number, expectedHeight: number) {
   assert.ok(
     Number.isSafeInteger(sample.width) && sample.width > 0 && sample.width === expectedWidth,
-    'Invalid capture width',
+    `Invalid capture width: ${sample.width} (expected ${expectedWidth})`,
   )
   assert.ok(
     Number.isSafeInteger(sample.height) && sample.height > 0 && sample.height === expectedHeight,
-    'Invalid capture height',
+    `Invalid capture height: ${sample.height} (expected ${expectedHeight})`,
   )
   for (const [i, expected] of [
     [210, 35, 190],
