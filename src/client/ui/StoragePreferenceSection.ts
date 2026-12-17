@@ -68,8 +68,7 @@ export function StoragePreferenceSection({ panel, t, maySchedule }: Props): Reac
   else if (view && view.state !== 'idle') message = t(messages[view.state])
   return h(
     'section',
-    { className: css.maintenanceItem },
-    h('h3', { className: css.preferencesTitle }, t('storageTitle')),
+    { className: css.maintenanceItem, 'aria-label': t('storageTitle') },
     h('p', { className: css.hint }, t('storageDescription')),
     h(
       'div',

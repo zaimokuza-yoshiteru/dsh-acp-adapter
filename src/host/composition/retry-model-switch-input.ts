@@ -102,7 +102,6 @@ export async function retryModelSwitchInput(
       const confirmed = await readModelRetry(live, failureSeq, currentOwner, caller)
       if (!currentOwner() || !isDeepStrictEqual(confirmed, retry)) throw unavailable()
     }
-    const legacyPreset = () => ctx.get('agentPresets', false)?.composedPreset(agent.ctx) === 'acp-adapter'
     const firstTurnDraft = () =>
       ticket.committed && !agent.session.header.isSeeded && permitsOrdinaryModelScope(ctx, agent)
         ? readSessionFacts(ctx, agent.session).firstTurnOptions
@@ -111,7 +110,7 @@ export async function retryModelSwitchInput(
       const selected = agent.model.current()
       if (selected) return selected
       const fallback = ctx.get('agentDefaultModel', false)?.currentSelection()
-      return legacyPreset() || firstTurnDraft()?.provider === fallback?.provider ? fallback : undefined
+      return firstTurnDraft()?.provider === fallback?.provider ? fallback : undefined
     }
     const current = currentRoute()
     if (current === undefined) throw unavailable()
@@ -145,7 +144,6 @@ export async function retryModelSwitchInput(
         acpCanonicalHash16(bindingKey) !== ticket.bindingKey ||
         (managed && (!permitsManagedModelScope(ctx, agent, current.model) || intent?.bindingKey !== bindingKey)) ||
         (!managed &&
-          !legacyPreset() &&
           !(firstTurnDraft()?.provider === current.provider && binding.committedPromptOrdinal === 0) &&
           !(
             canSwitchNamed?.(current.provider) &&

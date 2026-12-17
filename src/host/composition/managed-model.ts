@@ -1,7 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { LlmError } from '@deepseek-ai/dsh-llm'
-import { isNativeAcpControlPreset } from '../../contract/model-transition.ts'
+import { supportsAcpSessionControls } from '../../contract/model-transition.ts'
 import { isAcpAgentManagedModel } from '../../contract/model-selection.ts'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 
@@ -30,7 +30,7 @@ export function permitsOrdinaryModelScope(ctx: Context, agent: Agent): boolean {
   if (agent.session.header.origin === 'subagent') return false
   const presets = ctx.get('agentPresets', false)
   const preset = presets?.presetForSession(agent.session)
-  return isNativeAcpControlPreset(preset) && presets?.composedPreset(agent.ctx) === preset
+  return supportsAcpSessionControls(preset) && presets?.composedPreset(agent.ctx) === preset
 }
 
 export function managedModelUnavailable(): LlmError {

@@ -50,7 +50,6 @@ import { SessionTransferNotice } from './ui/SessionTransferNotice.ts'
 import { HandoffComposer, HandoffDock } from './ui/SessionHandoff.ts'
 import { AcpToolFiles, acpToolFilesDefinition } from './ui/AcpToolFiles.ts'
 import { automaticHandoffInputDefinition } from './ui/handoff-input-definition.ts'
-import { readLegacyPresetStatus } from './coordinator/native-session-navigation.ts'
 import { CrossBackendCoordinator } from './coordinator/cross-backend-coordinator.ts'
 import { AcpNativeForkCoordinator, type NativeForkFailure } from './coordinator/native-fork.ts'
 import { createNativeForkJournal } from './coordinator/native-fork-journal.ts'
@@ -261,12 +260,10 @@ async function registerUi(ctx: ClientContext): Promise<void> {
     saveAgent: (editingId, draft) => panelController.saveAgent(editingId, draft),
     deleteAgent: (id) => panelController.deleteAgent(id),
     notifyOutcome: feedback.report,
-    legacyPresetStatus: () => readLegacyPresetStatus(ctx),
     setSessionTool: (name, enabled) => panelController.setSessionTool(name, enabled),
     setDelegationInteraction: (value) => panelController.setDelegationInteraction(value),
     setFollowParentMode: (enabled) => panelController.setFollowParentMode(enabled),
     setExpandAgentSettings: (enabled) => panelController.setExpandAgentSettings(enabled),
-    setLegacyAcpPreset: (enabled) => panelController.setLegacyAcpPreset(enabled),
     setAiApproval: (enabled) => panelController.setAiApproval(enabled),
     setHighRiskAction: (action) => panelController.setHighRiskAction(action),
     selectReviewModel: (selection, enable) => panelController.selectReviewModel(selection, enable),

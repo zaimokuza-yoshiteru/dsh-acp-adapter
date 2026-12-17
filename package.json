@@ -45,10 +45,6 @@
       "types": "./lib/typert.remote-client.d.ts",
       "default": "./lib/typert.remote-client.js"
     },
-    "./legacy-preset": {
-      "types": "./lib/types/host/composition/legacy-preset-entry.d.ts",
-      "default": "./lib/host/composition/legacy-preset-entry.js"
-    },
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json",
     "./permission-policy": {
@@ -58,10 +54,7 @@
   },
   "dsh": {
     "bundle": {
-      "patch": [
-        "./cordis.patch.yml",
-        "./legacy-acp-preset.patch.yml"
-      ]
+      "patch": "./cordis.patch.yml"
     },
     "client": {
       "inject": [
@@ -122,8 +115,6 @@
     "@deepseek-ai/cordis": "4.2.1",
     "@deepseek-ai/cordis-plugin-loader": "1.2.1",
     "@deepseek-ai/dsh-agent": "0.3.0-rc.3",
-    "@deepseek-ai/dsh-agent-instructions": "0.3.0-rc.3",
-    "@deepseek-ai/dsh-agent-preset": "0.3.0-rc.3",
     "@deepseek-ai/dsh-agent-team": "0.3.0-rc.3",
     "@deepseek-ai/dsh-api-gateway": "0.3.0-rc.3",
     "@deepseek-ai/dsh-api-remote-access": "0.3.0-rc.3",
@@ -165,23 +156,14 @@
     "@deepseek-ai/dsh-session-query": "0.3.0-rc.3",
     "@deepseek-ai/dsh-session-reference": "0.3.0-rc.3",
     "@deepseek-ai/dsh-session-store": "0.3.0-rc.3",
-    "@deepseek-ai/dsh-skill-filesystem": "0.3.0-rc.3",
     "@deepseek-ai/dsh-subagent": "0.3.0-rc.3",
     "@deepseek-ai/dsh-subprocess-local": "0.3.0-rc.3",
     "@deepseek-ai/dsh-system-prompt": "0.3.0-rc.3",
-    "@deepseek-ai/dsh-time-context": "0.3.0-rc.3",
     "@deepseek-ai/dsh-timeout": "0.3.0-rc.3",
-    "@deepseek-ai/dsh-tool-ask-user": "0.3.0-rc.3",
-    "@deepseek-ai/dsh-tool-bash": "0.3.0-rc.3",
     "@deepseek-ai/dsh-tool-fs": "0.3.0-rc.3",
     "@deepseek-ai/dsh-tool-fs-search": "0.3.0-rc.3",
     "@deepseek-ai/dsh-tool-jobs": "0.3.0-rc.3",
-    "@deepseek-ai/dsh-tool-present": "0.3.0-rc.3",
-    "@deepseek-ai/dsh-tool-pwsh": "0.3.0-rc.3",
-    "@deepseek-ai/dsh-tool-schedule": "0.3.0-rc.3",
-    "@deepseek-ai/dsh-tool-skill": "0.3.0-rc.3",
     "@deepseek-ai/dsh-tool-todo": "0.3.0-rc.3",
-    "@deepseek-ai/dsh-tool-web": "0.3.0-rc.3",
     "@deepseek-ai/dsh-tools": "0.3.0-rc.3",
     "@deepseek-ai/dsh-typert-protocol": "0.3.0-rc.3",
     "@deepseek-ai/dsh-user-approval": "0.3.0-rc.3",
@@ -199,12 +181,6 @@
       "optional": true
     },
     "@deepseek-ai/dsh-agent": {
-      "optional": true
-    },
-    "@deepseek-ai/dsh-agent-instructions": {
-      "optional": true
-    },
-    "@deepseek-ai/dsh-agent-preset": {
       "optional": true
     },
     "@deepseek-ai/dsh-agent-team": {
@@ -330,9 +306,6 @@
     "@deepseek-ai/dsh-session-store": {
       "optional": true
     },
-    "@deepseek-ai/dsh-skill-filesystem": {
-      "optional": true
-    },
     "@deepseek-ai/dsh-subagent": {
       "optional": true
     },
@@ -342,16 +315,7 @@
     "@deepseek-ai/dsh-system-prompt": {
       "optional": true
     },
-    "@deepseek-ai/dsh-time-context": {
-      "optional": true
-    },
     "@deepseek-ai/dsh-timeout": {
-      "optional": true
-    },
-    "@deepseek-ai/dsh-tool-ask-user": {
-      "optional": true
-    },
-    "@deepseek-ai/dsh-tool-bash": {
       "optional": true
     },
     "@deepseek-ai/dsh-tool-fs": {
@@ -363,22 +327,7 @@
     "@deepseek-ai/dsh-tool-jobs": {
       "optional": true
     },
-    "@deepseek-ai/dsh-tool-present": {
-      "optional": true
-    },
-    "@deepseek-ai/dsh-tool-pwsh": {
-      "optional": true
-    },
-    "@deepseek-ai/dsh-tool-schedule": {
-      "optional": true
-    },
-    "@deepseek-ai/dsh-tool-skill": {
-      "optional": true
-    },
     "@deepseek-ai/dsh-tool-todo": {
-      "optional": true
-    },
-    "@deepseek-ai/dsh-tool-web": {
       "optional": true
     },
     "@deepseek-ai/dsh-tools": {
@@ -412,10 +361,8 @@
     "@deepseek-ai/dsh": "0.3.0-rc.3",
     "@deepseek-ai/dsh-agent": "0.3.0-rc.3",
     "@deepseek-ai/dsh-agent-default-model": "0.3.0-rc.3",
-    "@deepseek-ai/dsh-agent-instructions": "0.3.0-rc.3",
     "@deepseek-ai/dsh-agent-loop": "0.3.0-rc.3",
     "@deepseek-ai/dsh-agent-loop-testkit": "0.3.0-rc.3",
-    "@deepseek-ai/dsh-agent-preset": "0.3.0-rc.3",
     "@deepseek-ai/dsh-agent-preset-registry": "0.3.0-rc.3",
     "@deepseek-ai/dsh-agent-team": "0.3.0-rc.3",
     "@deepseek-ai/dsh-api-gateway": "0.3.0-rc.3",
@@ -481,7 +428,6 @@
     "@deepseek-ai/dsh-session-title-llm": "0.3.0-rc.3",
     "@deepseek-ai/dsh-settings": "0.3.0-rc.3",
     "@deepseek-ai/dsh-shell": "0.3.0-rc.3",
-    "@deepseek-ai/dsh-skill-filesystem": "0.3.0-rc.3",
     "@deepseek-ai/dsh-storage": "0.3.0-rc.3",
     "@deepseek-ai/dsh-storage-domain": "0.3.0-rc.3",
     "@deepseek-ai/dsh-storage-json": "0.3.0-rc.3",
@@ -489,7 +435,6 @@
     "@deepseek-ai/dsh-subprocess": "0.3.0-rc.3",
     "@deepseek-ai/dsh-subprocess-local": "0.3.0-rc.3",
     "@deepseek-ai/dsh-system-prompt": "0.3.0-rc.3",
-    "@deepseek-ai/dsh-time-context": "0.3.0-rc.3",
     "@deepseek-ai/dsh-timeout": "0.3.0-rc.3",
     "@deepseek-ai/dsh-tool-ask-user": "0.3.0-rc.3",
     "@deepseek-ai/dsh-tool-bash": "0.3.0-rc.3",
@@ -497,11 +442,8 @@
     "@deepseek-ai/dsh-tool-fs-search": "0.3.0-rc.3",
     "@deepseek-ai/dsh-tool-jobs": "0.3.0-rc.3",
     "@deepseek-ai/dsh-tool-present": "0.3.0-rc.3",
-    "@deepseek-ai/dsh-tool-pwsh": "0.3.0-rc.3",
     "@deepseek-ai/dsh-tool-registry-native": "0.3.0-rc.3",
     "@deepseek-ai/dsh-tool-registry-ptc": "0.3.0-rc.3",
-    "@deepseek-ai/dsh-tool-schedule": "0.3.0-rc.3",
-    "@deepseek-ai/dsh-tool-skill": "0.3.0-rc.3",
     "@deepseek-ai/dsh-tool-subagent-control": "0.3.0-rc.3",
     "@deepseek-ai/dsh-tool-todo": "0.3.0-rc.3",
     "@deepseek-ai/dsh-tool-web": "0.3.0-rc.3",
@@ -554,7 +496,6 @@
     "lib/typert.remote-client.d.ts",
     "lib/typert.remote-client.d.ts.map",
     "cordis.patch.yml",
-    "legacy-acp-preset.patch.yml",
     "assets/registry/*.json",
     "README.md",
     "README.en.md",

@@ -17,9 +17,7 @@
 
 最近完成的一轮沿用原生分叉。选择更早的回复时，插件会核对父会话绑定和该回复保存的切点。Agent 可用分叉游标标记位置。对于提供消息位置和历史回放的 Codex ACP，插件会比对父会话截至该消息的历史与子会话的完整回放，两者一致后才发送子会话的第一条输入。缺少切点、游标已撤销或回放无法核实时，插件会提示原因。
 
-DSH 通过 `sessionData` 提供会话历史。活动会话按当前事件计算投影。检查旧预设时，只有缓存已覆盖完整记录，或能核实预设已锁定且未被后续选择覆盖，才直接采用缓存。分叉继承的父会话锁定记录不能证明子会话已锁定。
-
-使用 DSH 原生 SQLite 会话存储时，启动检查不会为判定旧预设而展开冷归档。缓存不足时，插件结合会话创建信息、已有缓存和 ACP 绑定决定是否保留旧模式入口。这些线索不会改变会话当前的模式。
+DSH 通过 `sessionData` 提供会话历史。活动会话按当前事件计算投影。
 
 某些旧 ACP 会话的列表缓存停在首轮之前，导致有内容的会话被隐藏。插件只检查有 ACP 绑定、未载入且未归档的当前格式 JSONL 会话。核对首轮、用户输入和相关 ACP 记录，再确认文件与缓存均未变化后，才重建空白标记错误的列表缓存。此操作不改写会话历史，不重发输入，也不迁移 SQLite 或自定义存储。
 
@@ -71,4 +69,8 @@ DSH 原生组件显示助手回复、问题、Diff、计划、任务及终端。
 
 ## Agent 差异与旧版预设
 
-通用 Agent 共用连接、会话、工具审批和恢复路径；特有参数、协议通知与身份匹配归 `src/agents/`。旧版 `acp-adapter` 预设仅在默认值、已存历史或迁移状态需要时注册。导入旧聊天后若缺少识别信息，请在插件详情的 **维护与兼容 → 旧 ACP 模式** 选择**启用**。如需关闭，请先更换仍引用旧模式的 DSH 默认值。[Agent 兼容与贡献](agent-compatibility.md) · [验证场景](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/test/e2e/README.md) · [发布与回退](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/docs/releasing.md)
+通用 Agent 共用连接、会话、工具审批和恢复路径；特有参数、协议通知与身份匹配归 `src/agents/`。新会话使用 DSH 原生模式，在模型菜单中选择 Agent 即可。
+
+独立的 `acp-adapter` 预设已移除。如果默认会话模式仍为 **ACP**，请在升级前改用**标准模式**等 DSH 原生模式。插件保留历史记录，不会改写默认值或替旧会话切换模式。依赖此预设的会话无法在此版本中续聊。如需继续原会话，请使用兼容的旧版插件，例如在 DSH `0.3.0-rc.3` 中使用插件 `0.3.0-rc.3.2`。
+
+[Agent 兼容与贡献](agent-compatibility.md) · [验证场景](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/test/e2e/README.md) · [发布与回退](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/docs/releasing.md)

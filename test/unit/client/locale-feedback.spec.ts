@@ -60,6 +60,8 @@ vi.mock('react', () => ({
 
 import { createAcpAuditView } from '../../../src/client/ui/AcpAuditHeaderAction.ts'
 import { AcpTeamApprovals } from '../../../src/client/ui/AcpTeamApprovals.ts'
+import { AgentPreferences } from '../../../src/client/ui/AgentPreferences.ts'
+import { StoragePreferenceSection } from '../../../src/client/ui/StoragePreferenceSection.ts'
 import { AcpSection, type AcpSectionWire } from '../../../src/client/ui/AcpSection.ts'
 import type { AcpPanelSnapshot } from '../../../src/client/data/stores/panel-store.ts'
 import { en, zh, type AcpLocaleKey } from '../../../src/client/ui/locales.ts'
@@ -449,6 +451,42 @@ it('translates an existing team approval error without restarting the member rea
   expect(loadChildren).toHaveBeenCalledOnce()
 })
 
+it('keeps storage unloaded after maintenance access is revoked and restored', () => {
+  const copy = locale()
+  const snapshot: AcpPanelSnapshot = {
+    settings: {
+      status: 'ready',
+      writable: true,
+      agents: {},
+      aiApproval: false,
+      devinReviewModel: 'swe-2-high',
+      revision: 1,
+    },
+    health: { status: 'ready', rows: [], fetchedAt: 1, message: undefined, checkingAgentIds: [], agentErrors: {} },
+  }
+  const current = (mayReadStorage = true) =>
+    elements(
+      render(() =>
+        AgentPreferences({
+          t: copy.t,
+          panel: {} as AcpSectionWire,
+          snapshot,
+          readOnly: false,
+          mayReadStorage,
+          maySchedule: false,
+        }),
+      ),
+    )
+  const open = current().find((node) => node.type === 'details' && text(node).includes(en.storageTitle))!
+  ;(open.props.onToggle as (event: { currentTarget: { open: boolean } }) => void)({ currentTarget: { open: true } })
+  expect(current().some((node) => node.type === StoragePreferenceSection)).toBe(true)
+  expect(current(false).some((node) => node.type === StoragePreferenceSection)).toBe(false)
+  copy.switch()
+  const restored = current()
+  expect(restored.some((node) => text(node).includes(zh.storageTitle))).toBe(true)
+  expect(restored.some((node) => node.type === StoragePreferenceSection)).toBe(false)
+})
+
 it.each(['save', 'delete'] as const)(
   'translates a retained %s failure while preserving the configured Agent',
   async (operation) => {
@@ -474,8 +512,6 @@ it.each(['save', 'delete'] as const)(
       deleteAgent: vi.fn(async () => 'PRIVATE_HOST_FAILURE ACP_DELETE_FAILED'),
       countBoundSessions: vi.fn(async () => 0),
       setAiApproval: vi.fn(),
-      legacyPresetStatus: vi.fn(),
-      setLegacyAcpPreset: vi.fn(),
       setDelegationInteraction: vi.fn(),
       setFollowParentMode: vi.fn(),
       setExpandAgentSettings: vi.fn(),

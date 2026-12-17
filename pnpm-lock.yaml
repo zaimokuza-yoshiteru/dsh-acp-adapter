@@ -45,18 +45,12 @@ importers:
       '@deepseek-ai/dsh-agent-default-model':
         specifier: 0.3.0-rc.3
         version: 0.3.0-rc.3(2234cab16ceda20ef4f0d64899d4ebf2)
-      '@deepseek-ai/dsh-agent-instructions':
-        specifier: 0.3.0-rc.3
-        version: 0.3.0-rc.3(e2132c79d208969663ce931d6ae775b8)
       '@deepseek-ai/dsh-agent-loop':
         specifier: 0.3.0-rc.3
         version: 0.3.0-rc.3(0b0233bb13080d50f51a0c4d0f50e5e9)
       '@deepseek-ai/dsh-agent-loop-testkit':
         specifier: 0.3.0-rc.3
         version: 0.3.0-rc.3(0e39457dadef9549e6b2011f5d2d551f)
-      '@deepseek-ai/dsh-agent-preset':
-        specifier: 0.3.0-rc.3
-        version: 0.3.0-rc.3(@deepseek-ai/cordis-plugin-loader@1.2.1)(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-agent-preset-registry@0.3.0-rc.3(bbc71b79f56ca71af70f3d4690f80696))
       '@deepseek-ai/dsh-agent-preset-registry':
         specifier: 0.3.0-rc.3
         version: 0.3.0-rc.3(bbc71b79f56ca71af70f3d4690f80696)
@@ -252,9 +246,6 @@ importers:
       '@deepseek-ai/dsh-shell':
         specifier: 0.3.0-rc.3
         version: 0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-sandbox@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-error@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1))(@deepseek-ai/dsh-llm@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-error@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)))(@deepseek-ai/dsh-session@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-llm@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-error@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)))))(@deepseek-ai/dsh-subprocess@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-error@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1))(@deepseek-ai/dsh-http-proxy@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)))
-      '@deepseek-ai/dsh-skill-filesystem':
-        specifier: 0.3.0-rc.3
-        version: 0.3.0-rc.3(b698e3b5800ade74351f68ce2daadfe3)
       '@deepseek-ai/dsh-storage':
         specifier: 0.3.0-rc.3
         version: 0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)
@@ -276,9 +267,6 @@ importers:
       '@deepseek-ai/dsh-system-prompt':
         specifier: 0.3.0-rc.3
         version: 0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-llm@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-error@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)))(@deepseek-ai/dsh-scope@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1))(@deepseek-ai/dsh-session-projection@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-session-data@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-session@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-llm@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-error@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)))))(@deepseek-ai/dsh-session@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-llm@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-error@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)))))(@deepseek-ai/dsh-session@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-llm@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-error@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1))))
-      '@deepseek-ai/dsh-time-context':
-        specifier: 0.3.0-rc.3
-        version: 0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-agent@0.3.0-rc.3(65bf976688af576761d3528eec68a1d1))(@deepseek-ai/dsh-llm@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-error@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)))(@deepseek-ai/dsh-session-projection@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-session-data@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-session@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-llm@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-error@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)))))(@deepseek-ai/dsh-session@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-llm@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-error@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)))))(@deepseek-ai/dsh-session@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-llm@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-error@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1))))(@deepseek-ai/dsh-util-time@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1))
       '@deepseek-ai/dsh-timeout':
         specifier: 0.3.0-rc.3
         version: 0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)
@@ -300,21 +288,12 @@ importers:
       '@deepseek-ai/dsh-tool-present':
         specifier: 0.3.0-rc.3
         version: 0.3.0-rc.3(fe34e7e4fba58fe2a0fd6f833aaa4168)
-      '@deepseek-ai/dsh-tool-pwsh':
-        specifier: 0.3.0-rc.3
-        version: 0.3.0-rc.3(f1ff58186e74cad36fed3d94b9848357)
       '@deepseek-ai/dsh-tool-registry-native':
         specifier: 0.3.0-rc.3
         version: 0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-tools@0.3.0-rc.3(38f91d41a3c93d4b2d9667b66c1a846d))
       '@deepseek-ai/dsh-tool-registry-ptc':
         specifier: 0.3.0-rc.3
         version: 0.3.0-rc.3(eef4a43e5000c49fe37c2798971f7a28)
-      '@deepseek-ai/dsh-tool-schedule':
-        specifier: 0.3.0-rc.3
-        version: 0.3.0-rc.3(5820734184006a78ba85844454779635)
-      '@deepseek-ai/dsh-tool-skill':
-        specifier: 0.3.0-rc.3
-        version: 0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-agent@0.3.0-rc.3(65bf976688af576761d3528eec68a1d1))(@deepseek-ai/dsh-llm@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-error@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)))(@deepseek-ai/dsh-skill@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-error@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1))(@deepseek-ai/dsh-llm@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-error@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)))(@deepseek-ai/dsh-scope@0.3.0-rc.3(@deepseek-ai/cordis@4.2.1)))(@deepseek-ai/dsh-tools@0.3.0-rc.3(38f91d41a3c93d4b2d9667b66c1a846d))(@deepseek-ai/dsh-working-directory@0.3.0-rc.3(31111995e7b61c050e9d20bd861b1f06))
       '@deepseek-ai/dsh-tool-subagent-control':
         specifier: 0.3.0-rc.3
         version: 0.3.0-rc.3(eb0f278306ccf4519edea2e350300236)

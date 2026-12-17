@@ -100,7 +100,7 @@ export async function startHost(directory, hostProject) {
   })
 }
 
-export async function turn(ctx, id, text, preset = 'acp-adapter', outcome = 'completed') {
+export async function turn(ctx, id, text, preset, outcome = 'completed') {
   const signal = AbortSignal.timeout(45_000)
   const end = Promise.withResolvers()
   const off = ctx.on('session/event', (session, event) => {

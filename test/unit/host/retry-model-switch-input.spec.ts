@@ -13,8 +13,8 @@ import {
 import { applySessionFact, initialSessionFacts } from '../../../src/domain/session/session-facts.ts'
 
 function fixture(
-  preset = 'acp-adapter',
-  switchable = false,
+  preset = 'standard',
+  switchable = true,
   draft?: { readonly provider: string; readonly ordinal?: number; readonly useDefault?: boolean },
   gap = 0,
 ) {
@@ -198,7 +198,7 @@ describe('explicit retry of an unsent ACP input', () => {
   })
 
   it('pages backwards only for explicit retries of uncommitted inbox entries', async () => {
-    const h = fixture('acp-adapter', false, undefined, 66)
+    const h = fixture('standard', true, undefined, 66)
     expect(await h.committed()).toBeUndefined()
     expect(h.readEvents.mock.calls).toEqual([[69, 70]])
     h.readEvents.mockClear()
@@ -366,8 +366,14 @@ describe('explicit retry of an unsent ACP input', () => {
     expect(h.confirmPending).toHaveBeenCalledWith('test', h.intent)
     expect(h.agent.followup).toHaveBeenCalledTimes(accepted ? 1 : 0)
   })
+  it('cannot use a retired preset to retry on a named model, even for a switchable Agent', async () => {
+    const h = fixture('acp-adapter', true)
+    await expect(h.retry()).rejects.toThrow()
+    expect(h.agent.followup).not.toHaveBeenCalled()
+    expect(h.confirmPending).not.toHaveBeenCalled()
+  })
   it('retries a named model in the original ordinary chat only for a switchable Agent', async () => {
-    const unavailable = fixture('standard')
+    const unavailable = fixture('standard', false)
     await expect(unavailable.retry()).rejects.toThrow()
     expect(unavailable.agent.followup).not.toHaveBeenCalled()
     const ordinary = fixture('standard', true)
@@ -395,6 +401,7 @@ describe('explicit retry of an unsent ACP input', () => {
     ['ptc', { provider: 'acp-other', useDefault: true }],
     ['cordis', { provider: 'acp-test', ordinal: 1 }],
     ['custom', { provider: 'acp-test' }],
+    ['acp-adapter', { provider: 'acp-test', useDefault: true }],
   ] as const)('refuses a first-turn ticket outside its original binding (%s, %j)', async (preset, draft) => {
     const h = fixture(preset, false, draft)
     await expect(h.retry()).rejects.toThrow()

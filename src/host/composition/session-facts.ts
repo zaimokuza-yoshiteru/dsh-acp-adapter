@@ -245,8 +245,7 @@ export function acpSessionView(
         session.header.origin !== 'subagent' &&
         route?.provider === provider &&
         acpModelSelection(route.model).kind === 'declared-model' &&
-        (permitsOrdinaryModelScope(ctx, agent) ||
-          ctx.get('agentPresets', false)?.composedPreset(agent.ctx) === 'acp-adapter')
+        permitsOrdinaryModelScope(ctx, agent)
       )
     },
     header: session.header,

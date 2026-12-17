@@ -2,16 +2,11 @@ import { acpModelSelection, isAcpAgentManagedModel, isAcpModelRouteWithinBounds 
 
 type ModelRoute = { readonly provider: string; readonly model: string }
 
-export function isNativeAcpControlPreset(preset: unknown): boolean {
+export function supportsAcpSessionControls(preset: unknown): boolean {
   return preset === 'standard' || preset === 'cordis' || preset === 'ptc' || preset === 'minimal'
 }
 
-/** The native modes and the legacy preset can negotiate Agent controls before the first prompt. */
-export function supportsAcpSessionControls(preset: unknown): boolean {
-  return preset === 'acp-adapter' || isNativeAcpControlPreset(preset)
-}
-
-/** Concrete targets can be confirmed on the existing ACP session; a legacy managed source can move to one. */
+/** Only a switchable Agent in a native mode can confirm a named target on the existing session. */
 export function isAcpSessionModelSwitch(
   previous: ModelRoute | null | undefined,
   next: ModelRoute,
@@ -19,14 +14,14 @@ export function isAcpSessionModelSwitch(
   canSwitchSessionModel = false,
 ): boolean {
   return (
-    (preset === 'acp-adapter' || (isNativeAcpControlPreset(preset) && canSwitchSessionModel)) &&
+    canSwitchSessionModel &&
+    supportsAcpSessionControls(preset) &&
     previous != null &&
     previous.provider === next.provider &&
     previous.model !== next.model &&
     isAcpModelRouteWithinBounds(previous.model) &&
     isAcpModelRouteWithinBounds(next.model) &&
-    (acpModelSelection(previous.model).kind === 'declared-model' ||
-      (canSwitchSessionModel && isAcpAgentManagedModel(previous.model))) &&
+    (acpModelSelection(previous.model).kind === 'declared-model' || isAcpAgentManagedModel(previous.model)) &&
     acpModelSelection(next.model).kind === 'declared-model'
   )
 }

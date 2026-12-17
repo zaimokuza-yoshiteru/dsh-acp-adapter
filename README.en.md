@@ -17,6 +17,8 @@ Check your DSH version in **About**. Paste the matching package name into **Plug
 
 Quit DSH and back up your profile and data directory before upgrading. The new host skips incompatible plugins. Install the matching version, restart DSH and reopen your session.
 
+**If your default is the standalone ACP preset**, switch to a native DSH mode before upgrading. Sessions that depend on the removed preset retain their history but require a [compatible older plugin](docs/native-reuse.en.md#agent-differences-and-the-legacy-preset) to resume.
+
 **Sessions with only a legacy SSH environment run locally.** To run supported DSH tools over SSH, [enable the Host option](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/experimental/client-ui-exec-host/README.md#use-this-package), then start a new session and select a host and directory. The Agent process, login and built-in tools keep their configured location. [Host migration guide](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/docs/upgrade-guide/v0.2.3-alpha.4/exec-host-rename/guide.md)
 
 <details>
@@ -156,7 +158,7 @@ After changing ordinary arguments, a wrapper path or environment variables for t
 
 **Reclaim storage**
 
-Choose **Plugin details → Maintenance and compatibility → ACP plugin storage → Compact on next startup**, quit all DSH instances sharing the database and reopen DSH. Compaction preserves tool and approval history. Before downgrading, check the [storage restoration steps](docs/storage-maintenance.md#english) and the matching DSH version.
+Choose **Plugin details → Plugin maintenance → ACP plugin storage → Compact on next startup**, quit all DSH instances sharing the database and reopen DSH. Compaction preserves tool and approval history. Before downgrading, check the [storage restoration steps](docs/storage-maintenance.md#english) and the matching DSH version.
 
 **Review records and export a summary**
 

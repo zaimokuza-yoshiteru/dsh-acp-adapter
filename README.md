@@ -17,6 +17,8 @@
 
 升级前退出 DSH，备份配置和数据目录。新宿主会跳过不兼容的旧插件。安装匹配版本后重启，再打开原会话。
 
+**如果默认模式仍为独立 ACP 预设**，请在升级前改用 DSH 原生模式。依赖旧预设的会话会保留历史记录，但无法在新版续聊。需要续聊时，请参考[旧版预设说明](docs/native-reuse.md#agent-差异与旧版预设)。
+
 **仅保存旧版 SSH 环境的会话会在本机执行。** 要远程运行支持 SSH 的 DSH 工具，请先[启用主机选项](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/experimental/client-ui-exec-host/README.zh.md#use-this-package)，再新建会话并选择主机和目录。Agent 进程、登录和自带工具沿用原配置。[宿主迁移说明](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/docs/upgrade-guide/v0.2.3-alpha.4/exec-host-rename/guide.zh.md)
 
 <details>
@@ -156,7 +158,7 @@ Qwen Code 可从未验证目录尝试通用 ACP 连接。[迁移旧配置](docs/
 
 **回收存储空间**
 
-在 **插件详情 → 维护与兼容 → ACP 插件存储 → 下次启动时整理** 安排整理，退出共享该库的所有 DSH 实例后重新打开。整理保留工具历史和审批记录。回退旧版前请核对[存储还原步骤](docs/storage-maintenance.md)和配套的 DSH 版本。
+在 **插件详情 → 插件维护 → ACP 插件存储 → 下次启动时整理** 安排整理，退出共享该库的所有 DSH 实例后重新打开。整理保留工具历史和审批记录。回退旧版前请核对[存储还原步骤](docs/storage-maintenance.md)和配套的 DSH 版本。
 
 **查看记录和导出摘要**
 

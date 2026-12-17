@@ -35,7 +35,6 @@ async function openFixture(host: Host, preset: string, managed: boolean, env: Re
       .map((line) => JSON.parse(line))
   fault('none')
   await host.ctx.settings.replace('dsh-acp-adapter', {
-    ...(preset === 'acp-adapter' && { legacyAcpPreset: true }),
     agents: {
       'switch-fixture': {
         name: 'Switch fixture',
@@ -62,7 +61,7 @@ async function openFixture(host: Host, preset: string, managed: boolean, env: Re
 
 async function start(
   host: Host,
-  preset = 'acp-adapter',
+  preset: string,
   managed = false,
   steering = false,
   namedPeer?: { name: string; firstModel: 'a' | 'b' },
@@ -111,6 +110,12 @@ async function start(
   }
   if (!managed && !namedPeer) await choose('b')
   return { directory, agent, choose, events, prompts, header, fault, submit, retry }
+}
+
+async function startNamedSwitch(host: Host, preset = 'standard') {
+  const run = await start(host, preset, false, false, { name: 'OpenCode', firstModel: 'a' })
+  await run.choose('b')
+  return run
 }
 
 it('keeps the first unsent image available to retry on a model that supports it', async () => {
@@ -239,7 +244,6 @@ it.each([
   ['cordis', 'codebuddy-code'],
   ['ptc', 'OpenCode'],
   ['minimal', 'codebuddy-code'],
-  ['acp-adapter', 'OpenCode'],
 ])('confirms the initial named model and keeps the same remote conversation in %s with %s', async (preset, name) => {
   const host = await launchAdapterWorld()
   try {
@@ -269,15 +273,14 @@ it.each([
 })
 
 it.each([
-  ['acp-adapter', 'refuse'],
-  ['acp-adapter', 'unconfirmed'],
+  ['cordis', 'refuse'],
+  ['minimal', 'unconfirmed'],
   ['standard', 'disconnect-before'],
   ['standard', 'disconnect-after'],
 ])('keeps the committed source and retries on the original ACP session in %s after %s', async (preset, failure) => {
   const host = await launchAdapterWorld()
   try {
-    const run = await start(host, preset, false, false, { name: 'OpenCode', firstModel: 'a' })
-    await run.choose('b')
+    const run = await startNamedSwitch(host, preset)
     run.fault(failure)
     expect((await run.submit('SECOND')).kind).toBe('error')
     expect(run.header()).toBe('a')
@@ -300,7 +303,7 @@ it.each(['unavailable', 'no-snapshot', 'other-agent'])(
   async (fault) => {
     const host = await launchAdapterWorld()
     try {
-      const run = await start(host)
+      const run = await startNamedSwitch(host)
       run.fault('disconnect-after')
       expect((await run.submit('SECOND')).kind).toBe('error')
       const beforeReload = run.events().length
@@ -321,7 +324,7 @@ it.each(['unavailable', 'no-snapshot', 'other-agent'])(
 it('recovers an unacknowledged switch on the original session after the plugin is restarted', async () => {
   const host = await launchAdapterWorld()
   try {
-    const run = await start(host)
+    const run = await startNamedSwitch(host)
     run.fault('hold-ack')
     const pending = run.submit('SECOND')
     void pending.catch(() => {})
@@ -334,6 +337,10 @@ it('recovers an unacknowledged switch on the original session after the plugin i
     expect(run.prompts()).toHaveLength(1)
     expect(await manager.setPluginEnabled(plugin.entryId, true)).toMatchObject({ application: 'applied' })
     await vi.waitFor(() => expect(host.ctx.llm.listProviders().some((p) => p.id === provider)).toBe(true))
+    // The native model picker must verify the new plugin instance before it can switch a named Agent.
+    expect((await host.ctx.llm.listModels(provider)).map((model) => model.id)).toEqual(['a', 'b'])
+    const controls = host.ctx.get('dshAcp') as AcpRemoteService
+    expect((await controls.ownedProviderRoutes()).switchableProviders).toContain(provider)
     const beforeRetry = run.events().length
     await run.retry('b')
     const retried = run.events().slice(beforeRetry)
@@ -347,7 +354,7 @@ it('recovers an unacknowledged switch on the original session after the plugin i
 it('verifies the original Agent when switching back after a lost acknowledgement', async () => {
   const host = await launchAdapterWorld()
   try {
-    const run = await start(host)
+    const run = await startNamedSwitch(host)
     run.fault('disconnect-after')
     expect((await run.submit('SECOND')).kind).toBe('error')
     const beforeRetry = run.events().length
@@ -367,8 +374,7 @@ it.each([false, true])(
   async (cancel) => {
     const host = await launchAdapterWorld()
     try {
-      const run = await start(host, 'standard', false, false, { name: 'OpenCode', firstModel: 'a' })
-      await run.choose('b')
+      const run = await startNamedSwitch(host)
       run.fault('hold-ack')
       const pending = run.submit('SECOND')
       void pending.catch(() => {})

@@ -311,11 +311,6 @@ export class AcpPanelController {
     return this.mutate([{ op: 'set', path: ['expandAgentSettings'], value: enabled }])
   }
 
-  async setLegacyAcpPreset(enabled: boolean | undefined): Promise<string | undefined> {
-    const path = ['legacyAcpPreset']
-    return this.mutate([enabled === undefined ? { op: 'unset', path } : { op: 'set', path, value: enabled }])
-  }
-
   async setAiApproval(enabled: boolean): Promise<string | undefined> {
     return this.mutate(this.approvalToggleOps(enabled))
   }

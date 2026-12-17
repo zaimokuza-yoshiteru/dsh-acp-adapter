@@ -47,7 +47,6 @@ export interface AcpSettings {
   createAgentSessionTool?: boolean
   handoffHistoryTool?: boolean
   expandAgentSettings?: boolean
-  legacyAcpPreset?: boolean
   highRiskAction?: ReviewHighRiskAction
   reviewSelection?: ApprovalReviewSelection
   devinReviewModel?: string
@@ -420,7 +419,6 @@ export interface PanelSettingsState {
   createAgentSessionTool?: boolean
   handoffHistoryTool?: boolean
   expandAgentSettings?: boolean
-  legacyAcpPreset?: boolean
   highRiskAction?: ReviewHighRiskAction
   reviewSelection?: ApprovalReviewSelection
   devinReviewModel: string
@@ -451,7 +449,6 @@ export function panelSettingsOf(snapshot: AcpScopeSnapshot): PanelSettingsState 
     ...(snapshot.value?.expandAgentSettings !== undefined && {
       expandAgentSettings: snapshot.value.expandAgentSettings,
     }),
-    ...(snapshot.value?.legacyAcpPreset !== undefined && { legacyAcpPreset: snapshot.value.legacyAcpPreset }),
     ...(snapshot.value?.highRiskAction && { highRiskAction: snapshot.value.highRiskAction }),
     ...(snapshot.value?.reviewSelection && { reviewSelection: snapshot.value.reviewSelection }),
     devinReviewModel: snapshot.value?.devinReviewModel ?? DEFAULT_DEVIN_REVIEW_MODEL,

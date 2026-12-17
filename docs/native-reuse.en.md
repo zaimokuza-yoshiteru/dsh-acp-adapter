@@ -17,9 +17,7 @@ Use the exact DSH version in `package.json` under `engines.dsh`. The published p
 
 The latest completed turn uses the Agent’s native fork. For an earlier reply, the plugin checks the parent binding and the position saved with that reply. An Agent can identify the position with a fork cursor. For Codex ACP peers that provide message positions and replay history, the plugin compares the parent history through that message with the entire child replay before sending the first child prompt. The plugin reports missing positions, revoked cursors and unverifiable replays.
 
-DSH provides session history through `sessionData`. Live projections use the current event log. The legacy preset check trusts cached values only when they cover the full log or the adapter can verify that the preset is locked and the cache covers the selection. A child can inherit a parent’s lock before choosing its own preset.
-
-With native DSH SQLite session storage, the startup check keeps cold archives closed. If the cache is incomplete, the adapter uses the session header, existing cache entries and ACP bindings to decide whether to offer the legacy mode. These hints do not change the session’s selected mode.
+DSH provides session history through `sessionData`. Live projections use the current event log.
 
 Some older ACP conversations were hidden because a cached list entry still marked them as blank before their first turn. Repair covers only inactive, unarchived, bound sessions in the current JSONL format. The adapter checks for a turn, user input and relevant ACP records. It refreshes the stale list cache only after rechecking that the file and cache are unchanged. This leaves history intact, sends no prompts and skips SQLite and custom storage.
 
@@ -71,4 +69,8 @@ For an established ACP chat, use **More actions → Troubleshooting and feedback
 
 ## Agent differences and the legacy preset
 
-Generic Agents share connection, session, permission and recovery paths. Agent-specific options, notifications and identity matching live in `src/agents/`. The legacy `acp-adapter` preset is registered when defaults, saved history or migration state require it. If an imported chat lacks this information, open **Maintenance and compatibility → Legacy ACP mode** in plugin details and choose **Enabled**. Before explicitly disabling it, replace any DSH default that still refers to it. [Agent compatibility and contributions](agent-compatibility.en.md) · [Validation scenarios](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/test/e2e/README.md) · [Release and rollback (Chinese)](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/docs/releasing.md)
+Generic Agents share connection, session, permission and recovery paths. Agent-specific options, notifications and identity matching live in `src/agents/`. New sessions use DSH's native modes. Select the Agent in the model picker.
+
+The standalone `acp-adapter` preset has been removed. If **ACP** is still your default session mode, select a native mode such as **Standard** before upgrading. The adapter preserves saved history and does not change the default or remap existing sessions. Sessions tied to the retired preset cannot resume here. To continue one, use a compatible earlier adapter such as `0.3.0-rc.3.2` with DSH `0.3.0-rc.3`.
+
+[Agent compatibility and contributions](agent-compatibility.en.md) · [Validation scenarios](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/test/e2e/README.md) · [Release and rollback (Chinese)](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/docs/releasing.md)
