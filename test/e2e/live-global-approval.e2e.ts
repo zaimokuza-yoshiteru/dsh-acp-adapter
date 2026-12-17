@@ -172,7 +172,6 @@ for (const actor of agents)
           }
           const reviewSelection = { profileId: reviewer, model: reviewModel, identity: required(identity) }
           await host.ctx.settings.replace('dsh-acp-adapter', {
-            ...(process.env.DSH_E2E_GLOBAL_ACP_PRESET === '1' && { legacyAcpPreset: true }),
             agents: profiles,
             aiApproval: true,
             highRiskAction: 'deny',
@@ -183,14 +182,8 @@ for (const actor of agents)
           const page = await newEnglishPage(browser)
           await page.goto(host.authenticatedUrl)
           await connectFreshWorkspace(page, host.workspaceCwd)
-          if (process.env.DSH_E2E_GLOBAL_ACP_PRESET === '1') {
-            await page.getByRole('button', { name: 'Standard mode', exact: true }).click()
-            await page.getByRole('menuitem', { name: /^ACP\b/ }).click()
-            await page.getByRole('button', { name: 'ACP', exact: true }).waitFor()
-            evidence.preset = 'acp-adapter'
-          } else {
-            evidence.preset = 'standard'
-          }
+          await page.getByRole('button', { name: 'Standard mode', exact: true }).waitFor()
+          evidence.preset = 'standard'
           const card = page.locator('section[data-question-key]')
           const marker = 'READ_' + randomUUID()
           const markerPath = join(host.workspaceCwd, 'workspace', 'source.txt')

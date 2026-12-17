@@ -108,26 +108,38 @@ async function worker(phase, directory, hostProject) {
   try {
     if (phase.endsWith('-windows-state')) return await windowsStatePhase(ctx, directory, phase)
     const rows = (await ctx.agentPresets.remoteExportList()).presets
-    const ids = rows.map((row) => row.id)
+    const roster = rows.map((row) => row.id)
     for (const id of native) assert(rows.some((row) => row.id === id && !row.broken))
-    const expected = !['fresh', 'explicit-off', 'native-history'].includes(phase)
-    assert.equal(ids.includes(legacy), expected, JSON.stringify(ids))
+    assert.equal(roster.includes(legacy), phase.startsWith('seed-'), JSON.stringify(roster))
     const workspace = join(directory, 'workspace')
     const current = join(directory, 'source.json')
     if (phase === 'seed-default') {
       await ctx.settings.update('agent-preset-registry', { selectedDefault: legacy })
       assert.equal(ctx.agentPresets.defaultId, legacy)
     } else if (phase === 'old-default') {
-      const { sessionId } = await ctx.sessionController.create({ cwd: workspace })
-      assert.equal(ctx.agentPresets.presetForSession(ctx.sessions.get(sessionId)), legacy)
+      // The adapter must not rewrite DSH's saved default or silently route it elsewhere.
+      assert.equal(ctx.agentPresets.defaultId, legacy)
+      await assert.rejects(ctx.agentPresets.resolve(), { code: 'agent-preset/not-found' })
+      const { sessionId } = await ctx.sessionController.create({ cwd: workspace, agentPreset: 'standard' })
+      assert.equal(ctx.agentPresets.presetForSession(ctx.sessions.get(sessionId)), 'standard')
+      assert.equal(ctx.agentPresets.defaultId, legacy)
     } else if (phase === 'seed-native-history') {
       // A mode selected temporarily before the first turn is not the composition the session restores.
+      const ids = []
       for (const creationPreset of [legacy, 'standard']) {
         const { sessionId } = await ctx.sessionController.create({ cwd: workspace, agentPreset: creationPreset })
         const agent = ctx.agents.get(sessionId)
         if (creationPreset === 'standard') await ctx.agentPresets.select(agent, legacy)
         await ctx.agentPresets.select(agent, 'standard')
         await ctx.sessions.flush(agent.session)
+        assert.equal(ctx.agentPresets.presetForSession(agent.session), 'standard')
+        ids.push(sessionId)
+      }
+      writeFileSync(current, JSON.stringify(ids))
+    } else if (phase === 'native-history') {
+      for (const id of json(current)) {
+        const { agent } = await ctx.sessionController.resolveAgent(id)
+        assert(agent)
         assert.equal(ctx.agentPresets.presetForSession(agent.session), 'standard')
       }
     } else if (phase === 'seed-session') {
@@ -147,31 +159,39 @@ async function worker(phase, directory, hostProject) {
       const agent = ctx.agents.get(sessionId)
       await ctx.agentPresets.select(agent, legacy)
       assert.equal(agent.session.header.agentPreset, 'standard')
-      await turn(ctx, sessionId, 'SWITCH_TEST_FIRST')
+      await turn(ctx, sessionId, 'SWITCH_TEST_FIRST', legacy)
       const first = trace(directory).find(
         (row) => row.method === 'session/prompt' && row.markers.includes('SWITCH_TEST_FIRST'),
       )
       assert(first)
-      writeFileSync(current, JSON.stringify({ sessionId, agentSession: first.session, cliPid: first.pid }))
-    } else if (phase === 'resume') {
-      const { sessionId, agentSession, cliPid } = json(current)
+      writeFileSync(current, JSON.stringify({ sessionId, agentSession: first.session }))
+    } else if (phase === 'retired-session') {
+      const { sessionId, agentSession } = json(current)
       assert.equal(ctx.agentPresets.defaultId, 'standard')
       assert.equal(ctx.agents.get(sessionId), undefined)
-      await turn(ctx, sessionId, 'SWITCH_TEST_SECOND')
-      const calls = trace(directory).filter((row) => row.session === agentSession)
-      const second = calls.find((row) => row.method === 'session/prompt' && row.markers.includes('SWITCH_TEST_SECOND'))
-      assert(second)
-      assert.notEqual(second.pid, cliPid)
-      assert.deepEqual(second.history, ['SWITCH_TEST_FIRST'])
-      assert(calls.some((row) => row.method === 'session/load' && row.pid === second.pid))
-    } else if (phase === 'explicit-off') {
-      const source = json(current)
-      using observation = await ctx.sessionQuery.observeSession(source.sessionId)
-      assert.equal(observation.projections.values.agentPreset, legacy)
+      const readHistory = async () => {
+        using observation = await ctx.sessionQuery.observeSession(sessionId)
+        assert.equal(observation.projections.values.agentPreset, legacy)
+        return await observation.data.readEvents()
+      }
+      const before = await readHistory()
+      const answer = before.findLast((event) => event.type === 'assistant/message')
+      assert.equal(acpReplayPayloadOf(answer)?.agentSessionId, agentSession)
+      const result = await ctx.sessionController.resolveAgent(sessionId)
+      assert.match(result.error?.message ?? '', /Unknown agent preset: acp-adapter/)
+      assert.equal(ctx.agents.get(sessionId), undefined)
+      assert.deepEqual(await readHistory(), before)
+      const calls = trace(directory).filter((row) =>
+        ['session/load', 'session/resume', 'session/prompt'].includes(row.method),
+      )
+      assert.deepEqual(
+        calls.map((row) => row.method),
+        ['session/prompt'],
+      )
       const blank = await ctx.sessionController.create({ cwd: workspace })
       assert.equal(ctx.agentPresets.presetForSession(ctx.sessions.get(blank.sessionId)), 'standard')
     }
-    console.log(JSON.stringify({ phase, roster: ids, default: ctx.agentPresets.defaultId }))
+    console.log(JSON.stringify({ phase, roster, default: ctx.agentPresets.defaultId }))
   } finally {
     await shutdown.shutdown(0)
   }
@@ -183,7 +203,7 @@ function verify(args, windowsState) {
     ? 'sha512-gChG72iG+UisvrdN04dFXFBKY2Wy2QuUVABl8kdr5XHSMwAOahOvAZ/emfayfTtkzA1pd97I8VeewC7v4N+qlQ=='
     : 'sha256-vf/3a1nPQiDfgaea5PHbRfZCKat6E8kN2kkXQZHUQlo='
   const { released, candidate, releasedProject } = upgradeInputs(args, version, integrity)
-  const sandbox = mkdtempSync(join(tmpdir(), 'dsh-acp-preset-upgrade-'))
+  const sandbox = mkdtempSync(join(tmpdir(), 'dsh-acp-session-upgrade-'))
   try {
     const oldBundle = unpackBundle(sandbox, released, 'release', releasedProject, version)
     const newBundle = unpackBundle(sandbox, candidate, 'candidate', repo, candidateManifest.version)
@@ -191,7 +211,7 @@ function verify(args, windowsState) {
       ? [['state', ['seed-windows-state', 'resume-windows-state', 'move-windows-state']]]
       : [
           ['fresh', ['fresh']],
-          ['upgrade', ['seed-session', 'resume', 'explicit-off']],
+          ['upgrade', ['seed-session', 'retired-session']],
           ['default', ['seed-default', 'old-default']],
           ['reselected', ['seed-native-history', 'native-history']],
         ]
@@ -220,10 +240,7 @@ function verify(args, windowsState) {
         )
         writeFileSync(
           join(directory, 'phase.patch.yml'),
-          JSON.stringify([
-            { id: 'ui-plugin-manager', config: { registryProbeEnabled: false } },
-            ...(phase === 'explicit-off' ? [{ id: 'dsh-acp-adapter', config: { legacyAcpPreset: false } }] : []),
-          ]),
+          JSON.stringify([{ id: 'ui-plugin-manager', config: { registryProbeEnabled: false } }]),
         )
         runHostPhase(script, phase, directory, seeding ? releasedProject : repo)
       }

@@ -44,8 +44,6 @@ function renderPanel(snapshot: AcpPanelSnapshot, locale = en, mayManage = true) 
     saveAgent: vi.fn(),
     deleteAgent: vi.fn(),
     setAiApproval: vi.fn(),
-    legacyPresetStatus: vi.fn(),
-    setLegacyAcpPreset: vi.fn(),
     setDelegationInteraction: vi.fn(),
     setFollowParentMode: vi.fn(),
     setExpandAgentSettings: vi.fn(),
@@ -109,6 +107,7 @@ it.each([zh, en])(
     }
     const restricted = renderPanel(snapshot, locale, false)
     expect(text(restricted.tree)).toContain(locale.readOnly)
+    expect(text(restricted.tree)).not.toContain(locale.maintenanceSettings)
     expect(nodes(restricted.tree).filter((node) => node.props['data-dsh-acp-account'] !== undefined)).toHaveLength(0)
     expect(
       nodes(restricted.tree)
@@ -116,6 +115,8 @@ it.each([zh, en])(
         .map((node) => node.props.disabled),
     ).toEqual([true, true, true])
     const off = renderPanel(snapshot, locale)
+    expect(text(off.tree)).toContain(locale.storageTitle)
+    expect(off.panel.storageUsage).not.toHaveBeenCalled()
     const switches = nodes(off.tree).filter((node) => node.type === 'Switch' && node.props.label === locale.aiApproval)
     expect(switches).toHaveLength(1)
     expect(switches[0]!.props).toMatchObject({ checked: false, label: locale.aiApproval })

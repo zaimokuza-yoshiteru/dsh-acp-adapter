@@ -131,26 +131,30 @@ it('schedules and cancels lossless local storage maintenance in the plugin detai
     await after.getByText(reclaimedBytes > 0 ? /上次整理释放了/ : zh.storageNoSavings).waitFor()
     const storagePanel = after.locator('details[open]').filter({ hasText: zh.storageTitle })
     const expectMaintenanceLayout = async () => {
-      const groups = await storagePanel.locator('section').evaluateAll((items) =>
-        items.map((item) => {
-          const title = item.querySelector('label, h3')!.getBoundingClientRect()
-          const help = item.querySelector('p')!.getBoundingClientRect()
-          const action = item.querySelector('button')!.getBoundingClientRect()
-          return {
-            left: title.left,
-            right: action.right,
-            before: help.top - title.bottom,
-            after: action.top - help.bottom,
-          }
-        }),
-      )
-      expect(groups).toHaveLength(2)
-      expect(groups[0]!.left).toBeCloseTo(groups[1]!.left, 0)
-      expect(groups[0]!.right).toBeCloseTo(groups[1]!.right, 0)
-      for (const group of groups) {
-        expect(group.before).toBeGreaterThanOrEqual(7)
-        expect(group.after).toBeGreaterThanOrEqual(7)
-      }
+      expect(await storagePanel.locator('section').count()).toBe(1)
+      expect(await storagePanel.getByRole('region', { name: zh.storageTitle, exact: true }).count()).toBe(1)
+      const layout = await storagePanel.evaluate((panel) => {
+        const title = panel.querySelector('summary > span')!.getBoundingClientRect()
+        const help = panel.querySelector('section > p')!.getBoundingClientRect()
+        const usage = panel.querySelector('section span[role="status"]')!.getBoundingClientRect()
+        const action = panel.querySelector('section button')!.getBoundingClientRect()
+        return {
+          left: title.left,
+          description: help.left,
+          usage: usage.left,
+          right: panel.getBoundingClientRect().right,
+          action: action.right,
+          before: help.top - title.bottom,
+          after: Math.min(usage.top, action.top) - help.bottom,
+          gap: action.top >= usage.bottom ? action.top - usage.bottom : action.left - usage.right,
+        }
+      })
+      expect(layout.description).toBeCloseTo(layout.left, 0)
+      expect(layout.usage).toBeCloseTo(layout.left, 0)
+      expect(layout.action).toBeCloseTo(layout.right, 0)
+      expect(layout.before).toBeGreaterThanOrEqual(7)
+      expect(layout.after).toBeGreaterThanOrEqual(7)
+      expect(layout.gap).toBeGreaterThanOrEqual(7)
     }
     await expectMaintenanceLayout()
     await storagePanel.screenshot({ path: join(evidence, 'completed.png'), animations: 'disabled' })
@@ -295,28 +299,14 @@ it('hosts ACP configuration on the native bundle detail page', async () => {
     await expect.poll(() => expanded.getAttribute('aria-checked')).toBe('true')
     await expanded.click()
     await expect.poll(() => expanded.getAttribute('aria-checked')).toBe('false')
-    const legacySetting = panel.getByRole('combobox', { name: 'Legacy ACP mode' })
-    expect(await legacySetting.isVisible()).toBe(false)
+    const components = detail.locator('[data-plugin-row]')
+    await components.getByText('dsh-acp-adapter', { exact: true }).waitFor()
+    expect(await components.count()).toBe(1)
+    expect(await detail.getByText('preset-acp-adapter', { exact: true }).count()).toBe(0)
+    expect((await host.ctx.agentPresets.list()).some(({ id }) => id === 'acp-adapter')).toBe(false)
     await panel.getByText(en.maintenanceSettings, { exact: true }).click()
-    expect(await legacySetting.inputValue()).toBe('auto')
-    await page.screenshot({ path: join(evidence, 'legacy-preset-setting.png'), animations: 'disabled' })
-    const hasLegacyPreset = async () => (await host.ctx.agentPresets.list()).some(({ id }) => id === 'acp-adapter')
-    expect(await hasLegacyPreset()).toBe(false)
-    await legacySetting.selectOption('true')
-    await expect.poll(hasLegacyPreset).toBe(true)
-    await panel.getByRole('button', { name: en.legacyRefresh }).click()
-    await panel.getByText(en.legacyActive, { exact: true }).waitFor()
-    await host.ctx.settings.update('agent-preset-registry', { selectedDefault: 'acp-adapter' })
-    await legacySetting.selectOption('false')
-    await panel.getByText(en.legacyPresetIsDefault, { exact: true }).waitFor()
-    expect(await hasLegacyPreset()).toBe(true)
-    await host.ctx.settings.update('agent-preset-registry', { selectedDefault: 'standard' })
-    await legacySetting.selectOption('false')
-    await expect.poll(hasLegacyPreset).toBe(false)
-    await panel.getByRole('button', { name: en.legacyRefresh }).click()
-    await panel.getByText(en.legacyInactive, { exact: true }).waitFor()
-    await legacySetting.selectOption('auto')
-    await expect.poll(() => legacySetting.inputValue()).toBe('auto')
+    await panel.getByText(en.storageDescription, { exact: true }).waitFor()
+    expect(await panel.getByRole('combobox', { name: 'Legacy ACP mode' }).count()).toBe(0)
     await panel.getByText(en.maintenanceSettings, { exact: true }).click()
     await panel.getByText(en.approvalSettings, { exact: true }).click()
     const approval = panel.getByRole('switch', { name: 'AI approval', exact: true })

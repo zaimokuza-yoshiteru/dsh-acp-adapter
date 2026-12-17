@@ -24,7 +24,7 @@ import { currentModelContextSnapshots } from '../../domain/session/model-context
 
 import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
 import { firstTurnOptionsRecord } from '../../domain/session/first-turn-options.ts'
-import { unsentModelSwitchRecord } from '../../domain/session/unsent-model-switch.ts'
+import { modelConfirmationSchema, unsentModelSwitchRecord } from '../../domain/session/unsent-model-switch.ts'
 import { readCommittedModelRetry } from './managed-model-resend.ts'
 import { permitsManagedModelScope, permitsOrdinaryModelScope } from './managed-model.ts'
 import { supportsAcpSessionControls } from '../../contract/model-transition.ts'
@@ -62,7 +62,9 @@ const acpExecutionProjection = {
       autoResume: z
         .object({ provider: z.string(), status: z.enum(['pending', 'delivered', 'unconfirmed']) })
         .optional(),
-      unsentModelSwitch: z.object({ failureSeq: z.number() }).optional(),
+      unsentModelSwitch: z
+        .object({ failureSeq: z.number(), modelConfirmation: modelConfirmationSchema.optional() })
+        .optional(),
     }),
     view(state) {
       let view = ordinarySessionView
@@ -79,8 +81,10 @@ const acpExecutionProjection = {
             status: state.autoResume.delivered ? 'delivered' : state.turnOpen ? 'pending' : 'unconfirmed',
           },
         }
-      if (!state.externalSubagent && !state.turnOpen && state.unsentModelSwitch !== undefined)
-        view = { ...view, unsentModelSwitch: { failureSeq: state.unsentModelSwitch.failureSeq } }
+      if (!state.externalSubagent && !state.turnOpen && state.unsentModelSwitch !== undefined) {
+        const { failureSeq, modelConfirmation } = state.unsentModelSwitch
+        view = { ...view, unsentModelSwitch: { failureSeq, ...(modelConfirmation && { modelConfirmation }) } }
+      }
       return state.legacyToolEnvironment ? { ...view, legacyToolEnvironment: true as const } : view
     },
   },
@@ -245,8 +249,7 @@ export function acpSessionView(
         session.header.origin !== 'subagent' &&
         route?.provider === provider &&
         acpModelSelection(route.model).kind === 'declared-model' &&
-        (permitsOrdinaryModelScope(ctx, agent) ||
-          ctx.get('agentPresets', false)?.composedPreset(agent.ctx) === 'acp-adapter')
+        permitsOrdinaryModelScope(ctx, agent)
       )
     },
     header: session.header,

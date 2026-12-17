@@ -17,7 +17,12 @@ export interface AcpExecutionView {
   readonly autoResume?:
     { readonly provider: string; readonly status: 'pending' | 'delivered' | 'unconfirmed' } | undefined
   /** A claimed user input that the Agent has not received. */
-  readonly unsentModelSwitch?: { readonly failureSeq: number } | undefined
+  readonly unsentModelSwitch?:
+    | {
+        readonly failureSeq: number
+        readonly modelConfirmation?: { readonly provider: string; readonly model: string } | undefined
+      }
+    | undefined
 }
 
 declare module '@deepseek-ai/dsh-session-projection/types' {

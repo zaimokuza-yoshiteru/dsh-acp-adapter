@@ -36,7 +36,7 @@ it('publishes a rehydratable form while keeping host-only Agent validation', asy
   delete schema.dict!.followParentMode!.meta.volatile
   delete schema.dict!.agents!.meta.volatile
   delete schema.dict!.expandAgentSettings!.meta.volatile
-  delete schema.dict!.legacyAcpPreset!.meta.volatile
+  expect(schema.dict).not.toHaveProperty('legacyAcpPreset')
   delete schema.dict!.createAgentSessionTool!.meta.volatile
   delete schema.dict!.handoffHistoryTool!.meta.volatile
   delete schema.dict!.aiApproval!.meta.volatile
@@ -56,6 +56,11 @@ it('publishes a rehydratable form while keeping host-only Agent validation', asy
     expect(Config(value)[key]?.get()).toBe(true)
     expect(Config({ ...value, [key]: false })[key]?.get()).toBe(false)
     expect(() => Config({ ...value, [key]: 'false' })).toThrow('must be a boolean')
+  }
+  for (const legacyAcpPreset of [true, false]) {
+    const upgraded = Config({ ...value, legacyAcpPreset })
+    expect(upgraded.agents.get()).toEqual(value.agents)
+    expect(upgraded).not.toHaveProperty('legacyAcpPreset')
   }
   expect(Config(value).agents.get()).toEqual(value.agents)
   expect(Config({ ...value, searchableModelPicker: true }).agents.get()).toEqual(value.agents)

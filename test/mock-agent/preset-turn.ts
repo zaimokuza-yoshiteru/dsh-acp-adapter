@@ -3,7 +3,7 @@ import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/cli
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 import { CallToolResultSchema } from '@modelcontextprotocol/core'
 
-/** Exercise the optional composition through the actual Agent-facing MCP catalog. */
+/** Exercise the native standard preset through the actual Agent-facing MCP catalog. */
 export async function presetTurn(session: MockSession, msg: PromptMessage, peer: MockPeer) {
   const prompt = msg.params.prompt
     .filter((block) => block.type === 'text')
@@ -36,8 +36,6 @@ export async function presetTurn(session: MockSession, msg: PromptMessage, peer:
     ]) {
       if (!tools.includes(name)) throw new Error(`Missing preset tool ${name}`)
     }
-    if (tools.includes('plugin_manager') || tools.includes('subagent'))
-      throw new Error('Unexpected prototype capability')
     const skill = CallToolResultSchema.parse(
       await client.callTool({ name: 'skill', arguments: { name: 'acp-preset-fixture' } }),
     )

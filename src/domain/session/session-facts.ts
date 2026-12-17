@@ -293,6 +293,7 @@ export interface SessionLike {
     | {
         input: import('@deepseek-ai/dsh-llm').UserMessage
         ticket: z.infer<typeof unsentModelSwitchSchema>
+        confirmedModel?: (bindingKey: string, ordinal: number) => boolean
       }
     | undefined
   >

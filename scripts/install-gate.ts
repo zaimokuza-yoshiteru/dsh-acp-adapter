@@ -54,24 +54,10 @@ function configRows(source: string): Record<string, unknown>[] {
   return value as Record<string, unknown>[]
 }
 
-// Use the shipping bundle as the owner of its root rows. Nested preset plugin
-// ids can also occur in stock presets and must stay attached to their parent.
-const bundlePatchFiles = (packageJson.dsh.bundle.patch as string[]).map((path) => path.replace(/^\.\//, ''))
-const bundleRootIds = new Set(
-  bundlePatchFiles
-    .flatMap((path) => configRows(readFileSync(join(root, path), 'utf8')))
-    .flatMap((patch) => {
-      if (!Array.isArray(patch.insert)) fail('install gate expects an additive bundle insert')
-      return patch.insert.map((row: unknown) => {
-        if (row === null || typeof row !== 'object' || !('id' in row) || typeof row.id !== 'string')
-          fail('bundle root entry must have an id')
-        return row.id
-      })
-    }),
-)
-
-// Before it became a conditional group's child, the legacy preset was a root row.
-bundleRootIds.add('preset-acp-adapter')
+// Older releases installed the preset either at the root or inside this group.
+// Exclude both shapes from stock comparisons, but reject either in the candidate.
+const retiredPresetRows = ['preset-acp-adapter', 'acp-legacy-presets']
+const bundleRootIds = new Set(['dsh-acp-adapter', ...retiredPresetRows])
 
 /** Allow this bundle's rows to change while preserving the complete stock tree. */
 export function assertOnlyBundleCompositionChanged(beforeDump: string, afterDump: string) {
@@ -315,14 +301,19 @@ function tarEntries(tgz: string) {
 export function assertTarballEntries(entries: readonly string[]) {
   // The searchable selector is an opt-in occupant of DSH's public model seat.
   // The existing host-compat path ban still rejects the retired picker implementation.
-  const forbidden = [/^(?:experiments|test|scripts)\//i, /(?:release-evidence|evidence)/i, /host-compat/i]
+  const forbidden = [
+    /^(?:experiments|test|scripts)\//i,
+    /(?:release-evidence|evidence)/i,
+    /host-compat/i,
+    /(?:^|\/)legacy-(?:acp-)?preset(?:-entry)?\./i,
+  ]
   for (const entry of entries) {
     if (forbidden.some((pattern) => pattern.test(entry)))
       fail(`tarball contains forbidden development/legacy path: ${entry}`)
   }
   for (const required of [
     'package.json',
-    ...bundlePatchFiles,
+    'cordis.patch.yml',
     'lib/index.js',
     'lib/client.js',
     'README.md',
@@ -345,7 +336,7 @@ function rowBlocks(dump: string) {
   return rows
 }
 
-export function assertComposedDump(dump: string) {
+export function assertComposedDump(dump: string, phase: 'current' | 'upgrade-baseline' = 'current') {
   const rows = rowBlocks(dump)
   const row = (id: string) =>
     rows.filter((block) =>
@@ -358,6 +349,11 @@ export function assertComposedDump(dump: string) {
     const matches = row(id)
     if (matches.length !== 1) fail(`composed dump must contain exactly one stock ${id} row; found ${matches.length}`)
     if (/^\s*disabled:\s*true\s*$/m.test(matches[0]!)) fail(`stock ${id} row is disabled`)
+  }
+  if (phase === 'current') {
+    for (const id of retiredPresetRows) {
+      if (row(id).length) fail(`retired preset row ${id} remains after installation`)
+    }
   }
   const pluginRows = row('dsh-acp-adapter')
   if (pluginRows.length !== 1)
@@ -522,7 +518,7 @@ async function main() {
       env,
       timeout: 30_000,
     }).stdout
-    assertComposedDump(initialDump)
+    assertComposedDump(initialDump, args.updateSpec === undefined ? 'current' : 'upgrade-baseline')
     assertOnlyBundleCompositionChanged(beforeInstallDump, initialDump)
     if (args.updateSpec !== undefined) assertAcpConfigSentinel(initialDump)
 

@@ -532,6 +532,7 @@ it('shows a resend action only for a failed switch with permission to send, and 
     seed([])
     return UnsentModelSwitchInput({
       sessionId: 'lead',
+      sessionAccessSource: (id: string, action: string) => state.resource('session', id, action),
       useAccess: (action: string) => state.resource('session', 'lead', action).getSnapshot(),
       useProjection: (_key: string, select: (value: object) => unknown) =>
         select(failureSeq === undefined ? {} : { unsentModelSwitch: { failureSeq } }),

@@ -15,14 +15,16 @@ Check your DSH version in **About**. Paste the matching package name into **Plug
 
 **Upgrading an installed RC?** Expand **Versions** in plugin details, select **Show prereleases**, then choose **Update** beside the release you want. The summary only recommends stable releases. For earlier hosts, keep [0.3.0-rc.2.2](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.3.0-rc.2.2) on DSH RC.2 or [0.3.0-rc.1.5](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.3.0-rc.1.5) on RC.1.
 
+**Before upgrading to DSH RC.4**, if the standalone **ACP** preset is still your default, go to **Settings → Agent presets → Standard mode → Set as new task default**. You can also do this after upgrading if you see `Unknown agent preset: acp-adapter` when starting a new task. The RC.4 adapter preserves the history of sessions tied to that preset. Resuming them requires a [compatible older version](docs/native-reuse.en.md#agent-differences-and-the-legacy-preset). Sessions started by choosing an Agent in a native mode are unaffected.
+
 Quit DSH and back up your profile and data directory before upgrading. The new host skips incompatible plugins. Install the matching version, restart DSH and reopen your session.
 
-**Sessions with only a legacy SSH environment run locally.** To run supported DSH tools over SSH, [enable the Host option](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/experimental/client-ui-exec-host/README.md#use-this-package), then start a new session and select a host and directory. The Agent process, login and built-in tools keep their configured location. [Host migration guide](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/docs/upgrade-guide/v0.2.3-alpha.4/exec-host-rename/guide.md)
+**Sessions with only a legacy SSH environment run locally.** To run supported DSH tools over SSH, [enable the Host option](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/experimental/client-ui-exec-host/README.md#use-this-package), then start a new session and select a host and directory. The Agent process, login and built-in tools keep their configured location. [Host migration guide](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/docs/upgrade-guide/v0.2.3-alpha.4/exec-host-rename/guide.md)
 
 <details>
 <summary>CLI installation and desktop downloads</summary>
 
-These commands use the RC. For Alpha, use both versions from the Alpha row. To install a release `.tgz` file, use its absolute path in place of the plugin package name.
+These commands use the published RC in the table. For Alpha, use both versions from the Alpha row. To install a release `.tgz` file, use its absolute path in place of the plugin package name.
 
 On **Desktop**, install the CLI from **Manage dsh command…** in the app menu. Quit the app completely, run this command and reopen the app.
 
@@ -37,6 +39,18 @@ npx @deepseek-ai/dsh@0.3.0-rc.3 plugin --profile web add @zaimokuza/dsh-acp-adap
 ```
 
 DSH 0.3.0-rc.3 desktop downloads · [macOS (Apple silicon)](https://download.deepseek.com/dsh-desk/bin/mac-arm64/stable/deepseek-harness-0.3.0-rc.3-mac-arm64.dmg) · [Windows x64](https://download.deepseek.com/dsh-desk/bin/win-x64/stable/deepseek-harness-0.3.0-rc.3-win-x64.exe)
+
+</details>
+
+<details>
+<summary>Try the local candidate 0.3.0-rc.4.1</summary>
+
+`@zaimokuza/dsh-acp-adapter@0.3.0-rc.4.1` requires [DSH `0.3.0-rc.4`](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.4). On RC.3, keep plugin `0.3.0-rc.3.2`. Replace the example path with the absolute path to the local candidate tarball and run the command for your profile.
+
+```sh
+dsh plugin --profile desktop add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-rc.4.1.tgz" --save-exact
+npx @deepseek-ai/dsh@0.3.0-rc.4 plugin --profile web add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-rc.4.1.tgz" --save-exact
+```
 
 </details>
 
@@ -87,7 +101,7 @@ Use **Standard** for everyday tasks and **Creator** to build plugins through con
 
 ## Working in a session
 
-These controls apply to DSH 0.3.0-rc.3. Check the Agent and workspace before sending. The Agent and its model provider may receive your messages, attachments and referenced chats.
+These controls apply to DSH 0.3.0-rc.4. Check the Agent and workspace before sending. The Agent and its model provider may receive your messages, attachments and referenced chats.
 
 - **Switch models** within the same CodeBuddy or OpenCode profile in a main session when the adapter can verify the Agent’s identity, available models and session recovery support. When changing Agents or returning to a native model, the default choice is **Start blank**. To continue the task, choose **Hand off session** and check the summary and history access before sending. [Session tools and permissions](docs/permission-policy.en.md#session-tools)
 - **Import chats** on Web or Desktop using **Settings → General → Data management → Import DeepSeek chats**. Choose a native model to continue with the imported history. If ACP is the default, select **Create an independent session** after import. When switching to ACP manually, choose **Start blank**. Both keep the original chat and draft intact.
@@ -110,7 +124,7 @@ The built-in Chat preset only offers available DSH web search and fetch tools. T
 <details>
 <summary>Requirements and limits for 19 official experimental features</summary>
 
-This table follows the [DSH 0.3.0-rc.3 plugin list](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/util/official-bundles/src/plugin-manager.ts). Most features are under **Plugins** or **Plugins → More**. Tool access requires a mode that exposes the tool and an Agent that can call it over MCP. See the [test guide](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/test/e2e/README.md) for individual scenarios.
+This table follows the [DSH 0.3.0-rc.4 plugin list](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/util/official-bundles/src/plugin-manager.ts). Most features are under **Plugins** or **Plugins → More**. Tool access requires a mode that exposes the tool and an Agent that can call it over MCP. See the [test guide](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/test/e2e/README.md) for individual scenarios.
 
 | Feature                                                     | In an ACP session                                                | Requirements and limits                                                                                                                         |
 | ----------------------------------------------------------- | ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -130,7 +144,7 @@ This table follows the [DSH 0.3.0-rc.3 plugin list](https://github.com/deepseek-
 | Host                                                        | Route SSH-capable DSH tools to a selected host                   | Enable in the profile and start a new session. The Agent process and built-in tools stay where configured.                                      |
 | LiveShare                                                   | Configure a sharing service and access scope                     | Visitors cannot drive ACP directly, including in forks. DSH visitor policies cannot limit Agent tools. Ask the owner to submit locally.         |
 
-Setup guides · [Host](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/experimental/client-ui-exec-host/README.md#use-this-package) · [Computer use MCP server](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/computer-use/cua-mcp/README.md#use-this-package) · [LiveShare](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/experimental/liveshare/README.md#default-visibility-and-enabling)
+Setup guides · [Host](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/experimental/client-ui-exec-host/README.md#use-this-package) · [Computer use MCP server](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/computer-use/cua-mcp/README.md#use-this-package) · [LiveShare](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/experimental/liveshare/README.md#default-visibility-and-enabling)
 
 **Other optional extensions**
 
@@ -150,13 +164,19 @@ Setup guides · [Host](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-
 | Disconnected conversation    | A new desktop message tries to reconnect the original session. If that fails, select **Reconnect original session** above the composer.  |
 | Unconfirmed delivery         | If **View delivery status** appears below the original message, check the outcome before retrying to avoid duplicate work.               |
 
+**Model confirmation failed after resuming a session**
+
+If a CodeBuddy or OpenCode chat asks you to confirm the model for an unsent message, check the name above the composer and select **Reconnect and confirm model**. The adapter switches the original session to that model if needed and verifies the selection without sending the message. Once confirmed, select **Resend unsent message**.
+
+If confirmation fails, you can choose another available model for the same Agent in the model menu. Resending uses the new model and may cost a different amount. Do not resend if you reset the Agent context, the message was delivered or delivery is uncertain.
+
 **Continue after editing launch settings**
 
 After changing ordinary arguments, a wrapper path or environment variables for the same local Agent profile, send a new message in the original chat. The account, endpoint, state directory and workspace must still match. The adapter first tries to restore the original Agent session. If the Agent explicitly lacks recovery support, the adapter can start a new Agent session with up to four authorized, completed exchanges and flag it in the timeline. It never automatically resends requests with unknown outcomes.
 
 **Reclaim storage**
 
-Choose **Plugin details → Maintenance and compatibility → ACP plugin storage → Compact on next startup**, quit all DSH instances sharing the database and reopen DSH. Compaction preserves tool and approval history. Before downgrading, check the [storage restoration steps](docs/storage-maintenance.md#english) and the matching DSH version.
+Choose **Plugin details → Plugin maintenance → ACP plugin storage → Compact on next startup**, quit all DSH instances sharing the database and reopen DSH. Compaction preserves tool and approval history. Before downgrading, check the [storage restoration steps](docs/storage-maintenance.md#english) and the matching DSH version.
 
 **Review records and export a summary**
 

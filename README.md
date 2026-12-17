@@ -15,14 +15,16 @@
 
 **已安装 RC 的用户**可在插件详情中展开「版本」，勾选「显示预发布版本」，再点目标版本右侧的「更新」。顶部推荐只包含正式版。仍使用较早宿主时，请保留对应版本。DSH RC.2 使用 [0.3.0-rc.2.2](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.3.0-rc.2.2)，RC.1 使用 [0.3.0-rc.1.5](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.3.0-rc.1.5)。
 
+**升级到 DSH RC.4 前**，如果默认模式仍为独立的 **ACP** 预设，请先在「设置 → Agent 预设 → 标准模式」中点击「设为新任务默认」。已升级后遇到 `Unknown agent preset: acp-adapter` 也可以这样恢复新建任务。RC.4 适配器保留旧预设会话的记录，但这些会话只能在[兼容的旧版本](docs/native-reuse.md#agent-差异与旧版预设)中继续。通过原生模式的模型菜单选择 Agent 的会话不受影响。
+
 升级前退出 DSH，备份配置和数据目录。新宿主会跳过不兼容的旧插件。安装匹配版本后重启，再打开原会话。
 
-**仅保存旧版 SSH 环境的会话会在本机执行。** 要远程运行支持 SSH 的 DSH 工具，请先[启用主机选项](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/experimental/client-ui-exec-host/README.zh.md#use-this-package)，再新建会话并选择主机和目录。Agent 进程、登录和自带工具沿用原配置。[宿主迁移说明](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/docs/upgrade-guide/v0.2.3-alpha.4/exec-host-rename/guide.zh.md)
+**仅保存旧版 SSH 环境的会话会在本机执行。** 要远程运行支持 SSH 的 DSH 工具，请先[启用主机选项](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/experimental/client-ui-exec-host/README.zh.md#use-this-package)，再新建会话并选择主机和目录。Agent 进程、登录和自带工具沿用原配置。[宿主迁移说明](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/docs/upgrade-guide/v0.2.3-alpha.4/exec-host-rename/guide.zh.md)
 
 <details>
 <summary>命令行安装与桌面下载</summary>
 
-以下示例适用于 RC。安装 Alpha 时，请同时替换上表中的 DSH 版本和插件版本。若已下载插件发行页中的 `.tgz`，也可用其绝对路径替换插件包名。
+以下示例使用上表中已发布的 RC。安装 Alpha 时，请同时替换上表中的 DSH 版本和插件版本。若已下载插件发行页中的 `.tgz`，也可用其绝对路径替换插件包名。
 
 **桌面端**在应用菜单的「管理 dsh 命令…」安装 CLI，完全退出应用，运行以下命令后再打开应用。
 
@@ -37,6 +39,18 @@ npx @deepseek-ai/dsh@0.3.0-rc.3 plugin --profile web add @zaimokuza/dsh-acp-adap
 ```
 
 DSH 0.3.0-rc.3 桌面下载 · [macOS（Apple 芯片）](https://download.deepseek.com/dsh-desk/bin/mac-arm64/stable/deepseek-harness-0.3.0-rc.3-mac-arm64.dmg) · [Windows x64](https://download.deepseek.com/dsh-desk/bin/win-x64/stable/deepseek-harness-0.3.0-rc.3-win-x64.exe)
+
+</details>
+
+<details>
+<summary>本地试装候选包 0.3.0-rc.4.1</summary>
+
+`@zaimokuza/dsh-acp-adapter@0.3.0-rc.4.1` 仅适用于 [DSH `0.3.0-rc.4`](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.4)。仍在使用 RC.3 时请保留插件 `0.3.0-rc.3.2`。试装时将示例路径替换为本地候选包的绝对路径，按使用环境选择一条命令。
+
+```sh
+dsh plugin --profile desktop add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-rc.4.1.tgz" --save-exact
+npx @deepseek-ai/dsh@0.3.0-rc.4 plugin --profile web add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-rc.4.1.tgz" --save-exact
+```
 
 </details>
 
@@ -87,7 +101,7 @@ Qwen Code 可从未验证目录尝试通用 ACP 连接。[迁移旧配置](docs/
 
 ## 使用会话
 
-以下入口适用于 DSH 0.3.0-rc.3。发送前请核对 Agent 和工作区。消息、附件和引用的聊天内容可能会交给该 Agent 及其模型服务。
+以下入口适用于 DSH 0.3.0-rc.4。发送前请核对 Agent 和工作区。消息、附件和引用的聊天内容可能会交给该 Agent 及其模型服务。
 
 - **切换模型**时，CodeBuddy 和 OpenCode 主会话可在同一配置内原地切换，前提是插件能核验当前 Agent、可选模型和会话恢复能力。更换 Agent 或切回原生模型时，默认选项是「新建空白会话」。如需接续任务，选「交接会话」，发送前核对摘要和历史访问选项。[会话工具与授权](docs/permission-policy.md#会话工具)
 - 在 Web 或桌面端打开 **设置 → 通用设置 → 数据管理 → 导入 DeepSeek 会话**。选原生模型可沿用历史续聊。若默认模型是 ACP，导入后可点「新建独立会话」。手动切换到 ACP 时，选「新建空白会话」。两者都保留原聊天和草稿。
@@ -110,7 +124,7 @@ Qwen Code 可从未验证目录尝试通用 ACP 连接。[迁移旧配置](docs/
 <details>
 <summary>查看 19 项官方实验性功能的使用条件和限制</summary>
 
-按 [DSH 0.3.0-rc.3 的插件清单](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/util/official-bundles/src/plugin-manager.ts)归类。多数功能可在 **插件** 或 **插件 → 更多** 中开启。工具类功能还需当前模式开放，且 Agent 能通过 MCP 调用。具体验证场景见[测试指南](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/test/e2e/README.md)。
+按 [DSH 0.3.0-rc.4 的插件清单](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/util/official-bundles/src/plugin-manager.ts)归类。多数功能可在 **插件** 或 **插件 → 更多** 中开启。工具类功能还需当前模式开放，且 Agent 能通过 MCP 调用。具体验证场景见[测试指南](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/test/e2e/README.md)。
 
 | 功能                              | 在 ACP 会话中                              | 使用条件与限制                                                                                                            |
 | --------------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
@@ -130,7 +144,7 @@ Qwen Code 可从未验证目录尝试通用 ACP 连接。[迁移旧配置](docs/
 | 主机                              | 为支持 SSH 的 DSH 工具选择执行主机         | 在 profile 中启用后新建会话。不会迁移 Agent 进程和自带工具。                                                              |
 | LiveShare 会话分享                | 需配置分享服务和访问范围                   | 访客无法直接驱动 ACP，包括分叉会话。外部 Agent 自带工具不受 DSH 访客策略约束，请由所有者在本地发起。                      |
 
-配置指南 · [主机](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/experimental/client-ui-exec-host/README.zh.md#use-this-package) · [电脑操作 MCP 服务器](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/computer-use/cua-mcp/README.zh.md#use-this-package) · [LiveShare 会话分享](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/experimental/liveshare/README.zh.md#default-visibility-and-enabling)
+配置指南 · [主机](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/experimental/client-ui-exec-host/README.zh.md#use-this-package) · [电脑操作 MCP 服务器](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/computer-use/cua-mcp/README.zh.md#use-this-package) · [LiveShare 会话分享](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/experimental/liveshare/README.zh.md#default-visibility-and-enabling)
 
 **其他可选扩展**
 
@@ -150,13 +164,19 @@ Qwen Code 可从未验证目录尝试通用 ACP 连接。[迁移旧配置](docs/
 | 会话断线               | 在桌面聊天中发新消息会尝试重连原会话。失败后可点击输入框上方的「重新连接原会话」。              |
 | 操作结果不确定         | 如原消息下方显示「查看送达状态」，先核对结果再决定是否重试，避免重复执行。                      |
 
+**恢复会话后提示无法确认模型**
+
+在 CodeBuddy 或 OpenCode 会话中，如果输入框上方提示消息未发送并要求确认模型，请先核对模型名，再点击「重新连接并确认模型」。插件会在原会话中按需切换到这个模型并核对结果，不会发出消息。确认成功后，再点击「重新发送未送达的消息」。
+
+如果无法确认，可以在模型菜单中为同一 Agent 选择另一个可用模型。重发将使用新模型，费用可能不同。若已重置 Agent 上下文、消息已送达或送达状态不明，请勿重发。
+
 **修改启动参数后续聊**
 
 同一本机 Agent 配置只改普通参数、包装脚本路径或环境变量，且账号、服务地址、状态目录和工作区等执行目标未变时，可在原聊天发送新消息。插件优先接回原 Agent 会话。若 Agent 明确不支持恢复，插件可在核实授权后另建 Agent 会话，带入最多四组已完成的问答，并在时间线提示。结果未知的旧请求不会自动重发。
 
 **回收存储空间**
 
-在 **插件详情 → 维护与兼容 → ACP 插件存储 → 下次启动时整理** 安排整理，退出共享该库的所有 DSH 实例后重新打开。整理保留工具历史和审批记录。回退旧版前请核对[存储还原步骤](docs/storage-maintenance.md)和配套的 DSH 版本。
+在 **插件详情 → 插件维护 → ACP 插件存储 → 下次启动时整理** 安排整理，退出共享该库的所有 DSH 实例后重新打开。整理保留工具历史和审批记录。回退旧版前请核对[存储还原步骤](docs/storage-maintenance.md)和配套的 DSH 版本。
 
 **查看记录和导出摘要**
 

@@ -28,6 +28,15 @@
   box-shadow: var(--dsw-elevation-soft);
 }
 
+.unsentSummary {
+  display: flex;
+  align-items: flex-start;
+  flex: 1 1 17em;
+  min-width: 0;
+  gap: 8px;
+}
+
+.confirmedIcon,
 .summaryIcon {
   display: grid;
   flex: none;
@@ -35,6 +44,10 @@
   width: 18px;
   height: 18px;
   color: var(--dsw-alias-state-warn-primary);
+}
+
+.confirmedIcon {
+  color: var(--dsw-alias-state-success-primary);
 }
 
 .summaryText {

@@ -100,7 +100,8 @@ export interface AcpRemoteServiceDeps {
     principal: Principal | undefined,
     authorized: () => boolean,
     signal: AbortSignal,
-    canSelectModel?: () => boolean,
+    canSelectModel: () => boolean,
+    confirmation: { only: boolean; allowed: () => boolean; expected?: { provider: string; model: string } },
   ) => Promise<void>
   /** Live runtime ownership; deliberately accepts native as well as ACP parents. */
   approvalChildren?: (parent: string) => readonly AcpApprovalChildView[] | Promise<readonly AcpApprovalChildView[]>

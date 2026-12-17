@@ -1,10 +1,9 @@
-import { createElement as h, useState, type ReactNode } from 'react'
+import { createElement as h, useEffect, useState, type ReactNode } from 'react'
 import { Switch, IconChevronDownOutlineMedium } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { AcpPanelSnapshot } from '../data/stores/panel-store.ts'
 import { DelegationInput } from './DelegationInput.ts'
 import { ApprovalReviewPreference, approvalSummary } from './ApprovalReviewPreference.ts'
 import { StoragePreferenceSection } from './StoragePreferenceSection.ts'
-import { LegacyPresetPreference } from './LegacyPresetPreference.ts'
 import type { AcpSectionWire, AcpTranslate } from './agent-settings-types.ts'
 import type { AcpLocaleKey } from './locales.ts'
 import css from './AcpSection.module.css'
@@ -27,6 +26,11 @@ export function AgentPreferences({
   const { settings } = snapshot
   const [saving, setSaving] = useState(false)
   const [maintenanceOpen, setMaintenanceOpen] = useState(false)
+  const showMaintenance = mayReadStorage && !readOnly
+  // Losing access unmounts the disclosure. A new one starts closed.
+  useEffect(() => {
+    if (!showMaintenance) setMaintenanceOpen(false)
+  }, [showMaintenance])
   if (settings.status !== 'ready') return null
   const save = async (write: () => Promise<string | undefined>) => {
     setSaving(true)
@@ -107,22 +111,12 @@ export function AgentPreferences({
       approvalSummary(snapshot, t),
       h(ApprovalReviewPreference, { t, snapshot, panel, readOnly }),
     ),
-    group(
-      'maintenanceSettings',
-      t(
-        settings.legacyAcpPreset === true
-          ? 'legacyKept'
-          : settings.legacyAcpPreset === false
-            ? 'legacyDisabled'
-            : 'legacyAsNeeded',
+    showMaintenance &&
+      group(
+        'maintenanceSettings',
+        t('storageTitle'),
+        maintenanceOpen ? h(StoragePreferenceSection, { t, panel, maySchedule }) : null,
+        setMaintenanceOpen,
       ),
-      h(
-        'div',
-        { className: css.preferences },
-        h(LegacyPresetPreference, { t, panel, readOnly, active: maintenanceOpen, value: settings.legacyAcpPreset }),
-        mayReadStorage && !readOnly && maintenanceOpen ? h(StoragePreferenceSection, { t, panel, maySchedule }) : null,
-      ),
-      setMaintenanceOpen,
-    ),
   )
 }

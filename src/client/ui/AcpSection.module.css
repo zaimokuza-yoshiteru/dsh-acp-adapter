@@ -26,14 +26,10 @@
 }
 .maintenanceItem {
   display: grid;
+  padding-block: 4px 16px;
   gap: 8px;
   min-width: 0;
   overflow-wrap: anywhere;
-}
-.maintenanceItem + .maintenanceItem {
-  margin-top: 6px;
-  padding-top: 16px;
-  border-block-start: 0.5px solid var(--dsw-alias-border-l1);
 }
 .maintenanceItem > .hint {
   max-inline-size: 78ch;

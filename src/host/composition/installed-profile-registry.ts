@@ -31,7 +31,6 @@ import { externalAgentPermissionQuestions } from './external-agent-questions.ts'
 import { AcpProfileAdapter } from './profile-adapter.ts'
 import { installWorkingDirectoryGuard } from './working-directory-guard.ts'
 import { installAcpForkTools } from './fork-tools.ts'
-import { installLegacyPreset } from './legacy-preset.ts'
 import { repairHiddenAcpSessions } from './repair-hidden-sessions.ts'
 import { ACP_PROFILE_INSTANCE, profileLaunchIdentityHash } from '../../domain/session/launch-fingerprint.ts'
 import type { SubprocessSeamResolution } from '../../runtime/process/subprocess.ts'
@@ -607,7 +606,7 @@ export async function installInstalledProfileRegistry(
       restoreHandoffSource: (id, source, target, authorize) => pickerDefault.restore(id, source, target, authorize),
       handoff: (sessionId, command, authorize, principal) =>
         handoffService.action(sessionId, command, authorize, principal),
-      retryModelSwitchInput: (id, seq, principal, authorized, signal, canSelectModel) =>
+      retryModelSwitchInput: (id, seq, principal, authorized, signal, canSelectModel, confirmation) =>
         retryModelSwitchInput(
           ctx,
           sidecar,
@@ -628,6 +627,24 @@ export async function installInstalledProfileRegistry(
             )
           },
           canSwitchNamedModel,
+          {
+            allowed: confirmation.allowed,
+            ...(confirmation.expected && { expected: confirmation.expected }),
+            ...(confirmation.only && {
+              verify: async (binding, owner, target, signal, current) => {
+                const adapter = profileAdapters.get(binding.profileId)
+                if (!adapter) throw new Error('ACP model selection is unavailable.')
+                await adapter.confirmUnsentModel(
+                  id,
+                  owner,
+                  binding,
+                  target,
+                  signal,
+                  () => current() && profileAdapters.get(binding.profileId) === adapter,
+                )
+              },
+            }),
+          },
         ),
       nativeForkScope: () => {
         if (nativeForkScope === undefined) throw new Error('ACP fork scope has not been initialized')
@@ -1146,7 +1163,6 @@ export async function installInstalledProfileRegistry(
       return id === undefined ? undefined : profileAdapters.get(id)
     })
   ctx.on('loader/volatile-update', refreshConfig)
-  if (options.installRemote) installLegacyPreset(ctx, config, sidecar)
 
   return {
     ready: ready.promise,

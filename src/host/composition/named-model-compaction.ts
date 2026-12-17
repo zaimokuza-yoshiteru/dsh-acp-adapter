@@ -251,11 +251,13 @@ export function installNamedModelCompaction(
           const previous = agent.session.requestHeader()?.config
           const preset = ctx.agentPresets.presetForSession(agent.session)
           const switching = switchable(agent, target)
+          // Discovery can finish in prepareCall. Capture the existing route now, but
+          // never authorize a switch until the dispatch connection verifies the Agent.
           const continuation =
             previous?.provider === target.provider &&
             previous.model === target.model &&
             acpModelSelection(target.model).kind === 'declared-model' &&
-            canSwitch(target.provider) &&
+            ownsProvider(target.provider) &&
             preset === ctx.agentPresets.composedPreset(agent.ctx) &&
             supportsAcpSessionControls(preset)
           steps.begin(
