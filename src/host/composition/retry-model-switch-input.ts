@@ -3,7 +3,12 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { RemoteError, type Principal } from '@deepseek-ai/dsh-typert-protocol'
-import { acpCanonicalHash16, modeIntentBindingKey, type AcpSidecar } from '../../persistence/sidecar.ts'
+import {
+  acpCanonicalHash16,
+  modeIntentBindingKey,
+  type AcpManagedModelIntent,
+  type AcpSidecar,
+} from '../../persistence/sidecar.ts'
 import { observedLength } from './observation-events.ts'
 import { serviceIdentity } from './service-identity.ts'
 import { managedModelRetryNotice, matchesRetryInput, readModelRetry } from './managed-model-resend.ts'
@@ -20,7 +25,7 @@ export async function retryModelSwitchInput(
   principal: Principal | undefined,
   authorized: () => boolean,
   signal: AbortSignal,
-  confirmPending?: (profile: string, optionId: string, target: string) => Promise<void>,
+  confirmPending?: (profile: string, intent: AcpManagedModelIntent) => Promise<void>,
   canSwitchNamed?: (provider: string) => boolean,
 ): Promise<void> {
   const id = SessionId(sessionId)
@@ -154,18 +159,19 @@ export async function retryModelSwitchInput(
     const binding = await readRetryBinding()
     assertCurrent()
     if (intent && !intent.confirmed) {
-      if (!confirmPending || !isDeepStrictEqual(await sidecar.readManagedModelIntent(id), intent)) throw unavailable()
-      assertCurrent()
-      await confirmPending(binding.profileId, intent.optionId, intent.target)
+      if (!confirmPending) throw unavailable()
+      await confirmPending(binding.profileId, intent)
       assertCurrent()
     }
     if (ticket.committed && (await sidecar.readDispatch(id, ticket.committed.dispatchKey))) throw unavailable()
     if (intent) {
-      // Confirmation writes a new revision. It may acknowledge only this exact target and binding.
+      // A queued original confirmation advances once. Retrying a failed write also saves a new pending revision.
       const latest = await sidecar.readManagedModelIntent(id)
       if (
         !latest?.confirmed ||
-        (intent.confirmed ? latest.revision !== intent.revision : latest.revision <= intent.revision) ||
+        (intent.confirmed
+          ? latest.revision !== intent.revision
+          : latest.revision !== intent.revision + 1 && latest.revision !== intent.revision + 2) ||
         latest.bindingKey !== intent.bindingKey ||
         latest.optionId !== intent.optionId ||
         latest.target !== intent.target

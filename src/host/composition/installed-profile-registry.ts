@@ -616,14 +616,15 @@ export async function installInstalledProfileRegistry(
           principal,
           authorized,
           AbortSignal.any([signal, retryLifetime.signal]),
-          async (profile, optionId, target) => {
+          async (profile, intent) => {
             const adapter = profileAdapters.get(profile)
             if (!adapter || !canSelectModel?.()) throw new Error('ACP model selection is unavailable.')
             await adapter.setAgentSessionOption(
               id,
-              { kind: 'config', id: optionId, value: target },
+              { kind: 'config', id: intent.optionId, value: intent.target },
               canSelectModel,
               signal,
+              intent,
             )
           },
           canSwitchNamedModel,

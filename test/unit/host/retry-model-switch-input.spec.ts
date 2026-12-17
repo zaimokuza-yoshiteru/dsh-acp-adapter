@@ -334,32 +334,38 @@ describe('explicit retry of an unsent ACP input', () => {
       expect(h.agent.followup).not.toHaveBeenCalled()
     },
   )
-  it.each(['confirmed', 'reselected', 'other target', 'withdrawn', 'rebound'] as const)(
-    'accepts only the expected pending model confirmation (%s)',
-    async (result) => {
-      const h = fixture('standard', false, { provider: 'acp-test' })
-      h.agent.model.current = () => ({ provider: 'acp-test', model: ACP_AGENT_MANAGED_MODEL_ID })
-      h.confirmPending.mockImplementation(async () => {
-        h.sidecar.readManagedModelIntent.mockResolvedValue({
-          ...h.intent,
-          confirmed: true,
-          revision: 3,
-          target: result === 'other target' ? 'C' : 'B',
-        })
-        if (result === 'rebound')
-          h.sidecar.readLatestBinding.mockResolvedValue({
-            status: 'ok',
-            binding: { ...h.binding, agentSessionId: 'replacement-session' },
-          })
-        if (result === 'reselected') h.agent.session.seq++
-        if (result === 'withdrawn') h.authorized.mockReturnValue(false)
+  it.each([
+    'confirmed',
+    'already confirmed',
+    'reselected',
+    'superseded',
+    'other target',
+    'withdrawn',
+    'rebound',
+  ] as const)('accepts only the expected pending model confirmation (%s)', async (result) => {
+    const h = fixture('standard', false, { provider: 'acp-test' })
+    h.agent.model.current = () => ({ provider: 'acp-test', model: ACP_AGENT_MANAGED_MODEL_ID })
+    h.confirmPending.mockImplementation(async () => {
+      h.sidecar.readManagedModelIntent.mockResolvedValue({
+        ...h.intent,
+        confirmed: true,
+        revision: result === 'already confirmed' ? 2 : result === 'superseded' ? 4 : 3,
+        target: result === 'other target' ? 'C' : 'B',
       })
-      if (result === 'confirmed') await h.retry()
-      else await expect(h.retry()).rejects.toThrow()
-      expect(h.confirmPending).toHaveBeenCalledWith('test', 'model', 'B')
-      expect(h.agent.followup).toHaveBeenCalledTimes(result === 'confirmed' ? 1 : 0)
-    },
-  )
+      if (result === 'rebound')
+        h.sidecar.readLatestBinding.mockResolvedValue({
+          status: 'ok',
+          binding: { ...h.binding, agentSessionId: 'replacement-session' },
+        })
+      if (result === 'reselected') h.agent.session.seq++
+      if (result === 'withdrawn') h.authorized.mockReturnValue(false)
+    })
+    const accepted = result === 'confirmed' || result === 'already confirmed'
+    if (accepted) await h.retry()
+    else await expect(h.retry()).rejects.toThrow()
+    expect(h.confirmPending).toHaveBeenCalledWith('test', h.intent)
+    expect(h.agent.followup).toHaveBeenCalledTimes(accepted ? 1 : 0)
+  })
   it('retries a named model in the original ordinary chat only for a switchable Agent', async () => {
     const unavailable = fixture('standard')
     await expect(unavailable.retry()).rejects.toThrow()
