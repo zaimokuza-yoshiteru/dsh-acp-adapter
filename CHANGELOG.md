@@ -4,6 +4,22 @@
 
 This log also covers release candidates. Check [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) for published installation commands, dates and package checksums.
 
+## 0.3.0-rc.3.2
+
+### 中文
+
+- 适用于 DSH `0.3.0-rc.3`。切换模型失败后，重试未发送的消息会重新核对当前会话和模型选择。旧重试不会覆盖后选的模型，已确认的切换也无需重复执行。
+- 同一批工具调用中，读取交接历史时会避开其他工具写入日志的时段，减少误拒绝。读取期间若权限失效，仍会停止返回历史。
+- 多个工具并行运行时，一个工具等待反馈确认，其他已成功的调用仍能正确返回结果。等待期间暂停派发新调用。
+- 原生问题或审批卡片打开后，如果会话换了 Agent，旧答案会失效。无法确认当前账号时，界面会清除旧套餐和额度，并区分账号待核验和额度数据过期。
+
+### English
+
+- Requires DSH `0.3.0-rc.3`. Retrying an unsent message after a failed model switch rechecks the session and model selection. A queued retry preserves newer choices and reuses a switch that has already been confirmed.
+- Handoff history reads now run separately from other tools in the same batch so concurrent log writes no longer cause false denials. Losing access during a read still blocks the result.
+- When one tool is waiting for feedback confirmation, other parallel calls that succeeded report their own results. New calls wait for confirmation.
+- If the session changes Agents while a native question or approval is open, the old response expires. The UI clears previous plan and quota values when it cannot verify the current account and distinguishes this state from expired usage data.
+
 ## 0.3.0-rc.3.1
 
 ### 中文
