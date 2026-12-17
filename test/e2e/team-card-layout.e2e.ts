@@ -5,8 +5,9 @@ import {
   memberSettingsPane,
   openNativeMemberAside,
   openNativeMembers,
+  closeNativeMembers,
 } from './native-team-ui.ts'
-import { activityRow } from './session-panel.ts'
+import { revealActivityRow } from './session-panel.ts'
 import { treeMembers } from './subagent-tree.ts'
 import type { AcpRemoteService } from '../../src/remote/service.js'
 import { required } from './required.ts'
@@ -225,10 +226,18 @@ it('renders the native delegation pane without duplicate member cards at narrow 
       writeFileSync(join(screenshotDir, 'team-settings.scroll-geometry.json'), JSON.stringify(scrollEvidence, null, 2))
     await closeMemberSettings(page)
     await page.setViewportSize({ width: 1440, height: 800 })
-    const native = await openNativeMembers(page)
+    setStage('wait for desktop layout before opening the docked session panel')
+    // Let the host's ResizeObserver switch from overlay to dock before toggling.
+    await page.waitForFunction(
+      () => (document.querySelector('[data-conversation-variant="main"]')?.clientWidth ?? 0) > 800,
+    )
+    await page.evaluate(
+      () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+    )
+    const native = await openNativeMembers(page, lead.id)
     for (const [name, description] of names) {
       const member = required(members.find((entry) => entry.name === name))
-      const row = activityRow(native, 'subagents', member.id)
+      const row = await revealActivityRow(native, 'subagents', member.id)
       await row.getByText(description, { exact: true }).waitFor()
       const action = row.locator('[data-subagent-open-aside]')
       await action.waitFor()
@@ -239,7 +248,46 @@ it('renders the native delegation pane without duplicate member cards at narrow 
     if (screenshotDir)
       await page.screenshot({ path: join(screenshotDir, 'team-native-sidebar.zh.png'), animations: 'disabled' })
     const target = required(members.find((entry) => entry.name === names[1][0]))
-    await openNativeMemberAside(page, target.id)
+    setStage('reveal a hidden activity on a large team board')
+    // Exceed the native ten-item activity budget without spawning extra agents.
+    // Repeated subjects make a label-based selection ambiguous.
+    const tasks = []
+    for (let index = 0; index < 11; index++)
+      tasks.push(
+        await host.ctx.agentTeams.createTask(lead, {
+          subject: 'Review changes',
+          description: `Review batch ${index}`,
+        }),
+      )
+    const board = native.locator('[data-session-panel-section="shared-tasks"]')
+    await board.locator('[data-activity-badge="total"]').getByText('11', { exact: true }).waitFor()
+    const fold = board.locator('[data-activity-fold]')
+    await fold.waitFor()
+    const shown = await board
+      .locator('[data-activity-row]')
+      .evaluateAll((rows) => rows.map((row) => row.getAttribute('data-activity-row')))
+    const visible = required(tasks.find((task) => shown.includes(task.id)))
+    const hidden = required(tasks.find((task) => !shown.includes(task.id)))
+    await revealActivityRow(native, 'shared-tasks', visible.id)
+    expect(await fold.getAttribute('aria-expanded')).toBe('false')
+    await board.locator('[data-section-collapse][aria-expanded="true"]').click()
+    await board.locator('[data-section-collapse][aria-expanded="false"]').waitFor()
+    const revealed = await revealActivityRow(native, 'shared-tasks', hidden.id)
+    expect(await fold.getAttribute('aria-expanded')).toBe('true')
+    await revealed.locator('button[aria-expanded="false"]').click()
+    await board
+      .locator(`[data-activity-content="${hidden.id}"]`)
+      .getByText(hidden.description, { exact: true })
+      .waitFor()
+
+    setStage('target the lead panel with an embedded member chat')
+    await openNativeMemberAside(page, target.id, lead.id)
+    await closeNativeMembers(page, lead.id)
+    const reopened = await openNativeMembers(page)
+    expect(await reopened.getAttribute('id')).toBe(`dsh-session-panel-${lead.id}`)
+    await revealActivityRow(reopened, 'subagents', target.id)
+    await closeNativeMembers(page)
+    await page.locator(`[data-sidebar-chat] [data-conversation-session="${target.id}"]:visible`).waitFor()
     setStage('check read-only navigation to native Subagent model settings')
     const composer = page.locator(`[data-conversation-session="${lead.id}"] [data-composer-card]:visible`)
     await composer.getByRole('button', { name: /^选择模型/ }).click()

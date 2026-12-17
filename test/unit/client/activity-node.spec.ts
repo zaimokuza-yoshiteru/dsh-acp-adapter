@@ -419,6 +419,23 @@ describe('ACP activity conversation node', () => {
     ).toBeUndefined()
   })
 
+  it.each([108, null, {}, ['wrong']])(
+    'rejects an invalid activity anchor %j without falling back to a different replay',
+    (activityAnchorMessageId) => {
+      const event = {
+        type: 'assistant/message',
+        data: {
+          message: {
+            source: { replayState: { response: { ...payload, activityAnchorMessageId } } },
+            replayState: payload,
+          },
+        },
+      }
+      expect(acpReplayPayloadOf(event)).toBeUndefined()
+      expect(createAcpActivityDefinition(() => false).match(event as never)).toBeNull()
+    },
+  )
+
   it('rejects invalid event type, marker version, kind, and required field types', () => {
     expect(
       acpReplayPayloadOf({

@@ -1,22 +1,6 @@
-/**
- * Client-safe reader for the ACP replay marker carried by DSH assistant
- * messages.  This intentionally does not import the host session domain: the
- * marker is a wire datum used only to identify an additive activity node.
- */
+import { acpReplayMarkerSchema, type AcpReplayMarker } from '../../contract/replay-marker.ts'
 
-export interface AcpReplayPayloadV1 {
-  readonly kind: 'dsh-acp'
-  readonly version: 1
-  readonly ownerDshSessionId: string
-  readonly profileId: string
-  readonly profileGeneration: number
-  readonly agentSessionId: string
-  readonly bindingEpoch: number
-  readonly launchFingerprint: string
-  readonly committedPromptOrdinal: number
-  readonly committedActivitySeq: number
-  readonly activityAnchorMessageId?: string
-}
+export type AcpReplayPayloadV1 = AcpReplayMarker
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -41,17 +25,5 @@ export function acpReplayPayloadOf(event: {
         ? event.data.replayState
         : undefined
   const response = record(replayState?.response) ? replayState.response : replayState
-  if (!record(response) || response.kind !== 'dsh-acp' || response.version !== 1) return undefined
-  if (
-    typeof response.ownerDshSessionId !== 'string' ||
-    typeof response.profileId !== 'string' ||
-    typeof response.profileGeneration !== 'number' ||
-    typeof response.agentSessionId !== 'string' ||
-    typeof response.bindingEpoch !== 'number' ||
-    typeof response.launchFingerprint !== 'string' ||
-    typeof response.committedPromptOrdinal !== 'number' ||
-    typeof response.committedActivitySeq !== 'number'
-  )
-    return undefined
-  return response as unknown as AcpReplayPayloadV1
+  return acpReplayMarkerSchema.safeParse(response).data
 }

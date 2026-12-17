@@ -1,6 +1,6 @@
 import type { Page, Locator } from 'playwright'
 
-import { activityRow, openSessionPanel as openNativeMembers } from './session-panel.ts'
+import { revealActivityRow, openSessionPanel as openNativeMembers } from './session-panel.ts'
 
 export { openNativeMembers }
 export { closeSessionPanel as closeNativeMembers } from './session-panel.ts'
@@ -16,8 +16,8 @@ export async function openMemberSettings(page: Page): Promise<Locator> {
   const root = page.locator('[data-model-menu]')
   if (!(await root.isVisible())) {
     await page
+      .locator('[data-conversation-variant="main"]:visible')
       .getByRole('button', { name: /^(Select model|选择模型)/ })
-      .first()
       .click()
   }
   await root.locator('[data-model-menu-pane="acp-delegation"]').click()
@@ -44,9 +44,10 @@ export async function waitForMemberActions(pane: Locator): Promise<void> {
 }
 
 /** DSH owns both navigation targets. Identify the row by session, even for repeated labels. */
-export async function openNativeMemberAside(page: Page, id: string): Promise<void> {
-  const panel = await openNativeMembers(page)
-  await activityRow(panel, 'subagents', id).locator('[data-subagent-open-aside]').click()
+export async function openNativeMemberAside(page: Page, id: string, ownerId?: string): Promise<void> {
+  const panel = await openNativeMembers(page, ownerId)
+  const member = await revealActivityRow(panel, 'subagents', id)
+  await member.locator('[data-subagent-open-aside]').click()
   await page.locator(`[data-sidebar-chat] [data-conversation-session="${id}"]:visible`).waitFor()
 }
 

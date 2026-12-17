@@ -7,6 +7,9 @@ import {
   type AcpNativeUserQuestionService,
 } from '../../../src/domain/policy/elicitation.ts'
 
+const owner = { id: 'root-agent' }
+const getAgent = () => owner
+
 const form = (
   properties: Record<string, unknown>,
   required: string[] = Object.keys(properties),
@@ -28,7 +31,7 @@ describe('native ACP form elicitation bridge (M5c)', () => {
           return { answers: [{ id: 'summary', selected: [], custom: 'multi\nline' }] }
         },
       },
-      getAgent: () => ({}),
+      getAgent,
     })
 
     await expect(handler(form({ summary: { type: 'string' } }))).resolves.toEqual({
@@ -101,7 +104,7 @@ describe('native ACP form elicitation bridge (M5c)', () => {
           }
         },
       },
-      getAgent: () => ({}),
+      getAgent,
     })
 
     const response = await handler(
@@ -143,7 +146,7 @@ describe('native ACP form elicitation bridge (M5c)', () => {
           return { answers: [{ id: 'local_action', selected: [], custom: '保留' }] }
         },
       },
-      getAgent: () => ({}),
+      getAgent,
     })
 
     const response = await handler(
@@ -169,7 +172,7 @@ describe('native ACP form elicitation bridge (M5c)', () => {
           return { answers: [{ id: 'reason', selected: [], custom: '已确认' }] }
         },
       },
-      getAgent: () => ({}),
+      getAgent,
     })
 
     await handler(form({ reason: { type: 'string', title: message, description } }, ['reason'], message))
@@ -180,7 +183,7 @@ describe('native ACP form elicitation bridge (M5c)', () => {
   it('declines URL and unsupported, nested, sensitive or malformed schemas before asking', async () => {
     const ask = vi.fn(async () => ({ answers: [] }))
     const userQuestions = { ask } as unknown as AcpNativeUserQuestionService
-    const handler = createAcpNativeElicitationHandler({ userQuestions, getAgent: () => ({}) })
+    const handler = createAcpNativeElicitationHandler({ userQuestions, getAgent })
     await expect(
       handler({ mode: 'url', message: 'login', url: 'https://example.com/login' } as acp.CreateElicitationRequest),
     ).resolves.toEqual({ action: 'cancel' })
@@ -194,7 +197,7 @@ describe('native ACP form elicitation bridge (M5c)', () => {
 
   it('fails closed without the host service/Agent and never opens a URL', async () => {
     const params = form({ value: { type: 'string' } })
-    await expect(createAcpNativeElicitationHandler({ getAgent: () => ({}) })(params)).resolves.toEqual({
+    await expect(createAcpNativeElicitationHandler({ getAgent })(params)).resolves.toEqual({
       action: 'cancel',
     })
     await expect(
@@ -214,7 +217,7 @@ describe('native ACP form elicitation bridge (M5c)', () => {
         return { answers: [{ id: 'value', selected: [], custom: 'ok' }] }
       },
     }
-    const handler = createAcpNativeElicitationHandler({ userQuestions: service, getAgent: () => ({}) })
+    const handler = createAcpNativeElicitationHandler({ userQuestions: service, getAgent })
     await expect(handler(form({ value: { type: 'string' } }), controller.signal)).resolves.toEqual({
       action: 'accept',
       content: { value: 'ok' },
@@ -228,10 +231,30 @@ describe('native ACP form elicitation bridge (M5c)', () => {
           throw new Error('no provider')
         },
       },
-      getAgent: () => ({}),
+      getAgent,
     })
     await expect(throwing(form({ value: { type: 'string' } }))).resolves.toEqual({ action: 'cancel' })
   })
+
+  it.each(['replaced', 'removed', 'aborted'] as const)(
+    'discards a late form answer when its owner or prompt is %s',
+    async (scenario) => {
+      const controller = new AbortController()
+      let live: typeof owner | undefined = owner
+      const reply = Promise.withResolvers<Awaited<ReturnType<AcpNativeUserQuestionService['ask']>>>()
+      const ask = vi.fn(() => reply.promise)
+      const handler = createAcpNativeElicitationHandler({
+        getAgent: () => live,
+        userQuestions: { ask },
+      })
+      const pending = handler(form({ value: { type: 'string' } }), controller.signal)
+      expect(ask).toHaveBeenCalledOnce()
+      if (scenario === 'aborted') controller.abort()
+      else live = scenario === 'replaced' ? { ...owner } : undefined
+      reply.resolve({ answers: [{ id: 'value', selected: [], custom: 'private' }] })
+      await expect(pending).resolves.toEqual({ action: 'cancel' })
+    },
+  )
 
   it('keeps concurrent requests isolated', async () => {
     const answers = ['first', 'second']
@@ -241,7 +264,7 @@ describe('native ACP form elicitation bridge (M5c)', () => {
         return { answers: [{ id: 'value', selected: [], custom }] }
       }),
     }
-    const handler = createAcpNativeElicitationHandler({ userQuestions: service, getAgent: () => ({}) })
+    const handler = createAcpNativeElicitationHandler({ userQuestions: service, getAgent })
     const [first, second] = await Promise.all([
       handler(form({ value: { type: 'string' } })),
       handler(form({ value: { type: 'string' } })),
@@ -316,6 +339,21 @@ describe('native ACP form elicitation bridge (M5c)', () => {
       expect(await handler(request(['once']))).toEqual({ action: 'cancel' })
       expect(approveDelegatedOnce).not.toHaveBeenCalled()
     })
+    it('discards a human permission choice after replacement by a new Agent with the same id', async () => {
+      let live = agent
+      const permission = vi.fn(async () => {
+        live = { ...agent }
+        return { answers: [{ id: 'persist', selected: ['Allow once'] }] }
+      })
+      const handler = createAcpNativeElicitationHandler({
+        getAgent: () => live,
+        userQuestions: { ask },
+        permissionQuestions: { ask: permission },
+        hostToolName: 'bash',
+      })
+      await expect(handler(request())).resolves.toEqual({ action: 'cancel' })
+      expect(permission).toHaveBeenCalledOnce()
+    })
     it('withdraws a pending policy grant after request cancellation', async () => {
       const abort = new AbortController()
       const asked = Promise.withResolvers<void>()
@@ -357,7 +395,7 @@ describe('native ACP form elicitation bridge (M5c)', () => {
         const handler = createAcpNativeElicitationHandler({
           locale,
           hostToolName: 'glob',
-          getAgent: () => ({}),
+          getAgent,
           userQuestions: {
             ask: async ({ questions }) => {
               expect(questions[0]?.header).toBeUndefined()
@@ -380,7 +418,7 @@ describe('native ACP form elicitation bridge (M5c)', () => {
       { const: 'c', title: 'Same (a)' },
     ]
     const handler = createAcpNativeElicitationHandler({
-      getAgent: () => ({}),
+      getAgent,
       userQuestions: {
         ask: async ({ questions }) => {
           const options = questions[0]!.options!
@@ -399,7 +437,7 @@ describe('native ACP form elicitation bridge (M5c)', () => {
     'does not guess enum values from free text or ambiguous selections: %j',
     async (answer) => {
       const handler = createAcpNativeElicitationHandler({
-        getAgent: () => ({}),
+        getAgent,
         userQuestions: {
           ask: async () => ({ answers: [{ id: 'persist', ...answer }] }),
         },
@@ -429,7 +467,7 @@ describe('native ACP form elicitation bridge (M5c)', () => {
         return allowed
       })
       const handler = createAcpNativeElicitationHandler({
-        getAgent: () => ({}),
+        getAgent,
         hostToolName: 'bash',
         approveDelegatedOnce,
         userQuestions: {
@@ -459,20 +497,25 @@ describe('native ACP form elicitation bridge (M5c)', () => {
     'aborted',
     'approval-error',
     'late-abort',
+    'replaced-before-approval',
+    'replaced-during-approval',
   ])('fails closed for delegated approval: %s', async (scenario) => {
+    let live = owner
     const controller = new AbortController()
     const approveDelegatedOnce = vi.fn(async () => {
       if (scenario === 'approval-error') throw new Error('offline')
       if (scenario === 'late-abort') controller.abort()
+      if (scenario === 'replaced-during-approval') live = { ...owner }
       return true
     })
     const handler = createAcpNativeElicitationHandler({
-      getAgent: () => ({}),
+      getAgent: () => live,
       ...(scenario === 'unverified' ? {} : { hostToolName: 'bash' }),
       approveDelegatedOnce,
       userQuestions: {
         ask: async () => {
           if (scenario === 'aborted') controller.abort()
+          if (scenario === 'replaced-before-approval') live = { ...owner }
           throw Object.assign(new Error('question rejected'), {
             code: scenario === 'other-error' ? 'NO_PROVIDER' : 'DELEGATED_CALLER',
           })
@@ -495,7 +538,9 @@ describe('native ACP form elicitation bridge (M5c)', () => {
       ...(scenario === 'ordinary-form' ? {} : { _meta: { codex_approval_kind: 'mcp_tool_call' } }),
     }
     expect(await handler(params, controller.signal)).toEqual({ action: 'cancel' })
-    expect(approveDelegatedOnce).toHaveBeenCalledTimes(['approval-error', 'late-abort'].includes(scenario) ? 1 : 0)
+    expect(approveDelegatedOnce).toHaveBeenCalledTimes(
+      ['approval-error', 'late-abort', 'replaced-during-approval'].includes(scenario) ? 1 : 0,
+    )
   })
 
   it.each([
@@ -504,7 +549,7 @@ describe('native ACP form elicitation bridge (M5c)', () => {
     ['A (Recommended)', { action: 'cancel' }],
   ] as const)('uses the wire value only for a unique submitted title alongside %s', async (other, expected) => {
     const handler = createAcpNativeElicitationHandler({
-      getAgent: () => ({}),
+      getAgent,
       userQuestions: { ask: async () => ({ answers: [{ id: 'plan', selected: ['A'] }] }) },
     })
     const oneOf = [
@@ -530,7 +575,7 @@ describe('native ACP form elicitation bridge (M5c)', () => {
     }
     const answer = (label: string) =>
       createAcpNativeElicitationHandler({
-        getAgent: () => ({}),
+        getAgent,
         ...(host ? { hostToolName: 'glob' } : {}),
         userQuestions: { ask: async () => ({ answers: [{ id: 'persist', selected: [label] }] }) },
       })(request)
@@ -549,7 +594,7 @@ describe('native ACP form elicitation bridge (M5c)', () => {
       const { tool, request } = openCodeQuestionFixture(multiple)
       expect(isOpenCodeQuestion('OpenCode', request, tool)).toBe(true)
       const handler = createAcpNativeElicitationHandler({
-        getAgent: () => ({}),
+        getAgent,
         pairedQuestion: 'opencode',
         userQuestions: {
           ask: async ({ questions }) => {
@@ -586,7 +631,7 @@ describe('native ACP form elicitation bridge (M5c)', () => {
       }
       expect(isOpenCodeQuestion('OpenCode', request, tool)).toBe(true)
       const handler = createAcpNativeElicitationHandler({
-        getAgent: () => ({}),
+        getAgent,
         pairedQuestion: 'opencode',
         userQuestions: {
           ask: async ({ questions }) => {
@@ -636,7 +681,7 @@ describe('native ACP form elicitation bridge (M5c)', () => {
     const ask = (answers: (ids: readonly string[]) => Answer[]) => {
       const seen: Parameters<AcpNativeUserQuestionService['ask']>[0]['questions'][] = []
       const handler = createAcpNativeElicitationHandler({
-        getAgent: () => ({}),
+        getAgent,
         userQuestions: {
           ask: async ({ questions }) => {
             seen.push([...questions])
@@ -821,7 +866,7 @@ describe('native ACP form elicitation bridge (M5c)', () => {
     ['blank', [{ id: 'persist', selected: [], custom: '  ' }]],
   ] as const)('cancels an optional permission scope when its answer is %s', async (_name, answers) => {
     const handler = createAcpNativeElicitationHandler({
-      getAgent: () => ({}),
+      getAgent,
       hostToolName: 'bash',
       userQuestions: { ask: async () => ({ answers }) },
     })
@@ -836,7 +881,7 @@ describe('native ACP form elicitation bridge (M5c)', () => {
 
   it('accepts an explicitly selected optional permission scope without answering it on the user behalf', async () => {
     const handler = createAcpNativeElicitationHandler({
-      getAgent: () => ({}),
+      getAgent,
       hostToolName: 'bash',
       userQuestions: {
         ask: async ({ questions }) => {

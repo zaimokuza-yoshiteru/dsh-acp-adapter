@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const host = process.env.DSH_UPSTREAM_CHECKOUT ?? resolve(root, '../reference/deepseek-harness')
 const requireHost = createRequire(resolve(host, 'package.json'))
+const requireWeb = createRequire(resolve(host, 'apps/web/package.json'))
 const requirePublishedHost = createRequire(
   createRequire(resolve(root, 'package.json')).resolve('@deepseek-ai/dsh/package.json'),
 )
@@ -29,7 +30,8 @@ export default {
       // The source scaffold imports include directly; its web workspace may only
       // receive it transitively. Resolve the pinned Host's actual installation.
       '@deepseek-ai/cordis-plugin-include': requirePublishedHost.resolve('@deepseek-ai/cordis-plugin-include'),
-      playwright: createRequire(resolve(host, 'apps/web/package.json')).resolve('playwright'),
+      '@deepseek-ai/dsh-tool-testkit': requireWeb.resolve('@deepseek-ai/dsh-tool-testkit'),
+      playwright: requireWeb.resolve('playwright'),
     },
   },
   test: {

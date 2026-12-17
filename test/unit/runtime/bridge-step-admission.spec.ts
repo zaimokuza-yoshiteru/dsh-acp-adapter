@@ -19,7 +19,7 @@ import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolsService, { defineTool, ToolBatchExecutionError } from '@deepseek-ai/dsh-tools'
 import { AgentToolRegistry, type ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
-import { NativeToolRegistry } from '@deepseek-ai/dsh-tool-registry-native'
+import * as NativeRoot from '@deepseek-ai/dsh-tool-registry-native'
 import { PtcToolRegistry } from '@deepseek-ai/dsh-tool-registry-ptc'
 import { PtcRuntime } from '@deepseek-ai/dsh-ptc-runtime'
 import type { PtcRunRequest } from '@deepseek-ai/dsh-ptc-runtime'
@@ -84,7 +84,7 @@ async function fixture(mode: 'native' | 'ptc' = 'native') {
   if (mode === 'ptc') await ctx.plugin(BindingProbeRuntime)
   const removeRoot =
     mode === 'native'
-      ? ctx.tools.setRoot(new NativeToolRegistry())
+      ? ctx.tools.setRoot(new NativeRoot.NativeToolRegistry())
       : new PtcToolRegistry(ctx, { name: 'run_code' }).mountRoot()
   const readAdmission = installStepToolAdmissions(ctx)
   const key = createDshToolBridgeKey(readAdmission)
@@ -334,6 +334,79 @@ describe('Host admission reaches the MCP executor', () => {
       if (mode === 'ptc') expect((f.ctx.ptcRuntime as BindingProbeRuntime).visible).toEqual([['conditional'], []])
     },
   )
+
+  it('does not revive a pending approval when native allow narrows, empties and reopens in one Host step', async () => {
+    const f = await fixture()
+    f.ctx.tools.register(
+      defineTool({
+        name: 'read',
+        description: 'Read a fixture.',
+        parameters: {},
+        output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+        execute: async () => 'read',
+      }),
+    )
+    let body: AbortSignal | undefined
+    f.ctx.on('tools/pre-execute', async (exec, next) => {
+      body = exec.signal
+      return next()
+    })
+    const entered = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    f.execute.mockImplementationOnce(async () => {
+      entered.resolve()
+      await release.promise
+      return 'settled'
+    })
+    f.adapter.run = async (options) => {
+      const { client, lease } = await f.connect(options)
+      lease.beginPrompt(options.signal!)
+      const permission = {
+        sessionId: 'remote',
+        toolCall: { toolCallId: 'pending', name: `mcp__${lease.servers[0]!.name}__conditional` },
+        options: [{ optionId: 'once', kind: 'allow_once' as const, name: 'Once' }],
+      }
+      expect((await lease.inspectPermission?.(permission))?.reason).toBe('approval-required')
+      const signal = lease.permissionSignal?.(permission)
+      expect(signal?.aborted).toBe(false)
+      expect(lease.validatePermissionDecision?.(permission)).toBe(true)
+      const accepted = client.callTool({ name: 'conditional', arguments: {} })
+      await entered.promise
+      try {
+        expect(body?.aborted).toBe(false)
+        f.removeRoot()
+        const restricted = await f.ctx.plugin(NativeRoot, { allow: ['read'] })
+        const narrowed = await f.connect(options)
+        narrowed.lease.beginPrompt(options.signal!)
+        expect((await narrowed.client.listTools()).tools.map(({ name }) => name)).toEqual(['read'])
+        expect(signal?.aborted).toBe(true)
+        expect(body?.aborted).toBe(true)
+        expect(lease.validatePermissionDecision?.(permission)).toBe(false)
+        narrowed.lease.endPrompt()
+        await narrowed.lease.drainPrompt?.()
+        await restricted.dispose()
+        const empty = await f.ctx.plugin(NativeRoot, { allow: [] })
+        expect(f.key(f.ctx, f.agent.id, options.tools)).toBeUndefined()
+        await empty.dispose()
+        await f.ctx.plugin(NativeRoot)
+      } finally {
+        release.resolve()
+      }
+      expect((await accepted).isError).toBe(true)
+      expect(lease.validatePermissionDecision?.(permission)).toBe(false)
+      expect(lease.needsRefresh?.()).toBe(true)
+      expect((await client.callTool({ name: 'conditional', arguments: {} })).isError).toBe(true)
+      expect(f.execute).toHaveBeenCalledOnce()
+      lease.endPrompt()
+      await lease.drainPrompt?.()
+      const reopened = await f.connect(options)
+      reopened.lease.beginPrompt(options.signal!)
+      expect((await reopened.client.listTools()).tools.map(({ name }) => name).sort()).toEqual(['conditional', 'read'])
+      reopened.lease.endPrompt()
+      await reopened.lease.drainPrompt?.()
+    }
+    await f.send()
+  })
 
   it('withdraws the old run_code entry and admits its replacement only in the next Host step', async () => {
     const f = await fixture('ptc')

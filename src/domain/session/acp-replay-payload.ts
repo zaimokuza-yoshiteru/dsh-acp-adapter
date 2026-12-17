@@ -1,19 +1,9 @@
 import { z } from 'zod'
+import { acpReplayMarkerSchema } from '../../contract/replay-marker.ts'
 import { acpHistoryForkPointSchema } from '../../contract/fork-point.ts'
 
 /** Small opaque marker carried by a DSH assistant ReplayEnvelope. Unknown response fields are not retained. */
-export const acpReplayPayloadSchema = z.object({
-  kind: z.literal('dsh-acp'),
-  version: z.literal(1),
-  ownerDshSessionId: z.string(),
-  profileId: z.string(),
-  profileGeneration: z.number(),
-  agentSessionId: z.string(),
-  bindingEpoch: z.number(),
-  launchFingerprint: z.string(),
-  committedPromptOrdinal: z.number(),
-  committedActivitySeq: z.number(),
-  activityAnchorMessageId: z.string().optional(),
+export const acpReplayPayloadSchema = acpReplayMarkerSchema.extend({
   imDelivery: z
     .object({
       scope: z.string().regex(/^[a-f0-9]{64}$/),

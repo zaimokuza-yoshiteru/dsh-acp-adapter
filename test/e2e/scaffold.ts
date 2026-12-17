@@ -65,6 +65,7 @@ export async function launchAdapterWorld({
   packageManager,
   teams = false,
   actionCards,
+  computerUse,
   timedAskUser,
   teamMembers,
   terminalShell,
@@ -81,6 +82,7 @@ export async function launchAdapterWorld({
   packageManager?: NonNullable<NativeScaffoldOptions['profile']>['packageManager']
   teams?: boolean
   actionCards?: NativeScaffoldOptions['actionCards']
+  computerUse?: NativeScaffoldOptions['computerUse']
   timedAskUser?: { timeout: number }
   teamMembers?: number
   terminalShell?: { path: string; name: string; args: string[] }
@@ -124,6 +126,7 @@ export async function launchAdapterWorld({
     const host = await launchWebScaffold({
       ...(remoteAuthority && { remoteAuthority }),
       ...(actionCards !== undefined && { actionCards }),
+      ...(computerUse !== undefined && { computerUse }),
       profile: { packages, ...(packageManager !== undefined && { packageManager }) },
       extraOverlayPath,
       ...(timedAskUser === undefined
