@@ -3,27 +3,41 @@ import { globSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-export const E2E_SHARD_COUNT = 3
+export const E2E_SHARD_COUNT = 4
 export const NATIVE_PARITY_FILE = 'test/e2e/native-parity.e2e.ts'
 export const NATIVE_PARITY_PROFILES = ['claude', 'codex', 'devin'] as const
 
-// Rounded CI timings for the slowest fixtures. These affect placement only.
-const parityWeights = { devin: 205, codex: 150, claude: 140 }
+// Approximate median runtime of the slowest fixtures, rounded to 5s. Weights
+// only affect placement. Live suites still enter the inventory but are opt-in.
+const parityWeights = { devin: 200, codex: 180, claude: 190 }
 const fileWeights: Record<string, number> = {
-  'agent-controls': 105,
-  'parent-permission-options': 95,
-  'acp-model-switch': 90,
-  'session-handoff': 85,
-  'agent-teams': 85,
-  'native-work-details': 55,
-  'stream-segments': 55,
+  'agent-controls': 135,
+  'parent-permission-options': 110,
+  'session-handoff': 105,
+  'agent-teams': 95,
+  'acp-model-switch': 80,
+  'stream-segments': 70,
+  'native-work-details': 65,
+  'terminal-jobs': 65,
   'creator-flow': 55,
-  'acp-preset': 50,
-  settlement: 50,
-  'terminal-jobs': 50,
+  settlement: 55,
+  'team-approvals': 55,
+  'optional-host-tools': 50,
+  'team-management': 50,
+  'acp-preset': 45,
   'product-controls': 45,
-  'team-approvals': 45,
-  'team-management': 45,
+  'schedule-tools': 45,
+  'teams-boundaries': 45,
+  'fork-approval-contracts': 40,
+  'optional-input-ui': 40,
+  'plugin-panel': 40,
+  'permission-isolation': 35,
+  'hover-responsive': 30,
+}
+
+function fixtureWeight(file: string): number {
+  const name = file.slice('test/e2e/'.length, -'.e2e.ts'.length)
+  return fileWeights[name] ?? (name.startsWith('live-') ? 1 : 16)
 }
 
 export interface E2eShard {
@@ -51,7 +65,7 @@ export function createE2eShards(files: readonly string[]): E2eShard[] {
   const units = files.flatMap<{ file: string; profile: string | undefined; weight: number }>((file) =>
     file === NATIVE_PARITY_FILE
       ? NATIVE_PARITY_PROFILES.map((profile) => ({ file, profile, weight: parityWeights[profile] }))
-      : [{ file, profile: undefined, weight: fileWeights[file.slice('test/e2e/'.length, -'.e2e.ts'.length)] ?? 15 }],
+      : [{ file, profile: undefined, weight: fixtureWeight(file) }],
   )
   units.sort(
     (left, right) =>
@@ -72,6 +86,8 @@ export function createE2eShards(files: readonly string[]): E2eShard[] {
     if (unit.profile !== undefined) shard.nativeParityProfiles.push(unit.profile)
     shard.estimatedSeconds += unit.weight
   }
+  // An empty list would invoke Vitest without filters and run the whole suite.
+  if (shards.some((shard) => !shard.files.length)) throw new Error('E2E inventory leaves an empty shard')
   for (const shard of shards) shard.files.sort()
   return shards
 }

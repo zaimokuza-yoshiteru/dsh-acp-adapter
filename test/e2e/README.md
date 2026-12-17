@@ -44,7 +44,9 @@ node scripts/e2e-shards.ts
 
 [常规 CI](../../.github/workflows/ci.yml) 保留三平台兼容性检查。当[分片脚本](../../scripts/e2e-shards.ts)确认整个 PR 只编辑已有的说明文档时，UI 检查只运行[插件详情与目录](registry-catalog.e2e.ts)。开发分支和 `main` 的推送、手动运行和无法确认范围的 PR 均跑完整分片。
 
-不带过滤条件的 `pnpm test:e2e` 会运行全部已启用的场景。先检查终端里有没有遗留的真实测试开关。复现 CI 分片时使用该任务的参数，例如 `pnpm test:e2e --ci-shard 1/3`，不要附加文件或标题过滤。每片串行执行且不重试。[原生一致性测试](native-parity.e2e.ts)按 Agent 分片。
+开发分支、普通 PR 和发布包在 Apple 芯片上验证。向 `main` 提升本仓库的 `0.3.0-alpha` 及推送到 `main` 时，macOS 15 使用 Intel 运行器，保留相同的必需检查名称。手动运行默认使用 Apple 芯片，勾选 `macos_intel` 可复测 Intel 路径。任务摘要写明实际架构。若 macOS 任务在任何步骤执行前被取消，先核对 GitHub 注释。确认是运行器容量不足时，等本轮结束后只重跑该任务。重试不会更换架构。
+
+不带过滤条件的 `pnpm test:e2e` 会运行全部已启用的场景。先检查终端里有没有遗留的真实测试开关。复现 CI 分片时使用该任务的参数，例如 `pnpm test:e2e --ci-shard 1/4`，不要附加文件或标题过滤。完整检查按耗时分为四片，每片串行执行且不重试。[原生一致性测试](native-parity.e2e.ts)的三个 Agent 各运行一次，第四片只分配其他场景。
 
 - **实验性功能**　[终端、搜索与 Forge](optional-host-tools.e2e.ts)和[用户终端](browser-terminal-access.e2e.ts)验证真实宿主权限。[自动继续](session-auto-resume.e2e.ts)和 [Ralph](ralph.e2e.ts)核对回执与取消。[辅助模型](experimental-auxiliary.e2e.ts)与[插件索引和徽章技能](experimental-catalogs.e2e.ts)使用本地提供方和回环索引。[语音、翻译与 Office](optional-input-ui.e2e.ts)和[统计](optional-statistics.e2e.ts)核对原生控件与缺失值。Web 只验 Office 不可用的情况。
 - **连接和输入框**　从[设置与添加](plugin-panel.e2e.ts)、[认证变化后重检](probe-refresh-health.e2e.ts)、[模型切换](acp-model-switch.e2e.ts)、[选项回显](composer-options.e2e.ts)或[模拟账号额度](account-plan.e2e.ts)进入。缓存时钟与刷新时机见[查询单测](../unit/client/account-query.spec.ts)。

@@ -48,7 +48,7 @@ describe('CI coverage and isolation', () => {
   it('checks all pull requests and restricts push CI to main and the shared Alpha and RC development branch', () => {
     expect(workflow.on.push).toEqual({ branches: ['main', '0.3.0-alpha'] })
     expect(workflow.on).toHaveProperty('pull_request', null)
-    expect(workflow.on).toHaveProperty('workflow_dispatch')
+    expect(workflow.on.workflow_dispatch.inputs.macos_intel).toMatchObject({ type: 'boolean', default: false })
     expect(workflow.concurrency).toEqual({
       group: 'ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}',
       'cancel-in-progress': true,
@@ -60,6 +60,12 @@ describe('CI coverage and isolation', () => {
       'macos-15',
       'windows-2022',
     ])
+    const runner = workflow.jobs['published-compatibility']['runs-on']
+    expect(runner).toContain("matrix.os == 'macos-15'")
+    expect(runner).toContain("github.ref == 'refs/heads/main'")
+    expect(runner).toContain('github.event.pull_request.head.repo.full_name == github.repository')
+    expect(runner).toContain("'macos-15-intel' || matrix.os")
+    expect(runner).not.toContain('run_attempt')
     expect(JSON.stringify(workflow)).not.toContain('secrets.')
     expect(loadWorkflow('publish').concurrency['cancel-in-progress']).toBe(false)
   })
@@ -191,6 +197,12 @@ describe('CI coverage and isolation', () => {
     })
     const ordinary = steps.findIndex((step: { run?: string }) => step.run === './scripts/run-windows-user-ci.ps1')
     expect(ordinary).toBeGreaterThan(steps.indexOf(baseline))
+    const capture = steps.findIndex((step: { run?: string }) => step.run === 'node scripts/check-windows-capture.mjs')
+    expect(capture).toBeGreaterThan(-1)
+    expect(capture).toBeLessThan(ordinary)
+    expect(steps[capture].if).toContain("runner.os == 'Windows'")
+    expect(steps[capture].if).toContain("github.event_name == 'push' || github.event_name == 'workflow_dispatch'")
+    expect(steps[capture].if).not.toContain('pull_request')
     const script = readFileSync(new URL('../../scripts/windows-user-ci.ps1', import.meta.url), 'utf8')
     expect(script).toContain("Join-Path '.local/upgrade-baseline' $file")
     expect(script).toContain('pnpm@10.7.0')
@@ -256,9 +268,11 @@ describe('CI coverage and isolation', () => {
     const ordinary = shards.flatMap((shard) => shard.files.filter((file) => file !== NATIVE_PARITY_FILE))
     expect(ordinary.sort()).toEqual(files.filter((file) => file !== NATIVE_PARITY_FILE).sort())
     expect(shards.flatMap((shard) => shard.nativeParityProfiles).sort()).toEqual([...NATIVE_PARITY_PROFILES].sort())
-    expect(
-      shards.every((shard) => shard.nativeParityProfiles.length > 0 && shard.files.includes(NATIVE_PARITY_FILE)),
-    ).toBe(true)
+    for (const shard of shards) {
+      expect(shard.files.length).toBeGreaterThan(0)
+      expect(shard.files.includes(NATIVE_PARITY_FILE)).toBe(shard.nativeParityProfiles.length > 0)
+    }
+    expect(shards.filter((shard) => !shard.nativeParityProfiles.length)).toHaveLength(1)
     expect(createE2eShards([...files].reverse())).toEqual(shards)
     const added = 'test/e2e/future-regression.e2e.ts'
     expect(
@@ -272,9 +286,10 @@ describe('CI coverage and isolation', () => {
     const files = e2eInventory(root)
     expect(() => createE2eShards([...files, files[0]!])).toThrow('unique files')
     expect(() => createE2eShards(files.filter((file) => file !== NATIVE_PARITY_FILE))).toThrow('native parity')
-    for (const value of ['0/3', '4/3', '1/2', '1/3extra', '', '1'])
+    expect(() => createE2eShards([NATIVE_PARITY_FILE])).toThrow('empty shard')
+    for (const value of ['0/4', '5/4', '1/3', '1/4extra', '', '1'])
       expect(() => selectE2eShard(value, files)).toThrow('E2E shard')
-    expect(selectE2eShard('2/3', files)).toEqual(createE2eShards(files)[1])
+    expect(selectE2eShard('4/4', files)).toEqual(createE2eShards(files)[3])
     expect(nativeParityProfiles(undefined)).toEqual([...NATIVE_PARITY_PROFILES])
     expect(nativeParityProfiles('devin,codex')).toEqual(['devin', 'codex'])
     for (const value of ['', 'devin,devin', 'unknown', 'devin,'])
