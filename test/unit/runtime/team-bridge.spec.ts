@@ -992,6 +992,61 @@ describe('session-owned native Teams MCP bridge', () => {
     expect(JSON.stringify(next)).toContain('Continue any unfinished work')
   })
 
+  it.each([false, true])(
+    'keeps the success of a dispatched peer while another feedback receipt is unresolved (peer feedback=%s)',
+    async (withFeedback) => {
+      const f = await setup(undefined, [], true, 'lead', true)
+      for (const name of ['list_agents', 'subagent']) f.definitions.get(name).isConcurrencySafe = () => true
+      const note = (text: string) => createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] })
+      const pending = note('uncertain')
+      const peerNote = note('peer')
+      const releasePeer = Promise.withResolvers<void>()
+      const releaseRead = Promise.withResolvers<void>()
+      const peerStarted = Promise.withResolvers<void>()
+      const session = f.session as Session
+      const read = session.readEvents.bind(session)
+      const lookup = vi.spyOn(session, 'readEvents').mockImplementationOnce(async (from, to) => {
+        await releaseRead.promise
+        return read(from, to)
+      })
+      f.execute.mockImplementation(async ({ name }) => {
+        if (name === 'subagent') {
+          peerStarted.resolve()
+          await releasePeer.promise
+        }
+        return {
+          content: [{ type: 'text' as const, text: name + ' succeeded' }],
+          isError: false,
+          additionalContexts: name === 'list_agents' ? [pending] : withFeedback ? [peerNote] : [],
+        }
+      })
+      f.agent.inject.mockImplementationOnce(() => {
+        session.append('user/message', pending, { surfaceOp: 'append' })
+        throw new Error('observer failed after commit')
+      })
+      f.lease.beginPrompt(new AbortController().signal)
+      const peer = f.client.callTool({ name: 'subagent', arguments: {} })
+      await peerStarted.promise
+      const owner = f.client.callTool({ name: 'list_agents', arguments: {} })
+      try {
+        await vi.waitFor(() => expect(lookup).toHaveBeenCalledOnce())
+        releasePeer.resolve()
+        const result = await peer
+        expect(result.isError).not.toBe(true)
+        expect(result.content).toContainEqual({ type: 'text', text: 'subagent succeeded' })
+        expect(f.lease.hasRetainedFeedback?.()).toBe(true)
+      } finally {
+        releasePeer.resolve()
+        releaseRead.resolve()
+        await Promise.allSettled([owner, peer])
+      }
+      expect((await owner).isError).not.toBe(true)
+      expect(f.agent.inject.mock.calls).toEqual(withFeedback ? [[pending], [peerNote]] : [[pending]])
+      expect(f.execute).toHaveBeenCalledTimes(2)
+      expect(f.lease.hasRetainedFeedback?.()).toBe(false)
+    },
+  )
+
   it('retains feedback without retry when acceptance cannot be proven', async () => {
     const fixture = await setup()
     vi.spyOn(fixture.session, 'readEvents').mockImplementation(async () => {

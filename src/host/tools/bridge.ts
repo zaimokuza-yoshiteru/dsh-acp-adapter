@@ -450,7 +450,6 @@ export async function createDshToolBridge(
     readonly queueAbort: AbortController
     readonly bodySignal?: AbortSignal
     batchFailed: boolean
-    feedbackCommitFailed: boolean
     accepting: boolean
     remoteOutcomeKnown: boolean
     externallyAborted: boolean
@@ -493,16 +492,16 @@ export async function createDshToolBridge(
     return target
   }
   const updateFeedbackScope = (scope: PromptExecution) => {
-    scope.feedbackCommitFailed = [...pendingFeedback.values()].some((entry) => entry.scope === scope)
+    const unsettled = [...pendingFeedback.values()].some((entry) => entry.scope === scope)
     if (
-      !scope.feedbackCommitFailed &&
+      !unsettled &&
       !scope.batchFailed &&
       promptExecution === scope &&
       !scope.remoteOutcomeKnown &&
       !scope.externallyAborted
     )
       scope.accepting = true
-    if (scope.calls.size === 0 && !scope.feedbackCommitFailed && !scope.batchFailed) drainingPrompts.delete(scope)
+    if (scope.calls.size === 0 && !unsettled && !scope.batchFailed) drainingPrompts.delete(scope)
   }
 
   // Initial recovery and later flushes share the same proof and a single retry.
@@ -600,11 +599,13 @@ export async function createDshToolBridge(
         recovery: undefined,
       }
       pendingFeedback.set(key, pending)
-      scope.feedbackCommitFailed = true
       scope.accepting = false
       await retryFeedback(pending, true)
       retained = pendingFeedback.get(key)
     }
+    // Pending feedback gates the whole prompt, but only this call's own
+    // receipt can turn its already-executed tool result into an error.
+    return retained === undefined
   }
   const nonce = randomBytes(8).toString('hex')
   const serverName = wireProfile === 'devin' ? 'dsh' : `dshteam_${nonce}`
@@ -1079,8 +1080,7 @@ export async function createDshToolBridge(
             bodySignal.removeEventListener('abort', onDispatchAbort)
           }
           const additionalContexts = batch.additionalContexts
-          if (additionalContexts.length > 0) await injectFeedback(additionalContexts, callPrompt)
-          if (callPrompt.feedbackCommitFailed)
+          if (additionalContexts.length > 0 && !(await injectFeedback(additionalContexts, callPrompt)))
             throw new AcpHostSettlementError('ACP_HOST_FEEDBACK_COMMIT_FAILED', {
               remoteOutcomeKnown: callPrompt.remoteOutcomeKnown,
             })
@@ -1342,7 +1342,6 @@ export async function createDshToolBridge(
         queueAbort: new AbortController(),
         bodySignal: bodySignal ?? signal,
         batchFailed: false,
-        feedbackCommitFailed: false,
         accepting: true,
         remoteOutcomeKnown: false,
         externallyAborted: false,
