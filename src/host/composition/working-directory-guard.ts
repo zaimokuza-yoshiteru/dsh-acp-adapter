@@ -1,4 +1,4 @@
-import { symbols, type Context } from '@deepseek-ai/cordis'
+import type { Context } from '@deepseek-ai/cordis'
 import { registerNonFileGuard } from '../tools/native-file-routing.ts'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
@@ -10,6 +10,7 @@ import type {} from './session-facts.ts'
 import { acpForkMessage } from '../../contract/fork-messages.ts'
 import { hostLocale } from './host-locale.ts'
 import { acpAgentIdFromRoute } from '../../domain/session/agent-config.ts'
+import { serviceIdentity } from './service-identity.ts'
 
 /** Guard Git effects early and use native directory admission for every direct caller. */
 export function installWorkingDirectoryGuard(
@@ -68,22 +69,19 @@ export function installWorkingDirectoryGuard(
       if (profileId === undefined || path === '') return next()
       const registry = child.get('agents', false)
       const initialEntry = registry?.get(agent.id)
-      const registryIdentity =
-        registry === undefined ? undefined : (Reflect.get(registry, symbols.original) ?? registry)
+      const registryIdentity = serviceIdentity(registry)
       const assertOwner = (allowUnpublished = false) => {
         signal.throwIfAborted()
         child.fiber.assertActive()
         agent.ctx.fiber.assertActive()
         const activeRegistry = child.get('agents', false)
-        const activeIdentity =
-          activeRegistry === undefined ? undefined : (Reflect.get(activeRegistry, symbols.original) ?? activeRegistry)
         const registered = activeRegistry?.get(agent.id)
         // Native child setup sets its initial directory before agents.enter().
         const unpublished =
           allowUnpublished && initialEntry === undefined && registered === undefined && beforeOwnRequest(agent)
         if (
           profileOf(agent) !== profileId ||
-          activeIdentity !== registryIdentity ||
+          serviceIdentity(activeRegistry) !== registryIdentity ||
           (registry !== undefined && registered !== agent && !unpublished)
         )
           throw new HarnessError(

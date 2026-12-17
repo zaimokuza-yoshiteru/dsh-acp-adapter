@@ -1,15 +1,15 @@
-import { symbols, type Context } from '@deepseek-ai/cordis'
+import type { Context } from '@deepseek-ai/cordis'
+import { serviceIdentity } from './service-identity.ts'
 
 interface ShareDirectory {
   list(): Promise<{ shares: readonly { sessionIds: readonly string[]; expiresAt?: string }[] }>
 }
 
-// Cordis returns a different proxy per lookup for a Service. Compare the
-// underlying instance and distinguish an absent plugin from a failed lookup.
+// Distinguish an absent plugin from a failed lookup.
 function directoryOf(ctx: Context) {
   try {
     const directory: ShareDirectory | undefined = ctx.get('liveshareShares')
-    return { directory, identity: directory && (Reflect.get(directory, symbols.original) ?? directory) }
+    return { directory, identity: serviceIdentity(directory) }
   } catch {
     return undefined
   }

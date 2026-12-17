@@ -1,4 +1,4 @@
-import { Context, symbols, type Events } from '@deepseek-ai/cordis'
+import { Context, type Events } from '@deepseek-ai/cordis'
 import type { Agent, ModelSelection, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import { LlmError, type LlmCallConfig } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
@@ -10,6 +10,7 @@ import {
   supportsAcpSessionControls,
 } from '../../contract/model-transition.ts'
 import { acpModelSelection } from '../../contract/model-selection.ts'
+import { serviceIdentity } from './service-identity.ts'
 
 interface AdmittedSwitch {
   readonly agent: Agent
@@ -214,11 +215,10 @@ export function installNamedModelCompaction(
         const self = owners?.findIndex((owner) => Reflect.get(owner, preStepOwner) === step.agent) ?? -1
         const engine = ctx.agentPresets.serviceFor(step.agent, 'compaction')
         if (!owners || !hooks || self < 0 || !engine) return
+        const engineIdentity = serviceIdentity(engine)
         const matches = owners.flatMap((owner, i) =>
           owner.fiber.entry?.options.name === '@deepseek-ai/dsh-compaction-basic' &&
-          [...owner.fiber.provisions].some(
-            (impl) => impl.name === 'compaction' && impl.value === (Reflect.get(engine, symbols.original) ?? engine),
-          )
+          [...owner.fiber.provisions].some((impl) => impl.name === 'compaction' && impl.value === engineIdentity)
             ? [i]
             : [],
         )

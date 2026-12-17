@@ -1,3 +1,4 @@
+import { symbols } from '@deepseek-ai/cordis'
 import { describe, expect, it } from 'vitest'
 import { imContinuationFixture } from '../../support/im-continuation.ts'
 
@@ -30,6 +31,21 @@ describe('IM continuation after an interrupted ACP prompt', () => {
     expect(verify?.(f.fence)).toBe(true)
     expect(verify?.({ ...f.fence, seq: f.fence.seq + 1 })).toBe(false)
     f.changeTrigger()
+    expect(verify?.(f.fence)).toBe(false)
+  })
+  it('keeps a proof across proxy lookups but refuses an unavailable IM service', async () => {
+    const f = imContinuationFixture()
+    const owner = f.services.im as object
+    const proxy = () =>
+      Proxy.revocable(owner, {
+        get: (target, key) => (key === symbols.original ? target : Reflect.get(target, key)),
+      })
+    f.services.im = proxy().proxy
+    const verify = await f.proof()
+    const next = proxy()
+    f.services.im = next.proxy
+    expect(verify?.(f.fence)).toBe(true)
+    next.revoke()
     expect(verify?.(f.fence)).toBe(false)
   })
   it('refuses a replacement IM service even when it exposes the same retained records', async () => {

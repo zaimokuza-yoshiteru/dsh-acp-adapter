@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { symbols, type Context } from '@deepseek-ai/cordis'
+import type { Context } from '@deepseek-ai/cordis'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import type { AcpImDisconnect } from '../../persistence/sidecar.ts'
+import { serviceIdentity } from './service-identity.ts'
 
 // Only the installed default IM dispatcher owns this key and the delivery-ID convention below.
 // The experimental bundle stays optional. Read its live service on each check, including after restore.
@@ -179,7 +180,7 @@ function admittedDelivery(ctx: Context, sessionId: string, key: string) {
       binding.writable,
     ]),
   )
-  return { im, msg, scope, owner: Reflect.get(im, symbols.original) ?? im }
+  return { im, msg, scope, owner: serviceIdentity(im) }
 }
 
 export function captureImDisconnect(

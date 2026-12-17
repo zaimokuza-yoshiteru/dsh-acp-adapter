@@ -71,17 +71,26 @@ export async function repairHiddenAcpSessions(
   sidecar: Pick<AcpSidecar, 'listBindings'>,
   signal: AbortSignal,
 ): Promise<void> {
-  const storage = ctx.sessionPersistence
-  const cache = ctx.sessionProjectionCache
-  const projections = ctx.sessionProjections
+  if (signal.aborted) return
   const workspaces = handoffWorkspaces(ctx)
   if (!workspaces) return
-  const repaired = new Set<SessionId>()
+  // Resolve the optional peer separately so a failure inside an installed provider still surfaces.
+  try {
+    import.meta.resolve('@deepseek-ai/dsh-session-persistence-jsonl')
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ERR_MODULE_NOT_FOUND') return
+    throw error
+  }
+  const { JsonlSessionPersistence } = await import('@deepseek-ai/dsh-session-persistence-jsonl')
+  if (signal.aborted) return
+  // SQLite may migrate a JSONL on open, or rehydrate cold storage even for an existing SQLite row.
+  const storage = ctx.sessionPersistence
+  if (!(storage instanceof JsonlSessionPersistence)) return
   const bindings = await sidecar.listBindings()
   if (bindings.length === 0 || signal.aborted) return
-  // SQLite may migrate a JSONL on open, or rehydrate cold storage even for an existing SQLite row.
-  const { JsonlSessionPersistence } = await import('@deepseek-ai/dsh-session-persistence-jsonl')
-  if (!(storage instanceof JsonlSessionPersistence)) return
+  const cache = ctx.sessionProjectionCache
+  const projections = ctx.sessionProjections
+  const repaired = new Set<SessionId>()
   for (const { dshSessionId } of bindings) {
     if (signal.aborted) return
     const id = SessionId(dshSessionId)
