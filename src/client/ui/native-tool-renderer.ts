@@ -151,6 +151,60 @@ export function composeStockSlot(
   )
 }
 
+const sameCell = (left: StoredEntry, right: StoredEntry) =>
+  left.options.id === right.options.id && left.options.key === right.options.key
+
+/** DSH keeps failed entries registered. Remember retirements while our wrapper
+ * shadows its source; never retire another registration that reuses its key. */
+function followNativeEntry(
+  ctx: Context,
+  name: string,
+  registrant: string,
+  select: (entry: StoredEntry) => boolean,
+  mount: (entry: StoredEntry) => () => void,
+) {
+  ctx.slots.inject(name as never, () => {
+    let current: StoredEntry | undefined
+    let release: (() => void) | undefined
+    const retired = new WeakSet<object>()
+    const sync = (): void => {
+      const winners = ctx.slots.entriesOfSlot(name as never)
+      const next = ctx.slots.entries(name as never).find((entry) => {
+        if (entry.registrant === registrant || retired.has(entry) || !select(entry)) return false
+        const winner = winners.find((item) => sameCell(item, entry))
+        // A registration ahead of the winner already abdicated before we
+        // subscribed. Entries behind it can still supply our wrapper or a
+        // replacement header that borrows the native navigation hooks.
+        if (winner && (winner.options.priority ?? 0) <= (entry.options.priority ?? 0)) return true
+        retired.add(entry)
+        return false
+      })
+      if (next === current) return
+      const oldRelease = release
+      release = undefined
+      current = next
+      oldRelease?.()
+      if (next) release = mount(next)
+    }
+    const unsubscribe = ctx.slots.subscribe(name as never, sync)
+    const stopErrors = ctx.slots.onEntryError?.((key, entry, _error, info) => {
+      if (key === name && info.abdicated) retired.add(entry)
+    })
+    const stop = () => {
+      unsubscribe()
+      stopErrors?.()
+      release?.()
+    }
+    try {
+      sync()
+      return stop
+    } catch (error) {
+      stop()
+      throw error
+    }
+  })
+}
+
 /** Shadow a native entry through the public slot API, preserving its full tree. */
 export function composeNativeSlot(
   ctx: Context,
@@ -160,32 +214,21 @@ export function composeNativeSlot(
   registration?: (entry: StoredEntry) => Record<string, unknown>,
   registrant = 'acp-chat-normalization',
 ): void {
-  ctx.slots.inject(name as never, () => {
-    let current: StoredEntry | undefined
-    let release: (() => void) | undefined
-    const sync = (): void => {
-      const next = ctx.slots.entries(name as never).find((entry) => entry.registrant !== registrant && select(entry))
-      if (next === current) return
-      const oldRelease = release
-      release = undefined
-      current = next
-      oldRelease?.()
-      if (next !== undefined)
-        release = mountNativeEntry(ctx, next, name, {
-          registration: {
-            priority: (next.options.priority ?? 0) - 1,
-            registrant,
-            ...registration?.(next),
-          },
-          wrap,
-        })
-    }
-    const unsubscribe = ctx.slots.subscribe(name as never, sync)
-    sync()
-    return () => {
-      unsubscribe()
-      release?.()
-    }
+  followNativeEntry(ctx, name, registrant, select, (entry) => {
+    // Retired registrations still reserve their priority, even when no float
+    // fits between them and the elected source. Clear those ranks, but stay
+    // behind an active replacement that borrows the native header.
+    const matches = (row: StoredEntry) => sameCell(row, entry)
+    const cell = ctx.slots.entries(name as never).filter(matches)
+    const winner = ctx.slots.entriesOfSlot(name as never).find(matches)
+    const rank = (winner === entry ? cell[0] : entry)?.options.priority ?? 0
+    const before = cell.findLast((row) => (row.options.priority ?? 0) < rank)
+    const previous = before ? (before.options.priority ?? 0) : -Infinity
+    const priority = previous >= rank - 1 ? (previous + rank) / 2 : rank - 1
+    return mountNativeEntry(ctx, entry, name, {
+      registration: { priority, registrant, ...registration?.(entry) },
+      wrap,
+    })
   })
 }
 
@@ -310,33 +353,42 @@ export function mountNativeEntry(
             ),
           }),
     }
-    const dispose = (root && options.factory ? factory : register)(
-      { ...registration, ...(root ? options.registration : {}) },
-      Component,
-    )
-    const children = [...aliases].map(([source, target]) => {
-      const mounted = new Map<StoredEntry, () => void>()
-      const sync = () => {
-        const entries = sourceEntries(source)
-        for (const [old, release] of mounted)
-          if (!entries.includes(old)) {
-            release()
-            mounted.delete(old)
-          }
-        for (const next of entries) if (!mounted.has(next)) mounted.set(next, mount(next, target, false))
-      }
-      const unsubscribe = ctx.slots.subscribe(source as never, sync)
-      sync()
-      return () => {
-        unsubscribe()
-        for (const release of mounted.values()) release()
-      }
-    })
-    return () => {
+    const releases: VoidFunction[] = []
+    const close = () => {
       flushAnchors()
-      children.forEach((release) => release())
-      dispose()
+      for (const release of releases.splice(0).reverse()) release()
       for (const alias of aliases.values()) semanticAliases.delete(alias)
+    }
+    try {
+      releases.push(
+        (root && options.factory ? factory : register)(
+          { ...registration, ...(root ? options.registration : {}) },
+          Component,
+        ),
+      )
+      for (const [source, target] of aliases) {
+        const mounted = new Map<StoredEntry, () => void>()
+        const sync = () => {
+          const entries = sourceEntries(source)
+          for (const [old, release] of mounted)
+            if (!entries.includes(old)) {
+              release()
+              mounted.delete(old)
+            }
+          for (const next of entries) if (!mounted.has(next)) mounted.set(next, mount(next, target, false))
+        }
+        const unsubscribe = ctx.slots.subscribe(source as never, sync)
+        // A sibling or a nested registration can fail during the first sync.
+        releases.push(() => {
+          unsubscribe()
+          for (const release of mounted.values()) release()
+        })
+        sync()
+      }
+      return close
+    } catch (error) {
+      close()
+      throw error
     }
   }
   let release: () => void
@@ -359,25 +411,11 @@ export function mountNativeEntry(
  * No component, classifier, CSS, execution event or approval is copied.
  */
 export function installNativeToolRenderer(ctx: Context): void {
-  ctx.slots.inject('conversation.chat.node', () => {
-    let current: StoredEntry | undefined
-    let release: (() => void) | undefined
-    const sync = () => {
-      const entries = ctx.slots.entries('conversation.chat.node')
-      const next = entries.find(
-        (entry) => entry.options.key === 'tool-call' && entry.registrant !== 'acp-chat-normalization',
-      )
-      if (next === current) return
-      release?.()
-      release = undefined
-      current = next
-      if (next !== undefined) release = mountNativeEntry(ctx, next, 'acp.native-tool', { factory: true })
-    }
-    const unsubscribe = ctx.slots.subscribe('conversation.chat.node', sync)
-    sync()
-    return () => {
-      unsubscribe()
-      release?.()
-    }
-  })
+  followNativeEntry(
+    ctx,
+    'conversation.chat.node',
+    'acp-chat-normalization',
+    (entry) => entry.options.key === 'tool-call',
+    (entry) => mountNativeEntry(ctx, entry, 'acp.native-tool', { factory: true }),
+  )
 }

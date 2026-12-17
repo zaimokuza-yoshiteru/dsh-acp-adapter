@@ -251,9 +251,11 @@ function AccountDetails({
     ? t(view ? 'accountUpdating' : 'accountReading')
     : phase === 'expired'
       ? t('accountExpired')
-      : view
-        ? accountNotice(view, t)
-        : t('accountUnavailable')
+      : phase === 'unverified'
+        ? t('accountUnverified')
+        : view
+          ? accountNotice(view, t)
+          : t('accountUnavailable')
   const refresh = updating ? null : refreshLabel(view, expanded, t)
   const checkedAt = view?.checkedAt
   return h(

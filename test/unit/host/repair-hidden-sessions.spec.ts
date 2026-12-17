@@ -1,4 +1,5 @@
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { registerHooks } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -110,18 +111,59 @@ async function history(scenario: Scenario = 'complete', compression: JsonlPersis
   ctx.provide('sessionController', { list } as never)
   const added = vi.fn()
   ctx.on('api-session/added', added)
-  const run = (signal = new AbortController().signal) =>
-    repairHiddenAcpSessions(
-      ctx,
-      { listBindings: async () => bound.map((dshSessionId) => ({ dshSessionId, binding: {} as never })) },
-      signal,
-    )
+  const listBindings = vi.fn(async () => bound.map((dshSessionId) => ({ dshSessionId, binding: {} as never })))
+  const run = (signal = new AbortController().signal) => repairHiddenAcpSessions(ctx, { listBindings }, signal)
   const write = vi.spyOn(ctx.sessionProjectionCache, 'write')
   const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
-  return { root, ctx, session, record, file, archivedSessionIds, bound, list, listed, added, run, write, warn }
+  return {
+    root,
+    ctx,
+    session,
+    record,
+    file,
+    archivedSessionIds,
+    bound,
+    listBindings,
+    list,
+    listed,
+    added,
+    run,
+    write,
+    warn,
+  }
 }
 
 describe('recovering historical ACP sessions hidden by an old blank checkpoint', () => {
+  it('skips the binding scan if cancelled while resolving the JSONL provider', async () => {
+    const h = await history()
+    const abort = new AbortController()
+    const running = h.run(abort.signal)
+    abort.abort()
+    await running
+    expect(h.listBindings).not.toHaveBeenCalled()
+  })
+
+  it('skips missing optional JSONL support but reports other resolution failures', async () => {
+    const h = await history()
+    const failure = new Error('Provider resolution failed')
+    let missing = true
+    const hooks = registerHooks({
+      resolve(specifier, context, next) {
+        if (specifier !== '@deepseek-ai/dsh-session-persistence-jsonl') return next(specifier, context)
+        if (missing) return next('@deepseek-ai/dsh-missing-jsonl-fixture', context)
+        throw failure
+      },
+    })
+    try {
+      await h.run()
+      missing = false
+      await expect(h.run()).rejects.toBe(failure)
+      expect(h.listBindings).not.toHaveBeenCalled()
+    } finally {
+      hooks.deregister()
+    }
+  })
+
   it.each([
     ['complete', 'none'],
     ['interrupted', 'none'],
@@ -239,11 +281,8 @@ describe('recovering historical ACP sessions hidden by an old blank checkpoint',
         other.provide('workspaceRegistry', { archivedSessionIds: [] } as never)
         other.provide('sessionProjections', h.ctx.sessionProjections)
         other.provide('sessionProjectionCache', h.ctx.sessionProjectionCache)
-        await repairHiddenAcpSessions(
-          other,
-          { listBindings: async () => [{ dshSessionId: id, binding: {} as never }] },
-          new AbortController().signal,
-        )
+        await repairHiddenAcpSessions(other, { listBindings: h.listBindings }, new AbortController().signal)
+        expect(h.listBindings).not.toHaveBeenCalled()
       } else await h.run()
       expect(open).not.toHaveBeenCalled()
       expect(h.list).not.toHaveBeenCalled()
@@ -282,6 +321,7 @@ describe('recovering historical ACP sessions hidden by an old blank checkpoint',
       } finally {
         await lease?.close()
       }
+      if (reason === 'stopped') expect(h.listBindings).not.toHaveBeenCalled()
       expect(h.write).toHaveBeenCalledTimes(reason === 'failed' ? 1 : 0)
       expect(h.added).not.toHaveBeenCalled()
       expect(await readFile(h.file)).toEqual(before)

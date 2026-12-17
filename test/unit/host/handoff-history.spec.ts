@@ -1,10 +1,14 @@
 import { detachedSession } from '../../support/session.ts'
 import { describe, expect, it, vi } from 'vitest'
-import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
+import { NativeToolRegistry, ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
+import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
+import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { Context } from '@deepseek-ai/cordis'
-import { SessionId } from '@deepseek-ai/dsh-session'
-import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
+import { Context } from '@deepseek-ai/cordis'
+import { SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
+import { createAssistantMessage, createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { handoffHistoryPage } from '../../../src/host/tools/handoff-history-page.ts'
 import { installHandoffHistory } from '../../../src/host/tools/handoff-history.ts'
 
@@ -42,12 +46,13 @@ function transcript(text = 'A') {
   add(1, text, 'B')
   const cut = add(2, 'failed turn', 'partial', true)
   add(3, 'C', 'post-handoff')
-  return { session, cut, add, events: session.snapshotEvents() }
+  return { session, cut, add }
 }
 
 describe('history handed to an independent session', () => {
-  it('includes only completed direct conversation at the chosen cut', () => {
-    const { events, cut } = transcript()
+  it('includes only completed direct conversation at the chosen cut', async () => {
+    const { session, cut } = transcript()
+    const events = await session.readEvents()
     expect(handoffHistoryPage(events, cut)).toEqual({
       messages: [
         { role: 'user', text: 'A' },
@@ -57,9 +62,10 @@ describe('history handed to an independent session', () => {
     })
   })
 
-  it('paginates long messages without losing a character or crossing the source cut', () => {
+  it('paginates long messages without losing a character or crossing the source cut', async () => {
     const text = 'a'.repeat(7999) + '💬' + 'z'.repeat(5000)
-    const { events, cut } = transcript(text)
+    const { session, cut } = transcript(text)
+    const events = await session.readEvents()
     const first = handoffHistoryPage(events, cut)
     expect(Buffer.byteLength(JSON.stringify(first))).toBeLessThanOrEqual(8192)
     const last = handoffHistoryPage(events, cut, { cursor: first.nextCursor! })
@@ -69,9 +75,10 @@ describe('history handed to an independent session', () => {
     expect(() => handoffHistoryPage(events, events.length + 1)).toThrow()
   })
 
-  it('bounds serialized UTF-8 including JSON escapes and resumes old UTF-16 cursors', () => {
+  it('bounds serialized UTF-8 including JSON escapes and resumes old UTF-16 cursors', async () => {
     const body = '中💬"\\\n\u0000'.repeat(2500)
-    const { events, cut } = transcript(body)
+    const { session, cut } = transcript(body)
+    const events = await session.readEvents()
     let page = handoffHistoryPage(events, cut, { cursor: '0:3' })
     const parts: string[] = []
     for (;;) {
@@ -86,10 +93,11 @@ describe('history handed to an independent session', () => {
     expect(() => handoffHistoryPage(events, cut, { cursor: '0:2' })).toThrow('nextCursor')
   })
 
-  it('returns a short literal excerpt from deep inside each matching visible message', () => {
+  it('returns a short literal excerpt from deep inside each matching visible message', async () => {
     const before = '前'.repeat(10_000) + '💬'
     const user = before + 'docs/[API].md' + '后'.repeat(200)
-    const { events, cut } = transcript(user)
+    const { session, cut } = transcript(user)
+    const events = await session.readEvents()
     const result = handoffHistoryPage(events, cut, { query: '[api].MD', role: 'user' })
     expect(result.nextCursor).toBeNull()
     expect(result.messages).toHaveLength(1)
@@ -102,7 +110,7 @@ describe('history handed to an independent session', () => {
     expect(handoffHistoryPage(events, cut, { query: '[api].md', role: 'assistant' }).messages).toEqual([])
   })
 
-  it('searches the visible replacement at the handoff cut', () => {
+  it('searches the visible replacement at the handoff cut', async () => {
     const session = detachedSession(SessionId('replacement'))
     session.append('turn/start', { turn: 1 })
     const user = (text: string) => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
@@ -112,11 +120,11 @@ describe('history handed to an independent session', () => {
       sourceEventSeqs: [original],
     })
     const cut = session.append('turn/end', { turn: 1, reason: { kind: 'completed' } }).seq
-    const events = session.snapshotEvents()
+    const events = await session.readEvents()
     expect(handoffHistoryPage(events, cut, { query: 'note' }).messages).toEqual([{ role: 'user', text: 'edited note' }])
   })
 
-  it('caps short-message counts and carries the filters when only the returned cursor is supplied', () => {
+  it('caps short-message counts and carries the filters when only the returned cursor is supplied', async () => {
     const { session, add } = transcript()
     const expected: string[] = []
     let through = 0
@@ -125,7 +133,7 @@ describe('history handed to an independent session', () => {
       expected.push(question)
       through = add(turn, question, 'x')
     }
-    const events = session.snapshotEvents()
+    const events = await session.readEvents()
     const first = handoffHistoryPage(events, through, { query: 'X', role: 'user' })
     expect(first.messages).toHaveLength(256)
     expect(Buffer.byteLength(JSON.stringify(first))).toBeLessThan(8192)
@@ -170,11 +178,36 @@ describe('history handed to an independent session', () => {
     )
     let provider = restored === 'other-provider' ? 'other' : 'original'
     const duringRead = vi.fn()
+    const destination = detachedSession(dest, undefined, { ...session.header, id: dest, cwd: row.path })
+    destination.append('turn/start', { turn: 1 })
+    const onDestinationRead = vi.fn()
     const observeSession = vi.fn(async (id: string) => {
       if (id === dest)
-        return { header: { id: dest }, events: [{ type: 'turn/start', data: { turn: 1 } }], [Symbol.dispose]() {} }
-      duringRead()
-      return { header: { ...session.header, cwd: '/project' }, events: session.snapshotEvents(), [Symbol.dispose]() {} }
+        return {
+          header: destination.header,
+          cursor: destination.seq - 1,
+          data: {
+            readEvents: async (from: number, to: number) => {
+              onDestinationRead(from, to)
+              return destination.readEvents(SessionLogOffset(from), SessionLogOffset(to))
+            },
+          },
+          [Symbol.dispose]() {},
+        }
+      return {
+        header: { ...session.header, cwd: '/project' },
+        cursor: Number(session.seq) - 1,
+        data: {
+          get seq() {
+            return session.seq
+          },
+          readEvents: async (from: number, to: number) => {
+            duringRead(from, to)
+            return session.readEvents(SessionLogOffset(from), SessionLogOffset(to))
+          },
+        },
+        [Symbol.dispose]() {},
+      }
     })
     const include = vi.fn()
     const audiences: { sessionIds: string[] }[] = []
@@ -199,7 +232,7 @@ describe('history handed to an independent session', () => {
       agent: {
         status: 'idle',
         id: dest,
-        session: { id: dest, header: { id: dest, cwd: '/project' } },
+        session: destination,
         inbox: { nextTurn: [], nextStep: [] },
       },
       signal: new AbortController().signal,
@@ -257,12 +290,111 @@ describe('history handed to an independent session', () => {
       archived,
       decide,
       duringRead,
+      onDestinationRead,
+      destination,
       guestSteers,
       liveAgent,
       directories,
       session,
     }
   }
+
+  it('reads history between parallel-safe native calls in the same logged batch', async () => {
+    const f = historyFixture()
+    const ctx = new Context()
+    try {
+      await ctx.plugin(MemorySessionDataService)
+      await ctx.plugin(SessionProjectionRegistry)
+      await ctx.plugin(SystemPrompt)
+      await ctx.plugin(ToolRuntime)
+      ctx.tools.setRoot(new NativeToolRegistry())
+      ctx.tools.register(f.tool)
+      ctx.tools.register(
+        defineTool({
+          name: 'probe',
+          description: 'Read a marker.',
+          parameters: {},
+          output: { schema: { type: 'string' }, render: (_, value) => [{ type: 'text', text: value }] },
+          isConcurrencySafe: () => true,
+          execute: async () => 'ok',
+        }),
+      )
+      const agent = f.exec.agent as unknown as Agent
+      const { results } = await ctx.tools.execute({
+        agent,
+        signal: f.exec.signal,
+        toolStep: ToolStep.capture(ctx.tools, agent),
+        log: { turn: 1, step: 1 },
+        calls: ['probe', 'read_handoff_history', 'probe'].map((name, index) => ({
+          type: 'tool-call',
+          id: ToolCallId(String(index)),
+          name,
+          arguments: '{}',
+        })),
+      })
+      expect(results.map(({ result }) => result.value)).toEqual([
+        'ok',
+        JSON.stringify({
+          messages: [
+            { role: 'user', text: 'A' },
+            { role: 'assistant', text: 'B' },
+          ],
+          nextCursor: null,
+        }),
+        'ok',
+      ])
+      expect((await f.destination.readEvents()).map((event) => event.type)).toEqual([
+        'turn/start',
+        'tool/call',
+        'tool/result',
+        'tool/call',
+        'tool/result',
+        'tool/call',
+        'tool/result',
+      ])
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('binds the call to the original turn even while the initial grant is loading', async () => {
+    const f = historyFixture()
+    f.historyFor.mockImplementationOnce(async () => {
+      f.destination.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+      f.destination.append('turn/start', { turn: 2 })
+      return f.grant
+    })
+    await expect(f.tool.execute({}, f.exec)).rejects.toThrow('unavailable')
+    expect(f.duringRead).not.toHaveBeenCalled()
+  })
+
+  it('withholds the source when the destination turn changes during its authority read', async () => {
+    const f = historyFixture()
+    f.onDestinationRead.mockImplementationOnce(() =>
+      f.destination.append('turn/end', { turn: 1, reason: { kind: 'completed' } }),
+    )
+    await expect(f.tool.execute({}, f.exec)).rejects.toThrow('unavailable')
+    expect(f.onDestinationRead).toHaveBeenCalledExactlyOnceWith(0, 1)
+    expect(f.duringRead).not.toHaveBeenCalled()
+  })
+
+  it('does not deliver a page into another turn while a source read is in flight', async () => {
+    const f = historyFixture()
+    f.duringRead.mockImplementationOnce(() => {
+      f.destination.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+      f.destination.append('turn/start', { turn: 2 })
+    })
+    await expect(f.tool.execute({}, f.exec)).rejects.toThrow('unavailable')
+    expect(f.onDestinationRead).toHaveBeenCalledExactlyOnceWith(0, 1)
+  })
+
+  it('withholds a bounded page when the observed source moves before the read completes', async () => {
+    const f = historyFixture()
+    const length = Number(f.session.seq)
+    f.duringRead.mockImplementationOnce(() => f.session.append('workspace-root/change', { cwd: '/other' }))
+    await expect(f.tool.execute({}, f.exec)).rejects.toThrow('unavailable')
+    expect(f.duringRead).toHaveBeenCalledExactlyOnceWith(0, length)
+  })
 
   it('returns no source text when this tool registration is withdrawn during a read', async () => {
     let live = true

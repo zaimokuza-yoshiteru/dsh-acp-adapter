@@ -88,12 +88,15 @@ describe('explicit ordinary native fork provenance', () => {
       requestHeader: () => ({ config: { provider: 'acp-test' } }),
     }
     const release = vi.fn()
+    const readEvents = vi.fn(async (from: number, to: number) => events.slice(from, to))
+    let inheritedEventCount = 0
     ctx.provide('sessions', { get: () => source } as never)
     ctx.provide('sessionQuery', {
       observeSession: async () => ({
         source: 'live',
-        inheritedEventCount: 0,
-        events,
+        inheritedEventCount,
+        cursor: events.length - 1,
+        data: { readEvents },
         [Symbol.dispose]: release,
       }),
     } as never)
@@ -123,6 +126,20 @@ describe('explicit ordinary native fork provenance', () => {
       binding.committedPromptOrdinal++
       expect(await registrar.unsupported('source', 2)).toBe('historical-position')
       expect(release).toHaveBeenCalledTimes(6)
+      inheritedEventCount = 4
+      readEvents.mockClear()
+      expect(await registrar.unsupported('source', 2)).toBe(false)
+      expect(readEvents).not.toHaveBeenCalled()
+      expect(await registrar.unsupported('source', 5)).toBe(false)
+      expect(readEvents).toHaveBeenCalledWith(4, 6)
+      inheritedEventCount = 0
+      readEvents.mockImplementationOnce(async (from, to) => {
+        events.push({ type: 'session/title', seq: 6, data: {} })
+        return events.slice(from, to)
+      })
+      expect(await registrar.unsupported('source', 2)).toBe(false)
+      expect(readEvents).toHaveBeenLastCalledWith(0, 6)
+      expect(release).toHaveBeenCalledTimes(9)
     } finally {
       await ctx.fiber.dispose()
     }

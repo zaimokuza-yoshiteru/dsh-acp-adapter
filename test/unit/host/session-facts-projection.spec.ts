@@ -859,6 +859,23 @@ describe('live DSH history continuation guard', () => {
     closeStep(session, 1, 0)
     expect(await guard({ ...input, markerHash: 'unrelated' })).toBeUndefined()
     expect(await guard({ ...input, currentIds: [first.data.id] })).toBeUndefined()
+    const view = session.readonlyView()
+    const read = view.readEvents.bind(view)
+    const controller = new AbortController()
+    const before = session.seq
+    const lookup = vi.spyOn(view, 'readEvents').mockImplementationOnce(async (from, to) => {
+      controller.abort()
+      return read(from, to)
+    })
+    expect(await guard(input, controller.signal)).toBeUndefined()
+    expect(lookup).toHaveBeenCalledWith(0, before)
+    lookup.mockImplementationOnce(async (from, to) => {
+      session.append('turn/start', { turn: 2 })
+      return read(from, to)
+    })
+    expect(await guard(input)).toBeUndefined()
+    expect(lookup).toHaveBeenLastCalledWith(0, before)
+    lookup.mockRestore()
     const check = await guard(input)
     expect(check?.()).toBe(true)
     session.append('user/message', user('replacement'), {

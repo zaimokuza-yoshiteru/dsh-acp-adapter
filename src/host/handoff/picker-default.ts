@@ -1,3 +1,4 @@
+import { readObservedEvents } from '../composition/observation-events.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { isDeepStrictEqual } from 'node:util'
@@ -7,6 +8,7 @@ import type { AcpHandoffTarget } from '../../contract/handoff.ts'
 import { isSessionOnlyModelSelection, selectSessionModel } from '../composition/session-model-selection.ts'
 import {
   changedSession,
+  currentHandoffAgent,
   checkHandoffModel,
   handoffSessions,
   handoffWorkspaces,
@@ -128,16 +130,17 @@ export class HandoffPickerDefault {
     await agent.runMaintenance(async (signal) => {
       const selected = await checkHandoffModel(this.ctx, target)
       using observed = await observeHandoffSession(this.ctx, agent.id, signal)
+      const events = await readObservedEvents(observed)
       signal.throwIfAborted()
       authorize()
       if (
-        sessions.get(agent.id) !== agent.session ||
+        !currentHandoffAgent(this.ctx, agent, observed) ||
         handoffWorkspaces(this.ctx)?.archivedSessionIds.includes(agent.id) ||
         agent.session.header.isSeeded ||
         agent.session.requestHeader() ||
         agent.inbox.nextTurn.length ||
         agent.inbox.nextStep.length ||
-        observed.events.some((event) => event.type === 'turn/start')
+        events.some((event) => event.type === 'turn/start')
       )
         throw changedSession()
       selectSessionModel(agent, selected)

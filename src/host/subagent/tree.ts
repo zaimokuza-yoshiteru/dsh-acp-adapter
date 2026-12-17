@@ -1,11 +1,12 @@
 import { currentProjections } from '../composition/current-projections.ts'
-import { symbols, type Context } from '@deepseek-ai/cordis'
+import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { SessionQueryError } from '@deepseek-ai/dsh-session-query'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SubagentDescendantListEntry } from '@deepseek-ai/dsh-subagent'
 import type {} from '../../contract/external-subagent.ts'
+import { serviceIdentity } from '../composition/service-identity.ts'
 
 /** A local descriptor is required in addition to the runtime's tree ownership. */
 export function localSubagentIdentity(ctx: Context, agent: Agent) {
@@ -24,12 +25,6 @@ export function readMemberIdentity(ctx: Context, agent: Agent) {
         ? identity
         : undefined,
   }
-}
-
-// Cordis returns a new caller-traced proxy on each service lookup. Compare the
-// underlying service identity while invoking methods through the traced value.
-function serviceIdentity(service: object | undefined): unknown {
-  return service === undefined ? undefined : (Reflect.get(service, symbols.original) ?? service)
 }
 
 /** Capture the native owner, retaining exact instances across asynchronous reads. */

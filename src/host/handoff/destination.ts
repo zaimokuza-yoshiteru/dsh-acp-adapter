@@ -1,3 +1,5 @@
+import type { SessionObservation } from '@deepseek-ai/dsh-session-query'
+import { observedLength, readObservedEvents } from '../composition/observation-events.ts'
 import { selectSessionModel } from '../composition/session-model-selection.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -64,6 +66,16 @@ export function handoffSessions(ctx: Context) {
   const sessions = ctx.get('sessions')
   if (!sessions) throw new Error('Session storage is unavailable.')
   return sessions
+}
+
+/** Storage reads can yield to a session replacement or another writer. Only
+ * mutate the same live owner and, until our own writes, the same log cut. */
+export function currentHandoffAgent(ctx: Context, agent: Agent, cut?: SessionObservation) {
+  return (
+    ctx.get('agents', false)?.get(agent.id) === agent &&
+    handoffSessions(ctx).get(agent.id) === agent.session &&
+    (!cut || (cut.header.id === agent.id && Number(agent.session.seq) === observedLength(cut)))
+  )
 }
 
 export async function mainAgent(ctx: Context, sessionId: string) {
@@ -163,9 +175,11 @@ export async function createHandoffDestination(
   const agent = await mainAgent(ctx, id)
   await agent.runMaintenance(async (signal) => {
     using observed = await observeHandoffSession(ctx, id, signal)
+    const events = await readObservedEvents(observed)
     const currentWorkspace = workspaces.list().find((row) => row.sessionIds.includes(source.id))
     const targetWorkspace = workspaces.list().find((row) => row.sessionIds.includes(id))
     if (
+      !currentHandoffAgent(ctx, agent, observed) ||
       currentWorkspace?.id !== workspace?.id ||
       (targetWorkspace !== undefined && targetWorkspace.id !== workspace?.id) ||
       agent.session.header.cwd !== cwd ||
@@ -174,12 +188,15 @@ export async function createHandoffDestination(
       (preset && ctx.get('agentPresets', false)?.presetForSession(agent.session) !== preset) ||
       !handoffInboxReady(agent, options.destinationWorktree !== undefined) ||
       agent.session.requestHeader() ||
-      observed.events.some((event) => event.type === 'turn/start')
+      events.some((event) => event.type === 'turn/start')
     )
       throw changedSession()
     signal.throwIfAborted()
     authorize(id)
-    if (workspace && !workspace.sessionIds.includes(id)) await workspace.attachSession(id)
+    if (workspace && !workspace.sessionIds.includes(id)) {
+      await workspace.attachSession(id)
+      if (!currentHandoffAgent(ctx, agent, observed)) throw changedSession()
+    }
     signal.throwIfAborted()
     authorize(id)
     const placement = { workspaceId: workspace?.id ?? null, cwd }
@@ -188,20 +205,19 @@ export async function createHandoffDestination(
     if (options.destinationWorktree && !sameTransferLocation(current, execution)) {
       // DSH requires immutable header.cwd to match the named project. Only move its new, untouched
       // destination. A retry may already have committed the move or the user may have taken over.
-      const previouslyMoved = agent.session
-        .snapshotEvents()
-        .some((event) => event.type === 'workspace-root/change' && event.data.cwd !== cwd)
+      const previouslyMoved = events.some((event) => event.type === 'workspace-root/change' && event.data.cwd !== cwd)
       if (!sameTransferLocation(current, placement) || previouslyMoved)
         throw new HandoffWorktreeChanged('The destination has moved since its creation.')
       const directories = ctx.get('workingDirectory', false)
       if (!directories || !handoffInboxReady(agent) || sessions.get(id) !== agent.session) throw changedSession()
       await directories.set(agent, options.destinationWorktree, signal)
+      signal.throwIfAborted()
       authorize(id)
     }
     if (
       !sameTransferLocation(transferLocation(ctx, agent.session, 'execution'), execution) ||
       !handoffInboxReady(agent, options.destinationWorktree !== undefined) ||
-      sessions.get(id) !== agent.session
+      !currentHandoffAgent(ctx, agent)
     )
       throw changedSession()
     selectSessionModel(agent, selected)

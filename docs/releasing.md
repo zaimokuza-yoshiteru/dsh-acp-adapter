@@ -23,7 +23,12 @@
 
 ### 打标签与发布
 
-在开发分支上用已验证的提交 SHA 创建并推送 `v<version>` 标签。版本必须与 `package.json` 一致。每个发布版本只用一次，禁止移动标签。
+由仓库所有者在本地用已登录的 `gh` 只读核对。将 `$tag` 设为 `v<version>`，`$sha` 设为已通过 CI 的开发分支完整提交 SHA，两次使用同一组值。
+
+1. 推送前运行 `node scripts/check-release-tag.ts preflight "$tag" "$sha"`。确认版本、开发分支最新提交、push CI、标签未占用及保护规则后，再为该提交创建并推送标签。
+2. 推送后、批准 npm 发布前运行 `node scripts/check-release-tag.ts audit "$tag" "$sha"`。GitHub 的 `Bypassed rule violations` 提示应仅来自所有者首次创建标签所需的[创建例外](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets#restrict-creations)。更新和删除由独立规则禁止，任何人都没有例外。
+
+任一步失败都应停止，核对规则、实际推送者和提交。若 GitHub 规则记录尚未出现，可稍后重跑只读检查。禁止重复推送、移动或删除已创建的标签。
 
 [发布工作流](../.github/workflows/publish.yml)依次执行以下步骤。手动运行时也要选择该版本标签。
 

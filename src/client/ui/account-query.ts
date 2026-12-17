@@ -9,7 +9,7 @@ import type { AcpSectionWire } from './agent-settings-types.ts'
 type Read = AcpSectionWire['accountUsage']
 export interface AccountResult {
   view?: AcpAccountUsageView
-  phase: 'idle' | 'reading' | 'done' | 'failed' | 'expired'
+  phase: 'idle' | 'reading' | 'done' | 'failed' | 'expired' | 'unverified'
 }
 
 // Only announce invalidation within this client. Never exchange values between entry points.
@@ -29,6 +29,7 @@ export function watchAccount(
   let visible = mode === 'details'
   let active = true
   let refreshing = false
+  let emitted = false
   let revision = 0
   let last: AcpAccountUsageView | undefined
   let attemptedPreview: number | null | undefined
@@ -61,6 +62,7 @@ export function watchAccount(
         schedule()
       }, expires - Date.now())
     }
+    emitted = true
     emit(view ? { phase, view } : { phase })
   }
 
@@ -85,9 +87,15 @@ export function watchAccount(
         }
         if (mode === 'open') automatic = true
         display(previous, manual ? 'reading' : 'done')
-      } else if (!last || last.windows.length || last.plan !== null || last.credits !== null) {
-        if (last) due = 0
-        display(undefined, manual ? 'reading' : last ? 'expired' : 'idle')
+      } else if (last && (last.windows.length || last.plan !== null || last.credits !== null)) {
+        // An empty preview cannot prove that this login still owns the result.
+        // Drop all values immediately, but only report a reset or TTL if one elapsed.
+        due = 0
+        display(undefined, manual ? 'reading' : accountPreviewExpiresAt(last) <= now ? 'expired' : 'unverified')
+      } else if (!emitted) {
+        // A newly closed popover still shares React state with its prior watcher.
+        // Clear that old meter once without overwriting later verification failures.
+        display(undefined, 'idle')
       }
       if (!manual) {
         if (!previous || previous.provider !== provider) {

@@ -1322,7 +1322,10 @@ describe.each(profiles)('native product parity: %s protocol fixture', (profile) 
           for (const width of [1680, 680]) {
             await page.setViewportSize({ width, height: 1000 })
             const card = approval.locator('section')
-            expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+            // DSH collapses the side panels after the viewport resize event.
+            await expect
+              .poll(() => card.evaluate((el) => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth))
+              .toBe(true)
             expect(await approval.getByRole('radio').count()).toBeGreaterThan(0)
             expect(await approval.getByRole('button', { name: /Submit|Send/ }).isVisible()).toBe(true)
             await approval.screenshot({

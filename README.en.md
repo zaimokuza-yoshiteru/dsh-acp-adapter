@@ -11,7 +11,7 @@ Check your DSH version in **About**. Paste the matching package name into **Plug
 | DSH version                                                                                      | Published plugin                             | Release notes                                                                                 |
 | ------------------------------------------------------------------------------------------------ | -------------------------------------------- | --------------------------------------------------------------------------------------------- |
 | [0.3.0-alpha.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-alpha.1) | `@zaimokuza/dsh-acp-adapter@0.3.0-alpha.1.1` | [Alpha](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.3.0-alpha.1.1) |
-| [0.3.0-rc.3](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.3)       | `@zaimokuza/dsh-acp-adapter@0.3.0-rc.3.1`    | [RC](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.3.0-rc.3.1)       |
+| [0.3.0-rc.3](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.3)       | `@zaimokuza/dsh-acp-adapter@0.3.0-rc.3.2`    | [RC](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.3.0-rc.3.2)       |
 
 **Upgrading an installed RC?** Expand **Versions** in plugin details, select **Show prereleases**, then choose **Update** beside the release you want. The summary only recommends stable releases. For earlier hosts, keep [0.3.0-rc.2.2](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.3.0-rc.2.2) on DSH RC.2 or [0.3.0-rc.1.5](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases/tag/v0.3.0-rc.1.5) on RC.1.
 
@@ -27,13 +27,13 @@ These commands use the RC. For Alpha, use both versions from the Alpha row. To i
 On **Desktop**, install the CLI from **Manage dsh command…** in the app menu. Quit the app completely, run this command and reopen the app.
 
 ```sh
-dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.3.0-rc.3.1 --save-exact
+dsh plugin --profile desktop add @zaimokuza/dsh-acp-adapter@0.3.0-rc.3.2 --save-exact
 ```
 
 For **Web**, install pnpm and Node.js 24.22.3–24.x or ≥26.13.1.
 
 ```sh
-npx @deepseek-ai/dsh@0.3.0-rc.3 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.3.0-rc.3.1 --save-exact
+npx @deepseek-ai/dsh@0.3.0-rc.3 plugin --profile web add @zaimokuza/dsh-acp-adapter@0.3.0-rc.3.2 --save-exact
 ```
 
 DSH 0.3.0-rc.3 desktop downloads · [macOS (Apple silicon)](https://download.deepseek.com/dsh-desk/bin/mac-arm64/stable/deepseek-harness-0.3.0-rc.3-mac-arm64.dmg) · [Windows x64](https://download.deepseek.com/dsh-desk/bin/win-x64/stable/deepseek-harness-0.3.0-rc.3-win-x64.exe)

@@ -39,6 +39,7 @@ import {
 } from '../../agents/codebuddy.ts'
 import { codexConflictsWithTool, exactCodexMcpArguments } from '../../agents/codex.ts'
 import { plainToolRecord } from '../../agents/mcp-tool.ts'
+import { SessionLogOffset, type Session, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
 import { toolFilesRecord } from '../../contract/tool-files.ts'
 import { confirmedToolFiles } from './tool-files.ts'
@@ -155,12 +156,12 @@ function isPendingPeerMessage(value: unknown): boolean {
 type FeedbackMessage = { readonly id?: unknown; readonly source?: unknown; readonly content?: unknown }
 type FeedbackAgent = NonNullable<ReturnType<typeof bridgeDefinitions>>['agent']
 type FeedbackBoundary = {
-  readonly eventCount?: number
+  readonly eventCount?: SessionLogOffset
   readonly existingAccepted: boolean
 }
 type FeedbackContinuity = {
   readonly sessionId: string
-  readonly eventCount: number
+  readonly eventCount: SessionLogOffset
   readonly headerDigest: string
   readonly prefixDigest: string
   readonly lastUserMessage: { readonly id: string; readonly seq: number }
@@ -238,43 +239,50 @@ function digest(value: unknown): string | undefined {
   return json === undefined ? undefined : createHash('sha256').update(json, 'utf8').digest('hex')
 }
 
-/** Capture immutable continuity evidence only when an inject failure needs retention. */
-function feedbackContinuityOf(sessionValue: unknown, eventCount: number | undefined): FeedbackContinuity | undefined {
-  if (eventCount === undefined || typeof sessionValue !== 'object' || sessionValue === null) return undefined
+/** readEvents fixes its end when the read starts. A gap can never prove non-delivery. */
+async function feedbackRange(
+  session: Session,
+  from: SessionLogOffset | undefined,
+  end: SessionLogOffset,
+): Promise<readonly SessionEvent[] | undefined> {
+  if (from === undefined || !Number.isSafeInteger(end) || end < from) return undefined
   try {
-    const session = sessionValue as {
-      readonly id?: unknown
-      readonly header?: { readonly id?: unknown }
-      readonly seq?: unknown
-      readonly snapshotEvents?: (fromSeq?: number, toSeqExclusive?: number) => readonly unknown[]
+    const events = await session.readEvents(from, end)
+    if (!Array.isArray(events) || events.length !== end - from) return undefined
+    for (let i = 0; i < events.length; i++) {
+      if (events[i]?.seq !== from + i) return undefined
     }
+    return events
+  } catch {
+    return undefined
+  }
+}
+
+/** Capture immutable continuity evidence only when an inject failure needs retention. */
+async function feedbackContinuityOf(
+  session: Session,
+  eventCount: SessionLogOffset | undefined,
+): Promise<FeedbackContinuity | undefined> {
+  if (eventCount === undefined) return undefined
+  try {
     if (
       typeof session.id !== 'string' ||
       session.id.length === 0 ||
       session.header?.id !== session.id ||
-      typeof session.seq !== 'number' ||
       !Number.isSafeInteger(session.seq) ||
-      (session.seq as number) < eventCount ||
-      typeof session.snapshotEvents !== 'function'
+      session.seq < eventCount
     )
       return undefined
     const headerDigest = digest(session.header)
     if (headerDigest === undefined) return undefined
-    const prefix = session.snapshotEvents.call(sessionValue, 0, eventCount)
-    if (!Array.isArray(prefix) || prefix.length !== eventCount) return undefined
-    for (let index = 0; index < prefix.length; index++) {
-      const event = prefix[index]
-      if (typeof event !== 'object' || event === null || !('seq' in event) || event.seq !== index) return undefined
-    }
+    const prefix = await feedbackRange(session, SessionLogOffset(0), eventCount)
+    if (!prefix) return undefined
     let lastUserMessage: FeedbackContinuity['lastUserMessage'] | undefined
     for (const event of prefix) {
-      if (typeof event !== 'object' || event === null || !('type' in event) || event.type !== 'user/message') continue
-      if (!('data' in event) || typeof event.data !== 'object' || event.data === null || !('id' in event.data))
-        return undefined
+      if (event.type !== 'user/message') continue
       const id = event.data.id
-      if (typeof id !== 'string' || id.length === 0 || !('seq' in event) || !Number.isSafeInteger(event.seq))
-        return undefined
-      lastUserMessage = { id, seq: event.seq as number }
+      if (typeof id !== 'string' || id.length === 0) return undefined
+      lastUserMessage = { id, seq: event.seq }
     }
     if (lastUserMessage === undefined) return undefined
     const prefixDigest = digest(prefix)
@@ -291,9 +299,9 @@ function feedbackContinuityOf(sessionValue: unknown, eventCount: number | undefi
   }
 }
 
-function matchesFeedbackContinuity(session: unknown, expected: FeedbackContinuity | undefined): boolean {
+async function matchesFeedbackContinuity(session: Session, expected: FeedbackContinuity | undefined): Promise<boolean> {
   if (expected === undefined) return false
-  const actual = feedbackContinuityOf(session, expected.eventCount)
+  const actual = await feedbackContinuityOf(session, expected.eventCount)
   return (
     actual !== undefined &&
     actual.sessionId === expected.sessionId &&
@@ -326,7 +334,7 @@ function feedbackBoundary(agent: FeedbackAgent, context: unknown): FeedbackBound
   const key = feedbackMessageKey(context)
   if (key !== undefined && inboxContainsFeedback(agent, key) === true) return { existingAccepted: true }
   try {
-    const eventCount = (agent.session as { readonly seq?: unknown }).seq
+    const eventCount = agent.session.seq
     if (typeof eventCount === 'number' && Number.isSafeInteger(eventCount) && eventCount >= 0)
       return { eventCount, existingAccepted: false }
   } catch {
@@ -335,35 +343,17 @@ function feedbackBoundary(agent: FeedbackAgent, context: unknown): FeedbackBound
   return { existingAccepted: false }
 }
 
+/** Decide synchronously at the point of delivery, after checking ownership again. */
 function observeFeedbackAcceptance(
   agent: FeedbackAgent,
-  context: unknown,
-  boundary: FeedbackBoundary,
+  key: string,
+  end: SessionLogOffset,
+  delta: readonly SessionEvent[] | undefined,
 ): FeedbackAcceptance {
-  const key = feedbackMessageKey(context)
-  if (key === undefined) return 'unknown'
-  if (inboxContainsFeedback(agent, key) === true) return 'accepted'
-  if (boundary.eventCount === undefined) return 'unknown'
-  try {
-    const session = agent.session as {
-      readonly seq?: unknown
-      snapshotEvents?: (fromSeq?: number, toSeqExclusive?: number) => readonly unknown[]
-    }
-    const currentSeq = session.seq
-    if (
-      typeof currentSeq !== 'number' ||
-      !Number.isSafeInteger(currentSeq) ||
-      currentSeq < boundary.eventCount ||
-      session.snapshotEvents === undefined
-    )
-      return 'unknown'
-    const delta = session.snapshotEvents.call(agent.session, boundary.eventCount, currentSeq)
-    if (!Array.isArray(delta) || delta.length !== currentSeq - boundary.eventCount) return 'unknown'
-    if (delta.some((event) => eventContainsFeedback(event, key))) return 'accepted'
-    return 'missing'
-  } catch {
-    return 'unknown'
-  }
+  const queued = inboxContainsFeedback(agent, key)
+  if (queued || delta?.some((event) => eventContainsFeedback(event, key))) return 'accepted'
+  if (queued === undefined || !delta || agent.session.seq !== end) return 'unknown'
+  return 'missing'
 }
 
 const TOOL_FAILURE_DETAIL_MAX = 1_000
@@ -460,7 +450,6 @@ export async function createDshToolBridge(
     readonly queueAbort: AbortController
     readonly bodySignal?: AbortSignal
     batchFailed: boolean
-    feedbackCommitFailed: boolean
     accepting: boolean
     remoteOutcomeKnown: boolean
     externallyAborted: boolean
@@ -473,7 +462,8 @@ export async function createDshToolBridge(
     /** Original complete-log boundary, reused for retries without rescanning history. */
     readonly boundary: FeedbackBoundary
     /** The first Session object remains the only permissible source of a continuity baseline. */
-    readonly baselineSession: unknown
+    readonly baselineSession: Session
+    recovery: Promise<void> | undefined
     continuity: FeedbackContinuity | undefined
   }
   type ToolCallRecord = {
@@ -489,52 +479,133 @@ export async function createDshToolBridge(
   let previousArgsByTool: Map<string, string | undefined> | undefined = liveDiagnosticTraceEnabled()
     ? new Map()
     : undefined
-  const pendingFeedbackKey = (context: unknown): string => {
-    const key = feedbackMessageKey(context)
-    return key === undefined ? `local-feedback-${++feedbackIdentity}` : key
+  const serviceContext = ctx[Context.root] ?? ctx
+  // A Host without a Session store may rely on the Agent registry alone.
+  // Withdrawing an existing store must not silently weaken that check.
+  const requireSessionOwner = serviceContext.get('sessions', false) !== undefined
+  const currentFeedbackAgent = () => {
+    const registry = serviceContext.get('agents', false) ?? (ctx[Context.root] === undefined ? agents : undefined)
+    const target = registry?.get(sessionId as never)
+    const sessions = serviceContext.get('sessions', false)
+    if (target?.id !== sessionId) return
+    if (sessions ? sessions.get(sessionId as never) !== target.session : requireSessionOwner) return
+    return target
   }
-  const rememberPendingFeedback = (context: unknown, scope: PromptExecution, boundary: FeedbackBoundary): void => {
-    const key = pendingFeedbackKey(context)
-    if (!pendingFeedback.has(key))
-      pendingFeedback.set(key, {
+  const updateFeedbackScope = (scope: PromptExecution) => {
+    const unsettled = [...pendingFeedback.values()].some((entry) => entry.scope === scope)
+    if (
+      !unsettled &&
+      !scope.batchFailed &&
+      promptExecution === scope &&
+      !scope.remoteOutcomeKnown &&
+      !scope.externallyAborted
+    )
+      scope.accepting = true
+    if (scope.calls.size === 0 && !unsettled && !scope.batchFailed) drainingPrompts.delete(scope)
+  }
+
+  // Initial recovery and later flushes share the same proof and a single retry.
+  // A different owner may receive retained feedback only on an explicit flush.
+  const recoverFeedback = async (pending: PendingFeedback, initial: boolean) => {
+    const { key, context, boundary, baselineSession } = pending
+    try {
+      const target = currentFeedbackAgent()
+      if (!target || feedbackMessageKey(context) !== key) return
+      const session = target.session
+      if (initial && (target !== agent || session !== baselineSession)) return
+      const current = () =>
+        pendingFeedback.get(key) === pending && currentFeedbackAgent() === target && target.session === session
+      if (session !== baselineSession) {
+        pending.continuity ??= await feedbackContinuityOf(baselineSession, boundary.eventCount)
+        if (!(await matchesFeedbackContinuity(session, pending.continuity)) || !current()) return
+      }
+      for (let attempt = 0; attempt <= 1; attempt++) {
+        if (inboxContainsFeedback(target, key)) {
+          pendingFeedback.delete(key)
+          return
+        }
+        const end = session.seq
+        const delta = await feedbackRange(session, boundary.eventCount, end)
+        if (!current()) return
+        const acceptance = observeFeedbackAcceptance(target, key, end, delta)
+        if (acceptance === 'accepted') {
+          pendingFeedback.delete(key)
+          return
+        }
+        if (acceptance !== 'missing' || attempt !== 0) return
+        try {
+          target.inject(context as never)
+          if (current()) pendingFeedback.delete(key)
+          return
+        } catch {
+          // An observer may have thrown after commit. Look again without reinjecting.
+          if (!current()) return
+        }
+      }
+    } catch {
+      // Registry withdrawal or unreadable Session state leaves delivery unconfirmed.
+    } finally {
+      if (initial && pendingFeedback.get(key) === pending)
+        pending.continuity = await feedbackContinuityOf(baselineSession, boundary.eventCount)
+    }
+  }
+
+  const retryFeedback = (pending: PendingFeedback, initial = false) => {
+    // Publish the promise before a provider can synchronously re-enter flush.
+    pending.recovery ??= Promise.resolve()
+      .then(() => recoverFeedback(pending, initial))
+      .finally(() => {
+        pending.recovery = undefined
+        updateFeedbackScope(pending.scope)
+      })
+    return pending.recovery
+  }
+
+  const injectFeedback = async (contexts: readonly unknown[], scope: PromptExecution) => {
+    const baselineSession = agent.session
+    let retained: PendingFeedback | undefined
+    for (const context of contexts) {
+      const boundary = feedbackBoundary(agent, context)
+      if (boundary.existingAccepted) continue
+      const key = feedbackMessageKey(context) ?? `local-feedback-${++feedbackIdentity}`
+      // A missing acknowledgement blocks the rest of this batch. Reuse its
+      // original log cut and let flush process the retained messages in order.
+      if (retained) {
+        if (!pendingFeedback.has(key)) pendingFeedback.set(key, { ...retained, key, context, recovery: undefined })
+        continue
+      }
+      const previous = pendingFeedback.get(key)
+      if (previous) {
+        await previous.recovery
+        retained = pendingFeedback.get(key)
+        continue
+      }
+      try {
+        // Recovery for a previous context may have yielded to a replacement Agent.
+        if (currentFeedbackAgent() === agent && agent.session === baselineSession) {
+          agent.inject(context as never)
+          continue
+        }
+      } catch {
+        // The observer may have failed before or after the native append.
+      }
+      const pending: PendingFeedback = {
+        key,
         context,
         scope,
-        key,
         boundary,
-        baselineSession: agent.session,
-        continuity: feedbackContinuityOf(agent.session, boundary.eventCount),
-      })
-    scope.feedbackCommitFailed = true
-    scope.accepting = false
-  }
-  const injectFeedback = (context: unknown, scope: PromptExecution): void => {
-    const firstBoundary = feedbackBoundary(agent, context)
-    if (firstBoundary.existingAccepted) return
-    try {
-      agent.inject(context as never)
-      return
-    } catch {
-      const afterFirst = observeFeedbackAcceptance(agent, context, firstBoundary)
-      if (afterFirst === 'accepted') return
-      if (afterFirst !== 'missing') {
-        rememberPendingFeedback(context, scope, firstBoundary)
-        return
+        baselineSession,
+        continuity: undefined,
+        recovery: undefined,
       }
+      pendingFeedback.set(key, pending)
+      scope.accepting = false
+      await retryFeedback(pending, true)
+      retained = pendingFeedback.get(key)
     }
-
-    const retryBoundary = feedbackBoundary(agent, context)
-    if (retryBoundary.existingAccepted) return
-    if (retryBoundary.eventCount === undefined) {
-      rememberPendingFeedback(context, scope, retryBoundary)
-      return
-    }
-    try {
-      agent.inject(context as never)
-      return
-    } catch {
-      if (observeFeedbackAcceptance(agent, context, retryBoundary) !== 'accepted')
-        rememberPendingFeedback(context, scope, firstBoundary)
-    }
+    // Pending feedback gates the whole prompt, but only this call's own
+    // receipt can turn its already-executed tool result into an error.
+    return retained === undefined
   }
   const nonce = randomBytes(8).toString('hex')
   const serverName = wireProfile === 'devin' ? 'dsh' : `dshteam_${nonce}`
@@ -989,10 +1060,10 @@ export async function createDshToolBridge(
               } catch {
                 // Logging cannot change the settlement of an accepted call.
               }
-              for (const context of error.partial.additionalContexts) injectFeedback(context, callPrompt)
               callPrompt.batchFailed = true
               callPrompt.accepting = false
               callPrompt.queueAbort.abort(error)
+              await injectFeedback(error.partial.additionalContexts, callPrompt)
             }
             if (diagnosticEnabled && diagnosticBase !== undefined) {
               const errorKind = collectLiveDiagnostic(() => diagnosticErrorKind(error, trace))
@@ -1009,8 +1080,7 @@ export async function createDshToolBridge(
             bodySignal.removeEventListener('abort', onDispatchAbort)
           }
           const additionalContexts = batch.additionalContexts
-          for (const context of additionalContexts) injectFeedback(context, callPrompt)
-          if (callPrompt.feedbackCommitFailed)
+          if (additionalContexts.length > 0 && !(await injectFeedback(additionalContexts, callPrompt)))
             throw new AcpHostSettlementError('ACP_HOST_FEEDBACK_COMMIT_FAILED', {
               remoteOutcomeKnown: callPrompt.remoteOutcomeKnown,
             })
@@ -1272,7 +1342,6 @@ export async function createDshToolBridge(
         queueAbort: new AbortController(),
         bodySignal: bodySignal ?? signal,
         batchFailed: false,
-        feedbackCommitFailed: false,
         accepting: true,
         remoteOutcomeKnown: false,
         externallyAborted: false,
@@ -1329,64 +1398,12 @@ export async function createDshToolBridge(
     },
     async flushHostFeedback() {
       for (const [key, pending] of [...pendingFeedback]) {
-        // Adapter replacement can replace both Agent and Session objects. A
-        // replacement Session is eligible only when its immutable header and
-        // complete original event prefix match the retained baseline.
-        const serviceContext = ctx[Context.root] ?? ctx
-        const currentAgents =
-          serviceContext.get('agents', false) ?? (ctx[Context.root] === undefined ? agents : undefined)
-        const currentAgent = currentAgents?.get(sessionId as never)
-        const sessions = serviceContext.get('sessions', false)
-        const currentSession = sessions?.get(sessionId as never)
-        if (
-          currentAgent === undefined ||
-          currentAgent.id !== sessionId ||
-          (sessions !== undefined && currentSession !== currentAgent.session)
-        )
+        if (pendingFeedback.get(key) !== pending) continue
+        await retryFeedback(pending)
+        if (pendingFeedback.has(key))
           throw new AcpHostSettlementError('ACP_HOST_FEEDBACK_COMMIT_FAILED', {
             remoteOutcomeKnown: pending.scope.remoteOutcomeKnown,
           })
-        if (currentAgent.session !== pending.baselineSession) {
-          pending.continuity ??= feedbackContinuityOf(pending.baselineSession, pending.boundary.eventCount)
-          if (!matchesFeedbackContinuity(currentAgent.session, pending.continuity))
-            throw new AcpHostSettlementError('ACP_HOST_FEEDBACK_COMMIT_FAILED', {
-              remoteOutcomeKnown: pending.scope.remoteOutcomeKnown,
-            })
-        }
-        const acceptance = observeFeedbackAcceptance(currentAgent, pending.context, pending.boundary)
-        if (acceptance === 'accepted') {
-          pendingFeedback.delete(key)
-          continue
-        }
-        if (acceptance !== 'missing')
-          throw new AcpHostSettlementError('ACP_HOST_FEEDBACK_COMMIT_FAILED', {
-            remoteOutcomeKnown: pending.scope.remoteOutcomeKnown,
-          })
-        try {
-          currentAgent.inject(pending.context as never)
-          pendingFeedback.delete(key)
-        } catch {
-          if (observeFeedbackAcceptance(currentAgent, pending.context, pending.boundary) === 'accepted')
-            pendingFeedback.delete(key)
-          else
-            throw new AcpHostSettlementError('ACP_HOST_FEEDBACK_COMMIT_FAILED', {
-              remoteOutcomeKnown: pending.scope.remoteOutcomeKnown,
-            })
-        }
-      }
-      const scopes = new Set(drainingPrompts)
-      if (promptExecution !== undefined) scopes.add(promptExecution)
-      for (const scope of scopes) {
-        scope.feedbackCommitFailed = [...pendingFeedback.values()].some((entry) => entry.scope === scope)
-        if (
-          !scope.feedbackCommitFailed &&
-          !scope.batchFailed &&
-          promptExecution === scope &&
-          !scope.remoteOutcomeKnown &&
-          !scope.externallyAborted
-        )
-          scope.accepting = true
-        if (scope.calls.size === 0 && !scope.feedbackCommitFailed && !scope.batchFailed) drainingPrompts.delete(scope)
       }
     },
     hasPendingCalls() {

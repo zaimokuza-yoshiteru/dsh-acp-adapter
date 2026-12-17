@@ -537,8 +537,11 @@ export function createAcpNativeElicitationHandler(
         ...(field.type === 'array' ? { multiSelect: true } : {}),
       }
     })
+    let agent: unknown
+    // A replacement can reuse the session id while a native question is still open.
+    const current = () => agent !== undefined && !signal?.aborted && deps.getAgent() === agent
     try {
-      const agent = deps.getAgent()
+      agent = deps.getAgent()
       if (agent === undefined) return { action: 'cancel' }
       const scope = schema.fields[0]
       if (deps.evaluateOnce && deps.hostToolName) {
@@ -551,7 +554,7 @@ export function createAcpNativeElicitationHandler(
             // Only the native question service may signal a delegated presentation fallback.
             return { action: 'cancel' }
           }
-          if (signal?.aborted || deps.getAgent() !== agent) return { action: 'cancel' }
+          if (!current()) return { action: 'cancel' }
           if (decision === 'allow-once') return { action: 'accept', content: once }
           if (decision === 'deny-once') return { action: 'decline' }
           if (decision !== 'not-applicable') return { action: 'cancel' }
@@ -570,7 +573,7 @@ export function createAcpNativeElicitationHandler(
         !(scope.options.length === 1 && scope.options[0]?.value === 'once')
       const presenter = permissionScope ? (deps.permissionQuestions ?? deps.userQuestions) : deps.userQuestions
       const answer = await presenter.ask({ questions, agent, ...(signal === undefined ? {} : { signal }) })
-      if (signal?.aborted) return { action: 'cancel' }
+      if (!current()) return { action: 'cancel' }
       const values: { name: string; value: string | number | boolean | readonly string[] }[] = []
       for (const field of fields) {
         const item = answer.answers.find((candidate) => candidate.id === field.name)
@@ -647,8 +650,9 @@ export function createAcpNativeElicitationHandler(
           once !== undefined
         ) {
           try {
+            if (!current()) return { action: 'cancel' }
             const allowed = await deps.approveDelegatedOnce(signal)
-            return allowed && !signal?.aborted ? { action: 'accept', content: once } : { action: 'cancel' }
+            return allowed && current() ? { action: 'accept', content: once } : { action: 'cancel' }
           } catch {
             return { action: 'cancel' }
           }

@@ -288,6 +288,7 @@ export interface SessionLike {
   readCommittedModelRetry?(
     failureSeq: number,
     signal?: AbortSignal,
+    noticeId?: string,
   ): Promise<
     | {
         input: import('@deepseek-ai/dsh-llm').UserMessage

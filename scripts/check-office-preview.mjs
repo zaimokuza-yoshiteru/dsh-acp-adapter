@@ -75,6 +75,6 @@ export async function verifyOfficePreviews({ host, page, home }) {
   }
   if (process.platform === 'win32') {
     const { verifyWindowsCua } = await import('./check-windows-cua.mjs')
-    await verifyWindowsCua({ host, page, home, sessionId })
+    return verifyWindowsCua({ host, page, home, sessionId })
   }
 }

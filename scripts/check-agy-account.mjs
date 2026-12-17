@@ -16,9 +16,18 @@ import { runProfile } from '@deepseek-ai/dsh/profile-boot'
 import { openAcpPluginDetail } from '../test/e2e/plugin-panel.helpers.ts'
 
 const {
-  values: { tgz, live, 'signed-out-cli': signedOutCli },
-} = parseArgs({ options: { tgz: { type: 'string' }, live: { type: 'string' }, 'signed-out-cli': { type: 'string' } } })
+  values: { tgz, live, 'signed-out-cli': signedOutCli, 'require-windows-capture': requireCapture },
+} = parseArgs({
+  options: {
+    tgz: { type: 'string' },
+    live: { type: 'string' },
+    'signed-out-cli': { type: 'string' },
+    'require-windows-capture': { type: 'boolean' },
+  },
+})
 assert.ok(tgz && existsSync(tgz), 'Pass --tgz <packed plugin>')
+if (requireCapture)
+  assert.ok(process.platform === 'win32' && !live, '--require-windows-capture needs Windows fixture mode')
 if (live) assert.ok(isAbsolute(live) && existsSync(live), '--live requires the absolute path of an installed agy')
 if (signedOutCli) {
   assert.ok(!live, 'Choose one account mode')
@@ -331,7 +340,8 @@ try {
   )
   if (!live && (process.platform === 'win32' || process.env.DSH_E2E_OFFICE_PREVIEW === '1')) {
     const { verifyOfficePreviews } = await import('./check-office-preview.mjs')
-    await verifyOfficePreviews({ host, page, home })
+    const captured = await verifyOfficePreviews({ host, page, home })
+    if (requireCapture) assert.equal(captured, true, 'DSH did not verify a same-user fixture screenshot')
   }
   completed = true
 } finally {

@@ -66,7 +66,7 @@ async function harness() {
     return {
       cursor: session.seq - 1,
       projections: ctx.sessionProjections.getProjections(session),
-      events: session.snapshotEvents(),
+      data: session.readonlyView(),
       [Symbol.dispose]() {},
     }
   })
@@ -185,6 +185,28 @@ describe('native teammate model restoration', () => {
     expect(h.saved).toEqual(intent)
     expect(h.sidecar.clearMemberModelSelection).not.toHaveBeenCalled()
   })
+
+  it.each(['stable', 'reselected', 'short'] as const)(
+    'checks an identical native choice against the bounded %s log',
+    async (state) => {
+      const h = await harness()
+      h.sourceModel.select(h.route)
+      h.saved = h.intent(h.route.model, h.source.seq)
+      const restored = h.restore()
+      const session = restored.restored
+      const end = session.seq
+      const read = session.readEvents.bind(session)
+      const lookup = vi.spyOn(session, 'readEvents').mockImplementationOnce(async (from, to) => {
+        const prefix = await read(from, to)
+        if (state === 'reselected') session.append('model/selection', h.route)
+        return state === 'short' ? prefix.slice(0, -1) : prefix
+      })
+      await restored.announce()
+      expect(lookup).toHaveBeenCalledWith(0, end)
+      expect(h.sidecar.clearMemberModelSelection).toHaveBeenCalledTimes(state === 'stable' ? 1 : 0)
+      expect(h.flush).toHaveBeenCalledTimes(state === 'stable' ? 1 : 0)
+    },
+  )
 
   it('rejects an obsolete exact cut after a native A to B to A sequence', async () => {
     const h = await harness()

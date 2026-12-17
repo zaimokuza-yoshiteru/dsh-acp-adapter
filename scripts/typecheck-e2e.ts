@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -20,16 +20,28 @@ for (const name of ['scaffold', 'support']) {
     fileName: source,
     compilerOptions: { target: ts.ScriptTarget.ES2024, module: ts.ModuleKind.ESNext },
   })
-  writeFileSync(join(output, `${name}.d.ts`), result.outputText)
+  // Keep the isolated signatures in a .ts input so skipLibCheck cannot hide missing imports.
+  writeFileSync(join(output, `${name}.ts`), result.outputText)
 }
+
+// These test-only types belong to the exact host build. Resolve before tsc so a
+// missing artifact cannot fall back to an unrelated package in the adapter's tree.
+const hostTypes = (directory: string, entry = 'index') => [
+  realpathSync(join(host, 'packages', directory, 'lib/types', entry + '.d.ts')),
+]
 const config = {
   extends: join(root, 'tsconfig.tools.json'),
   compilerOptions: {
     lib: ['ES2024', 'DOM', 'DOM.Iterable'],
     erasableSyntaxOnly: false,
     paths: {
-      '#host-scaffold': [join(output, 'scaffold.d.ts')],
-      '#host-support': [join(output, 'support.d.ts')],
+      '#host-scaffold': [join(output, 'scaffold.ts')],
+      '#host-support': [join(output, 'support.ts')],
+      '@deepseek-ai/dsh-launch-environment': hostTypes('util/launch-environment'),
+      '@deepseek-ai/dsh-session-snapshot': hostTypes('test-support/session-snapshot'),
+      '@deepseek-ai/dsh-tool-testkit': hostTypes('test-support/tool-testkit'),
+      '@deepseek-ai/dsh-llm-replay': hostTypes('test-support/llm-replay'),
+      '@deepseek-ai/dsh-client-web/src/window-drag/regions.ts': hostTypes('client/web', 'window-drag/regions'),
       playwright: [join(dirname(requireHost.resolve('playwright/package.json')), 'index.d.ts')],
     },
   },

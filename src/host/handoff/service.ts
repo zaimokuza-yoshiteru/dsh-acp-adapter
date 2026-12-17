@@ -1,3 +1,4 @@
+import { observedLength, readObservedEvents } from '../composition/observation-events.ts'
 import { randomUUID } from 'node:crypto'
 import { hasLocalToolHost, transferHostError } from './execution-host.ts'
 import { Service, type Context } from '@deepseek-ai/cordis'
@@ -17,6 +18,7 @@ import {
   checkHandoffModel,
   changedSession,
   createHandoffDestination,
+  currentHandoffAgent,
   handoffWorkspaces,
   observeHandoffSession,
   observedWorkingDirectory,
@@ -260,10 +262,12 @@ export class AcpHandoffs extends Service {
     })
     return agent.runMaintenance(async (signal) => {
       using observed = await observeHandoffSession(this.ctx, agent.id, signal)
+      const events = await readObservedEvents(observed)
       const source = agent.session.requestHeader()?.config
       const active = agent.model.current() ?? source
-      const through = observed.events.findLast((e) => e.type === 'turn/end' && e.data.reason.kind === 'completed')?.seq
+      const through = events.findLast((e) => e.type === 'turn/end' && e.data.reason.kind === 'completed')?.seq
       if (
+        !currentHandoffAgent(this.ctx, agent, observed) ||
         !handoffInboxReady(agent, true) ||
         !source ||
         !active ||
@@ -347,9 +351,14 @@ export class AcpHandoffs extends Service {
     const query = this.ctx.get('sessionQuery', false)
     if (!query) throw changedSession()
     using observed = await query.observeSession(SessionId(id), { projectionMode: 'none' })
-    const receipt = handoffReceipt(observed.events.slice(source ? record.throughSeq + 1 : 0), record.id, part)
+    const events = await readObservedEvents(observed)
+    if (observed.header.id !== id) throw changedSession()
+    const receipt = handoffReceipt(source ? events.slice(record.throughSeq + 1) : events, record.id, part)
     authorize(record.sourceSessionId)
     if (!source) authorize(id)
+    // The inbox may have drained, or a directory may have changed, while
+    // loading the cut. Let the next status poll settle the durable receipt.
+    if (Number(observed.data.seq) !== observedLength(observed)) return record
     if (!receipt.ended) {
       const live = this.ctx.get('agents', false)?.get(SessionId(id))
       if (!live || (!pending(live, record.id, part) && live.status === 'idle'))
@@ -359,7 +368,7 @@ export class AcpHandoffs extends Service {
     if (!receipt.ok || (source && (!receipt.text || receipt.text.length > 65536)))
       return this.store.writeHandoff({ ...record, phase: 'interrupted' })
     if (!source) return this.store.writeHandoff({ ...record, phase: 'completed' })
-    const observedCwd = observedWorkingDirectory(observed.header, observed.events)
+    const observedCwd = observedWorkingDirectory(observed.header, events)
     if (!this.sameProfiles(record) || !this.sourceStillLocated(record, observedCwd))
       return this.store.writeHandoff({ ...record, phase: 'interrupted', document: receipt.text })
     if (record.creationAttempted && (await this.destinationGone(record.requestedDestinationId))) {
@@ -416,7 +425,25 @@ export class AcpHandoffs extends Service {
 
   private async cancel(record: HandoffRecord, authorize: (id: string) => void) {
     if (record.phase !== 'summarizing' && record.phase !== 'draft') return record
-    const agent = this.ctx.get('agents', false)?.get(SessionId(record.sourceSessionId))
+    const agent =
+      record.phase === 'summarizing' ? this.ctx.get('agents', false)?.get(SessionId(record.sourceSessionId)) : undefined
+    const queued = agent && pending(agent, record.id, 'summary')
+    let running = false
+    if (agent && !queued) {
+      // Commands are serialized per source. If the summary advances while its
+      // receipt loads, recheck the new cut before recording a terminal state.
+      // A continuously changing session must stay cancellable on a later attempt.
+      for (let attempt = 0; ; attempt++) {
+        using observed = await observeHandoffSession(this.ctx, agent.id)
+        const tail = await readObservedEvents(observed, record.throughSeq + 1)
+        authorize(record.sourceSessionId)
+        if (currentHandoffAgent(this.ctx, agent, observed)) {
+          running = handoffReceipt(tail, record.id, 'summary').active
+          break
+        }
+        if (attempt > 0 || !currentHandoffAgent(this.ctx, agent)) throw changedSession()
+      }
+    }
     authorize(record.sourceSessionId)
     const cancelled = this.store.writeHandoff({
       ...record,
@@ -425,18 +452,9 @@ export class AcpHandoffs extends Service {
       instruction: '',
       allowHistory: false,
     })
-    if (agent && record.phase === 'summarizing') {
-      const queued = pending(agent, record.id, 'summary')
+    if (agent) {
       if (queued) agent.inbox.remove(queued.id)
-      else {
-        using observed = await observeHandoffSession(this.ctx, agent.id)
-        authorize(record.sourceSessionId)
-        if (
-          Number(agent.session.seq) === observed.events.length &&
-          handoffReceipt(observed.events.slice(record.throughSeq + 1), record.id, 'summary').active
-        )
-          agent.cancel({ kind: 'hook', reason: 'acp-handoff-cancelled' }, { keepInbox: true })
-      }
+      else if (running) agent.cancel({ kind: 'hook', reason: 'acp-handoff-cancelled' }, { keepInbox: true })
       await handoffSessions(this.ctx).flush(agent.session)
     }
     return cancelled
@@ -468,12 +486,20 @@ export class AcpHandoffs extends Service {
       if (record.destinationWorktree && !directories) throw changedSession()
       const verifiedWorktree = record.destinationWorktree && (await directories!.ensure(agent, signal))
       using origin = await observeHandoffSession(this.ctx, SessionId(record.sourceSessionId), signal)
+      const sourceEvents = await readObservedEvents(origin)
       using observed = await observeHandoffSession(this.ctx, agent.id, signal)
+      const events = await readObservedEvents(observed)
       const current = agent.model.current()
       requireProfiles()
       signal.throwIfAborted()
       authorize(record.sourceSessionId)
       authorize(id)
+      if (
+        !currentHandoffAgent(this.ctx, agent, observed) ||
+        origin.header.id !== record.sourceSessionId ||
+        Number(origin.data.seq) !== observedLength(origin)
+      )
+        throw changedSession()
       if (
         !hasLocalToolHost(this.ctx, agent.session) ||
         !hasLocalToolHost(this.ctx, record.sourceSessionId, origin.data)
@@ -489,13 +515,13 @@ export class AcpHandoffs extends Service {
         return this.store.writeHandoff({ ...record, phase: 'interrupted', allowHistory: false })
       const launchScope = { workspaceId: record.workspaceId, cwd: record.destinationWorktree ?? record.sourceCwd }
       if (
-        !this.sourceStillLocated(record, observedWorkingDirectory(origin.header, origin.events)) ||
+        !this.sourceStillLocated(record, observedWorkingDirectory(origin.header, sourceEvents)) ||
         !sameTransferLocation(transferLocation(this.ctx, agent.session, 'execution'), launchScope) ||
         !handoffInboxReady(agent, record.destinationWorktree !== undefined) ||
         current?.provider !== target.provider ||
         current.model !== target.model ||
         current.reasoningEffort !== target.reasoningEffort ||
-        observed.events.some((e) => e.type === 'turn/start')
+        events.some((e) => e.type === 'turn/start')
       )
         throw changedSession()
       if (!this.historyEnabled()) record = { ...record, allowHistory: false }
@@ -553,7 +579,8 @@ export class AcpHandoffs extends Service {
     if (!agent) return undefined
     if (record.phase === 'queued') {
       using observed = await observeHandoffSession(this.ctx, agent.id)
-      if (!handoffReceipt(observed.events, record.id, 'delivery').accepted) return undefined
+      const events = await readObservedEvents(observed)
+      if (observed.header.id !== agent.id || !handoffReceipt(events, record.id, 'delivery').accepted) return undefined
     }
     const { id, revision } = record
     return {

@@ -8,11 +8,13 @@ import {
   createAcpSidecar,
   modeIntentBindingKey,
   type AcpBindingData,
+  type AcpManagedModelIntent,
   type AcpSidecar,
 } from '../../../src/persistence/sidecar.ts'
 import { acpOptionsSnapshotOf } from '../../../src/persistence/options-snapshot.ts'
 import { AcpProfileAdapter } from '../../../src/host/composition/profile-adapter.ts'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import { withSessionFacts } from '../../support/session-facts.ts'
 import { sharedTestSubprocess } from '../../fixtures/subprocess-seam-testing.ts'
 import {
   assertManagedModelImageInput,
@@ -75,6 +77,99 @@ function usage(model: string, used: number, size: number, sessionId = binding.ag
   turn.observe({ sessionId, update: { sessionUpdate: 'usage_update', used, size } }, model)
   return turn
 }
+
+it.each(['same confirmation', 'still pending', 'changed choice', 'reselected'] as const)(
+  'checks the pending resend inside the control queue (%s)',
+  async (scenario) => {
+    const id = SessionId('queued-retry')
+    await store.append(id, { kind: 'binding', data: binding })
+    const option = {
+      type: 'select' as const,
+      id: 'model',
+      category: 'model',
+      name: 'Model',
+      currentValue: a,
+      options: [a, b].map((value) => ({ value, name: value })),
+    }
+    await store.changeManagedModelIntent(id, {
+      bindingKey: modeIntentBindingKey(binding),
+      optionId: option.id,
+      target: a,
+      confirmed: true,
+    })
+    const session = withSessionFacts({
+      workingDirectory: binding.canonicalCwd,
+      managedModelRoute: () => true,
+      snapshotEvents: () => [],
+    })
+    const entered = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    let refuseFirst = scenario === 'still pending'
+    const set = vi.fn(async (_id: string, value: string | boolean) => {
+      entered.resolve()
+      await release.promise
+      if (refuseFirst) {
+        refuseFirst = false
+        return
+      }
+      option.currentValue = String(value)
+    })
+    const subprocess = await sharedTestSubprocess()
+    const adapter = new AcpProfileAdapter(
+      'local',
+      () => config,
+      { ok: true, seam: { ...subprocess.seam, localExecution: true } },
+      () => session,
+      {} as never,
+      undefined,
+      () => ({
+        acpSessionId: binding.agentSessionId,
+        agentInfo: { name: 'OpenCode', version: '1' },
+        configOptions: [option],
+        setConfigOption: set,
+        start: async () => undefined,
+        restore: async () => 'reused',
+        prompt: async () => {
+          throw new Error('A control must never send a prompt')
+        },
+        close: async () => undefined,
+      }),
+      store,
+    )
+    const select = (value: string, retry?: AcpManagedModelIntent) =>
+      adapter.setAgentSessionOption(id, { kind: 'config', id: option.id, value }, () => true, undefined, retry)
+    try {
+      const first = select(b)
+      await Promise.race([entered.promise, first])
+      const pending = await store.readManagedModelIntent(id)
+      expect(pending).toMatchObject({ target: b, confirmed: false })
+      const choices = [first]
+      if (scenario === 'changed choice' || scenario === 'reselected') choices.push(select(a))
+      if (scenario === 'reselected') choices.push(select(b))
+      const resend = select(b, pending)
+      const results = Promise.allSettled([...choices, resend])
+      release.resolve()
+      const settled = await results
+      if (scenario === 'still pending') {
+        expect(settled.map(({ status }) => status)).toEqual(['rejected', 'fulfilled'])
+        expect(set.mock.calls.map(([, value]) => value)).toEqual([b, b])
+        expect(await store.readManagedModelIntent(id)).toMatchObject({ confirmed: true, target: b, revision: 4 })
+        return
+      }
+      expect(settled.slice(0, -1).map(({ status }) => status)).toEqual(choices.map(() => 'fulfilled'))
+      expect(settled.at(-1)?.status).toBe(scenario === 'same confirmation' ? 'fulfilled' : 'rejected')
+      expect(set.mock.calls.map(([, value]) => value)).toEqual([b, a, b].slice(0, choices.length))
+      expect(await store.readManagedModelIntent(id)).toMatchObject({
+        confirmed: true,
+        target: scenario === 'changed choice' ? a : b,
+        revision: 1 + 2 * choices.length,
+      })
+    } finally {
+      release.resolve()
+      await adapter.close()
+    }
+  },
+)
 
 it('restores only the last successful model at the exact binding head with settled delivery', async () => {
   await usage(a, 100, 32000).commit(store, 's', binding, a)

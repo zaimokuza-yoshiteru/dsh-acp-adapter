@@ -1,3 +1,4 @@
+import { symbols } from '@deepseek-ai/cordis'
 import { describe, expect, it } from 'vitest'
 import { imContinuationFixture } from '../../support/im-continuation.ts'
 
@@ -24,12 +25,41 @@ describe('IM continuation after an interrupted ACP prompt', () => {
     f.inputs[1] = { ...clock, content: [{ type: 'text', text: 'Another task' }] }
     expect(await f.check()).toBe(false)
   })
+  it('does not authorize an IM retry from a partial or superseded observation', async () => {
+    const f = imContinuationFixture()
+    const read = f.history.readEvents
+    f.history.readEvents = async (from, to) => {
+      expect([from, to]).toEqual([0, 2])
+      f.nativeEvents.push(f.inboxEvent)
+      return read(from, to)
+    }
+    expect(await f.check()).toBe(false)
+    // A truncated response would hide the new duplicate even with a fresh cursor.
+    f.history.readEvents = () => read(0, 2)
+    expect(await f.check()).toBe(false)
+  })
+
   it('rechecks live receipt ownership and scope immediately before sending', async () => {
     const f = imContinuationFixture()
     const verify = await f.proof()
     expect(verify?.(f.fence)).toBe(true)
     expect(verify?.({ ...f.fence, seq: f.fence.seq + 1 })).toBe(false)
     f.changeTrigger()
+    expect(verify?.(f.fence)).toBe(false)
+  })
+  it('keeps a proof across proxy lookups but refuses an unavailable IM service', async () => {
+    const f = imContinuationFixture()
+    const owner = f.services.im as object
+    const proxy = () =>
+      Proxy.revocable(owner, {
+        get: (target, key) => (key === symbols.original ? target : Reflect.get(target, key)),
+      })
+    f.services.im = proxy().proxy
+    const verify = await f.proof()
+    const next = proxy()
+    f.services.im = next.proxy
+    expect(verify?.(f.fence)).toBe(true)
+    next.revoke()
     expect(verify?.(f.fence)).toBe(false)
   })
   it('refuses a replacement IM service even when it exposes the same retained records', async () => {

@@ -1,8 +1,10 @@
+import { observedLength, readObservedEvents } from './observation-events.ts'
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { symbols, type Context } from '@deepseek-ai/cordis'
+import type { Context } from '@deepseek-ai/cordis'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import type { AcpImDisconnect } from '../../persistence/sidecar.ts'
+import { serviceIdentity } from './service-identity.ts'
 
 // Only the installed default IM dispatcher owns this key and the delivery-ID convention below.
 // The experimental bundle stays optional. Read its live service on each check, including after restore.
@@ -179,7 +181,7 @@ function admittedDelivery(ctx: Context, sessionId: string, key: string) {
       binding.writable,
     ]),
   )
-  return { im, msg, scope, owner: Reflect.get(im, symbols.original) ?? im }
+  return { im, msg, scope, owner: serviceIdentity(im) }
 }
 
 export function captureImDisconnect(
@@ -244,7 +246,10 @@ export async function proveImContinuation(
     const clockIds = new Set(messages.filter(isClockSnapshot).map((message) => message.id))
     let insertions = 0
     let consumptions = 0
-    for (const event of observation.events) {
+    if (signal?.aborted) return
+    const history = await readObservedEvents(observation)
+    if (signal?.aborted || observation.data.seq !== observedLength(observation)) return
+    for (const event of history) {
       if (event.type === 'agent/inbox/spliced') {
         for (const item of event.data.inserted) {
           // The native clock contributes at pre-step, never through a queued task.
@@ -263,6 +268,7 @@ export async function proveImContinuation(
         const liveKey = imInputKey(ctx, sessionId, messages)
         const live = liveKey === key && admittedDelivery(ctx, sessionId, key)
         return (
+          !signal?.aborted &&
           !!live &&
           live.owner === delivery.owner &&
           live.scope === current.scope &&

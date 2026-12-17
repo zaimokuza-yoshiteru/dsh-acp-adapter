@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots'
 import {
+  composeNativeSlot,
   installNativeToolRenderer,
   mountNativeEntry,
   nativeOwner,
@@ -251,4 +252,115 @@ it('preserves native registration dependencies, follows child plugins and releas
   expect(slots.entriesOfSlot('tool.call.toolview')).toHaveLength(1)
   releaseExtension()
   releaseRoot()
+})
+
+it.each(['before mount', 'under wrapper', 'native only', 'adjacent priorities'])(
+  'follows DSH tool fallback after abdication (%s)',
+  async (scenario) => {
+    const beforeMount = scenario === 'before mount'
+    const wrap = scenario !== 'native only'
+    const priority = scenario === 'adjacent priorities' ? -Number.MIN_VALUE : 0
+    const key = 'conversation.chat.node'
+    const core = new SlotCore()
+    const dispose: VoidFunction[] = []
+    const ctx = {
+      slots: Object.assign(core, { inject: (_key: string, setup: () => VoidFunction) => dispose.push(setup()) }),
+    }
+    const root = core.register(
+      { name: 'root', children: { [key]: { kind: 'keyed', scope: 'session' } } } as never,
+      () => null,
+    )
+    const add = (priority: number, inject: () => object) =>
+      core.register({ name: key, key: 'tool-call', priority, inject } as never, () => null)
+    const first = () => ({})
+    const fallback = () => ({})
+    const releaseFirst = add(priority, first)
+    const releaseFallback = add(priority === 0 ? 1 : 0, fallback)
+    const fail = (inject: () => object, abdicate = true) =>
+      core.reportEntryError(
+        key,
+        core.entries(key).find((item) => item.inject === inject && item.registrant !== 'acp-chat-normalization')!,
+        new Error('render failed'),
+        { abdicate },
+      )
+    const active = () => [core.entriesOfSlot(key)[0]?.inject, core.factory('acp.native-tool')?.inject]
+    try {
+      if (beforeMount) fail(first)
+      installNativeToolRenderer(ctx as never)
+      if (wrap)
+        composeNativeSlot(
+          ctx as never,
+          key,
+          (entry) => entry.options.key === 'tool-call',
+          () => null,
+        )
+      await Promise.resolve()
+      if (!beforeMount) {
+        fail(first, false)
+        await Promise.resolve()
+        expect(active()).toEqual([first, first])
+        fail(first)
+      }
+      await Promise.resolve()
+      expect(active()).toEqual([fallback, fallback])
+      if (wrap) expect(core.entriesOfSlot(key)[0]?.registrant).toBe('acp-chat-normalization')
+      fail(fallback)
+      await Promise.resolve()
+      expect(active()).toEqual([undefined, undefined])
+      releaseFirst()
+      const again = add(priority, first)
+      await Promise.resolve()
+      expect(active()).toEqual([first, first])
+      again()
+    } finally {
+      for (const end of dispose.reverse()) end()
+      releaseFallback()
+      releaseFirst()
+      root()
+    }
+  },
+)
+
+it('rolls back earlier siblings, subscriptions and the factory if a child fails to mount', async () => {
+  const slots = new SlotCore()
+  const spec = { kind: 'single', scope: 'session' }
+  const root = slots.register({ name: 'root', children: { owner: spec } } as never, () => null)
+  slots.register({ name: 'owner', children: { left: spec, right: spec } } as never, () => null)
+  for (const name of ['left', 'right']) slots.register({ name } as never, () => null)
+  await Promise.resolve()
+  let reject = true
+  let subscriptions = 0
+  const ctx = {
+    slots: {
+      register(options: { name: string }, component: () => null) {
+        if (reject && options.name.endsWith('.right')) throw new Error('right child unavailable')
+        return slots.register(options as never, component)
+      },
+      registerFactory: slots.registerFactory,
+      entriesOfSlot: slots.entriesOfSlot.bind(slots),
+      subscribe(name: string, fn: VoidFunction) {
+        const end = slots.subscribe(name, fn)
+        subscriptions++
+        return () => {
+          subscriptions--
+          end()
+        }
+      },
+    },
+  }
+  const mount = () => mountNativeEntry(ctx as never, slots.entries('owner')[0]!, 'acp.test-rollback', { factory: true })
+  try {
+    expect(mount).toThrow('right child unavailable')
+    expect(subscriptions).toBe(0)
+    expect(slots.factory('acp.test-rollback')).toBeUndefined()
+    reject = false
+    const close = mount()
+    const aliases = Object.keys(slots.factory('acp.test-rollback')!.children!)
+    expect(aliases.map((key) => slots.entriesOfSlot(key).length)).toEqual([1, 1])
+    close()
+    expect(subscriptions).toBe(0)
+    expect(aliases.every((key) => slots.specDynamic(key) === undefined)).toBe(true)
+  } finally {
+    root()
+  }
 })

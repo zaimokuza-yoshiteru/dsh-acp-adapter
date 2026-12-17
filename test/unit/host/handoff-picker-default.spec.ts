@@ -31,7 +31,15 @@ function fixture() {
     }),
   }
   function open(id: string, selected: AcpHandoffTarget, blank = false) {
-    const session = { id, header: {}, requestHeader: () => (blank ? undefined : { config: source }) }
+    const events: { type: string }[] = []
+    const session = {
+      id,
+      header: { id },
+      get seq() {
+        return events.length
+      },
+      requestHeader: () => (blank ? undefined : { config: source }),
+    }
     let selection = selected
     const model = {
       current: () => selection,
@@ -45,7 +53,7 @@ function fixture() {
       session,
       model,
       status: 'idle',
-      events: [] as { type: string }[],
+      events,
       inbox: { nextTurn: [] as string[], nextStep: [] as string[] },
       runMaintenance: (task: (signal: AbortSignal) => Promise<void>) => task(new AbortController().signal),
     }
@@ -53,6 +61,7 @@ function fixture() {
   const first = open('source-session', target)
   const blank = open('blank-session', initial, true)
   const agents = new Map([first, blank].map((a) => [a.id, a]))
+  const duringRead = vi.fn()
   const services = {
     settings,
     llm: {
@@ -62,7 +71,20 @@ function fixture() {
     sessions: { get: (id: string) => agents.get(id)?.session, flush: vi.fn(async () => {}) },
     sessionController: { resolveAgent: (id: string) => ({ agent: agents.get(id) }) },
     sessionQuery: {
-      observeSession: (id: string) => ({ events: agents.get(id)!.events, [Symbol.dispose]() {} }),
+      observeSession: (id: string) => {
+        const { session, events } = agents.get(id)!
+        return {
+          header: session.header,
+          cursor: events.length - 1,
+          data: {
+            readEvents: async (from: number, to: number) => {
+              duringRead(from, to)
+              return events.slice(from, to)
+            },
+          },
+          [Symbol.dispose]() {},
+        }
+      },
     },
     agents: { get: (id: string) => agents.get(id) },
     configEditor: { entries: () => [{ options: { name: '@deepseek-ai/dsh-agent-default-model', id: 'default' } }] },
@@ -82,6 +104,7 @@ function fixture() {
     setDefault,
     close,
     blank,
+    duringRead,
     services,
     selectBlank: (authorize = () => {}) => owner.selectBlank(blank.id, target, authorize),
     read: () => value,
@@ -343,3 +366,13 @@ it.each(['started', 'queued', 'revoked'] as const)(
     expect(f.settings.replace).not.toHaveBeenCalled()
   },
 )
+
+it('does not overwrite a picker choice when the blank session advances during the read', async () => {
+  const f = fixture()
+  f.blank.events.push({ type: 'model/selection' })
+  f.duringRead.mockImplementationOnce(() => f.blank.events.push({ type: 'model/selection' }))
+  await expect(f.selectBlank()).rejects.toMatchObject({ code: 'session/agent-busy' })
+  expect(f.duringRead).toHaveBeenCalledExactlyOnceWith(0, 1)
+  expect(f.blank.model.current()).toEqual(initial)
+  expect(f.services.sessions.flush).not.toHaveBeenCalled()
+})

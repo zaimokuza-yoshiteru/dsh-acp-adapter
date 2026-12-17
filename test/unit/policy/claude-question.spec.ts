@@ -16,8 +16,9 @@ async function submit(
   agentName = peer,
 ) {
   let shown: Parameters<AcpNativeUserQuestionService['ask']>[0]['questions'] = []
+  const agent = { id: 'claude' }
   const handle = createAcpNativeElicitationHandler({
-    getAgent: () => ({}),
+    getAgent: () => agent,
     ...(isClaudeQuestion(agentName, request, tool) && { pairedQuestion: 'claude' }),
     userQuestions: {
       ask: async ({ questions }) => {

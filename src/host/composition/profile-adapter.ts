@@ -158,7 +158,13 @@ import {
   modeIntentBindingKey,
   permitsLaunchVerification,
 } from '../../persistence/sidecar.ts'
-import type { AcpBindingData, AcpFileSystemAuditData, AcpRecoveryState, AcpSidecar } from '../../persistence/sidecar.ts'
+import type {
+  AcpBindingData,
+  AcpFileSystemAuditData,
+  AcpManagedModelIntent,
+  AcpRecoveryState,
+  AcpSidecar,
+} from '../../persistence/sidecar.ts'
 import type { AcpSessionForkReason, AcpTerminalAuditData } from '../../domain/policy/events.ts'
 import { hostSystemPrompt } from '../../domain/session/host-system-prompt.ts'
 import { AcpPromptContentError, prepareAcpPrompt, skillRouteForTools } from '../../domain/session/prompt-content.ts'
@@ -1102,6 +1108,7 @@ export class AcpProfileAdapter extends LlmAdapter {
     request: AgentSessionOptionWrite,
     canSelectModel?: () => boolean,
     requestSignal?: AbortSignal,
+    retry?: AcpManagedModelIntent,
   ): Promise<AgentSessionSnapshotView> {
     const provider = `acp-${this.profileId}`
     const session = this.sessionOf(sessionId)
@@ -1114,6 +1121,20 @@ export class AcpProfileAdapter extends LlmAdapter {
         const active = this.runtimeForSession(sessionId)
         const reasoning = acpSelectOption(active?.configOptions, 'reasoning')
         const isReasoning = reasoning?.id === request.id
+        // Another picker write can finish while this retry waits in the control queue.
+        // Only the original pending write or its immediate confirmation still belongs to this retry.
+        if (
+          retry &&
+          (retry.confirmed ||
+            isReasoning ||
+            request.id !== retry.optionId ||
+            request.value !== retry.target ||
+            intent?.bindingKey !== retry.bindingKey ||
+            intent.optionId !== retry.optionId ||
+            intent.target !== retry.target ||
+            intent.revision !== retry.revision + (intent.confirmed ? 1 : 0))
+        )
+          throw managedModelUnavailable()
         if (!intent || (intent.optionId !== request.id && !isReasoning)) return false
         const authorized = () =>
           canSelectModel?.() === true && this.sessionOf(sessionId)?.managedModelRoute?.(provider) === true
@@ -1152,6 +1173,7 @@ export class AcpProfileAdapter extends LlmAdapter {
           await this.persistRuntimeSnapshot(sessionId, active)
           return true
         }
+        if (retry && intent.confirmed) return true
         const pending = await sidecar.changeManagedModelIntent(
           sessionId as never,
           { ...intent, target: request.value, confirmed: false },
@@ -1178,6 +1200,7 @@ export class AcpProfileAdapter extends LlmAdapter {
       })
       if (handled) return await this.agentSessionSnapshot(sessionId)
     }
+    if (retry) throw managedModelUnavailable()
     return {
       ...(await this.sessionControls.setAgentSessionOption(sessionId, request, requestSignal)),
       ...this.nativeCommandView(sessionId),
@@ -1701,7 +1724,7 @@ export class AcpProfileAdapter extends LlmAdapter {
           messages.some((message) => message.source.kind === 'user')
         )
           throw managedModelUnavailable()
-        const recovered = await session?.readCommittedModelRetry?.(retry.source.failureSeq, options.signal)
+        const recovered = await session?.readCommittedModelRetry?.(retry.source.failureSeq, options.signal, retry.id)
         const binding = await durableSidecar.readLatestBinding(sessionKey as never)
         if (
           !recovered?.ticket.committed ||
