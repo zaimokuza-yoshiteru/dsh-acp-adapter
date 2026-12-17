@@ -5,6 +5,11 @@ on:
     branches: [main, 0.3.0-alpha]
   pull_request:
   workflow_dispatch:
+    inputs:
+      macos_intel:
+        description: Exercise the macOS 15 Intel lane used for promotion
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -24,7 +29,15 @@ jobs:
       matrix:
         # pnpm 10's node-gyp supports VS 2022; windows-2025 now ships VS 18.
         os: [ubuntu-24.04, macos-15, windows-2022]
-    runs-on: ${{ matrix.os }}
+    # Preserve the required check name. The release commit is tested on Apple
+    # silicon on the development branch. Use the Intel pool for promotion.
+    runs-on: >-
+      ${{ matrix.os == 'macos-15' &&
+          ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+           (github.event_name == 'pull_request' && github.base_ref == 'main' &&
+            github.head_ref == '0.3.0-alpha' && github.event.pull_request.head.repo.full_name == github.repository) ||
+           (github.event_name == 'workflow_dispatch' && inputs.macos_intel)) &&
+          'macos-15-intel' || matrix.os }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -36,6 +49,9 @@ jobs:
           package-manager-cache: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: runner.os != 'Windows'
+      - name: Report macOS architecture
+        if: runner.os == 'macOS'
+        run: echo "macOS 15 · $RUNNER_ARCH" >> "$GITHUB_STEP_SUMMARY"
       - name: Verify ordinary Unix user
         if: runner.os != 'Windows'
         run: node scripts/check-ci-user.mjs
@@ -73,6 +89,11 @@ jobs:
             /package.json
             /pnpm-lock.yaml
             /pnpm-workspace.yaml
+      - name: Check Windows Graphics Capture with a disposable window on the runner desktop
+        if: >-
+          runner.os == 'Windows' && github.repository == 'zaimokuza-yoshiteru/dsh-acp-adapter' &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        run: node scripts/check-windows-capture.mjs
       - name: Verify the package, official agy and quota UI as an ordinary Windows user
         if: runner.os == 'Windows'
         shell: pwsh

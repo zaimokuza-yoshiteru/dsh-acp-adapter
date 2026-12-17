@@ -1,9 +1,15 @@
 /* A standalone window with a known title and two solid colors for DSH Windows capture. */
 #define UNICODE
+#define SECURITY_WIN32
 #include <windows.h>
+#include <security.h>
 #include <wtsapi32.h>
 #include <stdio.h>
 #include <string.h>
+#include <wchar.h>
+#ifdef DSH_CAPTURE_CONTROL
+#include "cua-capture.hpp"
+#endif
 
 /* Observe the same input desktop as DesktopSession.Locked without switching it. */
 static int desktop_status(void) {
@@ -25,13 +31,27 @@ static int desktop_status(void) {
     } else if (GetLastError() == ERROR_ACCESS_DENIED) {
         input_desktop = "access-denied";
     }
-    LPWSTR owner = NULL;
-    WCHAR user[257];
+    LPWSTR owner = NULL, domain = NULL;
+    WCHAR user[512];
     DWORD length = ARRAYSIZE(user);
     const char *same_user = "null";
     if (WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, session, WTSUserName, &owner, &size)) {
-        if (owner && *owner && GetUserNameW(user, &length))
-            same_user = lstrcmpiW(owner, user) == 0 ? "true" : "false";
+        if (owner && *owner && GetUserNameW(user, &length)) {
+            if (lstrcmpiW(owner, user) != 0) {
+                same_user = "false";
+            } else if (WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, session, WTSDomainName, &domain, &size)) {
+                /* A user name alone can also match another domain. */
+                length = ARRAYSIZE(user);
+                if (domain && *domain && GetUserNameExW(NameSamCompatible, user, &length)) {
+                    WCHAR *name = wcschr(user, L'\\');
+                    if (name) {
+                        *name++ = 0;
+                        same_user = !lstrcmpiW(domain, user) && !lstrcmpiW(owner, name) ? "true" : "false";
+                    }
+                }
+                WTSFreeMemory(domain);
+            }
+        }
         WTSFreeMemory(owner);
     }
     printf("{\"session\":%lu,\"wtsState\":%d,\"inputDesktop\":\"%s\",\"sameUser\":%s}\n",
@@ -75,6 +95,9 @@ int main(int argc, char **argv) {
     if (!window) return 2;
     ShowWindow(window, SW_SHOWNORMAL);
     UpdateWindow(window);
+#ifdef DSH_CAPTURE_CONTROL
+    return capture_fixture(window);
+#else
     puts("ready");
     fflush(stdout);
     MSG message;
@@ -83,4 +106,5 @@ int main(int argc, char **argv) {
         DispatchMessageW(&message);
     }
     return 0;
+#endif
 }

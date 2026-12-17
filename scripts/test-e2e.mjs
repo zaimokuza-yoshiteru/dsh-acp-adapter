@@ -15,7 +15,7 @@ if (args[0] === '--ci-shard') {
   shard = selectE2eShard(args[1], e2eInventory(root))
   args = shard.files
   console.log(
-    `[e2e] shard ${process.argv[3]}: ${args.length} files; native parity: ${shard.nativeParityProfiles.join(',')}`,
+    `[e2e] shard ${process.argv[3]}: ${args.length} files; native parity: ${shard.nativeParityProfiles.join(',') || 'none'}`,
   )
 }
 execFileSync(process.execPath, [resolve(root, 'scripts/verify-dsh-reference.ts')], { cwd: root, stdio: 'inherit' })
@@ -35,7 +35,7 @@ execFileSync(
     env: {
       ...process.env,
       DSH_SNAPSHOT: 'replay',
-      ...(shard === undefined ? {} : { DSH_E2E_NATIVE_PARITY_PROFILES: shard.nativeParityProfiles.join(',') }),
+      ...(shard && { DSH_E2E_NATIVE_PARITY_PROFILES: shard.nativeParityProfiles.join(',') || undefined }),
     },
   },
 )
