@@ -119,7 +119,7 @@ describe('live Team approval native sandbox precondition', () => {
     expect(f.member.session.snapshotEvents().filter((event) => event.type === 'approval/asked')).toEqual([])
   })
 
-  it('uses native ask/decide before the only shell effect, without widening standing or other-session policy', async () => {
+  it('keeps native approval and session isolation when a member omits the Bash description', async () => {
     const f = await fixture()
     const policy = f.install()
     await f.announce(f.unrelated)
@@ -141,7 +141,15 @@ describe('live Team approval native sandbox precondition', () => {
       requested.resolve(request)
       return decision.promise
     })
-    const pending = f.call(f.member)
+    // DSH still asks models for a description but can execute a call without it.
+    expect(f.ctx.tools.get('bash', f.member)?.parameters.required).toEqual(
+      expect.arrayContaining(['description', 'command']),
+    )
+    const pending = f.call(f.member, {
+      command,
+      sandbox_permissions: args.sandbox_permissions,
+      justification: args.justification,
+    })
     const request = await requested.promise
     expect(request.agent).toBe(f.member)
     expect(request).toMatchObject({
@@ -201,7 +209,7 @@ describe('live Team approval native sandbox precondition', () => {
       f.install()
       await f.announce()
       f.ctx.on('approval/request', async () => outcome)
-      expect((await f.call(f.member)).isError).toBe(true)
+      expect((await f.call(f.member, { ...args, description: undefined })).isError).toBe(true)
       expect(f.executed).toEqual([])
       expect(f.member.session.snapshotEvents().filter((event) => event.type === 'approval/decided')).toMatchObject([
         { data: { outcome } },
