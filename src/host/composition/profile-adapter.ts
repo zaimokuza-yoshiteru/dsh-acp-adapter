@@ -1207,6 +1207,22 @@ export class AcpProfileAdapter extends LlmAdapter {
     }
   }
 
+  /** A separate, explicit model write. No prompt, new binding or fallback session is permitted. */
+  async confirmUnsentModel(
+    sessionId: string,
+    owner: object,
+    binding: AcpBindingData,
+    target: LlmCallConfig,
+    signal: AbortSignal,
+    current: () => boolean,
+  ): Promise<void> {
+    await this.sessionControls.serializeSessionControlWrite(sessionId, async (controlOwner) => {
+      if (controlOwner !== owner || !current() || !this.supportsNamedModelSwitch(target.provider))
+        throw managedModelUnavailable()
+      await this.verifyBoundModel(sessionId, owner, binding, target, signal, undefined, current, true)
+    })
+  }
+
   /** Confirm on the bound ACP session while DSH can still reject the proposed request header. */
   async confirmModelSwitch(
     sessionId: string,
@@ -1457,7 +1473,9 @@ export class AcpProfileAdapter extends LlmAdapter {
               error.cause === undefined &&
               acpModelConfigOption(runtime.configOptions ?? []) !== undefined) ||
             (error.cause instanceof AcpClientError && error.cause.cause instanceof RequestError))
-        if (!knownRejection || signal.aborted) await this.releaseRuntime(runtimeKey, runtime)
+        // A failed explicit confirmation must not pin a missing or stale picker snapshot.
+        if (!knownRejection || signal.aborted || (requireKnownAgent && authorized))
+          await this.releaseRuntime(runtimeKey, runtime)
         signal.throwIfAborted()
         if (!restored) throw unavailable()
         throw LlmError.fromFailure(
@@ -1715,6 +1733,7 @@ export class AcpProfileAdapter extends LlmAdapter {
       const selectionRevision = sessionFacts?.preselectionRevision
       const retries = messages.filter((message) => message.source.kind === managedModelResendSource)
       let originalInputSeq = session?.facts.openSteps.at(-1)?.directInput?.seq
+      let confirmedRetry: ((key: string, ordinal: number) => boolean) | undefined
       if (retries.length) {
         const retry = retries[0]!
         if (
@@ -1733,6 +1752,11 @@ export class AcpProfileAdapter extends LlmAdapter {
           (await durableSidecar.readDispatch(sessionKey as never, recovered.ticket.committed.dispatchKey))
         )
           throw managedModelUnavailable()
+        const target = recovered.ticket.modelConfirmation
+        if (target?.provider === options.provider && target.model === options.model) {
+          // A persisted inbox notice cannot restore the user's one-use authority after a restart.
+          confirmedRetry = recovered.confirmedModel ?? (() => false)
+        } else if (recovered.confirmedModel) throw managedModelUnavailable()
         originalInputSeq = recovered.ticket.committed.inputSeq
         messages = messages.map((input) => (input.id === retry.id ? recovered.input : input))
         // The retry notice itself does not carry the sender of the original input.
@@ -2010,6 +2034,7 @@ export class AcpProfileAdapter extends LlmAdapter {
           generation: generation.id,
           acceptedMessageIds: messages.map((message) => String(message.id)),
         })
+        let needsModelConfirmation = false
         const recordUnsentModelInput = async () => {
           if (
             (managedRoute || verifiedNamed || pendingFirstOptions || retries.length) &&
@@ -2032,6 +2057,9 @@ export class AcpProfileAdapter extends LlmAdapter {
                 requestId: original.source.rpcId,
                 bindingKey: acpCanonicalHash16(modeIntentBindingKey(bound)),
                 committed: { inputSeq: originalInputSeq, dispatchKey },
+                ...(needsModelConfirmation && {
+                  modelConfirmation: { provider: options.provider, model: options.model },
+                }),
               })
             }
           }
@@ -2719,30 +2747,52 @@ export class AcpProfileAdapter extends LlmAdapter {
         try {
           if (!managedRoute) {
             const bound = self.runtimeBindings.get(runtime)
-            if (
-              verifiedNamed &&
-              (!bound ||
+            if (verifiedNamed) {
+              if (
+                !bound ||
                 bound.agentSessionId !== runtime.acpSessionId ||
-                !sameSwitchableAgent(bound.agent.name, runtime.agentInfo?.name, profile) ||
-                (bound.committedPromptOrdinal > 0 &&
-                  acpModelConfigOption(runtime.configOptions)?.currentValue !== selection.value &&
-                  (!confirmedSwitch?.matches(
-                    session?.identity ?? session,
-                    admissionProof,
-                    modeIntentBindingKey(bound),
-                    options,
-                  ) ||
-                    (confirmedSwitch.kind === 'continuation' &&
-                      !(await lastConfirmedBindingModel(durableSidecar, sessionKey, bound, selection.value))))))
-            )
-              throw managedModelUnavailable()
-            await convergeConfig(runtime, options)
+                !sameSwitchableAgent(bound.agent.name, runtime.agentInfo?.name, profile)
+              )
+                throw managedModelUnavailable()
+              const key = modeIntentBindingKey(bound)
+              const ordinal = bound.committedPromptOrdinal
+              const mismatch =
+                ordinal > 0 && acpModelConfigOption(runtime.configOptions)?.currentValue !== selection.value
+              if (mismatch) {
+                needsModelConfirmation = confirmedSwitch?.kind === 'continuation'
+                if (!confirmedSwitch?.matches(session?.identity ?? session, admissionProof, key, options))
+                  throw managedModelUnavailable()
+                if (
+                  needsModelConfirmation &&
+                  !(confirmedRetry
+                    ? confirmedRetry(key, ordinal) && !(await durableSidecar.hasUncertainDispatch(sessionKey as never))
+                    : await lastConfirmedBindingModel(durableSidecar, sessionKey, bound, selection.value))
+                )
+                  throw managedModelUnavailable()
+              }
+              if (confirmedRetry && !confirmedRetry(key, ordinal)) {
+                needsModelConfirmation = true
+                throw managedModelUnavailable()
+              }
+            }
+            try {
+              await convergeConfig(runtime, options)
+            } finally {
+              // A later effort or attachment rejection does not invalidate an acknowledged model.
+              if (
+                selection.kind === 'declared-model' &&
+                acpModelConfigOption(runtime.configOptions)?.currentValue === selection.value
+              )
+                needsModelConfirmation = false
+            }
             if (selection.kind === 'declared-model' && 'configOptions' in runtime) {
               const sessionId = runtime.acpSessionId
               verifyDispatchModel = () => {
                 if (
                   runtime.acpSessionId !== sessionId ||
                   self.runtimeBindings.get(runtime) !== bound ||
+                  (confirmedRetry &&
+                    (!bound || !confirmedRetry(modeIntentBindingKey(bound), bound.committedPromptOrdinal))) ||
                   acpModelConfigOption(runtime.configOptions)?.currentValue !== selection.value
                 )
                   throw new AcpPromptNotDispatchedError()
@@ -2826,6 +2876,16 @@ export class AcpProfileAdapter extends LlmAdapter {
           await recordUnsentModelInput()
           if (!restoreSavedMode && !retainHealthyRuntimeAfterNotDispatched)
             await self.releaseRuntime(runtimeKey, runtime)
+          if (needsModelConfirmation && error instanceof LlmError && error.code === 'ACP_MODEL_SWITCH_UNAVAILABLE')
+            throw LlmError.fromFailure(
+              {
+                code: error.code,
+                message: hostLocale(self.hostRoot)?.startsWith('zh')
+                  ? '无法确认原会话的模型，消息未发送。'
+                  : 'Could not verify the original model. Message not sent.',
+              },
+              { cause: error },
+            )
           if (error instanceof LlmError) throw error
           throw LlmError.fromFailure(
             {

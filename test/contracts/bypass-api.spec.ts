@@ -86,6 +86,7 @@ const PINNED_REMOTE_METHODS: readonly string[] = [
   'nativeForkUnsupported',
   'restoreHandoffSource',
   'retryOriginal',
+  'confirmUnsentModel',
   'retryModelSwitchInput',
   'scheduleStorageCompaction',
   'selectBlankSessionModel',

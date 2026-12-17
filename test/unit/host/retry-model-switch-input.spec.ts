@@ -17,6 +17,7 @@ function fixture(
   switchable = true,
   draft?: { readonly provider: string; readonly ordinal?: number; readonly useDefault?: boolean },
   gap = 0,
+  named = false,
 ) {
   const source = { kind: 'user', rpcId: 'desktop-request', principal: { kind: 'acp-resource-test' as const } }
   const input = {
@@ -44,6 +45,7 @@ function fixture(
     messageId: input.id,
     requestId: source.rpcId,
     bindingKey: acpCanonicalHash16(modeIntentBindingKey(binding)),
+    ...(named && { modelConfirmation: { provider: 'acp-test', model: 'B' } }),
     ...(draft && { committed: { inputSeq: 0, dispatchKey: 'unsent-input' } }),
   }
   const events = [
@@ -71,7 +73,13 @@ function fixture(
     },
     [Symbol.dispose]: vi.fn(),
   }
-  const session = { id: observation.header.id, header: observation.header, inheritedEventCount: 0, seq: events.length }
+  const session = {
+    requestHeader: () => ({ config: { provider: 'acp-test', model: 'B' } }),
+    id: observation.header.id,
+    header: observation.header,
+    inheritedEventCount: 0,
+    seq: events.length,
+  }
   const agent = {
     ctx: {},
     session,
@@ -105,6 +113,7 @@ function fixture(
   }
   const confirmPending = vi.fn(async () => {})
   const sidecar = {
+    hasUncertainDispatch: vi.fn(async () => false),
     readManagedModelIntent: vi.fn(async () => intent),
     readDispatch: vi.fn(async () => undefined),
     readLatestBinding: vi.fn(async () => ({ status: 'ok', binding })),
@@ -112,7 +121,9 @@ function fixture(
   }
   const authorized = vi.fn(() => true)
   const abort = new AbortController()
-  const retry = (seq = 3 + gap, principal: typeof source.principal | undefined = source.principal) =>
+  const canConfirm = vi.fn(() => true)
+  const verify = vi.fn(async () => {})
+  const retry = (seq = 3 + gap, principal: typeof source.principal | undefined = source.principal, checkOnly = false) =>
     retryModelSwitchInput(
       ctx,
       sidecar as unknown as AcpSidecar,
@@ -123,10 +134,13 @@ function fixture(
       abort.signal,
       confirmPending,
       () => switchable,
+      named ? { allowed: canConfirm, ...(checkOnly && { verify }) } : undefined,
     )
   const committed = () => readCommittedModelRetry(ctx, session as never, 3 + gap, abort.signal)
   return {
     retry,
+    canConfirm,
+    verify,
     committed,
     input,
     agent,
@@ -147,6 +161,47 @@ function fixture(
 }
 
 describe('explicit retry of an unsent ACP input', () => {
+  const namedTicket = () => fixture('standard', true, { provider: 'acp-test', ordinal: 2 }, 0, true)
+  it('confirms a named route without dispatch and authorizes only the admitted live retry', async () => {
+    const h = namedTicket()
+    await expect(h.retry()).rejects.toMatchObject({ details: { reason: 'MODEL_CONFIRMATION_REQUIRED' } })
+    await h.retry(3, undefined, true)
+    expect(h.verify).toHaveBeenCalledOnce()
+    expect(h.agent.followup).not.toHaveBeenCalled()
+    await h.retry()
+    const id = h.agent.followup.mock.calls[0]![0].id
+    const proof = await readCommittedModelRetry(h.ctx, h.agent.session as never, 3, h.abort.signal, {
+      id,
+      stage: 'request',
+    })
+    const key = modeIntentBindingKey(h.binding)
+    const check = proof?.confirmedModel
+    expect(check?.(key, 2)).toBe(true)
+    expect(check?.('different', 2)).toBe(false)
+    expect(check?.(key, 3)).toBe(false)
+    h.canConfirm.mockReturnValue(false)
+    expect(check?.(key, 2)).toBe(false)
+    expect(await h.committed()).not.toHaveProperty('confirmedModel')
+    await expect(h.retry()).rejects.toThrow()
+    expect(h.agent.followup).toHaveBeenCalledOnce()
+  })
+  it.each(['revoked', 'uncertain', 'changed binding', 'advanced log'] as const)(
+    'does not issue a confirmation after %s',
+    async (change) => {
+      const h = namedTicket()
+      h.verify.mockImplementationOnce(async () => {
+        if (change === 'revoked') h.canConfirm.mockReturnValue(false)
+        if (change === 'uncertain') h.sidecar.hasUncertainDispatch.mockResolvedValue(true)
+        if (change === 'advanced log') h.agent.session.seq++
+        if (change === 'changed binding')
+          h.sidecar.readLatestBinding.mockResolvedValue({ status: 'ok', binding: { ...h.binding, bindingEpoch: 3 } })
+      })
+      await expect(h.retry(3, undefined, true)).rejects.toThrow()
+      expect(h.verify).toHaveBeenCalledOnce()
+      expect(h.agent.followup).not.toHaveBeenCalled()
+    },
+  )
+
   it('reads only the ticket and committed input, including after the retry notice clears the projection', async () => {
     const h = fixture('standard', false, { provider: 'acp-test' }, 66)
     await h.retry()

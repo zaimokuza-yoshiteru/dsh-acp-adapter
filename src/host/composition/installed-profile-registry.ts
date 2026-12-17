@@ -606,7 +606,7 @@ export async function installInstalledProfileRegistry(
       restoreHandoffSource: (id, source, target, authorize) => pickerDefault.restore(id, source, target, authorize),
       handoff: (sessionId, command, authorize, principal) =>
         handoffService.action(sessionId, command, authorize, principal),
-      retryModelSwitchInput: (id, seq, principal, authorized, signal, canSelectModel) =>
+      retryModelSwitchInput: (id, seq, principal, authorized, signal, canSelectModel, confirmation) =>
         retryModelSwitchInput(
           ctx,
           sidecar,
@@ -627,6 +627,24 @@ export async function installInstalledProfileRegistry(
             )
           },
           canSwitchNamedModel,
+          {
+            allowed: confirmation.allowed,
+            ...(confirmation.expected && { expected: confirmation.expected }),
+            ...(confirmation.only && {
+              verify: async (binding, owner, target, signal, current) => {
+                const adapter = profileAdapters.get(binding.profileId)
+                if (!adapter) throw new Error('ACP model selection is unavailable.')
+                await adapter.confirmUnsentModel(
+                  id,
+                  owner,
+                  binding,
+                  target,
+                  signal,
+                  () => current() && profileAdapters.get(binding.profileId) === adapter,
+                )
+              },
+            }),
+          },
         ),
       nativeForkScope: () => {
         if (nativeForkScope === undefined) throw new Error('ACP fork scope has not been initialized')

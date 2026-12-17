@@ -7,7 +7,7 @@ import type { SessionRequestId } from '@deepseek-ai/dsh-api-session-controller'
 import { expect, it, vi } from 'vitest'
 import type { AcpRemoteService } from '../../src/remote/service.ts'
 import { ACP_AGENT_MANAGED_MODEL_ID } from '../../src/contract/model-selection.ts'
-import { requiredProjection } from './required.ts'
+import { required, requiredProjection } from './required.ts'
 import { launchAdapterWorld, root } from './scaffold.ts'
 
 type WireEvent = {
@@ -118,6 +118,15 @@ async function startNamedSwitch(host: Host, preset = 'standard') {
   return run
 }
 
+async function restartAdapter(host: Host) {
+  const manager = host.ctx.pluginManager
+  const plugin = required((await manager.listPlugins()).find((p) => p.moduleName === '@zaimokuza/dsh-acp-adapter'))
+  expect(await manager.setPluginEnabled(plugin.entryId, false)).toMatchObject({ application: 'applied' })
+  expect(await manager.setPluginEnabled(plugin.entryId, true)).toMatchObject({ application: 'applied' })
+  await vi.waitFor(() => expect(host.ctx.llm.listProviders().some((p) => p.id === provider)).toBe(true))
+  return host.ctx.get('dshAcp') as AcpRemoteService
+}
+
 it('keeps the first unsent image available to retry on a model that supports it', async () => {
   const host = await launchAdapterWorld({ adapterDirectory: process.env.DSH_E2E_ADAPTER_DIRECTORY ?? root })
   try {
@@ -161,6 +170,7 @@ it('keeps the first unsent image available to retry on a model that supports it'
     })
     const failure = requiredProjection(host, session, 'acpExecution')?.unsentModelSwitch
     expect(failure).toBeDefined()
+    expect(failure?.modelConfirmation).toBeUndefined()
     const switchResult = await controls.setAgentSessionOption(sessionId, {
       kind: 'config',
       id: 'model',
@@ -582,11 +592,7 @@ it('retries a verified final-lease failure once without duplicating the native u
     const session = run.agent.session
     const controls = () => host.ctx.get('dshAcp') as AcpRemoteService
     await controls().setAgentSessionOption(session.id, { kind: 'config', id: 'model', value: 'b' })
-    const manager = host.ctx.pluginManager
-    const plugin = (await manager.listPlugins()).find((p) => p.moduleName === '@zaimokuza/dsh-acp-adapter')!
-    expect(await manager.setPluginEnabled(plugin.entryId, false)).toMatchObject({ application: 'applied' })
-    expect(await manager.setPluginEnabled(plugin.entryId, true)).toMatchObject({ application: 'applied' })
-    await vi.waitFor(() => expect(host.ctx.llm.listProviders().some((p) => p.id === provider)).toBe(true))
+    await restartAdapter(host)
     run.fault('refuse-second-lease')
     expect((await run.submit('SECOND')).kind).toBe('error')
     expect(run.prompts()).toHaveLength(1)
@@ -628,6 +634,149 @@ it('retries a verified final-lease failure once without duplicating the native u
     await expect(
       controls().retryModelSwitchInput(session.id, ticket!.failureSeq, new AbortController().signal),
     ).rejects.toThrow()
+  } finally {
+    await host.close()
+  }
+})
+
+it('restores the last successful named model before the picker has warmed the catalog', async () => {
+  const host = await launchAdapterWorld()
+  try {
+    const run = await start(host, 'standard', false, false, { name: 'codebuddy-code', firstModel: 'b' })
+    const before = run.events().length
+    run.fault('reset-on-load')
+    await restartAdapter(host)
+    // A resumed session can send before the user opens the model picker.
+    expect((await run.submit('CONTINUE')).kind).toBe('completed')
+    expect(run.events().slice(before)).toContainEqual(expect.objectContaining({ method: 'session/load', model: 'a' }))
+    expect(run.prompts()).toHaveLength(2)
+    expect(run.prompts()[1]).toMatchObject({
+      session: run.prompts()[0]!.session,
+      model: 'b',
+      markers: ['SWITCH_TEST_CONTINUE'],
+      history: ['SWITCH_TEST_FIRST'],
+    })
+  } finally {
+    await host.close()
+  }
+})
+
+it('offers model confirmation when a successful conversation reloads without a model snapshot', async () => {
+  const host = await launchAdapterWorld()
+  try {
+    const run = await start(host, 'standard', false, false, { name: 'codebuddy-code', firstModel: 'b' })
+    const session = run.agent.session
+    const before = run.events().length
+    run.fault('no-snapshot')
+    const controls = await restartAdapter(host)
+    await host.ctx.llm.listModels(provider)
+    expect((await run.submit('CONTINUE')).kind).toBe('error')
+    const ticket = required(requiredProjection(host, session, 'acpExecution')?.unsentModelSwitch)
+    expect(ticket.modelConfirmation).toEqual({ provider, model: 'b' })
+    expect(run.prompts()).toHaveLength(1)
+
+    // Once the Agent reports its original choice again no model write is necessary.
+    run.fault('none')
+    await controls.confirmUnsentModel(session.id, ticket.failureSeq, new AbortController().signal)
+    expect(run.prompts()).toHaveLength(1)
+    const settled = host.whenTurnSettled()
+    await controls.retryModelSwitchInput(session.id, ticket.failureSeq, new AbortController().signal)
+    expect(await settled).toBe(session.id)
+    const resumed = run.events().slice(before)
+    expect(resumed.some((e) => e.method === 'session/load')).toBe(true)
+    expect(resumed.some((e) => e.method === 'session/set_config_option')).toBe(false)
+    expect(run.prompts()).toHaveLength(2)
+    expect(run.prompts()[1]).toMatchObject({
+      session: run.prompts()[0]!.session,
+      model: 'b',
+      markers: ['SWITCH_TEST_CONTINUE'],
+      history: ['SWITCH_TEST_FIRST'],
+    })
+  } finally {
+    await host.close()
+  }
+})
+
+it.each([
+  ['codebuddy-code', 'reset-on-load'],
+  ['OpenCode', 'no-snapshot'],
+])('recovers a named model after an Agent error without replaying the failed prompt (%s, %s)', async (name, fault) => {
+  const host = await launchAdapterWorld()
+  try {
+    const run = await start(host, 'standard', false, false, { name, firstModel: 'b' })
+    const session = run.agent.session
+    const unsent = () => requiredProjection(host, session, 'acpExecution')?.unsentModelSwitch
+    run.fault('prompt-error')
+    expect(await run.submit('SECOND')).toMatchObject({ kind: 'error', error: { code: 'ACP_PROTOCOL_ERROR' } })
+    expect(unsent()).toBeUndefined()
+    expect(run.prompts()).toHaveLength(2)
+
+    const before = run.events().length
+    const resumed = () => run.events().slice(before)
+    run.fault(fault)
+    const controls = await restartAdapter(host)
+    await host.ctx.llm.listModels(provider)
+    expect((await controls.ownedProviderRoutes()).switchableProviders).toContain(provider)
+    expect(await run.submit('CONTINUE')).toMatchObject({
+      kind: 'error',
+      error: { code: 'ACP_MODEL_SWITCH_UNAVAILABLE' },
+    })
+    expect((await controls.recoverySnapshot(session.id)).kind).toBe('healthy')
+    expect(run.header()).toBe('b')
+    const ticket = required(unsent())
+    expect(ticket.modelConfirmation).toEqual({ provider, model: 'b' })
+    const confirm = () => controls.confirmUnsentModel(session.id, ticket.failureSeq, new AbortController().signal)
+    const resend = (model = 'b') =>
+      controls.retryModelSwitchInput(
+        session.id,
+        { failureSeq: ticket.failureSeq, provider, model },
+        new AbortController().signal,
+      )
+    await expect(resend()).rejects.toMatchObject({ details: { reason: 'MODEL_CONFIRMATION_REQUIRED' } })
+    expect(resumed().some((e) => e.method === 'session/load')).toBe(true)
+    expect(resumed().some((e) => e.target)).toBe(false)
+
+    const target = fault === 'no-snapshot' ? 'a' : 'b'
+    if (fault === 'no-snapshot') {
+      await expect(confirm()).rejects.toThrow()
+      expect(resumed().some((e) => e.target)).toBe(false)
+      run.fault('none')
+      await run.choose(target)
+      // A stale window can neither undo the new choice nor send to a different model.
+      await expect(confirm()).rejects.toThrow()
+      await expect(resend()).rejects.toMatchObject({ details: { reason: 'STALE_ACP_MODEL_SWITCH' } })
+      await expect(
+        controls.retryModelSwitchInput(session.id, ticket.failureSeq, new AbortController().signal),
+      ).rejects.toMatchObject({ details: { reason: 'STALE_ACP_MODEL_SWITCH' } })
+    } else {
+      await confirm()
+      expect(resumed().some((e) => e.target === target)).toBe(true)
+    }
+    expect(unsent()).toEqual(ticket)
+    expect(run.prompts()).toHaveLength(2)
+
+    const settled = host.whenTurnSettled()
+    await resend(target)
+    expect(await settled).toBe(session.id)
+    expect(unsent()).toBeUndefined()
+    expect(run.header()).toBe(target)
+    expect(run.prompts()).toHaveLength(3)
+    const sent = run.prompts()[2]!
+    expect(sent).toMatchObject({
+      session: run.prompts()[0]!.session,
+      model: target,
+      markers: ['SWITCH_TEST_CONTINUE'],
+      history: ['SWITCH_TEST_FIRST', 'SWITCH_TEST_SECOND'],
+    })
+    // MCP can replace the connection after confirmation. Verify the one that actually sent the message.
+    const receipt = resumed().findLast(
+      (e) => e.pid === sent.pid && (e.method === 'session/load' || e.method === 'session/set_config_option'),
+    )
+    expect(receipt?.target ?? receipt?.model).toBe(target)
+    expect(
+      session.snapshotEvents().filter((e) => e.type === 'user/message' && e.data.source.kind === 'user'),
+    ).toHaveLength(3)
+    await expect(resend()).rejects.toThrow()
   } finally {
     await host.close()
   }

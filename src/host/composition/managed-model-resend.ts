@@ -22,7 +22,10 @@ declare module '@deepseek-ai/dsh-llm' {
 // The inbox append consumes the unsent projection. Keep one validated reference
 // through pre-step and request so a second storage read cannot strand the input.
 // The notice stays empty on disk. A restored Agent must prove the ticket anew.
-type ModelRetry = NonNullable<Awaited<ReturnType<typeof readModelRetry>>>
+type ModelRetry = NonNullable<Awaited<ReturnType<typeof readModelRetry>>> & {
+  /** Only the in-memory notice from this explicit resend can carry a fresh confirmation. */
+  readonly confirmedModel?: (bindingKey: string, ordinal: number) => boolean
+}
 const admitted = new WeakMap<Agent, { session: Session; noticeId: string; failureSeq: number; retry: ModelRetry }>()
 
 export function managedModelRetryNotice(failureSeq: number, owner?: { agent: Agent; retry: ModelRetry }) {
@@ -98,7 +101,7 @@ export async function readCommittedModelRetry(
   failureSeq: number,
   signal?: AbortSignal,
   notice?: { id: string; stage: 'prepare' | 'request' },
-) {
+): Promise<ModelRetry | undefined> {
   const query = ctx.get('sessionQuery', false)
   const agent = ctx.get('agents', false)?.get(session.id)
   if (

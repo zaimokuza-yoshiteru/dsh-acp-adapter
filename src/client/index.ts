@@ -759,7 +759,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
         id: 'dsh-acp-unsent-model-switch',
         order: 87,
         locale: 'acpActivity',
-        inject: () => ({ remote: acpRemote }),
+        inject: () => ({ remote: acpRemote, sessionAccessSource }),
       },
       UnsentModelSwitchInput,
     ),
