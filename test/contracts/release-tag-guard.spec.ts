@@ -1,0 +1,122 @@
+import { expect, it } from 'vitest'
+import { checkReleaseTag } from '../../scripts/check-release-tag.ts'
+
+const tag = 'v1.2.3-rc.1'
+const sha = 'a'.repeat(40)
+const ref = `refs/tags/${tag}`
+const object = { sha: 'b'.repeat(40) }
+
+function fixture() {
+  const base = {
+    target: 'tag',
+    enforcement: 'active',
+    conditions: { ref_name: { include: ['refs/tags/v*'], exclude: [] } },
+  }
+  const actor = { actor_type: 'User', actor_id: 7, bypass_mode: 'always' }
+  const creation = { ...base, id: 1, rules: [{ type: 'creation' }], bypass_actors: [actor] }
+  const lock = {
+    ...base,
+    id: 2,
+    rules: [{ type: 'update' }, { type: 'deletion' }],
+    bypass_actors: [] as (typeof actor)[],
+  }
+  const run = { head_branch: '0.3.0-alpha', event: 'push', head_sha: sha, status: 'completed', conclusion: 'success' }
+  const evaluate = (type: string, id: number, result = 'pass') => ({
+    enforcement: 'active',
+    rule_type: type,
+    rule_source: { id },
+    result,
+  })
+  const suite = {
+    id: 3,
+    ref,
+    actor_id: 7,
+    before_sha: '0'.repeat(40),
+    after_sha: object.sha,
+    result: 'bypass',
+    rule_evaluations: [evaluate('creation', 1, 'fail'), evaluate('update', 2), evaluate('deletion', 2)],
+  }
+  const data: Record<string, unknown> = {
+    '': { owner: { type: 'User', id: 7 } },
+    [`contents/package.json?ref=${sha}`]: {
+      content: Buffer.from(JSON.stringify({ name: '@zaimokuza/dsh-acp-adapter', version: tag.slice(1) })).toString(
+        'base64',
+      ),
+    },
+    'rulesets?targets=tag&per_page=100': [creation, lock],
+    'rulesets/1': creation,
+    'rulesets/2': lock,
+    [`git/matching-refs/tags/${tag}`]: [{ ref, object }],
+    [`commits/${ref}`]: { sha },
+    [`rulesets/rule-suites?ref=${encodeURIComponent(ref)}&evaluate_status=active&per_page=100`]: [suite],
+    'rulesets/rule-suites/3': suite,
+    [`actions/workflows/ci.yml/runs?branch=0.3.0-alpha&event=push&head_sha=${sha}&per_page=1`]: {
+      workflow_runs: [run],
+    },
+    'git/ref/heads/0.3.0-alpha': { object: { sha } },
+  }
+  const check = (mode: string) => checkReleaseTag([mode, tag, sha], <T>(path: string) => data[path] as T)
+  return { actor, creation, lock, run, suite, data, check }
+}
+
+it('requires an unused version on the verified development branch tip', () => {
+  const { data, run, check } = fixture()
+  const verify = () => check('preflight')
+  expect(verify).toThrow('already exists')
+  data[`git/matching-refs/tags/${tag}`] = [{ ref: ref + '0', object }]
+  verify()
+  for (const change of [
+    { event: 'pull_request' },
+    { head_sha: object.sha },
+    { conclusion: 'failure' },
+    { head_branch: 'main' },
+  ]) {
+    const original = { ...run }
+    Object.assign(run, change)
+    expect(verify).toThrow('push CI')
+    Object.assign(run, original)
+  }
+  data['git/ref/heads/0.3.0-alpha'] = { object }
+  expect(verify).toThrow('branch moved')
+  data[`contents/package.json?ref=${sha}`] = { content: Buffer.from('{}').toString('base64') }
+  expect(verify).toThrow('version mismatch')
+})
+
+it('rejects missing or broadened protections and silent exemptions', () => {
+  const { actor, creation, lock, check } = fixture()
+  const verify = () => check('audit')
+  actor.actor_type = 'RepositoryRole'
+  expect(verify).toThrow('owner exception')
+  actor.actor_type = 'User'
+  creation.bypass_actors.push(actor)
+  expect(verify).toThrow('owner exception')
+  creation.bypass_actors.pop()
+  actor.bypass_mode = 'exempt'
+  expect(verify).toThrow('owner exception')
+  actor.bypass_mode = 'always'
+  lock.bypass_actors.push(actor)
+  expect(verify).toThrow('without exceptions')
+  Reflect.deleteProperty(lock, 'bypass_actors')
+  expect(verify).toThrow('without exceptions')
+})
+
+it('binds the creation record to the tag object and independently verifies its commit', () => {
+  const { data, check, suite } = fixture()
+  const verify = () => check('audit')
+  const history = `rulesets/rule-suites?ref=${encodeURIComponent(ref)}&evaluate_status=active&per_page=100`
+  data[history] = [suite, suite]
+  expect(verify).toThrow('single recorded creation')
+  data[history] = [{ result: 'fail' }, suite]
+  verify()
+  for (const change of [{ actor_id: 8 }, { before_sha: sha }, { after_sha: sha }]) {
+    data['rulesets/rule-suites/3'] = { ...suite, ...change }
+    expect(verify).toThrow('creator or ref change')
+  }
+  data['rulesets/rule-suites/3'] = suite
+  suite.rule_evaluations.push({ ...suite.rule_evaluations[0]!, rule_type: 'other' })
+  expect(verify).toThrow('Unexpected ruleset bypass')
+  suite.rule_evaluations.splice(2)
+  expect(verify).toThrow('protection not confirmed')
+  data[`commits/${ref}`] = object
+  expect(verify).toThrow('tag commits differ')
+})
