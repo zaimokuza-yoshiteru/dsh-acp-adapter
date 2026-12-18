@@ -24,7 +24,7 @@ Choose Devin, Codex, Claude Agent, OpenCode, Antigravity or CodeBuddy in the **D
 
 | DSH           | Paste into “Package name or address”         |
 | ------------- | -------------------------------------------- |
-| 0.3.0-rc.4    | `@zaimokuza/dsh-acp-adapter@0.3.0-rc.4.2`    |
+| 0.3.0-rc.4    | `@zaimokuza/dsh-acp-adapter@0.3.0-rc.4.3`    |
 | 0.3.0-alpha.1 | `@zaimokuza/dsh-acp-adapter@0.3.0-alpha.1.1` |
 
 **Updating an npm install** Go to **Plugins → Installed → ACP adapter → Versions** and select **Check again**. Expand the list, enable **Show prereleases**, then select **Update** beside the compatible version and confirm. The version list is unavailable for local packages and Git installs.

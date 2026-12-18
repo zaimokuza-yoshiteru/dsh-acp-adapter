@@ -94,6 +94,7 @@ describe('optional Registry refresh for releases', () => {
     expect(f.report()).toMatchObject({
       status: 'updated',
       agentCount: 2,
+      icons: { online: true, review: { added: 'no reviewed icon' } },
       changes: {
         added: ['added'],
         removed: ['removed'],
@@ -134,7 +135,11 @@ describe('optional Registry refresh for releases', () => {
         fault === 'invalid' ? { ...candidate, agents: [...candidate.agents, candidate.agents[0]!] } : candidate
       const result = f.run(fault, upstream)
       expect(result.status, result.stderr).toBe(0)
-      expect(f.report()).toMatchObject({ status: 'fallback', changes: { added: [], removed: [], updated: [] } })
+      expect(f.report()).toMatchObject({
+        status: 'fallback',
+        icons: { online: false, hashes: {} },
+        changes: { added: [], removed: [], updated: [] },
+      })
       expect(f.report().error).toBeTruthy()
       expect(['registry.json', 'executables.json'].map((name) => readFileSync(join(f.target, name)))).toEqual(before)
       expect(readFileSync(join(f.directory, 'output'), 'utf8')).toContain('status=fallback')
@@ -172,6 +177,18 @@ describe('optional Registry refresh for releases', () => {
       expect(JSON.parse(readFileSync(join(f.target, 'registry.json'), 'utf8'))).toEqual(baseline)
     },
   )
+
+  it('rejects an incomplete frozen icon report before replacing either file', () => {
+    const f = fixture()
+    expect(f.run().status).toBe(0)
+    f.reset()
+    writeFileSync(join(f.evidence, 'report.json'), JSON.stringify({ ...f.report(), icons: undefined }))
+    const result = f.run('network', candidate, 'test-commit', true)
+    expect(result.status).not.toBe(0)
+    expect(result.stderr).toContain('Invalid frozen Registry icon report')
+    expect(JSON.parse(readFileSync(join(f.target, 'registry.json'), 'utf8'))).toEqual(baseline)
+    expect(JSON.parse(readFileSync(join(f.target, 'executables.json'), 'utf8'))).toEqual(executables)
+  })
 
   it.each(['tampered', 'other-commit'])(
     'rejects a %s checkpoint instead of silently changing release inputs',
