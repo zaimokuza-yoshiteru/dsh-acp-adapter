@@ -230,6 +230,39 @@ describe('ACP presentation normalization into native tool blocks', () => {
     },
   )
 
+  it('never lets the native write fallback infer a creation from proposed content alone', () => {
+    const args = { file_path: 'existing.txt', content: 'after' }
+    const detail = { toolKind: 'edit', toolName: 'write', rawInput: args, rawOutput: 'saved' }
+    const diff = { path: args.file_path, oldText: null, newText: args.content }
+    const display = { diffs: [diff] }
+    for (const block of [
+      normalize(detail),
+      normalize({ ...detail, rawInput: { server: 'dsh', tool: 'write', arguments: args } }),
+      normalize(detail, { display }),
+      normalize(detail, { display: { diffs: [{ ...diff, newText: '[truncated]' }] } }),
+    ]) {
+      expect(block).toMatchObject({ name: 'ACP · write', content: [{ type: 'text', text: 'saved' }] })
+      expect('meta' in block ? block.meta : undefined).toBeUndefined()
+    }
+    expect(normalize({ ...detail, content: [{ type: 'diff', ...diff }] }, { display })).toMatchObject({
+      name: 'write',
+      meta: display,
+    })
+    expect(normalize(detail, { display: { ...display, hostFileTool: 'write' } })).toMatchObject({
+      name: 'write',
+      meta: display,
+    })
+  })
+
+  it('keeps the confirmed write title when DSH returns overwrite hunks', () => {
+    const diffs = [{ path: 'file.ts', oldText: 'old', newText: 'new' }]
+    expect(normalize({}, { display: { diffs, hostFileTool: 'write' } })).toMatchObject({
+      name: 'write',
+      meta: { diffs },
+    })
+    expect(normalize({ rawOutput: { hostFileTool: 'write' } }, { display: { diffs } })).toMatchObject({ name: 'edit' })
+  })
+
   it.each(['Edit', 'Write'])(
     'keeps verified Claude %s failures as file operations with the complete real error',
     (tool) => {

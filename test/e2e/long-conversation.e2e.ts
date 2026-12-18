@@ -824,6 +824,17 @@ describe('long conversation native renderer comparison', () => {
           expect(readFileSync(join(workspace, LONG_FLOW_FILE), 'utf8')).toContain('LONG_FLOW_SEED')
         if (spec.kind === 'edit')
           expect(readFileSync(join(workspace, LONG_FLOW_FILE), 'utf8')).toContain('LONG_FLOW_007_EDITED')
+        if (provider === acpProvider && spec.kind === 'edit') {
+          // The peer echoes the MCP result, but never sends ACP diff content.
+          const disclosure = row.locator('[aria-expanded]').first()
+          if ((await disclosure.getAttribute('aria-expanded')) === 'false')
+            await disclosure.locator(':scope > span').first().click()
+          const diff = row.locator('[data-diff]')
+          await expect.poll(() => diff.count()).toBe(1)
+          expect(await diff.innerText()).toContain('LONG_FLOW_SEED')
+          expect(await diff.innerText()).toContain('LONG_FLOW_007_EDITED')
+          await page.screenshot({ path: join(EVIDENCE, 'confirmed-host-edit.png'), animations: 'disabled' })
+        }
         if (provider === acpProvider && (spec.kind === 'edit' || spec.kind === 'run-code')) {
           const changes = allEvents
             .slice(turnEventOffset)

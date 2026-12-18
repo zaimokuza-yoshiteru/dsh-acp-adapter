@@ -1307,6 +1307,9 @@ describe.each(profiles)('native product parity: %s protocol fixture', (profile) 
   it('presents ACP outputs through the native delivery card and preview, including after reload', async () => {
     writeFileSync(join(workspace, 'delivery.txt'), 'NATIVE_ACP_DELIVERY_CONTENT\n')
     const deliveryPath = realpathSync(join(workspace, 'delivery.txt'))
+    const workbook = profile === 'codex' ? readFileSync(join(root, 'test/e2e/fixtures/office/color-blocks.xlsx')) : null
+    const workbookPath = join(workspace, 'sales.xlsx')
+    if (workbook) writeFileSync(workbookPath, workbook)
     const { settled } = await send('E2E_PRESENT')
     const approval = page.locator('[data-question-key], [data-approval-key]')
     await approval.waitFor()
@@ -1353,7 +1356,10 @@ describe.each(profiles)('native product parity: %s protocol fixture', (profile) 
       .filter((event) => event.type === 'deliverables/presented')
       .filter((event) => event.sessionId === id)
     expect(deliveries).toHaveLength(1)
-    expect(deliveries[0]?.data.files).toEqual([{ path: deliveryPath, description: 'ACP delivery through native DSH' }])
+    expect(deliveries[0]?.data.files).toEqual([
+      { path: deliveryPath, description: 'ACP delivery through native DSH' },
+      ...(workbook ? [{ path: realpathSync(workbookPath), description: 'Sales report' }] : []),
+    ])
     expect(readFileSync(deliveryPath, 'utf8')).toBe('NATIVE_ACP_DELIVERY_CONTENT\n')
     for (let round = 0; round < 2; round++) {
       if (round) await page.reload()
@@ -1361,6 +1367,24 @@ describe.each(profiles)('native product parity: %s protocol fixture', (profile) 
       await card.waitFor()
       await card.getByRole('button').first().click()
       await page.locator('[data-rightbar-col]').getByText('NATIVE_ACP_DELIVERY_CONTENT', { exact: false }).waitFor()
+      if (workbook) {
+        const sheetCard = page.locator('[data-presented-file]').filter({ hasText: 'sales.xlsx' })
+        await sheetCard.getByRole('button').first().click()
+        const sheet = page.locator('[data-rightbar-col] [data-excel-preview]:visible')
+        await sheet
+          .locator('.luckysheet-sheets-item-name')
+          .filter({ hasText: /^Render$/ })
+          .waitFor({ timeout: 30000 })
+        await sheet.locator('.fortune-sheet-overlay').waitFor()
+        expect(readFileSync(workbookPath).equals(workbook)).toBe(true)
+        if (round && process.env.DSH_E2E_SCREENSHOTS) {
+          mkdirSync(process.env.DSH_E2E_SCREENSHOTS, { recursive: true })
+          await page.screenshot({
+            path: join(process.env.DSH_E2E_SCREENSHOTS, 'delivered-workbook.png'),
+            animations: 'disabled',
+          })
+        }
+      }
     }
   })
 
@@ -1567,9 +1591,23 @@ describe.each(profiles)('native product parity: %s protocol fixture', (profile) 
           await expect.poll(() => owner.innerText()).toContain('E2E_MIXED_REPORT')
           const text = await owner.innerText()
           expect(text.split('E2E_MIXED_CAPTION')).toHaveLength(2)
-          expect(text).toContain('This tool record contains a resource reference that cannot be opened here.')
-          expect(text).toContain('text/plain · https://example.test/report')
-          expect(text).toContain('This image cannot be previewed in this tool record. image/png')
+          if (variant === 'diff') {
+            const references = owner.locator('[data-acp-reference]')
+            expect(
+              await references.evaluateAll((rows) => rows.map((row) => row.getAttribute('data-acp-reference'))),
+            ).toEqual(['resource', 'image', 'resource'])
+            expect(await references.locator('a,button,img').count()).toBe(0)
+            expect(await references.first().innerText()).toContain('Reference only, cannot open here · text/plain')
+            expect(await references.first().innerText()).toContain('https://example.test/report')
+            expect(await references.nth(1).innerText()).toContain('Image preview unavailable · image/png')
+            expect(
+              await references.evaluateAll((rows) => rows.every((row) => row.scrollWidth <= row.clientWidth + 1)),
+            ).toBe(true)
+          } else {
+            expect(text).toContain('This tool record contains a resource reference that cannot be opened here.')
+            expect(text).toContain('text/plain · https://example.test/report')
+            expect(text).toContain('This image cannot be previewed in this tool record. image/png')
+          }
           expect(text).toContain('E2E_MIXED_UNSAFE_REFERENCE')
           expect(text).not.toMatch(/PRIVATE_QUERY|data:text|UEFZTE9B|File difference:/)
           expect(await owner.locator('[data-chat-call-id]').count()).toBe(1)
@@ -1717,6 +1755,12 @@ describe.each(profiles)('native product parity: %s protocol fixture', (profile) 
         await dock.getByText('E2E_PLAN_REMAINS', { exact: true }).waitFor()
         await expandProcess()
         const activity = page.locator('[data-chat-call-id^="acp:"]')
+        const generic = page.locator('[data-chat-call-id*="unconfirmed-overwrite"]')
+        const write = generic.getByRole('button').first()
+        await write.click({ timeout: 5000 })
+        expect(await generic.locator('[data-diff]').count()).toBe(0)
+        await generic.getByText('E2E_RESULT_ONLY', { exact: true }).first().waitFor({ timeout: 5000 })
+        await write.click()
         await activity.getByRole('button', { name: /^Edit.*full\.txt/ }).click()
         if (round === 0) {
           await activity

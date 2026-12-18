@@ -403,6 +403,7 @@ export interface AcpActivityView {
   readonly detailOperation?: 'write' | 'edit'
   /** Complete, normalized display fields. Independent from bounded raw diagnostics. */
   readonly display?: {
+    readonly hostFileTool?: 'write' | 'edit' | undefined
     readonly diffs?:
       readonly { readonly path: string; readonly oldText: string | null; readonly newText: string }[] | undefined
     readonly plan?:
