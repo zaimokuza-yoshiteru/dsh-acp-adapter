@@ -27,7 +27,7 @@ export function deferredActivityDetails(
     ...(diffs?.length
       ? {
           detailPaths: [...new Set(diffs.map((diff) => diff.path))],
-          detailOperation: diffs.every((diff) => diff.oldText === null) ? 'write' : 'edit',
+          detailOperation: display?.hostFileTool ?? (diffs.every((diff) => diff.oldText === null) ? 'write' : 'edit'),
         }
       : {}),
   }

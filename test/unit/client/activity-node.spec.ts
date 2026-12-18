@@ -1060,7 +1060,7 @@ describe('ACP activity conversation node', () => {
     expect(rendered).toContain('activity.copy')
   })
 
-  it('projects generic complete-file writes through the native DiffBlock primitive', () => {
+  it('preserves the input and result of an unverified write without inventing a whole-file diff', () => {
     const element = activityRowElement({
       row: {
         dshSessionId: 'dsh-1',
@@ -1085,8 +1085,8 @@ describe('ACP activity conversation node', () => {
     const rendered = JSON.stringify(element)
     expect(rendered).toContain('/workspace/generic.txt')
     expect(rendered).toContain('FILE_WRITE_OK')
-    expect(rendered).not.toContain('Wrote 16 bytes')
-    expect(rendered).not.toContain('toolKind')
+    expect(rendered).toContain('Wrote 16 bytes')
+    expect(rendered).not.toContain('"diffs"')
   })
 
   it('preserves generic numbered read output when the total file length is unknown', () => {
@@ -1171,7 +1171,7 @@ describe('ACP activity conversation node', () => {
     expect(JSON.stringify(row({ path: '/workspace/file' }, '1\tone\n3\tthree'))).toContain('rawOutput')
   })
 
-  it('maps an empty generic write but not a local replacement edit as a whole-file diff', () => {
+  it('never presents an empty generic write or local replacement input as an applied diff', () => {
     const render = (rawInput: Record<string, unknown>) =>
       JSON.stringify(
         activityRowElement({
@@ -1192,7 +1192,10 @@ describe('ACP activity conversation node', () => {
           open: true,
         }),
       )
-    expect(render({ path: '/workspace/empty.txt', content: '' })).toContain('/workspace/empty.txt')
+    const empty = render({ path: '/workspace/empty.txt', content: '' })
+    expect(empty).toContain('/workspace/empty.txt')
+    expect(empty).toContain('"content":""')
+    expect(empty).not.toContain('"diffs"')
     expect(render({ path: '/workspace/file.txt', old_string: 'old', new_string: 'new' })).toContain('old_string')
   })
 

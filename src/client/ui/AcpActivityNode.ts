@@ -5,7 +5,7 @@ import { windowsPathForComparison } from '../../contract/windows-path.ts'
 import { isAbsoluteWorkspacePath, pathPartsOf } from '@deepseek-ai/dsh-util-workspace-path'
 import { maxProgramCalls } from '../../contract/program-calls.ts'
 import { isToolFileLabel } from '../../contract/tool-files.ts'
-import { activityDiffsOf } from '../../contract/activity-diffs.ts'
+import { activityDiffsOf, completeDiffText } from '../../contract/activity-diffs.ts'
 import { activityHostTerminalOutcome } from '../../contract/terminal-outcome.ts'
 import { activityHostToolControlOutcome } from '../../contract/tool-control-outcome.ts'
 import {
@@ -23,6 +23,7 @@ import type { ToolCallBlock, ChatNodeViewProps, ChatConversationViewNode } from 
 import {
   Button,
   DiffBlock,
+  FileTypeIcon,
   DisclosureRow,
   JsonTree,
   StateDot,
@@ -52,7 +53,7 @@ export { reviewActivityElement } from './ReviewReplyActivityNode.ts'
 import css from './AcpActivityNode.module.css'
 import { nativeOwner, NativeTerminalOutputNotice, type NativeToolOwner } from './native-tool-renderer.ts'
 import type { AcpLocaleKey } from './locales.ts'
-import { activityToolOutput, joinActivityToolOutput } from './activity-tool-output.ts'
+import { activityToolOutput, type ActivityToolOutputItem } from './activity-tool-output.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
@@ -236,7 +237,34 @@ function dotState(status: AcpActivityView['status']): StateDotState {
 
 /** Legacy audit rows may be incomplete; never compare their truncated file sides. */
 function activityDiffs(row: AcpActivityView, detail: unknown): DiffHunk[] {
-  if (row.display !== undefined) return [...(row.display.diffs ?? [])]
+  if (row.display !== undefined) {
+    const { diffs, hostFileTool } = row.display
+    if (!diffs?.length) return []
+    // Older journals sometimes derived a creation solely from input.content.
+    const first = diffs[0]!
+    if (
+      !hostFileTool &&
+      diffs.length === 1 &&
+      first.oldText === null &&
+      record(detail) &&
+      detail.toolKind === 'edit' &&
+      record(detail.rawInput) &&
+      (detail.rawInput.path ?? detail.rawInput.file_path) === first.path &&
+      detail.rawInput.content === first.newText &&
+      !(Array.isArray(detail.content) && detail.content.some((item) => record(item) && item.type === 'diff'))
+    )
+      return []
+    if (
+      diffs.some(
+        (d) =>
+          !completeDiffText(d.path) ||
+          !completeDiffText(d.newText) ||
+          (d.oldText !== null && !completeDiffText(d.oldText)),
+      )
+    )
+      return []
+    return [...diffs]
+  }
   if (/\[truncated\]|\[nested value omitted\]|\[redacted\]/.test(row.rawDetail ?? '')) return []
   return activityDiffsOf(detail)
 }
@@ -1006,7 +1034,7 @@ export function nativeActivityToolBlock(
       ...(terminal?.exitCode === undefined && terminal?.signal === undefined ? {} : { description: presentation }),
     }
   } else if (diffs.length > 0) {
-    name = diffs.every((diff) => diff.oldText === null) ? 'write' : 'edit'
+    name = row.display?.hostFileTool ?? (diffs.every((diff) => diff.oldText === null) ? 'write' : 'edit')
     const first = diffs[0]!
     input = {
       ...(record(input) ? input : {}),
@@ -1016,6 +1044,16 @@ export function nativeActivityToolBlock(
         : { old_string: first.oldText ?? '', new_string: first.newText }),
     }
     meta = { diffs }
+  } else if (
+    row.status === 'completed' &&
+    name === 'write' &&
+    record(input) &&
+    typeof input.file_path === 'string' &&
+    typeof input.content === 'string'
+  ) {
+    // DSH renders a settled write without hunks as a whole-file creation.
+    // Keep its arguments and result in the generic view when the prior file is unknown.
+    name = 'ACP · write'
   } else if (
     detail.toolKind === 'read' &&
     typeof file === 'string' &&
@@ -1145,24 +1183,22 @@ function NativeActivityTool({
   const supplement = useMemo(() => {
     // Only a successful adapter-projected root diff suppresses generic output.
     // Read has no invented lines metadata; Bash renders the mapped output text.
-    // Match the normalized arguments consumed by the pinned native Diff card.
+    // RC.4 still renders applied hunks when the intended arguments are invalid.
     if (
       !('kind' in block) ||
       block.isError ||
       (block.name !== 'write' && block.name !== 'edit') ||
       !record(block.meta) ||
       !Array.isArray(block.meta.diffs) ||
-      block.meta.diffs.length === 0 ||
-      (block.args.text('file_path') ?? '').trim() === '' ||
-      (block.name === 'edit' && block.args.has('replace_all') && typeof block.args.value('replace_all') !== 'boolean')
+      block.meta.diffs.length === 0
     )
-      return ''
-    if (!record(detail)) return ''
+      return []
+    if (!record(detail)) return []
     const output = activityToolOutput(detail.rawOutput, detail.content, t)
     const hasDisplayCaption = textContent(detail.content).some((text) => text.trim() !== '')
     return output.hasUnrepresentedSupplement || hasDisplayCaption
-      ? joinActivityToolOutput(output.items.filter((item) => item.kind !== 'diff'))
-      : ''
+      ? output.items.filter((item) => item.kind !== 'diff' && item.text !== '')
+      : []
   }, [block, detail, t])
   const deferredWait = useMemo(() => {
     return (
@@ -1209,6 +1245,35 @@ function NativeActivityTool({
 /** One disclosure invocation owns both the native row and its extra content.
  * Calling the bound hook twice creates independent states. This is confined to
  * an ACP root with no subcalls; ordinary native trees retain their own hooks. */
+// DSH owns the diff. Keep captions and references in the same disclosure,
+// without turning an Agent-supplied path into a delivered file or an action.
+function toolSupplement(items: readonly ActivityToolOutputItem[]) {
+  return h(
+    'div',
+    { className: css.toolSupplement, 'data-acp-tool-supplement': true },
+    ...items.map(({ kind, text, reference }, index) => {
+      if (!reference) return h('div', { key: index, className: css.caption }, text)
+      const { name, mime, uri, hint } = reference
+      const icon =
+        kind === 'image'
+          ? h(FileTypeIcon, { kind: 'image', size: 16 })
+          : h(FileTypeIcon, { path: name ?? '', size: 16 })
+      return h(
+        'div',
+        { key: index, className: css.reference, 'data-acp-reference': kind },
+        h('span', { className: css.referenceIcon, 'aria-hidden': true }, icon),
+        h(
+          'div',
+          null,
+          name && h('bdi', { className: css.referenceTitle }, name),
+          h('div', null, hint, mime && ' · ', mime && h('bdi', null, mime)),
+          uri && h('bdi', { className: css.referenceUri }, uri),
+        ),
+      )
+    }),
+  )
+}
+
 function NativeToolWithSupplement({
   owner,
   props,
@@ -1217,7 +1282,7 @@ function NativeToolWithSupplement({
 }: {
   owner: Omit<ChatNodeViewProps, 't'> & PropsRenderFactories
   props: NativeToolOwner
-  supplement: string
+  supplement: readonly ActivityToolOutputItem[]
   control?: { title: string; status: string; explanation: string } | undefined
 }): ReactNode {
   const disclosure = owner.useDisclosure()
@@ -1225,7 +1290,7 @@ function NativeToolWithSupplement({
   return h(
     'div',
     {
-      className: `${css.nativeToolOwner}${supplement === '' ? '' : ` ${css.hasSupplement}`}`,
+      className: `${css.nativeToolOwner}${supplement.length === 0 ? '' : ` ${css.hasSupplement}`}`,
       'data-acp-tool-supplement-owner': true,
     },
     control === undefined
@@ -1256,8 +1321,6 @@ function NativeToolWithSupplement({
             h('p', { className: css.externalText }, control.explanation),
           ),
         ),
-    disclosure.expanded && supplement !== ''
-      ? h('pre', { className: `${css.raw} ${css.toolSupplement}`, 'data-acp-tool-supplement': true }, supplement)
-      : null,
+    disclosure.expanded && supplement.length > 0 ? toolSupplement(supplement) : null,
   )
 }

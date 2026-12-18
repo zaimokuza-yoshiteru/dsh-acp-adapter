@@ -48,12 +48,14 @@
   display: grid;
   gap: 8px;
   min-width: 0;
-  margin: 4px 0 6px 22px;
+  margin: 4px 0 6px;
+  margin-inline-start: calc(22px + var(--dsh-content-font-delta, 0px));
 }
 .planList {
   display: grid;
   gap: 8px;
-  margin: 4px 0 6px 22px;
+  margin: 4px 0 6px;
+  margin-inline-start: calc(22px + var(--dsh-content-font-delta, 0px));
   padding: 0;
   list-style: none;
 }
@@ -82,7 +84,7 @@
   display: inline-block;
   margin-inline-start: 8px;
   color: var(--dsw-alias-label-caption);
-  font-size: 12px;
+  font-size: calc(var(--dsh-content-font-size-secondary, 13px) - 1px);
   white-space: nowrap;
 }
 .json {
@@ -99,9 +101,39 @@
   overflow-wrap: anywhere;
 }
 .toolSupplement {
-  margin: 4px 0 4px 4px;
-  font: var(--dsw-font-xs-13);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin: 8px 4px 4px;
+  min-width: 0;
+  max-height: 320px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  color: var(--dsw-alias-label-secondary);
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: calc(20px + var(--dsh-content-font-delta-secondary, 0px));
+}
+.caption {
+  white-space: pre-wrap;
+}
+.reference {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 8px;
   color: var(--dsw-alias-label-tertiary);
+}
+.referenceIcon {
+  display: grid;
+  place-items: center;
+  height: calc(20px + var(--dsh-content-font-delta-secondary, 0px));
+}
+.referenceTitle {
+  display: block;
+  color: var(--dsw-alias-label-secondary);
+  font-weight: 500;
+}
+.referenceUri {
+  display: block;
 }
 .nativeBlock {
   min-width: 0;
@@ -110,6 +142,8 @@
   display: grid;
   gap: 10px;
   min-width: 0;
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: calc(20px + var(--dsh-content-font-delta-secondary, 0px));
   padding: 8px 0 2px;
 }
 .externalSection {
@@ -119,7 +153,7 @@
 }
 .externalLabel {
   color: var(--dsw-alias-label-tertiary);
-  font-size: 12px;
+  font-size: calc(var(--dsh-content-font-size-secondary, 13px) - 1px);
   font-weight: 500;
 }
 .externalText {
@@ -162,6 +196,12 @@
   padding: 0;
 }
 
+.changedFiles li > bdi {
+  min-width: 0;
+}
+.changedFiles li > svg {
+  flex: none;
+}
 .changedFiles li {
   display: flex;
   align-items: center;

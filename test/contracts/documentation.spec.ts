@@ -82,10 +82,15 @@ describe('public documentation contract', () => {
     const installSpecs = (guide: string) =>
       [...guide.matchAll(/@zaimokuza\/dsh-acp-adapter@([\w.-]+)/g)].map((match) => match[1]).sort()
     expect(installSpecs(zh)).toEqual(installSpecs(en))
+    expect(installSpecs(zh).length).toBeGreaterThanOrEqual(2)
+    for (const spec of installSpecs(zh)) expect(spec).toMatch(/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/)
+    expect(zh).toContain('插件 → 添加插件')
+    expect(zh).toContain('显示预发布版本')
+    expect(en).toContain('Plugins → Add plugin')
+    expect(en).toContain('Show prereleases')
     const commands = (guide: string) => guide.match(/^(?:npx @deepseek-ai\/dsh@\S+|dsh) plugin --profile .+$/gm)
     expect(commands(zh)).toEqual(commands(en))
     for (const guide of [zh, en]) {
-      expect(guide).toMatch(/npx @deepseek-ai\/dsh@[\w.-]+ plugin --profile web add /)
       for (const agent of ['Devin', 'Codex', 'Claude']) expect(guide).toContain(agent)
       expect(guide).toContain(name)
       expect(guide).toContain('`latest`')
@@ -101,6 +106,9 @@ describe('public documentation contract', () => {
       expect(metadata.meta.detail).not.toMatch(/^README/)
       expect(packed.has(metadata.meta.detail), `${language} detail must ship with the plugin`).toBe(true)
       const readme = language === 'zh' ? 'README.md' : 'README.en.md'
+      for (const scene of ['conversation', 'agents']) {
+        expect(documentationLinks(readme)).toContain(`docs/images/${scene}-${language}.png`)
+      }
       const anchor = language === 'zh' ? '连接-agent' : 'connect-an-agent'
       const packageSpec = `${pkg.name}@${pkg.version}`
       for (const guide of [read(metadata.meta.detail), read(readme)]) expect(guide).toContain(packageSpec)

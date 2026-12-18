@@ -10,6 +10,7 @@ import { ACP_ACTIVITY_RAW_MAX, type AcpSidecar } from '../../persistence/sidecar
 import type { AcpSessionNotification } from '../../protocol/v1/types.ts'
 import type { AcpPromptOptions } from '../../runtime/session/session-runtime.ts'
 import { hostProgramCalls } from '../tools/program-call-receipts.ts'
+import { hostFileDiff, type HostFileDiff } from '../tools/file-diff-receipts.ts'
 import type { AcpProgramCalls } from '../../contract/program-calls.ts'
 import { acpModelConfigOption } from '../../contract/model-selection.ts'
 import type { ManagedModelTurnObservation } from './managed-model-feedback.ts'
@@ -242,6 +243,7 @@ export function turnActivities(host: TurnActivityHost) {
     let toolCall: AcpToolCallSnapshot | undefined
     if (isToolUpdate) {
       const program = (update as typeof update & { [hostProgramCalls]?: AcpProgramCalls | null })[hostProgramCalls]
+      const file = (update as typeof update & { [hostFileDiff]?: HostFileDiff | null })[hostFileDiff]
       const patch: AcpToolCallPatch = {
         callId: toolId,
         ...(update.title === undefined ? {} : { title: update.title }),
@@ -258,6 +260,7 @@ export function turnActivities(host: TurnActivityHost) {
         ...(update.rawInput === undefined ? {} : { rawInput: update.rawInput }),
         ...(update.rawOutput === undefined ? {} : { rawOutput: update.rawOutput }),
         ...(program !== undefined || update.rawOutput !== undefined ? { hostProgramCalls: program ?? null } : {}),
+        ...(file !== undefined || update.rawOutput !== undefined ? { hostFileDiff: file ?? null } : {}),
         ...(update.locations === undefined ? {} : { locations: update.locations }),
         ...(update.content === undefined ? {} : { content: update.content }),
       }

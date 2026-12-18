@@ -1,5 +1,5 @@
 /** ACP display content rendered as plain text in the native tool output surface. */
-import { redactSecretText } from '../../contract/redaction.ts'
+import { boundedMetadata as metadata, resourceText, resourceUri } from '../../contract/resource-metadata.ts'
 import type { AcpLocaleKey } from './locales.ts'
 
 type Translate = (key: AcpLocaleKey, params?: Record<string, string | number>) => string
@@ -7,6 +7,13 @@ type Translate = (key: AcpLocaleKey, params?: Record<string, string | number>) =
 export interface ActivityToolOutputItem {
   readonly kind: 'text' | 'image' | 'audio' | 'resource' | 'diff' | 'terminal' | 'unknown'
   readonly text: string
+  /** Bounded, inert labels for a tool card. Never pass through the raw resource or a payload. */
+  readonly reference?: {
+    readonly name: string | undefined
+    readonly mime: string | undefined
+    readonly uri: string | undefined
+    readonly hint: string
+  }
 }
 
 export interface ActivityToolOutput {
@@ -22,31 +29,6 @@ function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
-function metadata(value: unknown): string | undefined {
-  if (typeof value !== 'string') return undefined
-  const text = redactSecretText(value)
-    .replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-  return text === '' ? undefined : text.length > 240 ? `${text.slice(0, 240)}…` : text
-}
-
-/** Keep only inert, bounded location metadata; never expose payload URIs or credentials. */
-function resourceUri(value: unknown): string | undefined {
-  if (typeof value !== 'string' || value.length > 2_048 || /[\u0000-\u0020\u007f]/.test(value)) return undefined
-  try {
-    const uri = new URL(value)
-    if (!['https:', 'http:', 'file:'].includes(uri.protocol)) return undefined
-    uri.username = ''
-    uri.password = ''
-    uri.search = ''
-    uri.hash = ''
-    return metadata(uri.toString())
-  } catch {
-    return undefined
-  }
-}
-
 function resourceMetadata(value: Record<string, unknown>): string {
   return [metadata(value.title) ?? metadata(value.name), metadata(value.mimeType), resourceUri(value.uri)]
     .filter((item): item is string => item !== undefined)
@@ -54,7 +36,7 @@ function resourceMetadata(value: Record<string, unknown>): string {
 }
 
 function boundedText(value: string, t: Translate): string {
-  const clean = redactSecretText(value)
+  const clean = resourceText(value)
   return clean.length > 4_096 ? `${clean.slice(0, 4_096)}\n${t('activity.output.truncated')}` : clean
 }
 
@@ -63,17 +45,20 @@ function contentItems(value: unknown, t: Translate): ActivityToolOutputItem[] {
   if (!record(value)) return []
   if (value.type === 'content') return contentItems(value.content, t)
   if (value.type === 'text' && typeof value.text === 'string') return [{ kind: 'text', text: value.text }]
-  if (value.type === 'image' || value.type === 'audio')
+  if (value.type === 'image' || value.type === 'audio' || value.type === 'resource_link') {
+    const kind = value.type === 'resource_link' ? 'resource' : value.type
+    const name = metadata(value.title) ?? metadata(value.name)
+    const mime = metadata(value.mimeType)
+    const uri = resourceUri(value.uri)
+    const description = [name, mime, uri].filter(Boolean).join(' · ')
     return [
       {
-        kind: value.type,
-        text: t(value.type === 'image' ? 'activity.output.image' : 'activity.output.audio', {
-          metadata: resourceMetadata(value),
-        }),
+        kind,
+        text: t(`activity.output.${kind}`, { metadata: description }),
+        reference: { name, mime, uri, hint: t(`activity.reference.${kind}`) },
       },
     ]
-  if (value.type === 'resource_link')
-    return [{ kind: 'resource', text: t('activity.output.resource', { metadata: resourceMetadata(value) }) }]
+  }
   if (value.type === 'resource' && record(value.resource)) {
     const resource = value.resource
     const description = resourceMetadata(resource)

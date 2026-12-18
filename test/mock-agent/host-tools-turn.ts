@@ -96,26 +96,26 @@ export async function hostToolsTurn(
       })
       if (answer.outcome?.optionId !== 'allow') throw new Error('Fixture permission rejected')
     }
+    const files = [
+      { path: 'delivery.txt', description: 'ACP delivery through native DSH' },
+      ...(codex && present ? [{ path: 'sales.xlsx', description: 'Sales report' }] : []),
+    ]
     const result = CallToolResultSchema.parse(
       await client.callTool({
         name: tool.name,
-        ...(shell
-          ? { arguments: shellArgs }
-          : present
-            ? { arguments: { files: [{ path: 'delivery.txt', description: 'ACP delivery through native DSH' }] } }
-            : {}),
+        ...(shell ? { arguments: shellArgs } : present ? { arguments: { files } } : {}),
       }),
     )
     if (result.isError) throw new Error(`Native tool failed: ${JSON.stringify(result)}`)
     if (present) {
-      // Alpha.2 present reports the canonical absolute path; the bridge exposes rendered MCP content.
+      // The native tool reports one canonical path per delivery.
       const expectedPath = realpathSync(resolve(session.cwd, 'delivery.txt'))
       const presented = result.content
         .flatMap((block) => (block.type === 'text' ? block.text.split('\n') : []))
         .filter((line) => line.startsWith('Presented '))
       if (
-        presented.length !== 1 ||
-        presented[0] !== `Presented ${expectedPath}` ||
+        presented.length !== files.length ||
+        files.some(({ path }, i) => presented[i] !== `Presented ${realpathSync(resolve(session.cwd, path))}`) ||
         readFileSync(expectedPath, 'utf8') !== 'NATIVE_ACP_DELIVERY_CONTENT\n'
       )
         throw new Error(`Unexpected native delivery result: ${JSON.stringify(result)}`)

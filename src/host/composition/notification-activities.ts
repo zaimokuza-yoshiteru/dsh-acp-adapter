@@ -8,6 +8,7 @@ import type { ExternalDelegationLiveFact } from '../../domain/subagent/external-
 import { ACP_ACTIVITY_RAW_MAX, type AcpActivityKind, type AcpActivityStatus } from '../../persistence/sidecar.ts'
 import type { AcpSessionNotification } from '../../protocol/v1/types.ts'
 import type { AcpToolCallSnapshot } from './tool-call-reducer.ts'
+import { matchesFileInput } from '../tools/file-diff-receipts.ts'
 
 export function activityRawDetail(value: unknown): string {
   if (value === undefined) return ''
@@ -103,10 +104,23 @@ export function activitiesForNotification(
           ? toolCall.name
           : undefined
     const detail = toolCall ?? update
-    const display = activityPresentation(
-      { toolKind: detail.kind, rawInput: detail.rawInput, content: detail.content },
-      'tool',
-    )
+    const file = toolCall?.hostFileDiff
+    const applied =
+      file &&
+      status === 'completed' &&
+      !toolSource &&
+      !toolCall.hostProgramCalls &&
+      (detail.name == null || detail.name === file.name) &&
+      (detail.kind == null || detail.kind === 'edit' || detail.kind === 'other') &&
+      (toolCall.content == null ||
+        (Array.isArray(toolCall.content) &&
+          !toolCall.content.some((item) => isPlainRecord(item) && item.type === 'diff'))) &&
+      matchesFileInput(file, detail.rawInput, toolCall.locations)
+        ? file
+        : undefined
+    const display = applied
+      ? { diffs: applied.diffs, hostFileTool: applied.name }
+      : activityPresentation({ content: detail.content }, 'tool')
     const result: NormalizedActivity[] = [
       {
         ...(display === undefined ? {} : { display }),

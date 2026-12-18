@@ -345,19 +345,18 @@ describe('native mixed ACP tool presentation', () => {
   it.each([
     { status: 'failed' as const, rawInput: {} },
     { status: 'completed' as const, rawInput: { replace_all: 'invalid' } },
-  ])(
-    'retains the generic native output when a $status diff cannot use the native diff card',
-    ({ status, rawInput }) => {
-      const useDisclosure = vi.fn(() => ({ expanded: false, toggle() {}, setExpanded() {} }))
-      const renderFactorySlot = vi.fn(() => 'native-tool')
-      const owner = { node: { kind: 'assistant-step', key: 'assistant', data: {} }, useDisclosure, renderFactorySlot }
-      const mixed = withDetail(
-        { content, rawInput },
-        { status, display: { diffs: [{ path: 'report.md', oldText: 'old', newText: 'new' }] } },
-      )
-      const component = render(renderNativeActivityTool(owner as never, mixed, t) as ReactElement) as ReactElement
-      const result = render(component) as ReactElement<{ children: ReactNode[] }>
-      expect(result.props.children).toEqual(['native-tool', null])
-    },
-  )
+  ])('keeps supplementary output alongside applied hunks only for a $status call', ({ status, rawInput }) => {
+    const useDisclosure = vi.fn(() => ({ expanded: true, toggle() {}, setExpanded() {} }))
+    const renderFactorySlot = vi.fn(() => 'native-tool')
+    const owner = { node: { kind: 'assistant-step', key: 'assistant', data: {} }, useDisclosure, renderFactorySlot }
+    const mixed = withDetail(
+      { content, rawInput },
+      { status, display: { diffs: [{ path: 'report.md', oldText: 'old', newText: 'new' }] } },
+    )
+    const component = render(renderNativeActivityTool(owner as never, mixed, t) as ReactElement) as ReactElement
+    const result = render(component) as ReactElement<{ children: ReactNode[] }>
+    expect(result.props.children[0]).toBe('native-tool')
+    if (status === 'completed') expect(JSON.stringify(result.props.children[1])).toContain('Report A')
+    else expect(result.props.children[1]).toBeNull()
+  })
 })

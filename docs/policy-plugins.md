@@ -4,17 +4,24 @@
 
 配置 Agent 模式、项目授权、团队后台或 AI 审批，见[会话权限指南](permission-policy.md)。
 
-策略插件可以把同一条规则注册到两个 Host 事件。`dsh-acp/permission-policy` 处理含多种范围的授权请求，`dsh-acp/binary-permission-policy` 处理原生二选一审批卡能够表达的请求。每个请求只进入一条策略链。现有策略显式注册第二个事件后，即可覆盖二选一审批。
+先按请求类型选用 Host 本地事件。每条 `session/request_permission` 最多进入前两条链中的一条。同一规则可以同时监听两者。
 
-这不是旧 `approval/request` 插件的自动迁移接口。旧事件混合自动答复和原生人工二选一，不能作为只查询机器规则的接口；`unavailable` 也不只表示没有规则。策略提供方需要明确接入本事件。
+| 事件                                    | 适用范围                                                                               |
+| --------------------------------------- | -------------------------------------------------------------------------------------- |
+| `dsh-acp/permission-policy`             | 多种授权范围或无法用原生二选一卡片表达的 ACP 选项。                                    |
+| `dsh-acp/binary-permission-policy`      | 原生二选一卡片能表达的 ACP 请求。                                                      |
+| `dsh-acp/elicitation-permission-policy` | [经过核实的 Codex MCP 单次授权表单](#codex-的-mcp-审批表单)。                          |
+| `dsh-acp/pre-tool-policy`               | [Antigravity 的原生命令](#让-antigravity-在同一轮读到命令拒绝理由)，只支持拒绝或交回。 |
+
+Agent 直接执行自带工具或直接调用 MCP 时，插件收不到对应的 ACP 审批请求。Devin 仅对工具桥已核实的 DSH 工具开放前两条策略链。DSH 执行端仍独立检查权限。
 
 ## 安装与公开入口
 
-开发者从 `@zaimokuza/dsh-acp-adapter/permission-policy` 导入公开类型。该 Host ESM 入口导出 `AcpExternalPolicyRequest`、`AcpExternalPolicyDecision`、`AcpPermissionFacts<T>`，并包含 Cordis 服务和事件声明。默认导出是可显式挂载的策略服务类。适配器主插件默认不安装它；只注册事件监听器而不挂载服务，也不会触发机器策略。授权调用仍由适配器发起，策略提供方不应自行调用 `evaluate()` 替代该流程。
+从 `@zaimokuza/dsh-acp-adapter/permission-policy` 导入类型、Cordis 事件声明和默认导出的策略服务类。在同一 Host 上通过 DSH 加载组合插件，挂载一次共享服务，规则插件声明依赖 `acpPermissionPolicy`。
 
-策略插件须依赖包含此入口的适配器版本，并通过 DSH 原有插件机制加载在同一 Host。由部署组合插件负责挂载一次策略服务，多个规则插件共享该实例；各规则插件声明 `acpPermissionPolicy` 服务依赖。不要每个规则插件各自重复安装服务，也不要向客户端远程暴露这个事件。这是开发者接入组合，不增加用户设置。
+适配器不会自行安装策略服务。仅注册监听器或监听原生 `approval/request` 均无法接入这些策略事件。由适配器发起授权流程，切勿向客户端公开策略服务或自行调用 `evaluate()` 代答。
 
-下面给出一组完整的组合与规则入口。先创建 `policy-rules.ts`：它演示如何为适配器已识别的 Antigravity runtime 拒绝执行类操作，其余请求继续交给后续策略。示例不是适配器内置规则。
+以下 `policy-rules.ts` 示例拒绝 Antigravity 的执行类请求，其他请求交给下一条规则。
 
 ```ts
 import type { Context } from '@deepseek-ai/cordis'
@@ -23,11 +30,14 @@ import type { AcpExternalPolicyDecision, AcpExternalPolicyRequest } from '@zaimo
 export const inject = ['acpPermissionPolicy']
 
 export function apply(ctx: Context): void {
-  const rule = async (request: AcpExternalPolicyRequest, next: () => Promise<AcpExternalPolicyDecision>): Promise<AcpExternalPolicyDecision> => {
+  const rule = async (
+    request: AcpExternalPolicyRequest,
+    next: () => Promise<AcpExternalPolicyDecision>,
+  ): Promise<AcpExternalPolicyDecision> => {
     if (request.signal?.aborted) return 'cancelled'
     if (request.profile !== 'antigravity') return next()
     if (request.params.toolCall.kind === 'execute')
-      return { decision: 'deny-once', reason: '本会话仅允许读取操作。' }
+      return { decision: 'deny-once', reason: '此会话禁止执行命令。' }
     return next()
   }
   ctx.on('dsh-acp/permission-policy', rule)
@@ -35,7 +45,7 @@ export function apply(ctx: Context): void {
 }
 ```
 
-然后创建通过 DSH 加载的组合插件入口 `index.ts`。它按顺序挂载共享服务与规则；需要多个规则时，在同一位置按所需顺序挂载其他规则插件。
+在组合插件 `index.ts` 中先挂载服务，再依次挂载规则。
 
 ```ts
 import type { Context } from '@deepseek-ai/cordis'
@@ -48,9 +58,9 @@ export async function apply(ctx: Context): Promise<void> {
 }
 ```
 
-此组合插件的 Cordis 生命周期拥有策略服务和规则注册。卸载组合会清理二者；仅卸载某个规则插件不会卸载共享服务。适配器主插件与组合插件可能有不同的 owner，因此不能把“适配器主插件卸载”等同于“策略服务已经卸载”。部署方应显式管理组合的生命周期，不再需要策略时卸载该组合。
+卸载组合插件会清理服务和规则。单独卸载规则或适配器主插件时，独立挂载的共享服务可能仍在运行。
 
-真实策略应使用现有机器规则服务，传递 `request.signal`，并在取消时清理自己的资源。它不能打开审批 UI、调用 `approval.request()` 或将工具操作重新执行一次。ACP 参数是外部 Agent 提供的事实，不是可信的企业策略或工具归属证明。
+规则应传递 `request.signal` 并在取消时释放资源。不要打开审批 UI、调用 `approval.request()` 或重新执行工具。Agent 提供的参数不能证明策略、身份或授权。
 
 ## DSH 补丁预检
 
@@ -70,28 +80,28 @@ export async function apply(ctx: Context): Promise<void> {
 
 ## 请求与返回契约
 
-| 字段        | 含义                                                                                                                                                       |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `agent`     | 原始执行子会话或主会话的真实 DSH `Agent` 对象，不是显示审批卡的父会话。对象身份保持不变；它不是克隆或冻结的 Agent 快照。                                   |
-| `requestId` | 当前适配器权限请求的标识，与既有 asked/decided 审计对应。不要只用外部 `toolCallId` 缓存决定。                                                              |
-| `profile`   | 适配器解析的 runtime 分类，例如 `antigravity`、`devin`、`codebuddy`，不可用时为 `generic`。它不是用户配置的 profile ID 或名称，也不能由请求 `_meta` 改写。 |
-| `dshTool`   | 可选。工具的协议身份与当前 DSH 桥中有效的定义匹配时，`name` 为该定义的名称。原生工具、其他 MCP 服务及仅有显示标题的请求均无此字段。                        |
-| `params`    | 深度只读的完整 ACP 请求，包括原始选项 ID、kind 和名称。服务在第一次异步让出前克隆并冻结 JSON 事实，策略不能修改原请求或后续回复选项。                      |
-| `signal`    | 当前请求和服务生命周期的合并取消信号。策略必须配合取消；不能凭时间经过推断授权成功。                                                                       |
+| 字段        | 含义                                                                                   |
+| ----------- | -------------------------------------------------------------------------------------- |
+| `agent`     | 实际执行的 DSH `Agent` 对象，保留实时身份。父会话代呈请求时仍指向实际执行的子会话。    |
+| `requestId` | 与 `asked` 和 `decided` 审计对应的请求 ID。禁止只按外部 `toolCallId` 缓存决定。        |
+| `profile`   | 适配器解析的 runtime，缺省为 `generic`。配置名称、ID 和请求 `_meta` 均不能替代它。     |
+| `dshTool`   | 可选。`name` 来自桥接工具的当前有效定义。自带工具、其他 MCP 服务或只有显示标题时省略。 |
+| `params`    | 首次异步等待前克隆并冻结的 ACP 请求，含原始选项 ID、类型和名称。                       |
+| `signal`    | 请求与服务生命周期的合并取消信号。规则需响应取消，等待超时不授予权限。                 |
 
 策略可以直接返回以下字符串，也可以返回带说明的 `{ decision, reason?: string }`。
 
-| 结果             | 适配器行为                                                                                                        |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `allow-once`     | 只有唯一 `allow_once` 时才返回其原始 ID；缺少或有多个不同范围的一次允许时，保留完整人工选择。不会转换为长期授权。 |
-| `deny-once`      | 返回唯一 `reject_once` 的原始 ID；无法唯一表达时取消请求，不退回可以允许的人工问答。                              |
-| `not-applicable` | 结束本次策略链，交回原有审批流程。要让下一策略判断，请调用并返回 `next()`。                                       |
-| `cancelled`      | 取消本次授权，不打开人工允许降级。                                                                                |
-| `failed`         | 取消授权，并使用原生反馈说明规则不可用、本次未授权。抛错和非法返回按此处理，不暴露异常详情。                      |
+| 结果             | 适配器行为                                                                                              |
+| ---------------- | ------------------------------------------------------------------------------------------------------- |
+| `allow-once`     | 只有允许机器答复且能唯一确定单次 `allow_once` 时才选中对应 ID。其余情况保留人工选择，不升级为长期授权。 |
+| `deny-once`      | 选择唯一可用的 `reject_once`。无法表达拒绝时取消请求，避免再出现允许选项。                              |
+| `not-applicable` | 结束本次策略链，交回原有审批流程。要让下一策略判断，请调用并返回 `next()`。                             |
+| `cancelled`      | 取消本次授权，不打开人工允许降级。                                                                      |
+| `failed`         | 取消授权，并使用原生反馈说明规则不可用、本次未授权。抛错和非法返回按此处理，不暴露异常详情。            |
 
 请提供简短、适合向用户和 Agent 公开的理由。转交人工时，审批卡先显示理由，再显示原始操作和选项。策略拒绝或取消时，适配器会在同一执行者和 ACP 会话下一次已准入的 `session/prompt` 中附带一次理由。外部 Agent 当前回合的内部推理步骤仍只收到标准权限答复。适配器不会为此发起模型调用。停止请求、关闭连接或替换执行者后，待发理由会丢弃。每条说明最多 512 个字符，每个连接保留最近 16 条。自动允许和规则故障不会转发理由。
 
-策略决定不直接替代 Sidecar 持久化。现有权限处理器继续记录同一组 `asked` / `decided`，完成审计、取消和实例身份检查后才回复 ACP。服务不另设规则库、授权缓存或持久化 owner。
+策略只决定当前请求。适配器完成审计、取消及实例身份检查后才回复 ACP。
 
 ## 让 Antigravity 在同一轮读到命令拒绝理由
 
@@ -100,41 +110,32 @@ export async function apply(ctx: Context): Promise<void> {
 ```ts
 ctx.on('dsh-acp/pre-tool-policy', async (request, next) => {
   if (request.params.toolCall.kind === 'execute')
-    return { decision: 'deny-once', reason: '此工作区只允许只读操作。' }
+    return { decision: 'deny-once', reason: '此工作区禁止执行命令。' }
   return next()
 })
 ```
 
-事件提供执行操作的 Agent、ACP 会话、工具调用和取消信号。公开类型为 `AcpPreToolPolicyRequest` 和 `AcpPreToolPolicyDecision`。规则可以附公开理由拒绝本次调用、调用 `next()` 交给下一条规则，或返回 `not-applicable` 交回 CLI。拒绝决定单独写入 `phase: 'pre-tool'` 的权限审计，关联真实工具调用 ID，Antigravity 在当前轮就能收到理由。规则交回 CLI 后，原有规则继续生效，需要人工确认时仍显示原始选项。已有策略插件可以单独接入这个事件，保留自己的 ACP 审批处理器。
+`AcpPreToolPolicyRequest` 包含执行 Agent、会话 ID、工具调用和取消信号。`AcpPreToolPolicyDecision` 支持带非空公开理由的单次拒绝，或 `not-applicable` 交回 CLI。也可 `return next()` 继续委托。拒绝以 `phase: 'pre-tool'` 和实际调用 ID 记入审计，理由在当前轮送达。交回后 CLI 仍可能请求审批。
 
 ## 多策略顺序与生命周期
 
-事件沿用 Cordis waterfall，而不是汇总投票：
+Cordis 按顺序调用处理者。前面的允许可能使后面的拒绝没有执行机会，部署时请核对注册顺序。
 
-1. 通常按注册顺序进入；显式 `{ prepend: true }` 会排到已有处理者前面。会话作用域过滤仍使用原始 Agent 身份及其祖先范围，兄弟会话不互相接收请求。
-2. 处理者没有适用规则时应 `return next()`。链尾向提供方返回 `not-applicable`。所有规则都委托下一条且 AI 审批已开启时，符合条件的 OpenCode 请求交给已选审查模型；规则直接返回 `not-applicable` 时跳过适配器的 AI 审批。多选项请求仍展示完整选项。普通二选一请求走 DSH 原生审批链，其他已配置的处理器仍可能应答。
-3. 处理者直接返回结果时，其后的处理者不会被调用。直接返回 `not-applicable` 也会停止链；它不是自动跳过当前处理者。
-4. 这是有序的策略委托，**不是所有插件间全局拒绝优先**。前面的允许可以使后面的拒绝没有执行机会。部署方须明确拥有策略顺序；处理者不应调用 `next()` 后改写下游决定。
+1. 默认按注册顺序调用，`{ prepend: true }` 可将监听器前置。作用域按原始 Agent 和祖先过滤，兄弟会话互相隔离。
+2. **`return next()`** 委托下一条规则。若所有规则都委托到底，链尾返回 `not-applicable`。已开启 AI 审批时，符合条件的请求可交给审查模型。不要在调用 `next()` 后改写下游决定。
+3. **直接返回 `not-applicable`** 结束外部策略链，跳过适配器的 AI 审批。普通二选一请求仍可能由 DSH 原生审批链上其他处理器应答。若要求人工确认，也需检查 DSH 和 Agent 的配置。
 
-注册归提供方 Cordis fiber 所有，注销后不再接收新请求。已经接受的异步工作仍由提供方负责清理。策略服务实际卸载时立即取消已接受调用的等待者，并等待已启动回调结算；同进程里忽略取消、永不退出的插件无法被安全强杀，卸载会继续等待。该契约没有超时自动允许或强制结束兜底。
+规则注销后不再接收新请求，仍须清理已接收的工作。服务卸载时取消在途请求并等待回调结束。忽略取消的同进程回调会阻塞卸载。
 
-## 保留的路由与边界
+## 核实工具来源
 
-- 二选一授权在没有适用策略或 AI 许可时交给原生审批。Antigravity 普通交互问答继续由问答服务处理。
-- DSH 工具桥校验当前会话的工具身份和目录。匹配目录本身不授予权限；真正执行时仍需通过宿主的 `tools.execute` 检查。
-- 父页面只代呈原子会话的审批；回复、执行身份和审计仍归原子会话。取消、实例替换和迟到决定不能授予已失效请求。
-- 两个 ACP 授权事件处理 Agent 实际发来的请求。上述 Antigravity 执行前事件覆盖它的原生命令工具。ACP 客户端提供的文件和终端操作仍有各自独立的控制路径。
-- 需要人工确认时，允许询问的会话会等待回答，即使暂时无人在线。后台成员会拒绝或取消这一步，并向上级回报原因。浏览器连接状态不能当作自动允许的条件。不能承诺普遍无人值守或 Host 崩溃后恢复未完成的机器策略调用。
+普通交互问题、合成的内部审批、ACP 客户端文件与终端操作有独立处理路径。父会话只代呈请求，回复、执行身份和审计仍归实际执行的子会话。取消或实例替换会使迟到决定失效。
 
-接入方需要验证自己的规则和部署顺序。
+仅凭工具显示名无法确定 MCP 服务和工具身份。Antigravity 报告合成名称，或 OpenCode 只标识外层 `execute` 时，`dshTool` 可能为空。依赖 DSH 工具清单的规则不能据此允许调用。请按部署需求委托下一条规则或明确拒绝。
 
-Agent 按自己的模式决定是否就 MCP 工具发起审批。它直接调用工具时，这两个策略事件不会触发；DSH 仍在执行时检查该会话的工具权限。`request.dshTool?.name` 可供自定义规则识别工具来源。规则还可核对操作参数和会话范围。
+## Codex 的 MCP 审批表单
 
-官方 Antigravity CLI 1.5.25 的动态 MCP 审批只报告一个合成工具名。OpenCode 2.3.2 在 Code Mode 下询问外层 `execute`，在直连模式下将服务器和工具合并成可能重名的动作名。这些请求中的 `dshTool` 留空；按 DSH 工具清单授权的规则应当调用 `next()`。若部署要求始终人工确认，应在适用的原生权限和规则中保留这种要求。
-
-### Codex 的 MCP 审批表单
-
-策略插件可显式订阅第三个事件 `dsh-acp/elicitation-permission-policy`。公开类型为 `AcpElicitationPolicyRequest`。`request.params` 是 Codex 的原始 `elicitation/create` 表单，`request.toolCall` 是同一提示、同一调用 ID 的工具声明。这两份协议数据均为只读快照。`request.dshTool.name` 来自当前连接已公布且仍有效的 DSH 工具定义。规则可同时核对当前调用者、工具参数和已配置的会话策略。
+`AcpElicitationPolicyRequest` 的 `params` 是 Codex 原始 `elicitation/create` 表单，`toolCall` 是同一提示中同一 ID 的工具声明。两者均为只读快照。`dshTool.name` 来自当前连接已公布且仍有效的 DSH 工具定义。
 
 ```ts
 ctx.on('dsh-acp/elicitation-permission-policy', async (request, next) => {
@@ -149,4 +150,4 @@ ctx.on('dsh-acp/elicitation-permission-policy', async (request, next) => {
 
 已核验的 DSH 工具可附带 `request.dshTool.team`。其中 `rootSessionId` 来自宿主当前的子会话树，`role` 为 `lead` 或 `teammate`。审批展示在谁的页面不影响实际执行者 `request.agent`。只有启用 Teams 的 Lead 或已识别的本地成员才带此字段。Agent 上报的工具参数仍需按工具自身的 schema 解释。
 
-例如，策略插件可在已获授权的团队上把任务板读取限为准确的 `team_task_list`。在上述两个事件共用的规则里，先匹配 `request.dshTool?.name`、`team.rootSessionId`、实际执行者和部署方登记的工具定义，再检查已登记的用户或组织规则是否允许机器回答本次操作。规则明确要求人工时返回 `not-applicable` 结束策略链，未知来源不得推断为已授权。改变任务归属、发送消息和中断成员应分别核验实际目标、权限和参数。在工具真正执行时通过 DSH 的工具守卫再次核对执行者与参数。这里的审批仅适用于当前 ACP 请求，执行端的权限检查仍然有效。
+例如，仅对已授权团队的 `team_task_list` 允许自动答复。核对 `request.dshTool?.name`、根会话、执行者、已登记工具定义和适用规则。任务分派、发消息和中断成员需分别核验实际目标与参数。执行时仍由 DSH 工具守卫复核。

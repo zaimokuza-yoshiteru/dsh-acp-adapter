@@ -60,7 +60,7 @@ function localFilesystem(ctx: Context): 'bare' | 'sandbox' | undefined {
   return undefined
 }
 
-function registersFileTool(fiber: Fiber, name: NativeFileToolName): boolean {
+export function registersFileTool(fiber: Fiber, name: NativeFileToolName): boolean {
   const config = fiber.effectiveConfig
   if (typeof config !== 'object' || config === null) return false
   return name === 'apply_patch'
