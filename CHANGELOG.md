@@ -12,6 +12,8 @@ This log also covers release candidates. Check [GitHub Releases](https://github.
 - 调整输入框下方的模式、额度和模型控件。窄屏收起模型名时，Agent 图标移到左侧设置入口。打开菜单仍能查看完整选项。修复了部分权限配置缺少绕过审批警示图标的问题，审批权限不变。
 - 在 Agent 命令面板按 End 滚到底后再搜索，结果列表会从顶部显示，焦点保留在搜索框。
 - 更新插件图标和详情页。Agent 名称、连接状态和管理操作分列对齐，添加菜单与按钮同宽，版本号靠右显示。
+- 工作详情用 DSH 的差异视图展示经核对的编辑和写入结果。仅有工具参数时不再推测新建文件。混合输出分项显示，资源引用与可打开的交付文件分开呈现。
+- 中英文指南加入会话和 Agent 配置截图，说明如何在 DSH 插件详情页升级 RC、检查工具结果和预览交付的表格。
 
 ### English
 
@@ -19,6 +21,8 @@ This log also covers release candidates. Check [GitHub Releases](https://github.
 - Aligned mode, quota and model controls in the composer. When DSH hides the model name in a narrow window, the Agent icon moves to the settings button on the left. Open the menu for all options. Restored the warning icon for permission settings that report approval bypass. Permissions are unchanged.
 - After you scroll to the end of the Agent command list and search, results start at the top and focus stays in the search field.
 - Updated the plugin icon and details page. Agent names, connection status and actions line up across rows. The Add Agent menu matches the button width and shows versions on the right.
+- Work details show confirmed edits and writes in the DSH diff viewer. Tool arguments alone no longer imply a new file. Mixed outputs list resource references separately from files delivered for preview.
+- Illustrated Chinese and English guides cover RC updates from plugin details, inspecting results and previewing delivered spreadsheets.
 
 ## 0.3.0-rc.4.1
 

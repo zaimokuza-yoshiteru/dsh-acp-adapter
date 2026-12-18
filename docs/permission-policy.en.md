@@ -1,18 +1,16 @@
 # Permissions in an ACP session
 
-[简体中文](permission-policy.md)
+[中文](permission-policy.md) · [Teams](#team-scoped-rules-and-background-runs) · [Handoffs](#session-tools) · [Project grants](#opencode-project-tool-permissions) · [AI approval](#ai-approval) · [Organization policies](policy-plugins.en.md)
 
-The Agent decides when to request permission for its own tools and MCP calls. DSH executes tools exposed by the session and checks each call against its current tool definitions and execution rules. [Integrate your own policy plugin](policy-plugins.en.md).
+**Need a person to answer every request?** Turn off AI approval in the adapter and check the Agent’s own ask rules and DSH approval settings. The Agent decides when to ask. A built-in tool that runs directly sends no approval request to DSH.
 
-For blank or duplicate approval labels, check the scope shown with each choice. An “always” choice can affect future calls. If the Agent changes the operation or marks it complete or failed while approval is pending, the adapter cancels the request. Review the updated operation in a fresh request.
+Check the scope beside blank or duplicate options. A standing grant can affect future calls. A pending request is cancelled if the operation changes or finishes. Verify any new request before answering.
 
 ## Agent modes and DSH tool permissions in a conversation
 
-When you select an ACP model, the composer shows the Agent’s modes and settings. Before sending the first message, you can preselect options found during the connection check. Some idle sessions let you choose the next mode from the last reported options while disconnected. Reconnect to change other settings. Controls are read-only during a turn or if you only have viewing rights.
+After selecting an ACP model, you can preselect settings from the connection check. Some idle sessions let you choose the next mode while disconnected. Reconnect to change other settings. Controls are read-only during a turn or with view-only access.
 
-The DSH preset picker stays hidden even when the Agent offers no modes. Entering `/permission` alone points you to the Agent menu. Switching back to a native model restores the DSH permission control for that chat.
-
-When you explicitly select a model in a main session, DSH saves that choice for the session and tries to update the global default in the background. If successful, other blank sessions that inherit the default may follow. Changing a member’s model affects only that member.
+DSH hides its permission preset picker for ACP models. Entering `/permission` alone points to the Agent menu. Switching back to a native model restores the picker.
 
 | Action                                      | Scope                                                                                                                                                                           |
 | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -20,7 +18,7 @@ When you explicitly select a model in a main session, DSH saves that choice for 
 | Change the DSH permission preset            | Changes this conversation’s sandbox and approval policy for DSH tools. Authorized users can explicitly run the DSH command `/permission <preset>`. The Agent mode is preserved. |
 | Allow one ACP request                       | Replies to that request. A subsequent DSH tool call through the bridge still passes the DSH tool directory, sandbox and execution checks.                                       |
 
-The DSH native approval service defaults to `ask`. The `never` policy rejects requests for native approval immediately. The `danger-full-access` preset pairs a permissive sandbox with `never`. Operations that need no approval remain subject to that sandbox. Selecting an ACP model preserves the current DSH permission preset and the default for future chats. The external Agent supplies its own initial mode and ACP permission choices.
+DSH defaults to `ask`. The `never` policy immediately rejects requests requiring native approval. The `danger-full-access` preset combines a permissive sandbox with `never`. Operations requiring no approval may still run. Choosing ACP preserves the DSH permission preset.
 
 ## Team-scoped rules and background runs
 
@@ -30,11 +28,11 @@ In the lead chat, open **Select model → Subagents → When human input is need
 - **Lead and members** lets members wait for human input. Review pending requests in the lead chat or open the member chat.
 - **Background** runs the lead and all members in the background. They decline or cancel steps requiring a person, report the reason and can continue other authorized work.
 
-When a chat inherits **Team background mode** from the global settings, ACP members run in the background. ACP leads do so only when Agent Teams is on. With Agent Teams off, the menu shows **Global · Lead only** and the lead can still ask. To include that lead, choose **Background** in the individual chat.
+With the global **Team background mode**, members run in the background. The lead also runs in the background if Agent Teams is on. Otherwise the lead can ask. To put both in the background, choose **Background** in this chat.
 
-If background mode alone prevented an ACP member from asking, verify that the action did not run, then select **Lead and members** and retry. With native approval enabled, DSH sets `never` on newly delegated local child sessions. Changing the team setting leaves this policy in place. Tool calls requiring native DSH approval will still be declined. A vendor’s internal subagents follow that Agent’s own delegation rules.
+**When a member’s request is declined**, check that the operation did not run. If background mode blocked the question, select **Lead and members** and retry. DSH approval rules still apply independently. With the native approval service enabled, newly delegated local sessions default to `never`. Tools needing native DSH approval will still be declined. Internal subagents follow the vendor’s rules.
 
-Independent reviews can still call a model and consume review tokens. In a background session, a step that reaches the generic DSH human approval service ends there.
+Independent reviews can incur review costs even for background tasks.
 
 ## Session tools
 
@@ -51,23 +49,25 @@ Local file routing changes the DSH MCP directory. Native Agent operations use th
 
 ## OpenCode project tool permissions
 
-On Windows, you can use the `@opencode/cli` npm package. When the command is `opencode.cmd` and the argument is `acp`, the adapter recognizes the npm launcher and starts the package’s declared `bin/opencode.exe` directly. You can also enter the full path to that executable in the command field.
+On Windows with `@opencode/cli`, specify the npm launcher `opencode.cmd` and argument `acp`, or the full path to `bin/opencode.exe`.
 
-Edit the local OpenCode profile in the plugin settings and open **OpenCode project tool permissions**. Choose the project directory in the Host file picker or enter its absolute path, then enter the exact DSH MCP tool name, such as `todo_write`. Remove that row and save to revoke the grant. When project tool permissions are configured for a direct `opencode acp` launch, the adapter first checks the local CLI’s permission behavior in isolation. The check uses private temporary configuration and a disposable session to issue synthetic permission requests without calling a model. The working process verifies that it runs the measured OpenCode distribution before generating an exact Build rule for this connection. Resume and project grants vary independently. For example, 2.4.5 supports resuming and uses native approval for tools. Existing user, project and agent Ask or Deny rules take precedence. DSH still checks the arguments and execution. Build already permits many MCP actions by default. If a deployment removes Build’s default allow and no other rule matches, OpenCode asks. A project grant can remove that prompt for the selected tool.
+1. Edit the local OpenCode profile in plugin details and open **OpenCode project tool permissions**.
+2. Select the absolute local project directory, enter an exact DSH MCP tool name such as `todo_write` and save. The grant applies only to this directory and tool. Remove the row and save to revoke it.
+3. Use a direct `opencode acp` launch in Build mode. The adapter checks CLI behavior with private temporary settings and synthetic permission requests without calling a model. The running process verifies the same distribution before generating a rule for this connection.
 
-DSH 0.3 can select an execution host for each call. File tools that accept an explicit host or resolve one dynamically stay on DSH MCP. They are ineligible for local file routing and name-based project grants. Host selection retains its own approval rules. Host-independent tools such as `todo_write` remain eligible for project grants.
+Existing Ask and Deny rules take precedence. Build may already allow some actions. A project grant saves a prompt only when the tool would otherwise ask and no other rule matches. DSH still checks arguments and execution rights.
 
-DSH stores the choices in the Agent profile and loads them through a process-private OpenCode configuration. The adapter leaves existing OpenCode files intact. On Windows, the generated files inherit access permissions from the account’s temporary directory. Use a per-user temporary directory for project grants. SSH sessions, other directories, other modes and CLIs that fail the permission checks use native approval. The project grant also requires compatible inline configuration and a verifiable connection, server and tool.
+File tools that accept an explicit host or resolve one dynamically stay on DSH. They are ineligible for name-based grants and local file routing. Host selection has its own approval rules.
+
+DSH stores grants in the Agent profile. OpenCode reads them through process-private configuration, leaving existing files intact. Use a per-user temporary directory on Windows. Project grants exclude SSH, other directories or modes, incompatible inline settings and unverifiable CLIs, connections, services or tools.
 
 ## Antigravity project command grants
 
-The adapter has no “remember this command for this project” option for Antigravity. Keep the Agent’s ask rules for steps requiring a person. The absence of a prompt alone cannot tell you whether the Agent used AI review.
-
-Shell commands and MCP tools have separate grants. ACP may still prompt in a new or reconnected session after a CLI Global Allow or Project rule. The Agent may omit which rule matched. Check how the installed CLI, mode and account handle approvals. [ACP tool permissions](https://agentclientprotocol.com/protocol/v1/tool-calls)
+Shell commands and MCP tools have separate grants. ACP may still prompt on a new or reconnected session after a CLI Global Allow or Project rule. The adapter has no option to remember a command for a project. Keep the Agent’s ask rules when a person must confirm.
 
 ## Human confirmation in CodeBuddy
 
-In a test with CodeBuddy 2.185.0, native `auto` performed a write covered by `permissions.ask` without sending DSH a request. Use a verified `default` configuration when the workflow requires a person. When the Agent sends a request, the adapter preserves its choices.
+CodeBuddy `auto` can write files without sending DSH a request, even with `permissions.ask` configured. If human approval is required, verify `default` mode and the actual rules in an isolated project first.
 
 ## AI approval
 
@@ -76,12 +76,12 @@ In a test with CodeBuddy 2.185.0, native `auto` performed a write covered by `pe
 3. On first enablement, an authorized operation below high risk is allowed once. A high-risk action or one that explicitly conflicts with the task is declined once. Turn on **Ask me before AI declines an action** to decide these requests yourself. The configuration values are `highRiskAction: deny` and `highRiskAction: ask`, respectively. An older configuration with only `aiApproval: true` retains manual review.
 4. A shield on the composer shows review is available. A clock shows a review in progress. With audit access, select the badge to inspect the action, model judgment and final decision source for each request. A refusal and any suggested alternative also appear in the chat. Parameters and explanations are redacted. Missing information in older records is marked unavailable, while existing backups retain their original contents.
 
-A missing model, changed profile identity, ambiguous one-time option, unclear authorization or timeout follows the conversation’s human or background policy. Worker verification and inference have separate time budgets of 15 seconds each for Devin and 20 each for OpenCode. Stopping the turn or losing the connection invalidates a pending answer. The adapter can include the refusal reason in the next independently submitted prompt on the same connection. OpenCode can continue in the same chat after a refusal.
+Missing models, identity changes, ambiguous single-use options, unclear authority and timeouts follow the chat’s human or background policy. Stopping a turn or disconnecting invalidates a pending answer. A refusal reason can reach the same connection in the next independently submitted message.
 
 ### Devin
 
-Review covers DSH tools whose origin the bridge has verified. DSH checks each tool again at execution. Devin’s own tools retain their native approval path. A Devin reviewer needs the CLI’s tool-free summarizer role and verified model, extension and MCP isolation. Organization-enforced extensions, a reviewer tool call or unverifiable isolation return the request to the human or background policy. Older configurations default to `swe-2-high`. If it is unavailable, choose another model in plugin details.
+Review covers DSH tools verified by the bridge. DSH checks each tool again at execution. Devin’s own tools use native approval. The reviewer requires the CLI’s tool-free summarizer role and checks on the model, extensions and MCP isolation. Mandatory extensions, a reviewer tool call or unverifiable isolation return the request to the human or background policy.
 
 ### OpenCode
 
-A local `opencode acp` main session can review built-in file, search and terminal requests with verifiable origins. Version 2.3.2 was tested. The business connection verifies origins at startup. Existing connections without that evidence wait until reconnection. The reviewer checks the text endpoint, provider, configuration, plugins and MCP inventory, and replies only after isolation and audit succeed. DSH bridge tools, internal child sessions, interactive questions and ambiguous requests retain their normal handling. OpenCode’s Ask omits the rule that triggered it. Leave AI approval off when your organization requires a person to answer every Ask.
+Local `opencode acp` main sessions support review of verified built-in file, search and terminal requests. The connection verifies tool origins at startup. Review checks the text endpoint, provider, configuration, plugins and MCP list, then replies only after isolation and audit succeed. DSH bridge tools, internal child sessions, questions and ambiguous requests keep their normal handling. **OpenCode Ask omits which rule triggered it. Keep AI approval off if a person must answer every Ask.**

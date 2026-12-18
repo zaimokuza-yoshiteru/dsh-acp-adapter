@@ -502,6 +502,7 @@
     "README.en.md",
     "LICENSE",
     "locale/*.json",
+    "docs/images/*.png",
     "docs/permission-policy.md",
     "docs/permission-policy.en.md",
     "docs/policy-plugins.md",
