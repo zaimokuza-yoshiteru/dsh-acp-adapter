@@ -4,6 +4,18 @@
 
 This log also covers release candidates. Check [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) for published installation commands, dates and package checksums.
 
+## 0.3.0-rc.4.3
+
+### 中文
+
+- 适用于 DSH `0.3.0-rc.4`。更新 Devin、Codex、Gemini CLI、Qwen Code 等 14 个 Agent 条目的图标，统一中英文安装指南的浅色截图。
+- 新增[图标来源清单](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/v0.3.0-rc.4.3/assets/agent-icons/sources.json)。更新 ACP 目录时检查图标变化，供维护者复核。插件仍使用随包安装的图标。
+
+### English
+
+- Requires DSH `0.3.0-rc.4`. Updated icons for 14 Agent entries, including Devin, Codex, Gemini CLI and Qwen Code. The Chinese and English guides now use light screenshots throughout.
+- Added an [icon source list](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/v0.3.0-rc.4.3/assets/agent-icons/sources.json). Registry updates flag icon changes for review. The plugin still loads all artwork locally.
+
 ## 0.3.0-rc.4.2
 
 ### 中文
