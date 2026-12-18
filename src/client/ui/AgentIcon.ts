@@ -20,15 +20,15 @@ export function profileIcon(id: string, profile: Identity | undefined, size = 16
 
 /** Only fixed artwork is eligible. A profile name, executable or remote URL is never an image source. */
 function agentMark(catalog: string): Mark | undefined {
-  const key = catalog === 'opencode-v2' ? 'opencode' : catalog
+  const key = catalog === 'opencode-v2' ? 'opencode' : catalog === 'kimi' ? 'kimi-code' : catalog
   if (!Object.hasOwn(artwork, key)) return
   const found = cache.get(key)
   if (found) return found
-  const svg = artwork[key as keyof typeof artwork]
+  const image = artwork[key as keyof typeof artwork]
   const mark = {
     key,
-    url: `data:image/svg+xml,${encodeURIComponent(svg)}`,
-    monochrome: svg.includes('currentColor'),
+    url: image.startsWith('data:image/png;base64,') ? image : `data:image/svg+xml,${encodeURIComponent(image)}`,
+    monochrome: image.includes('currentColor'),
   }
   cache.set(key, mark)
   return mark

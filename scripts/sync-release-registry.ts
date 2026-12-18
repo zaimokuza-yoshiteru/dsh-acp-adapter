@@ -18,6 +18,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import type { RegistrySnapshot, ExecutableSnapshot, ExecutableEntry } from './registry-snapshot.ts'
+import { auditRegistryIcons, validateIconSources } from './agent-icons.ts'
 import { validateSnapshot } from './registry-snapshot.ts'
 
 export interface RegistrySyncReport {
@@ -29,6 +30,7 @@ export interface RegistrySyncReport {
   hashes: Record<string, string>
   agentCount: number
   changes: ReturnType<typeof changes>
+  icons: Awaited<ReturnType<typeof auditRegistryIcons>>
   error?: string
 }
 
@@ -104,6 +106,7 @@ function changes(before: ReturnType<typeof snapshot>, after: ReturnType<typeof s
 
 function summary(report: RegistrySyncReport) {
   const delta = report.changes
+  const { online, hashes, review, unconfirmed } = report.icons
   return [
     '## ACP Registry',
     '',
@@ -118,6 +121,16 @@ function summary(report: RegistrySyncReport) {
         `- Updated: ${escape(item.id)} (${escape(item.from)} → ${escape(item.to)}); fields: ${item.fields.map(escape).join(', ') || 'none'}${item.executableChanged ? '; executable defaults changed' : ''}.`,
     ),
     ...(report.error ? ['', `Reason: ${escape(report.error)}`] : []),
+    '',
+    '### Agent icons',
+    '',
+    online
+      ? `Checked ${Object.keys(hashes).length} ACP icon files. Packaged artwork is unchanged.`
+      : 'Offline fallback. No icon files requested.',
+    ...Object.entries(review)
+      .sort()
+      .map(([id, reason]) => `- Review ${escape(id)} — ${escape(reason)}`),
+    ...(unconfirmed.length ? [`- Brand identity still unconfirmed for ${unconfirmed.map(escape).join(', ')}.`] : []),
     '',
     'Frozen release inputs (SHA-256):',
     '',
@@ -143,6 +156,7 @@ async function download() {
 }
 
 // Reject a broken fallback before trying the network. Never hide a repository defect.
+validateIconSources()
 const baseline = snapshot(target)
 const beforeHashes = hashes(target)
 let report: RegistrySyncReport
@@ -155,7 +169,7 @@ if (requireFrozen) {
 }
 if (requireFrozen || (process.argv.includes('--reuse') && existsSync(join(evidence, 'report.json')))) {
   report = read<RegistrySyncReport>(join(evidence, 'report.json'))
-  snapshot(evidence)
+  const frozen = snapshot(evidence)
   if (
     report.sourceCommit !== sourceCommit ||
     !isDeepStrictEqual(report.baselineHashes, beforeHashes) ||
@@ -164,6 +178,15 @@ if (requireFrozen || (process.argv.includes('--reuse') && existsSync(join(eviden
   ) {
     throw new Error('Frozen registry input does not match this source commit or its recorded hashes')
   }
+  // Replay only the recorded digests. A missing or inconsistent report must fail before either file is replaced.
+  if (
+    !report.icons?.hashes ||
+    !isDeepStrictEqual(
+      report.icons,
+      await auditRegistryIcons(frozen.registry.agents, report.status !== 'fallback', report.icons.hashes),
+    )
+  )
+    throw new Error('Invalid frozen Registry icon report')
 } else {
   const stage = mkdtempSync(join(tmpdir(), 'dsh-registry-sync-'))
   let selected = target
@@ -205,6 +228,7 @@ if (requireFrozen || (process.argv.includes('--reuse') && existsSync(join(eviden
       hashes: hashes(evidence),
       agentCount: next.registry.agents.length,
       changes: changes(baseline, next),
+      icons: await auditRegistryIcons(next.registry.agents, !failure),
       ...(failure ? { error: failure } : {}),
     }
     writeFileSync(join(evidence, 'report.json'), `${JSON.stringify(report, null, 2)}\n`)
@@ -213,10 +237,12 @@ if (requireFrozen || (process.argv.includes('--reuse') && existsSync(join(eviden
   }
 }
 
+const markdown = summary(report)
 // Both files are already validated. File-system errors remain fatal, so a partial
 // write can never proceed to packing. On sync failure do not touch the old files.
 if (report.status !== 'fallback') for (const name of files) copyFileSync(join(evidence, name), join(target, name))
-const markdown = summary(report)
+if (Object.keys(report.icons.review).length)
+  console.warn('::warning::ACP icon review needed. See the Registry summary. Packaged artwork is unchanged.')
 writeFileSync(join(evidence, 'summary.md'), markdown)
 if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, markdown)
 if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `status=${report.status}\n`)

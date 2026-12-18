@@ -2,9 +2,13 @@
 
 The artwork identifies the corresponding tools. Names and marks belong to their respective owners. No affiliation or endorsement is implied.
 
-- [Lobe Icons](https://github.com/lobehub/lobe-icons/tree/c71762f85b4eb965f369de91a1063cd5cebbd623/packages/static-svg/icons) supplies devin-color, claude-color, codex-color, antigravity-color, codebuddy-color and opencode. OpenCode V2 uses the same mark.
-- The other marks come from the corresponding `<id>/icon.svg` in [ACP Registry](https://github.com/agentclientprotocol/registry/tree/4a648bfb580c1870a33886a1373abf9b98c06ca9), with [Agoragentic](https://github.com/agentclientprotocol/registry/blob/1a665e2f3b8a985566f151f86959854efa87acea/agoragentic-acp/icon.svg) retained from a previous snapshot.
-- The packaged artwork keeps the SVG roots without XML prologues or document type declarations. Monochrome marks use the interface foreground color. The plugin loads no external image URLs.
+[Icon sources](sources.json) records each catalog ID, the exact asset source or alias, and the product reference used for visual review. The Lobe Icons and ACP Registry licenses below cover their respective collections. Other artwork comes directly from the listed publishers and remains subject to their terms. See also the [Devin brand assets](https://devin.ai/brand) and [OpenAI brand guidelines](https://openai.com/brand/).
+
+The plugin embeds static SVGs and PNGs and makes no image requests. We strip XML wrappers, comments and export metadata where applicable. Monochrome marks follow the interface foreground. The PNGs retain their original pixels.
+
+- `sha256` covers packaged SVG text (UTF-8) or decoded PNG bytes. `aliasOf` reuses another local mark.
+- `registrySha256` covers the last reviewed ACP CDN file, including for aliases and overrides. A product mark can intentionally differ from the Registry.
+- `review: unconfirmed` preserves the current artwork pending clearer brand evidence. `review: retained` identifies historical artwork kept for earlier profiles.
 
 ## Lobe Icons
 

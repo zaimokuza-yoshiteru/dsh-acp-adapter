@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { AgentIcon, profileIcon } from '../../../src/client/ui/AgentIcon.ts'
+import sources from '../../../assets/agent-icons/sources.json' with { type: 'json' }
 import artwork from '../../../assets/agent-icons/icons.json' with { type: 'json' }
 
 function renderProfile(id: string, config: Parameters<typeof profileIcon>[1]) {
@@ -41,8 +42,22 @@ it('falls back for unknown ids, hostile keys and external sources', () => {
   }
 })
 
-it('packages static SVGs with only local paint references', () => {
+it('uses the same local artwork for aliases declared in the source list', () => {
+  for (const [id, source] of Object.entries(sources)) {
+    if ('aliasOf' in source) expect(AgentIcon({ id }).props).toEqual(AgentIcon({ id: source.aliasOf }).props)
+  }
+})
+
+it('packages only static SVGs with local paint references or small inline PNGs', () => {
   for (const [id, svg] of Object.entries(artwork)) {
+    if (svg.startsWith('data:image/png;base64,')) {
+      const bytes = Buffer.from(svg.split(',')[1]!, 'base64')
+      expect(bytes.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a')
+      expect(bytes.readUInt32BE(16)).toBe(bytes.readUInt32BE(20))
+      expect(bytes.readUInt32BE(16)).toBeLessThanOrEqual(192)
+      expect(AgentIcon({ id }).props).toMatchObject({ 'data-acp-agent-icon': id, src: svg, alt: '' })
+      continue
+    }
     expect(svg, id).toMatch(/^<svg\b/)
     expect(svg, id).not.toMatch(
       /<(!|\?|script|style|image|use|foreignObject|animate|set\b)|\bon\w+\s*=|href\s*=|url\((?!#)/i,

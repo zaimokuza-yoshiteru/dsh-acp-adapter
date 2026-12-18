@@ -1,6 +1,6 @@
 {
   "name": "@zaimokuza/dsh-acp-adapter",
-  "version": "0.3.0-rc.4.2",
+  "version": "0.3.0-rc.4.3",
   "description": "Use AI agents from the DSH session UI.",
   "icon": "./icon.svg",
   "keywords": [
@@ -498,6 +498,7 @@
     "cordis.patch.yml",
     "assets/registry/*.json",
     "assets/agent-icons/NOTICE.md",
+    "assets/agent-icons/sources.json",
     "README.md",
     "README.en.md",
     "LICENSE",

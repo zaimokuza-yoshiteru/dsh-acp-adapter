@@ -72,6 +72,10 @@ node scripts/github-release.ts --tag v0.1.6-alpha.2.0 --backfill --changelog CHA
 
 要更新仓库里的回退基线，手动运行 [registry sync 工作流](../.github/workflows/registry-sync.yml)，检查 `registry-snapshot-for-review` 的报告，只将成功验证的两个 JSON 通过普通 PR 放回 `assets/registry/`。`fallback` 结果不代表新目录。目录快照校验也不等于逐个 Agent 的运行验收。
 
+同步报告的 **Agent icons** 会列出需要复核的条目。先看 [图标来源清单](../assets/agent-icons/sources.json) 和[字段说明](../assets/agent-icons/NOTICE.md)。同步只比对固定 ACP CDN 上的图标，网址变化、文件内容变化、新增或缺失 ID、读取失败都交给人工复核。重跑使用首次报告。图标读取失败不阻断目录更新，未知条目使用通用图标。
+
+复核时对照产品官网，确认小尺寸、深浅色和别名。保留证据不足的原图，标记 `unconfirmed`。确认变更后再更新 `icons.json`、来源和摘要，执行 `pnpm exec vitest run test/unit/client/agent-icon.spec.ts test/unit/scripts/agent-icons.spec.ts`。同步不会自动替换素材，也不会检测官网单独换标。
+
 ## 桌面版本与回退
 
 跨宿主升级先备份配置、会话和插件数据库，再按[迁移验证步骤](../test/e2e/README.md#版本迁移的补充验证)核对旧会话恢复、审计保留和误降级拒绝。DSH 0.3 会跳过不兼容的旧插件。回退需要使用与旧插件匹配的宿主，并按宿主的迁移说明处理其数据。
