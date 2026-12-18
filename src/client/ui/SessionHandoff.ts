@@ -12,6 +12,10 @@ import {
 import { Button, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types'
+import type { SnapshotSelectorHook } from '@deepseek-ai/dsh-client-store'
+import { acpAgentIdFromRoute } from '../../contract/agent-config.ts'
+import { includesRoute, type UseRouteOwnership } from '../data/managed-routes.ts'
+import { iconProfiles, profileIcon } from './AgentIcon.ts'
 import { crossBackendSelectionLabel } from './CrossBackendModal.ts'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { useSessionActionAccess, type SessionAccessSource } from './session-action-access.ts'
@@ -208,7 +212,8 @@ export function HandoffDock({
 
 type EditorProps = HandoffProps & {
   language(): 'zh' | 'en'
-  useAgentSettings(select: (snapshot: AcpScopeSnapshot) => boolean): boolean
+  useAgentSettings: SnapshotSelectorHook<AcpScopeSnapshot>
+  useRouteOwnership: UseRouteOwnership
   loadModelCatalog(): Promise<ModelCatalog | null>
   profileName(provider: string): string | undefined
 }
@@ -228,6 +233,7 @@ function Draft({
   loadModelCatalog,
   profileName,
   useAgentSettings,
+  useRouteOwnership,
 }: EditorProps & { record: AcpHandoffView }): ReactNode {
   const [catalog, setCatalog] = useState<ModelCatalog | null>(null)
   useEffect(() => {
@@ -245,6 +251,9 @@ function Draft({
   const historyAvailable = useAgentSettings((state) =>
     state.status === 'ready' && state.value ? state.value.handoffHistoryTool !== false : !record.historyToolDisabled,
   )
+  const managed = useRouteOwnership((routes) => includesRoute(routes.providers, record.target.provider))
+  const id = managed ? acpAgentIdFromRoute(record.target.provider) : undefined
+  const profile = useAgentSettings((state) => (id ? iconProfiles(state)?.[id] : undefined))
   const targetName = crossBackendSelectionLabel(record.target, catalog, profileName(record.target.provider), t)
   const [fields, setFields] = useState<HandoffFields>(() => ({
     document: record.document,
@@ -376,7 +385,11 @@ function Draft({
         if (fields.document.trim()) void finish('send')
       },
     },
-    h('div', { className: css.header }, h('strong', null, t('handoffRecipient', { target: targetName }))),
+    h(
+      'div',
+      { className: css.header },
+      h('strong', null, id && profileIcon(id, profile, 18), t('handoffRecipient', { target: targetName })),
+    ),
     h(
       'label',
       { className: css.task },

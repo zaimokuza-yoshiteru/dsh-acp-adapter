@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   agentControlFooter,
+  bypassChoice,
   expandedAgentControlGroups,
   agentControlLabel,
   agentControlMenuGroups,
@@ -37,6 +38,28 @@ const snapshot = (overrides: Partial<AcpAgentSessionSnapshotView> = {}): AcpAgen
 })
 
 describe('ACP Agent control presentation', () => {
+  it.each(['permission_mode', 'approval-mode', 'permissionMode', 'approvalMode'])(
+    'preserves bypass warnings for uncategorized %s choices',
+    (id) => {
+      const option = {
+        type: 'select' as const,
+        id,
+        name: 'Permissions',
+        currentValue: 'bypassPermissions',
+        options: [
+          { value: 'bypassPermissions', name: 'Always allow' },
+          { value: 'default', name: 'Bypass' },
+        ],
+      }
+      const groups = agentControlMenuGroups(snapshot({ configOptions: [option] }), t)
+      const primary = primaryAgentControlGroup(groups)!
+      expect(primary.id).toBe('config:' + id)
+      expect(bypassChoice(primary, primary.choices[0])).toBe(true)
+      expect(bypassChoice(primary, primary.choices[1])).toBe(false)
+      expect(bypassChoice({ ...primary, id: 'config:network' }, primary.choices[0])).toBe(false)
+    },
+  )
+
   it('shows the selected secondary value, follows Agent resets and never borrows another model’s speed', () => {
     const model = {
       type: 'select' as const,

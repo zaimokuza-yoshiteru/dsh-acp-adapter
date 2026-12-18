@@ -143,6 +143,7 @@ const forkOutcomes: Readonly<Record<NativeForkFailure, AcpUiOutcome>> = {
 async function registerUi(ctx: ClientContext): Promise<void> {
   const navigation = new ConversationNavigation(ctx)
   const acpRemote: AcpRemoteLike = ctx.remote.dshAcp
+  const settingsScope = ctx.configForms.get<AcpSettings>(ACP_SETTINGS_NS)
   const sessionAccessSource: SessionAccessSource = (sessionId, action) => {
     // Host and Client merge different RemoteAccess faces into Cordis Context.
     // This UI reads only the published Client source, and never grants on absence.
@@ -158,6 +159,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
         locale: 'acpActivity',
         inject: (source) => ({
           access: sessionAccessSource,
+          hooks: { agentSettings: settingsScope },
           navigate: (id: SessionId) => navigation.from(source)(id),
           load: async (source: string) => {
             const result = await acpRemote.createdAgentSessions(source)
@@ -179,7 +181,6 @@ async function registerUi(ctx: ClientContext): Promise<void> {
       mode: 'one-shot',
     })
   }
-  const settingsScope = ctx.configForms.get<AcpSettings>(ACP_SETTINGS_NS)
   const managedRoutes = new ManagedAcpRouteCatalog(async () => {
     const result = await acpRemote.ownedProviderRoutes()
     return result.ok ? result.value : undefined
@@ -399,6 +400,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
     acpRemote,
     () => feedback.report('member-model-unavailable'),
     () => feedback.report('member-model-check-failed'),
+    { routes: managedRoutes.store, settings: settingsScope },
   )
   installNativeToolRenderer(ctx)
   installAcpAssistantStream(ctx, {
@@ -566,7 +568,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
                     language: (): 'zh' | 'en' =>
                       ctx.locale.resolveText({ en: 'en', zh: 'zh' }) === 'zh' ? 'zh' : 'en',
                     ...transitionModelLabels,
-                    hooks: { agentSettings: settingsScope },
+                    hooks: { agentSettings: settingsScope, routeOwnership: managedRoutes.store },
                   }),
                 },
                 HandoffComposer,

@@ -175,6 +175,8 @@ const ALLOWED_CROSS_LAYER: Readonly<Record<Layer, readonly Layer[]>> = {
  */
 const ALLOWED_SRC_ESCAPES: Readonly<Record<string, readonly string[]>> = {
   'client/index.ts': ['../../lib/typert.remote-client.js'],
+  // Only the client-side identity component embeds fixed, offline Agent artwork.
+  'client/ui/AgentIcon.ts': ['../../../assets/agent-icons/icons.json'],
   // catalog 数据内嵌边：纯数据 JSON（CI 快照，无 host 代码依赖），只许 client
   // 数据模块引用——见 src/client/data/catalog.ts 头注释。
   'client/data/catalog.ts': ['../../../assets/registry/registry.json', '../../../assets/registry/executables.json'],

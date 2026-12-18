@@ -17,7 +17,12 @@ import {
   focusWithoutRing,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { agentControlSummary, expandedAgentControlGroups, showAgentToggleName } from './agent-session-controls.ts'
+import {
+  agentControlSummary,
+  bypassChoice,
+  expandedAgentControlGroups,
+  showAgentToggleName,
+} from './agent-session-controls.ts'
 import type { AgentControlChoice, AgentControlGroup, AgentControlTranslate } from './agent-session-controls.ts'
 import { adapterPackage } from './portal-scope.ts'
 import css from './AcpAgentControl.module.css'
@@ -29,6 +34,7 @@ type Props = {
   readonly nativeCommands?: AcpNativeCommandDirectory & { readonly owner: string }
   readonly footer?: readonly MenuEntry[]
   readonly label: string
+  readonly agentIcon?: ReactNode
   readonly primaryGroup?: AgentControlGroup | undefined
   readonly expanded?: boolean
   readonly inlineSetting?: string
@@ -48,6 +54,7 @@ type Props = {
 
 /** Known ACP ids only select artwork. They never grant a permission or add a setting. */
 function controlIcon(group: AgentControlGroup | undefined, choice: AgentControlChoice | undefined, size: number) {
+  if (bypassChoice(group, choice)) return h(IconWarningTriangleOutlineMedium, { size })
   const write = choice?.write
   const key = group?.kind === 'mode' ? (write?.kind === 'mode' ? write.id : write?.value) : group?.id
   switch (key) {
@@ -61,9 +68,6 @@ function controlIcon(group: AgentControlGroup | undefined, choice: AgentControlC
       return h(IconQuestionOutlineMedium, { size })
     case 'plan':
       return h(IconPlanOutlineMedium, { size })
-    case 'bypass':
-    case 'bypassPermissions':
-      return h(IconWarningTriangleOutlineMedium, { size })
     case 'config:speed':
     case 'config:fast':
     case 'config:fast-mode':
@@ -79,6 +83,7 @@ export function AgentSessionMenu({
   nativeCommands,
   footer,
   label,
+  agentIcon,
   primaryGroup,
   expanded,
   inlineSetting,
@@ -135,6 +140,7 @@ export function AgentSessionMenu({
     h('span', { className: css.toggleLabel }, prefix, h('span', null, group.name), ' ', group.current)
   const showName = primaryGroup && secondary && showAgentToggleName(secondary)
   const main = primaryGroup?.choices.find((choice) => choice.current)
+  const warn = bypassChoice(primaryGroup, main)
   const title = [
     ...(primaryGroup ? [primaryGroup.name, label] : [t('agentControlTooltip')]),
     ...summary.details,
@@ -159,7 +165,7 @@ export function AgentSessionMenu({
           ? choice.current
             ? h(IconCheckOutlineMedium, { size: 14 })
             : null
-          : group.kind === 'mode'
+          : group.kind === 'mode' || bypassChoice(group, choice)
             ? controlIcon(group, choice, 14)
             : undefined,
         label: h(
@@ -277,8 +283,11 @@ export function AgentSessionMenu({
           h(
             'span',
             { className: css.triggerIcon, 'aria-hidden': true },
-            controlIcon(primaryGroup ?? summary.visible, main, 16),
+            inlineSetting || warn
+              ? controlIcon(primaryGroup ?? summary.visible, main, 16)
+              : h(IconSlidersTwoOutlineMedium, { size: 16 }),
           ),
+          !warn && agentIcon && h('span', { className: css.compactAgentIcon, 'aria-hidden': true }, agentIcon),
           h(
             'span',
             { className: css.triggerLabel },
@@ -293,7 +302,10 @@ export function AgentSessionMenu({
               showName ? toggleLabel(secondary, ' · ') : ' · ' + secondary.current,
             ),
           secondary && summary.more > 0 && h('span', { className: css.more }, '+' + summary.more),
-          h(IconChevronDownOutlineMedium, { className: `${css.chevron}${open ? ` ${css.chevronOpen}` : ''}` }),
+          h(IconChevronDownOutlineMedium, {
+            size: 12,
+            className: `${css.chevron}${open ? ` ${css.chevronOpen}` : ''}`,
+          }),
         ),
       }),
       ...(footer === undefined || footer.length === 0 ? {} : { footer }),

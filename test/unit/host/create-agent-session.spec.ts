@@ -125,6 +125,11 @@ describe('independent Agent sessions', () => {
     expect(deps.submit).toHaveBeenCalledTimes(1)
     expect(requests.list('source').map((row) => row.sessionId)).toEqual([second.sessionId, first.sessionId])
     expect(requests.list('unrelated')).toEqual([])
+    const verified = requests.list('source', deps.targetProfile)
+    expect(verified.map((row) => row.profileMatches)).toEqual([true, true])
+    expect(JSON.stringify(verified)).not.toContain('profile-generation-1')
+    expect(requests.list('source', () => 'replacement')).toEqual(requests.list('source'))
+    expect(requests.list('source')[0]).toEqual({ ...selected, sessionId: second.sessionId })
     expect((await create('next-owner-input', selected)).sessionId).not.toEqual(first.sessionId)
   })
   it('allows a blank chat, refuses an automatic remote task and retries a changed destination exactly once', async () => {

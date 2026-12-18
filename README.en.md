@@ -48,6 +48,8 @@ DSH 0.3.0-rc.4 desktop downloads · [macOS (Apple silicon)](https://download.dee
 2. Open **Plugins → ACP adapter**. Choose an Agent from the [official catalog](https://agentclientprotocol.com/registry) or enter its command manually. Saving starts a connection check. If it fails, resolve the issue shown and select **Re-check**.
 3. Start a session and choose the Agent and model. With more than four models, use the search box to filter by name or ID. If the connection succeeds but the Agent lists no models, select **Agent current configuration**.
 
+The icon beside the model name identifies the Agent providing it. In narrow windows, the icon moves to the settings button at the lower left of the composer. Open the menu to see all options. Unknown Agents use a terminal icon.
+
 For the quota meter and plan details, see [Check your account and usage](#check-your-account-and-usage).
 
 The catalog marks these six entries as tested with the adapter. Capabilities vary by CLI version, platform and account.

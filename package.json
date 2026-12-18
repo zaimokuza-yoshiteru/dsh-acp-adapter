@@ -497,6 +497,7 @@
     "lib/typert.remote-client.d.ts.map",
     "cordis.patch.yml",
     "assets/registry/*.json",
+    "assets/agent-icons/NOTICE.md",
     "README.md",
     "README.en.md",
     "LICENSE",
