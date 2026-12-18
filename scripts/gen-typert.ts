@@ -22,12 +22,14 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { validateIconSources } from './agent-icons.ts'
 import { validateSnapshot } from './registry-snapshot.ts'
 import { DSH_SOURCE_VERSION } from './dsh-target.ts'
 import { WorkspaceTypertGenerator } from '@deepseek-ai/dsh-typert-generator'
 
 const checkMode = process.argv.includes('--check')
 const PACKAGE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+validateIconSources()
 validateSnapshot(
   JSON.parse(readFileSync(join(PACKAGE_DIR, 'assets/registry/registry.json'), 'utf8')),
   JSON.parse(readFileSync(join(PACKAGE_DIR, 'assets/registry/executables.json'), 'utf8')),
