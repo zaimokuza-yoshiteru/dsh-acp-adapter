@@ -11,10 +11,21 @@ import {
   writeDevinLiveCredentials,
 } from '../../scripts/devin-live-auth.ts'
 
+import type { AcpRemoteService } from '../../src/remote/service.ts'
+import { required } from './required.ts'
 import type { DevinManualApprovalContext } from './live-devin-team-approval.ts'
 
 export interface DevinLiveFixtureContext extends DevinManualApprovalContext {
   readonly tempDirectory: string
+}
+
+export async function devinCatalogCommand(remote: Pick<AcpRemoteService, 'health'>, id: string) {
+  // Saving the profile already checked the connection. A targeted health request would require a new probe.
+  const { providers } = await remote.health()
+  return required(
+    providers.find((entry) => entry.id === id),
+    'Missing Devin catalog profile',
+  ).command
 }
 
 /** Use the same project directory that the desktop adopts when it opens the workspace. */
