@@ -498,6 +498,7 @@
     "cordis.patch.yml",
     "assets/registry/*.json",
     "assets/agent-icons/NOTICE.md",
+    "assets/agent-icons/sources.json",
     "README.md",
     "README.en.md",
     "LICENSE",

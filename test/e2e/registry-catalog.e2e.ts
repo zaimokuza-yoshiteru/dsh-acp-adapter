@@ -133,6 +133,16 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
       'opencode',
     ])
     expect(icons).toHaveLength(items.length)
+    // Exercise the browser decoder and Host CSP for the bundled SVG and PNG marks.
+    for (const id of ['kimchi', 'minimax-code']) {
+      if (icons.includes(id))
+        expect(await menu.locator(`[data-acp-agent-icon="${id}"]`).getAttribute('src')).toMatch(
+          /^data:image\/png;base64,/,
+        )
+    }
+    await menu.locator('img[data-acp-agent-icon]').evaluateAll(async (nodes) => {
+      await Promise.all(nodes.map((node) => (node as HTMLImageElement).decode()))
+    })
     const menuText = await menu.innerText()
     expect(menuText.indexOf('OpenCode')).toBeGreaterThan(menuText.indexOf(verifiedHeading))
     expect(menuText.indexOf('OpenCode')).toBeLessThan(menuText.indexOf('Catalog entries · Unverified ·'))
