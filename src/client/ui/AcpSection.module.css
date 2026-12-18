@@ -65,6 +65,9 @@
   overflow-wrap: anywhere;
 }
 .reviewModelValue {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -98,14 +101,15 @@
   text-decoration: underline;
 }
 .addActions {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
   gap: 8px;
   min-width: 0;
 }
 .addMenu {
-  flex: 1 1 0;
+  width: 100%;
   min-width: min(180px, 100%);
+  box-sizing: border-box;
 }
 /* The native search rule sets a 216px minimum after its anchor-width rule.
    Size the actual portaled card, keeping DSH placement and viewport margins. */
@@ -119,30 +123,34 @@
 }
 .catalogEntry {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
+  align-items: center;
+  gap: 9px;
   min-width: 0;
 }
 .catalogName {
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .catalogVersion {
-  flex: none;
+  max-width: 43%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
   color: var(--dsw-alias-label-tertiary);
   font-size: 12px;
 }
 .addButton {
   box-sizing: border-box;
   display: inline-flex;
-  flex: 1 1 0;
+  width: 100%;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-width: min(180px, 100%);
+  min-width: 0;
   height: 40px;
   padding: 0 12px;
   border: 1px dashed var(--dsw-alias-border-l3);
@@ -223,7 +231,7 @@
 }
 .rowCard {
   min-width: 0;
-  padding-block: 10px;
+  padding-block: 12px;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -305,14 +313,28 @@
   }
 }
 .rowIdentity {
-  margin-inline-end: auto;
-  display: inline-flex;
+  display: grid;
+  grid-template-columns: minmax(0, clamp(186px, 27cqi, 270px)) minmax(0, 1fr);
   align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
+  gap: 12px;
+  flex: 1 1 320px;
   min-width: 0;
 }
+.connectionStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xs-13);
+  overflow-wrap: anywhere;
+}
+.connectionStatus > span {
+  flex: none;
+}
 .rowName {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
   min-width: 0;
   overflow-wrap: anywhere;
   font-size: 14px;
@@ -356,7 +378,7 @@
 }
 .editorHeader {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
 }
 .editorTitle {
@@ -593,13 +615,19 @@
 .rowCard + .rowCard {
   border-block-start: 0.5px solid var(--dsw-alias-border-l2);
 }
-@container acp-panel (max-width:460px) {
+@container acp-panel (max-width: 670px) {
   .rowIdentity {
+    grid-template-columns: minmax(0, 1fr) auto;
     flex-basis: 100%;
+  }
+  .connectionStatus {
+    font-size: 12px;
   }
   .rowActions {
     margin-inline-start: auto;
   }
+}
+@container acp-panel (max-width: 460px) {
   .settingGroup > summary {
     font-size: 13px;
   }

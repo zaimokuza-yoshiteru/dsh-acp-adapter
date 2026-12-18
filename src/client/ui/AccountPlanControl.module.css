@@ -19,7 +19,8 @@
   color: var(--dsw-alias-label-secondary);
   font: inherit;
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 400;
+  line-height: 20px;
   cursor: pointer;
 }
 .reviewBadge,
@@ -39,21 +40,24 @@
   gap: 6px;
   align-items: center;
   padding-inline: 6px;
-  font-size: 12px;
+  font-size: 13px;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
   color: var(--dsw-alias-label-secondary);
 }
+.period {
+  color: var(--dsw-alias-label-tertiary);
+}
 .loadingMeter {
   width: 38px;
-  height: 5px;
+  height: 4px;
   margin-inline: 6px;
   border-radius: var(--dsw-radius-sm);
   background: var(--dsw-alias-interactive-bg-active);
 }
 .meter progress {
   width: 38px;
-  height: 5px;
+  height: 4px;
   accent-color: var(--dsw-alias-state-business-primary);
 }
 .trigger[data-stale] .meter {
@@ -74,6 +78,18 @@
     display: none;
   }
 }
+@container (max-width: 380px) {
+  .meter progress,
+  .loadingMeter {
+    width: 20px;
+  }
+}
+@container (max-width: 320px) {
+  .meter progress,
+  .loadingMeter {
+    width: 16px;
+  }
+}
 @media not (forced-colors: active) {
   .meter progress {
     appearance: none;
@@ -86,9 +102,13 @@
     background: transparent;
   }
   .meter progress::-webkit-progress-value {
+    border-radius: 999px;
+    corner-shape: round;
     background: var(--dsw-alias-state-business-primary);
   }
   .meter progress::-moz-progress-bar {
+    border-radius: 999px;
+    corner-shape: round;
     background: var(--dsw-alias-state-business-primary);
   }
 }
@@ -163,6 +183,12 @@
   justify-content: space-between;
   gap: 8px;
   margin-bottom: 8px;
+}
+.header strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 .close {
   flex: 0 0 28px;

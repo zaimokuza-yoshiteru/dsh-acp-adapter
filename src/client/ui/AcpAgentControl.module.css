@@ -5,7 +5,7 @@
   min-width: 0;
   max-width: 220px;
   height: 28px;
-  padding: 0 4px 0 12px;
+  padding: 0 4px 0 8px;
   border: none;
   border-radius: var(--dsw-radius-sm);
   outline: none;
@@ -14,7 +14,7 @@
   font: inherit;
   font-size: 13px;
   line-height: 20px;
-  font-weight: 500;
+  font-weight: 400;
   cursor: pointer;
 }
 
@@ -48,6 +48,17 @@
 .triggerIcon {
   display: inline-flex;
   flex: none;
+}
+
+/* Follow the native model selector's compact state even in a desktop split pane.
+   Show the Agent once, moving it here only when DSH replaces its model label. */
+.trigger:has(.compactAgentIcon) .triggerIcon {
+  display: var(--dsh-composer-model-text-display, inline-flex);
+}
+.compactAgentIcon {
+  display: var(--dsh-composer-model-icon-display, none);
+  flex: none;
+  line-height: 0;
 }
 
 .summary,
@@ -127,8 +138,7 @@
   max-width: 124px;
 }
 
-/* DSH's InputBar row is the size container. Retain both reported values
-   as the model selector compacts, even in a narrow desktop side panel. */
+/* The full setting and value stay available in the tooltip and menu. */
 @container (max-width: 560px) {
   .menuAnchor {
     gap: 8px;
@@ -141,23 +151,24 @@
 }
 @container (max-width: 420px) {
   .trigger:not(.retryTrigger) {
-    max-width: 136px;
-    font-size: 12px;
-  }
-  .triggerIcon svg {
-    width: 14px;
-    height: 14px;
-  }
-  .chevron {
-    width: 12px;
+    max-width: 150px;
   }
 }
-@container (max-width: 340px) {
+@container (max-width: 374px) {
   .trigger:not(.retryTrigger) {
-    max-width: 112px;
+    max-width: 86px;
   }
-  .trigger:has(.summary) .triggerIcon {
+  .summary,
+  .more {
     display: none;
+  }
+}
+@container (max-width: 304px) {
+  .trigger:has(.compactAgentIcon) .triggerLabel {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
   }
 }
 

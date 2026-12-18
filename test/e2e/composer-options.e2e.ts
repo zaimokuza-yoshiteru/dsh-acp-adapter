@@ -66,7 +66,7 @@ it('tracks model-specific speed through selection, acknowledgement, reload, rese
       credits: null,
       checkedAt: Date.now(),
       windows: [
-        { key: 'primary', minutes: 1440, remainingPercent: 72, resetsAt: null },
+        { key: 'primary', minutes: 1440, remainingPercent: 100, resetsAt: null },
         { key: 'secondary', minutes: 10080, remainingPercent: 45, resetsAt: null },
       ],
     }))
@@ -117,6 +117,19 @@ it('tracks model-specific speed through selection, acknowledgement, reload, rese
     const readSpeed = async () =>
       (await service.agentSessionSnapshot(sessionId)).configOptions?.find((o) => o.id === 'speed')?.currentValue
     await expectLabel('Code · Standard')
+    const model = card.locator('[data-slot="conversation.input.model"] button').first()
+    const expectSameRow = async () => {
+      await expect
+        .poll(async () => {
+          const controls = required(await trigger.boundingBox())
+          const picker = required(await model.boundingBox())
+          return Math.abs(controls.y + controls.height / 2 - picker.y - picker.height / 2)
+        })
+        .toBeLessThan(2)
+    }
+    const mark = '[data-acp-agent-icon="devin"]'
+    await model.locator(mark).waitFor()
+    expect(await trigger.locator(mark).isVisible()).toBe(false)
     await trigger.click()
     await page.getByRole('menuitem', { name: /^Smart/ }).click()
     await expectLabel('Smart · Standard')
@@ -131,6 +144,14 @@ it('tracks model-specific speed through selection, acknowledgement, reload, rese
     await expect.poll(() => trigger.evaluate((el) => el === document.activeElement)).toBe(true)
     await host.ctx.sessionController.selectModel({ sessionId, provider, model: flash })
     await expectLabel('Smart')
+    // A model without a secondary control must not bring back a hidden label and wrap the send button.
+    const desktop = required(page.viewportSize())
+    await page.setViewportSize({ width: 320, height: 844 })
+    await trigger.locator(mark).waitFor()
+    if (direct) await card.locator('[data-dsh-acp-quota] progress').waitFor()
+    await expectSameRow()
+    await page.setViewportSize(desktop)
+    await model.locator(mark).waitFor()
     await trigger.click()
     expect(await speed.count()).toBe(0)
     await page.keyboard.press('Escape')
@@ -167,6 +188,10 @@ it('tracks model-specific speed through selection, acknowledgement, reload, rese
     await expanded.waitFor({ state: 'hidden' })
     await expectLabel('Smart · Fast')
     await expect.poll(() => trigger.evaluate((el) => el === document.activeElement)).toBe(true)
+    await trigger.locator(mark).waitFor()
+    expect(await model.locator(mark).isVisible()).toBe(false)
+    expect(await trigger.getAttribute('aria-label')).toContain('Fast')
+    await expectSameRow()
     await capture('composer-390-zh-dark')
     await trigger.click()
     await speed.waitFor()

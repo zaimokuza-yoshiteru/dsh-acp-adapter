@@ -432,6 +432,15 @@ describe('ACP activity journal', () => {
     }
   })
 
+  it('preserves an applied overwrite as a write while the full diff is deferred', () => {
+    const display = {
+      hostFileTool: 'write',
+      diffs: [{ path: 'file.ts', oldText: 'before', newText: 'x'.repeat(20_000) }],
+    }
+    const preview = encodeActivityPreview('{}', JSON.stringify(display), 4096)!
+    expect(decodeActivityPreview(preview)).toMatchObject({ detailOperation: 'write', detailPaths: ['file.ts'] })
+  })
+
   it('opens packed large activities from previews without decompressing their exact revision', async () => {
     const { root, sidecar } = store()
     const id = SessionId('session-1')

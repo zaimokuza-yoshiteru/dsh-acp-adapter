@@ -7,6 +7,7 @@ export const identifiedPlanEntries = z.array(planEntry.extend({ priority: planPr
 
 /** Complete presentation data, kept separately from bounded diagnostic JSON. */
 export const activityPresentationSchema = z.object({
+  hostFileTool: z.enum(['write', 'edit']).optional(),
   diffs: z.array(z.object({ path: z.string(), oldText: z.string().nullable(), newText: z.string() })).optional(),
   plan: z.array(planEntry.extend({ priority: planPriority.optional() })).optional(),
   planPath: z.string().optional(),

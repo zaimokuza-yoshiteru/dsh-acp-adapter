@@ -204,6 +204,13 @@ describe.each(profiles)('Agent controls: %s', (profile) => {
               .toBeLessThanOrEqual(1)
             await search.fill('native')
             await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBe(0)
+            expect(await search.evaluate((el) => el === el.ownerDocument.activeElement)).toBe(true)
+            expect(await list.locator('li code').allTextContents()).toEqual(['/plan', '/status'])
+            // A late scroll frame must not move the filtered results after an initial zero.
+            await page.evaluate(
+              () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+            )
+            expect(await list.evaluate((el) => el.scrollTop)).toBe(0)
             await search.fill('')
           } finally {
             await page.setViewportSize(viewport)

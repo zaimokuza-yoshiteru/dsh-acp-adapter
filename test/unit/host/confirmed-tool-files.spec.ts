@@ -2,6 +2,8 @@ import path from 'node:path'
 import { describe, it, expect } from 'vitest'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionSeq, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { activityDiffsOf } from '../../../src/contract/activity-diffs.ts'
+import { FileDiffReceipts } from '../../../src/host/tools/file-diff-receipts.ts'
 import { confirmedToolFiles } from '../../../src/host/tools/tool-files.ts'
 import { ProgramCallReceipts } from '../../../src/host/tools/program-call-receipts.ts'
 import { maxProgramCalls } from '../../../src/contract/program-calls.ts'
@@ -149,6 +151,124 @@ describe('confirmed DSH file changes', () => {
     const diffs = Array.from({ length: 40 }, (_, i) => ({ ...diff, path: path.join(workspace, String(i)) }))
     const result = confirmedToolFiles(7, workspace, 'apply_patch', { meta: { diffs } }, 'root', undefined)
     expect(result).toEqual({ turn: 7, files: Array.from({ length: 32 }, (_, i) => String(i)), truncated: true })
+  })
+})
+
+describe('prompt-local DSH file diff receipts', () => {
+  const args = { file_path: 'src/sample.ts', old_string: 'old', new_string: 'new' }
+  const content = [{ type: 'text', text: 'Edited sample.ts' }]
+  const applied = { ...meta, diffs: [{ path: file, oldText: 'context\nold', newText: 'context\nnew' }] }
+  const alive = () => true
+  function fixture() {
+    const receipts = new FileDiffReceipts('dsh')
+    const _meta = receipts.issue(workspace, 'edit', args, applied, content)
+    expect(_meta).toBeDefined()
+    return { receipts, reply: { content, isError: false, _meta } }
+  }
+  it('shows actual applied context only in a matched, settled activity, never in the MCP response', () => {
+    const { receipts, reply } = fixture()
+    expect(JSON.stringify(reply)).not.toMatch(/context|old_string|new_string|fixture/)
+    const hostFileDiff = receipts.claim('id', { result: reply, error: null }, undefined, alive)!
+    const project = (extra: Record<string, unknown>) =>
+      activitiesForNotification(
+        { sessionId: 's', update: { sessionUpdate: 'tool_call_update', toolCallId: 'id' } },
+        'fallback',
+        { callId: 'id', status: 'completed', kind: 'edit', rawInput: args, rawOutput: reply, hostFileDiff, ...extra },
+      )[0]!
+    expect(project({}).display?.diffs).toEqual(applied.diffs)
+    expect(project({}).display?.hostFileTool).toBe('edit')
+    expect(project({ rawInput: { server: 'dsh', tool: 'edit', arguments: args } }).display?.diffs).toEqual(
+      applied.diffs,
+    )
+    expect(project({ content: [{ type: 'diff', ...diff }] }).display?.diffs).toEqual([diff])
+    for (const altered of [
+      { status: 'cancelled' },
+      { status: 'failed' },
+      { status: 'running' },
+      { rawInput: { ...args, new_string: 'other' } },
+      { name: 'bash' },
+      { kind: 'read' },
+      { locations: [{ path: 'other' }] },
+      { hostFileDiff: null },
+      { rawInput: { server: 'foreign', tool: 'edit', arguments: args } },
+    ]) {
+      expect(project(altered).display).toBeUndefined()
+    }
+  })
+  it('keeps empty confirmed creations distinct from unverified writes and unchanged overwrites', () => {
+    const receipts = new FileDiffReceipts('dsh')
+    const rawInput = { file_path: file, content: '' }
+    const create = { path: file, operation: 'create', diffs: [] }
+    const commit = { path: file, operation: 'create', before: null, after: '' }
+    expect(receipts.issue(workspace, 'write', rawInput, create, content)).toBeUndefined()
+    expect(
+      receipts.issue(workspace, 'write', rawInput, create, content, { ...commit, before: 'existing' }),
+    ).toBeUndefined()
+    expect(
+      receipts.issue(workspace, 'write', rawInput, { ...create, operation: 'update' }, content, commit),
+    ).toBeUndefined()
+    const _meta = receipts.issue(workspace, 'write', rawInput, create, content, commit)
+    expect(receipts.claim('id', { content, isError: false, _meta }, 'write', alive)?.diffs).toEqual([
+      { path: file, oldText: null, newText: '' },
+    ])
+    expect(activityDiffsOf({ toolKind: 'edit', rawInput })).toEqual([])
+  })
+  it('accepts complete ACP diffs, including an omitted old side, and never coerces invalid or secret sides', () => {
+    const create = { type: 'diff', path: file, newText: '' }
+    expect(activityDiffsOf(create)).toEqual([{ path: file, oldText: null, newText: '' }])
+    for (const invalid of [
+      { oldText: 42 },
+      { path: ' ' },
+      { newText: '[truncated]' },
+      { oldText: 'password=fixture' },
+      { newText: 'Bearer <redacted>' },
+    ])
+      expect(activityDiffsOf({ content: [create, { ...create, ...invalid }] })).toEqual([])
+  })
+  it('rejects changed, forged, expired and cross-call receipts, including late identity conflicts', () => {
+    const { receipts, reply } = fixture()
+    expect(receipts.claim('wrong-name', reply, 'write', alive)).toBeUndefined()
+    expect(receipts.claim('revoked', reply, 'edit', () => false)).toBeUndefined()
+    for (const bad of [
+      { ...reply, isError: true },
+      { ...reply, content: [] },
+      { ...reply, _meta: { ...reply._meta, foreign: true } },
+      { result: reply, error: null, isError: true },
+      { ...reply, _meta: {} },
+      { ...reply, error: 'failure' },
+    ])
+      expect(receipts.claim('bad', bad, 'edit', alive)).toBeUndefined()
+    expect(receipts.claim('first', reply, 'edit', alive)).toBeDefined()
+    expect(receipts.claim('second', reply, 'edit', alive)).toBeUndefined()
+    expect(receipts.claim('first', undefined, null, alive)).toBeNull()
+    expect(receipts.claim('first', reply, 'edit', alive)).toBeUndefined()
+    receipts.clear()
+    expect(receipts.claim('first', reply, 'edit', alive)).toBeUndefined()
+  })
+  it('never clips a hunk, mixes targets or includes sensitive context', () => {
+    const receipts = new FileDiffReceipts('dsh')
+    for (const invalid of [
+      { path: path.join(workspace, 'other.ts') },
+      { oldText: 42 },
+      { newText: 'password=example' },
+      { oldText: '[truncated]' },
+      { newText: 'a'.repeat(65537) },
+    ]) {
+      expect(
+        receipts.issue(workspace, 'edit', args, { ...meta, diffs: [diff, { ...diff, ...invalid }] }, content),
+      ).toBeUndefined()
+    }
+    expect(receipts.issue(workspace, 'edit', { ...args, file_path: '../other.ts' }, meta, content)).toBeUndefined()
+    expect(receipts.issue(workspace, 'edit', args, { ...meta, stopped: true }, content)).toBeUndefined()
+    expect(
+      receipts.issue(
+        workspace,
+        'write',
+        { file_path: file, content: 'new' },
+        { ...meta, operation: 'update' },
+        content,
+      ),
+    ).toBeDefined()
   })
 })
 

@@ -85,7 +85,7 @@ it.skipIf(Boolean(process.env.DSH_E2E_ELECTRON)).each(['default', 'scriptandstyl
         // Selection opens an unsaved editor; no Agent or model is launched.
         stage = `${theme}: select entry`
         await menu
-          .getByRole('menuitem', { name: theme === 'light' ? /^Codex ·/ : 'Add manually', exact: theme === 'dark' })
+          .getByRole('menuitem', { name: theme === 'light' ? /^Codex\s+\S/ : 'Add manually', exact: theme === 'dark' })
           .tap()
         const name = detail.getByLabel('Display name', { exact: true })
         await name.waitFor({ state: 'visible' })

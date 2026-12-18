@@ -16,7 +16,12 @@ import { currentTool } from './current-tool.ts'
 import { revisitForgePanel } from './forge-panel.ts'
 import { nativeToolProvider } from './native-tool-provider.ts'
 import { acpWorktreeUnsupported } from '../../contract/fork-messages.ts'
-import { dshPatchSyntaxError, hasDynamicToolHost, type ReadNativeFileTools } from './native-file-routing.ts'
+import {
+  dshPatchSyntaxError,
+  hasDynamicToolHost,
+  registersFileTool,
+  type ReadNativeFileTools,
+} from './native-file-routing.ts'
 import { nativeFileToolNames } from '../../contract/delegation.ts'
 import { ToolDirectoryOwner } from './tool-directory-owner.ts'
 import type { ToolSchema } from '@deepseek-ai/dsh-llm'
@@ -43,6 +48,7 @@ import { SessionLogOffset, type Session, type SessionEvent } from '@deepseek-ai/
 import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
 import { toolFilesRecord } from '../../contract/tool-files.ts'
 import { confirmedToolFiles } from './tool-files.ts'
+import { FileDiffReceipts, hostFileDiff } from './file-diff-receipts.ts'
 import { hostProgramCalls, isProgramTool, ProgramCallReceipts } from './program-call-receipts.ts'
 import { toolContent } from './tool-content.ts'
 import { generatedContextBlock } from '../../runtime/text-block-boundary.ts'
@@ -609,6 +615,7 @@ export async function createDshToolBridge(
   }
   const nonce = randomBytes(8).toString('hex')
   const serverName = wireProfile === 'devin' ? 'dsh' : `dshteam_${nonce}`
+  const fileDiffReceipts = new FileDiffReceipts(serverName)
   const path = `/${randomBytes(32).toString('hex')}`
   // The connection owns caller identity. Keep native tool names intact so
   // upstream prompts, descriptions and plugin instructions share one contract.
@@ -1204,6 +1211,7 @@ export async function createDshToolBridge(
           // ACP display row own these children if the peer echoes the receipt.
           const programEvents =
             programStart === undefined ? undefined : await agent.session.readEvents(programStart).catch(() => undefined)
+          let fileMeta: Record<string, string> | undefined
           if (
             callAdmission &&
             directory.prompt === executedPrompt &&
@@ -1221,6 +1229,18 @@ export async function createDshToolBridge(
                 workspace &&
                 confirmedToolFiles(callAdmission.turn, workspace, definition.name, result, hostCallId, programEvents)
               if (files) appendPluginRecord(agent.session, toolFilesRecord, files)
+              const name = definition.name
+              if (
+                workspace &&
+                files &&
+                !executedPrompt.aborted &&
+                result.isError === false &&
+                (name === 'edit' || name === 'write') &&
+                nativeToolProvider(ctx, agent, definition, '@deepseek-ai/dsh-tool-fs', (owner) =>
+                  registersFileTool(owner, name),
+                )
+              )
+                fileMeta = fileDiffReceipts.issue(workspace, name, args, result.meta, content, result.value)
             } catch {
               // A display failure must never invite a retry of a committed write.
             }
@@ -1229,7 +1249,8 @@ export async function createDshToolBridge(
             programTool && programEvents && directory.prompt === executedPrompt && sameAdmission()
               ? programCallReceipts.issue(programTool, hostCallId, programEvents)
               : undefined
-          return { content, isError: result.isError, ...(programMeta && { _meta: programMeta }) }
+          const responseMeta = programMeta ?? fileMeta
+          return { content, isError: result.isError, ...(responseMeta && { _meta: responseMeta }) }
         } finally {
           releaseExecution?.()
         }
@@ -1332,6 +1353,7 @@ export async function createDshToolBridge(
       adapterPromptOrdinal = promptOrdinal
       presented.clear()
       programCallReceipts.clear()
+      fileDiffReceipts.clear()
       deferredWaitReceipts.clear()
       identifiedWaitCalls.clear()
       waitCallsWithOtherContent.clear()
@@ -1366,6 +1388,7 @@ export async function createDshToolBridge(
       adapterPromptOrdinal = undefined
       presented.clear()
       programCallReceipts.clear()
+      fileDiffReceipts.clear()
     },
     async drainPrompt() {
       const pending = [...drainingPrompts]
@@ -1432,6 +1455,24 @@ export async function createDshToolBridge(
           (input?.server !== serverName || (reportedTool !== undefined && displayed !== reportedTool))) ||
         (identity.source !== undefined && !reportedTool) ||
         (previousName !== undefined && reportedTool !== undefined && reportedTool !== previousName)
+      if ('sessionUpdate' in call) {
+        const file = fileDiffReceipts.claim(
+          call.toolCallId,
+          call.rawOutput,
+          conflict ? null : (reportedTool ?? displayed ?? previousName),
+          (name) => {
+            const definition = definitions.get(name)
+            return (
+              !!definition &&
+              !!directory.prompt &&
+              !directory.prompt.aborted &&
+              directory.isLive() &&
+              directory.isDefinitionLive(definition)
+            )
+          },
+        )
+        if (file !== undefined) call = Object.assign({ ...call }, { [hostFileDiff]: file })
+      }
       const receipt = programCallReceipts.claim(
         call.toolCallId,
         call.rawOutput,
@@ -1636,6 +1677,7 @@ export async function createDshToolBridge(
         directory.endPrompt()
         presented.clear()
         programCallReceipts.clear()
+        fileDiffReceipts.clear()
         // Revoke execution and stop admission immediately, but keep admitted
         // HTTP responses alive until their handlers have delivered settlement.
         // Destroying sockets first loses the cancellation/result tail even

@@ -1,14 +1,66 @@
-import { createElement } from 'react'
+import { createElement, useSyncExternalStore, type ComponentType } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
-import type { ModelSelectInjected } from '@deepseek-ai/dsh-client-ui-model-selection/client'
+import type { RenderOpts } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { ModelLabelOwner, ModelSelectInjected } from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SessionProjectionMap } from '@deepseek-ai/dsh-session-projection/types'
 import type {} from '../../contract/external-subagent.ts'
 import type { AcpRemoteLike } from '../data/acp-remote.ts'
 import { acpAgentIdFromRoute } from '../../contract/agent-config.ts'
 import { changesModelRoute } from '../../contract/model-transition.ts'
-import { composeNativeSlot } from './native-tool-renderer.ts'
+import type { SettingsScopeLike } from '../data/controller.ts'
+import type { ManagedAcpRouteCatalog } from '../data/managed-routes.ts'
+import { iconProfiles, profileIcon } from './AgentIcon.ts'
+import { composeNativeSlot, type EntryProps } from './native-tool-renderer.ts'
+
+type LabelSources = {
+  routes: ManagedAcpRouteCatalog['store']
+  settings: SettingsScopeLike
+}
+
+type NativePickerProps = { Native: ComponentType<EntryProps>; nativeProps: EntryProps }
+
+/** Subscribe once per picker, even when the directory contains hundreds of models. */
+function createModelPicker({ routes, settings }: LabelSources) {
+  const subscribe = (listener: () => void) => settings.subscribe(listener)
+  const readAgents = () => iconProfiles(settings.getSnapshot())
+
+  return function ModelPicker({ Native, nativeProps }: NativePickerProps) {
+    const { providers } = useSyncExternalStore(routes.subscribe, routes.getSnapshot)
+    const agents = useSyncExternalStore(subscribe, readAgents)
+    const render = nativeProps.renderSlot
+    if (!render || !providers.length) return createElement(Native, nativeProps)
+
+    // DSH owns names, localized badges and interaction. Decorate only its fallback
+    // so a model-label extension installed before or after us still wins.
+    const renderSlot: typeof render = (key, owner, options) => {
+      if (key !== 'conversation.input.model.label') return render(key, owner, options)
+      const { provider } = owner as ModelLabelOwner
+      const id = acpAgentIdFromRoute(provider.id)
+      const opts = options as RenderOpts | undefined
+      if (!id || !providers.includes(provider.id) || opts?.fallback == null) return render(key, owner, options)
+
+      const agent = agents && Object.hasOwn(agents, id) ? agents[id] : undefined
+      return render(key, owner, {
+        ...opts,
+        fallback: createElement(
+          'span',
+          {
+            style: { display: 'inline-flex', alignItems: 'center', gap: 6, maxWidth: '100%', verticalAlign: 'bottom' },
+          },
+          profileIcon(id, agent),
+          createElement(
+            'span',
+            { style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+            opts.fallback,
+          ),
+        ),
+      })
+    }
+    return createElement(Native, { ...nativeProps, renderSlot })
+  }
+}
 
 /** Keep the stock resource-scoped picker and refuse an unsupported member choice before its RPC. */
 export function installMemberModelPickerGuard(
@@ -17,7 +69,9 @@ export function installMemberModelPickerGuard(
   remote: Pick<AcpRemoteLike, 'backendOf'>,
   refused: () => void,
   readFailed: () => void,
+  sources: LabelSources,
 ): void {
+  const ModelPicker = createModelPicker(sources)
   composeNativeSlot(
     ctx,
     'conversation.input.model',
@@ -37,7 +91,8 @@ export function installMemberModelPickerGuard(
     (Native, props) => {
       const sessionId = props.sessionId as SessionId
       const native = props as unknown as ModelSelectInjected
-      if (sessions.subagentAddress(sessionId)?.mode !== 'continuable') return createElement(Native, props)
+      if (sessions.subagentAddress(sessionId)?.mode !== 'continuable')
+        return createElement(ModelPicker, { Native, nativeProps: props })
       const select: ModelSelectInjected['select'] = async (target) => {
         const binding = sessions.binding(sessionId)
         const facts = binding?.session.projections.faceOf('acpExecution').getSnapshot() as
@@ -76,7 +131,7 @@ export function installMemberModelPickerGuard(
         }
         return native.select(target)
       }
-      return createElement(Native, { ...props, select })
+      return createElement(ModelPicker, { Native, nativeProps: { ...props, select } })
     },
     // Use the immediately preceding representable rank. Regular negative ranks
     // stay available to other owners, including ones mounted after this guard.

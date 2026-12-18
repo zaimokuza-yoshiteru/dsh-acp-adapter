@@ -7,6 +7,7 @@ import { agentLoginHint, dropMaskedEnvKey, errorMessageOf, parseArgsText, valida
 import { localizedDiagnostic } from '../data/diagnostics.ts'
 import { catalogEntryOf, catalogInstallUrl } from '../data/catalog.ts'
 import type { AcpAgentConfig, AgentDraft, DraftError } from '../data/logic.ts'
+import { profileIcon } from './AgentIcon.ts'
 import css from './AcpSection.module.css'
 import { supportsOpenCodeProjectTools } from '../../contract/opencode-project-tools.ts'
 import type { AcpSectionWire, AcpTranslate, DirectoryPicker, InputEvent } from './agent-settings-types.ts'
@@ -123,6 +124,7 @@ export function AgentForm(props: {
     h(
       'div',
       { className: css.editorHeader },
+      profileIcon(draft.id, draft, 19),
       h(
         'span',
         { className: css.editorTitle },

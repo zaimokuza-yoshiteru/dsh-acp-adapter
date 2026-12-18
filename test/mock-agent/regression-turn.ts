@@ -369,6 +369,15 @@ export async function regressionTurn(
           { type: 'diff', path: 'full.txt', oldText: prefix + 'E2E_OLD_TAIL\n', newText: prefix + 'E2E_NEW_TAIL\n' },
         ],
       })
+      sendUpdate(session.id, {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'unconfirmed-overwrite',
+        title: 'write',
+        kind: 'edit',
+        status: 'completed',
+        rawInput: { server: 'dsh', tool: 'write', arguments: { file_path: 'existing.txt', content: 'E2E_PROPOSED' } },
+        rawOutput: 'E2E_RESULT_ONLY',
+      })
       say('E2E_NATIVE_PLAN_DIFF_DONE')
       return respond(msg.id, { stopReason: 'end_turn' })
     }

@@ -44,6 +44,10 @@
 }
 
 .header strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  overflow-wrap: anywhere;
   font-size: 15px;
   font-weight: 500;
 }

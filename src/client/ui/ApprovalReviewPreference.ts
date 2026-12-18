@@ -3,6 +3,7 @@ import { IconChevronDownOutlineMedium, Menu, Switch } from '@deepseek-ai/dsh-cli
 import type { AcpSectionWire, AcpTranslate } from './AcpSection.ts'
 import type { AcpPanelSnapshot } from '../data/stores/panel-store.ts'
 import type { ApprovalReviewSelection } from '../../contract/approval-review.ts'
+import { profileIcon } from './AgentIcon.ts'
 import css from './AcpSection.module.css'
 
 function reviewOptions({ settings, health }: AcpPanelSnapshot) {
@@ -64,6 +65,8 @@ export function ApprovalReviewPreference({
   const { saved, choices, current } = reviewOptions(snapshot)
   const single = choices.length === 1 && !saved ? choices[0] : undefined
   const selection = current ?? single
+  const selectedId = current?.selection.profileId ?? (!settings.aiApproval ? single?.selection.profileId : undefined)
+  const icon = (id: string) => profileIcon(id, settings.agents[id])
   const askBeforeDecline =
     settings.highRiskAction === 'ask' || (settings.highRiskAction === undefined && settings.aiApproval)
   const disabled = readOnly || saving
@@ -138,7 +141,7 @@ export function ApprovalReviewPreference({
           minWidthFromAnchor: true,
           listClassName: css.reviewModelMenu,
           selectedId: current?.id ?? (!settings.aiApproval ? single?.id : undefined),
-          items: choices.map(({ id, label }) => ({ id, label })),
+          items: choices.map(({ id, label, selection }) => ({ id, label, icon: icon(selection.profileId) })),
           onClose: () => setMenu(undefined),
           onSelect: (id: string) => {
             const item = choices.find((c) => c.id === id)
@@ -159,9 +162,10 @@ export function ApprovalReviewPreference({
             h(
               'span',
               { id: 'dsh-acp-review-model-value', className: css.reviewModelValue },
+              selectedId && icon(selectedId),
               current?.label ??
                 (saved
-                  ? `${settings.agents[saved.profileId]?.name ?? saved.profileId} · ${saved.model}`
+                  ? `${saved.profileId} · ${saved.model}`
                   : settings.aiApproval
                     ? t('reviewLegacy')
                     : (single?.label ?? t('reviewChoose'))),

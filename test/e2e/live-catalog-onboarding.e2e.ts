@@ -54,7 +54,7 @@ for (const { agent, id, label, model: presetModel } of cases) {
         await page.goto(host.authenticatedUrl)
         const detail = await openAcpPluginDetail(page)
         await detail.getByRole('button', { name: 'Add Agent', exact: true }).click()
-        await page.getByRole('menuitem', { name: new RegExp(`^${label}(?: ·|$)`) }).click()
+        await page.getByRole('menuitem', { name: new RegExp(`^${label}(?: |$)`) }).click()
         await capture('add')
         await detail.getByRole('button', { name: 'Save', exact: true }).click()
         const row = detail.locator(`[data-dsh-acp-agent="${id}"]`)

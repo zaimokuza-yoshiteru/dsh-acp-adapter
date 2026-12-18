@@ -4,6 +4,7 @@ import { draftFromCatalogEntry, emptyDraft, type AgentDraft } from '../data/logi
 import { catalogEntries, type AcpCatalogEntry } from '../data/catalog.ts'
 import type { AcpTranslate } from './agent-settings-types.ts'
 import { adapterPackage } from './portal-scope.ts'
+import { AgentIcon } from './AgentIcon.ts'
 import css from './AcpSection.module.css'
 
 export function AgentCatalogMenu({
@@ -72,8 +73,9 @@ export function AgentCatalogMenu({
     label: h(
       'span',
       { className: css.catalogEntry, title: entry.name },
-      h('span', { className: css.catalogName }, entry.name),
-      entry.version === undefined ? null : h('span', { className: css.catalogVersion }, ` · ${entry.version}`),
+      h(AgentIcon, { id: entry.id, size: 17 }),
+      h('span', { className: css.catalogName, 'data-acp-catalog-name': '' }, entry.name),
+      entry.version === undefined ? null : h('span', { className: css.catalogVersion }, entry.version),
     ),
   })
   return h(Menu, {
@@ -118,7 +120,15 @@ export function AgentCatalogMenu({
       ...unverified.map(catalogItem),
     ],
     footer: [
-      { id: customAgentItemId, label: h('span', { className: css.catalogEntry, ref: addFooter }, t('addCustom')) },
+      {
+        id: customAgentItemId,
+        label: h(
+          'span',
+          { className: css.catalogEntry, ref: addFooter },
+          h(IconPlusOutlineMedium, { size: 16 }),
+          t('addCustom'),
+        ),
+      },
     ],
     onClose: () => {
       setAddMenuOpen(false)

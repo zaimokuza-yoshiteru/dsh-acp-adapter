@@ -308,13 +308,14 @@ export async function installInstalledProfileRegistry(
         return repair
       })
     })
+  const currentProfileIdentity = (id: string) => routeGenerations.get(acpRouteId(id))?.identity
   const stopCreates =
     sidecar?.independentSessions &&
     installCreateAgentSession(
       ctx,
       sidecar.independentSessions,
       () => [...registrations.keys()],
-      (id) => routeGenerations.get(acpRouteId(id))?.identity,
+      currentProfileIdentity,
       () => config.createAgentSessionTool?.get() !== false,
     )
   const profileAdapters = new Map<string, AcpProfileAdapter>()
@@ -601,7 +602,7 @@ export async function installInstalledProfileRegistry(
     ctx.effect(() => () => retryLifetime.abort())
     new AcpRemoteService(ctx, {
       ...(storage && { storage }),
-      createdSessions: (source) => sidecar.independentSessions?.list(source) ?? [],
+      createdSessions: (source) => sidecar.independentSessions?.list(source, currentProfileIdentity) ?? [],
       selectBlankSessionModel: (id, target, authorize) => pickerDefault.selectBlank(id, target, authorize),
       restoreHandoffSource: (id, source, target, authorize) => pickerDefault.restore(id, source, target, authorize),
       handoff: (sessionId, command, authorize, principal) =>

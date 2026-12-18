@@ -42,16 +42,24 @@ export interface AgentControlGroup {
   readonly choices: readonly AgentControlChoice[]
 }
 
+function permissionGroup(group: AgentControlGroup) {
+  return ['config:permission_mode', 'config:permissionmode', 'config:approval_mode', 'config:approvalmode'].includes(
+    normalizeAcpConfigOptionKey(group.id),
+  )
+}
+
+/** Permission selectors can omit the mode category. Never infer a warning from an unrelated option. */
+export function bypassChoice(group: AgentControlGroup | undefined, choice: AgentControlChoice | undefined) {
+  if (!group || (group.kind !== 'mode' && !permissionGroup(group))) return false
+  const write = choice?.write
+  const value = write?.kind === 'mode' ? write.id : write?.value
+  return value === 'bypass' || value === 'bypassPermissions'
+}
+
 /** Promote only a reported permission control or Agent mode. Other custom options stay reachable. */
 export function primaryAgentControlGroup(groups: readonly AgentControlGroup[]): AgentControlGroup | undefined {
   const selectable = groups.filter((group) => group.choices.length > 0)
-  return (
-    selectable.find((group) =>
-      ['config:permission_mode', 'config:permissionmode', 'config:approval_mode', 'config:approvalmode'].includes(
-        normalizeAcpConfigOptionKey(group.id),
-      ),
-    ) ?? selectable.find((group) => group.kind === 'mode')
-  )
+  return selectable.find(permissionGroup) ?? selectable.find((group) => group.kind === 'mode')
 }
 
 /** Expanded composer settings keep a usable main menu even for Agents with only custom config. */

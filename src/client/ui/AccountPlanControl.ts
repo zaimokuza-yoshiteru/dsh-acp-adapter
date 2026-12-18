@@ -30,6 +30,7 @@ import type { ComposerReviewStatus } from '../data/stores/composer-review.ts'
 import { accountLabels, accountIndicator, AccountUsageContent } from './AccountUsageRow.ts'
 import type { AcpSectionWire } from './AcpSection.ts'
 import { useAccountQuery } from './use-account-query.ts'
+import { profileIcon } from './AgentIcon.ts'
 import css from './AccountPlanControl.module.css'
 
 type Props = PropsRuntime<'conversation.input.left'> &
@@ -226,7 +227,12 @@ export function AccountPlanControl({
             h(
               'header',
               { className: css.header },
-              h('strong', { id: `${panelId}-title` }, config ? `${config.name} · ${labels.title}` : labels.title),
+              h(
+                'strong',
+                { id: `${panelId}-title` },
+                config && id && profileIcon(id, config, 19),
+                config ? `${config.name} · ${labels.title}` : labels.title,
+              ),
               h(
                 'button',
                 {

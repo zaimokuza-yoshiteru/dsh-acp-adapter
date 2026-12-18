@@ -4,17 +4,24 @@
 
 For Agent modes, project grants, background teams and independent AI review, see [session permissions](permission-policy.en.md).
 
-Policy plugins can handle external Agent permission requests through two Host-local events. Register the same rule on `dsh-acp/permission-policy` for rich choices and `dsh-acp/binary-permission-policy` for requests representable by the native binary card. Each request visits exactly one chain. Existing providers gain binary coverage when they explicitly register for it.
+Select a Host-local event by request type. Each `session/request_permission` enters at most one of the first two chains. A rule can subscribe to both.
 
-This does not automatically migrate plugins listening to `approval/request`. That event combines machine responses with the native binary human prompt, so it cannot serve as a machine-only policy query. Its `unavailable` result also means more than absence of a rule. Providers must explicitly integrate with the new event.
+| Event                                   | Scope                                                                                        |
+| --------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `dsh-acp/permission-policy`             | Multiple scopes or choices that the native binary card cannot represent.                     |
+| `dsh-acp/binary-permission-policy`      | ACP requests representable by the native binary card.                                        |
+| `dsh-acp/elicitation-permission-policy` | [Verified Codex MCP approval forms](#codex-mcp-approval-forms) with a one-time choice.       |
+| `dsh-acp/pre-tool-policy`               | [Antigravity native commands](#same-turn-command-denial-in-antigravity). Deny or defer only. |
+
+When the Agent runs a built-in tool or calls MCP directly, there is no corresponding ACP permission request. For Devin, the first two events apply only to verified DSH bridge tools. DSH enforces its own checks at execution.
 
 ## Installation and public entry
 
-Import public types from `@zaimokuza/dsh-acp-adapter/permission-policy`. This Host ESM entry exports `AcpExternalPolicyRequest`, `AcpExternalPolicyDecision`, and `AcpPermissionFacts<T>`, including Cordis service and event declarations. Its default export is the policy service class for explicit mounting. The main adapter plugin does not install it by default; registering a listener without mounting the service does not activate machine policy. The adapter still initiates authorization calls, so providers should not call `evaluate()` to replace that flow.
+Import types, Cordis event declarations and the default policy service class from `@zaimokuza/dsh-acp-adapter/permission-policy`. Load the composition plugin in the same DSH Host. Mount one shared service and declare `acpPermissionPolicy` as a dependency in each rule plugin.
 
-A provider must depend on an adapter version containing this entry and load in the same Host through DSH's existing plugin mechanism. A deployment composition plugin mounts the service once, and multiple rule plugins share that instance. Each rule plugin declares the `acpPermissionPolicy` service dependency. Do not install a separate service for every rule plugin or expose the event remotely to clients. This is developer integration, not a new user setting.
+The adapter does not install the service automatically. Registering listeners alone or listening for native `approval/request` is insufficient. The adapter initiates authorization. Never expose this service to clients or invoke `evaluate()` to answer on behalf of the adapter.
 
-The following pair provides complete composition and rule entries. First create `policy-rules.ts`: it demonstrates denying execution operations for the Antigravity runtime identified by the adapter and delegates other requests to later providers. This is not a built-in adapter rule.
+This `policy-rules.ts` example denies Antigravity execution requests and delegates the rest.
 
 ```ts
 import type { Context } from '@deepseek-ai/cordis'
@@ -23,11 +30,14 @@ import type { AcpExternalPolicyDecision, AcpExternalPolicyRequest } from '@zaimo
 export const inject = ['acpPermissionPolicy']
 
 export function apply(ctx: Context): void {
-  const rule = async (request: AcpExternalPolicyRequest, next: () => Promise<AcpExternalPolicyDecision>): Promise<AcpExternalPolicyDecision> => {
+  const rule = async (
+    request: AcpExternalPolicyRequest,
+    next: () => Promise<AcpExternalPolicyDecision>,
+  ): Promise<AcpExternalPolicyDecision> => {
     if (request.signal?.aborted) return 'cancelled'
     if (request.profile !== 'antigravity') return next()
     if (request.params.toolCall.kind === 'execute')
-      return { decision: 'deny-once', reason: 'This session only permits read operations.' }
+      return { decision: 'deny-once', reason: 'Command execution is disabled in this session.' }
     return next()
   }
   ctx.on('dsh-acp/permission-policy', rule)
@@ -35,7 +45,7 @@ export function apply(ctx: Context): void {
 }
 ```
 
-Then create `index.ts`, the composition plugin entry loaded by DSH. It mounts the shared service and the rule in order. To use multiple rule plugins, mount them here in the required order.
+In the composition entry `index.ts`, mount the shared service before the rules.
 
 ```ts
 import type { Context } from '@deepseek-ai/cordis'
@@ -48,9 +58,9 @@ export async function apply(ctx: Context): Promise<void> {
 }
 ```
 
-The composition plugin's Cordis lifecycle owns the service and rule registrations. Unloading that composition cleans up both; unloading one rule plugin does not unload the shared service. The main adapter and the composition can have different owners, so unloading the main adapter does not necessarily unload the policy service. Deployment owners must manage the composition explicitly and unload it when policy is no longer needed.
+Unloading this composition removes the service and its rules. Unloading a single rule or the main adapter may leave the separately mounted service running.
 
-A real provider should use its existing machine policy service, pass `request.signal`, and clean up its resources on cancellation. It must not open approval UI, invoke `approval.request()`, or execute the operation again. ACP parameters are facts supplied by the external Agent, not trusted proof of enterprise policy or tool ownership.
+Pass `request.signal` to your rule service and release resources on cancellation. Never display approval UI, call `approval.request()` or repeat the operation. Agent-supplied arguments cannot establish policy, identity or authorization.
 
 ## DSH patch syntax check
 
@@ -70,20 +80,20 @@ From the session header, choose **More actions → Troubleshooting and feedback 
 
 ## Request and result contract
 
-| Field       | Meaning                                                                                                                                                                                                                                |
-| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `agent`     | The actual executing DSH `Agent`, whether a child or primary session, rather than the parent displaying a card. Its live identity is preserved; the Agent itself is not cloned or frozen.                                              |
-| `requestId` | The adapter permission request identity corresponding to existing asked/decided audit. Do not cache decisions by external `toolCallId` alone.                                                                                          |
-| `profile`   | The adapter-resolved runtime discriminator, such as `antigravity`, `devin`, or `codebuddy`, with `generic` when unavailable. This is not a configured profile ID or name, and request `_meta` cannot override it.                      |
-| `dshTool`   | Optional. When the protocol identity matches a live definition on the current DSH bridge, `name` identifies that definition. Absent for native tools, other MCP servers and title-only matches.                                        |
-| `params`    | Deeply readonly, complete ACP request, including original option IDs, kinds, and labels. JSON facts are cloned and frozen before the first asynchronous yield. Providers cannot modify the original request or later response options. |
-| `signal`    | Combined cancellation for the request and service lifetime. Providers must cooperate with cancellation; elapsed time never implies successful authorization.                                                                           |
+| Field       | Meaning                                                                                                                      |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `agent`     | Live DSH `Agent` that executes the call. When a parent displays the request, this still refers to the original child.        |
+| `requestId` | Local identity for the `asked` and `decided` audit pair. Never cache decisions by external `toolCallId` alone.               |
+| `profile`   | Runtime resolved by the adapter, defaulting to `generic`. Profile names, IDs and request `_meta` cannot substitute for it.   |
+| `dshTool`   | Optional. The `name` comes from a live bridge definition. Absent for native tools, other MCP servers and title-only matches. |
+| `params`    | ACP request cloned and frozen before the first asynchronous yield, including original option IDs, kinds and names.           |
+| `signal`    | Combined request and service cancellation. Handle cancellation. Elapsed time never grants permission.                        |
 
 Return one of the following strings or an object of the form `{ decision, reason?: string }`.
 
 | Result           | Adapter behavior                                                                                                                                                                                                      |
 | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `allow-once`     | Selects the original ID only when there is exactly one `allow_once`. Missing or multiple once scopes retain complete human choice. Never converts to a standing grant.                                                |
+| `allow-once`     | Selects an ID only when automated replies are permitted and one eligible `allow_once` is unambiguous. Otherwise preserves manual choices. Never creates a standing grant.                                             |
 | `deny-once`      | Selects the original ID of a unique `reject_once`. If rejection cannot be represented uniquely, cancels without a human fallback that could allow the operation.                                                      |
 | `not-applicable` | Ends the policy chain and returns to the existing approval flow. Call and return `next()` to defer to another provider.                                                                                               |
 | `cancelled`      | Cancels authorization without falling back to a human grant.                                                                                                                                                          |
@@ -91,7 +101,7 @@ Return one of the following strings or an object of the form `{ decision, reason
 
 Supply a short, public reason suitable for both the user and the Agent. When a person needs to decide, the approval card shows the reason first, followed by the original operation and choices. For a policy denial or cancellation, the adapter includes the explanation once with the next independently admitted `session/prompt` for the same executing Agent and live ACP session. Existing private Agent steps only see the standard ACP permission reply. Sending the explanation does not start another model request. Stop, transport closure, and owner replacement discard pending context. Each explanation is limited to 512 characters and each connection keeps the 16 most recent. Successful grants and rule failures do not forward explanations.
 
-A policy decision does not replace Sidecar persistence. The existing permission handler owns the same `asked` / `decided` audit pair and checks persistence, cancellation, and Agent identity before replying to ACP. The service adds no rule store, grant cache, or persistence owner.
+The policy decides only this request. The adapter checks audit, cancellation and live instance identity before replying.
 
 ## Same-turn command denial in Antigravity
 
@@ -100,41 +110,32 @@ On Apple silicon Macs, a policy provider can register `dsh-acp/pre-tool-policy` 
 ```ts
 ctx.on('dsh-acp/pre-tool-policy', async (request, next) => {
   if (request.params.toolCall.kind === 'execute')
-    return { decision: 'deny-once', reason: 'This workspace only permits read operations.' }
+    return { decision: 'deny-once', reason: 'Command execution is disabled in this workspace.' }
   return next()
 })
 ```
 
-The event supplies the executing Agent, the ACP session and tool call, and a cancellation signal. The public types are `AcpPreToolPolicyRequest` and `AcpPreToolPolicyDecision`. A rule can return a one-time denial with a public reason, call `next()`, or return `not-applicable` to delegate to the CLI. A denial gets its own `permission` audit entry with `phase: 'pre-tool'` and the real tool call ID. Antigravity receives the reason in the same turn. On delegation, the CLI continues with its own rules and presents its original choices if it requests approval. Existing policy providers can add the new event independently of their ACP approval handlers.
+`AcpPreToolPolicyRequest` supplies the executing Agent, session ID, tool call and cancellation signal. `AcpPreToolPolicyDecision` supports a one-time denial with a nonempty public reason or `not-applicable` to return control to the CLI. Use `return next()` to delegate. The audit records `phase: 'pre-tool'` and the actual call ID. The Agent receives a denial reason in the same turn. On deferral the CLI may still ask for approval.
 
 ## Multiple providers and lifecycle
 
-This event uses Cordis waterfall, not an aggregate vote:
+Cordis evaluates handlers in order. An earlier allow can prevent a later deny from running. Check registration order when deploying.
 
-1. Providers normally run in registration order. Explicit `{ prepend: true }` puts a listener before existing listeners. Scope filtering uses the original Agent identity and its ancestors; sibling sessions do not receive one another's requests.
-2. A provider without an applicable rule should `return next()`. The end of the chain returns `not-applicable` to providers. When every provider defers and AI approval is enabled, eligible OpenCode requests go to the selected review model. Returning `not-applicable` directly skips the adapter’s AI review. Requests with additional choices retain the full card. Ordinary binary requests go through the native DSH approval chain, where another configured handler may answer.
-3. Returning a result without calling `next()` prevents later providers from running. Returning `not-applicable` also ends the chain; it does not automatically skip that provider.
-4. This is ordered delegation, **not a global deny-overrides policy across plugins**. An earlier allow can prevent a later deny from being evaluated. Deployment owners must own the ordering, and providers should not rewrite a downstream decision after invoking `next()`.
+1. Handlers normally run in registration order. `{ prepend: true }` puts a listener first. Scope filtering follows the original Agent and its ancestors, keeping siblings separate.
+2. **`return next()`** delegates to the next handler. If all defer, the chain returns `not-applicable` at its end. With AI approval enabled, eligible requests may then reach the reviewer. Do not rewrite downstream decisions after calling `next()`.
+3. **Returning `not-applicable` directly** ends the external chain and skips the adapter’s AI review. Other native DSH handlers can still answer ordinary binary requests. If human confirmation is required, check DSH and Agent settings too.
 
-Registrations belong to the provider's Cordis fiber. Removing a registration prevents new requests; the provider still owns cleanup of already accepted asynchronous work. Actual unloading of the policy service immediately cancels accepted callers and waits for started callbacks to settle. An in-process plugin that ignores cancellation and never exits cannot be safely killed; unloading continues to wait. There is no timeout that manufactures an allow or forces completion.
+Unregistering a rule stops new requests. The provider still owns cleanup of accepted work. When the service unloads, it cancels pending requests and waits for callbacks. An in-process callback that ignores cancellation can block unloading.
 
-## Preserved routes and boundaries
+## Verifying tool origin
 
-- Binary permission requests use native approval when neither a policy nor AI approval answers the request. Ordinary Antigravity interactive questions stay with their question owner.
-- The DSH tool bridge verifies identity and current catalog membership. Matching a tool grants no permission. Execution still passes through the host’s `tools.execute` checks.
-- The parent page only presents the original child's request. Replies, execution identity, and audit remain with that child. Cancellation, Agent replacement, and late decisions cannot authorize an invalidated request.
-- The two ACP permission events handle requests sent by the Agent. The Antigravity pre-execution event above covers its native command tool. ACP client-provided file and terminal operations retain their separate control paths.
-- When a request needs a person, a session that can ask waits for an answer even if everyone is offline. A background member declines or cancels the step and reports the reason to the lead. Browser connectivity cannot imply permission. This does not promise universal unattended execution or recovery of an unfinished machine policy call after a Host crash.
+Interactive questions, synthetic internal approvals, ACP client file operations and terminal operations follow separate paths. The parent only displays the request. Replies, execution and audit stay with the child. Cancellation or instance replacement invalidates late decisions.
 
-Providers must validate their own rules and deployment order.
+A display name alone cannot identify an MCP server and tool. A combined name from Antigravity or an outer `execute` operation from OpenCode can leave `dshTool` absent. An allowlist for DSH tools cannot grant access on this evidence. Delegate or explicitly deny according to your deployment rules.
 
-The Agent's own permission mode determines whether it asks about an MCP tool. A direct tool call skips both policy events and still goes through the DSH session's execution checks. A custom rule can use `request.dshTool?.name` to recognize the tool's origin and check the operation arguments and session scope.
+## Codex MCP approval forms
 
-Official Antigravity CLI 1.5.25 reports a flattened name when asking about a dynamically attached MCP tool. OpenCode 2.3.2 asks about the outer `execute` operation in Code Mode and uses a potentially ambiguous combined server and tool name in direct mode. These requests have no `dshTool` field. A DSH tool allowlist should call `next()` in this case. Deployments that require manual approval should retain that requirement in the applicable native and external rules.
-
-### Codex MCP approval forms
-
-Rule plugins can explicitly subscribe to a third event, `dsh-acp/elicitation-permission-policy`. Its public request type is `AcpElicitationPolicyRequest`. The frozen `request.params` contains the original Codex `elicitation/create` form. The frozen `request.toolCall` contains the announcement with the same call ID in the same prompt. The current DSH connection must still advertise the definition identified by `request.dshTool.name`. A rule can check the executing Agent, arguments and configured session policy.
+In `AcpElicitationPolicyRequest`, `params` holds the original Codex `elicitation/create` form and `toolCall` the matching tool announcement from the same prompt and call ID. Both are read-only snapshots. `dshTool.name` comes from a currently advertised, valid DSH definition.
 
 ```ts
 ctx.on('dsh-acp/elicitation-permission-policy', async (request, next) => {
@@ -149,4 +150,4 @@ The deployment supplies `policyForSession`. A form qualifies only when its sole 
 
 Verified DSH tools may include `request.dshTool.team`. The Host derives `rootSessionId` and `role` (`lead` or `teammate`) from the live tree. `request.agent` identifies the executor even if a parent displays a prompt. Only a Teams-enabled lead or a recognized local member supplies this context. Interpret the Agent-provided arguments using the tool’s schema.
 
-A policy can limit board reads to exactly `team_task_list` in a team with an explicit grant. In the shared rule for both events, check `request.dshTool?.name`, the root ID, the executor and the registered tool definition. Check that the user or organization permits a machine answer for this particular operation. An explicit human requirement returns `not-applicable` to end the policy chain. Unknown provenance supplies no grant. For assignments, messages and interruptions, check the actual target and arguments independently in the DSH execution guard. An ACP decision applies to the current request.
+For example, limit automatic board-read decisions to `team_task_list` in an authorized team. Verify `request.dshTool?.name`, the root session, executor, registered definition and applicable rule. Check the actual targets and arguments separately for assignments, messages and interruptions. DSH guards recheck the call at execution.

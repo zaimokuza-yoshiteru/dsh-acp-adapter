@@ -1,29 +1,22 @@
 /** Shared visible fallbacks for ACP assistant content DSH cannot render natively. */
 
 import type * as acp from '@agentclientprotocol/sdk'
-import { redactSecretText } from '../observability/redaction.ts'
+import { boundedMetadata, resourceText, resourceUri } from '../../contract/resource-metadata.ts'
 
 export type AcpNonTextContent = Exclude<acp.ContentBlock, { readonly type: 'text' }>
 
-function boundedContentMetadata(value: string | null | undefined): string | undefined {
-  if (value === undefined || value === null) return undefined
-  const clean = redactSecretText(value)
-    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-  if (clean.length === 0) return undefined
-  return clean.length > 240 ? `${clean.slice(0, 240)}…` : clean
-}
-
-function boundedContentUri(value: string | null | undefined): string | undefined {
-  const uri = boundedContentMetadata(value)
-  if (uri === undefined) return undefined
-  const privateSuffix = uri.search(/[?#]/)
-  return privateSuffix < 0 ? uri : uri.slice(0, privateSuffix)
+/** DSH may link a bare URL or file in inline code. Keep the whole prefixed notice together.
+ * Use a literal block for multiline resources or names that could break an inline span. */
+function notice(text: string): string {
+  if (!/[`\r\n]/.test(text)) return `\`${text}\``
+  let length = 3
+  for (const run of text.matchAll(/~+/g)) length = Math.max(length, run[0].length + 1)
+  const fence = '~'.repeat(length)
+  return `${fence}\n${text}\n${fence}`
 }
 
 function boundedEmbeddedText(value: string): string {
-  const clean = value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ')
+  const clean = resourceText(value)
   if (clean.length === 0) return '(empty text resource)'
   return clean.length > 4_096 ? `${clean.slice(0, 4_096)}\n… [ACP text resource truncated]` : clean
 }
@@ -31,24 +24,34 @@ function boundedEmbeddedText(value: string): string {
 /** Native text fallback for ACP output kinds DSH cannot render directly. */
 export function nonTextContentFallback(content: AcpNonTextContent): string {
   if (content.type === 'image') {
-    const mime = boundedContentMetadata(content.mimeType) ?? 'unknown type'
-    const uri = boundedContentUri(content.uri)
-    return `[ACP image (${mime}${uri === undefined ? '' : `; ${uri}`}) could not be previewed in this DSH session.]`
+    const mime = boundedMetadata(content.mimeType) ?? 'unknown type'
+    const uri = resourceUri(content.uri, true)
+    return notice(
+      `[ACP image (${mime}${uri === undefined ? '' : `; ${uri}`}) could not be previewed in this DSH session.]`,
+    )
   }
   if (content.type === 'audio') {
-    return `[ACP audio (${boundedContentMetadata(content.mimeType) ?? 'unknown type'}) is available, but playback is not supported in this DSH session.]`
+    return notice(
+      `[ACP audio (${boundedMetadata(content.mimeType) ?? 'unknown type'}) is available, but playback is not supported in this DSH session.]`,
+    )
   }
   if (content.type === 'resource_link') {
-    const name = boundedContentMetadata(content.title) ?? boundedContentMetadata(content.name) ?? 'resource'
-    const mime = boundedContentMetadata(content.mimeType)
-    const uri = boundedContentUri(content.uri)
-    return `[ACP resource: ${name}${mime === undefined ? '' : ` (${mime})`}${uri === undefined ? '' : ` — ${uri}`}. Opening this resource is not supported in this DSH session.]`
+    const name = boundedMetadata(content.title) ?? boundedMetadata(content.name) ?? 'resource'
+    const mime = boundedMetadata(content.mimeType)
+    const uri = resourceUri(content.uri, true)
+    return notice(
+      `[ACP resource: ${name}${mime === undefined ? '' : ` (${mime})`}${uri === undefined ? '' : ` — ${uri}`}. Opening this resource is not supported in this DSH session.]`,
+    )
   }
   const resource = content.resource
-  const mime = boundedContentMetadata(resource.mimeType)
-  const uri = boundedContentUri(resource.uri)
+  const mime = boundedMetadata(resource.mimeType)
+  const uri = resourceUri(resource.uri, true)
   if ('text' in resource) {
-    return `[ACP embedded text resource${mime === undefined ? '' : ` (${mime})`}${uri === undefined ? '' : ` — ${uri}`}]:\n${boundedEmbeddedText(resource.text)}\n[End ACP embedded text resource.]`
+    return notice(
+      `[ACP embedded text resource${mime === undefined ? '' : ` (${mime})`}${uri === undefined ? '' : ` — ${uri}`}]:\n${boundedEmbeddedText(resource.text)}\n[End ACP embedded text resource.]`,
+    )
   }
-  return `[ACP embedded binary resource${mime === undefined ? '' : ` (${mime})`}${uri === undefined ? '' : ` — ${uri}`} could not be previewed in this DSH session.]`
+  return notice(
+    `[ACP embedded binary resource${mime === undefined ? '' : ` (${mime})`}${uri === undefined ? '' : ` — ${uri}`} could not be previewed in this DSH session.]`,
+  )
 }

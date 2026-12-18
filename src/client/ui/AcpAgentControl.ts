@@ -5,6 +5,8 @@ import type { ViewerPageTarget } from '@deepseek-ai/dsh-experimental-liveshare-p
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { AcpRemoteLike, AcpAgentSessionSnapshotView } from '../data/acp-remote.ts'
 import { includesRoute, type UseRouteOwnership } from '../data/managed-routes.ts'
+import type { SnapshotSelectorHook } from '@deepseek-ai/dsh-client-store'
+import { iconProfiles, profileIcon } from './AgentIcon.ts'
 import css from './AcpAgentControl.module.css'
 import { AgentSessionMenu } from './AgentSessionMenu.ts'
 import type { AcpSessionApprovalReviewView } from '../../contract/remote.ts'
@@ -40,7 +42,7 @@ type AgentControlProps = PropsRuntime<'conversation.input.left'> &
     readonly remote: AcpRemoteLike
     readonly streamFactory: RemoteStreamFactory
     readonly publishReview: (provider: string, view: AcpSessionApprovalReviewView) => () => void
-    readonly useAgentSettings: (select: (snapshot: AcpScopeSnapshot) => boolean) => boolean
+    readonly useAgentSettings: SnapshotSelectorHook<AcpScopeSnapshot>
     readonly useRouteOwnership: UseRouteOwnership
     readonly nativeStopLabel: () => string
     readonly feedback: Pick<AcpUiFeedback, 'report'>
@@ -100,6 +102,11 @@ export function AcpAgentControl({
     if (page && intentKey && sessionId) return guardFirstTurnSend(page, sessionId, intentKey, nativeStopLabel)
   }, [page, sessionId, intentKey, nativeStopLabel])
   const [snapshot, setSnapshot] = useState<AcpAgentSessionSnapshotView | null>(null)
+  const profile = useAgentSettings((state) => {
+    const id = snapshot?.profileId
+    const agents = id ? iconProfiles(state) : undefined
+    return id && agents && Object.hasOwn(agents, id) ? agents[id] : undefined
+  })
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<{ key: 'agentControlUnavailable' | 'actionSaveFailed'; detail?: string } | null>(
@@ -347,6 +354,7 @@ export function AcpAgentControl({
     })
   }
   return h(AgentSessionMenu, {
+    agentIcon: profileIcon(snapshot.profileId, profile),
     groups,
     ...(nativeCommands && { nativeCommands: { ...nativeCommands, owner: snapshot.profileId } }),
     expanded,

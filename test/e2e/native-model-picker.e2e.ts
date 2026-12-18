@@ -90,10 +90,14 @@ it('keeps native search and reasoning usable while model changes offer an indepe
     await page.getByRole('menuitem', { name: /^Model/ }).click()
     const search = page.getByRole('searchbox', { name: 'Search models…', exact: true })
     await search.waitFor()
+    const icon = '[data-acp-agent-icon="codex-acp"]'
+    await trigger.locator(icon).waitFor()
+    await page.getByRole('menuitemradio', { name: 'Mock Model B', exact: true }).locator(icon).waitFor()
     await capture(page, 'native-search-pane.png')
     await search.fill('中文')
     const chineseModel = page.getByRole('menuitemradio', { name: '中文实验模型', exact: true })
     await chineseModel.waitFor()
+    expect(await chineseModel.locator('[data-acp-agent-icon]').count()).toBe(0)
     await capture(page, 'native-search-results.png')
     await search.evaluate((input) => {
       input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: '中' }))
