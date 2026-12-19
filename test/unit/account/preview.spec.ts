@@ -95,6 +95,19 @@ async function account() {
 
 const absent = { status: 'available', checkedAt: null, provider: 'codex', plan: null, credits: null, windows: [] }
 
+it('runs a renamed Codex launcher only on request and never reuses its result', async () => {
+  const f = await account()
+  f.profiles.set('work', { ...f.profile, runtime: 'codex', command: 'team-agent' })
+  expect(await f.automatic()).toEqual(absent)
+  expect(f.spawn).not.toHaveBeenCalled()
+  expect(await f.refresh()).toMatchObject({ status: 'ready', provider: 'codex', plan: 'enterprise' })
+  expect(f.spawn).toHaveBeenCalledWith(expect.objectContaining({ argv: ['team-agent', 'cli', 'app-server'] }))
+  expect(f.methods).toEqual(['initialize', 'initialized', 'account/read', 'account/rateLimits/read'])
+  expect(await f.peek()).toEqual(absent)
+  expect(await f.automatic()).toEqual(absent)
+  expect(f.spawn).toHaveBeenCalledOnce()
+})
+
 it('previews a verified account without waiting for a refresh or starting another CLI', async () => {
   const f = await account()
   expect(await f.peek()).toEqual(absent)

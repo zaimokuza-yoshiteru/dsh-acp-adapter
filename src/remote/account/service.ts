@@ -2,6 +2,7 @@ import {
   ACCOUNT_AUTO_REFRESH_MS,
   accountUsageProvider,
   accountPreviewExpiresAt,
+  isStandardCodexLauncher,
   type AcpAccountProvider,
   type AcpAccountUsageView,
 } from '../../contract/account-usage.ts'
@@ -85,6 +86,9 @@ export class AccountUsageService {
     if (!this.subprocess.ok || this.subprocess.seam.localExecution !== true)
       return { ...UNSUPPORTED, provider, reason: 'local-only' }
     const empty = { ...EMPTY, status: 'available' as const, provider }
+    // Custom launchers may choose a different login. Only a user-initiated refresh can start one.
+    const manualOnly = provider === 'codex' && !isStandardCodexLauncher(profile.command)
+    if (manualOnly && (!refresh || automatic || peek)) return empty
     const entry: AccountEntry = this.entries.get(id) ?? { key: key(id, profile), stop: new AbortController() }
     const current = () => {
       const active = this.profiles().get(id)
