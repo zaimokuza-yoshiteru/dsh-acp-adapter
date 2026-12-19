@@ -1,4 +1,4 @@
-import { effectiveRuntimeOf, retiredAgentReason, type AcpAgentConfig } from './agent-config.ts'
+import { effectiveRuntimeOf, retiredAgentReason, validExecutableCommand, type AcpAgentConfig } from './agent-config.ts'
 import { isAnonymousCodeBuddyLaunch } from './codebuddy-profile.ts'
 import { isLocalOpenCodeReviewProfile, isOpenCodeReviewModel } from './opencode-review.ts'
 import { isLocalDevinReviewProfile } from './devin-review.ts'
@@ -24,7 +24,11 @@ function absolutePath(value: string, platform?: string): boolean {
   return platform === 'win32' ? windows : value.startsWith('/') || (platform === undefined && windows)
 }
 
-/** Identify a direct CLI profile. The Host also checks its local execution and terminal capabilities. */
+export function isStandardCodexLauncher(command: string): boolean {
+  return /^codex-acp(?:\.(?:cmd|exe))?$/i.test(command.split(/[\\/]/).at(-1) ?? '')
+}
+
+/** Identify a usage provider. The Host also checks local execution and whether a click is required. */
 export function accountUsageProvider(
   id: string,
   config: Pick<AcpAgentConfig, 'command' | 'args' | 'env' | 'runtime'>,
@@ -47,7 +51,7 @@ export function accountUsageProvider(
   if ((runtime === undefined || runtime === 'devin') && isLocalDevinReviewProfile(config)) return 'devin'
   if (
     (runtime === undefined || runtime === 'codex') &&
-    /^codex-acp(?:\.(?:cmd|exe))?$/.test(file ?? '') &&
+    (config.runtime === 'codex' ? validExecutableCommand(config.command) : isStandardCodexLauncher(config.command)) &&
     config.args.length === 0
   ) {
     // The wrapper's ACP path applies these overrides; its 'cli app-server' path skips them.

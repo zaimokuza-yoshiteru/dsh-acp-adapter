@@ -60,6 +60,7 @@ With account query and settings update access, select the quota bar or gauge to 
 The bar shows the shortest applicable limit for the model. An exhausted personal seat takes precedence. A gauge means no percentage could be verified. Times use your local time zone. Context occupancy and session costs cannot establish a subscription balance.
 
 - **Devin and Codex**. With verified local file-based sign-in and a visible composer, usage refreshes every five minutes or at an earlier reset. Hidden pages pause updates and check only overdue data on return. A previous result for the same login can stay visible while updating, for up to ten minutes or until any window resets.
+- **Renamed Codex launchers**. Set `runtime: codex` explicitly, leave the argument list empty, and make sure the launcher forwards `cli app-server`. Select the gauge or expand the account section to check usage. The adapter never starts these launchers automatically for usage or caches their results.
 - **Claude Agent and Antigravity**. The adapter shows verified first-party CLI limits. For third-party services or API keys, check with the provider.
 - **OpenCode**. Check Go limits for your local Console login in plugin details, or in the composer when using a Go model. For other models check the provider.
 - **CodeBuddy and GitHub Copilot**. Eligible profiles link to a plan page or usage guide. Check the browser’s signed-in account. Private deployments may use an organization-specific portal.

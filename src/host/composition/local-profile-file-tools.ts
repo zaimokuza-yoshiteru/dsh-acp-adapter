@@ -1,6 +1,6 @@
 import { realpathSync, statSync } from 'node:fs'
 import { basename, isAbsolute } from 'node:path'
-import { accountUsageProvider } from '../../contract/account-usage.ts'
+import { accountUsageProvider, isStandardCodexLauncher } from '../../contract/account-usage.ts'
 import { effectiveRuntimeOf, type AcpAgentConfig } from '../../contract/agent-config.ts'
 import { isAnonymousCodeBuddyLaunch } from '../../contract/codebuddy-profile.ts'
 import { isLocalOpenCodeReviewProfile } from '../../contract/opencode-review.ts'
@@ -63,6 +63,7 @@ export function localProfileFileTools(
     .replace(/\.(cmd|exe)$/u, '')
   if (basename(profile.command) !== profile.command && !isAbsolute(profile.command)) return undefined
   const runtime = effectiveRuntimeOf(id, profile)
+  if (runtime === 'codex' && !isStandardCodexLauncher(profile.command)) return undefined
   const directCli =
     accountUsageProvider(id, profile, process.platform, process.env) !== undefined ||
     (!runtime && isLocalOpenCodeReviewProfile(profile, process.platform === 'win32')) ||
