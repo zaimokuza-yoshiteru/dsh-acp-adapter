@@ -12,6 +12,7 @@ import type { AcpAgentConfig } from '../../../src/contract/agent-config.ts'
 import { AccountUsageService } from '../../../src/remote/account/service.ts'
 
 beforeEach(() => {
+  vi.stubEnv('PATH', tmpdir())
   for (const key of ['DEFAULT_AUTH_REQUEST', 'MODEL_PROVIDER', 'CODEX_CONFIG']) vi.stubEnv(key, undefined)
 })
 afterEach(() => {
@@ -69,7 +70,7 @@ async function account() {
     ['personal', profile],
   ])
   const service = new AccountUsageService(
-    { ok: true, seam: { spawn, localExecution: true, resolveExecutable: vi.fn() } },
+    { ok: true, seam: { spawn, localExecution: true, resolveExecutable: async (name) => join(tmpdir(), name) } },
     () => profiles,
     process.platform,
     () => ({ 'acp-work': state.generation }),
@@ -99,13 +100,14 @@ const manualMetadata = { ...absent, manualCheckId: expect.any(String) }
 
 it('runs a renamed Codex launcher only on request and never reuses its result', async () => {
   const f = await account()
-  f.profiles.set('work', { ...f.profile, runtime: 'codex', command: 'team-agent' })
+  const command = process.platform === 'win32' ? 'team-agent.exe' : 'team-agent'
+  f.profiles.set('work', { ...f.profile, runtime: 'codex', command })
   expect(await f.automatic()).toEqual(absent)
   expect(f.spawn).not.toHaveBeenCalled()
   expect(await f.refresh()).toMatchObject({ status: 'ready', provider: 'codex', plan: 'enterprise' })
-  expect(f.spawn).toHaveBeenCalledWith(expect.objectContaining({ argv: ['team-agent', 'cli', 'app-server'] }))
+  expect(f.spawn.mock.calls).toMatchObject([[{ argv: [join(tmpdir(), command), 'cli', 'app-server'] }]])
   expect(f.methods).toEqual(['initialize', 'initialized', 'account/read', 'account/rateLimits/read'])
-  expect(await f.peek()).toEqual(manualMetadata)
+  expect(await f.peek()).toEqual(absent)
   expect(await f.automatic()).toEqual(absent)
   expect(f.spawn).toHaveBeenCalledOnce()
 })

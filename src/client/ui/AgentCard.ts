@@ -7,7 +7,7 @@ import type { AcpAgentConfig } from '../data/logic.ts'
 import type { HealthState } from '../data/stores/panel-store.ts'
 import { profileIcon } from './AgentIcon.ts'
 import css from './AcpSection.module.css'
-import { accountUsageLinks, accountUsageProvider } from '../../contract/account-usage.ts'
+import { accountUsageLinks, accountUsageProvider, customAccountProtocol } from '../../contract/account-usage.ts'
 import { acpProbeConfigKey } from '../../contract/agent-config.ts'
 import { AccountUsageRow } from './AccountUsageRow.ts'
 
@@ -85,6 +85,7 @@ export function AgentCard(props: {
           id,
           t,
           provider: accountProvider,
+          manualKey: customAccountProtocol(id, config) && acpProbeConfigKey(config),
           read: accountProvider ? panel.accountUsage : undefined,
           locale: panel.formatLocale?.(),
           links: accountLinks,

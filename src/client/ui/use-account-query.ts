@@ -10,6 +10,7 @@ export function useAccountQuery(
   read: AcpSectionWire['accountUsage'] | undefined,
   open: boolean,
   anchor?: RefObject<HTMLButtonElement | null>,
+  manualKey?: string,
 ) {
   const [attempt, setAttempt] = useState(0)
   const [result, setResult] = useState<AccountResult>({ phase: 'idle' })
@@ -32,7 +33,7 @@ export function useAccountQuery(
     const mode = !anchor ? 'details' : open ? 'open' : wasOpen.current ? 'close' : 'mount'
     if (mode === 'close') setResult((current) => (current.view?.manualCheckId ? { phase: 'idle' } : current))
     wasOpen.current = open
-    const query = watchAccount(id, provider, read, mode, setResult)
+    const query = watchAccount(id, provider, read, mode, setResult, manualKey)
     let inView = !anchor
     const visibility = () => query.visible(!doc.hidden && inView)
     const observer =
@@ -52,7 +53,7 @@ export function useAccountQuery(
       win.removeEventListener('focus', query.focus)
       query.dispose()
     }
-  }, [scope, id, provider, read, open, anchor, attempt])
+  }, [scope, id, provider, read, open, anchor, attempt, manualKey])
 
   return { ...result, refresh: () => setAttempt((value) => value + 1) }
 }

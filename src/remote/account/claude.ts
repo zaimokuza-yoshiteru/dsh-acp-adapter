@@ -1,7 +1,11 @@
 import { tmpdir } from 'node:os'
 import type { Readable, Writable } from 'node:stream'
 import type { AcpAgentConfig } from '../../contract/agent-config.ts'
-import type { AcpAccountWindow } from '../../contract/account-usage.ts'
+import {
+  accountUsageProvider as usage,
+  customAccountProtocol,
+  type AcpAccountWindow,
+} from '../../contract/account-usage.ts'
 import { stopSubprocess } from '../../runtime/process/cleanup.ts'
 import type { SubprocessSeam } from '../../runtime/process/subprocess.ts'
 import { windowsAgentCommand } from '../../runtime/process/windows-npm-launch.ts'
@@ -10,40 +14,6 @@ import { record, type AccountFields } from './fields.ts'
 
 function noQuota(plan: string | null = null): AccountFields {
   return { plan, credits: null, windows: [], reason: 'quota-not-reported' }
-}
-
-// --cli forwards to the ACP wrapper's own SDK binary. A different backend or
-// a path relative to the conversation could select a different local login.
-function canQuery(profile: AcpAgentConfig, platform: string): boolean {
-  const windows = platform === 'win32'
-  const absolute = (path: string) =>
-    windows ? /^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)/.test(path) : path.startsWith('/')
-  const command = profile.command
-  if (profile.args.length || (/[\\/]/.test(command) && !absolute(command))) return false
-  if (!/^claude-agent-acp(?:\.(?:cmd|exe))?$/i.test(command.split(/[\\/]/).at(-1) ?? '')) return false
-  const env = (name: string) => {
-    const key = windows ? Object.keys(profile.env).findLast((key) => key.toUpperCase() === name) : name
-    return (key ? profile.env[key] : undefined) ?? process.env[name]
-  }
-  for (const name of ['CLAUDE_CONFIG_DIR', 'HOME', ...(windows ? ['USERPROFILE'] : [])]) {
-    const path = env(name)
-    if (path !== undefined && !absolute(path)) return false
-  }
-  return (
-    ![
-      'CLAUDE_CODE_EXECUTABLE',
-      'ANTHROPIC_BASE_URL',
-      'ANTHROPIC_CUSTOM_HEADERS',
-      'CLAUDE_CODE_USE_BEDROCK',
-      'CLAUDE_CODE_USE_VERTEX',
-      'CLAUDE_CODE_USE_FOUNDRY',
-      'CLAUDE_CODE_USE_MANTLE',
-      'CLAUDE_CODE_USE_GATEWAY',
-    ].some(env) &&
-    !Object.keys(profile.env).some((key) =>
-      /^(?:ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR)$/i.test(key),
-    )
-  )
 }
 
 function subscription(value: unknown): string | null {
@@ -92,8 +62,9 @@ function usageFields(accountPlan: string | null, response: Record<string, unknow
   return windows.length ? { plan, credits: null, windows } : noQuota(plan)
 }
 
-async function readControls(stdin: Writable, stdout: Readable): Promise<AccountFields> {
+async function readControls(stdin: Writable, stdout: Readable, check?: () => void): Promise<AccountFields> {
   function send(subtype: 'initialize' | 'get_usage') {
+    check?.()
     stdin.write(JSON.stringify({ type: 'control_request', request_id: subtype, request: { subtype } }) + '\n')
   }
   let initialized = false
@@ -125,10 +96,12 @@ export async function readClaudeAccount(
   profile: AcpAgentConfig,
   signal: AbortSignal,
   platform: string,
+  check?: () => void,
 ): Promise<AccountFields> {
   signal.throwIfAborted()
-  if (!seam.localExecution || !canQuery(profile, platform)) return noQuota()
-  const prefix = await windowsAgentCommand(profile.command, profile.env, seam, signal)
+  if (!seam.localExecution || usage('claude', profile, platform, process.env) !== 'claude') return noQuota()
+  const pin = platform === 'win32' || !!customAccountProtocol('claude', profile, platform)
+  const prefix = await windowsAgentCommand(profile, profile.env, seam, signal, platform, pin)
   if (/\.cmd$/i.test(prefix[0])) return noQuota()
   signal.throwIfAborted()
   const handle = seam.spawn({
@@ -169,7 +142,7 @@ export async function readClaudeAccount(
     stdin.on('error', interrupt)
     signal.addEventListener('abort', interrupt, { once: true })
     signal.throwIfAborted()
-    const fields = await Promise.race([readControls(stdin, stdout), stopped.promise])
+    const fields = await Promise.race([readControls(stdin, stdout, check), stopped.promise])
     stdin.end()
     const exit = await Promise.race([done, stopped.promise])
     if (!fields || !exit || exit.exitCode !== 0 || exit.signal) throw new Error('Claude usage interrupted')

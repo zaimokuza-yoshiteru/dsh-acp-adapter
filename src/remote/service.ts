@@ -1,5 +1,6 @@
 /** Typed Remote entry points for the ACP client. */
 import type {} from '@deepseek-ai/dsh-api-remote-access'
+import type {} from '@deepseek-ai/dsh-settings'
 import type { AcpReviewHistoryPage, AcpReviewHistoryResponse } from '../contract/review-history.ts'
 import type {
   AcpRemoteServiceDeps,
@@ -25,11 +26,11 @@ import { resolveRemoteDependencies } from './dependencies.ts'
 import type { AcpCreatedAgentSession } from '../contract/created-agent-session.ts'
 import { AccountUsageService } from './account/service.ts'
 import type { AcpHandoffCommand, AcpHandoffTarget, AcpHandoffView } from '../contract/handoff.ts'
-import type { AcpAccountUsageView } from '../contract/account-usage.ts'
+import { customAccountProtocol, type AcpAccountUsageView } from '../contract/account-usage.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import { Remote, RemoteError, TypertRemoteService, principalOf } from '@deepseek-ai/dsh-typert-protocol'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import { acpAgentIdFromRoute, acpRouteId, ACP_AGENT_ID_PATTERN } from '../domain/session/agent-config.ts'
+import { acpAgentIdFromRoute, acpRouteId, ACP_AGENT_ID_PATTERN, ACP_SETTINGS_NS } from '../contract/agent-config.ts'
 import { AcpClientError, publicAcpErrorMessage } from '../protocol/v1/errors.ts'
 import { AcpNativeForkError } from '../domain/session/native-fork-error.ts'
 import type {
@@ -81,7 +82,7 @@ export class AcpRemoteService extends TypertRemoteService {
     this.createdSessions = deps.createdSessions
     this.accounts = new AccountUsageService(
       this.resolved.subprocess,
-      () => deps.registry.agents(),
+      () => deps.registry.agents(true),
       process.platform,
       deps.registry.registeredProviderGenerations,
     )
@@ -192,6 +193,7 @@ export class AcpRemoteService extends TypertRemoteService {
     refresh?: boolean,
     peek?: boolean,
     automatic?: boolean,
+    expected?: number,
   ): Promise<AcpAccountUsageView> {
     const principal = principalOf(this.ctx.invocation)
     const requireSettingsAccess = () => {
@@ -208,6 +210,12 @@ export class AcpRemoteService extends TypertRemoteService {
     }
     requireSettingsAccess()
     if (!ACP_AGENT_ID_PATTERN.test(agentId)) throw badRequest('Invalid ACP Agent ID')
+    const profile = this.resolved.registry.agents().get(agentId)
+    if (expected !== undefined || (profile && customAccountProtocol(agentId, profile))) {
+      const forms = this.ctx.get('settings')?.describe({ redactSecrets: true })
+      if (!forms?.some(({ ns, revision }) => ns === ACP_SETTINGS_NS && revision === expected))
+        throw badRequest('Account configuration changed')
+    }
     // Peeks remain side-effect free even if a caller supplies another flag.
     const result = peek
       ? await this.accounts.read(agentId, false, true)

@@ -1,9 +1,8 @@
 import { realpathSync, statSync } from 'node:fs'
 import { basename, isAbsolute } from 'node:path'
-import { accountUsageProvider, isStandardCodexLauncher } from '../../contract/account-usage.ts'
+import { accountUsageProvider } from '../../contract/account-usage.ts'
 import { effectiveRuntimeOf, type AcpAgentConfig } from '../../contract/agent-config.ts'
 import { isAnonymousCodeBuddyLaunch } from '../../contract/codebuddy-profile.ts'
-import { isLocalOpenCodeReviewProfile } from '../../contract/opencode-review.ts'
 import { supportsOpenCodeProjectTools } from '../../contract/opencode-project-tools.ts'
 import type { SubprocessSeamResolution } from '../../runtime/process/subprocess.ts'
 
@@ -63,11 +62,8 @@ export function localProfileFileTools(
     .replace(/\.(cmd|exe)$/u, '')
   if (basename(profile.command) !== profile.command && !isAbsolute(profile.command)) return undefined
   const runtime = effectiveRuntimeOf(id, profile)
-  if (runtime === 'codex' && !isStandardCodexLauncher(profile.command)) return undefined
   const directCli =
-    accountUsageProvider(id, profile, process.platform, process.env) !== undefined ||
-    (!runtime && isLocalOpenCodeReviewProfile(profile, process.platform === 'win32')) ||
-    ((!runtime || runtime === 'claude') && binary === 'claude-agent-acp' && profile.args.length === 0) ||
+    accountUsageProvider(id, profile, process.platform, process.env, 'files') !== undefined ||
     ((!runtime || runtime === 'codebuddy') &&
       ['codebuddy', 'codebuddy-code'].includes(binary) &&
       isAnonymousCodeBuddyLaunch(profile))

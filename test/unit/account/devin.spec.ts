@@ -14,6 +14,7 @@ vi.mock('../../../src/runtime/process/executable-version.ts', () => ({ queryExec
 const identity = { user: 'fixture-user', team: 'fixture-team', plan: 'Pro' }
 const endpoint = 'https://server.codeium.com'
 const profile = { name: 'Devin', command: 'devin', args: ['acp'], env: {} }
+const resolveExecutable = async (command: string) => join(tmpdir(), command)
 const planStatus = {
   planInfo: { planName: 'Pro' },
   dailyQuotaRemainingPercent: 0,
@@ -45,6 +46,7 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'acp-devin-quota-'))
   vi.stubEnv('APPDATA', dir)
   vi.stubEnv('XDG_DATA_HOME', dir)
+  vi.stubEnv('PATH', dir)
   await mkdir(join(dir, 'devin'))
   file = join(dir, 'devin', 'credentials.toml')
   await writeFile(file, keyText)
@@ -185,7 +187,7 @@ it('keeps a legacy passive read plan-only and lets an explicit click upgrade a p
     }
   })
   const reader = new AccountUsageService(
-    { ok: true, seam: { spawn, resolveExecutable: vi.fn(), localExecution: true } },
+    { ok: true, seam: { spawn, resolveExecutable, localExecution: true } },
     () =>
       new Map([
         ['devin', profile],
@@ -221,7 +223,7 @@ it('retains the original observation time on a temporary outage and withdraws ol
     }
   })
   const reader = new AccountUsageService(
-    { ok: true, seam: { spawn, resolveExecutable: vi.fn(), localExecution: true } },
+    { ok: true, seam: { spawn, resolveExecutable, localExecution: true } },
     () => new Map([['devin', profile]]),
   )
   const peek = () => reader.read('devin', false, true)
@@ -273,7 +275,7 @@ it('uses the verified Devin endpoint for automatic reads and retains only a veri
     }
   })
   const reader = new AccountUsageService(
-    { ok: true, seam: { spawn, localExecution: true, resolveExecutable: vi.fn() } },
+    { ok: true, seam: { spawn, localExecution: true, resolveExecutable } },
     () =>
       new Map([
         ['devin', profile],

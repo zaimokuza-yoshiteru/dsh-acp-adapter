@@ -248,7 +248,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
       return result.value
     },
     accountUsage: async (id, refresh, peek, automatic) => {
-      const result = await acpRemote.accountUsage(id, refresh, peek, automatic)
+      const result = await acpRemote.accountUsage(id, refresh, peek, automatic, settingsScope.getSnapshot().revision)
       if (!result.ok) throw new Error('Account information unavailable')
       return result.value
     },

@@ -5,6 +5,7 @@ import type { AcpAgentConfig } from '../../contract/agent-config.ts'
 import type { SubprocessSeam } from '../../runtime/process/subprocess.ts'
 import { queryExecutableVersion } from '../../runtime/process/executable-version.ts'
 import { readAccountCli } from './cli.ts'
+import { windowsAgentCommand } from '../../runtime/process/windows-npm-launch.ts'
 import { readHookJson } from '../../runtime/process/agy-hook-wire.ts'
 import { agyFields, type AccountFields } from './fields.ts'
 
@@ -116,7 +117,7 @@ export async function readAntigravityAccount(
   platform: string = process.platform,
 ): Promise<AccountFields> {
   // Both subprocesses must use the same configured CLI and login. Never pass a slash command as a prompt.
-  const command = await seam.resolveExecutable(profile.command, profile.env, signal)
+  const [command] = await windowsAgentCommand(profile, profile.env, seam, signal, platform, true)
   const resolved = { ...profile, command }
   const version = await queryExecutableVersion(seam, command, profile.env, signal)
   signal.throwIfAborted()

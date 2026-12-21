@@ -62,6 +62,7 @@ function fake(account: unknown = subscriber, payload: unknown = usage, exitCode 
 describe('Claude subscription control channel', () => {
   beforeEach(() => {
     // Mocked processes must not depend on a developer's provider routing.
+    vi.stubEnv('PATH', '//test/bin')
     for (const name of [
       'HOME',
       'USERPROFILE',

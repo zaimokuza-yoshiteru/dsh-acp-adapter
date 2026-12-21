@@ -24,8 +24,10 @@ export function watchAccount(
   read: Read,
   mode: 'mount' | 'open' | 'close' | 'details',
   emit: (result: AccountResult) => void,
+  manualKey?: string,
 ) {
-  const canPreview = supportsAccountPreview(provider)
+  const scope = manualKey ? JSON.stringify([id, manualKey]) : id
+  const canPreview = !manualKey && supportsAccountPreview(provider)
   let automatic = mode !== 'details' && canPreview
   let visible = mode === 'details'
   let active = true
@@ -73,6 +75,7 @@ export function watchAccount(
     const manual = reason === 'manual'
     refreshing = manual
     if (manual) display(last, 'reading')
+    if (manual && manualKey) for (const other of listeners) if (other !== invalidate) other(read, scope)
     if (canPreview) {
       const previous = await read(id, false, true).catch(() => null)
       if (!active || version !== revision) return
@@ -146,9 +149,12 @@ export function watchAccount(
   }
 
   function invalidate(source: Read, agent: string) {
-    if (source === read && agent === id) void sync('verify')
+    if (source !== read || agent !== scope) return
+    if (!manualKey) return void sync('verify')
+    revision++
+    display(undefined, 'unverified')
   }
-  if (canPreview) listeners.add(invalidate)
+  if (canPreview || manualKey) listeners.add(invalidate)
   // Revalidate the login without fetching usage. Only visible composers may
   // replenish an expired/missing snapshot, and never on the 30s metadata tick.
   const check = canPreview

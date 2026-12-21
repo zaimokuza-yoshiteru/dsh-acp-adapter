@@ -2,7 +2,7 @@
 /// <reference types="node" />
 import type { AcpAgentId, AcpStubAgentConfig } from '../../contract/agent-config.ts'
 import { LlmError } from '@deepseek-ai/dsh-llm'
-import { acpLaunchEnvironment } from '../../domain/session/launch-fingerprint.ts'
+import { acpLaunchEnvironment, profileLauncher } from '../../domain/session/launch-fingerprint.ts'
 import { buildAcpSpawnPlan } from '../../domain/policy/sandbox.ts'
 import type { AcpRuntimeLaunch } from '../../runtime/session/session-runtime.ts'
 import { prepareAgyPreToolUseLaunch } from '../../runtime/process/agy-pre-tool-use.ts'
@@ -63,6 +63,7 @@ export async function prepareAgentLaunch(
   // settings: NO_PROXY alone would suppress that external proxy configuration.
   if (runtime === 'antigravity' && hasExplicitProxyEnvironment(env))
     env = loopbackEnvironment(env, ['localhost', '127.0.0.1'])
+  config = profileLauncher(runtime ?? '', config)
   const prefix = await windowsAgentCommand(config, env, host?.subprocess, host?.signal)
   const plan = buildAcpSpawnPlan({
     mode: 'danger-full-access',

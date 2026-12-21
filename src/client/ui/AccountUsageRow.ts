@@ -146,9 +146,11 @@ export function accountIndicator(
 }
 
 /** Both entry points label what can be checked before any local process runs. */
-export function accountLabels(provider: AcpAccountProvider | null | undefined, t: AcpTranslate) {
+export function accountLabels(provider: AcpAccountProvider | null | undefined, t: AcpTranslate, manual = false) {
   if (provider === undefined)
     return { title: t('accountGuideTitle'), check: t('accountGuideCheck'), close: t('accountGuideClose') }
+  if (manual && provider === 'devin')
+    return { title: t('accountBasicTitle'), check: t('accountDevinPlanCheck'), close: t('accountClose') }
   if (provider === 'devin') return { title: t('accountTitle'), check: t('accountDevinCheck'), close: t('accountClose') }
   if (provider === 'opencode')
     return { title: t('accountGoTitle'), check: t('accountGoCheck'), close: t('accountClose') }
@@ -240,6 +242,7 @@ const guideLabels = {
 interface AccountUsageProps {
   id: string
   provider: AcpAccountProvider | undefined
+  manualKey?: string | undefined
   read?: AcpSectionWire['accountUsage'] | undefined
   links?: ReturnType<typeof accountUsageLinks>
   locale?: string | undefined
@@ -359,9 +362,9 @@ function AccountDetails({
 export function AccountUsageRow(props: AccountUsageProps) {
   const { id, provider, read, t } = props
   const [open, setOpen] = useState(false)
-  const query = useAccountQuery(id, id, provider, read, open)
+  const query = useAccountQuery(id, id, provider, read, open, undefined, props.manualKey)
   const detailsId = useId()
-  const labels = accountLabels(provider, t)
+  const labels = accountLabels(provider, t, !!props.manualKey)
   const chevron = open ? IconChevronUpOutlineMedium : IconChevronDownOutlineMedium
   return h(
     'div',
@@ -394,7 +397,7 @@ export function AccountUsageContent(props: AccountUsageProps & { query: AccountQ
       ref: details,
       role: 'group',
       tabIndex: -1,
-      'aria-label': accountLabels(provider, t).title,
+      'aria-label': accountLabels(provider, t, !!props.manualKey).title,
       className: css.accountRow,
       'data-dsh-acp-account-details': id,
     },

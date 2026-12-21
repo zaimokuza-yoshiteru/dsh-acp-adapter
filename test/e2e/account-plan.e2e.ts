@@ -1,6 +1,5 @@
-import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
 import { expect, it, vi } from 'vitest'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { connectFreshWorkspace, writeComposerDraft } from '#host-support'
@@ -24,17 +23,14 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
     // Direct local ACP launch makes these profiles eligible. The account RPC returns
     // synthetic plans, so this permanent regression uses no login or billing endpoint.
     const agent = join(root, 'test/mock-agent/mock-agent.ts')
-    const command = join(host.workspaceCwd, process.platform === 'win32' ? 'codex-acp.cmd' : 'codex-acp')
-    writeFileSync(
-      command,
-      process.platform === 'win32'
-        ? `@echo off\r\n"${process.execPath}" "${agent}" %*\r\n`
-        : `#!/usr/bin/env node\nimport(${JSON.stringify(pathToFileURL(agent).href)})\n`,
-      { mode: 0o755 },
+    const suffix = process.platform === 'win32' ? '.exe' : ''
+    const [command, buddy] = ['codex-acp', 'codebuddy'].map((name) => join(host.workspaceCwd, name + suffix))
+    copyFileSync(process.execPath, command)
+    const spawn = host.ctx.subprocess.spawn.bind(host.ctx.subprocess)
+    vi.spyOn(host.ctx.subprocess, 'spawn').mockImplementation(({ argv: [exe, ...args], ...spec }) =>
+      spawn({ ...spec, argv: [command, buddy, devinCli].includes(exe) ? [exe, agent, ...args] : [exe, ...args] }),
     )
-    const buddy = join(host.workspaceCwd, process.platform === 'win32' ? 'codebuddy.cmd' : 'codebuddy')
     copyFileSync(command, buddy)
-    // Devin accepts devin(.exe), not a Windows .cmd wrapper. Keep that fixture settings-only there.
     const devinCli = join(host.workspaceCwd, 'devin')
     const directDevin = process.platform !== 'win32'
     if (directDevin) copyFileSync(command, devinCli)

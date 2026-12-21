@@ -17,10 +17,13 @@ const devin: AcpAgentConfig = { name: 'My agent', command: 'devin', args: ['acp'
 const agy: AcpAgentConfig = { ...devin, command: '/custom/bin/agy', runtime: 'antigravity' }
 
 function service(profiles: Map<string, AcpAgentConfig>, methods: Partial<SubprocessSeam> = {}, platform = 'darwin') {
+  const bin = platform === 'win32' ? 'C:/Tools' : '/opt/bin'
+  for (const key of ['PATH', 'HOME', 'USERPROFILE']) vi.stubEnv(key, bin)
+  onTestFinished(() => void vi.unstubAllEnvs())
   return new AccountUsageService(
     {
       ok: true,
-      seam: { localExecution: true, spawn: vi.fn(), resolveExecutable: vi.fn(), ...methods },
+      seam: { localExecution: true, spawn: vi.fn(), resolveExecutable: async (cmd) => bin + '/' + cmd, ...methods },
     },
     () => profiles,
     platform,
@@ -91,14 +94,17 @@ function agyReader(headlessBuckets?: object[]) {
 }
 
 describe('Agent account reads', () => {
-  it('requires an explicit Codex runtime for renamed launchers and keeps the CLI checks', () => {
+  it('uses the bound runtime for renamed launchers', () => {
     const alias = { command: 'team-agent', args: [], env: {} }
     const codex = { ...alias, runtime: 'codex' as const }
     expect(accountUsageProvider('work', codex)).toBe('codex')
     expect(accountUsageProvider('work', { ...codex, command: 'C:/Tools/team-agent.cmd' }, 'win32')).toBe('codex')
     expect(accountUsageProvider('work', alias)).toBeUndefined()
-    expect(accountUsageProvider('codex', alias)).toBeUndefined()
-    expect(accountUsageProvider('work', { ...alias, runtime: 'claude' })).toBeUndefined()
+    expect(accountUsageProvider('codex', alias)).toBe('codex')
+    expect(accountUsageProvider('codex', { ...alias, runtime: 'claude' })).toBe('claude')
+    for (const runtime of ['devin', 'antigravity'] as const)
+      expect(accountUsageProvider('work', { ...alias, runtime, args: ['acp'] })).toBe(runtime)
+    expect(accountUsageProvider('work', codex, 'linux', {}, 'files')).toBeUndefined()
     for (const command of [
       '',
       'C:team-agent',
@@ -124,9 +130,10 @@ describe('Agent account reads', () => {
       accountUsageProvider('custom', { ...codex, env: { CODEX_HOME: '.project-login' } }, 'darwin'),
     ).toBeUndefined()
     expect(accountUsageProvider('custom', { ...codex, env: { CODEX_PATH: './bin/codex' } }, 'darwin')).toBeUndefined()
-    expect(accountUsageProvider('custom', codex, 'linux', { MODEL_PROVIDER: 'enterprise' })).toBeUndefined()
+    expect(accountUsageProvider('custom', codex, 'linux', { PATH: '/bin', MODEL_PROVIDER: 'org' })).toBeUndefined()
     expect(
       accountUsageProvider('custom', { ...codex, env: { model_provider: '' } }, 'win32', {
+        PATH: 'C:/Tools',
         MODEL_PROVIDER: 'enterprise',
       }),
     ).toBe('codex')
@@ -145,7 +152,7 @@ describe('Agent account reads', () => {
     expect(accountUsageProvider('custom', { ...agy, args: ['acp', '--login'] }, 'darwin')).toBeUndefined()
     const remote = new AccountUsageService(
       { ok: true, seam: { spawn: vi.fn(), resolveExecutable: vi.fn() } },
-      () => new Map([['custom', devin]]),
+      () => new Map([['custom', { ...devin, env: { PATH: '//test/bin' } }]]),
     )
     expect(await remote.read('custom', true)).toMatchObject({
       status: 'unsupported',
@@ -247,7 +254,7 @@ describe('Agent account reads', () => {
         .mockImplementationOnce(() => cliOutput('', message + '\nprivate@example.test', 1))
       const reader = service(
         new Map([['id', { ...agy, command: 'agy' }]]),
-        { spawn, resolveExecutable: async () => 'agy.exe' },
+        { spawn, resolveExecutable: async () => 'C:/Tools/agy.exe' },
         'win32',
       )
       const result = await reader.read('id', true)
@@ -298,7 +305,7 @@ describe('Agent account reads', () => {
         started.resolve()
         return p
       })
-    const reader = service(current, { spawn, resolveExecutable: async () => 'agy.exe' }, 'win32')
+    const reader = service(current, { spawn, resolveExecutable: async () => 'C:/Tools/agy.exe' }, 'win32')
     const pending = reader.read('id', true)
     await started.promise
     current.clear()
@@ -506,7 +513,7 @@ describe('Agent account reads', () => {
       windows: [],
     })
     expect(spawn.mock.calls.map(([spec]) => spec.argv)).toEqual([
-      ['devin', 'auth', 'status', '--process-model', 'in-process'],
+      ['/opt/bin/devin', 'auth', 'status', '--process-model', 'in-process'],
     ])
     await reader.close()
   })

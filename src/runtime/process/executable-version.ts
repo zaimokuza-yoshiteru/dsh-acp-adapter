@@ -19,7 +19,7 @@ async function versionLine(stream: Readable): Promise<string | null> {
 /** Optional fallback for an explicit recheck when this launch has no handshake version. */
 export async function queryExecutableVersion(
   seam: SubprocessSeam,
-  command: string,
+  command: string | string[],
   searchEnv: Record<string, string>,
   lifetime: AbortSignal,
 ): Promise<string | null> {
@@ -27,7 +27,7 @@ export async function queryExecutableVersion(
   using budget = deadline(lifetime, 3000, 'ACP_VERSION_TIMEOUT')
   let handle: AcpSubprocessHandle
   try {
-    const prefix = await windowsAgentCommand(command, searchEnv, seam, budget.signal)
+    const prefix = Array.isArray(command) ? command : await windowsAgentCommand(command, searchEnv, seam, budget.signal)
     handle = seam.spawn({
       argv: [...prefix, '--version'],
       env: searchEnv,

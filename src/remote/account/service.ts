@@ -3,15 +3,15 @@ import {
   ACCOUNT_AUTO_REFRESH_MS,
   supportsAccountPreview,
   accountUsageProvider,
+  customAccountProtocol,
   accountPreviewExpiresAt,
-  isStandardCodexLauncher,
   type AcpAccountProvider,
   type AcpAccountUsageView,
 } from '../../contract/account-usage.ts'
 import { profileLaunchIdentityHash } from '../../domain/session/launch-fingerprint.ts'
 import { loginRevision, standardAccountEnvironment, type AccountRead } from './login.ts'
 import { acpRouteId, type AcpAgentConfig } from '../../contract/agent-config.ts'
-import type { SubprocessSeamResolution } from '../../runtime/process/subprocess.ts'
+import type { SubprocessSeam, SubprocessSeamResolution } from '../../runtime/process/subprocess.ts'
 import { readClaudeAccount } from './claude.ts'
 import { readOpenCodeAccount } from './opencode.ts'
 import { readAccountCli } from './cli.ts'
@@ -101,8 +101,8 @@ export class AccountUsageService {
       return { ...UNSUPPORTED, provider, reason: 'local-only' }
     const empty = { ...EMPTY, status: 'available' as const, provider }
     // Custom launchers may choose a different login. Only a user-initiated refresh can start one.
-    const manualOnly = provider === 'codex' && !isStandardCodexLauncher(profile.command)
-    if (manualOnly && !peek && (!refresh || automatic)) return empty
+    const custom = customAccountProtocol(id, profile, this.platform)
+    if (custom && (!refresh || automatic || peek)) return empty
     const entry: AccountEntry = this.entries.get(id) ?? { key: key(id, profile), stop: new AbortController() }
     const current = () => {
       const active = this.profiles().get(id)
@@ -127,10 +127,10 @@ export class AccountUsageService {
       const pending = entry.pending
       // A manual read can show an uncacheable plan; a background caller may
       // only see the verified snapshot that survives it, never its raw result.
-      if (automatic && !pending.request.automatic) {
+      if (!pending.request.automatic && (automatic || (refresh && authorize && !pending.request.explicit))) {
         await pending.promise
         authorize?.()
-        return current() ? this.read(id, false, false, true, authorize) : UNSUPPORTED
+        return current() ? this.read(id, !automatic && refresh, false, automatic, authorize) : UNSUPPORTED
       }
       if (!pending.request.automatic) pending.request.explicit ||= refresh
       const value = await pending.promise
@@ -145,7 +145,13 @@ export class AccountUsageService {
     }
     if (!refresh && !supportsAccountPreview(provider)) return empty
     this.entries.set(id, entry)
-    const request: AccountRead = { explicit: refresh, automatic }
+    const host = this.subprocess.seam
+    const checked = () => {
+      if (!current()) throw new Error('Account launcher changed')
+      authorize?.()
+      return host
+    }
+    const request: AccountRead = { explicit: refresh, automatic, checkAccess: checked }
     const run = async (): Promise<AcpAccountUsageView> => {
       const revision = await loginRevision(provider, profile)
       if (!current()) return UNSUPPORTED
@@ -169,6 +175,8 @@ export class AccountUsageService {
           request.passive = true
           return previous ?? empty
         }
+      }
+      if (automatic || request.explicit) {
         request.confirmLogin = async () => {
           const latest = await loginRevision(provider, profile)
           if (!current() || latest !== revision) throw new Error('Account source changed')
@@ -180,7 +188,11 @@ export class AccountUsageService {
       }
       authorize?.()
       request.checkFileStore = revision !== undefined
-      const value = await this.query(profile, provider, entry.stop.signal, request)
+      const value = await this.query(profile, provider, entry.stop.signal, request, {
+        ...host,
+        spawn: (spec) => checked().spawn(spec),
+        ...(host.spawnTerminal && { spawnTerminal: (spec) => checked().spawnTerminal!(spec) }),
+      })
       const latest = await loginRevision(provider, profile)
       if (!current()) return UNSUPPORTED
       delete entry.manual
@@ -236,7 +248,7 @@ export class AccountUsageService {
       delete entry.pending
     })
     this.inFlight.add(operation)
-    entry.pending = { promise: operation, request }
+    if (!custom) entry.pending = { promise: operation, request }
     return await operation
   }
 
@@ -253,24 +265,23 @@ export class AccountUsageService {
     provider: AcpAccountProvider,
     lifetime: AbortSignal,
     request: AccountRead,
+    seam: SubprocessSeam,
   ): Promise<AcpAccountUsageView> {
-    if (!this.subprocess.ok) return UNSUPPORTED
     const signal = AbortSignal.any([
       lifetime,
       AbortSignal.timeout(provider === 'antigravity' || provider === 'opencode' ? 25_000 : 10_000),
     ])
     try {
-      const seam = this.subprocess.seam
       const query = async () => {
         switch (provider) {
           case 'antigravity':
             return readAntigravityAccount(seam, profile, signal, this.platform)
           case 'claude':
-            return readClaudeAccount(seam, profile, signal, this.platform)
+            return readClaudeAccount(seam, profile, signal, this.platform, request.checkAccess)
           case 'opencode':
             return readOpenCodeAccount(seam, profile, signal, this.platform)
           default:
-            return readAccountCli(seam, profile, provider, signal, request)
+            return readAccountCli(seam, profile, provider, signal, request, this.platform)
         }
       }
       const fields = await query()

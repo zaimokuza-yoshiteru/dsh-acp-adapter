@@ -10,7 +10,8 @@ import { isOpenCodeReviewModel } from '../contract/opencode-review.ts'
 import { approvalReviewAgent } from '../contract/approval-review.ts'
 import { matchesAgentPeer } from '../contract/agent-peer.ts'
 import { acpModelSelection } from '../contract/model-selection.ts'
-import { profileLaunchIdentityHash } from '../domain/session/launch-fingerprint.ts'
+import { profileLaunchIdentityHash, profileLauncher } from '../domain/session/launch-fingerprint.ts'
+import { windowsAgentCommand } from '../runtime/process/windows-npm-launch.ts'
 import { acpProbeConfigKey, catalogIdOf } from '../domain/session/agent-config.ts'
 import { registryVersionOf } from '../domain/session/registry-versions.ts'
 import { deriveAcpAgentState } from '../domain/session/agent-state.ts'
@@ -31,6 +32,7 @@ export class AgentHealth {
       | 'registry'
       | 'hostCompatible'
       | 'localAiReview'
+      | 'subprocess'
       | 'checkExecutable'
       | 'queryVersion'
       | 'imageInputAvailable'
@@ -44,7 +46,7 @@ export class AgentHealth {
     await Promise.allSettled(this.versionQueries)
   }
 
-  private async readExecutableVersion(command: string, searchEnv: Record<string, string>, signal: AbortSignal) {
+  private async readVersion(command: string | string[], searchEnv: Record<string, string>, signal: AbortSignal) {
     const query = this.resolved.queryVersion(command, searchEnv, signal)
     this.versionQueries.add(query)
     try {
@@ -142,7 +144,13 @@ export class AgentHealth {
         const searchEnv = Object.fromEntries(
           Object.entries(config.env).filter(([name]) => /^(?:PATH|PATHEXT)$/i.test(name)),
         )
-        const executable = await this.resolved.checkExecutable(config.command, searchEnv, signal)
+        const { subprocess, checkExecutable } = this.resolved
+        const launcher = profileLauncher(id, config)
+        const command =
+          launcher.pin && subprocess.ok && subprocess.seam.localExecution
+            ? await windowsAgentCommand(launcher, searchEnv, subprocess.seam, signal).catch(() => null)
+            : config.command
+        const executable = !!command && (Array.isArray(command) || (await checkExecutable(command, searchEnv, signal)))
         signal.throwIfAborted()
         authorizeRecheck()
         // Read progress and outcome together after the asynchronous PATH lookup.
@@ -155,8 +163,7 @@ export class AgentHealth {
         const result = matchingSnapshot?.result
         const cachedAgentVersion = result?.kind === 'ok' ? result.agentInfo?.version?.trim() || null : null
         const version =
-          cachedAgentVersion ??
-          (recheck && executable ? await this.readExecutableVersion(config.command, searchEnv, signal) : null)
+          cachedAgentVersion ?? (recheck && executable ? await this.readVersion(command, searchEnv, signal) : null)
         // Readiness is the last completed outcome for this exact configuration.
         // Runtime consumers independently re-probe after their bounded TTL.
         // 版本参考共用同一绑定事实：runtime 绑定 → catalogIdOf → 快照

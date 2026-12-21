@@ -32,61 +32,94 @@ export function supportsAccountPreview(provider: AcpAccountProvider | undefined)
   return provider === 'codex' || provider === 'devin'
 }
 
-function customCodexLauncher(command: string, file: string): boolean {
-  // A package runner can interpret the forwarded "cli" argument as a package to install.
-  if (!validExecutableCommand(command) || !file || /^[a-z]:($|[^\\/])/i.test(command)) return false
-  if (/\.(bat|ps1)$/i.test(file)) return false
+const agyArgs = ([cmd, io = '--stdio', ...more]: readonly string[]) => cmd === 'acp' && io === '--stdio' && !more.length
+const reservedCommands =
+  /^(?:npx|npm|pnpm|pnpx|yarn|bun|bunx|uv|uvx|pipx|node|deno|python[\d.]*|sh|bash|zsh|cmd|powershell|pwsh|env|ssh|docker|podman|kubectl|wsl|codex(?:-acp)?|claude(?:-agent-acp|-acp)?|devin|agy(?:-acp)?|antigravity(?:-acp)?|opencode|codebuddy(?:-code)?|cbc|copilot|kimi)$/
+const externalAuth = /^(ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR)$/i
+
+function localCommand(command: string, os?: string) {
+  if (!validExecutableCommand(command) || /^[a-z]:($|[^\\/])/i.test(command)) return false
+  return !/[\\/]/.test(command) || (absolutePath(command, os) && (!os || os === 'win32' || !command.includes('\\')))
+}
+
+export function customAccountProtocol(id: string, config: Omit<AcpAgentConfig, 'name'>, platform?: string) {
+  const runtime = effectiveRuntimeOf(id, config)
+  if (!runtime || runtime === 'codebuddy' || !localCommand(config.command, platform)) return
+  const file = config.command.split(/[\\/]/).at(-1)!.toLowerCase()
+  if (!file || /[. ]$|:|\.(?:bat|ps1|com|vbs|js)$/.test(file)) return
+  if (file.endsWith('.cmd') && (runtime !== 'codex' || (platform && platform !== 'win32'))) return
   const binary = file.replace(/\.(cmd|exe)$/, '')
-  return !/^(?:npx|npm|pnpm|pnpx|yarn|bun|bunx|uv|uvx|pipx|node|deno|codex|devin|agy|opencode|claude-agent-acp|codebuddy(?:-code)?|cbc|copilot)$/.test(
-    binary,
-  )
+  if (reservedCommands.test(binary)) return
+  if (runtime === 'devin') return isLocalDevinReviewProfile({ ...config, command: runtime }) ? runtime : undefined
+  if (runtime === 'antigravity' ? agyArgs(config.args) : !config.args.length) return runtime
 }
 
 /** Identify a usage provider. The Host also checks local execution and whether a click is required. */
 export function accountUsageProvider(
   id: string,
-  config: Pick<AcpAgentConfig, 'command' | 'args' | 'env' | 'runtime'>,
+  config: Omit<AcpAgentConfig, 'name'>,
   platform?: string,
   inherited?: Readonly<Record<string, string | undefined>>,
+  purpose: 'query' | 'files' | 'launch' = 'query',
 ): AcpAccountProvider | undefined {
+  const onHost = (os: string) => accountUsageProvider(id, config, os, inherited, purpose)
+  if (!platform) return onHost('linux') ?? onHost('win32')
   // A relative path belongs to the Agent's workspace. A settings-page query has no such cwd.
-  if (/[\\/]/.test(config.command) && !absolutePath(config.command, platform)) return undefined
+  if (!localCommand(config.command, platform)) return
   if (retiredAgentReason(id, config)) return undefined
   const runtime = effectiveRuntimeOf(id, config)
   const file = config.command.split(/[\\/]/).at(-1)?.toLowerCase()
+  const custom = customAccountProtocol(id, config, platform)
+  if (purpose === 'files' && custom) return
+  const keys = Object.keys(config.env)
+  const env = Object.fromEntries(keys.map((key) => [key.toUpperCase(), config.env[key]]))
+  const envValue = (name: string) => (platform === 'win32' ? env : config.env)[name] ?? inherited?.[name]
+  const path = envValue('PATH') ?? (inherited ? '' : undefined)
+  if (purpose !== 'files' && path !== undefined && !absolutePath(config.command, platform)) {
+    if (platform !== 'win32' && (custom || /^(devin|agy)(\.exe)?$/.test(file!)) && /\/\.\.(?:[/:]|$)/.test(path)) return
+    const dirs = platform === 'win32' ? path.split(';').map((s) => s.replace(/^(['"])(.*)\1$/, '$2')) : path.split(':')
+    if (!dirs.some(Boolean) || dirs.some((s) => (platform !== 'win32' || s) && !absolutePath(s, platform))) return
+  }
+  if (purpose === 'launch' && custom) return custom
+  if (custom && platform === 'win32' && keys.some((key) => config.env[key] !== env[key.toUpperCase()])) return
+  const rooted = (key: string) => envValue(key) === undefined || absolutePath(envValue(key)!, platform)
+  const roots = platform === 'win32' ? ['USERPROFILE', 'APPDATA', 'LOCALAPPDATA'] : ['XDG_DATA_HOME', 'XDG_CONFIG_HOME']
+  if (custom && !['HOME', 'XDG_STATE_HOME', ...roots].every(rooted)) return
   if (!runtime && isLocalOpenCodeReviewProfile(config, platform === 'win32' || platform === undefined))
     return 'opencode'
   if (
     (!runtime || runtime === 'claude') &&
-    /^claude-agent-acp(?:\.(?:cmd|exe))?$/.test(file ?? '') &&
+    (custom || /^claude-agent-acp(?:\.(?:cmd|exe))?$/.test(file ?? '')) &&
     config.args.length === 0
-  )
+  ) {
+    if (purpose !== 'query') return 'claude'
+    if (!rooted('CLAUDE_CONFIG_DIR') || !rooted('HOME') || (platform === 'win32' && !rooted('USERPROFILE'))) return
+    if (keys.some((key) => externalAuth.test(key))) return
+    if (['CLAUDE_CODE_EXECUTABLE', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_CUSTOM_HEADERS'].some(envValue)) return
+    if (['BEDROCK', 'VERTEX', 'FOUNDRY', 'MANTLE', 'GATEWAY'].some((id) => envValue('CLAUDE_CODE_USE_' + id))) return
     return 'claude'
+  }
+  if (custom === 'devin' || custom === 'antigravity') return custom
   if ((runtime === undefined || runtime === 'devin') && isLocalDevinReviewProfile(config)) return 'devin'
   if (
     (runtime === undefined || runtime === 'codex') &&
-    (isStandardCodexLauncher(config.command) ||
-      (config.runtime === 'codex' && customCodexLauncher(config.command, file ?? ''))) &&
+    (isStandardCodexLauncher(config.command) || custom) &&
     config.args.length === 0
   ) {
+    if (purpose === 'launch') return 'codex'
     // The wrapper's ACP path applies these overrides; its 'cli app-server' path skips them.
     // The local subprocess provider inherits these non-secret-shaped keys; profile overrides win.
-    const envValue = (name: string) => {
-      const key = platform === 'win32' ? Object.keys(config.env).findLast((key) => key.toUpperCase() === name) : name
-      return (key ? config.env[key] : undefined) ?? inherited?.[name]
-    }
     if (['DEFAULT_AUTH_REQUEST', 'MODEL_PROVIDER', 'CODEX_CONFIG'].some(envValue)) return undefined
     const home = envValue('CODEX_HOME')
     const binary = envValue('CODEX_PATH')
     if (home && !absolutePath(home, platform)) return undefined
-    if (binary && /[\\/]/.test(binary) && !absolutePath(binary, platform)) return undefined
+    if (binary && !localCommand(binary, platform)) return undefined
     return 'codex'
   }
   if (
     (runtime === undefined || runtime === 'antigravity') &&
     (file === 'agy' || (file === 'agy.exe' && (platform === undefined || platform === 'win32'))) &&
-    config.args[0] === 'acp' &&
-    (config.args.length === 1 || (config.args.length === 2 && config.args[1] === '--stdio'))
+    agyArgs(config.args)
   )
     return 'antigravity'
   return undefined
