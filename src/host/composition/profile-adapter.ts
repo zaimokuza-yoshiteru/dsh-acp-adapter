@@ -221,6 +221,18 @@ function isExactForkCut(
   return forkReplayMatchesBinding(session.facts.forkReplay, parentSessionId, parentBinding)
 }
 
+function emptyResponseMessage(isChinese: boolean, hasFailedTool: boolean, repeatedGuardianDenials: boolean): string {
+  if (repeatedGuardianDenials)
+    return isChinese
+      ? 'Codex Guardian 多次拒绝了操作，本轮没有可见回复。'
+      : 'Codex Guardian denied multiple actions. The turn ended without a visible response.'
+  if (hasFailedTool)
+    return isChinese
+      ? '工具调用失败，ACP 智能体结束本轮时未返回可见回复。请查看失败步骤的详情。'
+      : 'A tool call failed, and the ACP agent ended this turn without a visible response. See the failed step for details.'
+  return isChinese ? 'ACP 智能体结束本轮时未返回可见回复。' : 'ACP agent completed without a visible response'
+}
+
 function finishReason(stopReason: string, locale?: string): FinishReason {
   if (stopReason === 'max_tokens') return { kind: 'max-tokens' }
   const isChinese = locale !== undefined && /^zh(?:[-_]|$)/i.test(locale)
@@ -3771,13 +3783,12 @@ export class AcpProfileAdapter extends LlmAdapter {
                       code: delegationBlock ? 'ACP_DELEGATED_INPUT_REQUIRED' : 'ACP_NO_VISIBLE_RESPONSE',
                       message:
                         delegationBlock ??
-                        (hasFailedTool
-                          ? isChinese
-                            ? '工具调用失败，ACP 智能体结束本轮时未返回可见回复。请查看失败步骤的详情。'
-                            : 'A tool call failed, and the ACP agent ended this turn without a visible response. See the failed step for details.'
-                          : isChinese
-                            ? 'ACP 智能体结束本轮时未返回可见回复。'
-                            : 'ACP agent completed without a visible response'),
+                        emptyResponseMessage(
+                          isChinese,
+                          hasFailedTool,
+                          response.stopReason === 'end_turn' &&
+                            activities.hasRepeatedGuardianDenials(failedTools, currentAnchor),
+                        ),
                     },
                   }
                 : responseFinish.kind === 'stop' && !interruptedForInput && hasMissingDevinFollowUp

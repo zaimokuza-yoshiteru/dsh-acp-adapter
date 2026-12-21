@@ -13,6 +13,34 @@ export function codexMessageForkMeta(messageId: string): Record<string, unknown>
   return { jetbrains: { air: { fork: { version: 1, messageId } } } }
 }
 
+/** Standard Guardian reports identify a review, not the cause of the denial.
+ * Do not interpret the rationale, command, or displayed tool text as an error. */
+export function codexGuardianDenialTurn(
+  threadId: string,
+  call: { callId: string; kind?: string | null; rawInput?: unknown; rawOutput?: unknown },
+): string | undefined {
+  if (call.kind !== 'think' || !call.callId.startsWith('guardian_assessment:')) return
+  const start = plainToolRecord(call.rawInput)
+  const end = plainToolRecord(call.rawOutput)
+  if (
+    !start ||
+    !end ||
+    start.threadId !== threadId ||
+    end.threadId !== threadId ||
+    typeof end.reviewId !== 'string' ||
+    !end.reviewId ||
+    start.reviewId !== end.reviewId ||
+    call.callId !== `guardian_assessment:${end.reviewId}` ||
+    typeof end.turnId !== 'string' ||
+    !end.turnId ||
+    start.turnId !== end.turnId ||
+    plainToolRecord(start.review)?.status !== 'inProgress' ||
+    plainToolRecord(end.review)?.status !== 'denied'
+  )
+    return
+  return end.turnId
+}
+
 /** Codex exposes model-dependent reasoning choices; discovery remains serial. */
 export const codexModelProbeOptions = {
   probeModelConfigOptions: true,

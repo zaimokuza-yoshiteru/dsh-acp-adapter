@@ -1,4 +1,5 @@
 import { identifiedPlanActivity } from './identified-plans.ts'
+import { codexGuardianDenialTurn } from '../../agents/codex.ts'
 import { codeBuddyBashFailed, isCodeBuddyConnection } from '../../agents/codebuddy.ts'
 import {
   EXTERNAL_DELEGATION_PENDING_LIMIT,
@@ -406,6 +407,24 @@ export function turnActivities(host: TurnActivityHost) {
   return {
     onUpdate,
     reviewReply,
+    hasRepeatedGuardianDenials(failedTools: readonly NormalizedActivity[], anchor: string) {
+      const threadId = runtime.acpSessionId
+      if (profileKind !== 'codex' || runtime.agentInfo?.name !== '@agentclientprotocol/codex-acp' || !threadId)
+        return false
+      // The activity map already coalesces duplicate patches by call ID.
+      const deniedTurns = new Set<string>()
+      for (const { activityId } of failedTools) {
+        if (!activityId.startsWith('tool:') || activityOwners.get(activityId)?.anchor !== anchor) continue
+        const id = activityId.slice('tool:'.length)
+        if (toolStartObservations.get(id)?.anchor !== anchor) continue
+        const call = toolCallReducer.get(id)
+        const turn = call && codexGuardianDenialTurn(threadId, call)
+        if (!turn) continue
+        if (deniedTurns.has(turn)) return true
+        deniedTurns.add(turn)
+      }
+      return false
+    },
     scheduleActivity,
     stopWatchingTerminalOutcomes,
     finishExternalDelegations,
