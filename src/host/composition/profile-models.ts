@@ -100,7 +100,7 @@ export function createNativeProfileProbe(
         }),
     prepareProbe: async ({ config: probeConfig, argv }) => {
       const env = await acpLaunchEnvironment({ config: probeConfig })
-      const prefix = await windowsAgentCommand(probeConfig.command, env, subprocess.ok ? subprocess.seam : undefined)
+      const prefix = await windowsAgentCommand(probeConfig, env, subprocess.ok ? subprocess.seam : undefined)
       const plan = buildAcpSpawnPlan({
         mode: 'danger-full-access',
         argv: [...prefix, ...argv.slice(1)],

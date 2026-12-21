@@ -1,5 +1,7 @@
+import { randomUUID } from 'node:crypto'
 import {
   ACCOUNT_AUTO_REFRESH_MS,
+  supportsAccountPreview,
   accountUsageProvider,
   accountPreviewExpiresAt,
   isStandardCodexLauncher,
@@ -22,10 +24,22 @@ const UNSUPPORTED: AcpAccountUsageView = { ...EMPTY, provider: null, status: 'un
 interface AccountEntry {
   key: string
   snapshot?: { revision: string; loginDigest: string | undefined; value: AcpAccountUsageView }
+  // Invalidate a currently open manual view without retaining its contents or inferring the login.
+  manual?: { id: string; revision: string | undefined; checkedAt: number; expires: number }
   // Failed automatic checks share only their cooldown, never account data.
   failure?: { revision: string; at: number }
   pending?: { promise: Promise<AcpAccountUsageView>; request: AccountRead }
   stop: AbortController
+}
+
+function manualCheck(entry: AccountEntry, revision: string | undefined, now: number) {
+  const check = entry.manual
+  if (!check) return
+  if (check.revision !== revision || now < check.checkedAt || now >= check.expires) {
+    delete entry.manual
+    return
+  }
+  return check.id
 }
 
 function preview(entry: AccountEntry, revision: string | undefined): AcpAccountUsageView | undefined {
@@ -88,7 +102,7 @@ export class AccountUsageService {
     const empty = { ...EMPTY, status: 'available' as const, provider }
     // Custom launchers may choose a different login. Only a user-initiated refresh can start one.
     const manualOnly = provider === 'codex' && !isStandardCodexLauncher(profile.command)
-    if (manualOnly && (!refresh || automatic || peek)) return empty
+    if (manualOnly && !peek && (!refresh || automatic)) return empty
     const entry: AccountEntry = this.entries.get(id) ?? { key: key(id, profile), stop: new AbortController() }
     const current = () => {
       const active = this.profiles().get(id)
@@ -101,12 +115,14 @@ export class AccountUsageService {
     }
     // A preview never starts, joins or waits for a live account query.
     if (peek) {
-      if (!entry.snapshot) return empty
+      if (!entry.snapshot && !entry.manual) return empty
       const revision = await loginRevision(provider, profile)
-      return current() ? (preview(entry, revision) ?? empty) : UNSUPPORTED
+      if (!current()) return UNSUPPORTED
+      const manualCheckId = manualCheck(entry, revision, Date.now())
+      if (manualCheckId) return { ...empty, manualCheckId }
+      return preview(entry, revision) ?? empty
     }
-    if (automatic && ((provider !== 'devin' && provider !== 'codex') || !standardAccountEnvironment(profile.env)))
-      return empty
+    if (automatic && (!supportsAccountPreview(provider) || !standardAccountEnvironment(profile.env))) return empty
     if (entry.pending) {
       const pending = entry.pending
       // A manual read can show an uncacheable plan; a background caller may
@@ -127,7 +143,7 @@ export class AccountUsageService {
         return this.read(id, true, false, false, authorize)
       return value
     }
-    if (!refresh && provider !== 'devin' && provider !== 'codex') return empty
+    if (!refresh && !supportsAccountPreview(provider)) return empty
     this.entries.set(id, entry)
     const request: AccountRead = { explicit: refresh, automatic }
     const run = async (): Promise<AcpAccountUsageView> => {
@@ -144,7 +160,12 @@ export class AccountUsageService {
         delete entry.failure
       if (automatic) {
         if (!revision) return empty
-        if (entry.failure || (previous && now - (previous.checkedAt ?? 0) < ACCOUNT_AUTO_REFRESH_MS)) {
+        // A sibling composer must not evict a manual check or inherit its values.
+        if (
+          manualCheck(entry, revision, now) ||
+          entry.failure ||
+          (previous && now - (previous.checkedAt ?? 0) < ACCOUNT_AUTO_REFRESH_MS)
+        ) {
           request.passive = true
           return previous ?? empty
         }
@@ -162,6 +183,7 @@ export class AccountUsageService {
       const value = await this.query(profile, provider, entry.stop.signal, request)
       const latest = await loginRevision(provider, profile)
       if (!current()) return UNSUPPORTED
+      delete entry.manual
       if (revision !== latest) {
         delete entry.snapshot
         delete entry.failure
@@ -201,7 +223,13 @@ export class AccountUsageService {
       delete entry.snapshot
       // Explicit requests can display the current CLI's diagnostics or plan
       // alone. Automatic reads require proven ownership of usable data.
-      return automatic ? empty : value
+      if (automatic) return empty
+      if (request.explicit && supportsAccountPreview(provider) && hasAccountFields(value) && value.checkedAt !== null) {
+        const id = randomUUID()
+        entry.manual = { id, revision: latest, checkedAt: value.checkedAt, expires: accountPreviewExpiresAt(value) }
+        return { ...value, manualCheckId: id }
+      }
+      return value
     }
     const operation = run().finally(() => {
       this.inFlight.delete(operation)

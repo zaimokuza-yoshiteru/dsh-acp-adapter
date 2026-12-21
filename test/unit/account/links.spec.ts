@@ -56,6 +56,18 @@ describe('manual account usage guides', () => {
     expect(accountUsageProvider('custom', buddy)).toBeUndefined()
   })
 
+  it('only offers the cbc alias public guides for an explicit CodeBuddy ACP profile', () => {
+    const config = { ...buddy, runtime: 'codebuddy' as const }
+    for (const command of ['cbc', 'C:/Tools/CBC.cmd', '/usr/local/bin/cbc', 'cbc.exe']) {
+      const alias = { ...config, command }
+      expect(links(alias)).toEqual(links({}))
+      expect(links({ ...alias, env: { CODEBUDDY_INTERNET_ENVIRONMENT: 'selfhosted' } })).toEqual([])
+      expect(accountUsageProvider('custom', alias)).toBeUndefined()
+    }
+    expect(links({ command: 'cbc' })).toEqual([])
+    expect(links({ ...config, command: 'cbc', args: ['--acp', '--extra'] })).toEqual([])
+  })
+
   it('respects explicit public regions and omits unsuitable tenant or proxy guides', () => {
     expect(links({ env: { CODEBUDDY_INTERNET_ENVIRONMENT: 'internal' } }).map((link) => link.site)).toEqual(['cn'])
     expect(links({ env: { CODEBUDDY_BASE_URL: 'https://www.codebuddy.ai/v1' } }).map((link) => link.site)).toEqual([

@@ -19,7 +19,7 @@ import {
   Tooltip,
   useDismissOnOutsidePointer,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { accountUsageLinks, accountUsageProvider } from '../../contract/account-usage.ts'
+import { accountUsageLinks, accountUsageProvider, isStandardCodexLauncher } from '../../contract/account-usage.ts'
 import { acpAgentIdFromRoute, acpProbeConfigKey } from '../../contract/agent-config.ts'
 import type { AcpScopeSnapshot } from '../data/logic.ts'
 import { includesRoute, type UseRouteOwnership } from '../data/managed-routes.ts'
@@ -100,7 +100,17 @@ export function AccountPlanControl({
   const instanceId = useId()
   // A new target can only request the restricted automatic meter. Its details stay closed.
   const requiresClick = openedFor !== targetKey
-  const query = useAccountQuery(permitted ? targetKey : null, id, queries, read, open && !requiresClick, anchor)
+  const expanded = open && !requiresClick
+  // An alias has no passive meter. Don't start a polling watcher until the user opens its panel.
+  const manualLauncher = queries === 'codex' && config && !isStandardCodexLauncher(config.command)
+  const query = useAccountQuery(
+    permitted && (expanded || !manualLauncher) ? targetKey : null,
+    id,
+    queries,
+    read,
+    expanded,
+    anchor,
+  )
   const indicator = accountIndicator(query.view, selection?.model, t, formatLocale?.() ?? 'en')
   const pending = query.phase === 'reading'
   const description = [labels.check, indicator?.details, pending && t(indicator ? 'accountUpdating' : 'accountReading')]

@@ -188,6 +188,66 @@ it('reserves the expiry notice for an elapsed window and clears a lost provider'
   expect(f.reads()).toEqual(['manual'])
 })
 
+it.each(['codex', 'devin'] as const)('keeps %s manual data in its own open panel only', async (provider) => {
+  const manual = { ...usage(0, Date.now() + period + 1000), provider, manualCheckId: 'first' }
+  let preview: AcpAccountUsageView = { ...empty, provider, manualCheckId: manual.manualCheckId }
+  const read = vi.fn(async (_id: string, refresh: boolean, _peek?: boolean, _automatic?: boolean) =>
+    refresh
+      ? { ...manual, checkedAt: Date.now(), windows: [{ ...manual.windows[0]!, resetsAt: Date.now() + period + 1000 }] }
+      : preview,
+  )
+  const events: AccountResult[] = []
+  const watch = (mode: Parameters<typeof watchAccount>[3]) => {
+    const watcher = watchAccount('work', provider, read, mode, (state) => events.push(state))
+    dispose.push(watcher.dispose)
+    watcher.visible(true)
+    return watcher
+  }
+  const open = watch('open')
+  await advance()
+  expect(events.at(-1)?.view).toEqual(manual)
+  open.focus()
+  await advance(30_001)
+  open.visible(false)
+  open.visible(true)
+  await advance(period - 30_001)
+  expect(events.at(-1)?.view).toEqual(manual)
+  expect(read.mock.calls.filter(([, refresh]) => refresh)).toHaveLength(1)
+  expect(read.mock.calls.some((call) => call[3])).toBe(false)
+  await advance(1000)
+  expect(events.at(-1)).toEqual({ phase: 'expired' })
+  open.dispose()
+
+  const reopened = watch('details')
+  await advance()
+  await advance(30_000)
+  expect(events.at(-1)?.view?.windows[0]?.remainingPercent).toBe(0)
+  preview = { ...preview, manualCheckId: 'second' }
+  reopened.focus()
+  await advance()
+  expect(events.at(-1)).toEqual({ phase: 'unverified' })
+  reopened.dispose()
+  watch('close')
+  await advance()
+  expect(events.at(-1)).toEqual({ phase: 'idle' })
+})
+
+it('drops a manual result if its metadata check loses access', async () => {
+  const read = vi.fn(async (_id: string, refresh: boolean): Promise<AcpAccountUsageView> =>
+    refresh ? { ...usage(88), manualCheckId: 'once' } : empty,
+  )
+  const states: AccountResult[] = []
+  const watch = watchAccount('work', 'devin', read, 'details', (s) => states.push(s))
+  dispose.push(watch.dispose)
+  await advance()
+  expect(states.at(-1)?.view?.plan).toBe('Pro')
+  read.mockRejectedValueOnce(new Error('revoked'))
+  watch.focus()
+  await advance()
+  expect(states.at(-1)).toEqual({ phase: 'failed' })
+  expect(read.mock.calls.filter(([, refresh]) => refresh)).toHaveLength(1)
+})
+
 it('does not spin or poll billing when usage is unavailable', async () => {
   const f = fixture()
   f.load(async () => empty)

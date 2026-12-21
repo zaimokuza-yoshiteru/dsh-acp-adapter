@@ -99,7 +99,18 @@ describe('Agent account reads', () => {
     expect(accountUsageProvider('work', alias)).toBeUndefined()
     expect(accountUsageProvider('codex', alias)).toBeUndefined()
     expect(accountUsageProvider('work', { ...alias, runtime: 'claude' })).toBeUndefined()
-    expect(accountUsageProvider('work', { ...codex, command: '' })).toBeUndefined()
+    for (const command of [
+      '',
+      'C:team-agent',
+      'npx',
+      'NPX.CMD',
+      '/bin/uvx',
+      'node.exe',
+      'codex',
+      'team-agent.bat',
+      'team-agent.ps1',
+    ])
+      expect(accountUsageProvider('work', { ...codex, command })).toBeUndefined()
     expect(accountUsageProvider('work', { ...codex, command: 'team-agent --flag' })).toBeUndefined()
     expect(accountUsageProvider('work', { ...codex, command: './team-agent' })).toBeUndefined()
     expect(accountUsageProvider('work', { ...codex, args: ['--custom'] })).toBeUndefined()
@@ -366,6 +377,7 @@ describe('Agent account reads', () => {
     })
     const reader = service(new Map([['codex', codex]]), { spawn: () => p })
     expect(await reader.read('codex', true)).toEqual({
+      manualCheckId: expect.any(String),
       provider: 'codex',
       status: 'partial',
       reason,
@@ -485,6 +497,7 @@ describe('Agent account reads', () => {
     )
     const reader = service(new Map([['devin', devin]]), { spawn })
     expect(await reader.read('devin', true)).toEqual({
+      manualCheckId: expect.any(String),
       status: 'ready',
       provider: 'devin',
       plan: 'Pro',

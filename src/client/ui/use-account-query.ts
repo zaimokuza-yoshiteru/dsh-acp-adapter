@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
-import type { AcpAccountProvider } from '../../contract/account-usage.ts'
+import { supportsAccountPreview, type AcpAccountProvider } from '../../contract/account-usage.ts'
 import { watchAccount, type AccountResult } from './account-query.ts'
 import type { AcpSectionWire } from './agent-settings-types.ts'
 
@@ -21,7 +21,7 @@ export function useAccountQuery(
   }, [scope, id, provider, read])
 
   useLayoutEffect(() => {
-    const preview = provider === 'devin' || provider === 'codex'
+    const preview = supportsAccountPreview(provider)
     if (!scope || !id || !provider || !read || (!open && !(anchor && preview))) {
       setResult({ phase: 'idle' })
       return
@@ -30,6 +30,7 @@ export function useAccountQuery(
     const doc = node?.ownerDocument ?? document
     const win = doc.defaultView ?? window
     const mode = !anchor ? 'details' : open ? 'open' : wasOpen.current ? 'close' : 'mount'
+    if (mode === 'close') setResult((current) => (current.view?.manualCheckId ? { phase: 'idle' } : current))
     wasOpen.current = open
     const query = watchAccount(id, provider, read, mode, setResult)
     let inView = !anchor

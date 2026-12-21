@@ -1,6 +1,7 @@
 import {
   ACCOUNT_AUTO_REFRESH_MS,
   accountPreviewExpiresAt,
+  supportsAccountPreview,
   type AcpAccountProvider,
   type AcpAccountUsageView,
 } from '../../contract/account-usage.ts'
@@ -24,7 +25,7 @@ export function watchAccount(
   mode: 'mount' | 'open' | 'close' | 'details',
   emit: (result: AccountResult) => void,
 ) {
-  const canPreview = provider === 'codex' || provider === 'devin'
+  const canPreview = supportsAccountPreview(provider)
   let automatic = mode !== 'details' && canPreview
   let visible = mode === 'details'
   let active = true
@@ -76,6 +77,17 @@ export function watchAccount(
       const previous = await read(id, false, true).catch(() => null)
       if (!active || version !== revision) return
       const now = Date.now()
+      // A one-shot read has no server-side snapshot. Only this still-open watcher
+      // can keep it, and only while the Host confirms the same check and scope.
+      if (
+        !manual &&
+        last?.manualCheckId &&
+        previous?.provider === provider &&
+        previous.status === 'available' &&
+        previous.manualCheckId === last.manualCheckId &&
+        accountPreviewExpiresAt(last) > now
+      )
+        return
       const usable = previous?.provider === provider && accountPreviewExpiresAt(previous) > now
       if (usable) {
         // A sibling composer may invalidate us after the Host returns an unchanged
@@ -129,7 +141,7 @@ export function watchAccount(
     }
     // A manual partial result can include a valid week or plan without a
     // reusable preview. Do not replace it with an empty automatic result.
-    if (manual && mode === 'open') automatic = canPreview && reusable()
+    if (manual && mode === 'open') automatic = canPreview && reusable() && !last?.manualCheckId
     schedule()
   }
 
@@ -141,7 +153,7 @@ export function watchAccount(
   // replenish an expired/missing snapshot, and never on the 30s metadata tick.
   const check = canPreview
     ? setInterval(() => {
-        if (visible && reusable()) void sync('verify')
+        if (visible && (reusable() || last?.manualCheckId)) void sync('verify')
       }, 30_000)
     : undefined
   if (mode === 'open' || mode === 'details') void sync('manual')
