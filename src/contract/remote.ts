@@ -203,9 +203,8 @@ export type AcpConfigOption =
 export type AcpProbePhaseView = 'initialize' | 'session'
 
 /**
- * `health()` 的一行 provider 健康事实。`probe.error.failureKind` 线上是
- * `AcpErrorKind`（src/protocol/v1/types.ts）的字面量成员，wire 面按 string 收窄
- * （client 只当字符串展示与比对 `auth_required`）。
+ * Probe failures carry a transport kind or a confirmed provider rejection
+ * code. Older clients can fall back to the generic diagnostic for new strings.
  * **密钥边界** 只回显 command/args/loginHint，env 永不在响应里（钉版）。
  */
 export interface AcpProviderHealth {

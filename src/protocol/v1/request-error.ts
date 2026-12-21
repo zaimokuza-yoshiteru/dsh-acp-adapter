@@ -19,8 +19,10 @@ function isServerError(status: unknown): boolean {
   return typeof status === 'number' && Number.isInteger(status) && status >= 500 && status < 600
 }
 
+// A false auth rejection after dispatch blocks the session for recovery.
+// Only accept a direct failure, including the SDK's internal-error prefix.
 const authRejection =
-  /failed to authenticate|authentication (?:is )?required|requires authentication|oauth (?:session|token) expired/i
+  /^\s*(?:internal (?:server )?error:\s*)?(?:failed to authenticate|authentication (?:is )?required|(?:agent )?requires authentication|oauth (?:session|token) expired)\b/i
 
 /** Only documented or observed envelopes are authoritative. In particular,
  * -32003 alone can also mean overload, and cancellation is never a limit. */
@@ -67,10 +69,7 @@ export function classifyRequestError(
   if (
     status === 401 ||
     info === 'unauthorized' ||
-    (typeof data.message === 'string' &&
-      /^(?:oauth (?:session|token) expired|authentication (?:is )?required|failed to authenticate)\b/i.test(
-        data.message.trim(),
-      ))
+    (typeof data.message === 'string' && authRejection.test(data.message))
   )
     return 'auth_required'
   if (
@@ -116,19 +115,40 @@ function retryHint(data: Record<string, unknown>, zh: boolean): string {
 // Redact before applying a length bound, including for top-level errors.
 function diagnostic(value: unknown): string {
   if (typeof value !== 'string' || value.length > 8192) return ''
-  // Reject command lines, quoted secret assignments and embedded response
-  // bodies rather than publishing a partially redacted argument or payload.
+  // A quota notice can contain an account link and the only reset time.
+  const line = value.replace(/^internal (?:server )?error:\s*/i, '').replace(/\bhttps?:\/\/[^\s<>()"']+/gi, '[URL]')
+  // Drop compound headers, quoted assignments, command lines and response
+  // bodies. A token-by-token replacement can leave a second credential visible.
   if (
-    /(?:^|\s)--?[\w-]+(?:\s|=)|\b[\w-]*(?:token|key|secret|passw(?:or)?d|cookie|credential|authorization)[\w-]*\s*[:=]\s*["']|[{\[]\s*["'{]|-----BEGIN /i.test(
-      value,
-    )
+    /(?:^|\s)--?[\w-]+(?:\s|=)|[{\[]\s*["'{]|-----BEGIN |<\/?[a-z][\w:-]*(?:\s|>)/i.test(line) ||
+    /\b(?:cookie|authorization|key)\s*[:=]|\b(?:api\s+key\s+(?:provided|is)\s*:?|bearer|basic)\s+\S/i.test(line) ||
+    /\b[\w-]*(?:token|key|secret|passw(?:or)?d|credential|cookie|authorization)[\w-]*["']?\s*[:=]\s*["']/i.test(line)
   )
     return ''
   const text =
-    publicAcpErrorMessage(value)
+    publicAcpErrorMessage(line)
       .trim()
-      .split(/[\r\n]/, 1)[0] ?? ''
+      .split(/[\r\n\u0085\u2028\u2029]/, 1)[0] ?? ''
   return /^(?:internal (?:server )?error[.!]?|[\[{].*)$/i.test(text) ? '' : text
+}
+
+export function providerFailureHint(code: string, zh: boolean): string {
+  switch (code) {
+    case 'ACP_RESOURCE_EXHAUSTED':
+      return zh ? 'Agent 的资源或配额已耗尽。' : 'The Agent reached a resource or usage limit.'
+    case 'ACP_RATE_LIMITED':
+      return zh ? '请求过于频繁。' : 'The Agent reached a rate limit.'
+    case 'ACP_CONTEXT_WINDOW_EXCEEDED':
+      return zh
+        ? '超出模型上下文窗口，请缩短输入或开启新会话。'
+        : 'The context window is full. Shorten the input or start a new chat.'
+    case 'ACP_MODEL_UNAVAILABLE':
+      return zh ? '当前模型不可用，请选择其他模型。' : 'This model is unavailable. Choose a different model.'
+    case 'ACP_UPSTREAM_ERROR':
+      return zh ? '模型服务暂时不可用。' : 'The model service is temporarily unavailable.'
+    default:
+      return ''
+  }
 }
 
 export function requestFailureMessage(error: RequestError, code: string, zh: boolean): string {
@@ -138,36 +158,15 @@ export function requestFailureMessage(error: RequestError, code: string, zh: boo
       ? error.message.replace(/^Quota exceeded:\s*/i, '')
       : error.message,
   )
-  const details = top
-    ? [top]
-    : error.code === -32603
-      ? [
-          diagnostic(data.message),
-          diagnostic(data.additionalDetails),
-          data.category === 'internal' ? diagnostic(data.details) : '',
-        ]
-      : []
-  const reason = [...new Set(details.filter(Boolean))].join(' ')
-  let hint = ''
-  switch (code) {
-    case 'ACP_RESOURCE_EXHAUSTED':
-      hint = zh ? 'Agent 的资源或配额已耗尽。' : 'The Agent reached a resource or usage limit.'
-      break
-    case 'ACP_RATE_LIMITED':
-      hint = zh ? '请求过于频繁。' : 'The Agent reached a rate limit.'
-      break
-    case 'ACP_CONTEXT_WINDOW_EXCEEDED':
-      hint = zh
-        ? '超出模型上下文窗口，请缩短输入或开启新会话。'
-        : 'The context window is full. Shorten the input or start a new chat.'
-      break
-    case 'ACP_MODEL_UNAVAILABLE':
-      hint = zh ? '当前模型不可用，请选择其他模型。' : 'This model is unavailable. Choose a different model.'
-      break
-    case 'ACP_UPSTREAM_ERROR':
-      hint = zh ? '模型服务暂时不可用。' : 'The model service is temporarily unavailable.'
-      break
+  // The SDK's optional top-level explanation may repeat the reason but
+  // omit the reset time supplied separately by a structured provider.
+  const details = [top]
+  if (error.code === -32603 && (!top || (data.codexErrorInfo !== undefined && code !== 'ACP_PROTOCOL_ERROR'))) {
+    details.push(diagnostic(data.message), diagnostic(data.additionalDetails))
+    if (!top && data.category === 'internal') details.push(diagnostic(data.details))
   }
+  const reason = [...new Set(details.filter(Boolean))].join(' ')
+  const hint = providerFailureHint(code, zh)
   const retry =
     code === 'ACP_RESOURCE_EXHAUSTED' || code === 'ACP_RATE_LIMITED' || code === 'ACP_UPSTREAM_ERROR'
       ? retryHint(data, zh)

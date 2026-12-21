@@ -370,6 +370,10 @@ const zh = {
   probeNotInstalled: '无法启动「{command}」。请检查安装路径、命令和参数。{reference}',
   probeAuthRequired: 'Agent 尚未登录；请先在终端完成登录，再重新检查。{reference}',
   probeResourceExhausted: 'Agent 的资源或使用配额已耗尽；请查看 Agent 的用量限制后再继续。{reference}',
+  probeRateLimited: '请求过于频繁，请稍后重新检查。{reference}',
+  probeUpstreamError: '模型服务暂时不可用，请稍后重新检查。{reference}',
+  probeModelUnavailable: '当前模型不可用，请检查 Agent 的默认模型设置。{reference}',
+  probeContextWindowExceeded: '检查请求超出模型的上下文窗口，请检查 Agent 的启动配置。{reference}',
   probeTimeout: 'Agent 未在限时内完成检查；请确认命令可正常启动后重试。{reference}',
   probeCrash: 'Agent 在 ACP 检查期间意外退出；请检查 Agent 自身日志后重试。{reference}',
   probeCancelled: 'ACP 检查已取消。{reference}',
@@ -1203,6 +1207,11 @@ const en: Record<AcpLocaleKey, string> = {
   probeAuthRequired: 'The Agent is not signed in. Complete login in your terminal, then re-check it.{reference}',
   probeResourceExhausted:
     'The Agent has exhausted an available resource or usage quota. Check its usage limits before continuing.{reference}',
+  probeRateLimited: 'Too many requests. Wait a moment, then re-check the Agent.{reference}',
+  probeUpstreamError: 'The model service is temporarily unavailable. Try again later.{reference}',
+  probeModelUnavailable: 'This model is unavailable. Check the Agent’s default model.{reference}',
+  probeContextWindowExceeded:
+    'The check exceeded the context window. Review the Agent’s startup configuration.{reference}',
   probeTimeout: 'The Agent check timed out. Verify that the command starts, then retry.{reference}',
   probeCrash: 'The Agent exited during the ACP check. Inspect the Agent logs, then retry.{reference}',
   probeCancelled: 'The ACP check was cancelled.{reference}',

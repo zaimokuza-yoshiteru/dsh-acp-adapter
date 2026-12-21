@@ -25,6 +25,7 @@ import { acpConfigOptionsSnapshot } from '../../domain/session/acp-config-option
 import { acpCanonicalHash16 } from '../../persistence/sidecar.ts'
 import { AcpClientConnection } from '../../protocol/v1/connection.ts'
 import { AcpClientError } from '../../protocol/v1/errors.ts'
+import { providerFailureHint, type ProviderErrorCode } from '../../protocol/v1/request-error.ts'
 import type {
   AcpErrorKind,
   AcpProbeCleanup,
@@ -81,6 +82,8 @@ export interface AcpStubAdapterOptions {
   onProcessWarn?: (provider: string, message: string) => void
 }
 
+type ProbeFailureKind = AcpErrorKind | ProviderErrorCode
+
 /** One cached probe outcome; failures are cached too (see {@link AcpStubAdapter.listModels}). */
 export interface AcpProbeCacheEntry {
   /** Config hash the entry was produced from. */
@@ -107,7 +110,7 @@ export interface AcpProbeCacheEntry {
       }
     | {
         readonly kind: 'error'
-        readonly failureKind: AcpErrorKind
+        readonly failureKind: ProbeFailureKind
         readonly error: LlmError
         readonly probePhase: AcpProbePhase | undefined
       }
@@ -217,18 +220,19 @@ export function boundedProbeDiagnostic(value: string): string {
 function acpProbeFailure(
   error: unknown,
   config: AcpStubAgentConfig,
-): { kind: AcpErrorKind; error: LlmError; phase: AcpProbePhase | undefined } {
+): { kind: ProbeFailureKind; error: LlmError; phase: AcpProbePhase | undefined } {
   const phase = error instanceof AcpClientError ? error.probePhase : undefined
   const wrap = (
-    kind: AcpErrorKind,
+    kind: ProbeFailureKind,
     message: string,
-  ): { kind: AcpErrorKind; error: LlmError; phase: AcpProbePhase | undefined } => ({
+  ): { kind: ProbeFailureKind; error: LlmError; phase: AcpProbePhase | undefined } => ({
     kind,
     error: LlmError.fromFailure({ message, code: 'ACP_PROBE_FAILED' }, { cause: error }),
     phase,
   })
   if (error instanceof AcpClientError) {
     const ref = ` [${error.correlationId}]`
+    if (error.providerCode) return wrap(error.providerCode, providerFailureHint(error.providerCode, false) + ref)
     switch (error.kind) {
       case 'spawn-failure':
         return wrap(

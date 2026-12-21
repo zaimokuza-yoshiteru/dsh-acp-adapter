@@ -22,6 +22,14 @@ describe('structured ACP provider failures', () => {
     expect(classifyRequestError(RequestError.internalError(data))).toBe(expected)
   })
 
+  it('requires an explicit authentication failure rather than quoted tool output', () => {
+    expect(classifyRequestError(RequestError.internalError({}, 'Failed to authenticate'))).toBe('auth_required')
+    expect(classifyRequestError(RequestError.internalError({}, 'Tool printed: OAuth session expired'))).toBeUndefined()
+    expect(classifyRequestError(RequestError.internalError({ status: 503 }, 'Tool requires authentication'))).toBe(
+      'ACP_UPSTREAM_ERROR',
+    )
+  })
+
   it('disambiguates the same vendor code and leaves cancellation alone', () => {
     expect(classifyRequestError(new RequestError(-32003, 'Busy', { category: 'quota', statusCode: 503 }))).toBe(
       'ACP_UPSTREAM_ERROR',
@@ -60,6 +68,20 @@ describe('structured ACP provider failures', () => {
     )
   })
 
+  it('keeps the reset time when Codex also supplies an SDK error description', () => {
+    const data = {
+      codexErrorInfo: 'usageLimitExceeded',
+      message: 'Usage limit reached.',
+      additionalDetails: 'Try again at 18:42.',
+    }
+    const failure = RequestError.internalError(data, data.message)
+    expect(requestFailureMessage(failure, 'ACP_RESOURCE_EXHAUSTED', false)).toBe(
+      'The Agent reached a resource or usage limit. Usage limit reached. Try again at 18:42.',
+    )
+    const unrelated = RequestError.internalError({ message: 'private' }, 'Busy')
+    expect(requestFailureMessage(unrelated, 'ACP_PROTOCOL_ERROR', false)).toBe('Busy')
+  })
+
   it('redacts before bounding, deduplicates and ignores opaque error data', () => {
     const reason = 'Try at 12:34. token=private'
     const display = (data: unknown) =>
@@ -67,11 +89,20 @@ describe('structured ACP provider failures', () => {
     expect(display({ message: reason, additionalDetails: reason })).toBe('Try at 12:34. token=<redacted>')
     expect(display({ message: 'Internal error', additionalDetails: reason })).toBe('Try at 12:34. token=<redacted>')
     expect(display({ message: 'x'.repeat(1010) + ' api_key=' + 'private'.repeat(10) })).not.toContain('priv')
+    expect(display({ message: 'Try later\u2028private' })).toBe('Try later')
+    expect(display({ message: 'See https://example.org/?key=private or retry at 18:42.' })).toBe(
+      'See [URL] or retry at 18:42.',
+    )
     for (const data of [
       null,
       ['private'],
       { additionalDetails: 'failed: --api-key private' },
       { message: 'failed: password="secret private"' },
+      { message: "failed: 'apiKey': 'private data'" },
+      { message: 'unexpected API key provided: private' },
+      { message: 'failed: Authorization: Bearer private' },
+      { message: 'failed: Set-Cookie: a=one; session=private' },
+      { message: 'upstream: <html>private</html>' },
       { message: 'Upstream HTTP error {"input":"private"}' },
       { details: 'private' },
       { message: { text: 'private' } },

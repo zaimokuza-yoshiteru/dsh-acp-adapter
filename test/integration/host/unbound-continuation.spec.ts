@@ -331,57 +331,46 @@ describe('same-profile continuation of a session ACP never bound', () => {
 })
 
 describe('a prompt the Agent answered with an error', () => {
-  it('ends that turn with the Agent error and keeps the session usable without recovery', async () => {
-    const h = await harness({
-      failFirstPrompt: () =>
-        new AcpClientError('protocol-error', 'ACP agent rejected session/prompt: rate limited (JSON-RPC code 429)', {
-          cause: new RequestError(429, 'rate limited: token=private-test-value'),
+  it.each([
+    [
+      'ACP_PROTOCOL_ERROR',
+      new AcpClientError('protocol-error', 'rejected', {
+        cause: new RequestError(-32602, 'Invalid parameter. token=private'),
+      }),
+      'Invalid parameter. token=<redacted>',
+    ],
+    [
+      'ACP_RATE_LIMITED',
+      new AcpClientError('protocol-error', 'rejected', {
+        cause: new RequestError(429, 'Too many requests. token=private', { retryAfterMs: 2000 }),
+        providerCode: 'ACP_RATE_LIMITED',
+      }),
+      'Retry in 2 s. Too many requests. token=<redacted>',
+    ],
+    [
+      'ACP_RESOURCE_EXHAUSTED',
+      new AcpClientError('resource-exhausted', 'rejected', {
+        cause: RequestError.internalError({
+          codexErrorInfo: 'usageLimitExceeded',
+          message: 'Usage limit reached. token=private',
+          additionalDetails: 'Try again at 18:42.',
+          input: 'private',
         }),
-    })
+      }),
+      'Usage limit reached. token=<redacted> Try again at 18:42.',
+    ],
+  ] as const)('ends the turn with %s without replay or recovery', async (code, rejection, message) => {
+    const h = await harness({ failFirstPrompt: () => rejection })
     h.agent.followup(user('limited'))
     await h.agent.whenIdle()
     expect(h.lastTurnEnd()).toMatchObject({
-      data: {
-        reason: { kind: 'error', error: { code: 'ACP_PROTOCOL_ERROR', message: 'rate limited: token=<redacted>' } },
-      },
-    })
-    const recovery = await h.sidecar.readRecoveryState(h.agent.session.id)
-    expect(recovery === undefined || recovery.kind === 'healthy').toBe(true)
-
-    h.agent.followup(user('again'))
-    await h.agent.whenIdle()
-    expect(h.lastTurnEnd()).toMatchObject({ data: { reason: { kind: 'completed' } } })
-    expect(h.prompts).toHaveLength(2)
-  })
-
-  it('shows the redacted usage limit in turn/end without replaying the failed request', async () => {
-    const h = await harness({
-      failFirstPrompt: () =>
-        new AcpClientError('resource-exhausted', 'rejected', {
-          cause: RequestError.internalError({
-            codexErrorInfo: 'usageLimitExceeded',
-            message: 'Usage limit reached. token=private',
-            additionalDetails: 'Try again at 18:42.',
-            input: 'private',
-          }),
-        }),
-    })
-    h.agent.followup(user('limited'))
-    await h.agent.whenIdle()
-    expect(h.lastTurnEnd()).toMatchObject({
-      data: {
-        reason: {
-          kind: 'error',
-          error: {
-            code: 'ACP_RESOURCE_EXHAUSTED',
-            message: expect.stringContaining('Usage limit reached. token=<redacted> Try again at 18:42.'),
-          },
-        },
-      },
+      data: { reason: { kind: 'error', error: { code, message: expect.stringContaining(message) } } },
     })
     expect(JSON.stringify(h.lastTurnEnd())).not.toContain('private')
     expect(h.agent.session.snapshotEvents().some((event) => event.type === 'assistant/message')).toBe(false)
     expect(h.prompts).toHaveLength(1)
+    const recovery = await h.sidecar.readRecoveryState(h.agent.session.id)
+    expect(recovery === undefined || recovery.kind === 'healthy').toBe(true)
     h.agent.followup(user('next request'))
     await h.agent.whenIdle()
     expect(h.lastTurnEnd()).toMatchObject({ data: { reason: { kind: 'completed' } } })

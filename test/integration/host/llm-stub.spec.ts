@@ -559,43 +559,39 @@ describe('probe 失败文案（AcpClientError.kind → 面向用户 message）',
     if (snapshot?.result.kind === 'error') expect(snapshot.result.failureKind).toBe('spawn-failure')
   })
 
-  it('auth_required：message 含 loginHint 登录指引', async () => {
-    // initialize 一律回 -32000 auth_required（acp-client.spec.ts 同款内联 agent）
+  it.each([
+    [{ code: -32000, message: 'Authentication required' }, 'auth_required', 'devin auth login'],
+    [
+      { code: -32603, message: 'Internal error', data: { httpStatusCode: 429, message: 'private' } },
+      'ACP_RATE_LIMITED',
+      'rate limit',
+    ],
+    [
+      { code: -32603, message: 'Internal error', data: { status: 503 } },
+      'ACP_UPSTREAM_ERROR',
+      'temporarily unavailable',
+    ],
+  ] as const)('preserves %s as %s on the model picker and settings', async (failure, failureKind, hint) => {
     const script = `
-let buf = '';
-process.stdin.on('data', (d) => {
-  buf += d;
-  let i;
-  while ((i = buf.indexOf('\\n')) >= 0) {
-    const line = buf.slice(0, i);
-    buf = buf.slice(i + 1);
-    if (!line.trim()) continue;
-    let msg;
-    try { msg = JSON.parse(line); } catch { continue; }
-    if (msg.id === undefined || msg.method === undefined) continue;
-    if (msg.method === 'initialize') {
-      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: 'Authentication required' } }) + '\\n');
-    } else {
-      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'Method not found' } }) + '\\n');
-    }
-  }
-});
-setInterval(() => {}, 1 << 30);
-`
-    const config: AcpStubAgentConfig = {
-      name: 'NeedsLogin',
-      command: process.execPath,
-      args: ['-e', script],
-      env: {},
-      loginHint: 'devin auth login',
-    }
-    const { adapter } = makeAdapter({ [ROUTE]: config })
+      require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+        const { id } = JSON.parse(line)
+        if (id !== undefined) console.log(JSON.stringify({ jsonrpc: '2.0', id, error: JSON.parse(process.env.FAILURE) }))
+      })
+    `
+    const { adapter } = makeAdapter({
+      [ROUTE]: {
+        name: 'Rejected',
+        command: process.execPath,
+        args: ['-e', script],
+        env: { FAILURE: JSON.stringify(failure) },
+        loginHint: 'devin auth login',
+      },
+    })
     const error = (await expectListModelsError(adapter, ROUTE)) as LlmError
     expect(error.code).toBe('ACP_PROBE_FAILED')
-    expect(error.message).toContain('requires authentication')
-    expect(error.message).toContain('devin auth login')
-    const snapshot = adapter.probeSnapshot(ROUTE)
-    if (snapshot?.result.kind === 'error') expect(snapshot.result.failureKind).toBe('auth_required')
+    expect(error.message).toContain(hint)
+    expect(error.message).not.toContain('private')
+    expect(adapter.probeSnapshot(ROUTE)?.result).toMatchObject({ kind: 'error', failureKind, probePhase: 'initialize' })
   })
 
   it('超时：message 含超时指引；失败缓存使第二次调用不再 spawn', async () => {
