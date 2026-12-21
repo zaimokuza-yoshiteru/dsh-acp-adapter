@@ -33,6 +33,7 @@ const tool = (status: string, text = 'Tool failure details'): AcpSessionNotifica
 async function run(options: {
   updates?: readonly AcpSessionNotification[]
   profileId?: string
+  agentName?: string
   locale?: string
   localeFails?: boolean
   stopReason?: acp.PromptResponse['stopReason']
@@ -84,6 +85,7 @@ async function run(options: {
   } as unknown as AcpSidecar
   const runtime: AcpProfileRuntime = {
     acpSessionId: 'empty-response-remote',
+    ...(options.agentName && { agentInfo: { name: options.agentName, version: 'test' } }),
     start: async () => undefined,
     close: async () => undefined,
     toolControlOutcome: () => options.controlOutcome,
@@ -558,6 +560,89 @@ describe('empty ACP responses after a failed tool', () => {
     expect(result.chunks.some((chunk) => chunk.type === 'text-delta')).toBe(false)
     expect(result.rows.some((row) => row.kind === 'tool' && row.status === 'failed')).toBe(true)
     expect(result.dispatch?.state).toBe('settled')
+  })
+
+  const codex = { profileId: 'codex', agentName: '@agentclientprotocol/codex-acp' }
+  // The two notifications match the standard (non-AIR) Guardian reporter in codex-acp 2.7 and 2.14.
+  function guardian(reviewId: string, overrides: Record<string, unknown> = {}): AcpSessionNotification[] {
+    const sessionId = 'empty-response-remote'
+    const toolCallId = `guardian_assessment:${reviewId}`
+    const ids = { threadId: sessionId, turnId: 'current', reviewId, ...overrides }
+    return [
+      {
+        sessionId,
+        update: {
+          sessionUpdate: 'tool_call',
+          toolCallId,
+          title: 'Guardian Review',
+          kind: 'think',
+          status: 'in_progress',
+          rawInput: { ...ids, reviewId, review: { status: 'inProgress' } },
+        },
+      },
+      {
+        sessionId,
+        update: {
+          sessionUpdate: 'tool_call_update',
+          toolCallId,
+          status: 'failed',
+          rawOutput: { ...ids, review: { status: 'denied', rationale: 'private reasoning' }, ...overrides },
+        },
+      },
+    ]
+  }
+
+  const repeated = [...guardian('a'), ...guardian('b')]
+  it.each([
+    ['en', 'Codex Guardian denied multiple actions'],
+    ['zh-CN', 'Codex Guardian 多次拒绝了操作'],
+  ])('explains repeated Guardian denials in %s without guessing why', async (locale, hint) => {
+    const result = await run({ ...codex, updates: repeated, locale })
+    expect(result.finish).toMatchObject({
+      reason: { kind: 'error', failure: { code: 'ACP_NO_VISIBLE_RESPONSE', message: expect.stringContaining(hint) } },
+    })
+    expect(JSON.stringify(result.finish)).not.toMatch(/private reasoning|quota|额度/)
+    expect(result.dispatch?.state).toBe('settled')
+  })
+
+  it.each([
+    { label: 'another peer', agentName: 'other', updates: repeated },
+    { label: 'another runtime', profileId: 'devin', updates: repeated },
+    { label: 'duplicate review', updates: [...guardian('a'), ...guardian('a')] },
+    { label: 'late completion', updates: [...guardian('a'), ...guardian('b').slice(1)] },
+    {
+      label: 'different prompt anchor',
+      updates: [
+        ...guardian('a'),
+        {
+          sessionId: 'empty-response-remote',
+          update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Checking.' } },
+        } as AcpSessionNotification,
+      ],
+      steeredUpdates: guardian('b'),
+    },
+    { label: 'different turn', updates: [...guardian('a'), ...guardian('b', { turnId: 'previous' })] },
+    { label: 'foreign thread', updates: [...guardian('a'), ...guardian('b', { threadId: 'child' })] },
+    { label: 'conflicting ID', updates: [...guardian('a'), ...guardian('b', { reviewId: 'other' })] },
+    { label: 'timeout', updates: [...guardian('a'), ...guardian('b', { review: { status: 'timedOut' } })] },
+    { label: 'quoted denial', updates: [...guardian('a'), tool('failed', 'Guardian Review Status: Denied')] },
+  ])('does not attribute repeated Guardian denials to $label', async ({ label: _, ...options }) => {
+    const result = await run({ ...codex, ...options })
+    expect(result.finish).toMatchObject({
+      reason: {
+        kind: 'error',
+        failure: { code: 'ACP_NO_VISIBLE_RESPONSE', message: expect.stringContaining('A tool call failed') },
+      },
+    })
+  })
+
+  it('keeps a real response or a more specific stop reason after Guardian denials', async () => {
+    const answered = await run({ ...codex, updates: [...repeated, visibleReply('I could not run the operation.')] })
+    expect(answered.finish).toMatchObject({ reason: { kind: 'stop' } })
+    const refused = await run({ ...codex, updates: repeated, stopReason: 'refusal' })
+    expect(refused.finish).toMatchObject({ reason: { kind: 'error', failure: { code: 'ACP_REFUSAL' } } })
+    const cancelled = await run({ ...codex, updates: repeated, stopReason: 'cancelled' })
+    expect(cancelled.finish).toMatchObject({ reason: { kind: 'aborted', failure: { code: 'ACP_ABORTED' } } })
   })
 
   it.each(['completed', 'running', 'cancelled'])(

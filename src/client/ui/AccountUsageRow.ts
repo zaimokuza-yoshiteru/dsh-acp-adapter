@@ -5,7 +5,12 @@ import {
   IconChevronUpOutlineMedium,
   IconRightUpOutlineMedium,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type { accountUsageLinks, AcpAccountProvider, AcpAccountUsageView } from '../../contract/account-usage.ts'
+import {
+  supportsAccountPreview,
+  type accountUsageLinks,
+  type AcpAccountProvider,
+  type AcpAccountUsageView,
+} from '../../contract/account-usage.ts'
 import type { AcpSectionWire, AcpTranslate } from './agent-settings-types.ts'
 import { useAccountQuery, type AccountQuery } from './use-account-query.ts'
 import styles from './AccountPlanControl.module.css'
@@ -213,10 +218,14 @@ function accountWebsite(view: AcpAccountUsageView | null, t: AcpTranslate) {
   return null
 }
 
+function manualResult(view: AcpAccountUsageView) {
+  return !!view.manualCheckId || !supportsAccountPreview(view.provider ?? undefined)
+}
+
 function refreshLabel(view: AcpAccountUsageView | null, expanded: boolean, t: AcpTranslate) {
   if (view?.status === 'unsupported') return null
   if (view?.status !== 'ready') return t('accountRetry')
-  if (expanded) return null
+  if (expanded && !manualResult(view)) return null
   return t('accountRefresh')
 }
 
@@ -326,6 +335,9 @@ function AccountDetails({
               }),
             ),
           ),
+        view && manualResult(view) && (view.status === 'ready' || view.status === 'partial')
+          ? h('span', { className: css.hint }, t('accountManual'))
+          : null,
         refresh &&
           h(
             Button,

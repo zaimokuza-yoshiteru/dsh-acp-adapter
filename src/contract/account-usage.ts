@@ -1,4 +1,4 @@
-import { effectiveRuntimeOf, retiredAgentReason, type AcpAgentConfig } from './agent-config.ts'
+import { effectiveRuntimeOf, retiredAgentReason, validExecutableCommand, type AcpAgentConfig } from './agent-config.ts'
 import { isAnonymousCodeBuddyLaunch } from './codebuddy-profile.ts'
 import { isLocalOpenCodeReviewProfile, isOpenCodeReviewModel } from './opencode-review.ts'
 import { isLocalDevinReviewProfile } from './devin-review.ts'
@@ -24,7 +24,25 @@ function absolutePath(value: string, platform?: string): boolean {
   return platform === 'win32' ? windows : value.startsWith('/') || (platform === undefined && windows)
 }
 
-/** Identify a direct CLI profile. The Host also checks its local execution and terminal capabilities. */
+export function isStandardCodexLauncher(command: string): boolean {
+  return /^codex-acp(?:\.(?:cmd|exe))?$/i.test(command.split(/[\\/]/).at(-1) ?? '')
+}
+
+export function supportsAccountPreview(provider: AcpAccountProvider | undefined): boolean {
+  return provider === 'codex' || provider === 'devin'
+}
+
+function customCodexLauncher(command: string, file: string): boolean {
+  // A package runner can interpret the forwarded "cli" argument as a package to install.
+  if (!validExecutableCommand(command) || !file || /^[a-z]:($|[^\\/])/i.test(command)) return false
+  if (/\.(bat|ps1)$/i.test(file)) return false
+  const binary = file.replace(/\.(cmd|exe)$/, '')
+  return !/^(?:npx|npm|pnpm|pnpx|yarn|bun|bunx|uv|uvx|pipx|node|deno|codex|devin|agy|opencode|claude-agent-acp|codebuddy(?:-code)?|cbc|copilot)$/.test(
+    binary,
+  )
+}
+
+/** Identify a usage provider. The Host also checks local execution and whether a click is required. */
 export function accountUsageProvider(
   id: string,
   config: Pick<AcpAgentConfig, 'command' | 'args' | 'env' | 'runtime'>,
@@ -47,7 +65,8 @@ export function accountUsageProvider(
   if ((runtime === undefined || runtime === 'devin') && isLocalDevinReviewProfile(config)) return 'devin'
   if (
     (runtime === undefined || runtime === 'codex') &&
-    /^codex-acp(?:\.(?:cmd|exe))?$/.test(file ?? '') &&
+    (isStandardCodexLauncher(config.command) ||
+      (config.runtime === 'codex' && customCodexLauncher(config.command, file ?? ''))) &&
     config.args.length === 0
   ) {
     // The wrapper's ACP path applies these overrides; its 'cli app-server' path skips them.
@@ -118,7 +137,13 @@ export function accountUsageLinks(
 ): readonly AcpAccountUsageLink[] {
   if (retiredAgentReason(id, config)) return []
   const runtime = effectiveRuntimeOf(id, config)
-  if ((runtime === 'codebuddy' || !runtime) && isAnonymousCodeBuddyLaunch(config)) {
+  // The short official bin name is ambiguous. It only enables guide links with an explicit binding.
+  const buddyAlias =
+    config.runtime === 'codebuddy' &&
+    /(?:^|[\\/])cbc(?:\.(?:cmd|exe))?$/i.test(config.command) &&
+    config.args.length === 1 &&
+    config.args[0] === '--acp'
+  if ((runtime === 'codebuddy' || !runtime) && (buddyAlias || isAnonymousCodeBuddyLaunch(config))) {
     const env = config.env
     const edition = 'CODEBUDDY_INTERNET_ENVIRONMENT'
     const endpoint = 'CODEBUDDY_BASE_URL'

@@ -93,7 +93,8 @@ export async function readAccountCli(
     devin: ['auth', 'status', '--process-model', 'in-process'],
     antigravity: ['usage', '--json'],
   }[provider]
-  const prefix = await windowsAgentCommand(profile.command, profile.env, seam, signal)
+  const prefix = await windowsAgentCommand(profile, profile.env, seam, signal)
+  signal.throwIfAborted()
   const handle = seam.spawn({ argv: [...prefix, ...args], env: profile.env, cwd: tmpdir(), graceMs: 300, signal })
   const done = handle.done.catch(() => null)
   const { stdin, stdout, stderr } = handle

@@ -39,6 +39,10 @@ export type LiveDiagnosticEvent =
       readonly toolCount: number
       /** UTF-8 JSON bytes of the returned tools array, including names, descriptions and complete input schemas. */
       readonly catalogBytes: number
+      /** Antigravity only. UTF-8 JSON bytes of the live definitions before adding eager hints. */
+      readonly schemaBytes?: number
+      /** Hints sent to Antigravity. The peer decides whether to load those tools. */
+      readonly eagerHintCount?: number
     }
   | {
       readonly type: 'approval-review/request-attempt' | 'approval-review/usage'

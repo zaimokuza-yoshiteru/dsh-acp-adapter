@@ -34,6 +34,8 @@ export type AcpAccountWindow = {
 )
 
 export interface AcpAccountUsageView {
+  /** Opaque ID for one manual read. A matching metadata check carries no account fields. */
+  readonly manualCheckId?: string
   /** The previous verified snapshot survived a temporary transport failure. checkedAt is still the original time. */
   readonly stale?: true
   /** Unless stale is set, partial reads retain only fields reported by this query. */

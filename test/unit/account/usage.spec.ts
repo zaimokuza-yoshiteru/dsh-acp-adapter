@@ -91,6 +91,32 @@ function agyReader(headlessBuckets?: object[]) {
 }
 
 describe('Agent account reads', () => {
+  it('requires an explicit Codex runtime for renamed launchers and keeps the CLI checks', () => {
+    const alias = { command: 'team-agent', args: [], env: {} }
+    const codex = { ...alias, runtime: 'codex' as const }
+    expect(accountUsageProvider('work', codex)).toBe('codex')
+    expect(accountUsageProvider('work', { ...codex, command: 'C:/Tools/team-agent.cmd' }, 'win32')).toBe('codex')
+    expect(accountUsageProvider('work', alias)).toBeUndefined()
+    expect(accountUsageProvider('codex', alias)).toBeUndefined()
+    expect(accountUsageProvider('work', { ...alias, runtime: 'claude' })).toBeUndefined()
+    for (const command of [
+      '',
+      'C:team-agent',
+      'npx',
+      'NPX.CMD',
+      '/bin/uvx',
+      'node.exe',
+      'codex',
+      'team-agent.bat',
+      'team-agent.ps1',
+    ])
+      expect(accountUsageProvider('work', { ...codex, command })).toBeUndefined()
+    expect(accountUsageProvider('work', { ...codex, command: 'team-agent --flag' })).toBeUndefined()
+    expect(accountUsageProvider('work', { ...codex, command: './team-agent' })).toBeUndefined()
+    expect(accountUsageProvider('work', { ...codex, args: ['--custom'] })).toBeUndefined()
+    expect(accountUsageProvider('work', { ...codex, env: { CODEX_CONFIG: '{}' } })).toBeUndefined()
+  })
+
   it('accepts explicit local CLI launches and declines unsupported contexts', async () => {
     const codex = { ...devin, runtime: 'codex' as const, command: 'codex-acp', args: [] }
     expect(accountUsageProvider('custom', codex)).toBe('codex')
@@ -351,6 +377,7 @@ describe('Agent account reads', () => {
     })
     const reader = service(new Map([['codex', codex]]), { spawn: () => p })
     expect(await reader.read('codex', true)).toEqual({
+      manualCheckId: expect.any(String),
       provider: 'codex',
       status: 'partial',
       reason,
@@ -470,6 +497,7 @@ describe('Agent account reads', () => {
     )
     const reader = service(new Map([['devin', devin]]), { spawn })
     expect(await reader.read('devin', true)).toEqual({
+      manualCheckId: expect.any(String),
       status: 'ready',
       provider: 'devin',
       plan: 'Pro',

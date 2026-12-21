@@ -1,7 +1,7 @@
 import { lstat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
-import type { AcpAccountProvider } from '../../contract/account-usage.ts'
+import { isStandardCodexLauncher, type AcpAccountProvider } from '../../contract/account-usage.ts'
 import type { AcpAgentConfig } from '../../contract/agent-config.ts'
 
 /** Only direct CLI profiles with a locally observable login can reuse a snapshot.
@@ -77,7 +77,7 @@ export async function loginRevision(
     const file = devinLoginFile(profile.env)
     return file ? revision(file) : undefined
   }
-  if (provider !== 'codex') return
+  if (provider !== 'codex' || !isStandardCodexLauncher(profile.command)) return
   const home = codexHome(profile.env)
   if (!home) return
   const [login, config] = await Promise.all([

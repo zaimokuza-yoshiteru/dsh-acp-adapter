@@ -95,6 +95,57 @@ async function account() {
 
 const absent = { status: 'available', checkedAt: null, provider: 'codex', plan: null, credits: null, windows: [] }
 
+const manualMetadata = { ...absent, manualCheckId: expect.any(String) }
+
+it('runs a renamed Codex launcher only on request and never reuses its result', async () => {
+  const f = await account()
+  f.profiles.set('work', { ...f.profile, runtime: 'codex', command: 'team-agent' })
+  expect(await f.automatic()).toEqual(absent)
+  expect(f.spawn).not.toHaveBeenCalled()
+  expect(await f.refresh()).toMatchObject({ status: 'ready', provider: 'codex', plan: 'enterprise' })
+  expect(f.spawn).toHaveBeenCalledWith(expect.objectContaining({ argv: ['team-agent', 'cli', 'app-server'] }))
+  expect(f.methods).toEqual(['initialize', 'initialized', 'account/read', 'account/rateLimits/read'])
+  expect(await f.peek()).toEqual(manualMetadata)
+  expect(await f.automatic()).toEqual(absent)
+  expect(f.spawn).toHaveBeenCalledOnce()
+})
+
+it('keeps a keyring check private when a sibling composer reaches its five-minute tick', async () => {
+  const f = await account()
+  f.state.store = 'keyring'
+  const now = Date.now()
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+  const first = await f.refresh()
+  clock.mockReturnValue(now + ACCOUNT_AUTO_REFRESH_MS)
+  expect(await f.automatic()).toEqual(absent)
+  expect(await f.peek()).toEqual({ ...absent, manualCheckId: first.manualCheckId })
+  expect(f.spawn).toHaveBeenCalledOnce()
+  clock.mockReturnValue(now + ACCOUNT_PREVIEW_TTL_MS)
+  expect(await f.automatic()).toEqual(absent)
+  expect(await f.peek()).toEqual(absent)
+  expect(f.spawn).toHaveBeenCalledTimes(2)
+})
+
+it('invalidates manual checks on another lookup, sign-in changes, profile replacement and expiry', async () => {
+  const f = await account()
+  f.state.store = 'keyring'
+  const first = await f.refresh()
+  expect(first.manualCheckId).toEqual(expect.any(String))
+  expect(await f.peek()).toEqual({ ...absent, manualCheckId: first.manualCheckId })
+  const second = await f.refresh()
+  expect(second.manualCheckId).not.toBe(first.manualCheckId)
+  expect(await f.peek()).toEqual({ ...absent, manualCheckId: second.manualCheckId })
+  await writeFile(f.config, 'new-source')
+  expect(await f.peek()).toEqual(absent)
+  await f.refresh()
+  f.state.generation = 'different'
+  expect(await f.peek()).toEqual(absent)
+  const view = await f.refresh()
+  vi.spyOn(Date, 'now').mockReturnValue(accountPreviewExpiresAt(view))
+  expect(await f.peek()).toEqual(absent)
+  expect(f.spawn).toHaveBeenCalledTimes(4)
+})
+
 it('previews a verified account without waiting for a refresh or starting another CLI', async () => {
   const f = await account()
   expect(await f.peek()).toEqual(absent)
@@ -153,7 +204,7 @@ it.each(['keyring', 'auto', 'ephemeral', 'unrecognized'])(
     const f = await account()
     f.state.store = store
     expect((await f.refresh()).windows).toHaveLength(2)
-    expect(await f.peek()).toEqual(absent)
+    expect(await f.peek()).toEqual(manualMetadata)
   },
 )
 
@@ -205,7 +256,7 @@ it.each(['signed-out', 'api-key', 'missing', 'failed'])(
     if (change === 'missing') f.state.usage = { rateLimits: {} }
     if (change === 'failed') f.state.usage = null
     expect((await f.refresh()).windows).toEqual([])
-    expect(await f.peek()).toEqual(absent)
+    expect(await f.peek()).toEqual(change === 'missing' || change === 'failed' ? manualMetadata : absent)
   },
 )
 
@@ -214,7 +265,7 @@ it('does not reuse files for an explicitly injected credential', async () => {
   f.profiles.set('work', { ...f.profile, env: { ...f.profile.env, OPENAI_API_KEY: 'fixture' } })
   await f.refresh()
   expect(f.methods).not.toContain('config/read')
-  expect(await f.peek()).toEqual(absent)
+  expect(await f.peek()).toEqual(manualMetadata)
 })
 
 it('keeps a valid weekly and personal limit when a freshly read short period has already reset', async () => {
@@ -237,7 +288,7 @@ it('keeps a valid weekly and personal limit when a freshly read short period has
       { scope: 'seat', remainingPercent: 0 },
     ],
   })
-  expect(await f.peek()).toEqual(absent)
+  expect(await f.peek()).toEqual(manualMetadata)
 })
 
 it('shares a cold automatic lookup, verifies the store first and lets a click bypass the five-minute cache', async () => {

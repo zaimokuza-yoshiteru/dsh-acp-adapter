@@ -42,6 +42,10 @@ function normalizedStatus(value: AcpToolCallPatchStatus | null | undefined): Acp
 export class AcpToolCallReducer {
   private readonly calls = new Map<string, AcpToolCallSnapshot>()
 
+  get(callId: string): AcpToolCallSnapshot | undefined {
+    return this.calls.get(callId)
+  }
+
   apply(patch: AcpToolCallPatch, context: AcpToolCallCancellationContext = {}): AcpToolCallSnapshot {
     const previous = this.calls.get(patch.callId)
     const patchStatus = normalizedStatus(patch.status)

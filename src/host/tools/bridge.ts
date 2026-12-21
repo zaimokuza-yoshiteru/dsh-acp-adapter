@@ -741,11 +741,11 @@ export async function createDshToolBridge(
         }))
       // Request direct discovery only after visibility filtering. Large catalogs
       // remain available in full via the Agent's on-demand discovery.
-      const tools =
-        wireProfile === 'antigravity' &&
-        Buffer.byteLength(JSON.stringify(available)) <= antigravityCompatibility.eagerCatalogBytes
-          ? available.map((tool) => ({ ...tool, _meta: { 'antigravity/alwaysLoad': true } }))
-          : available
+      const schemaBytes = wireProfile === 'antigravity' ? Buffer.byteLength(JSON.stringify(available)) : undefined
+      const eager = schemaBytes !== undefined && schemaBytes <= antigravityCompatibility.eagerCatalogBytes
+      const tools = eager
+        ? available.map((tool) => ({ ...tool, _meta: { 'antigravity/alwaysLoad': true } }))
+        : available
       if (liveDiagnosticTraceEnabled()) {
         collectLiveDiagnostic(() =>
           emitLiveDiagnostic({
@@ -753,7 +753,8 @@ export async function createDshToolBridge(
             sessionId: liveDiagnosticId('dsh-session', sessionId) ?? 'unavailable',
             leaseId: diagnosticLeaseId ?? 'unavailable',
             toolCount: tools.length,
-            catalogBytes: Buffer.byteLength(JSON.stringify(tools)),
+            catalogBytes: !eager && schemaBytes !== undefined ? schemaBytes : Buffer.byteLength(JSON.stringify(tools)),
+            ...(schemaBytes !== undefined && { schemaBytes, eagerHintCount: eager ? tools.length : 0 }),
           }),
         )
       }

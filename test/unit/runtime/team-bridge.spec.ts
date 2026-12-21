@@ -397,7 +397,10 @@ function createBridgeFixture(
 }
 
 async function setup(...args: Parameters<typeof createBridgeFixture>) {
-  const fixture = createBridgeFixture(...args)
+  return connectBridge(createBridgeFixture(...args))
+}
+
+async function connectBridge(fixture: ReturnType<typeof createBridgeFixture>) {
   const lease = await fixture.openLease('http')
   const server = lease.servers[0]!
   if (!('url' in server)) throw new Error('Expected HTTP')
@@ -417,6 +420,23 @@ async function setup(...args: Parameters<typeof createBridgeFixture>) {
     options: [{ optionId: 'yes', kind: 'allow_once', name: 'Allow once' }],
   })
   return { ...fixture, lease, server, client, tools, name, permission }
+}
+
+function recordBridgeEvents(events: LiveDiagnosticEvent[]) {
+  const trace = createLiveDiagnosticTrace()
+  const remove = trace.install(
+    Object.assign(
+      (event: LiveDiagnosticEvent) => {
+        events.push(event)
+      },
+      {
+        id: () => `h:${'a'.repeat(24)}`,
+        fingerprint: () => ({ hmac: `h:${'b'.repeat(24)}`, bytes: 0, complete: true }),
+      },
+    ),
+  )
+  diagnosticRemovers.push(remove)
+  return trace
 }
 
 async function rawMcp(server: { url: string }, message: Record<string, unknown>, protocolVersion?: string) {
@@ -1533,19 +1553,7 @@ describe('session-owned native Teams MCP bridge', () => {
     'defers wait_agent before Host execution when a peer message is queued (%j)',
     async (source) => {
       const events: LiveDiagnosticEvent[] = []
-      const diagnosticTrace = createLiveDiagnosticTrace()
-      const remove = diagnosticTrace.install(
-        Object.assign(
-          (event: LiveDiagnosticEvent) => {
-            events.push(event)
-          },
-          {
-            id: () => `h:${'a'.repeat(24)}`,
-            fingerprint: () => ({ hmac: `h:${'b'.repeat(24)}`, bytes: 0, complete: true }),
-          },
-        ),
-      )
-      diagnosticRemovers.push(remove)
+      const diagnosticTrace = recordBridgeEvents(events)
       const { lease, client, execute, agent } = await setup(
         undefined,
         [],
@@ -3225,6 +3233,70 @@ describe('session-owned native Teams MCP bridge', () => {
     const { tools } = await setup('antigravity', names, false)
     expect(tools.map((tool) => tool.name).sort()).toEqual(names.sort())
     expect(tools.every((tool) => !tool._meta)).toBe(true)
+  })
+
+  it.each([32_768, 32_769])('measures %i UTF-8 bytes before Antigravity hints and after filtering', async (bytes) => {
+    const events: LiveDiagnosticEvent[] = []
+    const names = ['read', ...Array.from({ length: 22 }, (_, i) => 'custom_tool_' + i)]
+    const f = createBridgeFixture('antigravity', names, false, 'lead', false, undefined, recordBridgeEvents(events))
+    const parameters = f.definitions.get('read').parameters
+    parameters.description = '界'
+    const bare = [...f.definitions.values()].map(({ name, description, parameters }) => ({
+      name,
+      description,
+      inputSchema: parameters,
+    }))
+    parameters.description += 'x'.repeat(bytes - Buffer.byteLength(JSON.stringify(bare)))
+    const { tools, client } = await connectBridge(f)
+    expect(tools).toHaveLength(23)
+    const hinted = tools.filter((tool) => tool._meta?.['antigravity/alwaysLoad'] === true)
+    expect(hinted).toHaveLength(bytes === 32_768 ? 23 : 0)
+    expect(events.filter((event) => event.type === 'mcp/tools/list')).toEqual([
+      {
+        type: 'mcp/tools/list',
+        sessionId: expect.stringMatching(/^h:/),
+        leaseId: expect.stringMatching(/^h:/),
+        toolCount: 23,
+        schemaBytes: bytes,
+        catalogBytes: Buffer.byteLength(JSON.stringify(tools)),
+        eagerHintCount: hinted.length,
+      },
+    ])
+    f.hidden.add('read')
+    f.listeners.get('tools/change')!()
+    const filtered = (await client.listTools()).tools
+    expect(filtered).toHaveLength(22)
+    expect(filtered.every((tool) => tool._meta?.['antigravity/alwaysLoad'] === true)).toBe(true)
+    expect(events.at(-1)).toMatchObject({
+      type: 'mcp/tools/list',
+      toolCount: 22,
+      eagerHintCount: 22,
+      schemaBytes: Buffer.byteLength(JSON.stringify(bare.slice(1))),
+      catalogBytes: Buffer.byteLength(JSON.stringify(filtered)),
+    })
+  })
+
+  it('keeps an Antigravity dispatcher revocable without trusting its argument names as identity', async () => {
+    const f = await setup('antigravity', ['read_image'], false)
+    f.lease.beginPrompt(new AbortController().signal)
+    const request = {
+      ...f.permission(),
+      toolCall: {
+        toolCallId: 'dispatcher',
+        name: 'call_mcp_tool',
+        title: 'Run call_mcp_tool',
+        rawInput: { ServerName: f.server.name, ToolName: 'read_image', Arguments: { path: 'test.png' } },
+      },
+    }
+    const check = await f.lease.inspectPermission!(request)
+    expect(check.reason).toBe('identity-unmatched')
+    expect(check.verifiedToolName).toBeUndefined()
+    const signal = f.lease.permissionSignal!(request)
+    expect(signal?.aborted).toBe(false)
+    f.hidden.add('read_image')
+    f.listeners.get('tools/change')!()
+    expect(signal?.aborted).toBe(true)
+    expect(f.lease.validatePermissionDecision!(request)).toBe(false)
   })
 
   it('binds Antigravity direct requests to this live server, exact tool, and matching title', async () => {

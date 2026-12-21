@@ -90,20 +90,31 @@ function nodeShimBody(target: string): string {
 
 /** Expand a verified npm shim to its equivalent argv prefix, without parsing batch commands. */
 export async function windowsAgentCommand(
-  command: string,
+  launcher: string | { readonly command: string; readonly runtime?: string; readonly args: readonly string[] },
   env: Record<string, string>,
   seam?: SubprocessSeam,
   signal?: AbortSignal,
   platform: NodeJS.Platform = process.platform,
 ): Promise<[string, ...string[]]> {
+  const command = typeof launcher === 'string' ? launcher : launcher.command
   const original: [string] = [command]
   if (platform !== 'win32' || !seam?.localExecution) return original
   const file = basename(command).toLowerCase()
-  if (file === 'opencode' || file === 'opencode.cmd')
-    return [await windowsOpenCodeExecutable(command, env, seam, signal, platform)]
+  if (file.endsWith('.exe')) return original
   const name = file.replace(/\.cmd$/, '')
-  const bin = nodeBins.get(name)
+  // A copied npm shim can have a new filename, but the installed package must
+  // still declare its original bin. Never infer this binding from a profile ID.
+  const codexAlias =
+    name !== 'codex-acp' && typeof launcher !== 'string' && launcher.runtime === 'codex' && launcher.args.length === 0
+  if (!codexAlias && name === 'opencode') return [await windowsOpenCodeExecutable(command, env, seam, signal, platform)]
+  const binName = codexAlias ? 'codex-acp' : name
+  const bin = nodeBins.get(binName)
   if (!bin || (command !== basename(command) && !isAbsolute(command))) return original
+  const unverified = () => {
+    if (codexAlias)
+      throw new Error('Unsupported Codex npm launcher. Select the installed codex-acp.cmd or a native executable.')
+    return original
+  }
 
   const lookup = async (name: string) => {
     try {
@@ -114,24 +125,26 @@ export async function windowsAgentCommand(
     }
   }
   const shim = await lookup(command)
-  if (!shim || !isAbsolute(shim) || basename(shim).toLowerCase() !== name + '.cmd') return original
+  if (!shim || !isAbsolute(shim) || basename(shim).toLowerCase() !== name + '.cmd')
+    return file.endsWith('.cmd') ? unverified() : original
   // CreateProcess can already run a native PATH executable, even if a .cmd is
   // earlier on PATH. Preserve a working native launch unless the user chose .cmd.
   if (file === name && (await lookup(name + '.exe'))) return original
 
   const [packageName, entry] = bin
   const { root, target } = npmPaths(shim, packageName, entry)
-  if (!(await matchesShim(shim, nodeShimBody(target)))) return original
+  if (!(await matchesShim(shim, nodeShimBody(target)))) return unverified()
   const pkg = JSON.parse(await readFile(join(root, 'package.json'), { encoding: 'utf8', signal }))
-  if (pkg?.name !== packageName || (pkg.bin?.[name] !== entry && pkg.bin?.[name] !== './' + entry)) return original
+  if (pkg?.name !== packageName || (pkg.bin?.[binName] !== entry && pkg.bin?.[binName] !== './' + entry))
+    return unverified()
   const script = await realpath(join(root, entry))
   if (
     relative(await realpath(root), script)
       .split(sep)
       .join('/') !== entry
   )
-    return original
-  if (!/^#!\/usr\/bin\/env node\r?\n/.test(await readStart(script, 32))) return original
+    return unverified()
+  if (!/^#!\/usr\/bin\/env node\r?\n/.test(await readStart(script, 32))) return unverified()
 
   const besideShim = join(dirname(shim), 'node.exe')
   const localNode = await stat(besideShim).catch((error: NodeJS.ErrnoException) => {

@@ -330,6 +330,7 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
         status: 'ready',
         provider: 'codex',
         credits: '0',
+        manualCheckId: 'one-shot',
         windows: [{ key: 'primary', minutes: 300, remainingPercent: 0, resetsAt: null }],
       },
     )
@@ -356,6 +357,14 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
       )
       .toBe(true)
     await page.screenshot({ path: join(evidence, 'composer-partial-390.png'), animations: 'disabled' })
+    previews.set('beta', {
+      ...plan,
+      provider: 'codex',
+      plan: null,
+      status: 'available',
+      checkedAt: null,
+      manualCheckId: 'one-shot',
+    })
     await mainPanel.getByRole('button', { name: 'Retry', exact: true }).press('Enter')
     await mainPanel.getByText('0% remaining', { exact: true }).waitFor()
     expect(await mainPanel.getByText('0', { exact: true }).count()).toBe(1)
@@ -364,8 +373,20 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
     expect(calls.slice(readsBeforeReopen)).toEqual(['beta', 'beta'])
     expect(await trigger.innerText()).toContain('0%')
     expect(await mainPanel.evaluate((element) => element.contains(document.activeElement))).toBe(true)
+    await mainPanel.getByText(/Manual refresh only/).waitFor()
+    const beforeFocus = read.mock.calls.length
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event('focus'))
+    })
+    await vi.waitFor(() =>
+      expect(read.mock.calls.slice(beforeFocus).some(([agent, , peek]) => agent === 'beta' && peek)).toBe(true),
+    )
+    await mainPanel.getByRole('button', { name: 'Refresh account information' }).waitFor()
+    expect(await quota.getAttribute('value')).toBe('0')
+    await page.screenshot({ path: join(evidence, 'composer-manual-390.png'), animations: 'disabled' })
     await page.keyboard.press('Escape')
     expect(await trigger.getAttribute('aria-expanded')).toBe('false')
+    await trigger.locator('[data-dsh-acp-quota]').waitFor({ state: 'hidden' })
     await trigger.press('Space')
     await expect
       .poll(() =>
