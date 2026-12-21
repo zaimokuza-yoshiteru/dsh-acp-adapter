@@ -234,6 +234,14 @@ describe('settings identifiers and catalog defaults', () => {
     expect(draftFromCatalogEntry(id)).toBeUndefined()
   })
 
+  it('keeps the withdrawn Agoragentic preset, launcher and install hint out of Add Agent', () => {
+    expect(draftFromCatalogEntry('agoragentic-acp')).toBeUndefined()
+    for (const { id, command, installHint } of catalogEntries()) {
+      expect(command, id).not.toBe('agoragentic-mcp')
+      expect(installHint, id).not.toContain('agoragentic-mcp@1.3.0')
+    }
+  })
+
   it('uses bare catalog commands and keeps Anthropic credential names out of launch arguments', () => {
     const forbidden = /[\s|&;<>()$`"'\\]/
     for (const entry of catalogEntries()) {
