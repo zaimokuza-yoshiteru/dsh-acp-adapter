@@ -1,14 +1,3 @@
-// capability-matrix.spec.ts — 端到端能力矩阵纯函数
-// （src/domain/policy/capability-matrix.ts）的真值表：
-//   行集/顺序恒定（九广告行）；每行三列事实齐备；
-//   广告门控行（loadSession/sessionList/sessionClose/sessionDelete）：
-//     advertised true → supported；false → unsupported（close/delete 带进程
-//     拆除兜底 note）；null（无握手数据）→ unsupported + 统一未知说明；
-//   promptImage：Agent 广告与 DSH attachment seam 同时在场才 supported；
-//   promptAudio/promptEmbeddedContext：当前没有端到端桥，恒 unsupported；
-//   mcpHttp/mcpSse：会话工具桥按实际握手使用 HTTP 或 stdio，SSE 只记录 Agent 广告；
-//   caps 为 null 时矩阵不空缺：广告列全 null，status 按 adapter/host 事实照给。
-
 import { describe, expect, it } from 'vitest'
 import { acpCapabilityMatrix } from '../../../src/domain/policy/capability-matrix.ts'
 import type {
@@ -68,25 +57,26 @@ describe('acpCapabilityMatrix（端到端能力矩阵）', () => {
     }
   })
 
-  it('广告门控行：advertised true → supported；false → unsupported', () => {
+  it('按 Agent 声明启用加载和清理，保留未声明清理能力时的降级说明', () => {
     const supported = acpCapabilityMatrix(ALL_ADVERTISED)
-    for (const id of ['loadSession', 'sessionList', 'sessionClose', 'sessionDelete']) {
-      expect(rowOf(supported, id).status, id).toBe('supported')
-    }
     const unsupported = acpCapabilityMatrix(NONE_ADVERTISED)
-    for (const id of ['loadSession', 'sessionList', 'sessionClose', 'sessionDelete']) {
+    for (const id of ['loadSession', 'sessionClose', 'sessionDelete']) {
+      expect(rowOf(supported, id).status, id).toBe('supported')
       expect(rowOf(unsupported, id).status, id).toBe('unsupported')
     }
     expect(rowOf(unsupported, 'loadSession').adapterPath).toBe('resume-staging')
-    expect(rowOf(unsupported, 'sessionList').adapterPath).toBe('resume-precheck')
+    for (const id of ['sessionClose', 'sessionDelete']) {
+      expect(rowOf(unsupported, id).note, id).toContain('process teardown')
+    }
   })
 
-  it('sessionClose/sessionDelete 未广告：unsupported + 进程拆除兜底 note', () => {
-    const rows = acpCapabilityMatrix(NONE_ADVERTISED)
-    for (const id of ['sessionClose', 'sessionDelete']) {
-      const row = rowOf(rows, id)
-      expect(row.status).toBe('unsupported')
-      expect(row.note).toContain('process teardown')
+  it('保留 session/list 的声明，但不把列举会话当作插件的恢复能力', () => {
+    for (const caps of [ALL_ADVERTISED, NONE_ADVERTISED, null]) {
+      expect(rowOf(acpCapabilityMatrix(caps), 'sessionList')).toMatchObject({
+        advertised: caps?.sessionList ?? null,
+        status: 'unsupported',
+        adapterPath: 'bound-session-id',
+      })
     }
   })
 

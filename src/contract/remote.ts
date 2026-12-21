@@ -95,9 +95,9 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
 
 /** initialize 握手广告能力的展示事实（未握手/未广告归 null/false，绝不编造）。 */
 export interface AcpCapabilityFacts {
-  /** `session/load`（重启后恢复 ACP 上下文的前提）。 */
+  /** `session/load`（可按已绑定的 ID 加载会话，恢复也可使用 `session/resume`）。 */
   readonly loadSession: boolean
-  /** `session/list`（恢复前查重/列会话）。 */
+  /** `session/list`（仅记录 Agent 声明，恢复流程不列举会话）。 */
   readonly sessionList: boolean
   /** `session/close`（probe/会话清理的「释放资源」步）。 */
   readonly sessionClose: boolean
