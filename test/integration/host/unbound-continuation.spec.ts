@@ -354,6 +354,40 @@ describe('a prompt the Agent answered with an error', () => {
     expect(h.prompts).toHaveLength(2)
   })
 
+  it('shows the redacted usage limit in turn/end without replaying the failed request', async () => {
+    const h = await harness({
+      failFirstPrompt: () =>
+        new AcpClientError('resource-exhausted', 'rejected', {
+          cause: RequestError.internalError({
+            codexErrorInfo: 'usageLimitExceeded',
+            message: 'Usage limit reached. token=private',
+            additionalDetails: 'Try again at 18:42.',
+            input: 'private',
+          }),
+        }),
+    })
+    h.agent.followup(user('limited'))
+    await h.agent.whenIdle()
+    expect(h.lastTurnEnd()).toMatchObject({
+      data: {
+        reason: {
+          kind: 'error',
+          error: {
+            code: 'ACP_RESOURCE_EXHAUSTED',
+            message: expect.stringContaining('Usage limit reached. token=<redacted> Try again at 18:42.'),
+          },
+        },
+      },
+    })
+    expect(JSON.stringify(h.lastTurnEnd())).not.toContain('private')
+    expect(h.agent.session.snapshotEvents().some((event) => event.type === 'assistant/message')).toBe(false)
+    expect(h.prompts).toHaveLength(1)
+    h.agent.followup(user('next request'))
+    await h.agent.whenIdle()
+    expect(h.lastTurnEnd()).toMatchObject({ data: { reason: { kind: 'completed' } } })
+    expect(h.prompts).toHaveLength(2)
+  })
+
   it('still requires recovery when the connection was lost instead', async () => {
     const h = await harness({ failFirstPrompt: () => new AcpClientError('crash', 'ACP agent exited') })
     h.agent.followup(user('lost'))

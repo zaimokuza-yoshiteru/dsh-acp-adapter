@@ -886,7 +886,18 @@ describe('错误分类', () => {
     expect(conn.isTransportAvailable).toBe(true)
   })
 
-  it('resource exhaustion requires Devin code plus the structured vendor errorKind and preserves a redacted reason', async () => {
+  it.each([
+    [{ codexErrorInfo: 'usageLimitExceeded' }, 'ACP_RESOURCE_EXHAUSTED'],
+    [{ httpStatusCode: 429 }, 'ACP_RATE_LIMITED'],
+    [{ message: 'OAuth token expired' }, 'ACP_AUTH_REQUIRED'],
+  ] as const)('preserves the classification of a wrapped provider rejection %j', async (data, code) => {
+    const conn = connectPromptError({ code: -32603, message: 'Internal error', data })
+    await conn.initialize()
+    await expect(conn.prompt('session-1', PROMPT_BLOCKS)).rejects.toMatchObject({ code, cause: { code: -32603 } })
+    expect(conn.isTransportAvailable).toBe(true)
+  })
+
+  it('Devin resource exhaustion requires its code plus the structured vendor errorKind and preserves a redacted reason', async () => {
     for (const retryable of [true, false]) {
       const conn = connectPromptError({
         code: -32011,

@@ -3,9 +3,11 @@ import { performance } from 'node:perf_hooks'
 import type { LiveDiagnosticTrace } from '../../contract/live-diagnostic-trace.ts'
 import type { AcpClientConnection } from '../../protocol/v1/connection.ts'
 import { AcpClientError } from '../../protocol/v1/errors.ts'
+import { providerErrorCodes } from '../../protocol/v1/request-error.ts'
 import { waitWithin } from '../process/timeout.ts'
 
 const safeAcpErrorCodes = new Set([
+  ...providerErrorCodes,
   'ACP_ABORTED',
   'ACP_AUTH_REQUIRED',
   'ACP_BINDING_PERSIST_FAILED',

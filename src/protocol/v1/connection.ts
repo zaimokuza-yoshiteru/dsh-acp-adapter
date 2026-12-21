@@ -59,7 +59,8 @@ import { ACP_SUBPROCESS_UNAVAILABLE_MESSAGE } from '../../runtime/process/subpro
 import type { AcpConnectionSpec, AcpProcessExit } from '../../runtime/process/types.ts'
 
 import { acpConfigOptionsSnapshot, advertisesIndependentModelControls, isModelConfigOption } from './config-options.ts'
-import { publicAcpErrorMessage, AcpClientError, AcpDisconnectedError } from './errors.ts'
+import { AcpClientError, AcpDisconnectedError } from './errors.ts'
+import { classifyRequestError, requestFailureMessage } from './request-error.ts'
 import type {
   AcpSessionNotification,
   AcpConnectionOptions,
@@ -185,10 +186,6 @@ export function supportsFork(capabilities: acp.AgentCapabilities | undefined): b
   return capabilities?.sessionCapabilities?.fork !== undefined && capabilities?.sessionCapabilities?.fork !== null
 }
 
-/** ACP `auth_required` 的 JSON-RPC code（SDK `RequestError.authRequired()`，jsonrpc.js）。 */
-const ACP_ERROR_CODE_AUTH_REQUIRED = -32000
-/** Devin CLI 3000.11.3's observed structured resource exhaustion response. */
-const DEVIN_RESOURCE_EXHAUSTED_CODE = -32011
 /** SDK 连接关闭时拒绝挂起请求的文案（实测）。 */
 const CONNECTION_CLOSED_MESSAGE = 'ACP connection closed'
 
@@ -207,35 +204,6 @@ export function isRetryableAcpSessionLock(error: unknown): boolean {
     data['cognition.ai/errorKind'] === 'session_locked' &&
     'cognition.ai/retryable' in data &&
     data['cognition.ai/retryable'] === true
-  )
-}
-
-/** Some real Agents wrap a definitive OAuth rejection in JSON-RPC -32603
- * instead of ACP's -32000 auth_required code. Keep this deliberately narrow:
- * only explicit authentication wording is upgraded, while every other
- * internal error remains a protocol error with unknown prompt outcome. */
-function isAuthenticationRejection(error: acp.RequestError): boolean {
-  return (
-    error.code === ACP_ERROR_CODE_AUTH_REQUIRED ||
-    /failed to authenticate|authentication (?:is )?required|requires authentication|oauth (?:session|token) expired/i.test(
-      error.message,
-    )
-  )
-}
-
-/**
- * Devin's observed JSON-RPC vendor extension: code -32011 with its own
- * `data.errorKind === 'resource_exhausted'`. ACP/JSON-RPC do not standardize
- * this data member, so require both facts and keep every unknown shape in the
- * conservative protocol-error fallback. `retryable` is advisory metadata and
- * never causes automatic retry.
- */
-function isResourceExhaustion(error: acp.RequestError): boolean {
-  return (
-    error.code === DEVIN_RESOURCE_EXHAUSTED_CODE &&
-    record(error.data) &&
-    Object.hasOwn(error.data, 'errorKind') &&
-    error.data.errorKind === 'resource_exhausted'
   )
 }
 
@@ -385,6 +353,7 @@ function markProbePhase(error: unknown, probePhase: AcpProbePhase): AcpClientErr
       ...(error.cause === undefined ? {} : { cause: error.cause }),
       correlationId: error.correlationId,
       category: error.category,
+      providerCode: error.providerCode,
       ...(error.exit === undefined ? {} : { exit: error.exit }),
       ...(error.stderrTail === undefined ? {} : { stderrTail: error.stderrTail }),
       probePhase,
@@ -1455,24 +1424,25 @@ export class AcpClientConnection {
       )
     }
     if (error instanceof acp.RequestError) {
-      if (isAuthenticationRejection(error)) {
+      const reason = classifyRequestError(error, this.negotiated?.agentInfo?.name)
+      if (reason === 'auth_required') {
         return new AcpClientError(
           'auth_required',
           `ACP agent "${this.command}" requires authentication (${operation}); sign in with the agent's own tooling or explicitly configure its required credentials in the ACP profile Connection settings. Parent KEY/TOKEN/SECRET/PASSWORD variables are not inherited`,
           { cause: error },
         )
       }
-      if (isResourceExhaustion(error)) {
+      if (reason === 'resource-exhausted') {
         return new AcpClientError(
           'resource-exhausted',
-          `ACP agent "${this.command}" reported resource exhaustion during ${operation}: ${publicAcpErrorMessage(error.message).slice(0, 768)} (JSON-RPC code ${String(error.code)})`,
+          `ACP agent "${this.command}" rejected ${operation}: ${requestFailureMessage(error, 'ACP_RESOURCE_EXHAUSTED', false).slice(0, 768)} (JSON-RPC code ${String(error.code)})`,
           { cause: error },
         )
       }
       return new AcpClientError(
         'protocol-error',
         `ACP agent "${this.command}" rejected ${operation}${isRetryableAcpSessionLock(error) ? ': session_locked' : ''} (JSON-RPC code ${String(error.code)})`,
-        { cause: error },
+        { cause: error, providerCode: reason },
       )
     }
     if (closed) {
