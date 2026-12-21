@@ -1165,7 +1165,7 @@ describe('AcpSessionRuntime prompt-scoped permission snapshots', () => {
       const checks: string[] = []
       const runtime = createRuntime(
         shown,
-        { request: { name: 'mcp__dsh__apply_patch', rawInput: { input: '*** Begin Patch\n' } }, changes },
+        { request: { name: 'mcp__dsh__apply_patch', kind: 'edit', rawInput: { input: '*** Begin Patch\n' } }, changes },
         'in_progress',
         {
           signal,
@@ -1176,7 +1176,7 @@ describe('AcpSessionRuntime prompt-scoped permission snapshots', () => {
           inspectPermission: () => ({ reason: 'approval-required', verifiedToolName: 'apply_patch' }),
           permissionSignal: () => signal,
           validatePermissionDecision: () => true,
-          invalidPatchFeedback: () => ({ text: 'Invalid patch at line 1', isCurrentOwner: () => true }),
+          inspectPatch: () => ({ denial: { text: 'Invalid patch at line 1', isCurrentOwner: () => true } }),
         },
         async (check) => {
           checks.push(check.reason)

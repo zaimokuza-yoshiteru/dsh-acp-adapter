@@ -17,7 +17,7 @@ import { revisitForgePanel } from './forge-panel.ts'
 import { nativeToolProvider } from './native-tool-provider.ts'
 import { acpWorktreeUnsupported } from '../../contract/fork-messages.ts'
 import {
-  dshPatchSyntaxError,
+  inspectDshPatch,
   hasDynamicToolHost,
   registersFileTool,
   type ReadNativeFileTools,
@@ -1617,15 +1617,16 @@ export async function createDshToolBridge(
         },
       }
     },
-    invalidPatchFeedback(call) {
+    inspectPatch(call) {
       // A matching qualified name must not override contradictory MCP metadata.
-      if (codeBuddyConflictsWithTool(call, serverName, 'apply_patch')) return
       if (
-        call._meta &&
-        Object.hasOwn(call._meta, 'mcp') &&
-        antigravityToolIdentity(call, serverName).tool !== 'apply_patch'
+        codeBuddyConflictsWithTool(call, serverName, 'apply_patch') ||
+        codexConflictsWithTool(call, serverName, 'apply_patch') ||
+        (call._meta &&
+          Object.hasOwn(call._meta, 'mcp') &&
+          antigravityToolIdentity(call, serverName).tool !== 'apply_patch')
       )
-        return
+        return { ambiguous: true }
       // A permission envelope may carry additional approval context. Only unwrap
       // the exact wire shape that established this tool's identity, never a
       // presentation reconstructed from earlier streaming updates.
@@ -1635,12 +1636,16 @@ export async function createDshToolBridge(
           : wireProfile === 'codex'
             ? exactCodexMcpArguments(call, serverName, 'apply_patch')
             : undefined
-      const error = dshPatchSyntaxError(ctx, agent, definitions.get('apply_patch'), wrapped ?? call.rawInput)
-      if (!error) return
-      return {
-        text: 'DSH rejected the previous apply_patch request. ' + error,
-        isCurrentOwner: () => ctx.get('agents', false)?.get(agent.id) === agent,
-      }
+      const result = inspectDshPatch(ctx, agent, definitions.get('apply_patch'), wrapped ?? call.rawInput)
+      if (result && 'ambiguous' in result) return result
+      if (result && 'error' in result)
+        return {
+          denial: {
+            text: 'DSH rejected the previous apply_patch request. ' + result.error,
+            isCurrentOwner: () => ctx.get('agents', false)?.get(agent.id) === agent,
+          },
+        }
+      if (result || wrapped) return { ...(wrapped && { arguments: wrapped }), ...result }
     },
     permissionSignal(request) {
       return directory.permissionSignal(request)

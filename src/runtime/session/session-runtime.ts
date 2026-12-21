@@ -39,7 +39,7 @@ import type { AcpSessionNotification, AcpTerminalHandlers } from '../../protocol
 import { waitWithin } from '../process/timeout.ts'
 import { AcpHostSettlementError } from './mcp-lease.ts'
 import type { AcpMcpLease } from './mcp-lease.ts'
-import { type AcpPermissionFeedback } from '../../domain/policy/permissions.ts'
+import type { AcpPatchTarget, AcpPermissionFeedback } from '../../domain/policy/permissions.ts'
 import type { AcpPermissionCheck } from '../../domain/policy/permission-check.ts'
 import type { LiveDiagnosticTrace } from '../../contract/live-diagnostic-trace.ts'
 import { AcpClientError } from '../../protocol/v1/errors.ts'
@@ -136,6 +136,7 @@ export interface AcpSessionRuntimeOptions {
     onPolicyDenial?: (feedback: AcpPermissionFeedback) => void,
     reviewContext?: AcpPermissionReviewContext,
     verifiedToolName?: string,
+    hints?: { readonly humanReviewOnly?: true; readonly patchTargets?: readonly AcpPatchTarget[] },
   ) => Promise<acp.RequestPermissionResponse>
   readonly onPermissionCheck?: (
     check: AcpPermissionCheck,

@@ -3,6 +3,7 @@ import type { EffectMeta, Events, Fiber } from '@deepseek-ai/cordis'
 import { createRequire } from 'node:module'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
+import type { AcpPatchTarget } from '../../domain/policy/permissions.ts'
 import { nativeFileToolNames, type NativeFileToolName } from '../../contract/delegation.ts'
 import type { StepToolAdmission } from './step-tool-admissions.ts'
 import { plainToolRecord } from '../../agents/mcp-tool.ts'
@@ -70,44 +71,54 @@ export function registersFileTool(fiber: Fiber, name: NativeFileToolName): boole
 
 /** Parse only an unambiguous wire argument with the executing suite's own parser.
  * An Agent tool, scoped override or unknown provider may speak another patch dialect. */
-export function dshPatchSyntaxError(
+export function inspectDshPatch(
   ctx: Context,
   agent: Agent,
   definition: ToolDefinition | undefined,
   rawInput: unknown,
-): string | undefined {
+): { ambiguous: true } | { error: string } | { targets: readonly AcpPatchTarget[] } | undefined {
   const args = plainToolRecord(rawInput)
   const input = args?.input
-  // Bound synchronous parsing of untrusted input. Larger patches keep normal approval.
+  // Missing bodies and unknown approval fields stay on the original human request.
   if (
     !args ||
     !Object.hasOwn(args, 'input') ||
-    Object.keys(args).length !== 1 ||
+    Object.keys(args).some(
+      (key) => key !== 'input' && !(key === 'toolSummary' && typeof args.toolSummary === 'string'),
+    ) ||
     typeof input !== 'string' ||
-    input.length > 262_144 ||
     !input.trim()
   )
-    return
-  if (definition?.name !== 'apply_patch') return
+    return { ambiguous: true }
+  // Bound synchronous parsing. Larger complete patches keep normal approval.
+  if (input.length > 262_144 || definition?.name !== 'apply_patch') return
   const fileTools = nativeToolProvider(ctx, agent, definition, '@deepseek-ai/dsh-tool-fs', (owner) =>
     registersFileTool(owner, 'apply_patch'),
   )
   if (!fileTools) return
   try {
     const { parsePatch, PatchParseError } = createRequire(fileTools)('@deepseek-ai/dsh-fs-patch') as {
-      parsePatch(input: string): unknown
+      parsePatch(input: string): readonly AcpPatchTarget[]
       PatchParseError: new (...args: never[]) => Error & { lineNumber: number; reason: string }
     }
     try {
-      parsePatch(input)
+      // Keep operation order and both ends of a move, never hunk contents.
+      const targets = parsePatch(input).map(({ kind, path, moveTo }) => ({
+        kind,
+        path,
+        ...(moveTo !== undefined && { moveTo }),
+      }))
+      if (targets.length) return { targets }
     } catch (error) {
-      if (!(error instanceof PatchParseError)) return
+      // Preserve preflight's original authority. Extra fields permit a
+      // presentation hint, never a new automatic syntax denial.
+      if (Object.keys(args).length !== 1 || !(error instanceof PatchParseError)) return
       // Some parser explanations interpolate a path. Only copy fixed header diagnostics.
       const detail =
         error.reason === "Expected '*** Begin Patch'" || error.reason === "Expected '*** End Patch'"
           ? ': ' + error.reason
           : ''
-      return 'Invalid patch at line ' + error.lineNumber + detail
+      return { error: 'Invalid patch at line ' + error.lineNumber + detail }
     }
   } catch {
     // An optional peer or its precise registration could not be verified.

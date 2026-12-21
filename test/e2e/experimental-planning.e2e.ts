@@ -1,3 +1,5 @@
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { connectFreshWorkspace, writeComposerDraft } from '#host-support'
 import { OPTIONAL_TOOL_PLAN, type OptionalToolPlan } from '../mock-agent/optional-tools-turn.ts'
@@ -24,6 +26,13 @@ it('preserves approvals and live ACP checklists when Execution Host and Timeline
           name: 'apply_patch',
           arguments: { input: '*** Begin Patch\n*** Add File: check.txt\nmissing plus\n*** End Patch' },
         },
+        {
+          name: 'apply_patch',
+          arguments: {
+            input:
+              '*** Begin Patch\n*** Add File: notes.md\n+Update the setup guide\n*** Add File: checklist.md\n+Check prerequisites\n*** End Patch',
+          },
+        },
         { name: 'timeline_tree', arguments: { action: 'start', title: 'Release checks' } },
       ],
     }
@@ -38,11 +47,32 @@ it('preserves approvals and live ACP checklists when Execution Host and Timeline
     const todo = page.getByTestId('todo-panel')
     // DSH hides the whole composer behind a pending approval. The list is already mounted.
     await todo.waitFor({ state: 'attached' })
+    const patch = page.locator('section[data-question-key]').filter({ hasText: 'Apply patch' })
+    await patch.waitFor({ state: 'visible', timeout: 15000 })
+    const summary = await patch.innerText()
+    expect(summary).toContain('notes.md')
+    expect(summary).toContain('checklist.md')
+    expect(summary).not.toContain('Check prerequisites')
+    const capture = async (name: string) => {
+      const directory = process.env.DSH_E2E_EVIDENCE_DIR
+      if (!directory) return
+      mkdirSync(directory, { recursive: true })
+      await page.screenshot({ path: join(directory, name + '.png'), animations: 'disabled' })
+    }
+    await capture('patch-summary')
+    await patch.getByRole('button', { name: 'Request details', exact: true }).click()
+    const detail = await patch.locator('[data-question-detail]').innerText()
+    expect(detail).toContain('Update the setup guide')
+    expect(detail).toContain('Check prerequisites')
+    await capture('patch-detail')
+    await patch.getByRole('radio', { name: 'Reject this operation', exact: true }).click()
+    await patch.getByRole('button', { name: 'Submit', exact: true }).click()
     const request = page.locator('[data-approval-key]').filter({ hasText: 'timeline_tree' })
     await request.getByRole('button', { name: 'Allow once', exact: true }).click()
     const agent = required(world.ctx.agents.get(await done))
     expect(acpPermissionAudit(world, 'bridge').map((row) => [row.data.toolName, row.data.reason])).toEqual([
       ['apply_patch', 'invalid-patch'],
+      ['apply_patch', 'approval-required'],
       ['timeline_tree', 'approval-required'],
     ])
     expect(world.nativeCalls.map((call) => call.name)).toEqual(['timeline_tree'])
