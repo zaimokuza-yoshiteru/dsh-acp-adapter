@@ -224,6 +224,21 @@ describe('settings identifiers and catalog defaults', () => {
     })
   })
 
+  it('rejects incomplete or duplicate model defaults before saving', () => {
+    const first = { model: 'org/model-a', effort: 'medium' }
+    for (const [model, effort, key] of [
+      ['org/model-a ', 'low', 'errorDuplicateReasoningModel'],
+      ['__proto__', 'low', 'errorReasoningModel'],
+      ['', 'low', 'errorReasoningModel'],
+      ['org/model-b', ' ', 'errorReasoningEffort'],
+    ] as const) {
+      const draft = validDraft({ reasoningOverrides: [first, { model, effort }] })
+      const validation = validateAgentDraft(draft, {}, undefined)
+      expect(validation.reasoningOverrides).toEqual({ key, params: { row: 2 } })
+      expect(validation.config).toBeUndefined()
+    }
+  })
+
   it('round-trips a retired stored binding without silently turning it into generic ACP', () => {
     const stored: AcpAgentConfig = { name: 'Retired', command: 'old-cli', args: [], env: {}, runtime: 'kimi' }
     const draft = draftFromAgent('retired', stored)

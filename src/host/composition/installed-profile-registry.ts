@@ -29,6 +29,7 @@ import { installExternalAgentContext } from './external-agent-context.ts'
 import { externalAgentApproval } from './external-agent-approval.ts'
 import { externalAgentPermissionQuestions } from './external-agent-questions.ts'
 import { AcpProfileAdapter } from './profile-adapter.ts'
+import { sameReasoningDefaults } from './profile-models.ts'
 import { installWorkingDirectoryGuard } from './working-directory-guard.ts'
 import { installAcpForkTools } from './fork-tools.ts'
 import { historyRepairError, repairHiddenAcpSessions } from './repair-hidden-sessions.ts'
@@ -853,7 +854,12 @@ export async function installInstalledProfileRegistry(
       .sort(([left], [right]) => left.localeCompare(right))
       .map(([id, config]) => [id, profileLaunchIdentityHash(id, config, process.env, localExecution)] as const)
     const key = JSON.stringify({ facts, identities })
-    if (key === registeredKey) {
+    // DSH caches the resolved defaults in its model picker. Notify just the affected
+    // routes for preference edits, keeping both launch and session identities stable.
+    const refresh = Object.keys(availableAgents).filter(
+      (id) => key !== registeredKey || !sameReasoningDefaults(activeAgents[id]!, availableAgents[id]!),
+    )
+    if (key === registeredKey && !refresh.length) {
       activeAgents = { ...availableAgents }
       return
     }
@@ -864,7 +870,7 @@ export async function installInstalledProfileRegistry(
     // during replace/register; restore it if any registration fails.
     activeAgents = { ...availableAgents }
     try {
-      for (const id of Object.keys(availableAgents)) {
+      for (const id of refresh) {
         const config = availableAgents[id]
         if (config === undefined) continue
         let routeAdapter = profileAdapters.get(id)

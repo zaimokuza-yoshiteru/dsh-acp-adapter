@@ -21,7 +21,8 @@ import type { AcpStubAgentConfig } from '../../domain/session/agent-config.ts'
 import { effectiveRuntimeOf, retiredAgentReason } from '../../contract/agent-config.ts'
 import { matchesAgentPeer, type ReviewAgent } from '../../contract/agent-peer.ts'
 import { modelProbeOptions, supportsAgentManagedModels } from '../../agents/compatibility.ts'
-import { acpConfigOptionsSnapshot } from '../../domain/session/acp-config-options.ts'
+import { acpConfigOptionsSnapshot } from '../../protocol/v1/config-options.ts'
+import { optionsForModel, reasoningChoices } from '../../domain/session/acp-config-options.ts'
 import { acpCanonicalHash16 } from '../../persistence/sidecar.ts'
 import { AcpClientConnection } from '../../protocol/v1/connection.ts'
 import { AcpClientError } from '../../protocol/v1/errors.ts'
@@ -35,13 +36,10 @@ import type {
 } from '../../protocol/v1/types.ts'
 import type { AcpSpawnPlanView } from '../../runtime/process/types.ts'
 import type { SubprocessSeamResolution } from '../../runtime/process/subprocess.ts'
-import { acpSelectOption } from '../../contract/config-options.ts'
 import {
   ACP_CURRENT_CONFIG_MODEL_ID,
   acpDeclaredModelRoute,
   acpModelConfigOption,
-  acpModelSelection,
-  isAcpAgentManagedModel,
 } from '../../contract/model-selection.ts'
 import { redactSecretText } from '../../domain/observability/redaction.ts'
 
@@ -126,23 +124,14 @@ type AcpVerifiedModelCatalog = Pick<
 export function reasoningInfoFromConfigOptions(
   configOptions: readonly acp.SessionConfigOption[] | undefined,
 ): LlmModelReasoningInfo | undefined {
-  const option = acpSelectOption(configOptions, 'reasoning')
-  if (!option) return undefined
-  const seen = new Set<string>()
-  const efforts = option.options
-    .flatMap((entry) => ('options' in entry ? entry.options : [entry]))
-    .filter((entry) => {
-      if (seen.has(entry.value)) return false
-      seen.add(entry.value)
-      return entry.value.length > 0 && entry.name.length > 0
-    })
-    .map((entry) => ({
-      id: ReasoningEffortId(entry.value),
-      name: entry.name,
-      ...(entry.description === undefined || entry.description === null ? {} : { description: entry.description }),
-    }))
-  if (efforts.length === 0) return undefined
-  const current = String(option.currentValue)
+  const choices = reasoningChoices(configOptions)
+  if (!choices) return undefined
+  const efforts = choices.entries.map((entry) => ({
+    id: ReasoningEffortId(entry.value),
+    name: entry.name,
+    ...(entry.description === undefined || entry.description === null ? {} : { description: entry.description }),
+  }))
+  const current = choices.current
   return {
     efforts,
     ...(efforts.some((effort) => effort.id === current) ? { defaultEffort: ReasoningEffortId(current) } : {}),
@@ -383,15 +372,8 @@ export class AcpStubAdapter extends LlmAdapter {
    * model's reasoning choices. Agents without model-specific discovery keep
    * their original session-scoped snapshot. */
   configOptionsForModel(provider: string, model: string): readonly acp.SessionConfigOption[] | undefined {
-    if (isAcpAgentManagedModel(model)) return undefined
     const catalog = this.currentCatalog(provider)
-    if (catalog === undefined) return undefined
-    const selection = acpModelSelection(model)
-    return catalog.modelConfigOptions === undefined || selection.kind === 'current-config'
-      ? catalog.configOptions
-      : Object.hasOwn(catalog.modelConfigOptions, selection.value)
-        ? catalog.modelConfigOptions[selection.value]
-        : undefined
+    return catalog && optionsForModel(catalog, model)
   }
 
   private currentCatalog(provider: string): AcpVerifiedModelCatalog | undefined {

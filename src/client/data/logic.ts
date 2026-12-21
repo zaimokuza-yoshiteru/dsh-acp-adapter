@@ -14,6 +14,7 @@ import {
   type NativeFileToolName,
 } from '../../contract/delegation.ts'
 import type { ApprovalReviewSelection, ReviewHighRiskAction } from '../../contract/approval-review.ts'
+import { isReasoningModelId, isReasoningPreferenceId } from '../../contract/config-options.ts'
 import { antigravityCliLoginHint, catalogEntryOf } from './catalog.ts'
 import { DEFAULT_DEVIN_REVIEW_MODEL, isDevinReviewModel } from '../../contract/devin-review.ts'
 import { isOpenCodeReviewModel } from '../../contract/opencode-review.ts'
@@ -33,7 +34,7 @@ import {
 } from '../../contract/agent-config.ts'
 import type { AcpAgentConfig, AcpConfiguredRuntime } from '../../contract/agent-config.ts'
 import { ACP_AGENT_CONFIG_STATES } from '../../contract/remote.ts'
-import type { AcpAgentConfigState } from '../../contract/remote.ts'
+import type { AcpAgentConfigState, AcpReasoningGroup } from '../../contract/remote.ts'
 export { ACP_AGENT_ID_PATTERN, ACP_SETTINGS_NS, effectiveRuntimeOf } from '../../contract/agent-config.ts'
 export type { AcpAgentConfig } from '../../contract/agent-config.ts'
 export type { AcpAgentConfigState } from '../../contract/remote.ts'
@@ -72,6 +73,8 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 /** The agent editor's staged text: what is on screen is exactly what a save parses. */
 export interface AgentDraft {
+  defaultReasoningEffort?: string
+  reasoningOverrides?: { model: string; effort: string }[]
   openCodeProjectTools?: OpenCodeProjectTool[]
   delegatedMode?: string
   nativeFileTools?: NativeFileToolName[]
@@ -155,6 +158,13 @@ export function draftFromAgent(id: string, config: AcpAgentConfig): AgentDraft {
     (effectiveRuntimeOf(id, config) !== undefined || catalogEntryOf(id) === undefined)
       ? {}
       : { catalogId: catalogIdOf(id, config) }),
+    ...(config.defaultReasoningEffort && { defaultReasoningEffort: config.defaultReasoningEffort }),
+    ...(config.modelDefaultReasoningEfforts && {
+      reasoningOverrides: Object.entries(config.modelDefaultReasoningEfforts).map(([model, effort]) => ({
+        model,
+        effort,
+      })),
+    }),
     ...(config.delegatedMode && { delegatedMode: config.delegatedMode }),
     ...(config.nativeFileTools?.length && { nativeFileTools: [...config.nativeFileTools] }),
     ...(config.openCodeProjectTools?.length && {
@@ -245,6 +255,9 @@ export type DraftErrorKey =
   | 'errorCommandFormat'
   | 'errorEnvKey'
   | 'errorEnvDuplicate'
+  | 'errorReasoningEffort'
+  | 'errorReasoningModel'
+  | 'errorDuplicateReasoningModel'
   | 'errorNativeFileWorkspace'
   | 'errorOpenCodeProjectDirectory'
   | 'errorOpenCodeProjectTool'
@@ -259,6 +272,8 @@ export interface DraftError {
 
 /** Per-field validation outcome; `config` is present exactly when nothing failed. */
 export interface DraftValidation {
+  readonly defaultReasoningEffort?: DraftError
+  readonly reasoningOverrides?: DraftError
   readonly openCodeProjectTools?: DraftError
   readonly id?: DraftError
   readonly name?: DraftError
@@ -297,6 +312,8 @@ export function validateAgentDraft(
   const args = parseArgsText(draft.argsText)
   const loginHint = draft.loginHint.trim()
   const validation: {
+    defaultReasoningEffort?: DraftError
+    reasoningOverrides?: DraftError
     id?: DraftError
     name?: DraftError
     command?: DraftError
@@ -318,6 +335,26 @@ export function validateAgentDraft(
     .filter(Boolean)
   if (!nativeFileWorkspaces.every(isNativeFileWorkspace))
     validation.nativeFileWorkspaces = { key: 'errorNativeFileWorkspace' }
+  const defaultReasoningEffort = draft.defaultReasoningEffort?.trim()
+  if (defaultReasoningEffort && !isReasoningPreferenceId(defaultReasoningEffort))
+    validation.defaultReasoningEffort = { key: 'errorReasoningEffort' }
+  const defaults = new Map<string, string>()
+  for (const [index, row] of (draft.reasoningOverrides ?? []).entries()) {
+    const model = row.model.trim()
+    const effort = row.effort.trim()
+    const key = !isReasoningModelId(model)
+      ? 'errorReasoningModel'
+      : defaults.has(model)
+        ? 'errorDuplicateReasoningModel'
+        : !isReasoningPreferenceId(effort)
+          ? 'errorReasoningEffort'
+          : undefined
+    if (key) {
+      validation.reasoningOverrides = { key, params: { row: index + 1 } }
+      break
+    }
+    defaults.set(model, effort)
+  }
   const projectTools = draft.openCodeProjectTools ?? []
   if (projectTools.length && !supportsOpenCodeProjectTools(id, { ...draft, command, args })) {
     validation.openCodeProjectTools = { key: 'errorOpenCodeProjectLauncher' }
@@ -358,6 +395,8 @@ export function validateAgentDraft(
     validation.command !== undefined ||
     validation.env !== undefined ||
     validation.runtime !== undefined ||
+    validation.defaultReasoningEffort !== undefined ||
+    validation.reasoningOverrides !== undefined ||
     validation.nativeFileWorkspaces !== undefined ||
     validation.openCodeProjectTools !== undefined ||
     !parsedEnv.ok
@@ -373,6 +412,8 @@ export function validateAgentDraft(
       ...(projectTools.length && {
         openCodeProjectTools: projectTools.map(({ directory, tool }) => ({ directory, tool })),
       }),
+      ...(defaultReasoningEffort && { defaultReasoningEffort }),
+      ...(defaults.size && { modelDefaultReasoningEfforts: Object.fromEntries(defaults) }),
       ...(draft.delegatedMode?.trim() && { delegatedMode: draft.delegatedMode.trim() }),
       ...(draft.nativeFileTools?.length && { nativeFileTools: [...draft.nativeFileTools] }),
       ...(nativeFileWorkspaces.length && { nativeFileWorkspaces: [...new Set(nativeFileWorkspaces)] }),
@@ -509,6 +550,7 @@ export type AcpProbePhase = 'initialize' | 'session'
 
 /** One provider row of the dshAcp Remote `health` view (src/contract/remote.ts). */
 export interface AcpProviderHealth {
+  reasoningGroups?: readonly AcpReasoningGroup[]
   reviewIdentity?: string
   openCodeReviewModels?: readonly { id: string; name: string }[]
   devinReviewModels?: readonly { id: string; name: string }[]
@@ -598,6 +640,18 @@ function decodeHealthRow(raw: unknown): AcpProviderHealth | undefined {
     choices === undefined ||
     (Array.isArray(choices) &&
       choices.every((choice) => isPlainObject(choice) && valid(choice['id']) && typeof choice['name'] === 'string'))
+  const groups = raw['reasoningGroups']
+  const validGroups = (value: unknown): value is AcpReasoningGroup[] =>
+    Array.isArray(value) &&
+    value.every(
+      (group) =>
+        isPlainObject(group) &&
+        Array.isArray(group.models) &&
+        Array.isArray(group.efforts) &&
+        validChoices(group.models, isReasoningModelId) &&
+        validChoices(group.efforts, isReasoningPreferenceId),
+    )
+  if (groups !== undefined && (probeRow.status !== 'ok' || !validGroups(groups))) return undefined
   const reviewIdentity = raw['reviewIdentity']
   if (reviewIdentity !== undefined && (typeof reviewIdentity !== 'string' || !/^[a-f0-9]{16}$/.test(reviewIdentity)))
     return undefined
@@ -616,6 +670,7 @@ function decodeHealthRow(raw: unknown): AcpProviderHealth | undefined {
     state: state as AcpAgentConfigState,
     ...(checking && { checking }),
     probe: probeRow,
+    ...(groups && { reasoningGroups: groups }),
     ...(reviewIdentity && { reviewIdentity }),
     ...(choices === undefined ? {} : { devinReviewModels: choices }),
     ...(openCodeChoices === undefined ? {} : { openCodeReviewModels: openCodeChoices }),

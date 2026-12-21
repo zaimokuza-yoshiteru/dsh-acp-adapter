@@ -60,6 +60,9 @@ export interface AcpStubAgentConfig {
   runtime?: AcpConfiguredRuntime
   /** Registry identity for display metadata only; never grants runtime behavior. */
   catalogId?: string
+  /** Picker defaults use raw ACP effort and model IDs, subject to the model's advertised options. */
+  defaultReasoningEffort?: string
+  modelDefaultReasoningEfforts?: Record<string, string>
   /** Optional review model when AI approval is enabled. By default, use the confirmed session model. */
   openCodeReviewModel?: string
   /** DSH tools explicitly allowed for the listed local OpenCode projects. */

@@ -1,4 +1,7 @@
 /** Public provider status and the additional diagnostics visible to Host settings managers. */
+import { optionsForModel, reasoningChoices, type ModelOptions } from '../domain/session/acp-config-options.ts'
+import { isReasoningModelId, isReasoningPreferenceId } from '../contract/config-options.ts'
+import type { AcpReasoningGroup } from '../contract/remote.ts'
 import type * as acp from '@agentclientprotocol/sdk'
 import type { AcpAuthMethod, AcpCapabilityFacts, AcpProbeCleanupView, AcpProviderHealth } from '../contract/remote.ts'
 import { acpModelSelection } from '../contract/model-selection.ts'
@@ -19,7 +22,7 @@ export interface AcpProbeSnapshotLike {
   readonly key: string
   readonly at: number
   readonly result:
-    | {
+    | (ModelOptions & {
         readonly kind: 'ok'
         readonly models: readonly { readonly id: string; readonly name?: string }[]
         readonly authMethods?: readonly acp.AuthMethod[]
@@ -33,7 +36,7 @@ export interface AcpProbeSnapshotLike {
         readonly capabilityHash?: string | undefined
         /** initialize 协商的协议版本（边界；缺席时 health 行归 null）。 */
         readonly protocolVersion?: number | undefined
-      }
+      })
     | {
         readonly kind: 'error'
         readonly failureKind: string
@@ -41,6 +44,34 @@ export interface AcpProbeSnapshotLike {
         /** probe 失败阶段（未标记时 health 行归 null）。 */
         readonly probePhase?: 'initialize' | 'session' | undefined
       }
+}
+
+// A session-wide list can apply to thousands of models. Project it only once.
+export function reasoningGroups(result: Extract<AcpProbeSnapshotLike['result'], { kind: 'ok' }>): AcpReasoningGroup[] {
+  const groups = new Map<
+    NonNullable<ModelOptions['configOptions']>,
+    {
+      models: { id: string; name: string }[]
+      efforts: { id: string; name: string }[]
+    }
+  >()
+  for (const model of result.models) {
+    const selected = acpModelSelection(model.id)
+    if (selected.kind !== 'declared-model' || !isReasoningModelId(selected.value)) continue
+    const options = optionsForModel(result, model.id)
+    if (!options) continue
+    let group = groups.get(options)
+    if (!group) {
+      const efforts =
+        reasoningChoices(options)
+          ?.entries.filter((entry) => isReasoningPreferenceId(entry.value))
+          .map((entry) => ({ id: entry.value, name: entry.name })) ?? []
+      group = { models: [], efforts }
+      groups.set(options, group)
+    }
+    if (group.efforts.length) group.models.push({ id: selected.value, name: model.name || selected.value })
+  }
+  return [...groups.values()].filter((group) => group.models.length)
 }
 
 // ---------- SDK → contract 收窄映射（数据最小化； strict boundary 前提） ----------

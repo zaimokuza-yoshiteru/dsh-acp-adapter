@@ -202,12 +202,20 @@ export type AcpConfigOption =
 /** probe 失败阶段（四层分层判据；镜像 src/protocol/v1/types.ts `AcpProbePhase`）。 */
 export type AcpProbePhaseView = 'initialize' | 'session'
 
+/** Labels and identifiers only. The editor never needs the original configuration payload. */
+export interface AcpReasoningGroup {
+  readonly models: readonly { readonly id: string; readonly name: string }[]
+  readonly efforts: readonly { readonly id: string; readonly name: string }[]
+}
+
 /**
  * Probe failures carry a transport kind or a confirmed provider rejection
  * code. Older clients can fall back to the generic diagnostic for new strings.
  * **密钥边界** 只回显 command/args/loginHint，env 永不在响应里（钉版）。
  */
 export interface AcpProviderHealth {
+  /** Choices from this launch's last successful probe. Settings managers only. */
+  readonly reasoningGroups?: readonly AcpReasoningGroup[]
   /** @deprecated Older Hosts may report a version-specific restriction. */
   readonly reviewVersionUnsupported?: true
   /** Verified launch configuration for an explicit review selection. Settings managers only. */

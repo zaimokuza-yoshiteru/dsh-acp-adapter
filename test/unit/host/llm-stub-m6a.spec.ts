@@ -9,7 +9,7 @@ import {
 } from '../../../src/host/composition/llm-stub.ts'
 import type { LlmModelInfo } from '@deepseek-ai/dsh-llm'
 import { supportsAgentManagedModels } from '../../../src/agents/compatibility.ts'
-import { acpConfigOptionsSnapshot } from '../../../src/domain/session/acp-config-options.ts'
+import { acpConfigOptionsSnapshot } from '../../../src/protocol/v1/config-options.ts'
 import { ACP_CURRENT_CONFIG_MODEL_ID, acpDeclaredModelRoute } from '../../../src/contract/model-selection.ts'
 
 const effortOption = (

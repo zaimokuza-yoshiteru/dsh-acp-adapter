@@ -407,12 +407,44 @@ describe('ACP resources through the published Gateway and Peer', () => {
         subprocess: { ok: true, seam: { localExecution: true, spawn: vi.fn(), resolveExecutable: vi.fn() } },
         registry: {
           agents: () => new Map([['work', profile]]),
-          probeCacheFor: () => ({ invalidateProbe, listModels, probeSnapshot: () => undefined }),
+          probeCacheFor: () => ({
+            invalidateProbe,
+            listModels,
+            probeSnapshot: () => ({
+              key: acpProbeConfigKey(profile),
+              at: 123,
+              result: {
+                kind: 'ok',
+                models: [{ id: 'private-model', name: 'Local' }],
+                configOptions: [
+                  {
+                    type: 'select',
+                    id: 'reasoning_effort',
+                    name: 'Effort',
+                    currentValue: 'low',
+                    options: [{ value: 'low', name: 'Low', description: 'not on the wire' }],
+                  },
+                ],
+              },
+            }),
+          }),
         },
       },
     })
     const privateCheck = { request: { agentId: 'work', recheck: true } }
     h.hold([], true)
+    const ownerHealth = await h.call(h.owner, 'health')
+    expect(ownerHealth).toMatchObject({
+      providers: [
+        {
+          reasoningGroups: [
+            { models: [{ id: 'private-model', name: 'Local' }], efforts: [{ id: 'low', name: 'Low' }] },
+          ],
+        },
+      ],
+    })
+    expect(JSON.stringify(ownerHealth)).not.toContain('not on the wire')
+    expect(JSON.stringify(await h.call(h.restricted, 'health'))).not.toContain('private-model')
     await expect(h.call(h.restricted, 'health')).resolves.toMatchObject({
       providers: [{ id: 'work', name: 'Worker', command: '', args: [], loginHint: null }],
     })

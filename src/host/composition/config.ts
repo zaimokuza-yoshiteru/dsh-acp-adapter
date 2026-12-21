@@ -10,7 +10,11 @@ import {
 import type { AcpAgentConfig, AcpAgentId, AcpConfiguredRuntime } from '../../domain/session/agent-config.ts'
 import { DEFAULT_DEVIN_REVIEW_MODEL, isDevinReviewModel } from '../../contract/devin-review.ts'
 import { validExecutableCommand } from '../../contract/agent-config.ts'
-import { ACP_CONFIG_IDENTIFIER_MAX } from '../../contract/config-options.ts'
+import {
+  ACP_CONFIG_IDENTIFIER_MAX,
+  isReasoningModelId,
+  isReasoningPreferenceId,
+} from '../../contract/config-options.ts'
 import {
   isNativeFileWorkspace,
   isDelegationInteraction,
@@ -81,6 +85,18 @@ function agentConfigOf(id: string, raw: unknown): AcpAgentConfig {
   if (!isPlainObject(env) || !Object.values(env).every((value) => typeof value === 'string')) {
     throw new TypeError(`dsh-acp settings: agents.${id}.env must be a map of string values`)
   }
+  const defaultReasoningEffort = raw['defaultReasoningEffort']
+  if (defaultReasoningEffort !== undefined && !isReasoningPreferenceId(defaultReasoningEffort))
+    throw new TypeError(`dsh-acp settings: agents.${id}.defaultReasoningEffort must be an effort ID`)
+  const defaults = raw['modelDefaultReasoningEfforts']
+  if (
+    defaults !== undefined &&
+    (!isPlainObject(defaults) ||
+      !Object.entries(defaults).every(
+        ([model, effort]) => isReasoningModelId(model) && isReasoningPreferenceId(effort),
+      ))
+  )
+    throw new TypeError(`dsh-acp settings: agents.${id}.modelDefaultReasoningEfforts must map model IDs to effort IDs`)
   const openCodeReviewModel = raw['openCodeReviewModel']
   if (openCodeReviewModel !== undefined && openCodeReviewModel !== '' && !isOpenCodeReviewModel(openCodeReviewModel))
     throw new TypeError('dsh-acp settings: invalid OpenCode reviewer model ID')
@@ -141,6 +157,9 @@ function agentConfigOf(id: string, raw: unknown): AcpAgentConfig {
     ...(openCodeProjectTools?.length && {
       openCodeProjectTools: openCodeProjectTools.map(({ directory, tool }) => ({ directory, tool })),
     }),
+    ...(defaultReasoningEffort !== undefined && { defaultReasoningEffort }),
+    ...(defaults &&
+      Object.keys(defaults).length && { modelDefaultReasoningEfforts: { ...defaults } as Record<string, string> }),
     ...(delegatedMode !== undefined && { delegatedMode }),
     ...(nativeFileWorkspaces !== undefined && { nativeFileWorkspaces: [...new Set<string>(nativeFileWorkspaces)] }),
     ...(nativeFileTools !== undefined && {
@@ -256,6 +275,8 @@ const AgentSchema = z.object({
   env: z.dict(z.string()).default({}),
   loginHint: z.string(),
   catalogId: z.string(),
+  defaultReasoningEffort: z.string(),
+  modelDefaultReasoningEfforts: z.union([z.dict(z.string())]),
   openCodeReviewModel: z.string(),
   openCodeProjectTools: z.union([z.array(z.object({ directory: z.string().required(), tool: z.string().required() }))]),
   delegatedMode: z.string(),

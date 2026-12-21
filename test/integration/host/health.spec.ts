@@ -71,6 +71,41 @@ function service(extra: Partial<AcpRemoteServiceDeps> = {}) {
 }
 
 describe('AcpRemoteService current public surface', () => {
+  it('shares only confirmed per-model effort values with settings and drops them on a launch change', async () => {
+    const levels = (id: string) => [
+      {
+        type: 'select' as const,
+        id: 'thought_level',
+        name: 'Thinking',
+        currentValue: id,
+        options: [{ value: id, name: id }],
+      },
+    ]
+    const snapshot: AcpProbeSnapshotLike = {
+      key: PROBE.key,
+      at: 1,
+      result: {
+        kind: 'ok',
+        models: [
+          { id: ACP_CURRENT_CONFIG_MODEL_ID },
+          { id: acpDeclaredModelRoute('dsh-acp:fast') },
+          { id: 'absent' },
+          { id: 'none' },
+        ],
+        configOptions: levels('provider-only'),
+        modelConfigOptions: { 'dsh-acp:fast': levels('fast-only'), none: [] },
+      },
+    }
+    const { instance } = service({ registry: registry(undefined, { 'acp-devin': snapshot }) })
+    expect((await instance.health()).providers[0]?.reasoningGroups).toEqual([
+      { models: [{ id: 'dsh-acp:fast', name: 'dsh-acp:fast' }], efforts: [{ id: 'fast-only', name: 'fast-only' }] },
+    ])
+    const replaced = service({
+      registry: registry({ devin: { ...DEVIN, env: { HOME: 'changed' } } }, { 'acp-devin': snapshot }),
+    }).instance
+    expect((await replaced.health()).providers[0]?.reasoningGroups).toBeUndefined()
+  })
+
   it('offers only cached named models on a supported local Devin profile', async () => {
     const source = { ...DEVIN, runtime: 'devin' as const }
     const cloud = { ...source, args: ['acp', '--cloud'] }

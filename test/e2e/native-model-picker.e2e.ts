@@ -47,6 +47,8 @@ it('keeps native search and reasoning usable while model changes offer an indepe
       agents: {
         codex: {
           name: 'Fixture codex',
+          defaultReasoningEffort: 'high',
+          modelDefaultReasoningEfforts: { 'mock-model-b': 'low' },
           command: process.execPath,
           args: [join(root, 'test/mock-agent/mock-agent.ts')],
           env: {
@@ -56,7 +58,7 @@ it('keeps native search and reasoning usable while model changes offer an indepe
             MOCK_LOG: agentLog,
             MOCK_MODEL_THOUGHT_LEVELS: JSON.stringify({
               'mock-model-a': ['low', 'high'],
-              'mock-model-b': ['low', 'high'],
+              'mock-model-b': ['high', 'low'],
             }),
           },
         },
@@ -83,6 +85,7 @@ it('keeps native search and reasoning usable while model changes offer an indepe
     }
     const sessionId = await send('E2E_MESSAGE')
     await page.getByText('E2E_DONE mock-model-a', { exact: true }).waitFor()
+    expect(readFileSync(agentLog, 'utf8')).toContain('model=mock-model-a thought_level=high')
     const draft = 'E2E_MESSAGE_AFTER_NATIVE_SELECTION'
     await writeComposerDraft(page, page.locator('[data-composer-input]').first(), draft)
     const trigger = page.getByRole('button', { name: /^Select model/ })
@@ -151,6 +154,8 @@ it('keeps native search and reasoning usable while model changes offer an indepe
     await expect.poll(() => selected.getAttribute('aria-expanded')).toBe('false')
     await selected.click()
     await page.getByRole('menuitem', { name: /^Effort/ }).click()
+    // The model preference wins over the Agent default. A user selection still wins over both.
+    await page.getByRole('menuitemradio', { name: 'Low', exact: true, checked: true }).waitFor()
     await capture(page, 'native-reasoning-levels.png')
     await page.getByRole('menuitemradio', { name: 'High', exact: true }).click()
     const independent = await send(draft)

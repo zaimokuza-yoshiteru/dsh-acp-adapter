@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import type * as acp from '@agentclientprotocol/sdk'
 import { LlmError } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, LlmModelInfo, LlmResolvedModelInfo } from '@deepseek-ai/dsh-llm'
@@ -25,7 +26,41 @@ import { acpSelectValues } from './session-controls.ts'
 import type { AcpProfileRuntime } from './profile-adapter.ts'
 
 export function snapshotProfile(profile: AcpStubAgentConfig | undefined): AcpStubAgentConfig | undefined {
-  return profile === undefined ? undefined : { ...profile, args: [...profile.args], env: { ...profile.env } }
+  if (profile === undefined) return undefined
+  return {
+    ...profile,
+    args: [...profile.args],
+    env: { ...profile.env },
+    ...(profile.modelDefaultReasoningEfforts && {
+      modelDefaultReasoningEfforts: { ...profile.modelDefaultReasoningEfforts },
+    }),
+  }
+}
+
+/** Changes to picker defaults refresh DSH metadata without replacing a probe or a live runtime. */
+export function sameReasoningDefaults(a: AcpStubAgentConfig, b: AcpStubAgentConfig): boolean {
+  return (
+    a.defaultReasoningEffort === b.defaultReasoningEffort &&
+    isDeepStrictEqual(a.modelDefaultReasoningEfforts, b.modelDefaultReasoningEfforts)
+  )
+}
+
+function reasoningDefaults(
+  config: AcpStubAgentConfig,
+  listedModel: string | undefined,
+  reasoning: LlmResolvedModelInfo['reasoning'],
+): LlmResolvedModelInfo['reasoning'] {
+  if (!reasoning || listedModel === undefined) return reasoning
+  const selection = acpModelSelection(listedModel)
+  if (selection.kind !== 'declared-model') return reasoning
+  const overrides = config.modelDefaultReasoningEfforts
+  const modelDefault = overrides && Object.hasOwn(overrides, selection.value) ? overrides[selection.value] : undefined
+  for (const preferred of [modelDefault, config.defaultReasoningEffort]) {
+    if (preferred === undefined) continue
+    const match = reasoning.efforts.find((effort) => effort.id === preferred)
+    if (match) return { ...reasoning, defaultEffort: match.id }
+  }
+  return reasoning
 }
 
 export interface ProfileGeneration {
@@ -125,7 +160,7 @@ export class ProfileModelCatalog {
     try {
       return await generation.probe.listModels(provider)
     } finally {
-      if (this.probeGeneration === generation && generation.probe.probeSnapshot?.(provider) !== before)
+      if (this.probeGeneration?.probe === generation.probe && generation.probe.probeSnapshot?.(provider) !== before)
         for (const listener of this.discoveryListeners) listener()
     }
   }
@@ -161,7 +196,12 @@ export class ProfileModelCatalog {
     // config in the generation value, but only expose a canonical fingerprint
     // hash in maps/errors so credentials can never become an index or log.
     const id = this.launchIdentity(profile)
-    if (this.probeGeneration?.id === id) return this.probeGeneration
+    if (this.probeGeneration?.id === id) {
+      // Keep an already prepared call's snapshot intact, including during discovery.
+      if (!sameReasoningDefaults(this.probeGeneration.config, profile))
+        this.probeGeneration = { ...this.probeGeneration, config: profile }
+      return this.probeGeneration
+    }
     const generation = this.generationOfSnapshot(profile)
     this.probeGeneration = generation
     return generation
@@ -194,13 +234,14 @@ export class ProfileModelCatalog {
     const found = models.find((entry) => entry.id === model)
     // Reasoning on a managed route belongs to the selected model's live
     // session controls. A provider-wide probe describes a different session.
-    const reasoning = isAcpAgentManagedModel(model)
+    const advertised = isAcpAgentManagedModel(model)
       ? undefined
       : reasoningInfoFromConfigOptions(
           generation.probe.configOptionsForModel === undefined
             ? generation.probe.configOptions?.(provider)
             : generation.probe.configOptionsForModel(provider, model),
         )
+    const reasoning = reasoningDefaults(generation.config, found?.id, advertised)
     const { inputModalities: _probeModalities, ...identity } = found ?? { provider, id: model, name: model }
     const inputModalities = this.currentInputModalities(provider, model, generation)
     return {

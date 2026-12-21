@@ -1,5 +1,6 @@
 import { createElement as h, useEffect, useRef, useState } from 'react'
 import { nativeFileToolNames } from '../../contract/delegation.ts'
+import type { AcpReasoningGroup } from '../../contract/remote.ts'
 import type { ReactNode } from 'react'
 import type { OpenCodeProjectTool } from '../../contract/opencode-project-tools.ts'
 import { Button, Input, IconChevronDownOutlineMedium } from '@deepseek-ai/dsh-client-ui-primitives/client'
@@ -18,6 +19,7 @@ export function AgentForm(props: {
   initial: AgentDraft
   editingId: string | undefined
   showCommand?: boolean
+  reasoningGroups?: readonly AcpReasoningGroup[] | undefined
   agents: Record<string, AcpAgentConfig>
   readOnly: boolean
   panel: AcpSectionWire
@@ -50,6 +52,7 @@ export function AgentForm(props: {
     () => props.showCommand === true || props.initial.runtime === undefined || props.initial.command.trim() === '',
   )
   const [optionsOpen, setOptionsOpen] = useState(false)
+  const reasoningPreferences = useRef<HTMLDetailsElement>(null)
   const executionPreferences = useRef<HTMLDetailsElement>(null)
   const projectPermissions = useRef<HTMLDetailsElement>(null)
   const disabled = props.readOnly || busy
@@ -65,6 +68,8 @@ export function AgentForm(props: {
       setInvalidSubmissions((count) => count + 1)
       if (validation.id !== undefined || validation.command !== undefined) setAdvancedOpen(true)
       if (validation.env !== undefined) setOptionsOpen(true)
+      if ((validation.defaultReasoningEffort || validation.reasoningOverrides) && reasoningPreferences.current)
+        reasoningPreferences.current.open = true
       if (validation.nativeFileWorkspaces && executionPreferences.current) executionPreferences.current.open = true
       if (validation.openCodeProjectTools && projectPermissions.current) projectPermissions.current.open = true
       return
@@ -103,6 +108,26 @@ export function AgentForm(props: {
   const envCount =
     draft.envText.split('\n').filter((line) => line.trim()).length + Object.keys(draft.maskedEnv ?? {}).length
   const [picking, setPicking] = useState<OpenCodeProjectTool | undefined>()
+  const overrides = draft.reasoningOverrides ?? []
+  const [manualEffort, setManualEffort] = useState(false)
+  // Never offer choices from a different executable or credential set.
+  const groups =
+    draft.runtime === props.initial.runtime &&
+    draft.id === props.initial.id &&
+    draft.command === props.initial.command &&
+    draft.argsText === props.initial.argsText &&
+    draft.envText === props.initial.envText &&
+    Object.keys(draft.maskedEnv ?? {}).length === Object.keys(props.initial.maskedEnv ?? {}).length &&
+    Object.entries(props.initial.maskedEnv ?? {}).every(([key, value]) => draft.maskedEnv?.[key] === value)
+      ? props.reasoningGroups
+      : undefined
+  const models = groups?.flatMap((group) => group.models) ?? []
+  const levels = new Map(groups?.flatMap((group) => group.efforts.map((level) => [level.id, level] as const)))
+  const choosing = !manualEffort && models.length > 0
+  const used = new Set(overrides.map((rule) => rule.model.trim()))
+  const effortsFor = (model: string) =>
+    groups?.find((group) => group.models.some((entry) => entry.id === model))?.efforts
+  const hasDefaults = !!draft.defaultReasoningEffort || overrides.length > 0
   const projectTools = draft.openCodeProjectTools ?? []
   const directOpenCode = supportsOpenCodeProjectTools(draft.id.trim(), {
     ...draft,
@@ -224,6 +249,144 @@ export function AgentForm(props: {
           ),
         )
       : null,
+    h(
+      'details',
+      { ref: reasoningPreferences, className: css.preferenceDetails },
+      h('summary', null, h(IconChevronDownOutlineMedium, { size: 14, className: css.chevron }), t('reasoningDefaults')),
+      h(
+        'div',
+        { className: css.advancedFields },
+        textField({
+          t,
+          id: `dsh-acp-${scope}-default-effort`,
+          label: t(choosing ? 'agentEffortLabel' : 'defaultEffortId'),
+          allowEmpty: true,
+          choices: choosing ? [...levels.values()] : undefined,
+          hint: t(choosing ? 'reasoningDefaultsHint' : 'reasoningManualHint'),
+          value: draft.defaultReasoningEffort ?? '',
+          placeholder: t('agentEffortDefault'),
+          error: validation.defaultReasoningEffort,
+          disabled,
+          onChange: (value) => edit({ defaultReasoningEffort: value }),
+        }),
+        ...overrides.map((row, index) => {
+          const params = { row: index + 1 }
+          const invalid = validation.reasoningOverrides
+          const available = effortsFor(row.model)
+          const selectable = models.filter((m) => m.id === row.model || !used.has(m.id))
+          return h(
+            'div',
+            { key: index, className: css.effortRule },
+            h(
+              'div',
+              { className: css.addActions },
+              ...(['model', 'effort'] as const).map((field) => {
+                const model = field === 'model'
+                const error =
+                  invalid?.params?.row === params.row && model === (invalid.key !== 'errorReasoningEffort')
+                    ? shown(invalid, row[field])
+                    : undefined
+                return textField({
+                  t,
+                  id: `dsh-acp-${scope}-reasoning-${index}-${field}`,
+                  label: t(
+                    choosing
+                      ? model
+                        ? 'effortModelLabel'
+                        : 'effortLevelLabel'
+                      : model
+                        ? 'reasoningModelId'
+                        : 'reasoningEffortId',
+                    params,
+                  ),
+                  choices: choosing
+                    ? model
+                      ? selectable
+                      : row.model && !available
+                        ? undefined
+                        : (available ?? [])
+                    : undefined,
+                  value: row[field],
+                  error,
+                  disabled: disabled || (choosing && !model && !row.model),
+                  placeholder: choosing
+                    ? t(model ? 'chooseEffortModel' : 'chooseEffort')
+                    : model
+                      ? 'provider/model-id'
+                      : 'low',
+                  onChange: (value) =>
+                    edit({
+                      reasoningOverrides: overrides.map((entry, position) =>
+                        position !== index
+                          ? entry
+                          : model && choosing && !effortsFor(value)?.some((level) => level.id === entry.effort)
+                            ? { model: value, effort: '' }
+                            : { ...entry, [field]: value },
+                      ),
+                    }),
+                })
+              }),
+            ),
+            h(
+              Button,
+              {
+                variant: 'outline',
+                size: 'sm',
+                disabled,
+                onClick: () => edit({ reasoningOverrides: overrides.filter((_, position) => position !== index) }),
+              },
+              t('removeReasoningOverride', params),
+            ),
+          )
+        }),
+        h(
+          'div',
+          { className: css.effortActions },
+          h(
+            Button,
+            {
+              variant: 'outline',
+              size: 'sm',
+              disabled: disabled || (choosing && !models.some((m) => !used.has(m.id))),
+              onClick: () => {
+                edit({ reasoningOverrides: [...overrides, { model: '', effort: '' }] })
+                requestAnimationFrame(() =>
+                  reasoningPreferences.current
+                    ?.querySelector<HTMLElement>(`[id$="-reasoning-${overrides.length}-model"]`)
+                    ?.focus(),
+                )
+              },
+            },
+            t('addReasoningOverride'),
+          ),
+          models.length > 0 &&
+            h(
+              'button',
+              {
+                type: 'button',
+                className: css.advancedToggle,
+                disabled,
+                onClick: () => setManualEffort(!manualEffort),
+              },
+              t(choosing ? 'enterEffortIds' : 'chooseEffortList'),
+            ),
+          hasDefaults &&
+            h(
+              'button',
+              {
+                type: 'button',
+                className: css.advancedToggle,
+                disabled,
+                onClick: () => {
+                  edit({ defaultReasoningEffort: '', reasoningOverrides: [] })
+                  reasoningPreferences.current?.querySelector<HTMLElement>('select, input')?.focus()
+                },
+              },
+              t('clearEffortDefaults'),
+            ),
+        ),
+      ),
+    ),
     h(
       'details',
       { ref: executionPreferences, className: css.preferenceDetails },
@@ -509,7 +672,7 @@ export function AgentForm(props: {
   )
 }
 
-/** One labelled text/textarea control with its hint-or-error line (fields.tsx precedent). */
+/** One labelled control with its hint or validation message. */
 function textField(props: {
   t: AcpTranslate
   id: string
@@ -521,12 +684,31 @@ function textField(props: {
   error?: DraftError | undefined
   multiline?: boolean
   placeholder?: string
+  allowEmpty?: boolean
+  choices?: readonly { readonly id: string; readonly name: string }[] | undefined
 }): ReactNode {
   const invalid = props.error !== undefined
   const hasDescription = invalid || Boolean(props.hint)
   const descriptionId = hasDescription ? `${props.id}-description` : undefined
-  const control =
-    props.multiline === true
+  const stale = props.value && props.choices && !props.choices.some((choice) => choice.id === props.value)
+  const control = props.choices
+    ? h(
+        'select',
+        {
+          id: props.id,
+          className: invalid ? css.inputInvalid : '',
+          value: props.value,
+          disabled: props.disabled,
+          'aria-describedby': descriptionId,
+          'aria-invalid': invalid || undefined,
+          onChange: (event: InputEvent) => props.onChange(event.target.value),
+        },
+        h('option', { value: '', disabled: !props.allowEmpty }, props.placeholder),
+        stale &&
+          h('option', { value: props.value, disabled: true }, props.t('effortUnavailable', { value: props.value })),
+        ...props.choices.map((choice) => h('option', { key: choice.id, value: choice.id }, choice.name)),
+      )
+    : props.multiline === true
       ? h('textarea', {
           id: props.id,
           'aria-describedby': descriptionId,
