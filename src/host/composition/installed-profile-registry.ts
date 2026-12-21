@@ -719,12 +719,6 @@ export async function installInstalledProfileRegistry(
       auditTimeline: {
         recentStart: (sessionId, head) =>
           sidecar.supportSnapshotStart(sessionId as never, 'audit', head, ACP_SUPPORT_EXPORT_ROW_LIMIT),
-        list: async (sessionId, afterSeq, limit, throughSeq) => {
-          const rows = await sidecar.listPage(sessionId as never, afterSeq, limit, throughSeq)
-          return rows.map(auditTimelineRowOf)
-        },
-        hasMore: async (sessionId, seq, throughSeq) =>
-          (await sidecar.listPage(sessionId as never, seq, 1, throughSeq)).length > 0,
         head: async (sessionId) => sidecar.auditHead(sessionId as never),
         scanPage: async (sessionId, afterSeq, limit, throughSeq, newestFirst) => {
           const page = await sidecar.listPageScan(sessionId as never, afterSeq, limit, throughSeq, newestFirst)

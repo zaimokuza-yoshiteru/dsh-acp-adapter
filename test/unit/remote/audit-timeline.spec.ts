@@ -39,8 +39,6 @@ describe('ACP audit timeline Remote', () => {
       registry: { agents: () => new Map(), probeCacheFor: () => undefined },
       ownedSessionReadGate: () => true,
       auditTimeline: {
-        list: async (_id, after, limit) => rows.filter((row) => row.seq > after).slice(0, limit),
-        hasMore: async (_id, after) => rows.some((row) => row.seq > after),
         head: async () => rows.at(-1)?.seq ?? 0,
         scanPage: async (_id, after, limit, through) => {
           const entries = rows.filter((row) => row.seq > after && row.seq <= through).slice(0, limit)
@@ -161,12 +159,6 @@ describe('ACP audit timeline Remote', () => {
       status: 'error',
       detail: null,
     }))
-    const auditList = vi.fn(async (_id: string, after: number, limit: number, through?: number) =>
-      auditRows.filter((row) => row.seq > after && (through === undefined || row.seq <= through)).slice(0, limit),
-    )
-    const auditHasMore = vi.fn(async (_id: string, after: number, through?: number) =>
-      auditRows.some((row) => row.seq > after && (through === undefined || row.seq <= through)),
-    )
     const auditHead = vi.fn(async () => 3)
     const auditScanPage = vi.fn(async (_id: string, after: number, limit: number, through: number) => {
       const entries = auditRows.filter((row) => row.seq > after && row.seq <= through).slice(0, limit)
@@ -201,8 +193,6 @@ describe('ACP audit timeline Remote', () => {
       registry: { agents: () => new Map(), probeCacheFor: () => undefined },
       ownedSessionReadGate: () => true,
       auditTimeline: {
-        list: auditList,
-        hasMore: auditHasMore,
         head: auditHead,
         scanPage: auditScanPage,
       },
@@ -231,7 +221,6 @@ describe('ACP audit timeline Remote', () => {
     )
     expect(auditScanPage).toHaveBeenNthCalledWith(1, 'session-1', 0, 2, 3)
     expect(auditScanPage).toHaveBeenNthCalledWith(2, 'session-1', 2, 2, 3)
-    expect(auditList).not.toHaveBeenCalled()
     expect(auditHead).toHaveBeenCalledTimes(1)
 
     await expect(service.activityPage('session-1', { captureSnapshot: true, limit: 2 })).resolves.toMatchObject({
@@ -403,8 +392,6 @@ describe('ACP audit timeline Remote', () => {
         }),
       },
       auditTimeline: {
-        list: async (_sessionId, afterSeq, limit) => rows.filter((row) => row.seq > afterSeq).slice(0, limit),
-        hasMore: async (_sessionId, seq) => rows.some((row) => row.seq > seq),
         head: async () => rows.at(-1)?.seq ?? 0,
         scanPage: async (_id, after, limit, through) => {
           const entries = rows.filter((row) => row.seq > after && row.seq <= through).slice(0, limit)
@@ -450,8 +437,6 @@ describe('ACP audit timeline Remote', () => {
       },
       ownedSessionReadGate: () => true,
       auditTimeline: {
-        list: async () => [],
-        hasMore: async () => false,
         head: async () => 0,
         scanPage: async (_id, after) => ({
           entries: [],
@@ -474,21 +459,11 @@ describe('ACP audit timeline Remote', () => {
     })
   })
 
-  it('拒绝未拥有的 native/unknown/超长 session，且在 list/hasMore 前拒绝', async () => {
-    let lists = 0
-    let more = 0
+  it('在读取审计记录前拒绝无权访问的会话和无效 ID', async () => {
     const service = new AcpRemoteService(new Context(), {
       registry: { agents: () => new Map(), probeCacheFor: () => undefined },
       ownedSessionReadGate: () => false,
       auditTimeline: {
-        list: async () => {
-          lists += 1
-          return []
-        },
-        hasMore: async () => {
-          more += 1
-          return false
-        },
         head: async () => {
           throw new Error('must not read head without authorization')
         },
@@ -500,8 +475,6 @@ describe('ACP audit timeline Remote', () => {
     for (const id of ['native-session', 'unknown-session', 'x'.repeat(257)]) {
       await expect(service.auditTimeline(id)).rejects.toThrow(/not authorized|invalid/)
     }
-    expect(lists).toBe(0)
-    expect(more).toBe(0)
   })
 
   it('fails clearly when the sidecar audit seam is unavailable', async () => {

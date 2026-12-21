@@ -25,9 +25,6 @@ async function fixture(root: string) {
     registry: { agents: () => new Map(), probeCacheFor: () => undefined },
     ownedSessionReadGate: (session) => session === id,
     auditTimeline: {
-      list: async (_, after, limit, through) =>
-        (await store.listPage(id, after, limit, through)).map(auditTimelineRowOf),
-      hasMore: async (_, after, through) => (await store.listPage(id, after, 1, through)).length > 0,
       head: () => store.auditHead(id),
       recentStart: (_, head) => store.supportSnapshotStart(id, 'audit', head, ACP_SUPPORT_EXPORT_ROW_LIMIT),
       scanPage: async (_, after, limit, through, newest) => {
@@ -53,6 +50,27 @@ async function fixture(root: string) {
     },
   }
 }
+
+it('keeps the live audit cursor moving across an unreadable row without pinning a snapshot', async () => {
+  using dir = mkdtempDisposableSync(join(tmpdir(), 'dsh-acp-audit-live-'))
+  await using f = await fixture(dir.path)
+  f.db.exec(`INSERT INTO audit(record_id,dsh_session_id,seq,time,kind,payload)
+    VALUES ('bad','session',2,2,'permission','broken'),
+           ('good','session',3,3,'replay-assessment','{"status":"matched"}')`)
+  const first = await f.api.auditTimeline(id, { limit: 1 })
+  expect(first).toMatchObject({ entries: [{ seq: 1 }], nextCursor: 1, hasMore: true, snapshotHead: null })
+  const gap = await f.api.auditTimeline(id, { afterSeq: 1, limit: 1 })
+  expect(gap).toMatchObject({
+    entries: [],
+    scannedThrough: 2,
+    nextCursor: 2,
+    unreadableRecords: 1,
+    hasMore: true,
+    snapshotHead: null,
+  })
+  const last = await f.api.auditTimeline(id, { afterSeq: 2, limit: 1 })
+  expect(last).toMatchObject({ entries: [{ seq: 3 }], nextCursor: null, hasMore: false, snapshotHead: null })
+})
 
 it('loads the newest 50 matches from SQLite, continues below a stable cursor and refreshes without losing older matches', async () => {
   using dir = mkdtempDisposableSync(join(tmpdir(), 'dsh-acp-audit-recent-'))

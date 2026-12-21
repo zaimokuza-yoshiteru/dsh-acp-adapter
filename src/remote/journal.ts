@@ -114,45 +114,33 @@ export class SessionJournal {
         hasMore,
       }
     }
-    if (snapshotHead !== null) {
-      if (request?.recent) {
-        if (!source.recentStart) throw acpRemoteFailure('config', 'Recent audit export is unavailable')
-        afterSeq = source.recentStart(sessionId, snapshotHead)
-      }
-      const page = await source.scanPage(sessionId, afterSeq, limit, snapshotHead)
-      if (
-        page.scannedThrough < afterSeq ||
-        page.scannedThrough > snapshotHead ||
-        page.unreadableRecords > page.scannedRecords ||
-        page.entries.length + page.unreadableRecords !== page.scannedRecords ||
-        page.scannedRecords > limit ||
-        (page.hasMore && page.scannedRecords === 0)
-      )
-        throw badRequest('ACP audit snapshot page is invalid')
-      return {
-        sessionId,
-        entries: page.entries,
-        ...(request?.recent ? { omittedEarlier: afterSeq > 0 } : {}),
-        snapshotHead,
-        scannedThrough: page.scannedThrough,
-        scannedRecords: page.scannedRecords,
-        unreadableRecords: page.unreadableRecords,
-        nextCursor: page.hasMore ? page.scannedThrough : null,
-        hasMore: page.hasMore,
-      }
+    if (request?.recent && snapshotHead !== null) {
+      if (!source.recentStart) throw acpRemoteFailure('config', 'Recent audit export is unavailable')
+      afterSeq = source.recentStart(sessionId, snapshotHead)
     }
-    const entries = await source.list(sessionId, afterSeq, limit, snapshotHead ?? undefined)
-    const lastSeq = entries.at(-1)?.seq ?? afterSeq
-    const hasMore = entries.length === limit && (await source.hasMore(sessionId, lastSeq, snapshotHead ?? undefined))
+    // A malformed record is still a physical row, including when it is the lookahead.
+    // Live reads share the export scanner but do not pin the head across requests.
+    const upper = snapshotHead ?? Number.MAX_SAFE_INTEGER
+    const page = await source.scanPage(sessionId, afterSeq, limit, upper)
+    if (
+      page.scannedThrough < afterSeq ||
+      page.scannedThrough > upper ||
+      page.unreadableRecords > page.scannedRecords ||
+      page.entries.length + page.unreadableRecords !== page.scannedRecords ||
+      page.scannedRecords > limit ||
+      (page.hasMore && (page.scannedRecords === 0 || page.scannedThrough === afterSeq))
+    )
+      throw badRequest('ACP audit page is invalid')
     return {
       sessionId,
-      entries,
+      entries: page.entries,
+      ...(request?.recent ? { omittedEarlier: afterSeq > 0 } : {}),
       snapshotHead,
-      scannedThrough: lastSeq,
-      scannedRecords: null,
-      unreadableRecords: 0,
-      nextCursor: hasMore ? lastSeq : null,
-      hasMore,
+      scannedThrough: page.scannedThrough,
+      scannedRecords: snapshotHead === null ? null : page.scannedRecords,
+      unreadableRecords: page.unreadableRecords,
+      nextCursor: page.hasMore ? page.scannedThrough : null,
+      hasMore: page.hasMore,
     }
   }
 

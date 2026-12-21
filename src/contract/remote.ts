@@ -384,7 +384,7 @@ export interface AcpAuditTimelinePage {
   readonly scannedThrough: number
   /** Physical rows examined by a snapshot scan; unavailable on ordinary live pages. */
   readonly scannedRecords: number | null
-  /** Malformed stored rows skipped during this page; only known for snapshot scans. */
+  /** Malformed stored rows skipped while advancing this page. */
   readonly unreadableRecords: number
   readonly nextCursor: number | null
   readonly hasMore: boolean

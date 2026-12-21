@@ -494,7 +494,7 @@ describe('createAcpSidecar 基本读写（v2 envelope 契约）', () => {
       db.close()
     }
     store = createAcpSidecar({ root })
-    const entries = await store.listPage(id, 1, 10)
+    const { entries } = await store.listPageScan(id, 1, 10, Number.MAX_SAFE_INTEGER)
     expect(entries).toHaveLength(9)
     for (const [n, entry] of entries.entries()) {
       expect(entry.data).toMatchObject({
@@ -921,19 +921,21 @@ describe('createAcpSidecar 基本读写（v2 envelope 契约）', () => {
     expect(typeof entries[0]?.recordId).toBe('string')
   })
 
-  it('listPage 使用 session 内 seq 游标稳定分页且不串入其他会话', async () => {
+  it('按会话内序号稳定分页且不串入其他会话', async () => {
     await store.append(SessionId('sess-1'), { kind: 'binding', time: 1, data: BINDING_A })
     await store.append(SessionId('sess-2'), { kind: 'binding', time: 2, data: BINDING_A })
     await store.append(SessionId('sess-1'), { kind: 'permission', time: 3, data: permissionData('req-1') })
     await store.append(SessionId('sess-1'), { kind: 'binding', time: 4, data: BINDING_B })
 
-    const first = await store.listPage(SessionId('sess-1'), 0, 2)
-    const second = await store.listPage(SessionId('sess-1'), first.at(-1)?.seq ?? 0, 2)
-    expect(first.map((entry) => entry.seq)).toEqual([1, 2])
-    expect(second.map((entry) => entry.seq)).toEqual([3])
-    expect([...first, ...second].every((entry) => entry.dshSessionId === 'sess-1')).toBe(true)
-    expect(() => store.listPage(SessionId('sess-1'), -1, 2)).toThrow('cursor')
-    expect(() => store.listPage(SessionId('sess-1'), 0, 101)).toThrow('page size')
+    const id = SessionId('sess-1')
+    const head = await store.auditHead(id)
+    const first = await store.listPageScan(id, 0, 2, head)
+    const second = await store.listPageScan(id, first.scannedThrough, 2, head)
+    expect(first.entries.map((entry) => entry.seq)).toEqual([1, 2])
+    expect(second.entries.map((entry) => entry.seq)).toEqual([3])
+    expect([...first.entries, ...second.entries].every((entry) => entry.dshSessionId === id)).toBe(true)
+    await expect(store.listPageScan(id, -1, 2, head)).rejects.toThrow('cursor')
+    await expect(store.listPageScan(id, 0, 101, head)).rejects.toThrow('page size')
   })
 
   it('readLatestBinding 返回最新一条 binding（ok 臂：含落库 time）', async () => {
@@ -1310,7 +1312,9 @@ describe('permission decided 重连重放去重（/ dedupe_key）', () => {
       const response = await handle(request, stop.signal)
       expect(response).toEqual({ outcome: { outcome: 'cancelled' } })
       expect(warns).toContain('dsh-acp: failed to reconcile the permission withdrawal journal')
-      await expect(store.listPage(sid, 0, 10)).rejects.toThrow('ACP_PERMISSION_AUDIT_UNAVAILABLE')
+      await expect(store.listPageScan(sid, 0, 10, Number.MAX_SAFE_INTEGER)).rejects.toThrow(
+        'ACP_PERMISSION_AUDIT_UNAVAILABLE',
+      )
       expect(await store.list(SessionId('other-session'))).toEqual([])
       const pending = db.prepare('SELECT request_id, time FROM pending_permission_withdrawals').all()
       expect(pending).toHaveLength(1)
@@ -2530,11 +2534,11 @@ describe('hardening: seq reuse, batch drain fallback, activity_journal migration
     extraStores.push(second)
     const queuedAppend = store.append(sid, { kind: 'replay-assessment', data: { status: 'not-compared' } })
     const externalCommit = second.append(sid, { kind: 'binding', data: BINDING_A })
-    const headPage = second.listPage(sid, 0, 10, 1)
+    const headPage = second.listPageScan(sid, 0, 10, 1)
     const syncAppend = store.append(sid, { kind: 'permission', data: permissionData('queued-sync-order') })
     await Promise.all([queuedAppend, externalCommit, syncAppend])
-    expect((await headPage).map((entry) => [entry.seq, entry.kind])).toEqual([[1, 'binding']])
-    const continuation = await second.listPage(sid, 1, 10)
+    expect((await headPage).entries.map((entry) => [entry.seq, entry.kind])).toEqual([[1, 'binding']])
+    const { entries: continuation } = await second.listPageScan(sid, 1, 10, Number.MAX_SAFE_INTEGER)
     expect(continuation.map((entry) => [entry.seq, entry.kind])).toEqual([
       [2, 'replay-assessment'],
       [3, 'permission'],

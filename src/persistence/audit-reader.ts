@@ -37,7 +37,6 @@ export class AuditReader {
   private readonly openAudit: (sessionId: SessionId) => DatabaseSync | undefined
   private readonly warn: (message: string) => void
   private stmtList: StatementSync | undefined
-  private stmtListPage: StatementSync | undefined
 
   constructor(openAudit: (sessionId: SessionId) => DatabaseSync | undefined, warn: (message: string) => void) {
     this.openAudit = openAudit
@@ -46,7 +45,6 @@ export class AuditReader {
 
   prepare(db: DatabaseSync): void {
     this.stmtList = db.prepare('SELECT * FROM audit WHERE dsh_session_id = ? ORDER BY seq ASC')
-    this.stmtListPage = db.prepare('SELECT * FROM audit WHERE dsh_session_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?')
   }
 
   async readPermissionHistory<T>(
@@ -75,45 +73,6 @@ export class AuditReader {
       if (skipped > 0)
         this.warn(
           `dsh-acp sidecar: skipped ${String(skipped)} malformed audit row(s) for session ${JSON.stringify(sessionId as string)}`,
-        )
-      return Promise.resolve(entries)
-    } catch (error: unknown) {
-      return Promise.reject(error instanceof Error ? error : new Error(errorMessage(error)))
-    }
-  }
-
-  listPage(
-    sessionId: SessionId,
-    afterSeq: number,
-    limit: number,
-    throughSeq?: number,
-  ): Promise<readonly AcpSidecarEntry[]> {
-    assertSafeSessionId(sessionId)
-    if (!Number.isSafeInteger(afterSeq) || afterSeq < 0)
-      throw new TypeError('dsh-acp sidecar: audit cursor must be a non-negative integer')
-    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100)
-      throw new TypeError('dsh-acp sidecar: audit page size must be between 1 and 100')
-    if (throughSeq !== undefined && (!Number.isSafeInteger(throughSeq) || throughSeq < afterSeq))
-      throw new TypeError('dsh-acp sidecar: audit snapshot head is invalid')
-    try {
-      const db = this.openAudit(sessionId)
-      if (db === undefined) return Promise.resolve([])
-      const rows =
-        throughSeq === undefined
-          ? ((this.stmtListPage?.all(sessionId, afterSeq, limit) ?? []) as unknown as AuditRow[])
-          : (db
-              .prepare('SELECT * FROM audit WHERE dsh_session_id = ? AND seq > ? AND seq <= ? ORDER BY seq ASC LIMIT ?')
-              .all(sessionId, afterSeq, throughSeq, limit) as unknown as AuditRow[])
-      const entries: AcpSidecarEntry[] = []
-      let skipped = 0
-      for (const row of rows) {
-        const entry = rowToEntry(row)
-        if (entry === undefined) skipped += 1
-        else entries.push(entry)
-      }
-      if (skipped > 0)
-        this.warn(
-          `dsh-acp sidecar: skipped ${String(skipped)} malformed audit row(s) in page for session ${JSON.stringify(sessionId as string)}`,
         )
       return Promise.resolve(entries)
     } catch (error: unknown) {
@@ -161,7 +120,7 @@ export class AuditReader {
     }
     const scannedThrough = rows.at(-1)?.seq ?? afterSeq
     if (unreadableRecords > 0)
-      this.warn(`dsh-acp sidecar: skipped ${String(unreadableRecords)} malformed audit row(s) in support snapshot`)
+      this.warn(`dsh-acp sidecar: skipped ${String(unreadableRecords)} malformed audit row(s) in audit page`)
     return { entries, scannedThrough, scannedRecords: rows.length, unreadableRecords, hasMore }
   }
 }
