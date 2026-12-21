@@ -361,6 +361,22 @@ describe('AcpPanelController targeted health checks', () => {
     controller.dispose()
   })
 
+  it('edits and clears reasoning defaults without a new health check', async () => {
+    const health = vi.fn()
+    const { controller, mutate, publishAgent } = panel(health)
+    const base = { name: 'Existing', command: 'existing-acp', args: [], env: {} }
+    const saved = { ...base, defaultReasoningEffort: 'medium', modelDefaultReasoningEfforts: { 'org/model': 'low' } }
+    const draft = draftFromAgent('generic', saved)
+    expect(draft.reasoningOverrides).toEqual([{ model: 'org/model', effort: 'low' }])
+    expect(await controller.saveAgent('generic', draft)).toBeUndefined()
+    expect(mutate).toHaveBeenLastCalledWith([{ op: 'set', path: ['agents', 'generic'], value: saved }], 1)
+    publishAgent('generic', saved)
+    await controller.saveAgent('generic', { ...draft, defaultReasoningEffort: '', reasoningOverrides: [] })
+    expect(mutate).toHaveBeenLastCalledWith([{ op: 'set', path: ['agents', 'generic'], value: base }], 1)
+    expect(health).not.toHaveBeenCalled()
+    controller.dispose()
+  })
+
   it('does not start a check for a refused add or a display-name edit', async () => {
     const health = vi.fn()
     const { controller, mutate } = panel(health)

@@ -3,6 +3,19 @@ import type { AcpProviderHealth } from '../data/logic.ts'
 import type { AcpLocaleKey } from './locales.ts'
 import type { AcpTranslate } from './agent-settings-types.ts'
 
+const probeMessages = new Map<string, AcpLocaleKey>([
+  ['spawn-failure', 'probeNotInstalled'],
+  ['auth_required', 'probeAuthRequired'],
+  ['resource-exhausted', 'probeResourceExhausted'],
+  ['timeout', 'probeTimeout'],
+  ['crash', 'probeCrash'],
+  ['aborted', 'probeCancelled'],
+  ['ACP_RATE_LIMITED', 'probeRateLimited'],
+  ['ACP_CONTEXT_WINDOW_EXCEEDED', 'probeContextWindowExceeded'],
+  ['ACP_MODEL_UNAVAILABLE', 'probeModelUnavailable'],
+  ['ACP_UPSTREAM_ERROR', 'probeUpstreamError'],
+])
+
 /** Localize product-owned probe failures from stable facts; never render host prose verbatim. */
 export function healthDiagnostic(
   t: AcpTranslate,
@@ -18,20 +31,7 @@ export function healthDiagnostic(
   }
   if (health?.unavailableReason === 'agent-retired') return { message: t('agentRetired') }
   if (health?.probe.status !== 'error') return undefined
-  const key: AcpLocaleKey =
-    health.probe.failureKind === 'spawn-failure'
-      ? 'probeNotInstalled'
-      : health.probe.failureKind === 'auth_required'
-        ? 'probeAuthRequired'
-        : health.probe.failureKind === 'resource-exhausted'
-          ? 'probeResourceExhausted'
-          : health.probe.failureKind === 'timeout'
-            ? 'probeTimeout'
-            : health.probe.failureKind === 'crash'
-              ? 'probeCrash'
-              : health.probe.failureKind === 'aborted'
-                ? 'probeCancelled'
-                : 'probeProtocolError'
+  const key = probeMessages.get(health.probe.failureKind) ?? 'probeProtocolError'
   return { message: t(key, { command, reference: '' }), reference: diagnosticReference(health.probe.message) }
 }
 

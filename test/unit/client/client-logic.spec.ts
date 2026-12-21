@@ -224,6 +224,21 @@ describe('settings identifiers and catalog defaults', () => {
     })
   })
 
+  it('rejects incomplete or duplicate model defaults before saving', () => {
+    const first = { model: 'org/model-a', effort: 'medium' }
+    for (const [model, effort, key] of [
+      ['org/model-a ', 'low', 'errorDuplicateReasoningModel'],
+      ['__proto__', 'low', 'errorReasoningModel'],
+      ['', 'low', 'errorReasoningModel'],
+      ['org/model-b', ' ', 'errorReasoningEffort'],
+    ] as const) {
+      const draft = validDraft({ reasoningOverrides: [first, { model, effort }] })
+      const validation = validateAgentDraft(draft, {}, undefined)
+      expect(validation.reasoningOverrides).toEqual({ key, params: { row: 2 } })
+      expect(validation.config).toBeUndefined()
+    }
+  })
+
   it('round-trips a retired stored binding without silently turning it into generic ACP', () => {
     const stored: AcpAgentConfig = { name: 'Retired', command: 'old-cli', args: [], env: {}, runtime: 'kimi' }
     const draft = draftFromAgent('retired', stored)
@@ -232,6 +247,14 @@ describe('settings identifiers and catalog defaults', () => {
 
   it.each(['kimi', 'kimi-code', 'no-such-entry'])('does not create a draft for %s', (id) => {
     expect(draftFromCatalogEntry(id)).toBeUndefined()
+  })
+
+  it('keeps the withdrawn Agoragentic preset, launcher and install hint out of Add Agent', () => {
+    expect(draftFromCatalogEntry('agoragentic-acp')).toBeUndefined()
+    for (const { id, command, installHint } of catalogEntries()) {
+      expect(command, id).not.toBe('agoragentic-mcp')
+      expect(installHint, id).not.toContain('agoragentic-mcp@1.3.0')
+    }
   })
 
   it('uses bare catalog commands and keeps Anthropic credential names out of launch arguments', () => {

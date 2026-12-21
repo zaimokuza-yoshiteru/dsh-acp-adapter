@@ -124,8 +124,10 @@ async function decidePermission(
     inspected?.reason === 'approval-required' && targetSignal !== undefined ? inspected.verifiedToolName : undefined
   // A prior streaming snapshot or a normalized presentation can be incomplete.
   // Only the current permission request can establish a syntax failure.
-  const patchDenial =
-    verifiedToolName === 'apply_patch' && hasDirectInput ? lease?.invalidPatchFeedback?.(request.toolCall) : undefined
+  const patchKind = request.toolCall.kind
+  const patchInput = hasDirectInput && (patchKind == null || patchKind === 'edit' || patchKind === 'other')
+  const patch = verifiedToolName === 'apply_patch' && patchInput ? lease?.inspectPatch?.(request.toolCall) : undefined
+  const patchDenial = patch?.denial
   const worktreeDenial =
     verifiedToolName !== undefined && lease === scope.lease()
       ? scope.worktreeRefusal?.(verifiedToolName, request.toolCall)
@@ -144,7 +146,10 @@ async function decidePermission(
   }
   // A matching DSH title alone does not establish identity, but it
   // is ambiguous ownership and must retain the bridge's revocation fence.
-  const ownedByBridge = inspected?.reason !== 'identity-unmatched' || inspected.titleMatchesCurrentTool === true
+  const ownedByBridge =
+    targetSignal !== undefined ||
+    inspected?.reason !== 'identity-unmatched' ||
+    inspected.titleMatchesCurrentTool === true
   const decisionRevoked = () =>
     (targetSignal !== undefined || inspected?.reason === 'approval-required') &&
     lease?.validatePermissionDecision?.(request, currentPeerIdentity()) === false
@@ -165,8 +170,27 @@ async function decidePermission(
     worktreeDenial?.notify()
     return rejectPermissionOnce(request)
   }
-  // Resolve bridge decisions against the original wire identity first; normalize
-  // only the request shown by the native approval surface.
+  // A title can fence revocation, never establish permission identity. Keep
+  // ambiguous evidence intact for human inspection and policy denials.
+  const humanOnly =
+    (verifiedToolName === undefined &&
+      (targetSignal !== undefined ||
+        inspected?.titleMatchesCurrentTool === true ||
+        inspected?.reason === 'approval-required')) ||
+    (verifiedToolName === 'apply_patch' && (!patchInput || patch?.ambiguous === true))
+  // Audit, policy and human disclosure share the same complete input. The
+  // compact file list is a separate Host-only hint, never a tool argument.
+  const normalized = humanOnly
+    ? request.toolCall
+    : verifiedToolName === 'apply_patch'
+      ? {
+          ...request.toolCall,
+          name: 'apply_patch',
+          title: 'apply_patch',
+          kind: 'edit' as const,
+          rawInput: patch?.arguments ?? request.toolCall.rawInput,
+        }
+      : (lease?.presentTool?.(request.toolCall) ?? request.toolCall)
   // Native Agent permissions outlive an unrelated MCP bridge. A permission
   // for this bridge instead remains revocable while the user is answering;
   // a late answer cannot authorize a retired capability.
@@ -176,7 +200,7 @@ async function decidePermission(
   const intent = input?.capture?.()
   let denial: AcpPermissionFeedback | undefined
   const pending = handler(
-    { ...request, toolCall: lease?.presentTool?.(request.toolCall) ?? request.toolCall },
+    { ...request, toolCall: normalized },
     approvalSignal,
     (feedback) => {
       denial = feedback
@@ -195,6 +219,8 @@ async function decidePermission(
         return !approvalSignal.aborted
       },
       humanOnly:
+        humanOnly ||
+        inspected?.reason === 'bridge-unavailable' ||
         isOpenCodeChildPermission(
           scope.agent()?.name,
           params._meta,
@@ -202,11 +228,10 @@ async function decidePermission(
           request.toolCall._meta,
           snapshots?.get(request.toolCall.toolCallId)?._meta,
         ) ||
-        (verifiedToolName === undefined && isDevinMcpRequest(scope.agent(), request.toolCall)) ||
-        (inspected !== undefined &&
-          (inspected.reason === 'identity-unmatched' ? inspected.titleMatchesCurrentTool === true : !verifiedToolName)),
+        (verifiedToolName === undefined && isDevinMcpRequest(scope.agent(), request.toolCall)),
     },
-    verifiedToolName,
+    humanOnly ? undefined : verifiedToolName,
+    humanOnly ? { humanReviewOnly: true } : patch?.targets && { patchTargets: patch.targets },
   )
   // Recheck after the race, even when the answer resolved in the same microtask as cancellation.
   const response = await raceAbort(pending, approvalSignal, cancelled)

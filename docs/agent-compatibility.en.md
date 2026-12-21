@@ -32,6 +32,12 @@ WorkBuddy Code CLI shares the CodeBuddy CLI entry. Tencent provides separate int
 
 Other entries use standard protocol capabilities. The bundled catalog may show a different version from your installed CLI. Check the command, login and executable path on the machine running DSH.
 
+### How Antigravity discovers tools
+
+The adapter requests [eager loading](https://antigravity.google/docs/mcp/#tool-loading-lazy-vs-eager) only for Antigravity. When the enabled tool definitions exceed 32 KiB, it still sends the full catalog and lets the client decide when to load it. This adapter threshold limits how much schema text the adapter asks to include each turn. Client versions may handle the hint differently.
+
+Direct calls must match the current session's server and the full tool name. Without MCP metadata, the corresponding `Run` title must also match. A title alone cannot grant permission. Disabling the tool invalidates pending requests.
+
 ## Legacy profiles and migration
 
 <details>

@@ -218,6 +218,7 @@ export function AgentCard(props: {
         key: `edit-${id}-${props.editorKey}`,
         t,
         initial: draftFromAgent(id, config),
+        reasoningGroups: props.stale || props.readOnly || checkError ? undefined : healthRow?.reasoningGroups,
         editingId: id,
         showCommand: launchFailed,
         agents: props.agents,

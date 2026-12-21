@@ -99,8 +99,15 @@ export interface AcpPermissionFeedback {
   /** An AI refusal must survive all delivery guards before its explanation becomes prompt context. */
   readonly selectedOptionId?: string
 }
+/** Only the executing DSH suite's parser can supply a patch target. */
+export interface AcpPatchTarget {
+  readonly kind: 'add' | 'update' | 'delete'
+  readonly path: string
+  readonly moveTo?: string
+}
 export interface AcpNativePermissionBridgeDeps {
   readonly isUnattended?: () => boolean
+  readonly patchTargets?: readonly AcpPatchTarget[]
   readonly verifiedToolName?: string
   readonly onPolicyDenial?: (feedback: AcpPermissionFeedback) => void
   /** Local elicitation can also use the approval card, but its synthetic choices are not an ACP request. */
@@ -353,9 +360,33 @@ function filePermissionText(
   copy: PermissionCopy,
   realDevin: boolean,
   surface: 'approval' | 'question',
+  patchTargets?: readonly AcpPatchTarget[],
 ) {
   const input = recordValue(tool.rawInput)
   if (!input) return
+  if (surface === 'question' && patchTargets?.length && typeof input.input === 'string') {
+    const { input: body, ...other } = input
+    const paths = new Set<string>()
+    const summary = patchTargets.map(({ kind, path, moveTo }) => {
+      paths.add(path)
+      if (moveTo !== undefined) {
+        paths.add(moveTo)
+        return `${copy.moveFile}: ${visibleCommand(path)} → ${visibleCommand(moveTo)}`
+      }
+      const label = kind === 'delete' ? copy.deleteFile : kind === 'add' ? copy.createFile : copy.editFile
+      return `${label}: ${visibleCommand(path)}`
+    })
+    const details = [`${copy.patch}\n\n${markdownCodeBlock(visibleCommand(body))}`]
+    if (Object.keys(other).length || tool.locations?.length)
+      details.push(permissionRequestDetail({ ...tool, rawInput: other })!)
+    return {
+      title: paths.size === 1 ? copy.applyPatch : copy.patchFiles(paths.size),
+      shown: new Set(['input', 'toolSummary']),
+      paths: [],
+      summary,
+      detail: details.join('\n\n'),
+    }
+  }
   const operation = fileOperation(tool.name ?? tool.title, copy)
   const read = tool.kind === 'read'
   if (!read && tool.kind !== 'edit' && !((tool.kind == null || tool.kind === 'other') && operation !== undefined))
@@ -659,7 +690,7 @@ export function createAcpNativePermissionHandler(
       reviewable && !deps.humanReviewOnly && deps.riskReviewer?.actor === (realDevin ? 'devin' : 'opencode')
         ? deps.riskReviewer
         : undefined
-    let humanCard = reviewable && (reviewer !== undefined || deps.humanReviewOnly !== undefined)
+    let humanCard = reviewer !== undefined || deps.humanReviewOnly !== undefined
     let reviewCall = params.toolCall
     let agent: unknown
     try {
@@ -916,7 +947,19 @@ export function createAcpNativePermissionHandler(
       }
       return response
     }
-    if (!humanCard && !nativeInteractionQuestion && deps.approval !== undefined && binary !== undefined) {
+    // The native two-button approval renders only its reason. Route a verified
+    // patch to DSH's fixed-choice question with disclosure when available.
+    // Keep the complete reason on hosts without that surface.
+    const patchTargets =
+      deps.verifiedToolName === 'apply_patch' && !deps.syntheticApproval ? deps.patchTargets : undefined
+    const disclosePatch = patchTargets?.length && deps.permissionQuestions !== undefined
+    if (
+      !humanCard &&
+      !disclosePatch &&
+      !nativeInteractionQuestion &&
+      deps.approval !== undefined &&
+      binary !== undefined
+    ) {
       try {
         const commandLine = params.toolCall.kind === 'execute' ? commandOf(params.toolCall) : undefined
         const reason = (text: PermissionCopy) =>
@@ -978,7 +1021,7 @@ export function createAcpNativePermissionHandler(
       const render = (text: PermissionCopy): AcpQuestionText => {
         const file = nativeInteractionQuestion
           ? undefined
-          : filePermissionText(params.toolCall, text, realDevin, 'question')
+          : filePermissionText(params.toolCall, text, realDevin, 'question', patchTargets)
         const detail = nativeInteractionQuestion
           ? permissionQuestionDetail(params.toolCall, text)
           : (file?.detail ?? permissionRequestDetail(params.toolCall))

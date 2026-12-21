@@ -46,6 +46,36 @@ async function fixture() {
 }
 
 describe('ACP registry startup ownership', () => {
+  it('disposes even when JSONL startup directory enumeration ignores cancellation', async () => {
+    const { ctx, home, install, sidecar } = await fixture()
+    const storage = new JsonlSessionPersistence(ctx, { root: home, compression: 'none' })
+    ctx.provide('sessionProjectionCache', {} as never)
+    ctx.provide('sessionController', {} as never)
+    ctx.provide('workspaceRegistry', { archivedSessionIds: [] } as never)
+    ctx.provide('sessions', { get: () => undefined } as never)
+    const store = Sidecar.createAcpSidecar({ root: join(home, 'dsh-acp'), warn: vi.fn() })
+    sidecar.mockReturnValueOnce(store)
+    vi.spyOn(store, 'listBindings').mockResolvedValue([{ dshSessionId: 'older', binding: {} as never }])
+    const entered = Promise.withResolvers<AbortSignal>()
+    const release = Promise.withResolvers<void>()
+    vi.spyOn(storage, 'list').mockImplementationOnce(async (options) => {
+      entered.resolve(options!.signal!)
+      await release.promise
+      throw new Error('late failure')
+    })
+    const stat = vi.spyOn(storage, 'stat')
+    const mounted = await install()
+    const signal = await entered.promise
+    try {
+      await mounted.dispose()
+      expect(signal.aborted).toBe(true)
+    } finally {
+      release.resolve()
+    }
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(stat).not.toHaveBeenCalled()
+  })
+
   it('keeps startup nonblocking and finishes releasing the history repair writer before remount', async () => {
     const { ctx, home, install } = await fixture()
     const storage = new JsonlSessionPersistence(ctx, { root: home, compression: 'none' })

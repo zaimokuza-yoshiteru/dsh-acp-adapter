@@ -16,7 +16,11 @@ import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
 import { NativeToolRegistry, ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import { PtcToolRegistry } from '@deepseek-ai/dsh-tool-registry-ptc'
 import { AcpProfileAdapter } from '../../../src/host/composition/profile-adapter.ts'
-import { ACP_AGENT_MANAGED_MODEL_ID } from '../../../src/contract/model-selection.ts'
+import {
+  ACP_AGENT_MANAGED_MODEL_ID,
+  ACP_CURRENT_CONFIG_MODEL_ID,
+  acpDeclaredModelRoute,
+} from '../../../src/contract/model-selection.ts'
 import { acpProbeConfigKey } from '../../../src/domain/session/agent-config.ts'
 import { profileLaunchIdentityHash } from '../../../src/domain/session/launch-fingerprint.ts'
 import type { AcpAgentConfig } from '../../../src/domain/session/agent-config.ts'
@@ -915,6 +919,65 @@ describe('AcpProfileAdapter generation and dispatch boundaries', () => {
     } finally {
       await adapter.close()
     }
+  })
+
+  it('resolves supported effort defaults on model switches without invalidating a live probe or prepared call', async () => {
+    const provider = 'acp-test'
+    let current = profile()
+    const reserved = acpDeclaredModelRoute(ACP_CURRENT_CONFIG_MODEL_ID)
+    const probe = vi.fn(() => ({
+      listModels: async () =>
+        ['a', 'b', 'c', reserved, 'no-options', 'toString'].map((id) => ({ provider, id, name: id })),
+      configOptionsForModel: (_provider: string, model: string) =>
+        model === 'no-options'
+          ? undefined
+          : [
+              {
+                type: 'select' as const,
+                id: 'reasoning_effort',
+                name: 'Reasoning',
+                currentValue: 'high',
+                options: (model === 'c' ? ['high'] : ['low', 'medium', 'high']).map((value) => ({
+                  value,
+                  name: value,
+                })),
+              },
+            ],
+    }))
+    const adapter = new AcpProfileAdapter(
+      'test',
+      () => current,
+      seam(),
+      () => undefined,
+      new Ledger(),
+      probe,
+    )
+    onTestFinished(() => adapter.close())
+    const effort = async (model: string) => (await adapter.resolveModel(provider, model)).reasoning?.defaultEffort
+    expect(await effort('a')).toBe('high')
+    const original = adapter.prepareCall(provider, 'a')
+    current = {
+      ...current,
+      defaultReasoningEffort: 'medium',
+      modelDefaultReasoningEfforts: { a: 'low', b: 'unknown', c: 'low', [ACP_CURRENT_CONFIG_MODEL_ID]: 'low' },
+    }
+    expect(await effort('a')).toBe('low')
+    expect((await original).model.reasoning?.defaultEffort).toBe('high')
+    expect(await effort('b')).toBe('medium')
+    expect(await effort('c')).toBe('high')
+    expect(await effort('a')).toBe('low')
+    expect(await effort(reserved)).toBe('low')
+    expect(await effort('toString')).toBe('medium')
+    expect(await effort('unknown')).toBe('high')
+    expect(await effort('no-options')).toBeUndefined()
+    expect(await effort(ACP_AGENT_MANAGED_MODEL_ID)).toBeUndefined()
+    const pending = adapter.prepareCall(provider, 'a')
+    current.modelDefaultReasoningEfforts!.a = 'high'
+    expect(await effort('a')).toBe('high')
+    expect((await pending).model.reasoning?.defaultEffort).toBe('low')
+    current = profile()
+    expect(await effort('b')).toBe('high')
+    expect(probe).toHaveBeenCalledTimes(1)
   })
 
   it('prepareCall keeps metadata and dispatch on one immutable generation', async () => {

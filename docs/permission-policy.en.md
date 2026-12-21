@@ -6,6 +6,8 @@
 
 Check the scope beside blank or duplicate options. A standing grant can affect future calls. A pending request is cancelled if the operation changes or finishes. Verify any new request before answering.
 
+For a verified DSH `apply_patch` request, the card lists file operations and both paths of a move. Open **Request details** to read the full patch before deciding. If the file list cannot be verified, inspect the original request. Conflicting tool identities or an incomplete DSH patch require human review. An automatic allow cannot approve them.
+
 ## Agent modes and DSH tool permissions in a conversation
 
 After selecting an ACP model, you can preselect settings from the connection check. Some idle sessions let you choose the next mode while disconnected. Reconnect to change other settings. Controls are read-only during a turn or with view-only access.

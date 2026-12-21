@@ -1,14 +1,5 @@
 {
   "entries": {
-    "agoragentic-acp": {
-      "version": "1.3.0",
-      "kind": "npx",
-      "command": "agoragentic-mcp",
-      "args": [
-        "--acp"
-      ],
-      "env": {}
-    },
     "amp-acp": {
       "version": "0.13.0",
       "kind": "binary",

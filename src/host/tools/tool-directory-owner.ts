@@ -26,9 +26,8 @@ interface ToolDirectoryPrompt {
 interface PermissionFence {
   readonly prompt: ToolDirectoryPrompt
   readonly signal: AbortSignal
-  readonly definition: ToolDefinition
-  /** A matching display title can bind revocation without proving the tool identity. */
-  readonly revocationOnly: boolean
+  /** A set holds only ambiguous claims. All must remain live for a manual decision. */
+  readonly target: ToolDefinition | Set<ToolDefinition>
 }
 
 /** One MCP lease's advertised directory and approval validity, separate from accepted execution. */
@@ -124,13 +123,6 @@ export class ToolDirectoryOwner {
         this.toolLifetimes.get(name)!.abort(new Error('DSH tool withdrawn'))
   }
 
-  private toolPermissionSignal(definition: ToolDefinition): AbortSignal | undefined {
-    if (this.promptSignal === undefined) return undefined
-    const target = this.toolLifetimes.get(definition.name)!
-    if (!this.isDefinitionLive(definition)) target.abort(new Error('DSH tool withdrawn'))
-    return AbortSignal.any([this.options.lifetime, this.promptSignal, this.permissionGeneration.signal, target.signal])
-  }
-
   clearPermission(request: object): void {
     this.permissionFences.delete(request)
   }
@@ -138,11 +130,16 @@ export class ToolDirectoryOwner {
   capturePermission(
     request: object,
     prompt: ToolDirectoryPrompt,
-    definition: ToolDefinition,
-    revocationOnly = false,
+    target: ToolDefinition | Set<ToolDefinition>,
   ): AbortSignal {
-    const signal = this.toolPermissionSignal(definition)!
-    this.permissionFences.set(request, { prompt, signal, definition, revocationOnly })
+    const signals = [this.options.lifetime, prompt.signal ?? AbortSignal.abort(), this.permissionGeneration.signal]
+    for (const definition of target instanceof Set ? target : [target]) {
+      const lifetime = this.toolLifetimes.get(definition.name)!
+      if (!this.isDefinitionLive(definition)) lifetime.abort(new Error('DSH tool withdrawn'))
+      signals.push(lifetime.signal)
+    }
+    const signal = AbortSignal.any(signals)
+    this.permissionFences.set(request, { prompt, signal, target })
     return signal
   }
 
@@ -153,7 +150,9 @@ export class ToolDirectoryOwner {
   validatePermission(request: object, identify: () => ToolDefinition | undefined): boolean {
     const fence = this.permissionFences.get(request)
     if (fence === undefined || fence.signal.aborted || !this.isCurrent(fence.prompt)) return false
-    const { definition } = fence
-    return (fence.revocationOnly || identify() === definition) && this.isDefinitionLive(definition)
+    const { target } = fence
+    if (target instanceof Set)
+      return target.size > 0 && [...target].every((definition) => this.isDefinitionLive(definition))
+    return identify() === target && this.isDefinitionLive(target)
   }
 }

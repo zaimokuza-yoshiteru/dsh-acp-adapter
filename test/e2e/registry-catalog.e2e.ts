@@ -321,11 +321,33 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     await detail.getByRole('button', { name: /^Environment variables(?: \(\d+\))?$/ }).click()
     expect(await detail.getByLabel('Environment', { exact: true }).inputValue()).toBe('FAST_AGENT_MODEL=codexplan')
     await detail.getByLabel('ID', { exact: true }).fill('my-fast')
-    await detail.getByLabel('Executable', { exact: true }).fill(process.execPath)
-    await detail.getByLabel('Arguments', { exact: true }).fill(join(root, 'test/mock-agent/mock-agent.ts'))
     await detail
       .getByLabel('Environment', { exact: true })
-      .fill(`HOME=${host.workspaceCwd}\nFAST_AGENT_MODEL=my-choice\nMOCK_SCENARIO=regression`)
+      .fill(
+        `HOME=${host.workspaceCwd}\nFAST_AGENT_MODEL=my-choice\nMOCK_SCENARIO=regression\nMOCK_MODEL_THOUGHT_LEVELS={"mock-model-a":["high","medium","low"]}`,
+      )
+    await page.setViewportSize({ width: 390, height: 844 })
+    await detail.getByText('Default reasoning effort', { exact: true }).click()
+    await detail.getByLabel('Default effort ID for this Agent').fill('medium')
+    await detail.getByRole('button', { name: 'Set effort for a model' }).click()
+    const modelId = detail.getByLabel('Model ID (rule 1)', { exact: true })
+    const effortId = detail.getByLabel('Effort ID (rule 1)', { exact: true })
+    await modelId.fill('mock-model-b')
+    await detail.getByText('Default reasoning effort', { exact: true }).click()
+    await detail.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect.poll(() => effortId.evaluate((node) => node === node.ownerDocument.activeElement)).toBe(true)
+    await effortId.fill('low')
+    expect(await effortId.evaluate((node) => node.getBoundingClientRect().right)).toBeLessThanOrEqual(390)
+    if (process.env.DSH_E2E_EVIDENCE_DIR) {
+      mkdirSync(process.env.DSH_E2E_EVIDENCE_DIR, { recursive: true })
+      await page.screenshot({
+        path: join(process.env.DSH_E2E_EVIDENCE_DIR, 'reasoning-defaults-390.png'),
+        animations: 'disabled',
+      })
+    }
+    await page.setViewportSize({ width: 1680, height: 1000 })
+    await detail.getByLabel('Executable', { exact: true }).fill(process.execPath)
+    await detail.getByLabel('Arguments', { exact: true }).fill(join(root, 'test/mock-agent/mock-agent.ts'))
     await detail.getByRole('button', { name: 'Save', exact: true }).click()
     await page.getByRole('alert').filter({ hasText: 'Saved' }).waitFor()
     await detail
@@ -341,7 +363,57 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     expect(saved.runtime).toBeUndefined()
     expect(saved.catalogId).toBe('fast-agent')
     expect(saved.env.FAST_AGENT_MODEL).toBe('my-choice')
+    expect(saved.defaultReasoningEffort).toBe('medium')
+    expect(saved.modelDefaultReasoningEfforts).toEqual({ 'mock-model-b': 'low' })
     await manageAgent(detail, 'Edit')
+    await detail.getByText('Default reasoning effort', { exact: true }).click()
+    const model = detail.getByRole('combobox', { name: 'Model (rule 1)', exact: true })
+    const level = detail.getByRole('combobox', { name: 'Reasoning effort (rule 1)', exact: true })
+    await model.waitFor()
+    expect(await model.inputValue()).toBe('mock-model-b')
+    expect(await level.inputValue()).toBe('low')
+    expect(await level.getByRole('option').allTextContents()).toEqual(['Choose an effort', 'High', 'Medium', 'Low'])
+    await detail.getByRole('button', { name: 'Connection settings', exact: true }).click()
+    for (const [locale, theme, width] of [
+      ['en', 'light', 1440],
+      ['zh', 'dark', 390],
+    ] as const) {
+      await host.ctx.settings.replace('locale', { preference: locale })
+      await host.ctx.settings.replace('ui-theme', { preference: theme })
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 940 })
+      await expect.poll(() => page.evaluate(() => document.documentElement.style.colorScheme)).toBe(theme)
+      const select = detail.getByRole('combobox', {
+        name: locale === 'en' ? 'Default for this Agent' : '通用档位',
+        exact: true,
+      })
+      await select.waitFor()
+      await select.evaluate((el) => el.closest('details')!.scrollIntoView({ block: 'center' }))
+      expect(await select.inputValue()).toBe('medium')
+      expect(await select.evaluate((el) => el.getBoundingClientRect().right <= innerWidth)).toBe(true)
+      if (process.env.DSH_E2E_EVIDENCE_DIR)
+        await page.screenshot({
+          path: join(process.env.DSH_E2E_EVIDENCE_DIR, `efforts-${locale}-${theme}.png`),
+          animations: 'disabled',
+        })
+    }
+    await host.ctx.settings.replace('locale', { preference: 'en' })
+    await host.ctx.settings.replace('ui-theme', { preference: 'light' })
+    await page.setViewportSize({ width: 1680, height: 1000 })
+    await model.selectOption({ label: 'Mock Model A' })
+    await level.selectOption({ label: 'High' })
+    await detail.getByRole('button', { name: 'Set effort for a model' }).click()
+    const second = detail.getByRole('combobox', { name: 'Model (rule 2)', exact: true })
+    await expect.poll(() => second.evaluate((el) => el === document.activeElement)).toBe(true)
+    expect(await second.getByRole('option').allTextContents()).not.toContain('Mock Model A')
+    await detail.getByRole('button', { name: 'Remove effort rule 2' }).click()
+    await detail.getByRole('button', { name: 'Enter IDs manually' }).click()
+    expect(await modelId.inputValue()).toBe('mock-model-a')
+    expect(await effortId.inputValue()).toBe('high')
+    await detail.getByRole('button', { name: 'Choose from list' }).click()
+    await detail.getByRole('button', { name: 'Reset defaults' }).click()
+    expect(await model.count()).toBe(0)
+    expect(await detail.getByRole('combobox', { name: 'Default for this Agent' }).inputValue()).toBe('')
+    await detail.getByRole('button', { name: 'Connection settings', exact: true }).click()
     expect(await detail.getByLabel('Environment', { exact: true }).count()).toBe(0)
     await detail.getByRole('button', { name: /^Environment variables(?: \(\d+\))?$/ }).click()
     expect(await detail.getByLabel('Environment', { exact: true }).inputValue()).toContain('FAST_AGENT_MODEL=my-choice')

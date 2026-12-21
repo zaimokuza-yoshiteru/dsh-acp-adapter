@@ -54,7 +54,8 @@ export async function hostToolsTurn(
       kind: 'other',
       status: 'pending',
       rawInput: {},
-      ...(shell ? { name: null, title: `Calling ${tool.name} from ${server.name}`, rawInput: shellArgs } : {}),
+      ...(shell ? { title: `Calling ${tool.name} from ${server.name}`, rawInput: shellArgs } : {}),
+      ...(prompt.includes('E2E_HOST_BASH_TITLE_ONLY') ? { name: null } : {}),
       ...(codex
         ? { _meta: { is_mcp_tool_call: true }, rawInput: { server: server.name, tool: tool.name, arguments: {} } }
         : {}),

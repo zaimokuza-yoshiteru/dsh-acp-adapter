@@ -21,10 +21,12 @@ import type { AcpStubAgentConfig } from '../../domain/session/agent-config.ts'
 import { effectiveRuntimeOf, retiredAgentReason } from '../../contract/agent-config.ts'
 import { matchesAgentPeer, type ReviewAgent } from '../../contract/agent-peer.ts'
 import { modelProbeOptions, supportsAgentManagedModels } from '../../agents/compatibility.ts'
-import { acpConfigOptionsSnapshot } from '../../domain/session/acp-config-options.ts'
+import { acpConfigOptionsSnapshot } from '../../protocol/v1/config-options.ts'
+import { optionsForModel, reasoningChoices } from '../../domain/session/acp-config-options.ts'
 import { acpCanonicalHash16 } from '../../persistence/sidecar.ts'
 import { AcpClientConnection } from '../../protocol/v1/connection.ts'
 import { AcpClientError } from '../../protocol/v1/errors.ts'
+import { providerFailureHint, type ProviderErrorCode } from '../../protocol/v1/request-error.ts'
 import type {
   AcpErrorKind,
   AcpProbeCleanup,
@@ -34,13 +36,10 @@ import type {
 } from '../../protocol/v1/types.ts'
 import type { AcpSpawnPlanView } from '../../runtime/process/types.ts'
 import type { SubprocessSeamResolution } from '../../runtime/process/subprocess.ts'
-import { acpSelectOption } from '../../contract/config-options.ts'
 import {
   ACP_CURRENT_CONFIG_MODEL_ID,
   acpDeclaredModelRoute,
   acpModelConfigOption,
-  acpModelSelection,
-  isAcpAgentManagedModel,
 } from '../../contract/model-selection.ts'
 import { redactSecretText } from '../../domain/observability/redaction.ts'
 
@@ -81,6 +80,8 @@ export interface AcpStubAdapterOptions {
   onProcessWarn?: (provider: string, message: string) => void
 }
 
+type ProbeFailureKind = AcpErrorKind | ProviderErrorCode
+
 /** One cached probe outcome; failures are cached too (see {@link AcpStubAdapter.listModels}). */
 export interface AcpProbeCacheEntry {
   /** Config hash the entry was produced from. */
@@ -107,7 +108,7 @@ export interface AcpProbeCacheEntry {
       }
     | {
         readonly kind: 'error'
-        readonly failureKind: AcpErrorKind
+        readonly failureKind: ProbeFailureKind
         readonly error: LlmError
         readonly probePhase: AcpProbePhase | undefined
       }
@@ -123,23 +124,14 @@ type AcpVerifiedModelCatalog = Pick<
 export function reasoningInfoFromConfigOptions(
   configOptions: readonly acp.SessionConfigOption[] | undefined,
 ): LlmModelReasoningInfo | undefined {
-  const option = acpSelectOption(configOptions, 'reasoning')
-  if (!option) return undefined
-  const seen = new Set<string>()
-  const efforts = option.options
-    .flatMap((entry) => ('options' in entry ? entry.options : [entry]))
-    .filter((entry) => {
-      if (seen.has(entry.value)) return false
-      seen.add(entry.value)
-      return entry.value.length > 0 && entry.name.length > 0
-    })
-    .map((entry) => ({
-      id: ReasoningEffortId(entry.value),
-      name: entry.name,
-      ...(entry.description === undefined || entry.description === null ? {} : { description: entry.description }),
-    }))
-  if (efforts.length === 0) return undefined
-  const current = String(option.currentValue)
+  const choices = reasoningChoices(configOptions)
+  if (!choices) return undefined
+  const efforts = choices.entries.map((entry) => ({
+    id: ReasoningEffortId(entry.value),
+    name: entry.name,
+    ...(entry.description === undefined || entry.description === null ? {} : { description: entry.description }),
+  }))
+  const current = choices.current
   return {
     efforts,
     ...(efforts.some((effort) => effort.id === current) ? { defaultEffort: ReasoningEffortId(current) } : {}),
@@ -217,18 +209,19 @@ export function boundedProbeDiagnostic(value: string): string {
 function acpProbeFailure(
   error: unknown,
   config: AcpStubAgentConfig,
-): { kind: AcpErrorKind; error: LlmError; phase: AcpProbePhase | undefined } {
+): { kind: ProbeFailureKind; error: LlmError; phase: AcpProbePhase | undefined } {
   const phase = error instanceof AcpClientError ? error.probePhase : undefined
   const wrap = (
-    kind: AcpErrorKind,
+    kind: ProbeFailureKind,
     message: string,
-  ): { kind: AcpErrorKind; error: LlmError; phase: AcpProbePhase | undefined } => ({
+  ): { kind: ProbeFailureKind; error: LlmError; phase: AcpProbePhase | undefined } => ({
     kind,
     error: LlmError.fromFailure({ message, code: 'ACP_PROBE_FAILED' }, { cause: error }),
     phase,
   })
   if (error instanceof AcpClientError) {
     const ref = ` [${error.correlationId}]`
+    if (error.providerCode) return wrap(error.providerCode, providerFailureHint(error.providerCode, false) + ref)
     switch (error.kind) {
       case 'spawn-failure':
         return wrap(
@@ -379,15 +372,8 @@ export class AcpStubAdapter extends LlmAdapter {
    * model's reasoning choices. Agents without model-specific discovery keep
    * their original session-scoped snapshot. */
   configOptionsForModel(provider: string, model: string): readonly acp.SessionConfigOption[] | undefined {
-    if (isAcpAgentManagedModel(model)) return undefined
     const catalog = this.currentCatalog(provider)
-    if (catalog === undefined) return undefined
-    const selection = acpModelSelection(model)
-    return catalog.modelConfigOptions === undefined || selection.kind === 'current-config'
-      ? catalog.configOptions
-      : Object.hasOwn(catalog.modelConfigOptions, selection.value)
-        ? catalog.modelConfigOptions[selection.value]
-        : undefined
+    return catalog && optionsForModel(catalog, model)
   }
 
   private currentCatalog(provider: string): AcpVerifiedModelCatalog | undefined {

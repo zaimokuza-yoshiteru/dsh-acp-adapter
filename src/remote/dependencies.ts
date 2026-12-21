@@ -188,13 +188,6 @@ export interface AcpRemoteServiceDeps {
   /** Host-projected, bounded sidecar rows. Raw persistence payloads stay host-side. */
   auditTimeline?: {
     readonly recentStart?: (sessionId: string, head: number) => number
-    readonly list: (
-      sessionId: string,
-      afterSeq: number,
-      limit: number,
-      throughSeq?: number,
-    ) => Promise<readonly AcpAuditTimelineEntry[]>
-    readonly hasMore: (sessionId: string, seq: number, throughSeq?: number) => Promise<boolean>
     readonly head: (sessionId: string) => Promise<number>
     readonly scanPage: (
       sessionId: string,

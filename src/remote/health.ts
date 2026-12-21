@@ -2,7 +2,7 @@
 import type { ResolvedDeps } from './dependencies.ts'
 import type { RemoteAccess } from './access.ts'
 import { acpRemoteFailure, badRequest } from './errors.ts'
-import { probeRow, sharedProviderStatus } from './provider-health.ts'
+import { probeRow, reasoningGroups, sharedProviderStatus } from './provider-health.ts'
 import type { Principal } from '@deepseek-ai/dsh-typert-protocol'
 import { acpRouteId, ACP_AGENT_ID_PATTERN, retiredAgentReason } from '../domain/session/agent-config.ts'
 import { isDevinReviewModel } from '../contract/devin-review.ts'
@@ -188,6 +188,8 @@ export class AgentHealth {
           version,
           ...(checking && { checking: true as const }),
           probe: probeRow(matchingSnapshot, referenceVersion, this.resolved.imageInputAvailable),
+          ...(result?.kind === 'ok' &&
+            access.canManageSettings(principal) && { reasoningGroups: reasoningGroups(result) }),
           ...(reviewModels?.length ? { reviewIdentity: profileLaunchIdentityHash(id, config) } : {}),
           ...(reviewModels && candidate === 'devin' ? { devinReviewModels: reviewModels } : {}),
           ...(reviewModels && candidate === 'opencode' ? { openCodeReviewModels: reviewModels } : {}),

@@ -197,6 +197,7 @@ import { hostLocale } from './host-locale.ts'
 import { acpDirectoryForkMessage } from '../../contract/fork-messages.ts'
 import { forkReplayMatchesBinding, forkSourceHint, inheritedForkMessage } from './native-fork.ts'
 import { AcpClientError, AcpDisconnectedError } from '../../protocol/v1/errors.ts'
+import { requestFailureMessage } from '../../protocol/v1/request-error.ts'
 import { AcpHostContinuity, ensureHostContinuity } from './host-continuity.ts'
 import { AcpHostSettlementError } from '../../runtime/session/mcp-lease.ts'
 import { AcpSteeringRequestError, supportsFork } from '../../protocol/v1/connection.ts'
@@ -4102,17 +4103,8 @@ export class AcpProfileAdapter extends LlmAdapter {
                 }
               }
               retainHealthyRuntimeAfterNotDispatched = true
-              // DSH shows the message verbatim. The typed cause and the ACP trace retain the RPC details.
-              let message = redactSecretText(error.cause.message.trim())
-              if (!message || error.kind === 'resource-exhausted') {
-                const zh = hostLocale(self.hostRoot)?.toLowerCase().startsWith('zh')
-                if (error.kind === 'resource-exhausted') {
-                  const limit = zh ? 'Agent 的资源或配额已耗尽。' : 'The Agent reached a resource or usage limit.'
-                  message = message ? `${limit} ${message}` : limit
-                } else {
-                  message = zh ? 'Agent 无法完成本次请求。' : 'The Agent could not complete this request.'
-                }
-              }
+              const zh = hostLocale(self.hostRoot)?.toLowerCase().startsWith('zh') ?? false
+              const message = requestFailureMessage(error.cause, error.code, zh)
               failure = LlmError.fromFailure({ message, code: error.code }, { cause: error })
             } catch (settlementError) {
               retainHealthyRuntimeAfterNotDispatched = true

@@ -29,9 +29,10 @@ import { installExternalAgentContext } from './external-agent-context.ts'
 import { externalAgentApproval } from './external-agent-approval.ts'
 import { externalAgentPermissionQuestions } from './external-agent-questions.ts'
 import { AcpProfileAdapter } from './profile-adapter.ts'
+import { sameReasoningDefaults } from './profile-models.ts'
 import { installWorkingDirectoryGuard } from './working-directory-guard.ts'
 import { installAcpForkTools } from './fork-tools.ts'
-import { repairHiddenAcpSessions } from './repair-hidden-sessions.ts'
+import { historyRepairError, repairHiddenAcpSessions } from './repair-hidden-sessions.ts'
 import { ACP_PROFILE_INSTANCE, profileLaunchIdentityHash } from '../../domain/session/launch-fingerprint.ts'
 import type { SubprocessSeamResolution } from '../../runtime/process/subprocess.ts'
 import { installAcpSidecar } from '../../persistence/sidecar.ts'
@@ -300,8 +301,9 @@ export async function installInstalledProfileRegistry(
     sidecar &&
     ctx.inject(['sessionPersistence', 'sessionProjectionCache', 'sessionData', 'sessionController'], (scope) => {
       const lifetime = new AbortController()
-      const repair = repairHiddenAcpSessions(scope, sidecar, lifetime.signal).catch(() => {
-        if (!lifetime.signal.aborted) scope.logger.warn('Could not check historical ACP sessions for the session list.')
+      const repair = repairHiddenAcpSessions(scope, sidecar, lifetime.signal).catch((error: unknown) => {
+        if (!lifetime.signal.aborted)
+          scope.logger.warn(`Could not check historical ACP sessions [error=${historyRepairError(error)}].`)
       })
       scope.effect(() => () => {
         lifetime.abort()
@@ -718,12 +720,6 @@ export async function installInstalledProfileRegistry(
       auditTimeline: {
         recentStart: (sessionId, head) =>
           sidecar.supportSnapshotStart(sessionId as never, 'audit', head, ACP_SUPPORT_EXPORT_ROW_LIMIT),
-        list: async (sessionId, afterSeq, limit, throughSeq) => {
-          const rows = await sidecar.listPage(sessionId as never, afterSeq, limit, throughSeq)
-          return rows.map(auditTimelineRowOf)
-        },
-        hasMore: async (sessionId, seq, throughSeq) =>
-          (await sidecar.listPage(sessionId as never, seq, 1, throughSeq)).length > 0,
         head: async (sessionId) => sidecar.auditHead(sessionId as never),
         scanPage: async (sessionId, afterSeq, limit, throughSeq, newestFirst) => {
           const page = await sidecar.listPageScan(sessionId as never, afterSeq, limit, throughSeq, newestFirst)
@@ -858,7 +854,12 @@ export async function installInstalledProfileRegistry(
       .sort(([left], [right]) => left.localeCompare(right))
       .map(([id, config]) => [id, profileLaunchIdentityHash(id, config, process.env, localExecution)] as const)
     const key = JSON.stringify({ facts, identities })
-    if (key === registeredKey) {
+    // DSH caches the resolved defaults in its model picker. Notify just the affected
+    // routes for preference edits, keeping both launch and session identities stable.
+    const refresh = Object.keys(availableAgents).filter(
+      (id) => key !== registeredKey || !sameReasoningDefaults(activeAgents[id]!, availableAgents[id]!),
+    )
+    if (key === registeredKey && !refresh.length) {
       activeAgents = { ...availableAgents }
       return
     }
@@ -869,7 +870,7 @@ export async function installInstalledProfileRegistry(
     // during replace/register; restore it if any registration fails.
     activeAgents = { ...availableAgents }
     try {
-      for (const id of Object.keys(availableAgents)) {
+      for (const id of refresh) {
         const config = availableAgents[id]
         if (config === undefined) continue
         let routeAdapter = profileAdapters.get(id)

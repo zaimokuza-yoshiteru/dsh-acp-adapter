@@ -12,6 +12,7 @@ vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
   IconRefreshOutlineMedium: 'Refresh',
 }))
 import { AcpSection, type AcpSectionWire } from '../../../src/client/ui/AcpSection.ts'
+import { healthDiagnostic } from '../../../src/client/ui/agent-health-diagnostics.ts'
 import { zh, en } from '../../../src/client/ui/locales.ts'
 import type { AcpPanelSnapshot } from '../../../src/client/data/stores/panel-store.ts'
 
@@ -205,6 +206,33 @@ it.each([zh, en])(
     ).toContain(locale.aiApprovalUnavailable)
   },
 )
+
+it.each([zh, en])('localizes provider probe failures without displaying Host diagnostics', (locale) => {
+  for (const [failureKind, key] of [
+    ['ACP_RATE_LIMITED', 'probeRateLimited'],
+    ['ACP_UPSTREAM_ERROR', 'probeUpstreamError'],
+    ['ACP_CONTEXT_WINDOW_EXCEEDED', 'probeContextWindowExceeded'],
+    ['ACP_MODEL_UNAVAILABLE', 'probeModelUnavailable'],
+    ['unknown', 'probeProtocolError'],
+  ] as const) {
+    const message = 'private detail [acperr-20300101T010203Z-1-abcdef]'
+    const result = healthDiagnostic((k) => locale[k].replace('{reference}', ''), 'test', {
+      id: 'test',
+      name: 'Test',
+      command: 'test',
+      args: [],
+      loginHint: null,
+      executable: true,
+      version: null,
+      state: 'unavailable',
+      probe: { status: 'error', at: 1, phase: 'session', failureKind, message },
+    })
+    expect(result).toEqual({
+      message: locale[key].replace('{reference}', ''),
+      reference: 'acperr-20300101T010203Z-1-abcdef',
+    })
+  }
+})
 
 it.each([zh, en])('shows a localized retired configuration and keeps explicit deletion available', (locale) => {
   const config = { name: 'Old saved profile', command: 'old-cli', args: [], env: {}, runtime: 'kimi' as const }

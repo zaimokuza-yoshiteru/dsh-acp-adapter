@@ -368,14 +368,7 @@ export interface AcpSidecar {
     project: (rows: Iterable<PermissionReviewFact>) => T,
     beforeSeq?: number,
   ): Promise<T>
-  /** Cursor-paged audit read. Only the requested bounded window is decoded. */
-  listPage(
-    sessionId: SessionId,
-    afterSeq: number,
-    limit: number,
-    throughSeq?: number,
-  ): Promise<readonly AcpSidecarEntry[]>
-  /** Snapshot-only physical page; advances across malformed stored rows. */
+  /** Bounded physical page for live reads and snapshots. Advances across malformed records. */
   listPageScan(
     sessionId: SessionId,
     afterSeq: number,
@@ -2091,15 +2084,6 @@ class SidecarStore implements AcpSidecar {
 
   list(sessionId: SessionId): Promise<readonly AcpSidecarEntry[]> {
     return this.audit.list(sessionId)
-  }
-
-  listPage(
-    sessionId: SessionId,
-    afterSeq: number,
-    limit: number,
-    throughSeq?: number,
-  ): Promise<readonly AcpSidecarEntry[]> {
-    return this.audit.listPage(sessionId, afterSeq, limit, throughSeq)
   }
 
   listPageScan(

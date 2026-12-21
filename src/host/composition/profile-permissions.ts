@@ -68,7 +68,10 @@ export function profilePermissionHandlers(
   const handlePermission = async (
     params: acp.RequestPermissionRequest,
     signal?: AbortSignal,
-    policy?: Pick<AcpNativePermissionBridgeDeps, 'onPolicyDenial' | 'syntheticApproval' | 'verifiedToolName'>,
+    policy?: Pick<
+      AcpNativePermissionBridgeDeps,
+      'onPolicyDenial' | 'syntheticApproval' | 'verifiedToolName' | 'humanReviewOnly' | 'patchTargets'
+    >,
     context?: AcpPermissionReviewContext,
   ): Promise<acp.RequestPermissionResponse> => {
     const binding = host.questions()
@@ -108,6 +111,7 @@ export function profilePermissionHandlers(
         log: (message) => host.log?.(message, { operation: 'permission' }),
         ...(binding.onUnavailable === undefined ? {} : { onUnavailable: binding.onUnavailable }),
       })(params, lifetime)
+    if (policy?.humanReviewOnly) return handle({ humanReviewOnly: true }, signal)
     const review = host.reviewScope()
     if (context && signal && review?.enabled) {
       const models = runtime === 'devin' ? host.reviewModels() : undefined
@@ -130,11 +134,12 @@ export function profilePermissionHandlers(
     return handle({}, signal)
   }
   return {
-    onPermissionRequest: (params, signal, onPolicyDenial, context, verifiedToolName) =>
+    onPermissionRequest: (params, signal, onPolicyDenial, context, verifiedToolName, hints) =>
       handlePermission(
         params,
         signal,
         {
+          ...hints,
           ...(onPolicyDenial && { onPolicyDenial }),
           ...(verifiedToolName !== undefined && { verifiedToolName }),
         },
