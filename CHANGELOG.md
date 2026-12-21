@@ -4,6 +4,24 @@
 
 This log also covers release candidates. Check [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) for published installation commands, dates and package checksums.
 
+## 0.3.0-rc.4.5
+
+### 中文
+
+- 适用于 DSH `0.3.0-rc.4`。改名的 Codex 启动器也能手动查询套餐与额度。请显式选择 Codex 运行时，留空参数，并确认启动器支持 `cli app-server`。感谢 ligengxs 贡献 [#162](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/pull/162)。
+- 切回窗口或其他会话自动刷新时，当前面板中的手动查询结果不再意外消失。仅支持手动查询的配置会显示刷新入口和查询时间。关闭面板后不复用这些结果。
+- 显式选择 CodeBuddy 运行时并使用 `cbc --acp` 时，可查看适用地区的套餐链接。
+- 如果 Codex Guardian 在同一轮多次拒绝操作，随后本轮结束且没有正文或具体错误，界面会说明拒绝情况。[#165](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues/165)
+- Antigravity 的工具列表诊断新增预加载前的字节数和已发送的提示数量，便于排查按需加载。预加载上限仍为 32 KiB。[#166](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues/166)
+
+### English
+
+- For DSH `0.3.0-rc.4`. Check plan and quota manually with a renamed Codex launcher. Select the Codex runtime explicitly, leave the argument list empty and use a launcher that forwards `cli app-server`. Thanks to ligengxs for [#162](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/pull/162).
+- Manual results stay visible in the open panel when you return to the window or another session refreshes. Profiles that require a manual check show a refresh button and a timestamp. Closing the panel clears those results.
+- Open the regional plan page when using `cbc --acp` with the CodeBuddy runtime selected explicitly.
+- If Codex Guardian denies multiple actions in the same turn and the turn ends without a reply or a specific error, the message now explains the denials. [#165](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues/165)
+- Antigravity tool diagnostics now report the catalog size before preload hints and the number of hints sent. The 32 KiB threshold stays in place. [#166](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues/166)
+
 ## 0.3.0-rc.4.4
 
 ### 中文
