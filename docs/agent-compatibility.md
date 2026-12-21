@@ -32,6 +32,12 @@ WorkBuddy Code CLI 与 CodeBuddy 共用入口。WorkBuddy 桌面内嵌程序和�
 
 其他条目使用通用协议能力。插件随包提供目录快照，目录版本与已安装的 CLI 可能不同。请在运行 DSH 的主机上核对命令、登录和可执行文件路径。
 
+### Antigravity 如何发现工具
+
+适配器仅向 Antigravity 提示[预加载工具](https://antigravity.google/docs/mcp/#tool-loading-lazy-vs-eager)。当前会话可用的工具定义合计超过 32 KiB 时，适配器仍提供完整目录，交由客户端决定加载时机，避免每轮都请求加载大量参数说明。这个阈值由插件设定。客户端是否采纳提示取决于版本。
+
+直连请求需要匹配当前会话的服务名和完整工具名。缺少 MCP 元数据时，还要核对对应的 `Run` 标题。标题本身不能授权，已停用的工具也不能通过旧请求执行。
+
 ## 旧配置与迁移
 
 <details>

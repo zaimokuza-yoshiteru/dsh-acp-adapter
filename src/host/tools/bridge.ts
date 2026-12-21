@@ -34,6 +34,7 @@ import { bridgeToolIdentity } from './bridge-tool-identity.ts'
 import { withDshTeamPermissionPresentation } from '../../domain/policy/permissions.ts'
 import {
   isAntigravityInteractionCall,
+  antigravityCompatibility,
   antigravityPresentationTool,
   antigravityToolIdentity,
 } from '../../agents/antigravity.ts'
@@ -728,7 +729,7 @@ export async function createDshToolBridge(
       if (requestId !== undefined) activeCalls.get(requestId)?.abort()
     })
     server.setRequestHandler('tools/list', async () => {
-      const tools = [...definitions]
+      const available = [...definitions]
         .filter(([, definition]) => directory.isDefinitionLive(definition, false))
         .map(([name]) => ({
           name,
@@ -738,6 +739,13 @@ export async function createDshToolBridge(
             type: 'object' as const,
           },
         }))
+      // Request direct discovery only after visibility filtering. Large catalogs
+      // remain available in full via the Agent's on-demand discovery.
+      const tools =
+        wireProfile === 'antigravity' &&
+        Buffer.byteLength(JSON.stringify(available)) <= antigravityCompatibility.eagerCatalogBytes
+          ? available.map((tool) => ({ ...tool, _meta: { 'antigravity/alwaysLoad': true } }))
+          : available
       if (liveDiagnosticTraceEnabled()) {
         collectLiveDiagnostic(() =>
           emitLiveDiagnostic({

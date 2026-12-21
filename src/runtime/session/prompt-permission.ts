@@ -144,7 +144,10 @@ async function decidePermission(
   }
   // A matching DSH title alone does not establish identity, but it
   // is ambiguous ownership and must retain the bridge's revocation fence.
-  const ownedByBridge = inspected?.reason !== 'identity-unmatched' || inspected.titleMatchesCurrentTool === true
+  const ownedByBridge =
+    targetSignal !== undefined ||
+    inspected?.reason !== 'identity-unmatched' ||
+    inspected.titleMatchesCurrentTool === true
   const decisionRevoked = () =>
     (targetSignal !== undefined || inspected?.reason === 'approval-required') &&
     lease?.validatePermissionDecision?.(request, currentPeerIdentity()) === false
@@ -176,7 +179,9 @@ async function decidePermission(
   const intent = input?.capture?.()
   let denial: AcpPermissionFeedback | undefined
   const pending = handler(
-    { ...request, toolCall: lease?.presentTool?.(request.toolCall) ?? request.toolCall },
+    targetSignal !== undefined && !verifiedToolName
+      ? request
+      : { ...request, toolCall: lease?.presentTool?.(request.toolCall) ?? request.toolCall },
     approvalSignal,
     (feedback) => {
       denial = feedback
@@ -195,6 +200,7 @@ async function decidePermission(
         return !approvalSignal.aborted
       },
       humanOnly:
+        (targetSignal !== undefined && !verifiedToolName) ||
         isOpenCodeChildPermission(
           scope.agent()?.name,
           params._meta,
