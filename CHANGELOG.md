@@ -4,6 +4,26 @@
 
 This log also covers release candidates. Check [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) for published installation commands, dates and package checksums.
 
+## 0.3.0-rc.4.4
+
+### 中文
+
+- 适用于 DSH `0.3.0-rc.4`。检查连接后，可以在 **管理 → 编辑 → 默认思考档位** 选择通用档位，或为模型单独设置。会话中的手动选择优先，保存偏好无需重新连接。[#164](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues/164)
+- 审批 DSH 补丁时可先看文件操作和移动路径，再展开核对原文。身份冲突或补丁信息不完整时保留人工确认，外部策略仍可检查完整参数。[#167](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues/167)
+- 识别 Antigravity 直连工具并提示预加载小型工具目录。授权撤销后，等待中的确认不能继续生效。[#166](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues/166)
+- 区分额度用尽、限流、模型不可用和服务故障，保留可用的重试时间并过滤敏感信息。连接检查也会提示具体原因。[#165](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues/165)
+- 减少启动时对已删除会话的重复查询，关闭插件时可中断历史读取。审计记录损坏时，后续可读记录仍可分页查看。[#163](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues/163)
+- 从内置备用目录移除已撤回的 Agoragentic 安装与启动项。[#161](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues/161)
+
+### English
+
+- Requires DSH `0.3.0-rc.4`. After a connection check, choose a default for an Agent or individual models under **Manage → Edit → Default reasoning effort**. Explicit choices in a conversation take priority. Saving preferences preserves the connection. [#164](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues/164)
+- Review files and move destinations before expanding the full DSH patch. Conflicting tool identities or incomplete patches require human review. External policies can still inspect the complete arguments. [#167](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues/167)
+- Recognize Antigravity direct calls and request eager loading for small tool catalogs. Withdrawing access invalidates pending approvals. [#166](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues/166)
+- Distinguish quota, rate limit, model availability and service errors. Preserve retry times when provided, filter sensitive details and show specific connection check failures. [#165](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues/165)
+- Avoid redundant checks for deleted sessions at startup and cancel history reads on shutdown. A malformed audit record no longer hides later pages. [#163](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues/163)
+- Remove the withdrawn Agoragentic installation and launch entries from the bundled fallback catalog. [#161](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues/161)
+
 ## 0.3.0-rc.4.3
 
 ### 中文
