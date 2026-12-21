@@ -9,6 +9,23 @@ import {
 import type { AcpAgentConfig } from '../../../src/contract/agent-config.ts'
 import { sharedTestSubprocess } from '../../fixtures/subprocess-seam-testing.ts'
 
+it('does not grant native file tools to a renamed Codex launcher eligible for manual usage', async () => {
+  const { seam } = await sharedTestSubprocess()
+  const local = { ok: true, seam: { ...seam, localExecution: true } } as const
+  const cwd = process.cwd()
+  const profile: AcpAgentConfig = {
+    name: 'Team',
+    runtime: 'codex',
+    command: 'team-agent',
+    args: [],
+    env: { DEFAULT_AUTH_REQUEST: '', MODEL_PROVIDER: '', CODEX_CONFIG: '' },
+    nativeFileTools: ['read'],
+    nativeFileWorkspaces: [cwd],
+  }
+  expect(localProfileFileTools('work', { ...profile, command: 'codex-acp' }, local, cwd)).toEqual(['read'])
+  expect(localProfileFileTools('work', profile, local, cwd)).toBeUndefined()
+})
+
 it('requires a direct local launch and the exact selected directory, resolving project aliases', async () => {
   const root = await mkdtemp(join(tmpdir(), 'acp-native-file-profile-'))
   try {
