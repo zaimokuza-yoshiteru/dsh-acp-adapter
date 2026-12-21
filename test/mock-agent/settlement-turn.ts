@@ -76,6 +76,7 @@ export async function settlementTurn(
     if (!tool) throw new Error(`Native DSH MCP tool ${toolName} was not discovered`)
     const toolCall = {
       toolCallId,
+      name: `mcp__${server.name}__${toolName}`,
       title: `Calling ${toolName} from ${server.name}`,
       kind: 'other',
       status: 'pending',

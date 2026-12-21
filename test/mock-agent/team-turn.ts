@@ -113,7 +113,7 @@ export async function teamTurn(
         ...(profile === 'claude'
           ? { _meta: { claudeCode: { toolName: name } } }
           : profile === 'devin'
-            ? { title: `Calling ${tool.name} from ${server.name}` }
+            ? { name, title: `Calling ${tool.name} from ${server.name}` }
             : {
                 title: `mcp.${server.name}.${tool.name}`,
                 _meta: { is_mcp_tool_call: true },
