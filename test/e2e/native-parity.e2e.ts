@@ -1462,7 +1462,7 @@ describe.each(profiles)('native product parity: %s protocol fixture', (profile) 
   )
 
   it.skipIf(profile !== 'devin')(
-    'shows the full Bash command for a Devin MCP label and still requires approval',
+    'shows the full Bash command for a qualified Devin MCP call and still requires approval',
     async () => {
       const { settled } = await send('E2E_HOST_BASH')
       const approval = page.locator('[data-approval-key]')
@@ -1474,6 +1474,27 @@ describe.each(profiles)('native product parity: %s protocol fixture', (profile) 
       expect(events.filter((event) => event.type === 'approval/asked').at(-1)?.data.toolName).toBe('bash')
       await approval.getByRole('button', { name: 'Allow once', exact: true }).click()
       await settled
+      await page.getByText('E2E_HOST_TOOLS_DONE', { exact: true }).waitFor()
+    },
+  )
+
+  it.skipIf(profile !== 'devin')(
+    'keeps a title-only Devin Bash call on the human question surface with full input',
+    async () => {
+      const approvals = () => events.filter((event) => event.type === 'approval/asked').length
+      const before = approvals()
+      const { settled } = await send('E2E_HOST_BASH_TITLE_ONLY')
+      const question = page.locator('section[data-question-key]')
+      await question.waitFor()
+      const text = await question.innerText()
+      expect(text).toContain('Calling bash from dsh')
+      expect(text).toContain('printf E2E_DSH_BASH_OK')
+      expect(text).toContain('Verify native command approval')
+      expect(await page.locator('[data-approval-key]').count()).toBe(0)
+      await question.getByRole('radio', { name: 'Allow this operation', exact: true }).click()
+      await question.getByRole('button', { name: 'Submit', exact: true }).click()
+      await settled
+      expect(approvals()).toBe(before)
       await page.getByText('E2E_HOST_TOOLS_DONE', { exact: true }).waitFor()
     },
   )
