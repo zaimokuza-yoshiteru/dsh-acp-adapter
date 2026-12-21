@@ -31,7 +31,7 @@ import { externalAgentPermissionQuestions } from './external-agent-questions.ts'
 import { AcpProfileAdapter } from './profile-adapter.ts'
 import { installWorkingDirectoryGuard } from './working-directory-guard.ts'
 import { installAcpForkTools } from './fork-tools.ts'
-import { repairHiddenAcpSessions } from './repair-hidden-sessions.ts'
+import { historyRepairError, repairHiddenAcpSessions } from './repair-hidden-sessions.ts'
 import { ACP_PROFILE_INSTANCE, profileLaunchIdentityHash } from '../../domain/session/launch-fingerprint.ts'
 import type { SubprocessSeamResolution } from '../../runtime/process/subprocess.ts'
 import { installAcpSidecar } from '../../persistence/sidecar.ts'
@@ -300,8 +300,9 @@ export async function installInstalledProfileRegistry(
     sidecar &&
     ctx.inject(['sessionPersistence', 'sessionProjectionCache', 'sessionData', 'sessionController'], (scope) => {
       const lifetime = new AbortController()
-      const repair = repairHiddenAcpSessions(scope, sidecar, lifetime.signal).catch(() => {
-        if (!lifetime.signal.aborted) scope.logger.warn('Could not check historical ACP sessions for the session list.')
+      const repair = repairHiddenAcpSessions(scope, sidecar, lifetime.signal).catch((error: unknown) => {
+        if (!lifetime.signal.aborted)
+          scope.logger.warn(`Could not check historical ACP sessions [error=${historyRepairError(error)}].`)
       })
       scope.effect(() => () => {
         lifetime.abort()

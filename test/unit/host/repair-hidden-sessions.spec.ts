@@ -6,7 +6,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId, SessionLogOffset, type SessionHeader } from '@deepseek-ai/dsh-session'
 import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
-import { SessionAlreadyOwnedError } from '@deepseek-ai/dsh-session-persistence'
+import { SessionAlreadyOwnedError, SessionPersistenceCorruptionError } from '@deepseek-ai/dsh-session-persistence'
 import * as JsonlPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SessionProjectionCache from '@deepseek-ai/dsh-session-projection-cache'
@@ -134,6 +134,88 @@ async function history(scenario: Scenario = 'complete', compression: JsonlPersis
 }
 
 describe('recovering historical ACP sessions hidden by an old blank checkpoint', () => {
+  it('intersects bindings with each native listing and picks up a restored JSONL without probing deleted IDs', async () => {
+    const h = await history('visible')
+    const missing = Array.from({ length: 906 }, (_, i) => SessionId('missing-' + i))
+    h.bound.push(...missing)
+    const stat = vi.spyOn(h.ctx.sessionPersistence, 'stat')
+    const list = vi.spyOn(h.ctx.sessionPersistence, 'list')
+    await h.run()
+    await h.run()
+    expect(list).toHaveBeenCalledTimes(2)
+    expect(stat).not.toHaveBeenCalled()
+    expect(h.warn).not.toHaveBeenCalled()
+
+    const restored = missing.at(-1)!
+    await storeHistory(h.ctx, h.root, restored, 'complete')
+    stat.mockClear()
+    await h.run()
+    expect(h.added.mock.calls).toEqual([[{ sessionId: restored, blank: false }]])
+    expect(new Set(stat.mock.calls.map(([id]) => id))).toEqual(new Set([restored]))
+  })
+
+  it('falls back to targeted checks on listing failure, grouping diagnostics without leaking paths or IDs', async () => {
+    const h = await history()
+    const denied = Object.assign(new Error('token /private/path'), { code: 'EACCES' })
+    h.bound.unshift(SessionId('sensitive-one'), SessionId('sensitive-two'), SessionId('sensitive-three'))
+    vi.spyOn(h.ctx.sessionPersistence, 'list').mockRejectedValueOnce(denied)
+    vi.spyOn(h.ctx.sessionPersistence, 'stat')
+      .mockRejectedValueOnce(denied)
+      .mockRejectedValueOnce(denied)
+      .mockRejectedValueOnce(new SessionPersistenceCorruptionError('/private/path', {}))
+    await h.run()
+    expect(h.added).toHaveBeenCalledOnce()
+    expect(h.warn).toHaveBeenCalledTimes(3)
+    const logs = h.warn.mock.calls.flat().join(' ')
+    expect(logs).toMatch(/list.*EACCES/)
+    expect(logs).toMatch(/stat.*EACCES/)
+    expect(logs).toMatch(/stat.*corrupt/)
+    expect(logs).toMatch(/session=[0-9a-f]{16}/)
+    expect(logs).not.toMatch(/sensitive|token|private/)
+  })
+
+  it.each(['stat', 'read', 'lease-stat', 'announce'] as const)(
+    'finishes on cancellation during an uncooperative %s',
+    async (stage) => {
+      const h = await history()
+      const abort = new AbortController()
+      const entered = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<void>()
+      const pause = async <T>(value: T) => {
+        entered.resolve()
+        await release.promise
+        return value
+      }
+      if (stage === 'stat') vi.spyOn(h.ctx.sessionPersistence, 'stat').mockImplementationOnce(() => pause(h.record))
+      if (stage === 'lease-stat') {
+        vi.spyOn(h.ctx.sessionPersistence, 'stat')
+          .mockResolvedValueOnce(h.record)
+          .mockResolvedValueOnce(h.record)
+          .mockImplementationOnce(() => pause(h.record))
+      }
+      if (stage === 'read') {
+        const data = await h.ctx.sessionData.open(id, { mode: 'read' })
+        vi.spyOn(h.ctx.sessionData, 'open').mockImplementationOnce(() => pause(data))
+      }
+      if (stage === 'announce') h.list.mockImplementationOnce(async () => pause(await h.listed()))
+      const running = h.run(abort.signal)
+      await entered.promise
+      try {
+        if (stage === 'lease-stat')
+          await expect(h.ctx.sessionPersistence.open(id, 'write')).rejects.toBeInstanceOf(SessionAlreadyOwnedError)
+        abort.abort()
+        await running
+      } finally {
+        release.resolve()
+      }
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      expect(h.write).toHaveBeenCalledTimes(stage === 'announce' ? 1 : 0)
+      expect(h.warn).not.toHaveBeenCalled()
+      expect(h.added).not.toHaveBeenCalled()
+      await (await h.ctx.sessionPersistence.open(id, 'write')).close()
+    },
+  )
+
   it('skips the binding scan if cancelled while resolving the JSONL provider', async () => {
     const h = await history()
     const abort = new AbortController()
