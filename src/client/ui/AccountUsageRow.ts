@@ -19,12 +19,13 @@ import css from './AcpSection.module.css'
 
 type UsageWindow = AcpAccountUsageView['windows'][number]
 
-function localTime(epoch: number, locale: string): string {
+function localTime(epoch: number, locale: string, showZone = false): string {
   return new Intl.DateTimeFormat(locale, {
     month: 'numeric',
     day: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
+    ...(showZone && { timeZoneName: 'shortOffset' }),
   }).format(epoch)
 }
 
@@ -90,7 +91,7 @@ export function accountUsageSummary(view: AcpAccountUsageView, t: AcpTranslate, 
       label: quotaLabel(window, view.provider, t),
       value: window.remainingPercent,
       remaining: t('accountRemaining', { amount: quotaAmount(window, locale) }),
-      reset: window.resetsAt === null ? null : t('accountResets', { time: localTime(window.resetsAt, locale) }),
+      reset: window.resetsAt === null ? null : t('accountResets', { time: localTime(window.resetsAt, locale, true) }),
     })),
   }
 }
@@ -114,26 +115,29 @@ export function accountIndicator(
       return family && (item.key === family + '-5h' || item.key === family + '-weekly')
     return (item.scope === 'seat' && !item.key.includes(':')) || ['primary', 'secondary', 'monthly'].includes(item.key)
   })
-  // A depleted personal seat takes precedence over a positive account allowance.
-  const exhaustedSeat = eligible.find((item) => item.scope === 'seat' && item.remainingPercent === 0)
-  const shortest =
-    exhaustedSeat ??
+  // A short window with capacity must not hide an exhausted weekly allowance.
+  const exhausted = eligible.filter((item) =>
+    item.remainingPercent === null ? item.remainingCount === 0 : item.remainingPercent === 0,
+  )
+  const selected =
+    exhausted.find((item) => item.scope === 'seat') ??
+    exhausted.sort((a, b) => (b.resetsAt ?? 0) - (a.resetsAt ?? 0))[0] ??
     eligible.sort(
       (a, b) =>
         (a.minutes ?? Infinity) - (b.minutes ?? Infinity) || (a.resetsAt ?? Infinity) - (b.resetsAt ?? Infinity),
     )[0]
-  if (!shortest) return
-  const item = accountUsageSummary({ ...view, windows: [shortest] }, t, locale).windows[0]!
-  const minutes = shortest.minutes
+  if (!selected) return
+  const item = accountUsageSummary({ ...view, windows: [selected] }, t, locale).windows[0]!
+  const minutes = selected.minutes
   const period =
-    shortest.scope === 'seat'
+    selected.scope === 'seat'
       ? t('accountSeatShort')
       : minutes && minutes < 1440
         ? minutes % 60 === 0
           ? t('accountShortHours', { hours: minutes / 60 })
           : t('accountShortMinutes', { minutes })
-        : periodLabel(shortest, true, t)
-  const amount = quotaAmount(shortest, locale)
+        : periodLabel(selected, true, t)
+  const amount = quotaAmount(selected, locale)
   const details = [
     item.label,
     item.remaining,
@@ -143,7 +147,7 @@ export function accountIndicator(
   ]
     .filter(Boolean)
     .join(' · ')
-  return { amount, period: shortest.key === 'monthly' ? t('accountMonthly') : period, value: item.value, details }
+  return { amount, period: selected.key === 'monthly' ? t('accountMonthly') : period, value: item.value, details }
 }
 
 /** Both entry points label what can be checked before any local process runs. */
@@ -221,10 +225,9 @@ function accountWebsite(view: AcpAccountUsageView | null, t: AcpTranslate) {
   return null
 }
 
-function refreshLabel(view: AcpAccountUsageView | null, automatic: boolean, t: AcpTranslate) {
+function refreshLabel(view: AcpAccountUsageView | null, t: AcpTranslate) {
   if (view?.status === 'unsupported') return null
   if (view?.status !== 'ready') return t('accountRetry')
-  if (automatic) return null
   return t('accountRefresh')
 }
 
@@ -248,13 +251,11 @@ interface AccountUsageProps {
 function AccountDetails({
   query,
   launcher,
-  expanded = false,
   locale = 'en',
   focusDetails,
   t,
 }: Pick<AccountUsageProps, 'locale' | 't' | 'launcher'> & {
   query: AccountQuery
-  expanded?: boolean
   focusDetails(): void
 }) {
   const { view = null, phase } = query
@@ -282,7 +283,7 @@ function AccountDetails({
           ? accountNotice(view, t)
           : t('accountUnavailable')
   const manual = launcher.manual || !!view?.manualCheckId || !supportsAccountPreview(view?.provider ?? undefined)
-  const refresh = updating ? null : refreshLabel(view, expanded && !manual, t)
+  const refresh = updating ? null : refreshLabel(view, t)
   const checkedAt = view?.checkedAt
   return h(
     Fragment,
@@ -409,7 +410,6 @@ export function AccountUsageContent(props: AccountUsageProps & { query: AccountQ
         t,
         locale: props.locale,
         query,
-        expanded: !detailsId,
         focusDetails: () => details.current?.focus({ preventScroll: true }),
       }),
     !read && h('span', { className: styles.notice }, t('accountGuideOnly')),

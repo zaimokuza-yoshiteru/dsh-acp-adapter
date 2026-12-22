@@ -201,7 +201,8 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
     } finally {
       await page.emulateMedia({ forcedColors: null })
     }
-    expect(await mainPanel.getByRole('button', { name: 'Refresh account information', exact: true }).count()).toBe(0)
+    // A mid-turn quota failure can arrive before the next automatic check.
+    await mainPanel.getByRole('button', { name: 'Refresh account information', exact: true }).waitFor()
     const assertButtonAnchor = async () => {
       // A responsive layout can move both elements between two DevTools calls.
       // Read the trigger and its controlled panel in the same layout frame.

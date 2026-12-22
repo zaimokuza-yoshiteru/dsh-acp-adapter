@@ -80,6 +80,7 @@ it.each([
     remaining: t('accountRemaining', { amount: '50.5%' }),
   })
   expect(result.windows[2]?.reset).toContain(language === 'zh' ? '重置' : 'Resets')
+  expect(result.windows[2]?.reset).toMatch(/GMT|UTC/)
   expect(result.windows[3]?.label).toBe('gemini-weekly')
   expect(result.windows[4]?.label).toBe('Code Review · ' + t('accountHours', { hours: 5 }))
   expect(result.windows[5]?.label).toBe('Code Review · ' + t('accountWeekly'))
@@ -192,6 +193,14 @@ it('shows only an applicable short window and separates seat, add-on and count-o
   const summary = (...windows: AcpAccountUsageView['windows']) =>
     accountIndicator({ ...base, windows }, 'normal', t, 'en')
   expect(summary(seat, extra, daily, hourly)).toMatchObject({ period: '5h', amount: '0%', value: 0 })
+  const weekly = { ...daily, minutes: 10080, remainingPercent: 0, resetsAt: 1894154400000 }
+  const available = { ...hourly, remainingPercent: 80 }
+  expect(summary(available, weekly)).toMatchObject({ period: 'Weekly', amount: '0%' })
+  expect(summary(available, { ...weekly, resetsAt: null })?.value).toBe(0)
+  expect(summary({ ...hourly, resetsAt: 1893753720000 }, weekly)?.period).toBe('Weekly')
+  expect(summary(available, { ...extra, remainingPercent: 0 })?.value).toBe(80)
+  expect(summary(weekly, { ...seat, remainingPercent: 0 })?.period).toBe('Seat')
+  expect(summary(available, { ...weekly, remainingPercent: null, remainingCount: 0 })?.amount).toBe('0')
   expect(summary({ ...seat, remainingPercent: 0 }, daily)).toMatchObject({ period: 'Seat', amount: '0%' })
   expect(summary(seat, extra)).toMatchObject({ period: 'Seat', amount: '81%' })
   expect(summary(extra, { ...seat, key: 'individualLimit:1', bucketName: 'Review' })).toBeUndefined()

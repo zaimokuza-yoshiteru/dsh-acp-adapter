@@ -63,7 +63,9 @@ The lead’s **Session panel** shows members, shared tasks and background jobs. 
 
 With account query and settings update access, select the quota bar or gauge, or expand the account section in plugin details to check your plan, limits, update time and resets. Connection checks do not fetch balances.
 
-The bar shows the shortest applicable limit for the model. An exhausted personal seat takes precedence. A gauge means no percentage could be verified. Times use your local time zone. Context occupancy and session costs cannot establish a subscription balance.
+If a limit error appears while the bar still shows capacity, select **Refresh account information** in the panel. The bar reflects the last check. Your model, workspace or session may have a separate budget. A retry time alone cannot identify a quota window. If the outcome is unknown, check what ran before retrying to avoid repeating work.
+
+The bar usually shows the shortest applicable window. An exhausted personal seat takes priority, followed by an exhausted window with the latest known reset. Open the panel for all reported balances and reset times in your time zone. Full timestamps in chat errors include the host’s UTC offset. A gauge means no percentage could be verified. Context occupancy and session costs cannot establish a subscription balance.
 
 - **Devin and Codex**. With verified local file-based sign-in and a visible composer, usage refreshes every five minutes or at an earlier reset. Hidden pages pause updates and check only overdue data on return. A previous result for the same login can stay visible while updating, for up to ten minutes or until any window resets.
 - **Custom launchers**. Renamed Codex, Claude, Devin and Antigravity launchers support manual checks only. With an explicit runtime binding, opening the panel starts a check. When the runtime comes from a legacy profile ID (`codex`, `claude` or `devin`), verify the program name and select **Check account information** each time you open the panel. Results stay in that panel only. Refresh manually after switching accounts in the launcher. Renamed Devin launchers report the plan only.

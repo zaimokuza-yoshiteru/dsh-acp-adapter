@@ -728,6 +728,15 @@ it('keeps Codex seat allowance separate from metered windows and credits, includ
     windows: [{ remainingPercent: 70 }, { scope: 'seat', remainingPercent: 0 }],
   })
   expect(read({ individualLimit: { remainingPercent: 101 } }).windows).toEqual([])
+  expect(read({ primary: { usedPercent: 100, resetsAt: 1800000000000 } }).windows).toMatchObject([
+    { remainingPercent: 0, resetsAt: null },
+  ])
+  expect(
+    read({
+      primary: { usedPercent: -1 },
+      secondary: { usedPercent: 102, windowDurationMins: 10080, resetsAt: 1800000000 },
+    }).windows,
+  ).toEqual([{ key: 'secondary', minutes: 10080, remainingPercent: 0, resetsAt: 1800000000000 }])
   const enterprise = codexFields(
     { account: { type: 'chatgpt', planType: 'enterprise' } },
     {
