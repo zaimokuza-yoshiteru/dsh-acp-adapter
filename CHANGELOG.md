@@ -4,6 +4,22 @@
 
 This log also covers release candidates. Check [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) for published installation commands, dates and package checksums.
 
+## 0.3.0-rc.4.6
+
+### 中文
+
+- 适用于 DSH `0.3.0-rc.4`。为自定义启动器明确选择运行时后，打开「套餐与额度」即可查询。如果插件只能根据旧配置推断运行时，会先请你确认启动器。感谢 ligengxs 贡献 [#174](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/pull/174)。
+- 额度条优先显示已用完的适用时段。面板标明重置时区，支持手动刷新。Codex 返回足够信息时，会话直接说明用完的是 5 小时还是每周额度，以及何时重置。[#165](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues/165)
+- 六款已验证的 Agent 会根据可用信息区分额度不足、请求过快、登录失效等原因。仅知道操作未获自动批准时，提示查看失败步骤。错误提示会过滤凭据和本地路径。
+- 补丁请求扩大沙箱权限时，审批卡片会在信息可核实时列出权限、文件和理由。这类请求需要人工确认。[#175](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues/175)
+
+### English
+
+- For DSH `0.3.0-rc.4`. Open the plan and quota panel to check a custom launcher with an explicitly selected runtime. If the runtime is inferred from a legacy profile, confirm the launcher first. Thanks to ligengxs for [#174](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/pull/174).
+- The quota bar prioritizes exhausted limits that apply to the current model. The panel shows reset time zones and lets you refresh usage. When Codex supplies enough detail, the conversation identifies the five-hour or weekly limit and its reset time. [#165](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues/165)
+- Across all six verified Agents, error messages distinguish exhausted quotas, temporary rate limits and expired sessions when supported by the response. If only automatic approval denials are known, the message points to the failed steps. Credentials and local paths are filtered from error details.
+- When a patch requests broader sandbox access, the approval card lists the requested permissions, files and reason when those details can be verified. These requests require manual approval. [#175](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues/175)
+
 ## 0.3.0-rc.4.5
 
 ### 中文
