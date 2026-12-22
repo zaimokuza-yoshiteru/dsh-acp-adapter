@@ -151,7 +151,12 @@ export function providerFailureHint(code: string, zh: boolean): string {
   }
 }
 
-export function requestFailureMessage(error: RequestError, code: string, zh: boolean): string {
+export function requestFailureMessage(
+  error: RequestError,
+  code: string,
+  zh: boolean,
+  internalFallback?: () => string | undefined,
+): string {
   const data = fields(error.data)
   const top = diagnostic(
     error.code === -32003 && data.category === 'quota' && code !== 'ACP_RESOURCE_EXHAUSTED'
@@ -171,8 +176,9 @@ export function requestFailureMessage(error: RequestError, code: string, zh: boo
     code === 'ACP_RESOURCE_EXHAUSTED' || code === 'ACP_RATE_LIMITED' || code === 'ACP_UPSTREAM_ERROR'
       ? retryHint(data, zh)
       : ''
-  return (
-    publicAcpErrorMessage([hint, retry, reason].filter(Boolean).join(' ')) ||
-    (zh ? 'Agent 无法完成本次请求。' : 'The Agent could not complete this request.')
-  )
+  const detail = [hint, retry, reason].filter(Boolean).join(' ')
+  // Only a generic internal failure can fall back to verified Host observations.
+  const message = detail || (error.code === -32603 && code === 'ACP_PROTOCOL_ERROR' && internalFallback?.())
+  if (message) return publicAcpErrorMessage(message)
+  return zh ? 'Agent 无法完成本次请求。' : 'The Agent could not complete this request.'
 }

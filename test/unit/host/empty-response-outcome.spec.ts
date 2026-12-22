@@ -1,9 +1,12 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createUserMessage, markAgentLoopRequest, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import type * as acp from '@agentclientprotocol/sdk'
+import { RequestError } from '@agentclientprotocol/sdk/unstable'
+import * as hostLanguage from '../../../src/host/composition/host-locale.ts'
+import { AcpClientError } from '../../../src/protocol/v1/errors.ts'
 import { AcpProfileAdapter } from '../../../src/host/composition/profile-adapter.ts'
 import type { AcpProfileRuntime } from '../../../src/host/composition/profile-adapter.ts'
 import { createAcpSidecar, type AcpActivityInput, type AcpSidecar } from '../../../src/persistence/sidecar.ts'
@@ -37,6 +40,7 @@ async function run(options: {
   locale?: string
   localeFails?: boolean
   stopReason?: acp.PromptResponse['stopReason']
+  rejection?: AcpClientError
   hostToolSucceeded?: boolean
   hostToolSucceededAfterUpdate?: number
   steeredUpdates?: readonly AcpSessionNotification[]
@@ -111,6 +115,7 @@ async function run(options: {
       if (options.hostToolSucceeded) onSuccessfulToolResult?.()
       if (options.hostConclusion === 'report') onReport?.()
       if (options.hostConclusion === 'conclude') onConcluded?.()
+      if (options.rejection) throw options.rejection
       if (options.steeredUpdates !== undefined) return await settled.promise
       return { stopReason: options.stopReason ?? 'end_turn' }
     },
@@ -593,6 +598,44 @@ describe('empty ACP responses after a failed tool', () => {
   }
 
   const repeated = [...guardian('a'), ...guardian('b')]
+  it.each([
+    ['en', undefined, 'Codex Guardian denied multiple actions. No further error details are available.'],
+    ['zh-CN', { message: 'Authorization: Bearer private' }, 'Codex Guardian 多次拒绝了操作。暂无其他错误详情。'],
+  ] as const)('explains an opaque error after repeated Guardian denials in %s', async (locale, data, message) => {
+    const language = vi.spyOn(hostLanguage, 'hostLocale').mockReturnValue(locale)
+    onTestFinished(() => language.mockRestore())
+    const rejection = new AcpClientError('protocol-error', 'private', { cause: RequestError.internalError(data) })
+    await expect(run({ ...codex, updates: repeated, rejection })).rejects.toMatchObject({
+      failure: { code: 'ACP_PROTOCOL_ERROR', message },
+    })
+  })
+
+  it('keeps specific errors and requires two independent denials for the internal-error hint', async () => {
+    const reject = (cause: RequestError, updates = repeated) =>
+      run({ ...codex, updates, rejection: new AcpClientError('protocol-error', 'rejected', { cause }) })
+    const generic = 'The Agent could not complete this request.'
+    await expect(
+      reject(RequestError.internalError({ additionalDetails: 'Try again at 18:42.' })),
+    ).rejects.toMatchObject({
+      failure: { code: 'ACP_PROTOCOL_ERROR', message: 'Try again at 18:42.' },
+    })
+    await expect(reject(RequestError.internalError(), guardian('once'))).rejects.toMatchObject({
+      failure: { code: 'ACP_PROTOCOL_ERROR', message: generic },
+    })
+    await expect(reject(new RequestError(-32602, 'Internal error'))).rejects.toMatchObject({
+      failure: { code: 'ACP_PROTOCOL_ERROR', message: generic },
+    })
+    const rejection = new AcpClientError('resource-exhausted', 'limit', {
+      cause: RequestError.internalError({ codexErrorInfo: 'usageLimitExceeded', retryAfterMs: 2000 }),
+    })
+    await expect(run({ ...codex, updates: repeated, rejection })).rejects.toMatchObject({
+      failure: {
+        code: 'ACP_RESOURCE_EXHAUSTED',
+        message: 'The Agent reached a resource or usage limit. Retry in 2 s.',
+      },
+    })
+  })
+
   it.each([
     ['en', 'Codex Guardian denied multiple actions'],
     ['zh-CN', 'Codex Guardian 多次拒绝了操作'],

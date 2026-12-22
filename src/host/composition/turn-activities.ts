@@ -13,6 +13,7 @@ import type { AcpPromptOptions } from '../../runtime/session/session-runtime.ts'
 import { hostProgramCalls } from '../tools/program-call-receipts.ts'
 import { hostFileDiff, type HostFileDiff } from '../tools/file-diff-receipts.ts'
 import type { AcpProgramCalls } from '../../contract/program-calls.ts'
+import { activityHostToolControlOutcome } from '../../contract/tool-control-outcome.ts'
 import { acpModelConfigOption } from '../../contract/model-selection.ts'
 import type { ManagedModelTurnObservation } from './managed-model-feedback.ts'
 import type { HostTerminalOutcomes } from './terminal-outcomes.ts'
@@ -404,16 +405,37 @@ export function turnActivities(host: TurnActivityHost) {
       })
     })
   }
+  function failedTools() {
+    return [...currentActivities.values()].filter((activity) => {
+      if (activity.kind !== 'tool' || activity.status !== 'failed') return false
+      const anchor = activityOwners.get(activity.activityId)?.anchor
+      if (anchor === undefined || activity.rawDetail === undefined) return true
+      try {
+        // A Host-proven deferred wait is a control reply, not a tool failure.
+        return (
+          activityHostToolControlOutcome(JSON.parse(activity.rawDetail), {
+            ownerDshSessionId: sessionId,
+            promptAnchorMessageId: anchor,
+            activityId: `${anchor}:${activity.activityId}`,
+            status: activity.status,
+          }) === undefined
+        )
+      } catch {
+        return true
+      }
+    })
+  }
   return {
     onUpdate,
     reviewReply,
-    hasRepeatedGuardianDenials(failedTools: readonly NormalizedActivity[], anchor: string) {
+    failedTools,
+    hasRepeatedGuardianDenials(anchor: string, failures?: readonly NormalizedActivity[]) {
       const threadId = runtime.acpSessionId
       if (profileKind !== 'codex' || runtime.agentInfo?.name !== '@agentclientprotocol/codex-acp' || !threadId)
         return false
       // The activity map already coalesces duplicate patches by call ID.
       const deniedTurns = new Set<string>()
-      for (const { activityId } of failedTools) {
+      for (const { activityId } of failures ?? failedTools()) {
         if (!activityId.startsWith('tool:') || activityOwners.get(activityId)?.anchor !== anchor) continue
         const id = activityId.slice('tool:'.length)
         if (toolStartObservations.get(id)?.anchor !== anchor) continue
@@ -430,7 +452,6 @@ export function turnActivities(host: TurnActivityHost) {
     finishExternalDelegations,
     settleRunningActivities,
     externalDelegations,
-    current: () => currentActivities.values(),
     hasVisiblePlan: (anchor: string) => [...visiblePlanAnchors.values()].includes(anchor),
     ownerOf: (id: string) => activityOwners.get(id)?.anchor,
     toolStart: (id: string) => toolStartObservations.get(id),

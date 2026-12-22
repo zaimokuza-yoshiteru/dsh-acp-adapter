@@ -172,7 +172,7 @@ import { generatedContextBlock, type AcpPromptProjection } from '../../runtime/t
 import { createAcpFileSystemHandlers } from '../../runtime/client-capabilities/filesystem.ts'
 import { createAcpTerminalHandlers } from '../../runtime/client-capabilities/terminal.ts'
 import { HostTerminalOutcomes } from './terminal-outcomes.ts'
-import { activityHostToolControlOutcome, type AcpHostToolControlOutcome } from '../../contract/tool-control-outcome.ts'
+import type { AcpHostToolControlOutcome } from '../../contract/tool-control-outcome.ts'
 import type { AcpTerminalJobStarter } from '../../runtime/client-capabilities/terminal-job.ts'
 import { permissionCopy } from '../../domain/policy/permission-copy.ts'
 import type { AcpPromptOptions, AcpRuntimeBindingRef } from '../../runtime/session/session-runtime.ts'
@@ -3723,25 +3723,7 @@ export class AcpProfileAdapter extends LlmAdapter {
             // A failed tool explains an empty reply, but cannot turn it into a
             // successful answer or prove that a permission rule caused it.
             // Use current typed activity state, never words in vendor output.
-            const failedTools = [...activities.current()].filter((activity) => {
-              if (activity.kind !== 'tool' || activity.status !== 'failed') return false
-              const anchor = activities.ownerOf(activity.activityId)
-              if (anchor === undefined || activity.rawDetail === undefined) return true
-              try {
-                // A Host-proven deferred wait is a control reply, not a tool
-                // failure. It still cannot satisfy the visible-answer guard.
-                return (
-                  activityHostToolControlOutcome(JSON.parse(activity.rawDetail), {
-                    ownerDshSessionId: sessionKey,
-                    promptAnchorMessageId: anchor,
-                    activityId: `${anchor}:${activity.activityId}`,
-                    status: activity.status,
-                  }) === undefined
-                )
-              } catch {
-                return true
-              }
-            })
+            const failedTools = activities.failedTools()
             const hasFailedTool = failedTools.length > 0
             const hasDeliveredPlan =
               response.stopReason === 'end_turn' &&
@@ -3787,7 +3769,7 @@ export class AcpProfileAdapter extends LlmAdapter {
                           isChinese,
                           hasFailedTool,
                           response.stopReason === 'end_turn' &&
-                            activities.hasRepeatedGuardianDenials(failedTools, currentAnchor),
+                            activities.hasRepeatedGuardianDenials(currentAnchor, failedTools),
                         ),
                     },
                   }
@@ -4115,7 +4097,12 @@ export class AcpProfileAdapter extends LlmAdapter {
               }
               retainHealthyRuntimeAfterNotDispatched = true
               const zh = hostLocale(self.hostRoot)?.toLowerCase().startsWith('zh') ?? false
-              const message = requestFailureMessage(error.cause, error.code, zh)
+              const message = requestFailureMessage(error.cause, error.code, zh, () => {
+                if (!activities.hasRepeatedGuardianDenials(currentAnchor)) return
+                return zh
+                  ? 'Codex Guardian 多次拒绝了操作。暂无其他错误详情。'
+                  : 'Codex Guardian denied multiple actions. No further error details are available.'
+              })
               failure = LlmError.fromFailure({ message, code: error.code }, { cause: error })
             } catch (settlementError) {
               retainHealthyRuntimeAfterNotDispatched = true
