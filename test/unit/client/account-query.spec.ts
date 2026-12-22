@@ -1,6 +1,14 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ACCOUNT_AUTO_REFRESH_MS as period, type AcpAccountUsageView } from '../../../src/contract/account-usage.ts'
-import { watchAccount, type AccountResult } from '../../../src/client/ui/account-query.ts'
+import {
+  accountRevision,
+  accountTarget,
+  watchAccount,
+  type AccountResult,
+  type AccountTarget,
+} from '../../../src/client/ui/account-query.ts'
+
+const standard = (id: string) => accountTarget(id, { name: id, command: 'devin', args: ['acp'], env: {} })
 
 const empty: AcpAccountUsageView = {
   provider: 'devin',
@@ -31,14 +39,14 @@ function fixture(initial: AcpAccountUsageView = empty, mode: Parameters<typeof w
   let cache = initial
   const calls: string[] = []
   let load: () => Promise<AcpAccountUsageView> = async () => usage(66)
-  const read = async (_id: string, refresh: boolean, peek?: boolean, automatic?: boolean) => {
+  const read = async (_target: AccountTarget, refresh: boolean, peek?: boolean, automatic?: boolean) => {
     calls.push(peek ? 'peek' : automatic ? 'auto' : refresh ? 'manual' : 'other')
     if (peek) return cache
     cache = await load()
     return cache
   }
   const events: AccountResult[] = []
-  const watcher = watchAccount('profile', 'devin', read, mode, (state) => events.push(state))
+  const watcher = watchAccount(standard('profile'), 'devin', read, mode, (state) => events.push(state))
   dispose.push(watcher.dispose)
   return {
     watcher,
@@ -191,14 +199,14 @@ it('reserves the expiry notice for an elapsed window and clears a lost provider'
 it.each(['codex', 'devin'] as const)('keeps %s manual data in its own open panel only', async (provider) => {
   const manual = { ...usage(0, Date.now() + period + 1000), provider, manualCheckId: 'first' }
   let preview: AcpAccountUsageView = { ...empty, provider, manualCheckId: manual.manualCheckId }
-  const read = vi.fn(async (_id: string, refresh: boolean, _peek?: boolean, _automatic?: boolean) =>
+  const read = vi.fn(async (_target: AccountTarget, refresh: boolean, _peek?: boolean, _automatic?: boolean) =>
     refresh
       ? { ...manual, checkedAt: Date.now(), windows: [{ ...manual.windows[0]!, resetsAt: Date.now() + period + 1000 }] }
       : preview,
   )
   const events: AccountResult[] = []
   const watch = (mode: Parameters<typeof watchAccount>[3]) => {
-    const watcher = watchAccount('work', provider, read, mode, (state) => events.push(state))
+    const watcher = watchAccount(standard('work'), provider, read, mode, (state) => events.push(state))
     dispose.push(watcher.dispose)
     watcher.visible(true)
     return watcher
@@ -233,11 +241,11 @@ it.each(['codex', 'devin'] as const)('keeps %s manual data in its own open panel
 })
 
 it('drops a manual result if its metadata check loses access', async () => {
-  const read = vi.fn(async (_id: string, refresh: boolean): Promise<AcpAccountUsageView> =>
+  const read = vi.fn(async (_target: AccountTarget, refresh: boolean): Promise<AcpAccountUsageView> =>
     refresh ? { ...usage(88), manualCheckId: 'once' } : empty,
   )
   const states: AccountResult[] = []
-  const watch = watchAccount('work', 'devin', read, 'details', (s) => states.push(s))
+  const watch = watchAccount(standard('work'), 'devin', read, 'details', (s) => states.push(s))
   dispose.push(watch.dispose)
   await advance()
   expect(states.at(-1)?.view?.plan).toBe('Pro')
@@ -265,13 +273,13 @@ it.each(['unchanged', 'unavailable'])(
   async (result) => {
     const prior = { ...usage(43), checkedAt: Date.now() - period - 1000 }
     let requests = 0
-    const read = async (_id: string, _refresh: boolean, peek?: boolean) => {
+    const read = async (_target: AccountTarget, _refresh: boolean, peek?: boolean) => {
       if (peek) return prior
       requests++
       return result === 'unchanged' ? prior : empty
     }
     for (let i = 0; i < 2; i++) {
-      const watcher = watchAccount('shared', 'devin', read, 'mount', () => {})
+      const watcher = watchAccount(standard('shared'), 'devin', read, 'mount', () => {})
       dispose.push(watcher.dispose)
       watcher.visible(true)
       await advance(25)
@@ -281,3 +289,74 @@ it.each(['unchanged', 'unavailable'])(
     expect(requests).toBe(2)
   },
 )
+
+it('does not substitute a new launcher or credentials for the click that started a preview', async () => {
+  const config = { name: 'Codex', command: 'codex-acp', args: [], env: { CODEX_HOME: '/a' } }
+  const target = accountTarget('codex', config)
+  const snapshot = { status: 'ready' as const, revision: 1, writable: true, value: { agents: { codex: config } } }
+  const preview = Promise.withResolvers<AcpAccountUsageView>()
+  const sent: number[] = []
+  const read = async (selected: AccountTarget) => {
+    sent.push(accountRevision(selected, snapshot))
+    return preview.promise
+  }
+  const events: AccountResult[] = []
+  const watcher = watchAccount(target, 'codex', read, 'open', (state) => events.push(state))
+  dispose.push(watcher.dispose)
+  snapshot.revision++
+  snapshot.value.agents.codex = { ...config, command: 'team-agent' }
+  preview.resolve({ ...empty, provider: 'codex' })
+  await advance()
+  expect(sent).toEqual([1])
+  expect(events.at(-1)).toEqual({ phase: 'failed' })
+  snapshot.value.agents.codex = { ...config, env: { CODEX_HOME: '/b' } }
+  expect(() => accountRevision(target, snapshot)).toThrow()
+  snapshot.value.agents.codex = config
+  expect(accountRevision(target, snapshot)).toBe(2)
+  expect(() => accountRevision(target, { ...snapshot, writable: false })).toThrow()
+})
+
+it.each(['codex', 'claude', 'devin'] as const)('requires a query action for inferred %s on each open', async (id) => {
+  const target = accountTarget(id, { name: id, command: '/private/team', args: id === 'devin' ? ['acp'] : [], env: {} })
+  expect(target.prompt).toBe('team')
+  const read = vi.fn(async () => ({ ...usage(80), provider: id }))
+  for (const mode of ['open', 'details'] as const) {
+    const events: AccountResult[] = []
+    const watcher = watchAccount(target, id, read, mode, (state) => events.push(state))
+    dispose.push(watcher.dispose)
+    watcher.visible(true)
+    watcher.focus()
+    await advance(period * 2)
+    expect(read).not.toHaveBeenCalled()
+    watcher.refresh()
+    watcher.refresh()
+    await advance()
+    expect(read).toHaveBeenCalledExactlyOnceWith(target, true)
+    expect(events.at(-1)?.view?.plan).toBe('Pro')
+    watcher.refresh()
+    expect(events.at(-1)).toEqual({ phase: 'reading' })
+    await advance()
+    watcher.dispose()
+    read.mockClear()
+  }
+})
+
+it('keeps direct explicit queries and discards another open panel’s superseded response', async () => {
+  const target = accountTarget('work', { name: 'Work', runtime: 'codex', command: 'team', args: [], env: {} })
+  const late = Promise.withResolvers<AcpAccountUsageView>()
+  const read = vi
+    .fn(async (): Promise<AcpAccountUsageView> => ({ ...usage(10), provider: 'codex' }))
+    .mockReturnValueOnce(late.promise)
+  const first: AccountResult[] = []
+  const second: AccountResult[] = []
+  dispose.push(watchAccount(target, 'codex', read, 'open', (s) => first.push(s)).dispose)
+  dispose.push(watchAccount(target, 'codex', read, 'details', (s) => second.push(s)).dispose)
+  late.resolve({ ...usage(99), provider: 'codex' })
+  await advance()
+  expect(first.at(-1)).toEqual({ phase: 'unverified' })
+  expect(second.at(-1)?.view?.windows[0]?.remainingPercent).toBe(10)
+  expect(read.mock.calls).toEqual([
+    [target, true],
+    [target, true],
+  ])
+})

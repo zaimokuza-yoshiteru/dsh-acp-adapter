@@ -47,7 +47,8 @@ export function customAccountProtocol(id: string, config: Omit<AcpAgentConfig, '
   if (!runtime || runtime === 'codebuddy' || !localCommand(config.command, platform)) return
   const file = config.command.split(/[\\/]/).at(-1)!.toLowerCase()
   if (!file || /[. ]$|:|\.(?:bat|ps1|com|vbs|js)$/.test(file)) return
-  if (file.endsWith('.cmd') && (runtime !== 'codex' || (platform && platform !== 'win32'))) return
+  if (file.endsWith('.cmd') && ((runtime !== 'codex' && runtime !== 'claude') || (platform && platform !== 'win32')))
+    return
   const binary = file.replace(/\.(cmd|exe)$/, '')
   if (reservedCommands.test(binary)) return
   if (runtime === 'devin') return isLocalDevinReviewProfile({ ...config, command: runtime }) ? runtime : undefined
@@ -114,6 +115,13 @@ export function accountUsageProvider(
     const binary = envValue('CODEX_PATH')
     if (home && !absolutePath(home, platform)) return undefined
     if (binary && !localCommand(binary, platform)) return undefined
+    // The wrapper resolves CODEX_PATH again from a different cwd. Its Windows
+    // CLI path also passes the override to the shell without quoting it.
+    if (binary && purpose === 'query') {
+      if (platform === 'win32') {
+        if (!absolutePath(binary, platform) || /[\s"&|<>^()%!]/.test(binary)) return
+      } else if (!absolutePath(binary, platform) && path?.split(':').some((dir) => !absolutePath(dir, platform))) return
+    }
     return 'codex'
   }
   if (

@@ -13,6 +13,7 @@ import {
 } from '../../contract/account-usage.ts'
 import type { AcpSectionWire, AcpTranslate } from './agent-settings-types.ts'
 import { useAccountQuery, type AccountQuery } from './use-account-query.ts'
+import type { AccountTarget } from './account-query.ts'
 import styles from './AccountPlanControl.module.css'
 import css from './AcpSection.module.css'
 
@@ -220,14 +221,10 @@ function accountWebsite(view: AcpAccountUsageView | null, t: AcpTranslate) {
   return null
 }
 
-function manualResult(view: AcpAccountUsageView) {
-  return !!view.manualCheckId || !supportsAccountPreview(view.provider ?? undefined)
-}
-
-function refreshLabel(view: AcpAccountUsageView | null, expanded: boolean, t: AcpTranslate) {
+function refreshLabel(view: AcpAccountUsageView | null, automatic: boolean, t: AcpTranslate) {
   if (view?.status === 'unsupported') return null
   if (view?.status !== 'ready') return t('accountRetry')
-  if (expanded && !manualResult(view)) return null
+  if (automatic) return null
   return t('accountRefresh')
 }
 
@@ -240,9 +237,8 @@ const guideLabels = {
 } as const
 
 interface AccountUsageProps {
-  id: string
+  launcher: AccountTarget
   provider: AcpAccountProvider | undefined
-  manualKey?: string | undefined
   read?: AcpSectionWire['accountUsage'] | undefined
   links?: ReturnType<typeof accountUsageLinks>
   locale?: string | undefined
@@ -251,12 +247,29 @@ interface AccountUsageProps {
 
 function AccountDetails({
   query,
+  launcher,
   expanded = false,
   locale = 'en',
   focusDetails,
   t,
-}: Pick<AccountUsageProps, 'locale' | 't'> & { query: AccountQuery; expanded?: boolean; focusDetails(): void }) {
+}: Pick<AccountUsageProps, 'locale' | 't' | 'launcher'> & {
+  query: AccountQuery
+  expanded?: boolean
+  focusDetails(): void
+}) {
   const { view = null, phase } = query
+  const request = () => {
+    // The query replaces this button. Keep keyboard focus inside the open surface.
+    focusDetails()
+    query.refresh()
+  }
+  if (launcher.prompt && phase === 'idle')
+    return h(
+      'div',
+      { className: styles.prompt },
+      h('span', null, t('accountLauncher', { command: launcher.prompt })),
+      h(Button, { variant: 'outline', size: 'sm', onClick: request }, t('accountQuery')),
+    )
   const updating = phase === 'reading'
   const usage = view ? accountUsageSummary(view, t, locale) : null
   const notice = updating
@@ -268,7 +281,8 @@ function AccountDetails({
         : view
           ? accountNotice(view, t)
           : t('accountUnavailable')
-  const refresh = updating ? null : refreshLabel(view, expanded, t)
+  const manual = launcher.manual || !!view?.manualCheckId || !supportsAccountPreview(view?.provider ?? undefined)
+  const refresh = updating ? null : refreshLabel(view, expanded && !manual, t)
   const checkedAt = view?.checkedAt
   return h(
     Fragment,
@@ -338,33 +352,21 @@ function AccountDetails({
               }),
             ),
           ),
-        view && manualResult(view) && (view.status === 'ready' || view.status === 'partial')
+        view && manual && (view.status === 'ready' || view.status === 'partial')
           ? h('span', { className: css.hint }, t('accountManual'))
           : null,
-        refresh &&
-          h(
-            Button,
-            {
-              variant: 'ghost',
-              size: 'sm',
-              onClick: () => {
-                // The query replaces this button. Keep keyboard focus inside the open surface.
-                focusDetails()
-                query.refresh()
-              },
-            },
-            refresh,
-          ),
+        refresh && h(Button, { variant: 'ghost', size: 'sm', onClick: request }, refresh),
       ),
   )
 }
 
 export function AccountUsageRow(props: AccountUsageProps) {
-  const { id, provider, read, t } = props
+  const { launcher, provider, read, t } = props
+  const { id } = launcher
   const [open, setOpen] = useState(false)
-  const query = useAccountQuery(id, id, provider, read, open, undefined, props.manualKey)
+  const query = useAccountQuery(id, launcher, provider, read, open)
   const detailsId = useId()
-  const labels = accountLabels(provider, t, !!props.manualKey)
+  const labels = accountLabels(provider, t, launcher.manual)
   const chevron = open ? IconChevronUpOutlineMedium : IconChevronDownOutlineMedium
   return h(
     'div',
@@ -388,7 +390,7 @@ export function AccountUsageRow(props: AccountUsageProps) {
 }
 
 export function AccountUsageContent(props: AccountUsageProps & { query: AccountQuery; detailsId?: string }) {
-  const { id, provider, read, links, t, query, detailsId } = props
+  const { launcher, provider, read, links, t, query, detailsId } = props
   const details = useRef<HTMLDivElement>(null)
   return h(
     'div',
@@ -397,12 +399,13 @@ export function AccountUsageContent(props: AccountUsageProps & { query: AccountQ
       ref: details,
       role: 'group',
       tabIndex: -1,
-      'aria-label': accountLabels(provider, t, !!props.manualKey).title,
+      'aria-label': accountLabels(provider, t, launcher.manual).title,
       className: css.accountRow,
-      'data-dsh-acp-account-details': id,
+      'data-dsh-acp-account-details': launcher.id,
     },
     read &&
       h(AccountDetails, {
+        launcher,
         t,
         locale: props.locale,
         query,

@@ -107,17 +107,16 @@ export async function windowsAgentCommand(
   if (platform !== 'win32' || !seam?.localExecution) return original
   const file = win32.basename(command).toLowerCase()
   const name = file.replace(/\.cmd$/, '')
-  // A copied npm shim can have a new filename, but the installed package must
-  // still declare its original bin. Never infer this binding from a profile ID.
-  const codexAlias =
-    name !== 'codex-acp' && typeof launcher !== 'string' && launcher.runtime === 'codex' && launcher.args.length === 0
-  if (!codexAlias && name === 'opencode') return [await windowsOpenCodeExecutable(command, env, seam, signal, platform)]
-  const binName = codexAlias ? 'codex-acp' : name
+  // Only the bound protocol can select a renamed shim. Still verify the
+  // original package, bin, entry point and complete npm script below.
+  const binding = typeof launcher !== 'string' && !launcher.args.length ? launcher.runtime : undefined
+  const binName = binding === 'codex' ? 'codex-acp' : pin && binding === 'claude' ? 'claude-agent-acp' : name
+  if (binName === 'opencode') return [await windowsOpenCodeExecutable(command, env, seam, signal, platform)]
   const bin = nodeBins.get(binName)
   if (!pin && (!bin || /\.exe$/.test(file) || (command !== basename(command) && !isAbsolute(command)))) return original
   const unverified = () => {
     if (pin) throw new Error('Unsupported Windows launcher')
-    if (codexAlias)
+    if (binName !== name)
       throw new Error('Unsupported Codex npm launcher. Select the installed codex-acp.cmd or a native executable.')
     return original
   }
@@ -169,7 +168,8 @@ export async function windowsAgentCommand(
     return undefined
   })
   if (pin && !localNode && (!dirs.length || dirs.some((s) => !/^([a-z]:|[\\/])[\\/]/i.test(s)))) return unverified()
-  const node = localNode ? besideShim : await seam.resolveExecutable('node', env, signal)
+  // A pinned launcher needs node.exe even when PATHEXT prefers a batch file.
+  const node = localNode ? besideShim : await seam.resolveExecutable(pin ? 'node.exe' : 'node', env, signal)
   if (localNode?.isFile() === false || !isAbsolute(node) || basename(node).toLowerCase() !== 'node.exe')
     throw new Error('The installed Agent npm launcher requires node.exe')
   signal?.throwIfAborted()

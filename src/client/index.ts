@@ -59,6 +59,7 @@ import { AcpOutcomeToast } from './ui/AcpOutcomeToast.ts'
 import { AcpRecoveryDock, DeliveryStatusAction } from './ui/AcpRecoveryDock.ts'
 import { AcpNativeForkRecovery } from './ui/AcpNativeForkRecovery.ts'
 import { AccountPlanControl } from './ui/AccountPlanControl.ts'
+import { accountRevision } from './ui/account-query.ts'
 import { createComposerReview, createComposerSnapshot } from './data/stores/composer-review.ts'
 import { MountedAcpAgentControl } from './ui/AcpAgentControl.ts'
 import {
@@ -247,9 +248,11 @@ async function registerUi(ctx: ClientContext): Promise<void> {
       if (!result.ok) throw result.error
       return result.value
     },
-    accountUsage: async (id, refresh, peek, automatic) => {
-      const result = await acpRemote.accountUsage(id, refresh, peek, automatic, settingsScope.getSnapshot().revision)
+    accountUsage: async (target, refresh, peek, automatic) => {
+      const revision = accountRevision(target, settingsScope.getSnapshot())
+      const result = await acpRemote.accountUsage(target.id, refresh, peek, automatic, revision)
       if (!result.ok) throw new Error('Account information unavailable')
+      accountRevision(target, settingsScope.getSnapshot())
       return result.value
     },
     refreshHealth: (recheck) => {

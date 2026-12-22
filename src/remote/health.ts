@@ -71,9 +71,8 @@ export class AgentHealth {
   ): Promise<AcpHealthView> {
     const signal = this.healthLifetime.signal
     signal.throwIfAborted()
-    const allEntries = [...this.resolved.registry.agents().entries()].sort(([left], [right]) =>
-      left.localeCompare(right),
-    )
+    const { registry } = this.resolved
+    const allEntries = [...registry.agents().entries()].sort(([left], [right]) => left.localeCompare(right))
     // 五态派生的宿主结构门输入（每行共享同一事实；deps 缺省恒 true）
     const hostCompatible = this.resolved.hostCompatible()
     const recheck = request?.recheck === true
@@ -95,7 +94,24 @@ export class AgentHealth {
       }
     }
     const entries = targetAgentId === undefined ? allEntries : allEntries.filter(([id]) => id === targetAgentId)
-    const providers: AcpProviderHealth[] = await Promise.all(
+    // A profile may change during discovery, PATH lookup or a sibling's check.
+    // A reinstall of even the same launcher also retires the previous generation.
+    const generations = recheck ? registry.registeredProviderGenerations?.() : undefined
+    const launches = new Map<string, string>()
+    const current = (
+      id: string,
+      agents = registry.agents(true),
+      latest = registry.registeredProviderGenerations?.(),
+    ) => {
+      const profile = agents.get(id)
+      const route = acpRouteId(id)
+      return (
+        profile &&
+        latest?.[route] === generations?.[route] &&
+        launches.get(id) === profileLaunchIdentityHash(id, profile)
+      )
+    }
+    let providers: AcpProviderHealth[] = await Promise.all(
       entries.map(async ([id, config]) => {
         if (retiredAgentReason(id, config) !== undefined) {
           return {
@@ -114,7 +130,7 @@ export class AgentHealth {
         // The model picker and Settings health must address the same
         // registered profile adapter. A detached top-level stub would create
         // a second cache and can report a different readiness result.
-        const probeCache = this.resolved.registry.probeCacheFor(id)
+        const probeCache = registry.probeCacheFor(id)
         if (probeCache === undefined) {
           return {
             id,
@@ -129,6 +145,7 @@ export class AgentHealth {
           }
         }
         if (recheck) {
+          launches.set(id, profileLaunchIdentityHash(id, config))
           const routeId = acpRouteId(id)
           // A saved configuration and the model picker share the same keyed discovery.
           // A manual re-check also retries a still-fresh authentication failure.
@@ -163,7 +180,8 @@ export class AgentHealth {
         const result = matchingSnapshot?.result
         const cachedAgentVersion = result?.kind === 'ok' ? result.agentInfo?.version?.trim() || null : null
         const version =
-          cachedAgentVersion ?? (recheck && executable ? await this.readVersion(command, searchEnv, signal) : null)
+          cachedAgentVersion ??
+          (recheck && executable && current(id) ? await this.readVersion(command, searchEnv, signal) : null)
         // Readiness is the last completed outcome for this exact configuration.
         // Runtime consumers independently re-probe after their bounded TTL.
         // 版本参考共用同一绑定事实：runtime 绑定 → catalogIdOf → 快照
@@ -206,7 +224,13 @@ export class AgentHealth {
     )
     signal.throwIfAborted()
     authorizeRecheck()
-    if (recheck) this.resolved.registry.modelsChanged?.(entries.map(([id]) => id))
+    if (recheck) {
+      const agents = registry.agents(true)
+      const latest = registry.registeredProviderGenerations?.()
+      providers = providers.filter(({ id }) => !launches.has(id) || current(id, agents, latest))
+      const checked = providers.map(({ id }) => id).filter((id) => launches.has(id))
+      if (checked.length) registry.modelsChanged?.(checked)
+    }
     const liveSessions: AcpLiveSessionContinuity[] | null =
       this.resolved.listLiveSessions === null
         ? null

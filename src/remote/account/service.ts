@@ -20,6 +20,7 @@ import { hasAccountFields } from './fields.ts'
 
 const EMPTY = { checkedAt: null, plan: null, credits: null, windows: [] } as const
 const UNSUPPORTED: AcpAccountUsageView = { ...EMPTY, provider: null, status: 'unsupported' }
+const SUPERSEDED = Symbol('newer manual account check')
 
 interface AccountEntry {
   key: string
@@ -102,7 +103,13 @@ export class AccountUsageService {
     const empty = { ...EMPTY, status: 'available' as const, provider }
     // Custom launchers may choose a different login. Only a user-initiated refresh can start one.
     const custom = customAccountProtocol(id, profile, this.platform)
-    if (custom && (!refresh || automatic || peek)) return empty
+    if (custom) {
+      if (!refresh || automatic || peek) return empty
+      // The launcher can change accounts between clicks without any settings change.
+      // A later refresh supersedes an in-flight read, even across clients.
+      this.entries.get(id)?.stop.abort(SUPERSEDED)
+      this.entries.delete(id)
+    }
     const entry: AccountEntry = this.entries.get(id) ?? { key: key(id, profile), stop: new AbortController() }
     const current = () => {
       const active = this.profiles().get(id)
@@ -202,6 +209,7 @@ export class AccountUsageService {
         return automatic ? empty : { ...EMPTY, provider, status: 'unavailable', checkedAt: Date.now() }
       }
       authorize?.()
+      if (custom) return value
       if (
         latest &&
         request.fileBacked &&
@@ -246,10 +254,14 @@ export class AccountUsageService {
     const operation = run().finally(() => {
       this.inFlight.delete(operation)
       delete entry.pending
+      if (custom && this.entries.get(id) === entry) this.entries.delete(id)
     })
     this.inFlight.add(operation)
     if (!custom) entry.pending = { promise: operation, request }
-    return await operation
+    const result = await operation
+    // Another window can replace this check without sharing our UI listeners.
+    // Offer a retry instead of reporting that the configured launcher is unsupported.
+    return entry.stop.signal.reason === SUPERSEDED ? { ...empty, status: 'unavailable' } : result
   }
 
   async close(): Promise<void> {

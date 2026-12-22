@@ -19,8 +19,9 @@ import {
   Tooltip,
   useDismissOnOutsidePointer,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { accountUsageLinks, accountUsageProvider, customAccountProtocol } from '../../contract/account-usage.ts'
-import { acpAgentIdFromRoute, acpProbeConfigKey } from '../../contract/agent-config.ts'
+import { accountUsageLinks, accountUsageProvider } from '../../contract/account-usage.ts'
+import { acpAgentIdFromRoute } from '../../contract/agent-config.ts'
+import { accountTarget } from './account-query.ts'
 import type { AcpScopeSnapshot } from '../data/logic.ts'
 import { includesRoute, type UseRouteOwnership } from '../data/managed-routes.ts'
 import { composerSelection, useComposerDefault, type ComposerDefaultProvider } from './composer-provider.ts'
@@ -85,14 +86,13 @@ export function AccountPlanControl({
   const available = config && id ? accountUsageProvider(id, config) : undefined
   // A Go subscription belongs to OpenCode Console, never to a BYOK model.
   const queries = available === 'opencode' && !selection?.model?.startsWith('opencode-go/') ? undefined : available
-  const targetKey =
-    config && id ? JSON.stringify([sessionId, id, generation, selection?.model, acpProbeConfigKey(config)]) : null
+  const launcher = config && id ? accountTarget(id, config) : undefined
+  const targetKey = launcher ? JSON.stringify([sessionId, id, generation, selection?.model, launcher.key]) : null
   const [openedFor, setOpenedFor] = useState<string | null>(null)
   const links = config && id ? accountUsageLinks(id, config, selection?.model) : []
   const open = usePlanOpen((value) => value)
   const target = Boolean(queries || links.length)
-  const manualLauncher = config && id && customAccountProtocol(id, config) ? acpProbeConfigKey(config) : undefined
-  const labels = accountLabels(target ? queries : null, t, !!manualLauncher)
+  const labels = accountLabels(target ? queries : null, t, launcher?.manual)
   const anchor = useRef<HTMLButtonElement>(null)
   const surface = useRef<HTMLDivElement>(null)
   useDismissOnOutsidePointer(anchor, open, setOpen, surface)
@@ -102,15 +102,7 @@ export function AccountPlanControl({
   // A new target can only request the restricted automatic meter. Its details stay closed.
   const requiresClick = !target || openedFor !== targetKey
   const expanded = open && !requiresClick
-  const query = useAccountQuery(
-    permitted && (expanded || !manualLauncher) ? targetKey : null,
-    id,
-    queries,
-    read,
-    expanded,
-    anchor,
-    manualLauncher,
-  )
+  const query = useAccountQuery(permitted ? targetKey : null, launcher, queries, read, expanded, anchor)
   const indicator = accountIndicator(query.view, selection?.model, t, formatLocale?.() ?? 'en')
   const pending = query.phase === 'reading'
   const description = [labels.check, indicator?.details, pending && t(indicator ? 'accountUpdating' : 'accountReading')]
@@ -255,13 +247,12 @@ export function AccountPlanControl({
                 h(IconCloseOutlineMedium, { size: 16 }),
               ),
             ),
-            target && config && id
+            target && launcher
               ? h(AccountUsageContent, {
                   locale: formatLocale?.(),
-                  key: `${id}:${acpProbeConfigKey(config)}`,
-                  id,
+                  key: targetKey,
+                  launcher,
                   provider: queries,
-                  manualKey: manualLauncher,
                   read: queries ? read : undefined,
                   links,
                   query,

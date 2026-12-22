@@ -1,6 +1,7 @@
 import { type DelegationInteraction } from '../../contract/delegation.ts'
 import type { RenderFactorySlot } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { AgentDraft } from '../data/logic.ts'
+import type { AccountTarget } from './account-query.ts'
 import type { AcpLocaleKey } from './locales.ts'
 import type { AcpPanelSnapshot } from '../data/stores/panel-store.ts'
 import { type AcpAccountUsageView } from '../../contract/account-usage.ts'
@@ -18,7 +19,12 @@ export interface AcpSectionWire {
   formatLocale?(): string
   storageUsage(): Promise<AcpStorageView>
   scheduleStorageCompaction(enabled: boolean): Promise<AcpStorageView>
-  accountUsage(id: string, refresh: boolean, peek?: boolean, automatic?: boolean): Promise<AcpAccountUsageView>
+  accountUsage(
+    target: AccountTarget,
+    refresh: boolean,
+    peek?: boolean,
+    automatic?: boolean,
+  ): Promise<AcpAccountUsageView>
   /** Passing true probes the configured Agents. The default reads their saved health. */
   refreshHealth(recheck?: boolean): void
   refreshAgentHealth(agentId: string): void

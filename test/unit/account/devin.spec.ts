@@ -170,6 +170,49 @@ it('distinguishes omitted buckets, hidden buckets, exact zero and large balances
   ).toBeUndefined()
 })
 
+it('never uses native credentials for a renamed Devin launcher, even when it reports the same login', async () => {
+  mockHttp(status())
+  const command = process.platform === 'win32' ? 'team-devin.exe' : 'team-devin'
+  const wrapper = { ...profile, command }
+  const spawn = vi.fn(() => ({
+    stdin: new PassThrough(),
+    stdout: new PassThrough().end(auth()),
+    stderr: new PassThrough().end(),
+    done: Promise.resolve({ exitCode: 0, signal: null }),
+    terminate: vi.fn(),
+    waitForExit: async () => true,
+  }))
+  const reader = new AccountUsageService(
+    { ok: true, seam: { spawn, resolveExecutable, localExecution: true } },
+    () => new Map([['devin', wrapper]]),
+  )
+  try {
+    expect((await reader.read('devin', false)).status).toBe('available')
+    expect((await reader.read('devin', false, false, true)).status).toBe('available')
+    expect(spawn).not.toHaveBeenCalled()
+    expect(await reader.read('devin', true)).toEqual({
+      provider: 'devin',
+      status: 'ready',
+      checkedAt: expect.any(Number),
+      plan: 'Pro',
+      credits: null,
+      windows: [],
+    })
+    expect(spawn.mock.calls).toMatchObject([
+      [
+        {
+          argv: [join(tmpdir(), command), 'auth', 'status', '--process-model', 'in-process'],
+        },
+      ],
+    ])
+    expect(version).not.toHaveBeenCalled()
+    expect(send).not.toHaveBeenCalled()
+    expect(await reader.read('devin', false, true)).toMatchObject({ plan: null, windows: [] })
+  } finally {
+    await reader.close()
+  }
+})
+
 it('keeps a legacy passive read plan-only and lets an explicit click upgrade a pending check', async () => {
   mockHttp(status())
   const spawn = vi.fn(() => {

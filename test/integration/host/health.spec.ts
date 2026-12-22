@@ -273,6 +273,55 @@ describe('AcpRemoteService current public surface', () => {
     },
   )
 
+  it('discards a replaced launcher before its version fallback and keeps other rechecks', async () => {
+    const lookup = Promise.withResolvers<boolean>()
+    const started = Promise.withResolvers<void>()
+    const profiles = { devin: DEVIN, other: { ...DEVIN, command: 'other-agent' } }
+    const queryVersion = vi.fn(async () => '1.2.3')
+    const modelsChanged = vi.fn()
+    const { instance } = service({
+      registry: { ...registry(profiles, {}), modelsChanged },
+      checkExecutable: async (command) => {
+        if (command !== 'devin') return true
+        started.resolve()
+        return lookup.promise
+      },
+      queryVersion,
+    })
+    const health = instance.health({ recheck: true })
+    await started.promise
+    profiles.devin = { ...DEVIN, command: 'replacement' }
+    lookup.resolve(true)
+    const { providers } = await health
+    expect(queryVersion).toHaveBeenCalledExactlyOnceWith('other-agent', {}, expect.any(AbortSignal))
+    expect(providers).toMatchObject([{ id: 'other', version: '1.2.3' }])
+    expect(modelsChanged).toHaveBeenCalledExactlyOnceWith(['other'])
+  })
+
+  it('drops a late version if the same launcher was removed and installed again', async () => {
+    const started = Promise.withResolvers<void>()
+    const version = Promise.withResolvers<string>()
+    const modelsChanged = vi.fn()
+    let generation = 'original'
+    const { instance } = service({
+      registry: {
+        ...registry({ devin: DEVIN }, {}),
+        registeredProviderGenerations: () => ({ 'acp-devin': generation }),
+        modelsChanged,
+      },
+      queryVersion: () => {
+        started.resolve()
+        return version.promise
+      },
+    })
+    const health = instance.health({ recheck: true, agentId: 'devin' })
+    await started.promise
+    generation = 'reinstalled'
+    version.resolve('1.2.3')
+    expect((await health).providers).toEqual([])
+    expect(modelsChanged).not.toHaveBeenCalled()
+  })
+
   it('never starts a version fallback after disable during executable lookup', async () => {
     const lookup = Promise.withResolvers<boolean>()
     const started = Promise.withResolvers<void>()
