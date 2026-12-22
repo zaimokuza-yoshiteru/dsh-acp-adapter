@@ -82,6 +82,7 @@ export interface AcpMcpLease {
     | {
         readonly denial?: AcpPermissionFeedback
         readonly ambiguous?: true
+        readonly humanReviewOnly?: true
         readonly arguments?: Record<string, unknown>
         readonly targets?: readonly AcpPatchTarget[]
       }

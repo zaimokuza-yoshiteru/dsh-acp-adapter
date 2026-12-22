@@ -33,6 +33,14 @@ it('preserves approvals and live ACP checklists when Execution Host and Timeline
               '*** Begin Patch\n*** Add File: notes.md\n+Update the setup guide\n*** Add File: checklist.md\n+Check prerequisites\n*** End Patch',
           },
         },
+        {
+          name: 'apply_patch',
+          arguments: {
+            input: '*** Begin Patch\n*** Add File: outside.md\n+Only in the disclosure\n*** End Patch',
+            sandbox_permissions: 'danger-full-access',
+            justification: 'Update documentation outside the workspace.',
+          },
+        },
         { name: 'timeline_tree', arguments: { action: 'start', title: 'Release checks' } },
       ],
     }
@@ -67,11 +75,23 @@ it('preserves approvals and live ACP checklists when Execution Host and Timeline
     await capture('patch-detail')
     await patch.getByRole('radio', { name: 'Reject this operation', exact: true }).click()
     await patch.getByRole('button', { name: 'Submit', exact: true }).click()
+    const elevated = patch.filter({ hasText: 'outside.md' })
+    await elevated.waitFor({ state: 'visible', timeout: 15000 })
+    const facts = await elevated.innerText()
+    expect(facts).toContain('Requested sandbox access: danger-full-access')
+    expect(facts).toContain('Update documentation outside the workspace.')
+    expect(facts).not.toContain('Only in the disclosure')
+    await capture('patch-sandbox')
+    await elevated.getByRole('button', { name: 'Request details', exact: true }).click()
+    expect(await elevated.locator('[data-question-detail]').innerText()).toContain('Only in the disclosure')
+    await elevated.getByRole('radio', { name: 'Reject this operation', exact: true }).click()
+    await elevated.getByRole('button', { name: 'Submit', exact: true }).click()
     const request = page.locator('[data-approval-key]').filter({ hasText: 'timeline_tree' })
     await request.getByRole('button', { name: 'Allow once', exact: true }).click()
     const agent = required(world.ctx.agents.get(await done))
     expect(acpPermissionAudit(world, 'bridge').map((row) => [row.data.toolName, row.data.reason])).toEqual([
       ['apply_patch', 'invalid-patch'],
+      ['apply_patch', 'approval-required'],
       ['apply_patch', 'approval-required'],
       ['timeline_tree', 'approval-required'],
     ])

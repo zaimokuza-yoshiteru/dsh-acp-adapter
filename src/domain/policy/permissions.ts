@@ -376,12 +376,24 @@ function filePermissionText(
       const label = kind === 'delete' ? copy.deleteFile : kind === 'add' ? copy.createFile : copy.editFile
       return `${label}: ${visibleCommand(path)}`
     })
+    const shown = new Set(['input', 'toolSummary'])
+    if (typeof input.sandbox_permissions === 'string' && typeof input.justification === 'string') {
+      // Present verified operations before the Agent's free text. Keep the reason on one line.
+      summary.unshift(`${copy.sandboxAccess}: ${visibleCommand(input.sandbox_permissions)}`)
+      const reason = JSON.stringify(input.justification).replace(
+        /[\u2028-\u202e\u2066-\u2069]/gu,
+        (char) => '\\u' + char.charCodeAt(0).toString(16),
+      )
+      summary.push(`${copy.justification}: ${visibleCommand(reason)}`)
+      shown.add('sandbox_permissions')
+      shown.add('justification')
+    }
     const details = [`${copy.patch}\n\n${markdownCodeBlock(visibleCommand(body))}`]
     if (Object.keys(other).length || tool.locations?.length)
       details.push(permissionRequestDetail({ ...tool, rawInput: other })!)
     return {
       title: paths.size === 1 ? copy.applyPatch : copy.patchFiles(paths.size),
-      shown: new Set(['input', 'toolSummary']),
+      shown,
       paths: [],
       summary,
       detail: details.join('\n\n'),

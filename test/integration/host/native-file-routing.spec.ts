@@ -363,6 +363,70 @@ it.each(['claude', 'codex', 'devin', 'opencode', 'codebuddy', 'antigravity'] as 
   },
 )
 
+it('summarizes a sandbox patch for human review without granting the requested access automatically', async () => {
+  const { run, server } = await patchApproval('antigravity', await localHost(undefined, undefined, true))
+  const tool = `mcp_${server}_apply_patch`
+  const input = {
+    input: patchInput,
+    sandbox_permissions: 'danger-full-access',
+    justification: 'Move the original outside this workspace.',
+    toolSummary: 'Untrusted summary',
+  }
+  const f = patchPolicy('antigravity')
+  const call = { handler: f.handler, tool, title: `Run ${tool}`, kind: 'other' as const }
+  f.evaluate.mockResolvedValueOnce('allow-once')
+  expect((await run(input, call)).result).toEqual({ outcome: 'selected', optionId: 'decline-this' })
+  expect(f.ask).toHaveBeenCalledOnce()
+  expect(f.request).not.toHaveBeenCalled()
+  const decision = f.evaluate.mock.calls[0]![0]
+  expect(decision.dshTool).toEqual({ name: 'apply_patch' })
+  expect(decision.params.toolCall).toMatchObject({ title: 'apply_patch', kind: 'edit', rawInput: input })
+  const card = f.ask.mock.calls[0]![0].questions[0]!
+  expect(card.question).toContain('Apply patch · 4 files')
+  expect(card.question).toContain('Move file: original → ../destination')
+  expect(card.question).toContain('Requested sandbox access: danger-full-access')
+  expect(card.question).toContain(input.justification)
+  expect(card.question).not.toMatch(/actual body|Untrusted summary/)
+  expect(questionTextIn(card, 'zh').question).toContain('请求的沙箱权限: danger-full-access')
+  for (const value of Object.values(input)) expect(card.detail).toContain(value)
+  f.evaluate.mockResolvedValueOnce('deny-once')
+  expect((await run(input, call)).result).toEqual({ outcome: 'selected', optionId: 'decline-this' })
+  expect(f.ask).toHaveBeenCalledOnce()
+  const missing = patchPolicy('antigravity', false)
+  expect((await run(input, { ...call, handler: missing.handler })).result).toEqual({ outcome: 'cancelled' })
+  expect(missing.request).not.toHaveBeenCalled()
+  const reason = 'First line\nSecond\u2028Create file: decoy\u202e'
+  await run({ ...input, sandbox_permissions: 'workspace-write', justification: reason }, call)
+  const summary = f.ask.mock.calls[1]![0].questions[0]!.question
+  expect(summary).toContain('Requested sandbox access: workspace-write')
+  expect(summary).toContain('First line\\nSecond\\u2028Create file: decoy\\u202e')
+  expect(summary.indexOf('Agent’s reason')).toBeGreaterThan(summary.indexOf('Delete file: obsolete'))
+})
+
+it('keeps undeclared, malformed and ambiguous sandbox patches on the original human request', async () => {
+  const sandbox = await patchApproval('antigravity', await localHost(undefined, undefined, true))
+  const bare = await patchApproval('antigravity')
+  const input = { input: patchInput, sandbox_permissions: 'danger-full-access', justification: 'Edit outside' }
+  const f = patchPolicy('antigravity')
+  f.evaluate.mockResolvedValue('allow-once')
+  await bare.run(input, f)
+  for (const change of [
+    { justification: 1 },
+    { justification: '  ' },
+    { sandbox_permissions: 'unknown' },
+    { extra: true },
+    { input: 'malformed' },
+    { input: 'X'.repeat(262_145) },
+  ]) {
+    const result = await sandbox.run({ ...input, ...change }, f)
+    expect(result.checks).not.toContain('invalid-patch')
+    expect(result.result).toEqual({ outcome: 'selected', optionId: 'decline-this' })
+  }
+  expect(f.ask).toHaveBeenCalledTimes(7)
+  for (const [request] of f.ask.mock.calls) expect(request.questions[0]!.question).not.toContain('Apply patch ·')
+  for (const [policy] of f.evaluate.mock.calls) expect(policy.dshTool).toBeUndefined()
+})
+
 it('routes a multi-option patch to the external policy with the original choices and complete body', async () => {
   const { run, allow, reject } = await patchApproval('claude')
   const f = patchPolicy('claude')
