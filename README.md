@@ -24,24 +24,12 @@
 
 | DSH           | 复制到「包名或地址」                         |
 | ------------- | -------------------------------------------- |
-| 0.3.0-rc.4    | `@zaimokuza/dsh-acp-adapter@0.3.0-rc.4.5`    |
+| 0.3.0-rc.4    | `@zaimokuza/dsh-acp-adapter@0.3.0-rc.4.6`    |
 | 0.3.0-alpha.1 | `@zaimokuza/dsh-acp-adapter@0.3.0-alpha.1.1` |
 
 **通过 npm 包名安装后更新**　打开 **插件 → 已安装 → ACP 适配器 → 版本**，点击 **重新检查**。展开列表，勾选 **显示预发布版本**，在匹配的版本旁点击 **更新** 并确认。通过本地包或 Git 安装时，详情页没有这份版本列表。
 
 > 看到「没有可直接安装的新版本」时也可以展开列表查看 RC。省略版本号会安装 npm 的 `latest`，可能与当前 DSH 不兼容。[其他版本](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) · [迁移旧配置](docs/agent-compatibility.md#旧配置与迁移)
-
-<details>
-<summary>本地试装候选包 0.3.0-rc.4.6</summary>
-
-`@zaimokuza/dsh-acp-adapter@0.3.0-rc.4.6` 仅适用于 DSH `0.3.0-rc.4`。试装时，将示例路径替换为本地候选包的绝对路径，按使用环境选择一条命令。
-
-```sh
-dsh plugin --profile desktop add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-rc.4.6.tgz" --save-exact
-npx @deepseek-ai/dsh@0.3.0-rc.4 plugin --profile web add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-rc.4.6.tgz" --save-exact
-```
-
-</details>
 
 ## 连接 Agent
 
