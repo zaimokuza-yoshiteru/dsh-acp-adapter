@@ -8,6 +8,8 @@ Check the scope beside blank or duplicate options. A standing grant can affect f
 
 For a verified DSH `apply_patch` request, the card lists file operations and both paths of a move. Open **Request details** to read the full patch before deciding. If the file list cannot be verified, inspect the original request. Conflicting tool identities or an incomplete DSH patch require human review. An automatic allow cannot approve them.
 
+When an Agent requests wider sandbox access for a patch through `session/request_permission`, check the requested level, the affected files and the Agent’s reason. These requests require human confirmation. Deny rules still apply. If the access fields or file list cannot be verified, the card keeps the original request.
+
 ## Agent modes and DSH tool permissions in a conversation
 
 After selecting an ACP model, you can preselect settings from the connection check. Some idle sessions let you choose the next mode while disconnected. Reconnect to change other settings. Controls are read-only during a turn or with view-only access.

@@ -82,9 +82,7 @@ export function acpProbeConfigKey<
   C extends Pick<AcpStubAgentConfig, 'command' | 'args' | 'env'> & { readonly runtime?: AcpConfiguredRuntime },
 >(config: C): string {
   const envKeys = Object.keys(config.env).sort()
-  const envHashes = Object.entries(config.env)
-    .sort(([left], [right]) => left.localeCompare(right))
-    .map(([key, value]) => [key, shortSecretHash(value)])
+  const envHashes = envKeys.map((key) => [key, shortSecretHash(config.env[key]!)])
   return JSON.stringify({
     command: config.command,
     args: config.args,

@@ -34,7 +34,7 @@ export interface AcpProbeCacheLike {
 }
 
 export interface AcpHealthRegistryLike {
-  agents(): ReadonlyMap<string, AcpAgentConfig>
+  agents(registered?: boolean): ReadonlyMap<string, AcpAgentConfig>
   readonly registeredProviders?: () => readonly string[]
   readonly switchableProviders?: () => readonly string[]
   readonly registeredProviderGenerations?: () => Readonly<Record<string, string>>
@@ -131,7 +131,7 @@ export interface AcpRemoteServiceDeps {
   /** 可执行存在性检查；缺省 `seam.resolveExecutable`（seam 缺席时恒 false）。 */
   checkExecutable?: (command: string, searchEnv: Record<string, string>, signal: AbortSignal) => Promise<boolean>
   /** 版本查询；缺省经 seam 的 `<command> --version` 尽力而为（seam 缺席时恒 null）。 */
-  queryVersion?: (command: string, searchEnv: Record<string, string>, signal: AbortSignal) => Promise<string | null>
+  queryVersion?: (cmd: string | string[], env: Record<string, string>, signal: AbortSignal) => Promise<string | null>
   /**
    * 加载期解析的 subprocess seam（host composition 注入）。
    * 仅驱动两个缺省实现：ok 时 checkExecutable=resolveExecutable 预检、

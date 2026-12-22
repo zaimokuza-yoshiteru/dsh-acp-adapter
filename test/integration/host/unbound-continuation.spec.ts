@@ -357,7 +357,7 @@ describe('a prompt the Agent answered with an error', () => {
           input: 'private',
         }),
       }),
-      'Usage limit reached. token=<redacted> Try again at 18:42.',
+      'You’ve reached your Codex usage limit. Try again at 18:42. token=<redacted>',
     ],
   ] as const)('ends the turn with %s without replay or recovery', async (code, rejection, message) => {
     const h = await harness({ failFirstPrompt: () => rejection })

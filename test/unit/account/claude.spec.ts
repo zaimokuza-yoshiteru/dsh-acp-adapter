@@ -3,6 +3,7 @@ import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AcpAgentConfig } from '../../../src/contract/agent-config.ts'
 import { readClaudeAccount } from '../../../src/remote/account/claude.ts'
+import { AccountUsageService } from '../../../src/remote/account/service.ts'
 import type { AcpSubprocessSpawnSpec } from '../../../src/runtime/process/subprocess.ts'
 
 const profile: AcpAgentConfig = { name: 'Claude', command: 'claude-agent-acp', args: [], env: {}, runtime: 'claude' }
@@ -62,6 +63,7 @@ function fake(account: unknown = subscriber, payload: unknown = usage, exitCode 
 describe('Claude subscription control channel', () => {
   beforeEach(() => {
     // Mocked processes must not depend on a developer's provider routing.
+    vi.stubEnv('PATH', '//test/bin')
     for (const name of [
       'HOME',
       'USERPROFILE',
@@ -147,6 +149,40 @@ describe('Claude subscription control channel', () => {
     )
     expect(fixture.handle.stdin.writableEnded).toBe(true)
     expect(fixture.handle.waitForExit).toHaveBeenCalled()
+  })
+
+  it('uses a legacy Claude wrapper only on request and rechecks access before asking for usage', async () => {
+    const current = fake()
+    current.seam.resolveExecutable.mockResolvedValue('/test/bin/team-claude')
+    const wrapper = { name: 'Work', command: 'team-claude', args: [], env: { CLAUDE_CONFIG_DIR: '/work' } }
+    const reader = new AccountUsageService(
+      { ok: true, seam: current.seam },
+      () => new Map([['claude', wrapper]]),
+      'darwin',
+    )
+    try {
+      expect((await reader.read('claude', false, false, true)).status).toBe('available')
+      expect(current.seam.resolveExecutable).not.toHaveBeenCalled()
+      expect(await reader.read('claude', true)).toMatchObject({
+        status: 'ready',
+        plan: 'Pro',
+        windows: [{ remainingPercent: 0 }],
+      })
+      const launch = current.seam.spawn.mock.calls[0]![0]
+      expect(launch.argv.slice(0, 2)).toEqual(['/test/bin/team-claude', '--cli'])
+      expect(launch.env).toMatchObject(wrapper.env)
+      const denied = fake()
+      current.seam.spawn.mockReturnValueOnce(denied.handle)
+      await expect(
+        reader.read('claude', true, false, false, () => {
+          if (denied.requests.length) throw new Error('settings access revoked')
+        }),
+      ).rejects.toThrow('settings access revoked')
+      expect(denied.requests).toHaveLength(1)
+      expect(await reader.read('claude', false, true)).toMatchObject({ plan: null, windows: [] })
+    } finally {
+      await reader.close()
+    }
   })
 
   it('does not invent a quota when a token is logged in without rate-limit access', async () => {

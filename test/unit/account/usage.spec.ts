@@ -15,12 +15,18 @@ import type {
 
 const devin: AcpAgentConfig = { name: 'My agent', command: 'devin', args: ['acp'], env: {}, runtime: 'devin' }
 const agy: AcpAgentConfig = { ...devin, command: '/custom/bin/agy', runtime: 'antigravity' }
+const agyLaunchers = ['win32', 'linux', 'darwin'].flatMap((platform) =>
+  ['agy', 'team-agy'].map((file) => ({ platform, file })),
+)
 
 function service(profiles: Map<string, AcpAgentConfig>, methods: Partial<SubprocessSeam> = {}, platform = 'darwin') {
+  const bin = platform === 'win32' ? 'C:/Tools' : '/opt/bin'
+  for (const key of ['PATH', 'HOME', 'USERPROFILE']) vi.stubEnv(key, bin)
+  onTestFinished(() => void vi.unstubAllEnvs())
   return new AccountUsageService(
     {
       ok: true,
-      seam: { localExecution: true, spawn: vi.fn(), resolveExecutable: vi.fn(), ...methods },
+      seam: { localExecution: true, spawn: vi.fn(), resolveExecutable: async (cmd) => bin + '/' + cmd, ...methods },
     },
     () => profiles,
     platform,
@@ -91,14 +97,19 @@ function agyReader(headlessBuckets?: object[]) {
 }
 
 describe('Agent account reads', () => {
-  it('requires an explicit Codex runtime for renamed launchers and keeps the CLI checks', () => {
+  it('uses the bound runtime for renamed launchers', () => {
     const alias = { command: 'team-agent', args: [], env: {} }
     const codex = { ...alias, runtime: 'codex' as const }
     expect(accountUsageProvider('work', codex)).toBe('codex')
     expect(accountUsageProvider('work', { ...codex, command: 'C:/Tools/team-agent.cmd' }, 'win32')).toBe('codex')
+    expect(accountUsageProvider('claude', { ...alias, command: 'team-agent.cmd' }, 'win32')).toBe('claude')
+    expect(accountUsageProvider('claude', { ...alias, command: 'team-agent.cmd' }, 'linux')).toBeUndefined()
     expect(accountUsageProvider('work', alias)).toBeUndefined()
-    expect(accountUsageProvider('codex', alias)).toBeUndefined()
-    expect(accountUsageProvider('work', { ...alias, runtime: 'claude' })).toBeUndefined()
+    expect(accountUsageProvider('codex', alias)).toBe('codex')
+    expect(accountUsageProvider('codex', { ...alias, runtime: 'claude' })).toBe('claude')
+    for (const runtime of ['devin', 'antigravity'] as const)
+      expect(accountUsageProvider('work', { ...alias, runtime, args: ['acp'] })).toBe(runtime)
+    expect(accountUsageProvider('work', codex, 'linux', {}, 'files')).toBeUndefined()
     for (const command of [
       '',
       'C:team-agent',
@@ -117,6 +128,25 @@ describe('Agent account reads', () => {
     expect(accountUsageProvider('work', { ...codex, env: { CODEX_CONFIG: '{}' } })).toBeUndefined()
   })
 
+  it('checks the inner Codex executable even when the outer launcher is absolute', () => {
+    const query = (platform: string, CODEX_PATH: string, PATH: string) =>
+      accountUsageProvider(
+        'codex',
+        {
+          command: platform === 'win32' ? 'C:/My Tools/team.exe' : '/opt/team',
+          args: [],
+          env: { CODEX_PATH, PATH },
+        },
+        platform,
+      )
+    expect(query('linux', 'codex', '/bin:/opt/bin')).toBe('codex')
+    for (const path of ['/bin:', './bin:/bin', '']) expect(query('linux', 'codex', path)).toBeUndefined()
+    expect(query('linux', '/opt/bin/codex', '.')).toBe('codex')
+    expect(query('win32', 'codex.exe', 'C:/Tools')).toBeUndefined()
+    expect(query('win32', 'C:/Program Files/codex.exe', 'C:/Tools')).toBeUndefined()
+    expect(query('win32', 'C:/Tools/codex.exe', '.')).toBe('codex')
+  })
+
   it('accepts explicit local CLI launches and declines unsupported contexts', async () => {
     const codex = { ...devin, runtime: 'codex' as const, command: 'codex-acp', args: [] }
     expect(accountUsageProvider('custom', codex)).toBe('codex')
@@ -124,9 +154,10 @@ describe('Agent account reads', () => {
       accountUsageProvider('custom', { ...codex, env: { CODEX_HOME: '.project-login' } }, 'darwin'),
     ).toBeUndefined()
     expect(accountUsageProvider('custom', { ...codex, env: { CODEX_PATH: './bin/codex' } }, 'darwin')).toBeUndefined()
-    expect(accountUsageProvider('custom', codex, 'linux', { MODEL_PROVIDER: 'enterprise' })).toBeUndefined()
+    expect(accountUsageProvider('custom', codex, 'linux', { PATH: '/bin', MODEL_PROVIDER: 'org' })).toBeUndefined()
     expect(
       accountUsageProvider('custom', { ...codex, env: { model_provider: '' } }, 'win32', {
+        PATH: 'C:/Tools',
         MODEL_PROVIDER: 'enterprise',
       }),
     ).toBe('codex')
@@ -145,7 +176,7 @@ describe('Agent account reads', () => {
     expect(accountUsageProvider('custom', { ...agy, args: ['acp', '--login'] }, 'darwin')).toBeUndefined()
     const remote = new AccountUsageService(
       { ok: true, seam: { spawn: vi.fn(), resolveExecutable: vi.fn() } },
-      () => new Map([['custom', devin]]),
+      () => new Map([['custom', { ...devin, env: { PATH: '//test/bin' } }]]),
     )
     expect(await remote.read('custom', true)).toMatchObject({
       status: 'unsupported',
@@ -156,10 +187,10 @@ describe('Agent account reads', () => {
     })
   })
 
-  it.each(['win32', 'linux', 'darwin'])('reads headless Antigravity quota on demand on %s', async (platform) => {
-    const command = platform === 'win32' ? 'C:\\Program Files\\Agy\\agy.exe' : '/opt/bin/agy'
+  it.each(agyLaunchers)('reads Antigravity quota on demand via $file on $platform', async ({ platform, file }) => {
+    const command = platform === 'win32' ? 'C:\\Program Files\\Agy\\' + file + '.exe' : '/opt/bin/' + file
     const resetTime = new Date(Date.now() + 86400000).toISOString()
-    const profile = { ...agy, command: 'agy', env: { GEMINI_HOME: 'user-profile' } }
+    const profile = { ...agy, command: file, env: { GEMINI_HOME: 'user-profile' } }
     const body = {
       status: 'SUCCESS',
       response: 'account identity must stay private',
@@ -189,6 +220,8 @@ describe('Agent account reads', () => {
     const resolveExecutable = vi.fn(async () => command)
     const reader = service(new Map([['custom', profile]]), { spawn, resolveExecutable }, platform)
     expect(await reader.read('custom', false)).toMatchObject({ status: 'available', checkedAt: null })
+    expect(await reader.read('custom', false, false, true)).toMatchObject({ status: 'available', checkedAt: null })
+    expect(resolveExecutable).not.toHaveBeenCalled()
     expect(spawn).not.toHaveBeenCalled()
     expect(await reader.read('custom', true)).toEqual({
       provider: 'antigravity',
@@ -209,6 +242,8 @@ describe('Agent account reads', () => {
       [command, 'usage', '--json'],
     ])
     expect(spawn.mock.calls.map(([spec]) => spec.env)).toEqual([profile.env, profile.env])
+    expect(await reader.read('custom', false, true)).toMatchObject({ plan: null, windows: [] })
+    await reader.close()
   })
 
   it.each([
@@ -247,7 +282,7 @@ describe('Agent account reads', () => {
         .mockImplementationOnce(() => cliOutput('', message + '\nprivate@example.test', 1))
       const reader = service(
         new Map([['id', { ...agy, command: 'agy' }]]),
-        { spawn, resolveExecutable: async () => 'agy.exe' },
+        { spawn, resolveExecutable: async () => 'C:/Tools/agy.exe' },
         'win32',
       )
       const result = await reader.read('id', true)
@@ -298,7 +333,7 @@ describe('Agent account reads', () => {
         started.resolve()
         return p
       })
-    const reader = service(current, { spawn, resolveExecutable: async () => 'agy.exe' }, 'win32')
+    const reader = service(current, { spawn, resolveExecutable: async () => 'C:/Tools/agy.exe' }, 'win32')
     const pending = reader.read('id', true)
     await started.promise
     current.clear()
@@ -506,7 +541,7 @@ describe('Agent account reads', () => {
       windows: [],
     })
     expect(spawn.mock.calls.map(([spec]) => spec.argv)).toEqual([
-      ['devin', 'auth', 'status', '--process-model', 'in-process'],
+      ['/opt/bin/devin', 'auth', 'status', '--process-model', 'in-process'],
     ])
     await reader.close()
   })
@@ -579,6 +614,17 @@ describe('Agent account reads', () => {
     await next.report({ plan_tier: 'Business', quota: { '3p-weekly': { remaining_fraction: 0.7 } } })
     expect(await next.reading).toMatchObject({ plan: null, windows: [{ key: 'gemini-5h', remainingPercent: 22 }] })
   })
+
+  it.skipIf(process.platform === 'win32')(
+    'discards Antigravity status when the login changes between callbacks',
+    async () => {
+      const { open } = agyReader([{ id: 'weekly', remaining_fraction: 0.4 }])
+      const { report, reading } = await open()
+      await report({ email: 'first@example.test', plan_tier: 'Pro' })
+      await report({ email: 'second@example.test', quota: { weekly: { remaining_fraction: 0.7 } } })
+      expect(await reading).toMatchObject({ status: 'unavailable', plan: null, windows: [] })
+    },
+  )
 
   it.skipIf(process.platform === 'win32')(
     'only allocates an agy terminal on demand, merges initialization stages and removes its private socket',
@@ -682,6 +728,15 @@ it('keeps Codex seat allowance separate from metered windows and credits, includ
     windows: [{ remainingPercent: 70 }, { scope: 'seat', remainingPercent: 0 }],
   })
   expect(read({ individualLimit: { remainingPercent: 101 } }).windows).toEqual([])
+  expect(read({ primary: { usedPercent: 100, resetsAt: 1800000000000 } }).windows).toMatchObject([
+    { remainingPercent: 0, resetsAt: null },
+  ])
+  expect(
+    read({
+      primary: { usedPercent: -1 },
+      secondary: { usedPercent: 102, windowDurationMins: 10080, resetsAt: 1800000000 },
+    }).windows,
+  ).toEqual([{ key: 'secondary', minutes: 10080, remainingPercent: 0, resetsAt: 1800000000000 }])
   const enterprise = codexFields(
     { account: { type: 'chatgpt', planType: 'enterprise' } },
     {
@@ -699,6 +754,8 @@ it('keeps Codex seat allowance separate from metered windows and credits, includ
 })
 
 it('keeps automatic queries out of Claude, OpenCode, Antigravity and CodeBuddy, even on a local Host', async () => {
+  // Simulate a supported first-party Claude profile even on a host with a custom gateway.
+  for (const key of Object.keys(process.env)) if (/^(?:ANTHROPIC_|CLAUDE_)/i.test(key)) vi.stubEnv(key, undefined)
   const spawn = vi.fn(),
     resolveExecutable = vi.fn(),
     spawnTerminal = vi.fn()

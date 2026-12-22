@@ -5,7 +5,7 @@ import type { GenerateOptions, LlmModelInfo, LlmResolvedModelInfo } from '@deeps
 import type { AcpStubAgentConfig } from '../../domain/session/agent-config.ts'
 import type { AcpLogFields } from '../../domain/observability/logging.ts'
 import type { SubprocessSeamResolution } from '../../runtime/process/subprocess.ts'
-import { acpLaunchEnvironment } from '../../domain/session/launch-fingerprint.ts'
+import { acpLaunchEnvironment, profileLauncher } from '../../domain/session/launch-fingerprint.ts'
 import { windowsAgentCommand } from '../../runtime/process/windows-npm-launch.ts'
 import { buildAcpSpawnPlan } from '../../domain/policy/sandbox.ts'
 import {
@@ -100,6 +100,7 @@ export function createNativeProfileProbe(
         }),
     prepareProbe: async ({ config: probeConfig, argv }) => {
       const env = await acpLaunchEnvironment({ config: probeConfig })
+      probeConfig = profileLauncher(profileId, probeConfig)
       const prefix = await windowsAgentCommand(probeConfig, env, subprocess.ok ? subprocess.seam : undefined)
       const plan = buildAcpSpawnPlan({
         mode: 'danger-full-access',

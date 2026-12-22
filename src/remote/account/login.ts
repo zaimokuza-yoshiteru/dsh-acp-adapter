@@ -2,6 +2,7 @@ import { lstat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { isStandardCodexLauncher, type AcpAccountProvider } from '../../contract/account-usage.ts'
+import { isLocalDevinReviewProfile } from '../../contract/devin-review.ts'
 import type { AcpAgentConfig } from '../../contract/agent-config.ts'
 
 /** Only direct CLI profiles with a locally observable login can reuse a snapshot.
@@ -10,6 +11,7 @@ import type { AcpAgentConfig } from '../../contract/agent-config.ts'
  * abandoned auth.json. */
 export interface AccountRead {
   explicit: boolean
+  checkAccess?(): void
   readonly automatic?: boolean
   /** Recheck both the calling principal and the observed login before an automatic lookup. */
   confirmLogin?(): Promise<void>
@@ -73,7 +75,7 @@ export async function loginRevision(
   provider: AcpAccountProvider,
   profile: AcpAgentConfig,
 ): Promise<string | undefined> {
-  if (provider === 'devin') {
+  if (provider === 'devin' && isLocalDevinReviewProfile(profile)) {
     const file = devinLoginFile(profile.env)
     return file ? revision(file) : undefined
   }

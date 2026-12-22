@@ -24,6 +24,7 @@ import { createHash } from 'node:crypto'
 import { basename } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { effectiveRuntimeOf, type AcpStubAgentConfig } from './agent-config.ts'
+import { accountUsageProvider } from '../../contract/account-usage.ts'
 import { windowsPathForComparison } from '../../contract/windows-path.ts'
 import { isLocalDevinReviewProfile } from '../../contract/devin-review.ts'
 import { executableOverrideEnvFor } from '../../agents/compatibility.ts'
@@ -81,6 +82,14 @@ export function profileLaunchIdentityHash(
  */
 export async function acpLaunchEnvironment(input: AcpLaunchEnvironmentInput): Promise<Record<string, string>> {
   return { ...input.config.env }
+}
+
+export function profileLauncher(id: string, config: AcpStubAgentConfig) {
+  const provider = process.platform === 'win32' && accountUsageProvider(id, config, 'win32', process.env, 'launch')
+  const pin = !!provider && provider !== 'opencode'
+  // A legacy ID must not reinterpret an unrelated installed npm bin.
+  const runtime = pin && effectiveRuntimeOf(id, config)
+  return { ...config, ...(runtime && { runtime }), pin }
 }
 
 // Persisted identity format: preserve the retired slot and original ordering so

@@ -1,6 +1,5 @@
-import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
 import { expect, it, vi } from 'vitest'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { connectFreshWorkspace, writeComposerDraft } from '#host-support'
@@ -24,17 +23,14 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
     // Direct local ACP launch makes these profiles eligible. The account RPC returns
     // synthetic plans, so this permanent regression uses no login or billing endpoint.
     const agent = join(root, 'test/mock-agent/mock-agent.ts')
-    const command = join(host.workspaceCwd, process.platform === 'win32' ? 'codex-acp.cmd' : 'codex-acp')
-    writeFileSync(
-      command,
-      process.platform === 'win32'
-        ? `@echo off\r\n"${process.execPath}" "${agent}" %*\r\n`
-        : `#!/usr/bin/env node\nimport(${JSON.stringify(pathToFileURL(agent).href)})\n`,
-      { mode: 0o755 },
+    const suffix = process.platform === 'win32' ? '.exe' : ''
+    const [command, buddy] = ['codex-acp', 'codebuddy'].map((name) => join(host.workspaceCwd, name + suffix))
+    copyFileSync(process.execPath, command)
+    const spawn = host.ctx.subprocess.spawn.bind(host.ctx.subprocess)
+    vi.spyOn(host.ctx.subprocess, 'spawn').mockImplementation(({ argv: [exe, ...args], ...spec }) =>
+      spawn({ ...spec, argv: [command, buddy, devinCli].includes(exe) ? [exe, agent, ...args] : [exe, ...args] }),
     )
-    const buddy = join(host.workspaceCwd, process.platform === 'win32' ? 'codebuddy.cmd' : 'codebuddy')
     copyFileSync(command, buddy)
-    // Devin accepts devin(.exe), not a Windows .cmd wrapper. Keep that fixture settings-only there.
     const devinCli = join(host.workspaceCwd, 'devin')
     const directDevin = process.platform !== 'win32'
     if (directDevin) copyFileSync(command, devinCli)
@@ -205,7 +201,8 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
     } finally {
       await page.emulateMedia({ forcedColors: null })
     }
-    expect(await mainPanel.getByRole('button', { name: 'Refresh account information', exact: true }).count()).toBe(0)
+    // A mid-turn quota failure can arrive before the next automatic check.
+    await mainPanel.getByRole('button', { name: 'Refresh account information', exact: true }).waitFor()
     const assertButtonAnchor = async () => {
       // A responsive layout can move both elements between two DevTools calls.
       // Read the trigger and its controlled panel in the same layout frame.
@@ -515,3 +512,100 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
     await host.close()
   }
 }, 120_000)
+
+it('requires a deliberate lookup for an inferred launcher and binds each lookup to the displayed settings', async () => {
+  const host = await launchAdapterWorld()
+  let browser: TestBrowser | undefined
+  const command = join(host.workspaceCwd, process.platform === 'win32' ? 'team-agent.exe' : 'team-agent')
+  const launches: string[] = []
+  const spawn = host.ctx.subprocess.spawn.bind(host.ctx.subprocess)
+  const agent = join(root, 'test/mock-agent/mock-agent.ts')
+  // Exercise the real settings, Remote, Host and CLI protocol, substituting only the vendor executable.
+  const intercept = vi.spyOn(host.ctx.subprocess, 'spawn').mockImplementation(({ argv: [exe, ...args], ...spec }) => {
+    if (exe !== command) return spawn({ ...spec, argv: [exe, ...args] })
+    if (args.join(' ') !== 'cli app-server') return spawn({ ...spec, argv: [exe, agent, ...args] })
+    launches.push(exe)
+    const replies = {
+      initialize: {},
+      'account/read': { account: { type: 'chatgpt', planType: 'Team' } },
+      'account/rateLimits/read': {
+        rateLimits: { primary: { usedPercent: launches.length * 10, windowDurationMins: 300 } },
+      },
+    }
+    const program = `
+      const replies = ${JSON.stringify(replies)}
+      require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+        const { id, method } = JSON.parse(line)
+        if (id) console.log(JSON.stringify({ id, result: replies[method] }))
+      })`
+    return spawn({ ...spec, argv: [exe, '-e', program] })
+  })
+  try {
+    copyFileSync(process.execPath, command)
+    const profile = {
+      name: 'Office',
+      command,
+      args: [],
+      env: {
+        HOME: host.workspaceCwd,
+        CODEX_HOME: host.workspaceCwd,
+        DEFAULT_AUTH_REQUEST: '',
+        MODEL_PROVIDER: '',
+        CODEX_CONFIG: '',
+        CODEX_PATH: '',
+      },
+    }
+    await host.ctx.settings.replace('dsh-acp-adapter', { agents: { codex: profile } })
+    const service = host.ctx.get('dshAcp') as AcpRemoteService
+    await service.health({ agentId: 'codex', recheck: true })
+    const revision = required(
+      host.ctx.settings.describe({ redactSecrets: true }).find((form) => form.ns === 'dsh-acp-adapter'),
+    ).revision
+    await expect(service.accountUsage('codex', true)).rejects.toThrow()
+    await expect(service.accountUsage('codex', true, false, false, revision + 1)).rejects.toThrow()
+    await host.ctx.agentDefaultModel.saveSelection({ provider: 'acp-codex', model: 'mock-model-a' })
+    browser = await launchBrowser({ headless: true, channel: process.env.DSH_E2E_BROWSER_CHANNEL })
+    const page = await newEnglishPage(browser)
+    await page.goto(host.authenticatedUrl)
+    await connectFreshWorkspace(page, host.workspaceCwd)
+    const trigger = page.getByRole('button', { name: 'View plan and quota', exact: true }).first()
+    const panel = page.getByRole('region', { name: 'Plan and quota' })
+    const check = { name: 'Check account information' }
+    await trigger.press('Enter')
+    await panel.getByRole('button', check).waitFor()
+    expect(await panel.innerText()).toContain('team-agent')
+    expect(await panel.innerText()).not.toContain(host.workspaceCwd)
+    expect(launches).toHaveLength(0)
+    const evidence = join(root, '.local/e2e-account-plan')
+    mkdirSync(evidence, { recursive: true })
+    await page.screenshot({ path: join(evidence, 'manual-composer.png') })
+    await panel.getByRole('button', check).press('Enter')
+    await panel.getByText('90% remaining').waitFor()
+    await panel.getByRole('button', { name: 'Refresh account information' }).press('Enter')
+    await panel.getByText('80% remaining').waitFor()
+    await page.keyboard.press('Escape')
+    await panel.waitFor({ state: 'hidden' })
+    expect(await trigger.locator('progress').count()).toBe(0)
+    await trigger.click()
+    await panel.getByRole('button', check).waitFor()
+    expect(await panel.locator('progress').count()).toBe(0)
+    await page.keyboard.press('Escape')
+    const detail = await openAcpPluginDetail(page)
+    const row = (id: string) => detail.locator(`[data-dsh-acp-account="${id}"]`)
+    await row('codex').getByRole('button', { name: 'View plan and quota' }).click()
+    await row('codex').getByRole('button', check).waitFor()
+    expect(launches).toHaveLength(2)
+    await row('codex').getByRole('button', check).click()
+    await row('codex').getByText('70% remaining').waitFor()
+    await host.ctx.settings.replace('dsh-acp-adapter', { agents: { codex: { ...profile, runtime: 'codex' } } })
+    await row('codex').getByText('70% remaining').waitFor({ state: 'hidden' })
+    await expect(service.accountUsage('codex', true, false, false, revision)).rejects.toThrow()
+    await row('codex').getByRole('button', { name: 'View plan and quota' }).click()
+    await row('codex').getByText('60% remaining').waitFor()
+    expect(launches).toHaveLength(4)
+  } finally {
+    intercept.mockRestore()
+    await browser?.close()
+    await host.close()
+  }
+}, 90_000)

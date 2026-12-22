@@ -662,7 +662,7 @@ export async function installInstalledProfileRegistry(
         // id (`codex`), while the LLM registry addresses the execution route
         // as `acp-codex`. Keep those two namespaces separate; otherwise the
         // Settings panel's targeted check is always reported as unknown.
-        agents: () => new Map(Object.entries(agents)),
+        agents: (active) => new Map(Object.entries(agents).filter(([id, p]) => !active || p === activeAgents[id])),
         registeredProviders: () => [...registrations.keys()].map(acpRouteId),
         switchableProviders: () =>
           [...registrations.keys()]
@@ -673,7 +673,7 @@ export async function installInstalledProfileRegistry(
         // Health delegates to the exact adapter registered for the profile;
         // this keeps Settings and the stock ModelPicker on one cache/key and
         // one in-flight probe. There is deliberately no detached fallback.
-        probeCacheFor: (profileId) => profileAdapters.get(profileId),
+        probeCacheFor: (id) => (agents[id] === activeAgents[id] ? profileAdapters.get(id) : undefined),
         modelsChanged: (profileIds) => {
           for (const id of profileIds) registrations.get(id)?.replace([acpRouteId(id)])
         },
@@ -1098,7 +1098,7 @@ export async function installInstalledProfileRegistry(
   let profileInstances: ReadonlyMap<string, string> = new Map()
   const refreshConfig = (): void => {
     if (disposed) return
-    const snapshot = structuredClone(config.agents.get())
+    const snapshot: typeof agents = structuredClone(config.agents.get())
     const ids = Object.keys(snapshot).sort()
     const profileList = JSON.stringify(ids)
     if (profileList !== registeredProfileIds) {
@@ -1108,6 +1108,7 @@ export async function installInstalledProfileRegistry(
     for (const [id, instance] of profileInstances) {
       if (snapshot[id]) Object.assign(snapshot[id], { [ACP_PROFILE_INSTANCE]: instance })
     }
+    for (const id of ids) if (JSON.stringify(agents[id]) === JSON.stringify(snapshot[id])) snapshot[id] = agents[id]!
     agents = snapshot
     onSettingsChange()
     const reviewEnabled = config.aiApproval.get()

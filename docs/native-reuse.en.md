@@ -61,19 +61,22 @@ The lead’s **Session panel** shows members, shared tasks and background jobs. 
 
 ## Account and usage
 
-With account query and settings update access, select the quota bar or gauge to check your plan, limits, update time and resets. Plugin details query usage when you expand the account section. Connection checks do not fetch balances.
+With account query and settings update access, select the quota bar or gauge, or expand the account section in plugin details to check your plan, limits, update time and resets. Connection checks do not fetch balances.
 
-The bar shows the shortest applicable limit for the model. An exhausted personal seat takes precedence. A gauge means no percentage could be verified. Times use your local time zone. Context occupancy and session costs cannot establish a subscription balance.
+If a limit error appears while the bar still shows capacity, select **Refresh account information** in the panel. The bar reflects the last check. Your model, workspace or session may have a separate budget. A retry time alone cannot identify a quota window. If the outcome is unknown, check what ran before retrying to avoid repeating work.
+
+The bar usually shows the shortest applicable window. An exhausted personal seat takes priority, followed by an exhausted window with the latest known reset. Open the panel for all reported balances and reset times in your time zone. Full timestamps in chat errors include the host’s UTC offset. A gauge means no percentage could be verified. Context occupancy and session costs cannot establish a subscription balance.
 
 - **Devin and Codex**. With verified local file-based sign-in and a visible composer, usage refreshes every five minutes or at an earlier reset. Hidden pages pause updates and check only overdue data on return. A previous result for the same login can stay visible while updating, for up to ten minutes or until any window resets.
-- **Renamed Codex launchers**. Set `runtime: codex` explicitly, leave the argument list empty, and make sure the launcher forwards `cli app-server`. On Windows, use a native executable or a launcher matching the official npm shim. Select the gauge or expand the account section to check usage. The adapter never starts these launchers automatically for usage.
-- **Manual refresh only**. Results from a renamed Codex launcher, a keyring login or a plan-only Devin response stay in the current panel when you return to the window. Select **Refresh account information** to check again. Closing the panel, losing access, changing profiles or reaching the expiry clears them. The adapter cannot detect sign-in changes inside a custom launcher. Refresh after switching accounts.
+- **Custom launchers**. Renamed Codex, Claude, Devin and Antigravity launchers support manual checks only. With an explicit runtime binding, opening the panel starts a check. When the runtime comes from a legacy profile ID (`codex`, `claude` or `devin`), verify the program name and select **Check account information** each time you open the panel. Results stay in that panel only. Refresh manually after switching accounts in the launcher. Renamed Devin launchers report the plan only.
 - **Claude Agent and Antigravity**. The adapter shows verified first-party CLI limits. For third-party services or API keys, check with the provider.
 - **OpenCode**. Check Go limits for your local Console login in plugin details, or in the composer when using a Go model. For other models check the provider.
 - **CodeBuddy and GitHub Copilot**. Eligible profiles link to a plan page or usage guide. For `cbc --acp`, explicitly select the CodeBuddy runtime. Check the browser’s signed-in account. Private deployments may use an organization-specific portal.
 
 <details>
 <summary>Account isolation and data sources</summary>
+
+- Custom launchers must forward the relevant account commands, such as `cli app-server` for Codex. Use a local executable name or absolute path. Windows also supports verified npm launchers for Codex and Claude. If you set `CODEX_PATH` on Windows, use an absolute path without spaces or shell metacharacters so a different working directory cannot select another account.
 
 - Only Devin and Codex can reuse an in-memory Host preview. The scope includes the Agent, registration generation, launch configuration and sign-in file revision. The adapter verifies sign-in before display and rechecks metadata every 30 seconds while reusing visible results without launching a CLI. A login or access change invalidates reuse.
 - Devin checks `auth status` and the standard `devin/credentials.toml`. Usage requests go only to `https://server.codeium.com` using Host proxy settings with redirects blocked. The user, team and plan must match. Only a temporary transport failure with all three still verified can retain a stale value with a warning. On-demand balances are signed USD amounts. For custom logins or failed queries, check [Devin usage](https://app.devin.ai/settings/usage).

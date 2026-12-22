@@ -172,15 +172,17 @@ async function decidePermission(
   }
   // A title can fence revocation, never establish permission identity. Keep
   // ambiguous evidence intact for human inspection and policy denials.
-  const humanOnly =
+  const ambiguous =
     (verifiedToolName === undefined &&
       (targetSignal !== undefined ||
         inspected?.titleMatchesCurrentTool === true ||
         inspected?.reason === 'approval-required')) ||
     (verifiedToolName === 'apply_patch' && (!patchInput || patch?.ambiguous === true))
+  // A verified patch can have an accurate file summary and still require a person.
+  const humanOnly = ambiguous || patch?.humanReviewOnly === true
   // Audit, policy and human disclosure share the same complete input. The
   // compact file list is a separate Host-only hint, never a tool argument.
-  const normalized = humanOnly
+  const normalized = ambiguous
     ? request.toolCall
     : verifiedToolName === 'apply_patch'
       ? {
@@ -230,8 +232,10 @@ async function decidePermission(
         ) ||
         (verifiedToolName === undefined && isDevinMcpRequest(scope.agent(), request.toolCall)),
     },
-    humanOnly ? undefined : verifiedToolName,
-    humanOnly ? { humanReviewOnly: true } : patch?.targets && { patchTargets: patch.targets },
+    ambiguous ? undefined : verifiedToolName,
+    humanOnly
+      ? { humanReviewOnly: true, ...(!ambiguous && patch?.targets && { patchTargets: patch.targets }) }
+      : patch?.targets && { patchTargets: patch.targets },
   )
   // Recheck after the race, even when the answer resolved in the same microtask as cancellation.
   const response = await raceAbort(pending, approvalSignal, cancelled)

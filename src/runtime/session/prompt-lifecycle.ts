@@ -3,7 +3,7 @@ import { performance } from 'node:perf_hooks'
 import type { LiveDiagnosticTrace } from '../../contract/live-diagnostic-trace.ts'
 import type { AcpClientConnection } from '../../protocol/v1/connection.ts'
 import { AcpClientError } from '../../protocol/v1/errors.ts'
-import { providerErrorCodes } from '../../protocol/v1/request-error.ts'
+import { isDevinResourceError, providerErrorCodes } from '../../protocol/v1/request-error.ts'
 import { waitWithin } from '../process/timeout.ts'
 
 const safeAcpErrorCodes = new Set([
@@ -55,9 +55,7 @@ function structuredProviderErrorKind(error: unknown): 'resource_exhausted' | 'un
     const cause = (error as { readonly cause?: unknown }).cause
     if (typeof cause !== 'object' || cause === null || !('data' in cause)) return 'unavailable'
     const data = (cause as { readonly data?: unknown }).data
-    return typeof data === 'object' && data !== null && 'errorKind' in data && data.errorKind === 'resource_exhausted'
-      ? 'resource_exhausted'
-      : 'unavailable'
+    return isDevinResourceError(data) ? 'resource_exhausted' : 'unavailable'
   } catch {
     return 'unavailable'
   }

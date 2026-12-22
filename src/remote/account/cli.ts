@@ -1,4 +1,5 @@
 import type { AccountRead } from './login.ts'
+import { isStandardCodexLauncher } from '../../contract/account-usage.ts'
 import { readDevinQuota } from './devin.ts'
 import { tmpdir } from 'node:os'
 import type { Readable, Writable } from 'node:stream'
@@ -34,6 +35,7 @@ export async function collect(stream: Readable, maxBytes?: number): Promise<stri
 async function codexAccount(stdin: Writable, stdout: Readable, request?: AccountRead): Promise<AccountFields> {
   const input = lines(stdout)
   function send(method: string, id?: number, params?: object) {
+    request?.checkAccess?.()
     stdin.write(JSON.stringify({ method, id, params }) + '\n')
   }
   async function reply(id: number): Promise<unknown> {
@@ -87,13 +89,17 @@ export async function readAccountCli(
   provider: 'codex' | 'devin' | 'antigravity',
   signal: AbortSignal,
   request?: AccountRead,
+  platform: string = process.platform,
 ): Promise<AccountFields> {
   const args = {
     codex: ['cli', 'app-server'],
     devin: ['auth', 'status', '--process-model', 'in-process'],
     antigravity: ['usage', '--json'],
   }[provider]
-  const prefix = await windowsAgentCommand(profile, profile.env, seam, signal)
+  const pin =
+    provider !== 'antigravity' &&
+    (provider === 'devin' || platform === 'win32' || !isStandardCodexLauncher(profile.command))
+  const prefix = await windowsAgentCommand({ ...profile, runtime: provider }, profile.env, seam, signal, platform, pin)
   signal.throwIfAborted()
   const handle = seam.spawn({ argv: [...prefix, ...args], env: profile.env, cwd: tmpdir(), graceMs: 300, signal })
   const done = handle.done.catch(() => null)
@@ -127,6 +133,7 @@ export async function readAccountCli(
     stdin.end()
     const output = await collect(stdout)
     if ((await Promise.race([done, stopped.promise]))?.exitCode !== 0) throw new Error('Devin account unavailable')
+    profile = { ...profile, command: prefix[0] }
     if (request?.explicit || request?.automatic) return readDevinQuota(seam, profile, output, signal, request)
     if (request) request.passive = true
     return devinPlan(output)

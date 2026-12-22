@@ -53,6 +53,7 @@ export function publicAcpErrorMessage(message: string): string {
 
 export class AcpClientError extends Error {
   readonly kind: AcpErrorKind
+  readonly quotaWindow?: AcpClientErrorDetails['quotaWindow']
   readonly providerCode: AcpClientErrorDetails['providerCode']
   /** Stable ACP code. Provider rejections refine the generic protocol code. */
   readonly code: string
@@ -69,6 +70,7 @@ export class AcpClientError extends Error {
     super(publicAcpErrorMessage(message), details.cause !== undefined ? { cause: details.cause } : undefined)
     this.name = 'AcpClientError'
     this.kind = kind
+    if (kind === 'resource-exhausted') this.quotaWindow = details.quotaWindow
     this.providerCode = kind === 'protocol-error' ? details.providerCode : undefined
     this.code = this.providerCode ?? ACP_ERROR_CODES[kind]
     this.category = details.category ?? ACP_ERROR_KIND_CATEGORY[kind]

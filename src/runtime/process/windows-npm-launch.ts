@@ -1,5 +1,5 @@
 import { open, readFile, realpath, stat } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep, win32 } from 'node:path'
 import type { SubprocessSeam } from './subprocess.ts'
 
 const npmHeader = '@ECHO off\nGOTO start\n:find_dp0\nSET dp0=%~dp0\nEXIT /b\n:start\nSETLOCAL\nCALL :find_dp0\n'
@@ -90,46 +90,62 @@ function nodeShimBody(target: string): string {
 
 /** Expand a verified npm shim to its equivalent argv prefix, without parsing batch commands. */
 export async function windowsAgentCommand(
-  launcher: string | { readonly command: string; readonly runtime?: string; readonly args: readonly string[] },
+  launcher: string | { command: string; runtime?: string; args: readonly string[]; pin?: boolean },
   env: Record<string, string>,
   seam?: SubprocessSeam,
   signal?: AbortSignal,
-  platform: NodeJS.Platform = process.platform,
+  platform: string = process.platform,
+  pin = typeof launcher !== 'string' && launcher.pin,
 ): Promise<[string, ...string[]]> {
   const command = typeof launcher === 'string' ? launcher : launcher.command
   const original: [string] = [command]
+  if (pin && platform !== 'win32' && seam?.localExecution) {
+    const path = await seam.resolveExecutable(command, env, signal)
+    if (path.startsWith('/') && (command.startsWith('/') ? path === command : basename(path) === command)) return [path]
+    throw new Error('Unexpected account executable')
+  }
   if (platform !== 'win32' || !seam?.localExecution) return original
-  const file = basename(command).toLowerCase()
-  if (file.endsWith('.exe')) return original
+  const file = win32.basename(command).toLowerCase()
   const name = file.replace(/\.cmd$/, '')
-  // A copied npm shim can have a new filename, but the installed package must
-  // still declare its original bin. Never infer this binding from a profile ID.
-  const codexAlias =
-    name !== 'codex-acp' && typeof launcher !== 'string' && launcher.runtime === 'codex' && launcher.args.length === 0
-  if (!codexAlias && name === 'opencode') return [await windowsOpenCodeExecutable(command, env, seam, signal, platform)]
-  const binName = codexAlias ? 'codex-acp' : name
+  // Only the bound protocol can select a renamed shim. Still verify the
+  // original package, bin, entry point and complete npm script below.
+  const binding = typeof launcher !== 'string' && !launcher.args.length ? launcher.runtime : undefined
+  const binName = binding === 'codex' ? 'codex-acp' : pin && binding === 'claude' ? 'claude-agent-acp' : name
+  if (binName === 'opencode') return [await windowsOpenCodeExecutable(command, env, seam, signal, platform)]
   const bin = nodeBins.get(binName)
-  if (!bin || (command !== basename(command) && !isAbsolute(command))) return original
+  if (!pin && (!bin || /\.exe$/.test(file) || (command !== basename(command) && !isAbsolute(command)))) return original
   const unverified = () => {
-    if (codexAlias)
+    if (pin) throw new Error('Unsupported Windows launcher')
+    if (binName !== name)
       throw new Error('Unsupported Codex npm launcher. Select the installed codex-acp.cmd or a native executable.')
     return original
   }
-
+  const key = Object.keys(env).findLast((k) => /^path$/i.test(k)) ?? 'PATH'
+  const path = env[key] ?? process.env.PATH ?? ''
+  const dirs = Array.from(path.split(';'), (s) => s.replace(/^(['"])(.*)\1$/, '$2')).filter(Boolean)
+  if (pin && path !== dirs.join(';')) env = { ...env, [key]: dirs.join(';') }
   const lookup = async (name: string) => {
     try {
-      return await seam.resolveExecutable(name, env, signal)
+      const path = await seam.resolveExecutable(name, env, signal)
+      if (win32.isAbsolute(path) && (!win32.isAbsolute(name) || !win32.relative(name, path))) return path
     } catch {
       signal?.throwIfAborted()
       return undefined
     }
   }
-  const shim = await lookup(command)
-  if (!shim || !isAbsolute(shim) || basename(shim).toLowerCase() !== name + '.cmd')
-    return file.endsWith('.cmd') ? unverified() : original
+  const complete = !/\.(exe|cmd)$/.test(file) && (pin || command === win32.basename(command))
   // CreateProcess can already run a native PATH executable, even if a .cmd is
   // earlier on PATH. Preserve a working native launch unless the user chose .cmd.
-  if (file === name && (await lookup(name + '.exe'))) return original
+  const ordered = pin && complete && file.includes('.') && !win32.isAbsolute(command) && dirs.length > 1
+  for (const base of ordered ? dirs.map((dir) => win32.join(dir, command)) : [command]) {
+    const exact = pin && file.includes('.') && file === name && (await lookup(base))
+    if (exact && win32.basename(exact).toLowerCase() === file) return [exact]
+    const native = complete && (await lookup(base + '.exe'))
+    if (native && win32.basename(native).toLowerCase() === file + '.exe') return pin ? [native] : original
+  }
+  const shim = bin && !file.endsWith('.exe') && (await lookup(complete && pin ? command + '.cmd' : command))
+  if (!bin || !shim || win32.basename(shim).toLowerCase() !== name + '.cmd')
+    return pin || file.endsWith('.cmd') ? unverified() : original
 
   const [packageName, entry] = bin
   const { root, target } = npmPaths(shim, packageName, entry)
@@ -151,7 +167,9 @@ export async function windowsAgentCommand(
     if (error.code !== 'ENOENT') throw error
     return undefined
   })
-  const node = localNode ? besideShim : await seam.resolveExecutable('node', env, signal)
+  if (pin && !localNode && (!dirs.length || dirs.some((s) => !/^([a-z]:|[\\/])[\\/]/i.test(s)))) return unverified()
+  // A pinned launcher needs node.exe even when PATHEXT prefers a batch file.
+  const node = localNode ? besideShim : await seam.resolveExecutable(pin ? 'node.exe' : 'node', env, signal)
   if (localNode?.isFile() === false || !isAbsolute(node) || basename(node).toLowerCase() !== 'node.exe')
     throw new Error('The installed Agent npm launcher requires node.exe')
   signal?.throwIfAborted()

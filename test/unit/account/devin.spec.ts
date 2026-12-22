@@ -14,6 +14,7 @@ vi.mock('../../../src/runtime/process/executable-version.ts', () => ({ queryExec
 const identity = { user: 'fixture-user', team: 'fixture-team', plan: 'Pro' }
 const endpoint = 'https://server.codeium.com'
 const profile = { name: 'Devin', command: 'devin', args: ['acp'], env: {} }
+const resolveExecutable = async (command: string) => join(tmpdir(), command)
 const planStatus = {
   planInfo: { planName: 'Pro' },
   dailyQuotaRemainingPercent: 0,
@@ -45,6 +46,7 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'acp-devin-quota-'))
   vi.stubEnv('APPDATA', dir)
   vi.stubEnv('XDG_DATA_HOME', dir)
+  vi.stubEnv('PATH', dir)
   await mkdir(join(dir, 'devin'))
   file = join(dir, 'devin', 'credentials.toml')
   await writeFile(file, keyText)
@@ -168,6 +170,49 @@ it('distinguishes omitted buckets, hidden buckets, exact zero and large balances
   ).toBeUndefined()
 })
 
+it('never uses native credentials for a renamed Devin launcher, even when it reports the same login', async () => {
+  mockHttp(status())
+  const command = process.platform === 'win32' ? 'team-devin.exe' : 'team-devin'
+  const wrapper = { ...profile, command }
+  const spawn = vi.fn(() => ({
+    stdin: new PassThrough(),
+    stdout: new PassThrough().end(auth()),
+    stderr: new PassThrough().end(),
+    done: Promise.resolve({ exitCode: 0, signal: null }),
+    terminate: vi.fn(),
+    waitForExit: async () => true,
+  }))
+  const reader = new AccountUsageService(
+    { ok: true, seam: { spawn, resolveExecutable, localExecution: true } },
+    () => new Map([['devin', wrapper]]),
+  )
+  try {
+    expect((await reader.read('devin', false)).status).toBe('available')
+    expect((await reader.read('devin', false, false, true)).status).toBe('available')
+    expect(spawn).not.toHaveBeenCalled()
+    expect(await reader.read('devin', true)).toEqual({
+      provider: 'devin',
+      status: 'ready',
+      checkedAt: expect.any(Number),
+      plan: 'Pro',
+      credits: null,
+      windows: [],
+    })
+    expect(spawn.mock.calls).toMatchObject([
+      [
+        {
+          argv: [join(tmpdir(), command), 'auth', 'status', '--process-model', 'in-process'],
+        },
+      ],
+    ])
+    expect(version).not.toHaveBeenCalled()
+    expect(send).not.toHaveBeenCalled()
+    expect(await reader.read('devin', false, true)).toMatchObject({ plan: null, windows: [] })
+  } finally {
+    await reader.close()
+  }
+})
+
 it('keeps a legacy passive read plan-only and lets an explicit click upgrade a pending check', async () => {
   mockHttp(status())
   const spawn = vi.fn(() => {
@@ -185,7 +230,7 @@ it('keeps a legacy passive read plan-only and lets an explicit click upgrade a p
     }
   })
   const reader = new AccountUsageService(
-    { ok: true, seam: { spawn, resolveExecutable: vi.fn(), localExecution: true } },
+    { ok: true, seam: { spawn, resolveExecutable, localExecution: true } },
     () =>
       new Map([
         ['devin', profile],
@@ -221,7 +266,7 @@ it('retains the original observation time on a temporary outage and withdraws ol
     }
   })
   const reader = new AccountUsageService(
-    { ok: true, seam: { spawn, resolveExecutable: vi.fn(), localExecution: true } },
+    { ok: true, seam: { spawn, resolveExecutable, localExecution: true } },
     () => new Map([['devin', profile]]),
   )
   const peek = () => reader.read('devin', false, true)
@@ -273,7 +318,7 @@ it('uses the verified Devin endpoint for automatic reads and retains only a veri
     }
   })
   const reader = new AccountUsageService(
-    { ok: true, seam: { spawn, localExecution: true, resolveExecutable: vi.fn() } },
+    { ok: true, seam: { spawn, localExecution: true, resolveExecutable } },
     () =>
       new Map([
         ['devin', profile],

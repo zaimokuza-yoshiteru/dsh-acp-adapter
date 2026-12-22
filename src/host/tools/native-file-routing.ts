@@ -69,6 +69,21 @@ export function registersFileTool(fiber: Fiber, name: NativeFileToolName): boole
     : Reflect.get(config, name) === true
 }
 
+function declaresSandboxRequest(definition: ToolDefinition, args: Record<string, unknown>): boolean {
+  const mode = args.sandbox_permissions
+  const fields = plainToolRecord(definition.parameters.properties)
+  const access = plainToolRecord(fields?.sandbox_permissions)
+  return (
+    (mode === 'workspace-write' || mode === 'danger-full-access') &&
+    typeof args.justification === 'string' &&
+    !!args.justification.trim() &&
+    access?.type === 'string' &&
+    Array.isArray(access.enum) &&
+    access.enum.includes(mode) &&
+    plainToolRecord(fields?.justification)?.type === 'string'
+  )
+}
+
 /** Parse only an unambiguous wire argument with the executing suite's own parser.
  * An Agent tool, scoped override or unknown provider may speak another patch dialect. */
 export function inspectDshPatch(
@@ -76,7 +91,8 @@ export function inspectDshPatch(
   agent: Agent,
   definition: ToolDefinition | undefined,
   rawInput: unknown,
-): { ambiguous: true } | { error: string } | { targets: readonly AcpPatchTarget[] } | undefined {
+):
+  { ambiguous: true } | { error: string } | { targets: readonly AcpPatchTarget[]; humanReviewOnly?: true } | undefined {
   const args = plainToolRecord(rawInput)
   const input = args?.input
   // Missing bodies and unknown approval fields stay on the original human request.
@@ -84,18 +100,24 @@ export function inspectDshPatch(
     !args ||
     !Object.hasOwn(args, 'input') ||
     Object.keys(args).some(
-      (key) => key !== 'input' && !(key === 'toolSummary' && typeof args.toolSummary === 'string'),
+      (key) =>
+        key !== 'input' &&
+        key !== 'sandbox_permissions' &&
+        key !== 'justification' &&
+        !(key === 'toolSummary' && typeof args.toolSummary === 'string'),
     ) ||
     typeof input !== 'string' ||
     !input.trim()
   )
     return { ambiguous: true }
-  // Bound synchronous parsing. Larger complete patches keep normal approval.
-  if (input.length > 262_144 || definition?.name !== 'apply_patch') return
+  // Sandbox requests must retain human review even if parsing or provenance checks fail.
+  const sandbox = Object.hasOwn(args, 'sandbox_permissions') || Object.hasOwn(args, 'justification')
+  const fallback = sandbox ? { ambiguous: true as const } : undefined
+  if (input.length > 262_144 || definition?.name !== 'apply_patch') return fallback
   const fileTools = nativeToolProvider(ctx, agent, definition, '@deepseek-ai/dsh-tool-fs', (owner) =>
     registersFileTool(owner, 'apply_patch'),
   )
-  if (!fileTools) return
+  if (!fileTools || (sandbox && !declaresSandboxRequest(definition, args))) return fallback
   try {
     const { parsePatch, PatchParseError } = createRequire(fileTools)('@deepseek-ai/dsh-fs-patch') as {
       parsePatch(input: string): readonly AcpPatchTarget[]
@@ -108,11 +130,11 @@ export function inspectDshPatch(
         path,
         ...(moveTo !== undefined && { moveTo }),
       }))
-      if (targets.length) return { targets }
+      if (targets.length) return sandbox ? { targets, humanReviewOnly: true } : { targets }
     } catch (error) {
       // Preserve preflight's original authority. Extra fields permit a
       // presentation hint, never a new automatic syntax denial.
-      if (Object.keys(args).length !== 1 || !(error instanceof PatchParseError)) return
+      if (Object.keys(args).length !== 1 || !(error instanceof PatchParseError)) return fallback
       // Some parser explanations interpolate a path. Only copy fixed header diagnostics.
       const detail =
         error.reason === "Expected '*** Begin Patch'" || error.reason === "Expected '*** End Patch'"
@@ -122,8 +144,8 @@ export function inspectDshPatch(
     }
   } catch {
     // An optional peer or its precise registration could not be verified.
-    return
   }
+  return fallback
 }
 
 /** DSH does not enumerate scoped ToolGuard callbacks. Its public Cordis
