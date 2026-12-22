@@ -31,6 +31,18 @@ Choose Devin, Codex, Claude Agent, OpenCode, Antigravity or CodeBuddy in the **D
 
 > You can expand the list to check for RCs even if DSH shows no recommended update. Omitting the version installs npm’s `latest`, which may be incompatible with your host. [Other versions](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) · [Migrate older profiles](docs/agent-compatibility.en.md#legacy-profiles-and-migration)
 
+<details>
+<summary>Try the local candidate 0.3.0-rc.4.6</summary>
+
+`@zaimokuza/dsh-acp-adapter@0.3.0-rc.4.6` requires DSH `0.3.0-rc.4`. Replace the example path with the absolute path to the local candidate tarball and run the command for your profile.
+
+```sh
+dsh plugin --profile desktop add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-rc.4.6.tgz" --save-exact
+npx @deepseek-ai/dsh@0.3.0-rc.4 plugin --profile web add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-rc.4.6.tgz" --save-exact
+```
+
+</details>
+
 ## Connect an Agent
 
 1. [Install the Agent CLI and sign in](docs/agent-compatibility.en.md#launch-and-sign-in) on the computer running DSH.
