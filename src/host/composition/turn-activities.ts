@@ -1,5 +1,5 @@
 import { identifiedPlanActivity } from './identified-plans.ts'
-import { codexGuardianDenialTurn } from '../../agents/codex.ts'
+import { codexGuardianDenial } from '../../agents/codex.ts'
 import { codeBuddyBashFailed, isCodeBuddyConnection } from '../../agents/codebuddy.ts'
 import {
   EXTERNAL_DELEGATION_PENDING_LIMIT,
@@ -32,6 +32,7 @@ import type { ReplySegments } from './reply-segments.ts'
 import type * as acp from '@agentclientprotocol/sdk'
 
 type Observation = { anchor: string; seq: number }
+export type ApprovalFailure = { kind: 'denied' } | { kind: 'usageLimit'; retryAt: string | undefined }
 
 interface TurnActivityHost {
   sessionId: string
@@ -429,23 +430,31 @@ export function turnActivities(host: TurnActivityHost) {
     onUpdate,
     reviewReply,
     failedTools,
-    hasRepeatedGuardianDenials(anchor: string, failures?: readonly NormalizedActivity[]) {
+    approvalFailure(anchor: string, failures?: readonly NormalizedActivity[]): ApprovalFailure | undefined {
       const threadId = runtime.acpSessionId
-      if (profileKind !== 'codex' || runtime.agentInfo?.name !== '@agentclientprotocol/codex-acp' || !threadId)
-        return false
+      if (profileKind !== 'codex' || runtime.agentInfo?.name !== '@agentclientprotocol/codex-acp' || !threadId) return
       // The activity map already coalesces duplicate patches by call ID.
-      const deniedTurns = new Set<string>()
+      const deniedTurns = new Map<string, { count: number; limit: boolean; retryAt: string | undefined }>()
       for (const { activityId } of failures ?? failedTools()) {
         if (!activityId.startsWith('tool:') || activityOwners.get(activityId)?.anchor !== anchor) continue
         const id = activityId.slice('tool:'.length)
         if (toolStartObservations.get(id)?.anchor !== anchor) continue
         const call = toolCallReducer.get(id)
-        const turn = call && codexGuardianDenialTurn(threadId, call)
-        if (!turn) continue
-        if (deniedTurns.has(turn)) return true
-        deniedTurns.add(turn)
+        const denial = call && codexGuardianDenial(threadId, call)
+        if (!denial) continue
+        const previous = deniedTurns.get(denial.turnId)
+        deniedTurns.set(denial.turnId, {
+          count: (previous?.count ?? 0) + 1,
+          limit: denial.limit && (previous?.limit ?? true),
+          retryAt: !previous || previous.retryAt === denial.retryAt ? denial.retryAt : undefined,
+        })
       }
-      return false
+      // Only attribute a cause when independent reviews in one turn agree.
+      for (const turn of deniedTurns.values()) {
+        if (turn.count < 2) continue
+        if (deniedTurns.size === 1 && turn.limit) return { kind: 'usageLimit', retryAt: turn.retryAt }
+        return { kind: 'denied' }
+      }
     },
     scheduleActivity,
     stopWatchingTerminalOutcomes,

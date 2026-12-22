@@ -60,6 +60,7 @@ import type { AcpConnectionSpec, AcpProcessExit } from '../../runtime/process/ty
 
 import { acpConfigOptionsSnapshot, advertisesIndependentModelControls, isModelConfigOption } from './config-options.ts'
 import { AcpClientError, AcpDisconnectedError } from './errors.ts'
+import { PromptQuotaWindows } from './quota-window.ts'
 import { classifyRequestError, requestFailureMessage } from './request-error.ts'
 import type {
   AcpSessionNotification,
@@ -407,6 +408,7 @@ export class AcpClientConnection {
   private initializePromise: Promise<acp.InitializeResponse> | undefined
   private connectionClosePromise: Promise<void> | undefined
   private negotiated: acp.InitializeResponse | undefined
+  private quotaWindows: PromptQuotaWindows | undefined
   /**
    * connection poison：触发放弃的 RPC 操作名（未 poison 为 undefined）。
    * 一次性不信任声明——被弃 RPC 的迟到响应可能与后续帧交错，连接协议状态从此
@@ -866,6 +868,7 @@ export class AcpClientConnection {
     if (onUpdate !== undefined) this.updateListeners.add(onUpdate)
     this.terminalPromptSessionIds.delete(sessionId)
     this.activePromptSessionIds.add(sessionId)
+    this.quotaWindows?.begin()
     try {
       return await this.rpc(
         'session/prompt',
@@ -877,6 +880,7 @@ export class AcpClientConnection {
         options,
       )
     } finally {
+      this.quotaWindows?.end()
       this.activePromptSessionIds.delete(sessionId)
       this.terminalPromptSessionIds.add(sessionId)
       if (onUpdate !== undefined) this.updateListeners.delete(onUpdate)
@@ -936,6 +940,7 @@ export class AcpClientConnection {
    * provider 托管范围终止）→ 有界 waitForExit；不能确认退出时报告告警。
    */
   close(): Promise<void> {
+    this.quotaWindows = undefined
     // Stop host-side FS work before tearing down stdio. Otherwise a slow disk
     // operation could outlive the ACP connection and resolve against a future
     // session/process generation.
@@ -1114,6 +1119,8 @@ export class AcpClientConnection {
           `Unsupported ACP protocol version ${response.protocolVersion}. This client supports ${acp.PROTOCOL_VERSION}.`,
         )
       this.negotiated = response
+      if (response.agentInfo?.name === '@agentclientprotocol/codex-acp' && response.agentCapabilities?.quota != null)
+        this.quotaWindows = new PromptQuotaWindows()
       return response
     } catch (error: unknown) {
       const classified = await this.classify(error, 'initialize')
@@ -1137,6 +1144,11 @@ export class AcpClientConnection {
       )
     }
     app.onNotification('session/update', ({ params }) => this.deliverSessionNotification(params))
+    app.onNotification('quota/status_update', ({ params }) => this.quotaWindows?.replace(params))
+    // Codex can send both the standard and legacy notification on an account change.
+    const invalidateQuota = () => this.quotaWindows?.invalidate()
+    app.onNotification('auth/status_update', invalidateQuota)
+    app.onNotification('_auth/status_update', () => undefined, invalidateQuota)
     return (
       app
         .onRequest('session/request_permission', ({ params }) => {
@@ -1426,6 +1438,7 @@ export class AcpClientConnection {
     if (error instanceof acp.RequestError) {
       const reason = classifyRequestError(error, this.negotiated?.agentInfo?.name)
       if (reason === 'auth_required') {
+        this.quotaWindows?.invalidate()
         return new AcpClientError(
           'auth_required',
           `ACP agent "${this.command}" requires authentication (${operation}); sign in with the agent's own tooling or explicitly configure its required credentials in the ACP profile Connection settings. Parent KEY/TOKEN/SECRET/PASSWORD variables are not inherited`,
@@ -1435,8 +1448,8 @@ export class AcpClientConnection {
       if (reason === 'resource-exhausted') {
         return new AcpClientError(
           'resource-exhausted',
-          `ACP agent "${this.command}" rejected ${operation}: ${requestFailureMessage(error, 'ACP_RESOURCE_EXHAUSTED', false).slice(0, 768)} (JSON-RPC code ${String(error.code)})`,
-          { cause: error },
+          `ACP agent "${this.command}" rejected ${operation}: ${requestFailureMessage(error, 'ACP_RESOURCE_EXHAUSTED', false, { peer: this.negotiated?.agentInfo?.name }).slice(0, 768)} (JSON-RPC code ${String(error.code)})`,
+          { cause: error, quotaWindow: operation === 'session/prompt' ? this.quotaWindows?.match(error) : undefined },
         )
       }
       return new AcpClientError(

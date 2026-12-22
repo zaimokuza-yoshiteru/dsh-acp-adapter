@@ -61,6 +61,8 @@ export type AcpProbePhase = 'initialize' | 'session'
 
 /** {@link AcpClientError} 的可选附加事实。 */
 export interface AcpClientErrorDetails {
+  /** Optional display hint from the matching meter, never an error classification. */
+  readonly quotaWindow?: 'PT5H' | 'P7D' | undefined
   /** A more specific provider rejection, independent of transport recovery. */
   providerCode?: import('./request-error.ts').ProviderErrorCode | undefined
   /** `crash` 类错误的退出事实（能收割到时）。 */

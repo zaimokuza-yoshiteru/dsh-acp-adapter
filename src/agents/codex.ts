@@ -13,15 +13,43 @@ export function codexMessageForkMeta(messageId: string): Record<string, unknown>
   return { jetbrains: { air: { fork: { version: 1, messageId } } } }
 }
 
-/** Standard Guardian reports identify a review, not the cause of the denial.
- * Do not interpret the rationale, command, or displayed tool text as an error. */
-export function codexGuardianDenialTurn(
+// Recognize the retry suffix of Codex usage notices. Never display an
+// approval rationale, link, or arbitrary substring as part of a retry time.
+export function codexRetryClock(message: string): string | undefined {
+  if (message.length > 8192) return
+  const retry = message.replace(
+    /^(?:Upgrade to [\w +.-]{1,48} \((?:https:\/\/chatgpt\.com\/explore\/\w+|\[URL\])\), visit (?:https:\/\/chatgpt\.com\/codex\/settings\/usage|\[URL\]) to purchase more credits|To get more access now, send a request to your admin) or /i,
+    '',
+  )
+  const value = /^try again at ([\w:, ]{4,48})\.?$/i.exec(retry)?.[1]
+  if (!value) return
+  if (/^(?:[01]?\d|2[0-3]):[0-5]\d$/.test(value)) return value
+  // A text-only clock has no offset. Keep the date and AM/PM exactly as given.
+  const month =
+    '(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)'
+  const day = month + ' (?:[1-9]|[12]\\d|3[01])(?:st|nd|rd|th)?, 20\\d\\d'
+  const clock = '(?:0?[1-9]|1[0-2]):[0-5]\\d [AP]M'
+  if (new RegExp('^(?:' + day + ' ' + clock + '|' + clock + ' on ' + day + ')$', 'i').test(value)) return value
+}
+
+// codex-acp 2.7 can replace the error message with additionalDetails.
+// Retain a clock only from the complete notice and only as corroboration.
+export function codexUsageRetryClock(text: string): string | undefined {
+  const prefix = "You've hit your usage limit. "
+  if (text.length <= 8192 && text.startsWith(prefix))
+    return codexRetryClock(text.slice(prefix.length).replace(/\n{1,2}$/, ''))
+}
+
+/** A denial alone says nothing about quota. Only the reviewer's own failure
+ * envelope can supply a display hint, never an error code or a retry decision. */
+export function codexGuardianDenial(
   threadId: string,
   call: { callId: string; kind?: string | null; rawInput?: unknown; rawOutput?: unknown },
-): string | undefined {
+) {
   if (call.kind !== 'think' || !call.callId.startsWith('guardian_assessment:')) return
   const start = plainToolRecord(call.rawInput)
   const end = plainToolRecord(call.rawOutput)
+  const review = plainToolRecord(end?.review)
   if (
     !start ||
     !end ||
@@ -35,10 +63,18 @@ export function codexGuardianDenialTurn(
     !end.turnId ||
     start.turnId !== end.turnId ||
     plainToolRecord(start.review)?.status !== 'inProgress' ||
-    plainToolRecord(end.review)?.status !== 'denied'
+    review?.status !== 'denied'
   )
     return
-  return end.turnId
+  const prefix = "Automatic approval review failed: You've hit your usage limit."
+  const reason = review.rationale
+  const limit =
+    review.riskLevel == null &&
+    review.userAuthorization == null &&
+    typeof reason === 'string' &&
+    reason.length <= 8192 &&
+    (reason === prefix || reason.startsWith(prefix + ' '))
+  return { turnId: end.turnId, limit, retryAt: limit ? codexRetryClock(reason.slice(prefix.length).trim()) : undefined }
 }
 
 /** Codex exposes model-dependent reasoning choices; discovery remains serial. */

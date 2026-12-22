@@ -2,7 +2,7 @@
 /// <reference types="node" />
 
 import { stagePlanReplay } from './identified-plans.ts'
-import { turnActivities } from './turn-activities.ts'
+import { turnActivities, type ApprovalFailure } from './turn-activities.ts'
 import {
   ProfileStreamDispatch,
   assertConversationRequest,
@@ -197,7 +197,9 @@ import { hostLocale } from './host-locale.ts'
 import { acpDirectoryForkMessage } from '../../contract/fork-messages.ts'
 import { forkReplayMatchesBinding, forkSourceHint, inheritedForkMessage } from './native-fork.ts'
 import { AcpClientError, AcpDisconnectedError } from '../../protocol/v1/errors.ts'
-import { requestFailureMessage } from '../../protocol/v1/request-error.ts'
+import { codeBuddyRefusalFailure, requestFailureMessage, signInFailureHint } from '../../protocol/v1/request-error.ts'
+import { isCodeBuddyConnection } from '../../agents/codebuddy.ts'
+import { codexUsageRetryClock } from '../../agents/codex.ts'
 import { AcpHostContinuity, ensureHostContinuity } from './host-continuity.ts'
 import { AcpHostSettlementError } from '../../runtime/session/mcp-lease.ts'
 import { AcpSteeringRequestError, supportsFork } from '../../protocol/v1/connection.ts'
@@ -221,11 +223,20 @@ function isExactForkCut(
   return forkReplayMatchesBinding(session.facts.forkReplay, parentSessionId, parentBinding)
 }
 
-function emptyResponseMessage(isChinese: boolean, hasFailedTool: boolean, repeatedGuardianDenials: boolean): string {
-  if (repeatedGuardianDenials)
-    return isChinese
-      ? 'Codex Guardian 多次拒绝了操作，本轮没有可见回复。'
-      : 'Codex Guardian denied multiple actions. The turn ended without a visible response.'
+function approvalFailureMessage(zh: boolean, failure: ApprovalFailure | undefined): string | undefined {
+  if (!failure) return
+  if (failure.kind === 'denied')
+    return zh
+      ? '部分操作未通过 Codex 自动审批。请展开本轮失败的步骤查看详情。'
+      : 'Some actions did not pass Codex auto-review. Expand the failed steps for details.'
+  const time = failure.retryAt
+  return zh
+    ? 'Codex 自动审批提示额度已用完。' + (time ? `请在 ${time} 重试。` : '请在「套餐与额度」或 Codex 中查看用量。')
+    : 'Codex auto-review reported that your usage limit was reached. ' +
+        (time ? `Try again at ${time}.` : 'Check your usage in Plan and quota or in Codex.')
+}
+
+function emptyResponseMessage(isChinese: boolean, hasFailedTool: boolean): string {
   if (hasFailedTool)
     return isChinese
       ? '工具调用失败，ACP 智能体结束本轮时未返回可见回复。请查看失败步骤的详情。'
@@ -233,13 +244,13 @@ function emptyResponseMessage(isChinese: boolean, hasFailedTool: boolean, repeat
   return isChinese ? 'ACP 智能体结束本轮时未返回可见回复。' : 'ACP agent completed without a visible response'
 }
 
-function finishReason(stopReason: string, locale?: string): FinishReason {
+function finishReason(stopReason: string, locale?: string, codeBuddyResponse?: acp.PromptResponse): FinishReason {
   if (stopReason === 'max_tokens') return { kind: 'max-tokens' }
   const isChinese = locale !== undefined && /^zh(?:[-_]|$)/i.test(locale)
   if (stopReason === 'refusal')
     return {
       kind: 'error',
-      failure: {
+      failure: (codeBuddyResponse && codeBuddyRefusalFailure(codeBuddyResponse, isChinese)) ?? {
         code: 'ACP_REFUSAL',
         message: isChinese
           ? 'ACP 智能体拒绝了此请求。继续对话时，它会跳过本轮内容。'
@@ -3025,6 +3036,14 @@ export class AcpProfileAdapter extends LlmAdapter {
         let currentAnchor = admissionProof?.anchorMessageId ?? `prompt:${dispatchKey}`
         let activityIndexOffset = 0
         const profileKind = effectiveRuntimeOf(self.profileId, profile) ?? self.profileId
+        const turnLocale = () => {
+          try {
+            return self.resolveQuestions?.(sessionKey)?.locale ?? hostLocale(self.hostRoot)
+          } catch {
+            // An unavailable presentation service must not change a settled prompt outcome.
+            return hostLocale(self.hostRoot)
+          }
+        }
         let wake: (() => void) | undefined
         let done = false
         let failure: unknown
@@ -3048,11 +3067,18 @@ export class AcpProfileAdapter extends LlmAdapter {
           wake = undefined
         }
         const reply = new ReplySegments(contentOffset, pushChunk)
+        let usageClock: { anchor: string; clock: string | undefined } | undefined
         const emitAgentContent = async (
           content: acp.ContentBlock,
           observation: { anchor: string; seq: number },
           messageId?: string | null,
         ): Promise<void> => {
+          if (profileKind === 'codex' && runtime.agentInfo?.name === '@agentclientprotocol/codex-acp') {
+            usageClock =
+              content.type === 'text'
+                ? { anchor: observation.anchor, clock: codexUsageRetryClock(content.text) }
+                : undefined
+          }
           if (content.type === 'text') {
             // DSH treats whitespace-only assistant content as non-visible. Keep
             // the same terminal-response rule here so formatting whitespace
@@ -3666,11 +3692,7 @@ export class AcpProfileAdapter extends LlmAdapter {
               response.stopReason === 'max_turn_requests' ||
               (response.stopReason === 'end_turn' && (!visibleContentEmitted || profileKind === 'devin'))
             ) {
-              try {
-                responseLocale = self.resolveQuestions?.(sessionKey)?.locale
-              } catch {
-                /* locale lookup is presentation-only and cannot change a settled prompt outcome */
-              }
+              responseLocale = turnLocale()
             }
             const responseFinish =
               interruptedForInput &&
@@ -3678,7 +3700,13 @@ export class AcpProfileAdapter extends LlmAdapter {
               response.stopReason !== 'refusal' &&
               response.stopReason !== 'max_turn_requests'
                 ? { kind: 'stop' as const }
-                : finishReason(String(response.stopReason), responseLocale)
+                : finishReason(
+                    String(response.stopReason),
+                    responseLocale,
+                    response.stopReason === 'refusal' && isCodeBuddyConnection(profile, runtime.agentInfo?.name)
+                      ? response
+                      : undefined,
+                  )
             // The subagent result uses the last assistant message. Include the Host's observed
             // blocker even if the Agent returns partial work or claims the operation succeeded.
             const delegationBlock = blockedReasons.size ? [...blockedReasons].join('\n') : undefined
@@ -3765,12 +3793,10 @@ export class AcpProfileAdapter extends LlmAdapter {
                       code: delegationBlock ? 'ACP_DELEGATED_INPUT_REQUIRED' : 'ACP_NO_VISIBLE_RESPONSE',
                       message:
                         delegationBlock ??
-                        emptyResponseMessage(
-                          isChinese,
-                          hasFailedTool,
-                          response.stopReason === 'end_turn' &&
-                            activities.hasRepeatedGuardianDenials(currentAnchor, failedTools),
-                        ),
+                        (response.stopReason === 'end_turn'
+                          ? approvalFailureMessage(isChinese, activities.approvalFailure(currentAnchor, failedTools))
+                          : undefined) ??
+                        emptyResponseMessage(isChinese, hasFailedTool),
                     },
                   }
                 : responseFinish.kind === 'stop' && !interruptedForInput && hasMissingDevinFollowUp
@@ -4096,12 +4122,16 @@ export class AcpProfileAdapter extends LlmAdapter {
                 }
               }
               retainHealthyRuntimeAfterNotDispatched = true
-              const zh = hostLocale(self.hostRoot)?.toLowerCase().startsWith('zh') ?? false
-              const message = requestFailureMessage(error.cause, error.code, zh, () => {
-                if (!activities.hasRepeatedGuardianDenials(currentAnchor)) return
-                return zh
-                  ? 'Codex Guardian 多次拒绝了操作。暂无其他错误详情。'
-                  : 'Codex Guardian denied multiple actions. No further error details are available.'
+              const zh = turnLocale()?.toLowerCase().startsWith('zh') ?? false
+              const message = requestFailureMessage(error.cause, error.code, zh, {
+                peer: runtime.agentInfo?.name,
+                quotaWindow: error.quotaWindow,
+                streamRetryAt: usageClock?.anchor === currentAnchor ? usageClock.clock : undefined,
+                approvalRetryAt: () => {
+                  const review = activities.approvalFailure(currentAnchor)
+                  return review?.kind === 'usageLimit' ? review.retryAt : undefined
+                },
+                internalFallback: () => approvalFailureMessage(zh, activities.approvalFailure(currentAnchor)),
               })
               failure = LlmError.fromFailure({ message, code: error.code }, { cause: error })
             } catch (settlementError) {
@@ -4198,6 +4228,24 @@ export class AcpProfileAdapter extends LlmAdapter {
             // Agent-loop only persists structured provider codes from LlmError.
             // Preserve the ACP taxonomy at that host boundary instead of letting
             // a classified AcpClientError degrade to UNKNOWN in the turn UI.
+            if (
+              failure instanceof AcpDisconnectedError ||
+              (failure instanceof AcpClientError &&
+                failure.kind === 'auth_required' &&
+                failure.cause instanceof RequestError)
+            ) {
+              const zh = turnLocale()?.toLowerCase().startsWith('zh') ?? false
+              const why =
+                failure instanceof AcpDisconnectedError
+                  ? zh
+                    ? 'Agent 连接已中断。'
+                    : 'The Agent disconnected.'
+                  : signInFailureHint(failure.cause as RequestError, zh)
+              const advice = zh
+                ? '本轮执行结果未知，请先核对已完成的操作，再决定是否重试。'
+                : ' The outcome is unknown. Check what ran before retrying.'
+              throw LlmError.fromFailure({ message: why + advice, code: failure.code }, { cause: failure })
+            }
             if (failure instanceof AcpClientError && failure.kind !== 'crash') {
               throw LlmError.fromFailure({ message: failure.message, code: failure.code }, { cause: failure })
             }

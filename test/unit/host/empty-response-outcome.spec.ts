@@ -1,11 +1,10 @@
-import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createUserMessage, markAgentLoopRequest, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import type * as acp from '@agentclientprotocol/sdk'
 import { RequestError } from '@agentclientprotocol/sdk/unstable'
-import * as hostLanguage from '../../../src/host/composition/host-locale.ts'
 import { AcpClientError } from '../../../src/protocol/v1/errors.ts'
 import { AcpProfileAdapter } from '../../../src/host/composition/profile-adapter.ts'
 import type { AcpProfileRuntime } from '../../../src/host/composition/profile-adapter.ts'
@@ -40,6 +39,7 @@ async function run(options: {
   locale?: string
   localeFails?: boolean
   stopReason?: acp.PromptResponse['stopReason']
+  metadata?: NonNullable<acp.PromptResponse['_meta']>
   rejection?: AcpClientError
   hostToolSucceeded?: boolean
   hostToolSucceededAfterUpdate?: number
@@ -117,7 +117,7 @@ async function run(options: {
       if (options.hostConclusion === 'conclude') onConcluded?.()
       if (options.rejection) throw options.rejection
       if (options.steeredUpdates !== undefined) return await settled.promise
-      return { stopReason: options.stopReason ?? 'end_turn' }
+      return { stopReason: options.stopReason ?? 'end_turn', ...(options.metadata && { _meta: options.metadata }) }
     },
   }
   const adapter = new AcpProfileAdapter(
@@ -598,15 +598,177 @@ describe('empty ACP responses after a failed tool', () => {
   }
 
   const repeated = [...guardian('a'), ...guardian('b')]
+  const limit = "Automatic approval review failed: You've hit your usage limit."
+  const denied = (id: string, rationale: string) =>
+    guardian(id, {
+      review: { status: 'denied', riskLevel: null, userAuthorization: null, rationale },
+    })
+  const withLimit = [...denied('a', limit + ' Try again at 18:42.'), ...denied('b', limit + ' Try again at 18:42.')]
+  const unknownZh = '部分操作未通过 Codex 自动审批。请展开本轮失败的步骤查看详情。'
+  const unknownEn = 'Some actions did not pass Codex auto-review. Expand the failed steps for details.'
   it.each([
-    ['en', undefined, 'Codex Guardian denied multiple actions. No further error details are available.'],
-    ['zh-CN', { message: 'Authorization: Bearer private' }, 'Codex Guardian 多次拒绝了操作。暂无其他错误详情。'],
+    ['en', undefined, unknownEn],
+    ['zh-CN', { message: 'Authorization: Bearer private' }, unknownZh],
   ] as const)('explains an opaque error after repeated Guardian denials in %s', async (locale, data, message) => {
-    const language = vi.spyOn(hostLanguage, 'hostLocale').mockReturnValue(locale)
-    onTestFinished(() => language.mockRestore())
     const rejection = new AcpClientError('protocol-error', 'private', { cause: RequestError.internalError(data) })
-    await expect(run({ ...codex, updates: repeated, rejection })).rejects.toMatchObject({
+    await expect(run({ ...codex, updates: repeated, rejection, locale })).rejects.toMatchObject({
       failure: { code: 'ACP_PROTOCOL_ERROR', message },
+    })
+  })
+
+  it('explains a reported review limit without changing the turn outcome or copying the rationale', async () => {
+    const result = await run({ ...codex, updates: withLimit, locale: 'zh-CN' })
+    expect(result.finish).toMatchObject({
+      reason: {
+        kind: 'error',
+        failure: {
+          code: 'ACP_NO_VISIBLE_RESPONSE',
+          message: 'Codex 自动审批提示额度已用完。请在 18:42 重试。',
+        },
+      },
+    })
+    const rejection = new AcpClientError('protocol-error', 'private', {
+      cause: RequestError.internalError({ message: 'Codex turn failed.' }),
+    })
+    await expect(run({ ...codex, updates: withLimit, rejection })).rejects.toMatchObject({
+      failure: {
+        code: 'ACP_PROTOCOL_ERROR',
+        message: 'Codex auto-review reported that your usage limit was reached. Try again at 18:42.',
+      },
+    })
+    const secret = limit + ' See https://example.invalid/private or try again at 18:42.'
+    const mixed = await run({
+      ...codex,
+      locale: 'zh',
+      updates: [...denied('a', limit + ' Try again at 18:42.'), ...denied('b', limit + ' Try again at 21:30.')],
+    })
+    expect(mixed.finish).toMatchObject({
+      reason: { failure: { message: 'Codex 自动审批提示额度已用完。请在「套餐与额度」或 Codex 中查看用量。' } },
+    })
+    await expect(
+      run({ ...codex, updates: [...denied('a', secret), ...denied('b', secret)], rejection, locale: 'zh' }),
+    ).rejects.toMatchObject({
+      failure: { message: 'Codex 自动审批提示额度已用完。请在「套餐与额度」或 Codex 中查看用量。' },
+    })
+  })
+
+  it('shows the retry time for repeated approval failures, except when the final failure has a separate cause', async () => {
+    const long =
+      limit +
+      ' Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at Jan 9th, 2030 10:00 AM.'
+    const updates = [...denied('a', long), ...denied('b', long)]
+    const fail = (info: string, providerCode?: 'ACP_MODEL_UNAVAILABLE') =>
+      run({
+        ...codex,
+        updates,
+        locale: 'zh',
+        rejection: new AcpClientError('protocol-error', 'rejected', {
+          cause: RequestError.internalError({ codexErrorInfo: info, message: 'Codex turn failed.' }),
+          ...(providerCode && { providerCode }),
+        }),
+      })
+    await expect(fail('tooManyDenials')).rejects.toMatchObject({
+      failure: { message: 'Codex 自动审批提示额度已用完。请在 Jan 9th, 2030 10:00 AM 重试。' },
+    })
+    await expect(fail('modelNotFound', 'ACP_MODEL_UNAVAILABLE')).rejects.toMatchObject({
+      failure: { message: '当前模型不可用，请选择其他模型。' },
+    })
+  })
+
+  it('does not infer usage limits from quoted, mixed, or unrelated review text', async () => {
+    for (const updates of [
+      [...denied('a', 'Quoted: ' + limit), ...denied('b', 'Quoted: ' + limit)],
+      [...denied('a', limit), ...guardian('b')],
+      [...denied('a', limit), ...guardian('b', { turnId: 'previous' }), ...guardian('c')],
+    ]) {
+      const result = await run({ ...codex, updates, locale: 'zh' })
+      expect(result.finish).toMatchObject({ reason: { failure: { message: unknownZh } } })
+    }
+  })
+
+  it('recovers only the matching final Codex notice when additionalDetails displaced the retry clock', async () => {
+    const notice = "You've hit your usage limit. Try again at 18:42.\n\n"
+    const fail = (text: string, detail = 'Additional detail.') =>
+      run({
+        ...codex,
+        locale: 'zh',
+        updates: [visibleReply(text)],
+        rejection: new AcpClientError('resource-exhausted', 'limit', {
+          cause: RequestError.internalError({
+            codexErrorInfo: 'usageLimitExceeded',
+            message: detail,
+            additionalDetails: detail,
+          }),
+        }),
+      })
+    await expect(fail(notice)).rejects.toMatchObject({
+      failure: { message: 'Codex 额度已用完。请在 18:42 重试。Additional detail.' },
+    })
+    await expect(fail(notice, 'Try again at 21:30.')).rejects.toMatchObject({
+      failure: { message: 'Codex 额度已用完。请在 21:30 重试。' },
+    })
+    for (const text of ['Quoted: ' + notice, notice + 'private', notice.replace('18:42', '24:01')]) {
+      await expect(fail(text)).rejects.toMatchObject({ failure: { message: 'Codex 额度已用完。Additional detail.' } })
+    }
+  })
+
+  it('identifies only verified CodeBuddy provider errors inside refusals and keeps the turn skipped', async () => {
+    const options = {
+      profileId: 'codebuddy',
+      agentName: 'codebuddy-code',
+      locale: 'zh',
+      stopReason: 'refusal' as const,
+      metadata: {
+        'codebuddy.ai/errorMessage': JSON.stringify({
+          code: -32003,
+          message: 'Quota exceeded: private',
+          data: { category: 'quota', code: 14022 },
+        }),
+      },
+    }
+    const result = await run(options)
+    expect(result.finish).toMatchObject({
+      reason: {
+        kind: 'error',
+        failure: {
+          code: 'ACP_RESOURCE_EXHAUSTED',
+          message: '部门共享额度已用完。如需调整，请联系管理员。继续对话时，Agent 会跳过本轮内容。',
+        },
+      },
+    })
+    for (const mismatch of [
+      { agentName: 'other' },
+      { metadata: { ...options.metadata, 'codebuddy.ai/finishReason': 'content_filter' } },
+    ])
+      expect((await run({ ...options, ...mismatch })).finish).toMatchObject({
+        reason: { failure: { code: 'ACP_REFUSAL' } },
+      })
+  })
+
+  it('prefers the actual turn error and retry time over the approval explanation', async () => {
+    const withoutTime = new AcpClientError('resource-exhausted', 'limit', {
+      cause: RequestError.internalError({ codexErrorInfo: 'usageLimitExceeded', message: 'Usage limit reached.' }),
+    })
+    await expect(run({ ...codex, updates: withLimit, rejection: withoutTime, locale: 'zh' })).rejects.toMatchObject({
+      failure: { message: 'Codex 额度已用完。自动审批提示可在 18:42 重试。' },
+    })
+    const budget = new AcpClientError('resource-exhausted', 'limit', {
+      cause: RequestError.internalError({ codexErrorInfo: 'sessionBudgetExceeded' }),
+    })
+    await expect(run({ ...codex, updates: withLimit, rejection: budget, locale: 'zh' })).rejects.toMatchObject({
+      failure: { message: '本次会话的预算已用完。请检查会话预算。' },
+    })
+    const rejection = new AcpClientError('resource-exhausted', 'limit', {
+      cause: new RequestError(-32003, "You've hit your usage limit. Try again at 20:30."),
+    })
+    await expect(run({ ...codex, updates: withLimit, rejection, locale: 'zh' })).rejects.toMatchObject({
+      failure: { code: 'ACP_RESOURCE_EXHAUSTED', message: 'Codex 额度已用完。请在 20:30 重试。' },
+    })
+    const error = new AcpClientError('protocol-error', 'private', {
+      cause: RequestError.internalError({ message: 'Codex turn failed.', additionalDetails: 'The model is offline.' }),
+    })
+    await expect(run({ ...codex, updates: withLimit, rejection: error })).rejects.toMatchObject({
+      failure: { message: 'The model is offline.' },
     })
   })
 
@@ -631,14 +793,14 @@ describe('empty ACP responses after a failed tool', () => {
     await expect(run({ ...codex, updates: repeated, rejection })).rejects.toMatchObject({
       failure: {
         code: 'ACP_RESOURCE_EXHAUSTED',
-        message: 'The Agent reached a resource or usage limit. Retry in 2 s.',
+        message: 'You’ve reached your Codex usage limit. Retry in 2 s.',
       },
     })
   })
 
   it.each([
-    ['en', 'Codex Guardian denied multiple actions'],
-    ['zh-CN', 'Codex Guardian 多次拒绝了操作'],
+    ['en', unknownEn],
+    ['zh-CN', unknownZh],
   ])('explains repeated Guardian denials in %s without guessing why', async (locale, hint) => {
     const result = await run({ ...codex, updates: repeated, locale })
     expect(result.finish).toMatchObject({

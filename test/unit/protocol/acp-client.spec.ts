@@ -732,6 +732,109 @@ describe('prompt 流与 typed 方法', () => {
   }, 10_000)
 })
 
+describe('Codex quota windows', () => {
+  const codex = '@agentclientprotocol/codex-acp'
+  const weekly = { meterId: 'primary', status: 'exceeded', window: 'P7D', resetsAt: '2030-01-09T02:00:00.000Z' }
+  const short = {
+    ...weekly,
+    meterId: 'secondary',
+    window: 'PT5H',
+    resetsAt: '2030-01-04T10:42:00.000Z',
+    usedPercent: 106,
+  }
+  const pool = { poolId: 'plan', state: 'exhausted', meters: [weekly, short] }
+  const snapshot = (...pools: acp.QuotaPool[]) => ({ method: 'quota/status_update', params: { pools } })
+  const data = { poolId: pool.poolId, meterId: weekly.meterId, resetsAt: weekly.resetsAt }
+
+  async function connect(name = codex, quota = true) {
+    const init = {
+      protocolVersion: 1,
+      agentInfo: { name, version: '2.16.1' },
+      agentCapabilities: quota ? { quota: {} } : {},
+    }
+    const conn = connectInline(`
+      const send = frame => console.log(JSON.stringify({ jsonrpc: '2.0', ...frame }))
+      require('node:readline').createInterface({input: process.stdin}).on('line', line => {
+        const { id, method, params } = JSON.parse(line)
+        if (method === 'initialize') return send({ id, result: ${JSON.stringify(init)} })
+        if (method !== 'session/prompt') throw Error('unexpected RPC ' + method)
+        const { updates, error } = JSON.parse(params.prompt[0].text)
+        updates.forEach(send)
+        send({ id, error })
+      })
+    `)
+    await conn.initialize()
+    return (updates: unknown[], details: unknown = data, code = -32003, session = 'session') => {
+      const text = JSON.stringify({ updates, error: { code, message: 'Usage limit reached.', data: details } })
+      return expectReject(conn.prompt(session, [{ type: 'text', text }])) as Promise<AcpClientError>
+    }
+  }
+
+  it('matches opaque IDs and the reset, even for reversed windows or a model-specific replacement', async () => {
+    const reject = await connect()
+    const current = snapshot({ ...pool, label: 'private label' })
+    const err = await reject([current])
+    expect(err).toMatchObject({ code: 'ACP_RESOURCE_EXHAUSTED', quotaWindow: 'P7D' })
+    expect(JSON.stringify(err)).not.toContain('private label')
+    const model = { ...pool, poolId: 'model', meters: [short] }
+    const modelError = { poolId: model.poolId, meterId: short.meterId, resetsAt: short.resetsAt }
+    expect((await reject([current, snapshot(pool, model)], modelError)).quotaWindow).toBe('PT5H')
+    expect((await reject([])).quotaWindow).toBeUndefined()
+  })
+
+  it('ignores missing, stale, duplicate or conflicting facts without changing error classification', async () => {
+    const reject = await connect()
+    const current = snapshot(pool)
+    for (const update of [
+      snapshot(),
+      snapshot(pool, pool),
+      snapshot({ ...pool, meters: [weekly, weekly] }),
+      snapshot({ ...pool, state: 'available' }),
+      snapshot({ ...pool, meters: [{ ...weekly, window: 'P1M' }] }),
+      snapshot({ ...pool, meters: [{ ...weekly, status: 'ok' }] }),
+      snapshot({ ...pool, meters: [{ ...weekly, resetsAt: null }] }),
+    ]) {
+      expect((await reject([current, update])).quotaWindow).toBeUndefined()
+    }
+    for (const details of [
+      { ...data, poolId: 'other' },
+      { ...data, meterId: short.meterId },
+      { ...data, resetsAt: null },
+    ])
+      expect((await reject([current], details)).quotaWindow).toBeUndefined()
+    for (const resetsAt of [null, '2030-02-31T00:00:00.000Z']) {
+      const update = snapshot({ ...pool, meters: [{ ...weekly, resetsAt }] })
+      expect((await reject([update], { ...data, resetsAt })).quotaWindow).toBeUndefined()
+    }
+    const wrapped = await reject([current], { ...data, codexErrorInfo: 'usageLimitExceeded' }, -32603)
+    expect(wrapped.code).toBe('ACP_RESOURCE_EXHAUSTED')
+    expect(wrapped.quotaWindow).toBeUndefined()
+    const auth = await reject([current], { ...data, quotaWindow: 'P7D' }, -32000)
+    expect(auth.code).toBe('ACP_AUTH_REQUIRED')
+    expect(auth.quotaWindow).toBeUndefined()
+  })
+
+  it('discards evidence on account changes and overlapping prompts, then recovers on a fresh turn', async () => {
+    const reject = await connect()
+    const current = snapshot(pool)
+    for (const method of ['auth/status_update', '_auth/status_update']) {
+      const err = await reject([current, { method, params: { state: 'unknown' } }, current])
+      expect(err.quotaWindow).toBeUndefined()
+    }
+    const failures = await Promise.all([reject([current]), reject([current], data, -32003, 'other')])
+    expect(failures.map((e) => e.quotaWindow)).toEqual([undefined, undefined])
+    expect((await reject([current])).quotaWindow).toBe('P7D')
+  })
+
+  it('requires both the Codex peer and the quota capability, even with a forged window in error data', async () => {
+    for (const reject of [await connect('other'), await connect(codex, false)]) {
+      const err = await reject([snapshot(pool)], { ...data, category: 'quota', quotaWindow: 'P7D' })
+      expect(err.code).toBe('ACP_RESOURCE_EXHAUSTED')
+      expect(err.quotaWindow).toBeUndefined()
+    }
+  })
+})
+
 describe('错误分类', () => {
   it('slow-response：initialize 超时 → timeout 分类，且进程已被拆除', async () => {
     const { conn } = connectMock('slow-response', {

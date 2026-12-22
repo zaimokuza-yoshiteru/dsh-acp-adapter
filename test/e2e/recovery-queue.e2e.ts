@@ -157,13 +157,14 @@ it('keeps native queued input operable across ACP crash recovery and closes pend
     ).toHaveLength(0)
     const firstEndFacts = events.filter((event) => event.sessionId === sessionId && event.type === 'turn/end')
     expect(firstEndFacts).toHaveLength(1)
+    const disconnected = 'The Agent disconnected. The outcome is unknown. Check what ran before retrying.'
     expect(firstEndFacts[0]?.data).toMatchObject({
       reason: {
         kind: 'error',
-        error: { code: 'ACP_CRASH', message: 'The Agent disconnected.' },
+        error: { code: 'ACP_CRASH', message: disconnected },
       },
     })
-    await page.getByText('The Agent disconnected.', { exact: true }).waitFor()
+    await page.getByText(disconnected, { exact: true }).waitFor()
 
     expect((await remote.recoverySnapshot(sessionId, true)).waitStage).toBeUndefined()
     const project = required(
