@@ -4,6 +4,20 @@
 
 This log also covers release candidates. Check [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) for published installation commands, dates and package checksums.
 
+## 0.3.0-rc.5.1
+
+### 中文
+
+- 适用于 DSH `0.3.0-rc.5`。仍在使用 DSH `0.3.0-rc.4` 的用户请保留适配器 `0.3.0-rc.4.6`。
+- Agent 通过 MCP 调用 DSH 的 PowerShell 工具时可以省略命令说明。申请更高的沙箱权限仍需提供理由，并遵守原有审批策略。
+- Bash 或 PowerShell 命令超时转入后台后，即使 Agent 另附下一步提示，也能展开查看命令输出和提示，避免把仍在运行的命令显示为已成功退出。
+
+### English
+
+- Requires DSH `0.3.0-rc.5`. Keep adapter `0.3.0-rc.4.6` if you are still on DSH `0.3.0-rc.4`.
+- Agents can omit the command description when calling the DSH PowerShell tool over MCP. Requests for broader sandbox access still require a justification and follow the existing approval policy.
+- When a Bash or PowerShell command moves to the background after a timeout, you can expand the tool to see its output and any follow-up guidance without a misleading successful exit status.
+
 ## 0.3.0-rc.4.6
 
 ### 中文
