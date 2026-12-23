@@ -389,6 +389,41 @@ describe('ACP presentation normalization into native tool blocks', () => {
     })
   })
 
+  it.each(['pwsh', 'bash'])(
+    'keeps a %s background handoff and subsequent notes readable without inferring success',
+    (toolName) => {
+      const output = 'progress\n[still running after 1.5ms; moved to background job build-1]'
+      const note = 'DSH has queued input for your next step.'
+      const detail = {
+        toolName,
+        toolKind: 'execute',
+        rawInput: { command: 'npm test', description: 'Run tests' },
+        content: [output, note].map((text) => ({ type: 'content', content: { type: 'text', text } })),
+      }
+      const block = nativeActivityToolBlock(
+        { ...row, rawDetail: JSON.stringify(detail) },
+        undefined,
+        undefined,
+        (key) => key,
+      )
+      expect(block).toMatchObject({
+        call: { name: `ACP · ${toolName}`, argsRaw: JSON.stringify(detail.rawInput) },
+        content: [{ type: 'text', text: `${output}\n${note}` }],
+        isError: false,
+      })
+      const failed = nativeActivityToolBlock(
+        { ...row, rawDetail: JSON.stringify({ ...detail, exitCode: 2 }) },
+        undefined,
+        undefined,
+        (key) => key,
+      )
+      expect(failed).toMatchObject({
+        call: { name: toolName },
+        content: [{ type: 'text', text: `${output}\n${note}\n[exit code: 2]` }],
+      })
+    },
+  )
+
   it('uses Bash for actual commands and preserves known nonzero exit status', () => {
     expect(
       normalize(

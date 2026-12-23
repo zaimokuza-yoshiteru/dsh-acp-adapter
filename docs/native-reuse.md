@@ -86,7 +86,7 @@ DSH 管理输入、会话和宿主工具。外部 Agent 负责模型、上下文
 
 ## DSH 实验性功能与 ACP
 
-请按 [DSH 插件清单](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/util/official-bundles/src/plugin-manager.ts) 和当前平台核对入口。多数位于 **插件** 或 **插件 → 更多**。工具类功能还要求当前模式开放工具且 Agent 支持 MCP。
+请按 [DSH 插件清单](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.5/packages/util/official-bundles/src/plugin-manager.ts) 和当前平台核对入口。多数位于 **插件** 或 **插件 → 更多**。工具类功能还要求当前模式开放工具且 Agent 支持 MCP。
 
 | 功能                           | 条件与限制                                                                                                                                                                                                |
 | ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
