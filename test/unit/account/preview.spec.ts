@@ -28,6 +28,7 @@ async function account() {
   await writeFile(login, 'fixture-empty-auth')
   const state = {
     generation: 'first',
+    codexHome: home as string | undefined,
     store: 'file',
     account: { type: 'chatgpt', planType: 'enterprise', email: 'private@example.test' } as object | null,
     usage: {
@@ -52,7 +53,7 @@ async function account() {
             ? state.usage
             : method === 'config/read'
               ? { config: { cli_auth_credentials_store: state.store, private: 'private-config' } }
-              : {}
+              : { codexHome: state.codexHome }
       stdout.write(JSON.stringify({ id, result }) + '\n')
     })
     return {
@@ -98,43 +99,40 @@ const absent = { status: 'available', checkedAt: null, provider: 'codex', plan: 
 
 const manualMetadata = { ...absent, manualCheckId: expect.any(String) }
 
-it('runs a renamed Codex launcher only on request and never reuses its result', async () => {
+it('uses the configured Codex launcher for automatic checks and invalidates previews on replacement', async () => {
   const f = await account()
-  await f.refresh()
-  expect((await f.peek()).windows).toHaveLength(2)
-  f.methods.length = 0
-  f.spawn.mockClear()
   const command = process.platform === 'win32' ? 'team-agent.exe' : 'team-agent'
   f.profiles.set('work', { ...f.profile, runtime: 'codex', command })
-  expect(await f.peek()).toEqual(absent)
-  expect(await f.automatic()).toEqual(absent)
-  expect(f.spawn).not.toHaveBeenCalled()
-  const result = await f.refresh()
+  const result = await f.automatic()
   expect(result).toMatchObject({ status: 'ready', provider: 'codex', plan: 'enterprise' })
   expect(result.manualCheckId).toBeUndefined()
   expect(f.spawn.mock.calls).toMatchObject([[{ argv: [join(tmpdir(), command), 'cli', 'app-server'] }]])
-  expect(f.methods).toEqual(['initialize', 'initialized', 'account/read', 'account/rateLimits/read'])
-  expect(await f.peek()).toEqual(absent)
-  expect(await f.automatic()).toEqual(absent)
+  expect(await f.peek()).toEqual(result)
+  expect(await f.automatic()).toEqual(result)
   expect(f.spawn).toHaveBeenCalledOnce()
   f.profiles.set('work', f.profile)
   expect(await f.peek()).toEqual(absent)
 })
 
-it('drops a late custom result when another client refreshes after switching accounts', async () => {
+it.each(['other', 'missing'])('keeps a launcher with a %s Codex home manual and private', async (mode) => {
+  const f = await account()
+  f.profiles.set('work', { ...f.profile, runtime: 'codex', command: 'team-agent' })
+  f.state.codexHome = mode === 'other' ? join(tmpdir(), 'another-home') : undefined
+  expect(await f.automatic()).toEqual(absent)
+  expect(f.methods).toEqual(['initialize', 'initialized'])
+  expect(await f.refresh()).toMatchObject({ plan: 'enterprise', manualCheckId: expect.any(String) })
+  expect(await f.peek()).toEqual(manualMetadata)
+})
+
+it('discards a late launcher response after a profile switch', async () => {
   const f = await account()
   f.profiles.set('work', { ...f.profile, runtime: 'codex', command: 'team-agent' })
   const hold = f.suspend()
   const previous = f.refresh()
   await hold.started
-  try {
-    f.state.account = { type: 'apiKey' }
-    expect(await f.refresh()).toMatchObject({ reason: 'codex-api-key', plan: null, windows: [] })
-    expect(f.spawn).toHaveBeenCalledTimes(2)
-  } finally {
-    hold.resume()
-  }
-  expect(await previous).toEqual({ ...absent, status: 'unavailable' })
+  f.profiles.set('work', f.profile)
+  hold.resume()
+  expect(await previous).toMatchObject({ status: 'unsupported' })
   expect(await f.peek()).toEqual(absent)
 })
 

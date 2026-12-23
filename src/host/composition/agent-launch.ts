@@ -63,8 +63,8 @@ export async function prepareAgentLaunch(
   // settings: NO_PROXY alone would suppress that external proxy configuration.
   if (runtime === 'antigravity' && hasExplicitProxyEnvironment(env))
     env = loopbackEnvironment(env, ['localhost', '127.0.0.1'])
-  config = profileLauncher(runtime ?? '', config)
-  const prefix = await windowsAgentCommand(config, env, host?.subprocess, host?.signal)
+  const launcher = profileLauncher(runtime ?? '', config)
+  const prefix = await windowsAgentCommand(launcher, env, host?.subprocess, host?.signal)
   const plan = buildAcpSpawnPlan({
     mode: 'danger-full-access',
     argv: [...prefix, ...config.args],
