@@ -1110,20 +1110,35 @@ export function nativeActivityToolBlock(
   const hostProcessFailed =
     hostOutcome !== undefined &&
     (hostOutcome.signal !== null || (hostOutcome.exitCode !== null && hostOutcome.exitCode !== 0))
-  let output =
+  const display =
     translateOutput === undefined
-      ? contentText(detail.rawOutput ?? detail.content)
+      ? undefined
       : activityToolOutput(
           shell ? (terminal?.output ?? detail.rawOutput) : detail.rawOutput,
           toolDisplayContent(detail, row.status === 'failed' || row.status === 'cancelled'),
           translateOutput,
           shell ? terminal : undefined,
-        ).text
-  if ((name === 'bash' || name === 'pwsh') && terminal !== undefined) {
+        )
+  let output = display?.text ?? contentText(detail.rawOutput ?? detail.content)
+  if (shell && terminal !== undefined) {
     if (translateOutput === undefined) output = terminal.output ?? output
     if (terminal.signal !== undefined) output += `\n[killed by signal: ${terminal.signal}]`
     else if (terminal.exitCode !== undefined) output += `\n[exit code: ${terminal.exitCode}]`
   }
+  // DSH infers exit 0 from a described shell result when a later note
+  // obscures its final status line. Its Bash row cannot expand split results.
+  // Keep the complete input and output in the generic tool view instead.
+  if (
+    shell &&
+    terminal?.signal === undefined &&
+    terminal?.exitCode === undefined &&
+    record(input) &&
+    input.description !== undefined &&
+    input.run_in_background !== true &&
+    display &&
+    display.items.length > 1
+  )
+    name = `ACP · ${name}`
   return {
     kind: 'tool-result',
     callId,

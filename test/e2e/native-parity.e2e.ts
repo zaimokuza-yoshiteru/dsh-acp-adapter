@@ -352,6 +352,51 @@ describe.each(profiles)('native product parity: %s protocol fixture', (profile) 
     )
   }
 
+  it.skipIf(profile !== 'codex')('keeps background shell output expandable after an ACP handoff note', async () => {
+    const { settled } = await send('E2E_RICH')
+    const id = await settled
+    const sidecar = createAcpSidecar({ root: required(host.ctx.dshHomePath)('dsh-acp') })
+    const shells = ['bash', 'pwsh']
+    const note = 'DSH has queued input for your next step.'
+    try {
+      const anchor = required((await sidecar.activitySnapshot(id, 200)).at(-1)).promptAnchorMessageId
+      for (const toolName of shells) {
+        const output = `progress\n[still running after 1.5ms; moved to background job ${toolName}-job]`
+        await sidecar.upsertActivity({
+          dshSessionId: id,
+          ownerDshSessionId: id,
+          promptAnchorMessageId: anchor,
+          activityId: `${anchor}:tool:handoff-${toolName}`,
+          time: Date.now(),
+          kind: 'tool',
+          status: 'completed',
+          presentation: toolName,
+          rawDetail: JSON.stringify({
+            toolName,
+            toolKind: 'execute',
+            rawInput: { command: 'npm test', description: 'Run tests' },
+            content: [output, note].map((text) => ({ type: 'content', content: { type: 'text', text } })),
+          }),
+        })
+      }
+      await sidecar.flush()
+    } finally {
+      await sidecar.dispose()
+    }
+    await page.reload()
+    await page.getByText('E2E_RICH_DONE', { exact: true }).last().waitFor()
+    await expandProcess()
+    for (const name of shells) {
+      const row = page.locator(`[data-chat-call-id$=":tool:handoff-${name}"]`).first()
+      await row.waitFor({ timeout: 5000 })
+      const toggle = row.locator('[aria-expanded]').first()
+      if ((await toggle.getAttribute('aria-expanded', { timeout: 3000 })) === 'false') await toggle.click()
+      await expect.poll(() => row.innerText()).toContain(`moved to background job ${name}-job`)
+      expect(await row.innerText()).toContain(note)
+      expect(await row.locator('[data-terminal]').count()).toBe(0)
+    }
+  })
+
   it('localizes adapter-owned activity titles at 390px while preserving Agent titles', async () => {
     const { settled } = await send('E2E_RICH')
     const id = await settled
