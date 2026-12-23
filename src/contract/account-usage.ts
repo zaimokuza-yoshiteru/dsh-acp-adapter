@@ -1,7 +1,7 @@
 import { effectiveRuntimeOf, retiredAgentReason, validExecutableCommand, type AcpAgentConfig } from './agent-config.ts'
 import { isAnonymousCodeBuddyLaunch } from './codebuddy-profile.ts'
 import { isLocalOpenCodeReviewProfile, isOpenCodeReviewModel } from './opencode-review.ts'
-import { isLocalDevinReviewProfile } from './devin-review.ts'
+import { isDevinAcpArgs, isLocalDevinReviewProfile } from './devin-review.ts'
 
 import type { AcpAccountProvider, AcpAccountUsageView } from './remote.ts'
 
@@ -47,11 +47,10 @@ export function customAccountProtocol(id: string, config: Omit<AcpAgentConfig, '
   if (!runtime || runtime === 'codebuddy' || !localCommand(config.command, platform)) return
   const file = config.command.split(/[\\/]/).at(-1)!.toLowerCase()
   if (!file || /[. ]$|:|\.(?:bat|ps1|com|vbs|js)$/.test(file)) return
-  if (file.endsWith('.cmd') && ((runtime !== 'codex' && runtime !== 'claude') || (platform && platform !== 'win32')))
-    return
+  if (file.endsWith('.cmd') && platform && platform !== 'win32') return
   const binary = file.replace(/\.(cmd|exe)$/, '')
   if (reservedCommands.test(binary)) return
-  if (runtime === 'devin') return isLocalDevinReviewProfile({ ...config, command: runtime }) ? runtime : undefined
+  if (runtime === 'devin') return isDevinAcpArgs(config.args) ? runtime : undefined
   if (runtime === 'antigravity' ? agyArgs(config.args) : !config.args.length) return runtime
 }
 
@@ -101,7 +100,12 @@ export function accountUsageProvider(
     return 'claude'
   }
   if (custom === 'devin' || custom === 'antigravity') return custom
-  if ((runtime === undefined || runtime === 'devin') && isLocalDevinReviewProfile(config)) return 'devin'
+  const batch = platform === 'win32' && purpose !== 'files'
+  if (
+    (!runtime || runtime === 'devin') &&
+    (batch && file === 'devin.cmd' ? isDevinAcpArgs(config.args) : isLocalDevinReviewProfile(config))
+  )
+    return 'devin'
   if (
     (runtime === undefined || runtime === 'codex') &&
     (isStandardCodexLauncher(config.command) || custom) &&
@@ -126,7 +130,7 @@ export function accountUsageProvider(
   }
   if (
     (runtime === undefined || runtime === 'antigravity') &&
-    (file === 'agy' || (file === 'agy.exe' && (platform === undefined || platform === 'win32'))) &&
+    (file === 'agy' || (file === 'agy.exe' && platform === 'win32') || (batch && file === 'agy.cmd')) &&
     agyArgs(config.args)
   )
     return 'antigravity'

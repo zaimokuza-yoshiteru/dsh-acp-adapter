@@ -316,47 +316,40 @@ it('does not substitute a new launcher or credentials for the click that started
   expect(() => accountRevision(target, { ...snapshot, writable: false })).toThrow()
 })
 
-it.each(['codex', 'claude', 'devin'] as const)('requires a query action for inferred %s on each open', async (id) => {
-  const target = accountTarget(id, { name: id, command: '/private/team', args: id === 'devin' ? ['acp'] : [], env: {} })
-  expect(target.prompt).toBe('team')
+it.each(['codex', 'claude', 'devin', 'antigravity'] as const)('queries a bound %s launcher on open', async (id) => {
+  const target = accountTarget(id, {
+    name: id,
+    command: '/private/team',
+    ...(id === 'antigravity' && { runtime: id }),
+    args: id === 'devin' || id === 'antigravity' ? ['acp'] : [],
+    env: {},
+  })
   const read = vi.fn(async () => ({ ...usage(80), provider: id }))
   for (const mode of ['open', 'details'] as const) {
     const events: AccountResult[] = []
     const watcher = watchAccount(target, id, read, mode, (state) => events.push(state))
     dispose.push(watcher.dispose)
-    watcher.visible(true)
-    watcher.focus()
-    await advance(period * 2)
-    expect(read).not.toHaveBeenCalled()
-    watcher.refresh()
-    watcher.refresh()
     await advance()
-    expect(read).toHaveBeenCalledExactlyOnceWith(target, true)
+    expect(read).toHaveBeenCalledWith(target, true)
     expect(events.at(-1)?.view?.plan).toBe('Pro')
-    watcher.refresh()
-    expect(events.at(-1)).toEqual({ phase: 'reading' })
-    await advance()
     watcher.dispose()
     read.mockClear()
   }
 })
 
-it('keeps direct explicit queries and discards another open panel’s superseded response', async () => {
+it('isolates a late response from a replacement launcher with the same id', async () => {
   const target = accountTarget('work', { name: 'Work', runtime: 'codex', command: 'team', args: [], env: {} })
+  const replacement = accountTarget('work', { name: 'Work', runtime: 'codex', command: 'other', args: [], env: {} })
   const late = Promise.withResolvers<AcpAccountUsageView>()
   const read = vi
     .fn(async (): Promise<AcpAccountUsageView> => ({ ...usage(10), provider: 'codex' }))
     .mockReturnValueOnce(late.promise)
-  const first: AccountResult[] = []
   const second: AccountResult[] = []
-  dispose.push(watchAccount(target, 'codex', read, 'open', (s) => first.push(s)).dispose)
-  dispose.push(watchAccount(target, 'codex', read, 'details', (s) => second.push(s)).dispose)
+  dispose.push(watchAccount(target, 'codex', read, 'open', vi.fn()).dispose)
+  dispose.push(watchAccount(replacement, 'codex', read, 'details', (s) => second.push(s)).dispose)
+  await advance()
   late.resolve({ ...usage(99), provider: 'codex' })
   await advance()
-  expect(first.at(-1)).toEqual({ phase: 'unverified' })
   expect(second.at(-1)?.view?.windows[0]?.remainingPercent).toBe(10)
-  expect(read.mock.calls).toEqual([
-    [target, true],
-    [target, true],
-  ])
+  expect(read).toHaveBeenCalledTimes(4)
 })

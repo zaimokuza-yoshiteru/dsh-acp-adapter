@@ -513,7 +513,7 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
   }
 }, 120_000)
 
-it('requires a deliberate lookup for an inferred launcher and binds each lookup to the displayed settings', async () => {
+it('queries an inferred launcher on open and binds each lookup to the displayed settings', async () => {
   const host = await launchAdapterWorld()
   let browser: TestBrowser | undefined
   const command = join(host.workspaceCwd, process.platform === 'win32' ? 'team-agent.exe' : 'team-agent')
@@ -570,32 +570,16 @@ it('requires a deliberate lookup for an inferred launcher and binds each lookup 
     await connectFreshWorkspace(page, host.workspaceCwd)
     const trigger = page.getByRole('button', { name: 'View plan and quota', exact: true }).first()
     const panel = page.getByRole('region', { name: 'Plan and quota' })
-    const check = { name: 'Check account information' }
     await trigger.press('Enter')
-    await panel.getByRole('button', check).waitFor()
-    expect(await panel.innerText()).toContain('team-agent')
-    expect(await panel.innerText()).not.toContain(host.workspaceCwd)
-    expect(launches).toHaveLength(0)
-    const evidence = join(root, '.local/e2e-account-plan')
-    mkdirSync(evidence, { recursive: true })
-    await page.screenshot({ path: join(evidence, 'manual-composer.png') })
-    await panel.getByRole('button', check).press('Enter')
     await panel.getByText('90% remaining').waitFor()
     await panel.getByRole('button', { name: 'Refresh account information' }).press('Enter')
     await panel.getByText('80% remaining').waitFor()
     await page.keyboard.press('Escape')
     await panel.waitFor({ state: 'hidden' })
     expect(await trigger.locator('progress').count()).toBe(0)
-    await trigger.click()
-    await panel.getByRole('button', check).waitFor()
-    expect(await panel.locator('progress').count()).toBe(0)
-    await page.keyboard.press('Escape')
     const detail = await openAcpPluginDetail(page)
     const row = (id: string) => detail.locator(`[data-dsh-acp-account="${id}"]`)
     await row('codex').getByRole('button', { name: 'View plan and quota' }).click()
-    await row('codex').getByRole('button', check).waitFor()
-    expect(launches).toHaveLength(2)
-    await row('codex').getByRole('button', check).click()
     await row('codex').getByText('70% remaining').waitFor()
     await host.ctx.settings.replace('dsh-acp-adapter', { agents: { codex: { ...profile, runtime: 'codex' } } })
     await row('codex').getByText('70% remaining').waitFor({ state: 'hidden' })

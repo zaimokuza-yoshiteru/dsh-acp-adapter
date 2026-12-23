@@ -1,11 +1,10 @@
 import { lstat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { isAbsolute, join } from 'node:path'
-import { isStandardCodexLauncher, type AcpAccountProvider } from '../../contract/account-usage.ts'
-import { isLocalDevinReviewProfile } from '../../contract/devin-review.ts'
+import { isAbsolute, join, relative, toNamespacedPath } from 'node:path'
+import type { AcpAccountProvider } from '../../contract/account-usage.ts'
 import type { AcpAgentConfig } from '../../contract/agent-config.ts'
 
-/** Only direct CLI profiles with a locally observable login can reuse a snapshot.
+/** Only profiles with a locally observable login can reuse a snapshot.
  * Never open login/config files to check the preview. A CLI must also confirm the
  * actual account source during the original read. A keyring can coexist with an
  * abandoned auth.json. */
@@ -59,6 +58,14 @@ function codexHome(env: AcpAgentConfig['env']) {
   return home
 }
 
+export function matchesCodexHome(env: AcpAgentConfig['env'], reported: unknown): boolean {
+  const home = codexHome(env)
+  if (!home || typeof reported !== 'string' || !isAbsolute(reported)) return false
+  if (process.platform !== 'win32') return home.replace(/\/+$/, '') === reported.replace(/\/+$/, '')
+  if (!/^(?:\\\\\?\\)?[a-z]:[\\/]/i.test(reported)) return false
+  return relative(toNamespacedPath(home), toNamespacedPath(reported)) === ''
+}
+
 async function revision(file: string, optional = false): Promise<string | undefined> {
   try {
     const stat = await lstat(file, { bigint: true })
@@ -75,11 +82,11 @@ export async function loginRevision(
   provider: AcpAccountProvider,
   profile: AcpAgentConfig,
 ): Promise<string | undefined> {
-  if (provider === 'devin' && isLocalDevinReviewProfile(profile)) {
+  if (provider === 'devin') {
     const file = devinLoginFile(profile.env)
     return file ? revision(file) : undefined
   }
-  if (provider !== 'codex' || !isStandardCodexLauncher(profile.command)) return
+  if (provider !== 'codex') return
   const home = codexHome(profile.env)
   if (!home) return
   const [login, config] = await Promise.all([

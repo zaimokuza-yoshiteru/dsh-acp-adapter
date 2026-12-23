@@ -151,11 +151,9 @@ export function accountIndicator(
 }
 
 /** Both entry points label what can be checked before any local process runs. */
-export function accountLabels(provider: AcpAccountProvider | null | undefined, t: AcpTranslate, manual = false) {
+export function accountLabels(provider: AcpAccountProvider | null | undefined, t: AcpTranslate) {
   if (provider === undefined)
     return { title: t('accountGuideTitle'), check: t('accountGuideCheck'), close: t('accountGuideClose') }
-  if (manual && provider === 'devin')
-    return { title: t('accountBasicTitle'), check: t('accountDevinPlanCheck'), close: t('accountClose') }
   if (provider === 'devin') return { title: t('accountTitle'), check: t('accountDevinCheck'), close: t('accountClose') }
   if (provider === 'opencode')
     return { title: t('accountGoTitle'), check: t('accountGoCheck'), close: t('accountClose') }
@@ -250,11 +248,10 @@ interface AccountUsageProps {
 
 function AccountDetails({
   query,
-  launcher,
   locale = 'en',
   focusDetails,
   t,
-}: Pick<AccountUsageProps, 'locale' | 't' | 'launcher'> & {
+}: Pick<AccountUsageProps, 'locale' | 't'> & {
   query: AccountQuery
   focusDetails(): void
 }) {
@@ -264,13 +261,6 @@ function AccountDetails({
     focusDetails()
     query.refresh()
   }
-  if (launcher.prompt && phase === 'idle')
-    return h(
-      'div',
-      { className: styles.prompt },
-      h('span', null, t('accountLauncher', { command: launcher.prompt })),
-      h(Button, { variant: 'outline', size: 'sm', onClick: request }, t('accountQuery')),
-    )
   const updating = phase === 'reading'
   const usage = view ? accountUsageSummary(view, t, locale) : null
   const notice = updating
@@ -282,7 +272,7 @@ function AccountDetails({
         : view
           ? accountNotice(view, t)
           : t('accountUnavailable')
-  const manual = launcher.manual || !!view?.manualCheckId || !supportsAccountPreview(view?.provider ?? undefined)
+  const manual = !!view?.manualCheckId || !supportsAccountPreview(view?.provider ?? undefined)
   const refresh = updating ? null : refreshLabel(view, t)
   const checkedAt = view?.checkedAt
   return h(
@@ -367,7 +357,7 @@ export function AccountUsageRow(props: AccountUsageProps) {
   const [open, setOpen] = useState(false)
   const query = useAccountQuery(id, launcher, provider, read, open)
   const detailsId = useId()
-  const labels = accountLabels(provider, t, launcher.manual)
+  const labels = accountLabels(provider, t)
   const chevron = open ? IconChevronUpOutlineMedium : IconChevronDownOutlineMedium
   return h(
     'div',
@@ -400,13 +390,12 @@ export function AccountUsageContent(props: AccountUsageProps & { query: AccountQ
       ref: details,
       role: 'group',
       tabIndex: -1,
-      'aria-label': accountLabels(provider, t, launcher.manual).title,
+      'aria-label': accountLabels(provider, t).title,
       className: css.accountRow,
       'data-dsh-acp-account-details': launcher.id,
     },
     read &&
       h(AccountDetails, {
-        launcher,
         t,
         locale: props.locale,
         query,

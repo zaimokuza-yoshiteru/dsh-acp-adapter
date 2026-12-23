@@ -206,13 +206,6 @@
 .notice {
   flex: 1 0 100%;
 }
-.prompt {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  min-width: 0;
-}
 .external {
   margin-inline-start: 2px;
   vertical-align: text-bottom;

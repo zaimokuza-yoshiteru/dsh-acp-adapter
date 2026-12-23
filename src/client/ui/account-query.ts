@@ -1,7 +1,6 @@
 import {
   ACCOUNT_AUTO_REFRESH_MS,
   accountPreviewExpiresAt,
-  customAccountProtocol,
   supportsAccountPreview,
   type AcpAccountProvider,
   type AcpAccountUsageView,
@@ -11,10 +10,7 @@ import { acpProbeConfigKey, type AcpAgentConfig } from '../../contract/agent-con
 import type { AcpScopeSnapshot } from '../data/logic.ts'
 
 export function accountTarget(id: string, config: AcpAgentConfig) {
-  const manual = !!customAccountProtocol(id, config)
-  // A legacy ID identifies a protocol but never implied permission to run an account command.
-  const prompt = manual && !config.runtime ? config.command.split(/[\\/]/).at(-1) : undefined
-  return { id, key: acpProbeConfigKey(config), manual, prompt }
+  return { id, key: acpProbeConfigKey(config) }
 }
 
 export type AccountTarget = ReturnType<typeof accountTarget>
@@ -45,9 +41,8 @@ export function watchAccount(
   mode: 'mount' | 'open' | 'close' | 'details',
   emit: (result: AccountResult) => void,
 ) {
-  const { id, key, manual: custom, prompt } = target
-  const scope = custom ? JSON.stringify([id, key]) : id
-  const canPreview = !custom && supportsAccountPreview(provider)
+  const scope = JSON.stringify([target.id, target.key])
+  const canPreview = supportsAccountPreview(provider)
   let automatic = mode !== 'details' && canPreview
   let visible = mode === 'details'
   let active = true
@@ -95,7 +90,6 @@ export function watchAccount(
     const manual = reason === 'manual'
     refreshing = manual
     if (manual) display(undefined, 'reading')
-    if (manual && custom) for (const other of listeners) if (other !== invalidate) other(read, scope)
     if (canPreview) {
       const previous = await read(target, false, true).catch(() => null)
       if (!active || version !== revision) return
@@ -149,7 +143,7 @@ export function watchAccount(
       display(last, 'reading')
     }
     const current = await (manual ? read(target, true) : read(target, false, false, true)).catch(() => null)
-    if (canPreview) for (const listener of listeners) if (listener !== invalidate) listener(read, id)
+    if (canPreview) for (const listener of listeners) if (listener !== invalidate) listener(read, scope)
     if (!active || version !== revision) return
     refreshing = false
     if (!manual && !visible) {
@@ -169,14 +163,9 @@ export function watchAccount(
   }
 
   function invalidate(source: Read, agent: string) {
-    if (source !== read || agent !== scope) return
-    if (!custom) return void sync('verify')
-    if (!emitted) return
-    revision++
-    refreshing = false
-    display(undefined, 'unverified')
+    if (source === read && agent === scope) void sync('verify')
   }
-  if (canPreview || custom) listeners.add(invalidate)
+  if (canPreview) listeners.add(invalidate)
   // Revalidate the login without fetching usage. Only visible composers may
   // replenish an expired/missing snapshot, and never on the 30s metadata tick.
   const check = canPreview
@@ -184,7 +173,7 @@ export function watchAccount(
         if (visible && (reusable() || last?.manualCheckId)) void sync('verify')
       }, 30_000)
     : undefined
-  if (!prompt && (mode === 'open' || mode === 'details')) void sync('manual')
+  if (mode === 'open' || mode === 'details') void sync('manual')
   return {
     refresh: () => void sync('manual'),
     visible(next: boolean) {

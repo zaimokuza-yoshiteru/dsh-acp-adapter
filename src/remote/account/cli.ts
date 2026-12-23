@@ -1,4 +1,4 @@
-import type { AccountRead } from './login.ts'
+import { matchesCodexHome, type AccountRead } from './login.ts'
 import { isStandardCodexLauncher } from '../../contract/account-usage.ts'
 import { readDevinQuota } from './devin.ts'
 import { tmpdir } from 'node:os'
@@ -32,7 +32,12 @@ export async function collect(stream: Readable, maxBytes?: number): Promise<stri
   return text
 }
 
-async function codexAccount(stdin: Writable, stdout: Readable, request?: AccountRead): Promise<AccountFields> {
+async function codexAccount(
+  stdin: Writable,
+  stdout: Readable,
+  profile: AcpAgentConfig,
+  request?: AccountRead,
+): Promise<AccountFields> {
   const input = lines(stdout)
   function send(method: string, id?: number, params?: object) {
     request?.checkAccess?.()
@@ -51,9 +56,13 @@ async function codexAccount(stdin: Writable, stdout: Readable, request?: Account
     }
   }
   send('initialize', 1, { clientInfo: { name: 'dsh_acp_adapter', version: '1' } })
-  if (!(await reply(1))) throw new Error('Codex account query handshake failed')
+  const initialized = await reply(1)
+  if (!initialized) throw new Error('Codex account query handshake failed')
   send('initialized')
   async function fileStore() {
+    const home = record(initialized).codexHome
+    if (home === undefined ? !isStandardCodexLauncher(profile.command) : !matchesCodexHome(profile.env, home))
+      return false
     // Keyring credentials can coexist with an abandoned auth.json. Keep only
     // the resolved enum, never raw configuration or diagnostics.
     try {
@@ -99,7 +108,7 @@ export async function readAccountCli(
   const pin =
     provider !== 'antigravity' &&
     (provider === 'devin' || platform === 'win32' || !isStandardCodexLauncher(profile.command))
-  const prefix = await windowsAgentCommand({ ...profile, runtime: provider }, profile.env, seam, signal, platform, pin)
+  const prefix = await windowsAgentCommand({ command: profile.command, pin }, profile.env, seam, signal, platform)
   signal.throwIfAborted()
   const handle = seam.spawn({ argv: [...prefix, ...args], env: profile.env, cwd: tmpdir(), graceMs: 300, signal })
   const done = handle.done.catch(() => null)
@@ -129,7 +138,7 @@ export async function readAccountCli(
       return agyUsageFields(JSON.parse(output))
     }
     stderr?.on('error', () => {}).resume()
-    if (provider === 'codex') return await codexAccount(stdin, stdout, request)
+    if (provider === 'codex') return await codexAccount(stdin, stdout, profile, request)
     stdin.end()
     const output = await collect(stdout)
     if ((await Promise.race([done, stopped.promise]))?.exitCode !== 0) throw new Error('Devin account unavailable')
