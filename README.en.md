@@ -24,24 +24,12 @@ Choose Devin, Codex, Claude Agent, OpenCode, Antigravity or CodeBuddy in the **D
 
 | DSH           | Paste into “Package name or address”         |
 | ------------- | -------------------------------------------- |
-| 0.3.0-rc.4    | `@zaimokuza/dsh-acp-adapter@0.3.0-rc.4.6`    |
+| 0.3.0-rc.5    | `@zaimokuza/dsh-acp-adapter@0.3.0-rc.5.1`    |
 | 0.3.0-alpha.1 | `@zaimokuza/dsh-acp-adapter@0.3.0-alpha.1.1` |
 
 **Updating an npm install** Go to **Plugins → Installed → ACP adapter → Versions** and select **Check again**. Expand the list, enable **Show prereleases**, then select **Update** beside the compatible version and confirm. The version list is unavailable for local packages and Git installs.
 
 > You can expand the list to check for RCs even if DSH shows no recommended update. Omitting the version installs npm’s `latest`, which may be incompatible with your host. [Other versions](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) · [Migrate older profiles](docs/agent-compatibility.en.md#legacy-profiles-and-migration)
-
-<details>
-<summary>Try the local candidate 0.3.0-rc.5.1</summary>
-
-`@zaimokuza/dsh-acp-adapter@0.3.0-rc.5.1` requires DSH `0.3.0-rc.5`. Replace the example path with the absolute path to the local candidate tarball and run the command for your profile.
-
-```sh
-dsh plugin --profile desktop add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-rc.5.1.tgz" --save-exact
-npx @deepseek-ai/dsh@0.3.0-rc.5 plugin --profile web add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-rc.5.1.tgz" --save-exact
-```
-
-</details>
 
 ## Connect an Agent
 
