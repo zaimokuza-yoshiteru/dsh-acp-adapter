@@ -16,11 +16,13 @@ import ToolRuntime from '@deepseek-ai/dsh-tools'
 import ApprovalService, { setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
 import type { ApprovalOutcome, ApprovalRequest } from '@deepseek-ai/dsh-user-approval'
 import { installLiveTeamApprovalPolicy } from '../../e2e/live-team-approval-policy.ts'
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
+import { createDshToolBridge } from '../../../src/host/tools/bridge.ts'
 
-// Run the published native bash escalation implementation. The shell executor
-// alone is a recorder, so no process/model/browser or host artifact is needed.
+// Exercise the published DSH shell tools without starting a shell or model.
 const requireDsh = createRequire(import.meta.resolve('@deepseek-ai/dsh/package.json'))
 const NativeBash = await import(pathToFileURL(requireDsh.resolve('@deepseek-ai/dsh-tool-bash')).href)
+const NativePwsh = await import(pathToFileURL(requireDsh.resolve('@deepseek-ai/dsh-tool-pwsh')).href)
 const cleanups: (() => void | Promise<void>)[] = []
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
@@ -35,7 +37,7 @@ const args = {
   justification: `Allow the single temporary workspace marker ${token}`,
 }
 
-async function fixture() {
+async function fixture(nativeShell = NativeBash) {
   const ctx = new Context()
   cleanups.push(() => ctx.fiber.dispose())
   await ctx.plugin(SystemPrompt)
@@ -72,17 +74,26 @@ async function fixture() {
   ctx.provide('shell', shell as never)
   ctx.provide('shellEnv', { collect: () => ({}) } as never)
   ctx.provide('workingDirectory', { get: () => process.cwd(), ensure: async () => process.cwd() } as never)
-  await ctx.plugin(NativeBash, { enableRunInBackground: false })
+  await ctx.plugin(nativeShell, { enableRunInBackground: false })
   function agent(id: string): Agent {
     const session = detachedSession(SessionId(id))
     session.append('turn/start', { turn: 1 })
-    return { id: session.id, session, ctx, options: { provider: 'fixture' } } as unknown as Agent
+    return {
+      id: session.id,
+      session,
+      ctx,
+      options: { provider: 'fixture' },
+      inbox: { nextStep: [], nextTurn: [] },
+    } as unknown as Agent
   }
   const lead = agent('approval-lead')
   const member = agent('approval-member')
   const unrelated = agent('approval-unrelated')
   const agents = new Map([lead, member, unrelated].map((entry) => [entry.id, entry]))
-  ctx.provide('agents', { get: (id: SessionId) => agents.get(id) } as never)
+  ctx.provide('agents', {
+    get: (id: SessionId) => agents.get(id),
+    withInitiator: (_: unknown, run: () => unknown) => run(),
+  } as never)
   ctx.provide('subagents', {
     rootOf: (candidate: Agent) => (candidate === member ? lead : candidate),
     namesOf: (candidate: Agent) => ({ self: candidate === member ? 'permission-review' : 'lead' }),
@@ -106,6 +117,36 @@ async function fixture() {
       .then((batch) => batch.results[0]!.result)
   return { ctx, lead, member, unrelated, shell, executed, install, announce, call }
 }
+
+it('forwards pwsh without a description through MCP while preserving native validation and sandbox approval', async () => {
+  const { ctx, lead, executed } = await fixture(NativePwsh)
+  const { tools } = await ctx.systemPrompt.assemble({ scope: lead })
+  const lease = await createDshToolBridge(ctx, lead.id, { mcpCapabilities: { http: true } }, undefined, tools)
+  if (!lease) throw new Error('Expected a DSH tool bridge')
+  cleanups.push(() => lease.close())
+  const server = lease.servers[0]
+  if (!server || !('url' in server)) throw new Error('Expected HTTP MCP')
+  const client = new Client({ name: 'pwsh-check', version: '1' })
+  cleanups.push(() => client.close())
+  await client.connect(new StreamableHTTPClientTransport(new URL(server.url)))
+  lease.beginPrompt(new AbortController().signal)
+  const pwsh = (await client.listTools()).tools.find((tool) => tool.name === 'pwsh')
+  expect(pwsh?.inputSchema.required).toEqual(expect.arrayContaining(['command', 'description']))
+  const command = 'Write-Output hello'
+  const call = (extra = {}) => client.callTool({ name: 'pwsh', arguments: { command, ...extra } })
+  const decide = vi.fn(async (): Promise<ApprovalOutcome> => 'rejected')
+  ctx.on('approval/request', decide)
+  expect((await call()).isError).not.toBe(true)
+  expect(executed).toMatchObject([{ command }])
+  expect((await call({ description: ' ' })).isError).toBe(true)
+  setSandboxMode(lead.session, 'read-only')
+  const escalation = { sandbox_permissions: 'danger-full-access' }
+  expect((await call(escalation)).isError).toBe(true)
+  expect(decide).not.toHaveBeenCalled()
+  expect((await call({ ...escalation, justification: 'Test denial' })).isError).toBe(true)
+  expect(decide).toHaveBeenCalledOnce()
+  expect(executed).toHaveLength(1)
+})
 
 describe('live Team approval native sandbox precondition', () => {
   it('does not confuse approval ask with a prompt for an ordinary full-access command', async () => {

@@ -86,7 +86,7 @@ The bar usually shows the shortest applicable window. An exhausted personal seat
 
 ## Experimental DSH features with ACP
 
-Check the [DSH plugin list](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/util/official-bundles/src/plugin-manager.ts) and your platform. Most features are under **Plugins** or **Plugins → More**. Tool access requires a mode that exposes the tool and an Agent with MCP support.
+Check the [DSH plugin list](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.5/packages/util/official-bundles/src/plugin-manager.ts) and your platform. Most features are under **Plugins** or **Plugins → More**. Tool access requires a mode that exposes the tool and an Agent with MCP support.
 
 | Feature                                        | Conditions and limitations                                                                                                                                                                                                                                                                        |
 | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
