@@ -30,7 +30,7 @@ it('chooses an OpenCode project directory from the Host and persists only the sa
     await detail.getByRole('button', { name: 'Add project tool permission' }).click()
     const field = detail.getByRole('textbox', { name: 'Project directory (rule 1)' })
     const choose = detail.getByRole('button', { name: 'Choose project directory' })
-    const picker = page.getByRole('dialog', { name: 'Select Workspace Directory' })
+    const picker = page.getByRole('dialog', { name: 'Select folder', exact: true })
     await choose.click()
     await picker.getByRole('button', { name: 'Cancel', exact: true }).click()
     expect(await field.inputValue()).toBe('')
