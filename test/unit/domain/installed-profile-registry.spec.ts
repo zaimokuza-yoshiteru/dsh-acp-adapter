@@ -967,6 +967,29 @@ it('validates and preserves delegation and exact-workspace options on the instal
   expect(() => Config({ ...raw, delegationInteraction: 'allow' })).toThrow()
 })
 
+it('accepts quota refresh only for explicit custom Codex and Devin profiles with eligible login sources', () => {
+  const base = { name: 'Work', command: 'team-agent', runtime: 'codex', args: [], env: {} }
+  const settings = (patch: object) => Config({ agents: { codex: { ...base, ...patch } } }).agents.get().codex!
+  expect(settings({}).autoRefreshAccount).toBeUndefined()
+  expect(settings({ autoRefreshAccount: false }).autoRefreshAccount).toBeUndefined()
+  expect(() => settings({ autoRefreshAccount: 'true' })).toThrow('autoRefreshAccount')
+  const enabled = (patch: object) => settings({ autoRefreshAccount: true, ...patch })
+  expect(enabled({}).autoRefreshAccount).toBe(true)
+  expect(enabled({ runtime: 'devin', args: ['acp'] }).autoRefreshAccount).toBe(true)
+  expect(acpProbeConfigKey(enabled({}))).toBe(acpProbeConfigKey(settings({})))
+  for (const patch of [
+    { runtime: undefined },
+    { runtime: 'claude' },
+    { command: 'codex-acp' },
+    { command: 'node' },
+    { args: ['--other'] },
+    { env: { CODEX_HOME: './relative' } },
+    { env: { WRAPPER_ACCOUNT: 'other' } },
+    { runtime: 'devin', args: ['acp'], env: { HOME: '/tmp/other' } },
+  ])
+    expect(enabled(patch).autoRefreshAccount).toBeUndefined()
+})
+
 it('stores exact project tool grants only for direct OpenCode profiles', () => {
   const profile = { name: 'OpenCode', command: '/opt/bin/opencode', args: ['acp'], env: {} }
   const rows = [

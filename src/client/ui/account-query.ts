@@ -1,7 +1,9 @@
 import {
   ACCOUNT_AUTO_REFRESH_MS,
   accountPreviewExpiresAt,
+  customAccountProtocol,
   supportsAccountPreview,
+  supportsCustomAccountRefresh,
   type AcpAccountProvider,
   type AcpAccountUsageView,
 } from '../../contract/account-usage.ts'
@@ -10,7 +12,10 @@ import { acpProbeConfigKey, type AcpAgentConfig } from '../../contract/agent-con
 import type { AcpScopeSnapshot } from '../data/logic.ts'
 
 export function accountTarget(id: string, config: AcpAgentConfig) {
-  return { id, key: acpProbeConfigKey(config) }
+  const custom = !!customAccountProtocol(id, config)
+  const manual = custom && !(config.autoRefreshAccount === true && supportsCustomAccountRefresh(id, config))
+  const prompt = custom && !config.runtime ? config.command.split(/[\\/]/).at(-1) : undefined
+  return { id, key: JSON.stringify([acpProbeConfigKey(config), manual]), custom, manual, prompt }
 }
 
 export type AccountTarget = ReturnType<typeof accountTarget>
@@ -18,7 +23,7 @@ export type AccountTarget = ReturnType<typeof accountTarget>
 /** Never attach a new launcher's revision to an old click, including after awaiting a preview. */
 export function accountRevision({ id, key }: AccountTarget, snapshot: AcpScopeSnapshot) {
   const config = snapshot.status === 'ready' && snapshot.writable && snapshot.value?.agents[id]
-  if (!config || snapshot.revision === undefined || acpProbeConfigKey(config) !== key)
+  if (!config || snapshot.revision === undefined || accountTarget(id, config).key !== key)
     throw new Error('Account configuration changed')
   return snapshot.revision
 }
@@ -30,7 +35,7 @@ export interface AccountResult {
 }
 
 // Only announce invalidation within this client. Never exchange values between entry points.
-const listeners = new Set<(source: Read, agent: string) => void>()
+const listeners = new Set<(source: Read, agent: string, supersede?: boolean) => void>()
 
 /** One lifetime per authorization, selection and display mode. Only the Host can
  * establish that the current login still owns a snapshot. */
@@ -42,7 +47,7 @@ export function watchAccount(
   emit: (result: AccountResult) => void,
 ) {
   const scope = JSON.stringify([target.id, target.key])
-  const canPreview = supportsAccountPreview(provider)
+  const canPreview = !target.manual && supportsAccountPreview(provider)
   let automatic = mode !== 'details' && canPreview
   let visible = mode === 'details'
   let active = true
@@ -89,8 +94,11 @@ export function watchAccount(
     const version = ++revision
     const manual = reason === 'manual'
     refreshing = manual
-    if (manual) display(undefined, 'reading')
-    if (canPreview) {
+    if (manual) {
+      display(undefined, 'reading')
+      if (target.custom) for (const listener of listeners) if (listener !== invalidate) listener(read, scope, true)
+    }
+    if (canPreview && !(manual && target.custom)) {
       const previous = await read(target, false, true).catch(() => null)
       if (!active || version !== revision) return
       const now = Date.now()
@@ -143,7 +151,8 @@ export function watchAccount(
       display(last, 'reading')
     }
     const current = await (manual ? read(target, true) : read(target, false, false, true)).catch(() => null)
-    if (canPreview) for (const listener of listeners) if (listener !== invalidate) listener(read, scope)
+    if (canPreview && version === revision)
+      for (const listener of listeners) if (listener !== invalidate) listener(read, scope)
     if (!active || version !== revision) return
     refreshing = false
     if (!manual && !visible) {
@@ -162,10 +171,16 @@ export function watchAccount(
     schedule()
   }
 
-  function invalidate(source: Read, agent: string) {
-    if (source === read && agent === scope) void sync('verify')
+  function invalidate(source: Read, agent: string, supersede = false) {
+    if (source !== read || agent !== scope) return
+    if (!supersede) return void sync('verify')
+    // Two panels may share a launcher but never a previous manual result.
+    revision++
+    refreshing = false
+    clearTimeout(timer)
+    if (emitted) display(undefined, 'unverified')
   }
-  if (canPreview) listeners.add(invalidate)
+  if (canPreview || target.custom) listeners.add(invalidate)
   // Revalidate the login without fetching usage. Only visible composers may
   // replenish an expired/missing snapshot, and never on the 30s metadata tick.
   const check = canPreview
@@ -173,7 +188,7 @@ export function watchAccount(
         if (visible && (reusable() || last?.manualCheckId)) void sync('verify')
       }, 30_000)
     : undefined
-  if (mode === 'open' || mode === 'details') void sync('manual')
+  if (!target.prompt && (mode === 'open' || mode === 'details')) void sync('manual')
   return {
     refresh: () => void sync('manual'),
     visible(next: boolean) {

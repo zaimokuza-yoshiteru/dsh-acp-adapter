@@ -248,10 +248,11 @@ interface AccountUsageProps {
 
 function AccountDetails({
   query,
+  launcher,
   locale = 'en',
   focusDetails,
   t,
-}: Pick<AccountUsageProps, 'locale' | 't'> & {
+}: Pick<AccountUsageProps, 'locale' | 't' | 'launcher'> & {
   query: AccountQuery
   focusDetails(): void
 }) {
@@ -261,6 +262,13 @@ function AccountDetails({
     focusDetails()
     query.refresh()
   }
+  if (launcher.prompt && phase === 'idle')
+    return h(
+      'div',
+      { className: styles.prompt },
+      h('span', null, t('accountLauncher', { command: launcher.prompt })),
+      h(Button, { variant: 'outline', size: 'sm', onClick: request }, t('accountQuery')),
+    )
   const updating = phase === 'reading'
   const usage = view ? accountUsageSummary(view, t, locale) : null
   const notice = updating
@@ -272,7 +280,7 @@ function AccountDetails({
         : view
           ? accountNotice(view, t)
           : t('accountUnavailable')
-  const manual = !!view?.manualCheckId || !supportsAccountPreview(view?.provider ?? undefined)
+  const manual = launcher.manual || !!view?.manualCheckId || !supportsAccountPreview(view?.provider ?? undefined)
   const refresh = updating ? null : refreshLabel(view, t)
   const checkedAt = view?.checkedAt
   return h(
@@ -396,6 +404,7 @@ export function AccountUsageContent(props: AccountUsageProps & { query: AccountQ
     },
     read &&
       h(AccountDetails, {
+        launcher,
         t,
         locale: props.locale,
         query,

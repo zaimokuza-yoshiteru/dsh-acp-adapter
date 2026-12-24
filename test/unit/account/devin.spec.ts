@@ -245,6 +245,28 @@ it('retains the original observation time on a temporary outage and withdraws ol
   }
 })
 
+it('allows a legacy Devin launcher to read matching quota only on a click', async () => {
+  const spawn = vi.fn(() => authProcess(auth()))
+  const reader = new AccountUsageService(
+    { ok: true, seam: { spawn, localExecution: true, resolveExecutable } },
+    () => new Map([['devin', { ...profile, command: 'team-devin', autoRefreshAccount: true }]]),
+  )
+  try {
+    mockHttp(status())
+    for (const value of [await reader.read('devin', false), await reader.read('devin', false, false, true)])
+      expect(value.windows).toEqual([])
+    expect(spawn).not.toHaveBeenCalled()
+    expect(await reader.read('devin', true)).toMatchObject({
+      plan: 'Pro',
+      windows: [{ remainingPercent: 0 }, { remainingPercent: 73.4 }],
+    })
+    expect((await reader.read('devin', false, true)).windows).toEqual([])
+    expect(send).toHaveBeenCalledOnce()
+  } finally {
+    await reader.close()
+  }
+})
+
 it.each(['devin', 'team-devin'])('verifies the login and refreshes quota via %s', async (command) => {
   const now = 1_890_000_000_000
   const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
@@ -254,7 +276,10 @@ it.each(['devin', 'team-devin'])('verifies the login and refreshes quota via %s'
     { ok: true, seam: { spawn, localExecution: true, resolveExecutable } },
     () =>
       new Map([
-        ['devin', { ...profile, command }],
+        [
+          'devin',
+          { ...profile, command, ...(command !== 'devin' && { runtime: 'devin' as const, autoRefreshAccount: true }) },
+        ],
         ['override', { ...profile, env: { DEVIN_API_KEY: 'test' } }],
       ]),
   )

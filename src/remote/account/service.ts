@@ -1,14 +1,17 @@
 import { randomUUID } from 'node:crypto'
 import {
   ACCOUNT_AUTO_REFRESH_MS,
+  standardAccountEnvironment,
   supportsAccountPreview,
+  customAccountProtocol,
+  supportsCustomAccountRefresh,
   accountUsageProvider,
   accountPreviewExpiresAt,
   type AcpAccountProvider,
   type AcpAccountUsageView,
 } from '../../contract/account-usage.ts'
 import { profileLaunchIdentityHash } from '../../domain/session/launch-fingerprint.ts'
-import { loginRevision, standardAccountEnvironment, type AccountRead } from './login.ts'
+import { loginRevision, type AccountRead } from './login.ts'
 import { acpRouteId, type AcpAgentConfig } from '../../contract/agent-config.ts'
 import type { SubprocessSeam, SubprocessSeamResolution } from '../../runtime/process/subprocess.ts'
 import { readClaudeAccount } from './claude.ts'
@@ -17,6 +20,7 @@ import { readAccountCli } from './cli.ts'
 import { readAntigravityAccount } from './antigravity.ts'
 import { hasAccountFields } from './fields.ts'
 
+const SUPERSEDED = Symbol('new manual account check')
 const EMPTY = { checkedAt: null, plan: null, credits: null, windows: [] } as const
 const UNSUPPORTED: AcpAccountUsageView = { ...EMPTY, provider: null, status: 'unsupported' }
 
@@ -80,7 +84,11 @@ export class AccountUsageService {
     const profiles = this.profiles()
     const generations = this.generations?.()
     const key = (agent: string, profile: AcpAgentConfig, versions = generations) =>
-      JSON.stringify([versions?.[acpRouteId(agent)], profileLaunchIdentityHash(agent, profile)])
+      JSON.stringify([
+        versions?.[acpRouteId(agent)],
+        profileLaunchIdentityHash(agent, profile),
+        profile.autoRefreshAccount === true,
+      ])
     for (const [other, entry] of this.entries) {
       const config = profiles.get(other)
       if (
@@ -99,6 +107,19 @@ export class AccountUsageService {
     if (!this.subprocess.ok || this.subprocess.seam.localExecution !== true)
       return { ...UNSUPPORTED, provider, reason: 'local-only' }
     const empty = { ...EMPTY, status: 'available' as const, provider }
+    const custom = customAccountProtocol(id, profile, this.platform)
+    const manualOnly =
+      custom && !(profile.autoRefreshAccount === true && supportsCustomAccountRefresh(id, profile, this.platform))
+    if (custom) {
+      // A legacy ID, a passive read or a previous manual click cannot authorize a new process.
+      if ((!refresh && !automatic && !peek) || (manualOnly && (!refresh || automatic || peek))) return empty
+      // The launcher's own account can change without a new profile or login file.
+      // Never join an earlier request or fall back to its snapshot on an explicit click.
+      if (refresh && !automatic && !peek) {
+        this.entries.get(id)?.stop.abort(SUPERSEDED)
+        this.entries.delete(id)
+      }
+    }
     const entry: AccountEntry = this.entries.get(id) ?? { key: key(id, profile), stop: new AbortController() }
     const current = () => {
       const active = this.profiles().get(id)
@@ -118,7 +139,8 @@ export class AccountUsageService {
       if (manualCheckId) return { ...empty, manualCheckId }
       return preview(entry, revision) ?? empty
     }
-    if (automatic && (!supportsAccountPreview(provider) || !standardAccountEnvironment(profile.env))) return empty
+    if (automatic && (!supportsAccountPreview(provider) || !standardAccountEnvironment(profile.env, this.platform)))
+      return empty
     if (entry.pending) {
       const pending = entry.pending
       // A manual read can show an uncacheable plan; a background caller may
@@ -198,6 +220,7 @@ export class AccountUsageService {
         return automatic ? empty : { ...EMPTY, provider, status: 'unavailable', checkedAt: Date.now() }
       }
       authorize?.()
+      if (manualOnly) return value
       if (
         latest &&
         request.fileBacked &&
@@ -242,10 +265,12 @@ export class AccountUsageService {
     const operation = run().finally(() => {
       this.inFlight.delete(operation)
       delete entry.pending
+      if (manualOnly && this.entries.get(id) === entry) this.entries.delete(id)
     })
     this.inFlight.add(operation)
     entry.pending = { promise: operation, request }
-    return operation
+    const result = await operation
+    return entry.stop.signal.reason === SUPERSEDED ? { ...empty, status: 'unavailable' } : result
   }
 
   async close(): Promise<void> {

@@ -15,6 +15,7 @@ import {
 } from '../../contract/delegation.ts'
 import type { ApprovalReviewSelection, ReviewHighRiskAction } from '../../contract/approval-review.ts'
 import { isReasoningModelId, isReasoningPreferenceId } from '../../contract/config-options.ts'
+import { supportsCustomAccountRefresh } from '../../contract/account-usage.ts'
 import { antigravityCliLoginHint, catalogEntryOf } from './catalog.ts'
 import { DEFAULT_DEVIN_REVIEW_MODEL, isDevinReviewModel } from '../../contract/devin-review.ts'
 import { isOpenCodeReviewModel } from '../../contract/opencode-review.ts'
@@ -73,6 +74,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 /** The agent editor's staged text: what is on screen is exactly what a save parses. */
 export interface AgentDraft {
+  autoRefreshAccount?: boolean
   defaultReasoningEffort?: string
   reasoningOverrides?: { model: string; effort: string }[]
   openCodeProjectTools?: OpenCodeProjectTool[]
@@ -154,6 +156,7 @@ export function draftFromAgent(id: string, config: AcpAgentConfig): AgentDraft {
   return {
     id,
     name: config.name,
+    ...(config.autoRefreshAccount === true && supportsCustomAccountRefresh(id, config) && { autoRefreshAccount: true }),
     ...(config.catalogId === undefined &&
     (effectiveRuntimeOf(id, config) !== undefined || catalogEntryOf(id) === undefined)
       ? {}
@@ -181,6 +184,22 @@ export function draftFromAgent(id: string, config: AcpAgentConfig): AgentDraft {
   }
 }
 
+/** A different launch needs fresh consent, even if the editor subsequently restores the original fields. */
+export function editAgentDraft(draft: AgentDraft, patch: Partial<AgentDraft>): AgentDraft {
+  const next = { ...draft, ...patch }
+  if (
+    draft.autoRefreshAccount &&
+    (next.id !== draft.id ||
+      next.runtime !== draft.runtime ||
+      next.command !== draft.command ||
+      next.argsText !== draft.argsText ||
+      next.envText !== draft.envText ||
+      next.maskedEnv !== draft.maskedEnv)
+  )
+    delete next.autoRefreshAccount
+  return next
+}
+
 /**
  * 移除草稿里一条掩码 env 键（UI 的「移除」按钮）。返回新草稿对象；
  * 移除最后一个键时 `maskedEnv` 字段整体缺席（保持「无掩码 = 字段不在」的
@@ -190,7 +209,7 @@ export function dropMaskedEnvKey(draft: AgentDraft, key: string): AgentDraft {
   if (draft.maskedEnv === undefined || !(key in draft.maskedEnv)) return draft
   const next = { ...draft.maskedEnv }
   delete next[key]
-  const { maskedEnv: _dropped, ...rest } = draft
+  const { maskedEnv: _dropped, autoRefreshAccount: _consent, ...rest } = draft
   return Object.keys(next).length === 0 ? rest : { ...rest, maskedEnv: next }
 }
 
@@ -403,12 +422,20 @@ export function validateAgentDraft(
   ) {
     return validation
   }
+  const launch = {
+    command,
+    args,
+    // Preserve masked values unless the user explicitly overrides them.
+    env: { ...draft.maskedEnv, ...parsedEnv.env },
+    ...(draft.runtime === undefined ? {} : { runtime: draft.runtime }),
+  }
   return {
     ...validation,
     config: {
       name,
-      command,
-      args,
+      ...launch,
+      ...(draft.autoRefreshAccount === true &&
+        supportsCustomAccountRefresh(id, launch) && { autoRefreshAccount: true }),
       ...(projectTools.length && {
         openCodeProjectTools: projectTools.map(({ directory, tool }) => ({ directory, tool })),
       }),
@@ -417,11 +444,7 @@ export function validateAgentDraft(
       ...(draft.delegatedMode?.trim() && { delegatedMode: draft.delegatedMode.trim() }),
       ...(draft.nativeFileTools?.length && { nativeFileTools: [...draft.nativeFileTools] }),
       ...(nativeFileWorkspaces.length && { nativeFileWorkspaces: [...new Set(nativeFileWorkspaces)] }),
-      // 掩码键原样合回（用户同名重填的显式行优先 = 轮换值）
-      env: { ...draft.maskedEnv, ...parsedEnv.env },
       ...(loginHint === '' ? {} : { loginHint }),
-      // 边界：存量 agent 的 runtime 绑定原样挂回（编辑器不暴露，保存不得静默解除）
-      ...(draft.runtime === undefined ? {} : { runtime: draft.runtime }),
       ...(draft.catalogId === undefined ? {} : { catalogId: draft.catalogId }),
     },
   }

@@ -108,7 +108,13 @@ export async function readAccountCli(
   const pin =
     provider !== 'antigravity' &&
     (provider === 'devin' || platform === 'win32' || !isStandardCodexLauncher(profile.command))
-  const prefix = await windowsAgentCommand({ command: profile.command, pin }, profile.env, seam, signal, platform)
+  const prefix = await windowsAgentCommand(
+    { command: profile.command, pin, provider },
+    profile.env,
+    seam,
+    signal,
+    platform,
+  )
   signal.throwIfAborted()
   const handle = seam.spawn({ argv: [...prefix, ...args], env: profile.env, cwd: tmpdir(), graceMs: 300, signal })
   const done = handle.done.catch(() => null)

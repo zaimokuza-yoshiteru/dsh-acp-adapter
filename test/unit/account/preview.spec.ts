@@ -102,7 +102,7 @@ const manualMetadata = { ...absent, manualCheckId: expect.any(String) }
 it('uses the configured Codex launcher for automatic checks and invalidates previews on replacement', async () => {
   const f = await account()
   const command = process.platform === 'win32' ? 'team-agent.exe' : 'team-agent'
-  f.profiles.set('work', { ...f.profile, runtime: 'codex', command })
+  f.profiles.set('work', { ...f.profile, runtime: 'codex', command, autoRefreshAccount: true })
   const result = await f.automatic()
   expect(result).toMatchObject({ status: 'ready', provider: 'codex', plan: 'enterprise' })
   expect(result.manualCheckId).toBeUndefined()
@@ -114,9 +114,71 @@ it('uses the configured Codex launcher for automatic checks and invalidates prev
   expect(await f.peek()).toEqual(absent)
 })
 
+it('refuses both automatic and explicit checks when an absolute wrapper can resolve a different CLI in the temporary directory', async () => {
+  const f = await account()
+  const command = join(tmpdir(), process.platform === 'win32' ? 'team.exe' : 'team')
+  f.profiles.set('work', { ...f.profile, runtime: 'codex', command, autoRefreshAccount: true })
+  vi.stubEnv('PATH', '.')
+  expect(await f.automatic()).toMatchObject({ status: 'unsupported' })
+  expect(await f.refresh()).toMatchObject({ status: 'unsupported' })
+  expect(f.spawn).not.toHaveBeenCalled()
+})
+
+it('requires opt-in for automatic wrapper launches and discards values as soon as it is revoked', async () => {
+  const f = await account()
+  const custom = { ...f.profile, runtime: 'codex' as const, command: 'team-agent' }
+  f.profiles.set('work', custom)
+  expect(await f.automatic()).toEqual(absent)
+  expect(f.spawn).not.toHaveBeenCalled()
+  expect(await f.refresh()).toMatchObject({ plan: 'enterprise' })
+  expect(await f.peek()).toEqual(absent)
+  f.profiles.set('work', { ...custom, autoRefreshAccount: true })
+  expect(await f.automatic()).toMatchObject({ plan: 'enterprise' })
+  expect((await f.peek()).windows).toHaveLength(2)
+  f.profiles.set('work', custom)
+  expect(await f.peek()).toEqual(absent)
+  expect(await f.automatic()).toEqual(absent)
+  expect(f.spawn).toHaveBeenCalledTimes(2)
+})
+
+it.each([true, false])(
+  'supersedes a slow wrapper read after a switch inside the launcher (auto %s)',
+  async (autoRefreshAccount) => {
+    const f = await account()
+    f.profiles.set('work', { ...f.profile, runtime: 'codex', command: 'team-agent', autoRefreshAccount })
+    const hold = f.suspend()
+    const previous = f.refresh()
+    await hold.started
+    try {
+      f.state.account = { type: 'apiKey' }
+      expect(await f.refresh()).toMatchObject({ reason: 'codex-api-key', plan: null, windows: [] })
+      expect(f.spawn).toHaveBeenCalledTimes(2)
+    } finally {
+      hold.resume()
+    }
+    expect(await previous).toEqual({ ...absent, status: 'unavailable' })
+    expect((await f.peek()).windows).toEqual([])
+  },
+)
+
+it('discards an in-flight automatic result after the user withdraws launcher consent', async () => {
+  const f = await account()
+  const custom = { ...f.profile, runtime: 'codex' as const, command: 'team-agent' }
+  f.profiles.set('work', { ...custom, autoRefreshAccount: true })
+  const hold = f.suspend()
+  const pending = f.automatic()
+  await hold.started
+  f.profiles.set('work', custom)
+  hold.resume()
+  expect(await pending).toMatchObject({ status: 'unsupported', windows: [] })
+  expect(await f.peek()).toEqual(absent)
+  expect(await f.automatic()).toEqual(absent)
+  expect(f.spawn).toHaveBeenCalledOnce()
+})
+
 it.each(['other', 'missing'])('keeps a launcher with a %s Codex home manual and private', async (mode) => {
   const f = await account()
-  f.profiles.set('work', { ...f.profile, runtime: 'codex', command: 'team-agent' })
+  f.profiles.set('work', { ...f.profile, runtime: 'codex', command: 'team-agent', autoRefreshAccount: true })
   f.state.codexHome = mode === 'other' ? join(tmpdir(), 'another-home') : undefined
   expect(await f.automatic()).toEqual(absent)
   expect(f.methods).toEqual(['initialize', 'initialized'])

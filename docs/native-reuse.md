@@ -75,7 +75,8 @@ DSH 管理输入、会话和宿主工具。外部 Agent 负责模型、上下文
 <details>
 <summary>账户隔离与数据来源</summary>
 
-- Codex、Claude、Devin 和 Antigravity 使用配置的启动器查询账户。填写本机命令名或绝对路径，确保启动器转发查询参数（如 Codex 的 `cli app-server`）。Windows 支持省略 `.exe` 或 `.cmd`，同名时优先 `.exe`。如设置 `CODEX_PATH`，Windows 上须使用不含空格或命令行特殊字符的绝对路径。
+- Codex、Claude、Devin 和 Antigravity 使用配置的启动器查询账户。填写本机命令名或绝对路径，确保启动器转发查询参数（如 Codex 的 `cli app-server`）。Windows 省略后缀时优先查找 `.exe`，账户查询只接受校验通过的 Codex 和 Claude npm `.cmd` 启动器。Windows 的 `CODEX_PATH` 需使用不含空格或命令行特殊字符的绝对路径。
+- 自定义启动器默认手动刷新。只靠旧配置 ID 识别时，打开面板后还需核对命令并点击「查询账户信息」。对已绑定运行时且固定使用同一登录的 Codex 或 Devin，可在编辑 Agent 时勾选「允许自动刷新账户额度」。编辑命令、参数或环境后需重新选择。若脚本会自行切换账号，请保持关闭，切号后主动刷新。
 - Devin 和 Codex 仅在同一配置和登录下复用额度。登录或权限变化后，预览失效。
 - Devin 通过 `auth status` 和本机 `devin/credentials.toml` 核对登录。仅当用户、团队和套餐一致时，才显示来自 `https://server.codeium.com` 的额度。按需余额以美元显示。自定义登录或查询失败时，请查看 [Devin 用量页](https://app.devin.ai/settings/usage)。
 - Codex 从 ChatGPT 额度响应读取套餐，失败时可保留本次账户查询确认的套餐。Claude Agent 的 `get_usage` 和 OpenCode 的 `experimental.usage.limits` 不发送聊天提示。

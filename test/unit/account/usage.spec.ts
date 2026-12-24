@@ -128,12 +128,12 @@ describe('Agent account reads', () => {
     expect(accountUsageProvider('work', { ...codex, env: { CODEX_CONFIG: '{}' } })).toBeUndefined()
   })
 
-  it('checks the inner Codex executable even when the outer launcher is absolute', () => {
+  it('checks the inner Codex executable even when the standard launcher is absolute', () => {
     const query = (platform: string, CODEX_PATH: string, PATH: string) =>
       accountUsageProvider(
         'codex',
         {
-          command: platform === 'win32' ? 'C:/My Tools/team.exe' : '/opt/team',
+          command: platform === 'win32' ? 'C:/My Tools/codex-acp.exe' : '/opt/codex-acp',
           args: [],
           env: { CODEX_PATH, PATH },
         },
@@ -146,6 +146,25 @@ describe('Agent account reads', () => {
     expect(query('win32', 'C:/Program Files/codex.exe', 'C:/Tools')).toBeUndefined()
     expect(query('win32', 'C:/Tools/codex.exe', '.')).toBe('codex')
   })
+
+  it.each([
+    ['linux', '/opt/team', '/bin:/usr/bin', './bin:/usr/bin'],
+    ['darwin', '/opt/team', '/bin:/usr/bin', '/bin:'],
+    ['win32', 'C:/My Tools/team.exe', 'C:/Tools;D:/bin', 'C:/Tools;.'],
+  ] as const)(
+    'requires a stable search path for commands forwarded by absolute wrappers on %s',
+    (os, command, safe, unsafe) => {
+      const inherited = { PATH: unsafe }
+      for (const runtime of ['codex', 'devin', 'claude', 'antigravity'] as const) {
+        const args = runtime === 'devin' || runtime === 'antigravity' ? ['acp'] : []
+        const config = { command, args, runtime, env: {} }
+        expect(accountUsageProvider('work', config, os, inherited)).toBeUndefined()
+        expect(accountUsageProvider('work', { ...config, env: { PATH: unsafe } }, os, { PATH: safe })).toBeUndefined()
+        expect(accountUsageProvider('work', { ...config, env: { PATH: safe } }, os, inherited)).toBe(runtime)
+        expect(accountUsageProvider('work', config, os, inherited, 'launch')).toBe(runtime)
+      }
+    },
+  )
 
   it('accepts explicit local CLI launches and declines unsupported contexts', async () => {
     const codex = { ...devin, runtime: 'codex' as const, command: 'codex-acp', args: [] }

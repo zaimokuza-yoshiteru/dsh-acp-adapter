@@ -11,7 +11,6 @@ describe('manual account usage guides', () => {
     const config = { ...buddy, args: ['acp', '--stdio'] }
     for (const command of [
       'agy.exe',
-      'agy.cmd',
       'C:\\Program Files\\谷歌\\AGY.EXE',
       '\\\\host\\tools\\agy.exe',
       '//host/tools/agy.exe',
@@ -19,7 +18,7 @@ describe('manual account usage guides', () => {
       expect(accountUsageProvider('custom', { ...config, command })).toBe('antigravity')
       expect(accountUsageProvider('custom', { ...config, command }, 'win32')).toBe('antigravity')
     }
-    for (const command of ['.\\agy.exe', 'C:agy.exe', 'proxy-agy.exe'])
+    for (const command of ['agy.cmd', '.\\agy.exe', 'C:agy.exe', 'proxy-agy.exe'])
       expect(accountUsageProvider('custom', { ...config, command }, 'win32')).toBeUndefined()
     expect(accountUsageProvider('custom', { ...config, command: '/opt/agy.exe' }, 'linux')).toBeUndefined()
     expect(

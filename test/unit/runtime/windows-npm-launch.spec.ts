@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os'
 import { dirname, join, win32 } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
-import { accountUsageProvider } from '../../../src/contract/account-usage.ts'
+import { accountUsageProvider, type AcpAccountProvider } from '../../../src/contract/account-usage.ts'
 import { profileLauncher } from '../../../src/domain/session/launch-fingerprint.ts'
 import { prepareAgentLaunch } from '../../../src/host/composition/agent-launch.ts'
 import { createNativeProfileProbe } from '../../../src/host/composition/profile-models.ts'
@@ -81,18 +81,46 @@ it('supports local npm installs and follows the shim’s adjacent Node preferenc
   expect(f.seam.resolveExecutable.mock.calls.flat()).not.toContain('node')
 })
 
+async function renamed(bin: 'codex-acp' | 'claude-agent-acp', global = true) {
+  const pkg = '@agentclientprotocol/' + bin
+  const f = await install('team-agent', pkg, undefined, global)
+  await writeFile(f.manifest, JSON.stringify({ name: pkg, bin: { [bin]: './dist/index.js' } }))
+  return f
+}
+
+it('requires the bound protocol, verified npm script and original bin for an explicitly renamed shim', async () => {
+  const f = await renamed('codex-acp')
+  const launcher = { command: f.shim, pin: true }
+  const resolve = (provider?: 'codex' | 'claude') =>
+    windowsAgentCommand({ ...launcher, provider }, searchEnv, f.seam, undefined, 'win32')
+  await expect(resolve()).rejects.toThrow(/Windows launcher/)
+  await expect(resolve('claude')).rejects.toThrow(/Windows launcher/)
+  expect(await resolve('codex')).toEqual([f.node, f.script])
+  await writeFile(f.shim, '@echo off\r\ncustom.exe %*\r\n')
+  await expect(resolve('codex')).rejects.toThrow(/Windows launcher/)
+  await writeFile(f.shim, f.template)
+  for (const manifest of [
+    { name: '@agentclientprotocol/codex-acp', bin: { 'team-agent': 'dist/index.js' } },
+    { name: '@other/codex-acp', bin: { 'codex-acp': 'dist/index.js' } },
+  ]) {
+    await writeFile(f.manifest, JSON.stringify(manifest))
+    await expect(resolve('codex')).rejects.toThrow(/Windows launcher/)
+  }
+  expect(f.seam.spawn).not.toHaveBeenCalled()
+})
+
 it.each([
   ['codex', 'codex'],
   ['claude', 'claude'],
   ['work', 'codex'],
   ['work', 'claude'],
-] as const)('uses the same custom %s launcher for %s sessions, picker and account', async (id, runtime) => {
-  const f = await install('team-agent')
-  await writeFile(f.shim, '@echo off\r\ncustom.exe %*\r\n')
+  ['devin', 'codex'],
+] as const)('pins profile %s to one renamed %s npm launcher for sessions, picker and account', async (id, runtime) => {
+  const f = await renamed(runtime === 'codex' ? 'codex-acp' : 'claude-agent-acp', id !== 'work')
   const profile = {
     name: 'Work',
     command: id === 'work' ? 'team-agent.cmd' : 'team-agent',
-    ...(id === 'work' && { runtime }),
+    ...(id !== runtime && { runtime }),
     args: [],
     env: { Path: '"C:\\Tools";;D:\\Other;', HOME: 'C:\\Home', USERPROFILE: 'C:\\Home' },
   }
@@ -114,15 +142,22 @@ it.each([
         ? readAccountCli(f.seam, profile, runtime, signal, { explicit: true })
         : readClaudeAccount(f.seam, profile, signal, 'win32')
     await expect(read()).rejects.toThrow('reached spawn')
-    expect(session.argv).toEqual([f.shim])
+    expect(accountUsageProvider(id, profile, 'win32', undefined, 'files')).toBeUndefined()
+    expect(session.argv).toEqual([f.node, f.script])
     expect(f.seam.spawn.mock.calls[0]?.[0].argv).toEqual(session.argv)
     const usageArgs = runtime === 'codex' ? ['cli', 'app-server'] : ['--cli', '-p']
-    expect(f.seam.spawn.mock.calls[1]?.[0].argv.slice(0, 3)).toEqual([...session.argv, ...usageArgs])
+    expect(f.seam.spawn.mock.calls[1]?.[0].argv.slice(0, 4)).toEqual([...session.argv, ...usageArgs])
     expect(f.seam.resolveExecutable).toHaveBeenCalledWith(
-      'team-agent.cmd',
+      'node.exe',
       expect.objectContaining({ Path: 'C:\\Tools;D:\\Other' }),
       signal,
     )
+    await writeFile(f.shim, f.template + 'echo invalid\r\n')
+    await expect(read()).rejects.toThrow(/Windows launcher/)
+    await expect(prepareAgentLaunch(runtime, profile, undefined, { subprocess: f.seam, signal })).rejects.toThrow(
+      /Windows launcher/,
+    )
+    expect(f.seam.spawn).toHaveBeenCalledTimes(2)
   } finally {
     Object.defineProperty(process, 'platform', platform)
     process.env = env
@@ -138,9 +173,9 @@ it('does not reinterpret another official npm bin as a renamed Codex shim based 
 
 const searchEnv = { PATH: 'C:\\Tools;D:\\Other', PATHEXT: '.CMD;.EXE' }
 
-function pinned(command: string, resolveExecutable: (name: string) => Promise<string>) {
+function pinned(command: string, resolveExecutable: (name: string) => Promise<string>, provider: AcpAccountProvider) {
   const seam = { localExecution: true as const, resolveExecutable, spawn: vi.fn() }
-  return windowsAgentCommand({ command, pin: true }, searchEnv, seam, undefined, 'win32')
+  return windowsAgentCommand({ command, pin: true, provider }, searchEnv, seam, undefined, 'win32')
 }
 
 it.each([
@@ -157,7 +192,7 @@ it.each([
     if (!match) throw new Error('missing')
     return match
   })
-  expect(await pinned(command, lookup)).toEqual([target])
+  expect(await pinned(command, lookup, 'codex')).toEqual([target])
   expect(lookup).toHaveBeenCalledTimes(calls)
 })
 
@@ -165,17 +200,23 @@ it.each([
   ['devin', ['devin']],
   ['agy', ['antigravity']],
   ['team-agent', ['devin', 'antigravity']],
-] as const)('resolves %s with or without .cmd', async (name, runtimes) => {
+] as const)('rejects unverified %s batch files even when the extension was omitted', async (name, runtimes) => {
   const shim = 'C:\\Tools\\' + name + '.cmd'
   for (const command of [name, name + '.cmd']) {
-    expect(await pinned(command, async (file) => (file === name + '.cmd' ? shim : ''))).toEqual([shim])
-    for (const runtime of runtimes)
-      expect(accountUsageProvider('work', { command, runtime, args: ['acp'], env: {} }, 'win32')).toBe(runtime)
+    for (const runtime of runtimes) {
+      await expect(pinned(command, async (file) => (file === name + '.cmd' ? shim : ''), runtime)).rejects.toThrow(
+        /Windows launcher/,
+      )
+      const profile = { command, runtime, args: ['acp'], env: {} }
+      expect(accountUsageProvider('work', profile, 'win32')).toBe(command === name ? runtime : undefined)
+      if (command.endsWith('.cmd'))
+        expect(accountUsageProvider('work', profile, 'win32', undefined, 'files')).toBeUndefined()
+    }
   }
 })
 
 it.each(['team-agent.cmd', 'C:\\Tools\\team-agent.exe'])('rejects a different executable for %s', async (command) => {
-  await expect(pinned(command, async () => 'C:\\Other\\team-agent.exe')).rejects.toThrow(/Windows launcher/)
+  await expect(pinned(command, async () => 'C:\\Other\\team-agent.exe', 'codex')).rejects.toThrow(/Windows launcher/)
 })
 
 it('preserves direct native commands, custom wrappers, relative paths and remote execution', async () => {

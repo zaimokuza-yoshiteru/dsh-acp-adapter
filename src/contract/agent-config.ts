@@ -58,6 +58,8 @@ export interface AcpStubAgentConfig {
    * Catalog metadata never grants runtime behavior. Unknown profiles use generic ACP.
    */
   runtime?: AcpConfiguredRuntime
+  /** Explicit opt-in for a custom launcher that always uses one local login. */
+  autoRefreshAccount?: boolean
   /** Registry identity for display metadata only; never grants runtime behavior. */
   catalogId?: string
   /** Picker defaults use raw ACP effort and model IDs, subject to the model's advertised options. */

@@ -320,7 +320,7 @@ it.each(['codex', 'claude', 'devin', 'antigravity'] as const)('queries a bound %
   const target = accountTarget(id, {
     name: id,
     command: '/private/team',
-    ...(id === 'antigravity' && { runtime: id }),
+    runtime: id,
     args: id === 'devin' || id === 'antigravity' ? ['acp'] : [],
     env: {},
   })
@@ -337,6 +337,22 @@ it.each(['codex', 'claude', 'devin', 'antigravity'] as const)('queries a bound %
   }
 })
 
+it('prevents a late custom read from overwriting the newer panel or repopulating the old one', async () => {
+  const target = accountTarget('work', { name: 'Work', runtime: 'codex', command: 'team', args: [], env: {} })
+  const late = Promise.withResolvers<AcpAccountUsageView>()
+  const read = vi
+    .fn(async (): Promise<AcpAccountUsageView> => ({ ...usage(10), provider: 'codex' }))
+    .mockReturnValueOnce(late.promise)
+  const first: AccountResult[] = []
+  const second: AccountResult[] = []
+  dispose.push(watchAccount(target, 'codex', read, 'open', (s) => first.push(s)).dispose)
+  dispose.push(watchAccount(target, 'codex', read, 'details', (s) => second.push(s)).dispose)
+  late.resolve({ ...usage(99), provider: 'codex' })
+  await advance()
+  expect(first.at(-1)).toEqual({ phase: 'unverified' })
+  expect(second.at(-1)?.view?.windows[0]?.remainingPercent).toBe(10)
+})
+
 it('isolates a late response from a replacement launcher with the same id', async () => {
   const target = accountTarget('work', { name: 'Work', runtime: 'codex', command: 'team', args: [], env: {} })
   const replacement = accountTarget('work', { name: 'Work', runtime: 'codex', command: 'other', args: [], env: {} })
@@ -351,5 +367,63 @@ it('isolates a late response from a replacement launcher with the same id', asyn
   late.resolve({ ...usage(99), provider: 'codex' })
   await advance()
   expect(second.at(-1)?.view?.windows[0]?.remainingPercent).toBe(10)
-  expect(read).toHaveBeenCalledTimes(4)
+  expect(read).toHaveBeenCalledTimes(2)
+})
+
+it.each(['codex', 'devin', 'claude', 'antigravity'] as const)(
+  'clears an earlier %s panel when the same launcher is refreshed',
+  async (runtime) => {
+    const target = accountTarget('work', {
+      name: 'Work',
+      command: 'team-agent',
+      runtime,
+      args: runtime === 'devin' || runtime === 'antigravity' ? ['acp'] : [],
+      env: {},
+    })
+    let value = 75
+    const read = vi.fn(async () => ({ ...usage(value), provider: runtime }))
+    const first: AccountResult[] = [],
+      second: AccountResult[] = []
+    dispose.push(watchAccount(target, runtime, read, 'open', (s) => first.push(s)).dispose)
+    await advance()
+    expect(first.at(-1)?.view?.windows[0]?.remainingPercent).toBe(75)
+    value = 10
+    dispose.push(watchAccount(target, runtime, read, 'details', (s) => second.push(s)).dispose)
+    await advance()
+    expect(first.at(-1)).toEqual({ phase: 'unverified' })
+    expect(second.at(-1)?.view?.windows[0]?.remainingPercent).toBe(10)
+  },
+)
+
+it('requires a new automatic permission after account settings change', async () => {
+  const config = { name: 'Work', runtime: 'codex' as const, command: 'team-agent', args: [], env: {} }
+  const active = accountTarget('work', { ...config, autoRefreshAccount: true })
+  expect(active.manual).toBe(false)
+  expect(() =>
+    accountRevision(active, { status: 'ready', revision: 1, writable: true, value: { agents: { work: config } } }),
+  ).toThrow()
+})
+it.each(['codex', 'claude', 'devin'] as const)('requires a query action for inferred %s on each open', async (id) => {
+  const target = accountTarget(id, { name: id, command: '/private/team', args: id === 'devin' ? ['acp'] : [], env: {} })
+  expect(target.prompt).toBe('team')
+  const read = vi.fn(async () => ({ ...usage(80), provider: id }))
+  for (const mode of ['open', 'details'] as const) {
+    const events: AccountResult[] = []
+    const watcher = watchAccount(target, id, read, mode, (state) => events.push(state))
+    dispose.push(watcher.dispose)
+    watcher.visible(true)
+    watcher.focus()
+    await advance(period * 2)
+    expect(read).not.toHaveBeenCalled()
+    watcher.refresh()
+    watcher.refresh()
+    await advance()
+    expect(read).toHaveBeenCalledExactlyOnceWith(target, true)
+    expect(events.at(-1)?.view?.plan).toBe('Pro')
+    watcher.refresh()
+    expect(events.at(-1)).toEqual({ phase: 'reading' })
+    await advance()
+    watcher.dispose()
+    read.mockClear()
+  }
 })

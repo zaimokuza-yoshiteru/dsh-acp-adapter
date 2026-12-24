@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync } from 'node:fs'
+import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { SessionId } from '@deepseek-ai/dsh-session'
@@ -513,7 +513,7 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
   }
 }, 120_000)
 
-it('queries an inferred launcher on open and binds each lookup to the displayed settings', async () => {
+it('requires a deliberate lookup for an inferred launcher and binds each lookup to the displayed settings', async () => {
   const host = await launchAdapterWorld()
   let browser: TestBrowser | undefined
   const command = join(host.workspaceCwd, process.platform === 'win32' ? 'team-agent.exe' : 'team-agent')
@@ -526,7 +526,8 @@ it('queries an inferred launcher on open and binds each lookup to the displayed 
     if (args.join(' ') !== 'cli app-server') return spawn({ ...spec, argv: [exe, agent, ...args] })
     launches.push(exe)
     const replies = {
-      initialize: {},
+      initialize: { codexHome: host.workspaceCwd },
+      'config/read': { config: { cli_auth_credentials_store: 'file' } },
       'account/read': { account: { type: 'chatgpt', planType: 'Team' } },
       'account/rateLimits/read': {
         rateLimits: { primary: { usedPercent: launches.length * 10, windowDurationMins: 300 } },
@@ -570,16 +571,32 @@ it('queries an inferred launcher on open and binds each lookup to the displayed 
     await connectFreshWorkspace(page, host.workspaceCwd)
     const trigger = page.getByRole('button', { name: 'View plan and quota', exact: true }).first()
     const panel = page.getByRole('region', { name: 'Plan and quota' })
+    const check = { name: 'Check account information' }
     await trigger.press('Enter')
+    await panel.getByRole('button', check).waitFor()
+    expect(await panel.innerText()).toContain('team-agent')
+    expect(await panel.innerText()).not.toContain(host.workspaceCwd)
+    expect(launches).toHaveLength(0)
+    const evidence = join(root, '.local/e2e-account-plan')
+    mkdirSync(evidence, { recursive: true })
+    await page.screenshot({ path: join(evidence, 'manual-composer.png') })
+    await panel.getByRole('button', check).press('Enter')
     await panel.getByText('90% remaining').waitFor()
     await panel.getByRole('button', { name: 'Refresh account information' }).press('Enter')
     await panel.getByText('80% remaining').waitFor()
     await page.keyboard.press('Escape')
     await panel.waitFor({ state: 'hidden' })
     expect(await trigger.locator('progress').count()).toBe(0)
+    await trigger.click()
+    await panel.getByRole('button', check).waitFor()
+    expect(await panel.locator('progress').count()).toBe(0)
+    await page.keyboard.press('Escape')
     const detail = await openAcpPluginDetail(page)
     const row = (id: string) => detail.locator(`[data-dsh-acp-account="${id}"]`)
     await row('codex').getByRole('button', { name: 'View plan and quota' }).click()
+    await row('codex').getByRole('button', check).waitFor()
+    expect(launches).toHaveLength(2)
+    await row('codex').getByRole('button', check).click()
     await row('codex').getByText('70% remaining').waitFor()
     await host.ctx.settings.replace('dsh-acp-adapter', { agents: { codex: { ...profile, runtime: 'codex' } } })
     await row('codex').getByText('70% remaining').waitFor({ state: 'hidden' })
@@ -587,6 +604,33 @@ it('queries an inferred launcher on open and binds each lookup to the displayed 
     await row('codex').getByRole('button', { name: 'View plan and quota' }).click()
     await row('codex').getByText('60% remaining').waitFor()
     expect(launches).toHaveLength(4)
+
+    // A user may opt in only for a fixed-account wrapper. Editing its
+    // command must remove the previous permission immediately.
+    writeFileSync(join(host.workspaceCwd, 'auth.json'), 'fixture-login')
+    const fixed = { ...profile, runtime: 'codex', env: { CODEX_HOME: host.workspaceCwd } }
+    await host.ctx.settings.replace('dsh-acp-adapter', { agents: { codex: fixed } })
+    await row('codex').getByText('60% remaining').waitFor({ state: 'hidden' })
+    const card = detail.locator('[data-dsh-acp-agent="codex"]')
+    const edit = async () => {
+      await card.getByRole('button', { name: /^Manage / }).click()
+      await page.getByRole('menuitem', { name: 'Edit', exact: true }).click()
+    }
+    await edit()
+    const allow = card.getByRole('checkbox', { name: 'Allow automatic quota refresh' })
+    await allow.waitFor()
+    expect(await allow.isChecked()).toBe(false)
+    await allow.press('Space')
+    expect(await allow.isChecked()).toBe(true)
+    await card.getByRole('button', { name: 'Save', exact: true }).click()
+    await allow.waitFor({ state: 'hidden' })
+    await edit()
+    await expect.poll(() => allow.isChecked()).toBe(true)
+    const executable = card.getByLabel('Executable', { exact: true })
+    if (!(await executable.isVisible()))
+      await card.getByRole('button', { name: 'Connection settings', exact: true }).click()
+    await executable.fill(command + '-other')
+    expect(await allow.isChecked()).toBe(false)
   } finally {
     intercept.mockRestore()
     await browser?.close()

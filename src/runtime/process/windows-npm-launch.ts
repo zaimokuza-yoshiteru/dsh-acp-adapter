@@ -8,9 +8,10 @@ const entry = 'bin/opencode.exe'
 // Official npm bin paths for the supported agents. CodeBuddy publishes three
 // names for the same CLI. Its separate low-memory launcher sets extra Node flags.
 const buddy = ['@tencent-ai/codebuddy-code', 'bin/codebuddy'] as const
+const renamedBins = { codex: 'codex-acp', claude: 'claude-agent-acp' } as const
 const nodeBins = new Map<string, readonly [string, string]>([
-  ['codex-acp', ['@agentclientprotocol/codex-acp', 'dist/index.js']],
-  ['claude-agent-acp', ['@agentclientprotocol/claude-agent-acp', 'dist/index.js']],
+  [renamedBins.codex, ['@agentclientprotocol/codex-acp', 'dist/index.js']],
+  [renamedBins.claude, ['@agentclientprotocol/claude-agent-acp', 'dist/index.js']],
   ['copilot', ['@github/copilot', 'npm-loader.js']],
   ['codebuddy', buddy],
   ['codebuddy-code', buddy],
@@ -90,13 +91,13 @@ function nodeShimBody(target: string): string {
 
 /** Resolve a launcher and expand verified npm shims to their equivalent argv prefix. */
 export async function windowsAgentCommand(
-  launcher: string | { command: string; pin: boolean },
+  launcher: string | { command: string; pin: boolean; provider?: string | undefined },
   env: Record<string, string>,
   seam?: SubprocessSeam,
   signal?: AbortSignal,
   platform: string = process.platform,
 ): Promise<[string, ...string[]]> {
-  const { command, pin } = typeof launcher === 'string' ? { command: launcher, pin: false } : launcher
+  const { command, pin, provider } = typeof launcher === 'string' ? { command: launcher, pin: false } : launcher
   const original: [string] = [command]
   if (pin && platform !== 'win32' && seam?.localExecution) {
     const path = await seam.resolveExecutable(command, env, signal)
@@ -109,7 +110,11 @@ export async function windowsAgentCommand(
   const exe = file.endsWith('.exe')
   const name = batch ? file.slice(0, -4) : file
   if (name === 'opencode') return [await windowsOpenCodeExecutable(command, env, seam, signal, platform)]
-  const bin = nodeBins.get(name)
+  // A recognized bin keeps its identity. A renamed shim must still match
+  // the protocol's original npm wrapper, package and entry point.
+  const binName =
+    pin && !nodeBins.has(name) && (provider === 'codex' || provider === 'claude') ? renamedBins[provider] : name
+  const bin = nodeBins.get(binName)
   if (!pin && (!bin || exe || (command !== basename(command) && !isAbsolute(command)))) return original
   const unverified = () => {
     if (pin) throw new Error('Unsupported Windows launcher')
@@ -140,15 +145,16 @@ export async function windowsAgentCommand(
     const native = complete && (await lookup(base + '.exe'))
     if (native && win32.basename(native).toLowerCase() === file + '.exe') return pin ? [native] : original
   }
-  const shim = !exe && (await lookup(complete && pin ? command + '.cmd' : command))
+  if (!bin || exe) return unverified()
+  const shim = await lookup(complete && pin ? command + '.cmd' : command)
   if (!shim || win32.basename(shim).toLowerCase() !== name + '.cmd') return unverified()
-  if (!bin) return [shim]
 
   const [packageName, entry] = bin
   const { root, target } = npmPaths(shim, packageName, entry)
   if (!(await matchesShim(shim, nodeShimBody(target)))) return unverified()
   const pkg = JSON.parse(await readFile(join(root, 'package.json'), { encoding: 'utf8', signal }))
-  if (pkg?.name !== packageName || (pkg.bin?.[name] !== entry && pkg.bin?.[name] !== './' + entry)) return unverified()
+  if (pkg?.name !== packageName || (pkg.bin?.[binName] !== entry && pkg.bin?.[binName] !== './' + entry))
+    return unverified()
   const script = await realpath(join(root, entry))
   if (
     relative(await realpath(root), script)

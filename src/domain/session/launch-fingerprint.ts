@@ -85,8 +85,9 @@ export async function acpLaunchEnvironment(input: AcpLaunchEnvironmentInput): Pr
 }
 
 export function profileLauncher(id: string, config: AcpStubAgentConfig) {
-  const provider = process.platform === 'win32' && accountUsageProvider(id, config, 'win32', process.env, 'launch')
-  return { command: config.command, pin: !!provider && provider !== 'opencode' }
+  const provider =
+    process.platform === 'win32' ? accountUsageProvider(id, config, 'win32', process.env, 'launch') : undefined
+  return { command: config.command, pin: !!provider && provider !== 'opencode', provider }
 }
 
 // Persisted identity format: preserve the retired slot and original ordering so

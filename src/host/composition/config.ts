@@ -10,6 +10,7 @@ import {
 import type { AcpAgentConfig, AcpAgentId, AcpConfiguredRuntime } from '../../domain/session/agent-config.ts'
 import { DEFAULT_DEVIN_REVIEW_MODEL, isDevinReviewModel } from '../../contract/devin-review.ts'
 import { validExecutableCommand } from '../../contract/agent-config.ts'
+import { supportsCustomAccountRefresh } from '../../contract/account-usage.ts'
 import {
   ACP_CONFIG_IDENTIFIER_MAX,
   isReasoningModelId,
@@ -135,6 +136,9 @@ function agentConfigOf(id: string, raw: unknown): AcpAgentConfig {
       `dsh-acp settings: agents.${id}.runtime must be one of ${ACP_AGENT_IDS.map((value) => JSON.stringify(value)).join(', ')} (it binds the profile to a specialized runtime)`,
     )
   }
+  const autoRefreshAccount = raw['autoRefreshAccount']
+  if (autoRefreshAccount !== undefined && typeof autoRefreshAccount !== 'boolean')
+    throw new TypeError(`dsh-acp settings: agents.${id}.autoRefreshAccount must be a boolean`)
   const openCodeProjectTools = raw['openCodeProjectTools']
   if (openCodeProjectTools !== undefined) {
     if (!Array.isArray(openCodeProjectTools) || !openCodeProjectTools.every(isOpenCodeProjectTool))
@@ -151,7 +155,7 @@ function agentConfigOf(id: string, raw: unknown): AcpAgentConfig {
     )
       throw new TypeError('dsh-acp settings: project tool permissions require a direct opencode acp launcher')
   }
-  return {
+  const config: AcpAgentConfig = {
     name,
     command,
     ...(openCodeProjectTools?.length && {
@@ -172,6 +176,8 @@ function agentConfigOf(id: string, raw: unknown): AcpAgentConfig {
     ...(runtime === undefined ? {} : { runtime: runtime as AcpConfiguredRuntime }),
     ...(catalogId === undefined ? {} : { catalogId }),
   }
+  if (autoRefreshAccount === true && supportsCustomAccountRefresh(id, config)) config.autoRefreshAccount = true
+  return config
 }
 
 /**
@@ -274,6 +280,7 @@ const AgentSchema = z.object({
   args: z.array(z.string()).default([]),
   env: z.dict(z.string()).default({}),
   loginHint: z.string(),
+  autoRefreshAccount: z.boolean(),
   catalogId: z.string(),
   defaultReasoningEffort: z.string(),
   modelDefaultReasoningEfforts: z.union([z.dict(z.string())]),

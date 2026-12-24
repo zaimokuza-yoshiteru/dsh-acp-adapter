@@ -11,7 +11,7 @@ export function useAccountQuery(
   open: boolean,
   anchor?: RefObject<HTMLButtonElement | null>,
 ) {
-  const { id, key } = target ?? {}
+  const { id, key, custom, manual, prompt } = target ?? {}
   const refresh = useRef<(() => void) | undefined>(undefined)
   const [result, setResult] = useState<AccountResult>({ phase: 'idle' })
   const wasOpen = useRef(false)
@@ -22,7 +22,7 @@ export function useAccountQuery(
   }, [scope, id, key, provider, read])
 
   useLayoutEffect(() => {
-    const preview = supportsAccountPreview(provider)
+    const preview = !manual && supportsAccountPreview(provider)
     if (!scope || !id || !key || !provider || !read || (!open && !(anchor && preview))) {
       setResult({ phase: 'idle' })
       return
@@ -33,7 +33,7 @@ export function useAccountQuery(
     const mode = !anchor ? 'details' : open ? 'open' : wasOpen.current ? 'close' : 'mount'
     if (mode === 'close') setResult((current) => (current.view?.manualCheckId ? { phase: 'idle' } : current))
     wasOpen.current = open
-    const query = watchAccount({ id, key }, provider, read, mode, setResult)
+    const query = watchAccount({ id, key, custom: !!custom, manual: !!manual, prompt }, provider, read, mode, setResult)
     refresh.current = query.refresh
     let inView = !anchor
     const visibility = () => query.visible(!doc.hidden && inView)
@@ -55,7 +55,7 @@ export function useAccountQuery(
       win.removeEventListener('focus', query.focus)
       query.dispose()
     }
-  }, [scope, id, key, provider, read, open, anchor])
+  }, [scope, id, key, custom, manual, prompt, provider, read, open, anchor])
 
   return { ...result, refresh: () => refresh.current?.() }
 }

@@ -1,7 +1,11 @@
 import { lstat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join, relative, toNamespacedPath } from 'node:path'
-import type { AcpAccountProvider } from '../../contract/account-usage.ts'
+import {
+  standardAccountEnvironment,
+  usesDefaultDevinLogin,
+  type AcpAccountProvider,
+} from '../../contract/account-usage.ts'
 import type { AcpAgentConfig } from '../../contract/agent-config.ts'
 
 /** Only profiles with a locally observable login can reuse a snapshot.
@@ -22,26 +26,11 @@ export interface AccountRead {
 }
 
 export function devinLoginFile(env: AcpAgentConfig['env']): string | undefined {
-  if (
-    Object.keys(env).some((key) =>
-      /^(?:HOME|XDG_DATA_HOME|USERPROFILE|LOCALAPPDATA|APPDATA|(?:DEVIN|WINDSURF|CODEIUM)_.*(?:KEY|TOKEN|SERVER|AUTH|URL|CREDENTIALS))$/i.test(
-        key,
-      ),
-    )
-  )
-    return
+  if (!usesDefaultDevinLogin(env)) return
   const root =
     process.platform === 'win32' ? process.env.APPDATA : process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share')
   if (!root || !isAbsolute(root) || /^(?:\\\\|\/\/)/.test(root)) return
   return join(root, 'devin', 'credentials.toml')
-}
-
-export function standardAccountEnvironment(env: AcpAgentConfig['env']): boolean {
-  return Object.keys(env).every((key) =>
-    /^(?:HOME|USERPROFILE|CODEX_HOME|PATH|LANG|LANGUAGE|LC_\w+|TZ|(?:HTTPS?|ALL|NO)_PROXY)$/.test(
-      process.platform === 'win32' ? key.toUpperCase() : key,
-    ),
-  )
 }
 
 function codexHome(env: AcpAgentConfig['env']) {
@@ -49,7 +38,7 @@ function codexHome(env: AcpAgentConfig['env']) {
   const overrides = windows ? Object.fromEntries(Object.entries(env).map(([k, v]) => [k.toUpperCase(), v])) : env
   // Inline credentials, alternate providers and wrapper overrides cannot be
   // tied to a file on this Host. Their live results remain usable once.
-  if (!standardAccountEnvironment(env)) return
+  if (!standardAccountEnvironment(env, process.platform)) return
   const home =
     overrides.CODEX_HOME ??
     process.env.CODEX_HOME ??
