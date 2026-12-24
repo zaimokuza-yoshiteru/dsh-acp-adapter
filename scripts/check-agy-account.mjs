@@ -194,11 +194,14 @@ try {
   }
   process.env.DSH_HOME = home
   process.env.DSH_TELEMETRY_DISABLED = '1'
+  // This account test never needs the launching user's DSH model credentials.
+  delete process.env.DEEPSEEK_API_KEY
   process.chdir(home)
   await writeFile(
     join(profileDir, 'cordis.patch.yml'),
     JSON.stringify([
       { id: 'web-runtime', config: { openBrowser: false, printUrl: false, surfaceContext: true } },
+      { id: 'ui-plugin-manager', config: { registryProbeEnabled: false } },
       { id: 'workspace-controller', config: { documentsDirectory: join(home, 'Documents') } },
       ...(checkWindowsDesktop
         ? [
