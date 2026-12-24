@@ -635,7 +635,7 @@ export interface AcpSessionControlsTarget {
 /** Current eligibility and activity for this connection, independent of past audit events. */
 type ReviewAvailability =
   | { readonly state: 'ready' | 'reviewing'; readonly model: string }
-  | { readonly state: 'manual'; readonly reason: 'agent' | 'environment' | 'reconnect' }
+  | { readonly state: 'manual'; readonly reason: 'agent' | 'environment' | 'reconnect' | 'claude-opt-in' }
   /** @deprecated Earlier Hosts reported fixed-version restrictions here. */
   | { readonly state: 'manual'; readonly reason: 'version'; readonly version: string }
   | { readonly state: 'model-unavailable' }

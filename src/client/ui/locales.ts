@@ -224,11 +224,12 @@ const zh = {
   handoffHistoryTool: '允许交接后的 Agent 查阅原对话',
   expandAgentSettings: '在输入框旁展开常用 Agent 设置',
   aiApprovalHelp:
-    '适用于本地 Devin 和 OpenCode 的部分请求。可选择同一 Agent、其他 Agent 或 DSH 的模型。每次审查独立进行，所选模型会收到脱敏后的任务和操作，可能消耗额度。需要手动确认每个 OpenCode Ask 时，请关闭此项。',
+    '默认审查本地 Devin 和 OpenCode 的部分请求。所选模型会在独立会话中收到脱敏的任务和操作，可能消耗额度。如需逐次确认 OpenCode Ask，请关闭此项。',
   reviewAskOnDecline: '模型建议拒绝或无法判断时，由你确认。',
   reviewDenyOnDecline: '模型建议拒绝时，只拒绝本次操作。无法判断时由你确认。',
   reviewClaude: '同时审查 Claude Agent 的请求',
-  reviewClaudeHelp: '仅限已验证的本地请求。明确要求人工确认的操作仍由你决定。更换审查模型后需重新开启。',
+  reviewClaudeHelp:
+    '仅审查 0.117.1 和 0.119.2 的部分文件读取和前台 Bash 命令。明确要求确认的操作由你决定。更换审查模型后需重新开启。',
   reviewAskHighRisk: 'AI 判定应拒绝时由我确认',
   aiApprovalUnavailable: '当前环境不支持 AI 审批。请求将按 Agent 和会话的审批设置处理。',
   reviewBadgeReady: 'AI 审批可用',
@@ -279,6 +280,7 @@ const zh = {
   reviewToolFetch: '获取资源',
   reviewToolSwitchMode: '切换模式',
   reviewToolOther: '其他',
+  reviewBadgeClaudeOptIn: 'Claude Agent 当前由你审批。可在插件的「审批设置」中单独开启。',
   reviewBadgeUnsupported: '此会话不支持 AI 审批',
   reviewBadgeUnavailable: 'AI 审批暂不可用',
   reviewAllowedInChat: 'AI 已允许本次操作',
@@ -1092,12 +1094,12 @@ const en: Record<AcpLocaleKey, string> = {
   handoffHistoryTool: 'Allow handoff recipients to read the original chat',
   expandAgentSettings: 'Expand common Agent settings beside the message box',
   aiApprovalHelp:
-    'For eligible local Devin and OpenCode requests. Choose a model from the same Agent, another Agent or DSH. Each review runs separately, shares the redacted task and action with the selected model and may use quota. Keep this off if every OpenCode Ask requires a human response.',
+    'Reviews eligible local Devin and OpenCode requests by default. The selected model receives the redacted task and action in a separate session and may use quota. Keep this off to confirm each OpenCode Ask yourself.',
   reviewAskOnDecline: 'You decide when the model recommends declining or cannot decide.',
   reviewDenyOnDecline: 'A denial applies to one action. You decide when the review is inconclusive.',
   reviewClaude: 'Also review Claude Agent requests',
   reviewClaudeHelp:
-    'Only verified local requests qualify. Explicit Ask rules still require your decision. Turn this back on after switching review models.',
+    'Only eligible file reads and foreground Bash commands in 0.117.1 and 0.119.2 qualify. Explicit Ask rules require your decision. Re-enable after switching review models.',
   reviewAskHighRisk: 'Ask me before AI declines an action',
   aiApprovalUnavailable:
     'AI approval is unavailable in this environment. Requests follow the approval settings for the Agent and the session.',
@@ -1149,6 +1151,8 @@ const en: Record<AcpLocaleKey, string> = {
   reviewToolFetch: 'Fetch resource',
   reviewToolSwitchMode: 'Switch mode',
   reviewToolOther: 'Other',
+  reviewBadgeClaudeOptIn:
+    'You review Claude Agent requests. Enable AI review for Claude Agent in the plugin’s approval settings.',
   reviewBadgeUnsupported: 'AI approval is not supported in this session',
   reviewBadgeUnavailable: 'AI approval unavailable',
   reviewAllowedInChat: 'AI allowed this action',

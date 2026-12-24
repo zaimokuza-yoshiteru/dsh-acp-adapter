@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { expect, it } from 'vitest'
@@ -111,7 +111,7 @@ it.skipIf(!supportsLocalApprovalReview(process.platform))(
 
       // A new actor is opt-in per destination, including after upgrading an existing selection.
       const claude = join(host.workspaceCwd, 'claude-agent-acp')
-      writeFileSync(claude, '#!' + process.execPath + '\nprocess.exit(1)\n', { mode: 0o700 })
+      copyFileSync(command, claude)
       await host.ctx.settings.mutate('dsh-acp-adapter', [
         {
           op: 'set',
@@ -120,15 +120,32 @@ it.skipIf(!supportsLocalApprovalReview(process.platform))(
             name: 'Claude Agent',
             command: claude,
             args: [],
-            env: { HOME: host.workspaceCwd },
+            env: {
+              HOME: host.workspaceCwd,
+              CLAUDE_CONFIG_DIR: host.workspaceCwd,
+              MOCK_AGENT_NAME: '@agentclientprotocol/claude-agent-acp',
+              MOCK_AGENT_TITLE: 'Claude Agent',
+              MOCK_AGENT_VERSION: '0.119.2',
+              MOCK_SCENARIO: 'regression',
+              MOCK_MODEL_OPTIONS: JSON.stringify([{ value: 'sonnet', name: 'Sonnet' }]),
+            },
             runtime: 'claude',
           },
         },
       ])
+      const claudeCard = reopened.locator('[data-dsh-acp-agent="claude"]')
+      await claudeCard.getByRole('button', { name: zh.refresh, exact: true }).click()
       const alsoClaude = reopened.getByRole('switch', { name: zh.reviewClaude, exact: true })
       await expect.poll(() => alsoClaude.getAttribute('aria-checked')).toBe('false')
       await alsoClaude.click()
       await expect.poll(() => alsoClaude.getAttribute('aria-checked')).toBe('true')
+      await expect
+        .poll(() =>
+          reopened
+            .getByRole('region', { name: zh.aiApproval, exact: true })
+            .evaluate((el) => el.scrollWidth <= el.clientWidth),
+        )
+        .toBe(true)
       await alsoClaude.evaluate((el) => el.scrollIntoView({ block: 'center' }))
       await page.screenshot({ path: join(output, 'review-opt-in-zh.png'), animations: 'disabled' })
 

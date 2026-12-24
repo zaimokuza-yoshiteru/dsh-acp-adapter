@@ -70,13 +70,18 @@ describe('Claude actor permission evidence', () => {
     }
   })
 
-  it.each([read, bash, fetch])('reviews the complete $name call but preserves explicit Ask', (call) => {
+  it.each([read, bash])('reviews the complete $name call but preserves explicit Ask', (call) => {
     const { params, previous } = fixture(call)
     const operation = claudeReviewToolCall(params, previous)
     expect(operation).toEqual(previous)
     expect(reviewPrompt('Check the fixture', operation!, 'en')).toContain(JSON.stringify(call.rawInput))
     // A forced ask or a safety check suppressing suggestions removes the rule option.
     params.options.splice(1, 1)
+    expect(claudeReviewToolCall(params, previous)).toBeUndefined()
+  })
+
+  it('keeps WebFetch manual because a PreToolUse Ask hook produces the same three choices', () => {
+    const { params, previous } = fixture(fetch)
     expect(claudeReviewToolCall(params, previous)).toBeUndefined()
   })
 
@@ -146,9 +151,6 @@ describe('Claude actor permission evidence', () => {
     [bash, { dangerouslyDisableSandbox: true }],
     [bash, { run_in_background: true }],
     [bash, { command: '' }],
-    [fetch, { url: 'file:///fixture' }],
-    [fetch, { url: 'https://user@example.invalid' }],
-    [fetch, { prompt: '' }],
   ] as const)('rejects unverified targets and extended permissions %j %j', (call, extra) => {
     const { params, previous } = fixture(call)
     previous.rawInput = { ...call.rawInput, ...extra }

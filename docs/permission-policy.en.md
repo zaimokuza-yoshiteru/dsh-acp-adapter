@@ -99,7 +99,7 @@ Configure a text model in DSH or add a local Agent and select **Re-check**. Only
 
 Eligible local Devin and OpenCode sessions on macOS and Linux can request a review. To include Claude Agent, first select a review model, then turn on **Also review Claude Agent requests**. Windows and SSH keep their usual approval paths. Selecting an Agent as a reviewer leaves its own tool permissions unchanged.
 
-- **Claude Agent**. Direct installations of `claude-agent-acp` 0.117.1 and 0.119.2 qualify for some reads, foreground Bash commands and HTTPS fetches. Tool updates, arguments and one-time choices must agree. Explicit Ask rules, writes, subtasks and ambiguous requests stay manual. Enable this again after switching review models. For file configuration, set `includeClaude: true` inside `reviewSelection`.
+- **Claude Agent**. Direct installations of `claude-agent-acp` 0.117.1 and 0.119.2 qualify for some file reads and foreground Bash commands. Tool updates, arguments and one-time choices must agree. Explicit Ask rules, writes, web fetches, subtasks and ambiguous requests stay manual. Enable this again after switching review models. For file configuration, set `includeClaude: true` inside `reviewSelection`.
 - **Codex, CodeBuddy and Antigravity**. Some ordinary requests are indistinguishable from explicit confirmation rules. Existing session policies handle these requests.
 - When using Claude Agent or Codex as the reviewer, re-check and reselect the model after changing its local `settings.json` or `config.toml`. Changes to the model or service during a review return the request to manual handling.
 

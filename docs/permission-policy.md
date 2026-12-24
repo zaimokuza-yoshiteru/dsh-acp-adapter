@@ -99,7 +99,7 @@ CodeBuddy 的 `auto` 模式可能直接写入，即使配置了 `permissions.ask
 
 macOS 和 Linux 上的本地 Devin、OpenCode 会话可以提交以下请求。要让 Claude Agent 也提交请求，请先选定审查模型，再开启「同时审查 Claude Agent 的请求」。Windows 和 SSH 保留原有审批方式。把一个 Agent 选作审查来源，不会改变它自身的工具权限。
 
-- **Claude Agent**。仅接受直装 `claude-agent-acp` 0.117.1 和 0.119.2 的部分读取、前台 Bash 和 HTTPS 抓取。工具更新、操作参数和单次选项必须一致。显式 Ask、写入、子任务和无法核对的请求留给人工。切换审查模型后需重新开启。手写配置时在 `reviewSelection` 中设置 `includeClaude: true`。
+- **Claude Agent**。仅接受直装 `claude-agent-acp` 0.117.1 和 0.119.2 的部分文件读取和前台 Bash 命令。工具更新、操作参数和单次选项必须一致。显式 Ask、写入、网页抓取、子任务和无法核对的请求留给人工。切换审查模型后需重新开启。手写配置时在 `reviewSelection` 中设置 `includeClaude: true`。
 - **Codex、CodeBuddy、Antigravity**。部分工具无法区分普通审批和用户指定必须确认的请求。插件不代答，仍按原会话的审批规则处理。
 - 选择 Claude Agent 或 Codex 作为审查来源时，修改本地 `settings.json` 或 `config.toml` 后，请重新检查并选择模型。模型或服务在审批中变更时，本次审批回到人工处理。
 

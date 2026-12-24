@@ -1066,7 +1066,7 @@ export class AcpProfileAdapter extends LlmAdapter {
     const connection = runtime?.approvalReviewConnection
     if (!this.reviewRequested || this.closing || !connection) return {}
     const profile = this.readConfig()
-    const actor = this.approvalReview?.actor ?? (profile && approvalReviewAgent(this.profileId, profile))
+    const actor = profile && approvalActor(this.profileId, profile)
     const model = this.approvalReview?.reviewModel || acpModelConfigOption(runtime.configOptions)?.currentValue
     const view = this.reviewActivity.snapshot(
       sessionId,
@@ -1077,6 +1077,7 @@ export class AcpProfileAdapter extends LlmAdapter {
         supportsLocalApprovalReview(process.platform),
       model,
       this.approvalReview?.reviewerUnavailable === true,
+      this.approvalReview?.actor === 'claude',
     )
     const historyRevision = this.reviewActivity.historyRevision(sessionId)
     return { approvalReview: historyRevision === undefined ? view : { ...view, historyRevision } }

@@ -24,7 +24,7 @@ function integer(value: unknown, min: number): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= min
 }
 
-// Claude removes the middle option for a matched ask rule or a safety check
+// Read and Bash remove the middle option for a matched Ask rule or a safety check
 // that suppresses suggestions. Its presence is evidence, never a grant.
 // A default-to-no request puts the rejection first.
 function ordinaryChoices(options: RequestPermissionRequest['options']): boolean {
@@ -71,7 +71,7 @@ export function claudeReviewToolCall(
 
   const { name, kind } = previous
   const only = (...keys: string[]) => Object.keys(input).every((key) => keys.includes(key))
-  let description: string | undefined
+  let description: string
   let display: string | undefined
   let locations: ToolCallUpdate['locations']
   switch (name) {
@@ -103,14 +103,8 @@ export function claudeReviewToolCall(
       display = input.description
       description = 'Reason: This command requires approval'
       break
-    case 'WebFetch': {
-      if (kind !== 'fetch' || !only('url', 'prompt') || !text(input.url) || !text(input.prompt)) return
-      if (!input.url.startsWith('https://') || /[\s\\]/.test(input.url)) return
-      const url = URL.parse(input.url)
-      if (url?.protocol !== 'https:' || url.username || url.password) return
-      display = input.prompt
-      break
-    }
+    // Even PreToolUse: ask can produce all three options for WebFetch.
+    // No other tool inherits the Read and Bash permission contract.
     default:
       return
   }
@@ -120,12 +114,11 @@ export function claudeReviewToolCall(
   const toolMeta = { claudeCode: { toolName: name } }
   const caption = { jetbrains: { air: { version: 1, commandTitle: display } } }
   const shellCaption =
-    name === 'Bash' &&
     display &&
     (isDeepStrictEqual(previous._meta, caption) || isDeepStrictEqual(previous._meta, { ...toolMeta, ...caption }))
   // A new warning or policy explanation needs a human. No free-form reason
   // is silently discarded before deciding whether to consult the reviewer.
-  const permission = { version: 1, title, ...(description && { description }) }
+  const permission = { version: 1, title, description }
   if (
     (!shellCaption && !isDeepStrictEqual(previous._meta, toolMeta)) ||
     !isDeepStrictEqual(params._meta, { jetbrains: { air: { version: 1, permission } } }) ||
