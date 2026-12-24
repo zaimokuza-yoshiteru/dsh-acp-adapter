@@ -316,19 +316,20 @@ describe('prompt content conversion', () => {
     const matched = await joined([text('task'), current])
     expect(matched.split(catalog)).toHaveLength(2)
     expect(matched).toContain('skill-catalog: supplied below.')
+    expect((await joined([text(catalog)])).split(catalog)).toHaveLength(3)
     for (const message of [
-      text(catalog),
       asContextUserMessage({ ...current, source: { kind: 'runtime-context' } }),
       asContextUserMessage({ ...current, source: { kind: 'skill-catalog', form: 'invalid' } }),
     ]) {
-      expect((await joined([message])).split(catalog)).toHaveLength(3)
+      expect((await joined([text('task'), message])).split(catalog)).toHaveLength(2)
     }
     const changed = await joined([
+      text('task'),
       current,
       { ...skillCatalog('superseded'), id: options.modelContextSnapshots[0]!.id as UserMessage['id'] },
     ])
     expect(changed).toContain(`[skill-catalog]\n${catalog}`)
-    expect(changed).toContain('superseded')
+    expect(changed).not.toContain('superseded')
 
     const split = {
       ...current,
@@ -337,18 +338,77 @@ describe('prompt content conversion', () => {
         { type: 'text' as const, text: 'two' },
       ],
     }
-    const acrossBlocks = await toAcpPrompt([split], {
+    const acrossBlocks = await toAcpPrompt([text('task'), split], {
       ...options,
       modelContextSnapshots: [{ source: 'skill-catalog', id: 'different', text: 'one\ntwo' }],
     })
     expect(acrossBlocks[0]).toMatchObject({ text: expect.stringContaining('[skill-catalog]\none\ntwo') })
   })
 
+  it('keeps only active snapshots and one PTC route hint through catalog replacement or removal', async () => {
+    const stale = skillCatalog('Old workspace-only catalog')
+    const cleared = skillCatalog('No skills are currently available.')
+    const runtime = asContextUserMessage({ ...text('Old working directory'), source: { kind: 'runtime-context' } })
+    const options = { imageEnabled: false, signal: new AbortController().signal, skillRoute: 'ptc' as const }
+    const updated = await toAcpPrompt([stale, runtime, text('task'), cleared], {
+      ...options,
+      modelContextSnapshots: [
+        { source: 'skill-catalog', text: 'No skills are currently available.' },
+        { source: 'runtime-context', text: 'New working directory' },
+      ],
+    })
+    const joined = updated.map((block) => (block.type === 'text' ? block.text : '')).join('')
+    expect(joined).not.toContain('Old')
+    expect(joined).toContain('New working directory')
+    expect(joined.match(/No skills are currently available/g)).toHaveLength(1)
+    expect(joined.match(/tools[.]skill/g)).toHaveLength(1)
+
+    const revoked = await toAcpPrompt([text('task'), stale, runtime], { ...options, modelContextSnapshots: [] })
+    expect(JSON.stringify(revoked)).not.toContain('Old')
+    expect(JSON.stringify(revoked)).not.toContain('tools.skill')
+  })
+
+  it('delivers an explicit skill invocation even without model access, but never as historical user prose', async () => {
+    const invocation = (body: string) =>
+      asContextUserMessage({
+        ...text(body),
+        source: { kind: 'skill-invocation', name: 'review', form: 'instructions' },
+      })
+    const current = [text('/review current'), invocation('<skill_content>current</skill_content>')]
+    const result = await toAcpPrompt(current, {
+      skillRoute: 'disabled',
+      imageEnabled: false,
+      signal: new AbortController().signal,
+      undeliveredHistory: [text('/review previous'), invocation('stale instructions'), ...current],
+    })
+    const joined = result.map((block) => (block.type === 'text' ? block.text : '')).join('')
+    expect(joined).toContain('/review previous')
+    expect(joined).not.toContain('stale instructions')
+    expect(joined).toContain('/review current\n\n<skill_content>current</skill_content>')
+    expect(joined.match(/<skill_content>/g)).toHaveLength(1)
+  })
+
+  it('checks the actual call shape before teaching the Agent to call a tool named skill', () => {
+    const name = { type: 'string' }
+    const properties = { name, verbose: { type: 'boolean' } }
+    const route = (parameters: Record<string, unknown>) => skillRouteForTools([{ name: 'skill', parameters }])
+    expect(route({ type: 'object', properties, required: ['name'] })).toBe('direct')
+    expect(route({ type: 'object', properties: { name: { oneOf: [name, { type: 'null' }] } } })).toBe('direct')
+    expect(route({ type: 'object', properties: {} })).toBe('disabled')
+    expect(route({ type: 'object', properties, required: ['name', 'verbose'] })).toBe('disabled')
+    expect(route({ type: 'object', properties: { name: { type: 'number' } } })).toBe('disabled')
+    expect(route({ type: 'object', properties: { name: { type: 'string', const: 'other' } } })).toBe('disabled')
+    const tool = { name: 'skill', parameters: { type: 'object', properties } }
+    expect(skillRouteForTools([tool, tool])).toBe('disabled')
+  })
+
   it('routes current and snapshot skill catalogs only through the request tools', async () => {
     const catalog = skillCatalog('Catalog: call the skill tool to load `review`.')
 
-    expect(skillRouteForTools([{ name: 'skill' }, { name: 'run_code' }])).toBe('direct')
-    expect(skillRouteForTools([{ name: 'run_code' }])).toBe('ptc')
+    const skill = { name: 'skill', parameters: { type: 'object', properties: { name: { type: 'string' } } } }
+    const program = { name: 'run_code', parameters: { type: 'object' } }
+    expect(skillRouteForTools([skill, program])).toBe('direct')
+    expect(skillRouteForTools([program])).toBe('ptc')
     expect(skillRouteForTools([])).toBe('disabled')
 
     const direct = await toAcpPrompt([catalog], {
@@ -538,6 +598,20 @@ describe('undelivered conversation for a first Agent session', () => {
     const human = text('ordinary user says session-auto-resume')
     expect(undeliveredHistoryText([], [viewer, wakeup, human])).toEqual(undeliveredHistoryText([], [human]))
     expect(undeliveredHistoryText([], [viewer, wakeup])).toBeUndefined()
+  })
+
+  it('does not label generated context or request-only input as earlier user messages', () => {
+    const projected = ['instructions', 'catalog', 'snapshot', 'recall'].map((form) =>
+      asContextUserMessage({ ...text('generated ' + form), source: { kind: 'plugin', form } }),
+    )
+    const relay = asContextUserMessage({ ...text('relay text'), source: { kind: 'im', form: 'relay' } })
+    const ordinary = text('I wrote <skill_content>myself</skill_content>')
+    const requestOnly = { role: 'user' as const, content: [{ type: 'text' as const, text: 'transient context' }] }
+    expect(undeliveredHistoryText([], [...projected, relay, ordinary, requestOnly])).toBe(
+      undeliveredHistoryText([], [relay, ordinary]),
+    )
+    expect(undeliveredHistoryText([], [relay, ordinary])).toContain('relay text')
+    expect(undeliveredHistoryText([], [ordinary])).toContain('<skill_content>myself</skill_content>')
   })
 
   it('returns nothing when only the current input exists', () => {

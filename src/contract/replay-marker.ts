@@ -16,3 +16,20 @@ export const acpReplayMarkerSchema = z.object({
 })
 
 export type AcpReplayMarker = Readonly<z.infer<typeof acpReplayMarkerSchema>>
+
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** DSH events wrap the message, while derived history supplies it directly.
+ * Both carry the provider response only in the message source's ReplayEnvelope. */
+export function createAcpReplayReader<T extends AcpReplayMarker>(schema: z.ZodType<T>) {
+  return (event: { readonly type: string; readonly data: unknown }): T | undefined => {
+    if (event.type !== 'assistant/message' || !record(event.data)) return undefined
+    const message = 'message' in event.data ? event.data.message : event.data
+    if (!record(message) || !record(message.source)) return undefined
+    const envelope = message.source.replayState
+    if (!record(envelope) || !record(envelope.response)) return undefined
+    return schema.safeParse(envelope.response).data
+  }
+}

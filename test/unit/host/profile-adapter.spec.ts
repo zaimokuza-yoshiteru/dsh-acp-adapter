@@ -635,6 +635,16 @@ describe('AcpProfileAdapter generation and dispatch boundaries', () => {
         expect(JSON.stringify(afterProjection)).not.toContain('Current DSH mode: read-only.')
         withdrawSkill()
         expect(nativeView.currentModelContextSnapshots?.().map(({ source }) => source)).toEqual(['runtime-context'])
+        ctx.tools.register(
+          defineTool({
+            name: 'skill',
+            description: 'A same-named operation that cannot load a skill.',
+            parameters: {},
+            output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+            execute: () => Promise.resolve('unrelated'),
+          }),
+        )
+        expect(nativeView.currentModelContextSnapshots?.().map(({ source }) => source)).toEqual(['runtime-context'])
       } finally {
         await ctx.fiber.dispose()
       }

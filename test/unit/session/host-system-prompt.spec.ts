@@ -94,6 +94,12 @@ describe('PTC skill guidance', () => {
     },
   )
 
+  it('does not treat a matching SDK block for an unrelated same-name tool as a skill loader', () => {
+    const shadow = { ...skill, parameters: { type: 'object', properties: {} } }
+    const messages = [active(renderToolsSdk([shadow]))]
+    expect(hasPtcSkillDeclaration(messages, shadow, renderToolsSdk)).toBe(false)
+  })
+
   it('rejects near matches, quoted signatures, replaced registrations and malformed or duplicate bindings', () => {
     for (const text of [
       renderToolsSdk([{ ...skill, name: 'skill_search', description: sdk }]),

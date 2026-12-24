@@ -1,4 +1,5 @@
-import type { GenerateOptions, RequestMessage } from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions, RequestMessage, ToolSchema } from '@deepseek-ai/dsh-llm'
+import { assertObjectJsonSchema, JsonSchemaError } from '@deepseek-ai/dsh-tools'
 import type { renderToolsSdk, ToolSdkSchema } from '@deepseek-ai/dsh-tool-registry-ptc'
 
 function systemSources(messages: readonly RequestMessage[]) {
@@ -30,6 +31,31 @@ function systemSources(messages: readonly RequestMessage[]) {
   return { legacy, sections }
 }
 
+/** A scoped tool may shadow the shipped loader. Only describe skill({name})
+ * when the declared schema accepts an arbitrary skill name by itself. This
+ * checks the call shape only; the Host still owns all execution decisions. */
+export function isSkillLoader(tool: Pick<ToolSchema, 'name' | 'parameters'> | undefined): boolean {
+  if (tool?.name !== 'skill') return false
+  const { parameters } = tool
+  try {
+    assertObjectJsonSchema(parameters)
+  } catch (error) {
+    if (error instanceof JsonSchemaError) return false
+    throw error
+  }
+  const name = parameters.properties?.name
+  if (!name || parameters.required?.some((key) => key !== 'name')) return false
+  // A nullable string also works. Reject ambiguous or constrained alternatives.
+  const variants = name.oneOf ?? [name]
+  const strings = variants.filter((variant) => variant.type === 'string')
+  return (
+    variants.every((variant) => variant.type !== undefined) &&
+    strings.length === 1 &&
+    strings[0]!.const === undefined &&
+    strings[0]!.enum === undefined
+  )
+}
+
 /** PTC exposes only its program entry through the root. A live registration may
  * have changed since the step was assembled. Compare its DSH-rendered block
  * with the effective SDK before including skill guidance, never to grant access. */
@@ -39,7 +65,7 @@ export function hasPtcSkillDeclaration(
   render: typeof renderToolsSdk,
 ): boolean {
   const sdk = systemSources(messages).sections.get('tools:sdk')?.text
-  if (!sdk || skill.name !== 'skill') return false
+  if (!sdk || !isSkillLoader(skill)) return false
   // The runtime and bash examples affect the introduction, not the per-tool blocks.
   const empty = render([])
   const single = render([skill])

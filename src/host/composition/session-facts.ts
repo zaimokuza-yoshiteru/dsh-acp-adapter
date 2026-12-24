@@ -22,7 +22,7 @@ import { projectToolSchema, RUN_CODE_NAME } from '@deepseek-ai/dsh-tools'
 import type { RequestMessage } from '@deepseek-ai/dsh-llm'
 import { moduleOf } from '../tools/native-tool-provider.ts'
 import { currentTool } from '../tools/current-tool.ts'
-import { hasPtcSkillDeclaration } from '../../domain/session/host-system-prompt.ts'
+import { hasPtcSkillDeclaration, isSkillLoader } from '../../domain/session/host-system-prompt.ts'
 import { currentModelContextSnapshots } from '../../domain/session/model-context-snapshots.ts'
 
 import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
@@ -141,7 +141,8 @@ function hasSkillEntryPoint(ctx: Context, session: Session, messages: readonly R
   const agent = ctx.get('agents', false)?.get(session.id)
   const tools = ctx.get('tools', false)
   if (!agent || !tools) return false
-  if (currentTool(tools, 'skill', agent)) return true
+  const direct = currentTool(tools, 'skill', agent)
+  if (direct) return isSkillLoader(direct)
   if (!currentTool(tools, RUN_CODE_NAME, agent)) return false
   const skill = tools.getRegistration('skill', agent)
   if (!skill) return false
