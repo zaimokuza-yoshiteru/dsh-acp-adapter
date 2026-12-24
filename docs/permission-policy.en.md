@@ -86,14 +86,14 @@ Missing models, identity changes, ambiguous single-use options, unclear authorit
 
 Configure a text model in DSH or add a local Agent and select **Re-check**. Only advertised models appear. Each request checks the selected model and its isolation again. A failed check never switches to another model.
 
-| Source             | Requirements                                                                                                                                                                         |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| DSH                | Choose an active text model. Each call receives a single message without the working session ID, history or tools.                                                                   |
-| Devin and OpenCode | Use local CLI installations. Devin needs its tool-free summarizer role. OpenCode needs a verifiable text endpoint, provider and extension configuration.                             |
-| Claude Agent       | Install `claude-agent-acp` directly. Review uses a separate session in the bundled CLI. Dynamic credential helpers, mandatory hooks and unverified model substitutions block review. |
-| Codex              | Install `codex-acp` directly. Verification starts at 2.17.0. The bundled App Server must confirm isolation and pass the hook check.                                                  |
-| CodeBuddy          | Use the official npm installation of 2.191.3 with a configured personal API key. The isolated environment excludes browser login, enterprise configuration and custom models.        |
-| Antigravity        | The CLI can retain tools and hooks. Choose the equivalent DSH model if configured.                                                                                                   |
+| Source             | Requirements                                                                                                                                                                             |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| DSH                | Choose an active text model. Each call receives a single message without the working session ID, history or tools.                                                                       |
+| Devin and OpenCode | Use local CLI installations. Devin needs its tool-free summarizer role. OpenCode needs a verifiable text endpoint, provider and extension configuration.                                 |
+| Claude Agent       | Install `claude-agent-acp` directly. Review uses a separate session in the bundled CLI. Dynamic credential helpers, mandatory hooks and unverified model substitutions block review.     |
+| Codex              | Install `codex-acp` directly. Verification starts at 2.17.0. The bundled App Server must confirm isolation and pass the hook check.                                                      |
+| CodeBuddy          | Use the official npm installation of 2.191.3 or 2.191.6 with a configured personal API key. The isolated environment excludes browser login, enterprise configuration and custom models. |
+| Antigravity        | The CLI can retain tools and hooks. Choose the equivalent DSH model if configured.                                                                                                       |
 
 ### Which sessions can request a review
 

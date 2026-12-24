@@ -3,7 +3,7 @@ import { effectiveRuntimeOf, type AcpAgentConfig } from './agent-config.ts'
 import { matchesAgentPeer } from './agent-peer.ts'
 import { approvalReviewAgent } from './approval-review.ts'
 import { isClaudeReviewModel, isLocalClaudeReviewProfile } from './claude-review.ts'
-import { CODEBUDDY_REVIEW_VERSION, isCodeBuddyReviewModel, isLocalCodeBuddyReviewProfile } from './codebuddy-review.ts'
+import { supportsCodeBuddyReview, isCodeBuddyReviewModel, isLocalCodeBuddyReviewProfile } from './codebuddy-review.ts'
 import { isCodexReviewModel, isLocalCodexReviewProfile, supportsIsolatedCodexReview } from './codex-review.ts'
 import { isDevinReviewModel } from './devin-review.ts'
 import { isOpenCodeReviewModel } from './opencode-review.ts'
@@ -26,9 +26,9 @@ export function matchesReviewer(agent: CliReviewer, info: Implementation | null 
       return info?.name === '@agentclientprotocol/codex-acp' && supportsIsolatedCodexReview(info.version)
     case 'claude':
       return info?.name === '@agentclientprotocol/claude-agent-acp'
-    // CodeBuddy 2.191.3 omits agentInfo. Its separate CLI verifies the actual installation before use.
+    // CodeBuddy can omit agentInfo. Its separate CLI verifies the actual installation before use.
     case 'codebuddy':
-      return info == null || (info.name === 'codebuddy-code' && info.version === CODEBUDDY_REVIEW_VERSION)
+      return info == null || (info.name === 'codebuddy-code' && supportsCodeBuddyReview(info.version))
     default:
       return matchesAgentPeer(agent, info)
   }

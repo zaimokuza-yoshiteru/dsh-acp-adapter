@@ -92,7 +92,7 @@ CodeBuddy 的 `auto` 模式可能直接写入，即使配置了 `permissions.ask
 | Devin、OpenCode | 使用本机直连的 CLI。Devin 需要无工具的 summarizer 角色。OpenCode 需要可核验的文本接口、提供方和扩展配置。 |
 | Claude Agent    | 直装 `claude-agent-acp`。使用内置 CLI 的独立会话。动态凭据助手、强制钩子或无法核实的模型替换会阻止审查。  |
 | Codex           | 直装 `codex-acp`，从 2.17.0 开始验证。随附的 App Server 必须明确确认隔离并通过钩子检查。                  |
-| CodeBuddy       | 官方 npm 直装 2.191.3，已配置个人 API 密钥。独立环境不复用网页登录、企业配置或自定义模型。                |
+| CodeBuddy       | 官方 npm 直装 2.191.3 或 2.191.6，已配置个人 API 密钥。独立环境不复用网页登录、企业配置或自定义模型。     |
 | Antigravity     | 本机 CLI 仍可能保留工具和钩子。若 DSH 中已配置同款模型，可从 DSH 选择。                                   |
 
 ### 哪些工作会话会发起审查

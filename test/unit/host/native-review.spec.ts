@@ -236,6 +236,8 @@ it.each([
   if (runtime === 'codex') expect(matchesReviewer(runtime, { name, version: '2.14.1' })).toBe(false)
   if (runtime === 'codebuddy') {
     expect(matchesReviewer(runtime, undefined)).toBe(true)
+    expect(matchesReviewer(runtime, { name, version: '2.191.6' })).toBe(true)
+    expect(matchesReviewer(runtime, { name, version: '2.191.5' })).toBe(false)
     expect(matchesReviewer(runtime, { name, version: '2.185.0' })).toBe(false)
   }
 })

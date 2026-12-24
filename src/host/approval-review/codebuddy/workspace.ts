@@ -1,7 +1,7 @@
 import { lstat, mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
-import { CODEBUDDY_REVIEW_VERSION } from '../../../contract/codebuddy-review.ts'
+import { supportsCodeBuddyReview } from '../../../contract/codebuddy-review.ts'
 import { ApprovalReviewError } from '../../../contract/approval-review.ts'
 
 const unverified = () => new ApprovalReviewError('unverified-reviewer')
@@ -15,8 +15,8 @@ async function requireAbsent(path: string) {
     throw unverified()
 }
 
-/** 2.191.3 init lists the full built-in inventory even with --tools ''. Only the verified
- * npm release has been tested for an empty wire tool set and rejection of unsolicited tools. */
+/** CodeBuddy init lists the full built-in inventory even with --tools ''. Only the verified
+ * npm releases have been tested for an empty wire tool set and rejection of unsolicited tools. */
 export async function verifiedCodeBuddyBinary(path: string): Promise<string> {
   if (!isAbsolute(path)) throw unverified()
   const binary = await realpath(path)
@@ -26,7 +26,7 @@ export async function verifiedCodeBuddyBinary(path: string): Promise<string> {
   const info = await lstat(file)
   if (!info.isFile() || info.size > 256 * 1024) throw unverified()
   const pkg = JSON.parse(await readFile(file, 'utf8'))
-  if (pkg?.name !== '@tencent-ai/codebuddy-code' || pkg.version !== CODEBUDDY_REVIEW_VERSION) throw unverified()
+  if (pkg?.name !== '@tencent-ai/codebuddy-code' || !supportsCodeBuddyReview(pkg.version)) throw unverified()
   await requireAbsent(join(root, 'customization.json'))
   return binary
 }

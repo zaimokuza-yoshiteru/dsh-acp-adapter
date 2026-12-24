@@ -90,7 +90,7 @@ type Scenario =
   | 'cleanup'
   | 'waiting'
 
-function fixture(mode: Scenario = 'normal', path?: string) {
+function fixture(mode: Scenario = 'normal', path?: string, version = '2.191.3') {
   const root = mkdtempSync(join(tmpdir(), 'dsh-test-cbc-'))
   roots.push(root)
   mkdirSync(join(root, 'bin'))
@@ -98,7 +98,7 @@ function fixture(mode: Scenario = 'normal', path?: string) {
   writeFileSync(binary, '')
   writeFileSync(
     join(root, 'package.json'),
-    JSON.stringify({ name: '@tencent-ai/codebuddy-code', version: mode === 'old' ? '2.161.2' : '2.191.3' }),
+    JSON.stringify({ name: '@tencent-ai/codebuddy-code', version: mode === 'old' ? '2.161.2' : version }),
   )
   const specs: AcpSubprocessSpawnSpec[] = []
   const messages: string[] = []
@@ -240,24 +240,33 @@ describe.skipIf(process.platform === 'win32')('independent CodeBuddy reviewer', 
     expect(specs[0]?.env?.PATH).toBe(path)
   })
 
-  it('sends only after account and catalog verification, with one private session per request', async () => {
-    const { run, inference, beforeInference, specs, messages } = fixture()
-    await expect(Promise.all([run(), run()])).resolves.toMatchObject([{ risk: 'not_high' }, { risk: 'not_high' }])
-    expect(beforeInference).toHaveBeenCalledTimes(2)
-    expect(inference.requestAttempt).toHaveBeenCalledTimes(2)
-    expect(inference.usage).toHaveBeenCalledWith({ inputTokens: 27, outputTokens: 13, totalTokens: 40 })
-    expect(messages[0]).toContain('\\u0040sample.txt')
-    expect(new Set(specs.map((s) => s.cwd)).size).toBe(2)
-    expect(new Set(specs.map((s) => s.argv[s.argv.indexOf('--session-id') + 1])).size).toBe(2)
-    for (const { argv, env, cwd } of specs) {
-      expect(argv).toEqual(expect.arrayContaining(['--strict-mcp-config', '--no-session-persistence']))
-      expect(argv[argv.indexOf('--tools') + 1]).toBe('')
-      expect(argv[argv.indexOf('--setting-sources') + 1]).toBe('project')
-      expect(argv.join(' ')).not.toMatch(/sample\.txt|fixture-api-key/)
-      expect(env?.CODEBUDDY_API_KEY).toBe(key)
-      expect(existsSync(cwd)).toBe(false)
-    }
+  it('does not infer support for an unverified patch release', async () => {
+    const { run, specs } = fixture('normal', undefined, '2.191.5')
+    await expect(run()).rejects.toMatchObject({ code: 'unverified-reviewer' })
+    expect(specs).toHaveLength(0)
   })
+
+  it.each(['2.191.3', '2.191.6'])(
+    'uses a private session after verifying CodeBuddy %s and its catalog',
+    async (version) => {
+      const { run, inference, beforeInference, specs, messages } = fixture('normal', undefined, version)
+      await expect(Promise.all([run(), run()])).resolves.toMatchObject([{ risk: 'not_high' }, { risk: 'not_high' }])
+      expect(beforeInference).toHaveBeenCalledTimes(2)
+      expect(inference.requestAttempt).toHaveBeenCalledTimes(2)
+      expect(inference.usage).toHaveBeenCalledWith({ inputTokens: 27, outputTokens: 13, totalTokens: 40 })
+      expect(messages[0]).toContain('\\u0040sample.txt')
+      expect(new Set(specs.map((s) => s.cwd)).size).toBe(2)
+      expect(new Set(specs.map((s) => s.argv[s.argv.indexOf('--session-id') + 1])).size).toBe(2)
+      for (const { argv, env, cwd } of specs) {
+        expect(argv).toEqual(expect.arrayContaining(['--strict-mcp-config', '--no-session-persistence']))
+        expect(argv[argv.indexOf('--tools') + 1]).toBe('')
+        expect(argv[argv.indexOf('--setting-sources') + 1]).toBe('project')
+        expect(argv.join(' ')).not.toMatch(/sample\.txt|fixture-api-key/)
+        expect(env?.CODEBUDDY_API_KEY).toBe(key)
+        expect(existsSync(cwd)).toBe(false)
+      }
+    },
+  )
   it.each(['unverified', 'old', 'account', 'enterprise', 'missing', 'duplicate', 'revoked'] as const)(
     'sends no task for %s',
     async (mode) => {

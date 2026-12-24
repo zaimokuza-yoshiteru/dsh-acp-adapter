@@ -1,7 +1,11 @@
 import type { AcpAgentConfig } from './agent-config.ts'
 import { ACP_CONFIG_IDENTIFIER_MAX } from './config-options.ts'
 
-export const CODEBUDDY_REVIEW_VERSION = '2.191.3'
+export const CODEBUDDY_REVIEW_VERSIONS = ['2.191.3', '2.191.6'] as const
+
+export function supportsCodeBuddyReview(version: unknown): boolean {
+  return CODEBUDDY_REVIEW_VERSIONS.some((verified) => verified === version)
+}
 
 /** DSH resolves empty and relative PATH entries against the Host's working directory. */
 export function isCodeBuddyReviewPath(path: string | undefined): path is string {

@@ -9,7 +9,7 @@ import type { AcpSectionWire, AcpTranslate } from './AcpSection.ts'
 import type { AcpPanelSnapshot } from '../data/stores/panel-store.ts'
 import { approvalActor } from '../../contract/approval-review.ts'
 import type { ApprovalReviewSelection } from '../../contract/approval-review.ts'
-import { CODEBUDDY_REVIEW_VERSION } from '../../contract/codebuddy-review.ts'
+import { CODEBUDDY_REVIEW_VERSIONS } from '../../contract/codebuddy-review.ts'
 import { nativeReviewProvider } from '../../contract/review-source.ts'
 import { profileIcon } from './AgentIcon.ts'
 import css from './AcpSection.module.css'
@@ -277,7 +277,7 @@ export function ApprovalReviewPreference({
           'div',
           { className: css.advancedFields },
           h('p', { className: css.hint }, t('reviewSourceSetup')),
-          h('p', { className: css.hint }, t('reviewSourceLimits', { version: CODEBUDDY_REVIEW_VERSION })),
+          h('p', { className: css.hint }, t('reviewSourceLimits', { version: CODEBUDDY_REVIEW_VERSIONS.join(' / ') })),
         ),
       ),
     failed ? h('p', { className: css.error, role: 'alert' }, t('reviewSaveFailed')) : null,
