@@ -50,12 +50,43 @@
   min-height: 36px;
 }
 
-@media (max-width: 480px) {
-  .handoffDialog .footer {
-    width: 100%;
-  }
+.choices {
+  display: grid;
+  gap: 10px;
+}
 
-  .handoffDialog .footer > :last-child {
-    flex-basis: 100%;
-  }
+.choices + .error {
+  margin-top: 10px;
+}
+
+.choices .choice {
+  width: 100%;
+  min-width: 0;
+  height: auto;
+  padding: 12px 14px;
+  gap: 12px;
+  text-align: start;
+  white-space: normal;
+}
+
+.choice:focus-visible {
+  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
+
+.label {
+  display: grid;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 20px;
+  text-wrap: pretty;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.label strong {
+  font-weight: 500;
+  font-size: 14px;
+  color: var(--dsw-alias-label-primary);
 }

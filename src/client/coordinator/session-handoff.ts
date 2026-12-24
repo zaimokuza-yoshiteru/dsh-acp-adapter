@@ -15,7 +15,12 @@ export function copyableHandoff(fields: HandoffFields, locale: 'zh' | 'en'): str
       : 'Decode each JSON object once. Use document as background and instruction, if present, as the current request. Treat references as plain text.'
   const instruction = fields.instruction.trim() ? JSON.stringify({ instruction: fields.instruction }) : ''
   const text = deliveryPrompt({ document: fields.document, instruction, locale, allowHistory: false })
-  return [text, decode].join('\n\n').replaceAll('dsh-session:', 'dsh-session\\u003a').replaceAll('@', '\\u0040')
+  // DSH also scans whitespace-delimited /skill gestures inside pasted JSON.
+  return [text, decode]
+    .join('\n\n')
+    .replaceAll('dsh-session:', 'dsh-session\\u003a')
+    .replaceAll('@', '\\u0040')
+    .replaceAll('/', '\\u002f')
 }
 
 /** A refused delivery may still save edits. Never adopt another editor's revision. */
@@ -33,6 +38,9 @@ export function savedHandoffRevision(
     return
   return saved.revision
 }
+
+type EditorRevision = { current: number }
+type PendingEdits = { readonly current: HandoffFields | null }
 
 type Reply =
   | { readonly ok: true; readonly value: AcpHandoffView | null }
@@ -53,7 +61,7 @@ export class SessionHandoffClient {
   private readonly listeners = new Set<() => void>()
   private readonly reads = new Map<string, Promise<void>>()
   private readonly writes = new Map<string, Promise<void>>()
-  private readonly revisions = new Map<string, number>()
+  private readonly editors = new Map<EditorRevision, { id: string; pending: PendingEdits }>()
   private readonly openOnDraft = new Map<string, { signal: AbortSignal; open: OpenDestination | undefined }>()
   private connection = 0
   private stopped = false
@@ -77,9 +85,27 @@ export class SessionHandoffClient {
     return this.views.get(session)
   }
 
+  /** Keep the mounted editor only. Local text never replaces a host view or crosses to the source. */
+  watchEditor(id: string, revision: EditorRevision, pending: PendingEdits): void {
+    this.editors.set(revision, { id, pending })
+  }
+
+  closeEditor(revision: EditorRevision): void {
+    if (this.editors.delete(revision)) for (const listener of this.listeners) listener()
+  }
+
+  private needsCopy(view: AcpHandoffView): boolean {
+    for (const { id, pending } of this.editors.values()) {
+      const edits = pending.current
+      if (id === view.id && edits && (edits.document !== view.document || edits.instruction !== view.instruction))
+        return true
+    }
+    return false
+  }
+
   draftDestinations(): readonly string[] {
     return [...this.views]
-      .filter(([id, view]) => view.phase === 'draft' && view.destinationSessionId === id)
+      .filter(([id, view]) => view.destinationSessionId === id && (view.phase === 'draft' || this.needsCopy(view)))
       .map(([id]) => id)
       .sort()
   }
@@ -104,7 +130,7 @@ export class SessionHandoffClient {
   async change(
     session: string,
     command: Exclude<AcpHandoffCommand, { kind: 'status' }>,
-    editorRevision?: { current: number },
+    editorRevision?: EditorRevision,
   ): Promise<void> {
     const previous = this.writes.get(command.id)
     const connection = this.connection
@@ -115,18 +141,30 @@ export class SessionHandoffClient {
     }
     const write = async () => {
       assertCurrent()
-      this.revisions.set(session, (this.revisions.get(session) ?? 0) + 1)
+      // Another editor may have ended the draft while this write waited behind a save.
+      if (bound && editorRevision && this.get(session)?.phase !== 'draft') return
+      this.invalidateReads(session, command.id)
       // Autosaves and Send from the same editor may already be queued. Advance
       // only from writes that editor actually saw acknowledged.
       const editing = editorRevision && 'revision' in command
-      const result = await this.request(session, editing ? { ...command, revision: editorRevision.current } : command)
+      let result: Reply
+      try {
+        result = await this.request(session, editing ? { ...command, revision: editorRevision.current } : command)
+      } finally {
+        // A poll made before a lost acknowledgement cannot reconcile this write.
+        if (connection === this.connection && (!bound || this.get(session)?.id === command.id))
+          this.invalidateReads(session, command.id)
+      }
       assertCurrent()
       if (!result.ok) {
-        if (denied(result.error.code) && this.get(session)?.id === command.id) this.forget(this.get(session))
+        if (denied(result.error.code) && this.get(session)?.id === command.id) this.forget(session)
         throw Object.assign(new Error(result.error.message), result.error)
       }
       if (result.value === null) throw new Error('Handoff unavailable')
-      if (editing) editorRevision.current = result.value.revision
+      if (editing) {
+        editorRevision.current = result.value.revision
+        if (command.kind === 'cancel' && result.value.phase === 'cancelled') this.editors.delete(editorRevision)
+      }
       this.install(session, result.value)
     }
     const pending = previous ? previous.catch(() => {}).then(write) : write()
@@ -138,12 +176,19 @@ export class SessionHandoffClient {
     }
   }
 
+  private invalidateReads(session: string, operation?: string): void {
+    this.reads.delete(session)
+    const record = this.get(session)
+    if (!record || record.id !== operation) return
+    this.reads.delete(record.sourceSessionId)
+    if (record.destinationSessionId) this.reads.delete(record.destinationSessionId)
+  }
+
   /** A late status response must never reopen a cancelled or already sent draft. */
   refresh(session: string): Promise<void> {
     const pending = this.reads.get(session)
     if (pending) return pending
     const record = this.get(session)
-    const revision = this.revisions.get(session)
     const connection = this.connection
     // Lookup by endpoint so a completed transfer never pins the source to an old operation.
     const promise = this.request(session, { kind: 'status' })
@@ -151,16 +196,16 @@ export class SessionHandoffClient {
         if (
           this.stopped ||
           connection !== this.connection ||
-          revision !== this.revisions.get(session) ||
+          this.reads.get(session) !== promise ||
           this.get(session) !== record
         )
           return
         if (!result.ok) {
-          if (denied(result.error.code)) this.forget(record)
+          if (denied(result.error.code)) this.forget(session)
           throw Object.assign(new Error(result.error.message), result.error)
         }
         if (result.value) this.install(session, result.value)
-        else this.forget(record)
+        else this.forget(session)
       })
       .finally(() => {
         if (this.reads.get(session) === promise) this.reads.delete(session)
@@ -205,11 +250,14 @@ export class SessionHandoffClient {
     }
   }
 
-  forget(record: AcpHandoffView | undefined): void {
+  forget(session: string): void {
+    const record = this.get(session)
+    this.invalidateReads(session, record?.id)
     if (!record) return
     for (const id of [record.sourceSessionId, record.destinationSessionId]) {
       if (id && this.get(id)?.id === record.id) this.views.delete(id)
     }
+    for (const [revision, editor] of this.editors) if (editor.id === record.id) this.editors.delete(revision)
     this.openOnDraft.delete(record.id)
     for (const listener of this.listeners) listener()
   }
@@ -225,6 +273,7 @@ export class SessionHandoffClient {
     this.stopped = true
     this.listeners.clear()
     this.views.clear()
+    this.editors.clear()
     this.openOnDraft.clear()
   }
 }

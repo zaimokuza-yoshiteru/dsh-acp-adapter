@@ -1,3 +1,4 @@
+import { listedWorkingDirectory } from '@deepseek-ai/dsh-util-workspace-path'
 import { createElement as h, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { nextIndependentAction, retainsConversation } from '../coordinator/native-session-navigation.ts'
 import type { ReactNode } from 'react'
@@ -56,7 +57,7 @@ export function UnroutedHistoryDock({
     snapshot.status === 'ready' &&
     includesRoute(providers, currentDefault?.provider)
   const workspace = useWorkspaces((s) => s.items.find((item) => item.sessionIds.includes(sessionId))?.workspaceId)
-  const cwd = useSessions((s) => s.byId[sessionId]?.cwd)
+  const cwd = useSessions((s) => listedWorkingDirectory(s, sessionId))
   const mayCreate = useRemoteAccess('session/create')
   const mayCreateInWorkspace = useWorkspaceAccess((workspace ?? '') as WorkspaceId, 'session/create')
   const mayChoose = useAccess('session/selectModel')

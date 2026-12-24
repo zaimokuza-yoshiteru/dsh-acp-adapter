@@ -26,13 +26,13 @@ const draft: AcpHandoffView = {
   document: 'Original brief',
 }
 it.each(['en', 'zh'] as const)('copies lossless JSON without active references or a history grant in %s', (locale) => {
-  const document = '/command @[Source](dsh-session:Ingi) @secret.txt'
+  const document = '/command @[Source](dsh-session:Ingi) @secret.txt /review later'
   const instruction =
-    '  pnpm --filter @scope/app test\n\nReview "user@example.com", dsh-session:Inki and literal \\u0040.  '
+    '  pnpm --filter @scope/app test /check-it later\n\nReview "user@example.com", dsh-session:Inki and literal \\u0040.  '
   const text = copyableHandoff({ ...draft, document, instruction }, locale)
   expect(text).toContain(locale === 'en' ? 'The handoff below is background.' : '以下交接文档是背景资料')
   expect(text).toContain(locale === 'en' ? 'Decode each JSON object once.' : '请将每个 JSON 对象解码一次。')
-  expect(text).not.toMatch(/dsh-session:|@|read_handoff_history|^\/command/m)
+  expect(text).not.toMatch(/dsh-session:|@|read_handoff_history|(?:^|\s)\/[a-z0-9-]+(?=\s|$)/m)
   const blocks = text.split('\n\n')
   expect(JSON.parse(blocks[1]!)).toEqual({ document })
   expect(JSON.parse(blocks[3]!)).toEqual({ instruction })
@@ -76,6 +76,54 @@ it('reconciles a lost begin acknowledgement without sending the preview or regen
   ])
   expect(client.get('target')?.phase).toBe('draft')
   expect(open).toHaveBeenCalledExactlyOnceWith('source', 'target')
+})
+
+it('reconciles a lost send with a new status request even while the source and target are polling', async () => {
+  const late = Promise.withResolvers<Awaited<ReturnType<HandoffRequest>>>()
+  const queued = { ...draft, phase: 'queued' as const, revision: 2 }
+  const request = vi
+    .fn<HandoffRequest>()
+    .mockResolvedValueOnce(success(draft))
+    .mockReturnValueOnce(late.promise)
+    .mockReturnValueOnce(late.promise)
+    .mockRejectedValueOnce(new Error('connection reset'))
+    .mockResolvedValueOnce(success(queued))
+  const client = new SessionHandoffClient(request, vi.fn())
+  await client.refresh('target')
+  const polls = [client.refresh('target'), client.refresh('source')]
+  await expect(
+    client.change('target', {
+      kind: 'send',
+      id: draft.id,
+      document: draft.document,
+      instruction: '',
+      allowHistory: false,
+      revision: 1,
+    }),
+  ).rejects.toThrow('connection reset')
+  const reconcile = client.refresh('target')
+  late.resolve(success(draft))
+  await Promise.all([...polls, reconcile])
+  expect(request.mock.calls.map(([, command]) => command.kind)).toEqual([
+    'status',
+    'status',
+    'status',
+    'send',
+    'status',
+  ])
+  expect(client.get('source')).toEqual(queued)
+  expect(client.draftDestinations()).toEqual([])
+})
+
+it('withdraws an in-flight first read when access disappears before a document is cached', async () => {
+  const late = Promise.withResolvers<Awaited<ReturnType<HandoffRequest>>>()
+  const client = new SessionHandoffClient(() => late.promise, vi.fn())
+  const read = client.refresh('source')
+  client.forget('source')
+  late.resolve(success(draft))
+  await read
+  expect(client.get('source')).toBeUndefined()
+  expect(client.draftDestinations()).toEqual([])
 })
 
 it('a late source poll cannot restore the editor after a cancellation in the target', async () => {
@@ -153,6 +201,7 @@ it('keeps the first conversation quiet and exposes a completed source document i
     success({
       ...starting,
       document: 'Finished summary',
+      instruction: 'Also check the loader',
       phase: 'interrupted',
     }),
   )
@@ -175,6 +224,7 @@ it('keeps the first conversation quiet and exposes a completed source document i
   }
   const retained = tree.props.children.find((item) => item && item.type === 'details')!
   expect(retained.props.children[1]?.props).toMatchObject({ value: 'Finished summary', readOnly: true })
+  expect(retained.props.children[2]?.props).toMatchObject({ value: 'Also check the loader', readOnly: true })
 })
 
 it('keeps an editor on a network failure but withdraws cached documents after authoritative absence or denial', async () => {
@@ -218,6 +268,33 @@ it('reconnect reads current endpoints and ignores an earlier connection response
   expect(client.draftDestinations()).toEqual(['secondTarget'])
 })
 
+it('keeps a new connection’s status when a pre-reconnect save settles late', async () => {
+  const stalled = Promise.withResolvers<Awaited<ReturnType<HandoffRequest>>>()
+  const current = Promise.withResolvers<Awaited<ReturnType<HandoffRequest>>>()
+  const request = vi
+    .fn<HandoffRequest>()
+    .mockResolvedValueOnce(success(draft))
+    .mockReturnValueOnce(stalled.promise)
+    .mockReturnValueOnce(current.promise)
+  const client = new SessionHandoffClient(request, vi.fn())
+  await client.refresh('target')
+  const write = client.change('target', {
+    kind: 'save',
+    id: draft.id,
+    document: 'new',
+    instruction: '',
+    revision: 1,
+    allowHistory: false,
+  })
+  client.reconnect()
+  const status = client.refresh('target')
+  stalled.resolve(success({ ...draft, revision: 2 }))
+  await expect(write).rejects.toThrow('connection changed')
+  current.resolve(success({ ...draft, phase: 'completed', revision: 3 }))
+  await status
+  expect(client.draftDestinations()).toEqual([])
+})
+
 it('withdraws the old target editor when the source reports that the target was removed', async () => {
   const request = vi
     .fn<HandoffRequest>()
@@ -257,6 +334,62 @@ it('does not restore a revoked draft from a late write or dispatch a queued edit
   expect(client.get('source')).toBeUndefined()
   expect(client.draftDestinations()).toEqual([])
 })
+
+it.each(['queued', 'completed', 'cancelled'] as const)(
+  'only retains an unsaved editor when the other window returns %s, and never resubmits',
+  async (phase) => {
+    const terminal = {
+      ...draft,
+      phase,
+      revision: 2,
+      document: phase === 'cancelled' ? '' : 'Other editor',
+      allowHistory: false,
+    }
+    const request = vi.fn<HandoffRequest>().mockResolvedValueOnce(success(draft)).mockResolvedValue(success(terminal))
+    const client = new SessionHandoffClient(request, vi.fn())
+    const revision = { current: 1 }
+    const pending = { current: { document: 'Local work', instruction: 'Local task', allowHistory: true } }
+    await client.refresh('target')
+    client.watchEditor(draft.id, revision, pending)
+    const save = { kind: 'save', id: draft.id, revision: 1, ...pending.current, allowHistory: false } as const
+    const queued = client.change('target', save, revision)
+    const send = client.change('target', { ...save, kind: 'send' }, revision)
+    await Promise.all([queued, send])
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(client.get('target')).toEqual(terminal)
+    expect(client.get('source')).toEqual(terminal)
+    expect(client.draftDestinations()).toEqual(['target'])
+    await client.refresh('source')
+    expect(client.draftDestinations()).toEqual(['target'])
+    client.closeEditor(revision)
+    expect(client.draftDestinations()).toEqual([])
+    expect(client.get('target')).toEqual(terminal)
+  },
+)
+
+it.each(['sent', 'discarded', 'revoked', 'unmounted', 'clean'] as const)(
+  'removes local handoff edits when %s',
+  async (reason) => {
+    const terminal = { ...draft, phase: 'queued' as const, revision: 2, document: 'Sent' }
+    const request = vi.fn<HandoffRequest>().mockResolvedValueOnce(success(draft)).mockResolvedValue(success(terminal))
+    const client = new SessionHandoffClient(request, vi.fn())
+    const revision = { current: 1 }
+    const fields = { document: reason === 'sent' ? 'Sent' : 'Unsent', instruction: '', allowHistory: false }
+    await client.refresh('target')
+    client.watchEditor(draft.id, revision, { current: reason === 'clean' ? null : fields })
+    if (reason === 'discarded') {
+      request.mockResolvedValueOnce(success({ ...terminal, phase: 'cancelled', document: '' }))
+      await client.change('target', { id: draft.id, kind: 'cancel', revision: 1 }, revision)
+    } else if (reason === 'sent')
+      await client.change('target', { id: draft.id, kind: 'send', revision: 1, ...fields }, revision)
+    else {
+      if (reason === 'unmounted') client.closeEditor(revision)
+      if (reason === 'revoked') client.forget('source')
+      await client.refresh('target')
+    }
+    expect(client.draftDestinations()).toEqual([])
+  },
+)
 
 it('uses the editor’s last accepted revision when discarding behind a pending save', async () => {
   const save = Promise.withResolvers<Awaited<ReturnType<HandoffRequest>>>()

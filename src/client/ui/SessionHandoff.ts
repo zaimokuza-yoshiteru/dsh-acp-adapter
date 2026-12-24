@@ -28,6 +28,7 @@ import {
 } from '../coordinator/session-handoff.ts'
 import type { AcpScopeSnapshot } from '../data/logic.ts'
 import type { AcpLocaleKey } from './locales.ts'
+import { ScopedModal } from './ScopedModal.ts'
 import css from './SessionHandoff.module.css'
 
 type HandoffProps = PropsLocale<'acpActivity'> & {
@@ -51,6 +52,67 @@ function errorKey(error: unknown): AcpLocaleKey {
   }
   if (code === 'dsh-acp/user-rejected' || code === 'remote-access/denied') return 'handoffForbidden'
   return 'handoffCheckStatus'
+}
+
+function DiscardDraft({
+  t,
+  disabled,
+  onDiscard,
+  revision,
+  editing,
+}: Pick<HandoffProps, 't'> & {
+  disabled: boolean
+  onDiscard(revision: number): void
+  revision: number
+  editing?: boolean
+}) {
+  const [confirming, setConfirming] = useState<number>()
+  const close = () => setConfirming(undefined)
+  return h(
+    'div',
+    null,
+    h(
+      Button,
+      {
+        type: 'button',
+        variant: 'ghost',
+        size: editing ? 'md' : 'sm',
+        disabled,
+        onClick: () => setConfirming(revision),
+      },
+      t('handoffDiscard'),
+    ),
+    h(ScopedModal, {
+      open: confirming !== undefined,
+      onClose: close,
+      closeLabel: t('crossBackendCancel'),
+      title: t('handoffDiscardTitle'),
+      description: t('handoffDiscardHint'),
+      className: css.confirm!,
+      footer: h(
+        'div',
+        { className: css.actions },
+        h(
+          Button,
+          { variant: 'outline', ...{ 'data-modal-autofocus': '' }, onClick: close },
+          t(editing ? 'handoffKeep' : 'handoffKeepDraft'),
+        ),
+        h(
+          Button,
+          {
+            variant: 'primary',
+            disabled,
+            onClick: () => {
+              if (confirming === undefined) return
+              close()
+              onDiscard(confirming)
+            },
+          },
+          t('handoffDiscard'),
+        ),
+      ),
+    }),
+  )
 }
 
 export function HandoffDock({
@@ -83,7 +145,7 @@ export function HandoffDock({
   const polling = phase === 'queued' || phase === 'summarizing'
   useEffect(() => {
     if (!allowed) {
-      client.forget(client.get(sessionId))
+      client.forget(sessionId)
       return
     }
     if (!main) return
@@ -129,6 +191,19 @@ export function HandoffDock({
       setBusy(false)
     }
   }
+  const cancel = (revision?: number) =>
+    act(async () => {
+      try {
+        await client.change(sessionId, {
+          kind: 'cancel',
+          id: record.id,
+          ...(revision === undefined ? {} : { revision }),
+        })
+      } catch (err) {
+        await client.refresh(sessionId).catch(() => {})
+        throw err
+      }
+    })
   if (phase === 'completed') return null
   if (!source && phase === 'draft') return null
   const status =
@@ -145,18 +220,27 @@ export function HandoffDock({
     'div',
     { className: css.dock, 'data-acp-handoff': phase },
     status ? h('span', { role: 'status' }, t(status)) : null,
-    source && phase === 'interrupted' && record.document
+    source && phase === 'interrupted' && (record.document || record.instruction)
       ? h(
           'details',
           { className: css.retainedDocument },
           h('summary', null, t('handoffDocument')),
-          h('textarea', {
-            className: css.document,
-            rows: 4,
-            'aria-label': t('handoffDocument'),
-            value: record.document,
-            readOnly: true,
-          }),
+          record.document &&
+            h('textarea', {
+              className: css.document,
+              rows: 4,
+              'aria-label': t('handoffDocument'),
+              value: record.document,
+              readOnly: true,
+            }),
+          record.instruction &&
+            h('textarea', {
+              className: css.instruction,
+              rows: 2,
+              'aria-label': t('handoffTask'),
+              value: record.instruction,
+              readOnly: true,
+            }),
         )
       : null,
     draftTarget &&
@@ -173,39 +257,31 @@ export function HandoffDock({
         },
         t('handoffOpenDraft'),
       ),
-    phase === 'summarizing' || phase === 'interrupted' || (source && phase === 'draft')
-      ? h(
-          Button,
-          {
-            variant: phase === 'draft' ? 'ghost' : 'outline',
-            size: 'sm',
-            disabled: busy,
-            onClick: () => {
-              if (phase === 'interrupted') setDismissed(record.id)
-              else
-                void act(async () => {
-                  try {
-                    await client.change(sessionId, {
-                      kind: 'cancel',
-                      id: record.id,
-                      ...(phase === 'draft' ? { revision: record.revision } : {}),
-                    })
-                  } catch (err) {
-                    await client.refresh(sessionId).catch(() => {})
-                    throw err
-                  }
-                })
-            },
+    source && phase === 'draft'
+      ? h(DiscardDraft, {
+          key: record.id,
+          t,
+          disabled: busy,
+          revision: record.revision,
+          onDiscard: (revision) => {
+            void cancel(revision)
           },
-          t(
-            phase === 'interrupted'
-              ? 'crossBackendDismiss'
-              : phase === 'draft'
-                ? 'handoffDiscard'
-                : 'crossBackendCancel',
-          ),
-        )
-      : null,
+        })
+      : phase === 'summarizing' || phase === 'interrupted'
+        ? h(
+            Button,
+            {
+              variant: 'outline',
+              size: 'sm',
+              disabled: busy,
+              onClick: () => {
+                if (phase === 'interrupted') setDismissed(record.id)
+                else void cancel()
+              },
+            },
+            t(phase === 'interrupted' ? 'crossBackendDismiss' : 'crossBackendCancel'),
+          )
+        : null,
     error && h('span', { role: 'alert', className: css.error }, t(error)),
   )
 }
@@ -220,7 +296,7 @@ type EditorProps = HandoffProps & {
 
 export function HandoffComposer(props: EditorProps): ReactNode {
   const record = useRecord(props.client, props.sessionId)
-  if (!record || record.phase !== 'draft' || record.destinationSessionId !== props.sessionId) return null
+  if (!record || record.destinationSessionId !== props.sessionId) return null
   return h(Draft, { ...props, record, key: record.id })
 }
 
@@ -243,27 +319,45 @@ function Draft({
   const id = managed ? acpAgentIdFromRoute(record.target.provider) : undefined
   const profile = useAgentSettings((state) => (id ? iconProfiles(state)?.[id] : undefined))
   const targetName = crossBackendSelectionLabel(record.target, catalog, profileName(record.target.provider), t)
+  // A saved draft can predate explicit history consent or come from a different window.
   const [fields, setFields] = useState<HandoffFields>(() => ({
     document: record.document,
     instruction: record.instruction,
-    allowHistory: record.allowHistory,
+    allowHistory: false,
   }))
   const [manual, setManual] = useState(false)
   const [copy, setCopy] = useState<{ fields: HandoffFields; ok: boolean }>()
   const pending = useRef<HandoffFields | null>(null)
   const revision = useRef(record.revision)
   const alive = useRef(true)
-  const saving = useRef(0)
+  const [dirty, setDirty] = useState(false)
+  const [sending, setSending] = useState(false)
+  const [unconfirmed, setUnconfirmed] = useState(false)
+  const saving = useRef<HandoffFields | null>(null)
   const [busy, setBusy] = useState(false)
   const submitting = useRef(false)
   const [error, setError] = useState<AcpLocaleKey>()
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const closed = record.phase !== 'draft'
+  const conflict = error === 'handoffDraftChanged' || (!busy && record.revision > revision.current)
+  useEffect(() => {
+    if (!historyAvailable)
+      setFields((current) => (current.allowHistory ? { ...current, allowHistory: false } : current))
+  }, [historyAvailable])
   const save = async () => {
     clearTimeout(timer.current)
     const edits = pending.current
     if (!edits) return true
-    if (submitting.current) return false
-    const number = ++saving.current
+    const latest = client.get(sessionId)
+    if (
+      submitting.current ||
+      saving.current === edits ||
+      latest?.id !== record.id ||
+      latest.phase !== 'draft' ||
+      latest.revision > revision.current
+    )
+      return false
+    saving.current = edits
     if (alive.current) setError(undefined)
     try {
       await client.change(
@@ -273,22 +367,30 @@ function Draft({
           id: record.id,
           revision: revision.current,
           ...edits,
-          allowHistory: historyAvailable && edits.allowHistory,
+          allowHistory: false,
         },
         revision,
       )
-      if (pending.current === edits) pending.current = null
+      if (client.get(sessionId)?.phase !== 'draft') return false
+      if (pending.current === edits) {
+        pending.current = null
+        if (alive.current) setDirty(false)
+      }
       return true
     } catch (err) {
-      if (alive.current && saving.current === number)
+      if (alive.current && pending.current === edits && !submitting.current)
         setError(errorKey(err) === 'handoffDraftChanged' ? 'handoffDraftChanged' : 'handoffSaveFailed')
       return false
+    } finally {
+      if (saving.current === edits) saving.current = null
     }
   }
   useEffect(() => {
     alive.current = true
+    client.watchEditor(record.id, revision, pending)
     return () => {
       alive.current = false
+      client.closeEditor(revision)
       const saved = client.get(sessionId)
       if (saved?.id === record.id && saved.phase === 'draft') void save()
       else clearTimeout(timer.current)
@@ -296,14 +398,27 @@ function Draft({
   }, [client, sessionId, record.id])
   function edit(changes: Partial<HandoffFields>) {
     const next = { ...fields, ...changes }
-    pending.current = next
     setFields(next)
+    if (changes.allowHistory !== undefined) return
+    pending.current = next
+    setDirty(true)
     clearTimeout(timer.current)
-    timer.current = setTimeout(save, 350)
+    if (!conflict && !unconfirmed) timer.current = setTimeout(save, 350)
+  }
+  const check = async () => {
+    try {
+      await client.refresh(sessionId)
+      if (alive.current) setUnconfirmed(false)
+      return true
+    } catch {
+      if (alive.current) setUnconfirmed(true)
+      return false
+    }
   }
   const finish = async (kind: 'send' | 'cancel') => {
-    if (submitting.current) return
+    if (closed || submitting.current || conflict) return
     submitting.current = true
+    setSending(kind === 'send')
     setBusy(true)
     clearTimeout(timer.current)
     try {
@@ -320,10 +435,9 @@ function Draft({
           revision,
         )
       else await client.change(sessionId, { kind, id: record.id, revision: revision.current }, revision)
-      pending.current = null
     } catch (err) {
       // An interrupted reply can follow an accepted prompt. Read its durable state before offering Send again.
-      await client.refresh(sessionId).catch(() => {})
+      if (!(await check())) return
       let key = errorKey(err)
       if (key === 'handoffExecutionHost') {
         const saved = savedHandoffRevision(client.get(sessionId), record.id, {
@@ -333,21 +447,38 @@ function Draft({
         if (saved !== undefined) {
           revision.current = saved
           pending.current = null
-          if (alive.current) setManual(true)
+          if (alive.current) {
+            setManual(true)
+            setDirty(false)
+            setFields((current) => ({ ...current, allowHistory: false }))
+          }
         } else key = 'handoffDraftChanged'
       }
       if (key === 'handoffTooLong' && err instanceof Error && 'details' in err) {
         const details = err.details
-        if (details && typeof details === 'object' && 'revision' in details && typeof details.revision === 'number')
+        if (details && typeof details === 'object' && 'revision' in details && typeof details.revision === 'number') {
           revision.current = details.revision
+          pending.current = null
+          if (alive.current) setDirty(false)
+        }
+      }
+      // A rejected Send may have beaten the autosave timer. Save only while
+      // the same draft is still current, without retrying the model request.
+      if (key !== 'handoffDraftChanged' && pending.current) {
+        submitting.current = false
+        if (!(await save())) return
       }
       if (alive.current) setError(key)
     } finally {
       submitting.current = false
-      if (alive.current) setBusy(false)
+      if (alive.current) {
+        setBusy(false)
+        setSending(false)
+      }
     }
   }
   const reload = async () => {
+    clearTimeout(timer.current)
     setBusy(true)
     try {
       await client.refresh(sessionId)
@@ -355,7 +486,9 @@ function Draft({
       if (!alive.current || !saved || saved.id !== record.id || saved.phase !== 'draft') return
       pending.current = null
       revision.current = saved.revision
-      setFields({ document: saved.document, instruction: saved.instruction, allowHistory: saved.allowHistory })
+      setFields({ document: saved.document, instruction: saved.instruction, allowHistory: false })
+      setDirty(false)
+      setManual(false)
       setError(undefined)
     } catch (err) {
       if (alive.current) setError(errorKey(err))
@@ -363,6 +496,16 @@ function Draft({
       if (alive.current) setBusy(false)
     }
   }
+  const issue = closed
+    ? record.phase === 'cancelled'
+      ? 'handoffClosedDiscarded'
+      : 'handoffClosed'
+    : unconfirmed
+      ? 'handoffCheckStatus'
+      : conflict
+        ? 'handoffDraftChanged'
+        : error
+  const canSend = !closed && !busy && !conflict && !unconfirmed && Boolean(fields.document.trim())
   return h(
     'form',
     {
@@ -370,13 +513,19 @@ function Draft({
       'data-acp-handoff-editor': '',
       onSubmit: (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault()
-        if (fields.document.trim()) void finish('send')
+        if (canSend) void finish('send')
       },
     },
     h(
       'div',
       { className: css.header },
       h('strong', null, id && profileIcon(id, profile, 18), t('handoffRecipient', { target: targetName })),
+      !issue &&
+        h(
+          'span',
+          { className: css.copyStatus, role: 'status' },
+          t(sending ? 'handoffSending' : dirty ? 'handoffSaving' : 'handoffSaved'),
+        ),
     ),
     h(
       'label',
@@ -387,7 +536,8 @@ function Draft({
         rows: 5,
         maxLength: 65536,
         value: fields.document,
-        disabled: busy,
+        disabled: busy && !closed,
+        readOnly: closed,
         onChange: (e: ChangeEvent<HTMLTextAreaElement>) => edit({ document: e.target.value }),
       }),
     ),
@@ -400,11 +550,14 @@ function Draft({
         rows: 2,
         maxLength: 32768,
         value: fields.instruction,
-        disabled: busy,
+        disabled: busy && !closed,
+        readOnly: closed,
         onChange: (e: ChangeEvent<HTMLTextAreaElement>) => edit({ instruction: e.target.value }),
       }),
     ),
-    historyAvailable &&
+    !closed &&
+      historyAvailable &&
+      !manual &&
       h(
         'label',
         { className: css.history },
@@ -414,29 +567,54 @@ function Draft({
           disabled: busy,
           onChange: (e: ChangeEvent<HTMLInputElement>) => edit({ allowHistory: e.target.checked }),
         }),
-        t('handoffAllowHistory'),
+        h(
+          'span',
+          null,
+          t('handoffAllowHistory'),
+          fields.allowHistory && h('span', { className: css.historyWarning }, t('handoffHistoryWarning')),
+        ),
       ),
 
-    error &&
+    issue &&
       h(
-        'p',
+        'div',
         { role: 'alert', className: css.error },
-        t(error),
-        error === 'handoffDraftChanged'
+        t(issue),
+        !closed && unconfirmed
           ? h(
               Button,
               {
                 size: 'sm',
                 disabled: busy,
-                onClick: () => {
-                  void reload()
+                onClick: async () => {
+                  setBusy(true)
+                  try {
+                    if ((await check()) && alive.current) {
+                      setError(undefined)
+                      await save()
+                    }
+                  } finally {
+                    if (alive.current) setBusy(false)
+                  }
                 },
               },
-              t('handoffReload'),
+              t('handoffVerify'),
             )
-          : error === 'handoffSaveFailed'
-            ? h(Button, { size: 'sm', disabled: busy, onClick: () => void save() }, t('handoffRetrySave'))
-            : null,
+          : issue === 'handoffDraftChanged'
+            ? h(
+                Button,
+                {
+                  size: 'sm',
+                  disabled: busy,
+                  onClick: () => {
+                    void reload()
+                  },
+                },
+                t('handoffReload'),
+              )
+            : issue === 'handoffSaveFailed'
+              ? h(Button, { size: 'sm', disabled: busy, onClick: () => void save() }, t('handoffRetrySave'))
+              : null,
       ),
     copy?.fields === fields &&
       h(
@@ -447,13 +625,31 @@ function Draft({
     h(
       'div',
       { className: css.actions },
-      manual &&
+      closed
+        ? h(
+            Button,
+            { type: 'button', variant: 'outline', onClick: () => client.closeEditor(revision) },
+            t('handoffCloseCopy'),
+          )
+        : h(DiscardDraft, {
+            t,
+            editing: true,
+            revision: record.revision,
+            disabled: busy || conflict || unconfirmed,
+            onDiscard: () => void finish('cancel'),
+          }),
+      (closed ||
+        manual ||
+        conflict ||
+        unconfirmed ||
+        issue === 'handoffSaveFailed' ||
+        issue === 'handoffTargetUnavailable') &&
         h(
           Button,
           {
             variant: 'primary',
             type: 'button',
-            disabled: busy || !fields.document.trim(),
+            disabled: busy || !(fields.document.trim() || fields.instruction.trim()),
             onClick: async () => {
               const ok = await writeClipboard(copyableHandoff(fields, language()))
               if (alive.current) setCopy({ fields, ok })
@@ -461,22 +657,14 @@ function Draft({
           },
           t('handoffCopy'),
         ),
-      h(
-        Button,
-        {
-          variant: 'ghost',
-          disabled: busy,
-          onClick: () => {
-            void finish('cancel')
-          },
-        },
-        t('handoffDiscard'),
-      ),
-      h(
-        Button,
-        { variant: manual ? 'outline' : 'primary', type: 'submit', disabled: busy || !fields.document.trim() },
-        t('handoffSend'),
-      ),
+      !closed &&
+        !conflict &&
+        !unconfirmed &&
+        h(
+          Button,
+          { variant: manual ? 'outline' : 'primary', type: 'submit', disabled: !canSend },
+          t(sending ? 'handoffSending' : manual ? 'handoffRetrySend' : 'handoffSend'),
+        ),
     ),
   )
 }

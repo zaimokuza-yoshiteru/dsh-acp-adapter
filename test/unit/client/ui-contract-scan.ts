@@ -154,7 +154,9 @@ function scanCopyFile(program: ts.Program, filename: string): UiCopyIssue[] {
       next(expression.whenTrue)
       next(expression.whenFalse)
     } else if (ts.isBinaryExpression(expression)) {
-      next(expression.left)
+      // A nonempty string on the left of && is truthy, so it can only
+      // select the right side. Other operators such as || may render it.
+      if (expression.operatorToken.kind !== ts.SyntaxKind.AmpersandAmpersandToken) next(expression.left)
       next(expression.right)
     } else if (ts.isIdentifier(expression)) {
       const declaration = declarationOf(expression)

@@ -19,6 +19,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import {
   independentSessionNavigation,
+  localSessionDirectory,
   reconcileIndependentChild,
   openIndependentChild,
   sourcePresetUnavailable,
@@ -681,7 +682,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
       return resolveCrossBackendLocation(
         source,
         workspaces.list.getSnapshot().items,
-        row?.cwd,
+        localSessionDirectory(sessions, source),
         row?.projectionValues?.agentPreset,
       )
     },

@@ -1,3 +1,4 @@
+import { listedWorkingDirectory } from '@deepseek-ai/dsh-util-workspace-path'
 import { createElement as h, Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { SnapshotSelectorHook } from '@deepseek-ai/dsh-client-store'
@@ -191,7 +192,7 @@ export function AcpRecoveryDock({
   const running = useSession((state) => state.running)
   const auditTarget = useAuditTarget((owner) => (owner?.sessionId === sessionId ? owner : null))
   const workspaces = useWorkspaces((snapshot) => snapshot.items)
-  const cwd = useSessions((snapshot) => snapshot.byId[sessionId]?.cwd)
+  const cwd = useSessions((snapshot) => listedWorkingDirectory(snapshot, sessionId))
   const destination = resolveCrossBackendLocation(sessionId, workspaces, cwd)
   const globalCreateAllowed = useRemoteAccess('session/create')
   const workspaceCreateAllowed = useWorkspaceAccess((destination?.workspaceId ?? '') as WorkspaceId, 'session/create')

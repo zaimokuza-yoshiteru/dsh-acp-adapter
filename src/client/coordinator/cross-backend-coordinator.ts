@@ -26,6 +26,7 @@ import type {
 
 import {
   createIndependentChild,
+  localSessionDirectory,
   isConversationRetained,
   presetUnavailable,
   reconcileIndependentChild,
@@ -502,7 +503,12 @@ export class CrossBackendCoordinator {
     }
 
     const workspaces = (this.ctx.get('workspaces') as IWorkspaces).list.getSnapshot()
-    const location = resolveCrossBackendLocation(sessionId, workspaces.items, row?.cwd, preset)
+    const location = resolveCrossBackendLocation(
+      sessionId,
+      workspaces.items,
+      localSessionDirectory(sessions, sessionId),
+      preset,
+    )
     const ticket: CrossBackendTicket = {
       key: randomUUID(),
       sourceSessionId: sessionId,

@@ -13,6 +13,9 @@ const files = (directory: string): string[] =>
 
 describe('plugin UI contracts', () => {
   it.each([
+    `import { createElement as h } from 'react'; h('span', null, ready && 'Close dialog')`,
+    `import { createElement as h } from 'react'; h('span', null, label || 'Close dialog')`,
+    `import { createElement as h } from 'react'; h('span', null, 'Close dialog' + suffix)`,
     `import { createElement as h } from 'react'; h('button', { 'aria-label': 'Close dialog' }, 'Close')`,
     `import * as R from 'react'; R.createElement('button', null, 'Close')`,
     `const C = () => <button aria-label="Close dialog">Close</button>`,
@@ -41,6 +44,8 @@ describe('plugin UI contracts', () => {
       h('div', { role: 'dialog', 'data-status': 'running', 'aria-label': t('title') },
         labels.map(([value, key]) => h('button', { key: value }, t(key))),
         text(t, wire.status), agent.name, agent.description, ' · ', 123)
+      const issue = changed ? 'draftChanged' : 'disconnected'
+      h('span', null, issue && t(issue), (issue === 'draftChanged' || pending) && t('retry'))
       h(Input, { placeholder: 'devin', label: t('executable') })
       function factory(h) { h('p', { label: 'Not React or UI' }, 'Protocol data') }
       const C = () => <div className={'node'} data-status={'running'} />

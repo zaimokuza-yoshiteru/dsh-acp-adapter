@@ -1,3 +1,4 @@
+import { listedWorkingDirectory } from '@deepseek-ai/dsh-util-workspace-path'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 /** Navigation through DSH's Session ownership and native resource presentation. */
 import type { SessionCreateError, ISessions, SessionRetainInfo } from '@deepseek-ai/dsh-api-session-controller/client'
@@ -11,6 +12,11 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { TypertClientRemote } from '@deepseek-ai/dsh-typert-protocol'
 import type { CrossBackendLocation } from '../data/cross-backend-controller.ts'
 import type { SubagentAddress } from '@deepseek-ai/dsh-subagent/client'
+
+/** An independent local chat must never inherit a remote execution host's path. */
+export function localSessionDirectory(sessions: ISessions, id: SessionId) {
+  return sessions.binding(id)?.session.workingDirectory() ?? listedWorkingDirectory(sessions.list.getSnapshot(), id)
+}
 
 export function retainsConversation(info: SessionRetainInfo | null | undefined): boolean {
   return (info?.retainedBy.mainView ?? 0) > 0 || (info?.retainedFacets?.conversation ?? 0) > 0
