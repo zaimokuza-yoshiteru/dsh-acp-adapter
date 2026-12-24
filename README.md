@@ -20,14 +20,14 @@
 
 ## 安装与更新
 
-> **DSH 0.4.0-alpha.1** 对应 `@zaimokuza/dsh-acp-adapter@0.4.0-alpha.1.1`。可从[发布页](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases)核对版本或下载 `.tgz` 安装包。首次启动 0.4 前请[备份配置和会话](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-alpha.1/docs/upgrade-guide/v0.4.0-alpha.1/workspace-environment/guide.zh.md)，旧版无法读取升级后的工作区和新的会话环境事件。
+> 首次启动 0.4 前请[备份配置和会话](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-alpha.1/docs/upgrade-guide/v0.4.0-alpha.1/workspace-environment/guide.zh.md)，旧版无法读取升级后的工作区和新的会话环境事件。
 
 **首次安装**　在 DSH「关于」里确认版本，打开 **插件 → 添加插件**，粘贴匹配的完整包名，点击 **安装** 并启用。
 
 | DSH           | 复制到「包名或地址」                         |
 | ------------- | -------------------------------------------- |
+| 0.4.0-alpha.1 | `@zaimokuza/dsh-acp-adapter@0.4.0-alpha.1.1` |
 | 0.3.0-rc.5    | `@zaimokuza/dsh-acp-adapter@0.3.0-rc.5.2`    |
-| 0.3.0-alpha.1 | `@zaimokuza/dsh-acp-adapter@0.3.0-alpha.1.1` |
 
 **通过 npm 包名安装后更新**　打开 **插件 → 已安装 → ACP 适配器 → 版本信息**（DSH 0.3 显示「版本」），点击 **重新检查**。展开列表，勾选 **显示预发布版本**，选择与 DSH 匹配的版本并确认更新。通过本地包或 Git 安装时，详情页没有这份版本列表。
 
