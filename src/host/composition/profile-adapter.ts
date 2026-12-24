@@ -246,6 +246,7 @@ function emptyResponseMessage(isChinese: boolean, hasFailedTool: boolean): strin
 }
 
 function finishReason(stopReason: string, locale?: string, codeBuddyResponse?: acp.PromptResponse): FinishReason {
+  if (stopReason === 'end_turn') return { kind: 'stop' }
   if (stopReason === 'max_tokens') return { kind: 'max-tokens' }
   const isChinese = locale !== undefined && /^zh(?:[-_]|$)/i.test(locale)
   if (stopReason === 'refusal')
@@ -268,7 +269,15 @@ function finishReason(stopReason: string, locale?: string, codeBuddyResponse?: a
     }
   if (stopReason === 'cancelled')
     return { kind: 'aborted', failure: { code: 'ACP_ABORTED', message: 'ACP prompt was cancelled' } }
-  return { kind: 'stop' }
+  return {
+    kind: 'error',
+    failure: {
+      code: 'ACP_PROTOCOL_ERROR',
+      message: isChinese
+        ? '无法识别 Agent 返回的结束状态。请先核对已完成的操作，再决定是否继续。'
+        : 'The Agent returned an unrecognized stop reason. Check which actions finished before continuing.',
+    },
+  }
 }
 
 export interface AcpProfileRuntime {
@@ -3689,27 +3698,21 @@ export class AcpProfileAdapter extends LlmAdapter {
                     ...(receiptAnchor !== undefined && { activityAnchorMessageId: receiptAnchor }),
                     ...(runtime.historyForkPoint === undefined ? {} : { historyForkPoint: runtime.historyForkPoint }),
                   }
-            let responseLocale: string | undefined
-            if (
-              response.stopReason === 'refusal' ||
-              response.stopReason === 'max_turn_requests' ||
-              (response.stopReason === 'end_turn' && (!visibleContentEmitted || profileKind === 'devin'))
-            ) {
-              responseLocale = turnLocale()
-            }
+            const responseLocale =
+              response.stopReason !== 'end_turn' || !visibleContentEmitted || profileKind === 'devin'
+                ? turnLocale()
+                : undefined
+            const reportedFinish = finishReason(
+              response.stopReason,
+              responseLocale,
+              response.stopReason === 'refusal' && isCodeBuddyConnection(profile, runtime.agentInfo?.name)
+                ? response
+                : undefined,
+            )
             const responseFinish =
-              interruptedForInput &&
-              options.signal?.aborted !== true &&
-              response.stopReason !== 'refusal' &&
-              response.stopReason !== 'max_turn_requests'
+              interruptedForInput && options.signal?.aborted !== true && reportedFinish.kind !== 'error'
                 ? { kind: 'stop' as const }
-                : finishReason(
-                    String(response.stopReason),
-                    responseLocale,
-                    response.stopReason === 'refusal' && isCodeBuddyConnection(profile, runtime.agentInfo?.name)
-                      ? response
-                      : undefined,
-                  )
+                : reportedFinish
             // The subagent result uses the last assistant message. Include the Host's observed
             // blocker even if the Agent returns partial work or claims the operation succeeded.
             const delegationBlock = blockedReasons.size ? [...blockedReasons].join('\n') : undefined

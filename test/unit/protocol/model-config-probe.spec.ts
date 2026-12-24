@@ -153,7 +153,7 @@ describe('disposable model configuration discovery', () => {
     const h = await setup({ PROBE_DUPLICATE_NEW_AT: '3' })
     await expect(AcpClientConnection.probe(h.spec, h.options)).rejects.toMatchObject({
       kind: 'protocol-error',
-      message: 'ACP probe sessions did not have distinct identities',
+      message: 'ACP returned a session ID already in use',
     })
     expect(expectCleanup(h.events())).toHaveLength(7)
   })

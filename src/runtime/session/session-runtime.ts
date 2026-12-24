@@ -1006,11 +1006,7 @@ export class AcpSessionRuntime {
             { cwd: this.options.cwd, mcpServers, ...(historyForkPoint === undefined ? {} : { historyForkPoint }) },
             signal === undefined ? {} : { signal },
           ),
-        (response) => {
-          if (typeof response.sessionId !== 'string' || !response.sessionId || response.sessionId === parentSessionId)
-            throw new Error('ACP_FORK_INVALID_RESPONSE')
-          return response.sessionId
-        },
+        (response) => response.sessionId,
         signal,
       )
       if (historyForkPoint?.kind === 'codex-message') {

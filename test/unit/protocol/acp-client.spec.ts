@@ -19,6 +19,10 @@ import type { SubprocessSeam } from '../../../src/runtime/process/subprocess.ts'
 import { sharedTestSubprocess } from '../../fixtures/subprocess-seam-testing.ts'
 import { createAcpTerminalHandlers } from '../../../src/runtime/client-capabilities/terminal.ts'
 
+// Keep the actual SDK transport and validators. A writable wrapper lets one
+// test simulate the loss of a private, optional client extension.
+vi.mock(import('@agentclientprotocol/sdk/unstable'), async (load) => ({ ...(await load()) }))
+
 const TEST_DIR = path.dirname(fileURLToPath(import.meta.url))
 const MOCK_AGENT_PATH = path.join(TEST_DIR, '..', '..', 'mock-agent', 'mock-agent.ts')
 const SPEC_TAG = `--dsh-acp-client-spec-${process.pid}`
@@ -257,7 +261,39 @@ describe('握手（happy / minimal-caps / no-config-options）', () => {
     const command = JSON.stringify(process.execPath)
     const normalScript = JSON.stringify("process.stdout.write('normal-out');process.stderr.write('normal-err')")
     const longScript = JSON.stringify('setInterval(() => {}, 1000)')
-    const script = `let b='';let sid='terminal-session';let normalId='';let killedId='';const send=(m)=>process.stdout.write(JSON.stringify(m)+'\\n');process.stdin.on('data',d=>{b+=d;let i;while((i=b.indexOf('\\n'))>=0){const l=b.slice(0,i);b=b.slice(i+1);if(!l.trim())continue;const m=JSON.parse(l);if(m.method==='initialize'){process.stderr.write(JSON.stringify(m.params.clientCapabilities)+'\\n');send({jsonrpc:'2.0',id:m.id,result:{protocolVersion:1,agentInfo:{name:'terminal-agent',version:'1'},agentCapabilities:{}}})}else if(m.method==='session/new'){send({jsonrpc:'2.0',id:m.id,result:{sessionId:sid}});setTimeout(()=>send({jsonrpc:'2.0',id:10,method:'terminal/create',params:{sessionId:sid,command:${command},args:['-e',${normalScript}],outputByteLimit:128}}),5)}else if(m.id===10&&!m.error){normalId=m.result.terminalId;send({jsonrpc:'2.0',id:11,method:'terminal/output',params:{sessionId:'wrong-session',terminalId:normalId}})}else if(m.id===11){if(!m.error)throw new Error('terminal ownership request unexpectedly succeeded');process.stderr.write('terminal-ownership-rejected\\n');send({jsonrpc:'2.0',id:12,method:'terminal/output',params:{sessionId:sid,terminalId:normalId}})}else if(m.id===12){send({jsonrpc:'2.0',id:13,method:'terminal/wait_for_exit',params:{sessionId:sid,terminalId:normalId}})}else if(m.id===13){send({jsonrpc:'2.0',id:14,method:'terminal/release',params:{sessionId:sid,terminalId:normalId}})}else if(m.id===14){send({jsonrpc:'2.0',id:15,method:'terminal/create',params:{sessionId:sid,command:${command},args:['-e',${longScript}],outputByteLimit:128}})}else if(m.id===15&&!m.error){killedId=m.result.terminalId;send({jsonrpc:'2.0',id:16,method:'terminal/kill',params:{sessionId:sid,terminalId:killedId}})}else if(m.id===16){send({jsonrpc:'2.0',id:17,method:'terminal/wait_for_exit',params:{sessionId:sid,terminalId:killedId}})}else if(m.id===17){send({jsonrpc:'2.0',id:18,method:'terminal/output',params:{sessionId:sid,terminalId:killedId}})}else if(m.id===18){send({jsonrpc:'2.0',id:19,method:'terminal/release',params:{sessionId:sid,terminalId:killedId}})}else if(m.id===19){process.stderr.write('terminal-cycle-complete\\n')}}});setInterval(()=>{},1<<30);`
+    const script = String.raw`
+      const sessionId = 'terminal-session'
+      let normalId, killedId, promptId
+      const send = body => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...body }) + '\n')
+      const ask = (id, method, params) => send({ id, method: 'terminal/' + method, params: { sessionId, ...params } })
+      require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+        const { id, method, params, error, result } = JSON.parse(line)
+        if (method === 'initialize') {
+          process.stderr.write(JSON.stringify(params.clientCapabilities) + '\n')
+          send({ id, result: { protocolVersion: 1, agentInfo: { name: 'terminal-agent', version: '1' } } })
+        } else if (method === 'session/new') send({ id, result: { sessionId } })
+        else if (method === 'session/prompt') {
+          promptId = id
+          ask(10, 'create', { command: ${command}, args: ['-e', ${normalScript}], outputByteLimit: 128 })
+        } else if (id === 11) {
+          if (!error) throw new Error('terminal ownership request unexpectedly succeeded')
+          process.stderr.write('terminal-ownership-rejected\n')
+          ask(12, 'output', { terminalId: normalId })
+        } else if (error) throw new Error('unexpected terminal failure: ' + id)
+        else if (id === 10) {
+          normalId = result.terminalId
+          ask(11, 'output', { sessionId: 'wrong-session', terminalId: normalId })
+        } else if (id === 12) ask(13, 'wait_for_exit', { terminalId: normalId })
+        else if (id === 13) ask(14, 'release', { terminalId: normalId })
+        else if (id === 14) ask(15, 'create', { command: ${command}, args: ['-e', ${longScript}], outputByteLimit: 128 })
+        else if (id === 15) {
+          killedId = result.terminalId
+          ask(16, 'kill', { terminalId: killedId })
+        } else if (id === 16) ask(17, 'wait_for_exit', { terminalId: killedId })
+        else if (id === 17) ask(18, 'output', { terminalId: killedId })
+        else if (id === 18) ask(19, 'release', { terminalId: killedId })
+        else if (id === 19) send({ id: promptId, result: { stopReason: 'end_turn' } })
+      })`
     const terminals = createAcpTerminalHandlers({
       subprocess,
       profileId: 'terminal-profile',
@@ -267,10 +303,10 @@ describe('握手（happy / minimal-caps / no-config-options）', () => {
     })
     const conn = connectInline(script, { terminalHandlers: terminals })
     await conn.initialize()
-    await conn.newSession()
+    const { sessionId } = await conn.newSession()
+    await expect(conn.prompt(sessionId, PROMPT_BLOCKS)).resolves.toMatchObject({ stopReason: 'end_turn' })
     await waitFor(() => conn.stderrLines().some((line) => line.includes('"terminal":true')))
     await waitFor(() => conn.stderrLines().some((line) => line.includes('terminal-ownership-rejected')))
-    await waitFor(() => conn.stderrLines().some((line) => line.includes('terminal-cycle-complete')))
     expect(conn.stderrLines().join('\n')).toContain('"terminal":true')
     await conn.close()
   }, 10_000)
@@ -300,6 +336,155 @@ describe('握手（happy / minimal-caps / no-config-options）', () => {
     await conn.close()
     fs.rmSync(file, { force: true })
   }, 10_000)
+
+  it('admits mutations only in a live turn, including after fork and while cancellation awaits a reply', async () => {
+    const script = String.raw`
+      const send = body => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...body }) + '\n')
+      const reply = (id, result) => send({ id, result })
+      let sessionId, promptId, done, replies
+      function probe(finish) {
+        done = finish
+        replies = []
+        send({ id: 101, method: 'fs/write_text_file', params: { sessionId, path: '/unused', content: 'test' } })
+        send({ id: 102, method: 'terminal/create', params: { sessionId, command: 'unused', args: [] } })
+        send({ id: 103, method: 'session/request_permission', params: {
+          sessionId, toolCall: { toolCallId: 'test' }, options: [{ optionId: 'yes', name: 'Yes', kind: 'allow_once' }]
+        } })
+        send({ id: 104, method: 'elicitation/create', params: {
+          sessionId, mode: 'form', message: 'Name?', requestedSchema: { type: 'object', properties: {} }
+        } })
+        send({ id: 105, method: 'fs/read_text_file', params: { sessionId, path: '/unused' } })
+        send({ id: 106, method: 'elicitation/create', params: {
+          requestId: promptId ?? 0, mode: 'form', message: 'Input?', requestedSchema: { type: 'object', properties: {} }
+        } })
+      }
+      require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+        const { id, method, params, result, error } = JSON.parse(line)
+        if (method === 'initialize') reply(id, {
+          protocolVersion: 1, agentCapabilities: { sessionCapabilities: { list: {}, fork: {}, close: {}, delete: {} } }
+        })
+        if (method === 'session/new' || method === 'session/fork') {
+          sessionId = method === 'session/new' ? 'parent' : 'child'
+          reply(id, { sessionId })
+        }
+        if (method === 'session/list') probe(() => reply(id, { sessions: [] }))
+        if (method === 'session/close' || method === 'session/delete') {
+          sessionId = params.sessionId
+          probe(() => reply(id, {}))
+        }
+        if (method === 'session/prompt') {
+          promptId = id
+          if (params.prompt[0].text === 'hold') process.stderr.write('holding\n')
+          else probe(() => reply(id, { stopReason: 'end_turn' }))
+        }
+        if (method === 'session/cancel') probe(() => reply(promptId, { stopReason: 'cancelled' }))
+        if (!method) {
+          replies.push(id + '=' + (error ? 'error' : result.outcome?.outcome ?? result.action ?? 'ok'))
+          if (replies.length === 6) {
+            process.stderr.write(sessionId + ' ' + replies.sort().join(' ') + '\n')
+            done()
+          }
+        }
+      })`
+    const handled: string[] = []
+    const conn = connectInline(script, {
+      fileSystemHandlers: {
+        readTextFile: () => ({ content: '' }),
+        writeTextFile: () => {
+          handled.push('write')
+          return {}
+        },
+      },
+      terminalHandlers: {
+        createTerminal: async () => {
+          handled.push('create')
+          return { terminalId: 'test' }
+        },
+        terminalOutput: async () => ({ output: '', truncated: false }),
+        waitForExit: async () => ({}),
+        killTerminal: async () => ({}),
+        releaseTerminal: async () => ({}),
+        dispose: async () => undefined,
+      },
+      onPermissionRequest: () => {
+        handled.push('permission')
+        return { outcome: { outcome: 'selected', optionId: 'yes' } }
+      },
+      onElicitationRequest: (params) => {
+        handled.push('sessionId' in params ? 'form' : 'request')
+        return { action: 'accept', content: {} }
+      },
+    })
+    await conn.initialize()
+    const parent = await conn.newSession()
+    await conn.listSessions()
+    const { sessionId } = await conn.forkSession(parent.sessionId)
+    await conn.listSessions()
+    const prompting = conn.prompt(sessionId, [{ type: 'text', text: 'hold' }])
+    await waitFor(() => conn.stderrLines().includes('holding'))
+    await conn.cancel(sessionId)
+    await expect(prompting).resolves.toMatchObject({ stopReason: 'cancelled' })
+    await conn.prompt(sessionId, PROMPT_BLOCKS)
+    await conn.listSessions()
+    await conn.closeSession(parent.sessionId)
+    await conn.deleteSession(sessionId)
+    await waitFor(() => conn.stderrLines().filter((line) => line.includes('101=')).length === 7)
+    const idle = '101=error 102=error 103=cancelled 104=decline'
+    const setup = idle + ' 105=ok 106=decline'
+    const denied = idle + ' 105=error 106=decline'
+    expect(conn.stderrLines().filter((line) => line.includes('101='))).toEqual([
+      'parent ' + setup,
+      'child ' + setup,
+      'child ' + denied,
+      'child 101=ok 102=ok 103=selected 104=accept 105=ok 106=accept',
+      'child ' + denied,
+      'parent ' + denied,
+      'child ' + denied,
+    ])
+    expect(handled.sort()).toEqual(['create', 'form', 'permission', 'request', 'write'])
+  })
+
+  it('discards a pending approval that arrives during a new turn of the same session', async () => {
+    const script = String.raw`
+      const send = body => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...body }) + '\n')
+      let first = true, nextId
+      require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+        const { id, method, result } = JSON.parse(line)
+        if (method === 'initialize') send({ id, result: { protocolVersion: 1 } })
+        if (method === 'session/new') send({ id, result: { sessionId: 'one' } })
+        if (method === 'session/prompt') {
+          if (first) {
+            first = false
+            send({ id: 94, method: 'session/request_permission', params: {
+              sessionId: 'one', toolCall: { toolCallId: 'old' }, options: [{ optionId: 'yes', name: 'Yes', kind: 'allow_once' }]
+            } })
+            send({ id, result: { stopReason: 'end_turn' } })
+          } else {
+            nextId = id
+            process.stderr.write('next\n')
+          }
+        }
+        if (!method && id === 94) {
+          process.stderr.write('previous=' + result.outcome.outcome + '\n')
+          send({ id: nextId, result: { stopReason: 'end_turn' } })
+        }
+      })`
+    const approval = Promise.withResolvers<acp.RequestPermissionResponse>()
+    const handler = vi.fn(() => approval.promise)
+    const conn = connectInline(script, { onPermissionRequest: handler })
+    await conn.initialize()
+    const { sessionId } = await conn.newSession()
+    await conn.prompt(sessionId, PROMPT_BLOCKS)
+    expect(handler).toHaveBeenCalledOnce()
+    const next = conn.prompt(sessionId, PROMPT_BLOCKS)
+    await waitFor(() => conn.stderrLines().includes('next'))
+    const stage = conn.diagnosticWaitStage(sessionId)
+    approval.resolve({ outcome: { outcome: 'selected', optionId: 'yes' } })
+    await next
+    await waitFor(() => conn.stderrLines().some((line) => line.startsWith('previous=')))
+    expect(conn.stderrLines()).toContain('previous=cancelled')
+    expect(stage).toBe('agent')
+  })
 
   it('closes Host-operation admission at terminal response, allows restore reads, and keeps existing terminal cleanup usable', async () => {
     const file = path.join(logDir, 'cancel-generation.txt')
@@ -376,6 +561,44 @@ describe('握手（happy / minimal-caps / no-config-options）', () => {
     fs.rmSync(file, { force: true })
   }, 10_000)
 
+  it('retires a closing connection immediately and still reaps the child if capability cleanup fails', async () => {
+    const warn = vi.fn()
+    const dispose = vi.fn().mockImplementationOnce(() => {
+      throw new Error('sensitive file name')
+    })
+    const terminalCleanup = Promise.withResolvers<void>()
+    const { conn } = connectMock('happy', {
+      conn: {
+        onProcessWarn: warn,
+        fileSystemHandlers: { readTextFile: () => ({ content: '' }), writeTextFile: () => ({}), dispose },
+        terminalHandlers: {
+          createTerminal: async () => ({ terminalId: 'test' }),
+          terminalOutput: async () => ({ output: '', truncated: false }),
+          waitForExit: async () => ({}),
+          killTerminal: async () => ({}),
+          releaseTerminal: async () => ({}),
+          dispose: () => terminalCleanup.promise,
+        },
+      },
+    })
+    await conn.initialize()
+    try {
+      const closing = conn.close()
+      expect(conn.close()).toBe(closing)
+      expect(conn.isClosed).toBe(true)
+      expect(conn.isTransportAvailable).toBe(false)
+      await expect(conn.newSession()).rejects.toThrow('connection is closed')
+      terminalCleanup.reject(new Error('sensitive terminal output'))
+      await closing
+      await expectStopped(conn)
+      expect(dispose).toHaveBeenCalledOnce()
+      expect(warn).toHaveBeenCalledTimes(2)
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('sensitive')
+    } finally {
+      terminalCleanup.resolve()
+    }
+  })
+
   it('reconnect creates a fresh FS lifecycle lease after the previous connection closes', async () => {
     const file = path.join(logDir, 'fs-reconnect.txt')
     fs.writeFileSync(file, 'reconnected')
@@ -438,6 +661,27 @@ describe('握手（happy / minimal-caps / no-config-options）', () => {
     expect(session.sessionId).toBe('mock-session-1')
     expect(session.modes?.availableModes.map((m) => m.id)).toEqual(['accept-edits', 'smart', 'ask', 'plan', 'bypass'])
     expect(session.configOptions?.map((o) => o.id)).toEqual(['mode', 'model'])
+  })
+
+  it('rejects missing, malformed or reused session identities before granting setup reads', async () => {
+    const script = String.raw`
+      const ids = [undefined, 7, ' ', 'valid', 'valid']
+      require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+        const { id, method, params } = JSON.parse(line)
+        const result = method === 'initialize'
+          ? { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { fork: {} } } }
+          : method === 'session/new' ? { sessionId: ids.shift() }
+          : method === 'session/fork' ? { sessionId: params.sessionId }
+          : { stopReason: 'end_turn' }
+        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\n')
+      })`
+    const conn = connectInline(script)
+    await conn.initialize()
+    for (let i = 0; i < 3; i++) await expect(conn.newSession()).rejects.toMatchObject({ kind: 'protocol-error' })
+    const { sessionId } = await conn.newSession()
+    await expect(conn.newSession()).rejects.toMatchObject({ kind: 'protocol-error' })
+    await expect(conn.forkSession('historical')).rejects.toMatchObject({ kind: 'protocol-error' })
+    await expect(conn.prompt(sessionId, PROMPT_BLOCKS)).resolves.toMatchObject({ stopReason: 'end_turn' })
   })
 
   it('forwards caller-supplied MCP definitions to session setup without invoking authenticate', async () => {
@@ -508,6 +752,31 @@ describe('握手（happy / minimal-caps / no-config-options）', () => {
     expect(log).toContain('initialize identifiedPlans=' + String(enabled))
     expect(log).toContain('initialize nativeSubagentSessions=false')
   })
+
+  it('omits the Claude subagent capability when only the public SDK router is available', async () => {
+    const app = acp.client()
+    const publicOnly = new Proxy(app, {
+      get(target, key) {
+        if (key === 'builder') return undefined
+        const value = Reflect.get(target, key)
+        return typeof value === 'function' ? value.bind(target) : value
+      },
+    })
+    const client = vi.spyOn(acp, 'client').mockReturnValueOnce(publicOnly)
+    const degraded = vi.fn()
+    try {
+      const { conn, logPath } = connectMock('happy', {
+        conn: { enableClaudeDraftSubagents: true, onCapabilityDegraded: degraded },
+      })
+      await conn.initialize()
+      const { sessionId } = await conn.newSession()
+      await expect(conn.prompt(sessionId, PROMPT_BLOCKS)).resolves.toMatchObject({ stopReason: 'end_turn' })
+      expect(degraded).toHaveBeenCalledOnce()
+      expect(fs.readFileSync(logPath, 'utf8')).toContain('initialize nativeSubagentSessions=false')
+    } finally {
+      client.mockRestore()
+    }
+  })
 })
 
 describe('prompt 流与 typed 方法', () => {
@@ -530,6 +799,19 @@ describe('prompt 流与 typed 方法', () => {
     actual = 'a'
     await conn.prompt(sessionId, PROMPT_BLOCKS, undefined, { beforeDispatch: check })
     expect(fs.readFileSync(logPath, 'utf8').match(/--> session\/prompt /g)).toHaveLength(1)
+  })
+
+  it('rejects a malformed stop reason on the wire', async () => {
+    const conn = connectInline(String.raw`
+      require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+        const { id, method } = JSON.parse(line)
+        const result = method === 'initialize' ? { protocolVersion: 1 }
+          : method === 'session/new' ? { sessionId: 's' } : { stopReason: { invalid: true } }
+        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\n')
+      })`)
+    await conn.initialize()
+    const { sessionId } = await conn.newSession()
+    await expect(conn.prompt(sessionId, PROMPT_BLOCKS)).rejects.toMatchObject({ kind: 'protocol-error' })
   })
 
   it('happy：prompt 经 onUpdate 回调流出完整 turn 序列，stopReason=end_turn', async () => {
