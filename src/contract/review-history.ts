@@ -26,7 +26,7 @@ type SelectedReviewReply = 'allow_once' | 'allow_always' | 'reject_once' | 'reje
 export interface AcpReviewHistoryEntry {
   readonly seq: number
   readonly time: number
-  readonly reviewer?: 'devin' | 'opencode'
+  readonly reviewer?: import('./review-source.ts').ReviewSource
   readonly model?: string
   readonly operation?: (typeof reviewOperations)[number]
   /** First independent review in the request. Stable across a later decision or withdrawal. */

@@ -1,16 +1,23 @@
 import { matchesAgentPeer } from '../../contract/agent-peer.ts'
 import type * as acp from '@agentclientprotocol/sdk'
+import { withReviewSignal } from './deadline.ts'
 import { APPROVAL_REVIEW_POLICY_VERSION } from './decision.ts'
 import { DevinReviewer } from './devin/reviewer.ts'
+import { ClaudeReviewer } from './claude/index.ts'
+import { CodeBuddyReviewer } from './codebuddy/index.ts'
+import { CodexReviewer } from './codex/index.ts'
+import { cliReviewer, reviewModelValidators, type CliReviewer } from '../../contract/review-cli.ts'
+import type { ReviewSource } from '../../contract/review-source.ts'
+import type { NativeReviewBinding } from './native.ts'
 import { OpenCodeReviewer } from './opencode/reviewer.ts'
 import { verifyOpenCodeActorOrigin } from './opencode/review-config.ts'
-import type { ApprovalReviewBackend, ReviewInferenceObserver } from './backend.ts'
-import { isOpenCodeReviewModel, isOpenCodeReviewTool } from '../../contract/opencode-review.ts'
+import type { ApprovalReviewBackend, ReviewInferenceObserver, ReviewInput } from './backend.ts'
+import { isOpenCodeReviewTool } from '../../contract/opencode-review.ts'
 import { acpDeclaredModelRoute } from '../../contract/model-selection.ts'
 import type { AcpAgentConfig } from '../../contract/agent-config.ts'
 import {
   ApprovalReviewError,
-  approvalReviewAgent,
+  approvalActor,
   supportsLocalApprovalReview,
   type ReviewAgent,
   type ReviewHighRiskAction,
@@ -20,6 +27,7 @@ import {
   validatePermissionResponse,
   type AcpNativePermissionBridgeDeps,
 } from '../../domain/policy/permissions.ts'
+import { reviewIdentity } from '../../domain/session/review-identity.ts'
 import { profileLaunchIdentityHash } from '../../domain/session/launch-fingerprint.ts'
 import type { SubprocessSeam } from '../../runtime/process/subprocess.ts'
 import type { AcpPermissionReviewContext } from '../../runtime/session/session-runtime.ts'
@@ -29,9 +37,11 @@ type Handler = (settings: ReviewSettings, signal: AbortSignal) => Promise<acp.Re
 
 /** The registry resolves the user's choice against the currently registered launch identity. */
 export interface ReviewDestination {
+  readonly includeClaude?: boolean
   readonly profileId: string
   readonly model: string
   readonly identity: string
+  readonly native?: NativeReviewBinding | undefined
   readonly profile: AcpAgentConfig | undefined
   readonly checkedModels: () => readonly { readonly id: string }[] | undefined
 }
@@ -39,7 +49,7 @@ export interface ReviewDestination {
 export type TrackPermissionReview = (
   signal: AbortSignal,
   requestId: string | undefined,
-  reviewer: ReviewAgent,
+  reviewer: ReviewSource,
 ) => {
   readonly inference?: ReviewInferenceObserver
   finish(failure?: 'model-unavailable' | 'unverified-reviewer' | 'review-unavailable'): void
@@ -49,9 +59,10 @@ interface ReviewRoute {
   readonly highRiskAction: ReviewHighRiskAction
   readonly actor: ReviewAgent
   readonly actorIdentity: string
-  readonly reviewer: ReviewAgent | undefined
+  readonly reviewer: ReviewSource | undefined
   readonly reviewerId: string
   readonly reviewerIdentity: string
+  readonly native?: NativeReviewBinding | undefined
   readonly profile: AcpAgentConfig | undefined
   readonly model: string
   readonly checkedModels: ReviewDestination['checkedModels'] | undefined
@@ -66,7 +77,7 @@ export class ApprovalReviewScope {
 
   constructor(
     private readonly id: string,
-    private readonly spawnReviewer: (agent: ReviewAgent) => ApprovalReviewBackend,
+    private readonly spawnReviewer: (agent: CliReviewer) => ApprovalReviewBackend,
     private readonly warn: (message: string) => void,
     private readonly localExecution = true,
     private readonly verifyActorOrigin = verifyOpenCodeActorOrigin,
@@ -75,7 +86,20 @@ export class ApprovalReviewScope {
   static forProfile(id: string, seam: SubprocessSeam, warn: (message: string) => void): ApprovalReviewScope {
     return new ApprovalReviewScope(
       id,
-      (agent) => (agent === 'devin' ? new DevinReviewer(seam, warn) : new OpenCodeReviewer(seam, warn)),
+      (agent) => {
+        switch (agent) {
+          case 'devin':
+            return new DevinReviewer(seam, warn)
+          case 'opencode':
+            return new OpenCodeReviewer(seam, warn)
+          case 'claude':
+            return new ClaudeReviewer(seam, warn)
+          case 'codex':
+            return new CodexReviewer(seam, warn)
+          case 'codebuddy':
+            return new CodeBuddyReviewer(seam, warn)
+        }
+      },
       warn,
       seam.localExecution === true,
     )
@@ -83,6 +107,10 @@ export class ApprovalReviewScope {
 
   get enabled(): boolean {
     return this.active !== undefined
+  }
+
+  get actor() {
+    return this.active?.actor
   }
 
   get reviewModel(): string | undefined {
@@ -94,6 +122,8 @@ export class ApprovalReviewScope {
   }
 
   private modelMissing(route: ReviewRoute, legacyModels?: readonly { readonly id: string }[]) {
+    if (route.native) return !route.native.current()
+    if (route.profile && reviewIdentity(route.reviewerId, route.profile) !== route.reviewerIdentity) return true
     const models = route.checkedModels ? route.checkedModels() : legacyModels
     return !!route.model && models !== undefined && !models.some((m) => m.id === acpDeclaredModelRoute(route.model))
   }
@@ -104,15 +134,17 @@ export class ApprovalReviewScope {
     destination?: ReviewDestination,
     highRiskAction: ReviewHighRiskAction = 'ask',
   ): boolean {
-    const actor = profile && approvalReviewAgent(this.id, profile)
+    const candidate = profile && approvalActor(this.id, profile)
+    const actor = candidate === 'claude' && destination?.includeClaude !== true ? undefined : candidate
     const actorIdentity =
       profile && actor && model !== undefined ? profileLaunchIdentityHash(this.id, profile) : undefined
     const reviewerId = destination?.profileId ?? this.id
     const reviewerProfile = destination === undefined ? profile : destination.profile
     const reviewerIdentity = destination?.identity ?? actorIdentity
-    const reviewer =
-      reviewerProfile && reviewerIdentity === profileLaunchIdentityHash(reviewerId, reviewerProfile)
-        ? approvalReviewAgent(reviewerId, reviewerProfile)
+    const reviewer = destination?.native
+      ? 'dsh'
+      : reviewerProfile && reviewerIdentity === reviewIdentity(reviewerId, reviewerProfile)
+        ? cliReviewer(reviewerId, reviewerProfile)
         : undefined
     const previous = this.active
     if (
@@ -136,6 +168,7 @@ export class ApprovalReviewScope {
             reviewerId,
             reviewerIdentity,
             profile: reviewerProfile,
+            native: destination?.native,
             model,
             checkedModels: destination?.checkedModels,
             lifetime: new AbortController(),
@@ -169,7 +202,8 @@ export class ApprovalReviewScope {
       )
     const task = context.task()
     const model = active.model || context.sessionModel
-    if (context.humanOnly || (active.actor === 'opencode' && !isOpenCodeReviewTool(context.toolCall.name)))
+    const operation = active.actor === 'claude' ? context.claudeOperation : context.toolCall
+    if (!operation || context.humanOnly || (active.actor === 'opencode' && !isOpenCodeReviewTool(operation.name)))
       return respond({ humanReviewOnly: true })
     if (
       !task ||
@@ -185,8 +219,7 @@ export class ApprovalReviewScope {
     const reviewerProfile = active.profile
     if (
       !reviewer ||
-      !reviewerProfile ||
-      (reviewer === 'opencode' && !isOpenCodeReviewModel(model)) ||
+      (reviewer === 'dsh' ? !active.native : !reviewerProfile || !reviewModelValidators[reviewer](model)) ||
       this.modelMissing(active, checkedDevinModels)
     )
       return respond({ humanReviewOnly: 'review-model-unavailable' })
@@ -201,7 +234,7 @@ export class ApprovalReviewScope {
       reviewIdentity: active.reviewerIdentity,
       model,
       policyVersion: APPROVAL_REVIEW_POLICY_VERSION,
-      toolCall: context.toolCall,
+      toolCall: operation,
       ...(context.intentCurrent && { intentCurrent: context.intentCurrent }),
       modelAvailable: () => !this.modelMissing(active, checkedDevinModels),
       review: async (toolCall, _signal, requestId) => {
@@ -226,12 +259,10 @@ export class ApprovalReviewScope {
           }
           assertCurrent()
         }
-        const worker = (active.worker ??= this.spawnReviewer(reviewer))
         const activity = trackReview?.(signal, requestId, reviewer)
         let failure: Parameters<ReturnType<TrackPermissionReview>['finish']>[0]
         try {
-          const result = await worker.review({
-            profile: reviewerProfile,
+          const input: ReviewInput = {
             task,
             model,
             toolCall,
@@ -239,8 +270,13 @@ export class ApprovalReviewScope {
             signal,
             beforeInference: verifyActor,
             ...(activity?.inference && { inference: activity.inference }),
-          })
-          await verifyActor()
+          }
+          const result =
+            reviewer === 'dsh'
+              ? await active.native!.review(input)
+              : await (active.worker ??= this.spawnReviewer(reviewer)).review({ ...input, profile: reviewerProfile! })
+          if (actorCwd) await withReviewSignal(AbortSignal.any([signal, AbortSignal.timeout(20_000)]), verifyActor)
+          else assertCurrent()
           return result
         } catch (error) {
           if (

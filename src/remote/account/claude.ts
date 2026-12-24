@@ -101,7 +101,13 @@ export async function readClaudeAccount(
   signal.throwIfAborted()
   if (!seam.localExecution || usage('claude', profile, platform, process.env) !== 'claude') return noQuota()
   const pin = platform === 'win32' || !!customAccountProtocol('claude', profile, platform)
-  const prefix = await windowsAgentCommand({ ...profile, runtime: 'claude' }, profile.env, seam, signal, platform, pin)
+  const prefix = await windowsAgentCommand(
+    { command: profile.command, pin, provider: 'claude' },
+    profile.env,
+    seam,
+    signal,
+    platform,
+  )
   if (/\.cmd$/i.test(prefix[0])) return noQuota()
   signal.throwIfAborted()
   const handle = seam.spawn({

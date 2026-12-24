@@ -31,6 +31,18 @@ Choose Devin, Codex, Claude Agent, OpenCode, Antigravity or CodeBuddy in the **D
 
 > You can expand the list to check for RCs even if DSH shows no recommended update. Omitting the version installs npm’s `latest`, which may be incompatible with your host. [Other versions](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) · [Migrate older profiles](docs/agent-compatibility.en.md#legacy-profiles-and-migration)
 
+<details>
+<summary>Try the local candidate 0.3.0-rc.5.2</summary>
+
+`@zaimokuza/dsh-acp-adapter@0.3.0-rc.5.2` requires DSH `0.3.0-rc.5`. Replace the example path with the absolute path to the local candidate tarball and run the command for your profile.
+
+```sh
+dsh plugin --profile desktop add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-rc.5.2.tgz" --save-exact
+npx @deepseek-ai/dsh@0.3.0-rc.5 plugin --profile web add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-rc.5.2.tgz" --save-exact
+```
+
+</details>
+
 ## Connect an Agent
 
 1. [Install the Agent CLI and sign in](docs/agent-compatibility.en.md#launch-and-sign-in) on the computer running DSH.
@@ -43,7 +55,7 @@ Choose Devin, Codex, Claude Agent, OpenCode, Antigravity or CodeBuddy in the **D
 
 - **Adjust the mode** from the bottom left. The menu shows settings confirmed by the Agent. You can also check Agent commands and [account usage](docs/native-reuse.en.md#account-and-usage).
 - **Choose a reasoning effort** for supported models. After a connection check, open **Manage → Edit → Default reasoning effort** to set a default or [customize individual models](docs/native-reuse.en.md#sessions-and-input).
-- **Review actions** before approving them. The Agent controls its own tools. DSH separately checks permissions and arguments for host tools. [Permission settings](docs/permission-policy.en.md)
+- **Review actions** before approving them. The Agent controls its own tools. DSH separately checks permissions and arguments for host tools. You can enable [AI approval](docs/permission-policy.en.md#ai-approval) with an independent reviewer. It is off by default.
 - **Inspect results** by expanding an edit or opening a file delivered through DSH. Supported formats open in the sidebar. [Tools and results](docs/native-reuse.en.md#tools-and-results)
 - **Hand off work** when switching Agents, or start a blank conversation. Review the workspace, summary and attachments before sending. The Agent and its model provider may receive the selected content. [Sessions and handoffs](docs/native-reuse.en.md#sessions-and-input)
 

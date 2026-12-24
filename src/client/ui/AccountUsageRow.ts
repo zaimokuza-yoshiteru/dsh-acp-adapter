@@ -151,11 +151,9 @@ export function accountIndicator(
 }
 
 /** Both entry points label what can be checked before any local process runs. */
-export function accountLabels(provider: AcpAccountProvider | null | undefined, t: AcpTranslate, manual = false) {
+export function accountLabels(provider: AcpAccountProvider | null | undefined, t: AcpTranslate) {
   if (provider === undefined)
     return { title: t('accountGuideTitle'), check: t('accountGuideCheck'), close: t('accountGuideClose') }
-  if (manual && provider === 'devin')
-    return { title: t('accountBasicTitle'), check: t('accountDevinPlanCheck'), close: t('accountClose') }
   if (provider === 'devin') return { title: t('accountTitle'), check: t('accountDevinCheck'), close: t('accountClose') }
   if (provider === 'opencode')
     return { title: t('accountGoTitle'), check: t('accountGoCheck'), close: t('accountClose') }
@@ -367,7 +365,7 @@ export function AccountUsageRow(props: AccountUsageProps) {
   const [open, setOpen] = useState(false)
   const query = useAccountQuery(id, launcher, provider, read, open)
   const detailsId = useId()
-  const labels = accountLabels(provider, t, launcher.manual)
+  const labels = accountLabels(provider, t)
   const chevron = open ? IconChevronUpOutlineMedium : IconChevronDownOutlineMedium
   return h(
     'div',
@@ -400,7 +398,7 @@ export function AccountUsageContent(props: AccountUsageProps & { query: AccountQ
       ref: details,
       role: 'group',
       tabIndex: -1,
-      'aria-label': accountLabels(provider, t, launcher.manual).title,
+      'aria-label': accountLabels(provider, t).title,
       className: css.accountRow,
       'data-dsh-acp-account-details': launcher.id,
     },

@@ -132,6 +132,7 @@ const summaryKeys: Record<AcpAuditSummaryCode, AcpLocaleKey> = {
   'permission.decided': 'auditSummaryPermissionDecided',
   'permission.decision-withdrawn': 'auditSummaryWithdrawn',
   'permission.opencode-ai-decided': 'auditSummaryOpenCodeAiDecision',
+  'permission.review-decided': 'auditSummaryReviewDecision',
   'permission.ai-decided': 'auditSummaryAiDecision',
   'permission.card-decided': 'auditSummaryCardDecision',
   'reconciliation.required': 'auditSummaryReconciliation',

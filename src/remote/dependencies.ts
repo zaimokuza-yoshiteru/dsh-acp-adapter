@@ -34,6 +34,7 @@ export interface AcpProbeCacheLike {
 }
 
 export interface AcpHealthRegistryLike {
+  readonly nativeReviewCatalogs?: () => Promise<readonly import('../contract/review-source.ts').NativeReviewCatalog[]>
   agents(registered?: boolean): ReadonlyMap<string, AcpAgentConfig>
   readonly registeredProviders?: () => readonly string[]
   readonly switchableProviders?: () => readonly string[]

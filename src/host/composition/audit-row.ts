@@ -1,4 +1,5 @@
 /** Convert bounded sidecar facts into the client-facing ACP audit row. */
+import { reviewSourceVia } from '../../contract/review-source.ts'
 import { redactSecretText } from '../../domain/policy/events.ts'
 import type { AcpSidecarEntry } from '../../persistence/sidecar.ts'
 import type { AcpAuditSummaryCode, AcpAuditTimelineEntry } from '../../contract/remote.ts'
@@ -100,7 +101,8 @@ export function auditTimelineRowOf(entry: AcpSidecarEntry): AcpAuditTimelineEntr
       status = boundedAuditSubject(data['phase'] === 'decided' ? data['outcome'] : undefined)
       if (status === 'selected') {
         if (data['decisionVia'] === 'devin-ai') summaryCode = 'permission.ai-decided'
-        if (data['decisionVia'] === 'opencode-ai') summaryCode = 'permission.opencode-ai-decided'
+        else if (data['decisionVia'] === 'opencode-ai') summaryCode = 'permission.opencode-ai-decided'
+        else if (reviewSourceVia(data['decisionVia'])) summaryCode = 'permission.review-decided'
         if (data['decisionVia'] === 'native-question') summaryCode = 'permission.card-decided'
         const option = data['selectedOptionKind']
         if (

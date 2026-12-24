@@ -85,11 +85,9 @@ export async function acpLaunchEnvironment(input: AcpLaunchEnvironmentInput): Pr
 }
 
 export function profileLauncher(id: string, config: AcpStubAgentConfig) {
-  const provider = process.platform === 'win32' && accountUsageProvider(id, config, 'win32', process.env, 'launch')
-  const pin = !!provider && provider !== 'opencode'
-  // A legacy ID must not reinterpret an unrelated installed npm bin.
-  const runtime = pin && effectiveRuntimeOf(id, config)
-  return { ...config, ...(runtime && { runtime }), pin }
+  const provider =
+    process.platform === 'win32' ? accountUsageProvider(id, config, 'win32', process.env, 'launch') : undefined
+  return { command: config.command, pin: !!provider && provider !== 'opencode', provider }
 }
 
 // Persisted identity format: preserve the retired slot and original ordering so

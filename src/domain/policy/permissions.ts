@@ -697,9 +697,9 @@ export function createAcpNativePermissionHandler(
       deps.nativeQuestionProfile === 'antigravity' && isAntigravityInteractionCall(params.toolCall)
     let evaluate: AcpNativeApprovalService['evaluateExternal']
     const realDevin = deps.permissionProfile === 'devin' && !deps.syntheticApproval
-    const reviewable = realDevin || (!deps.syntheticApproval && deps.permissionProfile === undefined)
+    const actor = deps.permissionProfile ?? 'opencode'
     const reviewer =
-      reviewable && !deps.humanReviewOnly && deps.riskReviewer?.actor === (realDevin ? 'devin' : 'opencode')
+      !deps.syntheticApproval && !deps.humanReviewOnly && deps.riskReviewer?.actor === actor
         ? deps.riskReviewer
         : undefined
     let humanCard = reviewer !== undefined || deps.humanReviewOnly !== undefined
@@ -893,7 +893,7 @@ export function createAcpNativePermissionHandler(
     }
 
     if (reviewer !== undefined && !policyDeferredToHuman && humanPolicyReason === undefined) {
-      const via = reviewer.agent === 'devin' ? 'devin-ai' : 'opencode-ai'
+      const via = `${reviewer.agent}-ai` as const
       const outcome = await reviewPermissionRisk(
         reviewer,
         params,

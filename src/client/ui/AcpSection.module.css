@@ -207,9 +207,6 @@
   opacity: 0.5;
   cursor: default;
 }
-.reviewModelMenu[data-match-anchor-width] {
-  max-width: min(anchor-size(width), calc(100vw - 24px));
-}
 .chevron {
   display: inline-flex;
   transition: transform var(--ds-transition-duration-fast) var(--ds-ease-in-out);

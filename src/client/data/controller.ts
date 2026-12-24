@@ -161,6 +161,7 @@ export class AcpPanelController {
         checkingAgentIds: [],
         agentErrors: following?.agentErrors ?? {},
         ...(hostVersion === undefined ? {} : { hostVersion }),
+        ...(result.value?.nativeReviewCatalogs && { nativeReviewCatalogs: result.value.nativeReviewCatalogs }),
         ...(result.value?.localReviewUnavailable === true ? { localReviewUnavailable: true } : {}),
       }
       this.sink?.healthReady(this.health)
@@ -332,10 +333,16 @@ export class AcpPanelController {
 
   async selectReviewModel(selection: ApprovalReviewSelection, enable: boolean): Promise<string | undefined> {
     const row = this.health.rows.find((item) => item.id === selection.profileId)
+    const native = this.health.nativeReviewCatalogs?.find((item) => item.profileId === selection.profileId)
+    const models =
+      native?.models ??
+      (row && Object.hasOwn(this.scopeSnapshot.value?.agents ?? {}, selection.profileId)
+        ? (row.reviewModels ?? row.devinReviewModels ?? row.openCodeReviewModels)
+        : undefined)
     if (
-      !Object.hasOwn(this.scopeSnapshot.value?.agents ?? {}, selection.profileId) ||
-      row?.reviewIdentity !== selection.identity ||
-      !(row.devinReviewModels ?? row.openCodeReviewModels)?.some((entry) => entry.id === selection.model)
+      this.health.localReviewUnavailable ||
+      (native?.identity ?? row?.reviewIdentity) !== selection.identity ||
+      !models?.some((entry) => entry.id === selection.model)
     )
       return this.refusedMessage()
     const operations: AcpSettingsOp[] = [{ op: 'set', path: ['reviewSelection'], value: { ...selection } }]

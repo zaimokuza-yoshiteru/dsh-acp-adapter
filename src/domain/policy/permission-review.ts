@@ -3,6 +3,7 @@ import { reviewOperation } from '../../contract/review-history.ts'
 import { randomUUID } from 'node:crypto'
 import { devinChangesPermissionMode } from '../../contract/devin-review.ts'
 import type { RequestPermissionRequest, ToolCallUpdate } from '@agentclientprotocol/sdk'
+import type { ReviewSource } from '../../contract/review-source.ts'
 import { ApprovalReviewError, type ApprovalReviewDecision, type ReviewAgent } from '../../contract/approval-review.ts'
 import { redactSecretText, permissionOperationHash, type AcpAiReviewAuditData, type AiReviewOutcome } from './events.ts'
 import type { PermissionCopy } from './permission-copy.ts'
@@ -11,7 +12,7 @@ export interface PermissionRiskReviewer {
   readonly actor: ReviewAgent
   readonly actorProfileId: string
   readonly actorIdentity?: string
-  readonly agent: ReviewAgent
+  readonly agent: ReviewSource
   readonly reviewProfileId: string
   readonly reviewIdentity?: string
   readonly model: string

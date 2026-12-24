@@ -1,4 +1,5 @@
 import type * as acp from '@agentclientprotocol/sdk'
+import { claudeReviewToolCall, supportsClaudeApproval } from '../../agents/review-claude.ts'
 import { isOpenCodeChildPermission, isOpenCodePeer } from '../../agents/opencode.ts'
 import { devinPermissionIdentity, isDevinMcpRequest } from '../../agents/devin.ts'
 import {
@@ -109,6 +110,13 @@ async function decidePermission(
   const hasDirectInput = params.toolCall.rawInput !== undefined
   const request = { ...params, toolCall }
   const input = review?.reviewInput?.()
+  // Capture before the first await. A later snapshot cannot supply missing consent or arguments.
+  // A subagent can ask before its child session is attached. These callbacks
+  // look like root calls. Keep that prompt manual after any delegation.
+  const claudeOperation =
+    input && supportsClaudeApproval(scope.agent(), snapshots?.values())
+      ? claudeReviewToolCall(params, snapshots?.get(params.toolCall.toolCallId))
+      : undefined
   const receipt = review?.onReviewReply && input ? observeReviewReply(review.onReviewReply) : undefined
   const lease = scope.lease()
   const currentPeerIdentity = () => {
@@ -213,6 +221,7 @@ async function decidePermission(
       ...(intent && { intentCurrent: intent.current }),
       sessionModel,
       verifiedActorCwd: scope.verifiedCwd(),
+      ...(claudeOperation && { claudeOperation }),
       agent: scope.agent(),
       toolCall: request.toolCall,
       current: () => {

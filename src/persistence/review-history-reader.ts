@@ -1,3 +1,4 @@
+import { reviewDecisionVias } from '../domain/policy/events.ts'
 import type { DatabaseSync } from 'node:sqlite'
 import {
   readReviewOperationDetail,
@@ -22,7 +23,7 @@ const phases = "('asked', 'ai-review-started', 'ai-review-result', 'decided', 'd
 const usable = `kind = 'permission' AND CASE WHEN json_valid(payload)
   AND seq BETWEEN 1 AND 9007199254740991 AND time BETWEEN -8640000000000000 AND 8640000000000000
   THEN json_type(payload, '$.requestId') = 'text' AND ${requestId} != '' AND ${phase} IN ${phases} ELSE 0 END`
-const evidence = `${usable} AND (${phase} IN ${review} OR (${phase} = 'decided' AND ${via} IN ('devin-ai', 'opencode-ai')))`
+const evidence = `${usable} AND (${phase} IN ${review} OR (${phase} = 'decided' AND ${via} IN (${reviewDecisionVias.map((value) => `'${value}'`).join(', ')})))`
 const malformed = `kind = 'permission' AND (seq < 1 OR record_id = '' OR
   CASE WHEN json_valid(payload) THEN json_type(payload) != 'object' ELSE 1 END)`
 
@@ -30,8 +31,10 @@ const malformed = `kind = 'permission' AND (seq < 1 OR record_id = '' OR
 // corrupt sessions without scanning every valid payload at read time.
 export const reviewHistoryIndexes = `
 CREATE INDEX IF NOT EXISTS audit_review_request ON audit(dsh_session_id, ${requestId}, ${phase}, seq) WHERE ${usable};
-CREATE INDEX IF NOT EXISTS audit_review_evidence ON audit(dsh_session_id, ${requestId}, seq) WHERE ${evidence};
-CREATE INDEX IF NOT EXISTS audit_review_page ON audit(dsh_session_id, seq DESC) WHERE ${evidence};
+DROP INDEX IF EXISTS audit_review_evidence;
+DROP INDEX IF EXISTS audit_review_page;
+CREATE INDEX IF NOT EXISTS audit_review_sources_evidence ON audit(dsh_session_id, ${requestId}, seq) WHERE ${evidence};
+CREATE INDEX IF NOT EXISTS audit_review_sources_page ON audit(dsh_session_id, seq DESC) WHERE ${evidence};
 CREATE INDEX IF NOT EXISTS audit_review_unreadable ON audit(dsh_session_id) WHERE ${malformed};`
 
 // Return oversized or NUL-containing values as unknown. Substring clipping could turn an invalid

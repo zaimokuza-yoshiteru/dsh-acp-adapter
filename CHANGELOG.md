@@ -4,6 +4,20 @@
 
 This log also covers release candidates. Check [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) for published installation commands, dates and package checksums.
 
+## 0.3.0-rc.5.2
+
+### 中文
+
+- 继续适配 DSH `0.3.0-rc.5`。可为 AI 审批选择 DSH 文本模型，或使用本机 Devin、OpenCode、Claude Agent、Codex 和 CodeBuddy 中符合隔离条件的模型。同一 Agent 也可在独立会话中审查。
+- Claude Agent 的部分文件读取和前台 Bash 命令可单独启用 AI 审批。旧配置保持关闭。明确要求人工确认的请求交给用户，AI 只能选择单次操作。
+- 账户查询使用配置的启动器，区分不同登录和启动配置。自定义启动器默认手动查询。符合条件的 Devin、Codex 可单独允许自动刷新。感谢 PR #179 的贡献。
+
+### English
+
+- Targets DSH `0.3.0-rc.5`. Choose a DSH text model or an eligible local Devin, OpenCode, Claude Agent, Codex or CodeBuddy model for AI approval. The working Agent can also review through a separate session.
+- Opt in to AI review for eligible Claude Agent file reads and foreground Bash commands. Existing settings keep this off. Explicit confirmation stays manual and automated answers apply only once.
+- Account queries follow configured launchers and keep logins and launch settings separate. Custom launchers default to manual queries. Eligible Devin and Codex profiles can opt into automatic refresh. Thanks to the contributor of PR #179.
+
 ## 0.3.0-rc.5.1
 
 ### 中文

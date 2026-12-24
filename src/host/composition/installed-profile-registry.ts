@@ -33,6 +33,7 @@ import { sameReasoningDefaults } from './profile-models.ts'
 import { installWorkingDirectoryGuard } from './working-directory-guard.ts'
 import { installAcpForkTools } from './fork-tools.ts'
 import { historyRepairError, repairHiddenAcpSessions } from './repair-hidden-sessions.ts'
+import { reviewIdentity } from '../../domain/session/review-identity.ts'
 import { ACP_PROFILE_INSTANCE, profileLaunchIdentityHash } from '../../domain/session/launch-fingerprint.ts'
 import type { SubprocessSeamResolution } from '../../runtime/process/subprocess.ts'
 import { installAcpSidecar } from '../../persistence/sidecar.ts'
@@ -128,7 +129,8 @@ export { acpSettingsSchema } from './config.ts'
 export type { AcpSettings, AcpSettingsSchema } from './config.ts'
 import type { Config } from './config.ts'
 import { checkedReviewModels } from './llm-stub.ts'
-import { approvalReviewAgent } from '../../contract/approval-review.ts'
+import { cliReviewer } from '../../contract/review-cli.ts'
+import { bindNativeReview, nativeReviewCatalogs } from './native-review.ts'
 import type { ReviewDestination } from '../approval-review/scope.ts'
 
 async function flushClosedParent(
@@ -658,6 +660,7 @@ export async function installInstalledProfileRegistry(
       nativeFork: (sessionId, sourceSessionId, atSeq) =>
         registrar.register({ dshSessionId: sessionId, sourceSessionId, atSeq }),
       registry: {
+        nativeReviewCatalogs: () => nativeReviewCatalogs(ctx),
         // Remote health addresses a configured profile by its stable settings
         // id (`codex`), while the LLM registry addresses the execution route
         // as `acp-codex`. Keep those two namespaces separate; otherwise the
@@ -1124,12 +1127,14 @@ export async function installInstalledProfileRegistry(
       const profile =
         config &&
         agents[profileId] &&
-        profileLaunchIdentityHash(profileId, config) === identity &&
-        profileLaunchIdentityHash(profileId, agents[profileId]) === identity
+        reviewIdentity(profileId, config) === identity &&
+        reviewIdentity(profileId, agents[profileId]) === identity
           ? config
           : undefined
-      const reviewer = profile && approvalReviewAgent(profileId, profile)
+      const reviewer = profile && cliReviewer(profileId, profile)
       destination = {
+        native: bindNativeReview(ctx, selection),
+        ...(selection.includeClaude && { includeClaude: true }),
         profileId,
         model,
         identity,

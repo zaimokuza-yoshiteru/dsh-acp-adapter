@@ -31,6 +31,7 @@ export interface HealthState {
   /** The Host runs another DSH version than this adapter is built for. */
   hostVersion?: { required: string; running: string }
   localReviewUnavailable?: true
+  nativeReviewCatalogs?: readonly import('../../../contract/review-source.ts').NativeReviewCatalog[]
 }
 
 /** The panel store's published snapshot. */

@@ -92,7 +92,7 @@ export function AccountPlanControl({
   const links = config && id ? accountUsageLinks(id, config, selection?.model) : []
   const open = usePlanOpen((value) => value)
   const target = Boolean(queries || links.length)
-  const labels = accountLabels(target ? queries : null, t, launcher?.manual)
+  const labels = accountLabels(target ? queries : null, t)
   const anchor = useRef<HTMLButtonElement>(null)
   const surface = useRef<HTMLDivElement>(null)
   useDismissOnOutsidePointer(anchor, open, setOpen, surface)

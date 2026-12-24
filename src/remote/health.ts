@@ -5,11 +5,9 @@ import { acpRemoteFailure, badRequest } from './errors.ts'
 import { probeRow, reasoningGroups, sharedProviderStatus } from './provider-health.ts'
 import type { Principal } from '@deepseek-ai/dsh-typert-protocol'
 import { acpRouteId, ACP_AGENT_ID_PATTERN, retiredAgentReason } from '../domain/session/agent-config.ts'
-import { isDevinReviewModel } from '../contract/devin-review.ts'
-import { isOpenCodeReviewModel } from '../contract/opencode-review.ts'
-import { approvalReviewAgent } from '../contract/approval-review.ts'
-import { matchesAgentPeer } from '../contract/agent-peer.ts'
+import { cliReviewer, matchesReviewer, reviewModelValidators } from '../contract/review-cli.ts'
 import { acpModelSelection } from '../contract/model-selection.ts'
+import { reviewIdentity } from '../domain/session/review-identity.ts'
 import { profileLaunchIdentityHash, profileLauncher } from '../domain/session/launch-fingerprint.ts'
 import { windowsAgentCommand } from '../runtime/process/windows-npm-launch.ts'
 import { acpProbeConfigKey, catalogIdOf } from '../domain/session/agent-config.ts'
@@ -187,22 +185,23 @@ export class AgentHealth {
         // 版本参考共用同一绑定事实：runtime 绑定 → catalogIdOf → 快照
         // version；普通 profile 按 agent id 直查。
         const referenceVersion = registryVersionOf(catalogIdOf(id, config))
-        const candidate = approvalReviewAgent(id, config)
+        const candidate = cliReviewer(id, config)
         const reviewModels =
           candidate &&
           this.resolved.localAiReview &&
           hostCompatible &&
           executable &&
           result?.kind === 'ok' &&
-          matchesAgentPeer(candidate, result.agentInfo)
+          matchesReviewer(candidate, result.agentInfo)
             ? result.models.flatMap((model) => {
                 const selected = acpModelSelection(model.id)
-                const validModel = candidate === 'devin' ? isDevinReviewModel : isOpenCodeReviewModel
+                const validModel = reviewModelValidators[candidate]
                 return selected.kind === 'declared-model' && validModel(selected.value)
                   ? [{ id: selected.value, name: model.name || selected.value }]
                   : []
               })
             : undefined
+        const identity = reviewModels?.length ? reviewIdentity(id, config) : undefined
         return {
           id,
           name: config.name,
@@ -215,7 +214,8 @@ export class AgentHealth {
           probe: probeRow(matchingSnapshot, referenceVersion, this.resolved.imageInputAvailable),
           ...(result?.kind === 'ok' &&
             access.canManageSettings(principal) && { reasoningGroups: reasoningGroups(result) }),
-          ...(reviewModels?.length ? { reviewIdentity: profileLaunchIdentityHash(id, config) } : {}),
+          ...(identity ? { reviewIdentity: identity } : {}),
+          ...(reviewModels && candidate !== 'devin' && candidate !== 'opencode' ? { reviewModels } : {}),
           ...(reviewModels && candidate === 'devin' ? { devinReviewModels: reviewModels } : {}),
           ...(reviewModels && candidate === 'opencode' ? { openCodeReviewModels: reviewModels } : {}),
           state: deriveAcpAgentState(hostCompatible, matchingSnapshot?.result),
@@ -238,8 +238,15 @@ export class AgentHealth {
             .listLiveSessions()
             .filter((entry) => access.callerCanReadSession(entry.sessionId))
             .map((entry) => ({ sessionId: entry.sessionId, continuity: entry.continuity }))
+    const nativeReviewCatalogs =
+      hostCompatible && this.resolved.localAiReview && !targetAgentId && access.canManageSettings(principal)
+        ? await registry.nativeReviewCatalogs?.().catch(() => undefined)
+        : undefined
+    signal.throwIfAborted()
+    authorizeRecheck()
     const hostVersion = this.resolved.hostVersion()
     return {
+      ...(nativeReviewCatalogs?.length && access.canManageSettings(principal) && { nativeReviewCatalogs }),
       providers: access.canManageSettings(principal) ? providers : providers.map(sharedProviderStatus),
       liveSessions,
       ...(this.resolved.localAiReview ? {} : { localReviewUnavailable: true as const }),

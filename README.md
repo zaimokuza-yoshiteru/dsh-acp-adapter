@@ -31,6 +31,18 @@
 
 > 看到「没有可直接安装的新版本」时也可以展开列表查看 RC。省略版本号会安装 npm 的 `latest`，可能与当前 DSH 不兼容。[其他版本](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) · [迁移旧配置](docs/agent-compatibility.md#旧配置与迁移)
 
+<details>
+<summary>本地试装候选包 0.3.0-rc.5.2</summary>
+
+`@zaimokuza/dsh-acp-adapter@0.3.0-rc.5.2` 仅适用于 DSH `0.3.0-rc.5`。试装时，将示例路径替换为本地候选包的绝对路径，按使用环境选择一条命令。
+
+```sh
+dsh plugin --profile desktop add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-rc.5.2.tgz" --save-exact
+npx @deepseek-ai/dsh@0.3.0-rc.5 plugin --profile web add "/path/to/zaimokuza-dsh-acp-adapter-0.3.0-rc.5.2.tgz" --save-exact
+```
+
+</details>
+
 ## 连接 Agent
 
 1. 在运行 DSH 的电脑上[安装并登录 Agent CLI](docs/agent-compatibility.md#启动与登录)。
@@ -43,7 +55,7 @@
 
 - **调整模式**　左下角显示 Agent 确认的选项。可以从这里查看 Agent 命令和[套餐与额度](docs/native-reuse.md#查看账户与用量)。
 - **选择思考档位**　检查连接后，打开 **管理 → 编辑 → 默认思考档位**，设置通用档位或[为模型单独指定](docs/native-reuse.md#会话与输入)。仅支持独立档位的模型会使用这项设置。
-- **审查操作**　Agent 自带工具遵循它的权限设置。调用 DSH 工具时，宿主会另外检查参数与授权。[审批设置](docs/permission-policy.md)
+- **审查操作**　Agent 自带工具遵循它的权限设置。调用 DSH 工具时，宿主会另外检查参数与授权。可选用独立模型进行 [AI 审批](docs/permission-policy.md#ai-审批)，默认关闭。
 - **查看成果**　展开编辑记录核对差异。通过 DSH 交付的文件可从文件卡片打开，支持的格式可在侧栏预览。[工具与结果](docs/native-reuse.md#工具与结果)
 - **接续任务**　更换 Agent 时可新建空白会话或交接已有工作。发送前请核对工作区、摘要和附件，所选内容可能会交给 Agent 及其模型服务。[会话与交接](docs/native-reuse.md#会话与输入)
 

@@ -23,6 +23,7 @@ import {
   safeReviewExplanation,
   type AcpReviewOperationDetail,
 } from '../../contract/review-operation-detail.ts'
+import { reviewSources, type ReviewDecisionVia, type ReviewSource } from '../../contract/review-source.ts'
 import type { AcpReviewHistoryEntry } from '../../contract/review-history.ts'
 import { createHash } from 'node:crypto'
 import type { ApprovalReviewDecision, ApprovalReviewFailureCode } from '../../contract/approval-review.ts'
@@ -32,6 +33,10 @@ import type { PermissionOption, ToolCallLocation, ToolCallUpdate } from '@agentc
 
 /** 审批审计 entry 在 sidecar 里的 `kind`（src/persistence/sidecar.ts entry 联合的判别值之一）。 */
 export const ACP_PERMISSION_AUDIT_KIND = 'permission' as const
+export const reviewDecisionVias = reviewSources.map((source) => `${source}-ai` as const)
+export function isReviewDecision(via: unknown): via is ReviewDecisionVia {
+  return reviewDecisionVias.some((value) => value === via)
+}
 
 /**
  * tool result 内容降级审计 entry 的 sidecar `kind`：终端态 tool_call_update
@@ -418,8 +423,7 @@ export interface AcpPermissionDecidedAuditData {
     | 'native-approval'
     | 'external-policy'
     | 'unattended-delegation'
-    | 'devin-ai'
-    | 'opencode-ai'
+    | ReviewDecisionVia
   readonly presentation?: AcpPermissionPresentation
   /**
    * Current vocabulary includes `cancelled`, `question-service-unavailable`,
@@ -485,9 +489,9 @@ export type AcpAiReviewAuditData = {
   readonly requestId: string
   readonly attemptId: string
   /** Older review records were produced exclusively by Devin. */
-  readonly reviewAgent?: 'devin' | 'opencode'
+  readonly reviewAgent?: ReviewSource
   /** Present from the first release supporting cross-profile review. */
-  readonly actorAgent?: 'devin' | 'opencode'
+  readonly actorAgent?: import('../../contract/agent-peer.ts').ReviewAgent
   readonly actorProfileId?: string
   readonly actorIdentity?: string
   readonly reviewProfileId?: string
