@@ -178,6 +178,13 @@ describe.each(profiles)('Agent controls: %s', (profile) => {
           await search.fill('topic')
           await plan.waitFor()
           expect(await directory.getByRole('listitem').count()).toBe(1)
+          await search.fill('ＴＯＰＩＣ　／ＰＬＡＮ')
+          expect(await directory.locator('li code').allTextContents()).toEqual(['/plan'])
+          await search.fill('/review')
+          expect(await directory.locator('li code').allTextContents()).toEqual(['/review', '/review'])
+          await search.fill('branch review')
+          expect(await directory.locator('li code').allTextContents()).toEqual(['/review'])
+          await directory.getByText('Review a branch', { exact: true }).waitFor()
           await search.fill('no matching native command')
           await directory.getByText('No matching commands.').waitFor()
           expect(required(await search.boundingBox()).y).toBeCloseTo(initialSearch.y, 0)
@@ -217,7 +224,10 @@ describe.each(profiles)('Agent controls: %s', (profile) => {
           }
           if (process.env.DSH_E2E_EVIDENCE_DIR) {
             mkdirSync(process.env.DSH_E2E_EVIDENCE_DIR, { recursive: true })
-            await directory.screenshot({ path: join(process.env.DSH_E2E_EVIDENCE_DIR, 'native-command-directory.png') })
+            await page.screenshot({
+              path: join(process.env.DSH_E2E_EVIDENCE_DIR, 'native-command-directory.png'),
+              animations: 'disabled',
+            })
           }
           await page.keyboard.press('Escape')
           await directory.waitFor({ state: 'hidden' })

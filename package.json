@@ -464,6 +464,7 @@
     "@deepseek-ai/dsh-typert-protocol": "0.4.0-alpha.1",
     "@deepseek-ai/dsh-user-approval": "0.4.0-alpha.1",
     "@deepseek-ai/dsh-util-crypto": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-util-text-search": "0.4.0-alpha.1",
     "@deepseek-ai/dsh-util-values": "0.4.0-alpha.1",
     "@deepseek-ai/dsh-util-workspace-path": "0.4.0-alpha.1",
     "@deepseek-ai/dsh-web": "0.4.0-alpha.1",

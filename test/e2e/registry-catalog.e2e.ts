@@ -123,6 +123,10 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
       .poll(() => menu.getByRole('menuitem').allTextContents())
       .toEqual(['Google Antigravity', 'Add manually'])
     await expectCatalogMenuFits(menu)
+    await search.fill('ＡＧＹ　Ｇｏｏｇｌｅ')
+    await expect
+      .poll(() => menu.getByRole('menuitem').allTextContents())
+      .toEqual(['Google Antigravity', 'Add manually'])
     await search.fill('no-such-cli')
     await page.getByText('No matches. You can add an Agent manually.').waitFor()
     await expectCatalogMenuFits(menu)
