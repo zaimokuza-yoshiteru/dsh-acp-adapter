@@ -2511,7 +2511,11 @@ describe('DSH history continuation on the ordinary send path', () => {
       expect(receipt).toBeDefined()
       await first.close()
       im?.nextTrigger()
-      if (im && scenario === 'another-im-thread') im.next.thread.id = 'another-thread'
+      if (im && scenario === 'another-im-thread') {
+        im.next.chat.ref.rootMessageId = 'another-thread'
+        im.next.chat.ref.id = 'group#another-thread'
+        im.next.chat.key = 'bot|group#another-thread'
+      }
       const answer = createAssistantMessage({
         source: { provider: 'acp-test', model: 'model-a', replayState: receipt },
         content: [{ type: 'text', text: 'Confirmed fact 42.' }],

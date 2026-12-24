@@ -4,13 +4,17 @@ import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import { captureImDisconnect, imInputKey, proveImContinuation } from '../../src/host/composition/im-continuation.ts'
 
 const sessionId = 'im-session'
-const chat = { key: 'bot|group', source: 'work', bot: 'bot', ref: { id: 'group' } }
+const chat = {
+  key: 'bot|group#topic',
+  source: 'work',
+  bot: 'bot',
+  ref: { id: 'group#topic', type: 'thread', rootMessageId: 'topic', parent: { id: 'group', type: 'group' } },
+}
 function message(key: string, seq: number) {
   return {
     key,
     seq,
-    chat: { ...chat },
-    thread: { id: 'topic' },
+    chat: structuredClone(chat),
     via: 'platform',
     sender: { self: false, id: 'member' },
     addressed: true,
@@ -42,10 +46,7 @@ export function imContinuationFixture() {
     key: 'im:dispatcher:work',
     generation: 0,
     sessionId,
-    bindings: [
-      { chat: chat.key, writable: true },
-      { chat: 'bot|other', writable: true },
-    ],
+    chat: 'bot|group',
   }
   let trigger = first
   let receiptSession: string | undefined = sessionId
@@ -60,6 +61,8 @@ export function imContinuationFixture() {
   const services: Record<string, unknown> = {
     im: {
       sources: { list: () => sources },
+      resolveChat: async ({ requested }: { requested: string }) =>
+        [first.chat, next.chat].find((c) => c.key === requested),
       store: { state: () => routed },
       sessions: { get: () => session, trigger: () => trigger, deliveredTo: () => receiptSession },
       history: {

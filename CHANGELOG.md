@@ -11,6 +11,7 @@ This log also covers release candidates. Check [GitHub Releases](https://github.
 - 对应 DSH `0.4.0-alpha.1`。支持多目录工作区，交接和历史共享会重新核对会话归属、目录与执行主机权限。
 - 切换 Agent 时可先看清空白会话与交接的区别。交接默认只分享确认过的文档和补充要求，历史查阅需主动勾选。新增保存进度、双窗口冲突提示和放弃确认。
 - 命令和模型搜索沿用 DSH 匹配规则。修复过期技能内容重复投递、Claude 委派重复显示和部分未知结束状态误报成功的问题。停止后不再接受新的终端和写入请求。
+- 适配即时消息的话题会话。断线后可从原话题继续，其他话题的消息不会触发恢复。
 - 交接任务开始前会再次核对两端的执行主机权限。查看或修改嵌套团队成员的模型和模式时，会重新检查整条成员路径的权限。
 - 适配双栏插件管理与模型目录。DSH 辅助任务选到 ACP 时会提示改用独立的原生模型，避免混入当前对话。
 
@@ -19,6 +20,7 @@ This log also covers release candidates. Check [GitHub Releases](https://github.
 - Targets DSH `0.4.0-alpha.1`. Handoff and shared history recheck membership, directories and execution permissions in multi-directory workspaces.
 - The switch dialog explains blank sessions and handoffs. Sharing history now requires an explicit choice. Drafts show save progress, warn about concurrent edits and confirm before discarding.
 - Command and reviewer searches use DSH matching. Fixed stale skill input, duplicate Claude delegation rows and unknown stop reasons appearing as success. Stopping a turn blocks new terminal and write requests.
+- Supports DSH thread chats. After a disconnect, a new message in the original IM thread can resume the session. Messages in other threads cannot trigger recovery.
 - Rechecks both execution hosts before a queued handoff starts. Access to nested team members is revalidated along the full path when viewing or changing models and modes.
 - Supports two-pane plugin management and the native model catalog. Auxiliary tasks routed to ACP explain how to choose a native model without reusing the active conversation.
 
