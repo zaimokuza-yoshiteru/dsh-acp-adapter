@@ -13,6 +13,7 @@ import {
   type DelegationInteraction,
   type NativeFileToolName,
 } from '../../contract/delegation.ts'
+import { isReviewModelId, isNativeReviewCatalog } from '../../contract/review-source.ts'
 import type { ApprovalReviewSelection, ReviewHighRiskAction } from '../../contract/approval-review.ts'
 import { isReasoningModelId, isReasoningPreferenceId } from '../../contract/config-options.ts'
 import { supportsCustomAccountRefresh } from '../../contract/account-usage.ts'
@@ -575,6 +576,7 @@ export type AcpProbePhase = 'initialize' | 'session'
 export interface AcpProviderHealth {
   reasoningGroups?: readonly AcpReasoningGroup[]
   reviewIdentity?: string
+  reviewModels?: readonly { id: string; name: string }[]
   openCodeReviewModels?: readonly { id: string; name: string }[]
   devinReviewModels?: readonly { id: string; name: string }[]
   id: string
@@ -627,6 +629,8 @@ export function decodeHostVersionMismatch(body: unknown): { required: string; ru
 
 export function decodeHealthResponse(body: unknown): readonly AcpProviderHealth[] | undefined {
   if (!isPlainObject(body)) return undefined
+  const catalogs = body['nativeReviewCatalogs']
+  if (catalogs !== undefined && (!Array.isArray(catalogs) || !catalogs.every(isNativeReviewCatalog))) return undefined
   const providers = body['providers']
   if (!Array.isArray(providers)) return undefined
   const rows: AcpProviderHealth[] = []
@@ -678,6 +682,8 @@ function decodeHealthRow(raw: unknown): AcpProviderHealth | undefined {
   const reviewIdentity = raw['reviewIdentity']
   if (reviewIdentity !== undefined && (typeof reviewIdentity !== 'string' || !/^[a-f0-9]{16}$/.test(reviewIdentity)))
     return undefined
+  const reviewModels = raw['reviewModels']
+  if (!validChoices(reviewModels, isReviewModelId)) return undefined
   const choices = raw['devinReviewModels']
   const openCodeChoices = raw['openCodeReviewModels']
   if (!validChoices(choices, isDevinReviewModel) || !validChoices(openCodeChoices, isOpenCodeReviewModel))
@@ -695,6 +701,7 @@ function decodeHealthRow(raw: unknown): AcpProviderHealth | undefined {
     probe: probeRow,
     ...(groups && { reasoningGroups: groups }),
     ...(reviewIdentity && { reviewIdentity }),
+    ...(reviewModels && { reviewModels }),
     ...(choices === undefined ? {} : { devinReviewModels: choices }),
     ...(openCodeChoices === undefined ? {} : { openCodeReviewModels: openCodeChoices }),
     ...(unavailableReason === undefined ? {} : { unavailableReason }),

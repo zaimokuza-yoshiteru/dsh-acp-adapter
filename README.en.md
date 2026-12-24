@@ -43,7 +43,7 @@ Choose Devin, Codex, Claude Agent, OpenCode, Antigravity or CodeBuddy in the **D
 
 - **Adjust the mode** from the bottom left. The menu shows settings confirmed by the Agent. You can also check Agent commands and [account usage](docs/native-reuse.en.md#account-and-usage).
 - **Choose a reasoning effort** for supported models. After a connection check, open **Manage → Edit → Default reasoning effort** to set a default or [customize individual models](docs/native-reuse.en.md#sessions-and-input).
-- **Review actions** before approving them. The Agent controls its own tools. DSH separately checks permissions and arguments for host tools. [Permission settings](docs/permission-policy.en.md)
+- **Review actions** before approving them. The Agent controls its own tools. DSH separately checks permissions and arguments for host tools. You can enable [AI approval](docs/permission-policy.en.md#ai-approval) with an independent reviewer. It is off by default.
 - **Inspect results** by expanding an edit or opening a file delivered through DSH. Supported formats open in the sidebar. [Tools and results](docs/native-reuse.en.md#tools-and-results)
 - **Hand off work** when switching Agents, or start a blank conversation. Review the workspace, summary and attachments before sending. The Agent and its model provider may receive the selected content. [Sessions and handoffs](docs/native-reuse.en.md#sessions-and-input)
 

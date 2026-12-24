@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { expect, it } from 'vitest'
+import { LlmAdapter } from '@deepseek-ai/dsh-llm'
 import { connectFreshWorkspace } from '#host-support'
 import { supportsLocalApprovalReview } from '../../src/contract/approval-review.ts'
 import { en, zh } from '../../src/client/ui/locales.ts'
@@ -107,6 +108,93 @@ it.skipIf(!supportsLocalApprovalReview(process.platform))(
         )
         .toBe('true')
       await page.screenshot({ path: join(output, 'review-disposition-zh.png'), animations: 'disabled' })
+
+      // A new actor is opt-in per destination, including after upgrading an existing selection.
+      const claude = join(host.workspaceCwd, 'claude-agent-acp')
+      writeFileSync(claude, '#!' + process.execPath + '\nprocess.exit(1)\n', { mode: 0o700 })
+      await host.ctx.settings.mutate('dsh-acp-adapter', [
+        {
+          op: 'set',
+          path: ['agents', 'claude'],
+          value: {
+            name: 'Claude Agent',
+            command: claude,
+            args: [],
+            env: { HOME: host.workspaceCwd },
+            runtime: 'claude',
+          },
+        },
+      ])
+      const alsoClaude = reopened.getByRole('switch', { name: zh.reviewClaude, exact: true })
+      await expect.poll(() => alsoClaude.getAttribute('aria-checked')).toBe('false')
+      await alsoClaude.click()
+      await expect.poll(() => alsoClaude.getAttribute('aria-checked')).toBe('true')
+      await alsoClaude.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+      await page.screenshot({ path: join(output, 'review-opt-in-zh.png'), animations: 'disabled' })
+
+      // A configured native provider shares the same selector without becoming an ACP profile.
+      const native = new (class extends LlmAdapter {
+        override providerInfo(id: string) {
+          return { id, name: 'Local AI' }
+        }
+        override async listModels(provider: string) {
+          return Array.from({ length: 9 }, (_, i) => ({ provider, id: 'review-' + i, name: 'Review ' + i }))
+        }
+        async *stream(): ReturnType<LlmAdapter['stream']> {
+          throw new Error('settings must not infer')
+        }
+      })()
+      const dispose = host.ctx.llm.registerAdapter(['review-local'], native)
+      const directory = host.ctx.llm.registerConfigurableProviders([
+        { provider: 'review-local', displayName: 'Local AI', settingsNs: 'review-local', settingsPath: [] },
+      ])
+      await page.reload()
+      const withNative = await openAcpPluginDetail(page, 'zh')
+      await withNative.getByText(zh.approvalSettings, { exact: true }).click()
+      const picker = withNative.getByRole('button', { name: zh.reviewModel, exact: true })
+      await picker.click()
+      const search = page.getByRole('searchbox', { name: zh.reviewSearch })
+      const checkMenuWidth = async () => {
+        const menuWidth = await search.evaluate(
+          (input) => input.closest('[data-match-anchor-width]')?.getBoundingClientRect().width,
+        )
+        const width = await picker.evaluate((anchor) => anchor.getBoundingClientRect().width)
+        expect(Math.abs((menuWidth ?? 0) - width)).toBeLessThan(2)
+      }
+      await search.fill('review-7')
+      const chosen = 'DSH · Local AI · Review 7'
+      await page.getByText(chosen, { exact: true }).waitFor()
+      await checkMenuWidth()
+      await page.screenshot({ path: join(output, 'review-native-search-zh.png'), animations: 'disabled' })
+      await search.press('ArrowDown')
+      await page.keyboard.press('Enter')
+      await expect
+        .poll(() => host.ctx.settings.describe().find((section) => section.ns === 'dsh-acp-adapter')?.value)
+        .toMatchObject({
+          aiApproval: true,
+          reviewSelection: {
+            profileId: 'dsh:review-local',
+            model: 'review-7',
+            identity: expect.stringMatching(/^[a-f0-9]{16}$/),
+          },
+        })
+      await expect.poll(() => picker.textContent()).toContain(chosen)
+      await expect
+        .poll(() => withNative.getByRole('switch', { name: zh.reviewClaude, exact: true }).getAttribute('aria-checked'))
+        .toBe('false')
+      await page.setViewportSize({ width: 1280, height: 862 })
+      await picker.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+      await picker.click()
+      await page.getByRole('searchbox', { name: zh.reviewSearch }).waitFor()
+      await checkMenuWidth()
+      await page.screenshot({ path: join(output, 'review-native-menu-zh.png'), animations: 'disabled' })
+      await page.keyboard.press('Escape')
+      directory()
+      dispose()
+      await page.reload()
+      const withdrawn = await openAcpPluginDetail(page, 'zh')
+      await withdrawn.getByText(zh.approvalSettings, { exact: true }).click()
+      await withdrawn.getByText(zh.reviewModelMissing, { exact: true }).waitFor()
     } finally {
       try {
         await browser?.close()

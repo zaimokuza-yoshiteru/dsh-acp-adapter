@@ -25,3 +25,28 @@ it('gives a verified cold worker the full inference budget and keeps cancellatio
     cancelled.close()
   }
 })
+
+it.each(['timeout', 'withdrawal', 'unload'])('settles a pending ownership check on %s', async (cause) => {
+  vi.useFakeTimers()
+  const caller = new AbortController()
+  const lifetime = new AbortController()
+  const deadline = reviewDeadline(caller.signal, lifetime.signal, 100)
+  const started = Promise.withResolvers<void>()
+  const pending = Promise.withResolvers<void>()
+  try {
+    const verifying = deadline.beforeInference(() => {
+      started.resolve()
+      return pending.promise
+    })
+    await started.promise
+    if (cause === 'timeout') vi.advanceTimersByTime(100)
+    else (cause === 'withdrawal' ? caller : lifetime).abort()
+    await expect(verifying).rejects.toMatchObject({ name: cause === 'timeout' ? 'TimeoutError' : 'AbortError' })
+    // A late filesystem failure is still observed and cannot reopen the inference phase.
+    pending.reject(new Error('late failure'))
+    expect(deadline.signal.aborted).toBe(true)
+  } finally {
+    deadline.close()
+    vi.useRealTimers()
+  }
+})

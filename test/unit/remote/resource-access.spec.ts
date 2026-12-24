@@ -467,9 +467,17 @@ describe('ACP resources through the published Gateway and Peer', () => {
     'exposes the review profile identity only to settings managers',
     async () => {
       const profile = { name: 'Private', command: 'opencode', args: ['acp'], env: {} }
+      const catalog = {
+        profileId: 'dsh:local',
+        identity: '0123456789abcdef',
+        name: 'Local',
+        models: [{ id: 'test', name: 'Text' }],
+      }
+      const nativeReviewCatalogs = vi.fn(async () => [catalog])
       const h = await fixture({
         reviewer: {
           registry: {
+            nativeReviewCatalogs,
             agents: () => new Map([['work', profile]]),
             probeCacheFor: () => ({
               invalidateProbe: () => {},
@@ -493,6 +501,9 @@ describe('ACP resources through the published Gateway and Peer', () => {
         ((await h.call(peer, 'health')) as { providers: Record<string, unknown>[] }).providers[0]
       expect(await view(h.owner)).toHaveProperty('reviewIdentity', expect.stringMatching(/^[0-9a-f]{16}$/))
       expect(await view(h.restricted)).not.toHaveProperty('reviewIdentity')
+      expect(await h.call(h.restricted, 'health')).not.toHaveProperty('nativeReviewCatalogs')
+      expect(nativeReviewCatalogs).toHaveBeenCalledOnce()
+      expect(await h.call(h.owner, 'health')).toMatchObject({ nativeReviewCatalogs: [catalog] })
     },
   )
 

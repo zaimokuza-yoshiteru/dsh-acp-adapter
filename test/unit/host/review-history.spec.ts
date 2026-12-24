@@ -9,6 +9,12 @@ const row = (seq: number, requestId: string, phase: string, facts: object = {}) 
 })
 
 describe('read-only approval history', () => {
+  it.each(['opus[1m]', 'vendor/reviewer+pro@v3'])('retains the selected model %s in history', (model) => {
+    const records = projectApprovalReviews([
+      row(1, 'one', 'ai-review-result', { status: 'not_high', reviewAgent: 'claude', model }),
+    ])
+    expect(records[0]).toMatchObject({ reviewer: 'claude', model })
+  })
   it('joins once per request, preserves the judgment independently of the final responder, and honors withdrawal', () => {
     const result = row(2, 'one', 'ai-review-result', {
       status: 'high',

@@ -24,6 +24,7 @@ import {
 } from '../../contract/delegation.ts'
 
 import type { ApprovalReviewSelection, ReviewHighRiskAction } from '../../contract/approval-review.ts'
+import { isReviewModelId, nativeReviewProvider } from '../../contract/review-source.ts'
 import { isOpenCodeReviewModel } from '../../contract/opencode-review.ts'
 import { isOpenCodeProjectTool, supportsOpenCodeProjectTools } from '../../contract/opencode-project-tools.ts'
 
@@ -245,13 +246,19 @@ export const acpSettingsSchema: ((value: unknown) => AcpSettings) & { toJSON(): 
       if (
         !isPlainObject(selection) ||
         typeof selection.profileId !== 'string' ||
-        !ACP_AGENT_ID_PATTERN.test(selection.profileId) ||
+        (!ACP_AGENT_ID_PATTERN.test(selection.profileId) && !nativeReviewProvider(selection.profileId)) ||
         typeof selection.identity !== 'string' ||
         !/^[a-f0-9]{16}$/.test(selection.identity) ||
-        (!isDevinReviewModel(selection.model) && !isOpenCodeReviewModel(selection.model))
+        (selection.includeClaude !== undefined && typeof selection.includeClaude !== 'boolean') ||
+        !isReviewModelId(selection.model)
       )
         throw new TypeError('dsh-acp settings: invalid review model selection')
-      reviewSelection = { profileId: selection.profileId, model: selection.model, identity: selection.identity }
+      reviewSelection = {
+        profileId: selection.profileId,
+        model: selection.model,
+        identity: selection.identity,
+        ...(selection.includeClaude === true && { includeClaude: true }),
+      }
     }
     const rawAgents = value['agents'] ?? {}
     if (!isPlainObject(rawAgents)) throw new TypeError('dsh-acp settings: "agents" must be a map of agent id → config')
@@ -303,6 +310,7 @@ const ReviewSelectionSchema = z.union([
     profileId: z.string().required(),
     model: z.string().required(),
     identity: z.string().required(),
+    includeClaude: z.boolean(),
   }),
 ])
 const SettingsSchema = z.object({

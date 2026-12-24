@@ -1,18 +1,9 @@
 import type { AcpAgentConfig } from './agent-config.ts'
-import { ACP_CONFIG_IDENTIFIER_MAX } from './config-options.ts'
+import { isReviewModelId } from './review-source.ts'
 
 export const DEFAULT_DEVIN_REVIEW_MODEL = 'swe-2-high'
 
-export function isDevinReviewModel(value: unknown): value is string {
-  return (
-    typeof value === 'string' &&
-    value.length > 0 &&
-    value.length <= ACP_CONFIG_IDENTIFIER_MAX &&
-    value.trim() === value &&
-    !value.startsWith('-') &&
-    !/[\u0000-\u001f\u007f]/.test(value)
-  )
-}
+export const isDevinReviewModel = isReviewModelId
 
 // These are CLI startup spellings. The ACP session advertises its own mode IDs.
 const devinStartupModes = new Set([

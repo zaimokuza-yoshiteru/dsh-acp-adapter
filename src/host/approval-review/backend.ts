@@ -2,9 +2,12 @@ import type { ToolCallUpdate } from '@agentclientprotocol/sdk'
 import type { AcpAgentConfig } from '../../contract/agent-config.ts'
 import type { ApprovalReviewDecision } from '../../contract/approval-review.ts'
 
-export interface ApprovalReviewRequest {
-  readonly inference?: ReviewInferenceObserver
+export interface ApprovalReviewRequest extends ReviewInput {
   readonly profile: Pick<AcpAgentConfig, 'command' | 'args' | 'env'>
+}
+
+export interface ReviewInput {
+  readonly inference?: ReviewInferenceObserver
   readonly model: string
   readonly task: string
   readonly toolCall: ToolCallUpdate
