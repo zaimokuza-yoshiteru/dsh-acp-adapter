@@ -175,6 +175,23 @@ describe('native tree ACP member management', () => {
     await expect(h.service.members('lead')).rejects.toMatchObject({ code: 'ACP_SUBAGENT_OWNER_CHANGED' })
   })
 
+  it('excludes the whole branch if a live creator disagrees with its parent catalog', async () => {
+    const h = fixture()
+    h.child.session.header.parentSession = 'other'
+    expect(await h.service.members('lead')).toEqual([])
+    expect(h.binding).not.toHaveBeenCalled()
+  })
+
+  it.each(['replaced', 'rebound'])('rejects a member %s while another member is loading', async (change) => {
+    const h = fixture()
+    h.binding.mockImplementation(async () => {
+      if (change === 'replaced') h.live.set('child', { ...h.child })
+      else h.child.session.requestHeader = () => ({ config: { model: 'other', provider: 'acp-codex' } })
+      return 'acp-devin'
+    })
+    await expect(h.service.members('lead')).rejects.toThrow('ACP_TEAM_LEAD_UNAVAILABLE')
+  })
+
   it('indexes each wide catalog cut once and reflects the next catalog immediately', async () => {
     const h = fixture()
     h.rows.length = 0

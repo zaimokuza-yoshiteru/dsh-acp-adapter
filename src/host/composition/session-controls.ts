@@ -166,8 +166,15 @@ export class SessionControls<Runtime extends SessionControlRuntime> {
   async setTeamMemberMode(
     sessionId: string,
     modeId: string,
-    expected?: { readonly owner: object | undefined; readonly write: AgentSessionOptionWrite },
-    signal?: AbortSignal,
+    {
+      expected,
+      signal,
+      authorize,
+    }: {
+      expected?: { readonly owner: object | undefined; readonly write: AgentSessionOptionWrite }
+      signal?: AbortSignal | undefined
+      authorize?: (() => void) | undefined
+    } = {},
   ): Promise<AgentSessionSnapshotView> {
     signal?.throwIfAborted()
     if (this.access.storage === undefined)
@@ -219,6 +226,7 @@ export class SessionControls<Runtime extends SessionControlRuntime> {
       const intent = { bindingKey: modeIntentBindingKey(binding.binding), modeId }
       // Save before contacting the Agent: a disconnected write remains visible and is retried before the next prompt.
       signal?.throwIfAborted()
+      authorize?.()
       await this.access.storage!.writeModeIntent(sessionId, intent)
       try {
         if (current.freshness === 'live' && currentRuntime && !currentRuntime.isBusy) {
@@ -355,7 +363,7 @@ export class SessionControls<Runtime extends SessionControlRuntime> {
       this.assertSessionOwner(sessionId, owner)
       const choice = teamModeChoices(snapshot).find(({ write }) => sameOptionWrite(write, request))
       if (choice !== undefined && snapshot.modeWritable)
-        return await this.setTeamMemberMode(sessionId, choice.id, { owner, write: request }, signal)
+        return await this.setTeamMemberMode(sessionId, choice.id, { expected: { owner, write: request }, signal })
     }
     return await this.serializeSessionControlWrite(sessionId, async () => {
       signal?.throwIfAborted()

@@ -10,7 +10,7 @@ function fixture() {
   let loaded = false,
     available = false
   let created!: (session: Session) => void, injected!: () => void, dispose!: () => void
-  const parent = {
+  let parent = {
     id: 'parent',
     append(type: string, data: { childId: string }) {
       events.push({ type, data })
@@ -45,6 +45,12 @@ function fixture() {
     load() {
       loaded = true
       created(parent)
+    },
+    replace() {
+      rows.length = 0
+      parent = { ...parent }
+      created(parent)
+      return parent
     },
     enable() {
       available = true
@@ -84,6 +90,27 @@ it('serializes concurrent publications and retries a failed flush without duplic
   await expect(f.publish(f.header('one'), 'One')).rejects.toThrow('NOT_DURABLE')
   await Promise.all([f.publish(f.header('one'), 'One'), f.publish(f.header('two'), 'Two')])
   expect(f.rows).toEqual([{ id: 'one' }, { id: 'two' }])
+  f.dispose()
+})
+
+it('keeps queued discovery for the replacement parent when the old flush finishes late', async () => {
+  const f = fixture()
+  f.load()
+  f.enable()
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<boolean>()
+  f.flush.mockImplementationOnce(async () => {
+    entered.resolve()
+    return await release.promise
+  })
+  const publishing = f.publish(f.header('first'), 'First')
+  await entered.promise
+  const replacement = f.replace()
+  const next = f.publish(f.header('second'), 'Second')
+  release.resolve(true)
+  await Promise.all([publishing, next])
+  expect(f.rows).toEqual([{ id: 'first' }, { id: 'second' }])
+  expect(f.flush).toHaveBeenLastCalledWith(replacement)
   f.dispose()
 })
 

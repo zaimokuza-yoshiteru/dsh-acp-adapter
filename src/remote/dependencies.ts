@@ -59,7 +59,7 @@ export interface AcpAgentSessionControlLike {
     authorized: () => boolean,
     expectedRevision: number | undefined,
   ): AcpAgentSessionSnapshotView
-  setTeamMemberMode?(sessionId: string, modeId: string): Promise<AcpAgentSessionSnapshotView>
+  setTeamMemberMode?(sessionId: string, modeId: string, authorize?: () => void): Promise<AcpAgentSessionSnapshotView>
   agentSessionSnapshot(sessionId: string): Promise<AcpAgentSessionSnapshotView>
   setAgentSessionOption(
     sessionId: string,

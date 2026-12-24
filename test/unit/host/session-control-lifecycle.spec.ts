@@ -420,6 +420,22 @@ describe('session control owner lifecycle', () => {
     }
   })
 
+  it('rechecks Team access after reading the binding and before saving a mode intent', async () => {
+    const f = await fixture()
+    const writeIntent = vi.spyOn(f.sidecar, 'writeModeIntent')
+    const read = vi.spyOn(f.sidecar, 'readLatestBinding')
+    try {
+      const authorize = () => {
+        if (read.mock.calls.length) throw new Error('Team access revoked')
+      }
+      await expect(f.adapter.setTeamMemberMode('controls', 'plan', authorize)).rejects.toThrow('Team access revoked')
+      expect(writeIntent).not.toHaveBeenCalled()
+      expect(f.runtime.setMode).not.toHaveBeenCalled()
+    } finally {
+      await f.cleanup()
+    }
+  })
+
   it('does not dispatch a saved Team mode to the old runtime when its Host owner changes during a storage read', async () => {
     const f = await fixture()
     const readEntered = Promise.withResolvers<void>()

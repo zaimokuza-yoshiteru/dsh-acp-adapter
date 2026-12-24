@@ -187,6 +187,22 @@ describe('managed ACP approval descendants', () => {
     expect(await h.read('root')).toEqual([])
   })
 
+  it('does not shorten a nested approval path when the catalog skips a live or dormant creator', async () => {
+    const h = harness()
+    h.add('root')
+    h.add('reviewer', 'root', { provider: 'native' })
+    const writer = h.add('writer', 'reviewer')
+    const receipt = { requestId: 'ask', toolCallId: 'write' }
+    const finish = h.pending.open(writer, receipt)
+    h.rows[1].parentId = 'root'
+    expect(await h.read('root')).toEqual([])
+    h.live.delete('reviewer')
+    expect(await h.read('root')).toEqual([])
+    h.rows[1].parentId = 'reviewer'
+    expect(await h.read('root')).toMatchObject([{ pendingApproval: receipt, parentSessionId: 'reviewer' }])
+    finish()
+  })
+
   it('rejects replacement of a root while the native directory read is pending', async () => {
     const h = harness()
     h.add('root')

@@ -191,15 +191,19 @@ export function turnActivities(host: TurnActivityHost) {
   const toolContentBoundaries = new Map<string, boolean>()
   const onUpdate = (notification: AcpSessionNotification): void => {
     const update = notification.update
+    if (runtime.acpSessionId !== undefined && notification.sessionId !== runtime.acpSessionId) {
+      // Child output belongs to a previously announced native child. Its
+      // session-scoped tool ids, usage and settings never update the parent.
+      if (profileKind === 'claude' && update.sessionUpdate === 'agent_message_chunk')
+        delegationNormalizer.acceptNotification(notification, Date.now())
+      return
+    }
     if (update.sessionUpdate === 'usage_update' || update.sessionUpdate === 'config_option_update')
       managedTurn?.observe(notification, acpModelConfigOption(runtime.configOptions)?.currentValue)
     const observedAt = Date.now()
     const delegation = delegationNormalizer.acceptNotification(notification, observedAt)
     if (delegation !== undefined) externalDelegations.push(delegation)
     const completedFact = delegation === undefined ? undefined : factFromObservation(delegation, observedAt)
-    // Native child notifications are evidence for the projected child,
-    // never assistant/tool output of the root DSH turn.
-    if (runtime.acpSessionId !== undefined && notification.sessionId !== runtime.acpSessionId) return
     if (update.sessionUpdate === 'plan_update' || update.sessionUpdate === 'plan_removed') {
       scheduleContent(() => {
         const { anchor, offset } = host.owner()

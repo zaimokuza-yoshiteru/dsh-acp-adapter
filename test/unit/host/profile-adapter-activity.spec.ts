@@ -2130,6 +2130,94 @@ describe('provider activity bridge', () => {
     },
   )
 
+  it('settles one Claude activity per call when a child is reused and ignores another session’s result', async () => {
+    const { sidecar } = activitySidecar('dsh-acp-claude-subagent-')
+    const message = user('delegate twice')
+    const owner = session(message)
+    const projected: string[] = []
+    const adapter = new AcpProfileAdapter(
+      'claude',
+      claudeProfile,
+      seam(),
+      () => owner,
+      ledgerFor(sidecar),
+      undefined,
+      () => ({
+        acpSessionId: 'root',
+        start: async () => {},
+        close: async () => {},
+        prompt: async (_content, send) => {
+          for (const toolCallId of ['first', 'second']) {
+            send({
+              sessionId: 'root',
+              update: {
+                sessionUpdate: 'tool_call',
+                title: 'Delegate',
+                toolCallId,
+                status: 'in_progress',
+                rawInput: { prompt: 'Inspect' },
+                _meta: { claudeCode: { subagent: true } },
+              },
+            })
+            for (const sessionId of toolCallId === 'first' ? ['root'] : ['foreign', 'root']) {
+              const toolResponse = {
+                agentId: 'same-agent',
+                status: 'completed',
+                content: [{ type: 'text', text: sessionId }],
+              }
+              send({
+                sessionId,
+                update: {
+                  sessionUpdate: 'tool_call_update',
+                  toolCallId,
+                  status: 'completed',
+                  _meta: { claudeCode: { toolResponse } },
+                },
+              })
+            }
+          }
+          send({
+            sessionId: 'root',
+            update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done' } },
+          })
+          return { stopReason: 'end_turn' }
+        },
+      }),
+      sidecar,
+      undefined,
+      undefined,
+      async (batch) => {
+        await batch(async (observation) => {
+          projected.push(observation.result.text)
+          return observation.vendorDelegationKey
+        })
+      },
+    )
+    try {
+      await drain(
+        adapter.stream(
+          markAgentLoopRequest({
+            provider: 'acp-claude',
+            model: 'claude-model',
+            sessionId: 'owner' as never,
+            messages: [message],
+          }),
+        ),
+      )
+      const rows = await sidecar.activitySnapshot('owner' as never)
+      const tools = rows.filter((row) => row.kind === 'tool')
+      expect(tools).toHaveLength(2)
+      for (const tool of tools)
+        expect(JSON.parse(tool.rawDetail!).externalDelegations).toEqual([
+          expect.objectContaining({ status: 'completed' }),
+        ])
+      expect(projected).toEqual(['root', 'root'])
+      expect(rows.filter((row) => row.activityId.includes(':delegated-record:'))).toHaveLength(2)
+    } finally {
+      await adapter.close()
+    }
+  })
+
   it('shows Devin external child identity on its source tool row while the child is held', async () => {
     const { sidecar } = activitySidecar('dsh-acp-live-external-child-')
     const message = user('delegate this work')

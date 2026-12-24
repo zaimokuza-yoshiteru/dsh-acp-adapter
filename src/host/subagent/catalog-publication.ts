@@ -23,7 +23,9 @@ export function installExternalChildCatalog(
     const children = pending.get(parent.id)
     if (children === undefined) return
     for (const [id, child] of children) {
-      if (disposed) return
+      // Queued turns can outlive the Session that scheduled them. The new
+      // session/created turn owns any facts still pending for that id.
+      if (disposed || store.get(parent.id) !== parent) return
       const rows = currentProjections(ctx.sessionProjections, parent, ['subagentCatalog'])?.subagentCatalog
       // The native Subagent plugin may be absent or still loading. Keep facts
       // queued until it can own discovery; never start an Agent just to list it.
@@ -37,6 +39,7 @@ export function installExternalChildCatalog(
           label: child.label,
         })
       if (!(await store.flush(parent))) throw new Error('ACP_SUBAGENT_CATALOG_NOT_DURABLE')
+      if (store.get(parent.id) !== parent) return
       children.delete(id)
     }
     if (children.size === 0) pending.delete(parent.id)

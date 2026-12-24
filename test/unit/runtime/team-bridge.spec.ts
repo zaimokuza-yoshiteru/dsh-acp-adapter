@@ -2260,13 +2260,18 @@ describe('session-owned native Teams MCP bridge', () => {
   )
 
   it('routes DSH skill-catalog entries through the listed skill tool and reports a missing entry point', async () => {
-    const withSkill = await setup(undefined, ['skill'], false)
+    const fixture = createBridgeFixture(undefined, ['skill'], false)
+    fixture.definitions.get('skill').parameters.properties.name = { type: 'string' }
+    const withSkill = await connectBridge(fixture)
     const skillInstructions = withSkill.client.getInstructions() ?? ''
     expect(skillInstructions).toContain('Load DSH catalog skills with the listed "skill" tool')
     expect(skillInstructions).toContain('listed names and schemas')
     expect(skillInstructions).toContain('Never invoke DSH skills through native skill tools')
     expect(withSkill.lease.instructions).toContain('Load DSH catalog skills with the listed "skill" tool')
 
+    const shadowed = await setup(undefined, ['skill'], false)
+    expect(shadowed.tools.map((tool) => tool.name)).toEqual(['skill'])
+    expect(shadowed.client.getInstructions()).toContain('this connection has no skill loader')
     const withoutSkill = await setup(undefined, ['file_read'], false)
     const missingInstructions = withoutSkill.client.getInstructions() ?? ''
     expect(missingInstructions).toContain('this connection has no skill loader')

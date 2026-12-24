@@ -621,83 +621,38 @@ describe('createMemberModels()', () => {
     expect(h.sidecar.readMemberModelSelection).not.toHaveBeenCalled()
   })
 
-  it('keeps team permission and busy checks in the real management facade', async () => {
-    const ctx = new Context()
-    contexts.push(ctx)
-    const leadSession = session()
-    const member = {
-      id: 'member-1',
-      role: 'teammate',
-      status: 'inactive',
-      name: 'Member',
-      options: { provider: 'acp-demo' },
-      session: session('model-default', false),
-      ctx: new Context(),
-      model: { current: () => ({ provider: 'acp-demo', model: 'model-default' }), select: vi.fn() },
-    }
-    const lead = {
-      id: 'lead-1',
-      options: { provider: 'acp-demo' },
-      session: leadSession,
-      ctx: new Context(),
-      model: { current: () => leadSession.requestHeader()!.config },
-    }
-    contexts.push(member.ctx, lead.ctx)
-    const agents = {
-      get: vi.fn((id: string) => (id === 'lead-1' ? lead : id === 'member-1' ? member : undefined)),
-      list: vi.fn(() => [lead, member]),
-    }
-    const subagents = {
-      rootOf: () => lead,
-      namesOf: () => ({ self: 'worker' }),
-      listDescendants: async () => [
-        { kind: 'child', id: member.id, parentId: lead.id, mode: 'continuable', path: 'worker' },
-      ],
-    }
-    const llm = {
-      listModels: vi.fn(async () => [{ id: 'model-next', name: 'Next' }]),
-      resolveCallConfig: vi.fn(async ({ provider, model }: { provider: string; model: string }) => ({
-        provider,
-        model,
-      })),
-    }
-    ctx.provide('agents', agents)
-    ctx.provide('subagents', subagents as never)
-    ctx.provide('sessionProjections', {
-      getProjections: () =>
-        liveProjectionSnapshot({
-          subagent: { seq: 0, mode: 'continuable' },
-          acpExecution: { externalSubagent: false },
-          modelSelection: { next: null },
-        }),
-    } as never)
-    ctx.provide('llm', llm)
-    let bindingReads = 0
-    const sidecar = {
-      readLatestBinding: vi.fn(async () => {
-        bindingReads++
-        if (bindingReads >= 2) member.status = 'running'
-        return { status: 'ok' as const, binding: binding() }
-      }),
-      readMemberModelSelection: vi.fn(async () => undefined),
-      writeMemberModelSelection: vi.fn(async () => undefined),
-      clearMemberModelSelection: vi.fn(async () => undefined),
-    }
-    const adapter = {
-      agentSessionSnapshot: vi.fn(async () => ({
-        modeWritable: true,
-        configOptions: [{ id: 'model', type: 'select', currentValue: 'model-default' }],
-      })),
-    }
-    const management = createTeamManagement(
-      ctx,
-      (provider) => provider === 'acp-demo',
-      async () => 'acp-demo',
-      { sidecar: sidecar as unknown as AcpSidecar, adapterFor: () => adapter as never },
-    )
-
-    if (management.selectModel === undefined) throw new Error('missing selectModel helper')
-    await expect(management.selectModel('lead-1', 'member-1', 'model-next')).rejects.toThrow('ACP_TEAM_MEMBER_BUSY')
-    expect(sidecar.writeMemberModelSelection).not.toHaveBeenCalled()
-  })
+  it.each(['busy', 'replaced', 'authorized'])(
+    'retains the original member through the final %s check',
+    async (state) => {
+      const h = await harness({ initialList: true })
+      const lead = { ...h.agent, id: 'lead-1' } as Agent
+      let member = h.agent
+      h.agents.get.mockImplementation((id) => (id === lead.id ? lead : id === member.id ? member : undefined))
+      h.subagents.rootOf.mockReturnValue(lead)
+      const management = createTeamManagement(
+        h.ctx,
+        (provider) => provider === 'acp-demo',
+        async () => 'acp-demo',
+        { sidecar: h.sidecar as unknown as AcpSidecar, adapterFor: () => h.adapter as never },
+      )
+      const authorize = vi.fn(() => {
+        if (state === 'busy') Object.assign(member, { status: 'running' })
+        if (state === 'replaced') member = { ...member } as Agent
+      })
+      const operation = management.selectModel!(lead.id, member.id, 'model-next', authorize)
+      if (state === 'authorized') {
+        await expect(operation).resolves.toMatchObject({ pendingModel: 'model-next' })
+        expect(h.subagents.selectModel).toHaveBeenCalledOnce()
+        // One initial tree and one fresh post-write view. Never resolve a
+        // second owner to commit a choice offered by the first member.
+        expect(h.subagents.listDescendants).toHaveBeenCalledTimes(2)
+      } else {
+        await expect(operation).rejects.toThrow(state === 'busy' ? 'ACP_TEAM_MEMBER_BUSY' : 'ACP_TEAM_MEMBER_REQUIRED')
+        expect(h.subagents.selectModel).not.toHaveBeenCalled()
+        expect(h.subagents.listDescendants).toHaveBeenCalledOnce()
+      }
+      expect(authorize).toHaveBeenCalledOnce()
+      expect(h.sidecar.writeMemberModelSelection).not.toHaveBeenCalled()
+    },
+  )
 })

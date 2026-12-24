@@ -29,7 +29,10 @@ async function fixture() {
   const owners = new Map<string, Agent>()
   const facts = new Map<
     string,
-    { subagent: { seq: number; label: string } | null; acpExecution: { externalSubagent: boolean } }
+    {
+      subagent: { seq: number; mode: 'continuable' | 'one-shot'; label: string } | null
+      acpExecution: { externalSubagent: boolean }
+    }
   >()
   const agents = {
     get: (id: string) => live.get(id),
@@ -88,7 +91,7 @@ async function fixture() {
     recorded.set(id, agent)
     if (parent) owners.set(id, parent)
     facts.set(id, {
-      subagent: parent ? { seq: 1, label: `Worker ${id}` } : null,
+      subagent: parent ? { seq: 1, mode: 'continuable', label: `Worker ${id}` } : null,
       acpExecution: { externalSubagent: false },
     })
     return agent
@@ -397,7 +400,7 @@ describe('external permission root presentation', () => {
     expect(ask).toHaveBeenCalledOnce()
   })
 
-  it.each(['observed', 'inherited', 'ordinary', 'missing-descriptor', 'cycle'] as const)(
+  it.each(['observed', 'inherited', 'ordinary', 'missing-descriptor', 'other-mode', 'cycle'] as const)(
     'refuses %s lineage without exposing the payload to a root',
     async (kind) => {
       const f = await fixture()
@@ -405,6 +408,7 @@ describe('external permission root presentation', () => {
       if (kind === 'inherited') Object.assign(f.child.session, { isOwnSeq: () => false })
       if (kind === 'ordinary') Object.assign(f.child.session.header, { origin: undefined })
       if (kind === 'missing-descriptor') f.facts.get('child')!.subagent = null
+      if (kind === 'other-mode') f.facts.get('child')!.subagent!.mode = 'one-shot'
       if (kind === 'cycle') f.owners.set(f.root.id, f.child)
       const ask = vi.fn()
       f.ctx.on('user-questions/request', ask)

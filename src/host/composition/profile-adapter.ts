@@ -1132,9 +1132,13 @@ export class AcpProfileAdapter extends LlmAdapter {
     return undefined
   }
 
-  async setTeamMemberMode(sessionId: string, modeId: string): Promise<AgentSessionSnapshotView> {
+  async setTeamMemberMode(
+    sessionId: string,
+    modeId: string,
+    authorize?: () => void,
+  ): Promise<AgentSessionSnapshotView> {
     return {
-      ...(await this.sessionControls.setTeamMemberMode(sessionId, modeId)),
+      ...(await this.sessionControls.setTeamMemberMode(sessionId, modeId, { authorize })),
       ...this.nativeCommandView(sessionId),
     }
   }
