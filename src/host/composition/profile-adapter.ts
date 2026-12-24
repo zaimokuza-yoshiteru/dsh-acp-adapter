@@ -178,6 +178,7 @@ import { permissionCopy } from '../../domain/policy/permission-copy.ts'
 import type { AcpPromptOptions, AcpRuntimeBindingRef } from '../../runtime/session/session-runtime.ts'
 import { verifyOpenCodeActorOrigin } from '../approval-review/opencode/review-config.ts'
 import {
+  approvalActor,
   approvalReviewAgent,
   supportsLocalApprovalReview,
   type ReviewHighRiskAction,
@@ -1065,7 +1066,7 @@ export class AcpProfileAdapter extends LlmAdapter {
     const connection = runtime?.approvalReviewConnection
     if (!this.reviewRequested || this.closing || !connection) return {}
     const profile = this.readConfig()
-    const actor = profile && approvalReviewAgent(this.profileId, profile)
+    const actor = profile && approvalActor(this.profileId, profile)
     const model = this.approvalReview?.reviewModel || acpModelConfigOption(runtime.configOptions)?.currentValue
     const view = this.reviewActivity.snapshot(
       sessionId,
@@ -1076,6 +1077,7 @@ export class AcpProfileAdapter extends LlmAdapter {
         supportsLocalApprovalReview(process.platform),
       model,
       this.approvalReview?.reviewerUnavailable === true,
+      this.approvalReview?.actor === 'claude',
     )
     const historyRevision = this.reviewActivity.historyRevision(sessionId)
     return { approvalReview: historyRevision === undefined ? view : { ...view, historyRevision } }
@@ -3406,7 +3408,7 @@ export class AcpProfileAdapter extends LlmAdapter {
           {
             onDelegationBlocked,
             onReviewReply: activities.reviewReply,
-            ...(approvalReviewAgent(self.profileId, profile) !== undefined ? { reviewInput: () => reviewInput } : {}),
+            ...(approvalActor(self.profileId, profile) !== undefined ? { reviewInput: () => reviewInput } : {}),
             projection: validatedPrompt.projection,
             hostBodySignal,
             ...(references && {
@@ -4889,7 +4891,7 @@ export class AcpProfileAdapter extends LlmAdapter {
     this.reviewRequested = enabled
     const profile = this.readConfig()
     if (this.closing || !this.subprocess.ok) return changed
-    const source = enabled && profile && approvalReviewAgent(this.profileId, profile)
+    const source = enabled && profile && approvalActor(this.profileId, profile)
     const model =
       source && destination
         ? destination.model

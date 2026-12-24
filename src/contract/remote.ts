@@ -222,6 +222,7 @@ export interface AcpProviderHealth {
   readonly reviewVersionUnsupported?: true
   /** Verified launch configuration for an explicit review selection. Settings managers only. */
   readonly reviewIdentity?: string
+  readonly reviewModels?: readonly { readonly id: string; readonly name: string }[]
   /** Available review models from a verified local peer. */
   readonly openCodeReviewModels?: readonly { readonly id: string; readonly name: string }[]
   readonly devinReviewModels?: readonly { readonly id: string; readonly name: string }[]
@@ -290,6 +291,7 @@ export interface AcpProviderHealth {
 
 /** `health()` 的整包视图。 */
 export interface AcpHealthView {
+  readonly nativeReviewCatalogs?: readonly import('./review-source.ts').NativeReviewCatalog[]
   readonly providers: readonly AcpProviderHealth[]
   /** 活体 ACP 会话的连续性清单（未接线/无活体会话归 null 或空数组，如实区分）。 */
   readonly liveSessions: readonly AcpLiveSessionContinuity[] | null
@@ -333,6 +335,7 @@ export type AcpAuditSummaryCode =
   | 'permission.ai-decided'
   | 'permission.decision-withdrawn'
   | 'permission.opencode-ai-decided'
+  | 'permission.review-decided'
   | 'permission.card-decided'
   | 'reconciliation.required'
   | 'replay.matched'
@@ -632,7 +635,7 @@ export interface AcpSessionControlsTarget {
 /** Current eligibility and activity for this connection, independent of past audit events. */
 type ReviewAvailability =
   | { readonly state: 'ready' | 'reviewing'; readonly model: string }
-  | { readonly state: 'manual'; readonly reason: 'agent' | 'environment' | 'reconnect' }
+  | { readonly state: 'manual'; readonly reason: 'agent' | 'environment' | 'reconnect' | 'claude-opt-in' }
   /** @deprecated Earlier Hosts reported fixed-version restrictions here. */
   | { readonly state: 'manual'; readonly reason: 'version'; readonly version: string }
   | { readonly state: 'model-unavailable' }

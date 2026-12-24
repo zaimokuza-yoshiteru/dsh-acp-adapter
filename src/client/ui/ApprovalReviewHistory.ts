@@ -1,3 +1,4 @@
+import { reviewSourceNames } from '../../contract/review-source.ts'
 import {
   createElement as h,
   Fragment,
@@ -55,7 +56,8 @@ function reviewDetails(row: AcpReviewHistoryEntry, t: AgentControlTranslate, loc
   const judgment = [t(reviewJudgmentLabel[row.judgment]), row.scope && t(reviewScopeLabel[row.scope])]
     .filter(Boolean)
     .join(' · ')
-  const reviewer = row.reviewer === 'opencode' ? 'OpenCode' : row.reviewer === 'devin' ? 'Devin' : undefined
+  const reviewer =
+    row.reviewer && Object.hasOwn(reviewSourceNames, row.reviewer) ? reviewSourceNames[row.reviewer] : undefined
   const rejected = row.reply === 'reject_once' || row.reply === 'reject_always'
   const reason =
     row.reason ?? (row.failureCode && t(row.failureCode)) ?? (rejected ? t('reviewMissingRejectReason') : undefined)

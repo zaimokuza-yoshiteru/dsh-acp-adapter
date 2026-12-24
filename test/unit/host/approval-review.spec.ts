@@ -1,3 +1,8 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { resolvePromptPermission } from '../../../src/runtime/session/prompt-permission.ts'
+import { reviewIdentity } from '../../../src/domain/session/review-identity.ts'
 import type { ApprovalReviewRequest } from '../../../src/host/approval-review/backend.ts'
 import { profileLaunchIdentityHash } from '../../../src/domain/session/launch-fingerprint.ts'
 import type { AcpPermissionAuditRecord } from '../../../src/domain/policy/permissions.ts'
@@ -339,7 +344,7 @@ it.skipIf(process.platform === 'win32')(
   async () => {
     const config = { name: 'Work', command: '/opt/tools/opencode', args: ['acp'], env: {} }
     const workerInstance = worker()
-    const spawn = vi.fn((_agent: 'devin' | 'opencode') => workerInstance)
+    const spawn = vi.fn(() => workerInstance)
     const scope = new ApprovalReviewScope('work', spawn, vi.fn())
     const signal = new AbortController().signal
     const request = {
@@ -381,7 +386,66 @@ it.skipIf(process.platform === 'win32')(
   },
 )
 
+it.skipIf(process.platform === 'win32')('unloads OpenCode while the post-review origin check is pending', async () => {
+  const started = Promise.withResolvers<void>()
+  const blocked = Promise.withResolvers<void>()
+  const verify = vi
+    .fn(async () => {})
+    .mockImplementationOnce(async () => {})
+    .mockImplementationOnce(() => {
+      started.resolve()
+      return blocked.promise
+    })
+  const backend = worker()
+  const scope = new ApprovalReviewScope(
+    'work',
+    () => ({
+      ...backend,
+      review: async (request) => {
+        await request.beforeInference!()
+        return backend.review()
+      },
+    }),
+    vi.fn(),
+    true,
+    verify,
+  )
+  const config = { name: 'Work', command: 'opencode', args: ['acp'], env: {} }
+  scope.configure(config, 'local/review')
+  const call = { ...context.toolCall, name: 'read' }
+  const checking = scope.handle(
+    config,
+    { ...context, toolCall: call, agent: { name: 'OpenCode', version: '2.3.2' }, verifiedActorCwd: '/test' },
+    'en',
+    new AbortController().signal,
+    async ({ riskReviewer }, signal) => {
+      await expect(riskReviewer!.review(call, signal)).rejects.toMatchObject({ name: 'AbortError' })
+      return cancel
+    },
+  )
+  try {
+    await started.promise
+    await scope.close()
+    expect((await checking).outcome.outcome).toBe('cancelled')
+    expect(verify).toHaveBeenCalledTimes(2)
+  } finally {
+    blocked.resolve()
+    await scope.close()
+  }
+})
+
 const reviewProfiles = {
+  claude: {
+    id: 'claude',
+    profile: { name: 'Claude Agent', command: 'claude-agent-acp', args: [], env: {} },
+    model: 'opus[1m]',
+  },
+  codex: { id: 'codex', profile: { name: 'Codex', command: 'codex-acp', args: [], env: {} }, model: 'gpt-test' },
+  codebuddy: {
+    id: 'buddy',
+    profile: { name: 'CodeBuddy', runtime: 'codebuddy' as const, command: 'codebuddy', args: ['--acp'], env: {} },
+    model: 'fast-model',
+  },
   devin: { id: 'devin', profile, peer: context.agent, model: 'swe-2-high' },
   opencode: {
     id: 'open-work',
@@ -396,11 +460,27 @@ it.skipIf(process.platform === 'win32').each([
   ['opencode', 'opencode'],
   ['devin', 'opencode'],
   ['opencode', 'devin'],
+  ['devin', 'claude'],
+  ['opencode', 'claude'],
+  ['devin', 'codex'],
+  ['opencode', 'codex'],
+  ['devin', 'codebuddy'],
+  ['opencode', 'codebuddy'],
 ] as const)('preserves the %s actor and uses only the selected %s reviewer account', async (source, destination) => {
   const actor = reviewProfiles[source],
     target = reviewProfiles[destination]
   const actorProfile = { ...actor.profile, env: { MOCK_ACCOUNT: 'actor' } }
-  const reviewProfile = { ...target.profile, env: { MOCK_ACCOUNT: 'selected' } }
+  const reviewProfile = {
+    ...target.profile,
+    env:
+      destination === 'codex'
+        ? { CODEX_HOME: '/selected' }
+        : destination === 'codebuddy'
+          ? { CODEBUDDY_API_KEY: 'fixture' }
+          : destination === 'claude'
+            ? { CLAUDE_CONFIG_DIR: '/fixture', MOCK_ACCOUNT: 'selected' }
+            : { MOCK_ACCOUNT: 'selected' },
+  }
   const verifyOrigin = vi.fn(async (_profile: { env: Record<string, string> }, _cwd: string) => {})
   const review = vi.fn(async (request: ApprovalReviewRequest) => {
     await request.beforeInference!()
@@ -412,7 +492,7 @@ it.skipIf(process.platform === 'win32').each([
   const checked = vi.fn(() => [{ id: target.model }])
   const selection = {
     profileId: target.id,
-    identity: profileLaunchIdentityHash(target.id, reviewProfile),
+    identity: reviewIdentity(target.id, reviewProfile)!,
     profile: reviewProfile,
     model: target.model,
     checkedModels: checked,
@@ -513,3 +593,173 @@ it.skipIf(process.platform === 'win32').each([
     await scope.close()
   }
 })
+
+it.skipIf(!supportsLocalApprovalReview(process.platform)).each(['claude', 'codex'] as const)(
+  'binds %s reviews to the selected CLI destination across calls',
+  async (runtime) => {
+    const home = await mkdtemp(join(tmpdir(), 'acp-destination-'))
+    const file = join(home, runtime === 'claude' ? 'settings.json' : 'config.toml')
+    const target = {
+      name: 'Reviewer',
+      command: runtime === 'claude' ? 'claude-agent-acp' : 'codex-acp',
+      args: [],
+      runtime,
+      env: { HOME: home, [runtime === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME']: home },
+    }
+    const review = vi.fn(async (request: ApprovalReviewRequest) => {
+      await request.beforeInference!()
+      return { risk: 'not_high' as const, authorization: 'within_scope' as const, reason: 'Read a file' }
+    })
+    const scope = new ApprovalReviewScope('devin', () => ({ review, dispose: async () => {} }), vi.fn())
+    try {
+      const select = (host: string) =>
+        writeFile(
+          file,
+          runtime === 'claude'
+            ? JSON.stringify({ env: { ANTHROPIC_BASE_URL: 'https://' + host, ANTHROPIC_AUTH_TOKEN: 'fixture' } })
+            : 'model_provider = "custom"\n[model_providers.custom]\nbase_url = "https://' + host + '"',
+        )
+      await select('one.invalid')
+      const identity = reviewIdentity(runtime, target)!
+      const model = 'review'
+      scope.configure(profile, model, {
+        profileId: runtime,
+        profile: target,
+        model,
+        identity,
+        checkedModels: () => [{ id: model }],
+      })
+      const ask = () =>
+        scope.handle(profile, context, 'en', new AbortController().signal, async ({ riskReviewer }, signal) => {
+          if (riskReviewer) await riskReviewer.review(context.toolCall, signal)
+          return cancel
+        })
+      await ask()
+      expect(review).toHaveBeenCalledOnce()
+      await select('two.invalid')
+      expect(reviewIdentity(runtime, target)).not.toBe(identity)
+      expect(scope.reviewerUnavailable).toBe(true)
+      await ask()
+      expect(review).toHaveBeenCalledOnce()
+    } finally {
+      await scope.close()
+      await rm(home, { recursive: true, force: true })
+    }
+  },
+)
+
+it.skipIf(!supportsLocalApprovalReview(process.platform))(
+  'requires separate Claude consent and only selects the original one-time answer',
+  async () => {
+    const actor = {
+      name: 'Claude Agent',
+      command: 'claude-agent-acp',
+      runtime: 'claude' as const,
+      args: [],
+      env: { HOME: '/fixture', CLAUDE_CONFIG_DIR: '/fixture' },
+    }
+    const identity = reviewIdentity('claude', actor)!
+    const target = {
+      profileId: 'claude',
+      profile: actor,
+      identity,
+      model: 'sonnet',
+      checkedModels: () => [{ id: 'sonnet' }],
+    }
+    const backend = worker()
+    const scope = new ApprovalReviewScope('claude', () => backend, vi.fn())
+    const toolCall = {
+      toolCallId: 'toolu_test',
+      title: 'Read /fixture/synthetic.txt',
+      rawInput: { file_path: '/fixture/synthetic.txt' },
+    }
+    const options = [
+      { optionId: 'allow-once', kind: 'allow_once' as const, name: 'Yes' },
+      { optionId: 'allow-with-updates', kind: 'allow_always' as const, name: 'Remember' },
+      { optionId: 'reject', kind: 'reject_once' as const, name: 'No' },
+    ]
+    const records: AcpPermissionAuditRecord[] = []
+    const dispatch = async (variant: 'ordinary' | 'ask' | 'child' | 'unknown') => {
+      const snapshots = new Map<string, typeof context.toolCall>([
+        [
+          toolCall.toolCallId,
+          {
+            ...toolCall,
+            name: 'Read',
+            kind: 'read',
+            status: 'pending',
+            content: [],
+            locations: [{ path: toolCall.rawInput.file_path, line: 1 }],
+            _meta: { claudeCode: { toolName: 'Read' } },
+          },
+        ],
+      ])
+      if (variant === 'child') snapshots.set('child', { toolCallId: 'child', name: 'Agent' })
+      return resolvePromptPermission(
+        {
+          sessionId: 'fixture',
+          toolCall,
+          options: variant === 'ask' ? options.filter((o) => o.kind !== 'allow_always') : options,
+          _meta: {
+            jetbrains: {
+              air: {
+                version: 1,
+                permission: {
+                  version: 1,
+                  title: toolCall.title,
+                  description: 'Reason: Path is outside allowed working directories',
+                },
+              },
+            },
+          },
+        },
+        {
+          snapshots,
+          reviewedOperations: new WeakMap(),
+          signal: new AbortController().signal,
+          agent: () => ({
+            name: '@agentclientprotocol/claude-agent-acp',
+            title: 'Claude Agent',
+            version: variant === 'unknown' ? '0.99.9' : '0.119.2',
+          }),
+          review: { reviewInput: () => ({ task: () => 'Read the fixture' }) },
+          onPermissionCheck: undefined,
+          lease: () => undefined,
+          verifiedCwd: () => undefined,
+          isCurrent: () => true,
+          rememberFeedback: vi.fn(),
+          handler: (request, signal, _deny, review) =>
+            scope.handle(actor, review!, 'en', signal!, async (settings, lifetime) => {
+              if (!settings.riskReviewer) return cancel
+              return createAcpNativePermissionHandler({
+                ...settings,
+                permissionProfile: 'claude',
+                getAgent: () => actor,
+                audit: {
+                  append: async (row) => {
+                    records.push(row)
+                  },
+                },
+              })(request, lifetime)
+            }),
+        },
+      )
+    }
+    try {
+      scope.configure(actor, target.model, target)
+      expect(scope.enabled).toBe(false)
+      scope.configure(actor, target.model, { ...target, includeClaude: true })
+      for (const variant of ['child', 'unknown', 'ask'] as const) expect(await dispatch(variant)).toEqual(cancel)
+      expect(backend.review).not.toHaveBeenCalled()
+      expect((await dispatch('ordinary')).outcome).toEqual({ outcome: 'selected', optionId: 'allow-once' })
+      expect(backend.review).toHaveBeenCalledOnce()
+      expect(records.map((r) => r.data)).toContainEqual(
+        expect.objectContaining({ actorAgent: 'claude', reviewAgent: 'claude' }),
+      )
+      scope.configure(actor, target.model, target)
+      expect(scope.enabled).toBe(false)
+    } finally {
+      await scope.close()
+    }
+  },
+)

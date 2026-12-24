@@ -171,6 +171,14 @@ it('keeps intrinsic risk separate from user scope and redacts the suggested next
   ).toContain('"reason":')
 })
 
+it('keeps file mentions literal for CLI reviewers without changing the decoded evidence', () => {
+  const task = 'Review @/tmp/fixture.md'
+  const prompt = reviewPrompt(task, { toolCallId: 'one', name: 'read', rawInput: { path: '@/tmp/fixture.md' } }, 'en')
+  expect(prompt).not.toContain('@')
+  expect(JSON.parse(prompt.split('Original user task: ')[1]!.split('\n')[0]!)).toBe(task)
+  expect(JSON.stringify(JSON.parse(prompt.split('Pending action data: ')[1]!))).toContain('@/tmp/fixture.md')
+})
+
 it('retains the URL target without its credentials throughout the review', () => {
   const url = 'https://user%40org:p%40ss@example.invalid/@team'
   const safe = 'https://<redacted>@example.invalid/@team'
@@ -179,8 +187,9 @@ it('retains the URL target without its credentials throughout the review', () =>
     { toolCallId: 'tool', name: 'shell', rawInput: { command: `read ${url}` } },
     'en',
   )
-  expect(prompt).toContain(`Read ${safe}`)
-  expect(prompt).toContain(`read ${safe}`)
+  expect(prompt).not.toContain('@')
+  expect(JSON.parse(prompt.split('Original user task: ')[1]!.split('\n')[0]!)).toBe(`Read ${safe}`)
+  expect(JSON.stringify(JSON.parse(prompt.split('Pending action data: ')[1]!))).toContain(`read ${safe}`)
   expect(prompt).not.toContain('p%40ss')
   expect(
     readReviewDecision(

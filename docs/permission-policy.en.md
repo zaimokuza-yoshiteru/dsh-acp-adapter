@@ -75,17 +75,38 @@ CodeBuddy `auto` can write files without sending DSH a request, even with `permi
 
 ## AI approval
 
-1. In **Plugin details → Approvals → AI approval**, choose a reviewer profile and model, then enable review. It is off by default and supports eligible local Devin and OpenCode sessions on macOS and Linux. Windows and SSH retain their usual approval paths.
-2. A separate process with no tools assesses the operation’s effects and the user’s authorization. The provider receives the redacted task and operation, which may include paths or edits. Review uses the profile’s current account and can consume review tokens.
+1. In **Plugin details → Approvals → AI approval**, select a source and model, then enable review. It is off by default. You can use the same Agent and model, another model, another Agent or a DSH text model. Long lists support search by source, name or model ID.
+2. Each review runs in a separate session or a single text request. The reviewer cannot take over the working session or run tools. The provider receives the redacted task and operation, which may include paths or edits. Review uses the current account and may consume quota.
 3. On first enablement, an authorized operation below high risk is allowed once. A high-risk action or one that explicitly conflicts with the task is declined once. Turn on **Ask me before AI declines an action** to decide these requests yourself. The configuration values are `highRiskAction: deny` and `highRiskAction: ask`, respectively. An older configuration with only `aiApproval: true` retains manual review.
 4. A shield on the composer shows review is available. A clock shows a review in progress. With audit access, select the badge to inspect the action, model judgment and final decision source for each request. A refusal and any suggested alternative also appear in the chat. Parameters and explanations are redacted. Missing information in older records is marked unavailable, while existing backups retain their original contents.
 
 Missing models, identity changes, ambiguous single-use options, unclear authority and timeouts follow the chat’s human or background policy. Stopping a turn or disconnecting invalidates a pending answer. A refusal reason can reach the same connection in the next independently submitted message.
 
+### Choosing a review model
+
+Configure a text model in DSH or add a local Agent and select **Re-check**. Only advertised models appear. Each request checks the selected model and its isolation again. A failed check never switches to another model.
+
+| Source             | Requirements                                                                                                                                                                             |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| DSH                | Choose an active text model. Each call receives a single message without the working session ID, history or tools.                                                                       |
+| Devin and OpenCode | Use local CLI installations. Devin needs its tool-free summarizer role. OpenCode needs a verifiable text endpoint, provider and extension configuration.                                 |
+| Claude Agent       | Install `claude-agent-acp` directly. Review uses a separate session in the bundled CLI. Dynamic credential helpers, mandatory hooks and unverified model substitutions block review.     |
+| Codex              | Install `codex-acp` directly. Verification starts at 2.17.0. The bundled App Server must confirm isolation and pass the hook check.                                                      |
+| CodeBuddy          | Use the official npm installation of 2.191.3 or 2.191.6 with a configured personal API key. The isolated environment excludes browser login, enterprise configuration and custom models. |
+| Antigravity        | The CLI can retain tools and hooks. Choose the equivalent DSH model if configured.                                                                                                       |
+
+### Which sessions can request a review
+
+Eligible local Devin and OpenCode sessions on macOS and Linux can request a review. To include Claude Agent, first select a review model, then turn on **Also review Claude Agent requests**. Windows and SSH keep their usual approval paths. Selecting an Agent as a reviewer leaves its own tool permissions unchanged.
+
+- **Claude Agent**. Direct installations of `claude-agent-acp` 0.117.1 and 0.119.2 qualify for some file reads and foreground Bash commands. Tool updates, arguments and one-time choices must agree. Explicit Ask rules, writes, web fetches, subtasks and ambiguous requests stay manual. Enable this again after switching review models. For file configuration, set `includeClaude: true` inside `reviewSelection`.
+- **Codex, CodeBuddy and Antigravity**. Some ordinary requests are indistinguishable from explicit confirmation rules. Existing session policies handle these requests.
+- When using Claude Agent or Codex as the reviewer, re-check and reselect the model after changing its local `settings.json` or `config.toml`. Changes to the model or service during a review return the request to manual handling.
+
 ### Devin
 
-Review covers DSH tools verified by the bridge. DSH checks each tool again at execution. Devin’s own tools use native approval. The reviewer requires the CLI’s tool-free summarizer role and checks on the model, extensions and MCP isolation. Mandatory extensions, a reviewer tool call or unverifiable isolation return the request to the human or background policy.
+Review covers DSH tools verified by the bridge. DSH checks each tool again at execution. Devin’s own tools use native approval.
 
 ### OpenCode
 
-Local `opencode acp` main sessions support review of verified built-in file, search and terminal requests. The connection verifies tool origins at startup. Review checks the text endpoint, provider, configuration, plugins and MCP list, then replies only after isolation and audit succeed. DSH bridge tools, internal child sessions, questions and ambiguous requests keep their normal handling. **OpenCode Ask omits which rule triggered it. Keep AI approval off if a person must answer every Ask.**
+Local `opencode acp` main sessions support review of verified built-in file, search and terminal requests. The connection verifies tool origins at startup. The adapter verifies the origin again before and after review and replies only after the audit succeeds. DSH bridge tools, internal child sessions, questions and ambiguous requests keep their normal handling. **OpenCode Ask omits which rule triggered it. Keep AI approval off if a person must answer every Ask.**

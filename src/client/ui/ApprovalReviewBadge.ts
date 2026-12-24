@@ -27,9 +27,11 @@ export function ApprovalReviewBadge({
       ? 'reviewBadgeReviewing'
       : view.state === 'ready'
         ? 'reviewBadgeReady'
-        : unsupported
-          ? 'reviewBadgeUnsupported'
-          : 'reviewBadgeUnavailable',
+        : view.state === 'manual' && view.reason === 'claude-opt-in'
+          ? 'reviewBadgeClaudeOptIn'
+          : unsupported
+            ? 'reviewBadgeUnsupported'
+            : 'reviewBadgeUnavailable',
   )
   const Icon =
     view.state === 'reviewing'

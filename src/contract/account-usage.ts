@@ -1,7 +1,7 @@
 import { effectiveRuntimeOf, retiredAgentReason, validExecutableCommand, type AcpAgentConfig } from './agent-config.ts'
 import { isAnonymousCodeBuddyLaunch } from './codebuddy-profile.ts'
 import { isLocalOpenCodeReviewProfile, isOpenCodeReviewModel } from './opencode-review.ts'
-import { isLocalDevinReviewProfile } from './devin-review.ts'
+import { isDevinAcpArgs, isLocalDevinReviewProfile } from './devin-review.ts'
 
 import type { AcpAccountProvider, AcpAccountUsageView } from './remote.ts'
 
@@ -32,6 +32,41 @@ export function supportsAccountPreview(provider: AcpAccountProvider | undefined)
   return provider === 'codex' || provider === 'devin'
 }
 
+/** Credentials or wrapper-specific overrides can select a login the Host cannot verify. */
+export function standardAccountEnvironment(env: AcpAgentConfig['env'], platform: string): boolean {
+  return Object.keys(env).every((key) =>
+    /^(?:HOME|USERPROFILE|CODEX_HOME|PATH|LANG|LANGUAGE|LC_\w+|TZ|(?:HTTPS?|ALL|NO)_PROXY)$/.test(
+      platform === 'win32' ? key.toUpperCase() : key,
+    ),
+  )
+}
+
+export function usesDefaultDevinLogin(env: AcpAgentConfig['env']): boolean {
+  return !Object.keys(env).some((key) =>
+    /^(?:HOME|XDG_DATA_HOME|USERPROFILE|LOCALAPPDATA|APPDATA|(?:DEVIN|WINDSURF|CODEIUM)_.*(?:KEY|TOKEN|SERVER|AUTH|URL|CREDENTIALS))$/i.test(
+      key,
+    ),
+  )
+}
+
+/** Eligibility only. Neither a catalog label nor a legacy profile ID grants automatic execution. */
+export function supportsCustomAccountRefresh(
+  id: string,
+  config: Omit<AcpAgentConfig, 'name'>,
+  platform?: string,
+): boolean {
+  if (!config.runtime) return false
+  if (!platform)
+    return supportsCustomAccountRefresh(id, config, 'linux') || supportsCustomAccountRefresh(id, config, 'win32')
+  const provider = customAccountProtocol(id, config, platform)
+  return (
+    supportsAccountPreview(provider) &&
+    standardAccountEnvironment(config.env, platform) &&
+    (provider !== 'devin' || usesDefaultDevinLogin(config.env)) &&
+    accountUsageProvider(id, config, platform) === provider
+  )
+}
+
 const agyArgs = ([cmd, io = '--stdio', ...more]: readonly string[]) => cmd === 'acp' && io === '--stdio' && !more.length
 const reservedCommands =
   /^(?:npx|npm|pnpm|pnpx|yarn|bun|bunx|uv|uvx|pipx|node|deno|python[\d.]*|sh|bash|zsh|cmd|powershell|pwsh|env|ssh|docker|podman|kubectl|wsl|codex(?:-acp)?|claude(?:-agent-acp|-acp)?|devin|agy(?:-acp)?|antigravity(?:-acp)?|opencode|codebuddy(?:-code)?|cbc|copilot|kimi)$/
@@ -47,11 +82,12 @@ export function customAccountProtocol(id: string, config: Omit<AcpAgentConfig, '
   if (!runtime || runtime === 'codebuddy' || !localCommand(config.command, platform)) return
   const file = config.command.split(/[\\/]/).at(-1)!.toLowerCase()
   if (!file || /[. ]$|:|\.(?:bat|ps1|com|vbs|js)$/.test(file)) return
+  // Only these two account protocols have a verifiable Node npm shim.
   if (file.endsWith('.cmd') && ((runtime !== 'codex' && runtime !== 'claude') || (platform && platform !== 'win32')))
     return
   const binary = file.replace(/\.(cmd|exe)$/, '')
   if (reservedCommands.test(binary)) return
-  if (runtime === 'devin') return isLocalDevinReviewProfile({ ...config, command: runtime }) ? runtime : undefined
+  if (runtime === 'devin') return isDevinAcpArgs(config.args) ? runtime : undefined
   if (runtime === 'antigravity' ? agyArgs(config.args) : !config.args.length) return runtime
 }
 
@@ -76,7 +112,10 @@ export function accountUsageProvider(
   const env = Object.fromEntries(keys.map((key) => [key.toUpperCase(), config.env[key]]))
   const envValue = (name: string) => (platform === 'win32' ? env : config.env)[name] ?? inherited?.[name]
   const path = envValue('PATH') ?? (inherited ? '' : undefined)
-  if (purpose !== 'files' && path !== undefined && !absolutePath(config.command, platform)) {
+  // Even an absolute wrapper can use PATH for its interpreter or forwarded CLI.
+  // Account checks run in a temporary directory, outside the Agent's workspace.
+  const usesPath = !absolutePath(config.command, platform) || (purpose === 'query' && custom !== undefined)
+  if (purpose !== 'files' && path !== undefined && usesPath) {
     if (platform !== 'win32' && (custom || /^(devin|agy)(\.exe)?$/.test(file!)) && /\/\.\.(?:[/:]|$)/.test(path)) return
     const dirs = platform === 'win32' ? path.split(';').map((s) => s.replace(/^(['"])(.*)\1$/, '$2')) : path.split(':')
     if (!dirs.some(Boolean) || dirs.some((s) => (platform !== 'win32' || s) && !absolutePath(s, platform))) return
@@ -101,7 +140,7 @@ export function accountUsageProvider(
     return 'claude'
   }
   if (custom === 'devin' || custom === 'antigravity') return custom
-  if ((runtime === undefined || runtime === 'devin') && isLocalDevinReviewProfile(config)) return 'devin'
+  if ((!runtime || runtime === 'devin') && isLocalDevinReviewProfile(config)) return 'devin'
   if (
     (runtime === undefined || runtime === 'codex') &&
     (isStandardCodexLauncher(config.command) || custom) &&
@@ -126,7 +165,7 @@ export function accountUsageProvider(
   }
   if (
     (runtime === undefined || runtime === 'antigravity') &&
-    (file === 'agy' || (file === 'agy.exe' && (platform === undefined || platform === 'win32'))) &&
+    (file === 'agy' || (file === 'agy.exe' && platform === 'win32')) &&
     agyArgs(config.args)
   )
     return 'antigravity'

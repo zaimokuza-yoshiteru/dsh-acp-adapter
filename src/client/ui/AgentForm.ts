@@ -4,7 +4,15 @@ import type { AcpReasoningGroup } from '../../contract/remote.ts'
 import type { ReactNode } from 'react'
 import type { OpenCodeProjectTool } from '../../contract/opencode-project-tools.ts'
 import { Button, Input, IconChevronDownOutlineMedium } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { agentLoginHint, dropMaskedEnvKey, errorMessageOf, parseArgsText, validateAgentDraft } from '../data/logic.ts'
+import {
+  agentLoginHint,
+  dropMaskedEnvKey,
+  editAgentDraft,
+  errorMessageOf,
+  parseArgsText,
+  validateAgentDraft,
+} from '../data/logic.ts'
+import { supportsCustomAccountRefresh } from '../../contract/account-usage.ts'
 import { localizedDiagnostic } from '../data/diagnostics.ts'
 import { catalogEntryOf, catalogInstallUrl } from '../data/catalog.ts'
 import type { AcpAgentConfig, AgentDraft, DraftError } from '../data/logic.ts'
@@ -60,7 +68,7 @@ export function AgentForm(props: {
   const scope = props.editingId ?? 'new'
 
   const edit = (patch: Partial<AgentDraft>): void => {
-    setDraft((previous) => ({ ...previous, ...patch }))
+    setDraft((previous) => editAgentDraft(previous, patch))
     setFailure(undefined)
   }
   const save = (): void => {
@@ -247,6 +255,25 @@ export function AgentForm(props: {
             { className: css.hint },
             loginHint === undefined ? t('loginGenericInstruction') : t('loginSetupInstruction', { hint: loginHint }),
           ),
+        )
+      : null,
+    validation.config && supportsCustomAccountRefresh(draft.id.trim(), validation.config)
+      ? h(
+          'div',
+          { className: css.field },
+          h(
+            'label',
+            null,
+            h('input', {
+              type: 'checkbox',
+              disabled,
+              checked: validation.config.autoRefreshAccount === true,
+              'aria-describedby': `dsh-acp-${scope}-auto-refresh-hint`,
+              onChange: (e: { target: { checked: boolean } }) => edit({ autoRefreshAccount: e.target.checked }),
+            }),
+            t('autoRefreshAccount'),
+          ),
+          h('p', { className: css.hint, id: `dsh-acp-${scope}-auto-refresh-hint` }, t('autoRefreshAccountHint')),
         )
       : null,
     h(

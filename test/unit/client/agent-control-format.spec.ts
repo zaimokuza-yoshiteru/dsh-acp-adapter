@@ -155,6 +155,7 @@ describe('ACP Agent control presentation', () => {
       [{ state: 'ready', model: 'test' }, copy.reviewBadgeReady],
       [{ state: 'reviewing', model: 'test' }, copy.reviewBadgeReviewing],
       [{ state: 'manual', reason: 'agent' }, copy.reviewBadgeUnsupported],
+      [{ state: 'manual', reason: 'claude-opt-in' }, copy.reviewBadgeClaudeOptIn],
       [{ state: 'manual', reason: 'environment' }, copy.reviewBadgeUnsupported],
       [{ state: 'manual', reason: 'reconnect' }, copy.reviewBadgeUnavailable],
       [{ state: 'manual', reason: 'version', version: '2.99.0' }, copy.reviewBadgeUnavailable],

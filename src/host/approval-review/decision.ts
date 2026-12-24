@@ -10,7 +10,7 @@ import { permissionOperationEvidence, redactSecretText } from '../../domain/poli
 import { commandArgumentsOf, commandOf } from '../../domain/policy/permissions.ts'
 
 /** Audit version of the review prompt, evidence selection and decision schema. */
-export const APPROVAL_REVIEW_POLICY_VERSION = '8'
+export const APPROVAL_REVIEW_POLICY_VERSION = '9'
 
 const MAX_EVIDENCE_BYTES = 64 * 1024
 export const MAX_REVIEW_OUTPUT_BYTES = 4096
@@ -67,6 +67,8 @@ export function reviewPrompt(task: string, call: ToolCallUpdate, locale: string 
   if (op.content?.some((item) => item.type === 'unavailable'))
     throw new ApprovalReviewError('incomplete-evidence', 'Incomplete ACP approval evidence')
   const sensitive = createSensitiveFieldMatcher()
+  // Some headless CLIs expand @file before inference, even when the tool list is empty.
+  // JSON escaping keeps the evidence lossless without allowing attachment syntax.
   const action = JSON.stringify(op, function (this: unknown, key, value: unknown) {
     if (redactSecretText(key) !== key)
       throw new ApprovalReviewError('incomplete-evidence', 'ACP approval field obscured by redaction')
@@ -76,8 +78,8 @@ export function reviewPrompt(task: string, call: ToolCallUpdate, locale: string 
     if (safe !== value && /^\s*<redacted(?:-[^>]+)?>\s*$/i.test(safe))
       throw new ApprovalReviewError('incomplete-evidence', 'ACP approval target obscured by redaction')
     return safe
-  })
-  const userTask = JSON.stringify(redactSecretText(task))
+  }).replaceAll('@', '\\u0040')
+  const userTask = JSON.stringify(redactSecretText(task)).replaceAll('@', '\\u0040')
   if (Buffer.byteLength(action) + Buffer.byteLength(userTask) > MAX_EVIDENCE_BYTES)
     throw new ApprovalReviewError('incomplete-evidence', 'ACP approval evidence exceeds the review budget')
   const reasonFormat = locale

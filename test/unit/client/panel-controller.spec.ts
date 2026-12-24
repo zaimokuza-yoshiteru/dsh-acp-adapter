@@ -43,6 +43,39 @@ it('pins the verified reviewer and opts in atomically, refusing stale catalogs a
   controller.dispose()
 })
 
+it('pins a native route independently of ACP profiles and rejects a withdrawn or substituted model', async () => {
+  const selection = { profileId: 'dsh:provider', model: 'review-small', identity: '0123456789abcdef' }
+  const nativeReviewCatalogs = [
+    {
+      profileId: selection.profileId,
+      name: 'Local',
+      identity: selection.identity,
+      models: [{ id: selection.model, name: 'Small' }],
+    },
+  ]
+  const health = vi
+    .fn()
+    .mockResolvedValueOnce({ ok: true, value: { ...view([]), nativeReviewCatalogs } })
+    .mockResolvedValue({ ok: true, value: view([]) })
+  const { controller, mutate } = panel(health)
+  await controller.refreshHealth()
+  expect(await controller.selectReviewModel({ ...selection, identity: '1111111111111111' }, true)).toBe('refused')
+  expect(await controller.selectReviewModel({ ...selection, model: 'absent' }, true)).toBe('refused')
+  await controller.selectReviewModel(selection, true)
+  expect(mutate).toHaveBeenCalledWith(
+    [
+      { op: 'set', path: ['reviewSelection'], value: selection },
+      { op: 'set', path: ['aiApproval'], value: true },
+      { op: 'set', path: ['highRiskAction'], value: 'deny' },
+    ],
+    1,
+  )
+  await controller.refreshHealth()
+  expect(await controller.selectReviewModel(selection, true)).toBe('refused')
+  expect(mutate).toHaveBeenCalledOnce()
+  controller.dispose()
+})
+
 it('retains manual high-risk decisions when upgrading a previously enabled account', async () => {
   const { controller, mutate } = panel(vi.fn(), { aiApproval: true })
   await controller.setAiApproval(false)

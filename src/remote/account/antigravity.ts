@@ -131,7 +131,8 @@ export async function readAntigravityAccount(
   platform: string = process.platform,
 ): Promise<AccountFields> {
   // Both subprocesses must use the same configured CLI and login. Never pass a slash command as a prompt.
-  const [command] = await windowsAgentCommand(profile, profile.env, seam, signal, platform, true)
+  const launcher = { command: profile.command, pin: true }
+  const [command] = await windowsAgentCommand(launcher, profile.env, seam, signal, platform)
   const resolved = { ...profile, command }
   const version = await queryExecutableVersion(seam, command, profile.env, signal)
   signal.throwIfAborted()

@@ -230,6 +230,8 @@ export interface AcpPermissionReviewContext {
   readonly agent: acp.Implementation | null | undefined
   readonly task: () => string | undefined
   readonly toolCall: acp.ToolCallUpdate
+  /** A Claude operation verified against its original request and preceding tool update. */
+  readonly claudeOperation?: acp.ToolCallUpdate
   /** Available only when this business connection passed its source check before spawn. */
   readonly verifiedActorCwd?: string | undefined
   readonly sessionModel?: string | undefined

@@ -68,7 +68,6 @@ DSH 管理输入、会话和宿主工具。外部 Agent 负责模型、上下文
 额度条通常展示当前模型适用的最短时段。个人席位或某个时段用完时优先显示该项。多项用完时，个人席位优先，其次是已知重置时间最晚的时段。点开可看各项余额和已知的重置时间。面板按查看者时区显示，会话错误中的完整时间标明了宿主的时区偏移。仪表图标表示没有可确认的比例。上下文占用和会话消耗不能换算为订阅余额。
 
 - **Devin、Codex**。本机文件登录可核实且输入框可见时，每 5 分钟或在更早的重置时刷新。页面隐藏时暂停，返回后只补查已到期数据。更新期间可显示同一登录的上次结果，最长 10 分钟，任一时段重置则提前失效。
-- **自定义启动器**。改名的 Codex、Claude、Devin 和 Antigravity 启动器只支持手动查询。显式绑定运行时后，打开面板即查询。仅凭旧配置 ID（`codex`、`claude`、`devin`）识别时，每次打开先核对程序名，再点「查询账户信息」。结果仅在当前面板有效，切换启动器内的账号后请手动刷新。改名的 Devin 仅显示套餐。
 - **Claude Agent、Antigravity**。显示当前 CLI 能核实的官方额度。第三方服务和 API 密钥请查看对应服务商。
 - **OpenCode**。在插件详情或选择 Go 模型后的输入框查看本机 Console 登录的 Go 额度。其他模型按供应商核对。
 - **CodeBuddy、GitHub Copilot**。符合条件的配置提供套餐页或用量指南。使用 `cbc --acp` 时须显式选择 CodeBuddy 运行时。打开后请核对网页登录账户。企业私有部署请使用组织指定的入口。
@@ -76,10 +75,10 @@ DSH 管理输入、会话和宿主工具。外部 Agent 负责模型、上下文
 <details>
 <summary>账户隔离与数据来源</summary>
 
-- 自定义启动器应转发对应的账户命令，例如 Codex 的 `cli app-server`。使用本机程序的名称或绝对路径。Windows 还支持经过校验的 Codex 和 Claude npm 启动器。为避免切换工作目录后查错账号，Windows 上如指定 `CODEX_PATH`，请使用不含空格和命令行特殊字符的绝对路径。
-
-- 仅 Devin 和 Codex 可复用宿主内存预览。按 Agent、注册代次、启动配置和登录文件版本隔离。显示前核实登录，复用期间每 30 秒复核元数据，不启动 CLI。登录或权限变化时停止复用。
-- Devin 通过 `auth status` 和标准目录的 `devin/credentials.toml` 核实本机登录。额度查询通过宿主代理策略访问固定的 `https://server.codeium.com`，禁止重定向。仅用户、团队和套餐匹配时显示数据。只有三者仍匹配的临时通信失败才保留旧值并标记更新失败。按需余额以美元显示，保留正负号。自定义登录或查询失败时请到 [Devin 用量页](https://app.devin.ai/settings/usage) 核对。
+- Codex、Claude、Devin 和 Antigravity 使用配置的启动器查询账户。填写本机命令名或绝对路径，确保启动器转发查询参数（如 Codex 的 `cli app-server`）。Windows 省略后缀时优先查找 `.exe`，账户查询只接受校验通过的 Codex 和 Claude npm `.cmd` 启动器。Windows 的 `CODEX_PATH` 需使用不含空格或命令行特殊字符的绝对路径。
+- 自定义启动器默认手动刷新。只靠旧配置 ID 识别时，打开面板后还需核对命令并点击「查询账户信息」。对已绑定运行时且固定使用同一登录的 Codex 或 Devin，可在编辑 Agent 时勾选「允许自动刷新账户额度」。编辑命令、参数或环境后需重新选择。若脚本会自行切换账号，请保持关闭，切号后主动刷新。
+- Devin 和 Codex 仅在同一配置和登录下复用额度。登录或权限变化后，预览失效。
+- Devin 通过 `auth status` 和本机 `devin/credentials.toml` 核对登录。仅当用户、团队和套餐一致时，才显示来自 `https://server.codeium.com` 的额度。按需余额以美元显示。自定义登录或查询失败时，请查看 [Devin 用量页](https://app.devin.ai/settings/usage)。
 - Codex 从 ChatGPT 额度响应读取套餐，失败时可保留本次账户查询确认的套餐。Claude Agent 的 `get_usage` 和 OpenCode 的 `experimental.usage.limits` 不发送聊天提示。
 
 </details>

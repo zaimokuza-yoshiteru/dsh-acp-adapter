@@ -14,6 +14,7 @@ import {
   draftFromAgent,
   draftFromCatalogEntry,
   dropMaskedEnvKey,
+  editAgentDraft,
   effectiveRuntimeOf,
   emptyDraft,
   errorMessageOf,
@@ -689,6 +690,36 @@ describe('草稿种子：emptyDraft / draftFromCatalogEntry / draftFromAgent', (
     // 无绑定的 config 不带 runtime 字段（保持「无绑定 = 字段缺席」单一形态）
     expect('runtime' in draftFromAgent('foo', fooConfig)).toBe(false)
   })
+})
+
+it('retains quota refresh through display edits and requires a new opt-in after launch changes', () => {
+  const config: AcpAgentConfig = { name: 'Work', command: 'team-agent', runtime: 'codex', args: [], env: {} }
+  const draft = draftFromAgent('work', config)
+  const save = (value: AgentDraft) => validateAgentDraft(value, { work: config }, 'work').config
+  expect(save(draft)).toEqual(config)
+  const enabled = editAgentDraft(draft, { autoRefreshAccount: true })
+  const stored = save(enabled)!
+  expect(stored.autoRefreshAccount).toBe(true)
+  const reopened = draftFromAgent('work', stored)
+  expect(save(editAgentDraft(reopened, { name: 'A', loginHint: 'Sign in' }))?.autoRefreshAccount).toBe(true)
+  for (const patch of [
+    { id: 'other' },
+    { command: 'another-agent' },
+    { argsText: 'extra' },
+    { envText: 'LANG=en' },
+    { maskedEnv: { API_TOKEN: 'fixture' } },
+    { runtime: 'claude' as const },
+  ]) {
+    const next = editAgentDraft(reopened, patch)
+    expect(next.autoRefreshAccount).toBeUndefined()
+    expect(save(next)).not.toHaveProperty('autoRefreshAccount')
+  }
+  const reverted = editAgentDraft(editAgentDraft(reopened, { command: '' }), { command: config.command })
+  expect(save(reverted)).toEqual(config)
+  expect(save(editAgentDraft(reopened, { autoRefreshAccount: false }))).toEqual(config)
+  const masked = { ...reopened, maskedEnv: { API_TOKEN: 'fixture' } }
+  expect(save(masked)).not.toHaveProperty('autoRefreshAccount')
+  expect(save(dropMaskedEnvKey(masked, 'API_TOKEN'))).toEqual(config)
 })
 
 describe(' env 密钥掩码（draftFromAgent / validateAgentDraft / dropMaskedEnvKey）', () => {

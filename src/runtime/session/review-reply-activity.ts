@@ -1,6 +1,6 @@
 import { readReviewOperationDetail, safeReviewExplanation } from '../../contract/review-operation-detail.ts'
 import type * as acp from '@agentclientprotocol/sdk'
-import type { AcpPermissionAuditData } from '../../domain/policy/events.ts'
+import { isReviewDecision, type AcpPermissionAuditData } from '../../domain/policy/events.ts'
 
 type ReviewResult = Extract<AcpPermissionAuditData, { phase: 'ai-review-result' }>
 type CompletedReview = Extract<ReviewResult, { reason: string }>
@@ -67,7 +67,7 @@ export function observeReviewReply(publish: (receipt: ReviewReplyActivity) => vo
       if (data.phase !== 'decided') return
       selected =
         data.outcome === 'selected' &&
-        (data.decisionVia === 'devin-ai' || data.decisionVia === 'opencode-ai') &&
+        isReviewDecision(data.decisionVia) &&
         typeof data.optionId === 'string' &&
         (data.selectedOptionKind === 'allow_once' || data.selectedOptionKind === 'reject_once')
           ? { optionId: data.optionId, kind: data.selectedOptionKind }

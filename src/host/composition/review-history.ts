@@ -1,3 +1,4 @@
+import { reviewSources, reviewSourceVia } from '../../contract/review-source.ts'
 import { isApprovalReviewFailureCode } from '../../contract/approval-review.ts'
 import {
   readReviewOperationDetail,
@@ -35,7 +36,7 @@ const risks = ['not_high', 'high', 'unknown', 'error', 'timeout', 'cancelled'] a
 const scopes = ['within_scope', 'conflicts', 'unclear'] as const
 
 function replySource(via: unknown): AcpReviewHistoryEntry['source'] {
-  if (via === 'devin-ai' || via === 'opencode-ai') return 'ai'
+  if (reviewSourceVia(via)) return 'ai'
   if (via === 'native-question' || via === 'native-approval' || via === 'acp-ui' || via === 'native-fallback')
     return 'approval'
   if (via === 'external-policy') return 'policy'
@@ -80,14 +81,12 @@ export function projectApprovalReviews(
       asked.delete(id)
       const model =
         typeof data.model === 'string' &&
-        /^[\w.:-]+(?:\/[\w.:-]+)*$/.test(data.model) &&
+        /^[\w.:+-]+(?:\/[\w.:+-]+)*(?:@[\w.+-]+)?(?:\[1m\])?$/i.test(data.model) &&
         data.model.length <= 150 &&
         redactSecretText(data.model) === data.model
           ? data.model
           : undefined
-      const reviewer =
-        member(data.reviewAgent, ['devin', 'opencode'] as const) ??
-        (data.reviewAgent === undefined ? 'devin' : undefined)
+      const reviewer = member(data.reviewAgent, reviewSources) ?? (data.reviewAgent === undefined ? 'devin' : undefined)
       const judgment = data.phase === 'ai-review-result' ? member(data.status, risks) : undefined
       const scope = data.phase === 'ai-review-result' ? member(data.taskScope, scopes) : undefined
       const assessed = judgment === 'high' || judgment === 'not_high' || judgment === 'unknown'
@@ -133,7 +132,7 @@ export function projectApprovalReviews(
         reviewSeq: seq,
         reviewTime: time,
         judgment: 'unrecorded' as const,
-        reviewer: data.decisionVia === 'opencode-ai' ? ('opencode' as const) : ('devin' as const),
+        reviewer: reviewSourceVia(data.decisionVia)!,
         ...(question?.operation && { operation: question.operation }),
         ...(question?.detail && { detail: question.detail }),
       }

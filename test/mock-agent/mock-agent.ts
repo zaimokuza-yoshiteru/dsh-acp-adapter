@@ -465,7 +465,7 @@ async function handleInitialize(msg: MockRequest) {
     authMethods: [],
     agentInfo: {
       name: process.env.MOCK_AGENT_NAME ?? 'dsh-mock-acp-agent',
-      title: 'DSH Mock ACP Agent',
+      title: process.env.MOCK_AGENT_TITLE ?? 'DSH Mock ACP Agent',
       version: process.env.MOCK_AGENT_VERSION ?? '1.0.0',
     },
   })

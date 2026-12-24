@@ -4,7 +4,6 @@ import { lstat, open } from 'node:fs/promises'
 import { devinLoginFile, type AccountRead } from './login.ts'
 import { stripVTControlCharacters } from 'node:util'
 import type { AcpAgentConfig } from '../../contract/agent-config.ts'
-import { isLocalDevinReviewProfile } from '../../contract/devin-review.ts'
 import type { AcpAccountWindow } from '../../contract/account-usage.ts'
 import { queryExecutableVersion } from '../../runtime/process/executable-version.ts'
 import type { SubprocessSeam } from '../../runtime/process/subprocess.ts'
@@ -170,7 +169,7 @@ export async function readDevinQuota(
   request?: AccountRead,
 ): Promise<AccountFields> {
   const native = devinPlan(output)
-  if (!native.plan || !seam.localExecution || !isLocalDevinReviewProfile(profile)) return native
+  if (!native.plan || !seam.localExecution) return native
   const file = devinLoginFile(profile.env)
   const lines = stripVTControlCharacters(output)
     .split(/\r?\n/)

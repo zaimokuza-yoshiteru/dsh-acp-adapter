@@ -1,4 +1,5 @@
 import { effectiveRuntimeOf, type AcpAgentConfig } from './agent-config.ts'
+import { isLocalClaudeReviewProfile } from './claude-review.ts'
 import { isLocalDevinReviewProfile } from './devin-review.ts'
 import { isLocalOpenCodeReviewProfile } from './opencode-review.ts'
 
@@ -7,11 +8,13 @@ export type { ReviewAgent } from './agent-peer.ts'
 
 export type ReviewHighRiskAction = 'deny' | 'ask'
 
-/** Explicit consent to send review evidence through one configured CLI and model. */
+/** Explicit consent to send review evidence through one configured review source and model. */
 export interface ApprovalReviewSelection {
   readonly profileId: string
   readonly model: string
   readonly identity: string
+  /** Explicit per-destination consent. Older settings never delegate Claude requests. */
+  readonly includeClaude?: boolean
 }
 
 /** Stable, content-free reasons shared by native approval cards and audit details. */
@@ -78,6 +81,11 @@ export function approvalReviewAgent(id: string, profile: AcpAgentConfig): Review
   if (runtime === 'devin' && isLocalDevinReviewProfile(profile)) return 'devin'
   if (runtime === undefined && isLocalOpenCodeReviewProfile(profile)) return 'opencode'
   return undefined
+}
+
+export function approvalActor(id: string, profile: AcpAgentConfig): ReviewAgent | undefined {
+  if (effectiveRuntimeOf(id, profile) === 'claude' && isLocalClaudeReviewProfile(profile)) return 'claude'
+  return approvalReviewAgent(id, profile)
 }
 
 export function supportsLocalApprovalReview(platform: string): boolean {
