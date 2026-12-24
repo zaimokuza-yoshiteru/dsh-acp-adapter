@@ -6,6 +6,7 @@ import { hasLocalToolHost } from '../../../src/host/handoff/execution-host.ts'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
 import { createDetachedSession, createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { scopeTarget } from '@deepseek-ai/dsh-scope'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
@@ -100,6 +101,65 @@ describe('independent Agent sessions', () => {
         original.execute(selected, { agent, signal: new AbortController().signal } as never),
       ).rejects.toMatchObject({ code: 'ACP_SESSION_TOOL_DISABLED' })
       if (!ptc) expect(originalStep.declares(definition()!)).toBe(false)
+      await shutdown()
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+  it('rechecks the originating host before an independent task can enter the first step', async () => {
+    const ctx = new Context()
+    try {
+      const session = { id: SessionId('target'), header: { cwd: '/project' } } as Session
+      const origin = { id: SessionId('owner'), header: { cwd: '/project' } } as Session
+      const agent = { id: session.id, session } as Agent
+      const include = vi.fn()
+      ctx.provide('tools', { include })
+      ctx.provide('agents', { list: () => [] })
+      ctx.provide('sessions', { get: (id: string) => (id === origin.id ? origin : session) })
+      ctx.provide('workspaceRegistry', transferWorkspaces([]) as never)
+      for (const name of ['llm', 'sessionQuery', 'sessionController', 'sessionPersistence']) ctx.provide(name, {})
+      let withdrawn = false
+      ctx.provide('execHostPolicy', {
+        currentHost: () => ({ kind: 'local' }),
+        allowedHosts: (subject: Session) => (withdrawn && subject === origin ? [] : [{ kind: 'local' }]),
+      } as never)
+      const shutdown = installCreateAgentSession(
+        ctx,
+        setup().requests,
+        () => ['devin'],
+        () => 'verified',
+        () => true,
+      )
+      await expect.poll(() => include.mock.calls.length).toBeGreaterThan(0)
+      const message = createUserMessage({
+        source: {
+          kind: 'dsh-acp-adapter/agent-task',
+          sourceSessionId: origin.id,
+          requestKey: 'request',
+          agent: 'devin',
+          model: selected.model,
+          profileIdentity: 'verified',
+          launchScope: { workspaceId: null, cwd: '/project' },
+        },
+        content: [],
+      })
+      const admit = () =>
+        ctx.waterfall(
+          scopeTarget(agent, undefined),
+          'agent/pre-step',
+          {
+            agent,
+            messages: [message],
+            turn: 1,
+            step: 1,
+            signal: new AbortController().signal,
+            modelSelection: { provider: 'acp-devin', model: selected.model },
+          },
+          async () => ({ kind: 'enter' as const, messages: [message] }),
+        )
+      expect(await admit()).toMatchObject({ kind: 'enter' })
+      withdrawn = true
+      await expect(admit()).rejects.toMatchObject({ code: 'ACP_SESSION_EXECUTION_HOST' })
       await shutdown()
     } finally {
       await ctx.fiber.dispose()

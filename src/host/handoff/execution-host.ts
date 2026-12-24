@@ -49,6 +49,43 @@ export function hasLocalToolHost(ctx: Context, subject: Session | string, cold?:
   }
 }
 
+/** Retain projections only for sources that went cold while the task was queued.
+ * Callers check both endpoints synchronously after the last read, so a remounted
+ * Session or a policy change during another observation takes precedence. */
+export async function observeColdSources(ctx: Context, ids: readonly string[], signal: AbortSignal) {
+  using observations = new DisposableStack()
+  const data = new Map<string, ReadonlySessionData>()
+  try {
+    for (const source of new Set(ids)) {
+      const id = SessionId(source)
+      if (ctx.get('sessions', false)?.get(id)) continue
+      const cut = observations.use(await ctx.sessionQuery.observeSession(id, { signal, projectionMode: 'none' }))
+      if (cut.header.id !== id || cut.header.origin === 'subagent') throw transferHostError(ctx)
+      data.set(source, cut.data)
+    }
+  } catch {
+    signal.throwIfAborted()
+    throw transferHostError(ctx)
+  }
+  const leases = observations.move()
+  return {
+    check(source: string, target: Session) {
+      signal.throwIfAborted()
+      const sessions = ctx.get('sessions', false)
+      if (
+        sessions?.get(target.id) !== target ||
+        (!data.has(source) && !sessions.get(SessionId(source))) ||
+        !hasLocalToolHost(ctx, target) ||
+        !hasLocalToolHost(ctx, source, data.get(source))
+      )
+        throw transferHostError(ctx)
+    },
+    [Symbol.dispose]() {
+      leases.dispose()
+    },
+  }
+}
+
 export function transferHostError(ctx: Context) {
   return new HarnessError(
     hostLocale(ctx)?.toLowerCase().startsWith('zh')

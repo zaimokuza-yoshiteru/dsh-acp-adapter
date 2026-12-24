@@ -1,6 +1,6 @@
 import { observedLength, readObservedEvents } from '../composition/observation-events.ts'
 import { randomUUID } from 'node:crypto'
-import { hasLocalToolHost, transferHostError } from './execution-host.ts'
+import { hasLocalToolHost, observeColdSources, transferHostError } from './execution-host.ts'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import { createUserMessage, HarnessError } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
@@ -82,10 +82,16 @@ export class AcpHandoffs extends Service {
     // Recheck the selection that the host actually captured for the step.
     ctx.on(
       'agent/pre-step',
-      async ({ agent, modelSelection }, next) => {
+      async ({ agent, modelSelection, signal }, next) => {
         const decision = await next()
         if (decision.kind !== 'enter' || !decision.messages.some((m) => m.source.kind === 'acp-handoff'))
           return decision
+        const sources = decision.messages.flatMap(({ source }) => {
+          if (source.kind !== 'acp-handoff' || source.part !== 'delivery') return []
+          const record = this.store.readHandoff(agent.id, source.operationId)
+          return record?.phase === 'queued' && record.destinationSessionId === agent.id ? [record.sourceSessionId] : []
+        })
+        using hosts = await observeColdSources(ctx, sources, signal)
         const messages = decision.messages.flatMap<(typeof decision.messages)[number]>((m) => {
           if (m.source.kind !== 'acp-handoff') return [m]
           const record = this.store.readHandoff(agent.id, m.source.operationId)
@@ -116,7 +122,7 @@ export class AcpHandoffs extends Service {
               )
             )
               return []
-            if (!hasLocalToolHost(ctx, agent.session)) throw transferHostError(ctx)
+            hosts.check(record.sourceSessionId, agent.session)
           }
           // Settings may have changed since delivery was queued. Leave the committed transcript intact.
           if (m.source.part === 'delivery' && record.allowHistory && !this.historyEnabled())
@@ -329,7 +335,7 @@ export class AcpHandoffs extends Service {
         document: '',
         instruction: '',
         locale: command.locale,
-        allowHistory: this.historyEnabled(),
+        allowHistory: false,
         revision: 0,
       })
       agent.followup(
@@ -377,9 +383,11 @@ export class AcpHandoffs extends Service {
     const query = this.ctx.get('sessionQuery', false)
     if (!query) throw changedSession()
     using observed = await query.observeSession(SessionId(id), { projectionMode: 'none' })
-    const events = await readObservedEvents(observed)
     if (observed.header.id !== id) throw changedSession()
-    const receipt = handoffReceipt(source ? events.slice(record.throughSeq + 1) : events, record.id, part)
+    // A status poll needs only the receipt. Read earlier placement changes once on completion.
+    const from = source ? record.throughSeq + 1 : 0
+    const tail = await readObservedEvents(observed, from)
+    const receipt = handoffReceipt(tail, record.id, part)
     authorize(record.sourceSessionId)
     if (!source) authorize(id)
     // The inbox may have drained, or a directory may have changed, while
@@ -394,6 +402,10 @@ export class AcpHandoffs extends Service {
     if (!receipt.ok || (source && (!receipt.text || receipt.text.length > 65536)))
       return this.store.writeHandoff({ ...record, phase: 'interrupted' })
     if (!source) return this.store.writeHandoff({ ...record, phase: 'completed' })
+    const prior = await readObservedEvents(observed, 0, from)
+    authorize(record.sourceSessionId)
+    if (Number(observed.data.seq) !== observedLength(observed)) return record
+    const events = [...prior, ...tail]
     const observedCwd = observedWorkingDirectory(observed.header, events)
     const environmentId = observedEnvironment(events)
     if (!this.sameProfiles(record) || !this.sourceStillLocated(record, observedCwd, environmentId))
@@ -631,10 +643,12 @@ export class AcpHandoffs extends Service {
         if (this.closed || !this.historyEnabled() || this.ctx.get('agents', false)?.get(agent.id) !== agent)
           return false
         const current = this.store.readHandoff(destinationId, undefined, true)
+        const selection = agent.model.current()
         return (
           current?.id === id &&
           current.revision === revision &&
-          agent.model.current()?.provider === current.target.provider &&
+          selection?.provider === current.target.provider &&
+          selection.model === current.target.model &&
           this.sameProfiles(current)
         )
       },

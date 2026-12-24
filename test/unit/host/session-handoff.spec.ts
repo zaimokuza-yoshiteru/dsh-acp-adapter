@@ -274,39 +274,88 @@ it.each(['source', 'destination', 'both', 'withdrawn', 'unavailable'] as const)(
   },
 )
 
-it('rechecks the target tool host for an already queued delivery', async () => {
-  const f = fixture()
-  let remote = false
-  const directory = f.root.get('workingDirectory')!
-  Object.assign(directory, { host: () => (remote ? { id: 'ssh', cwd: '/project' } : undefined) })
-  await f.begin()
-  f.source.finish('summary')
-  const draft = (await f.service.action('original', { kind: 'status' }, f.allow))!
-  const id = draft.destinationSessionId!
-  await f.service.action(
-    id,
-    { kind: 'send', id: f.id, revision: draft.revision, document: 'reviewed', instruction: '', allowHistory: false },
-    f.allow,
-  )
-  const queued = f.sessions.get(id)!.agent.followup.mock.calls[0]![0]
-  const agent = f.sessions.get(id)!.agent as unknown as Agent
-  remote = true
-  await expect(
-    f.root.waterfall(
-      scopeTarget(agent, undefined),
-      'agent/pre-step',
-      {
-        agent,
-        messages: [queued],
-        turn: 1,
-        step: 1,
-        signal: new AbortController().signal,
-        modelSelection: f.target,
-      },
-      async () => ({ kind: 'enter' as const, messages: [queued] }),
-    ),
-  ).rejects.toMatchObject({ code: 'ACP_SESSION_EXECUTION_HOST' })
-})
+it.each(['source', 'target', 'cold source', 'source during lookup', 'target during lookup'] as const)(
+  'rechecks the %s tool host for an already queued delivery',
+  async (side) => {
+    const f = fixture()
+    const local = { kind: 'local' }
+    const remote = { kind: 'exec-host', id: 'ssh-dev', cwd: '/project' }
+    let revoked = ''
+    f.root.provide('execHostPolicy', {
+      currentHost: ({ id }: { id: string }) => (id === revoked && side === 'target' ? remote : local),
+      allowedHosts: ({ id }: { id: string }) => (id === revoked && side !== 'target' ? [remote] : [local]),
+    } as never)
+    await f.begin()
+    f.source.finish('summary')
+    const draft = (await f.service.action('original', { kind: 'status' }, f.allow))!
+    const id = draft.destinationSessionId!
+    await f.service.action(
+      id,
+      { kind: 'send', id: f.id, revision: draft.revision, document: 'reviewed', instruction: '', allowHistory: false },
+      f.allow,
+    )
+    const queued = f.sessions.get(id)!.agent.followup.mock.calls[0]![0]
+    const agent = f.sessions.get(id)!.agent as unknown as Agent
+    const cold = side !== 'target' && side !== 'source'
+    const release = vi.fn()
+    const observe = vi.spyOn(f.root.sessionQuery, 'observeSession')
+    if (cold) {
+      const sessions = f.root.sessions
+      const attached = sessions.get.bind(sessions)
+      let reattached = false
+      vi.spyOn(sessions, 'get').mockImplementation((key) =>
+        key === 'original' && !reattached ? undefined : attached(key),
+      )
+      const meta = { registered: true, seq: 10 }
+      f.root.provide('sessionProjections', {
+        getProjections: () => ({
+          asOfSeq: 10,
+          meta: { workingDirectoryHost: meta, acpExecution: meta },
+          values: { workingDirectoryHost: null, acpExecution: {} },
+        }),
+      } as never)
+      observe.mockImplementation(async () => {
+        if (revoked && side === 'source during lookup') reattached = true
+        if (revoked && side === 'target during lookup') revoked = id
+        const header = f.source.agent.session.header
+        const allowed = revoked && side === 'cold source' ? [remote] : null
+        return {
+          header,
+          data: {
+            header,
+            getStates: () => ({
+              asOfSeq: 10,
+              meta: { execHostPolicy: { ...meta, stateVersion: 3 } },
+              states: { execHostPolicy: { allowed } },
+            }),
+          },
+          [Symbol.dispose]: release,
+        } as never
+      })
+    }
+    f.duringRead.mockClear()
+    const admit = () =>
+      f.root.waterfall(
+        scopeTarget(agent, undefined),
+        'agent/pre-step',
+        {
+          agent,
+          messages: [queued],
+          turn: 1,
+          step: 1,
+          signal: new AbortController().signal,
+          modelSelection: f.target,
+        },
+        async () => ({ kind: 'enter' as const, messages: [queued] }),
+      )
+    expect(await admit()).toMatchObject({ kind: 'enter' })
+    revoked = side === 'target' ? id : 'original'
+    await expect(admit()).rejects.toMatchObject({ code: 'ACP_SESSION_EXECUTION_HOST' })
+    expect(observe).toHaveBeenCalledTimes(cold ? 2 : 0)
+    expect(release).toHaveBeenCalledTimes(cold ? 2 : 0)
+    expect(f.duringRead).not.toHaveBeenCalled()
+  },
+)
 
 it('omits the history tool hint when a queued delivery is admitted after withdrawal', async () => {
   let enabled = true
@@ -362,6 +411,7 @@ it('recovers one editable draft and delivers only its edited text to the selecte
   const draft = await recovered.action('original', { kind: 'status', id: f.id }, f.allow)
   expect(draft).toMatchObject({ phase: 'draft', document: 'original summary with private detail' })
   const id = draft!.destinationSessionId!
+  expect(draft).toMatchObject({ allowHistory: false })
   const destination = f.sessions.get(id)!
   expect(destination.agent.model.select).toHaveBeenCalledWith(f.target)
   const edits = { id: f.id, document: 'reviewed text dsh-session:opaque', instruction: 'continue', allowHistory: true }
@@ -388,6 +438,9 @@ it('recovers one editable draft and delivers only its edited text to the selecte
   expect(await recovered.historyFor(id)).toBeUndefined()
   const candidate = await recovered.historyCandidateFor(id)
   expect(candidate?.isCurrent()).toBe(false)
+  await destination.agent.model.select({ ...f.target, model: 'another-model' })
+  expect(candidate?.isCurrent()).toBe(false)
+  expect(await recovered.historyFor(id)).toBeUndefined()
   await destination.agent.model.select(f.target)
   expect(candidate?.isCurrent()).toBe(true)
   enabled = false
@@ -947,6 +1000,26 @@ it.each(['replaced', 'advanced'])('does not summarize a source that was %s durin
   expect(f.duringRead).toHaveBeenCalledExactlyOnceWith('original', 0, 2)
   expect(f.source.agent.followup).not.toHaveBeenCalled()
   expect(f.store.readHandoff('original')).toBeUndefined()
+})
+
+it('polls only the summary suffix and checks the original location before creating the destination', async () => {
+  const f = fixture()
+  for (let i = 2; i <= 150; i++) {
+    f.source.append('turn/start', { turn: i })
+    f.source.append('turn/end', { turn: i, reason: { kind: 'completed' } })
+  }
+  await f.begin()
+  const status = () => f.service.action('original', { kind: 'status' }, f.allow)
+  f.duringRead.mockClear()
+  expect(await status()).toMatchObject({ phase: 'summarizing' })
+  expect(await status()).toMatchObject({ phase: 'summarizing' })
+  expect(f.duringRead.mock.calls).toEqual([
+    ['original', 300, 301],
+    ['original', 300, 301],
+  ])
+  f.source.finish('finished')
+  expect(await status()).toMatchObject({ phase: 'draft', document: 'finished' })
+  expect(f.duringRead).toHaveBeenCalledWith('original', 0, 300)
 })
 
 it('leaves a just-finished summary pending until a fresh receipt instead of interrupting or duplicating it', async () => {

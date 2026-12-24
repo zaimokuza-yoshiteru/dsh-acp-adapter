@@ -15,7 +15,7 @@ import {
 } from '../../contract/model-selection.ts'
 import type { IndependentSessionRequests } from '../../persistence/independent-session.ts'
 import { createHandoffDestination, matchesTransferSource, transferLocation } from '../handoff/destination.ts'
-import { hasLocalToolHost, transferHostError } from '../handoff/execution-host.ts'
+import { hasLocalToolHost, observeColdSources, transferHostError } from '../handoff/execution-host.ts'
 import { sameTransferLocation, type AcpTransferLocation } from '../../contract/handoff.ts'
 
 const taskSource = 'dsh-acp-adapter/agent-task'
@@ -211,20 +211,26 @@ export function installCreateAgentSession(
         agent.status === 'running'
       scope.on(
         'agent/pre-step',
-        async ({ agent, modelSelection }, next) => {
+        async ({ agent, modelSelection, signal }, next) => {
           const decision = await next()
           if (decision.kind !== 'enter') return decision
-          for (const { source } of decision.messages) {
-            if (source.kind === taskSource && !hasLocalToolHost(scope, agent.session)) throw transferHostError(scope)
+          const tasks = decision.messages.flatMap(({ source }) => (source.kind === taskSource ? [source] : []))
+          if (!tasks.length) return decision
+          using hosts = await observeColdSources(
+            scope,
+            tasks.map((task) => task.sourceSessionId),
+            signal,
+          )
+          for (const source of tasks) {
+            hosts.check(source.sourceSessionId, agent.session)
             if (
-              source.kind === taskSource &&
-              (closing ||
-                (source.launchScope !== undefined &&
-                  (!sameTransferLocation(transferLocation(scope, agent.session, 'execution'), source.launchScope) ||
-                    !matchesTransferSource(scope, source.sourceSessionId, source.launchScope))) ||
-                modelSelection.provider !== acpRouteId(source.agent) ||
-                modelSelection.model !== source.model ||
-                targetProfile(source.agent) !== source.profileIdentity)
+              closing ||
+              (source.launchScope !== undefined &&
+                (!sameTransferLocation(transferLocation(scope, agent.session, 'execution'), source.launchScope) ||
+                  !matchesTransferSource(scope, source.sourceSessionId, source.launchScope))) ||
+              modelSelection.provider !== acpRouteId(source.agent) ||
+              modelSelection.model !== source.model ||
+              targetProfile(source.agent) !== source.profileIdentity
             )
               throw new Error(
                 'ACP_SESSION_TARGET_CHANGED: The workspace, Agent or model changed before the task was admitted.',
