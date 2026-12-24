@@ -11,7 +11,7 @@ import {
 } from 'react'
 import { Button, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types'
+import type { DisplayCatalog } from '../coordinator/composer-catalog.ts'
 import type { SnapshotSelectorHook } from '@deepseek-ai/dsh-client-store'
 import { acpAgentIdFromRoute } from '../../contract/agent-config.ts'
 import { includesRoute, type UseRouteOwnership } from '../data/managed-routes.ts'
@@ -214,7 +214,7 @@ type EditorProps = HandoffProps & {
   language(): 'zh' | 'en'
   useAgentSettings: SnapshotSelectorHook<AcpScopeSnapshot>
   useRouteOwnership: UseRouteOwnership
-  loadModelCatalog(): Promise<ModelCatalog | null>
+  modelCatalog: DisplayCatalog
   profileName(provider: string): string | undefined
 }
 
@@ -230,24 +230,12 @@ function Draft({
   record,
   t,
   language,
-  loadModelCatalog,
+  modelCatalog,
   profileName,
   useAgentSettings,
   useRouteOwnership,
 }: EditorProps & { record: AcpHandoffView }): ReactNode {
-  const [catalog, setCatalog] = useState<ModelCatalog | null>(null)
-  useEffect(() => {
-    let current = true
-    void loadModelCatalog().then(
-      (value) => {
-        if (current) setCatalog(value)
-      },
-      () => {},
-    )
-    return () => {
-      current = false
-    }
-  }, [loadModelCatalog])
+  const catalog = useSyncExternalStore(modelCatalog.subscribe, modelCatalog.getSnapshot) ?? null
   const historyAvailable = useAgentSettings((state) =>
     state.status === 'ready' && state.value ? state.value.handoffHistoryTool !== false : !record.historyToolDisabled,
   )

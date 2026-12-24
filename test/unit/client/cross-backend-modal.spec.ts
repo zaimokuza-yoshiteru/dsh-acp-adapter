@@ -69,7 +69,7 @@ it.each([
   }
   const modal = CrossBackendModal({
     coordinator,
-    loadModelCatalog: async () => catalog,
+    modelCatalog: { getSnapshot: () => catalog, subscribe: () => () => {} },
     profileName: () => 'My Agent',
     t,
   } as never) as {
@@ -109,7 +109,7 @@ it.each([
       }),
       subscribe: () => () => {},
     },
-    loadModelCatalog: async () => catalog,
+    modelCatalog: { getSnapshot: () => catalog, subscribe: () => () => {} },
     profileName: () => undefined,
     t,
   } as never) as { props: { description: string } }
@@ -144,7 +144,7 @@ it.each([undefined, 'handoffSourceBusy'] as const)(
         confirm,
         beginHandoff,
       },
-      loadModelCatalog: async () => catalog,
+      modelCatalog: { getSnapshot: () => catalog, subscribe: () => () => {} },
       profileName: () => 'My Agent',
       t,
       language: () => 'zh',
@@ -170,7 +170,7 @@ it.each([undefined, 'handoffSourceBusy'] as const)(
       }
     }
     const [, handoff, blank] = modal.props.footer.props.children
-    expect(modal.props.title).toBe(t('crossBackendTitle', { target: 'My Agent · internal-model-id' }))
+    expect(modal.props.title).toBe(t('crossBackendTitle', { target: 'My Agent · Model Name' }))
     expect(modal.props.description).toBe('crossBackendDescription')
     expect(blank.props).toMatchObject({ variant: 'primary', 'data-modal-autofocus': '' })
     expect(blank.props.children).toBe('handoffBlank')

@@ -24,7 +24,8 @@ import { acpAgentIdFromRoute } from '../../contract/agent-config.ts'
 import { accountTarget } from './account-query.ts'
 import type { AcpScopeSnapshot } from '../data/logic.ts'
 import { includesRoute, type UseRouteOwnership } from '../data/managed-routes.ts'
-import { composerSelection, useComposerDefault, type ComposerDefaultProvider } from './composer-provider.ts'
+import { composerSelection, useComposerDefault } from './composer-provider.ts'
+import type { ComposerDefaults } from '../coordinator/composer-catalog.ts'
 import { ApprovalReviewHistory, type ReadApprovalReviews } from './ApprovalReviewHistory.ts'
 import { ApprovalReviewBadge } from './ApprovalReviewBadge.ts'
 import type { ComposerReviewStatus } from '../data/stores/composer-review.ts'
@@ -35,9 +36,8 @@ import { profileIcon } from './AgentIcon.ts'
 import css from './AccountPlanControl.module.css'
 
 type Props = PropsRuntime<'conversation.input.left'> &
-  PropsLocale<'acpActivity'> &
-  Pick<ComposerDefaultProvider, 'watchDefaultProvider'> & {
-    getDefaultSelection(): Promise<{ provider: string; model: string } | undefined>
+  PropsLocale<'acpActivity'> & {
+    readonly defaults: ComposerDefaults
     useAccountSettings: SnapshotSelectorHook<AcpScopeSnapshot>
     useRouteOwnership: UseRouteOwnership
     usePlanOpen: SnapshotSelectorHook<boolean>
@@ -57,8 +57,7 @@ export function AccountPlanControl({
   useAccountSettings,
   useDocumentPortal,
   useRouteOwnership,
-  getDefaultSelection,
-  watchDefaultProvider,
+  defaults,
   usePlanOpen,
   useReviewStatus,
   setOpen,
@@ -68,7 +67,7 @@ export function AccountPlanControl({
   t,
 }: Props) {
   const Portal = useDocumentPortal()
-  const fallback = useComposerDefault(getDefaultSelection, watchDefaultProvider)
+  const fallback = useComposerDefault(defaults) ?? undefined
   const selection = composerSelection(useProjection('modelSelection'), fallback)
   const provider = selection?.provider
   const owned = useRouteOwnership((routes) => includesRoute(routes.providers, provider))

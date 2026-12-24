@@ -189,13 +189,12 @@ describe('same-profile continuation of a session ACP never bound', () => {
       h.agent.inbox.append('next-turn', pending)
       const source = h.agent.session
       const id = SessionId('queued-fork')
+      // The in-memory AgentLoop service has no durable fork handle.
       const { header, options } = buildForkCreation(source.readonlyView(), id, {
         at: source.snapshotEvents().at(-1)!.seq,
       })
-      const child = await h.ctx.agents.create({
-        sessionId: id,
-        meta: header,
-        ...options,
+      const data = await h.ctx.sessionData.create(id, header, options)
+      const child = await h.ctx.agents.createFromData(data, {
         agentOptions: { provider: 'acp-unbound', model: 'scripted' },
       })
       try {

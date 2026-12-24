@@ -141,7 +141,6 @@ describe('AcpRemoteService current public surface', () => {
       expect(local.devinReviewModels).toBeUndefined()
     }
     expect(rows.find((row) => row.id === 'remote')!.devinReviewModels).toBeUndefined()
-    expect(local.reviewVersionUnsupported).toBeUndefined()
     const unavailable: Array<AcpProbeSnapshotLike | undefined> = [
       undefined,
       { ...snap, key: 'another-profile' },
@@ -153,7 +152,6 @@ describe('AcpRemoteService current public surface', () => {
     for (const snapshot of unavailable) {
       const row = (await check(snapshot, true).health()).providers[0]
       expect(row?.devinReviewModels).toBeUndefined()
-      expect(row?.reviewVersionUnsupported).toBeUndefined()
     }
     for (const version of ['3000.14.30820', '3000.16.16', 'unknown', '']) {
       const samePeer = { ...snap, result: { ...snap.result, agentInfo: { ...handshake, version } } }
@@ -161,7 +159,6 @@ describe('AcpRemoteService current public surface', () => {
       expect(row?.probe.status).toBe('ok')
       expect(row?.devinReviewModels).toEqual(local.devinReviewModels)
       expect(row?.reviewIdentity).toEqual(local.reviewIdentity)
-      expect(row?.reviewVersionUnsupported).toBeUndefined()
       expect((await check(samePeer, false).health()).providers[0]?.devinReviewModels).toBeUndefined()
     }
     const empty = { ...snap, result: { ...snap.result, models: [{ id: ACP_CURRENT_CONFIG_MODEL_ID }] } }
@@ -213,8 +210,6 @@ describe('AcpRemoteService current public surface', () => {
     expect(one?.openCodeReviewModels).toEqual(
       supportsLocalApprovalReview(process.platform) ? [{ id: 'work/fast', name: 'work/fast' }] : undefined,
     )
-    expect(one?.reviewVersionUnsupported).toBeUndefined()
-    expect(two?.reviewVersionUnsupported).toBeUndefined()
     expect(two?.openCodeReviewModels).toEqual(one?.openCodeReviewModels)
     expect(one?.devinReviewModels).toBeUndefined()
     expect(JSON.stringify([one, two])).not.toContain('test-secret')

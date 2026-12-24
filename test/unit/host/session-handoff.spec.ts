@@ -7,6 +7,7 @@ import { scopeTarget } from '@deepseek-ai/dsh-scope'
 import { Context } from '@deepseek-ai/cordis'
 import { createUserMessage, HarnessError, type UserMessage } from '@deepseek-ai/dsh-llm'
 import { afterEach, expect, it, vi } from 'vitest'
+import { transferWorkspaces, type TransferWorkspace } from '../../support/transfer-workspaces.ts'
 import { AcpHandoffs } from '../../../src/host/handoff/service.ts'
 import { createAcpSidecar } from '../../../src/persistence/sidecar.ts'
 import type { AcpHandoffTarget } from '../../../src/contract/handoff.ts'
@@ -80,7 +81,7 @@ function fixture(history = () => true) {
   const sessions = new Map([[source.agent.id, source]])
   const target = { provider: 'acp-other', model: 'requested' }
   const profiles = new Map([['acp-other', 'verified-cli']])
-  const workspaces: { id: string; path: string; sessionIds: string[] }[] = []
+  const workspaces: TransferWorkspace[] = []
   const archived: string[] = []
   const directories = new Map<string, string>()
   const stat = vi.fn(async (_id: string): Promise<object | undefined> => undefined)
@@ -98,7 +99,7 @@ function fixture(history = () => true) {
   const create = vi.fn((request: { sessionId: string; workspaceId?: string; cwd?: string }) => {
     const workspace = workspaces.find((row) => row.id === request.workspaceId)
     const child = conversation(request.sessionId, { provider: 'native', model: 'default' }, false)
-    child.agent.session.header.cwd = workspace?.path ?? request.cwd ?? '/project'
+    child.agent.session.header.cwd = workspace?.directories[0] ?? request.cwd ?? '/project'
     sessions.set(request.sessionId, child)
     workspace?.sessionIds.push(request.sessionId)
     return Promise.resolve({ sessionId: request.sessionId })
@@ -115,7 +116,7 @@ function fixture(history = () => true) {
     const services = {
       agents: { get: (id: string) => sessions.get(id)?.agent },
       sessions: { get: (id: string) => sessions.get(id)?.agent.session, flush: vi.fn(async () => true) },
-      workspaceRegistry: { list: () => workspaces, archivedSessionIds: archived },
+      workspaceRegistry: transferWorkspaces(workspaces, archived),
       workingDirectory: { get: (session: { id: string }) => directories.get(session.id), set: move, ensure },
       sessionQuery: {
         observeSession: (id: string) => {
@@ -232,20 +233,22 @@ it('delivers an edited handoff without history when a stale client grants it aft
   expect(await f.mount().historyFor(destination)).toBeUndefined()
 })
 
-it.each(['source', 'destination', 'both', 'unavailable'] as const)(
+it.each(['source', 'destination', 'both', 'withdrawn', 'unavailable'] as const)(
   'keeps edits retryable without delivery when the tool host changes on %s',
   async (where) => {
     const f = fixture()
     let local = false
     const set = vi.fn()
-    f.root.provide('toolExecHosts', {
-      set,
-      selectionOf(session: { id: string }) {
-        if (local) return undefined
+    f.root.provide('execHostPolicy', {
+      setCurrentHost: set,
+      allowedHosts: () =>
+        where === 'withdrawn' && !local ? [{ kind: 'exec-host', id: 'ssh-dev', cwd: '/project' }] : [{ kind: 'local' }],
+      currentHost(session: { id: string }) {
+        if (local || where === 'withdrawn') return { kind: 'local' }
         if (where === 'unavailable') throw new Error('private host information')
-        if (where === 'source' && session.id !== 'original') return undefined
-        if (where === 'destination' && session.id === 'original') return undefined
-        return { host: 'ssh-dev', cwd: '/project' }
+        if (where === 'source' && session.id !== 'original') return { kind: 'local' }
+        if (where === 'destination' && session.id === 'original') return { kind: 'local' }
+        return { kind: 'exec-host', id: 'ssh-dev', cwd: '/project' }
       },
     } as never)
     await f.begin()
@@ -458,10 +461,122 @@ it('discards interrupted source output and never creates a target on cancel', as
 function worktreeHandoff() {
   const f = fixture()
   const worktree = '/project/worktrees/feature'
-  f.workspaces.push({ id: 'project', path: '/project', sessionIds: ['original'] })
+  f.workspaces.push({ id: 'project', directories: ['/project'], sessionIds: ['original'] })
   f.directories.set('original', worktree)
   return { ...f, worktree }
 }
+
+it('starts at the new main directory after a reorder, and refuses a queued delivery after another root changes', async () => {
+  const f = fixture()
+  const project: TransferWorkspace = {
+    id: 'selected',
+    directories: ['/new-main', '/project'],
+    sessionIds: ['original'],
+  }
+  f.workspaces.push({ id: 'same-path', directories: ['/new-main'], sessionIds: [] }, project)
+  f.source.append('environment/change', { id: 'env-selected' })
+  await f.begin()
+  f.source.finish('summary')
+  const service = f.mount()
+  const draft = (await service.action('original', { kind: 'status' }, f.allow))!
+  const id = draft.destinationSessionId!
+  expect(f.create).toHaveBeenCalledExactlyOnceWith({ sessionId: id, workspaceId: 'selected' })
+  expect(f.move).not.toHaveBeenCalled()
+  const target = f.sessions.get(id)!.agent
+  expect(target.session.header.cwd).toBe('/new-main')
+  await service.action(
+    id,
+    {
+      kind: 'send',
+      id: f.id,
+      revision: draft.revision,
+      document: draft.document,
+      instruction: '',
+      allowHistory: true,
+    },
+    f.allow,
+  )
+  const grant = await f.mount().historyFor(id)
+  expect(grant).toMatchObject({
+    workspaceId: 'selected',
+    sourceCwd: '/new-main',
+    sourceExecutionCwd: '/project',
+    environmentKey: expect.any(String),
+  })
+  expect(grant?.destinationWorktree).toBeUndefined()
+  const queued = target.followup.mock.calls[0]![0]
+  expect(JSON.stringify(queued.source)).not.toContain('/project')
+  const agent = target as unknown as Agent
+  const admit = () =>
+    f.root.waterfall(
+      scopeTarget(agent, undefined),
+      'agent/pre-step',
+      { agent, messages: [queued], turn: 1, step: 1, signal: new AbortController().signal, modelSelection: f.target },
+      async () => ({ kind: 'enter' as const, messages: [queued] }),
+    )
+  expect(await admit()).toMatchObject({ kind: 'enter' })
+  f.archived.push('original')
+  expect(await admit()).toMatchObject({ kind: 'reject' })
+  f.archived.pop()
+  project.sessionIds = [id]
+  expect(await admit()).toMatchObject({ kind: 'reject' })
+  project.sessionIds.push('original')
+  expect(await admit()).toMatchObject({ kind: 'enter' })
+  project.directories[1] = '/private'
+  expect(await admit()).toMatchObject({ kind: 'reject' })
+})
+
+it.each(['add', 'remove', 'replace', 'regroup'] as const)(
+  'keeps the summary private when workspace resources change mid-generation (%s)',
+  async (change) => {
+    const f = worktreeHandoff()
+    const project = f.workspaces[0]!
+    if (change !== 'add') project.directories.push('/reference')
+    await f.begin()
+    f.source.finish('review this summary')
+    if (change === 'add') project.directories.push('/private')
+    if (change === 'remove') project.directories.pop()
+    if (change === 'replace') project.directories[1] = '/private'
+    if (change === 'regroup') project.id = 'other-same-directory'
+    expect(await f.mount().action('original', { kind: 'status' }, f.allow)).toMatchObject({
+      phase: 'interrupted',
+      document: 'review this summary',
+      destinationSessionId: null,
+    })
+    expect(f.create).not.toHaveBeenCalled()
+  },
+)
+
+it('rejects a workspace change during discovery before requesting a summary', async () => {
+  const f = worktreeHandoff()
+  f.prepareCall.mockImplementationOnce(async () => {
+    f.workspaces[0]!.directories.push('/private')
+    return {}
+  })
+  await expect(f.begin()).rejects.toMatchObject({ code: 'session/agent-busy' })
+  expect(f.source.agent.followup).not.toHaveBeenCalled()
+})
+
+it('does not reattach a destination detached after a lost create reply', async () => {
+  const f = worktreeHandoff()
+  await f.begin()
+  f.source.finish('summary')
+  const create = f.create.getMockImplementation()!
+  f.create.mockImplementationOnce(async (request) => {
+    await create(request)
+    throw new Error('lost reply')
+  })
+  await expect(f.service.action('original', { kind: 'status' }, f.allow)).rejects.toThrow('lost reply')
+  const project = f.workspaces[0]!
+  const detached = project.sessionIds.pop()!
+  await expect(f.mount().action('original', { kind: 'status' }, f.allow)).rejects.toMatchObject({
+    code: 'session/agent-busy',
+  })
+  expect(project.sessionIds).toEqual(['original'])
+  expect(f.sessions.get(detached)!.agent.followup).not.toHaveBeenCalled()
+  expect(f.move).not.toHaveBeenCalled()
+  expect(f.create).toHaveBeenCalledTimes(1)
+})
 
 it.each(['before move', 'after move', 'old draft'] as const)(
   'resumes the same named-project handoff after %s and preserves its checkout and history scope',
@@ -576,7 +691,7 @@ it('retains the summary without transferring it if the source moved during gener
   const f = fixture()
   await f.begin()
   f.source.finish('completed at the original location')
-  f.workspaces.push({ id: 'another-workspace', path: '/another', sessionIds: ['original'] })
+  f.workspaces.push({ id: 'another-workspace', directories: ['/another'], sessionIds: ['original'] })
   expect(await f.service.action('original', { kind: 'status' }, f.allow)).toMatchObject({
     phase: 'interrupted',
     destinationSessionId: null,
@@ -604,7 +719,7 @@ it.each(['workspace', 'cwd'])('keeps the document out of a destination with a ch
       },
       f.allow,
     )
-  if (move === 'workspace') f.workspaces.push({ id: 'other', path: '/project', sessionIds: [id] })
+  if (move === 'workspace') f.workspaces.push({ id: 'other', directories: ['/project'], sessionIds: [id] })
   else f.directories.set(id, '/other')
   await expect(send()).rejects.toMatchObject({ code: 'session/agent-busy' })
   expect(f.sessions.get(id)!.agent.followup).not.toHaveBeenCalled()

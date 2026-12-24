@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { AcpTransferLocation } from '../../contract/handoff.ts'
 import type { AcpPlanOwner } from '../../contract/identified-plan.ts'
 import { SUBAGENT_DESCRIPTOR_VERSION } from '@deepseek-ai/dsh-subagent'
 import type { AcpActivityPresentation } from '../policy/activity-presentation.ts'
@@ -52,6 +53,7 @@ export const sessionFactsSchema = z.object({
   firstTurnOptions: firstTurnOptionsSchema.optional(),
   delegationInteraction: z.enum(delegationInteractions).nullable().optional(),
   legacyToolEnvironment: z.literal(true).optional(),
+  followedEnvironmentId: z.string().min(1).optional(),
   preselectionRevision: z.number().int().positive().optional(),
   unsentModelSwitch: unsentModelSwitchSchema.extend({ failureSeq: z.number().int().nonnegative() }).optional(),
 })
@@ -202,6 +204,9 @@ export function applySessionFact(previous: SessionFacts, event: SessionEventLike
     }
   }
   const data = typeof event.data === 'object' && event.data !== null ? (event.data as Record<string, unknown>) : {}
+  // A session keeps following the recorded environment even when regrouped.
+  if (event.type === 'environment/change' && typeof data.id === 'string' && data.id)
+    return { ...state, followedEnvironmentId: data.id }
   // Pre-0.3 SSH selections used environment. DSH now reads only host and would
   // otherwise interpret such an event as local. Track only the last selection.
   if (event.type === 'workspace-root/change') {
@@ -269,7 +274,7 @@ export function applySessionFact(previous: SessionFacts, event: SessionEventLike
 /** Live read face backed by native Session and projection services, not a log copy. */
 export interface SessionLike {
   /** Current external tool execution location. Read again at transport dispatch. */
-  readonly transferLocation?: { readonly workspaceId: string | null; readonly cwd: string } | undefined
+  readonly transferLocation?: AcpTransferLocation | undefined
   /** Validate completed, visible source messages against the live DSH surface; recheck before delivery. */
   historyContinuationGuard?(
     reply: {

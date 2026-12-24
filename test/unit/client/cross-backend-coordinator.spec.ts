@@ -610,6 +610,12 @@ describe('cross-backend coordinator', () => {
     const stop = f.coordinator.start()
     await settle()
     expect(f.coordinator.getSnapshot().pending?.reason).toBe('model-switch')
+    expect(f.remote.session.selectModel).not.toHaveBeenCalled()
+    expect(f.remote.dshAcp.restoreHandoffSource).toHaveBeenCalledExactlyOnceWith(
+      'session-1',
+      { provider: 'acp-codex', model: 'old' },
+      { provider: 'acp-codex', model: 'new' },
+    )
     expect(f.select).toHaveBeenCalledWith({
       sessionId: 'session-1',
       provider: 'acp-codex',

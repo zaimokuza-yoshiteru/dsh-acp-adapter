@@ -4,6 +4,7 @@ import { Button, DisclosureRow, IconInfoOutlineMedium, Tooltip } from '@deepseek
 import { ScopedModal } from './ScopedModal.ts'
 import type { CrossBackendPhase } from '../data/cross-backend-controller.ts'
 import type { CrossBackendModelSelection } from '../data/cross-backend-controller.ts'
+import type { DisplayCatalog } from '../coordinator/composer-catalog.ts'
 import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types'
 import { isAcpAgentManagedModel, isAcpCurrentConfigModel } from '../../contract/model-selection.ts'
 import type { CrossBackendCoordinator } from '../coordinator/cross-backend-coordinator.ts'
@@ -71,7 +72,7 @@ function HandoffButton({
 
 export function CrossBackendModal({
   coordinator,
-  loadModelCatalog,
+  modelCatalog,
   profileName,
   sessionAccessSource,
   language,
@@ -80,12 +81,12 @@ export function CrossBackendModal({
   coordinator: CrossBackendCoordinator
   language: () => 'zh' | 'en'
   sessionAccessSource: SessionAccessSource
-  loadModelCatalog: () => Promise<ModelCatalog | null>
+  modelCatalog: DisplayCatalog
   profileName: (provider: string) => string | undefined
   t: Translate
 }): ReactNode {
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false)
-  const [catalog, setCatalog] = useState<ModelCatalog | null>(null)
+  const catalog = useSyncExternalStore(modelCatalog.subscribe, modelCatalog.getSnapshot) ?? null
   const snapshot = useSyncExternalStore(
     (listener) => coordinator.subscribe(listener),
     () => coordinator.getSnapshot(),
@@ -95,20 +96,6 @@ export function CrossBackendModal({
   useEffect(() => {
     setDiagnosticsOpen(false)
   }, [pending?.ticket.key])
-  useEffect(() => {
-    if (pending === null) return
-    let active = true
-    void loadModelCatalog()
-      .then((value) => {
-        if (active) setCatalog(value)
-      })
-      .catch(() => {
-        if (active) setCatalog(null)
-      })
-    return () => {
-      active = false
-    }
-  }, [loadModelCatalog, pending?.ticket.key])
   if (pending === null) return null
   const target = pending.ticket.targetSelection
   const modelSwitch = pending.reason === 'model-switch'

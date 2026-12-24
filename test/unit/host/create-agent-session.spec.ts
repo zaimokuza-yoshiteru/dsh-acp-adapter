@@ -1,3 +1,6 @@
+import { transferWorkspaces, type TransferWorkspace } from '../../support/transfer-workspaces.ts'
+import { sameTransferLocation } from '../../../src/contract/handoff.ts'
+import { matchesTransferSource, transferLocation } from '../../../src/host/handoff/destination.ts'
 import { AcpSessionFacts } from '../../../src/host/composition/session-facts.ts'
 import { hasLocalToolHost } from '../../../src/host/handoff/execution-host.ts'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
@@ -238,6 +241,46 @@ it('binds authority to an admitted foreground owner input in a main Session, inc
   auth.claimed(child, 1, owner)
   auth.committed(child, owner)
   expect(auth.owner(child)).toBeUndefined()
+})
+
+it('binds owner requests to the original project and directories even when the Session follows a different environment', async () => {
+  const ctx = new Context()
+  try {
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(MemorySessionDataService)
+    await ctx.plugin(SessionProjectionRegistry)
+    await ctx.plugin(AcpSessionFacts)
+    const session = await createLiveSession(ctx, { id: SessionId('owner'), meta: { cwd: '/project' } })
+    const row: TransferWorkspace = { id: 'home', directories: ['/project', '/docs'], sessionIds: [session.id] }
+    const workspaces = [row]
+    ctx.provide('workspaceRegistry', transferWorkspaces(workspaces) as never)
+    const placement = (source: Session) => transferLocation(ctx, source, 'placement')
+    const auth = new CreateSessionAuthority(placement)
+    const owner = createUserMessage({
+      content: [],
+      source: { kind: 'user', rpcId: 'request' } as UserMessage['source'],
+    })
+    auth.claimed(session, 1, owner)
+    auth.committed(session, owner)
+    session.append('environment/change', { id: 'env-home' })
+    const original = auth.placement(session)!
+    expect(original).toMatchObject({ workspaceId: 'home', cwd: '/project', environmentKey: expect.any(String) })
+    expect(sameTransferLocation(placement(session), original)).toBe(true)
+    expect(matchesTransferSource(ctx, session.id, original)).toBe(true)
+    row.directories.push('/extra')
+    expect(sameTransferLocation(placement(session), original)).toBe(false)
+    row.directories.pop()
+    row.sessionIds = []
+    expect(matchesTransferSource(ctx, session.id, original)).toBe(false)
+    expect(placement(session)).toBeUndefined()
+    workspaces.push({ id: 'other', directories: ['/project'], sessionIds: [session.id] })
+    expect(placement(session)).toBeUndefined()
+    // DSH keeps the log entry even when deletion removes the old environment.
+    workspaces.length = 0
+    expect(placement(session)).toEqual({ workspaceId: null, cwd: '/project' })
+  } finally {
+    await ctx.fiber.dispose()
+  }
 })
 
 it('reads the same official execution-host selection from attached and cold session data without opening an Agent', async () => {

@@ -579,7 +579,7 @@ describe('AcpProfileAdapter generation and dispatch boundaries', () => {
         appendContext('runtime-context', 'Current DSH mode: read-only.')
         const agent = { id: native.header.id, session: native, inbox: { nextStep: [] } } as never
         ctx.provide('agents', { get: () => agent } as never)
-        ctx.tools.register(
+        const withdrawSkill = ctx.tools.register(
           defineTool({
             name: 'skill',
             description: 'Load a DSH skill.',
@@ -633,6 +633,8 @@ describe('AcpProfileAdapter generation and dispatch boundaries', () => {
         expect(JSON.stringify(afterProjection)).toContain('Current question')
         expect(JSON.stringify(afterProjection)).not.toContain('office-docx')
         expect(JSON.stringify(afterProjection)).not.toContain('Current DSH mode: read-only.')
+        withdrawSkill()
+        expect(nativeView.currentModelContextSnapshots?.().map(({ source }) => source)).toEqual(['runtime-context'])
       } finally {
         await ctx.fiber.dispose()
       }

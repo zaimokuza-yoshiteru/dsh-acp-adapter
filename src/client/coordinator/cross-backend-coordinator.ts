@@ -654,13 +654,13 @@ export class CrossBackendCoordinator {
       restoreSource: async (selection: CrossBackendModelSelection) => {
         if (!current()) return withdrawn
         try {
-          const result =
-            selection.provider !== ticket.targetSelection.provider
-              ? await remote.dshAcp.restoreHandoffSource(ticket.sourceSessionId, selection, ticket.targetSelection)
-              : await remote.session.selectModel({
-                  sessionId: ticket.sourceSessionId as SessionId,
-                  ...selection,
-                })
+          // The native selection RPC also changes the profile default, even
+          // when restoring an unsupported switch within the same Agent.
+          const result = await remote.dshAcp.restoreHandoffSource(
+            ticket.sourceSessionId,
+            selection,
+            ticket.targetSelection,
+          )
           return result.ok ? { ok: true } : { ok: false, message: result.error.message }
         } catch (error) {
           return { ok: false, message: error instanceof Error ? error.message : String(error) }

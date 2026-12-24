@@ -47,6 +47,7 @@ import type { DispatchLedgerStore } from '../../runtime/session/dispatch-ledger.
 import { resolveSubprocessSeam } from './subprocess.ts'
 import { AcpRemoteService } from '../../remote/service.ts'
 import { AcpHandoffs } from '../handoff/service.ts'
+import { acpDeclaredModelRoute } from '../../contract/model-selection.ts'
 import { HandoffPickerDefault } from '../handoff/picker-default.ts'
 import { auditTimelineRowOf } from './audit-row.ts'
 import { projectApprovalReviewPage } from './review-history.ts'
@@ -585,7 +586,16 @@ export async function installInstalledProfileRegistry(
       (provider) => routeGenerations.get(provider)?.identity ?? null,
       () => config.handoffHistoryTool?.get() !== false,
     ))
-    const pickerDefault = new HandoffPickerDefault(ctx, ownsProvider)
+    const pickerDefault = new HandoffPickerDefault(ctx, ownsProvider, canSwitchNamedModel, async (id, provider) => {
+      const profile = acpAgentIdFromRoute(provider)
+      if (!profile) return undefined
+      const adapter = profileAdapters.get(profile)
+      const snapshot = await adapter?.agentSessionSnapshot(id)
+      if (adapter !== profileAdapters.get(profile) || snapshot?.sessionId !== id || snapshot.profileId !== profile)
+        return undefined
+      const model = snapshot.managedModel?.confirmed
+      return model ? acpDeclaredModelRoute(model) : undefined
+    })
     const registrar = (nativeForkRegistrar = createNativeForkRegistrar(
       ctx,
       sidecar,

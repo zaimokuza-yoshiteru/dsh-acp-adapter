@@ -15,7 +15,8 @@ import type { TestBrowser } from './browser.ts'
 import { connectFreshWorkspace } from '#host-support'
 import { launchAdapterWorld, installedAdapterDirectory, root } from './scaffold.ts'
 import {
-  backToPluginList,
+  ACP_PACKAGE,
+  leavePluginDetail,
   manageAgent,
   openAcpPluginDetail,
   openNativeSettings,
@@ -354,7 +355,7 @@ it('hosts ACP configuration on the native bundle detail page', async () => {
       },
     })
     await page.getByRole('alert').filter({ hasText: 'Saved' }).waitFor()
-    await backToPluginList(detail)
+    await leavePluginDetail(detail)
     await page.getByRole('alert').filter({ hasText: 'Saved' }).waitFor()
     await returnToConversation(page)
     await openAcpPluginDetail(page)
@@ -376,6 +377,30 @@ it('hosts ACP configuration on the native bundle detail page', async () => {
     await host.ctx.settings.replace('ui-theme', { preference: 'dark' })
     await expect.poll(() => page.evaluate(() => document.documentElement.style.colorScheme)).toBe('dark')
     await page.screenshot({ path: join(evidence, 'dark.png'), fullPage: true, animations: 'disabled' })
+
+    // DSH switches from side-by-side to list/detail at 767px. Going back
+    // preserves the active editor, and the keyboard returns to the selected item.
+    const entry = page.locator(`[data-plugin-package="${ACP_PACKAGE}"]`).getByRole('button')
+    const back = page.getByRole('button', { name: 'Back to plugins', exact: true })
+    await page.setViewportSize({ width: 768, height: 900 })
+    await entry.waitFor({ state: 'visible' })
+    expect(await entry.getAttribute('aria-current')).toBe('page')
+    await panel.waitFor({ state: 'visible' })
+    expect(await back.count()).toBe(0)
+    await page.screenshot({ path: join(evidence, 'two-column-768.png'), animations: 'disabled' })
+    await manageAgent(panel, 'Edit')
+    const displayName = panel.getByLabel('Display name', { exact: true })
+    await displayName.fill('Unsaved compact draft')
+    await page.setViewportSize({ width: 767, height: 900 })
+    await back.click()
+    await entry.waitFor({ state: 'visible' })
+    expect(await detail.isVisible()).toBe(false)
+    expect(await entry.evaluate((button) => button === document.activeElement)).toBe(true)
+    await page.keyboard.press('Enter')
+    await displayName.waitFor({ state: 'visible' })
+    expect(await displayName.inputValue()).toBe('Unsaved compact draft')
+    await panel.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await card.waitFor()
 
     for (const width of [420, 390]) {
       await page.setViewportSize({ width, height: 900 })
@@ -579,7 +604,7 @@ it('ignores stale bound-session counts after cancelling, switching agents, and u
     await devin.getByRole('button', { name: 'Retry', exact: true }).click()
     await expect.poll(() => pending.length).toBe(6)
     expect(await confirm.isDisabled()).toBe(true)
-    await backToPluginList(detail)
+    await leavePluginDetail(detail)
     const unmountedResponse = waitForBoundSessionsCount(page, 'devin', 45)
     pending[5]!.resolve({ agentId: 'devin', count: 45 })
     await pending[5]!.returned

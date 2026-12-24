@@ -461,6 +461,7 @@ export class AcpProfileAdapter extends LlmAdapter {
       this.sessionControls.advanceBinding(id, parent, replacement),
     )
     this.dispatch = new ProfileStreamDispatch(this.handoffs, this.recovery, {
+      root: this.hostRoot,
       session: sessionOf,
       settle: (id, owner, signal) => {
         const lifetime = this.sessionOperationLifetime(id, owner, signal)
@@ -1675,7 +1676,7 @@ export class AcpProfileAdapter extends LlmAdapter {
   ): AsyncIterable<StreamChunk> {
     const self = this
     return (async function* (): AsyncGenerator<StreamChunk> {
-      assertConversationRequest(options)
+      assertConversationRequest(options, self.hostRoot)
       const sessionKey = String(options.sessionId ?? '')
       if (sessionKey.length === 0)
         throw LlmError.fromFailure({ message: 'ACP requires a DSH session id', code: 'ACP_SESSION_UNAVAILABLE' })

@@ -102,6 +102,7 @@ export class NamedModelSteps {
 
 type StepPayload = Parameters<Events['agent/pre-step']>[0]
 type StepListener = Events['agent/pre-step']
+type StepHook = { readonly callback: StepListener; readonly removed?: boolean }
 
 /** A native pre-step failure precedes both input admission and the stock listener's next().
  * Preserve each other listener and the AgentLoop's real terminal (which projects runtime context).
@@ -109,21 +110,23 @@ type StepListener = Events['agent/pre-step']
 async function withExternalContext(
   carrier: ThisParameterType<StepListener>,
   payload: StepPayload,
-  callbacks: readonly StepListener[],
+  hooks: readonly StepHook[],
   stock: number,
   terminal: () => Promise<PreStepDecision>,
   index = 0,
 ): Promise<PreStepDecision> {
-  const callback = callbacks[index]
-  if (!callback) return terminal()
+  // Match Cordis waterfall when a plugin is unloaded while an earlier listener awaits.
+  while (hooks[index]?.removed) index++
+  const hook = hooks[index]
+  if (!hook) return terminal()
   let entered = false
   const next = () => {
     if (entered) throw new Error('next() called multiple times')
     entered = true
-    return withExternalContext(carrier, payload, callbacks, stock, terminal, index + 1)
+    return withExternalContext(carrier, payload, hooks, stock, terminal, index + 1)
   }
   try {
-    return await Reflect.apply(callback, carrier, [payload, next])
+    return await Reflect.apply(hook.callback, carrier, [payload, next])
   } catch (error) {
     const target = `${payload.modelSelection.provider}/${payload.modelSelection.model}`
     if (
@@ -152,7 +155,7 @@ export function installNamedModelCompaction(
   inner.inject(['agents', 'agentPresets'], (ctx) => {
     const subscriptions = new Map<Agent, () => void>()
     const preStepOwner = Symbol('ACP named model pre-step')
-    // Cordis 4.2 alpha.2 dispatch() returns bound functions without their owners.
+    // Cordis dispatch() returns bound functions without their owners.
     // Its published Hook records retain both. Read without modifying registrations,
     // including global listeners which bypass the scope filter. If this pinned
     // representation changes, the stock waterfall runs without adjustment.
@@ -179,7 +182,7 @@ export function installNamedModelCompaction(
       object,
       {
         carrier: object
-        tail: StepListener[]
+        tail: StepHook[]
         stock: number
         terminal: () => Promise<PreStepDecision>
       }
@@ -225,7 +228,7 @@ export function installNamedModelCompaction(
         if (matches.length !== 1 || matches[0]! <= self) return
         preSteps.set(step, {
           carrier,
-          tail: hooks.slice(self + 1).map((hook) => hook.callback as StepListener),
+          tail: hooks.slice(self + 1),
           stock: matches[0]! - self - 1,
           terminal: terminal as () => Promise<PreStepDecision>,
         })
@@ -268,7 +271,7 @@ export function installNamedModelCompaction(
             switching || continuation ? target : undefined,
             continuation ? 'continuation' : 'switch',
           )
-          // alpha.3 checks context capacity before admitting input. For a known
+          // DSH checks context capacity before admitting input. For a known
           // same-provider switch that this Agent cannot confirm, preserve the
           // actionable ACP refusal before the host can start pricing or pruning.
           if (!switching && requiresAcpModelSwitchExit(previous, target, ownsProvider)) {
@@ -284,7 +287,7 @@ export function installNamedModelCompaction(
             if (
               self >= 0 &&
               tail?.length === captured.tail.length &&
-              tail.every((hook, index) => hook.callback === captured.tail[index])
+              tail.every((hook, index) => hook === captured.tail[index])
             )
               return withExternalContext(this, payload, captured.tail, captured.stock, captured.terminal)
           }

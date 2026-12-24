@@ -3,7 +3,7 @@
  *
  * clientEntry（../index.ts）把生成物 contribution（lib/typert.remote-client.js）
  * `$mount` 到 `ctx.get('remote')` 后，namespace 以 cordis 服务键
- * `remote.dshAcp` 注册在独立 fiber 上（gateway 的 RemoteNamespaceService），
+ * `remote:dshAcp` 注册在独立 fiber 上（gateway 的 RemoteNamespaceService），
  * 消费侧在 mount 就位后直接使用生成的 `ctx.remote.dshAcp` namespace。
  * 本文件只保留公共 payload re-export；方法签名和 `RemoteResult`/`RemoteError`
  * 由 DSH Typert 生成物负责，避免宿主协议升级后手写面漂移。

@@ -103,6 +103,9 @@ async function fixture(
   const backend = vi.fn(async () => 'acp-test')
   const nativeFork = vi.fn(async () => {})
   const retryModelSwitchInput = vi.fn<NonNullable<AcpRemoteServiceDeps['retryModelSwitchInput']>>(async () => {})
+  const restoreHandoffSource = vi.fn<NonNullable<AcpRemoteServiceDeps['restoreHandoffSource']>>(
+    async (_id, _source, _target, authorize) => authorize(),
+  )
   const handoff = vi.fn<NonNullable<AcpRemoteServiceDeps['handoff']>>(async (_id, _command, authorize) => {
     authorize('destination')
     return null
@@ -135,6 +138,7 @@ async function fixture(
     ...options.reviewer,
     nativeFork,
     retryModelSwitchInput,
+    restoreHandoffSource,
     handoff,
     nativeForkScope,
     nativeForkUnsupported,
@@ -186,6 +190,7 @@ async function fixture(
     backend,
     bindings,
     retryModelSwitchInput,
+    restoreHandoffSource,
     handoff,
     nativeFork,
     nativeForkScope,
@@ -553,6 +558,32 @@ describe('ACP resources through the published Gateway and Peer', () => {
     beforeCommit = () => request.abort()
     await expect(clear()).rejects.toThrow()
     expect(applied).toEqual([3])
+  })
+
+  it('checks session and settings authority before and during same-Agent model restoration', async () => {
+    const h = await fixture()
+    const restore = () =>
+      h.call(h.restricted, 'restoreHandoffSource', {
+        id: 'original',
+        source: { provider: 'acp-test', model: 'A' },
+        target: { provider: 'acp-test', model: 'B' },
+      })
+    const endpoint = ['dshAcp/restoreHandoffSource'] as const
+    const grant = [...endpoint, 'session/selectModel'] as const
+    h.hold(['original'], true, endpoint, ['settings/mutate'])
+    await expect(restore()).rejects.toMatchObject({ code: 'dsh-acp/user-rejected' })
+    h.hold(['original'], false, grant)
+    await expect(restore()).rejects.toMatchObject({ code: 'dsh-acp/user-rejected' })
+    expect(h.restoreHandoffSource).not.toHaveBeenCalled()
+    h.hold(['original'], true, grant, ['settings/mutate'])
+    h.restoreHandoffSource.mockImplementationOnce(async (_id, _source, _target, authorize) => {
+      h.hold(['original'], false, grant)
+      authorize()
+    })
+    await expect(restore()).rejects.toMatchObject({ code: 'dsh-acp/user-rejected' })
+    h.hold(['original'], true, grant, ['settings/mutate'])
+    await restore()
+    expect(h.restoreHandoffSource).toHaveBeenCalledTimes(2)
   })
 
   it('requires independent creation authority and permission to use both ends of a handoff', async () => {

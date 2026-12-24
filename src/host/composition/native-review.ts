@@ -84,7 +84,7 @@ export function bindNativeReview(ctx: Context, selection: ApprovalReviewSelectio
     current,
     review: async (request) => {
       if (request.model !== selection.model) throw new ApprovalReviewError('model-unavailable')
-      // RC.5 keeps prepared adapters alive across replacement. A new registration
+      // DSH keeps prepared adapters alive across replacement. A new registration
       // may reuse the exact same provider id and redacted settings.
       const invalid = new AbortController()
       const revoke = () => invalid.abort(new ApprovalReviewError('model-unavailable'))

@@ -1,4 +1,5 @@
-import { composerSelection, useComposerDefault, type ComposerDefaultProvider } from './composer-provider.ts'
+import { composerSelection, useComposerDefault } from './composer-provider.ts'
+import type { ComposerDefaults } from '../coordinator/composer-catalog.ts'
 import { createElement as h, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
 import type { ViewerPageTarget } from '@deepseek-ai/dsh-experimental-liveshare-protocol'
@@ -36,9 +37,8 @@ import {
 } from '../data/first-turn-intent.ts'
 
 type AgentControlProps = PropsRuntime<'conversation.input.left'> &
-  PropsLocale<'acpActivity'> &
-  Pick<ComposerDefaultProvider, 'watchDefaultProvider'> & {
-    getDefaultSelection(): Promise<{ provider: string; model: string } | undefined>
+  PropsLocale<'acpActivity'> & {
+    readonly defaults: ComposerDefaults
     readonly remote: AcpRemoteLike
     readonly streamFactory: RemoteStreamFactory
     readonly publishReview: (provider: string, view: AcpSessionApprovalReviewView) => () => void
@@ -75,8 +75,7 @@ export function AcpAgentControl({
   useAgentSettings,
   publishReview,
   nativeStopLabel,
-  getDefaultSelection,
-  watchDefaultProvider,
+  defaults,
   feedback,
   sessionAccessSource,
 }: AgentControlProps & { page: Document | undefined }): ReactNode {
@@ -87,7 +86,7 @@ export function AcpAgentControl({
   const running = useSession((state) => state.running)
   const optionWriteAllowed = useAccess('dshAcp/setAgentSessionOption')
   const clearAllowed = useAccess('dshAcp/clearAgentPreselection')
-  const selection = composerSelection(projection, useComposerDefault(getDefaultSelection, watchDefaultProvider))
+  const selection = composerSelection(projection, useComposerDefault(defaults) ?? undefined)
   const provider = selection?.provider
   const model = selection?.model
   const isAcp = useRouteOwnership((routes) => includesRoute(routes.providers, provider))

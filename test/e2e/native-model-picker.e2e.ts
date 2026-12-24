@@ -86,6 +86,10 @@ it('keeps native search and reasoning usable while model changes offer an indepe
     const sessionId = await send('E2E_MESSAGE')
     await page.getByText('E2E_DONE mock-model-a', { exact: true }).waitFor()
     expect(readFileSync(agentLog, 'utf8')).toContain('model=mock-model-a thought_level=high')
+    // A belongs to the current chat, B requires a new one. Neither is the
+    // separately selected default for future chats.
+    const preferred = { provider: 'native-search-fixture', model: 'three' }
+    await host.ctx.agentDefaultModel.saveSelection(preferred)
     const draft = 'E2E_MESSAGE_AFTER_NATIVE_SELECTION'
     await writeComposerDraft(page, page.locator('[data-composer-input]').first(), draft)
     const trigger = page.getByRole('button', { name: /^Select model/ })
@@ -141,6 +145,7 @@ it('keeps native search and reasoning usable while model changes offer an indepe
     await host.ctx.settings.replace('ui-theme', { preference: 'light' })
     await dialog.getByRole('button', { name: 'Keep the current model', exact: true }).last().click()
     await dialog.waitFor({ state: 'hidden' })
+    await expect.poll(() => host.ctx.agentDefaultModel.currentSelection()).toEqual(preferred)
     expect(await page.locator('[data-composer-input]').first().innerText()).toBe(draft)
     expect(readFileSync(agentLog, 'utf8').split('regression prompt=').length - 1).toBe(1)
     await trigger.click()
@@ -151,6 +156,7 @@ it('keeps native search and reasoning usable while model changes offer an indepe
     await dialog.waitFor({ state: 'hidden' })
     const selected = page.getByRole('button', { name: /^Select model, current Mock Model B/ })
     await selected.waitFor()
+    await expect.poll(() => host.ctx.agentDefaultModel.currentSelection()).toEqual(preferred)
     await expect.poll(() => selected.getAttribute('aria-expanded')).toBe('false')
     await selected.click()
     await page.getByRole('menuitem', { name: /^Effort/ }).click()

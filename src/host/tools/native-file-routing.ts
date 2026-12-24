@@ -7,6 +7,7 @@ import type { AcpPatchTarget } from '../../domain/policy/permissions.ts'
 import { nativeFileToolNames, type NativeFileToolName } from '../../contract/delegation.ts'
 import type { StepToolAdmission } from './step-tool-admissions.ts'
 import { plainToolRecord } from '../../agents/mcp-tool.ts'
+import { hasLocalToolHost } from '../handoff/execution-host.ts'
 import { currentTool } from './current-tool.ts'
 import {
   moduleOf,
@@ -197,7 +198,8 @@ export function nativeFileRoutes(
     admission.agent !== agent ||
     admission.toolStep.agent !== agent ||
     !agent.ctx ||
-    !selected.some((name) => definitions.has(name))
+    !selected.some((name) => definitions.has(name)) ||
+    !hasLocalToolHost(ctx, agent.session)
   )
     return routed
 

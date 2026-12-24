@@ -6,7 +6,12 @@ import { connectFreshWorkspace } from '#host-support'
 import { webSnapshotMode } from '#host-scaffold'
 import { launchBrowser, newEnglishPage } from './browser.ts'
 import type { TestBrowser } from './browser.ts'
-import { backToPluginList, openAcpPluginDetail, returnToConversation } from './plugin-panel.helpers.ts'
+import {
+  leavePluginDetail,
+  openAcpPluginDetail,
+  openPluginInventory,
+  returnToConversation,
+} from './plugin-panel.helpers.ts'
 import { required } from './required.ts'
 import { launchAdapterWorld, root } from './scaffold.ts'
 
@@ -15,19 +20,8 @@ const MODEL_ID = 'deepseek-flash'
 const ACP_PROVIDER = 'acp-codex'
 const MESSAGES_ENDPOINT = 'https://messages.test/anthropic/v1'
 
-/** Follow the same real Plugins navigation as the native settings owner. */
-async function openPlugins(page: Page): Promise<Locator> {
-  await page.getByRole('button', { name: 'Plugins', exact: true }).click()
-  const panel = page.locator('[data-plugin-panel]')
-  await panel.waitFor()
-  const back = panel.getByRole('button', { name: 'Back to plugins', exact: true })
-  while ((await back.count()) > 0) await back.first().click()
-  await panel.locator('[data-plugin-item="web-search"]').waitFor()
-  return panel
-}
-
 async function openWebSearch(page: Page): Promise<Locator> {
-  const panel = await openPlugins(page)
+  const panel = await openPluginInventory(page)
   await panel.locator('[data-plugin-item="web-search"]').getByRole('button').first().click()
   const detail = panel.locator('[data-plugin-item-detail="web-search"]')
   await detail.locator('[data-plugin-config]').waitFor()
@@ -96,7 +90,7 @@ it('keeps native Search/Fetch settings and Flash labels independent of the loade
         : { searchProvider: value.searchProvider, fetchProvider: value.fetchProvider }
     }
 
-    const inventory = await openPlugins(page)
+    const inventory = await openPluginInventory(page)
     expect(await inventory.locator('[data-plugin-item="web-search"]').count()).toBe(1)
     expect(await inventory.locator('[data-plugin-package="@zaimokuza/dsh-acp-adapter"]').count()).toBe(1)
     let detail = await openWebSearch(page)
@@ -155,7 +149,7 @@ it('keeps native Search/Fetch settings and Flash labels independent of the loade
     await choose(fetch(), 'DeepSeek Fetch API')
     expect(providerSelection()).toEqual({ searchProvider: 'deepseek-official', fetchProvider: 'http' })
     // Navigating away discards staged provider/field changes without writing.
-    await detail.getByRole('button', { name: 'Back to plugins', exact: true }).click()
+    await leavePluginDetail(detail)
     detail = await openWebSearch(page)
     expect(await search().textContent()).toBe('DeepSeek server-side search')
     expect(await fetch().textContent()).toBe('Direct fetch')
@@ -189,14 +183,14 @@ it('keeps native Search/Fetch settings and Flash labels independent of the loade
     await choose(search(), 'Automatic')
     await saveProviders(undefined, 'http')
     expect(settingsDocument()).not.toContain('searchProvider:')
-    await detail.getByRole('button', { name: 'Back to plugins', exact: true }).click()
+    await leavePluginDetail(detail)
     const acp = await openAcpPluginDetail(page)
     await acp.locator('[data-dsh-acp-panel]').waitFor()
     expect(await acp.locator('[data-dsh-acp-panel]').count()).toBe(1)
     expect(await acp.getByRole('button', { name: 'Add Agent', exact: true }).count()).toBe(1)
     expect(await acp.locator('#plugin-config-web-search-provider, #plugin-config-web-fetch-provider').count()).toBe(0)
     expect(await acp.locator('#plugin-config-web-search-endpoint').count()).toBe(0)
-    await backToPluginList(acp)
+    await leavePluginDetail(acp)
     await returnToConversation(page)
 
     const trigger = page.getByRole('button', { name: /^Select model/ })

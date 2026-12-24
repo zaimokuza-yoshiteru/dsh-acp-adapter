@@ -2,7 +2,7 @@ import type { Page, Locator } from 'playwright'
 
 export const ACP_PACKAGE = '@zaimokuza/dsh-acp-adapter'
 
-/** RC.1 keeps the closed narrow sidebar inert; enter it through its native opener. */
+/** DSH keeps the closed narrow sidebar inert; enter it through its native opener. */
 export async function openNativeSidebar(page: Page): Promise<void> {
   const opener = page.locator('[data-sidebar-collapsed] [data-sidebar-opener]:visible')
   if ((await opener.count()) > 0) await opener.click()
@@ -19,21 +19,42 @@ export async function openNativeSettings(page: Page, locale: 'en' | 'zh' = 'en')
   return dialog
 }
 
-/** Open ACP through the real Plugins inventory and bundle detail page. */
-export async function openAcpPluginDetail(page: Page, locale: 'en' | 'zh' = 'en'): Promise<Locator> {
+/** A narrow layout hides the inventory behind its selected detail. */
+async function showPluginList(panel: Locator, locale: 'en' | 'zh'): Promise<void> {
+  const back = panel.getByRole('button', { name: locale === 'en' ? 'Back to plugins' : '返回插件列表', exact: true })
+  // A resize may leave the previous Back button in React's tree for one frame.
+  if (await panel.page().evaluate(() => matchMedia('(max-width: 767px)').matches)) {
+    await panel.locator('[data-mine-group="builtin"]:visible').or(back).first().waitFor()
+    if (await back.isVisible()) await back.click()
+  }
+  await panel.locator('[data-mine-group="builtin"]').waitFor({ state: 'visible' })
+}
+
+export async function openPluginInventory(page: Page, locale: 'en' | 'zh' = 'en'): Promise<Locator> {
   await openNativeSidebar(page)
   await page.getByRole('button', { name: locale === 'en' ? 'Plugins' : '插件', exact: true }).click()
-  const card = page.locator(`[data-plugin-package="${ACP_PACKAGE}"]`)
-  await card.waitFor({ state: 'visible' })
-  await card.getByRole('button').first().click()
-  const detail = page.locator(`[data-plugin-detail="${ACP_PACKAGE}"]`)
+  const panel = page.locator('[data-plugin-panel]')
+  await panel.waitFor({ state: 'visible' })
+  await showPluginList(panel, locale)
+  return panel
+}
+
+/** Open ACP through the real Plugins inventory and bundle detail page. */
+export async function openAcpPluginDetail(page: Page, locale: 'en' | 'zh' = 'en'): Promise<Locator> {
+  const panel = await openPluginInventory(page, locale)
+  await panel.locator(`[data-plugin-package="${ACP_PACKAGE}"]`).getByRole('button').click()
+  const detail = panel.locator(`[data-plugin-detail="${ACP_PACKAGE}"]`)
   await detail.waitFor({ state: 'visible' })
   return detail
 }
 
-/** Return to the real Plugins inventory while retaining the current session. */
-export async function backToPluginList(detail: Locator, locale: 'en' | 'zh' = 'en'): Promise<void> {
-  await detail.getByRole('button', { name: locale === 'en' ? 'Back to plugins' : '返回插件', exact: true }).click()
+/** On desktop there is no Back button. On mobile Back only hides the form.
+ * Select a different native entry to actually unmount the previous detail. */
+export async function leavePluginDetail(detail: Locator, locale: 'en' | 'zh' = 'en'): Promise<void> {
+  const panel = detail.page().locator('[data-plugin-panel]')
+  await showPluginList(panel, locale)
+  await panel.locator('[data-plugin-item="subagent"]').getByRole('button').click()
+  await detail.waitFor({ state: 'detached' })
 }
 
 /** Return to the same visible chat after using the app's Plugins navigation. */

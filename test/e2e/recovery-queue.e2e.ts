@@ -63,11 +63,13 @@ it('keeps native queued input operable across ACP crash recovery and closes pend
     await page.getByRole('button', { name: 'Send message', exact: true }).click()
     return settled
   }
-  const queue = async (text: string) => {
+  const expandQueue = () => page.getByRole('button', { name: '2 queued messages', expanded: false }).click()
+  const queue = async (text: string, expand = false) => {
     const input = page.locator('[data-composer-input]').first()
     await writeComposerDraft(page, input, text)
     await input.press('Enter')
-    const item = page.getByRole('listitem').filter({ hasText: text })
+    if (expand) await expandQueue()
+    const item = page.locator('[data-queue-dock]').getByRole('listitem').filter({ hasText: text })
     await item.waitFor({ state: 'visible' })
     await expect
       .poll(() => item.getByRole('button', { name: 'Remove queued message', exact: true }).isEnabled())
@@ -119,6 +121,7 @@ it('keeps native queued input operable across ACP crash recovery and closes pend
     const runningId = required(events.findLast((row) => row.type === 'turn/start')).sessionId
     expect((await remote.recoverySnapshot(runningId, true)).waitStage).toBe('agent')
     const queued = await queue('E2E_RECOVERY_QUEUED_INPUT')
+    const retained = await queue('E2E_RECOVERY_FOLLOWUP', true)
     expect(await queued.getByRole('button', { name: 'Remove queued message', exact: true }).isEnabled()).toBe(true)
     await capture('queue-running')
     release('release-queue-crash')
@@ -167,20 +170,23 @@ it('keeps native queued input operable across ACP crash recovery and closes pend
     await page.getByText(disconnected, { exact: true }).waitFor()
 
     expect((await remote.recoverySnapshot(sessionId, true)).waitStage).toBeUndefined()
-    const project = required(
-      handoffWorkspaces(host.ctx)
-        ?.list()
-        .find((row) => row.sessionIds.includes(sessionId)),
-    )
+    const registry = required(handoffWorkspaces(host.ctx))
+    const project = required(registry.resolveBySession(sessionId))
+    const projectPath = registry.environments.mainDirectory(project.defaultEnvironmentId)
     const { workspace } = await host.ctx.workspaceController.rename({
       workspaceId: project.id,
       title: 'Renamed during restart',
     })
-    expect(workspace).toMatchObject({ workspaceId: project.id, path: project.path, title: 'Renamed during restart' })
+    expect(workspace).toMatchObject({
+      workspaceId: project.id,
+      defaultEnvironmentId: project.defaultEnvironmentId,
+      path: projectPath,
+      title: 'Renamed during restart',
+    })
     expect(workspace.sessionIds).toContain(sessionId)
     factSnapshot.workspaceRename = {
       sameId: workspace.workspaceId === project.id,
-      samePath: workspace.path === project.path,
+      samePath: workspace.path === projectPath,
       keepsSession: workspace.sessionIds.includes(sessionId),
     }
     const draft = 'Keep this unsent draft while the original folder is unavailable.'
@@ -192,7 +198,7 @@ it('keeps native queued input operable across ACP crash recovery and closes pend
       expect(original?.status).toBe('ok')
       const relocated = join(host.workspaceCwd, 'physically-relocated-workspace')
       const wireBefore = readFileSync(agentLog, 'utf8')
-      renameSync(project.path, relocated)
+      renameSync(projectPath, relocated)
       try {
         await expect(remote.retryOriginal(sessionId)).rejects.toMatchObject({ code: 'dsh-acp/resume-conflict' })
         expect(await store.readLatestBinding(sessionId)).toEqual(original)
@@ -201,7 +207,7 @@ it('keeps native queued input operable across ACP crash recovery and closes pend
         expect(readFileSync(agentLog, 'utf8')).toBe(wireBefore)
         factSnapshot.directoryMove = { bindingRetained: true, draftRetained: true, wireUnchanged: true }
       } finally {
-        renameSync(relocated, project.path)
+        renameSync(relocated, projectPath)
       }
     } finally {
       await store.dispose()
@@ -216,16 +222,32 @@ it('keeps native queued input operable across ACP crash recovery and closes pend
     await page.reload()
     await expectAutomaticRecovery(page)
     expect(recoveryFollowReads).toBeGreaterThanOrEqual(2)
-    await page.getByRole('listitem').filter({ hasText: 'E2E_RECOVERY_QUEUED_INPUT' }).waitFor({ state: 'visible' })
+    await expandQueue()
+    await queued.waitFor({ state: 'visible' })
     expect(promptCount()).toBe(1)
-    const interruptedQueue = page.getByRole('listitem').filter({ hasText: 'E2E_RECOVERY_QUEUED_INPUT' })
-    await interruptedQueue.waitFor({ state: 'visible' })
     await capture('queue-before-new-message')
-    await interruptedQueue.getByRole('button', { name: 'Remove queued message', exact: true }).click()
-    await interruptedQueue.waitFor({ state: 'detached' })
+    await queued.getByRole('button', { name: 'Remove queued message', exact: true }).click()
+    await queued.waitFor({ state: 'detached' })
     expect(promptCount()).toBe(1)
-    const afterQueueRecovery = send('E2E_RECOVERY_FOLLOWUP')
-    await afterQueueRecovery
+    // 0.4 wakes only the retained queue. Removal, reload and draft edits must
+    // not send anything, and waking must not insert a second human message.
+    await retained.waitFor({ state: 'visible' })
+    await writeComposerDraft(page, input, '')
+    const resume = page.getByRole('button', { name: 'Resume queue', exact: true })
+    await resume.waitFor()
+    expect(promptCount()).toBe(1)
+    const afterQueueRecovery = host.whenTurnSettled(30_000)
+    await resume.click()
+    expect(await afterQueueRecovery).toBe(sessionId)
+    await retained.waitFor({ state: 'detached' })
+    const delivered = required(host.ctx.sessions.get(sessionId))
+      .snapshotEvents()
+      .flatMap((event) =>
+        event.type === 'user/message' && event.data.source.kind === 'user'
+          ? event.data.content.flatMap((part) => (part.type === 'text' ? [part.text] : []))
+          : [],
+      )
+    expect(delivered).toEqual(['E2E_RECOVERY_QUEUE_CRASH', 'E2E_RECOVERY_FOLLOWUP'])
     await page.getByText('E2E_RECOVERY_FOLLOWUP_DONE', { exact: true }).waitFor()
     await page
       .getByRole('status')

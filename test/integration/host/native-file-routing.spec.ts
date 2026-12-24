@@ -5,7 +5,7 @@ import { questionTextIn } from '../../../src/contract/permission-question.ts'
 import { profilePermissionHandlers } from '../../../src/host/composition/profile-permissions.ts'
 import { SessionReviewActivity } from '../../../src/host/approval-review/session-activity.ts'
 import { resolvePromptPermission } from '../../../src/runtime/session/prompt-permission.ts'
-import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createDetachedSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
@@ -34,6 +34,7 @@ import { nativeFileToolNames } from '../../../src/contract/delegation.ts'
 import { createDshToolBridge, createDshToolBridgeKey } from '../../../src/host/tools/bridge.ts'
 import { AcpSessionFacts } from '../../../src/host/composition/session-facts.ts'
 import { installSessionQueryGuard } from '../../../src/host/tools/session-query-guard.ts'
+import { hasLocalToolHost } from '../../../src/host/handoff/execution-host.ts'
 import { registerNonFileGuard } from '../../../src/host/tools/native-file-routing.ts'
 
 const cleanup: Array<() => Promise<unknown>> = []
@@ -130,16 +131,19 @@ async function localHost(Filesystem = OfficialLocalFileSystem, Subprocess = Loca
 
 type LocalHost = Awaited<ReturnType<typeof localHost>>
 
-async function mountExecHost(f: LocalHost, config: { allowHostSwitch?: boolean; style?: string } = {}) {
+const offline = { kind: 'exec-host', id: 'offline-build', cwd: '/build' } as const
+
+async function mountExecHost(f: LocalHost, config: { style?: string } = {}) {
   const host = createRequire(createRequire(import.meta.url).resolve('@deepseek-ai/dsh/package.json'))
   const bundle = pathToFileURL(host.resolve('@deepseek-ai/dsh-client-ui-exec-host/package.json')).href
   await f.ctx.plugin(Loader, { baseUrl: bundle })
   await f.ctx.loader.create({ name: '@deepseek-ai/dsh-exec-host' })
   const routing = await f.ctx.loader.create({
-    name: '@deepseek-ai/dsh-tool-exec-host',
+    name: '@deepseek-ai/dsh-exec-host-policy',
     config,
   })
   await f.ctx.loader.await()
+  expect(f.ctx.execHostPolicy.canSwitchHosts(f.agent.session)).toBe(false)
   f.refresh()
   return routing
 }
@@ -601,10 +605,8 @@ it('checks patch syntax through the official switch view without making host too
   expect(await run({ input: '*** Begin Patch\n*** End Patch' })).toMatchObject({ prompts: 1, feedback: [] })
   expect(await run({ ...malformed, host: 'local' })).toMatchObject({ prompts: 1, feedback: [] })
 
-  f.agent.session.append('workspace-root/change', {
-    cwd: process.cwd(),
-    host: { id: 'offline-build', cwd: '/build' },
-  })
+  f.ctx.execHostPolicy.setAllowedHosts(f.agent.session, [{ kind: 'local' }, offline])
+  await f.ctx.execHostPolicy.setCurrentHost(f.agent, offline)
   const remote = await patchApproval(undefined, f)
   expect(await remote.run(malformed)).toMatchObject(invalid)
   // If routing changes while the audit write is pending, do not send a
@@ -630,7 +632,7 @@ it('leaves parameter-style argument conversion and scoped copies on the regular 
   await f.ctx.loader.await()
   const original = f.ctx.tools.get('apply_patch', f.agent)!
   f.agent.ctx.tools.register({ ...original })
-  await f.ctx.loader.create({ name: '@deepseek-ai/dsh-tool-exec-host' })
+  await f.ctx.loader.create({ name: '@deepseek-ai/dsh-exec-host-policy' })
   await f.ctx.loader.await()
   f.refresh()
   const shadowed = await patchApproval(undefined, f)
@@ -813,23 +815,28 @@ it('keeps host-selected DSH reads on MCP when a profile delegates local reads', 
   f.set(['read'])
   expect(await (await f.open()).list()).not.toContain('read')
 
-  const routing = await mountExecHost(f, { allowHostSwitch: true })
+  const routing = await mountExecHost(f)
+  expect(await (await f.open()).list()).not.toContain('change_host')
+  f.ctx.execHostPolicy.setAllowedHosts(f.agent.session, [{ kind: 'local' }, offline])
+  expect(f.ctx.execHostPolicy.canSwitchHosts(f.agent.session)).toBe(true)
+  f.refresh()
 
   const current = await f.open()
   expect(await current.list()).toEqual(expect.arrayContaining(['read', 'change_host', 'todo_write']))
   expect(current.lease.openCodeProjectToolNames?.()).toEqual(['todo_write'])
-  f.agent.session.append('workspace-root/change', {
-    cwd: process.cwd(),
-    host: { id: 'offline-build', cwd: '/build' },
-  })
+  await f.ctx.execHostPolicy.setCurrentHost(f.agent, offline)
   // This file exists locally. A remote selection with an offline host must fail at the selected host.
   const result = await current.client.callTool({ name: 'read', arguments: { file_path: 'package.json' } })
   expect(result.isError).toBe(true)
   expect(JSON.stringify(result.content)).toContain('offline-build')
+  expect(JSON.stringify(result.content)).not.toContain('@zaimokuza/dsh-acp-adapter')
 
   f.ctx.loader.remove(routing)
   await f.ctx.loader.await()
   f.refresh()
+  // Losing the policy service does not clear the Session's remote selection.
+  expect(await (await f.open()).list()).toContain('read')
+  await f.ctx.workingDirectory.setHost(f.agent, null)
   expect(await (await f.open()).list()).not.toContain('read')
 })
 
@@ -891,4 +898,45 @@ it('retains Host tools for a current scoped guard or pre-execute policy until th
   expect(f.key()).toBe(baseline)
   removePost()
   expect(f.key()).toBe(routed)
+})
+
+it.each(['switch', 'parameter', 'prefix'])('withdraws local execution on an existing %s lease', async (style) => {
+  const f = await localHost()
+  await f.ctx.plugin(TodoTool, { allowParallelInProgress: false })
+  await mountExecHost(f, { style })
+  f.set(['read'])
+  f.setProjectTools(['read', 'todo_write'])
+  const current = await f.open()
+  expect(await current.list()).toContain('read')
+  expect(hasLocalToolHost(f.ctx, f.agent.session)).toBe(true)
+  expect(current.lease.openCodeProjectToolNames?.()).toEqual(['todo_write'])
+  const idle = await f.open()
+  expect(idle.lease.openCodeProjectToolNames?.()).toEqual(['todo_write'])
+  f.ctx.execHostPolicy.setAllowedHosts(f.agent.session, [offline])
+  expect(f.ctx.execHostPolicy.currentHost(f.agent.session)).toEqual({ kind: 'local' })
+  expect(current.lease.openCodeProjectToolNames?.()).toEqual([])
+  expect(current.lease.needsRefresh?.()).toBe(true)
+  const result = await current.client.callTool({ name: 'read', arguments: { file_path: 'package.json' } })
+  expect(result.isError).toBe(true)
+  expect(JSON.stringify(result.content)).toContain('local machine')
+  expect(JSON.stringify(result.content)).not.toContain('@zaimokuza/dsh-acp-adapter')
+  expect(hasLocalToolHost(f.ctx, f.agent.session)).toBe(false)
+  f.ctx.execHostPolicy.setAllowedHosts(f.agent.session, [{ kind: 'local' }])
+  expect(hasLocalToolHost(f.ctx, f.agent.session)).toBe(true)
+  // A lease that did not poll during the withdrawal cannot resurrect its old grant.
+  expect(idle.lease.openCodeProjectToolNames?.()).toEqual([])
+  expect((await f.open()).lease.openCodeProjectToolNames?.()).toEqual(['todo_write'])
+})
+
+it('checks removed local execution permission in a cold source without reattaching it', async () => {
+  const f = await localHost()
+  await mountExecHost(f)
+  const session = await createDetachedSession(f.ctx, { id: SessionId('offline-test'), meta: { cwd: process.cwd() } })
+  const data = session.readonlyView()
+  expect(hasLocalToolHost(f.ctx, session.id, data)).toBe(true)
+  f.ctx.execHostPolicy.setAllowedHosts(session, [offline])
+  expect(hasLocalToolHost(f.ctx, session.id, data)).toBe(false)
+  f.ctx.execHostPolicy.setAllowedHosts(session, [{ kind: 'local' }])
+  expect(hasLocalToolHost(f.ctx, session.id, data)).toBe(true)
+  expect(f.ctx.sessions.get(session.id)).toBeUndefined()
 })

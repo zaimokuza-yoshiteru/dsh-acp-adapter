@@ -1,18 +1,19 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { createElement as h, useLayoutEffect, useMemo, useSyncExternalStore } from 'react'
+import { createElement as h, useLayoutEffect, useSyncExternalStore } from 'react'
 import type { ComponentType, ReactNode } from 'react'
 import { acpAgentIdFromRoute } from '../../contract/agent-config.ts'
 import type {} from '../../contract/external-subagent.ts'
 import type { ManagedAcpRouteCatalog } from '../data/managed-routes.ts'
-import { selectedAgentProvider, useComposerDefault, type ComposerDefaultProvider } from './composer-provider.ts'
+import { selectedAgentProvider, useComposerDefault } from './composer-provider.ts'
+import type { ComposerDefaults } from '../coordinator/composer-catalog.ts'
 import { composeStockSlot, type EntryProps } from './native-tool-renderer.ts'
 
 type Props = {
   Native: ComponentType<EntryProps>
   nativeProps: EntryProps
   routes: ManagedAcpRouteCatalog
-  defaults: ComposerDefaultProvider
+  defaults: ComposerDefaults
 }
 
 type Visibility = 'native' | 'acp' | 'pending' | 'unverified'
@@ -21,10 +22,9 @@ function usePermissionRoute({ nativeProps, routes, defaults }: Props): Visibilit
   const { useProjection } = nativeProps as unknown as PropsRuntime<'conversation.input.permission'>
   const model = useProjection('modelSelection')
   const execution = useProjection('acpExecution')
-  const readDefault = useMemo(() => async () => (await defaults.getDefaultProvider()) ?? null, [defaults])
-  const fallback = useComposerDefault(readDefault, defaults.watchDefaultProvider)
+  const fallback = useComposerDefault(defaults)
   const catalog = useSyncExternalStore(routes.store.subscribe, routes.store.getSnapshot)
-  const provider = selectedAgentProvider(model, fallback ?? undefined)
+  const provider = selectedAgentProvider(model, fallback?.provider)
   if (!provider) return fallback === undefined ? 'pending' : 'native'
   if (
     catalog.providers.includes(provider) ||
@@ -69,7 +69,7 @@ export function NativeCommandPopup(props: Props & { explain(): void }): ReactNod
 export function installNativePermissionControl(
   ctx: Context,
   routes: ManagedAcpRouteCatalog,
-  defaults: ComposerDefaultProvider,
+  defaults: ComposerDefaults,
   explain: () => void,
 ): void {
   const surfaces = [

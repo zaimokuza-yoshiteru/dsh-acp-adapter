@@ -147,7 +147,7 @@ export class AcpRemoteService extends TypertRemoteService {
     await this.resolved.selectBlankSessionModel(id, target, authorize)
   }
 
-  /** Restore the session after a provisional native cross-provider choice. */
+  /** Restore a provisional choice after a rejected model switch or a handoff. */
   @Remote({ resources: { session: (id) => SessionId(id) } })
   async restoreHandoffSource(id: string, source: AcpHandoffTarget, target: AcpHandoffTarget): Promise<void> {
     validateSessionId(id)

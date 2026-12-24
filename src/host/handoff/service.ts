@@ -24,6 +24,11 @@ import {
   observedWorkingDirectory,
   handoffSessions,
   transferLocation,
+  transferPlacement,
+  executionLocation,
+  handoffPlacement,
+  matchesTransferSource,
+  observedEnvironment,
 } from './destination.ts'
 import { handoffInputBudget, handoffReceipt, ownsHandoffMessage, summaryPrompt } from './messages.ts'
 
@@ -101,7 +106,18 @@ export class AcpHandoffs extends Service {
                 record.target.provider === modelSelection.provider &&
                 record.target.model === modelSelection.model
           if (!matches) return []
-          if (m.source.part === 'delivery' && !hasLocalToolHost(ctx, agent.session)) throw transferHostError(ctx)
+          if (m.source.part === 'delivery') {
+            if (
+              !matchesTransferSource(
+                ctx,
+                record.sourceSessionId,
+                handoffPlacement(record),
+                record.sourceExecutionCwd ?? record.sourceCwd,
+              )
+            )
+              return []
+            if (!hasLocalToolHost(ctx, agent.session)) throw transferHostError(ctx)
+          }
           // Settings may have changed since delivery was queued. Leave the committed transcript intact.
           if (m.source.part === 'delivery' && record.allowHistory && !this.historyEnabled())
             return [{ ...m, content: [{ type: 'text', text: deliveryPrompt({ ...record, allowHistory: false }) }] }]
@@ -120,27 +136,27 @@ export class AcpHandoffs extends Service {
     )
   }
 
-  private sourceLocation(id: string, headerCwd: string | undefined) {
-    const registry = handoffWorkspaces(this.ctx)
-    if (!registry || registry.archivedSessionIds.includes(SessionId(id))) return undefined
-    const workspace = registry.list().find((row) => row.sessionIds.includes(SessionId(id)))
+  private sourceLocation(id: string, observedCwd: string | undefined, observedEnvironmentId: string | undefined) {
     const session = handoffSessions(this.ctx).get(SessionId(id))
-    const execution = (session && this.ctx.get('workingDirectory')?.get(session)) ?? headerCwd
+    const execution = (session && this.ctx.get('workingDirectory', false)?.get(session)) ?? observedCwd
     if (!execution) return undefined
-    const cwd = workspace?.path ?? execution
+    const placement = transferPlacement(this.ctx, SessionId(id), execution, observedEnvironmentId)
+    if (!placement) return undefined
     return {
-      workspaceId: workspace?.id ?? null,
-      sourceCwd: cwd,
-      ...(cwd !== execution && { sourceExecutionCwd: execution }),
+      workspaceId: placement.workspaceId,
+      sourceCwd: placement.cwd,
+      ...(placement.environmentKey && { environmentKey: placement.environmentKey }),
+      ...(placement.cwd !== execution && { sourceExecutionCwd: execution }),
     }
   }
 
-  private sourceStillLocated(record: HandoffRecord, headerCwd: string | undefined) {
-    const current = this.sourceLocation(record.sourceSessionId, headerCwd)
+  private sourceStillLocated(record: HandoffRecord, cwd: string | undefined, environmentId: string | undefined) {
+    const current = this.sourceLocation(record.sourceSessionId, cwd, environmentId)
     return (
       current?.workspaceId === record.workspaceId &&
-      current?.sourceCwd === record.sourceCwd &&
-      current?.sourceExecutionCwd === record.sourceExecutionCwd
+      current.sourceCwd === record.sourceCwd &&
+      current.environmentKey === record.environmentKey &&
+      current.sourceExecutionCwd === record.sourceExecutionCwd
     )
   }
 
@@ -255,7 +271,8 @@ export class AcpHandoffs extends Service {
     const agent = await mainAgent(this.ctx, sessionId)
     const initialProvider = agent.session.requestHeader()?.config.provider
     const sourceIdentity = initialProvider === undefined ? null : this.profileIdentity(initialProvider)
-    if (agent.status !== 'idle') throw changedSession()
+    const initialScope = transferLocation(this.ctx, agent.session, 'execution')
+    if (agent.status !== 'idle' || !initialScope) throw changedSession()
     let inputBudget: number | undefined
     const target = await checkHandoffModel(this.ctx, command.target, (window) => {
       inputBudget = handoffInputBudget(window)
@@ -283,9 +300,13 @@ export class AcpHandoffs extends Service {
         throw changedSession()
       signal.throwIfAborted()
       authorize(sessionId)
-      const location = this.sourceLocation(sessionId, agent.session.header.cwd)
+      const location = this.sourceLocation(
+        sessionId,
+        observedWorkingDirectory(observed.header, events),
+        observedEnvironment(events),
+      )
       const launchScope = transferLocation(this.ctx, agent.session, 'execution')
-      if (!location || !launchScope) throw changedSession()
+      if (!location || !sameTransferLocation(launchScope, initialScope)) throw changedSession()
       const record = this.store.writeHandoff({
         id: command.id,
         sourceSessionId: sessionId,
@@ -294,7 +315,12 @@ export class AcpHandoffs extends Service {
         sourceIdentity,
         targetIdentity,
         ...location,
-        ...(location.sourceExecutionCwd && { destinationWorktree: location.sourceExecutionCwd }),
+        // Changing the environment's first directory never moves an existing
+        // session. Only carry over an actual working-directory override.
+        ...(location.sourceExecutionCwd &&
+          location.sourceExecutionCwd !== agent.session.header.cwd && {
+            destinationWorktree: location.sourceExecutionCwd,
+          }),
         destinationSessionId: null,
         requestedDestinationId: 'session-' + randomUUID(),
         throughSeq: through,
@@ -314,7 +340,7 @@ export class AcpHandoffs extends Service {
             operationId: record.id,
             automatic: true,
             launchIdentity: record.sourceIdentity,
-            launchScope,
+            launchScope: initialScope,
             ...(principal && { principal }),
           },
           content: [{ type: 'text', text: summaryPrompt(record.locale, inputBudget) }],
@@ -369,7 +395,8 @@ export class AcpHandoffs extends Service {
       return this.store.writeHandoff({ ...record, phase: 'interrupted' })
     if (!source) return this.store.writeHandoff({ ...record, phase: 'completed' })
     const observedCwd = observedWorkingDirectory(observed.header, events)
-    if (!this.sameProfiles(record) || !this.sourceStillLocated(record, observedCwd))
+    const environmentId = observedEnvironment(events)
+    if (!this.sameProfiles(record) || !this.sourceStillLocated(record, observedCwd, environmentId))
       return this.store.writeHandoff({ ...record, phase: 'interrupted', document: receipt.text })
     if (record.creationAttempted && (await this.destinationGone(record.requestedDestinationId))) {
       authorize(record.sourceSessionId)
@@ -384,7 +411,8 @@ export class AcpHandoffs extends Service {
         record.requestedDestinationId,
         (id) => {
           authorize(record.sourceSessionId)
-          if (!this.sameProfiles(record) || !this.sourceStillLocated(record, observedCwd)) throw changedSession()
+          if (!this.sameProfiles(record) || !this.sourceStillLocated(record, observedCwd, environmentId))
+            throw changedSession()
           if (id) authorize(id)
         },
         {
@@ -513,9 +541,13 @@ export class AcpHandoffs extends Service {
       }
       if (verifiedWorktree !== record.destinationWorktree)
         return this.store.writeHandoff({ ...record, phase: 'interrupted', allowHistory: false })
-      const launchScope = { workspaceId: record.workspaceId, cwd: record.destinationWorktree ?? record.sourceCwd }
+      const launchScope = executionLocation(handoffPlacement(record), record.destinationWorktree)
       if (
-        !this.sourceStillLocated(record, observedWorkingDirectory(origin.header, sourceEvents)) ||
+        !this.sourceStillLocated(
+          record,
+          observedWorkingDirectory(origin.header, sourceEvents),
+          observedEnvironment(sourceEvents),
+        ) ||
         !sameTransferLocation(transferLocation(this.ctx, agent.session, 'execution'), launchScope) ||
         !handoffInboxReady(agent, record.destinationWorktree !== undefined) ||
         current?.provider !== target.provider ||
@@ -587,6 +619,7 @@ export class AcpHandoffs extends Service {
       grant: {
         sourceSessionId: record.sourceSessionId,
         sourceCwd: record.sourceCwd,
+        ...(record.environmentKey && { environmentKey: record.environmentKey }),
         ...(record.destinationWorktree && { destinationWorktree: record.destinationWorktree }),
         ...(record.sourceExecutionCwd && { sourceExecutionCwd: record.sourceExecutionCwd }),
         throughSeq: record.throughSeq,

@@ -46,7 +46,7 @@ import {
 import { codexConflictsWithTool, exactCodexMcpArguments } from '../../agents/codex.ts'
 import { plainToolRecord } from '../../agents/mcp-tool.ts'
 import { SessionLogOffset, type Session, type SessionEvent } from '@deepseek-ai/dsh-session'
-import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
+import { appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session-store'
 import { toolFilesRecord } from '../../contract/tool-files.ts'
 import { confirmedToolFiles } from './tool-files.ts'
 import { FileDiffReceipts, hostFileDiff } from './file-diff-receipts.ts'
@@ -1737,7 +1737,14 @@ export async function createDshToolBridge(
   if (projectGrants.size > 0)
     listeners.push(
       ctx.on('session/event', (session, event) => {
-        if (session === agent.session && event.type === 'workspace-root/change') refreshDirectory()
+        // Revocation need not change the selected host. Switch and parameter
+        // policies do not emit tools/change when the allowed list changes.
+        if (session !== agent.session) return
+        if (
+          event.type === 'workspace-root/change' ||
+          pluginRecordOf(event)?.type === 'plugin:exec-host-policy/allowed-hosts'
+        )
+          refreshDirectory()
       }),
     )
   if (readNativeFileTools !== undefined || projectGrants.size > 0)

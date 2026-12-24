@@ -4,13 +4,18 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { HandoffPickerDefault } from '../../../src/host/handoff/picker-default.ts'
 import { selectSessionModel } from '../../../src/host/composition/session-model-selection.ts'
+import { ACP_AGENT_MANAGED_MODEL_ID } from '../../../src/contract/model-selection.ts'
 import type { AcpHandoffTarget } from '../../../src/contract/handoff.ts'
 
 const source = { provider: 'native', model: 'source' }
 const target = { provider: 'acp-agent', model: 'selected' }
 const initial = { provider: 'native', model: 'preferred' }
 
-function fixture() {
+function fixture(
+  used = source,
+  canSwitchNamedModel = () => false,
+  confirmedManagedModel?: () => Promise<string | undefined>,
+) {
   const listeners = new Map<string, (...args: unknown[]) => void>()
   const notify = (name: string, ...args: unknown[]) => listeners.get(name)?.(...args)
   const nativeWrite = new AsyncLocalStorage<boolean>()
@@ -38,7 +43,7 @@ function fixture() {
       get seq() {
         return events.length
       },
-      requestHeader: () => (blank ? undefined : { config: source }),
+      requestHeader: () => (blank ? undefined : { config: used }),
     }
     let selection = selected
     const model = {
@@ -69,6 +74,8 @@ function fixture() {
       resolveCallConfig: vi.fn(async () => source),
     },
     sessions: { get: (id: string) => agents.get(id)?.session, flush: vi.fn(async () => {}) },
+    agentPresets: { presetForSession: () => 'standard' },
+    workspaceRegistry: { archivedSessionIds: [] as string[] },
     sessionController: { resolveAgent: (id: string) => ({ agent: agents.get(id) }) },
     sessionQuery: {
       observeSession: (id: string) => {
@@ -98,11 +105,12 @@ function fixture() {
     on: (name: string, listener: (...a: unknown[]) => void) => listeners.set(name, listener),
     get: (key: keyof typeof services) => services[key],
   } as unknown as Context
-  const owner = new HandoffPickerDefault(ctx, (p) => p.startsWith('acp-'))
+  const owner = new HandoffPickerDefault(ctx, (p) => p.startsWith('acp-'), canSwitchNamedModel, confirmedManagedModel)
   first.model.select(target)
   return {
     setDefault,
     close,
+    first,
     blank,
     duringRead,
     services,
@@ -122,10 +130,92 @@ function fixture() {
       second.model.select(next)
       return () => owner.restore(second.session.id, source, next, () => {})
     },
-    restore: (selection = target, authorize = () => {}) =>
-      owner.restore('source-session', source, selection, authorize),
+    restore: (selection = target, authorize = () => {}, from = used) =>
+      owner.restore('source-session', from, selection, authorize),
   }
 }
+
+const sameAgentSource = { provider: target.provider, model: source.model }
+
+it.each([false, true])(
+  'keeps default C when a chat using A cannot switch to B on the same Agent (late save=%s)',
+  async (late) => {
+    const f = fixture(sameAgentSource)
+    if (!late) f.setDefault(target)
+    await f.restore()
+    if (late) f.setDefault(target)
+    expect(f.model.current()).toEqual(sameAgentSource)
+    await vi.waitFor(() => expect(f.read()).toEqual(initial))
+    expect(f.settings.replace).toHaveBeenCalledExactlyOnceWith('default', initial, 8)
+  },
+)
+
+it('does not roll back a supported same-Agent switch, even if support arrives during validation', async () => {
+  for (const initiallySupported of [true, false]) {
+    let supported = initiallySupported
+    const f = fixture(sameAgentSource, () => supported)
+    f.setDefault(target)
+    f.services.llm.resolveCallConfig.mockImplementationOnce(async () => {
+      supported = true
+      return source
+    })
+    await expect(f.restore()).rejects.toMatchObject({ code: 'session/agent-busy' })
+    expect(f.model.current()).toEqual(target)
+    expect(f.read()).toEqual(target)
+    expect(f.settings.replace).not.toHaveBeenCalled()
+  }
+})
+
+it('rejects a fabricated source or withdrawn permission without touching the chat or default', async () => {
+  const f = fixture(sameAgentSource)
+  f.setDefault(target)
+  await expect(f.restore(target, () => {}, { ...sameAgentSource, model: 'unrelated' })).rejects.toMatchObject({
+    code: 'session/agent-busy',
+  })
+  await expect(
+    f.restore(target, () => {
+      throw new Error('revoked')
+    }),
+  ).rejects.toThrow('revoked')
+  expect(f.model.current()).toEqual(target)
+  expect(f.read()).toEqual(target)
+  expect(f.settings.replace).not.toHaveBeenCalled()
+})
+
+it('restores only a verified named model for a same-Agent legacy route', async () => {
+  const used = { ...sameAgentSource, model: ACP_AGENT_MANAGED_MODEL_ID }
+  const receipt = vi.fn(async () => sameAgentSource.model)
+  const f = fixture(used, () => false, receipt)
+  f.setDefault(target)
+  receipt.mockResolvedValueOnce('other')
+  await expect(f.restore(target, () => {}, sameAgentSource)).rejects.toMatchObject({ code: 'session/agent-busy' })
+  expect(f.settings.replace).not.toHaveBeenCalled()
+  await f.restore(target, () => {}, sameAgentSource)
+  expect(f.model.current()).toEqual(sameAgentSource)
+  expect(f.read()).toEqual(initial)
+})
+
+it('refuses a later picker operation that ends on the same model during discovery', async () => {
+  const f = fixture(sameAgentSource)
+  f.setDefault(target)
+  f.services.llm.resolveCallConfig.mockImplementationOnce(async () => {
+    f.first.events.push({ type: 'model/selection' }, { type: 'model/selection' })
+    return source
+  })
+  await expect(f.restore()).rejects.toMatchObject({ code: 'session/agent-busy' })
+  expect(f.model.current()).toEqual(target)
+  expect(f.settings.replace).not.toHaveBeenCalled()
+})
+
+it.each(['archived', 'new selection'] as const)('does not use a stale late default after %s', async (change) => {
+  const f = fixture(sameAgentSource)
+  await f.restore()
+  if (change === 'archived') f.services.workspaceRegistry.archivedSessionIds.push(f.first.id)
+  else selectSessionModel(f.first as unknown as Agent, initial)
+  f.setDefault(target)
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  expect(f.settings.replace).not.toHaveBeenCalled()
+})
 
 it.each([false, true])('preserves a distinct profile default when the picker write settles late=%s', async (late) => {
   const f = fixture()
@@ -344,7 +434,7 @@ it('selects only the blank session and preserves the pending preference restore 
   expect(f.settings.replace).toHaveBeenCalledOnce()
 })
 
-it.each(['started', 'queued', 'revoked'] as const)(
+it.each(['started', 'queued', 'revoked', 'new selection'] as const)(
   'rejects blank-session selection when the target becomes %s during model validation',
   async (change) => {
     const f = fixture()
@@ -352,6 +442,7 @@ it.each(['started', 'queued', 'revoked'] as const)(
     f.services.llm.resolveCallConfig.mockImplementationOnce(async () => {
       if (change === 'started') f.blank.events.push({ type: 'turn/start' })
       else if (change === 'queued') f.blank.inbox.nextTurn.push('pending-message')
+      else if (change === 'new selection') f.blank.events.push({ type: 'model/selection' })
       else authorized = false
       return source
     })

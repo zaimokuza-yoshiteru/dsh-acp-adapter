@@ -1,3 +1,5 @@
+import type { Context } from '@deepseek-ai/cordis'
+import { hostLocale } from './host-locale.ts'
 import { isDeepStrictEqual } from 'node:util'
 import { LlmError, type GenerateOptions, type StreamChunk, type ToolSchema } from '@deepseek-ai/dsh-llm'
 import type { SessionLike } from '../../domain/session/current-step-admission.ts'
@@ -8,19 +10,35 @@ import { AcpLocalSettlementError, type LocalSettlementOwner } from './local-sett
 import type { ProfileRecovery } from './profile-recovery.ts'
 import { StreamHandoff } from './stream-handoff.ts'
 
-// DSH also routes background requests (titles, reports and reviews) to model providers.
-// Reject them before reading a session and again before a queued call starts execution.
-export function assertConversationRequest(options: GenerateOptions): void {
-  const purpose: string | undefined = options.purpose
-  if (purpose === undefined) return
-  const message =
-    purpose === 'auto-review'
-      ? 'DSH Auto Review cannot use this ACP model. Select manual approval and review the action before retrying.'
-      : purpose === 'session-title'
-        ? 'DSH title generation requires a separate non-ACP provider and model. The configured provider receives user prompts and may charge for them.'
-        : purpose === 'timeline-report'
-          ? 'DSH cannot generate a timeline report with this ACP model. Open Timeline to inspect the task tree.'
-          : 'This ACP Agent cannot run auxiliary DSH model requests.'
+function auxiliaryGuidance(purpose: string, zh: boolean): string {
+  switch (purpose) {
+    case 'auto-review':
+      return zh
+        ? 'DSH 自动审查无法使用 ACP 模型。请改用人工审批，或在 DSH 辅助模型设置中为自动审查选择原生模型。'
+        : 'DSH Auto Review cannot use this ACP model. Use manual approval or select a non-ACP model for Auto review in DSH auxiliary model settings.'
+    case 'session-title':
+      return zh
+        ? '请在 DSH 辅助模型设置中为会话标题选择原生模型。服务商将收到用户提示词，可能产生费用。'
+        : 'For session titles, select a separate non-ACP provider and model in DSH auxiliary model settings. That provider receives user prompts and may charge for them.'
+    case 'timeline-report':
+      return zh
+        ? '请在 DSH 辅助模型设置中为时间线报告选择原生模型，也可以直接打开时间线查看任务树。'
+        : 'Select a non-ACP model for timeline reports in DSH auxiliary model settings or open Timeline to inspect the task tree.'
+    case 'translation':
+      return zh
+        ? '请在 DSH 辅助模型设置中为翻译选择原生模型。服务商将收到待翻译文本，可能产生费用。'
+        : 'Select a non-ACP model for translation in DSH auxiliary model settings. The provider receives text for translation and may charge for it.'
+    default:
+      return zh
+        ? 'ACP 无法处理 DSH 辅助请求，请使用原生模型。'
+        : 'This ACP Agent cannot run auxiliary DSH model requests.'
+  }
+}
+
+// Reject before looking up a conversation and again when a queued request starts.
+export function assertConversationRequest(options: GenerateOptions, ctx?: Context): void {
+  if (options.purpose === undefined) return
+  const message = auxiliaryGuidance(options.purpose, hostLocale(ctx)?.toLowerCase().startsWith('zh') === true)
   throw LlmError.fromFailure({ message, code: 'ACP_AUXILIARY_CALL' })
 }
 
@@ -81,6 +99,7 @@ export async function waitForBindingSettlement(
 }
 
 interface StreamHost {
+  readonly root: Context | undefined
   session(id: string): SessionLike | undefined
   settle(id: string, owner: object | undefined, signal: AbortSignal | undefined): Promise<void>
   execute(
@@ -107,7 +126,7 @@ export class ProfileStreamDispatch {
     generation: ProfileGeneration | undefined,
     confirmedSwitch?: ConfirmedNamedModelSwitch,
   ): AsyncGenerator<StreamChunk> {
-    assertConversationRequest(options)
+    assertConversationRequest(options, this.host.root)
     const key = String(options.sessionId ?? '')
     if (key.length > 0) {
       const session = this.host.session(key)

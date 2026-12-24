@@ -4,43 +4,108 @@ import { selectSessionModel } from '../composition/session-model-selection.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
-import type { SessionCreateRequest } from '@deepseek-ai/dsh-api-session-controller/types'
+import { createHash } from 'node:crypto'
+import type { EnvironmentId } from '@deepseek-ai/dsh-workspace'
+import type {} from '@deepseek-ai/dsh-session-environment'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import { LlmError, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { SessionId, type Session, type SessionEvent, type SessionHeader } from '@deepseek-ai/dsh-session'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { sameTransferLocation, type AcpHandoffTarget, type AcpTransferLocation } from '../../contract/handoff.ts'
 
-interface HandoffWorkspace {
-  readonly id: NonNullable<SessionCreateRequest['workspaceId']>
-  readonly path: string
-  readonly sessionIds: readonly SessionId[]
-  attachSession(sessionId: SessionId): Promise<void>
-}
-
-export function handoffWorkspaces(ctx: Context):
-  | {
-      list(): readonly HandoffWorkspace[]
-      readonly archivedSessionIds: readonly SessionId[]
-    }
-  | undefined {
+export function handoffWorkspaces(ctx: Context) {
   return ctx.get('workspaceRegistry', false)
 }
 
-/** The active project defines placement for a new chat; execution follows its current directory. */
+/** Sessions follow their recorded environment across regroupings. A new chat would
+ * follow the destination workspace instead. Never silently cross that boundary. */
+export function transferPlacement(
+  ctx: Context,
+  id: SessionId,
+  execution: string | undefined,
+  followedEnvironmentId?: string,
+): AcpTransferLocation | undefined {
+  const registry = handoffWorkspaces(ctx)
+  if (!registry || registry.archivedSessionIds.includes(id)) return undefined
+  const workspace = registry.resolveBySession(id)
+  // Deleting a workspace leaves its ID in the log but removes the environment.
+  // A detached chat that still follows a live environment is not ungrouped.
+  if (
+    followedEnvironmentId !== undefined &&
+    followedEnvironmentId !== workspace?.defaultEnvironmentId &&
+    (workspace || registry.environments.get(followedEnvironmentId as EnvironmentId))
+  )
+    return undefined
+  if (!workspace) return execution ? { workspaceId: null, cwd: execution } : undefined
+  const environment = registry.environments.get(workspace.defaultEnvironmentId)
+  if (!environment) return undefined
+  const cwd = registry.environments.mainDirectory(workspace.defaultEnvironmentId)
+  // Old single-root records already bind the workspace and its main directory.
+  // Bind extra roots by value, without publishing directory lists in messages.
+  const environmentKey =
+    environment.resources.length > 1
+      ? createHash('sha256')
+          .update(JSON.stringify([environment.id, ...environment.resources.map((r) => r.path)]))
+          .digest('hex')
+      : undefined
+  return { workspaceId: workspace.id, cwd, ...(environmentKey && { environmentKey }) }
+}
+
+export function handoffPlacement(record: {
+  workspaceId?: string | null
+  sourceCwd: string
+  environmentKey?: string | undefined
+}): AcpTransferLocation {
+  return {
+    workspaceId: record.workspaceId ?? null,
+    cwd: record.sourceCwd,
+    ...(record.environmentKey && { environmentKey: record.environmentKey }),
+  }
+}
+
+export function executionLocation(placement: AcpTransferLocation, cwd = placement.cwd): AcpTransferLocation {
+  return cwd === placement.cwd ? placement : { ...placement, mainDirectory: placement.cwd, cwd }
+}
+
+/** The active project defines placement for a new chat. Execution follows its current directory. */
 export function transferLocation(
   ctx: Context,
   session: Session,
   mode: 'placement' | 'execution',
 ): AcpTransferLocation | undefined {
-  const registry = handoffWorkspaces(ctx)
-  if (!registry || registry.archivedSessionIds.includes(session.id)) return undefined
-  const workspace = registry.list().find((row) => row.sessionIds.includes(session.id))
-  const cwd =
-    (mode === 'placement' ? workspace?.path : undefined) ??
-    ctx.get('workingDirectory', false)?.get(session) ??
-    session.header.cwd
-  return cwd ? { workspaceId: workspace?.id ?? null, cwd } : undefined
+  const execution = ctx.get('workingDirectory', false)?.get(session) ?? session.header.cwd
+  const followed = ctx.get('acpSessionFacts', false)?.read(session).followedEnvironmentId
+  const placement = transferPlacement(ctx, session.id, execution, followed)
+  if (!placement || mode === 'placement') return placement
+  return execution ? executionLocation(placement, execution) : undefined
+}
+
+/** Recheck ownership before admitting a queued transfer and on every history
+ * page. A cold source need not be resumed to check its registry membership. */
+export function matchesTransferSource(
+  ctx: Context,
+  sourceId: string,
+  placement: AcpTransferLocation,
+  execution?: string,
+  observed?: { cwd: string | undefined; environmentId: string | undefined },
+): boolean {
+  const id = SessionId(sourceId)
+  const live = ctx.get('sessions', false)?.get(id)
+  if (live) {
+    if (live.header.origin === 'subagent') return false
+    return execution === undefined
+      ? sameTransferLocation(transferLocation(ctx, live, 'placement'), placement)
+      : sameTransferLocation(transferLocation(ctx, live, 'execution'), executionLocation(placement, execution))
+  }
+  if (observed && observed.cwd !== execution) return false
+  return sameTransferLocation(
+    transferPlacement(ctx, id, execution ?? placement.cwd, observed?.environmentId),
+    placement,
+  )
+}
+
+export function observedEnvironment(events: readonly SessionEvent[]) {
+  return events.findLast((event) => event.type === 'environment/change')?.data.id
 }
 
 /** A cold session's immutable header can predate a durable change of directory. */
@@ -151,15 +216,20 @@ export async function createHandoffDestination(
   if (!controller || !workspaces || !ctx.get('sessionPersistence', false))
     throw new Error('Session storage is unavailable.')
   const source = await mainAgent(ctx, sourceSessionId)
-  const workspace = workspaces.list().find((row) => row.sessionIds.includes(source.id))
-  const cwd = workspace?.path ?? ctx.get('workingDirectory', false)?.get(source.session) ?? source.session.header.cwd
+  const workspace = workspaces.resolveBySession(source.id)
+  const placement = transferLocation(ctx, source.session, 'placement')
   const preset = ctx.get('agentPresets', false)?.presetForSession(source.session)
-  if (!cwd || requestedId === sourceSessionId) throw changedSession()
+  if (!placement || requestedId === sourceSessionId) throw changedSession()
+  const { cwd } = placement
   const selected = await checkHandoffModel(ctx, target)
   const requested = SessionId(requestedId)
   const sessions = handoffSessions(ctx)
   const exists = sessions.get(requested) ?? (await ctx.get('sessionPersistence', false)!.stat(requested))
-  if (!exists && options.existingOnly) throw changedSession()
+  if (
+    (!exists && options.existingOnly) ||
+    !sameTransferLocation(transferLocation(ctx, source.session, 'placement'), placement)
+  )
+    throw changedSession()
   authorize()
   if (!exists) options.beforeCreate?.()
   const id = exists
@@ -176,12 +246,10 @@ export async function createHandoffDestination(
   await agent.runMaintenance(async (signal) => {
     using observed = await observeHandoffSession(ctx, id, signal)
     const events = await readObservedEvents(observed)
-    const currentWorkspace = workspaces.list().find((row) => row.sessionIds.includes(source.id))
-    const targetWorkspace = workspaces.list().find((row) => row.sessionIds.includes(id))
     if (
       !currentHandoffAgent(ctx, agent, observed) ||
-      currentWorkspace?.id !== workspace?.id ||
-      (targetWorkspace !== undefined && targetWorkspace.id !== workspace?.id) ||
+      !sameTransferLocation(transferLocation(ctx, source.session, 'placement'), placement) ||
+      !sameTransferLocation(transferLocation(ctx, agent.session, 'placement'), placement) ||
       agent.session.header.cwd !== cwd ||
       agent.session.header.isSeeded ||
       agent.session.header.origin === 'subagent' ||
@@ -193,17 +261,11 @@ export async function createHandoffDestination(
       throw changedSession()
     signal.throwIfAborted()
     authorize(id)
-    if (workspace && !workspace.sessionIds.includes(id)) {
-      await workspace.attachSession(id)
-      if (!currentHandoffAgent(ctx, agent, observed)) throw changedSession()
-    }
-    signal.throwIfAborted()
-    authorize(id)
-    const placement = { workspaceId: workspace?.id ?? null, cwd }
-    const execution = { ...placement, cwd: options.destinationWorktree ?? cwd }
+    // sessionController.create owns attachment. Never reattach a detached destination on retry.
+    const execution = executionLocation(placement, options.destinationWorktree)
     const current = transferLocation(ctx, agent.session, 'execution')
     if (options.destinationWorktree && !sameTransferLocation(current, execution)) {
-      // DSH requires immutable header.cwd to match the named project. Only move its new, untouched
+      // A new chat starts at the current main directory. Only move an untouched
       // destination. A retry may already have committed the move or the user may have taken over.
       const previouslyMoved = events.some((event) => event.type === 'workspace-root/change' && event.data.cwd !== cwd)
       if (!sameTransferLocation(current, placement) || previouslyMoved)
@@ -222,6 +284,13 @@ export async function createHandoffDestination(
       throw changedSession()
     selectSessionModel(agent, selected)
     await sessions.flush(agent.session)
+    signal.throwIfAborted()
+    authorize(id)
+    if (
+      !currentHandoffAgent(ctx, agent) ||
+      !sameTransferLocation(transferLocation(ctx, agent.session, 'execution'), execution)
+    )
+      throw changedSession()
   })
   return id
 }

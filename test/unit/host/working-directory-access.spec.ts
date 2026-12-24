@@ -278,11 +278,12 @@ describe('native working-directory/access admission', () => {
       await mountAgentLoopTestHarness(f.ctx)
       f.readBinding.mockResolvedValue(savedBinding ? { status: 'ok' } : undefined)
       let child: Agent | undefined
-      const created = f.ctx.agents.create({
-        sessionId: SessionId('seeded-directory-child'),
-        meta: { cwd: f.origin, isSeeded: true, parentSession: f.session.id },
-        seed: f.session.snapshotEvents(),
-        inheritedEventCount: f.session.seq,
+      const data = await f.ctx.sessionData.create(
+        SessionId('seeded-directory-child'),
+        { cwd: f.origin, isSeeded: true, parentSession: f.session.id },
+        { seed: f.session.snapshotEvents(), inheritedEventCount: f.session.seq },
+      )
+      const created = f.ctx.agents.createFromData(data, {
         agentOptions: { provider: 'acp-demo', model: 'fixture' },
         setup: async (_scope, agent) => {
           child = agent

@@ -256,17 +256,15 @@ describe('host instruction delivery through the native loop and ACP subprocess',
     'retains %s steering input when the live local directory moves',
     async (stage) => {
       const id = await settledState('initial', 'A')
-      const project = required(
-        handoffWorkspaces(host.ctx)
-          ?.list()
-          .find((row) => row.sessionIds.includes(id)),
-      )
+      const registry = required(handoffWorkspaces(host.ctx))
+      const project = required(registry.resolveBySession(id))
+      const mainDirectory = registry.environments.mainDirectory(project.defaultEnvironmentId)
       const active = await send('hold-injected')
       await expect.poll(() => existsSync(gate('active-ready'))).toBe(true)
       const before = records('received')
       const text = `E2E_HOST_CASE ${caseId} steered`
       const relocated = join(host.workspaceCwd, 'relocated-live-steering-project')
-      const move = () => renameSync(project.path, relocated)
+      const move = () => renameSync(mainDirectory, relocated)
       const stop = host.ctx.on('session/event', (session, event) => {
         if (
           stage === 'admitted' &&
@@ -284,7 +282,7 @@ describe('host instruction delivery through the native loop and ACP subprocess',
         const error =
           stage === 'queued'
             ? { message: expect.stringContaining('working-directory: directory does not exist') }
-            : { code: 'ACP_SESSION_CWD_UNAVAILABLE', message: expect.stringContaining(project.path) }
+            : { code: 'ACP_SESSION_CWD_UNAVAILABLE', message: expect.stringContaining(mainDirectory) }
         expect(
           events.filter((event) => event.sessionId === id && event.type === 'turn/end').at(-1)?.data,
         ).toMatchObject({
@@ -304,7 +302,7 @@ describe('host instruction delivery through the native loop and ACP subprocess',
         expect(records('received')).toEqual(before)
       } finally {
         stop()
-        if (existsSync(relocated)) renameSync(relocated, project.path)
+        if (existsSync(relocated)) renameSync(relocated, mainDirectory)
         writeFileSync(gate('release-active'), 'release')
       }
     },

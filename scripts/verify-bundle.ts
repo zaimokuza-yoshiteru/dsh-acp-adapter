@@ -43,17 +43,10 @@ const BASELINE_MODULES = PLATFORM_EXTERNALS
  */
 const BASELINE_PACKAGES = PLATFORM_PACKAGES
 
-/**
- * 可选 cordis 服务读取登记：上游同位插件（ui-model-selection service.ts:88）以
- * ctx.get + undefined 守卫可选读取 conversation（缺席仅降级 composer 阻断，不影响激活），
- * 包级依赖边经 dsh.client.inject 的 @deepseek-ai/dsh-client-ui-conversation 声明。
- * `remote.dshAcp` 是本插件 `$mount` 自挂载的 Remote namespace 服务键（gateway 把它
- * 注册在 client root 的子 fiber 上）。消费 UI 必须在 mount 后通过子 fiber 显式
- * inject；顶层 Loader inject 会提前等待，未声明的直接 property read 则会被 Cordis 拒绝。
- */
-// The ACP composer keeps the original permission picker when its Loader owner
-// or the native /permission command carrier cannot be resolved.
-const OPTIONAL_SERVICE_READS = new Set(['conversation', 'loader'])
+// Conversation drafts, plugin navigation and the preset roster are advisory.
+// The adapter mounts remote:dshAcp itself. Only its UI fiber may inject that
+// key after $mount. A top-level dependency would wait for its own service.
+const OPTIONAL_SERVICE_READS = new Set(['conversation', 'pluginNavigation', 'remote:agentPresets'])
 
 const failures: string[] = []
 const fail = (msg: string) => failures.push(msg)
@@ -332,10 +325,13 @@ if (injectMatch === null) {
 }
 const moduleInject = new Set(injectMatch === null ? [] : [...injectMatch[1].matchAll(/'([^']+)'/g)].map((m) => m[1]))
 const serviceReads = new Set<string>()
-for (const file of ['src/client/index.ts']) {
-  for (const match of read(file).matchAll(/\b(?:ctx|scope)\.get\(\s*'([^']+)'\s*\)/g)) {
+for (const file of globSync('src/client/**/*.{ts,tsx}', { cwd: root })) {
+  for (const match of read(file).matchAll(/\b(?:ctx|scope)\.get\(\s*'([^']+)'\s*[,)]/g)) {
     serviceReads.add(match[1])
   }
+}
+for (const service of OPTIONAL_SERVICE_READS) {
+  if (!serviceReads.has(service)) fail(`src/client: 可选服务 ${service} 已无读取方，请移出 OPTIONAL_SERVICE_READS`)
 }
 for (const service of [...serviceReads].sort()) {
   if (!moduleInject.has(service) && !OPTIONAL_SERVICE_READS.has(service)) {

@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
+import { agentEvents, type Agent, type AgentPauseId } from '@deepseek-ai/dsh-agent'
+import { randomUUID } from 'node:crypto'
 import { createTeamToolContext } from '../teams/tool-context.ts'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-user-approval'
@@ -88,14 +89,19 @@ export function externalAgentApproval(
           const result = await native.request({ agent, ...operation })
           return signal?.aborted || getAgent() !== agent ? 'cancelled' : result
         }
+        // Only this external wait bypasses ApprovalService's pause notifications.
+        // Concurrent waits each own one id, including cancellation and failure.
+        const events = agentEvents(ctx, agent)
+        const id = `acp-${randomUUID()}` as AgentPauseId
         const { promise: cancelled, resolve: cancel } = Promise.withResolvers<'cancelled'>()
         const onAbort = () => cancel('cancelled')
         signal?.addEventListener('abort', onAbort, { once: true })
         try {
+          events.emit('agent/paused', { id })
           const answer = Promise.resolve()
             .then(() => {
               if (signal?.aborted || getAgent() !== agent) return 'cancelled' as const
-              return agentEvents(ctx, agent).waterfall('approval/request', operation, async () => 'unavailable')
+              return events.waterfall('approval/request', operation, async () => 'unavailable')
             })
             .catch(() => 'unavailable' as const)
           const result = await Promise.race([answer, cancelled])
@@ -103,6 +109,7 @@ export function externalAgentApproval(
           return result === 'allowed-once' || result === 'rejected' || result === 'cancelled' ? result : 'unavailable'
         } finally {
           signal?.removeEventListener('abort', onAbort)
+          events.emit('agent/resumed', { id, ...(signal?.aborted && { cancelled: true }) })
         }
       } finally {
         release?.()

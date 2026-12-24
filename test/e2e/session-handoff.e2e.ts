@@ -183,12 +183,15 @@ async function prepare(host: AdapterWorld, page: Page, scenario: string, browser
 }
 
 async function enterSourceCheckout(host: AdapterWorld, sourceId: string) {
-  const project = required(
-    required(handoffWorkspaces(host.ctx))
-      .list()
-      .find((row) => row.sessionIds.includes(SessionId(sourceId))),
-  )
-  const cwd = project.path
+  const registry = required(handoffWorkspaces(host.ctx))
+  const project = required(registry.resolveBySession(SessionId(sourceId)))
+  const cwd = registry.environments.mainDirectory(project.defaultEnvironmentId)
+  const reference = join(host.workspaceCwd, 'handoff-reference')
+  mkdirSync(reference)
+  await registry.environments.setResources(project.defaultEnvironmentId, [
+    { kind: 'dir', path: cwd },
+    { kind: 'dir', path: reference },
+  ])
   const git = (...args: string[]) => execFileSync('git', args, { cwd, stdio: 'pipe' })
   git('init', '--quiet')
   git(
@@ -204,7 +207,7 @@ async function enterSourceCheckout(host: AdapterWorld, sourceId: string) {
   const checkout = join(cwd, 'feature-checkout')
   git('worktree', 'add', '--quiet', '--detach', checkout)
   const agent = required(host.ctx.agents.get(SessionId(sourceId)))
-  return { project, checkout: await host.ctx.workingDirectory.set(agent, checkout) }
+  return { project, cwd, checkout: await host.ctx.workingDirectory.set(agent, checkout) }
 }
 
 async function withHandoff(scenario: string, run: (fixture: Awaited<ReturnType<typeof prepare>>) => Promise<void>) {
@@ -249,7 +252,7 @@ it('creates a blank session by default without requesting source content or chan
       expectOriginalDefault,
       evidence,
     }) => {
-      const { project } = await enterSourceCheckout(host, sourceId)
+      const { project, cwd } = await enterSourceCheckout(host, sourceId)
       await choose()
       expect(sourceAdapter.summaries).toBe(0)
       expect(targetPrompts()).toHaveLength(0)
@@ -265,7 +268,7 @@ it('creates a blank session by default without requesting source content or chan
       const blankId = required(await active.getAttribute('data-conversation-session'))
       expect(blankId).not.toBe(sourceId)
       const blankAgent = required(host.ctx.agents.get(SessionId(blankId)))
-      expect(host.ctx.workingDirectory.get(blankAgent.session)).toBe(project.path)
+      expect(host.ctx.workingDirectory.get(blankAgent.session)).toBe(cwd)
       expect(project.sessionIds).toContain(blankAgent.id)
       expect(await active.getAttribute('data-content-phase')).toBe('hero')
       expect(await active.getByText(/SOURCE_ONLY/).count()).toBe(0)
@@ -541,7 +544,7 @@ it('grants history access only after the handoff is explicitly sent', async () =
 it('rechecks an issued history cursor after the native workspace archive action', async () => {
   await withHandoff('history-archive', async ({ host, page, active, sourceId, choose, preview, editor, evidence }) => {
     const registry = required(handoffWorkspaces(host.ctx))
-    const project = required(registry.list().find((row) => row.sessionIds.includes(SessionId(sourceId))))
+    const project = required(registry.resolveBySession(SessionId(sourceId)))
     const composer = active.locator('[data-composer-input]')
     const sendButton = active.getByRole('button', { name: 'Send message', exact: true })
     const send = async (text: string, continuation = '') => {

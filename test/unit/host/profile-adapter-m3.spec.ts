@@ -281,6 +281,7 @@ describe('M3a binding-first ACP provider', () => {
 
   it.each([
     ['timeline-report', 'task tree'],
+    ['translation', 'translation in DSH auxiliary model settings'],
     ['auto-review', 'manual approval'],
     ['session-title', 'separate non-ACP provider and model'],
     ['unknown-private-purpose', 'auxiliary DSH model requests'],

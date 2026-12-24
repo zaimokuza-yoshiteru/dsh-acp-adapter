@@ -1,8 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { agentCarrier, agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
+import { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
 import { LlmError } from '@deepseek-ai/dsh-llm'
-import { createScope } from '@deepseek-ai/dsh-scope'
+import { createScope, scopeTarget } from '@deepseek-ai/dsh-scope'
 import { installNamedModelCompaction, NamedModelSteps } from '../../../src/host/composition/named-model-compaction.ts'
 import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 
@@ -13,6 +13,7 @@ afterEach(async () => {
 
 async function arrange(
   position?:
+    | 'withdrawn'
     | 'before-stock'
     | 'after-stock'
     | 'stock-inner-veto'
@@ -62,7 +63,7 @@ async function arrange(
     ),
   })
   const foreign = vi.fn()
-  const carrier = agentCarrier(agent)
+  const carrier = scopeTarget(agent, agent)
   const terminal = vi.fn(async () => ({ kind: 'enter' as const, messages: [] }))
   let decision: unknown
 
@@ -87,7 +88,9 @@ async function arrange(
       },
       { global: position === 'global' },
     )
+  let unregister: (() => void) | undefined
   stock.ctx.on('agent/pre-step', async (_payload, inner) => {
+    unregister?.()
     if (position === 'other-stock') throw new Error('different compaction failure')
     if (position === 'wrong-target')
       throw new LlmError('wrong target', 'MODEL_SWITCH_COMPACTION_FAILED', {
@@ -100,6 +103,12 @@ async function arrange(
     if (position === 'cancelled') controller.abort(new Error('cancelled switch'))
     throw missing
   })
+  if (position === 'withdrawn') {
+    unregister = root.on('agent/pre-step', async (_payload, inner) => {
+      foreign()
+      return inner()
+    })
+  }
   if (position === 'after-stock' || position === 'stock-inner-veto')
     root.on('agent/pre-step', async (_payload, inner) => {
       const result = await inner()
@@ -216,6 +225,13 @@ it.each(['stock-inner-veto'] as const)('preserves a %s refusal and the original 
   const h = await arrange(position)
   await expect(h.run()).rejects.toBe(h.missing)
   expect(h.confirmed).not.toHaveBeenCalled()
+})
+
+it('skips a downstream listener withdrawn during compaction, like the native waterfall', async () => {
+  const h = await arrange('withdrawn')
+  await expect(h.run()).resolves.toEqual(h.next)
+  expect(h.foreign).not.toHaveBeenCalled()
+  expect(h.confirmed).toHaveBeenCalledOnce()
 })
 
 it('keeps cancellation authoritative when the stock capacity check is interrupted', async () => {
