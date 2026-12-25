@@ -18,7 +18,7 @@ import {
 import { createPermissionCheckAudit } from '../../domain/policy/events.ts'
 import { permissionCopy } from '../../domain/policy/permission-copy.ts'
 import { randomUUID } from 'node:crypto'
-import { codexElicitationPolicyAvailable } from '../../agents/codex.ts'
+import { codexElicitationPolicyAvailable, codexQuestionNotes } from '../../agents/codex.ts'
 import { readExternalPolicyDecision } from '../../contract/permission-policy.ts'
 import {
   createAcpNativeElicitationHandler,
@@ -166,6 +166,7 @@ export function profilePermissionHandlers(
         ...(humanQuestionAllowed && { humanQuestionAllowed }),
         ...(isOpenCodeQuestion(agentTool?.agentName, params, agentTool?.toolCall) && { pairedQuestion: 'opencode' }),
         ...(isClaudeQuestion(agentTool?.agentName, params, agentTool?.toolCall) && { pairedQuestion: 'claude' }),
+        customFields: hostToolName === undefined ? codexQuestionNotes(agentTool?.agentName, params) : undefined,
         userQuestions: binding.userQuestions,
         ...(binding.permissionQuestions === undefined ? {} : { permissionQuestions: binding.permissionQuestions }),
         getAgent: binding.getAgent,

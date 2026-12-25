@@ -40,6 +40,8 @@ The lead’s **Session panel** shows members, shared tasks and background jobs. 
 
 ## Tools and results
 
+When Codex pairs a choice with an optional note, use the text box on that question. You can select one option or type your own answer. To explain your choice, type the option and your reason together. Independent questions still appear separately.
+
 | In the chat              | What to check                                                                                                                                                                                                                                                                                                                                                                                  |
 | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Reasoning and replies    | DSH can display only content the Agent reports. Reasoning translation sends expanded text to the selected translation service.                                                                                                                                                                                                                                                                 |
