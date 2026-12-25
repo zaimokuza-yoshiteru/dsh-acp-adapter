@@ -69,13 +69,67 @@ function matchesToolInput(input: unknown, serverName: string, tool: string): boo
   )
 }
 
+function isSafeAntigravityMeta(meta: unknown): boolean {
+  if (meta === undefined) return true
+  const metadata = plainToolRecord(meta)
+  if (metadata === undefined) return false
+  return Object.entries(metadata).every(([key, value]) => {
+    if (key === 'is_mcp_tool_call') return value === true
+    if (key === 'antigravity') {
+      const agy = plainToolRecord(value)
+      return (
+        agy !== undefined && !['mcp', 'server', 'serverName', 'tool', 'toolName'].some((k) => Object.hasOwn(agy, k))
+      )
+    }
+    return false
+  })
+}
+
+/** Recognize Antigravity lazy-loaded MCP tool wrappers without trusting conflicting claims. */
+export function antigravityDeferredInput(
+  call: ToolCallUpdate,
+  serverName: string,
+): { tool?: string; args?: Record<string, unknown> } | undefined {
+  const input = plainToolRecord(call.rawInput)
+  if (call.name !== 'call_mcp_tool' && !(input && Object.hasOwn(input, 'ServerName'))) return undefined
+  if (input?.ServerName !== serverName || typeof input.ToolName !== 'string' || input.ToolName.length === 0) return {}
+  const tool = input.ToolName
+  const args = input.Arguments === undefined ? {} : plainToolRecord(input.Arguments)
+  if (args === undefined) return {}
+  const nameMatches =
+    call.name == null ||
+    call.name === 'call_mcp_tool' ||
+    call.name === tool ||
+    antigravityDirectTool(call.name, serverName) === tool ||
+    call.name === `mcp__${serverName}__${tool}` ||
+    call.name === `${serverName}_${tool}`
+  if (!nameMatches || call.title !== `MCP Tool ${tool}`) return {}
+  return { tool, args }
+}
+
+/** Require an exact deferred wrapper envelope with no extra fields or conflicting metadata. */
+export function exactAntigravityDeferredArguments(
+  call: ToolCallUpdate,
+  serverName: string,
+  tool: string,
+): Record<string, unknown> | undefined {
+  const input = plainToolRecord(call.rawInput)
+  if (!input || !Object.hasOwn(input, 'ServerName') || !Object.hasOwn(input, 'ToolName')) return undefined
+  if (Object.keys(input).some((key) => key !== 'ServerName' && key !== 'ToolName' && key !== 'Arguments'))
+    return undefined
+  if (Object.hasOwn(input, 'Arguments') && plainToolRecord(input.Arguments) === undefined) return undefined
+  if (!isSafeAntigravityMeta(call._meta)) return undefined
+  const deferred = antigravityDeferredInput(call, serverName)
+  return deferred?.tool === tool && deferred.args !== undefined ? deferred.args : undefined
+}
+
 /** A direct call needs the exact name and Run title, or an independently valid MCP envelope. */
 export function antigravityToolIdentity(
   call: ToolCallUpdate,
   serverName: string,
 ): {
   tool?: string
-  source?: 'antigravity-meta' | 'name'
+  source?: 'antigravity-meta' | 'antigravity-deferred-input' | 'name'
 } {
   if (isAntigravityInteractionCall(call)) return {}
   const metadata = plainToolRecord(call._meta)
@@ -88,11 +142,16 @@ export function antigravityToolIdentity(
     if (
       direct &&
       call.title === `Run ${call.name}` &&
-      (call._meta === undefined ||
-        (metadata && Object.keys(metadata).every((key) => key === 'is_mcp_tool_call' && metadata[key] === true))) &&
+      isSafeAntigravityMeta(call._meta) &&
       matchesToolInput(call.rawInput, serverName, direct)
     )
       return { tool: direct, source: 'name' }
+    const deferred = antigravityDeferredInput(call, serverName)
+    if (deferred !== undefined) {
+      if (deferred.tool !== undefined && isSafeAntigravityMeta(call._meta))
+        return { tool: deferred.tool, source: 'antigravity-deferred-input' }
+      return { source: 'antigravity-deferred-input' }
+    }
     return {
       ...(call.name == null ? {} : { source: 'name' }),
       ...(hasMetadataIdentity ? { source: 'antigravity-meta' } : {}),

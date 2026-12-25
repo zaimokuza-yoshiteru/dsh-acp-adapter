@@ -4,7 +4,12 @@ import type { AcpPermissionCheck } from '../../domain/policy/permission-check.ts
 import type { AcpMcpLease } from '../../runtime/session/mcp-lease.ts'
 import type { ToolDirectoryOwner } from './tool-directory-owner.ts'
 import { rejectPermissionOnce } from '../../domain/policy/permissions.ts'
-import { antigravityDirectTool, antigravityTitledTool, antigravityToolIdentity } from '../../agents/antigravity.ts'
+import {
+  antigravityDirectTool,
+  antigravityTitledTool,
+  antigravityToolIdentity,
+  exactAntigravityDeferredArguments,
+} from '../../agents/antigravity.ts'
 import {
   codeBuddyConflictsWithTool,
   codeBuddyDeferredInput,
@@ -141,6 +146,7 @@ export function bridgeToolIdentity(
         call._meta?.['cognition.ai/toolName'] != null ||
         source === 'codex-input' ||
         source === 'codebuddy-deferred-input' ||
+        source === 'antigravity-deferred-input' ||
         source === 'antigravity-meta',
       titleMatchesCurrentTool: titleName !== undefined && definitions.has(titleName),
     }
@@ -176,6 +182,8 @@ export function bridgeToolIdentity(
       // Presentation unwraps params. Never drop additional approval context.
       (source !== 'codebuddy-deferred-input' ||
         exactCodeBuddyDeferredArguments(call, serverName, definition.name) !== undefined) &&
+      (source !== 'antigravity-deferred-input' ||
+        exactAntigravityDeferredArguments(call, serverName, definition.name) !== undefined) &&
       !(wireProfile === 'codebuddy' && codeBuddyConflictsWithTool(call, serverName, definition.name)) &&
       !(wireProfile === 'codex' && codexConflictsWithTool(call, serverName, definition.name))
     directory.capturePermission(

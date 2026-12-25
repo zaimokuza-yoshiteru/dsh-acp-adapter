@@ -865,7 +865,7 @@ export function createAcpNativePermissionHandler(
       const reason = parsed.reason && safeText(parsed.reason, 512)
       if (reason) {
         if (outcome === 'deny-once' || outcome === 'cancelled') denialReason = reason
-        else if (outcome === 'not-applicable' || outcome === 'allow-once')
+        else if (outcome === 'not-applicable' || (outcome === 'allow-once' && !deps.humanReviewOnly))
           humanPolicyReason = (text) => text.policyReason(reason)
       }
       if (outcome === 'failed') {

@@ -35,8 +35,10 @@ import { withDshTeamPermissionPresentation } from '../../domain/policy/permissio
 import {
   isAntigravityInteractionCall,
   antigravityCompatibility,
+  antigravityDeferredInput,
   antigravityPresentationTool,
   antigravityToolIdentity,
+  exactAntigravityDeferredArguments,
 } from '../../agents/antigravity.ts'
 import {
   codeBuddyConflictsWithTool,
@@ -1500,7 +1502,13 @@ export async function createDshToolBridge(
         deferred?.tool !== undefined &&
         identity.source === 'codebuddy-deferred-input' &&
         identity.tool === deferred.tool
-      const wrapperCall = deferred !== undefined
+      const agyDeferred = wireProfile === 'antigravity' ? antigravityDeferredInput(call, serverName) : undefined
+      const acceptedAgyDeferred =
+        agyDeferred?.tool !== undefined &&
+        identity.source === 'antigravity-deferred-input' &&
+        identity.tool === agyDeferred.tool &&
+        exactAntigravityDeferredArguments(call, serverName, agyDeferred.tool) !== undefined
+      const wrapperCall = deferred !== undefined || agyDeferred !== undefined
       const definition = identity.tool === undefined ? undefined : definitions.get(identity.tool)
       if (wireProfile === 'codex') {
         // Nonempty ACP content may contain new diagnostics independent of the
@@ -1573,11 +1581,24 @@ export async function createDshToolBridge(
       }
 
       const { rawInput, rawOutput, content, title } = normalizeAntigravityPresentation(
-        call.rawInput,
+        acceptedAgyDeferred ? agyDeferred.args : call.rawInput,
         call.rawOutput,
         call.content,
         name,
       )
+      const isAgyExec = name === 'bash' || name === 'pwsh' || name.startsWith('terminal_')
+      const isAgyRead = name === 'read' || name === 'read_image'
+      const isAgyEdit = name === 'edit' || name === 'write' || name === 'str_replace_editor'
+      const isAgySearch = name === 'glob' || name === 'grep'
+      const isAgyFetch = name === 'web_fetch' || name === 'web_search'
+      const resetAgyExecKind =
+        acceptedAgyDeferred &&
+        call.kind === 'execute' &&
+        !isAgyExec &&
+        !isAgyRead &&
+        !isAgyEdit &&
+        !isAgySearch &&
+        !isAgyFetch
 
       // Same tool title as the native host. Transport capability names stay out of the conversation row.
       return presentTeam({
@@ -1587,11 +1608,12 @@ export async function createDshToolBridge(
         ...(content !== undefined ? { content } : {}),
         title: typeof title === 'string' && title.trim() ? title : name,
         name,
-        ...(name === 'bash' || name === 'pwsh' || name.startsWith('terminal_') ? { kind: 'execute' as const } : {}),
-        ...(name === 'read' || name === 'read_image' ? { kind: 'read' as const } : {}),
-        ...(name === 'edit' || name === 'write' || name === 'str_replace_editor' ? { kind: 'edit' as const } : {}),
-        ...(name === 'glob' || name === 'grep' ? { kind: 'search' as const } : {}),
-        ...(name === 'web_fetch' || name === 'web_search' ? { kind: 'fetch' as const } : {}),
+        ...(isAgyExec ? { kind: 'execute' as const } : {}),
+        ...(isAgyRead ? { kind: 'read' as const } : {}),
+        ...(isAgyEdit ? { kind: 'edit' as const } : {}),
+        ...(isAgySearch ? { kind: 'search' as const } : {}),
+        ...(isAgyFetch ? { kind: 'fetch' as const } : {}),
+        ...(resetAgyExecKind ? { kind: 'other' as const } : {}),
       })
     },
     toolControlOutcome(toolCallId) {
@@ -1636,7 +1658,9 @@ export async function createDshToolBridge(
           ? exactCodeBuddyDeferredArguments(call, serverName, 'apply_patch')
           : wireProfile === 'codex'
             ? exactCodexMcpArguments(call, serverName, 'apply_patch')
-            : undefined
+            : wireProfile === 'antigravity'
+              ? exactAntigravityDeferredArguments(call, serverName, 'apply_patch')
+              : undefined
       const result = inspectDshPatch(ctx, agent, definitions.get('apply_patch'), wrapped ?? call.rawInput)
       if (result && 'ambiguous' in result) return result
       if (result && 'error' in result)
