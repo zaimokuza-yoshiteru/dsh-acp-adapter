@@ -289,6 +289,8 @@ export class AcpStubAdapter extends LlmAdapter {
   private readonly probeOptions: AcpProbeOptions
   private readonly cache = new Map<string, AcpProbeCacheEntry>()
   private readonly lastGoodCatalog = new Map<string, AcpVerifiedModelCatalog>()
+  /** Catalogs really advertised by live sessions, keyed by provider and config hash. */
+  private readonly observedCatalogs = new Map<string, AcpVerifiedModelCatalog>()
   /** In-flight probes, so concurrent catalog builds share one spawn per route. */
   private readonly inflight = new Map<string, { key: string; promise: Promise<readonly LlmModelInfo[]> }>()
 
@@ -316,6 +318,10 @@ export class AcpStubAdapter extends LlmAdapter {
     const retired = retiredAgentReason(provider.replace(/^acp-/, ''), config)
     if (retired !== undefined) throw LlmError.fromFailure({ message: retired, code: 'ACP_AGENT_RETIRED' })
     const key = acpProbeConfigKey(config)
+    // A live session in the real workspace is more authoritative than the
+    // disposable temp-directory probe for workspace-scoped agents (OpenCode).
+    const observed = this.observedCatalogs.get(provider)
+    if (observed?.key === key) return observed.models
     const cached = this.cache.get(provider)
     if (cached !== undefined && acpProbeFresh(cached, key, Date.now())) {
       if (cached.result.kind === 'ok') return cached.result.models
@@ -348,15 +354,51 @@ export class AcpStubAdapter extends LlmAdapter {
     })
   }
 
-  /** Drop probe outcomes and retained catalogs so an explicit re-check starts fresh. */
+  /**
+   * Adopt the model catalog a live ACP session actually advertised (session/new
+   * response or config_option_update). Workspace-scoped agents such as
+   * OpenCode can expose a different provider catalog per working directory than
+   * the disposable probe in os.tmpdir(); the live session is authoritative for
+   * the models its workspace really offers. A configuration without an
+   * explicit model selector is ignored so the probe's catalog stays unchanged.
+   * @returns whether the observed catalog replaced the picker catalog.
+   */
+  observeLiveCatalog(
+    provider: string,
+    configOptions: readonly acp.SessionConfigOption[] | undefined,
+  ): boolean {
+    const config = this.options.agents().get(provider)
+    if (config === undefined || configOptions === undefined) return false
+    const key = acpProbeConfigKey(config)
+    const models = probeModels(provider, [...configOptions])
+    if (!models.some((model) => model.id !== ACP_CURRENT_CONFIG_MODEL_ID)) return false
+    const snapshot: AcpVerifiedModelCatalog = {
+      key,
+      models,
+      configOptions: acpConfigOptionsSnapshot([...configOptions]),
+    }
+    this.observedCatalogs.set(provider, snapshot)
+    this.lastGoodCatalog.set(provider, snapshot)
+    return true
+  }
+
+  /**
+   * Drop probe outcomes and retained probe catalogs so an explicit re-check
+   * starts fresh. Live session observations are kept: they belong to the real
+   * workspace, not to the disposable probe, and are invalidated by a profile
+   * config-key mismatch when their launch generation changes.
+   */
   invalidateProbe(provider?: string): void {
     if (provider === undefined) {
       this.cache.clear()
       this.lastGoodCatalog.clear()
+      for (const [id, observed] of this.observedCatalogs) this.lastGoodCatalog.set(id, observed)
       return
     }
     this.cache.delete(provider)
     this.lastGoodCatalog.delete(provider)
+    const observed = this.observedCatalogs.get(provider)
+    if (observed !== undefined) this.lastGoodCatalog.set(provider, observed)
   }
 
   /** A saved profile can replace a running launch under the same route. */

@@ -348,6 +348,7 @@ export interface AcpProfileRuntime {
     projection?: AcpPromptProjection,
   ): Promise<'injected' | 'promptRequired'>
   /** ACP session-scoped writes. Implementations must confirm the resulting snapshot. */
+  waitForModelSelectable?: AcpSessionRuntime['waitForModelSelectable']
   setConfigOption?: AcpSessionRuntime['setConfigOption']
   setMode?: AcpSessionRuntime['setMode']
   prompt(
@@ -2332,6 +2333,9 @@ export class AcpProfileAdapter extends LlmAdapter {
             } else if (runtime.acpSessionId !== binding.agentSessionId) {
               await self.recovery.restoreBinding(sessionKey, runtime, binding, options.signal)
             }
+            // A restored workspace session may expose a different provider catalog
+            // (for example OpenCode Go) than the disposable picker probe.
+            self.observeLiveCatalog(options.provider, runtime.configOptions)
             const destination = binding
             self.runtimeBindings.set(runtime, destination)
             bindingForModeRestore = destination
@@ -2391,6 +2395,7 @@ export class AcpProfileAdapter extends LlmAdapter {
               reconnectLifetime?.signal.throwIfAborted()
               if (interruptedDispatchKey !== undefined && runtime.acpSessionId !== binding.agentSessionId)
                 throw new Error('The Agent did not restore the original session ID')
+              self.observeLiveCatalog(options.provider, runtime.configOptions)
             } catch (error: unknown) {
               const cancelledRefreshPending = runtime.cancelledSessionRefreshPending === true
               if (
@@ -2673,6 +2678,9 @@ export class AcpProfileAdapter extends LlmAdapter {
               await self.releaseRuntime(runtimeKey, runtime)
               throw error
             }
+            // session/new already carries the real workspace catalog when the
+            // Agent is ready; publish it to ModelPicker/listModels immediately.
+            self.observeLiveCatalog(options.provider, runtime.configOptions)
           }
           if (self.sidecar !== undefined) {
             const agent = runtime.agentInfo
@@ -5083,6 +5091,24 @@ export class AcpProfileAdapter extends LlmAdapter {
   }
 
   /** Build one immutable native launch/capability surface for every lifecycle path. */
+  /**
+   * Publish a live session's workspace-scoped catalog to the Host picker.
+   * `llm/models-updated` makes the DSH client model directory reload the
+   * catalog, so a selected provider/model missing from the temp-directory
+   * probe stops rendering as "Select model".
+   */
+  private observeLiveCatalog(
+    provider: string,
+    configOptions: readonly acp.SessionConfigOption[] | undefined,
+  ): void {
+    try {
+      if (this.models.observeLiveCatalog(provider, configOptions))
+        this.hostRoot?.emit('llm/models-updated', provider)
+    } catch {
+      /* catalog observation is advisory and must never break a live session */
+    }
+  }
+
   private createRuntime(sessionId: string, profile: AcpStubAgentConfig, cwd: string): AcpProfileRuntime {
     const outcomes = new HostTerminalOutcomes(sessionId, this.profileId)
     const sidecar = this.sidecar
@@ -5107,6 +5133,12 @@ export class AcpProfileAdapter extends LlmAdapter {
         )
           return
         const kind = notification.update.sessionUpdate
+        if (kind === 'config_option_update') {
+          // OpenCode pushes the workspace-scoped catalog after session/new with
+          // a fallback catalog (or after the provider mode changed). Adopt it
+          // so the UI can resolve the selected provider/model to its real name.
+          this.observeLiveCatalog(`acp-${this.profileId}`, notification.update.configOptions)
+        }
         if (kind === 'config_option_update' || kind === 'current_mode_update' || kind === 'usage_update')
           void this.persistRuntimeSnapshot(sessionId, runtime)
         recordCodeBuddyReview?.(runtime.agentInfo?.name, notification)

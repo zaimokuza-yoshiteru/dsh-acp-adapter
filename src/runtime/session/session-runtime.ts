@@ -46,6 +46,7 @@ import { AcpClientError } from '../../protocol/v1/errors.ts'
 import { startPromptTrace, watchPromptCancellation } from './prompt-lifecycle.ts'
 import { generatedContextBlock, type AcpPromptProjection } from '../text-block-boundary.ts'
 import { ACP_CONFIG_IDENTIFIER_MAX } from '../../contract/config-options.ts'
+import { acpModelConfigOption } from '../../contract/model-selection.ts'
 
 /** Deliberately protocol-local: runtime restoration does not own persistence. */
 export interface AcpRuntimeBindingRef {
@@ -1300,6 +1301,45 @@ export class AcpSessionRuntime {
     })
     this.configWrite = run.catch(() => undefined)
     await run
+  }
+
+  /**
+   * Wait until the Agent advertises `model` as its current or selectable model.
+   * Some ACP Agents (OpenCode 2.6.x) answer session/new from a partial
+   * fallback catalog while their workspace provider catalog is still loading,
+   * then publish the real catalog through a later config_option_update
+   * notification. Returns true once the model is selectable, false on timeout.
+   */
+  async waitForModelSelectable(model: string, timeoutMs: number, signal?: AbortSignal): Promise<boolean> {
+    const deadline = Date.now() + timeoutMs
+    const selectable = (): boolean => {
+      const option = acpModelConfigOption(this.configOptions)
+      if (option === undefined) return false
+      if (option.currentValue === model) return true
+      for (const entry of option.options) {
+        if ('options' in entry) {
+          if (entry.options.some(item => item.value === model)) return true
+        } else if (entry.value === model) {
+          return true
+        }
+      }
+      return false
+    }
+    for (;;) {
+      if (selectable()) return true
+      if (signal?.aborted) signal.throwIfAborted()
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) return false
+      await new Promise<void>((resolve) => {
+        const done = (): void => {
+          clearTimeout(timer)
+          signal?.removeEventListener('abort', done)
+          resolve()
+        }
+        const timer = setTimeout(done, Math.min(100, remaining))
+        signal?.addEventListener('abort', done, { once: true })
+      })
+    }
   }
 
   /** Set a legacy ACP mode for this runtime's session. */

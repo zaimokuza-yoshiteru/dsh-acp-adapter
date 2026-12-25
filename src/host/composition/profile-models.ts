@@ -73,6 +73,10 @@ export interface ProfileGeneration {
     invalidateProbe?(provider: string): void
     configOptions?(provider: string): readonly acp.SessionConfigOption[] | undefined
     configOptionsForModel?(provider: string, model: string): readonly acp.SessionConfigOption[] | undefined
+    observeLiveCatalog?(
+      provider: string,
+      configOptions: readonly acp.SessionConfigOption[] | undefined,
+    ): boolean
   }
 }
 
@@ -154,6 +158,21 @@ export class ProfileModelCatalog {
     return () => {
       this.discoveryListeners.delete(listener)
     }
+  }
+
+  /**
+   * Adopt the workspace-scoped model catalog a live session really advertised.
+   * Keeps ModelPicker, Settings and `llm.listModels()` aligned with the models a
+   * session can use instead of the disposable temp-directory probe result.
+   */
+  observeLiveCatalog(
+    provider: string,
+    configOptions: readonly acp.SessionConfigOption[] | undefined,
+  ): boolean {
+    const generation = this.currentProbeGeneration()
+    if (generation?.probe.observeLiveCatalog?.(provider, configOptions) !== true) return false
+    for (const listener of this.discoveryListeners) listener()
+    return true
   }
 
   private async readModelCatalog(generation: ProfileGeneration, provider: string): Promise<readonly LlmModelInfo[]> {
@@ -270,6 +289,31 @@ export async function convergeConfig(
   // This host-only route deliberately leaves Agent-owned model configuration
   // untouched, including Agents that do not implement configuration options.
   if (selection.kind === 'current-config' && options.reasoningEffort === undefined) return
+  // OpenCode 2.6.x can answer session/new from a partial fallback catalog
+  // (bundled opencode/* models) before its workspace provider catalog has
+  // loaded, then push the real catalog (e.g. opencode-go/*) through a
+  // config_option_update notification about ten seconds later. Do not reject
+  // the configured route against that transient snapshot: wait for the
+  // Agent to publish the selectable model, within a bounded budget. A model
+  // that never becomes advertised still fails below with ACP_CONFIG_UNSUPPORTED.
+  const requestedModel = selection.kind === 'declared-model' ? selection.value : undefined
+  const isMissing = (): boolean => {
+    const option = acpModelConfigOption(runtime.configOptions)
+    return (
+      option === undefined ||
+      (option.currentValue !== requestedModel && !acpSelectValues(option).has(requestedModel!))
+    )
+  }
+  if (
+    requestedModel !== undefined &&
+    isMissing() &&
+    typeof runtime.waitForModelSelectable === 'function'
+  ) {
+    const configuredTimeout = Number(process.env.DSH_ACP_CONFIG_READY_TIMEOUT_MS)
+    const timeoutMs = Number.isFinite(configuredTimeout) && configuredTimeout > 0 ? configuredTimeout : 20000
+    await runtime.waitForModelSelectable(requestedModel, timeoutMs, options.signal)
+    if (options.signal?.aborted) options.signal.throwIfAborted()
+  }
   const snapshot = runtime.configOptions
   if (snapshot === undefined)
     throw LlmError.fromFailure({
