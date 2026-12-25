@@ -170,7 +170,6 @@ it('keeps a real fallback label on one question without breaking custom answers 
     answers: [
       { id: 'plan', selected: [], custom: 'Try C' },
       { id: 'next', selected: ['X'] },
-      { id: 'next_note', selected: [] },
     ],
   }))
   const result = await bridge(ask).onElicitationRequest!(
@@ -182,8 +181,44 @@ it('keeps a real fallback label on one question without breaking custom answers 
   )
   const questions = ask.mock.calls[0]![0].questions
   expect(result).toEqual({ action: 'accept', content: { plan: other, plan_note: 'Try C', next: 'X' } })
-  expect(questions.map((q) => q.id)).toEqual(['plan', 'next', 'next_note'])
+  expect(questions.map((q) => q.id)).toEqual(['plan', 'next'])
   expect(questions[1]!.options).toEqual([{ label: 'X' }, { label: other }])
+})
+
+it.each([
+  ['async', { selected: [other] }, { plan: other, plan_note: other }],
+  ['async', { selected: [], custom: 'Try C' }, { plan: other, plan_note: 'Try C' }],
+  ['async', { selected: [] }, {}],
+  ['required', { selected: [other] }, { plan: other }],
+  ['required', { selected: [], custom: 'Try C' }, { plan: other, plan_note: 'Try C' }],
+] as const)('keeps a real matching option selectable and editable (%s, %j)', async (mode, answer, content) => {
+  const plan = {
+    ...choice,
+    oneOf: [
+      { const: other, title: other },
+      { const: 'X', title: 'X' },
+    ],
+  }
+  const ask = vi.fn<AcpNativeUserQuestionService['ask']>(async () => ({ answers: [{ id: 'plan', ...answer }] }))
+  const result = await bridge(ask).onElicitationRequest!(
+    {
+      ...request,
+      ...(mode === 'required' && { toolCallId: 'call', _meta: { codex: { autoResolutionMs: null } } }),
+      requestedSchema: {
+        type: 'object',
+        properties: { plan, plan_note: note },
+        ...(mode === 'required' && { required: ['plan'] }),
+      },
+    },
+    undefined,
+    undefined,
+    undefined,
+    { agentName: peer },
+  )
+  expect(result).toEqual({ action: 'accept', content })
+  const questions = ask.mock.calls[0]![0].questions
+  expect(questions).toHaveLength(1)
+  expect(questions[0]!.options).toEqual([{ label: other }, { label: 'X' }])
 })
 
 it.each([
@@ -215,13 +250,13 @@ it.each([
     },
   ],
   [
-    'user-defined option with the same label as the Codex fallback',
+    'choice without the Codex fallback value',
     peer,
     {
       ...request,
       requestedSchema: {
         properties: {
-          plan: { ...choice, oneOf: [...choice.oneOf.slice(0, 2), { const: other, title: other }] },
+          plan: { ...choice, oneOf: choice.oneOf.slice(0, 2) },
           plan_note: note,
         },
       },

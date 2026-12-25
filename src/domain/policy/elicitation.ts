@@ -410,7 +410,8 @@ export interface AcpNativeElicitationDeps {
   readonly userQuestions?: AcpNativeUserQuestionService
   /** The correlated tool uses a separate optional string for each select’s custom answer. */
   readonly pairedQuestion?: 'claude' | 'opencode'
-  readonly customFields?: ReadonlyMap<string, { name: string; other?: string }> | undefined
+  readonly customFields?:
+    ReadonlyMap<string, { name: string; other?: string; hideOther?: boolean; copyOtherToNote?: boolean }> | undefined
   /** Available only for verified external permission forms, never arbitrary questions. */
   readonly permissionQuestions?: AcpPermissionQuestionService
   readonly getAgent: () => unknown
@@ -475,7 +476,7 @@ export function createAcpNativeElicitationHandler(
         field.options!.every((option) => Object.hasOwn(scopeTitles, option.value))
       const options = displayOptions(
         field.options
-          ?.filter((option) => option.value !== customField?.other)
+          ?.filter((option) => !customField?.hideOther || option.value !== customField.other)
           .map((option) => (scope ? { ...option, title: scopeTitles[option.value]! } : option)) ??
           (field.type === 'boolean'
             ? [
@@ -623,6 +624,8 @@ export function createAcpNativeElicitationHandler(
             if (matches.length === 1) match = matches[0]
           }
           if (!match) return { action: 'cancel' }
+          if (custom === undefined && field.customField?.copyOtherToNote && match.value === field.customField.other)
+            values.push({ name: field.customField.name, value: match.value })
           selected.push(match.value)
         }
         if (field.type === 'array') values.push({ name: field.name, value: selected })

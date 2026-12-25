@@ -138,7 +138,7 @@ export function codexQuestionNotes(peer: string | undefined, request: CreateElic
   const schema = plainToolRecord(request.requestedSchema)
   const fields = plainToolRecord(schema?.properties)
   if (!fields) return
-  const notes = new Map<string, { name: string; other: string }>()
+  const notes = new Map<string, { name: string; other: string; hideOther: boolean; copyOtherToNote: boolean }>()
   const seen = new Set<string>()
   for (const [name, raw] of Object.entries(fields)) {
     const note = plainToolRecord(raw)
@@ -165,19 +165,17 @@ export function codexQuestionNotes(peer: string | undefined, request: CreateElic
       question?.isOther !== true ||
       question.isSecret !== false ||
       choice?.type !== 'string' ||
-      !Array.isArray(choice.oneOf) ||
-      choice.oneOf.length < 2
+      !Array.isArray(choice.oneOf)
     )
       continue
-    // Replace only the bridge's synthetic choice with DSH's own text input.
-    const other = plainToolRecord(choice.oneOf.at(-1))
-    if (
-      other?.const !== 'None of the above' ||
-      other.title !== other.const ||
-      other.description !== 'Provide a different answer in the note field.'
-    )
-      continue
-    notes.set(id, { name, other: other.const })
+    // Codex reuses a real option with this label instead of appending its placeholder.
+    const other = choice.oneOf.map(plainToolRecord).find((option) => option?.const === 'None of the above')
+    if (!other || typeof other.const !== 'string' || other.title !== other.const) continue
+    const hideOther =
+      other === choice.oneOf.at(-1) && other.description === 'Provide a different answer in the note field.'
+    if (hideOther && choice.oneOf.length < 2) continue
+    // The async reply formatter drops the reserved label but retains user_note text.
+    notes.set(id, { name, other: other.const, hideOther, copyOtherToNote: !hideOther && delivery.delivery === 'async' })
   }
   return notes.size ? notes : undefined
 }
