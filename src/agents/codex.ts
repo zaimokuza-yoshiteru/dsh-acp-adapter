@@ -139,21 +139,26 @@ export function codexQuestionNotes(peer: string | undefined, request: CreateElic
   const fields = plainToolRecord(schema?.properties)
   if (!fields) return
   const notes = new Map<string, { name: string; other: string }>()
+  const seen = new Set<string>()
   for (const [name, raw] of Object.entries(fields)) {
     const note = plainToolRecord(raw)
     const meta = plainToolRecord(plainToolRecord(note?._meta)?.codex)
     if (meta?.role !== 'user_note') continue
     const id = meta.questionId
+    if (typeof id !== 'string' || !Object.hasOwn(fields, id)) continue
+    // An ambiguous pair must not hide either note or affect other questions.
+    if (seen.has(id)) {
+      notes.delete(id)
+      continue
+    }
+    seen.add(id)
     if (
-      typeof id !== 'string' ||
-      !Object.hasOwn(fields, id) ||
-      notes.has(id) ||
       meta.isSecret !== false ||
       note?.type !== 'string' ||
       Object.keys(note).some((key) => !['type', 'title', '_meta'].includes(key)) ||
       (Array.isArray(schema?.required) && schema.required.includes(name))
     )
-      return
+      continue
     const choice = plainToolRecord(fields[id])
     const question = plainToolRecord(plainToolRecord(choice?._meta)?.codex)
     if (
@@ -163,7 +168,7 @@ export function codexQuestionNotes(peer: string | undefined, request: CreateElic
       !Array.isArray(choice.oneOf) ||
       choice.oneOf.length < 2
     )
-      return
+      continue
     // Replace only the bridge's synthetic choice with DSH's own text input.
     const other = plainToolRecord(choice.oneOf.at(-1))
     if (
@@ -171,7 +176,7 @@ export function codexQuestionNotes(peer: string | undefined, request: CreateElic
       other.title !== other.const ||
       other.description !== 'Provide a different answer in the note field.'
     )
-      return
+      continue
     notes.set(id, { name, other: other.const })
   }
   return notes.size ? notes : undefined

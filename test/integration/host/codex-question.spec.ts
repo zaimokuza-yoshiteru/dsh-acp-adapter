@@ -92,6 +92,11 @@ it('passes a tool-less Codex form through ACP and returns one native text answer
 
 it.each([
   ['select', { selected: ['B'] }, { action: 'accept', content: { plan: 'B' } }],
+  [
+    'selection with note',
+    { selected: ['B'], custom: 'Details' },
+    { action: 'accept', content: { plan: 'B', plan_note: 'Details' } },
+  ],
   ['custom', { selected: [], custom: 'C' }, { action: 'accept', content: { plan: other, plan_note: 'C' } }],
   ['skip required', { selected: [] }, { action: 'cancel' }],
 ] as const)('respects required Codex input on %s', async (_, answer, expected) => {
@@ -112,19 +117,26 @@ it.each([
   expect(result).toEqual(expected)
 })
 
+function noteFor(questionId: string) {
+  return { ...note, _meta: { codex: { ...note._meta.codex, questionId } } }
+}
+
 it('preserves the order and wire ids of choices, skipped questions, text and colliding note names', async () => {
   const properties = {
     plan: choice,
     plan_note1: note,
     plan_note: { type: 'string', title: 'Independent question' },
     next: choice,
-    next_note: { ...note, _meta: { codex: { ...note._meta.codex, questionId: 'next' } } },
+    next_note: noteFor('next'),
+    later: choice,
+    later_note: noteFor('later'),
   }
   const ask = vi.fn<AcpNativeUserQuestionService['ask']>(async () => ({
     answers: [
-      { id: 'plan', selected: ['A'], custom: 'Details' },
+      { id: 'plan', selected: [], custom: 'Try C' },
       { id: 'plan_note', selected: [], custom: 'Independent' },
-      { id: 'next', selected: [] },
+      { id: 'next', selected: ['A'] },
+      { id: 'later', selected: [] },
     ],
   }))
   const result = await bridge(ask).onElicitationRequest!(
@@ -134,11 +146,44 @@ it('preserves the order and wire ids of choices, skipped questions, text and col
     undefined,
     { agentName: peer },
   )
-  expect(ask.mock.calls[0]![0].questions.map((q) => q.id)).toEqual(['plan', 'plan_note', 'next'])
+  expect(ask.mock.calls[0]![0].questions.map((q) => q.id)).toEqual(['plan', 'plan_note', 'next', 'later'])
   expect(result).toEqual({
     action: 'accept',
-    content: { plan: 'A (Recommended)', plan_note1: 'Details', plan_note: 'Independent' },
+    content: { plan: other, plan_note1: 'Try C', plan_note: 'Independent', next: 'A (Recommended)' },
   })
+})
+
+it('keeps a real fallback label on one question without breaking custom answers on another', async () => {
+  const properties = {
+    plan: choice,
+    plan_note: note,
+    next: {
+      ...choice,
+      oneOf: [
+        { const: 'X', title: 'X' },
+        { const: other, title: other },
+      ],
+    },
+    next_note: noteFor('next'),
+  }
+  const ask = vi.fn<AcpNativeUserQuestionService['ask']>(async () => ({
+    answers: [
+      { id: 'plan', selected: [], custom: 'Try C' },
+      { id: 'next', selected: ['X'] },
+      { id: 'next_note', selected: [] },
+    ],
+  }))
+  const result = await bridge(ask).onElicitationRequest!(
+    { ...request, requestedSchema: { ...request.requestedSchema, properties } },
+    undefined,
+    undefined,
+    undefined,
+    { agentName: peer },
+  )
+  const questions = ask.mock.calls[0]![0].questions
+  expect(result).toEqual({ action: 'accept', content: { plan: other, plan_note: 'Try C', next: 'X' } })
+  expect(questions.map((q) => q.id)).toEqual(['plan', 'next', 'next_note'])
+  expect(questions[1]!.options).toEqual([{ label: 'X' }, { label: other }])
 })
 
 it.each([
@@ -164,7 +209,7 @@ it.each([
       requestedSchema: {
         properties: {
           plan: choice,
-          plan_note: { ...note, _meta: { codex: { ...note._meta.codex, questionId: 'missing' } } },
+          plan_note: noteFor('missing'),
         },
       },
     },
