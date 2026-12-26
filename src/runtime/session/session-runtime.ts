@@ -10,7 +10,7 @@
 import type * as acp from '@agentclientprotocol/sdk/unstable'
 import type { observeReviewReply, ReviewReplyActivity } from './review-reply-activity.ts'
 import { isOpenCodePeer } from '../../agents/opencode.ts'
-import { codexElicitationPolicyAvailable } from '../../agents/codex.ts'
+import { codexElicitationMatchesCall, codexElicitationPolicyAvailable } from '../../agents/codex.ts'
 import { codexOnceApproval } from '../../domain/policy/elicitation.ts'
 import {
   mergeToolCallSnapshot,
@@ -1664,10 +1664,15 @@ export class AcpSessionRuntime {
                 if (targetSignal !== undefined)
                   signal = AbortSignal.any(signal === undefined ? [targetSignal] : [signal, targetSignal])
                 const hostToolName = lease?.elicitationToolName?.(params, toolCall)
+                // A conflicting target is unsafe to present as well as to approve
+                // automatically. The lease also captures forms with extra wording.
+                const captured = targetSignal !== undefined || hostToolName !== undefined
+                if (captured && (!toolCall || !codexElicitationMatchesCall(params, toolCall)))
+                  return { action: 'cancel' }
                 const decisionCurrent = () =>
                   !isAborted(signal) &&
                   lease === this.mcpLease &&
-                  (hostToolName === undefined ||
+                  (!captured ||
                     (toolCall !== undefined && this.promptToolSnapshots?.get(toolCall.toolCallId) === toolCall)) &&
                   lease?.signal.aborted !== true &&
                   lease?.validateElicitationDecision?.(params, toolCall) !== false
