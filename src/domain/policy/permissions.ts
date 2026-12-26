@@ -522,17 +522,33 @@ function verifiedOperation(tool: acp.ToolCallUpdate, name: string | undefined, c
     return { label: copy.command, value: args.command, field: 'command', args }
 }
 
+// Keep the usual one or two deliverables above the scope choices. Unknown
+// fields must fall back to the full input, even if only one entry has them.
+function deliveryLines(files: unknown, copy: PermissionCopy): string[] | undefined {
+  if (!Array.isArray(files) || !files.length) return
+  const lines: string[] = []
+  for (const item of files) {
+    const file = recordValue(item)
+    if (!file || typeof file.path !== 'string' || !file.path.trim()) return
+    if (Object.keys(file).some((key) => key !== 'path' && key !== 'description')) return
+    if (file.description !== undefined && typeof file.description !== 'string') return
+    const note = file.description === undefined ? '' : ' · ' + JSON.stringify(file.description)
+    lines.push(visibleCommand(`${copy.filePath}: ${JSON.stringify(file.path)}${note}`))
+  }
+  return lines
+}
+
 /** Keep targets and unknown scope visible; verified Team task prose stays in raw-request details. */
 function permissionFacts(
   tool: acp.RequestPermissionRequest['toolCall'],
   copy: PermissionCopy,
-  surface: 'approval' | 'question',
+  surface: 'approval' | 'question' | 'scope',
   profile?: AcpNativeQuestionProfile,
   file?: ReturnType<typeof filePermissionText>,
   verifiedToolName?: string,
 ): string {
   const command = displayedCommand(tool, copy)
-  const operation = !command && surface === 'question' ? verifiedOperation(tool, verifiedToolName, copy) : undefined
+  const operation = !command && surface !== 'approval' ? verifiedOperation(tool, verifiedToolName, copy) : undefined
   const title = file?.title ?? tool.title ?? tool.name
   const lines: string[] = []
   const query = verifiedToolName === 'session_search' ? recordValue(tool.rawInput)?.query : undefined
@@ -543,7 +559,8 @@ function permissionFacts(
   } else if (showQuery) lines.push(copy.sessionQuery(visibleCommand(JSON.stringify(query))))
   else if (typeof title === 'string' && title.trim() !== '' && title !== command?.value)
     lines.push(visibleCommand(surface === 'approval' ? redactSecretText(title) : title))
-  else if (command === undefined) lines.push(copy.actions[tool.kind ?? ''] ?? copy.restrictedOperation)
+  else if (command === undefined && surface !== 'scope')
+    lines.push(copy.actions[tool.kind ?? ''] ?? copy.restrictedOperation)
   // Only verified DSH tools get scope hints. A same-named Agent tool may have different access.
   if (verifiedToolName && Object.hasOwn(copy.sessionScope, verifiedToolName))
     lines.push(copy.sessionScope[verifiedToolName as keyof typeof copy.sessionScope])
@@ -573,6 +590,13 @@ function permissionFacts(
         ? (tool as { readonly [dshTeamPresentation]?: DshTeamPermissionPresentation })[dshTeamPresentation]
         : undefined
     const presented = new Set<string>()
+    if (surface === 'scope' && verifiedToolName === 'present') {
+      const files = deliveryLines(record.files, copy)
+      if (files) {
+        lines.push(...files)
+        presented.add('files')
+      }
+    }
     if (operation) presented.add(operation.field)
     if (showQuery) presented.add('query')
     if (tool.kind === 'execute' && typeof record.description === 'string') {
@@ -665,14 +689,19 @@ function permissionRequestDetail(tool: acp.RequestPermissionRequest['toolCall'])
 export function elicitationOperation(name: string, call: acp.ToolCallUpdate, copy: PermissionCopy) {
   const input = recordValue(call.rawInput)
   if (call._meta?.is_mcp_tool_call !== true || input?.tool !== name || typeof input.server !== 'string') return
-  const rawInput = redactActivityValue(input)
+  // The live DSH lease verified the outer route and the heading already names
+  // the tool. Keep nested server/tool arguments and any extra envelope scope.
+  const { server: _server, tool: _tool, ...payload } = input
+  const rawInput = redactActivityValue(
+    Object.keys(payload).length === 1 && Object.hasOwn(payload, 'arguments') ? payload.arguments : payload,
+  )
   const display = {
     toolCallId: call.toolCallId,
     kind: name === 'bash' || name === 'pwsh' ? ('execute' as const) : ('other' as const),
-    _meta: { is_mcp_tool_call: true },
     rawInput,
   }
-  const facts = permissionFacts(display, copy, 'question', undefined, undefined, name)
+  const facts = permissionFacts(display, copy, 'scope', undefined, undefined, name)
+  if (!facts) return
   return { facts, detail: markdownCodeBlock(facts) }
 }
 

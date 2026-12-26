@@ -1364,6 +1364,9 @@ describe.each(profiles)('native product parity: %s protocol fixture', (profile) 
       if (profile === 'codex') {
         const text = await approval.innerText()
         expect(text).toContain('DSH tool "present"')
+        expect(text).toContain('delivery.txt')
+        expect(text).toContain('sales.xlsx')
+        expect(text).toContain('Sales report')
         mkdirSync(join(root, '.local/ui-review'), { recursive: true })
         const originalViewport = page.viewportSize()
         for (const theme of ['light', 'dark']) {

@@ -47,6 +47,11 @@ export async function hostToolsTurn(
     if (!tool) throw new Error('Native DSH tool was not discovered automatically')
     const codex = process.env.MOCK_PROFILE === 'codex'
     const shellArgs = { command: 'printf E2E_DSH_BASH_OK', description: 'Verify native command approval' }
+    const files = [
+      { path: 'delivery.txt', description: 'ACP delivery through native DSH' },
+      ...(codex && present ? [{ path: 'sales.xlsx', description: 'Sales report' }] : []),
+    ]
+    const args = shell ? shellArgs : present ? { files } : {}
     const toolCall = {
       toolCallId: 'host-plugin',
       name: `mcp__${server.name}__${tool.name}`,
@@ -57,7 +62,7 @@ export async function hostToolsTurn(
       ...(shell ? { title: `Calling ${tool.name} from ${server.name}`, rawInput: shellArgs } : {}),
       ...(prompt.includes('E2E_HOST_BASH_TITLE_ONLY') ? { name: null } : {}),
       ...(codex
-        ? { _meta: { is_mcp_tool_call: true }, rawInput: { server: server.name, tool: tool.name, arguments: {} } }
+        ? { _meta: { is_mcp_tool_call: true }, rawInput: { server: server.name, tool: tool.name, arguments: args } }
         : {}),
     }
     sendUpdate(session.id, { sessionUpdate: 'tool_call', ...toolCall })
@@ -97,16 +102,7 @@ export async function hostToolsTurn(
       })
       if (answer.outcome?.optionId !== 'allow') throw new Error('Fixture permission rejected')
     }
-    const files = [
-      { path: 'delivery.txt', description: 'ACP delivery through native DSH' },
-      ...(codex && present ? [{ path: 'sales.xlsx', description: 'Sales report' }] : []),
-    ]
-    const result = CallToolResultSchema.parse(
-      await client.callTool({
-        name: tool.name,
-        ...(shell ? { arguments: shellArgs } : present ? { arguments: { files } } : {}),
-      }),
-    )
+    const result = CallToolResultSchema.parse(await client.callTool({ name: tool.name, arguments: args }))
     if (result.isError) throw new Error(`Native tool failed: ${JSON.stringify(result)}`)
     if (present) {
       // The native tool reports one canonical path per delivery.
