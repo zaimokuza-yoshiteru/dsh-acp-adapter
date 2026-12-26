@@ -1,3 +1,4 @@
+import type {} from '@deepseek-ai/dsh-llm/types'
 import { watchSessionTool } from './optional-session-tool.ts'
 import { createHash } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
@@ -20,7 +21,7 @@ import { sameTransferLocation, type AcpTransferLocation } from '../../contract/h
 
 const taskSource = 'dsh-acp-adapter/agent-task'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'dsh-acp-adapter/agent-task': {
       kind: typeof taskSource

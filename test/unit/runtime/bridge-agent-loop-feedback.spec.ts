@@ -1,3 +1,4 @@
+import type {} from '@deepseek-ai/dsh-llm/types'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
@@ -19,7 +20,7 @@ import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { createDshToolBridge } from '../../../src/host/tools/bridge.ts'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'bridge-feedback': { kind: 'bridge-feedback' }
   }

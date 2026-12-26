@@ -1,3 +1,4 @@
+import type {} from '@deepseek-ai/dsh-llm/types'
 import { isDeepStrictEqual } from 'node:util'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Context } from '@deepseek-ai/cordis'
@@ -13,7 +14,7 @@ import { serviceIdentity } from './service-identity.ts'
 
 /** Wakes the native inbox without copying an already-visible user message into history. */
 export const managedModelResendSource = 'dsh-acp-adapter/resend'
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'dsh-acp-adapter/resend': { kind: typeof managedModelResendSource; failureSeq: number }
   }

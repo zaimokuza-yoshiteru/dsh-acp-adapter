@@ -5,7 +5,7 @@
 <h1 align="center">DSH ACP Adapter</h1>
 
 <p align="center">
-  <a href="https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-alpha.2"><img alt="DSH 0.4.0-alpha.2" src="https://img.shields.io/badge/DSH-0.4.0--alpha.2-4263EB"></a>
+  <a href="https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-alpha.3"><img alt="DSH 0.4.0-alpha.3" src="https://img.shields.io/badge/DSH-0.4.0--alpha.3-4263EB"></a>
   <a href="https://www.npmjs.com/package/@zaimokuza/dsh-acp-adapter?activeTab=versions"><img alt="npm alpha" src="https://img.shields.io/npm/v/%40zaimokuza%2Fdsh-acp-adapter/alpha?label=npm%20alpha"></a>
   <a href="https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/actions/workflows/ci.yml/badge.svg?branch=0.4.0-alpha&amp;event=push"></a>
 </p>
@@ -28,6 +28,8 @@
 | ------------- | -------------------------------------------- |
 | 0.4.0-alpha.2 | `@zaimokuza/dsh-acp-adapter@0.4.0-alpha.2.1` |
 | 0.3.0-rc.5    | `@zaimokuza/dsh-acp-adapter@0.3.0-rc.5.2`    |
+
+本地验证 DSH `0.4.0-alpha.3` 与 `@zaimokuza/dsh-acp-adapter@0.4.0-alpha.3.1` 时，在「添加插件」中选择候选包 `zaimokuza-dsh-acp-adapter-0.4.0-alpha.3.1.tgz`。
 
 **通过 npm 包名安装后更新**　打开 **插件 → 已安装 → ACP 适配器 → 版本信息**（DSH 0.3 显示「版本」），点击 **重新检查**。展开列表，勾选 **显示预发布版本**，选择与 DSH 匹配的版本并确认更新。通过本地包或 Git 安装时，详情页没有这份版本列表。
 

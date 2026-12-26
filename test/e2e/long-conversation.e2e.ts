@@ -602,7 +602,7 @@ describe('long conversation native renderer comparison', () => {
         const registryOwner = await agent.ctx.plugin(PtcRegistry, {})
         releaseToolPresentation = async () => {
           await registryOwner.dispose()
-          // Alpha.2 intentionally keeps an unloaded selection unavailable.
+          // DSH keeps an unloaded selection unavailable.
           // Restore a real native owner instead of falling through to an ancestor.
           const nativeOwner = await agent.ctx.plugin(NativeRegistry)
           releaseNativeExecutor = nativeOwner.dispose
