@@ -442,9 +442,17 @@ it('preserves an atomic editor save during the last hash of the old file', async
   let count = 0
   const spy = vi.spyOn(fs, 'createReadStream').mockImplementation((...args) => {
     const stream = open(...args)
-    // The open descriptor still refers to the old inode after a save by rename.
-    if (++count === 2) stream.once('open', () => fs.renameSync(saved, file))
-    return stream
+    if (++count !== 2) return stream
+    // Windows may deny replacing an open file. Deliver the original bytes,
+    // then save after close but before the hash consumer receives EOF.
+    return Readable.from(
+      (async function* () {
+        const closed = new Promise<void>((resolve) => stream.once('close', resolve))
+        yield* stream
+        await closed
+        await fs.promises.rename(saved, file)
+      })(),
+    ) as fs.ReadStream
   })
   try {
     fs.writeFileSync(file, 'base')
