@@ -224,7 +224,7 @@ it.each(['claude', 'codex', 'devin'])(
       await expect.poll(() => toolDisclosure.getAttribute('aria-expanded')).toBe('true')
       const nativeList = detailCall.locator('[data-tool="list_agents"][data-state="ok"]')
       expect(await nativeList.count()).toBe(1)
-      await nativeList.getByText('List subagents', { exact: true }).waitFor()
+      await nativeList.getByText('List agents', { exact: true }).waitFor()
       const nativeInput = nativeList.getByText('IN', { exact: true }).locator('..')
       await nativeInput.getByText('{}', { exact: true }).waitFor()
       // This fixture records only input. Preserve the native detail without
