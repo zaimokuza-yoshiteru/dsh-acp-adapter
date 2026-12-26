@@ -6,6 +6,7 @@ import {
   FileObservationStore,
   reserveLocalFileMutation,
   type AcpFileObservations,
+  type FileReadPage,
 } from '../../runtime/client-capabilities/filesystem.ts'
 import { isProgramTool } from './program-call-receipts.ts'
 
@@ -14,6 +15,17 @@ import { isProgramTool } from './program-call-receipts.ts'
 type Version = FsObservation | { kind: 'acp'; owner: symbol; sessionId: string; hash: string | false }
 class SessionFiles extends FileObservationStore<Version> {
   restored?: boolean
+
+  protected override sameVersion(left: Version, right: Version): boolean {
+    if (left.kind === 'present') return right.kind === 'present' && left.version === right.version
+    return (
+      left.kind === 'acp' &&
+      right.kind === 'acp' &&
+      left.owner === right.owner &&
+      left.sessionId === right.sessionId &&
+      left.hash === right.hash
+    )
+  }
 }
 const observations = new WeakMap<object, SessionFiles>()
 
@@ -45,34 +57,43 @@ export function localFileObservations(session: object): AcpFileObservations {
       if (seen.kind === 'absent') return null
       return seen.kind === 'acp' && seen.owner === owner && seen.sessionId === sessionId && seen.hash
     },
-    set(sessionId, path, hash, requested, full) {
-      if (versions.restored && full === false && typeof hash === 'string') return
+    set(sessionId, path, hash, requested, read) {
       versions.set(
         undefined,
         path,
         hash === null ? { kind: 'absent' } : { kind: 'acp', owner, sessionId, hash },
         requested,
-        full,
+        read,
+        !versions.restored || typeof hash !== 'string',
       )
     },
   }
 }
 
-function completeRead(value: unknown) {
+function readPage(value: unknown): FileReadPage | false {
   const window = plainToolRecord(value)
-  return (
-    window?.offset === 1 &&
-    Array.isArray(window.lines) &&
-    window.lines.length === window.totalLines &&
-    window.lines.every((line: unknown, index: number) => {
-      const row = plainToolRecord(line)
-      return (
-        row?.number === index + 1 &&
-        typeof row.text === 'string' &&
-        !/\.\.\. \(line truncated to \d+ chars\)$/.test(row.text)
-      )
-    })
+  if (!window) return false
+  const { offset, lines, totalLines } = window
+  if (
+    typeof offset !== 'number' ||
+    !Number.isSafeInteger(offset) ||
+    offset < 1 ||
+    typeof totalLines !== 'number' ||
+    !Number.isSafeInteger(totalLines) ||
+    !Array.isArray(lines) ||
+    offset - 1 + lines.length > totalLines
   )
+    return false
+  for (let index = 0; index < lines.length; index++) {
+    const row = plainToolRecord(lines[index])
+    if (
+      row?.number !== index + offset ||
+      typeof row.text !== 'string' ||
+      /\.\.\. \(line truncated to \d+ chars\)$/.test(row.text)
+    )
+      return false
+  }
+  return { offset, count: lines.length, total: totalLines }
 }
 
 /** The default DSH bundle has no observation policy. Supply an in-lock
@@ -132,14 +153,22 @@ export async function withFileObservations(
         const read = reads.get(exec)
         if (!read || result.isError) return
         const range = plainToolRecord(exec.arguments)?.view_range
-        const full =
+        const coverage =
           exec.name === 'str_replace_editor'
             ? (range == null || (Array.isArray(range) && range.length === 2 && range[0] === 1 && range[1] === -1)) &&
               result.content.length === 1 &&
               result.content[0]?.type === 'text' &&
               !result.content[0].text.includes('<response clipped>')
-            : completeRead(result.meta)
-        if (full) versions.set(exec.host?.id, read.target.targetKey, read.value, read.target.displayPath)
+            : readPage(result.meta)
+        if (coverage)
+          versions.set(
+            exec.host?.id,
+            read.target.targetKey,
+            read.value,
+            read.target.displayPath,
+            coverage,
+            !versions.restored,
+          )
       }),
     )
     if (!reading) {

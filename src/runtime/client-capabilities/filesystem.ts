@@ -53,10 +53,23 @@ export interface AcpFileOperationAudit {
   readonly limit?: number
 }
 
+/** One successful, untruncated line window, starting at a 1-based offset. */
+export interface FileReadPage {
+  offset: number
+  count: number
+  total: number
+}
+
 export interface AcpFileObservations {
   /** undefined means unseen, null means absent, false requires a full read in this interface. */
   get(sessionId: string, path: string, requested?: string): string | null | false | undefined
-  set(sessionId: string, path: string, hash: string | null | false, requested?: string, full?: boolean): void
+  set(
+    sessionId: string,
+    path: string,
+    hash: string | null | false,
+    requested?: string,
+    read?: boolean | FileReadPage,
+  ): void
 }
 
 export interface AcpFileSystemOptions {
@@ -174,7 +187,11 @@ async function emitRead(
   else await emit(options.audit, enriched)
 }
 
-function checkReadWindow(text: string, line: number | null | undefined, limit: number | null | undefined): string {
+function checkReadWindow(
+  text: string,
+  line: number | null | undefined,
+  limit: number | null | undefined,
+): { result: string; read: boolean | FileReadPage } {
   // ACP v1 permits zero for both fields. A zero line is treated as the first
   // line (the same compatibility behavior used by the reference clients),
   // while a zero limit intentionally returns an empty window.
@@ -185,13 +202,15 @@ function checkReadWindow(text: string, line: number | null | undefined, limit: n
   // be cut is refused below, never returned as a silently shortened file.
   if (limit !== undefined && limit !== null && (!Number.isSafeInteger(limit) || limit < 0))
     throw new AcpFileFailure('invalid-limit', 'ACP fs: limit must be a safe non-negative integer')
-  if ((line === undefined || line === null) && (limit === undefined || limit === null)) return text
+  if (line == null && limit == null) return { result: text, read: true }
+  if (limit === 0) return { result: '', read: false }
   const rows = text.split('\n')
   const start = line === undefined || line === null ? 0 : Math.max(0, line - 1)
-  if (limit === 0) return ''
+  if (start >= rows.length) return { result: '', read: false }
   if (limit !== undefined && limit !== null && limit > ACP_FS_MAX_LINES && rows.length - start > ACP_FS_MAX_LINES)
     throw new AcpFileFailure('line-limit-exceeded', 'line limits exceeded')
-  return rows.slice(start, limit === undefined || limit === null ? undefined : start + limit).join('\n')
+  const page = rows.slice(start, limit == null ? undefined : start + limit)
+  return { result: page.join('\n'), read: { offset: start + 1, count: page.length, total: rows.length } }
 }
 
 async function emit(
@@ -238,6 +257,12 @@ function changedFile(): AcpFileFailure {
 export class FileObservationStore<Value> {
   private readonly versions = new Map<string, Value>()
   private readonly targets = new Map<string, string>()
+  // Hold just one contiguous prefix per target. A gap never grants a new baseline.
+  private readonly prefixes = new Map<string, { requested: string; value: Value; through: number; total: number }>()
+
+  protected sameVersion(left: Value, right: Value): boolean {
+    return left === right
+  }
 
   get(scope: string | undefined, resolved: string, requested = resolved): Value | false | undefined {
     const previous = this.targets.get(JSON.stringify([scope, requested]))
@@ -245,9 +270,29 @@ export class FileObservationStore<Value> {
     return this.versions.get(JSON.stringify([scope, resolved]))
   }
 
-  set(scope: string | undefined, resolved: string, value: Value, requested = resolved, full = true): void {
+  set(
+    scope: string | undefined,
+    resolved: string,
+    value: Value,
+    requested = resolved,
+    read: boolean | FileReadPage = true,
+    allowPreview = true,
+  ): void {
     const name = JSON.stringify([scope, requested])
     const key = JSON.stringify([scope, resolved])
+    let full = read === true
+    if (typeof read === 'object') {
+      const previous = this.prefixes.get(key)
+      const prefix =
+        previous?.requested === requested && previous.total === read.total && this.sameVersion(previous.value, value)
+          ? previous.through
+          : 0
+      const through = read.offset <= prefix + 1 ? Math.max(prefix, read.offset - 1 + read.count) : prefix
+      full = through === read.total
+      if (through && !full) this.prefixes.set(key, { requested, value, through, total: read.total })
+      else this.prefixes.delete(key)
+    } else if (full) this.prefixes.delete(key)
+    if (!full && !allowPreview) return
     if (full || !this.targets.has(name)) this.targets.set(name, resolved)
     if (full || !this.versions.has(key)) this.versions.set(key, value)
   }
@@ -379,7 +424,7 @@ export function createAcpFileSystemHandlers(options: AcpFileSystemOptions): AcpF
       throw new Error(`ACP fs/read_text_file refused ${target}: content is not valid UTF-8`)
     }
     try {
-      const result = checkReadWindow(content, params.line, params.limit)
+      const { result, read } = checkReadWindow(content, params.line, params.limit)
       const lines = result.split('\n')
       if (lines.length > ACP_FS_MAX_LINES || lines.some((row) => row.length > ACP_FS_MAX_LINE)) {
         throw new AcpFileFailure('line-limit-exceeded', 'line limits exceeded')
@@ -387,10 +432,9 @@ export function createAcpFileSystemHandlers(options: AcpFileSystemOptions): AcpF
       // Remember the bytes read, not a new snapshot taken when a later write arrives.
       // A preview may establish a baseline but must not clear an existing conflict.
       assertNotAborted(requestSignal)
-      const full = (params.line ?? 1) <= 1 && params.limit !== 0 && result === content
       // An edit's preflight must never replace what the model saw. When
       // nothing was seen, require a separate read before replacing this file.
-      versions.set(params.sessionId, resolved, internal ? false : beforeHash, target, !internal && full)
+      versions.set(params.sessionId, resolved, internal ? false : beforeHash, target, !internal && read)
       await emitRead(
         options,
         params,

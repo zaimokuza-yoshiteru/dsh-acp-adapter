@@ -10,7 +10,7 @@ import {
   createAcpFileSystemHandlers,
 } from '../../../src/runtime/client-capabilities/filesystem.ts'
 import { createAcpSidecar } from '../../../src/persistence/sidecar.ts'
-import { localFileObservations } from '../../../src/host/tools/file-observations.ts'
+import { beginFileSession, localFileObservations } from '../../../src/host/tools/file-observations.ts'
 
 function root(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-fs-'))
@@ -551,6 +551,38 @@ it('allows reading a window from a huge file but rejects whole-file reads that e
     expect(tail.content.split('\n')).toHaveLength(ACP_FS_MAX_LINES)
   } finally {
     handlers.dispose()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+it('admits paged ACP rereads beyond the line cap without counting internal, stale or other session pages', async () => {
+  const dir = root()
+  const request = { sessionId: 's', path: path.join(dir, 'ledger.txt') }
+  const owner = {}
+  beginFileSession(owner, true)
+  const h = createAcpFileSystemHandlers({ profileId: 'test', observations: localFileObservations(owner) })
+  const head = { ...request, limit: ACP_FS_MAX_LINES }
+  const tail = { ...request, line: ACP_FS_MAX_LINES + 1 }
+  const stale = () => h.writeTextFile({ ...request, content: 'stale' })
+  const latest = 'row\n'.repeat(ACP_FS_MAX_LINES) + 'USER\n'
+  try {
+    fs.writeFileSync(request.path, latest.replace('USER', 'old!'))
+    await h.readTextFile(head)
+    fs.writeFileSync(request.path, latest)
+    await h.readTextFile(tail)
+    await expect(stale()).rejects.toThrow()
+    await h.readTextFile(head)
+    await h.readTextFile(tail, 'internal')
+    await expect(stale()).rejects.toThrow()
+    await h.readTextFile({ ...tail, sessionId: 'other' })
+    await expect(stale()).rejects.toThrow()
+    expect(fs.readFileSync(request.path, 'utf8')).toBe(latest)
+    await h.readTextFile(head)
+    expect((await h.readTextFile(tail)).content).toBe('USER\n')
+    await h.writeTextFile({ ...request, content: latest + 'merged' })
+    expect(fs.readFileSync(request.path, 'utf8')).toBe(latest + 'merged')
+  } finally {
+    h.dispose()
     fs.rmSync(dir, { recursive: true, force: true })
   }
 })

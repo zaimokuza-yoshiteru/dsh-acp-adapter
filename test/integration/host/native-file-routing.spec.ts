@@ -252,6 +252,58 @@ it.each(['AA', 'MM', 'AM', 'MA', 'RA', 'RM'])(
   },
 )
 
+it('accepts a complete paged reread after restart only for the same file version and interface', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'acp-pages-'))
+  cleanup.push(async () => {
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const file_path = join(dir, 'ledger.txt')
+  const host = await localHost()
+  beginFileSession(host.agent.session, true)
+  const acp = createAcpFileSystemFactory({
+    profileId: 'test',
+    observations: localFileObservations(host.agent.session),
+  })()
+  cleanup.push(async () => acp.dispose())
+  const { client } = await host.open()
+  const read = async (offset: number, limit?: number) => {
+    const result = await client.callTool({ name: 'read', arguments: { file_path, offset, limit } })
+    expect(result.isError).not.toBe(true)
+    return JSON.stringify(result.content)
+  }
+  const write = (content: string) => client.callTool({ name: 'write', arguments: { file_path, content } })
+  const params = { sessionId: 'pages', path: file_path }
+  const clipped = 'start\n' + 'x'.repeat(2100) + 'USER'
+  writeFileSync(file_path, clipped)
+  await read(1, 1)
+  expect(await read(2)).toContain('line truncated')
+  expect((await write('missing hidden text')).isError).toBe(true)
+  expect(readFileSync(file_path, 'utf8')).toBe(clipped)
+  const latest = 'row\n'.repeat(2000) + 'USER'
+  writeFileSync(file_path, latest.replace('USER', 'old'))
+  await read(1)
+  writeFileSync(file_path, latest)
+  expect(await read(2001)).toContain('USER')
+  expect((await write('stale version')).isError).toBe(true)
+  await read(1, 1999)
+  await read(2001)
+  expect((await write('gap')).isError).toBe(true)
+  await acp.readTextFile({ ...params, line: 2000 })
+  await expect(acp.writeTextFile({ ...params, content: 'mixed pages' })).rejects.toThrow()
+  expect((await write('mixed pages')).isError).toBe(true)
+  expect(readFileSync(file_path, 'utf8')).toBe(latest)
+  expect(await read(1)).not.toContain('USER')
+  expect(await read(2001)).toContain('USER')
+  expect((await write(latest + ' merged')).isError).not.toBe(true)
+  expect(readFileSync(file_path, 'utf8')).toBe(latest + ' merged')
+  writeFileSync(file_path, latest + ' external edit')
+  expect((await write('conflict')).isError).toBe(true)
+  await read(1)
+  await read(2001)
+  expect((await write(latest + ' external edit merged')).isError).not.toBe(true)
+  expect(readFileSync(file_path, 'utf8')).toBe(latest + ' external edit merged')
+})
+
 it.each(['AM', 'MA', 'MM'])(
   'serializes publication across independent ACP and DSH writers (%s) without blocking unrelated files',
   async (order) => {
