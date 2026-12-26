@@ -3,7 +3,7 @@ import type { AcpPermissionAuditData } from '../domain/policy/events.ts'
 
 export type PermissionWithdrawal = Extract<AcpPermissionAuditData, { phase: 'decision-withdrawn' }>
 
-/** Host-owned across Loader generations. Entries leave memory only after SQLite commits them. */
+/** Host-owned across Loader generations. Retained until commit or confirmed session deletion. */
 export class UncommittedWithdrawals {
   private readonly records = new Map<
     string,
@@ -25,6 +25,12 @@ export class UncommittedWithdrawals {
   ): void {
     const key = JSON.stringify([database, sessionId, data.agentSessionId, data.toolCallId, data.requestId])
     if (!this.records.has(key)) this.records.set(key, { database, sessionId, time, data: { ...data }, closeStore })
+  }
+
+  forgetDeleted(database: string, sessions: ReadonlySet<string>): void {
+    for (const [key, record] of this.records) {
+      if (record.database === database && sessions.has(record.sessionId)) this.records.delete(key)
+    }
   }
 
   persist(database: string, sessionId: string | undefined, open: () => DatabaseSync): void {

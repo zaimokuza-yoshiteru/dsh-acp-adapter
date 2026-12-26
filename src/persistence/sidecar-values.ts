@@ -9,8 +9,12 @@ export { isPlainObject, stableStringify } from '../contract/json-values.ts'
  */
 const SAFE_SESSION_ID = /^[A-Za-z0-9._-]+$/
 
+export function isSafeSessionId(id: unknown): id is string {
+  return typeof id === 'string' && SAFE_SESSION_ID.test(id) && id !== '.' && id !== '..'
+}
+
 export function assertSafeSessionId(sessionId: string): void {
-  if (!SAFE_SESSION_ID.test(sessionId) || sessionId === '.' || sessionId === '..') {
+  if (!isSafeSessionId(sessionId)) {
     throw new TypeError(`dsh-acp sidecar: session id is not safe for storage: ${JSON.stringify(sessionId)}`)
   }
 }

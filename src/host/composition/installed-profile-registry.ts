@@ -31,6 +31,9 @@ import { externalAgentPermissionQuestions } from './external-agent-questions.ts'
 import { AcpProfileAdapter } from './profile-adapter.ts'
 import { sameReasoningDefaults } from './profile-models.ts'
 import { installWorkingDirectoryGuard } from './working-directory-guard.ts'
+import { changedSession } from '../handoff/destination.ts'
+import { isSafeSessionId } from '../../persistence/sidecar-values.ts'
+import { installSessionDeletion } from './session-deletion.ts'
 import { installAcpForkTools } from './fork-tools.ts'
 import { historyRepairError, repairHiddenAcpSessions } from './repair-hidden-sessions.ts'
 import { reviewIdentity } from '../../domain/session/review-identity.ts'
@@ -217,22 +220,34 @@ export function installAcpSessionRuntimeCleanup(
   disposeSession: (session: { readonly id: string; readonly identity?: object }) => Promise<void>,
 ): () => Promise<void> {
   const owners = new Map<Agent, () => void>()
-  const pendingCleanups = new Set<Promise<void>>()
+  const pendingCleanups = new Map<object, Promise<void>>()
+  function stop(agent: Agent) {
+    const identity = agent.session
+    const pending = pendingCleanups.get(identity)
+    if (pending) return pending
+    const operation = Promise.resolve().then(() => disposeSession({ id: agent.id, identity }))
+    pendingCleanups.set(identity, operation)
+    const release = () => {
+      pendingCleanups.delete(identity)
+    }
+    void operation.then(release, release)
+    return operation
+  }
+  // Stop can accompany archive or precede a failed delete. Retain the
+  // owner hook so that a resumed session still gets its eventual cleanup.
+  ctx.on('workspace/session-stop', async ({ sessionIds }) => {
+    if (closed) return
+    const ids = new Set(sessionIds)
+    const results = await Promise.allSettled([...owners.keys()].filter((agent) => ids.has(agent.id)).map(stop))
+    const errors = results.filter((result) => result.status === 'rejected').map((result) => result.reason)
+    if (errors.length) throw new AggregateError(errors, 'Could not release ACP sessions')
+  })
   let closed = false
   let closing: Promise<void> | undefined
   const attach = (agent: Agent): void => {
     if (closed || owners.has(agent)) return
     const detach = agent.ctx.effect(
-      () => () => {
-        const operation = Promise.resolve().then(() => disposeSession({ id: agent.id, identity: agent.session }))
-        pendingCleanups.add(operation)
-        const release = () => {
-          pendingCleanups.delete(operation)
-          owners.delete(agent)
-        }
-        void operation.then(release, release)
-        return operation
-      },
+      () => () => stop(agent).finally(() => owners.delete(agent)),
       'ACP session runtime owner cleanup',
     )
     owners.set(agent, detach)
@@ -255,7 +270,7 @@ export function installAcpSessionRuntimeCleanup(
       // Cordis detachers are single-shot. A second call does not join an
       // owner-initiated cleanup, so retain and await its actual operation.
       while (detaching.length > 0 || pendingCleanups.size > 0) {
-        const results = await Promise.allSettled([...detaching.splice(0), ...pendingCleanups])
+        const results = await Promise.allSettled([...detaching.splice(0), ...pendingCleanups.values()])
         for (const result of results) if (result.status === 'rejected') failures.add(result.reason)
       }
       owners.clear()
@@ -290,6 +305,7 @@ export async function installInstalledProfileRegistry(
   let disposed = false
   const log = createAcpLogger(ctx.logger)
   const sidecar = installAcpSidecar(ctx, continuity.uncommittedWithdrawals)
+  const sessionDeletion = sidecar && installSessionDeletion(ctx, sidecar)
   const storage = options.installRemote && sidecar ? new StoragePreference(sidecar.root) : undefined
   if (storage) {
     try {
@@ -369,7 +385,7 @@ export async function installInstalledProfileRegistry(
               : childCtx.plugin({
                   name: 'dsh-acp-external-child-catalog',
                   apply(catalogCtx: Context) {
-                    publishChild = installExternalChildCatalog(catalogCtx, sessionStore)
+                    publishChild = installExternalChildCatalog(catalogCtx, sessionStore, sidecar)
                   },
                 })
           const projector = new ExternalSubagentProjector(
@@ -382,6 +398,12 @@ export async function installInstalledProfileRegistry(
                   if (publishChild === undefined) throw new Error('ACP_SUBAGENT_CATALOG_UNAVAILABLE')
                   await publishChild(header, label)
                 },
+            (id) => childCtx.sessions.get(id) !== undefined,
+          )
+          childCtx.on('workspace/session-deleted', ({ sessionIds }) =>
+            projector.discardUnpublished(sessionIds).catch(() => {
+              childCtx.logger.warn('ACP could not verify unpublished subagent records. Cleanup will retry on restart.')
+            }),
           )
           projectionOwners.add(projector)
           externalSubagentProjector = projector
@@ -545,7 +567,11 @@ export async function installInstalledProfileRegistry(
   // A turn finishing or a browser leaving the conversation does not dispose
   // the host session. Its actual teardown releases ACP processes and jobs.
   const disposeSessionRuntimeCleanup = installAcpSessionRuntimeCleanup(ctx, async (session) => {
-    await Promise.all([...profileAdapters.values()].map((adapter) => adapter.disposeSession(session)))
+    const results = await Promise.allSettled(
+      [...profileAdapters.values()].map((adapter) => adapter.disposeSession(session)),
+    )
+    const errors = results.filter((result) => result.status === 'rejected').map((result) => result.reason)
+    if (errors.length) throw new AggregateError(errors, 'Could not release ACP profiles')
   })
   const ownedSidecar = sidecar
   const ownedSessionReadGate = async (sessionId: string): Promise<boolean> => {
@@ -611,24 +637,34 @@ export async function installInstalledProfileRegistry(
         nativeForkScope = { ok: false, error }
       }
     }
-    const retryLifetime = new AbortController()
-    ctx.effect(() => () => retryLifetime.abort())
+    const registrySignal = ctx.fiber.signal
     new AcpRemoteService(ctx, {
       ...(storage && { storage }),
       createdSessions: (source) => sidecar.independentSessions?.list(source, currentProfileIdentity) ?? [],
       selectBlankSessionModel: (id, target, authorize) => pickerDefault.selectBlank(id, target, authorize),
       restoreHandoffSource: (id, source, target, authorize) => pickerDefault.restore(id, source, target, authorize),
-      handoff: (sessionId, command, authorize, principal) =>
-        handoffService.action(sessionId, command, authorize, principal),
-      retryModelSwitchInput: (id, seq, principal, authorized, signal, canSelectModel, confirmation) =>
-        retryModelSwitchInput(
+      handoff: async (sessionId, command, authorize, principal) => {
+        try {
+          return await handoffService.action(sessionId, command, authorize, principal)
+        } catch (error) {
+          if (
+            error instanceof Error &&
+            ['ACP_SESSION_DELETED', 'ACP_SESSION_DESTINATION_DELETED'].includes(error.message)
+          )
+            throw changedSession()
+          throw error
+        }
+      },
+      retryModelSwitchInput: (id, seq, principal, authorized, callerSignal, canSelectModel, confirmation) => {
+        const signal = AbortSignal.any([callerSignal, registrySignal])
+        return retryModelSwitchInput(
           ctx,
           sidecar,
           id,
           seq,
           principal,
           authorized,
-          AbortSignal.any([signal, retryLifetime.signal]),
+          signal,
           async (profile, intent) => {
             const adapter = profileAdapters.get(profile)
             if (!adapter || !canSelectModel?.()) throw new Error('ACP model selection is unavailable.')
@@ -659,7 +695,8 @@ export async function installInstalledProfileRegistry(
               },
             }),
           },
-        ),
+        )
+      },
       nativeForkScope: () => {
         if (nativeForkScope === undefined) throw new Error('ACP fork scope has not been initialized')
         if (!nativeForkScope.ok) throw nativeForkScope.error
@@ -700,6 +737,7 @@ export async function installInstalledProfileRegistry(
         ctx,
         ownsProvider,
         async (id) => {
+          if (!isSafeSessionId(id)) return undefined
           const lookup = await sidecar.readLatestBinding(id as never)
           return lookup?.status === 'ok' ? lookup.binding.provider : undefined
         },
@@ -710,6 +748,7 @@ export async function installInstalledProfileRegistry(
       // without creating a second Agent lifecycle in the provider bridge.
       backendFacts: {
         readBindingProvider: async (sessionId) => {
+          if (!isSafeSessionId(sessionId)) return undefined
           const lookup = await sidecar.readLatestBinding(sessionId as never).catch(() => undefined)
           return lookup?.status === 'ok' ? lookup.binding.provider : undefined
         },
@@ -760,6 +799,7 @@ export async function installInstalledProfileRegistry(
         subscribe: (sessionId, filter, subscriber) =>
           sidecar.subscribeActivity(sessionId as never, filter ?? {}, subscriber),
       },
+      ...(sessionDeletion && { sessionDeletion }),
       ownedSessionReadGate,
       activityReadStatus,
       activityAccess: ownedSessionReadGate,

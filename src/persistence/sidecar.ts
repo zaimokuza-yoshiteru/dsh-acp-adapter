@@ -53,6 +53,7 @@ import type { PermissionReviewFact } from './review-history-reader.ts'
 import { AuditReader, type ACP_SIDECAR_SCHEMA_VERSION } from './audit-reader.ts'
 export { ACP_SIDECAR_SCHEMA_VERSION } from './audit-reader.ts'
 import { migrateSidecarSchema } from './sidecar-schema.ts'
+import { purgeSessionRows } from './session-deletion.ts'
 import {
   acpCanonicalHash16,
   assertSafeSessionId,
@@ -229,6 +230,9 @@ export interface AcpSidecar {
   readonly root: string
   /** Synchronously initialize a durable journal identity; storage failure throws before publication. */
   initializeNativeForkScope(): string
+  /** Host-confirmed permanent deletion only. Never archive, unload or delete remote sessions here. */
+  purgeDeletedSessions(sessionIds: readonly SessionId[]): void
+  isSessionDeleted(sessionId: string): boolean
   readHandoff(sessionId: string, id?: string, destinationOnly?: boolean): HandoffRecord | undefined
   writeHandoff(record: HandoffRecord): HandoffRecord
   /** Record one verified ordinary native fork; retries agree exactly or fail. */
@@ -338,7 +342,9 @@ export interface AcpSidecar {
   /** Exact child ids created by the external-subagent projection bridge. */
   listProjectedSubagentIds(): Promise<readonly string[]>
   /** Durable projection rows used to converge an interrupted two-store commit. */
-  listProjectedSubagentActivities(): Promise<readonly AcpActivityRecord[]>
+  listProjectedSubagentActivities(unpublishedOnly?: boolean): Promise<readonly AcpActivityRecord[]>
+  /** Drop an authenticated staging record, never an existing child or its other activities. */
+  discardUnpublishedProjection(parentId: SessionId, row: AcpActivityRecord): void
   /** Subscribe to committed revisions. The returned disposer is idempotent. */
   subscribeActivity(sessionId: SessionId, filter: AcpActivityFilter, subscriber: AcpActivitySubscriber): () => void
   /**
@@ -523,11 +529,11 @@ interface QueuedAudit {
 
 const sidecarBusyTimeoutMs = 5000
 
-function configureConnection(db: DatabaseSync): void {
+function configureConnection(db: DatabaseSync, busyTimeout = sidecarBusyTimeoutMs): void {
   // Concurrent PRAGMA journal_mode upgrades may return BUSY immediately without invoking SQLite's busy handler.
   // This synchronous open has one wall-clock budget; ordinary statements use SQLite's own busy handler below.
   db.exec('PRAGMA busy_timeout = 0')
-  const deadline = performance.now() + sidecarBusyTimeoutMs
+  const deadline = performance.now() + busyTimeout
   const wait = new Int32Array(new SharedArrayBuffer(4))
   for (;;) {
     try {
@@ -541,7 +547,7 @@ function configureConnection(db: DatabaseSync): void {
       Atomics.wait(wait, 0, 0, Math.min(10, remaining))
     }
   }
-  db.exec(`PRAGMA busy_timeout = ${sidecarBusyTimeoutMs}`)
+  db.exec(`PRAGMA busy_timeout = ${busyTimeout}`)
   db.exec('PRAGMA synchronous = NORMAL')
 }
 
@@ -570,6 +576,7 @@ class SidecarStore implements AcpSidecar {
   private stmtMaxSeq: StatementSync | undefined
   private stmtHasRecordId: StatementSync | undefined
   private stmtHasDedupe: StatementSync | undefined
+  private stmtIsDeleted: StatementSync | undefined
   private stmtGetBinding: StatementSync | undefined
   private stmtListBindings: StatementSync | undefined
   private stmtUpsertBinding: StatementSync | undefined
@@ -583,6 +590,7 @@ class SidecarStore implements AcpSidecar {
   private stmtGetRecoveryState: StatementSync | undefined
   private stmtUpsertRecoveryState: StatementSync | undefined
   private stmtGetMemberModelSelection: StatementSync | undefined
+  private readonly pendingDeletes = new Set<string>()
   private queue: QueuedAudit[] = []
   private readonly uncommittedWithdrawals: UncommittedWithdrawals
   private queueDrainScheduled = false
@@ -608,7 +616,10 @@ class SidecarStore implements AcpSidecar {
    * 不再吞错继续（SQLite 没有「坏行」中间态）。
    */
   private ensureDb(): DatabaseSync {
-    if (this.db !== undefined) return this.db
+    if (this.db !== undefined) {
+      this.commitPendingDeletes(this.db)
+      return this.db
+    }
     mkdirSync(this.root, { recursive: true, mode: 0o700 })
     try {
       chmodSync(this.root, 0o700) // 既有目录兜底收紧
@@ -619,7 +630,7 @@ class SidecarStore implements AcpSidecar {
     let db: DatabaseSync | undefined
     try {
       db = new DatabaseSync(this.dbPath)
-      configureConnection(db)
+      configureConnection(db, this.pendingDeletes.size ? 0 : sidecarBusyTimeoutMs)
       const hasLegacyMemberSelections = migrateSidecarSchema(db, this.warn)
       this.stmtGetMemberModelSelection = hasLegacyMemberSelections
         ? db.prepare(
@@ -647,6 +658,7 @@ class SidecarStore implements AcpSidecar {
     this.stmtHasRecordId = db.prepare('SELECT 1 AS x FROM audit WHERE dsh_session_id = ? AND record_id = ?')
     this.stmtHasDedupe = db.prepare('SELECT 1 AS x FROM audit WHERE dsh_session_id = ? AND dedupe_key = ?')
     this.audit.prepare(db)
+    this.stmtIsDeleted = db.prepare('SELECT 1 FROM deleted_sessions WHERE session_id = ?')
     this.stmtGetBinding = db.prepare('SELECT * FROM bindings WHERE dsh_session_id = ?')
     this.stmtListBindings = db.prepare('SELECT * FROM bindings ORDER BY dsh_session_id ASC')
     this.stmtUpsertBinding = db.prepare(
@@ -677,14 +689,15 @@ class SidecarStore implements AcpSidecar {
       this.warn(`dsh-acp sidecar: failed to chmod 0600 on ${this.dbPath} (${errorMessage(error)})`)
     }
     this.chmodWalFiles()
+    this.commitPendingDeletes(db)
     this.replayAllPermissionWithdrawals(db)
     return db
   }
 
   /** 库已开 → 返回；未开但库文件在 → 打开；库文件不在 → undefined（读路径不建库）。 */
   private openIfExists(): DatabaseSync | undefined {
-    if (this.db !== undefined) return this.db
-    if (!existsSync(this.dbPath)) return undefined
+    // A failed purge must fence existing connections, including unscoped list and activity reads.
+    if (this.db === undefined && !existsSync(this.dbPath)) return undefined
     return this.ensureDb()
   }
 
@@ -724,8 +737,7 @@ class SidecarStore implements AcpSidecar {
     return (row?.max_seq ?? 0) + 1
   }
 
-  private transaction<T>(write: () => T): T {
-    const db = this.ensureDb()
+  private transaction<T>(write: () => T, db = this.ensureDb()): T {
     db.exec('BEGIN IMMEDIATE')
     try {
       const result = write()
@@ -1002,13 +1014,22 @@ class SidecarStore implements AcpSidecar {
       return
     }
     this.queue.push({ sessionId, entry })
-    if (!this.queueDrainScheduled) {
-      this.queueDrainScheduled = true
-      queueMicrotask(() => {
-        this.queueDrainScheduled = false
+    this.scheduleAuditDrain()
+  }
+
+  private scheduleAuditDrain(): void {
+    if (this.queueDrainScheduled || !this.queue.length) return
+    this.queueDrainScheduled = true
+    queueMicrotask(() => {
+      this.queueDrainScheduled = false
+      // Keep live records queued until the Host's cleanup retry acquires the writer lock.
+      if (this.pendingDeletes.size) return
+      try {
         this.drainQueue()
-      })
-    }
+      } catch {
+        this.warn('dsh-acp sidecar: deferred queued audit writes until storage is available')
+      }
+    })
   }
 
   /** 队列批量落库（单事务）；失败 → 逐条重试，仅丢弃仍失败的条目 + warn 计数（非审批审计不阻塞主链路）。 */
@@ -1811,8 +1832,16 @@ class SidecarStore implements AcpSidecar {
     return this.activity.listProjectedSubagentIds()
   }
 
-  listProjectedSubagentActivities(): Promise<readonly AcpActivityRecord[]> {
-    return this.activity.listProjectedSubagentActivities()
+  listProjectedSubagentActivities(unpublishedOnly?: boolean): Promise<readonly AcpActivityRecord[]> {
+    return this.activity.listProjectedSubagentActivities(unpublishedOnly)
+  }
+
+  discardUnpublishedProjection(parentId: SessionId, row: AcpActivityRecord): void {
+    const db = this.openIfExists()
+    if (!db) return
+    this.transaction(() => {
+      if (this.stmtIsDeleted?.get(parentId)) this.activity.discardUnpublishedProjection(db, row)
+    }, db)
   }
 
   subscribeActivity(sessionId: SessionId, filter: AcpActivityFilter, subscriber: AcpActivitySubscriber): () => void {
@@ -1880,6 +1909,38 @@ class SidecarStore implements AcpSidecar {
     if (typeof row?.scope_id !== 'string' || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(row.scope_id))
       throw new Error('ACP native fork scope is malformed')
     return row.scope_id
+  }
+
+  purgeDeletedSessions(sessionIds: readonly SessionId[]): void {
+    if (sessionIds.length === 0) return
+    for (const id of sessionIds) assertSafeSessionId(id)
+    for (const id of sessionIds) this.pendingDeletes.add(id)
+    this.activity.forgetDeleted(this.pendingDeletes)
+    this.queue = this.queue.filter(({ sessionId }) => !this.pendingDeletes.has(sessionId))
+    // A native-only deletion must not create a sidecar. Fence any future first write in memory.
+    if (this.db || existsSync(this.dbPath)) this.ensureDb()
+    else this.uncommittedWithdrawals.forgetDeleted(this.dbPath, this.pendingDeletes)
+  }
+
+  isSessionDeleted(sessionId: string): boolean {
+    assertSafeSessionId(sessionId)
+    if (this.pendingDeletes.has(sessionId)) return true
+    // Only the ID lookup can bypass pending cleanup. No previous session contents are returned.
+    return (this.db ?? this.openIfExists()) !== undefined && this.stmtIsDeleted?.get(sessionId) !== undefined
+  }
+
+  private commitPendingDeletes(db: DatabaseSync): void {
+    if (!this.pendingDeletes.size) return
+    // The Host schedules retries. Never block its event loop for a full busy timeout per attempt.
+    db.exec('PRAGMA busy_timeout = 0')
+    try {
+      this.transaction(() => purgeSessionRows(db, this.pendingDeletes), db)
+      this.uncommittedWithdrawals.forgetDeleted(this.dbPath, this.pendingDeletes)
+      this.pendingDeletes.clear()
+      this.scheduleAuditDrain()
+    } finally {
+      db.exec(`PRAGMA busy_timeout = ${sidecarBusyTimeoutMs}`)
+    }
   }
 
   readHandoff(sessionId: string, id?: string, destinationOnly = false): HandoffRecord | undefined {

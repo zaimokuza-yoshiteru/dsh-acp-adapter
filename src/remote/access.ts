@@ -10,6 +10,7 @@ export class RemoteAccess {
   constructor(
     private readonly ctx: Context,
     private readonly ownedSessionReadGate: ResolvedDeps['ownedSessionReadGate'],
+    private readonly deletion?: ResolvedDeps['sessionDeletion'],
   ) {}
 
   canManageSettings(principal: Principal | undefined): boolean {
@@ -53,14 +54,27 @@ export class RemoteAccess {
   callerCanReadSession(sessionId: string): boolean {
     // Direct in-process consumers have no Remote caller. Gateway compositions
     // always mount remoteAccess; an invoked method without it fails closed.
-    if (this.ctx.invocation === undefined) return true
+    if (this.ctx.invocation === undefined) return !this.deletion?.isDeleted(sessionId)
     const access = this.ctx.get('remoteAccess')
     return (
       access !== undefined &&
       'allows' in access &&
       typeof access.allows === 'function' &&
-      access.allows({ kind: 'session', id: SessionId(sessionId) }) === true
+      access.allows({ kind: 'session', id: SessionId(sessionId) }) === true &&
+      !this.deletion?.isDeleted(sessionId)
     )
+  }
+
+  requireReadable(sessionId: string): void {
+    if (!this.callerCanReadSession(sessionId))
+      throw acpRemoteFailure('user-rejected', 'ACP activity access is not authorized for this DSH session')
+  }
+
+  /** Recheck revocable access at delivery, including reads racing permanent deletion. */
+  async deliver<T>(sessionId: string, page: Promise<T>): Promise<T> {
+    const value = await page
+    this.requireReadable(sessionId)
+    return value
   }
 
   /** Validate identity and ownership before touching either sidecar source. */
@@ -72,7 +86,7 @@ export class RemoteAccess {
   async hasOwnedSessionAccess(sessionId: string): Promise<boolean> {
     validateSessionId(sessionId)
     const access = this.ownedSessionReadGate
-    return access !== null && (await access(sessionId))
+    return access !== null && this.callerCanReadSession(sessionId) && (await access(sessionId))
   }
 }
 

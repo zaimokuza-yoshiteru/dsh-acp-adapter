@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, watch, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { expect, it, vi } from 'vitest'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Page } from 'playwright'
@@ -296,6 +297,82 @@ it('mounts official session search and reads only prior history authorized by th
     await world.close()
   }
 }, 90_000)
+
+it('keeps archived ACP history and clears only the confirmed DSH deletion set', async () => {
+  const world = await launchOptionalToolWorld([])
+  try {
+    const { ctx } = world
+    const registry = ctx.workspaceRegistry
+    const survivor = await world.create()
+    const first = await world.run(survivor, { label: 'delete-survivor', calls: [] })
+    const originalId = required(first.find((row) => row.kind === 'complete')).acpSessionId
+
+    // Own this writer so we can release it exactly as a cold conversation would.
+    const preset = await ctx.agentPresets.resolve(undefined)
+    const agentOptions = { provider: 'acp-devin', model: 'mock-model-a' }
+    const owner = await ctx.agents.create({
+      agentOptions,
+      meta: { cwd: world.workspaceCwd, agentPreset: preset.id },
+      setup: async (scope) => {
+        await ctx.agentPresets.mount(scope, preset.id)
+      },
+    })
+    const rootId = owner.agent.id
+    let childId: Agent['id']
+    try {
+      await world.run(owner.agent, { label: 'delete-root', calls: [] })
+      const label = 'delete-child'
+      const child = await ctx.subagents.startActivation({
+        provider: 'spawn',
+        name: label,
+        label,
+        parent: owner.agent,
+        delivery: 'caller',
+        agentOptions,
+        prompt: [{ type: 'text', text: OPTIONAL_TOOL_PLAN + JSON.stringify({ label, calls: [] }) }],
+        signal: new AbortController().signal,
+      })
+      childId = child.childId
+      expect((await child.result).stopReason).toBe('completed')
+    } finally {
+      await owner.dispose()
+    }
+
+    using db = new DatabaseSync(join(required(ctx.dshHomePath)('dsh-acp'), 'sidecar.sqlite'), { readOnly: true })
+    const saved = db.prepare(`SELECT
+      EXISTS(SELECT 1 FROM bindings WHERE dsh_session_id = :id) AS binding,
+      EXISTS(SELECT 1 FROM audit WHERE dsh_session_id = :id) AS audit,
+      EXISTS(SELECT 1 FROM dispatch_ledger WHERE dsh_session_id = :id) AS dispatch,
+      EXISTS(SELECT 1 FROM recovery_states WHERE dsh_session_id = :id) AS recovery,
+      EXISTS(SELECT 1 FROM deleted_sessions WHERE session_id = :id) AS deleted`)
+    const state = (id: Agent['id']) => saved.get({ id })
+    const present = { binding: 1, audit: 1, dispatch: 1, recovery: 1, deleted: 0 }
+    const removed = { binding: 0, audit: 0, dispatch: 0, recovery: 0, deleted: 1 }
+    const tree = [rootId, childId]
+    expect(tree.map(state)).toEqual([present, present])
+    await registry.archiveSession(rootId, { stopActivity: true })
+    expect(registry.archivedSessionIds).toContain(rootId)
+    await expect(registry.deleteSession(childId)).rejects.toMatchObject({ name: 'WorkspaceSessionDeleteOriginError' })
+    // The Host has stopped the tree, but a write reservation can still refuse the whole deletion.
+    {
+      await using lock = await ctx.sessionPersistence.open(childId, 'write')
+      expect(lock.header).toMatchObject({ origin: 'subagent', parentSession: rootId })
+      await expect(registry.deleteSession(rootId)).rejects.toMatchObject({
+        name: 'SessionAlreadyOwnedError',
+        sessionId: childId,
+      })
+    }
+    expect(tree.map(state)).toEqual([present, present])
+    await expect(registry.deleteSession(rootId)).resolves.toEqual(tree)
+    await expect.poll(() => tree.map(state)).toEqual([removed, removed])
+    for (const id of tree) expect(await ctx.sessionPersistence.stat(id)).toBeUndefined()
+    expect(state(survivor.id)).toEqual(present)
+    const next = await world.run(survivor, { label: 'delete-continue', calls: [] })
+    expect(required(next.find((row) => row.kind === 'complete')).acpSessionId).toBe(originalId)
+  } finally {
+    await world.close()
+  }
+}, 60_000)
 
 /** Exercise DSH's own sidebar and its separate web-terminal id. Never infer that id from a tab title. */
 async function checkTerminalHandoff(world: OptionalWorld, page: Page, owner: Agent, sessionId: string) {

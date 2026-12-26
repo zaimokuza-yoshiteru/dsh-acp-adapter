@@ -58,6 +58,12 @@ const actions: readonly RemoteAccessAction[] = [
   'dshAcp/handoff',
   'dshAcp/projectedSubagentIds',
   'dshAcp/backendOf',
+  'dshAcp/activitySnapshot',
+  'dshAcp/activityDetail',
+  'dshAcp/activityFollow',
+  'dshAcp/agentSessionSnapshot',
+  'dshAcp/agentSessionFollow',
+  'dshAcp/recoverySnapshot',
   'dshAcp/registerNativeFork',
   'dshAcp/nativeForkScope',
   'dshAcp/nativeForkUnsupported',
@@ -81,6 +87,10 @@ async function fixture(
     ownedSessionReadGate?: AcpRemoteServiceDeps['ownedSessionReadGate']
     recentApprovalReviews?: AcpRemoteServiceDeps['recentApprovalReviews']
     agentSessionControl?: AcpRemoteServiceDeps['agentSessionControl']
+    sessionReads?: Pick<
+      AcpRemoteServiceDeps,
+      'activityTimeline' | 'recoveryStateStore' | 'agentSessionChanges' | 'sessionDeletion'
+    >
     management?: (ctx: Context) => NonNullable<AcpRemoteServiceDeps['teamManagement']>
   } = {},
 ) {
@@ -103,7 +113,7 @@ async function fixture(
       writable: true,
     }),
   )
-  const backend = vi.fn(async () => 'acp-test')
+  const backend = vi.fn(async (): Promise<string | undefined> => 'acp-test')
   const nativeFork = vi.fn(async () => {})
   const retryModelSwitchInput = vi.fn<NonNullable<AcpRemoteServiceDeps['retryModelSwitchInput']>>(async () => {})
   const restoreHandoffSource = vi.fn<NonNullable<AcpRemoteServiceDeps['restoreHandoffSource']>>(
@@ -146,6 +156,7 @@ async function fixture(
     nativeForkScope,
     nativeForkUnsupported,
     ...(options.agentSessionControl && { agentSessionControl: options.agentSessionControl }),
+    ...options.sessionReads,
     ...(options.recentApprovalReviews && { recentApprovalReviews: options.recentApprovalReviews }),
     checkExecutable: async () => true,
     queryVersion: async () => null,
@@ -1054,6 +1065,156 @@ describe('ACP resources through the published Gateway and Peer', () => {
     h.hold([], true)
     await expect(h.call(h.restricted, 'projectedSubagentIds')).resolves.toEqual({ sessionIds: [] })
     await expect(h.call(h.restricted, 'health')).resolves.toMatchObject({ liveSessions: [] })
+  })
+
+  it('rechecks session grants after asynchronous backend, Agent and recovery reads', async () => {
+    let revoke = () => {}
+    const read = vi.fn(async () => {
+      revoke()
+      return undefined
+    })
+    const h = await fixture({
+      agentSessionControl: () => ({
+        agentSessionSnapshot: async (sessionId) => {
+          revoke()
+          return {
+            sessionId,
+            profileId: 'test',
+            freshness: 'live',
+            editable: false,
+            configOptions: [],
+            modes: [],
+            currentModeId: null,
+            contextUsage: null,
+            note: null,
+          }
+        },
+        setAgentSessionOption: vi.fn(),
+      }),
+      sessionReads: { recoveryStateStore: { read } },
+    })
+    revoke = () => h.hold([])
+    h.backend.mockImplementationOnce(async () => {
+      revoke()
+      return 'acp-test'
+    })
+    for (const method of ['backendOf', 'agentSessionSnapshot', 'recoverySnapshot']) {
+      h.hold(['lead'])
+      await expect(h.call(h.restricted, method, { sessionId: 'lead' })).rejects.toMatchObject({
+        code: 'dsh-acp/user-rejected',
+      })
+    }
+    expect(read).toHaveBeenCalledOnce()
+  })
+
+  it('refuses deleted bindings even to the owner without requiring ACP ownership of native sessions', async () => {
+    const gate = vi.fn(() => false)
+    const h = await fixture({
+      ownedSessionReadGate: gate,
+      sessionReads: { sessionDeletion: { isDeleted: (id) => id === 'deleted', observe: vi.fn() } },
+    })
+    await expect(h.call(h.owner, 'backendOf', { sessionId: 'deleted' })).rejects.toMatchObject({
+      code: 'dsh-acp/user-rejected',
+    })
+    expect(h.backend).not.toHaveBeenCalled()
+    h.backend.mockResolvedValueOnce(undefined).mockResolvedValueOnce('native')
+    await expect(h.call(h.owner, 'backendOf', { sessionId: 'native' })).resolves.toEqual({
+      state: 'established',
+      provider: 'native',
+    })
+    h.backend.mockResolvedValueOnce(undefined).mockResolvedValueOnce(undefined)
+    await expect(h.call(h.owner, 'backendOf', { sessionId: 'blank' })).resolves.toEqual({ state: 'blank' })
+    expect(gate).not.toHaveBeenCalled()
+  })
+
+  it('requires the current action on both the journal and original owner of legacy activity', async () => {
+    const row = {
+      dshSessionId: 'member',
+      ownerDshSessionId: 'lead',
+      activityId: 'old',
+      promptAnchorMessageId: 'turn',
+      activitySeq: 1,
+      revisionSeq: 1,
+      time: 1,
+      kind: 'tool' as const,
+      status: 'completed' as const,
+      presentation: 'legacy',
+    }
+    const page = vi.fn(async () => [row])
+    const snapshot = vi.fn(async () => [row])
+    const h = await fixture({
+      sessionReads: {
+        activityTimeline: {
+          snapshot,
+          snapshotPage: async () => [row],
+          head: async () => 1,
+          page,
+          subscribe: () => () => undefined,
+        },
+      },
+    })
+    const args = { sessionId: 'member' }
+    const detail = () =>
+      h.call(h.restricted, 'activityDetail', {
+        ...args,
+        request: { activityId: 'old', revisionSeq: 1, ownerDshSessionId: 'lead' },
+      })
+    h.hold(['member'])
+    await expect(h.call(h.restricted, 'activitySnapshot', args)).rejects.toMatchObject({
+      code: 'dsh-acp/user-rejected',
+    })
+    await expect(detail()).rejects.toMatchObject({ code: 'dsh-acp/user-rejected' })
+    expect(page).not.toHaveBeenCalled()
+    h.hold(['member', 'lead'])
+    await expect(detail()).resolves.toMatchObject(row)
+    snapshot.mockImplementationOnce(async () => {
+      h.hold(['member'])
+      return []
+    })
+    const filtered = { ...args, request: { filter: { ownerDshSessionId: 'lead' } } }
+    await expect(h.call(h.restricted, 'activitySnapshot', filtered)).rejects.toMatchObject({
+      code: 'dsh-acp/user-rejected',
+    })
+    h.hold(['member', 'lead'])
+    const stream = await h.ctx.typertGateway.stream({
+      peer: h.restricted,
+      namespace: 'dshAcp',
+      method: 'activityFollow',
+      args,
+    })
+    h.hold(['member'])
+    await expect(stream[Symbol.asyncIterator]().next()).rejects.toMatchObject({ code: 'dsh-acp/user-rejected' })
+  })
+
+  it('rechecks the invocation grant after the last asynchronous Agent stream gate', async () => {
+    let revoke = () => {}
+    const unsubscribe = vi.fn()
+    const canRead = vi
+      .fn(async () => {
+        revoke()
+        return true
+      })
+      .mockResolvedValueOnce(true)
+    const h = await fixture({
+      agentSessionControl: () => ({
+        agentSessionSnapshot: vi.fn(async () => {
+          throw new Error('unbound')
+        }),
+        setAgentSessionOption: vi.fn(),
+      }),
+      sessionReads: { agentSessionChanges: { canRead, subscribe: () => unsubscribe } },
+    })
+    h.backend.mockResolvedValueOnce(undefined)
+    h.hold(['member'])
+    revoke = () => h.hold([])
+    const stream = await h.ctx.typertGateway.stream({
+      peer: h.restricted,
+      namespace: 'dshAcp',
+      method: 'agentSessionFollow',
+      args: { target: 'member' },
+    })
+    await expect(stream[Symbol.asyncIterator]().next()).rejects.toMatchObject({ code: 'dsh-acp/user-rejected' })
+    expect(unsubscribe).toHaveBeenCalledOnce()
   })
 
   it('uses the native default sessionId resource for ordinary ACP reads before opening backend facts', async () => {

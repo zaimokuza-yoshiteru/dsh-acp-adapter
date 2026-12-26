@@ -5,10 +5,12 @@ import type { Session, SessionHeader } from '@deepseek-ai/dsh-session'
 import { installExternalChildCatalog } from '../../../src/host/subagent/catalog-publication.ts'
 
 function fixture() {
+  const deleted = new Set<string>()
   const rows: { id: string }[] = []
   const events: unknown[] = []
   let loaded = false,
     available = false
+  let onDeleted!: (event: { sessionIds: string[] }) => void
   let created!: (session: Session) => void, injected!: () => void, dispose!: () => void
   let parent = {
     id: 'parent',
@@ -22,8 +24,9 @@ function fixture() {
     effect: (setup: () => () => void) => {
       dispose = setup()
     },
-    on: (_event: string, fn: typeof created) => {
-      created = fn
+    on: (event: string, fn: typeof created | typeof onDeleted) => {
+      if (event === 'session/created') created = fn as typeof created
+      if (event === 'workspace/session-deleted') onDeleted = fn as typeof onDeleted
     },
     inject: (_keys: string[], fn: typeof injected) => {
       injected = fn
@@ -33,10 +36,16 @@ function fixture() {
       getProjections: () => liveProjectionSnapshot({ subagentCatalog: available ? rows : undefined }),
     },
   } as unknown as Context
-  const publish = installExternalChildCatalog(ctx, { get: () => (loaded ? parent : undefined), flush })
+  const publish = installExternalChildCatalog(
+    ctx,
+    { get: () => (loaded ? parent : undefined), flush },
+    { isSessionDeleted: (id) => deleted.has(id) },
+  )
   const header = (id: string) => ({ id, parentSession: 'parent', createdAt: 123 }) as SessionHeader
   return {
     events,
+    deleted,
+    announce: (...sessionIds: string[]) => onDeleted({ sessionIds }),
     rows,
     flush,
     publish,
@@ -139,4 +148,20 @@ it('awaits an accepted catalog flush before disposing its publication owner', as
   await publishing
   await closing
   expect(f.events).toHaveLength(1)
+})
+
+it('drops queued discovery on confirmed deletion and rechecks tombstones written by another Host', async () => {
+  const f = fixture()
+  await f.publish(f.header('announced'), 'Worker')
+  await f.publish(f.header('external'), 'Worker')
+  await f.publish(f.header('live'), 'Worker')
+  f.announce('announced')
+  f.deleted.add('external')
+  f.enable()
+  f.load()
+  await vi.waitFor(() => expect(f.flush).toHaveBeenCalledOnce())
+  f.deleted.add('parent')
+  await f.publish(f.header('late'), 'Worker')
+  expect(f.rows).toEqual([{ id: 'live' }])
+  await f.dispose()
 })
