@@ -108,6 +108,8 @@ async function decidePermission(
   const { snapshots, review, handler } = scope
   const cancelled = (): acp.RequestPermissionResponse => ({ outcome: { outcome: 'cancelled' } })
   const hasDirectInput = params.toolCall.rawInput !== undefined
+  const hasDirectTitle = params.toolCall.title != null
+  const directKind = params.toolCall.kind
   const request = { ...params, toolCall }
   const input = review?.reviewInput?.()
   // Capture before the first await. A later snapshot cannot supply missing consent or arguments.
@@ -128,12 +130,23 @@ async function decidePermission(
   const inspectionSignal = targetSignal ? AbortSignal.any([signal, targetSignal]) : signal
   const inspected = await raceAbort(inspectPromise, inspectionSignal, () => undefined)
   if (inspectionSignal.aborted) return cancelled()
+  // A prior update may supply display context, but cannot complete a lazy
+  // dispatcher's mandatory title and arguments for an automatic decision.
+  const lazyDispatch = inspected?.identitySource === 'antigravity-deferred-input'
   const verifiedToolName =
-    inspected?.reason === 'approval-required' && targetSignal !== undefined ? inspected.verifiedToolName : undefined
+    inspected?.reason === 'approval-required' &&
+    targetSignal !== undefined &&
+    (!lazyDispatch || (hasDirectInput && hasDirectTitle))
+      ? inspected.verifiedToolName
+      : undefined
   // A prior streaming snapshot or a normalized presentation can be incomplete.
   // Only the current permission request can establish a syntax failure.
   const patchKind = request.toolCall.kind
-  const patchInput = hasDirectInput && (patchKind == null || patchKind === 'edit' || patchKind === 'other')
+  // Antigravity labels the lazy dispatcher itself as execute. Only a verified
+  // wrapper can carry an edit under that kind. A direct shell call cannot.
+  const patchInput =
+    hasDirectInput &&
+    (patchKind == null || patchKind === 'edit' || patchKind === 'other' || (lazyDispatch && directKind === 'execute'))
   const patch = verifiedToolName === 'apply_patch' && patchInput ? lease?.inspectPatch?.(request.toolCall) : undefined
   const patchDenial = patch?.denial
   const worktreeDenial =
@@ -181,6 +194,7 @@ async function decidePermission(
   // A title can fence revocation, never establish permission identity. Keep
   // ambiguous evidence intact for human inspection and policy denials.
   const ambiguous =
+    inspected?.ambiguous === true ||
     (verifiedToolName === undefined &&
       (targetSignal !== undefined ||
         inspected?.titleMatchesCurrentTool === true ||

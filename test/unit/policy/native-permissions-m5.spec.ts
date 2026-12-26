@@ -944,7 +944,41 @@ it.each([
   expect(records.at(-1)?.data).not.toMatchObject({ selectedOptionKind: 'reject_always' })
 })
 
-it.each([true, 'review-unavailable'] as const)(
+it.each(['devin', 'opencode', 'claude', 'codebuddy', 'codex', 'antigravity'])(
+  'keeps a withheld %s grant out of manual choices when no single allow option is safe',
+  async (permissionProfile) => {
+    const ask = vi.fn<AcpNativeUserQuestionService['ask']>(async ({ questions }) => ({
+      answers: [{ id: questions[0]!.id, selected: [questions[0]!.options!.at(-1)!.label] }],
+    }))
+    const evaluate = vi.fn<NonNullable<AcpNativeApprovalService['evaluateExternal']>>(async () => ({
+      decision: 'allow-once',
+      reason: 'Allowed by policy rule',
+    }))
+    const request = vi.fn<AcpNativeApprovalService['request']>(async () => 'allowed-once')
+    const handler = createAcpNativePermissionHandler({
+      permissionProfile,
+      verifiedToolName: 'pwsh',
+      approval: { evaluateExternal: evaluate, evaluateBinary: evaluate, request },
+      permissionQuestions: { ask },
+      getAgent: () => livePermissionAgent,
+      locale: 'en',
+    })
+    const choices = [
+      [option('a', 'Allow here', 'allow_once'), option('b', 'Allow there', 'allow_once')],
+      [option('always', 'Always allow', 'allow_always')],
+    ]
+    if (permissionProfile === 'devin') choices.push([option('plan_bypass', 'Switch mode', 'allow_once')])
+    for (const options of choices) {
+      const answer = await handler(params([...options, option('r', 'Deny', 'reject_once')]))
+      expect(answer.outcome).toEqual({ outcome: 'selected', optionId: 'r' })
+      expect(ask.mock.calls.at(-1)![0].questions[0]!.question).not.toContain('Allowed by policy rule')
+    }
+    expect(evaluate).toHaveBeenCalledTimes(choices.length)
+    expect(request).not.toHaveBeenCalled()
+  },
+)
+
+it.each([true, 'review-unavailable', 'review-model-unavailable'] as const)(
   'withholds external allow-once without stamping its rationale when humanReviewOnly is %s',
   async (humanReviewOnly) => {
     const ask = vi.fn<AcpNativeUserQuestionService['ask']>(async ({ questions }) => ({
@@ -971,5 +1005,8 @@ it.each([true, 'review-unavailable'] as const)(
     const questionText = ask.mock.calls[0]?.[0].questions[0]?.question ?? ''
     expect(questionText).not.toContain('Allowed by policy rule')
     expect(questionText).not.toContain('Approval rule:')
+    if (humanReviewOnly === 'review-unavailable') expect(questionText).toContain('AI review could not assess')
+    if (humanReviewOnly === 'review-model-unavailable')
+      expect(questionText).toContain('review model could not be confirmed')
   },
 )

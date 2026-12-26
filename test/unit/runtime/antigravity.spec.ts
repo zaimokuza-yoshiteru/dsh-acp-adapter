@@ -235,6 +235,11 @@ describe('antigravity MCP adapter and schema parsing', () => {
       })
     })
 
+    it.each(['read', 'edit'])('preserves conflicting %s paths without synthesizing aliases', (name) => {
+      const input = { path: 'first.txt', file_path: 'second.txt' }
+      expect(normalizeAntigravityPresentation(input, undefined, undefined, name).rawInput).toEqual(input)
+    })
+
     it('preserves retryable provider error messages in rawOutput', () => {
       const normalized = normalizeAntigravityPresentation(
         {},

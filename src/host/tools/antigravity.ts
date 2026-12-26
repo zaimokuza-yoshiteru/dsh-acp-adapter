@@ -123,6 +123,20 @@ function firstNumber(record: Record<string, unknown> | undefined, keys: string[]
   return undefined
 }
 
+/** Use the same target for display and approval. Never overwrite a conflicting wire alias. */
+export function antigravityFileTarget(name: unknown, rawInput: unknown): { path?: string; conflict?: true } {
+  if (name !== 'read' && name !== 'edit') return {}
+  const input = toPlainRecord(rawInput)
+  if (!input) return {}
+  const keys =
+    name === 'read'
+      ? ['path', 'file_path', 'AbsolutePath', 'absolute_path']
+      : ['path', 'file_path', 'TargetFile', 'target_file']
+  const path = firstString(input, keys)
+  if (path === undefined) return {}
+  return keys.some((key) => Object.hasOwn(input, key) && input[key] !== path) ? { conflict: true } : { path }
+}
+
 export function normalizeAntigravityPresentation(
   rawInput: unknown,
   rawOutput: unknown,
@@ -169,13 +183,8 @@ export function normalizeAntigravityPresentation(
         nextContent = [{ type: 'content' as const, content: { type: 'text' as const, text: formatted_output } }]
       }
     }
-  } else if (name === 'read') {
-    const path = firstString(input, ['path', 'file_path', 'AbsolutePath', 'absolute_path'])
-    if (path !== undefined) {
-      nextInput = { ...(input ?? {}), path, file_path: path }
-    }
-  } else if (name === 'edit') {
-    const path = firstString(input, ['path', 'file_path', 'TargetFile', 'target_file'])
+  } else if (name === 'read' || name === 'edit') {
+    const { path } = antigravityFileTarget(name, input)
     if (path !== undefined) {
       nextInput = { ...(input ?? {}), path, file_path: path }
     }

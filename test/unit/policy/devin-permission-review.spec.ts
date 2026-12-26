@@ -555,6 +555,19 @@ it.each([
   }
 })
 
+it('sends an ambiguous policy grant without a reason straight to the user, even with AI review enabled', async () => {
+  const evaluateExternal = vi.fn(async () => 'allow-once' as const)
+  const f = fixture({ verifiedToolName: 'read', approval: { request: vi.fn(), evaluateExternal }, locale: 'en' })
+  const params = request()
+  params.options.push({ optionId: 'other', name: 'Allow elsewhere', kind: 'allow_once' })
+  expect((await f.handle(params)).outcome).toEqual({ outcome: 'selected', optionId: 'deny-original-id' })
+  expect(evaluateExternal).toHaveBeenCalledOnce()
+  expect(f.review).not.toHaveBeenCalled()
+  expect(f.ask).toHaveBeenCalledOnce()
+  expect(f.ask.mock.calls[0]![0].questions[0]!.question).not.toContain('unique one-time approval')
+  expect(f.records.map(({ data }) => data.phase)).toEqual(['asked', 'decided'])
+})
+
 it('an OpenCode human-only request can still be denied by policy, and cannot take a machine grant', async () => {
   for (const decision of ['allow-once', 'deny-once'] as const) {
     const f = fixture({

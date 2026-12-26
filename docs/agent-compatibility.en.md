@@ -36,7 +36,9 @@ Other entries use standard protocol capabilities. The bundled catalog may show a
 
 The adapter requests [eager loading](https://antigravity.google/docs/mcp/#tool-loading-lazy-vs-eager) only for Antigravity. When the enabled tool definitions exceed 32 KiB, it still sends the full catalog and lets the client decide when to load it. This adapter threshold limits how much schema text the adapter asks to include each turn. Client versions may handle the hint differently. With diagnostics enabled, the `mcp/tools/list` event reports the filtered UTF-8 size before hints (`schemaBytes`) and the number of tools carrying the hint (`eagerHintCount`). The final `catalogBytes` includes hints, so use `schemaBytes` to check the threshold.
 
-Direct calls must match the current session's server and the full tool name. Without MCP metadata, the corresponding `Run` title must also match. Lazy-loaded `call_mcp_tool` wrappers must carry only `ServerName`, `ToolName`, and optional `Arguments`, match this session's server and the `MCP Tool <tool>` title, and avoid conflicting `_meta` (non-identity `_meta.antigravity` fields are allowed). A title alone cannot grant permission. Disabling the tool invalidates pending requests.
+Approval cards show the actual operation, such as fetching a page, searching memory or running a command. Antigravity can label all three as command execution when loading tools on demand. The adapter verifies the request before showing the underlying tool and arguments. You can expand a file change to see the full patch. Requests for wider sandbox access still require your approval.
+
+Direct calls must match the current session's server and full tool name. Without MCP metadata, the corresponding `Run` title must also match. For lazy `call_mcp_tool` requests, the adapter checks `ServerName`, `ToolName` and the `MCP Tool <tool>` title together. Optional `Arguments` must be an object. The `_meta.antigravity.autoReview` field cannot authorize an action. Conflicting identities or extra fields keep the original request available for manual review. Disabling a tool invalidates pending approvals.
 
 ## Legacy profiles and migration
 

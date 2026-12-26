@@ -166,6 +166,7 @@ async function patchApproval(wireProfile?: string, host?: LocalHost) {
       revoke = false,
       metadata,
       snapshot = malformed,
+      snapshotTitle,
       handler,
     }: {
       tool?: string | null
@@ -175,6 +176,7 @@ async function patchApproval(wireProfile?: string, host?: LocalHost) {
       revoke?: boolean | (() => Promise<void>)
       metadata?: acp.ToolCallUpdate['_meta']
       snapshot?: unknown
+      snapshotTitle?: string
       handler?: Parameters<typeof resolvePromptPermission>[1]['handler']
     } = {},
   ) => {
@@ -198,7 +200,9 @@ async function patchApproval(wireProfile?: string, host?: LocalHost) {
         lease: () => lease,
         signal: new AbortController().signal,
         review: undefined,
-        snapshots: new Map([['one', { toolCallId: 'one', rawInput: snapshot }]]),
+        snapshots: new Map([
+          ['one', { toolCallId: 'one', rawInput: snapshot, ...(snapshotTitle && { title: snapshotTitle }) }],
+        ]),
         reviewedOperations: new WeakMap(),
         agent: () => undefined,
         verifiedCwd: () => undefined,
@@ -366,6 +370,146 @@ it.each(['claude', 'codex', 'devin', 'opencode', 'codebuddy', 'antigravity'] as 
     expect(ask).toHaveBeenCalledOnce()
   },
 )
+
+it('routes an exact lazy Antigravity patch through DSH preflight even when the dispatcher reports execute', async () => {
+  const { run, server, malformed } = await patchApproval('antigravity', await localHost(undefined, undefined, true))
+  const f = patchPolicy('antigravity')
+  const call = { handler: f.handler, tool: 'call_mcp_tool', title: 'MCP Tool apply_patch', kind: 'execute' as const }
+  const wrap = (args: unknown) => ({ ServerName: server, ToolName: 'apply_patch', Arguments: args })
+  const input = { input: patchInput }
+  const raw = wrap(input)
+  const denied = await run(wrap(malformed), call)
+  expect(denied.checks).toEqual(['invalid-patch'])
+  expect(denied.result).toMatchObject({ optionId: 'decline-this' })
+  expect(f.evaluate).not.toHaveBeenCalled()
+  f.evaluate.mockResolvedValue({ decision: 'allow-once', reason: 'Allowed by policy rule' })
+  expect((await run(raw, call)).result).toMatchObject({ optionId: 'ok' })
+  expect(f.evaluate.mock.calls[0]![0].params.toolCall).toMatchObject({
+    name: 'apply_patch',
+    kind: 'edit',
+    rawInput: input,
+  })
+  expect(f.ask).not.toHaveBeenCalled()
+  const sandbox = { ...input, sandbox_permissions: 'danger-full-access', justification: 'Move beyond this workspace' }
+  expect((await run(wrap(sandbox), call)).result).toMatchObject({ optionId: 'decline-this' })
+  const card = f.ask.mock.calls[0]![0].questions[0]!
+  expect(card.question).toContain('Apply patch · 4 files')
+  expect(card.question).toContain('Requested sandbox access: danger-full-access')
+  expect(card.question).toContain(sandbox.justification)
+  expect(card.question).not.toMatch(/Command details|Allowed by policy rule/)
+  expect(questionTextIn(card, 'zh').question).toContain('请求的沙箱权限: danger-full-access')
+  expect(card.detail).toContain(patchInput)
+  for (const args of [
+    { ...sandbox, sandbox_permissions: 'unknown' },
+    { ...input, unknown: true },
+  ]) {
+    expect((await run(wrap(args), call)).result).toMatchObject({ optionId: 'decline-this' })
+    const decision = f.evaluate.mock.calls.at(-1)![0]
+    expect(decision.dshTool).toBeUndefined()
+    expect(decision.params.toolCall.rawInput).toEqual(wrap(args))
+  }
+  expect((await run(undefined, { ...call, snapshot: raw })).result).toMatchObject({ optionId: 'decline-this' })
+  expect(
+    (await run(raw, { handler: f.handler, tool: call.tool, kind: call.kind, snapshotTitle: call.title })).result,
+  ).toMatchObject({ optionId: 'decline-this' })
+  expect(f.request).not.toHaveBeenCalled()
+})
+
+it('shows the actual operation for a verified lazy request and keeps late or incomplete decisions out', async () => {
+  const { run, server, lease } = await patchApproval('antigravity')
+  const f = patchPolicy('antigravity')
+  const call = { tool: 'call_mcp_tool', title: 'MCP Tool read', kind: 'execute' as const, handler: f.handler }
+  const args = { path: 'fixture.txt' }
+  const raw = { ServerName: server, ToolName: 'read', Arguments: args }
+  await run(raw, call)
+  const prompt = f.request.mock.calls[0]![0]
+  expect(prompt).toMatchObject({ toolName: 'read', toolArgs: args })
+  expect(prompt.reason).not.toContain('Command details')
+  expect(f.ask).not.toHaveBeenCalled()
+  f.evaluate.mockResolvedValueOnce('allow-once')
+  expect((await run(undefined, { ...call, snapshot: raw })).result).toMatchObject({ optionId: 'decline-this' })
+  expect(f.evaluate.mock.calls.at(-1)![0].dshTool).toBeUndefined()
+  expect(f.ask).toHaveBeenCalledOnce()
+  f.evaluate.mockImplementationOnce(async () => {
+    lease.endPrompt()
+    return 'allow-once'
+  })
+  expect((await run(raw, call)).result).toEqual({ outcome: 'cancelled' })
+  expect(f.request).toHaveBeenCalledOnce()
+})
+
+it('keeps both Antigravity file targets visible and requires a human when their aliases disagree', async () => {
+  const { run, server } = await patchApproval('antigravity')
+  const f = patchPolicy('antigravity')
+  f.evaluate.mockResolvedValue('allow-once')
+  const args = { path: 'first.txt', file_path: 'second.txt' }
+  for (const name of ['read', 'edit']) {
+    const direct = `mcp_${server}_${name}`
+    for (const { raw, tool, title } of [
+      { raw: args, tool: name, title: name },
+      { raw: args, tool: direct, title: `Run ${direct}` },
+      {
+        raw: { ServerName: server, ToolName: name, Arguments: args },
+        tool: 'call_mcp_tool',
+        title: `MCP Tool ${name}`,
+      },
+    ]) {
+      const answer = await run(raw, { tool, title, handler: f.handler })
+      expect(answer.result).toMatchObject({ optionId: 'decline-this' })
+      const decision = f.evaluate.mock.calls.at(-1)![0]
+      expect(decision.dshTool).toBeUndefined()
+      expect(decision.params.toolCall.rawInput).toEqual(raw)
+      const card = f.ask.mock.calls.at(-1)![0].questions[0]!
+      expect(card.question).toContain(args.path)
+      expect(card.question).toContain(args.file_path)
+    }
+  }
+  expect(f.ask).toHaveBeenCalledTimes(6)
+  expect(f.request).not.toHaveBeenCalled()
+})
+
+it('keeps incomplete or conflicting dispatches manual without claiming an exact external server', async () => {
+  const { run } = await patchApproval('antigravity')
+  const f = patchPolicy('antigravity')
+  f.evaluate.mockResolvedValue('allow-once')
+  const call = { tool: 'call_mcp_tool', title: 'MCP Tool read', kind: 'execute' as const, handler: f.handler }
+  const input = { ToolName: 'read', Arguments: { path: 'fixture.txt' } }
+  const foreign = { ...input, ServerName: 'outside' }
+  for (const raw of [input, { ...input, ToolName: 'unknown' }, { ...foreign, ToolName: 'edit' }]) {
+    expect((await run(raw, call)).result).toMatchObject({ optionId: 'decline-this' })
+    const decision = f.evaluate.mock.calls.at(-1)![0]
+    expect(decision.dshTool).toBeUndefined()
+    expect(decision.params.toolCall.rawInput).toEqual(raw)
+  }
+  expect((await run({}, { ...call, title: 'Run call_mcp_tool' })).result).toMatchObject({ optionId: 'decline-this' })
+  expect((await run(foreign, call)).result).toMatchObject({ optionId: 'ok' })
+  expect(f.evaluate.mock.calls.at(-1)![0].dshTool).toBeUndefined()
+  expect(f.ask).toHaveBeenCalledTimes(4)
+})
+
+it('never promotes mixed Antigravity wrapper claims to automatic approval through direct names or metadata', async () => {
+  const { run, server } = await patchApproval('antigravity')
+  const f = patchPolicy('antigravity')
+  const input = { ServerName: server, ToolName: 'read', Arguments: { path: 'fixture.txt' } }
+  const direct = `mcp_${server}_read`
+  const meta = { mcp: { server, tool: 'read' } }
+  f.evaluate.mockResolvedValue({ decision: 'allow-once', reason: 'Allowed by policy rule' })
+  for (const call of [
+    { tool: null, title: 'MCP Tool apply_patch', metadata: meta },
+    { tool: direct, title: `Run ${direct}` },
+    { tool: 'read', title: 'MCP Tool read', metadata: meta },
+  ]) {
+    const raw = { ...input, extra: 'human-only context' }
+    expect((await run(raw, { ...call, handler: f.handler })).result).toMatchObject({ optionId: 'decline-this' })
+    const decision = f.evaluate.mock.calls.at(-1)![0]
+    expect(decision.dshTool).toBeUndefined()
+    expect(decision.params.toolCall.rawInput).toEqual(raw)
+    const card = f.ask.mock.calls.at(-1)![0].questions[0]!
+    expect(card.question).not.toContain('Allowed by policy rule')
+    expect(card.detail).toContain('human-only context')
+  }
+  expect(f.request).not.toHaveBeenCalled()
+})
 
 it('summarizes a sandbox patch for human review without granting the requested access automatically', async () => {
   const { run, server } = await patchApproval('antigravity', await localHost(undefined, undefined, true))

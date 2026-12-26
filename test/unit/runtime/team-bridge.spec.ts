@@ -3404,6 +3404,7 @@ describe('session-owned native Teams MCP bridge', () => {
     for (const bad of [
       { ...baseDeferred, name: `mcp_${f.server.name}_pwsh` },
       { ...baseDeferred, title: 'Run call_mcp_tool' },
+      { ...baseDeferred, rawInput: { ToolName: 'web_fetch', Arguments: {} } },
       { ...baseDeferred, rawInput: { ...baseDeferred.rawInput, extra: true } },
       { ...baseDeferred, rawInput: { ServerName: f.server.name, ToolName: 'web_fetch', Arguments: null } },
       { ...baseDeferred, _meta: { mcp: { server: 'foreign', tool: 'web_fetch' } } },
@@ -3433,6 +3434,52 @@ describe('session-owned native Teams MCP bridge', () => {
     expect(f.lease.permissionSignal!(fetchReq)?.aborted).toBe(true)
     expect(f.lease.validatePermissionDecision!(fetchReq)).toBe(false)
     expect(await f.lease.inspectPermission!(fetchReq)).toMatchObject({ reason: 'invalid-tool-name' })
+  })
+
+  it('isolates lazy Antigravity wrappers from direct identity, stale labels and other connections', async () => {
+    const f = await setup('antigravity', ['web_fetch', 'read'], false)
+    f.lease.beginPrompt(new AbortController().signal)
+    const rawInput = { ServerName: f.server.name, ToolName: 'web_fetch', Arguments: { url: 'https://example.com' } }
+    const call = { toolCallId: 'lazy', title: 'MCP Tool web_fetch', kind: 'execute' as const, rawInput }
+    const valid = { ...f.permission(), toolCall: call }
+    expect(await f.lease.inspectPermission!(valid)).toMatchObject({ verifiedToolName: 'web_fetch' })
+    expect(f.lease.presentTool!(call)).toMatchObject({ name: 'web_fetch', kind: 'fetch', rawInput: rawInput.Arguments })
+    const direct = `mcp_${f.server.name}_web_fetch`
+    for (const change of [
+      { name: direct, title: `Run ${direct}` },
+      { _meta: { mcp: { server: f.server.name, tool: 'web_fetch' } }, title: 'MCP Tool read' },
+      { _meta: { antigravity: { ServerName: 'another' } } },
+      { _meta: { antigravity: { ToolName: 'read' } } },
+      { rawInput: { ...rawInput, approvalContext: 'retain' } },
+    ]) {
+      const toolCall = { ...call, ...change }
+      const request = { ...f.permission(), toolCall }
+      expect((await f.lease.inspectPermission!(request)).verifiedToolName, JSON.stringify(change)).toBeUndefined()
+      expect(f.lease.permissionSignal!(request)?.aborted).toBe(false)
+      expect(f.lease.presentTool!(toolCall)).toMatchObject(toolCall)
+    }
+    const conflict = { ...f.permission(), toolCall: { ...call, title: 'MCP Tool read' } }
+    expect((await f.lease.inspectPermission!(conflict)).verifiedToolName).toBeUndefined()
+    const foreign = { ...f.permission(), toolCall: { ...call, rawInput: { ...rawInput, ServerName: 'other' } } }
+    expect(await f.lease.inspectPermission!(foreign)).toMatchObject({ reason: 'identity-unmatched' })
+    expect(f.lease.permissionSignal!(foreign)).toBeUndefined()
+    expect(f.lease.presentTool!(foreign.toolCall).name).toBeUndefined()
+    expect(f.lease.presentTool!({ toolCallId: call.toolCallId, status: 'completed' }).name).toBeUndefined()
+    const mixed = {
+      ...f.permission(),
+      toolCall: {
+        toolCallId: 'mixed',
+        title: 'MCP Tool read',
+        _meta: { mcp: { server: f.server.name, tool: 'web_fetch' } },
+      },
+    }
+    expect((await f.lease.inspectPermission!(mixed)).verifiedToolName).toBeUndefined()
+    f.hidden.add('read')
+    f.listeners.get('tools/change')!()
+    expect(f.lease.permissionSignal!(mixed)?.aborted).toBe(true)
+    expect(f.lease.permissionSignal!(conflict)?.aborted).toBe(true)
+    expect(f.lease.validatePermissionDecision!(conflict)).toBe(false)
+    expect(f.lease.validatePermissionDecision!(valid)).toBe(true)
   })
 
   it('binds Antigravity direct requests to this live server, exact tool, and matching title', async () => {
