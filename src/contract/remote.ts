@@ -415,6 +415,8 @@ export interface AcpActivityView {
   readonly detailOperation?: 'write' | 'edit'
   /** Complete, normalized display fields. Independent from bounded raw diagnostics. */
   readonly display?: {
+    /** Prompt-local ordinal. Never a provider thread id or an approval decision. */
+    readonly codexReviewLimit?: { readonly group: number; readonly retryAt?: string | undefined } | undefined
     readonly hostFileTool?: 'write' | 'edit' | undefined
     readonly diffs?:
       readonly { readonly path: string; readonly oldText: string | null; readonly newText: string }[] | undefined

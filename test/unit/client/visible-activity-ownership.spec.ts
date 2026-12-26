@@ -19,6 +19,40 @@ const tool = (call: string, seq: number) => ({
   rawDetail: JSON.stringify({ toolKind: 'read', rawInput: { file_path: `/work/${call}.ts` } }),
 })
 
+const limitReview = (id: string, group = 1, retryAt = '18:42') => ({
+  ...tool('guardian_assessment:' + id, 1),
+  status: 'failed' as const,
+  display: { codexReviewLimit: { group, retryAt } },
+})
+
+it('folds confirmed Codex review failures without swallowing intervening tools or a disputed retry time', () => {
+  const first = limitReview('a')
+  const second = limitReview('b')
+  const read = tool('parent-read', 2)
+  const rows = visibleActivityRows([first, read, second])
+  expect(rows.map((row) => row.activityId)).toEqual([first.activityId, read.activityId])
+  expect(rows[0]?.reviewLimits).toEqual({ reviews: [first, second], retryAt: '18:42' })
+  expect(
+    visibleActivityRows([first, limitReview('b', 1, '21:00'), limitReview('c')])[0]?.reviewLimits?.retryAt,
+  ).toBeUndefined()
+})
+
+it('keeps independent review evidence separate, even for a reused call id or a similar title', () => {
+  const a = limitReview('a'),
+    b = limitReview('b')
+  for (const row of [
+    a,
+    limitReview('b', 2),
+    { ...b, ownerDshSessionId: 'foreign' },
+    { ...b, promptAnchorMessageId: 'next' },
+    { ...b, contentIndex: 1 },
+    { ...b, detailDeferred: true },
+    { ...b, status: 'running' as const },
+    { ...tool('guardian_assessment:x', 3), status: 'failed' as const, presentation: 'Usage limit reached' },
+  ])
+    expect(visibleActivityRows([a, row])).toEqual([a, row])
+})
+
 const projection = (call: string, seq: number) => ({
   ...base,
   activityId: `user-1:delegated-record:${call}`,

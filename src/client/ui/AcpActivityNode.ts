@@ -372,6 +372,7 @@ export function completedProjectedChild(row: AcpActivityView):
 }
 
 export type ActivityPresentationRow = AcpActivityView & {
+  readonly reviewLimits?: { readonly reviews: readonly AcpActivityView[]; readonly retryAt: string | undefined }
   readonly projectedChild?: { readonly parentSessionId: string; readonly childSessionId: string }
 }
 
@@ -467,7 +468,7 @@ export function visibleActivityRows(
     const root = roots.get(key)
     if (root) children.set(root, projection)
   }
-  return rows
+  const visible = rows
     .filter((row) => {
       // Devin can publish an id-only child lifecycle row before the actual
       // delegation evidence arrives. It has no user-visible operation or data;
@@ -488,6 +489,36 @@ export function visibleActivityRows(
       const projectedChild = projection === undefined ? undefined : completedProjectedChild(projection)
       return projectedChild === undefined ? row : { ...row, projectedChild }
     })
+  return foldLimitReviews(visible)
+}
+
+// Only group the review records themselves. Failed file/command rows in
+// between keep their original order, details and independent disclosures.
+function foldLimitReviews(rows: readonly ActivityPresentationRow[]): readonly ActivityPresentationRow[] {
+  const groups = new Map<string, Map<string, AcpActivityView>>()
+  for (const row of rows) {
+    const limit = row.display?.codexReviewLimit
+    if (!limit || row.kind !== 'tool' || row.status !== 'failed' || row.detailDeferred || row.projectedChild) continue
+    const id = toolCallIdOfRoot(row)
+    if (!id?.startsWith('guardian_assessment:')) continue
+    const key = rootKey(row, JSON.stringify([row.contentIndex, limit.group]))
+    const group = groups.get(key) ?? new Map<string, AcpActivityView>()
+    group.set(id, row)
+    groups.set(key, group)
+  }
+  if (!groups.size) return rows
+  const summaries = new Map<AcpActivityView, ActivityPresentationRow>()
+  const folded = new Set<AcpActivityView>()
+  for (const group of groups.values()) {
+    if (group.size < 2) continue
+    const reviews = [...group.values()]
+    const first = reviews[0]!
+    const time = first.display?.codexReviewLimit?.retryAt
+    const retryAt = reviews.every((review) => review.display?.codexReviewLimit?.retryAt === time) ? time : undefined
+    summaries.set(first, { ...first, reviewLimits: { reviews, retryAt } })
+    for (const review of reviews.slice(1)) folded.add(review)
+  }
+  return rows.filter((row) => !folded.has(row)).map((row) => summaries.get(row) ?? row)
 }
 
 function json(value: unknown): string {
@@ -643,6 +674,27 @@ export function activityRowElement({
   )
 }
 
+function ReviewAttempt({
+  row,
+  t,
+  index,
+  jsonStringWrapping,
+}: {
+  row: AcpActivityView
+  t: ActivityNodeProps['t']
+  index: number
+  jsonStringWrapping: AcpJsonStringWrapping | undefined
+}) {
+  const [open, setOpen] = useState(false)
+  return activityRowElement({
+    row: { ...row, presentation: t('activity.reviewAttempt', { number: index + 1 }) },
+    t,
+    open,
+    onToggle: () => setOpen(!open),
+    ...(jsonStringWrapping && { jsonStringWrapping }),
+  })
+}
+
 export function ActivityRow(props: {
   readonly row: ActivityPresentationRow
   readonly journalHub?: AcpActivityJournalHub
@@ -764,6 +816,48 @@ export function ActivityRow(props: {
     )
   }
   const full = current ?? row
+  const limit = full.display?.codexReviewLimit
+  if (limit && full.kind === 'tool' && full.status === 'failed' && !child) {
+    const { reviews, retryAt } = row.reviewLimits ?? { reviews: [full], retryAt: limit.retryAt }
+    return h(
+      'div',
+      { className: css.reviewLimit, 'data-acp-review-limit': true },
+      h(
+        DisclosureRow,
+        {
+          title:
+            reviews.length === 1
+              ? props.t('activity.reviewSingle')
+              : props.t('activity.reviewLimit', { count: reviews.length }),
+          icon: h(StateDot, { state: dotState('failed') }),
+          open,
+          expandable: true,
+          expandOnRowClick: true,
+          onToggle: toggle,
+        },
+        open
+          ? h(
+              'div',
+              { className: css.body },
+              ...reviews.map((review, index) =>
+                h(ReviewAttempt, {
+                  key: review.activityId,
+                  row: review,
+                  index,
+                  t: props.t,
+                  jsonStringWrapping: props.jsonStringWrapping,
+                }),
+              ),
+            )
+          : null,
+      ),
+      h(
+        'div',
+        { className: css.reviewHint, role: 'status' },
+        retryAt ? props.t('activity.reviewRetry', { time: retryAt }) : props.t('activity.reviewCheck'),
+      ),
+    )
+  }
   if (full.kind === 'review-decline' || full.kind === 'review-decision')
     return reviewActivityElement(full, props.t, open, toggle)
   if (full.kind === 'plan') {

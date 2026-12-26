@@ -81,6 +81,8 @@ When Codex allows a custom answer, select an option or type your own answer on t
 
 With account query and settings update access, select the quota bar or gauge, or expand the account section in plugin details to check your plan, limits, update time and resets. Connection checks do not fetch balances.
 
+When Codex auto-review reports a usage limit, the chat shows it immediately. Expand repeated failures to inspect each review. The main request may have a different limit. Follow its final retry time if available. The adapter leaves stopping and retrying to you.
+
 If a limit error appears while the bar still shows capacity, select **Refresh account information** in the panel. The bar reflects the last check. Your model, workspace or session may have a separate budget. A retry time alone cannot identify a quota window. If the outcome is unknown, check what ran before retrying to avoid repeating work.
 
 The bar usually shows the shortest applicable window. An exhausted personal seat takes priority, followed by an exhausted window with the latest known reset. Open the panel for all reported balances and reset times in your time zone. Full timestamps in chat errors include the host’s UTC offset. A gauge means no percentage could be verified. Context occupancy and session costs cannot establish a subscription balance.

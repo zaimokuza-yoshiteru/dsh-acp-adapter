@@ -188,6 +188,19 @@ export function turnActivities(host: TurnActivityHost) {
     }
   }
   const toolStartObservations = new Map<string, { anchor: string; seq: number }>()
+  const limitGroups = new Map<string, number>()
+  const reviewDenial = (anchor: string, call: AcpToolCallSnapshot | undefined) => {
+    const threadId = runtime.acpSessionId
+    if (
+      !call ||
+      !threadId ||
+      profileKind !== 'codex' ||
+      runtime.agentInfo?.name !== '@agentclientprotocol/codex-acp' ||
+      toolStartObservations.get(call.callId)?.anchor !== anchor
+    )
+      return
+    return codexGuardianDenial(threadId, call)
+  }
   const toolContentBoundaries = new Map<string, boolean>()
   const onUpdate = (notification: AcpSessionNotification): void => {
     const update = notification.update
@@ -349,8 +362,21 @@ export function turnActivities(host: TurnActivityHost) {
     scheduleContent(() => {
       const plan = normalized.find((activity) => activity.kind === 'plan')?.display?.plan
       if (plan !== undefined) session?.publishPlan?.(plan)
-      for (const activity of normalized) {
-        if (activity.kind === 'tool' && toolCall !== undefined) toolActivityBases.set(toolId, activity)
+      for (let activity of normalized) {
+        if (activity.kind === 'tool' && toolCall !== undefined) {
+          // Use only the authenticated peer's paired review records. A live hint
+          // cannot settle a turn, send a second prompt or grant any permission.
+          const failure = activity.status === 'failed' && reviewDenial(responseObservation.anchor, toolCall)
+          if (failure && failure.limit) {
+            const group = limitGroups.get(failure.turnId) ?? limitGroups.size + 1
+            limitGroups.set(failure.turnId, group)
+            activity = {
+              ...activity,
+              display: { ...activity.display, codexReviewLimit: { group, retryAt: failure.retryAt } },
+            }
+          }
+          toolActivityBases.set(toolId, activity)
+        }
         const parentOwner = isToolUpdate ? activityOwners.get(`tool:${toolId}`) : undefined
         if (!activityOwners.has(activity.activityId) && parentOwner !== undefined)
           activityOwners.set(activity.activityId, parentOwner)
@@ -435,16 +461,12 @@ export function turnActivities(host: TurnActivityHost) {
     reviewReply,
     failedTools,
     approvalFailure(anchor: string, failures?: readonly NormalizedActivity[]): ApprovalFailure | undefined {
-      const threadId = runtime.acpSessionId
-      if (profileKind !== 'codex' || runtime.agentInfo?.name !== '@agentclientprotocol/codex-acp' || !threadId) return
       // The activity map already coalesces duplicate patches by call ID.
       const deniedTurns = new Map<string, { count: number; limit: boolean; retryAt: string | undefined }>()
       for (const { activityId } of failures ?? failedTools()) {
         if (!activityId.startsWith('tool:') || activityOwners.get(activityId)?.anchor !== anchor) continue
         const id = activityId.slice('tool:'.length)
-        if (toolStartObservations.get(id)?.anchor !== anchor) continue
-        const call = toolCallReducer.get(id)
-        const denial = call && codexGuardianDenial(threadId, call)
+        const denial = reviewDenial(anchor, toolCallReducer.get(id))
         if (!denial) continue
         const previous = deniedTurns.get(denial.turnId)
         deniedTurns.set(denial.turnId, {

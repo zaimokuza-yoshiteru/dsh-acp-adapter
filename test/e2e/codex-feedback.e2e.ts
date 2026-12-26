@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Page } from 'playwright'
 import { it, expect } from 'vitest'
@@ -36,6 +36,7 @@ async function withCodex(
             MOCK_AGENT_NAME: '@agentclientprotocol/codex-acp',
             MOCK_AGENT_VERSION: '2.18.0',
             MOCK_LOG: log,
+            MOCK_REVIEW_GATE_DIR: host.workspaceCwd,
           },
         },
       },
@@ -111,5 +112,53 @@ it('returns a Codex choice, free answer and opt-in structured note through the n
       expect(answers).toHaveLength(i + 1)
       expect(answers.at(-1)).toEqual({ action: 'accept', content: expected })
     }
+  })
+})
+
+it('shows a single expandable quota notice while Codex is still running without retrying or interrupting it', async () => {
+  await withCodex(async ({ host, page, screenshot, send, log }) => {
+    const settled = host.whenTurnSettled(35_000)
+    void settled.catch(() => {})
+    await send('帮我检查当前项目的测试结果。')
+    const summary = page.locator('[data-acp-review-limit]')
+    await summary.getByText(/3 次审批失败/).waitFor()
+    expect(await summary.count()).toBe(1)
+    expect(await summary.innerText()).toContain('18:42')
+    expect(await summary.innerText()).not.toContain('Guardian Review')
+    expect(await page.getByText('请稍后再检查。', { exact: true }).count()).toBe(0)
+    await screenshot('limit')
+    await summary.getByText(/3 次审批失败/).click()
+    await expect.poll(() => summary.getByText(/第 [123] 次自动审批/).count()).toBe(3)
+    expect(await summary.innerText()).not.toContain('threadId')
+    await summary.getByText('第 2 次自动审批', { exact: true }).click()
+    await summary.getByText('rawOutput', { exact: false }).first().waitFor()
+    await summary.getByText('第 2 次自动审批', { exact: true }).click()
+    await screenshot('limit-expanded')
+    await page.setViewportSize({ width: 390, height: 844 })
+    await summary.getByText(/3 次审批失败/).click({ trial: true })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    await screenshot('limit-mobile')
+    writeFileSync(join(host.workspaceCwd, 'review-continue'), '')
+    await settled
+    await page.getByText('请稍后再检查。', { exact: true }).first().waitFor()
+    expect(readFileSync(log, 'utf8').match(/regression prompt=/g)).toHaveLength(1)
+  })
+})
+
+it('distinguishes the review limit from a later, authoritative Codex error and its own retry time', async () => {
+  await withCodex(async ({ host, page, screenshot, send, log }) => {
+    const settled = host.whenTurnSettled(35_000)
+    void settled.catch(() => {})
+    await send('检查当前项目的测试结果，并确认额度。')
+    const notice = page.locator('[data-acp-review-limit]')
+    await notice.getByText('Codex 自动审批提示额度已用完', { exact: true }).waitFor()
+    expect(await notice.innerText()).toContain('18:42')
+    expect(await notice.innerText()).not.toContain('Rationale')
+    writeFileSync(join(host.workspaceCwd, 'review-continue'), '')
+    await settled
+    await page.getByText('Codex 额度已用完。请在 20:30 重试。', { exact: false }).first().waitFor()
+    expect(await page.getByText('Internal error', { exact: true }).count()).toBe(0)
+    expect(readFileSync(log, 'utf8').match(/regression prompt=/g)).toHaveLength(1)
+    await screenshot('limit-final')
   })
 })
