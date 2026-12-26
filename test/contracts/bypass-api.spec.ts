@@ -82,6 +82,7 @@ const PINNED_REMOTE_METHODS: readonly string[] = [
   'recoveryFollow',
   'recoverySnapshot',
   'registerNativeFork',
+  'renameAgent',
   'nativeForkScope',
   'nativeForkUnsupported',
   'restoreHandoffSource',

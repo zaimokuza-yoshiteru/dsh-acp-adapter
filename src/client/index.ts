@@ -45,6 +45,7 @@ import { AcpActivityJournalHub } from './data/activity-journal.ts'
 import { AcpUiFeedback, followAcpQuestionLimitations, type AcpUiOutcome } from './data/feedback.ts'
 import type {} from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import { UnroutedHistoryDock } from './ui/UnroutedHistoryDock.ts'
+import { RemovedAgentBlocks, RemovedAgentDock } from './ui/RemovedAgentDock.ts'
 import { UnsentModelSwitchInput } from './ui/UnsentModelSwitchInput.ts'
 import { SessionHandoffClient } from './coordinator/session-handoff.ts'
 import { SessionTransferNotice } from './ui/SessionTransferNotice.ts'
@@ -88,8 +89,8 @@ import { isAcpPermissionQuestion } from './ui/permission-question-carrier.ts'
 import { nativeRequestAttribute, revealChildRequest } from './ui/reveal-child-request.ts'
 import { actionableChildRequest, teamRequestSource } from './ui/team-approval-actions.ts'
 import type { AcpSectionWire } from './ui/AcpSection.ts'
-import { ACP_SETTINGS_NS } from './data/logic.ts'
-import type { AcpSettings } from './data/logic.ts'
+import { ACP_SETTINGS_NS, withSavedEnvironment } from './data/logic.ts'
+import type { AcpSettings, AcpScopeSnapshot } from './data/logic.ts'
 import { IconQuestionOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { createAcpAuditEntry } from './ui/AcpAuditEntry.ts'
 import { AcpAuditNavigation, auditAccessCurrent } from './ui/audit-view-visibility.ts'
@@ -146,7 +147,20 @@ const forkOutcomes: Readonly<Record<NativeForkFailure, AcpUiOutcome>> = {
 async function registerUi(ctx: ClientContext): Promise<void> {
   const navigation = new ConversationNavigation(ctx)
   const acpRemote: AcpRemoteLike = ctx.remote.dshAcp
-  const settingsScope = ctx.configForms.get<AcpSettings>(ACP_SETTINGS_NS)
+  const form = ctx.configForms.get<AcpSettings>(ACP_SETTINGS_NS)
+  const mirror = ctx.configForms.describe()
+  let last: { source: AcpScopeSnapshot; projected: AcpScopeSnapshot } | undefined
+  const settingsScope = {
+    subscribe: (listener: () => void) => form.subscribe(listener),
+    getSnapshot() {
+      const source = form.getSnapshot()
+      if (last?.source === source) return last.projected
+      const view = mirror.getSnapshot().view?.namespaces.find(({ ns }) => ns === ACP_SETTINGS_NS)
+      const projected = withSavedEnvironment(source, view)
+      last = { source, projected }
+      return projected
+    },
+  }
   const sessionAccessSource: SessionAccessSource = (sessionId, action) => {
     // Host and Client merge different RemoteAccess faces into Cordis Context.
     // This UI reads only the published Client source, and never grants on absence.
@@ -202,7 +216,8 @@ async function registerUi(ctx: ClientContext): Promise<void> {
   await managedRoutes.refresh()
   const panelController = new AcpPanelController({
     scope: settingsScope,
-    mutate: (ops, revision) => settingsScope.mutate(ops, revision),
+    mutate: (ops, revision) => form.mutate(ops, revision),
+    reload: () => mirror.ensure({ refresh: true }),
     refusedMessage: () => ctx.locale.bind('settings.acp')('settingsWriteRefused'),
     remote: acpRemote,
   })
@@ -411,6 +426,10 @@ async function registerUi(ctx: ClientContext): Promise<void> {
       createAcpAuditEntry(acpRemote, jsonStringWrapping),
     ),
   )
+  const removedAgents = new RemovedAgentBlocks((id) => sessions.scope(id)?.get('conversation')?.blocks)
+  const onBlankRebound = (id: SessionId) => {
+    if (removedAgents.source(id)) void managedRoutes.refresh()
+  }
   installMemberModelPickerGuard(
     ctx,
     sessions,
@@ -418,6 +437,12 @@ async function registerUi(ctx: ClientContext): Promise<void> {
     () => feedback.report('member-model-unavailable'),
     () => feedback.report('member-model-check-failed'),
     { routes: managedRoutes.store, settings: settingsScope },
+    (id, target) => {
+      const provider = removedAgents.source(id)
+      if (!provider) return false
+      coordinator.offerForRemovedAgent(id, provider, target)
+      return true
+    },
   )
   installNativeToolRenderer(ctx)
   installAcpAssistantStream(ctx, {
@@ -705,6 +730,23 @@ async function registerUi(ctx: ClientContext): Promise<void> {
   )
   ctx.inject(['modelDirectories'], (scope) => {
     scope.effect(() => connect(scope.modelDirectories.catalogState), 'dsh-acp: native model directory')
+    scope.slots.inject('conversation.input.dock', () =>
+      scope.slots.register(
+        {
+          name: 'conversation.input.dock',
+          id: 'dsh-acp-removed-agent',
+          order: 84,
+          locale: 'acpActivity',
+          inject: (sessionId) => ({
+            directory: scope.modelDirectories.directoryFor(sessionId).store,
+            blocks: removedAgents,
+            remote: acpRemote,
+            managed: managedRoutes,
+          }),
+        },
+        RemovedAgentDock,
+      ),
+    )
     return scope.slots.inject('conversation.input.dock', () =>
       scope.slots.register(
         {
@@ -826,6 +868,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
         locale: 'acpActivity',
         inject: (sessionId) => ({
           publishDelivery: forComposer(sessionId).delivery.publish,
+          onBlankRebound,
           remote: acpRemote,
           sessionAccessSource,
           streamFactory: ctx.remote,

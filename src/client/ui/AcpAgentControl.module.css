@@ -156,6 +156,19 @@
 }
 
 /* The full setting and value stay available in the tooltip and menu. */
+@container (min-width: 561px) {
+  .trigger[data-acp-agent-menu-trigger]:not(.retryTrigger) {
+    max-width: clamp(220px, 42cqi, 304px);
+  }
+  .triggerLabel {
+    flex-shrink: 0;
+    max-width: 50%;
+  }
+  .triggerLabel:has(+ .chevron) {
+    max-width: none;
+    flex-shrink: 1;
+  }
+}
 @container (max-width: 560px) {
   .loading {
     width: 68px;

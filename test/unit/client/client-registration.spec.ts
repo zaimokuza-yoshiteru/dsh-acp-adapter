@@ -85,6 +85,9 @@ describe('client contribution', () => {
       },
       locale: { register: () => undefined, bind: () => (key: string) => key },
       configForms: {
+        describe: () => ({
+          getSnapshot: () => ({ view: { namespaces: [{ ns: 'dsh-acp-adapter', revision: 1, secrets: [] }] } }),
+        }),
         get: () => ({
           getSnapshot: () => ({ status: 'ready', value: { agents: {} }, revision: 1, writable: true }),
           subscribe: () => () => {},

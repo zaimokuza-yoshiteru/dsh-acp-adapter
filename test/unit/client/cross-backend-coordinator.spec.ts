@@ -252,6 +252,72 @@ function transactionStatesOf(coordinator: CrossBackendCoordinator): Map<string, 
 }
 
 describe('cross-backend coordinator', () => {
+  it('offers an independent session for a reinstalled Agent and invalidates the offer on replacement', async () => {
+    const previous = { provider: 'acp-a', model: 'old' }
+    const target = { provider: 'acp-a', model: 'new' }
+    const f = fixture({ projection: { lastUsed: previous, next: previous } })
+    const routes = {
+      providers: ['acp-a'],
+      historicalProviders: ['acp-a'],
+      reinstalledProviders: ['acp-a'],
+      generations: { 'acp-a': 'second' },
+    }
+    f.routes.set(routes)
+    const stop = f.coordinator.start()
+    const offer = () => f.coordinator.offerForRemovedAgent(SessionId('session-1'), previous.provider, target)
+    try {
+      offer()
+      expect(f.coordinator.getSnapshot().pending?.ticket.sourceUnavailable).toBe(true)
+      expect(f.coordinator.getSnapshot().pending?.canHandoff).toBeUndefined()
+      f.routes.set({ ...routes, generations: { 'acp-a': 'third' } })
+      expect(f.coordinator.getSnapshot().pending).toBeNull()
+      expect(f.sessions.create).not.toHaveBeenCalled()
+      offer()
+      await f.coordinator.confirm()
+      expect(f.remote.dshAcp.selectBlankSessionModel).toHaveBeenCalledExactlyOnceWith('destination', target)
+      expect(f.remote.session.selectModel).not.toHaveBeenCalled()
+      expect(f.remote.dshAcp.restoreHandoffSource).not.toHaveBeenCalled()
+      expect(f.projection.getSnapshot().next).toEqual(previous)
+    } finally {
+      stop()
+    }
+  })
+
+  it('previews a replacement without writing a removed source or its global model preference', async () => {
+    const previous = { provider: 'acp-retired', model: 'old' }
+    const target = { provider: 'acp-codex', model: 'new' }
+    const f = fixture({ projection: { lastUsed: previous, next: previous } })
+    f.routes.set({ providers: [target.provider], historicalProviders: [previous.provider] })
+    const stop = f.coordinator.start()
+    const offer = () => f.coordinator.offerForRemovedAgent(SessionId('session-1'), previous.provider, target)
+    try {
+      offer()
+      expect(f.coordinator.getSnapshot().pending?.ticket).toMatchObject({
+        sourceUnavailable: true,
+        sourceSelection: undefined,
+        targetSelection: target,
+      })
+      expect(f.coordinator.getSnapshot().pending?.canHandoff).toBeUndefined()
+      await f.coordinator.cancel()
+      expect(f.sessions.create).not.toHaveBeenCalled()
+      expect(f.select).not.toHaveBeenCalled()
+      offer()
+      await f.coordinator.confirm()
+      expect(f.remote.dshAcp.selectBlankSessionModel).toHaveBeenCalledExactlyOnceWith('destination', target)
+      expect(f.remote.session.selectModel).not.toHaveBeenCalled()
+      expect(f.remote.dshAcp.restoreHandoffSource).not.toHaveBeenCalled()
+      expect(f.projection.getSnapshot().next).toEqual(previous)
+      offer()
+      f.routes.set({ providers: [target.provider, previous.provider], historicalProviders: [previous.provider] })
+      expect(f.coordinator.getSnapshot().pending).toBeNull()
+      offer()
+      expect(f.coordinator.getSnapshot().pending).toBeNull()
+      expect(f.sessions.create).toHaveBeenCalledOnce()
+    } finally {
+      stop()
+    }
+  })
+
   it('keeps native-to-native selection entirely outside the ACP path', () => {
     expect(
       shouldConfirmBackendTransition(

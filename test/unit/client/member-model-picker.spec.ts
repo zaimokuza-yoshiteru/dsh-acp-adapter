@@ -136,6 +136,95 @@ it('guards only the stock picker and leaves another plugin free to take and rele
   }
 })
 
+it('lets the removed-session dialog handle a root choice before the global preference can change', async () => {
+  const { ctx, sources, render, close } = pickerSeat()
+  const sessions = { subagentAddress: () => undefined }
+  const offer = vi.fn().mockReturnValueOnce(true).mockReturnValue(false)
+  const native = vi.fn().mockResolvedValue({ ok: true, value: undefined })
+  const choice = { provider: 'acp-replacement', model: 'new' }
+  try {
+    installMemberModelPickerGuard(
+      ctx as never,
+      sessions as never,
+      { backendOf: vi.fn() },
+      vi.fn(),
+      vi.fn(),
+      sources,
+      offer,
+    )
+    const select = render({ select: native }).select
+    await expect(select(choice)).resolves.toEqual({ ok: true, value: undefined })
+    expect(offer).toHaveBeenCalledExactlyOnceWith('member', choice)
+    expect(native).not.toHaveBeenCalled()
+    await select(choice)
+    expect(native).toHaveBeenCalledExactlyOnceWith(choice)
+  } finally {
+    close()
+  }
+})
+
+it('qualifies only colliding effort captions in the active trigger without renaming models or efforts', () => {
+  const { ctx, sources, render, close } = pickerSeat()
+  const sessions = { subagentAddress: () => undefined }
+  const current = { provider: 'acp-devin', model: 'swe-2-high' }
+  const directory = createSnapshotStore<{
+    current: typeof current & { reasoningEffort?: string }
+    retainedEffort?: string
+  }>({ current })
+  const reasoning = {
+    defaultEffort: 'h',
+    efforts: [
+      { id: 'h', name: 'High' },
+      { id: 'm', name: 'Medium' },
+    ],
+  }
+  const model = { id: current.model, name: 'SWE-2 High', reasoning }
+  const t = vi.fn().mockReturnValue('Effort')
+  try {
+    installMemberModelPickerGuard(ctx as never, sessions as never, { backendOf: vi.fn() }, vi.fn(), vi.fn(), sources)
+    sources.routes.set({ providers: [current.provider], historicalProviders: [] })
+    const native = render({
+      directory,
+      t,
+      renderSlot: (_key: string, _owner: unknown, opts: { fallback: unknown }) => opts.fallback,
+    })
+    const children = (
+      placement = 'trigger',
+      entry: { id: string; name: string; reasoning?: typeof reasoning } = model,
+    ) => {
+      const result = native.renderSlot(
+        'conversation.input.model.label',
+        { provider: { id: current.provider }, model: entry, placement, selected: true },
+        { fallback: entry.name },
+      ) as { props: { children: unknown[] } }
+      return result.props.children
+    }
+    expect(children()).toMatchObject([
+      { type: AgentIcon },
+      { props: { children: 'SWE-2 High' } },
+      { props: { children: '· Effort', 'aria-hidden': true } },
+    ])
+    expect(t).toHaveBeenCalledWith('menu.effort')
+    for (const placement of ['menu', 'option']) expect(children(placement)[2]).toBeUndefined()
+    expect(children('trigger', { ...model, name: 'UltraHigh' })[2]).toBeUndefined()
+    directory.set({ current: { ...current, reasoningEffort: 'm' }, retainedEffort: 'High' })
+    expect(children()[2]).toBeUndefined()
+    t.mockReturnValue('推理等级')
+    expect(children('trigger', { ...model, name: 'GPT-5.6 Luna Medium' })[2]).toMatchObject({
+      props: { children: '· 推理等级' },
+    })
+    const retained = { id: model.id, name: model.name }
+    expect(children('trigger', retained)[2]).toMatchObject({ props: { children: '· 推理等级' } })
+    directory.set({ current })
+    expect(children('trigger', retained)[2]).toBeUndefined()
+    directory.set({ current: { ...current, provider: 'acp-other' } })
+    expect(children()[2]).toBeUndefined()
+    expect(reasoning.efforts[0]).toEqual({ id: 'h', name: 'High' })
+  } finally {
+    close()
+  }
+})
+
 it('decorates only live ACP model fallbacks and retains the native badge, permission boundary and alternate label', () => {
   const { ctx, sources, render, close } = pickerSeat()
   let member = false
@@ -157,7 +246,11 @@ it('decorates only live ACP model fallbacks and retains the native badge, permis
     for (const placement of ['trigger', 'menu', 'option']) {
       expect(renderLabel(provider, placement)).toMatchObject({
         props: {
-          children: [{ type: AgentIcon, props: { id: 'codex-acp', size: 16 } }, { props: { children: fallback } }],
+          children: [
+            { type: AgentIcon, props: { id: 'codex-acp', size: 16 } },
+            { props: { children: fallback } },
+            undefined,
+          ],
         },
       })
     }
@@ -172,7 +265,9 @@ it('decorates only live ACP model fallbacks and retains the native badge, permis
       Object.defineProperty(restricted, 'value', { get: read })
       sources.settings.set(restricted)
       expect(renderLabel(provider, 'trigger')).toMatchObject({
-        props: { children: [{ type: AgentIcon, props: { id: undefined } }, { props: { children: fallback } }] },
+        props: {
+          children: [{ type: AgentIcon, props: { id: undefined } }, { props: { children: fallback } }, undefined],
+        },
       })
       expect(read).not.toHaveBeenCalled()
     }
@@ -182,7 +277,7 @@ it('decorates only live ACP model fallbacks and retains the native badge, permis
     })
     expect(renderLabel(provider, 'menu')).toMatchObject({
       props: {
-        children: [{ type: AgentIcon, props: { id: 'devin' } }, { props: { children: fallback } }],
+        children: [{ type: AgentIcon, props: { id: 'devin' } }, { props: { children: fallback } }, undefined],
       },
     })
     sources.routes.set({ providers: [], historicalProviders: [provider] })

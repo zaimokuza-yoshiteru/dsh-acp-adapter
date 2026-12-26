@@ -698,85 +698,112 @@ it('offers model confirmation when a successful conversation reloads without a m
 })
 
 it.each([
-  ['codebuddy-code', 'reset-on-load'],
-  ['OpenCode', 'no-snapshot'],
-])('recovers a named model after an Agent error without replaying the failed prompt (%s, %s)', async (name, fault) => {
+  ['codebuddy-code', 'reset-on-load', 'prompt-429', 'ACP_RATE_LIMITED'],
+  ['OpenCode', 'no-snapshot', 'prompt-error', 'ACP_PROTOCOL_ERROR'],
+  ['OpenCode', 'reset-on-load', 'prompt-429', 'ACP_RATE_LIMITED'],
+] as const)(
+  'recovers a named model without replaying the failed prompt (%s, %s, %s)',
+  async (name, fault, failure, code) => {
+    const host = await launchAdapterWorld()
+    try {
+      const run = await start(host, 'standard', false, false, { name, firstModel: 'b' })
+      const session = run.agent.session
+      const unsent = () => requiredProjection(host, session, 'acpExecution')?.unsentModelSwitch
+      run.fault(failure)
+      expect(await run.submit('SECOND')).toMatchObject({ kind: 'error', error: { code } })
+      expect(unsent()).toBeUndefined()
+      expect(run.prompts()).toHaveLength(2)
+
+      const before = run.events().length
+      const resumed = () => run.events().slice(before)
+      run.fault(fault)
+      const controls = await restartAdapter(host)
+      await host.ctx.llm.listModels(provider)
+      expect((await controls.ownedProviderRoutes()).switchableProviders).toContain(provider)
+      expect(await run.submit('CONTINUE')).toMatchObject({
+        kind: 'error',
+        error: { code: 'ACP_MODEL_SWITCH_UNAVAILABLE' },
+      })
+      expect((await controls.recoverySnapshot(session.id)).kind).toBe('healthy')
+      expect(run.header()).toBe('b')
+      const ticket = required(unsent())
+      expect(ticket.modelConfirmation).toEqual({ provider, model: 'b' })
+      const confirm = () => controls.confirmUnsentModel(session.id, ticket.failureSeq, new AbortController().signal)
+      const resend = (model = 'b') =>
+        controls.retryModelSwitchInput(
+          session.id,
+          { failureSeq: ticket.failureSeq, provider, model },
+          new AbortController().signal,
+        )
+      await expect(resend()).rejects.toMatchObject({ details: { reason: 'MODEL_CONFIRMATION_REQUIRED' } })
+      expect(resumed().some((e) => e.method === 'session/load')).toBe(true)
+      expect(resumed().some((e) => e.target)).toBe(false)
+
+      const target = fault === 'no-snapshot' ? 'a' : 'b'
+      if (fault === 'no-snapshot') {
+        await expect(confirm()).rejects.toThrow()
+        expect(resumed().some((e) => e.target)).toBe(false)
+        run.fault('none')
+        await run.choose(target)
+        // A stale window can neither undo the new choice nor send to a different model.
+        await expect(confirm()).rejects.toThrow()
+        await expect(resend()).rejects.toMatchObject({ details: { reason: 'STALE_ACP_MODEL_SWITCH' } })
+        await expect(
+          controls.retryModelSwitchInput(session.id, ticket.failureSeq, new AbortController().signal),
+        ).rejects.toMatchObject({ details: { reason: 'STALE_ACP_MODEL_SWITCH' } })
+      } else {
+        await confirm()
+        expect(resumed().some((e) => e.target === target)).toBe(true)
+      }
+      expect(unsent()).toEqual(ticket)
+      expect(run.prompts()).toHaveLength(2)
+
+      const settled = host.whenTurnSettled()
+      await resend(target)
+      expect(await settled).toBe(session.id)
+      expect(unsent()).toBeUndefined()
+      expect(run.header()).toBe(target)
+      expect(run.prompts()).toHaveLength(3)
+      const sent = run.prompts()[2]!
+      expect(sent).toMatchObject({
+        session: run.prompts()[0]!.session,
+        model: target,
+        markers: ['SWITCH_TEST_CONTINUE'],
+        history: ['SWITCH_TEST_FIRST', 'SWITCH_TEST_SECOND'],
+      })
+      // MCP can replace the connection after confirmation. Verify the one that actually sent the message.
+      const receipt = resumed().findLast(
+        (e) => e.pid === sent.pid && (e.method === 'session/load' || e.method === 'session/set_config_option'),
+      )
+      expect(receipt?.target ?? receipt?.model).toBe(target)
+      expect(
+        session.snapshotEvents().filter((e) => e.type === 'user/message' && e.data.source.kind === 'user'),
+      ).toHaveLength(3)
+      await expect(resend()).rejects.toThrow()
+    } finally {
+      await host.close()
+    }
+  },
+)
+
+it.each([
+  'codebuddy-code',
+  'OpenCode',
+  'affogato',
+  '@agentclientprotocol/codex-acp',
+  '@agentclientprotocol/claude-agent-acp',
+  'Antigravity ACP Server',
+])('never offers a model-switch resend after %s disconnects with a prompt already received', async (name) => {
   const host = await launchAdapterWorld()
   try {
     const run = await start(host, 'standard', false, false, { name, firstModel: 'b' })
     const session = run.agent.session
-    const unsent = () => requiredProjection(host, session, 'acpExecution')?.unsentModelSwitch
-    run.fault('prompt-error')
-    expect(await run.submit('SECOND')).toMatchObject({ kind: 'error', error: { code: 'ACP_PROTOCOL_ERROR' } })
-    expect(unsent()).toBeUndefined()
-    expect(run.prompts()).toHaveLength(2)
-
-    const before = run.events().length
-    const resumed = () => run.events().slice(before)
-    run.fault(fault)
+    run.fault('disconnect-after-prompt')
+    expect((await run.submit('SECOND')).kind).toBe('error')
     const controls = await restartAdapter(host)
-    await host.ctx.llm.listModels(provider)
-    expect((await controls.ownedProviderRoutes()).switchableProviders).toContain(provider)
-    expect(await run.submit('CONTINUE')).toMatchObject({
-      kind: 'error',
-      error: { code: 'ACP_MODEL_SWITCH_UNAVAILABLE' },
-    })
-    expect((await controls.recoverySnapshot(session.id)).kind).toBe('healthy')
-    expect(run.header()).toBe('b')
-    const ticket = required(unsent())
-    expect(ticket.modelConfirmation).toEqual({ provider, model: 'b' })
-    const confirm = () => controls.confirmUnsentModel(session.id, ticket.failureSeq, new AbortController().signal)
-    const resend = (model = 'b') =>
-      controls.retryModelSwitchInput(
-        session.id,
-        { failureSeq: ticket.failureSeq, provider, model },
-        new AbortController().signal,
-      )
-    await expect(resend()).rejects.toMatchObject({ details: { reason: 'MODEL_CONFIRMATION_REQUIRED' } })
-    expect(resumed().some((e) => e.method === 'session/load')).toBe(true)
-    expect(resumed().some((e) => e.target)).toBe(false)
-
-    const target = fault === 'no-snapshot' ? 'a' : 'b'
-    if (fault === 'no-snapshot') {
-      await expect(confirm()).rejects.toThrow()
-      expect(resumed().some((e) => e.target)).toBe(false)
-      run.fault('none')
-      await run.choose(target)
-      // A stale window can neither undo the new choice nor send to a different model.
-      await expect(confirm()).rejects.toThrow()
-      await expect(resend()).rejects.toMatchObject({ details: { reason: 'STALE_ACP_MODEL_SWITCH' } })
-      await expect(
-        controls.retryModelSwitchInput(session.id, ticket.failureSeq, new AbortController().signal),
-      ).rejects.toMatchObject({ details: { reason: 'STALE_ACP_MODEL_SWITCH' } })
-    } else {
-      await confirm()
-      expect(resumed().some((e) => e.target === target)).toBe(true)
-    }
-    expect(unsent()).toEqual(ticket)
-    expect(run.prompts()).toHaveLength(2)
-
-    const settled = host.whenTurnSettled()
-    await resend(target)
-    expect(await settled).toBe(session.id)
-    expect(unsent()).toBeUndefined()
-    expect(run.header()).toBe(target)
-    expect(run.prompts()).toHaveLength(3)
-    const sent = run.prompts()[2]!
-    expect(sent).toMatchObject({
-      session: run.prompts()[0]!.session,
-      model: target,
-      markers: ['SWITCH_TEST_CONTINUE'],
-      history: ['SWITCH_TEST_FIRST', 'SWITCH_TEST_SECOND'],
-    })
-    // MCP can replace the connection after confirmation. Verify the one that actually sent the message.
-    const receipt = resumed().findLast(
-      (e) => e.pid === sent.pid && (e.method === 'session/load' || e.method === 'session/set_config_option'),
-    )
-    expect(receipt?.target ?? receipt?.model).toBe(target)
-    expect(
-      session.snapshotEvents().filter((e) => e.type === 'user/message' && e.data.source.kind === 'user'),
-    ).toHaveLength(3)
-    await expect(resend()).rejects.toThrow()
+    expect((await controls.recoverySnapshot(session.id)).kind).toBe('outcome-unknown')
+    expect(requiredProjection(host, session, 'acpExecution')?.unsentModelSwitch).toBeUndefined()
+    expect(run.prompts().map((event) => event.markers)).toEqual([['SWITCH_TEST_FIRST'], ['SWITCH_TEST_SECOND']])
   } finally {
     await host.close()
   }

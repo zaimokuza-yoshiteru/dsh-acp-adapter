@@ -1337,7 +1337,9 @@ describe.each(profiles)('native product parity: %s protocol fixture', (profile) 
             exact: true,
           })
           .click()
-        await panel.getByRole('button', { name: /Submit|Send/ }).click()
+        await panel
+          .getByRole('button', { name: profile === 'codex' ? 'Confirm session access' : 'Submit', exact: true })
+          .click()
       } else await panel.getByRole('button', { name: 'Allow once', exact: true }).click()
       await settled
       await page.getByText('E2E_HOST_TOOLS_DONE', { exact: true }).waitFor()
@@ -1369,7 +1371,7 @@ describe.each(profiles)('native product parity: %s protocol fixture', (profile) 
           await expect.poll(() => page.evaluate(() => document.documentElement.style.colorScheme)).toBe(theme)
           for (const width of [1680, 680]) {
             await page.setViewportSize({ width, height: 1000 })
-            const card = approval.locator('section')
+            const card = approval
             // DSH collapses the side panels after the viewport resize event.
             await expect
               .poll(() => card.evaluate((el) => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth))
@@ -1394,7 +1396,9 @@ describe.each(profiles)('native product parity: %s protocol fixture', (profile) 
           exact: true,
         })
         .click()
-      await approval.getByRole('button', { name: /Submit|Send/ }).click()
+      await approval
+        .getByRole('button', { name: profile === 'codex' ? 'Confirm ongoing access' : 'Submit', exact: true })
+        .click()
     } else await approval.getByRole('button', { name: 'Allow once', exact: true }).click()
     const id = await settled
     const deliveries = events

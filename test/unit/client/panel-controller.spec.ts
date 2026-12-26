@@ -3,6 +3,8 @@ import { AcpPanelController, type AcpPanelControllerDeps } from '../../../src/cl
 import { createAcpPanelStore } from '../../../src/client/data/stores/panel-store.ts'
 import {
   draftFromAgent,
+  dropMaskedEnvKey,
+  editAgentDraft,
   emptyDraft,
   type AcpAgentConfig,
   type AcpProviderHealth,
@@ -109,14 +111,15 @@ it.each([
     name: 'Work',
     command: 'opencode',
     args: ['acp'],
-    env: { LANG: 'en_US.UTF-8', API_KEY: 'previous' },
+    env: {},
+    savedEnv: { keys: ['LANG', 'API_KEY'], revision: 'original' },
     openCodeReviewModel: 'local/private-review',
     openCodeProjectTools: [{ directory: '/projects/demo', tool: 'todo_write' }],
   }
   publishAgent('work', profile)
-  const edited = { ...profile, env: { ...profile.env, [key]: value } }
-  expect(await controller.saveAgent('work', draftFromAgent('work', edited))).toBeUndefined()
-  expect(mutate).toHaveBeenCalledWith([{ op: 'set', path: ['agents', 'work'], value: edited }], 1)
+  const edited = { ...draftFromAgent('work', profile), envText: key + '=' + value }
+  expect(await controller.saveAgent('work', edited)).toBeUndefined()
+  expect(mutate).toHaveBeenCalledWith([{ op: 'set', path: ['agents', 'work', 'env', key], value }], 1)
   expect(health.mock.calls).toEqual([[{ recheck: true, agentId: 'work', afterSave: true }]])
   controller.dispose()
 })
@@ -143,10 +146,14 @@ function panel(health: (request?: AcpHealthRequest) => Promise<unknown>, prefere
   const existing = { name: 'Existing', command: 'existing-acp', args: [], env: {} }
   let agents: Record<string, AcpAgentConfig> = { devin: existing, generic: existing }
   const mutate = vi.fn<AcpPanelControllerDeps['mutate']>().mockResolvedValue(true)
+  const renameAgent = vi.fn().mockResolvedValue({ ok: true })
+  const reload = vi.fn().mockResolvedValue(undefined)
+  let revision = 1
+  let writable = true
   let changed: (() => void) | undefined
   const controller = new AcpPanelController({
     scope: {
-      getSnapshot: () => ({ status: 'ready', writable: true, revision: 1, value: { agents, ...preferences } }),
+      getSnapshot: () => ({ status: 'ready', writable, revision, value: { agents, ...preferences } }),
       subscribe(listener) {
         changed = listener
         return () => {
@@ -155,8 +162,9 @@ function panel(health: (request?: AcpHealthRequest) => Promise<unknown>, prefere
       },
     },
     mutate,
+    reload,
     refusedMessage: () => 'refused',
-    remote: { health } as AcpPanelControllerDeps['remote'],
+    remote: { health, renameAgent } as unknown as AcpPanelControllerDeps['remote'],
   })
   const store = createAcpPanelStore().create()
   controller.attach(store.actions)
@@ -164,6 +172,13 @@ function panel(health: (request?: AcpHealthRequest) => Promise<unknown>, prefere
     controller,
     store,
     mutate,
+    renameAgent,
+    reload,
+    publishScope(nextRevision: number, canWrite: boolean) {
+      revision = nextRevision
+      writable = canWrite
+      changed?.()
+    },
     publishAgent(id: string, config?: AcpAgentConfig) {
       agents = { ...agents }
       if (config) agents[id] = config
@@ -172,6 +187,119 @@ function panel(health: (request?: AcpHealthRequest) => Promise<unknown>, prefere
     },
   }
 }
+
+describe('editing a profile with a redacted environment', () => {
+  const profile = {
+    name: 'Work',
+    command: 'launcher',
+    args: [],
+    env: {},
+    savedEnv: { keys: ['AUTH', 'CUSTOM', 'EMPTY'], revision: 'original' },
+    accountPolicy: { query: false, refresh: false, sites: [] },
+  }
+  it('issues only the named changes and never replays a saved value', async () => {
+    const { controller, publishAgent, mutate } = panel(vi.fn())
+    publishAgent('work', profile)
+    const original = draftFromAgent('work', profile)
+    await controller.saveAgent('work', { ...original, name: 'New' })
+    expect(mutate).toHaveBeenLastCalledWith([{ op: 'set', path: ['agents', 'work', 'name'], value: 'New' }], 1)
+    const dropped = dropMaskedEnvKey(original, 'AUTH')
+    await controller.saveAgent('work', { ...dropped, envText: 'CUSTOM=\nNEW=fresh' })
+    expect(mutate).toHaveBeenLastCalledWith(
+      [
+        { op: 'unset', path: ['agents', 'work', 'env', 'AUTH'] },
+        { op: 'set', path: ['agents', 'work', 'env', 'CUSTOM'], value: '' },
+        { op: 'set', path: ['agents', 'work', 'env', 'NEW'], value: 'fresh' },
+      ],
+      1,
+    )
+    controller.dispose()
+  })
+  it('does not inherit previous account-refresh consent on a launch change', async () => {
+    const { controller, publishAgent, mutate } = panel(vi.fn())
+    const custom = {
+      ...profile,
+      runtime: 'codex' as const,
+      accountPolicy: { ...profile.accountPolicy, refresh: true, query: true },
+      autoRefreshAccount: true,
+    }
+    publishAgent('work', custom)
+    const draft = editAgentDraft(draftFromAgent('work', custom), { envText: 'CUSTOM=new' })
+    await controller.saveAgent('work', draft)
+    expect(mutate).toHaveBeenCalledWith(
+      [
+        { op: 'set', path: ['agents', 'work', 'autoRefreshAccount'], value: false },
+        { op: 'set', path: ['agents', 'work', 'env', 'CUSTOM'], value: 'new' },
+      ],
+      1,
+    )
+    controller.dispose()
+  })
+  it('moves a profile in a single authorized operation without fallback after refusal', async () => {
+    const { controller, publishAgent, mutate, renameAgent, reload } = panel(vi.fn())
+    publishAgent('work', profile)
+    const draft = editAgentDraft(dropMaskedEnvKey(draftFromAgent('work', profile), 'AUTH'), {
+      id: 'other',
+      envText: 'CUSTOM=replacement',
+    })
+    renameAgent.mockResolvedValueOnce({ ok: false })
+    expect(await controller.saveAgent('work', draft)).toBe('refused')
+    expect(await controller.saveAgent('work', draft)).toBeUndefined()
+    expect(renameAgent).toHaveBeenCalledWith(
+      'work',
+      'other',
+      1,
+      { name: 'Work', command: 'launcher', args: [], env: { CUSTOM: 'replacement' } },
+      ['AUTH'],
+    )
+    expect(reload).toHaveBeenCalledTimes(2)
+    expect(mutate).not.toHaveBeenCalled()
+    controller.dispose()
+  })
+  it('starts a single check after a committed rename even while the settings mirror is queued', async () => {
+    const health = vi.fn().mockResolvedValue({ ok: true, value: view([row('new', 'v1')]) })
+    const { controller, publishAgent, reload } = panel(health)
+    const pending = deferred<void>()
+    reload.mockReturnValueOnce(pending.promise)
+    publishAgent('work', profile)
+    const saving = controller.saveAgent('work', { ...draftFromAgent('work', profile), id: 'new' })
+    await vi.waitFor(() => expect(health).toHaveBeenCalledTimes(1))
+    pending.resolve()
+    await saving
+    expect(health.mock.calls).toEqual([[{ recheck: true, agentId: 'new', afterSave: true }]])
+    controller.dispose()
+  })
+  it('saves against the latest unrelated revision but refuses both write paths after access is withdrawn', async () => {
+    const { controller, publishAgent, publishScope, mutate, renameAgent } = panel(vi.fn())
+    publishAgent('work', profile)
+    const draft = editAgentDraft(draftFromAgent('work', profile), { envText: 'AUTH=new' })
+    publishScope(4, true)
+    expect(await controller.saveAgent('work', draft)).toBeUndefined()
+    expect(mutate).toHaveBeenCalledExactlyOnceWith(
+      [{ op: 'set', path: ['agents', 'work', 'env', 'AUTH'], value: 'new' }],
+      4,
+    )
+    publishScope(5, false)
+    expect(await controller.saveAgent('work', draft)).toBe('refused')
+    expect(await controller.saveAgent('work', { ...draft, id: 'moved' })).toBe('refused')
+    expect(renameAgent).not.toHaveBeenCalled()
+    expect(mutate).toHaveBeenCalledOnce()
+    controller.dispose()
+  })
+  it('does not rebase an old draft on a concurrent same-key rotation or removal', async () => {
+    const { controller, publishAgent, mutate, renameAgent } = panel(vi.fn())
+    publishAgent('work', profile)
+    const draft = dropMaskedEnvKey(draftFromAgent('work', profile), 'CUSTOM')
+    publishAgent('work', { ...profile, savedEnv: { ...profile.savedEnv, revision: 'rotated' } })
+    expect(await controller.saveAgent('work', draft)).toBe('refused')
+    expect(await controller.saveAgent('work', { ...draft, id: 'moved' })).toBe('refused')
+    publishAgent('work')
+    expect(await controller.saveAgent('work', draft)).toBe('refused')
+    expect(renameAgent).not.toHaveBeenCalled()
+    expect(mutate).not.toHaveBeenCalled()
+    controller.dispose()
+  })
+})
 
 describe('AcpPanelController targeted health checks', () => {
   it('keeps passive progress separate from explicit checks and drops late reads after an edit', async () => {

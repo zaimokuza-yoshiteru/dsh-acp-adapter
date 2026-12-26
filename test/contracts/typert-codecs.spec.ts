@@ -48,6 +48,16 @@ describe('generated RPC codecs from the published factory generator', () => {
           state: 'established',
           provider: 'acp:devin',
         })
+        const replaced = { state: 'established', provider: 'acp-devin', acpBinding: true, replacedAgent: true }
+        expect(output.parse(replaced)).toEqual(replaced)
+        expect(() => output.parse({ ...replaced, replacedAgent: 'private identity' })).toThrow()
+        const routes = descriptors.find((d) => d.method === 'ownedProviderRoutes')!.result.create()
+        const reused = {
+          providers: ['acp-devin'],
+          historicalProviders: ['acp-devin'],
+          reinstalledProviders: ['acp-devin'],
+        }
+        expect(routes.parse(reused)).toEqual(reused)
         expect(() => output.parse({ state: 'established' })).toThrow()
         expect(() => output.parse({ state: 'unknown' })).toThrow()
       }

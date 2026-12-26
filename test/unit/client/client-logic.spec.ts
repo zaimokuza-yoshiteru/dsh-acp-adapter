@@ -217,10 +217,12 @@ describe('settings identifiers and catalog defaults', () => {
     expect(edited).toMatchObject({
       command: '/opt/my-agent',
       argsText: '--custom',
-      envText: 'FAST_AGENT_MODEL=my-model',
+      envText: '',
+      savedEnvKeys: ['FAST_AGENT_MODEL'],
     })
     expect(validateAgentDraft(edited, { 'fast-agent': custom }, 'fast-agent').config).toEqual({
       ...custom,
+      env: {},
       catalogId: 'fast-agent',
     })
   })
@@ -298,8 +300,9 @@ describe('parseEnvText / formatEnvText', () => {
     expect(parseEnvText('_=1')).toEqual({ ok: true, env: { _: '1' } })
     // 值内的 = 保留（首个 = 切分）
     expect(parseEnvText('A=a=b=c')).toEqual({ ok: true, env: { A: 'a=b=c' } })
-    // 无 = 行：key 为整行，值空串
-    expect(parseEnvText('A')).toEqual({ ok: true, env: { A: '' } })
+    // 清空已有变量必须显式输入等号。
+    expect(parseEnvText('A')).toEqual({ ok: false, failure: { line: 1, reason: 'key' } })
+    expect(parseEnvText('A=ok\n\n API_KEY ')).toEqual({ ok: false, failure: { line: 3, reason: 'key' } })
     expect(parseEnvText('A=')).toEqual({ ok: true, env: { A: '' } })
     // 行整体 trim；key 另行 trim；= 之后的值原样（含前导空白）
     expect(parseEnvText('  A=1  ')).toEqual({ ok: true, env: { A: '1' } })
@@ -519,10 +522,14 @@ describe('草稿种子：emptyDraft / draftFromCatalogEntry / draftFromAgent', (
     expect(draft).toMatchObject({
       command: config.command,
       argsText: '--profile\nwork profile',
-      envText: 'CLAUDE_CONFIG_DIR=/opt/company/config',
+      envText: '',
+      savedEnvKeys: ['CLAUDE_CONFIG_DIR'],
       loginHint: 'company-login',
     })
-    expect(validateAgentDraft(draft, { 'company-claude': config }, 'company-claude').config).toEqual(config)
+    expect(validateAgentDraft(draft, { 'company-claude': config }, 'company-claude').config).toEqual({
+      ...config,
+      env: {},
+    })
   })
 
   it('derives display-only login guidance without changing saved custom hints or runtime identity', () => {
@@ -531,7 +538,10 @@ describe('草稿种子：emptyDraft / draftFromCatalogEntry / draftFromAgent', (
     expect(agentLoginHint('custom', { runtime: 'codebuddy', loginHint: 'company-login' })).toBe('company-login')
     expect(agentLoginHint('unknown', {})).toBeUndefined()
     const config = { ...fooConfig, loginHint: 'company-login' }
-    expect(validateAgentDraft(draftFromAgent('foo', config), { foo: config }, 'foo').config).toEqual(config)
+    expect(validateAgentDraft(draftFromAgent('foo', config), { foo: config }, 'foo').config).toEqual({
+      ...config,
+      env: {},
+    })
   })
   it('emptyDraft 全空串', () => {
     expect(emptyDraft()).toEqual({ id: '', name: '', command: '', argsText: '', envText: '', loginHint: '' })
@@ -656,29 +666,32 @@ describe('草稿种子：emptyDraft / draftFromCatalogEntry / draftFromAgent', (
       const draft = draftFromAgent(id, config)
       expect(agentLoginHint(id, config)).toBeUndefined()
       expect(agentLoginHint(id, { ...draft, args: parseArgsText(draft.argsText) })).toBeUndefined()
-      expect(validateAgentDraft(draft, { [id]: config }, id).config).toEqual(config)
+      expect(validateAgentDraft(draft, { [id]: config }, id).config).toEqual({ ...config, env: {} })
       expect(agentLoginHint(id, { ...config, loginHint: 'company-login' })).toBe('company-login')
     },
   )
 
-  it('draftFromAgent：args/env 渲染成逐行文本，loginHint 缺席补空串', () => {
+  it('draftFromAgent：参数渲染成逐行文本，环境变量只保留键名', () => {
     expect(draftFromAgent('foo', fooConfig)).toEqual({
       id: 'foo',
       name: 'Foo Agent',
       command: 'foo-cli',
       argsText: 'serve\n--acp',
-      envText: 'FOO_HOME=/opt/foo',
+      envText: '',
+      savedEnvKeys: ['FOO_HOME'],
       loginHint: '',
     })
     expect(draftFromAgent('devin', devinConfig).loginHint).toBe('devin auth login')
   })
 
-  it('draftFromAgent 与 validateAgentDraft 往返：存出的 config 原样回得来', () => {
+  it('draftFromAgent 与 validateAgentDraft 往返仅提交非保密字段', () => {
     for (const [id, config] of [
       ['devin', devinConfig],
       ['foo', fooConfig],
     ] as const) {
-      expect(validateAgentDraft(draftFromAgent(id, config), { [id]: config }, id)).toEqual({ config })
+      expect(validateAgentDraft(draftFromAgent(id, config), { [id]: config }, id)).toEqual({
+        config: { ...config, env: {} },
+      })
     }
   })
 
@@ -686,7 +699,7 @@ describe('草稿种子：emptyDraft / draftFromCatalogEntry / draftFromAgent', (
     const bound: AcpAgentConfig = { ...fooConfig, runtime: 'claude' }
     const draft = draftFromAgent('foo', bound)
     expect(draft.runtime).toBe('claude')
-    expect(validateAgentDraft(draft, { foo: bound }, 'foo')).toEqual({ config: bound })
+    expect(validateAgentDraft(draft, { foo: bound }, 'foo')).toEqual({ config: { ...bound, env: {} } })
     // 无绑定的 config 不带 runtime 字段（保持「无绑定 = 字段缺席」单一形态）
     expect('runtime' in draftFromAgent('foo', fooConfig)).toBe(false)
   })
@@ -707,7 +720,7 @@ it('retains quota refresh through display edits and requires a new opt-in after 
     { command: 'another-agent' },
     { argsText: 'extra' },
     { envText: 'LANG=en' },
-    { maskedEnv: { API_TOKEN: 'fixture' } },
+    { savedEnvKeys: ['API_TOKEN'] },
     { runtime: 'claude' as const },
   ]) {
     const next = editAgentDraft(reopened, patch)
@@ -717,68 +730,44 @@ it('retains quota refresh through display edits and requires a new opt-in after 
   const reverted = editAgentDraft(editAgentDraft(reopened, { command: '' }), { command: config.command })
   expect(save(reverted)).toEqual(config)
   expect(save(editAgentDraft(reopened, { autoRefreshAccount: false }))).toEqual(config)
-  const masked = { ...reopened, maskedEnv: { API_TOKEN: 'fixture' } }
+  const masked = { ...reopened, savedEnvKeys: ['API_TOKEN'] }
   expect(save(masked)).not.toHaveProperty('autoRefreshAccount')
   expect(save(dropMaskedEnvKey(masked, 'API_TOKEN'))).toEqual(config)
 })
 
-describe(' env 密钥掩码（draftFromAgent / validateAgentDraft / dropMaskedEnvKey）', () => {
-  const secretConfig: AcpAgentConfig = {
-    name: 'Secretive',
-    command: 'secretive-cli',
-    args: [],
-    env: { DEVIN_API_KEY: 'sk-live-9f8e7d', ANTHROPIC_TOKEN: 'tok-abc', FOO_HOME: '/opt/foo' },
+describe('write-only Agent environment drafts', () => {
+  const env = {
+    DEVIN_API_KEY: 'fixture-key',
+    DEFAULT_AUTH_REQUEST: JSON.stringify({ methodId: 'api-key', key: 'fixture-auth' }),
+    CODEX_CONFIG: JSON.stringify({ headers: { custom: 'fixture-header' } }),
+    CONFIG_PATH: '/fixture-path',
+    OTHER: 'fixture-custom',
+    EMPTY: '',
   }
+  const stored = { name: 'Private', command: 'fixture', args: [], env }
+  const save = (draft: AgentDraft) => validateAgentDraft(draft, { work: stored }, 'work').config
 
-  it('draftFromAgent：疑似 secret 的键不进 envText（值不回显），原值进 maskedEnv 过站', () => {
-    const draft = draftFromAgent('secretive', secretConfig)
-    expect(draft.envText).toBe('FOO_HOME=/opt/foo')
-    expect(draft.maskedEnv).toEqual({ DEVIN_API_KEY: 'sk-live-9f8e7d', ANTHROPIC_TOKEN: 'tok-abc' })
-    // 文本框（用户可见面）序列化后不含任何疑似键的值
-    expect(draft.envText).not.toContain('sk-live-9f8e7d')
-    expect(draft.envText).not.toContain('DEVIN_API_KEY')
-    // 无疑似键的 config 不带 maskedEnv 字段（单一形态：无掩码 = 字段不在）
-    expect('maskedEnv' in draftFromAgent('foo', fooConfig)).toBe(false)
+  it('retains key names only, even when given a full legacy settings object', () => {
+    const draft = draftFromAgent('work', stored)
+    expect(draft.envText).toBe('')
+    expect(draft.savedEnvKeys).toEqual(Object.keys(env))
+    expect(JSON.stringify(draft)).not.toContain('fixture-')
+    expect(save(draft)?.env).toEqual({})
+    expect(save({ ...draft, envText: 'OTHER=rotated\nNEW=' })?.env).toEqual({ OTHER: 'rotated', NEW: '' })
   })
 
-  it('keeps saved Codex authentication and provider JSON out of the editor and preserves them on save', () => {
-    const env = {
-      DEFAULT_AUTH_REQUEST: JSON.stringify({ methodId: 'api-key', _meta: { 'api-key': { apiKey: 'hidden-api-key' } } }),
-      CODEX_CONFIG: JSON.stringify({ model_providers: { work: { http_headers: { 'X-Internal': 'hidden-header' } } } }),
-      CODEX_CONFIG_PATH: '/visible/config',
-    }
-    const config = { ...secretConfig, env }
-    const draft = draftFromAgent('codex', config)
-    expect(draft.envText).toBe('CODEX_CONFIG_PATH=/visible/config')
-    expect(validateAgentDraft(draft, { codex: config }, 'codex').config?.env).toEqual(env)
+  it('tracks explicit removals through the last key without touching the original', () => {
+    const draft = draftFromAgent('work', stored)
+    expect(dropMaskedEnvKey(draft, 'UNKNOWN')).toBe(draft)
+    const empty = Object.keys(env).reduce(dropMaskedEnvKey, draft)
+    expect(empty.savedEnvKeys).toEqual([])
+    expect(empty.removedEnvKeys).toEqual(Object.keys(env))
+    expect(draft.savedEnvKeys).toEqual(Object.keys(env))
+    expect(save(empty)?.env).toEqual({})
   })
 
-  it('validateAgentDraft：掩码键原样合回 config.env；同名显式重填优先（轮换值）', () => {
-    const draft = draftFromAgent('secretive', secretConfig)
-    // 不动文本框：掩码值原样保留
-    expect(validateAgentDraft(draft, { secretive: secretConfig }, 'secretive').config?.env).toEqual(secretConfig.env)
-    // 同名重填 = 轮换；新增疑似键经文本框显式录入也照存（用户亲手输入即所见即所存）
-    const rotated: AgentDraft = { ...draft, envText: `${draft.envText}\nDEVIN_API_KEY=sk-rotated-123` }
-    expect(validateAgentDraft(rotated, { secretive: secretConfig }, 'secretive').config?.env).toEqual({
-      DEVIN_API_KEY: 'sk-rotated-123',
-      ANTHROPIC_TOKEN: 'tok-abc',
-      FOO_HOME: '/opt/foo',
-    })
-  })
-
-  it('dropMaskedEnvKey：移除指定键；删空后 maskedEnv 字段整体缺席；未知键原样返回', () => {
-    const draft = draftFromAgent('secretive', secretConfig)
-    const dropped = dropMaskedEnvKey(draft, 'DEVIN_API_KEY')
-    expect(dropped.maskedEnv).toEqual({ ANTHROPIC_TOKEN: 'tok-abc' })
-    // 保存后该键即从 config.env 消失（UI 移除行 = 删除该键）
-    expect(validateAgentDraft(dropped, { secretive: secretConfig }, 'secretive').config?.env).toEqual({
-      ANTHROPIC_TOKEN: 'tok-abc',
-      FOO_HOME: '/opt/foo',
-    })
-    const emptied = dropMaskedEnvKey(dropMaskedEnvKey(draft, 'DEVIN_API_KEY'), 'ANTHROPIC_TOKEN')
-    expect('maskedEnv' in emptied).toBe(false)
-    const untouched = dropMaskedEnvKey(draft, 'NO_SUCH_KEY')
-    expect(untouched).toBe(draft)
+  it.each(['__proto__', '__jsExpr'])('refuses the reserved key %s', (key) => {
+    expect(parseEnvText(key + '=x').ok).toBe(false)
   })
 })
 
@@ -1076,9 +1065,10 @@ describe('catalog identity survives profile customization', () => {
     const config = validateAgentDraft({ ...draft, id: 'my-fast', name: 'My fast' }, {}, undefined).config!
     expect(config.catalogId).toBe('fast-agent')
     expect(config.runtime).toBeUndefined()
-    expect(validateAgentDraft(draftFromAgent('my-fast', config), { 'my-fast': config }, 'my-fast').config).toEqual(
-      config,
-    )
+    expect(validateAgentDraft(draftFromAgent('my-fast', config), { 'my-fast': config }, 'my-fast').config).toEqual({
+      ...config,
+      env: {},
+    })
   })
   it('keeps unknown catalog IDs without granting a runtime', () => {
     const config: AcpAgentConfig = { name: 'Custom', command: 'custom', args: [], env: {}, catalogId: 'future-agent' }

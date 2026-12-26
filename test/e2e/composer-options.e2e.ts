@@ -43,8 +43,8 @@ it('tracks model-specific speed through selection, acknowledgement, reload, rese
             MOCK_NATIVE_COMMANDS: '1',
             MOCK_SPEED_RESPONSE: reply,
             MOCK_MODEL_OPTIONS: JSON.stringify([
-              { value: 'swe-2-high', name: 'SWE-2' },
-              { value: luna, name: 'GPT-5.6 Luna' },
+              { value: 'swe-2-high', name: 'SWE-2 High' },
+              { value: luna, name: 'GPT-5.6 Luna Medium' },
               { value: flash, name: 'DeepSeek V4 Flash' },
             ]),
             MOCK_MODEL_THOUGHT_LEVELS: JSON.stringify({
@@ -129,6 +129,11 @@ it('tracks model-specific speed through selection, acknowledgement, reload, rese
     }
     const mark = '[data-acp-agent-icon="devin"]'
     await model.locator(mark).waitFor()
+    await expect.poll(() => model.textContent()).toMatch(/GPT-5\.6 Luna Medium\s*· Effort\s*Medium/)
+    await model.click()
+    await page.getByRole('menuitem', { name: /^Model\s*GPT-5\.6 Luna Medium$/ }).waitFor()
+    await page.getByRole('menuitem', { name: /^Effort\s*Medium$/ }).waitFor()
+    await page.keyboard.press('Escape')
     expect(await trigger.locator(mark).isVisible()).toBe(false)
     await trigger.click()
     await page.getByRole('menuitem', { name: /^Smart/ }).click()
@@ -144,6 +149,7 @@ it('tracks model-specific speed through selection, acknowledgement, reload, rese
     await expect.poll(() => trigger.evaluate((el) => el === document.activeElement)).toBe(true)
     await host.ctx.sessionController.selectModel({ sessionId, provider, model: flash })
     await expectLabel('Smart')
+    await expect.poll(() => model.textContent()).toMatch(/DeepSeek V4 Flash\s*High/)
     // A model without a secondary control must not bring back a hidden label and wrap the send button.
     const desktop = required(page.viewportSize())
     await page.setViewportSize({ width: 320, height: 844 })
@@ -163,6 +169,7 @@ it('tracks model-specific speed through selection, acknowledgement, reload, rese
     if (direct) await card.locator('[data-dsh-acp-quota]').waitFor()
     expect(await card.locator('[data-slot="conversation.input.permission"] button').count()).toBe(0)
     await host.ctx.settings.replace('locale', { preference: 'zh' })
+    await expect.poll(() => model.textContent()).toMatch(/GPT-5\.6 Luna Medium\s*· 推理等级\s*Medium/)
     await trigger.click()
     await page.getByRole('menuitem', { name: 'Agent 命令', exact: true }).waitFor()
     await capture('composer-menu-zh')

@@ -67,6 +67,32 @@ import type { AcpRecoveryState } from '../../persistence/sidecar.ts'
 
 export type ActivityReadStatus = 'owned' | 'binding-pending' | 'denied'
 
+/** A same-id reinstall rotates the installation identity. Keep that identity and
+ * all launch inputs on the Host. A storage error must not imply a safe match. */
+export async function bindingOwnerOf(
+  sessionId: string,
+  installations: ReadonlyMap<string, string>,
+  sidecar: Pick<AcpSidecar, 'readLatestBinding' | 'readRecoveryState'>,
+): Promise<{ provider: string; replacedAgent?: true } | undefined> {
+  if (!isSafeSessionId(sessionId)) return undefined
+  const lookup = await sidecar.readLatestBinding(sessionId as never)
+  if (lookup?.status !== 'ok') return undefined
+  const { provider, profileId, launchFingerprint, agentSessionId, generation } = lookup.binding
+  const installation = installations.get(profileId)
+  if (!installation || installation === launchFingerprint.profileInstance) return { provider }
+  // Only an explicit, durable reset can abandon this exact old binding.
+  const reset = await sidecar.readRecoveryState(sessionId as never)
+  if (
+    reset?.kind === 'healthy' &&
+    reset.lastUserAction === 'rebind-blank' &&
+    reset.provider === provider &&
+    reset.acpSessionId === agentSessionId &&
+    reset.generation === generation + 1
+  )
+    return { provider }
+  return { provider, replacedAgent: true }
+}
+
 /**
  * Resolve the activity stream's strict read status. A confirmed owned live ACP
  * route with no durable binding returns a temporary pending signal for initial-
@@ -604,6 +630,7 @@ export async function installInstalledProfileRegistry(
   let nativeForkRegistrar: ReturnType<typeof createNativeForkRegistrar> | undefined
   let initializeNativeForkScope: (() => void) | undefined
   let handoffs: AcpHandoffs | undefined
+  let profileInstances: ReadonlyMap<string, string> = new Map()
   if (options.installRemote === true && canRegisterRemote && sidecar !== undefined && existingRemote === undefined) {
     const handoffService = (handoffs = new AcpHandoffs(
       ctx,
@@ -713,6 +740,7 @@ export async function installInstalledProfileRegistry(
         // Settings panel's targeted check is always reported as unknown.
         agents: (active) => new Map(Object.entries(agents).filter(([id, p]) => !active || p === activeAgents[id])),
         registeredProviders: () => [...registrations.keys()].map(acpRouteId),
+        reinstalledProviders: () => [...registrations.keys()].filter((id) => profileInstances.has(id)).map(acpRouteId),
         switchableProviders: () =>
           [...registrations.keys()]
             .filter((id) => profileAdapters.get(id)?.supportsNamedModelSwitch(acpRouteId(id)))
@@ -747,6 +775,7 @@ export async function installInstalledProfileRegistry(
       // the additive provider composition useful to the stock header utility
       // without creating a second Agent lifecycle in the provider bridge.
       backendFacts: {
+        readBindingOwner: (sessionId) => bindingOwnerOf(sessionId, profileInstances, sidecar),
         readBindingProvider: async (sessionId) => {
           if (!isSafeSessionId(sessionId)) return undefined
           const lookup = await sidecar.readLatestBinding(sessionId as never).catch(() => undefined)
@@ -1147,7 +1176,6 @@ export async function installInstalledProfileRegistry(
   initializeNativeForkScope?.()
 
   let registeredProfileIds: string | undefined
-  let profileInstances: ReadonlyMap<string, string> = new Map()
   const refreshConfig = (): void => {
     if (disposed) return
     const snapshot: typeof agents = structuredClone(config.agents.get())

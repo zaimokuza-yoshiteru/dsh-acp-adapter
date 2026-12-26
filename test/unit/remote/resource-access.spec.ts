@@ -52,6 +52,7 @@ const actions: readonly RemoteAccessAction[] = [
   'subagents/selectModelByUser',
   'dshAcp/health',
   'dshAcp/accountUsage',
+  'dshAcp/renameAgent',
   'dshAcp/storageUsage',
   'dshAcp/scheduleStorageCompaction',
   'dshAcp/recentApprovalReviews',
@@ -213,6 +214,48 @@ async function fixture(
 }
 
 describe('ACP resources through the published Gateway and Peer', () => {
+  it('requires both global grants for a move and rechecks them under the configuration lock', async () => {
+    const h = await fixture()
+    const input = {
+      sourceId: 'source',
+      targetId: 'target',
+      expectedRevision: 4,
+      profile: { name: 'Agent', command: 'agent', args: [], env: {} },
+      remove: [],
+    }
+    const ns = 'dsh-acp-adapter'
+    const original = { ...input.profile, env: { LABEL: 'synthetic-value' } }
+    const entry = { options: { id: ns, name: '@zaimokuza/dsh-acp-adapter' } }
+    const describe = vi.fn(() => [{ ns, revision: 4 }])
+    const release = Promise.withResolvers<void>()
+    const started = Promise.withResolvers<void>()
+    const committed = vi.fn()
+    const edit = vi.fn(async (_entry, change) => {
+      started.resolve()
+      await release.promise
+      committed(change({ agents: { source: original } }, {}))
+    })
+    h.ctx.provide('settings', { writable: true, describe } as never)
+    h.ctx.provide('configEditor', { entries: () => [entry], edit } as never)
+    const move = () => h.call(h.restricted, 'renameAgent', input)
+    h.hold([], true, [], ['settings/mutate'])
+    await expect(move()).rejects.toMatchObject({ code: 'remote-access/denied' })
+    h.hold([], true, [], ['dshAcp/renameAgent'])
+    await expect(move()).rejects.toMatchObject({ code: 'dsh-acp/user-rejected' })
+    expect(edit).not.toHaveBeenCalled()
+    h.hold([], true, [], ['settings/mutate', 'dshAcp/renameAgent'])
+    const pending = move()
+    await started.promise
+    h.hold([], true, [], ['dshAcp/renameAgent'])
+    release.resolve()
+    await expect(pending).rejects.toBeDefined()
+    expect(committed).not.toHaveBeenCalled()
+    expect(describe).not.toHaveBeenCalled()
+    await expect(h.call(h.owner, 'renameAgent', input)).resolves.toBeUndefined()
+    expect(committed).toHaveBeenCalledExactlyOnceWith({ agents: { target: original } })
+    expect(describe).toHaveBeenCalledWith({ redactSecrets: true })
+  })
+
   it('returns safe permission history from the requested SQLite session and rechecks ownership and grants', async () => {
     using folder = mkdtempDisposableSync(join(tmpdir(), 'dsh-acp-review-history-'))
     const sidecar = createAcpSidecar({ root: folder.path })

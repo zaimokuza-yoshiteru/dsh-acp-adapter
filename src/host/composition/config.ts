@@ -1,4 +1,5 @@
 /** Validated Agent configuration shared by Loader and the ACP settings editor. */
+import { createHmac, randomBytes } from 'node:crypto'
 import z from '@deepseek-ai/schemastery'
 import type { Volatile } from '@deepseek-ai/cordis'
 import {
@@ -10,7 +11,7 @@ import {
 import type { AcpAgentConfig, AcpAgentId, AcpConfiguredRuntime } from '../../domain/session/agent-config.ts'
 import { DEFAULT_DEVIN_REVIEW_MODEL, isDevinReviewModel } from '../../contract/devin-review.ts'
 import { validExecutableCommand } from '../../contract/agent-config.ts'
-import { supportsCustomAccountRefresh } from '../../contract/account-usage.ts'
+import { accountUsageLinks, accountUsageProvider, supportsCustomAccountRefresh } from '../../contract/account-usage.ts'
 import {
   ACP_CONFIG_IDENTIFIER_MAX,
   isReasoningModelId,
@@ -285,7 +286,9 @@ const AgentSchema = z.object({
   name: z.string().required(),
   command: z.string().required(),
   args: z.array(z.string()).default([]),
-  env: z.dict(z.string()).default({}),
+  // Both the boot/live module graph and settings.describe walk this role. Arbitrary
+  // variable names (including paths, JSON and proxy URLs) can carry credentials.
+  env: z.dict(z.string().role('secret')).default({}),
   loginHint: z.string(),
   autoRefreshAccount: z.boolean(),
   catalogId: z.string(),
@@ -327,6 +330,13 @@ const SettingsSchema = z.object({
 })
 /** Native volatile fields; Loader validates before publishing an atomic live update. */
 const NativeConfig = z.object({
+  accountPolicies: z
+    .union([
+      z.dict(
+        z.object({ query: z.boolean(), refresh: z.boolean(), sites: z.array(z.string()), envRevision: z.string() }),
+      ),
+    ])
+    .volatile(),
   delegationInteraction: DelegationInteractionSchema.volatile(),
   followParentMode: z.boolean().volatile(),
   agents: AgentsSchema.default({}).volatile(),
@@ -338,6 +348,30 @@ const NativeConfig = z.object({
   highRiskAction: HighRiskActionSchema.volatile(),
   devinReviewModel: z.string().default(DEFAULT_DEVIN_REVIEW_MODEL).volatile(),
 })
+// Compare hidden values within one Host lifetime and profile only. A plain
+// digest would let a reader guess short values offline. Keep the key in memory.
+const environmentKey = randomBytes(32)
+
+// A redacted environment is indistinguishable from an empty one to the Client.
+// Publish only the decisions needed to avoid offering an ineligible account query
+// or a public CodeBuddy portal for a managed deployment. Never trust a stored hint.
+function liveSettings(value: unknown) {
+  const settings = acpSettingsSchema(value)
+  const accountPolicies: Record<string, { query: boolean; refresh: boolean; sites: string[]; envRevision: string }> = {}
+  for (const [id, agent] of Object.entries(settings.agents)) {
+    if (!Object.keys(agent.env).length) continue
+    accountPolicies[id] = {
+      envRevision: createHmac('sha256', environmentKey)
+        .update(JSON.stringify([id, agent.env]))
+        .digest('base64url'),
+      query: !!accountUsageProvider(id, agent),
+      refresh: supportsCustomAccountRefresh(id, agent),
+      sites: accountUsageLinks(id, agent).map(({ site }) => site),
+    }
+  }
+  return { ...settings, ...(Object.keys(accountPolicies).length && { accountPolicies }) }
+}
+
 // Business validation belongs to Loader, not to a serialized browser callback.
 // Keep the native schema/prototype intact so forms can rehydrate its plain JSON.
 export const Config = new Proxy(NativeConfig, {
@@ -346,12 +380,12 @@ export const Config = new Proxy(NativeConfig, {
     return {
       ...target['~standard'],
       validate(value: unknown) {
-        return target['~standard'].validate(acpSettingsSchema(value))
+        return target['~standard'].validate(liveSettings(value))
       },
     }
   },
   apply(target, thisArg, args: Parameters<typeof NativeConfig>) {
-    const validated = acpSettingsSchema(args[0])
+    const validated = liveSettings(args[0])
     return Reflect.apply(target, thisArg, [validated, args[1]])
   },
 }) as unknown as z<unknown, Config>

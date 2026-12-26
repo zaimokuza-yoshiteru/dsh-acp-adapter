@@ -1,6 +1,8 @@
 import {
   ACCOUNT_AUTO_REFRESH_MS,
   accountPreviewExpiresAt,
+  accountUsageLinks,
+  accountUsageProvider,
   customAccountProtocol,
   supportsAccountPreview,
   supportsCustomAccountRefresh,
@@ -8,14 +10,40 @@ import {
   type AcpAccountUsageView,
 } from '../../contract/account-usage.ts'
 import type { AcpSectionWire } from './agent-settings-types.ts'
-import { acpProbeConfigKey, type AcpAgentConfig } from '../../contract/agent-config.ts'
-import type { AcpScopeSnapshot } from '../data/logic.ts'
+import { acpProbeConfigKey } from '../../contract/agent-config.ts'
+import type { AcpAgentConfig, AcpScopeSnapshot } from '../data/logic.ts'
+
+/** The Host evaluates private overrides. Link targets still come exclusively
+ * from the public catalog, never from the saved value or a remote URL. */
+export function accountOptions(
+  id: string,
+  config: AcpAgentConfig,
+  model?: string,
+): {
+  provider: ReturnType<typeof accountUsageProvider>
+  links: ReturnType<typeof accountUsageLinks>
+} {
+  const policy = config.accountPolicy
+  const provider = policy && !policy.query ? undefined : accountUsageProvider(id, config)
+  const links = accountUsageLinks(id, config, model).filter(
+    ({ site }) => !policy || (site !== 'cn' && site !== 'intl') || policy.sites.includes(site),
+  )
+  return { provider, links }
+}
 
 export function accountTarget(id: string, config: AcpAgentConfig) {
   const custom = !!customAccountProtocol(id, config)
-  const manual = custom && !(config.autoRefreshAccount === true && supportsCustomAccountRefresh(id, config))
+  const manual =
+    custom &&
+    !(config.autoRefreshAccount === true && (config.accountPolicy?.refresh ?? supportsCustomAccountRefresh(id, config)))
   const prompt = custom && !config.runtime ? config.command.split(/[\\/]/).at(-1) : undefined
-  return { id, key: JSON.stringify([acpProbeConfigKey(config), manual]), custom, manual, prompt }
+  return {
+    id,
+    key: JSON.stringify([acpProbeConfigKey(config), manual, config.savedEnv?.revision]),
+    custom,
+    manual,
+    prompt,
+  }
 }
 
 export type AccountTarget = ReturnType<typeof accountTarget>

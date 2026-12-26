@@ -37,6 +37,7 @@ export interface AcpHealthRegistryLike {
   readonly nativeReviewCatalogs?: () => Promise<readonly import('../contract/review-source.ts').NativeReviewCatalog[]>
   agents(registered?: boolean): ReadonlyMap<string, AcpAgentConfig>
   readonly registeredProviders?: () => readonly string[]
+  readonly reinstalledProviders?: () => readonly string[]
   readonly switchableProviders?: () => readonly string[]
   readonly registeredProviderGenerations?: () => Readonly<Record<string, string>>
   /** Resolve the registered profile adapter that owns this route's probe cache. */
@@ -160,6 +161,8 @@ export interface AcpRemoteServiceDeps {
    */
   backendFacts?: {
     readonly readBindingProvider: (sessionId: string) => Promise<string | undefined>
+    /** An authorized read may also report that the original installation was removed. */
+    readonly readBindingOwner?: (sessionId: string) => Promise<{ provider: string; replacedAgent?: true } | undefined>
     readonly peekHeaderProvider: (sessionId: string) => Promise<string | undefined>
     readonly hasLiveAgent: (sessionId: string) => boolean
   }

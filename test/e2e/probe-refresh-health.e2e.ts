@@ -125,7 +125,10 @@ it('rechecks the edited Agent exactly once under its new ID in plugin details', 
     await detail
       .getByLabel('Environment', { exact: true })
       .fill(`MOCK_PROBE_AUTH_FILE=${newAuth}\nMOCK_PROBE_LOG_FILE=${newLog}`)
+    const renamed = page.waitForResponse('**/api/dshAcp/renameAgent')
     await detail.getByRole('button', { name: 'Save', exact: true }).click()
+    const { result } = (await (await renamed).json()) as { result?: { ok: boolean; error?: { code?: string } } }
+    expect(result?.ok, result?.error?.code).toBe(true)
     await expect.poll(() => [...checked]).toEqual([newId])
     writeFileSync(gate, 'ready')
     const newRow = detail.locator(`[data-dsh-acp-agent="${newId}"]`)

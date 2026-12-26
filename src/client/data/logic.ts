@@ -30,20 +30,29 @@ import {
 
 import {
   ACP_AGENT_ID_PATTERN,
+  ACP_SETTINGS_NS,
   effectiveRuntimeOf,
   catalogIdOf,
   validExecutableCommand,
 } from '../../contract/agent-config.ts'
-import type { AcpAgentConfig, AcpConfiguredRuntime } from '../../contract/agent-config.ts'
+import type { AcpAgentConfig as AgentConfig, AcpConfiguredRuntime } from '../../contract/agent-config.ts'
+import type { SettingsNamespaceView } from '@deepseek-ai/dsh-settings/types'
 import { ACP_AGENT_CONFIG_STATES } from '../../contract/remote.ts'
 import type { AcpAgentConfigState, AcpReasoningGroup } from '../../contract/remote.ts'
 export { ACP_AGENT_ID_PATTERN, ACP_SETTINGS_NS, effectiveRuntimeOf } from '../../contract/agent-config.ts'
-export type { AcpAgentConfig } from '../../contract/agent-config.ts'
 export type { AcpAgentConfigState } from '../../contract/remote.ts'
+
+/** The native form never includes stored values. The revision also covers
+ * same-key rotations that cannot be detected by comparing the visible fields. */
+export interface AcpAgentConfig extends AgentConfig {
+  readonly savedEnv?: { readonly keys: readonly string[]; readonly revision: string }
+  readonly accountPolicy?: { readonly query: boolean; readonly refresh: boolean; readonly sites: readonly string[] }
+}
 
 /** Resolved `dsh-acp-adapter` settings section. */
 export interface AcpSettings {
   agents: Record<string, AcpAgentConfig>
+  accountPolicies?: Record<string, NonNullable<AcpAgentConfig['accountPolicy']> & { readonly envRevision: string }>
   aiApproval?: boolean
   delegationInteraction?: DelegationInteraction
   followParentMode?: boolean
@@ -57,14 +66,6 @@ export interface AcpSettings {
 
 /** Env var name: POSIX shell identifier. */
 export const ACP_ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/
-
-/**
- * Mask likely secret env values in the editor. Existing values travel through
- * `maskedEnv` and are preserved on save unless explicitly replaced or removed.
- * This display rule does not control the Host subprocess environment.
- */
-// The Codex wrapper also accepts credentials and custom authorization headers inside these JSON values.
-const ACP_SECRET_ENV_KEY_PATTERN = /KEY|PASSWORD|SECRET|TOKEN|^(?:DEFAULT_AUTH_REQUEST|CODEX_CONFIG)$/i
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   // Isolated clients receive RPC records from the parent document's JavaScript realm.
@@ -87,17 +88,13 @@ export interface AgentDraft {
   command: string
   /** One argument per line. */
   argsText: string
-  /** One `KEY=VALUE` per line（疑似 secret 的键不进文本框——见 `maskedEnv`）。 */
+  /** Only new assignments, one KEY=VALUE per line. */
   envText: string
   loginHint: string
-  /**
-   * 疑似 secret（键名命中 {@link ACP_SECRET_ENV_KEY_PATTERN}）的存量 env 值
-   * **不回显**——文本框只放非疑似键，疑似键由 UI 以「键名 + 已配置」
-   * 行展示；原值在此携带过站，保存时与用户显式重填的同名行合并（显式行优先，
-   * 即同名重填 = 轮换值；UI 移除行 = 删除该键）。仅「编辑存量 agent」路径会
-   * 带上本字段。
-   */
-  maskedEnv?: Record<string, string>
+  /** Retain by default. Only a Remove action authorizes deleting a saved key. */
+  savedEnvKeys?: readonly string[]
+  removedEnvKeys?: readonly string[]
+  savedEnvRevision?: string
   /**
    * 存量 agent 的 runtime 绑定（边界）原样过站：编辑器不暴露本
    * 字段，但保存时必须挂回——否则面板保存会静默解除 runtime 绑定。
@@ -147,13 +144,7 @@ export function draftFromCatalogEntry(entryId: string): AgentDraft | undefined {
 
 /** Seed the editor from a stored agent (the row's 编辑 button)。 */
 export function draftFromAgent(id: string, config: AcpAgentConfig): AgentDraft {
-  // 疑似 secret 的 env 键不进文本框（不回显值），原值进 maskedEnv 过站
-  const visibleEnv: Record<string, string> = {}
-  const maskedEnv: Record<string, string> = {}
-  for (const [key, value] of Object.entries(config.env)) {
-    if (ACP_SECRET_ENV_KEY_PATTERN.test(key)) maskedEnv[key] = value
-    else visibleEnv[key] = value
-  }
+  const keys = config.savedEnv?.keys ?? Object.keys(config.env)
   return {
     id,
     name: config.name,
@@ -177,9 +168,10 @@ export function draftFromAgent(id: string, config: AcpAgentConfig): AgentDraft {
     ...(config.nativeFileWorkspaces?.length && { nativeFileWorkspacesText: config.nativeFileWorkspaces.join('\n') }),
     command: config.command,
     argsText: formatArgsText(config.args),
-    envText: formatEnvText(visibleEnv),
+    envText: '',
     loginHint: config.loginHint ?? '',
-    ...(Object.keys(maskedEnv).length === 0 ? {} : { maskedEnv }),
+    ...(keys.length && { savedEnvKeys: keys }),
+    ...(config.savedEnv && { savedEnvRevision: config.savedEnv.revision }),
     // 边界：runtime 绑定不暴露编辑，原样过站（保存时挂回，见 validateAgentDraft）
     ...(config.runtime === undefined ? {} : { runtime: config.runtime }),
   }
@@ -195,23 +187,19 @@ export function editAgentDraft(draft: AgentDraft, patch: Partial<AgentDraft>): A
       next.command !== draft.command ||
       next.argsText !== draft.argsText ||
       next.envText !== draft.envText ||
-      next.maskedEnv !== draft.maskedEnv)
+      next.savedEnvKeys !== draft.savedEnvKeys)
   )
     delete next.autoRefreshAccount
   return next
 }
 
-/**
- * 移除草稿里一条掩码 env 键（UI 的「移除」按钮）。返回新草稿对象；
- * 移除最后一个键时 `maskedEnv` 字段整体缺席（保持「无掩码 = 字段不在」的
- * 单一形态，validate/序列化两侧都不用特判空对象）。
- */
+/** A removed key remains an explicit edit even after the last saved row disappears. */
 export function dropMaskedEnvKey(draft: AgentDraft, key: string): AgentDraft {
-  if (draft.maskedEnv === undefined || !(key in draft.maskedEnv)) return draft
-  const next = { ...draft.maskedEnv }
-  delete next[key]
-  const { maskedEnv: _dropped, autoRefreshAccount: _consent, ...rest } = draft
-  return Object.keys(next).length === 0 ? rest : { ...rest, maskedEnv: next }
+  if (!draft.savedEnvKeys?.includes(key)) return draft
+  return editAgentDraft(draft, {
+    savedEnvKeys: draft.savedEnvKeys.filter((name) => name !== key),
+    removedEnvKeys: [...(draft.removedEnvKeys ?? []), key],
+  })
 }
 
 /**
@@ -250,10 +238,12 @@ export function parseEnvText(
     const line = (lines[index] as string).trim()
     if (line === '') continue
     const eq = line.indexOf('=')
-    const key = (eq < 0 ? line : line.slice(0, eq)).trim()
-    if (!ACP_ENV_KEY_PATTERN.test(key)) return { ok: false, failure: { line: index + 1, reason: 'key' } }
+    if (eq < 0) return { ok: false, failure: { line: index + 1, reason: 'key' } }
+    const key = line.slice(0, eq).trim()
+    if (!ACP_ENV_KEY_PATTERN.test(key) || key === '__proto__' || key === '__jsExpr')
+      return { ok: false, failure: { line: index + 1, reason: 'key' } }
     if (Object.hasOwn(env, key)) return { ok: false, failure: { line: index + 1, reason: 'duplicate' } }
-    env[key] = eq < 0 ? '' : line.slice(eq + 1)
+    env[key] = line.slice(eq + 1)
   }
   return { ok: true, env }
 }
@@ -306,8 +296,8 @@ export interface DraftValidation {
    */
   readonly nativeFileWorkspaces?: DraftError
   readonly runtime?: DraftError
-  /** The parsed, storage-ready config; undefined while any error stands. */
-  readonly config?: AcpAgentConfig
+  /** Only explicitly entered variables are present. Saved entries remain Host-side. */
+  readonly config?: AgentConfig
 }
 
 /**
@@ -426,8 +416,7 @@ export function validateAgentDraft(
   const launch = {
     command,
     args,
-    // Preserve masked values unless the user explicitly overrides them.
-    env: { ...draft.maskedEnv, ...parsedEnv.env },
+    env: parsedEnv.env,
     ...(draft.runtime === undefined ? {} : { runtime: draft.runtime }),
   }
   return {
@@ -436,6 +425,7 @@ export function validateAgentDraft(
       name,
       ...launch,
       ...(draft.autoRefreshAccount === true &&
+        (!draft.savedEnvKeys?.length || (editingId && agents[editingId]?.accountPolicy?.refresh)) &&
         supportsCustomAccountRefresh(id, launch) && { autoRefreshAccount: true }),
       ...(projectTools.length && {
         openCodeProjectTools: projectTools.map(({ directory, tool }) => ({ directory, tool })),
@@ -466,6 +456,39 @@ export interface AcpScopeSnapshot {
   value: AcpSettings | undefined
   revision: number | undefined
   writable: boolean
+}
+
+/** The typed form omits secret paths. Join only its own revision of the native
+ * describe mirror, never a previous or another namespace's list of keys. */
+export function withSavedEnvironment(
+  snapshot: AcpScopeSnapshot,
+  view: Pick<SettingsNamespaceView, 'ns' | 'revision' | 'secrets'> | undefined,
+): AcpScopeSnapshot {
+  if (snapshot.status !== 'ready' || !snapshot.value) return snapshot
+  const invalid: AcpScopeSnapshot = { ...snapshot, status: 'loading', writable: false, value: undefined }
+  if (view?.ns !== ACP_SETTINGS_NS || view.revision !== snapshot.revision) return invalid
+  const keys = new Map<string, string[]>()
+  for (const { path, set } of view.secrets) {
+    const [section, id, field, key] = path
+    if (!set || section !== 'agents' || field !== 'env' || id === undefined || key === undefined || path.length !== 4)
+      continue
+    const names = keys.get(id) ?? []
+    names.push(key)
+    keys.set(id, names)
+  }
+  const agents = { ...snapshot.value.agents }
+  for (const [id, config] of Object.entries(agents)) {
+    const names = keys.get(id)
+    const policies = snapshot.value.accountPolicies
+    const metadata = policies && Object.hasOwn(policies, id) ? policies[id] : undefined
+    if (Object.keys(config.env).length || !!names !== !!metadata) return invalid
+    if (names && metadata) {
+      const { envRevision, ...accountPolicy } = metadata
+      if (!envRevision) return invalid
+      agents[id] = { ...config, accountPolicy, savedEnv: { keys: names, revision: envRevision } }
+    }
+  }
+  return { ...snapshot, value: { ...snapshot.value, agents } }
 }
 
 /** The panel's view of its settings scope. */

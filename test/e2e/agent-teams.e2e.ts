@@ -24,6 +24,177 @@ import { describe, expect, it, vi } from 'vitest'
 import { connectFreshWorkspace, writeComposerDraft, expandOwningTurnProcess } from '#host-support'
 import { launchAdapterWorld, root } from './scaffold.ts'
 
+it.each(['queue', 'wake', 'steer'])(
+  'keeps both file reviewers active during a progress question via %s',
+  async (mode) => {
+    const host = await launchAdapterWorld({ teams: true })
+    const evidence = process.env.DSH_E2E_EVIDENCE_DIR
+    if (evidence) mkdirSync(evidence, { recursive: true })
+    const trace = join(host.workspaceCwd, 'trace.jsonl')
+    const started = Date.now()
+    type Event = { time: number; event: string; detail?: string }
+    const events = (): Event[] =>
+      existsSync(trace)
+        ? readFileSync(trace, 'utf8')
+            .split('\n')
+            .filter(Boolean)
+            .map((line) => JSON.parse(line) as Event)
+        : []
+    const records = (event: string) => events().filter((row) => row.event === event)
+    const tools: Event[] = []
+    const milestones: Event[] = []
+    const prefix = 'team-progress-' + mode
+    let browser: TestBrowser | undefined
+    let page: Page | undefined
+    const capture = async (name: string) => {
+      if (evidence)
+        await page?.screenshot({ path: join(evidence, prefix + '-' + name + '.png'), animations: 'disabled' })
+    }
+    const release = (member: string) => writeFileSync(join(host.workspaceCwd, member + '-release'), 'ready')
+    try {
+      host.ctx.on('tools/pre-execute', async (exec, next) => {
+        if (['read', 'subagent', 'wait_agent'].includes(exec.name))
+          tools.push({
+            time: Date.now(),
+            event: exec.name,
+            detail: exec.agent ? (treeMember(host.ctx, exec.agent)?.name ?? 'unknown') : 'unknown',
+          })
+        return next()
+      })
+      await host.ctx.settings.replace('dsh-acp-adapter', {
+        delegationInteraction: 'interactive',
+        agents: {
+          codex: {
+            name: 'Controlled team',
+            command: process.execPath,
+            args: [join(root, 'test/mock-agent/mock-agent.ts')],
+            env: {
+              HOME: host.workspaceCwd,
+              MOCK_PROFILE: 'codex',
+              MOCK_SCENARIO: 'regression',
+              MOCK_MCP_HTTP: '1',
+              MOCK_TEAM_PROGRESS_DIR: host.workspaceCwd,
+              MOCK_STEERING: mode === 'queue' ? '' : 'atomic',
+              MOCK_HOLD_LEAD: mode === 'steer' ? '1' : '',
+            },
+          },
+        },
+      })
+      await expect.poll(() => host.ctx.llm.listProviders().some((route) => route.id === 'acp-codex')).toBe(true)
+      await host.ctx.agentDefaultModel.saveSelection({ provider: 'acp-codex', model: 'mock-model-a' })
+      browser = await launchBrowser({ headless: true, channel: process.env.DSH_E2E_BROWSER_CHANNEL })
+      page = await newEnglishPage(browser)
+      await page.goto(host.authenticatedUrl)
+      await connectFreshWorkspace(page, host.workspaceCwd)
+      for (const [name, value] of [
+        ['amber', '17'],
+        ['blue', '31'],
+      ] as const)
+        writeFileSync(join(host.workspaceCwd, 'workspace', name + '.txt'), 'Review SAMPLE-' + value + '\n')
+      const input = page.locator('[data-composer-input]').first()
+      await writeComposerDraft(page, input, 'E2E_TEAM_PROGRESS_START: create a team and review the two files.')
+      await page.getByRole('button', { name: 'Send message', exact: true }).click()
+      await expect.poll(() => records('read').length, { timeout: 20_000 }).toBe(2)
+      await expect.poll(() => tools.filter((row) => row.event === 'wait_agent').length, { timeout: 15_000 }).toBe(1)
+      const lead = required(host.ctx.agents.list().find((agent) => treeMember(host.ctx, agent)?.role === 'lead'))
+      expect(host.ctx.agentTeams.isEnabled(lead)).toBe(true)
+      const checkpoint = async (name: string, amber: string, blue: string) => {
+        const states = async () =>
+          (await treeMembers(host.ctx, lead))
+            .filter((row) => row.role === 'teammate')
+            .map((row) => row.name.split('/').at(-1) + '=' + row.status)
+            .sort()
+        await expect.poll(states, { timeout: 10_000 }).toEqual(['amber=' + amber, 'blue=' + blue])
+        milestones.push({ time: Date.now(), event: name, detail: (await states()).join(', ') })
+      }
+      await checkpoint('waiting', 'running', 'running')
+      expect(records('wait-returned')).toHaveLength(0)
+      const query = 'E2E_TEAM_PROGRESS_QUERY: what is still pending?'
+      await writeComposerDraft(page, input, query)
+      const enqueued = Date.now()
+      await input.press('Enter')
+      const queued = page.getByRole('listitem').filter({ hasText: query })
+      await queued.waitFor()
+      await checkpoint('queued', 'running', 'running')
+      await capture('queued')
+      expect(records('finish')).toHaveLength(0)
+      if (mode !== 'queue') {
+        await queued.getByRole('button', { name: 'Steer queued message' }).click()
+        await expect.poll(() => records('question').length, { timeout: 10_000 }).toBe(1)
+        if (mode === 'steer') expect(records('question')[0]?.detail).toBe('steering')
+        expect(records('pending')[0]?.detail).toBe('amber, blue')
+        await checkpoint('steered', 'running', 'running')
+        await capture('steered')
+        release('lead')
+      } else expect(records('question')).toHaveLength(0)
+      expect(records('summary')).toHaveLength(0)
+      release('amber')
+      await expect.poll(() => records('received').length, { timeout: 15_000 }).toBe(1)
+      await checkpoint('first-review', 'inactive', 'running')
+      expect(records('summary')).toHaveLength(0)
+      if (mode === 'queue') {
+        await expect.poll(() => records('question').length, { timeout: 10_000 }).toBe(1)
+        expect(records('pending')[0]?.detail).toBe('blue')
+        await checkpoint('queued-question-received', 'inactive', 'running')
+      }
+      release('blue')
+      await expect.poll(() => records('summary').length, { timeout: 15_000 }).toBe(1)
+      await expect.poll(() => records('question').length, { timeout: 15_000 }).toBe(1)
+      await lead.whenIdle()
+      await checkpoint('complete', 'inactive', 'inactive')
+      expect(records('dispatch').map((row) => row.detail)).toEqual(['amber', 'blue'])
+      expect(tools.filter((row) => row.event === 'subagent')).toHaveLength(2)
+      expect(tools.filter((row) => row.event === 'read')).toHaveLength(2)
+      expect(
+        records('read')
+          .map((row) => row.detail)
+          .sort(),
+      ).toEqual(['amber=SAMPLE-17', 'blue=SAMPLE-31'])
+      expect(records('received').map((row) => row.detail)).toEqual(['amber=SAMPLE-17', 'blue=SAMPLE-31'])
+      expect(records('summary').map((row) => row.detail)).toEqual(['amber=SAMPLE-17, blue=SAMPLE-31'])
+      expect(records('question')).toHaveLength(1)
+      if (mode === 'queue') expect(records('question')[0]?.detail).toBe('prompt')
+      const received = required(records('question')[0]).time
+      milestones.push({ time: received, event: 'question-latency-ms', detail: String(received - enqueued) })
+      expect(
+        lead.session
+          .snapshotEvents()
+          .filter((event) => event.type === 'user/message' && JSON.stringify(event.data).includes(query)),
+      ).toHaveLength(1)
+      await page
+        .getByText(/Completed reviews: amber=SAMPLE-17, blue=SAMPLE-31\./)
+        .first()
+        .waitFor()
+      await capture('complete')
+    } catch (error) {
+      await capture('error')
+      throw error
+    } finally {
+      if (evidence) {
+        const relative = (rows: Event[]) => rows.map((row) => ({ ...row, time: row.time - started }))
+        writeFileSync(
+          join(evidence, prefix + '.json'),
+          JSON.stringify(
+            {
+              mode,
+              peer: relative(events()),
+              hostCalls: relative(tools),
+              checkpoints: relative(milestones),
+            },
+            null,
+            2,
+          ),
+        )
+      }
+      release('lead')
+      release('amber')
+      release('blue')
+      await browser?.close()
+      await host.close()
+    }
+  },
+)
+
 describe.each([
   ['claude', false],
   ['devin', true],
@@ -155,13 +326,15 @@ describe.each([
         const child = required(host.ctx.agents.get(member.id))
         expect(child.options).toMatchObject({ provider, model: 'mock-model-a' })
         expect(child.session.header.cwd).toBe(lead.session.header.cwd)
-        const scopeQuestion = page.locator('[data-question-key]').filter({ hasText: 'Approval scope' })
+        const scopeQuestion = page.locator('[data-question-key]').filter({ hasText: 'Child permission: calculator' })
         if (profile === 'codex') {
           await scopeQuestion.waitFor({ timeout: 20_000 })
           expect(await scopeQuestion.getByRole('radio').count()).toBe(3)
           for (const label of ['Allow once', 'Allow for this session', "Always allow, don't ask again"])
             expect(await scopeQuestion.getByRole('radio', { name: label, exact: true }).count()).toBe(1)
+          await scopeQuestion.getByText('Request details', { exact: true }).click()
           expect(await scopeQuestion.innerText()).toContain('Source child session: calculator')
+          await scopeQuestion.getByText('Request details', { exact: true }).click()
           expect(await scopeQuestion.innerText()).toContain('DSH tool "bash"')
           expect(readFileSync(log, 'utf8')).not.toContain('member elicitation ')
         } else
@@ -183,7 +356,7 @@ describe.each([
         await sidebar.waitFor()
         const approval = profile === 'codex' ? scopeQuestion : sidebar.locator('[data-approval-key]')
         await approval.waitFor()
-        if (profile !== 'codex') expect(await approval.innerText()).toContain('echo E2E_TEAM_PERMISSION')
+        expect(await approval.innerText()).toContain('echo E2E_TEAM_PERMISSION')
         expect(
           await approval
             .getByRole(profile === 'codex' ? 'radio' : 'button', { name: 'Allow once', exact: true })
@@ -216,7 +389,7 @@ describe.each([
                 lead,
               )
         if (decision === 'deny') {
-          await approval.getByRole('button', { name: profile === 'codex' ? 'Skip' : 'Reject', exact: true }).click()
+          await approval.getByRole('button', { name: profile === 'codex' ? 'Cancel' : 'Reject', exact: true }).click()
           await page.getByText('E2E_TEAM_MEMBER_DENIED', { exact: true }).waitFor()
         } else if (decision === 'cancel') {
           expect(host.ctx.subagents.interruptByUser(child.id)).toEqual({ accepted: true })

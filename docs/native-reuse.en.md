@@ -25,6 +25,10 @@ In a multi-directory workspace, new sessions start in the main directory. Existi
 
 If two windows edit the draft, copy any local edits you need before loading the saved version. If the other window already sent or discarded the handoff, copy your unsaved changes before closing this window. After a disconnect, check delivery status first. Discarding a draft clears its text and keeps both sessions.
 
+**Removed Agent**　Once the window receives the change, sending pauses and the original chat and draft text stay in place. Adding an Agent with the same name does not reconnect it to the old chat. Choose an available model to start a new chat and copy any draft text you need. Choose a new model if a blank chat inherited a removed default. Save local attachments separately before reloading.
+
+**Editing environment variables**　The editor lists saved names only. Leave the input blank to keep saved values, enter `KEY=value` to replace one, or `KEY=` to set an empty string. To delete a variable, select Remove next to its name and save. The Host still stores values in its configuration and supplies them to the launched process. Protect that file and its backups.
+
 ### Model and reasoning preferences
 
 Choosing a model explicitly in a main chat can update the DSH global default and affect blank chats that inherit it. If a model needs a new conversation, cancelling restores the original selection and keeps the prior default. A newer preference saved in the meantime takes priority. Changing a member’s model affects only that member.
@@ -72,7 +76,9 @@ When Codex allows a custom answer, select an option or type your own answer on t
 
 - The bridge uses the active `ToolStep` and `tools.execute`. Removing or replacing a tool cancels pending approvals for the old definition. PTC exposes only `run_code` directly. The Host still checks the underlying tools.
 - DSH Bash declares `description` as required to the model. Execution accepts omission but rejects blank descriptions. Sandbox and approval rules still apply.
-- ACP file writes preserve bytes, final symlinks, hash rechecks after staging and new-file conflict checks. Switching worktrees requires a connection with fork support. Otherwise start a chat in the target worktree. The adapter waits for ongoing operations to settle and registers the new directory.
+- Within the same runtime and ACP session, `fs/write_text_file` refuses to overwrite a change or deletion after `fs/read_text_file`. Read the entire file again and merge the user's edits before writing. A partial preview cannot clear a conflict. A direct first write still checks for changes during staging and refuses to replace final symlinks or overwrite a newly created file. These checks do not cover writes through Agent tools, terminals or other programs.
+- Within a DSH session, the adapter tracks local files accessed through the MCP bridge and the ACP file interface. Their version identifiers differ. When switching interfaces, reread the entire file with the interface you will use to write and merge any changes, even if the file appears unchanged. A partial preview cannot replace this step. Remote hosts have separate records.
+- When multiple sessions edit one Git worktree, the DSH workspace summary can include another session’s files. Use separate worktrees for independent reviews. Switching worktrees requires a connection with fork support. Otherwise start a chat in the target worktree. The adapter waits for ongoing operations to settle and registers the new directory.
 - Remote execution affects supported DSH tools. The Agent process, login and built-in tools stay where configured. If all operations need DSH auditing, also restrict built-in tools at the Agent.
 
 </details>
@@ -120,6 +126,10 @@ Check the [DSH plugin list](https://github.com/deepseek-ai/deepseek-harness/blob
 | Developer tools                               | A zero total can mean unknown usage. Redact sensitive information in Host `fetch` logs before sharing.                                                                                                                                                                                                                                                                                                        |
 
 ## Troubleshooting and feedback
+
+If you leave a new chat before sending the first message, it may disappear from the sidebar. Select **New Session** in the same workspace and check for your draft.
+
+If output stalls, refresh the ACP diagnostics panel in the chat to see whether it is waiting for an Agent, a tool or a person. Cancelling a permission request only dismisses that request. Use Stop to end the turn. If Antigravity asks for verification, complete it in Antigravity. If authentication failed after dispatch, check the workspace and task history before sending again.
 
 | Symptom                         | What to try                                                                                                                                                                                                                                                                                                                                  |
 | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

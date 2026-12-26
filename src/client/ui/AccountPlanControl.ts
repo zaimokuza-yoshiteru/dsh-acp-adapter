@@ -19,9 +19,8 @@ import {
   Tooltip,
   useDismissOnOutsidePointer,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { accountUsageLinks, accountUsageProvider } from '../../contract/account-usage.ts'
 import { acpAgentIdFromRoute } from '../../contract/agent-config.ts'
-import { accountTarget } from './account-query.ts'
+import { accountOptions, accountTarget } from './account-query.ts'
 import type { AcpScopeSnapshot } from '../data/logic.ts'
 import { includesRoute, type UseRouteOwnership } from '../data/managed-routes.ts'
 import { composerSelection, useComposerDefault } from './composer-provider.ts'
@@ -82,13 +81,13 @@ export function AccountPlanControl({
   const mayManage = useRemoteAccess('settings/mutate')
   const permitted = mayRead && mayManage
   const review = useReviewStatus((current) => (owned && current && current.provider === provider ? current.view : null))
-  const available = config && id ? accountUsageProvider(id, config) : undefined
+  const { provider: available, links } =
+    config && id ? accountOptions(id, config, selection?.model) : { provider: undefined, links: [] }
   // A Go subscription belongs to OpenCode Console, never to a BYOK model.
   const queries = available === 'opencode' && !selection?.model?.startsWith('opencode-go/') ? undefined : available
   const launcher = config && id ? accountTarget(id, config) : undefined
   const targetKey = launcher ? JSON.stringify([sessionId, id, generation, selection?.model, launcher.key]) : null
   const [openedFor, setOpenedFor] = useState<string | null>(null)
-  const links = config && id ? accountUsageLinks(id, config, selection?.model) : []
   const open = usePlanOpen((value) => value)
   const target = Boolean(queries || links.length)
   const labels = accountLabels(target ? queries : null, t)

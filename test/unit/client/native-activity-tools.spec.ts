@@ -424,6 +424,31 @@ describe('ACP presentation normalization into native tool blocks', () => {
     },
   )
 
+  it.each(['bash', 'pwsh'])('does not headline a failed %s run with its first passing assertion', (toolName) => {
+    const stdout = '✔ empty cart\n✖ paid orders include zero-cent checkouts\nℹ fail 1'
+    const detail = {
+      toolName,
+      toolKind: 'execute',
+      rawInput: { command: 'node --test' },
+      rawOutput: { exitCode: 1, formatted_output: stdout },
+    }
+    expect(normalize(detail, { status: 'failed' })).toMatchObject({
+      name: toolName,
+      isError: true,
+      content: [{ type: 'text', text: '[exit code: 1] ✖ paid orders include zero-cent checkouts\n' + stdout }],
+    })
+    expect(normalize({ ...detail, rawOutput: { exitCode: 0, formatted_output: stdout } })).toMatchObject({
+      isError: false,
+      content: [{ type: 'text', text: stdout + '\n[exit code: 0]' }],
+    })
+    expect(
+      normalize({ ...detail, rawOutput: { exitCode: 7, formatted_output: 'ERR-7' } }, { status: 'failed' }),
+    ).toMatchObject({
+      isError: true,
+      content: [{ type: 'text', text: '[exit code: 7]\nERR-7' }],
+    })
+  })
+
   it('uses Bash for actual commands and preserves known nonzero exit status', () => {
     expect(
       normalize(

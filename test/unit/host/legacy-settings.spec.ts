@@ -35,6 +35,7 @@ it('publishes a rehydratable form while keeping host-only Agent validation', asy
   delete schema.dict!.delegationInteraction!.meta.volatile
   delete schema.dict!.followParentMode!.meta.volatile
   delete schema.dict!.agents!.meta.volatile
+  delete schema.dict!.accountPolicies!.meta.volatile
   delete schema.dict!.expandAgentSettings!.meta.volatile
   expect(schema.dict).not.toHaveProperty('legacyAcpPreset')
   delete schema.dict!.createAgentSessionTool!.meta.volatile

@@ -16,6 +16,8 @@
 export type AcpAccountProvider = 'codex' | 'devin' | 'antigravity' | 'claude' | 'opencode'
 
 export type { AcpStorageView } from './storage.ts'
+/** Write-only rename input. Its env contains newly entered assignments only. */
+export type { AcpAgentConfig } from './agent-config.ts'
 export type { AcpReviewHistoryEntry, AcpReviewHistoryResponse } from './review-history.ts'
 export type { AcpCreatedAgentSession } from './created-agent-session.ts'
 export type { AcpHandoffCommand, AcpHandoffTarget, AcpHandoffView } from './handoff.ts'
@@ -314,6 +316,8 @@ export interface AcpOwnedRoutesView {
   readonly switchableProviders?: readonly string[]
   /** Opaque registration lifetimes. An existing user choice cannot authorize a replacement Agent. */
   readonly generations?: Readonly<Record<string, string>>
+  /** Live names reused after deletion. Check the session binding before continuing a prior conversation. */
+  readonly reinstalledProviders?: readonly string[]
   /** Routes referenced by stored bindings. Only a session-specific record proves historical ownership. */
   readonly historicalProviders: readonly string[]
 }
@@ -559,7 +563,12 @@ export interface AcpHealthRequest {
 export type AcpBackendState =
   | { readonly state: 'blank' }
   | { readonly state: 'draft'; readonly provider: string; readonly model?: string }
-  | { readonly state: 'established'; readonly provider: string; readonly acpBinding?: true }
+  | {
+      readonly state: 'established'
+      readonly provider: string
+      readonly acpBinding?: true
+      readonly replacedAgent?: true
+    }
 
 export type AcpRecoveryKind =
   | 'healthy'
