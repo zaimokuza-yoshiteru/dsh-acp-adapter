@@ -587,8 +587,10 @@ export async function installInstalledProfileRegistry(
   // The native picker can change a model (or its effort) without changing
   // provider or starting a prompt. Cordis owns this listener's lifetime.
   ctx.on('session/event', (session, event) => {
-    if (event.type === 'model/selection' && controlSubscribers.has(session.id) && ownsProvider(event.data.provider))
-      controlsChanged(session.id)
+    if (event.type !== 'model/selection' || !ownsProvider(event.data.provider)) return
+    const profile = acpAgentIdFromRoute(event.data.provider)
+    if (profile !== undefined) profileAdapters.get(profile)?.preferModel(event.data.provider, event.data.model)
+    if (controlSubscribers.has(session.id)) controlsChanged(session.id)
   })
   // A turn finishing or a browser leaving the conversation does not dispose
   // the host session. Its actual teardown releases ACP processes and jobs.

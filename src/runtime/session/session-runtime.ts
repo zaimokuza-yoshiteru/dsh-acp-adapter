@@ -1148,7 +1148,7 @@ export class AcpSessionRuntime {
                 // here so a rejected local admission leaves them for the real next prompt.
                 if (
                   setupSignal.aborted ||
-                  connection.isClosed ||
+                  !connection.isTransportAvailable ||
                   this.connection !== connection ||
                   this.sessionId !== sessionId
                 )

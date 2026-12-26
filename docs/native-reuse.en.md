@@ -33,6 +33,8 @@ If two windows edit the draft, copy any local edits you need before loading the 
 
 Choosing a model explicitly in a main chat can update the DSH global default and affect blank chats that inherit it. If a model needs a new conversation, cancelling restores the original selection and keeps the prior default. A newer preference saved in the meantime takes priority. Changing a member’s model affects only that member.
 
+With a large Devin catalog, you can choose a model while the adapter checks settings in the background. The selected model gets priority. Speed and reasoning controls appear once Devin confirms that the selected model supports them.
+
 **Default reasoning effort** · After checking the connection, open **Manage → Edit → Default reasoning effort**. Choose an effort for this Agent, then add model-specific choices as needed. For example, choose Medium for the Agent and Low for one model. **Reset defaults** clears both when you save.
 
 An explicit choice in the conversation takes priority. When switching to a named model, DSH tries its saved effort, then the Agent preference, then the value reported by the Agent. It skips unsupported levels. Models without a separate effort control are unaffected.

@@ -497,6 +497,9 @@ export class AcpProfileAdapter extends LlmAdapter {
       () => hostLocale(this.hostRoot),
       (provider, model, generation) => this.currentInputModalities(provider, model, generation),
       (profile) => this.launchIdentity(profile),
+      (provider) => {
+        if (!this.closing) this.hostRoot?.emit('llm/models-updated', provider)
+      },
     )
     this.sessionControls = new SessionControls(this.profileId, {
       locale: () => hostLocale(this.hostRoot),
@@ -821,7 +824,13 @@ export class AcpProfileAdapter extends LlmAdapter {
     return { mode: 'normal', maxRetries: 0, retryableCodes: [], initialDelayMs: 0, maxDelayMs: 0, jitterRatio: 0 }
   }
 
+  preferModel(provider: string, model: string): void {
+    if (!this.closing) this.models.currentProbeGeneration()?.probe.preferModel?.(provider, model)
+  }
+
   override listModels(provider: string): Promise<readonly LlmModelInfo[]> {
+    const current = this.hostRoot?.get('agentDefaultModel', false)?.currentSelection()
+    if (current?.provider === provider && !this.probeSnapshot(provider)) this.preferModel(provider, current.model)
     return this.models.listModels(provider)
   }
 
@@ -891,6 +900,7 @@ export class AcpProfileAdapter extends LlmAdapter {
         message: `ACP profile "${this.profileId}" is no longer configured`,
         code: 'ACP_UNKNOWN_PROFILE',
       })
+    generation.probe.preferModel?.(provider, model)
     const resolved = await this.models.resolveModelForGeneration(provider, model, generation, signal)
     return {
       model: resolved,
@@ -2426,8 +2436,11 @@ export class AcpProfileAdapter extends LlmAdapter {
               }
               if (reconnectLifetime?.signal.aborted || self.runtimes.get(runtimeKey) !== runtime) throw error
               await self.releaseRuntime(runtimeKey, runtime)
+              // Original setup rethrows the signal reason when Stop interrupts restore, before any prompt.
+              // A later Stop during teardown must not hide a failed idle restore or replace an uncertain dispatch.
+              if (options.signal?.aborted && (error === options.signal.reason || interruptedDispatchKey !== undefined))
+                throw abortReason(options.signal)
               const detail = `ACP session restore failed: ${error instanceof Error ? error.message : String(error)}`
-              if (interruptedDispatchKey !== undefined && options.signal?.aborted) throw abortReason(options.signal)
               const recovery = classifyRestoreFailure(error, binding.agentSessionId)
               const retryHint =
                 recovery.kind === 'reconnect-required'
@@ -4966,6 +4979,11 @@ export class AcpProfileAdapter extends LlmAdapter {
     const failures: unknown[] = []
     this.projectionAdmissionClosed = true
     this.settlementCloseController.abort(new DOMException('Adapter closed', 'AbortError'))
+    // A disposable model probe can still be waiting on an ACP request.
+    // Start draining it now while stopping live conversations independently.
+    const probesClosed = this.models.close().catch((error: unknown) => {
+      failures.push(error)
+    })
     const reviewsClosed = this.approvalReview?.close()
     this.sessionOperationControllers.clear()
     const retireSettlement = this.settlementOwnerDisposer
@@ -5035,6 +5053,7 @@ export class AcpProfileAdapter extends LlmAdapter {
     }
     if (this.ownsContinuity) recordFailures(await Promise.allSettled([this.continuity.close()]))
     if (reviewsClosed) recordFailures(await Promise.allSettled([reviewsClosed]))
+    await probesClosed
     if (failures.length > 0) throw new AggregateError(failures, 'ACP profile cleanup failed')
   }
 

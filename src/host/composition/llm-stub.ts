@@ -40,6 +40,7 @@ import {
   ACP_CURRENT_CONFIG_MODEL_ID,
   acpDeclaredModelRoute,
   acpModelConfigOption,
+  acpModelSelection,
 } from '../../contract/model-selection.ts'
 import { redactSecretText } from '../../domain/observability/redaction.ts'
 
@@ -96,7 +97,7 @@ export interface AcpProbeCacheEntry {
         readonly agentInfo: acp.Implementation | null | undefined
         readonly agentCapabilities: acp.AgentCapabilities | undefined
         /** Cleanup failures degrade health even if model discovery succeeded. */
-        readonly cleanup: AcpProbeCleanup
+        readonly cleanup?: AcpProbeCleanup
         /** Health metadata. A refresh discovers changes to the Agent's capabilities. */
         readonly capabilityHash: string
         readonly protocolVersion: number | undefined
@@ -277,6 +278,43 @@ function acpProbeFailure(
   )
 }
 
+/** A send can race background discovery. Its exact row has priority over
+ * passive picker metadata. Cancelling a send never cancels another session. */
+class ModelDiscoveryQueue {
+  readonly rejected = new Set<string>()
+  private readonly waiting = new Map<string, Set<() => void>>()
+  first(): string | undefined {
+    return this.waiting.keys().next().value
+  }
+
+  async wait(model: string, probe: AbortSignal, caller?: AbortSignal): Promise<void> {
+    const signal = caller ? AbortSignal.any([probe, caller]) : probe
+    signal.throwIfAborted()
+    const done = Promise.withResolvers<void>()
+    const finish = () => done.resolve()
+    const group = this.waiting.get(model) ?? new Set()
+    this.waiting.set(model, group)
+    group.add(finish)
+    signal.addEventListener('abort', finish, { once: true })
+    try {
+      await done.promise
+      signal.throwIfAborted()
+    } finally {
+      signal.removeEventListener('abort', finish)
+      if (group.delete(finish) && group.size === 0) this.waiting.delete(model)
+    }
+  }
+
+  resolve(model: string): void {
+    for (const done of this.waiting.get(model) ?? []) done()
+    this.waiting.delete(model)
+  }
+
+  finish(): void {
+    for (const id of this.waiting.keys()) this.resolve(id)
+  }
+}
+
 /**
  * Probe helper owned by one ACP profile adapter. `stream()` throws guidance;
  * `listModels` serves that profile's shared ModelPicker/Settings probe cache.
@@ -290,7 +328,39 @@ export class AcpStubAdapter extends LlmAdapter {
   private readonly cache = new Map<string, AcpProbeCacheEntry>()
   private readonly lastGoodCatalog = new Map<string, AcpVerifiedModelCatalog>()
   /** In-flight probes, so concurrent catalog builds share one spawn per route. */
-  private readonly inflight = new Map<string, { key: string; promise: Promise<readonly LlmModelInfo[]> }>()
+  private readonly inflight = new Map<
+    string,
+    {
+      key: string
+      promise: Promise<readonly LlmModelInfo[]>
+      abort: AbortController
+      queue: ModelDiscoveryQueue
+    }
+  >()
+  private readonly preferred = new Map<string, string>()
+  private readonly pendingCleanup = new Set<Promise<void>>()
+
+  /** Only a real selection may reorder discovery. DSH resolves the entire picker in parallel. */
+  preferModel(provider: string, model: string): void {
+    const route = acpModelSelection(model)
+    if (route.kind === 'declared-model') this.preferred.set(provider, route.value)
+    else this.preferred.delete(provider)
+  }
+
+  async waitForModel(provider: string, model: string, preparing: boolean, signal?: AbortSignal): Promise<void> {
+    const pending = this.inflight.get(provider)
+    const entry = this.cache.get(provider)
+    if (!pending || entry?.key !== pending.key || entry.result.kind !== 'ok' || entry.result.cleanup) return
+    const route = acpModelSelection(model)
+    if (route.kind !== 'declared-model' || (!preparing && this.preferred.get(provider) !== route.value)) return
+    if (optionsForModel(entry.result, model) !== undefined || pending.queue.rejected.has(route.value)) return
+    await pending.queue.wait(route.value, pending.abort.signal, signal)
+  }
+
+  async close(): Promise<void> {
+    this.invalidateProbe()
+    await Promise.allSettled(this.pendingCleanup)
+  }
 
   constructor(options: AcpStubAdapterOptions) {
     super()
@@ -305,7 +375,7 @@ export class AcpStubAdapter extends LlmAdapter {
     return { id: provider, name: config === undefined ? provider : `${config.name} · ACP` }
   }
 
-  override async listModels(provider: string): Promise<readonly LlmModelInfo[]> {
+  override async listModels(provider: string, onProgress?: () => void): Promise<readonly LlmModelInfo[]> {
     const config = this.options.agents().get(provider)
     if (config === undefined) {
       throw LlmError.fromFailure({
@@ -325,13 +395,36 @@ export class AcpStubAdapter extends LlmAdapter {
     }
     const pending = this.inflight.get(provider)
     if (pending !== undefined && pending.key === key) return await pending.promise
-    const promise = this.probeAndCache(provider, config, key)
-    this.inflight.set(provider, { key, promise })
-    try {
-      return await promise
-    } finally {
-      if (this.inflight.get(provider)?.promise === promise) this.inflight.delete(provider)
+    pending?.abort.abort()
+    const abort = new AbortController()
+    const queue = new ModelDiscoveryQueue()
+    const ready = Promise.withResolvers<readonly LlmModelInfo[]>()
+    let published = false
+    const progress = () => {
+      if (abort.signal.aborted) return
+      try {
+        onProgress?.()
+      } catch {
+        this.options.onWarn?.('Could not notify model discovery listeners')
+      }
     }
+    const finished = this.probeAndCache(provider, config, key, abort.signal, queue, (models) => {
+      if (published) progress()
+      else {
+        published = true
+        ready.resolve(models)
+      }
+    })
+      .finally(() => {
+        if (this.inflight.get(provider)?.abort === abort) this.inflight.delete(provider)
+        queue.finish()
+        if (published) progress()
+      })
+      .then(ready.resolve, ready.reject)
+    this.pendingCleanup.add(finished)
+    void finished.then(() => this.pendingCleanup.delete(finished))
+    this.inflight.set(provider, { key, abort, queue, promise: ready.promise })
+    return await ready.promise
   }
 
   /**
@@ -351,10 +444,16 @@ export class AcpStubAdapter extends LlmAdapter {
   /** Drop probe outcomes and retained catalogs so an explicit re-check starts fresh. */
   invalidateProbe(provider?: string): void {
     if (provider === undefined) {
+      for (const item of this.inflight.values()) item.abort.abort()
+      this.inflight.clear()
+      this.preferred.clear()
       this.cache.clear()
       this.lastGoodCatalog.clear()
       return
     }
+    this.inflight.get(provider)?.abort.abort()
+    this.inflight.delete(provider)
+    this.preferred.delete(provider)
     this.cache.delete(provider)
     this.lastGoodCatalog.delete(provider)
   }
@@ -393,44 +492,12 @@ export class AcpStubAdapter extends LlmAdapter {
     provider: string,
     config: AcpStubAgentConfig,
     key: string,
+    signal: AbortSignal,
+    queue: ModelDiscoveryQueue,
+    partial: (models: readonly LlmModelInfo[]) => void,
   ): Promise<readonly LlmModelInfo[]> {
-    const warn = (message: string) => {
-      const sink = this.options.onWarn
-      if (sink) sink(message)
-      else process.stderr.write(`dsh-acp: ${message}\n`)
-    }
-    let preparation: AcpProbeRuntimePreparation | undefined
-    try {
-      const resolution = this.options.subprocess
-      if (!resolution.ok) throw new AcpClientError('spawn-failure', resolution.message, { category: 'config' })
-      const argv = [config.command, ...config.args]
-      const preparer = this.options.prepareProbe
-      preparation = preparer === undefined ? undefined : await preparer({ provider, config, argv })
-      const runtimeId = effectiveRuntimeOf(provider.replace(/^acp-/, ''), config)
-      // Resolve reasoning choices on the selected model before offering them to the user.
-      const modelDiscovery = modelProbeOptions(runtimeId, config)
-      const onProcessWarn =
-        this.probeOptions.onProcessWarn ??
-        (this.options.onProcessWarn === undefined
-          ? undefined
-          : (message: string) => this.options.onProcessWarn!(provider, message))
-      const probe = await AcpClientConnection.probe(
-        preparation === undefined
-          ? { argv, cwd: os.tmpdir(), env: { ...config.env }, subprocess: resolution.seam }
-          : {
-              argv,
-              cwd: preparation.cwd ?? os.tmpdir(),
-              env: {},
-              spawnPlan: preparation.plan,
-              subprocess: resolution.seam,
-            },
-        {
-          ...this.probeOptions,
-          ...(preparation?.cwd === undefined ? {} : { cwd: preparation.cwd }),
-          ...modelDiscovery,
-          ...(onProcessWarn === undefined ? {} : { onProcessWarn }),
-        },
-      )
+    const publish = (probe: AcpProbeResult | Omit<AcpProbeResult, 'cleanup'>) => {
+      signal.throwIfAborted()
       const models = probeModels(provider, probe.configOptions)
       const entry = {
         key,
@@ -441,7 +508,7 @@ export class AcpStubAdapter extends LlmAdapter {
           authMethods: probe.authMethods,
           agentInfo: probe.agentInfo,
           agentCapabilities: probe.agentCapabilities,
-          cleanup: probe.cleanup,
+          ...('cleanup' in probe ? { cleanup: probe.cleanup } : {}),
           capabilityHash: acpCanonicalHash16(probe.agentCapabilities ?? null),
           protocolVersion: probe.protocolVersion,
           ...(probe.modes ? { modes: probe.modes } : {}),
@@ -468,7 +535,73 @@ export class AcpStubAdapter extends LlmAdapter {
           : { modelConfigOptions: entry.result.modelConfigOptions }),
       })
       return models
+    }
+    const warn = (message: string) => {
+      const sink = this.options.onWarn
+      if (sink) sink(message)
+      else process.stderr.write(`dsh-acp: ${message}\n`)
+    }
+    let preparation: AcpProbeRuntimePreparation | undefined
+    try {
+      const resolution = this.options.subprocess
+      if (!resolution.ok) throw new AcpClientError('spawn-failure', resolution.message, { category: 'config' })
+      const argv = [config.command, ...config.args]
+      const preparer = this.options.prepareProbe
+      preparation = preparer === undefined ? undefined : await preparer({ provider, config, argv })
+      signal.throwIfAborted()
+      const runtimeId = effectiveRuntimeOf(provider.replace(/^acp-/, ''), config)
+      // Resolve reasoning choices on the selected model before offering them to the user.
+      const modelDiscovery = modelProbeOptions(runtimeId, config)
+      const onProcessWarn =
+        this.probeOptions.onProcessWarn ??
+        (this.options.onProcessWarn === undefined
+          ? undefined
+          : (message: string) => this.options.onProcessWarn!(provider, message))
+      const probe = await AcpClientConnection.probe(
+        preparation === undefined
+          ? { argv, cwd: os.tmpdir(), env: { ...config.env }, subprocess: resolution.seam }
+          : {
+              argv,
+              cwd: preparation.cwd ?? os.tmpdir(),
+              env: {},
+              spawnPlan: preparation.plan,
+              subprocess: resolution.seam,
+            },
+        {
+          ...this.probeOptions,
+          ...(preparation?.cwd === undefined ? {} : { cwd: preparation.cwd }),
+          ...modelDiscovery,
+          signal,
+          onModelCatalog: (probe) => partial(publish(probe)),
+          getPreferredModel: () => queue.first() ?? this.preferred.get(provider),
+          onModelRejected: (id) => {
+            queue.rejected.add(id)
+            queue.resolve(id)
+          },
+          onPreferredModelOptions: (model, options) => {
+            const current = this.cache.get(provider)
+            if (signal.aborted || current?.key !== key || current.result.kind !== 'ok') return
+            const result = current.result
+            const modelConfigOptions = {
+              ...result.modelConfigOptions,
+              [model]: acpConfigOptionsSnapshot(options) ?? [],
+            }
+            this.cache.set(provider, { ...current, result: { ...result, modelConfigOptions } })
+            this.lastGoodCatalog.set(provider, {
+              key,
+              models: result.models,
+              configOptions: result.configOptions,
+              modelConfigOptions,
+            })
+            queue.resolve(model)
+            partial(result.models)
+          },
+          ...(onProcessWarn === undefined ? {} : { onProcessWarn }),
+        },
+      )
+      return publish(probe)
     } catch (error: unknown) {
+      signal.throwIfAborted()
       const failure = acpProbeFailure(error, config)
       this.cache.set(provider, {
         key,
