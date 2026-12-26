@@ -571,6 +571,40 @@ export async function regressionTurn(
       await cancelled
       log('regression cancelled')
       return respond(msg.id, { stopReason: 'cancelled' })
+    } else if (profile === 'codex' && prompt.includes('发布策略')) {
+      const other = 'None of the above'
+      const answer = await Promise.race([
+        sendAgentRequest('elicitation/create', {
+          sessionId: session.id,
+          mode: 'form',
+          message: '选择发布策略',
+          _meta: { codex: { delivery: 'async' } },
+          requestedSchema: {
+            type: 'object',
+            properties: {
+              plan: {
+                type: 'string',
+                title: '选择发布策略',
+                oneOf: [
+                  { const: '预览版', title: '预览版' },
+                  { const: '正式版', title: '正式版' },
+                  { const: other, title: other, description: 'Provide a different answer in the note field.' },
+                ],
+                _meta: { codex: { isOther: true, isSecret: false } },
+              },
+              plan_note: {
+                type: 'string',
+                title: 'Additional answer or note',
+                _meta: { codex: { role: 'user_note', questionId: 'plan', isSecret: false } },
+              },
+            },
+          },
+        }),
+        cancelled.then(() => null),
+      ])
+      if (!answer) return respond(msg.id, { stopReason: 'cancelled' })
+      log('codex answer=' + JSON.stringify(answer))
+      say(answer.action === 'accept' ? '已收到发布策略。' : '已取消。')
     } else if (profile === 'claude' && prompt.includes('E2E_CLAUDE_ASK_')) {
       const { tool, request } = claudeQuestionFixture(session.id, prompt.includes('E2E_CLAUDE_ASK_BATCH'))
       sendUpdate(session.id, { sessionUpdate: 'tool_call', ...tool })

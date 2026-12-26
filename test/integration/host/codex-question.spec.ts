@@ -30,10 +30,13 @@ const request = {
   _meta: { codex: { delivery: 'async' } },
 }
 
-function bridge(ask: AcpNativeUserQuestionService['ask']) {
+function bridge(
+  ask: AcpNativeUserQuestionService['ask'],
+  binding: { locale?: string; getAgent?: () => unknown; isUnattended?: () => boolean } = {},
+) {
   const owner = {}
   return profilePermissionHandlers('owner', { name: 'Test', command: 'unused', args: [], env: {} }, 'codex', {
-    questions: () => ({ userQuestions: { ask }, getAgent: () => owner }),
+    questions: () => ({ userQuestions: { ask }, getAgent: () => owner, ...binding }),
     reviewScope: () => undefined,
     reviewActivity: new SessionReviewActivity(() => {}),
     reviewModels: () => undefined,
@@ -41,6 +44,188 @@ function bridge(ask: AcpNativeUserQuestionService['ask']) {
     log: undefined,
   })
 }
+
+const explain = { label: 'Choose and add a note', description: 'Next, pick an option and enter a note.' }
+const askForNote = { id: 'plan', selected: [explain.label] }
+const pickB = { id: 'plan', selected: ['B'] }
+const noteText = { id: 'plan_note', selected: [], custom: 'Why B' }
+const requiredRequest = {
+  ...request,
+  toolCallId: 'call',
+  _meta: { codex: { autoResolutionMs: null } },
+  requestedSchema: { ...request.requestedSchema, required: ['plan'] },
+}
+
+it('collects a separate note only on demand, in question order with the original colliding wire keys', async () => {
+  const form = {
+    ...request,
+    requestedSchema: {
+      type: 'object' as const,
+      properties: {
+        plan: choice,
+        plan_note1: note,
+        plan_note: { type: 'string', title: 'Separate text' },
+        next: choice,
+        next_note: noteFor('next'),
+        later: choice,
+        later_note: noteFor('later'),
+      },
+    },
+  }
+  const label = '选择并补充说明'
+  const ask = vi
+    .fn<AcpNativeUserQuestionService['ask']>()
+    .mockResolvedValueOnce({
+      answers: [
+        { id: 'later', selected: [label] },
+        { id: 'plan_note', selected: [], custom: 'Separate' },
+        { id: 'next', selected: ['B'] },
+        { id: 'plan', selected: [label] },
+      ],
+    })
+    .mockResolvedValueOnce({
+      answers: [
+        { id: 'later_note', selected: [], custom: 'Later' },
+        { id: 'later', selected: ['B'] },
+        { id: 'plan', selected: ['A'] },
+        { id: 'plan_note1', selected: [], custom: 'First' },
+      ],
+    })
+  const result = await bridge(ask, { locale: 'zh-CN' }).onElicitationRequest!(form, undefined, undefined, undefined, {
+    agentName: peer,
+  })
+  expect(ask).toHaveBeenCalledTimes(2)
+  const [first, next] = ask.mock.calls.map(([q]) => q.questions)
+  expect(first![0]!.options!.at(-1)).toEqual({ label, description: '下一步选择一个选项，再填写说明。' })
+  expect(next!.map((q) => q.id)).toEqual(['plan', 'plan_note1', 'later', 'later_note'])
+  expect(next![0]!.options).toEqual([{ label: 'A (Recommended)' }, { label: 'B' }])
+  expect(next![1]).toEqual({ id: 'plan_note1', question: '补充说明', header: '可选', detail: choice.title })
+  expect(result).toEqual({
+    action: 'accept',
+    content: {
+      plan: 'A (Recommended)',
+      plan_note1: 'First',
+      plan_note: 'Separate',
+      next: 'B',
+      later: 'B',
+      later_note: 'Later',
+    },
+  })
+})
+
+it.each([
+  ['choose and explain', [pickB, noteText], { action: 'accept', content: { plan: 'B', plan_note: 'Why B' } }],
+  ['skip the note', [pickB, { id: 'plan_note', selected: [] }], { action: 'accept', content: { plan: 'B' } }],
+  [
+    'type instead',
+    [{ id: 'plan', selected: [], custom: 'C' }, noteText],
+    { action: 'accept', content: { plan: other, plan_note: 'C\n\nWhy B' } },
+  ],
+  ['skip the required choice', [{ id: 'plan', selected: [] }, noteText], { action: 'cancel' }],
+  ['repeat the local action', [askForNote, noteText], { action: 'cancel' }],
+  ['duplicate an answer', [pickB, pickB, noteText], { action: 'cancel' }],
+  ['omit the choice', [noteText], { action: 'cancel' }],
+] as const)('handles the follow-up when users %s', async (_, answers, expected) => {
+  const ask = vi
+    .fn<AcpNativeUserQuestionService['ask']>()
+    .mockResolvedValueOnce({ answers: [askForNote] })
+    .mockResolvedValueOnce({ answers })
+  const result = await bridge(ask).onElicitationRequest!(requiredRequest, undefined, undefined, undefined, {
+    agentName: peer,
+  })
+  expect(ask).toHaveBeenCalledTimes(2)
+  expect(result).toEqual(expected)
+})
+
+it.each(['replaced', 'unattended', 'aborted', 'dismissed'] as const)(
+  'does not continue or settle a %s form',
+  async (reason) => {
+    const c = new AbortController()
+    let owner = {}
+    let unattended = false
+    const ask = vi
+      .fn<AcpNativeUserQuestionService['ask']>()
+      .mockImplementationOnce(async () => {
+        if (reason === 'replaced') owner = {}
+        if (reason === 'unattended') unattended = true
+        return { answers: [askForNote] }
+      })
+      .mockImplementationOnce(async () => {
+        if (reason === 'dismissed') throw Error('dismissed')
+        c.abort()
+        return { answers: [pickB, noteText] }
+      })
+    const result = await bridge(ask, { getAgent: () => owner, isUnattended: () => unattended }).onElicitationRequest!(
+      request,
+      c.signal,
+      undefined,
+      undefined,
+      { agentName: peer },
+    )
+    expect(result).toEqual({ action: 'cancel' })
+    expect(ask).toHaveBeenCalledTimes(reason === 'aborted' || reason === 'dismissed' ? 2 : 1)
+    for (const [batch] of ask.mock.calls) expect(batch.signal).toBe(c.signal)
+  },
+)
+
+it('does not ask for notes when another required answer is already missing', async () => {
+  const form = {
+    ...requiredRequest,
+    requestedSchema: {
+      ...requiredRequest.requestedSchema,
+      properties: { ...request.requestedSchema.properties, next: { type: 'string', title: 'Next' } },
+      required: ['plan', 'next'],
+    },
+  }
+  const ask = vi.fn<AcpNativeUserQuestionService['ask']>(async () => ({
+    answers: [askForNote, { id: 'next', selected: [] }],
+  }))
+  const result = await bridge(ask).onElicitationRequest!(form, undefined, undefined, undefined, { agentName: peer })
+  expect(result).toEqual({ action: 'cancel' })
+  expect(ask).toHaveBeenCalledTimes(1)
+})
+
+it('disambiguates choices whose recommendation suffixes DSH removes before submission', async () => {
+  const plan = { ...choice, oneOf: [choice.oneOf[0]!, { const: 'second', title: 'A（推荐）' }, choice.oneOf[2]!] }
+  const ask = vi.fn<AcpNativeUserQuestionService['ask']>(async () => ({
+    answers: [{ id: 'plan', selected: ['2. A'] }],
+  }))
+  const result = await bridge(ask).onElicitationRequest!(
+    { ...request, requestedSchema: { type: 'object', properties: { plan, plan_note: note } } },
+    undefined,
+    undefined,
+    undefined,
+    { agentName: peer },
+  )
+  expect(ask.mock.calls[0]![0].questions[0]!.options).toEqual([
+    { label: '1. A (Recommended)' },
+    { label: '2. A（推荐）' },
+    explain,
+  ])
+  expect(result).toEqual({ action: 'accept', content: { plan: 'second' } })
+})
+
+it('distinguishes a real recommended label from the synthetic follow-up action', async () => {
+  const real = explain.label + ' (Recommended)'
+  const plan = { ...choice, oneOf: [{ const: real, title: real }, ...choice.oneOf.slice(1)] }
+  const ask = vi.fn<AcpNativeUserQuestionService['ask']>(async () => ({ answers: [askForNote] }))
+  const answer = await bridge(ask).onElicitationRequest!(
+    { ...request, requestedSchema: { type: 'object', properties: { plan, plan_note: note } } },
+    undefined,
+    undefined,
+    undefined,
+    { agentName: peer },
+  )
+  expect(ask).toHaveBeenCalledTimes(1)
+  expect(ask.mock.calls[0]![0].questions[0]!.options!.at(-1)!.label).not.toBe(explain.label)
+  expect(answer).toEqual({ action: 'accept', content: { plan: real } })
+})
+
+it('never folds a Codex-looking note into a host tool form', async () => {
+  const ask = vi.fn<AcpNativeUserQuestionService['ask']>(async () => ({ answers: [] }))
+  await bridge(ask).onElicitationRequest!(request, undefined, 'shell', undefined, { agentName: peer })
+  expect(ask.mock.calls[0]![0].questions.map((q) => q.id)).toEqual(['plan', 'plan_note'])
+})
 
 it('passes a tool-less Codex form through ACP and returns one native text answer on the original wire fields', async () => {
   const script = `
@@ -82,7 +267,7 @@ it('passes a tool-less Codex form through ACP and returns one native text answer
         id: 'plan',
         question: choice.title,
         header: 'Optional',
-        options: [{ label: 'A (Recommended)' }, { label: 'B' }],
+        options: [{ label: 'A (Recommended)' }, { label: 'B' }, explain],
       },
     ])
   } finally {
@@ -182,11 +367,12 @@ it('keeps a real fallback label on one question without breaking custom answers 
   const questions = ask.mock.calls[0]![0].questions
   expect(result).toEqual({ action: 'accept', content: { plan: other, plan_note: 'Try C', next: 'X' } })
   expect(questions.map((q) => q.id)).toEqual(['plan', 'next'])
-  expect(questions[1]!.options).toEqual([{ label: 'X' }, { label: other }])
+  expect(questions[1]!.options).toEqual([{ label: 'X' }, { label: other }, explain])
 })
 
 it.each([
   ['async', { selected: [other] }, { plan: other, plan_note: other }],
+  ['async', { selected: [other], custom: 'Why' }, { plan: other, plan_note: other + '\n\nWhy' }],
   ['async', { selected: [], custom: 'Try C' }, { plan: other, plan_note: 'Try C' }],
   ['async', { selected: [] }, {}],
   ['required', { selected: [other] }, { plan: other }],
@@ -218,12 +404,14 @@ it.each([
   expect(result).toEqual({ action: 'accept', content })
   const questions = ask.mock.calls[0]![0].questions
   expect(questions).toHaveLength(1)
-  expect(questions[0]!.options).toEqual([{ label: other }, { label: 'X' }])
+  expect(questions[0]!.options).toEqual([{ label: other }, { label: 'X' }, explain])
 })
 
 it.each([
   ['different peer', 'other', request],
   ['generic form', peer, { ...request, _meta: {} }],
+  ['conflicting delivery', peer, { ...request, _meta: { codex: { delivery: 'async', autoResolutionMs: null } } }],
+  ['invalid timer', peer, { ...request, _meta: { codex: { autoResolutionMs: 'later' } } }],
   ['approval', peer, { ...request, _meta: { ...request._meta, codex_approval_kind: 'mcp_tool_call' } }],
   ['required note', peer, { ...request, requestedSchema: { ...request.requestedSchema, required: ['plan_note'] } }],
   [

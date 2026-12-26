@@ -56,7 +56,7 @@ The lead’s **Session panel** shows members, shared tasks and background jobs. 
 
 ## Tools and results
 
-When Codex pairs a choice with an optional note, use the text box on that question. You can select one option or type your own answer. To explain your choice, type the option and your reason together. Independent questions still appear separately.
+When Codex allows a custom answer, select an option or type your own answer on the same card. To explain a choice, select **Choose and add a note** and submit. Then pick an option and enter a note. Skipping the note keeps your choice. Answer before the current turn ends.
 
 | In the chat              | What to check                                                                                                                                                                                                                                                                                                                                                                                  |
 | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -162,11 +162,15 @@ export function profilePermissionHandlers(
       const nativeSessionId = (params as { sessionId?: unknown }).sessionId
       const binding = host.questions()
       if (binding?.userQuestions === undefined) return { action: 'cancel' }
+      const customFields = hostToolName === undefined ? codexQuestionNotes(agentTool?.agentName, params) : undefined
+      const canAsk = customFields
+        ? () => !binding.isUnattended?.() && humanQuestionAllowed?.() !== false
+        : humanQuestionAllowed
       return await createAcpNativeElicitationHandler({
-        ...(humanQuestionAllowed && { humanQuestionAllowed }),
+        ...(canAsk && { humanQuestionAllowed: canAsk }),
         ...(isOpenCodeQuestion(agentTool?.agentName, params, agentTool?.toolCall) && { pairedQuestion: 'opencode' }),
         ...(isClaudeQuestion(agentTool?.agentName, params, agentTool?.toolCall) && { pairedQuestion: 'claude' }),
-        customFields: hostToolName === undefined ? codexQuestionNotes(agentTool?.agentName, params) : undefined,
+        customFields,
         userQuestions: binding.userQuestions,
         ...(binding.permissionQuestions === undefined ? {} : { permissionQuestions: binding.permissionQuestions }),
         getAgent: binding.getAgent,

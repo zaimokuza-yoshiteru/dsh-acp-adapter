@@ -134,7 +134,13 @@ export function codexQuestionNotes(peer: string | undefined, request: CreateElic
   )
     return
   const delivery = plainToolRecord(request._meta?.codex)
-  if (!delivery || (delivery.delivery !== 'async' && !Object.hasOwn(delivery, 'autoResolutionMs'))) return
+  if (!delivery) return
+  const timeout = delivery.autoResolutionMs
+  const asyncDelivery = delivery.delivery === 'async' && !Object.hasOwn(delivery, 'autoResolutionMs')
+  const blocking =
+    !Object.hasOwn(delivery, 'delivery') &&
+    (timeout === null || (typeof timeout === 'number' && Number.isSafeInteger(timeout) && timeout >= 0))
+  if (!asyncDelivery && !blocking) return
   const schema = plainToolRecord(request.requestedSchema)
   const fields = plainToolRecord(schema?.properties)
   if (!fields) return
@@ -145,7 +151,7 @@ export function codexQuestionNotes(peer: string | undefined, request: CreateElic
     const meta = plainToolRecord(plainToolRecord(note?._meta)?.codex)
     if (meta?.role !== 'user_note') continue
     const id = meta.questionId
-    if (typeof id !== 'string' || !Object.hasOwn(fields, id)) continue
+    if (typeof id !== 'string' || !id || !Object.hasOwn(fields, id)) continue
     // An ambiguous pair must not hide either note or affect other questions.
     if (seen.has(id)) {
       notes.delete(id)
@@ -163,6 +169,7 @@ export function codexQuestionNotes(peer: string | undefined, request: CreateElic
     const question = plainToolRecord(plainToolRecord(choice?._meta)?.codex)
     if (
       question?.isOther !== true ||
+      question.role !== undefined ||
       question.isSecret !== false ||
       choice?.type !== 'string' ||
       !Array.isArray(choice.oneOf)
@@ -175,7 +182,7 @@ export function codexQuestionNotes(peer: string | undefined, request: CreateElic
       other === choice.oneOf.at(-1) && other.description === 'Provide a different answer in the note field.'
     if (hideOther && choice.oneOf.length < 2) continue
     // The async reply formatter drops the reserved label but retains user_note text.
-    notes.set(id, { name, other: other.const, hideOther, copyOtherToNote: !hideOther && delivery.delivery === 'async' })
+    notes.set(id, { name, other: other.const, hideOther, copyOtherToNote: !hideOther && asyncDelivery })
   }
   return notes.size ? notes : undefined
 }
