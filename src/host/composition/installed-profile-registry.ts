@@ -283,8 +283,7 @@ export async function installInstalledProfileRegistry(
   const isForeignProvider = (provider: string): boolean =>
     !ownsProvider(provider) && ctx.llm.listProviders().some((row) => row.id === provider)
   const delegationPolicy = installDelegationPolicy(ctx, config, ownsProvider)
-  await installAcpForkTools(ctx, ownsProvider)
-  ctx.fiber.assertActive()
+  installAcpForkTools(ctx, ownsProvider)
   const readFacts = sessionFactsReader(ctx)
   const readToolAdmission = installStepToolAdmissions(ctx)
   const toolBridgeKey = createDshToolBridgeKey(readToolAdmission)
@@ -303,14 +302,14 @@ export async function installInstalledProfileRegistry(
   const historyRepair =
     sidecar &&
     ctx.inject(['sessionPersistence', 'sessionProjectionCache', 'sessionData', 'sessionController'], (scope) => {
-      const lifetime = new AbortController()
-      const repair = repairHiddenAcpSessions(scope, sidecar, lifetime.signal).catch((error: unknown) => {
-        if (!lifetime.signal.aborted)
-          scope.logger.warn(`Could not check historical ACP sessions [error=${historyRepairError(error)}].`)
-      })
-      scope.effect(() => () => {
-        lifetime.abort()
-        return repair
+      const signal = scope.fiber.signal
+      void scope.fiber.task(async () => {
+        try {
+          await repairHiddenAcpSessions(scope, sidecar, signal)
+        } catch (error) {
+          if (!signal.aborted)
+            scope.logger.warn(`Could not check historical ACP sessions [error=${historyRepairError(error)}].`)
+        }
       })
     })
   const currentProfileIdentity = (id: string) => routeGenerations.get(acpRouteId(id))?.identity

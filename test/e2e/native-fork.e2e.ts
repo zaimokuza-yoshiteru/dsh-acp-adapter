@@ -19,10 +19,13 @@ interface LifecycleRecord {
   text?: string
 }
 
-it('forks from the native ACP footer without parentSession and restores its independent private history after hot reload', async () => {
+it.each([false, true])('restores ACP footer forks after hot reload (Team default %s)', assertFooterFork, 120_000)
+
+async function assertFooterFork(enabled: boolean) {
   const remoteAuthority = process.env.DSH_E2E_ELECTRON ? undefined : 'acp-lan.test'
   const host = await launchOptionalToolWorld([], {
     remoteAuthority,
+    extraPatches: [`- id: agent-team\n  config:\n    defaultEnabled: ${enabled}\n`],
     profile: 'ordinary-fork-fixture',
     script: join(root, 'test/e2e/fixtures/worktree/agent.ts'),
     env: { WORKTREE_FIXTURE_FORK: '1' },
@@ -31,9 +34,10 @@ it('forks from the native ACP footer without parentSession and restores its inde
   const releaseNativeTitle = Promise.withResolvers<void>()
   let restoreNativeSpies: (() => void) | undefined
   const errors: string[] = []
-  const evidence =
+  const evidenceRoot =
     process.env.DSH_E2E_EVIDENCE_DIR ??
     join(root, '.local/native-fork-alpha2', process.env.DSH_E2E_ELECTRON ? 'electron' : 'web')
+  const evidence = enabled ? join(evidenceRoot, 'team-default') : evidenceRoot
   mkdirSync(evidence, { recursive: true })
   const lifecycle = (): LifecycleRecord[] => {
     const file = join(host.workspaceCwd, 'worktree-agent-events.jsonl')
@@ -134,6 +138,7 @@ it('forks from the native ACP footer without parentSession and restores its inde
     restoreNativeSpies()
     restoreNativeSpies = undefined
     const child = required(host.ctx.agents.get(childId as never))
+    expect(host.ctx.agentTeams.isEnabled(child)).toBe(enabled)
     expect(child.session.header.parentSession).toBeUndefined()
     expect(child.session.header.origin).toBeUndefined()
     expect(child.session.header.isSeeded).toBe(true)
@@ -191,6 +196,7 @@ it('forks from the native ACP footer without parentSession and restores its inde
     expect(lifecycle().filter((event) => event.kind === 'session/fork' && event.sessionId === childAcpId)).toHaveLength(
       1,
     )
+    expect(host.ctx.agentTeams.isEnabled(child)).toBe(enabled)
     expect(child.session.header.parentSession).toBeUndefined()
     // Fault injection is scoped to this isolated tab's ACP journal. A child
     // already opened must remain successful when only local cleanup fails.
@@ -253,7 +259,11 @@ it('forks from the native ACP footer without parentSession and restores its inde
     expect(errors).toEqual([])
     writeFileSync(
       join(evidence, 'result.json'),
-      JSON.stringify({ keyless: true, parentId, childId, sourceCut, lifecycle: lifecycle() }, null, 2),
+      JSON.stringify(
+        { keyless: true, teamDefault: enabled, parentId, childId, sourceCut, lifecycle: lifecycle() },
+        null,
+        2,
+      ),
     )
   } finally {
     releaseNativeTitle.resolve()
@@ -261,7 +271,7 @@ it('forks from the native ACP footer without parentSession and restores its inde
     await browser?.close()
     await host.close()
   }
-}, 120_000)
+}
 
 it('keeps the original conversation open when its live Agent does not advertise session/fork', async () => {
   const host = await launchOptionalToolWorld([], {

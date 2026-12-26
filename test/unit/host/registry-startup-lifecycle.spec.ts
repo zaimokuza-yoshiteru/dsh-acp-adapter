@@ -133,14 +133,15 @@ describe('ACP registry startup ownership', () => {
     await next.dispose()
   })
 
-  it('does not acquire Sidecar when fork projection registration fails', async () => {
+  it('does not acquire Sidecar when session facts projection registration fails', async () => {
     const { ctx, install, sidecar } = await fixture()
     await ctx.sessionProjections.register({
-      key: 'acpForkDelegation',
+      key: 'acpPlanDock',
       stateVersion: 99,
-      stateSchema: z.object({ completed: z.boolean(), active: z.boolean() }),
-      init: () => ({ completed: false, active: false }),
+      stateSchema: z.null(),
+      init: () => null,
       apply: (state) => state,
+      wire: { viewSchema: z.null(), view: (state) => state, summary: false },
     })
     const loading = install()
     await expect(loading.await()).rejects.toThrow('already registered at stateVersion 99')
@@ -148,7 +149,7 @@ describe('ACP registry startup ownership', () => {
     await loading.dispose()
   })
 
-  it('does not acquire Sidecar after disposal during fork projection readiness', async () => {
+  it('does not acquire Sidecar after disposal during session facts projection readiness', async () => {
     const { install, sidecar } = await fixture()
     const entered = Promise.withResolvers<void>()
     const release = Promise.withResolvers<void>()
@@ -157,7 +158,7 @@ describe('ACP registry startup ownership', () => {
       new Proxy(register, {
         async apply(target, receiver, args) {
           const handle = await Reflect.apply(target, receiver, args)
-          if (args[0].key === 'acpForkDelegation') {
+          if (args[0].key === 'acpPlanDock') {
             entered.resolve()
             await release.promise
           }
