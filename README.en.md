@@ -22,13 +22,11 @@ Choose Devin, Codex, Claude Agent, OpenCode, Antigravity or CodeBuddy in the **D
 
 > [Back up your profile before starting DSH 0.4](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-alpha.1/docs/upgrade-guide/v0.4.0-alpha.1/workspace-environment/guide.md). Older versions cannot read migrated workspaces or new environment events.
 
-**Local testing** If you have the `@zaimokuza/dsh-acp-adapter@0.4.0-alpha.2.1` candidate, open **Add plugin** in DSH `0.4.0-alpha.2` and enter the full local path to the `.tgz` file. For npm, use a published version from the table.
-
 **First install** Check your DSH version in About. Open **Plugins → Add plugin**, paste the matching package spec, select **Install** and enable the adapter.
 
 | DSH           | Paste into “Package name or address”         |
 | ------------- | -------------------------------------------- |
-| 0.4.0-alpha.1 | `@zaimokuza/dsh-acp-adapter@0.4.0-alpha.1.1` |
+| 0.4.0-alpha.2 | `@zaimokuza/dsh-acp-adapter@0.4.0-alpha.2.1` |
 | 0.3.0-rc.5    | `@zaimokuza/dsh-acp-adapter@0.3.0-rc.5.2`    |
 
 **Updating an npm install** Go to **Plugins → Installed → ACP adapter → Version information** (**Versions** in DSH 0.3) and select **Check again**. Expand the list, enable **Show prereleases**, then select **Update** beside the compatible version and confirm. The version list is unavailable for local packages and Git installs.
