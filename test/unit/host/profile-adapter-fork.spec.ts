@@ -1290,7 +1290,7 @@ describe('ordinary seeded fork admission', () => {
     },
   )
 
-  it.each(['unsupported', 'busy-parent', 'missing-parent', 'old-cut'] as const)(
+  it.each(['unsupported', 'busy-parent', 'missing-parent', 'disposed-during-check', 'old-cut'] as const)(
     'rejects %s without dispatching an empty replacement conversation',
     async (scenario) => {
       const { root, sidecar } = await harness()
@@ -1322,6 +1322,14 @@ describe('ordinary seeded fork admission', () => {
             : marked,
         )
         if (scenario === 'missing-parent') sessions.delete('parent')
+        if (scenario === 'disposed-during-check') {
+          const check = sidecar.hasUncertainDispatch.bind(sidecar)
+          vi.spyOn(sidecar, 'hasUncertainDispatch').mockImplementation(async (id) => {
+            const pending = await check(id)
+            if (id === 'parent') sessions.delete('parent')
+            return pending
+          })
+        }
         const message = user('continue with the inherited history')
         sessions.set('child', childFromParent(marked, 'parent', message, scenario === 'old-cut' ? 2 : 3))
         const counts = { starts: 0, forks: 0, prompts: 0 }

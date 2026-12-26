@@ -2545,21 +2545,23 @@ export class AcpProfileAdapter extends LlmAdapter {
               forkReason = 'parent-binding-mismatch'
             } else {
               const parentRecovery = await self.sidecar.readRecoveryState(parentSessionId as never)
+              // A crash can leave only a send guard. Look up the live parent after
+              // both reads because the Host may dispose it during either await.
+              const pending = await durableSidecar.hasUncertainDispatch(parentSessionId as never)
+              const parent = self.sessionOf(parentSessionId)
               if (parentRecovery !== undefined && parentRecovery.kind !== 'healthy') {
                 forkReason = 'parent-recovery-required'
-              } else if (self.sessionOf(parentSessionId) === undefined) {
+              } else if (parent === undefined) {
                 forkReason = 'parent-binding-unavailable'
-              } else if (self.sessionOf(parentSessionId)?.facts.turnOpen === true) {
+              } else if (parent.facts.turnOpen === true) {
                 forkReason = 'parent-not-idle'
-              } else if (await durableSidecar.hasUncertainDispatch(parentSessionId as never)) {
-                // A crash may leave only a send guard after the child was seeded.
+              } else if (pending) {
                 forkReason = 'parent-recovery-required'
               } else if (!isExactForkCut(session, parentSessionId, parentBinding)) {
                 forkReason = 'seed-not-latest-semantic-boundary'
               } else if (typeof runtime.fork !== 'function') {
                 forkReason = 'candidate-not-available'
               } else {
-                const parent = self.sessionOf(parentSessionId)!
                 const parentOwner = parent.identity ?? parent
                 const parentSeq = parent.seq
                 // Head forks use the negotiated native operation. Private positions are needed only for earlier turns.
