@@ -5,7 +5,7 @@
 <h1 align="center">DSH ACP Adapter</h1>
 
 <p align="center">
-  <a href="https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-alpha.1"><img alt="DSH 0.4.0-alpha.1" src="https://img.shields.io/badge/DSH-0.4.0--alpha.1-4263EB"></a>
+  <a href="https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-alpha.2"><img alt="DSH 0.4.0-alpha.2" src="https://img.shields.io/badge/DSH-0.4.0--alpha.2-4263EB"></a>
   <a href="https://www.npmjs.com/package/@zaimokuza/dsh-acp-adapter?activeTab=versions"><img alt="npm alpha" src="https://img.shields.io/npm/v/%40zaimokuza%2Fdsh-acp-adapter/alpha?label=npm%20alpha"></a>
   <a href="https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/actions/workflows/ci.yml/badge.svg?branch=0.4.0-alpha&amp;event=push"></a>
 </p>
@@ -22,7 +22,7 @@
 
 > 首次启动 0.4 前请[备份配置和会话](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-alpha.1/docs/upgrade-guide/v0.4.0-alpha.1/workspace-environment/guide.zh.md)，旧版无法读取升级后的工作区和新的会话环境事件。
 
-**本地试用**　如已获得 `@zaimokuza/dsh-acp-adapter@0.4.0-alpha.1.2` 的候选包，在 DSH `0.4.0-alpha.1` 的「添加插件」中输入 `.tgz` 文件的完整本地路径。通过 npm 安装请使用下表中的已发布版本。
+**本地试用**　如已获得 `@zaimokuza/dsh-acp-adapter@0.4.0-alpha.2.1` 的候选包，在 DSH `0.4.0-alpha.2` 的「添加插件」中输入 `.tgz` 文件的完整本地路径。通过 npm 安装请使用下表中的已发布版本。
 
 **首次安装**　在 DSH「关于」里确认版本，打开 **插件 → 添加插件**，粘贴匹配的完整包名，点击 **安装** 并启用。
 

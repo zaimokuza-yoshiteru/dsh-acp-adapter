@@ -5,7 +5,7 @@
 <h1 align="center">DSH ACP Adapter</h1>
 
 <p align="center">
-  <a href="https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-alpha.1"><img alt="DSH 0.4.0-alpha.1" src="https://img.shields.io/badge/DSH-0.4.0--alpha.1-4263EB"></a>
+  <a href="https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-alpha.2"><img alt="DSH 0.4.0-alpha.2" src="https://img.shields.io/badge/DSH-0.4.0--alpha.2-4263EB"></a>
   <a href="https://www.npmjs.com/package/@zaimokuza/dsh-acp-adapter?activeTab=versions"><img alt="npm alpha" src="https://img.shields.io/npm/v/%40zaimokuza%2Fdsh-acp-adapter/alpha?label=npm%20alpha"></a>
   <a href="https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/actions/workflows/ci.yml/badge.svg?branch=0.4.0-alpha&amp;event=push"></a>
 </p>
@@ -22,7 +22,7 @@ Choose Devin, Codex, Claude Agent, OpenCode, Antigravity or CodeBuddy in the **D
 
 > [Back up your profile before starting DSH 0.4](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-alpha.1/docs/upgrade-guide/v0.4.0-alpha.1/workspace-environment/guide.md). Older versions cannot read migrated workspaces or new environment events.
 
-**Local testing** If you have the `@zaimokuza/dsh-acp-adapter@0.4.0-alpha.1.2` candidate, open **Add plugin** in DSH `0.4.0-alpha.1` and enter the full local path to the `.tgz` file. For npm, use a published version from the table.
+**Local testing** If you have the `@zaimokuza/dsh-acp-adapter@0.4.0-alpha.2.1` candidate, open **Add plugin** in DSH `0.4.0-alpha.2` and enter the full local path to the `.tgz` file. For npm, use a published version from the table.
 
 **First install** Check your DSH version in About. Open **Plugins → Add plugin**, paste the matching package spec, select **Install** and enable the adapter.
 
