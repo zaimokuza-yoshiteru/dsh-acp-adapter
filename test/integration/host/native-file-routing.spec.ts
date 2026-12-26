@@ -10,6 +10,9 @@ import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
 import { createRequire } from 'node:module'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
@@ -25,13 +28,15 @@ import * as SearchTools from '@deepseek-ai/dsh-tool-fs-search'
 import * as TodoTool from '@deepseek-ai/dsh-tool-todo'
 import * as NativeRoot from '@deepseek-ai/dsh-tool-registry-native'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
-import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
+import { ToolExecutionPipeline, ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { NativeFileToolName } from '../../../src/contract/delegation.ts'
 import { nativeFileToolNames } from '../../../src/contract/delegation.ts'
 import { createDshToolBridge, createDshToolBridgeKey } from '../../../src/host/tools/bridge.ts'
+import { createAcpFileSystemFactory } from '../../../src/runtime/client-capabilities/filesystem.ts'
+import { localFileObservations, withFileObservations } from '../../../src/host/tools/file-observations.ts'
 import { AcpSessionFacts } from '../../../src/host/composition/session-facts.ts'
 import { installSessionQueryGuard } from '../../../src/host/tools/session-query-guard.ts'
 import { hasLocalToolHost } from '../../../src/host/handoff/execution-host.ts'
@@ -132,6 +137,143 @@ async function localHost(Filesystem = OfficialLocalFileSystem, Subprocess = Loca
 type LocalHost = Awaited<ReturnType<typeof localHost>>
 
 const offline = { kind: 'exec-host', id: 'offline-build', cwd: '/build' } as const
+
+it('pairs each program child with its own read window and keeps the guard for later programs', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'acp-program-'))
+  cleanup.push(async () => {
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const file_path = join(dir, 'program.txt')
+  const original = 'first\nold'
+  const edited = 'first\nUSER'
+  writeFileSync(file_path, original)
+  const { ctx, agent } = await localHost()
+  const pipeline = new ToolExecutionPipeline(ctx, { get: (name, scope) => ctx.tools.get(name, scope) })
+  const program = async (root: string, work: () => Promise<void>) => {
+    await withFileObservations(ctx, agent.session, root, 'run_code', {}, async () => {
+      await work()
+      return { results: [], additionalContexts: [], concluded: false }
+    })
+  }
+  let n = 0
+  const child = async (root: string, name: string, args: Record<string, unknown>) => {
+    const prepared = await pipeline.prepare({
+      agent,
+      callId: (root + ':ptc:' + String(n++)) as never,
+      rootCallId: root as never,
+      name,
+      arguments: { file_path, ...args },
+      signal: new AbortController().signal,
+    })
+    const result = prepared.kind === 'dispatch' ? await pipeline.dispatch(prepared.exec) : prepared
+    return pipeline.complete(prepared.exec, result)
+  }
+  await program('first', async () => {
+    expect((await child('first', 'read', {})).isError).not.toBe(true)
+  })
+  writeFileSync(file_path, edited)
+  await program('second', async () => {
+    expect((await child('second', 'read', { limit: 1 })).isError).not.toBe(true)
+    expect((await child('second', 'write', { content: original })).isError).toBe(true)
+    expect(readFileSync(file_path, 'utf8')).toBe(edited)
+    expect((await child('second', 'read', {})).isError).not.toBe(true)
+    expect((await child('second', 'write', { content: edited + ' merged' })).isError).not.toBe(true)
+  })
+  expect(readFileSync(file_path, 'utf8')).toBe(edited + ' merged')
+})
+
+it.each(['AA', 'MM', 'AM', 'MA'])(
+  'guards user edits through %s across connections and partial rereads',
+  async (mode) => {
+    const dir = mkdtempSync(join(tmpdir(), 'acp-mixed-'))
+    cleanup.push(async () => {
+      rmSync(dir, { recursive: true, force: true })
+    })
+    const file_path = join(dir, '订单 甲.txt')
+    const original = 'row\n'.repeat(10) + 'old\n'
+    const user = original.replace('old', 'USER-11')
+    writeFileSync(file_path, original)
+    const f = await localHost()
+    const factory = createAcpFileSystemFactory({
+      profileId: 'test',
+      observations: localFileObservations(f.agent.session),
+    })
+    const params = { sessionId: 'file-session', path: file_path }
+    const first = factory()
+    if (mode[0] === 'A') expect((await first.readTextFile(params)).content).toBe(original)
+    else
+      expect((await (await f.open()).client.callTool({ name: 'read', arguments: { file_path } })).isError).not.toBe(
+        true,
+      )
+    first.dispose()
+    writeFileSync(file_path, user)
+    const acp = factory()
+    cleanup.push(async () => acp.dispose())
+    const { client } = await f.open()
+    const read = async (limit?: number) => {
+      if (mode[1] === 'A') return (await acp.readTextFile({ ...params, limit: limit ?? null })).content
+      const result = await client.callTool({ name: 'read', arguments: { file_path, limit } })
+      expect(result.isError).not.toBe(true)
+      return JSON.stringify(result.content)
+    }
+    const write = async (content: string) => {
+      if (mode[1] === 'A') return acp.writeTextFile({ ...params, content })
+      const result = await client.callTool({ name: 'write', arguments: { file_path, content } })
+      if (result.isError) throw new Error(JSON.stringify(result.content))
+    }
+    await expect(write(original)).rejects.toThrow(/change|read/i)
+    expect(await read(10)).not.toContain('USER-11')
+    await expect(write(original)).rejects.toThrow(/change|read/i)
+    expect(readFileSync(file_path, 'utf8')).toBe(user)
+    expect(await read()).toContain('USER-11')
+    await write(user + 'merged')
+    expect(readFileSync(file_path, 'utf8')).toBe(user + 'merged')
+    // A confirmed absence authorizes creation, never replacement.
+    const missing = async () => {
+      if (mode[0] === 'A') await expect(acp.readTextFile(params)).rejects.toThrow(/ENOENT/)
+      else expect((await client.callTool({ name: 'read', arguments: { file_path } })).isError).toBe(true)
+    }
+    rmSync(file_path)
+    await missing()
+    await write('recreated')
+    rmSync(file_path)
+    await missing()
+    writeFileSync(file_path, user)
+    await expect(write(original)).rejects.toThrow()
+    expect(readFileSync(file_path, 'utf8')).toBe(user)
+  },
+)
+
+it('preserves a user edit beyond a preview through the DSH MCP bridge, even across a new connection', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'acp-observed-'))
+  cleanup.push(async () => {
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const file_path = join(dir, '订单 甲.txt')
+  const original = 'row\n'.repeat(10) + 'old\n'
+  const user = original.replace('old', 'USER-11')
+  writeFileSync(file_path, original)
+  const f = await localHost()
+  const first = await f.open()
+  const read = (client: Client, limit?: number) => client.callTool({ name: 'read', arguments: { file_path, limit } })
+  const write = (client: Client, content: string) =>
+    client.callTool({ name: 'write', arguments: { file_path, content } })
+  expect((await read(first.client)).isError).not.toBe(true)
+  writeFileSync(file_path, user)
+  expect((await write(first.client, original)).isError).toBe(true)
+  const next = await f.open()
+  expect((await read(next.client, 10)).isError).not.toBe(true)
+  expect((await write(next.client, original)).isError).toBe(true)
+  expect(readFileSync(file_path, 'utf8')).toBe(user)
+  expect((await read(next.client)).isError).not.toBe(true)
+  expect((await write(next.client, user + 'merged')).isError).not.toBe(true)
+  expect(readFileSync(file_path, 'utf8')).toBe(user + 'merged')
+  expect((await write(next.client, user + 'again')).isError).not.toBe(true)
+  const removePolicy = f.ctx.on('fs/write-intent', async () => ({ kind: 'createIfAbsent' }))
+  expect((await write(next.client, 'blocked')).isError).toBe(true)
+  removePolicy()
+  expect(readFileSync(file_path, 'utf8')).toBe(user + 'again')
+})
 
 async function mountExecHost(f: LocalHost, config: { style?: string } = {}) {
   const host = createRequire(createRequire(import.meta.url).resolve('@deepseek-ai/dsh/package.json'))
@@ -307,6 +449,32 @@ function patchPolicy(runtime?: Parameters<typeof profilePermissionHandlers>[2], 
   )
   return { evaluate, evaluateExternal, request, ask, handler: onPermissionRequest! }
 }
+
+it.each(['codex', 'codebuddy'] as const)(
+  'presents a verified %s read as a file operation without widening permission scope',
+  async (profile) => {
+    const { run, server, allow, reject } = await patchApproval(profile)
+    const { handler, ask } = patchPolicy(profile)
+    const args = { file_path: '订单 甲.json', offset: 1, limit: 400 }
+    const raw =
+      profile === 'codex'
+        ? { server, tool: 'read', arguments: args }
+        : { toolName: 'mcp__' + server + '__read', params: args }
+    const identity =
+      profile === 'codex' ? { tool: 'read', metadata: { is_mcp_tool_call: true } } : { tool: 'DeferExecuteTool' }
+    const options = [
+      { ...allow, kind: 'allow_always' as const, optionId: 'persistent', name: 'Always Allow' },
+      reject,
+      allow,
+    ]
+    const result = await run(raw, { ...identity, kind: 'execute', handler, options })
+    expect(result.result).toEqual({ outcome: 'selected', optionId: reject.optionId })
+    const body = ask.mock.calls[0]![0].questions[0]!.question
+    expect(body).toContain('Read file: 订单 甲.json')
+    expect(body).toContain('400')
+    expect(body).not.toContain('Command details')
+  },
+)
 
 const patchInput = [
   '*** Begin Patch',

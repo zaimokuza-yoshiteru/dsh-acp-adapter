@@ -237,6 +237,41 @@ describe('empty ACP responses after a failed tool', () => {
     update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } },
   })
 
+  it('reports the standalone Antigravity verification notice even across chunks, retaining the original text', async () => {
+    const source = { profileId: 'antigravity', agentName: 'Antigravity ACP Server' }
+    const updates = [visibleReply('\n⚠ Verifi'), visibleReply('cation Required\n')]
+    const notice = '⚠ Verification Required'
+    for (const locale of ['zh-CN', 'en']) {
+      const result = await run({ ...source, locale, updates })
+      expect(result.finish).toMatchObject({
+        reason: {
+          kind: 'error',
+          failure: {
+            code: 'ACP_VERIFICATION_REQUIRED',
+            message: expect.stringContaining(locale === 'en' ? 'verify' : '验证'),
+          },
+        },
+      })
+      expect(
+        result.chunks
+          .filter((c) => c.type === 'text-delta')
+          .map((c) => c.text)
+          .join(''),
+      ).toContain(notice)
+      expect(result.dispatch?.state).toBe('settled')
+    }
+    for (const scenario of [
+      ...['devin', 'codex', 'claude', 'codebuddy', 'opencode'].map((profileId) => ({ profileId })),
+      { agentName: 'another' },
+      { updates: [visibleReply('Result: '), ...updates] },
+      { updates: [...updates, visibleReply('Explanation')] },
+      { updates: [visibleReply('`' + notice + '`')] },
+      { updates: [tool('completed', notice), visibleReply('Success')] },
+    ]) {
+      expect((await run({ ...source, updates, ...scenario })).finish).toMatchObject({ reason: { kind: 'stop' } })
+    }
+  })
+
   it('does not treat Devin text before a failed operation as a post-operation response', async () => {
     const result = await run({
       profileId: 'devin',

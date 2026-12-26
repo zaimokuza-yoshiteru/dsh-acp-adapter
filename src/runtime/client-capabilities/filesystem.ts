@@ -53,7 +53,14 @@ export interface AcpFileOperationAudit {
   readonly limit?: number
 }
 
+export interface AcpFileObservations {
+  /** undefined means unseen, null means absent, false requires a full read in this interface. */
+  get(sessionId: string, path: string): string | null | false | undefined
+  set(sessionId: string, path: string, hash: string | null): void
+}
+
 export interface AcpFileSystemOptions {
+  readonly observations?: AcpFileObservations
   readonly profileId: string
   readonly signal?: AbortSignal
   readonly audit?: (event: AcpFileOperationAudit) => void | Promise<void>
@@ -208,8 +215,36 @@ async function emitCompleted(options: AcpFileSystemOptions, event: AcpFileOperat
   }
 }
 
+// Two ACP connections can reach the final check before either has renamed its file.
+// Only the publish step is exclusive. External editors don't share this lock.
+const publishing = new Set<string>()
+
+function changedFile(): AcpFileFailure {
+  return new AcpFileFailure(
+    'concurrent-change',
+    'concurrent file change. Read the current file again and merge your changes before retrying.',
+  )
+}
+
+function privateObservations(): AcpFileObservations {
+  const versions = new Map<string, string | null>()
+  return {
+    get: (id, path) => versions.get(id + '\0' + path),
+    set: (id, path, hash) => {
+      versions.set(id + '\0' + path, hash)
+    },
+  }
+}
+
+/** Reconnects in the same runtime retain observations only for the same ACP session. */
+export function createAcpFileSystemFactory(options: AcpFileSystemOptions): () => AcpFileSystemHandlers {
+  const observations = options.observations ?? privateObservations()
+  return () => createAcpFileSystemHandlers({ ...options, observations })
+}
+
 /** Native Agent Access file handlers. There is no workspace allow-list here by design. */
 export function createAcpFileSystemHandlers(options: AcpFileSystemOptions): AcpFileSystemHandlers {
+  const versions = options.observations ?? privateObservations()
   const maxBytes = options.maxBytes ?? ACP_FS_MAX_BYTES
   const lifecycle = new AbortController()
   const signal = options.signal === undefined ? lifecycle.signal : AbortSignal.any([options.signal, lifecycle.signal])
@@ -224,17 +259,32 @@ export function createAcpFileSystemHandlers(options: AcpFileSystemOptions): AcpF
     const requestSignal = AbortSignal.any([signal, timeoutSignal])
     const auditPath = typeof params.path === 'string' ? params.path : String(params.path)
     let target = auditPath
+    let resolved: string
     let handle: fs.promises.FileHandle | undefined
     let bytes = Buffer.alloc(0)
     try {
       target = assertPath(params.path)
       assertNotAborted(requestSignal)
       if (options.io?.beforeRead !== undefined) await abortable(options.io.beforeRead(), requestSignal)
+      try {
+        resolved = await abortable(fs.promises.realpath(target), requestSignal)
+      } catch (error: unknown) {
+        // Only a missing path during resolution is evidence of absence. A
+        // failed open, bad range, cancellation or audit error is not.
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT' && !requestSignal.aborted) {
+          const parent = await abortable(fs.promises.realpath(path.dirname(target)), requestSignal).catch(
+            () => undefined,
+          )
+          if (parent && !requestSignal.aborted)
+            versions.set(params.sessionId, path.join(parent, path.basename(target)), null)
+        }
+        throw error
+      }
       // Prefer stat before open to avoid blocking libuv worker threads on FIFOs and
       // other non-regular files. Keep the post-open stat as a TOCTOU defense.
-      const pre = await abortable(fs.promises.stat(target), requestSignal)
+      const pre = await abortable(fs.promises.stat(resolved), requestSignal)
       if (!pre.isFile()) throw new AcpFileFailure('not-regular-file', 'target is not a regular file')
-      const opening = openFile(target, 'r')
+      const opening = openFile(resolved, 'r')
       try {
         handle = await abortable(opening, requestSignal)
       } catch (error: unknown) {
@@ -299,6 +349,12 @@ export function createAcpFileSystemHandlers(options: AcpFileSystemOptions): AcpF
       if (lines.length > ACP_FS_MAX_LINES || lines.some((row) => row.length > ACP_FS_MAX_LINE)) {
         throw new AcpFileFailure('line-limit-exceeded', 'line limits exceeded')
       }
+      // Remember the bytes read, not a new snapshot taken when a later write arrives.
+      // A preview may establish a baseline but must not clear an existing conflict.
+      assertNotAborted(requestSignal)
+      const full = (params.line ?? 1) <= 1 && params.limit !== 0 && result === content
+      if (full || versions.get(params.sessionId, resolved) === undefined)
+        versions.set(params.sessionId, resolved, beforeHash)
       await emitRead(
         options,
         params,
@@ -364,10 +420,13 @@ export function createAcpFileSystemHandlers(options: AcpFileSystemOptions): AcpF
     const parent = path.dirname(target)
     let mode = 0o600
     let beforeHash: string | null = null
+    let resolved = target
     try {
+      resolved = path.join(await abortable(fs.promises.realpath(parent), requestSignal), path.basename(target))
       const stat = await fs.promises.lstat(target)
       if (stat.isSymbolicLink()) throw new Error('symlink targets are not replaceable')
       if (!stat.isFile()) throw new Error('target is not a regular file')
+      resolved = await abortable(fs.promises.realpath(target), requestSignal)
       mode = stat.mode & 0o7777
       beforeHash = await hashFile(target, requestSignal)
     } catch (error: unknown) {
@@ -387,8 +446,17 @@ export function createAcpFileSystemHandlers(options: AcpFileSystemOptions): AcpF
         )
       }
     }
-    const temp = path.join(parent, `.dsh-acp-${path.basename(target)}-${randomUUID()}.tmp`)
+    let temp: string | undefined
     try {
+      const expected = versions.get(params.sessionId, resolved)
+      if (expected === false)
+        throw new AcpFileFailure(
+          'concurrent-change',
+          'A different file tool or session observed this file. Read the entire file with fs/read_text_file and merge the changes before retrying.',
+        )
+      if (expected !== undefined && expected !== beforeHash) throw changedFile()
+      const staged = path.join(parent, `.dsh-acp-${path.basename(target)}-${randomUUID()}.tmp`)
+      temp = staged
       const writing = writeFile(temp, bytes, { flag: 'wx', mode })
       try {
         await abortable(writing, requestSignal)
@@ -396,19 +464,16 @@ export function createAcpFileSystemHandlers(options: AcpFileSystemOptions): AcpF
         if (requestSignal.aborted) {
           void writing
             .then(
-              () => fs.promises.rm(temp, { force: true }),
-              () => fs.promises.rm(temp, { force: true }),
+              () => fs.promises.rm(staged, { force: true }),
+              () => fs.promises.rm(staged, { force: true }),
             )
             .catch(() => undefined)
         }
         throw error
       }
       await abortable(fs.promises.chmod(temp, mode), requestSignal)
-      if (beforeHash !== null) {
-        const currentHash = await hashFile(target, requestSignal)
-        if (currentHash !== beforeHash) throw new AcpFileFailure('concurrent-change', 'concurrent file change')
-      }
       assertNotAborted(requestSignal)
+      if (versions.get(params.sessionId, resolved) !== expected) throw changedFile()
       if (beforeHash === null) {
         // Publish the complete file without replacing a path created since
         // lstat. Another existence check before rename would still race.
@@ -422,24 +487,46 @@ export function createAcpFileSystemHandlers(options: AcpFileSystemOptions): AcpF
         // The target is committed; cleanup failure must not invite a retry.
         await fs.promises.rm(temp, { force: true }).catch(() => {})
       } else {
-        await abortable(rename(temp, target), requestSignal)
+        if (publishing.has(resolved)) throw changedFile()
+        publishing.add(resolved)
+        let started = false
+        try {
+          const stat = await abortable(fs.promises.lstat(target), requestSignal)
+          if (!stat.isFile() || (await hashFile(target, requestSignal)) !== beforeHash) throw changedFile()
+          assertNotAborted(requestSignal)
+          if (versions.get(params.sessionId, resolved) !== expected) throw changedFile()
+          // Aborting the wait does not cancel an OS rename. Keep competing
+          // writers out until that operation really settles.
+          const pending = rename(temp, target).finally(() => publishing.delete(resolved))
+          started = true
+          await abortable(pending, requestSignal)
+        } catch (error: unknown) {
+          if (!started) publishing.delete(resolved)
+          if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw changedFile()
+          throw error
+        }
       }
+      const afterHash = hash(bytes)
+      versions.set(params.sessionId, resolved, afterHash)
       await emitCompleted(options, {
         operation: 'write',
         path: target,
         bytes: bytes.byteLength,
         beforeHash,
-        afterHash: hash(bytes),
+        afterHash,
         outcome: 'ok',
         acpSessionId: params.sessionId,
         profileId: options.profileId,
       })
       return {}
     } catch (error: unknown) {
-      if (requestSignal.aborted) void fs.promises.rm(temp, { force: true }).catch(() => {})
-      else await fs.promises.rm(temp, { force: true }).catch(() => {})
+      if (temp !== undefined) {
+        if (requestSignal.aborted) void fs.promises.rm(temp, { force: true }).catch(() => {})
+        else await fs.promises.rm(temp, { force: true }).catch(() => {})
+      }
       const concurrent = error instanceof AcpFileFailure && error.reason === 'concurrent-change'
       await emit(options.audit, {
+        ...(concurrent && { reason: 'concurrent-change' as const }),
         operation: 'write',
         path: target,
         bytes: bytes.byteLength,

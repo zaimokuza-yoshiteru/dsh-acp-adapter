@@ -169,7 +169,8 @@ import type { AcpSessionForkReason, AcpTerminalAuditData } from '../../domain/po
 import { hostSystemPrompt } from '../../domain/session/host-system-prompt.ts'
 import { AcpPromptContentError, prepareAcpPrompt, skillRouteForTools } from '../../domain/session/prompt-content.ts'
 import { generatedContextBlock, type AcpPromptProjection } from '../../runtime/text-block-boundary.ts'
-import { createAcpFileSystemHandlers } from '../../runtime/client-capabilities/filesystem.ts'
+import { createAcpFileSystemFactory } from '../../runtime/client-capabilities/filesystem.ts'
+import { localFileObservations } from '../tools/file-observations.ts'
 import { createAcpTerminalHandlers } from '../../runtime/client-capabilities/terminal.ts'
 import { HostTerminalOutcomes } from './terminal-outcomes.ts'
 import type { AcpHostToolControlOutcome } from '../../contract/tool-control-outcome.ts'
@@ -200,6 +201,7 @@ import { forkReplayMatchesBinding, forkSourceHint, inheritedForkMessage } from '
 import { AcpClientError, AcpDisconnectedError } from '../../protocol/v1/errors.ts'
 import { codeBuddyRefusalFailure, requestFailureMessage, signInFailureHint } from '../../protocol/v1/request-error.ts'
 import { isCodeBuddyConnection } from '../../agents/codebuddy.ts'
+import { antigravityVerificationNotice } from '../../agents/antigravity.ts'
 import { codexUsageRetryClock } from '../../agents/codex.ts'
 import { AcpHostContinuity, ensureHostContinuity } from './host-continuity.ts'
 import { AcpHostSettlementError } from '../../runtime/session/mcp-lease.ts'
@@ -3065,6 +3067,12 @@ export class AcpProfileAdapter extends LlmAdapter {
         let failure: unknown
         let cancelledRuntimeRetirement: Promise<void> | undefined
         let visibleContentEmitted = false
+        const verification =
+          profileKind === 'antigravity' &&
+          runtime.agentInfo?.name === 'Antigravity ACP Server' &&
+          !prompt.some((block) => block.type === 'text' && block.text.includes('Verification Required'))
+            ? antigravityVerificationNotice()
+            : undefined
         const blockedReasons = new Set<string>()
         // ACP has no final-vs-progress text marker. For the observed Devin
         // preamble-only failure, retain ordering evidence rather than guessing
@@ -3089,6 +3097,7 @@ export class AcpProfileAdapter extends LlmAdapter {
           observation: { anchor: string; seq: number },
           messageId?: string | null,
         ): Promise<void> => {
+          verification?.observe(content)
           if (profileKind === 'codex' && runtime.agentInfo?.name === '@agentclientprotocol/codex-acp') {
             usageClock =
               content.type === 'text'
@@ -3703,7 +3712,10 @@ export class AcpProfileAdapter extends LlmAdapter {
                     ...(runtime.historyForkPoint === undefined ? {} : { historyForkPoint: runtime.historyForkPoint }),
                   }
             const responseLocale =
-              response.stopReason !== 'end_turn' || !visibleContentEmitted || profileKind === 'devin'
+              response.stopReason !== 'end_turn' ||
+              !visibleContentEmitted ||
+              profileKind === 'devin' ||
+              verification?.matches()
                 ? turnLocale()
                 : undefined
             const reportedFinish = finishReason(
@@ -3713,10 +3725,30 @@ export class AcpProfileAdapter extends LlmAdapter {
                 ? response
                 : undefined,
             )
-            const responseFinish =
+            let responseFinish =
               interruptedForInput && options.signal?.aborted !== true && reportedFinish.kind !== 'error'
                 ? { kind: 'stop' as const }
                 : reportedFinish
+            if (
+              response.stopReason === 'end_turn' &&
+              verification?.matches() &&
+              !interruptedForInput &&
+              !promptSignal.aborted &&
+              !options.signal?.aborted &&
+              !blockedReasons.size &&
+              !teammateReportConfirmed &&
+              !turnConclusionConfirmed
+            ) {
+              responseFinish = {
+                kind: 'error',
+                failure: {
+                  code: 'ACP_VERIFICATION_REQUIRED',
+                  message: /^zh(?:[-_]|$)/i.test(responseLocale ?? '')
+                    ? 'Antigravity 只返回了验证提示。请在 Antigravity 中完成验证，并在重试前检查已执行的操作。'
+                    : 'Antigravity only returned a verification notice. Please verify in Antigravity and check for any completed actions before retrying.',
+                },
+              }
+            }
             // The subagent result uses the last assistant message. Include the Host's observed
             // blocker even if the Agent returns partial work or claims the operation succeeded.
             const delegationBlock = blockedReasons.size ? [...blockedReasons].join('\n') : undefined
@@ -4251,9 +4283,14 @@ export class AcpProfileAdapter extends LlmAdapter {
                     ? 'Agent 连接已中断。'
                     : 'The Agent disconnected.'
                   : signInFailureHint(failure.cause as RequestError, zh)
-              const advice = zh
-                ? '本轮执行结果未知，请先核对已完成的操作，再决定是否重试。'
-                : ' The outcome is unknown. Check what ran before retrying.'
+              const advice =
+                failure instanceof AcpDisconnectedError
+                  ? zh
+                    ? '本轮执行结果未知，请先核对已完成的操作，再决定是否重试。'
+                    : ' The outcome is unknown. Check what ran before retrying.'
+                  : zh
+                    ? '请求已发出，无法确认 Agent 在认证失败前做了哪些操作。不会自动重发，请先核对文件和任务记录。'
+                    : ' The request was sent. The Agent may have acted before authentication failed. It will not be resent automatically. Check your files and task history first.'
               throw LlmError.fromFailure({ message: why + advice, code: failure.code }, { cause: failure })
             }
             if (failure instanceof AcpClientError && failure.kind !== 'crash') {
@@ -5251,11 +5288,11 @@ export class AcpProfileAdapter extends LlmAdapter {
           },
         )
       },
-      createFileSystemHandlers: () =>
-        createAcpFileSystemHandlers({
-          profileId: this.profileId,
-          ...(appendFileAudit === undefined ? {} : { audit: appendFileAudit }),
-        }),
+      createFileSystemHandlers: createAcpFileSystemFactory({
+        profileId: this.profileId,
+        ...(session && { observations: localFileObservations(session.identity ?? session) }),
+        ...(appendFileAudit === undefined ? {} : { audit: appendFileAudit }),
+      }),
       createTerminalHandlers: ({ cwd: launchCwd, env }) =>
         createAcpTerminalHandlers({
           subprocess: processSeam,

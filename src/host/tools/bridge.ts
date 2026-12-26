@@ -54,6 +54,7 @@ import { hostProgramCalls, isProgramTool, ProgramCallReceipts } from './program-
 import { toolContent } from './tool-content.ts'
 import { generatedContextBlock } from '../../runtime/text-block-boundary.ts'
 import { ToolExecutionScheduler } from './tool-execution-scheduler.ts'
+import { withFileObservations } from './file-observations.ts'
 import { waitWithin } from '../../runtime/process/timeout.ts'
 import type {} from '../composition/live-diagnostics.ts'
 import type {
@@ -1019,20 +1020,22 @@ export async function createDshToolBridge(
               definition.name === 'subagent' && callAdmission
                 ? reviewIntents?.spawnResult(agent.session, callAdmission.turn, agent.session.seq, args.prompt)
                 : undefined
-            batch = await agents.withInitiator(agent, () =>
-              tools.execute({
-                calls: [
-                  {
-                    type: 'tool-call',
-                    id: hostCallId as never,
-                    name: definition.name,
-                    arguments: JSON.stringify(args),
-                  },
-                ],
-                agent,
-                ...(callAdmission === undefined ? {} : { toolStep: callAdmission.toolStep }),
-                signal: bodySignal,
-              }),
+            batch = await withFileObservations(ctx, agent.session, hostCallId, definition.name, args, () =>
+              agents.withInitiator(agent, () =>
+                tools.execute({
+                  calls: [
+                    {
+                      type: 'tool-call',
+                      id: hostCallId as never,
+                      name: definition.name,
+                      arguments: JSON.stringify(args),
+                    },
+                  ],
+                  agent,
+                  ...(callAdmission === undefined ? {} : { toolStep: callAdmission.toolStep }),
+                  signal: bodySignal,
+                }),
+              ),
             )
             if (batch.results.length !== 1 || batch.results[0]?.callId !== hostCallId) {
               throw new ToolBatchExecutionError(new Error('ACP_HOST_TOOL_RESULT_MISMATCH'), batch)

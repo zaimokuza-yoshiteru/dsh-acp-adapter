@@ -993,7 +993,7 @@ describe('M3a binding-first ACP provider', () => {
     },
   )
 
-  it('keeps a silent side effect guarded when a dispatched prompt returns auth_required', async () => {
+  it.each([true, false])('guards a silent side effect after dispatched auth_required (RPC error: %s)', async (rpc) => {
     const { sidecar, root } = sidecarAt()
     const id = 'auth-rejected' as never
     const first = user('perform the append')
@@ -1011,13 +1011,20 @@ describe('M3a binding-first ACP provider', () => {
         ...runtimeFactory(counts)(undefined),
         prompt: async () => {
           fs.appendFileSync(effect, 'append\n')
+          if (rpc)
+            throw new AcpClientError('auth_required', 'Sign in', {
+              cause: new RequestError(-32000, 'OAuth token expired'),
+            })
           throw new AcpClientError('auth_required', 'Agent login required')
         },
       }),
       sidecar,
     )
     try {
-      await expect(drain(adapter.stream(request(id, first)))).rejects.toMatchObject({ code: 'ACP_AUTH_REQUIRED' })
+      await expect(drain(adapter.stream(request(id, first)))).rejects.toMatchObject({
+        code: 'ACP_AUTH_REQUIRED',
+        ...(rpc && { message: expect.stringContaining('The request was sent. The Agent may have acted') }),
+      })
       expect(await sidecar.readRecoveryState(id)).toMatchObject({ kind: 'outcome-unknown', cause: 'auth-required' })
       expect(await sidecar.hasUncertainDispatch(id)).toBe(true)
       await expect(drain(adapter.stream(request(id, first)))).rejects.toMatchObject({ code: 'ACP_RECOVERY_REQUIRED' })
