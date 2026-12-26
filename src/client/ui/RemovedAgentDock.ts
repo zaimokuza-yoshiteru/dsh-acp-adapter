@@ -10,20 +10,21 @@ import type { AcpRemoteLike } from '../data/acp-remote.ts'
 import { includesRoute, type ManagedAcpRouteCatalog } from '../data/managed-routes.ts'
 import css from './AcpRecoveryDock.module.css'
 
+// A blank draft can still use the picker (undefined). An established but
+// unverified conversation (null) must not change the global default either.
+type Source = string | null | undefined
+
 /** DSH has one block per Session, shared by its main and embedded views and by other plugins. */
 export class RemovedAgentBlocks {
-  private readonly active = new Map<
-    SessionId,
-    { source: string | undefined; reason: string; refs: number; stop(): void }
-  >()
+  private readonly active = new Map<SessionId, { source: Source; reason: string; refs: number; stop(): void }>()
 
   constructor(private readonly resolve: (id: SessionId) => ComposerBlocks | undefined) {}
 
-  source(id: SessionId): string | undefined {
+  source(id: SessionId): Source {
     return this.active.get(id)?.source
   }
 
-  hold(id: SessionId, reason: string, source?: string): () => void {
+  hold(id: SessionId, reason: string, source?: Source): () => void {
     let entry = this.active.get(id)
     if (!entry || entry.reason !== reason || entry.source !== source) {
       this.active.delete(id)
@@ -91,6 +92,21 @@ export function removedAgentReason(
 export function removedAgentBinding(provider: string, routes: AcpOwnedRoutesView, backend: AcpBackendState) {
   if (backend.state !== 'established' || !backend.acpBinding || backend.provider !== provider) return false
   return !includesRoute(routes.providers, provider) || backend.replacedAgent === true
+}
+
+export function removedAgentStatus(
+  reason: Reason | undefined,
+  catalog: ManagedAcpRouteCatalog['status'],
+  executed: boolean,
+  mayRead: boolean,
+  proof?: { bound: boolean | undefined },
+) {
+  if (reason === 'history' && catalog !== 'ready') return catalog === 'failed' ? 'failed' : 'checking'
+  if (reason !== 'verify') return reason
+  if (!mayRead) return executed ? 'denied' : undefined
+  if (!proof) return 'checking'
+  if (proof.bound === undefined) return 'failed'
+  return proof.bound ? 'history' : undefined
 }
 
 /** Retry only the read. Never retry a prompt or overlap a stalled verification. */
@@ -177,33 +193,22 @@ export function RemovedAgentDock({
   }, [remote, routes, sessionId, verify, retry])
   const checked =
     verify && proof?.id === sessionId && proof.provider === verify && proof.routes === routes ? proof : undefined
-  const source = reason === 'history' || checked?.bound ? previous : undefined
-  const checking =
-    reason === 'checking' ||
-    (reason === 'verify' && (mayRead || executed) && !checked) ||
-    (source && !managed.hasSnapshot())
-  const failed = checked && checked.bound === undefined
-  const kind = failed
-    ? 'failed'
-    : checking
-      ? 'checking'
-      : source
-        ? 'history'
-        : reason === 'selection'
-          ? 'selection'
-          : undefined
+  const kind = removedAgentStatus(reason, managed.status, executed, mayRead, checked)
+  const source = kind === 'history' ? previous : previous ? null : undefined
   const message =
-    kind === 'checking' && verify
-      ? t('removedAgentVerifying')
-      : kind === 'checking' || kind === 'failed'
-        ? t('removedAgentChecking')
-        : kind === 'history'
-          ? includesRoute(routes.providers, previous)
-            ? t('removedAgentReplaced')
-            : t('removedAgentHistory')
-          : kind === 'selection'
-            ? t('removedAgentSelection')
-            : undefined
+    kind === 'denied'
+      ? t('removedAgentDenied')
+      : kind === 'checking' && verify
+        ? t('removedAgentVerifying')
+        : kind === 'checking' || kind === 'failed'
+          ? t('removedAgentChecking')
+          : kind === 'history'
+            ? includesRoute(routes.providers, previous)
+              ? t('removedAgentReplaced')
+              : t('removedAgentHistory')
+            : kind === 'selection'
+              ? t('removedAgentSelection')
+              : undefined
   const placeholder = kind && t('removedAgentBlocked')
   useLayoutEffect(
     () => (placeholder ? blocks.hold(sessionId, placeholder, source) : undefined),
@@ -218,10 +223,17 @@ export function RemovedAgentDock({
       { className: css.surface },
       h('span', { className: css.summaryIcon, 'aria-hidden': true }, h(IconWarningTriangleOutlineRegular)),
       h('span', { className: css.summaryText }, message),
-      failed &&
+      kind === 'failed' &&
         h(
           Button,
-          { variant: 'outline', size: 'sm', onClick: () => setRetry((value) => value + 1) },
+          {
+            variant: 'outline',
+            size: 'sm',
+            onClick: () => {
+              if (reason === 'history') void managed.refresh()
+              else setRetry((value) => value + 1)
+            },
+          },
           t('activity.detailRetry'),
         ),
     ),

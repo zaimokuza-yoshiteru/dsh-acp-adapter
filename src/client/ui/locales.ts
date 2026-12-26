@@ -886,6 +886,8 @@ const zh = {
   crossBackendDiagnostics: '查看技术详情',
   removedAgentChecking: '暂时无法确认 Agent 是否可用，草稿已保留。',
   removedAgentVerifying: '正在核对原 Agent，草稿已保留…',
+  removedAgentDenied: '没有权限核对原 Agent。草稿已保留，请联系管理员或另开会话。',
+  removedAgentChoiceBlocked: '尚未确认原 Agent，模型未切换。',
   removedAgentHistory: '原 Agent 已移除，历史和草稿仍在这里。请选择可用模型另开会话。',
   removedAgentReplaced: '重新添加的 Agent 无法接续原会话。历史和草稿仍在这里，请选择模型另开会话。',
   removedAgentSelection: '所选 Agent 已不可用。请在下方选择可用模型后再发送。',
@@ -1826,6 +1828,9 @@ const en: Record<AcpLocaleKey, string> = {
   crossBackendDiagnostics: 'View technical details',
   removedAgentChecking: 'Agent availability is unconfirmed. Your draft stays here.',
   removedAgentVerifying: 'Checking the original Agent. Your draft stays here…',
+  removedAgentDenied:
+    'You lack permission to check the original Agent. Your draft stays here. Contact an administrator or start a new session.',
+  removedAgentChoiceBlocked: 'The original Agent is unverified. The model has not changed.',
   removedAgentHistory:
     'The original Agent was removed. Your history and draft stay here. Choose a model to start a new session.',
   removedAgentReplaced:

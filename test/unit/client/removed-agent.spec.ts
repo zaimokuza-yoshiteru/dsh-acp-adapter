@@ -8,6 +8,7 @@ import {
   RemovedAgentBlocks,
   removedAgentBinding,
   removedAgentReason,
+  removedAgentStatus,
 } from '../../../src/client/ui/RemovedAgentDock.ts'
 
 const directory: ModelDirectoryState = {
@@ -65,6 +66,19 @@ it('checks reinstalled providers against this session only, including after a re
   expect(removedAgentBinding(provider, reused, { ...prior, provider: 'acp-b' })).toBe(false)
   expect(removedAgentBinding(provider, reused, { state: 'established', provider })).toBe(false)
   expect(removedAgentBinding(provider, reused, { state: 'blank' })).toBe(false)
+})
+
+it('separates an unavailable catalog, a failed binding read and missing access from a blank picker', () => {
+  expect(removedAgentStatus('history', 'loading', true, true)).toBe('checking')
+  expect(removedAgentStatus('history', 'failed', true, true)).toBe('failed')
+  expect(removedAgentStatus('history', 'ready', true, true)).toBe('history')
+  expect(removedAgentStatus('verify', 'ready', true, true)).toBe('checking')
+  expect(removedAgentStatus('verify', 'ready', true, true, { bound: undefined })).toBe('failed')
+  expect(removedAgentStatus('verify', 'ready', true, false)).toBe('denied')
+  expect(removedAgentStatus('verify', 'ready', false, false)).toBeUndefined()
+  expect(removedAgentStatus('verify', 'ready', true, true, { bound: false })).toBeUndefined()
+  expect(removedAgentStatus('selection', 'failed', false, false)).toBe('selection')
+  expect(removedAgentStatus(undefined, 'failed', false, false)).toBeUndefined()
 })
 
 it('retries transient session checks without mistaking a failed read for the current installation', async () => {
@@ -160,7 +174,11 @@ it('holds a shared block until the last view leaves, without claiming or clearin
   expect(owners.source(id)).toBeUndefined()
   store.set(undefined)
   expect(store.getSnapshot()).toBeUndefined()
+  const unverified = owners.hold(id, 'Agent unavailable', null)
+  expect(owners.source(id)).toBeNull()
   const stale = owners.hold(id, 'Agent removed', 'acp-a')
+  unverified()
+  expect(owners.source(id)).toBe('acp-a')
   const current = owners.hold(id, 'Choose a model')
   stale()
   expect(store.getSnapshot()?.reason).toBe('Choose a model')

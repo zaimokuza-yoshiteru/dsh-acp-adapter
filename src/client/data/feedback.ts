@@ -11,6 +11,7 @@ export type AcpUiOutcome =
   | 'delete-failed'
   | 'session-option-failed'
   | 'agent-permission-mode'
+  | 'agent-check-required'
   | 'member-model-unavailable'
   | 'member-model-check-failed'
   | 'fork-failed'

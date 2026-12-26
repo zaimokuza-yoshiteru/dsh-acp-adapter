@@ -428,7 +428,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
   )
   const removedAgents = new RemovedAgentBlocks((id) => sessions.scope(id)?.get('conversation')?.blocks)
   const onBlankRebound = (id: SessionId) => {
-    if (removedAgents.source(id)) void managedRoutes.refresh()
+    if (removedAgents.source(id) !== undefined) void managedRoutes.refresh()
   }
   installMemberModelPickerGuard(
     ctx,
@@ -439,8 +439,9 @@ async function registerUi(ctx: ClientContext): Promise<void> {
     { routes: managedRoutes.store, settings: settingsScope },
     (id, target) => {
       const provider = removedAgents.source(id)
-      if (!provider) return false
-      coordinator.offerForRemovedAgent(id, provider, target)
+      if (provider === undefined) return false
+      if (provider === null) feedback.report('agent-check-required')
+      else coordinator.offerForRemovedAgent(id, provider, target)
       return true
     },
   )

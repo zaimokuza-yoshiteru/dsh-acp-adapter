@@ -73,9 +73,16 @@ export async function bindingOwnerOf(
   sessionId: string,
   installations: ReadonlyMap<string, string>,
   sidecar: Pick<AcpSidecar, 'readLatestBinding' | 'readRecoveryState'>,
+  headerProvider: () => string | undefined,
 ): Promise<{ provider: string; replacedAgent?: true } | undefined> {
   if (!isSafeSessionId(sessionId)) return undefined
   const lookup = await sidecar.readLatestBinding(sessionId as never)
+  // An old header identifies the route, never its installation. Falling back
+  // to that name alone would unblock a draft before the Host rejects the send.
+  if (lookup?.status === 'outdated' && installations.size) {
+    const profile = acpAgentIdFromRoute(headerProvider() ?? '')
+    if (profile && installations.has(profile)) throw new Error('Cannot verify the reinstalled Agent binding')
+  }
   if (lookup?.status !== 'ok') return undefined
   const { provider, profileId, launchFingerprint, agentSessionId, generation } = lookup.binding
   const installation = installations.get(profileId)
@@ -777,7 +784,13 @@ export async function installInstalledProfileRegistry(
       // the additive provider composition useful to the stock header utility
       // without creating a second Agent lifecycle in the provider bridge.
       backendFacts: {
-        readBindingOwner: (sessionId) => bindingOwnerOf(sessionId, profileInstances, sidecar),
+        readBindingOwner: (sessionId) =>
+          bindingOwnerOf(
+            sessionId,
+            profileInstances,
+            sidecar,
+            () => sessionStore?.get(sessionId)?.requestHeader()?.config.provider,
+          ),
         readBindingProvider: async (sessionId) => {
           if (!isSafeSessionId(sessionId)) return undefined
           const lookup = await sidecar.readLatestBinding(sessionId as never).catch(() => undefined)

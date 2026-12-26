@@ -173,15 +173,49 @@ it('keeps a draft across removal in another window, reload, canceled selection a
     await capture(chat, 'reinstalled')
     await input(chat).press('Enter')
     await assertProtected()
+    const failure = chat.locator('[data-acp-removed-agent="failed"]')
+    const retry = failure.getByRole('button', { name: 'Retry', exact: true })
+    const originalDefault = host.ctx.agentDefaultModel.currentSelection()
+    let picks = 0
+    chat.on('request', (request) => {
+      if (request.url().endsWith('/api/session/selectModel')) picks++
+    })
+    const assertUnverified = async () => {
+      await selectB(chat, 'acp-a')
+      await chat
+        .getByText(/The original Agent is unverified/)
+        .first()
+        .waitFor()
+      expect(picks).toBe(0)
+      expect(await dialog.isVisible()).toBe(false)
+      expect(host.ctx.agentDefaultModel.currentSelection()).toEqual(originalDefault)
+      expect(await input(chat).innerText()).toBe(draft)
+      expect(await submit(chat).isDisabled()).toBe(true)
+    }
+    // Exhaust the route catalog itself, independently of the session check.
+    const catalog = '**/api/dshAcp/ownedProviderRoutes'
+    let attempts = 0
+    await chat.route(catalog, (route) => {
+      attempts++
+      return route.abort('failed')
+    })
+    await chat.reload()
+    await retry.waitFor()
+    expect(attempts).toBeGreaterThanOrEqual(4)
+    await assertUnverified()
+    await chat.unroute(catalog)
+    await retry.press('Enter')
+    await replaced.waitFor()
+    await assertProtected()
+
     outage = 'persistent'
     checks = 0
     await chat.reload()
-    const failure = chat.locator('[data-acp-removed-agent="failed"]')
-    const retry = failure.getByRole('button', { name: 'Retry', exact: true })
     await retry.waitFor()
     expect(await submit(chat).isDisabled()).toBe(true)
     expect(await input(chat).innerText()).toBe(draft)
     await capture(chat, 'retry-en')
+    await assertUnverified()
     await host.ctx.settings.replace('locale', { preference: 'zh' })
     await host.ctx.settings.replace('ui-theme', { preference: 'dark' })
     await chat.setViewportSize({ width: 390, height: 844 })
