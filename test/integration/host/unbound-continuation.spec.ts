@@ -98,7 +98,11 @@ async function harness(
     sidecar,
   )
   ctx.llm.registerAdapter(['acp-unbound'], adapter)
-  const agent = await ctx.agentLoop.create(sessionId, { provider: 'acp-unbound', model: 'scripted' }, { cwd: root })
+  const { agent } = await ctx.agents.create({
+    sessionId,
+    agentOptions: { provider: 'acp-unbound', model: 'scripted' },
+    meta: { cwd: root },
+  })
   cleanup.push(() => adapter.disposeSession({ id: agent.session.id, identity: agent.session }))
   const lastTurnEnd = () => agent.session.snapshotEvents().findLast((event) => event.type === 'turn/end')
   return { ctx, agent, sidecar, prompts, lastTurnEnd }

@@ -169,9 +169,12 @@ async function createHarness(sessionId: string) {
 
   const adapter = new ScriptedAdapter()
   ctx.llm.registerAdapter(['bridge-feedback-test'], adapter)
-  const agent = await ctx.agentLoop.create(SessionId(sessionId), {
-    provider: 'bridge-feedback-test',
-    model: 'scripted',
+  const { agent } = await ctx.agents.create({
+    sessionId: SessionId(sessionId),
+    agentOptions: {
+      provider: 'bridge-feedback-test',
+      model: 'scripted',
+    },
   })
   ctx.tools.register(
     defineTool({

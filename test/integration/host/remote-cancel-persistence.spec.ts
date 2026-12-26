@@ -104,7 +104,11 @@ async function harness(cancelAt = 1, emitText = true, atomicSteering = false) {
     sidecar,
   )
   ctx.llm.registerAdapter(['acp-cancel-test'], adapter)
-  const agent = await ctx.agentLoop.create(sessionId, { provider: 'acp-cancel-test', model: 'scripted' }, { cwd: root })
+  const { agent } = await ctx.agents.create({
+    sessionId,
+    agentOptions: { provider: 'acp-cancel-test', model: 'scripted' },
+    meta: { cwd: root },
+  })
   const session = agent.session
   cleanup.push(() => adapter.disposeSession({ id: session.id, identity: session }))
   return {
