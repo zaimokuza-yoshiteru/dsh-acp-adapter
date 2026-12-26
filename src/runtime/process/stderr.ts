@@ -11,11 +11,11 @@ export const DEFAULT_STDERR_MAX_BYTES = 64 * 1024
  * 默认 stderr 脱敏：滤常见 token 形状——JWT、GitHub 系令牌、`sk-` 系 API key、
  * Bearer 头、`api_key/token/secret/password=value` 形键值对。
  */
-import { redactSecretText } from '../../domain/observability/redaction.ts'
+import { maskPrivateKeyBlocks, redactSecretText } from '../../domain/observability/redaction.ts'
 
 export const defaultRedactStderrLine = redactSecretText
 
-const PRIVATE_KEY_BEGIN = /-----BEGIN ((?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY)-----/u
+const PRIVATE_KEY_BEGIN = /-----BEGIN ([A-Z0-9 ]{0,40}PRIVATE KEY)-----/u
 const PRIVATE_KEY_SCAN_CARRY = 96
 
 /** Bounded streaming PEM scanner for frames that may be split, redrawn, or discarded. */
@@ -74,9 +74,7 @@ export class StderrRing {
     // Keep complete, bounded PEM blocks together so the shared redactor can
     // preserve surrounding diagnostic text. Larger inputs are handled per line.
     if (Buffer.byteLength(rawLine, 'utf8') < this.maxBytes) {
-      const inputLines = this.redact(rawLine).split(/\r?\n/u)
-      if (rawLine.endsWith('\n')) inputLines.pop()
-      for (const inputLine of inputLines) this.pushRedactedLine(inputLine)
+      this.pushBounded(rawLine)
       return
     }
     const inputLines = rawLine.split(/\r?\n/u)
@@ -107,32 +105,29 @@ export class StderrRing {
       this.pushTruncatedLine(scanner.openEndMarker)
       return
     }
-    // The shared redactor removes complete PEM blocks in one pass. Keep this
-    // state for key blocks split across pushes.
-    for (const inputLine of this.redact(rawLine).split(/\r?\n/u)) this.pushRedactedLine(inputLine)
+    this.pushBounded(rawLine)
   }
 
-  private pushRedactedLine(redactedLine: string): void {
-    let line = redactedLine
-    if (this.activePrivateKeyEndMarker !== undefined) {
-      const end = line.indexOf(this.activePrivateKeyEndMarker)
-      if (end === -1) return
-      line = line.slice(end + this.activePrivateKeyEndMarker.length)
+  /** Whole-text redactors can mask the BEGIN line itself. Track the raw boundary
+   * first so the next push still knows whether it starts inside a private block. */
+  private pushBounded(input: string): void {
+    const marker = this.activePrivateKeyEndMarker
+    if (marker !== undefined) {
+      const end = input.indexOf(marker)
+      if (end < 0) return
+      input = input.slice(end + marker.length)
       this.activePrivateKeyEndMarker = undefined
-      if (line.length === 0) return
+      if (!input) return
     }
-
-    const begin = /-----BEGIN ((?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY)-----/u.exec(line)
-    if (begin !== null) {
-      const beginAt = begin.index ?? 0
-      const endMarker = `-----END ${begin[1]}-----`
-      const bodyAt = beginAt + begin[0].length
-      if (line.indexOf(endMarker, bodyAt) === -1) this.activePrivateKeyEndMarker = endMarker
-      this.store('<redacted-private-key>')
-      return
+    if (input.includes('-----BEGIN ')) {
+      const scanner = new StderrPrivateKeyScanner(undefined)
+      scanner.push(input)
+      this.activePrivateKeyEndMarker = scanner.openEndMarker
+      input = maskPrivateKeyBlocks(input)
     }
-
-    this.store(line)
+    const lines = this.redact(input).split(/\r?\n/u)
+    if (input.endsWith('\n')) lines.pop()
+    for (const line of lines) this.store(line)
   }
 
   private store(line: string): void {

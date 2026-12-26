@@ -6,6 +6,16 @@ import {
 } from '../../../../src/domain/observability/redaction.ts'
 
 describe('shared secret redaction', () => {
+  it('masks unlabelled provider formats in prose and structured activity without hiding counters', () => {
+    const secrets = ['glpat-' + 'a'.repeat(20), 'npm_' + 'b'.repeat(36), 'hf_' + 'c'.repeat(30)]
+    const value = 'Before ' + secrets.join(' / ') + ' after'
+    const safe = 'Before <redacted> / <redacted> / <redacted> after'
+    expect(redactSecretText(value)).toBe(safe)
+    expect(redactSecretText(safe)).toBe(safe)
+    expect(redactActivityValue({ text: value, inputTokens: 13 })).toEqual({ text: safe, inputTokens: 13 })
+    expect(redactSecretText('npm_config glpat-short hf_user')).toBe('npm_config glpat-short hf_user')
+  })
+
   it('redacts credential arguments in command text and argv at any position', () => {
     const argv = ['cli', '--token', 'private value', '--json', '--api-key', 'second', '--verbose']
     const command = String.raw`cli --token 'private '\''value' --json --api-key "second value" --verbose`
@@ -48,6 +58,14 @@ describe('shared secret redaction', () => {
     }
     const publicUrls = `https://${suffix} https://example.invalid?email=a@b.example https://example.invalid#@anchor`
     expect(redactSecretText(publicUrls)).toBe(publicUrls)
+  })
+
+  it('hides the entire private key even when a header would swallow the opening line', () => {
+    for (const text of [
+      'Private-Key: -----BEGIN PRIVATE KEY-----\nSYNTHETIC_BODY\n-----END PRIVATE KEY-----',
+      'private_key=-----BEGIN RSA PRIVATE KEY-----\nSYNTHETIC_BODY',
+    ])
+      expect(redactSecretText(text)).not.toContain('SYNTHETIC_BODY')
   })
 
   it('redacts common AWS, Slack, Google, and PEM credential forms', () => {

@@ -1,6 +1,11 @@
 import { createSensitiveFieldMatcher, redactSecretText } from '../../contract/redaction.ts'
 
-export { createSensitiveFieldMatcher, isSensitiveActivityField, redactSecretText } from '../../contract/redaction.ts'
+export {
+  createSensitiveFieldMatcher,
+  isSensitiveActivityField,
+  maskPrivateKeyBlocks,
+  redactSecretText,
+} from '../../contract/redaction.ts'
 
 /** Redact an activity's structured payload before it is flattened or clipped for display. */
 export function redactActivityValue(input: unknown, maxStringChars = Infinity): unknown {
