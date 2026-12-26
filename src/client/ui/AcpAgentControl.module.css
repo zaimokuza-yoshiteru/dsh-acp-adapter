@@ -67,15 +67,19 @@
   flex: none;
 }
 
-/* Follow the native model selector's compact state even in a desktop split pane.
-   Show the Agent once, moving it here only when DSH replaces its model label. */
-.trigger:has(.compactAgentIcon) .triggerIcon {
-  display: var(--dsh-composer-model-text-display, inline-flex);
-}
 .compactAgentIcon {
-  display: var(--dsh-composer-model-icon-display, none);
+  display: none;
   flex: none;
   line-height: 0;
+}
+
+/* DSH scopes its compact model variables to the model slot. Match the row
+   outside our style scope so the Agent appears once, even in a split pane. */
+[data-model-compact] .trigger:where(:scope, *):has(.compactAgentIcon) .triggerIcon {
+  display: none;
+}
+[data-model-compact] .compactAgentIcon:where(:scope, *) {
+  display: inline-flex;
 }
 
 .summary,

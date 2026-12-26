@@ -13,6 +13,7 @@ This log also covers release candidates. Check [GitHub Releases](https://github.
 - 意外退出后，若上次操作的结果未知，打开会话即可核对并重新连接。重连不会重复提交上次请求。
 - 审批卡区分单次与持续授权，目标变化时取消旧请求。Codex 审查会复核账号与工作区，审查额度不足时单独提示。
 - 移除 Agent 后保留会话和文字草稿。编辑环境变量时只显示变量名。Devin 的大型模型列表可先选择，再加载所选模型的设置。
+- 窄窗口和分屏时，Agent 图标会随 DSH 模型选择器的折叠状态移动。
 
 ### English
 
@@ -21,6 +22,7 @@ This log also covers release candidates. Check [GitHub Releases](https://github.
 - Reopen an interrupted session to check whether the last operation took effect. Reconnecting does not resend the request.
 - Approval cards distinguish one-time and persistent access. A changed target cancels the old request. Codex reviews recheck account and workspace identity and report reviewer quota limits separately.
 - Removing an Agent preserves the conversation and its text draft. Environment settings show saved variable names only. Large Devin catalogs let you select a model while its settings load.
+- In narrow windows and split panes, the Agent icon follows the native model selector’s compact state.
 
 ## 0.4.0-alpha.2.1
 

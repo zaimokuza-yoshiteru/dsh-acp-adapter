@@ -14,7 +14,7 @@ it('tracks model-specific speed through selection, acknowledgement, reload, rese
   const host = await launchAdapterWorld()
   let browser: TestBrowser | undefined
   let restore: (() => void) | undefined
-  const evidence = join(root, '.local/composer-1213')
+  const evidence = process.env.DSH_E2E_EVIDENCE_DIR ?? join(root, '.local/composer-options')
   mkdirSync(evidence, { recursive: true })
   try {
     const peer = join(root, 'test/mock-agent/mock-agent.ts')
@@ -154,10 +154,13 @@ it('tracks model-specific speed through selection, acknowledgement, reload, rese
     const desktop = required(page.viewportSize())
     await page.setViewportSize({ width: 320, height: 844 })
     await trigger.locator(mark).waitFor()
+    expect(await model.locator(mark).isVisible()).toBe(false)
     if (direct) await card.locator('[data-dsh-acp-quota] progress').waitFor()
     await expectSameRow()
+    await capture('composer-320')
     await page.setViewportSize(desktop)
     await model.locator(mark).waitFor()
+    expect(await trigger.locator(mark).isVisible()).toBe(false)
     await trigger.click()
     expect(await speed.count()).toBe(0)
     await page.keyboard.press('Escape')
