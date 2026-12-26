@@ -7,15 +7,16 @@ export const E2E_SHARD_COUNT = 4
 export const NATIVE_PARITY_FILE = 'test/e2e/native-parity.e2e.ts'
 export const NATIVE_PARITY_PROFILES = ['claude', 'codex', 'devin'] as const
 
-// Approximate median runtime of the slowest fixtures, rounded to 5s. Weights
+// Approximate CI runtime of the slowest fixtures, rounded to 5s. Weights
 // only affect placement. Live suites still enter the inventory but are opt-in.
-const parityWeights = { devin: 200, codex: 180, claude: 190 }
+const parityWeights = { devin: 250, codex: 180, claude: 190 }
 const fileWeights: Record<string, number> = {
+  'acp-model-switch': 165,
   'agent-controls': 135,
+  'session-handoff': 125,
   'parent-permission-options': 110,
-  'session-handoff': 105,
-  'agent-teams': 95,
-  'acp-model-switch': 80,
+  'agent-teams': 105,
+  'permission-lifecycle': 100,
   'stream-segments': 70,
   'native-work-details': 65,
   'terminal-jobs': 65,
@@ -32,6 +33,11 @@ const fileWeights: Record<string, number> = {
   'optional-input-ui': 40,
   'plugin-panel': 40,
   'permission-isolation': 35,
+  'native-fork': 35,
+  'removed-agent-draft': 35,
+  'approval-cost': 30,
+  'long-conversation': 30,
+  'account-plan': 30,
   'hover-responsive': 30,
 }
 
