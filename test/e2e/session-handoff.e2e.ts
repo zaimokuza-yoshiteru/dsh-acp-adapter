@@ -13,6 +13,8 @@ import { dockSessionBeside } from './session-panel.ts'
 import { openAcpPluginDetail, returnToConversation } from './plugin-panel.helpers.ts'
 import type { Page } from 'playwright'
 import { CREATOR_PLAN, type CreatorRecord } from '../mock-agent/creator-turn.ts'
+import { OPTIONAL_TOOL_PLAN, type OptionalToolRecord } from '../mock-agent/optional-tools-turn.ts'
+import { callResult } from './optional-tool-world.ts'
 
 class HandoffSource extends LlmAdapter {
   summaries = 0
@@ -61,6 +63,7 @@ async function prepare(host: AdapterWorld, page: Page, scenario: string, browser
           MOCK_PROFILE: 'codex',
           MOCK_SCENARIO: 'regression',
           MOCK_LOG: log,
+          ...(scenario === 'search' && { MOCK_OPTIONAL_TOOL_RESULTS: join(host.workspaceCwd, 'handoff-search.jsonl') }),
           ...(scenario.startsWith('history') && {
             MOCK_CREATOR_RESULTS: join(host.workspaceCwd, 'history-reads.jsonl'),
           }),
@@ -212,7 +215,10 @@ async function enterSourceCheckout(host: AdapterWorld, sourceId: string) {
 
 async function withHandoff(scenario: string, run: (fixture: Awaited<ReturnType<typeof prepare>>) => Promise<void>) {
   const remoteAuthority = scenario === 'blank' && !process.env.DSH_E2E_ELECTRON ? 'acp-lan.test' : undefined
-  const host = await launchAdapterWorld({ remoteAuthority })
+  const host = await launchAdapterWorld({
+    remoteAuthority,
+    optionalBundles: scenario === 'search' ? ['session-search'] : [],
+  })
   let browser: TestBrowser | undefined
   try {
     browser = await launchBrowser({
@@ -338,6 +344,7 @@ it('keeps legacy SSH delivery manual and copies the edited draft without history
       const instruction = 'Verify /review with pnpm --filter @scope/app test and check dsh-session:Ingi'
       await documentField.fill(document)
       await editor.getByRole('textbox', { name: /What should happen next/ }).fill(instruction)
+      await editor.getByRole('checkbox').check()
       await editor.getByRole('button', { name: 'Send', exact: true }).click()
       const copy = editor.getByRole('button', { name: 'Copy handoff', exact: true })
       await copy.waitFor()
@@ -435,8 +442,12 @@ it('sends only the edited handoff once when history access is off, including aft
       await choose()
       const destinationId = await preview()
       expect(targetPrompts()).toHaveLength(0)
+      const consent = editor.getByRole('checkbox')
+      await editor.getByText(/DSH session search has separate permissions/).waitFor()
+      await consent.check()
       await documentField.fill('SHARED_BRIEF')
-      await editor.getByRole('checkbox').check()
+      expect(await consent.isChecked()).toBe(false)
+      await consent.check()
       await editor.getByText(/details you removed/).waitFor()
       const task = editor.getByRole('textbox', { name: /what should happen next/i })
       const saved = page.waitForResponse(
@@ -446,12 +457,15 @@ it('sends only the edited handoff once when history access is off, including aft
           response.request().postDataJSON()?.payload?.args?.command?.instruction === 'Only review the tests.',
       )
       await task.fill('Only review the tests.')
+      expect(await consent.isChecked()).toBe(false)
       expect((await (await saved).json()).result.value).toMatchObject({ document: 'SHARED_BRIEF', allowHistory: false })
       await editor.getByText('Draft saved', { exact: true }).waitFor()
+      await consent.check()
       await host.ctx.settings.replace('ui-theme', { preference: 'dark' })
       await host.ctx.settings.replace('locale', { preference: 'zh' })
       await page.setViewportSize({ width: 390, height: 844 })
-      await editor.getByText(/即使从摘要/).waitFor()
+      await editor.getByText(/接收方能查到从摘要中删去的内容/).waitFor()
+      await editor.getByText(/另行批准 DSH 搜索后/).waitFor()
       expect(await editor.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
       if (evidence) await page.screenshot({ path: join(evidence, 'handoff-consent-zh.png'), animations: 'disabled' })
       await page.setViewportSize({ width: 1680, height: 1000 })
@@ -482,10 +496,57 @@ it('sends only the edited handoff once when history access is off, including aft
       expect(targetPrompts()[0]).toContain('Only review the tests.')
       expect(targetPrompts()[0]).not.toMatch(/SOURCE_ONLY|My unsent source draft|read_handoff_history/)
       expect(await hasHistoryTool(destinationId)).toBe(false)
+      expect(
+        host.ctx.tools.get('session_search', required(host.ctx.agents.get(SessionId(destinationId)))),
+      ).toBeUndefined()
       expectOriginalDefault('after delivering the edited handoff')
       await backToSource()
     },
   )
+})
+
+it('keeps an independently approved DSH search separate from a handoff without history', async () => {
+  await withHandoff('search', async (f) => {
+    const { host, page, sourceId, active, editor, evidence } = f
+    await f.choose()
+    const id = await f.preview()
+    await f.documentField.fill('SHARED_BRIEF')
+    const [delivered] = await Promise.all([
+      host.whenTurnSettled(),
+      editor.getByRole('button', { name: 'Send', exact: true }).click(),
+    ])
+    expect(delivered).toBe(id)
+    expect(await f.hasHistoryTool(id)).toBe(false)
+    expect(f.targetPrompts()[0]).toContain('SHARED_BRIEF')
+    expect(f.targetPrompts()[0]).not.toMatch(/SOURCE_ONLY|My unsent source draft|read_handoff_history/)
+    const plan = { label: 'SEPARATESEARCH', calls: [{ name: 'session_search', arguments: { query: 'SOURCE_ONLY' } }] }
+    const records = () =>
+      readFileSync(join(host.workspaceCwd, 'handoff-search.jsonl'), 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as OptionalToolRecord)
+    await writeComposerDraft(
+      page,
+      active.locator('[data-composer-input]').first(),
+      OPTIONAL_TOOL_PLAN + JSON.stringify(plan),
+    )
+    const settled = host.whenTurnSettled(30_000)
+    void settled.catch(() => {})
+    await page.getByRole('button', { name: 'Send message', exact: true }).click()
+    const approval = page.locator('[data-approval-key]').filter({ hasText: 'SOURCE_ONLY' })
+    await approval.getByText(/separate permissions from handoff history/).waitFor()
+    expect(await approval.innerText()).toContain('Search for "SOURCE_ONLY"')
+    expect(await approval.innerText()).not.toContain('Allow once: Allow this operation')
+    expect(records().some((entry) => entry.kind === 'call')).toBe(false)
+    if (evidence) await page.screenshot({ path: join(evidence, 'handoff-search-approval.png'), animations: 'disabled' })
+    await approval.getByRole('button', { name: 'Allow once', exact: true }).click()
+    expect(await settled).toBe(id)
+    const result = callResult(records(), 'session_search')
+    expect(result.isError).toBe(false)
+    expect(result.text).toContain(sourceId)
+    expect(result.text).not.toContain('My unsent source draft')
+    expect(await f.hasHistoryTool(id)).toBe(false)
+  })
 })
 
 it('changes optional tools from plugin details and hands off only the summary', async () => {
@@ -496,7 +557,7 @@ it('changes optional tools from plugin details and hands off only the summary', 
     const detail = await openAcpPluginDetail(page)
     await detail.getByText('Sessions and collaboration', { exact: true }).click()
     const create = detail.getByRole('switch', { name: 'Allow models to start Agent chats' })
-    const history = detail.getByRole('switch', { name: 'Allow handoff recipients to read the original chat' })
+    const history = detail.getByRole('switch', { name: 'Offer the option to share chat history at handoff' })
     expect(await create.getAttribute('aria-checked')).toBe('true')
     expect(await history.getAttribute('aria-checked')).toBe('true')
     expect(canCreate()).toBe(true)
@@ -513,6 +574,7 @@ it('changes optional tools from plugin details and hands off only the summary', 
     await f.handoff.click()
     await expect.poll(() => f.documentField.inputValue()).toBe('Generated brief containing SOURCE_ONLY')
     expect(await editor.getByRole('checkbox').count()).toBe(0)
+    await editor.getByText(/DSH session search has separate permissions/).waitFor()
     const targetId = required(await f.active.getAttribute('data-conversation-session'))
     await editor.getByRole('button', { name: 'Send', exact: true }).click()
     await f.active.getByText('E2E_DONE mock-model-b', { exact: true }).waitFor()
@@ -766,15 +828,19 @@ it('checks an unknown delivery before retry and retains edits made just before a
       return route.continue()
     })
     await documentField.fill('Last edit before disconnect')
+    const consent = editor.getByRole('checkbox')
+    await consent.check()
     await editor.getByRole('button', { name: 'Send', exact: true }).click()
     const verify = editor.getByRole('button', { name: 'Check status' })
     await verify.waitFor()
+    expect(await consent.isChecked()).toBe(false)
     expect(await editor.getByRole('button', { name: 'Send', exact: true }).count()).toBe(0)
     expect(await editor.getByRole('button', { name: 'Copy handoff' }).isEnabled()).toBe(true)
     if (evidence) await page.screenshot({ path: join(evidence, 'handoff-offline.png'), animations: 'disabled' })
     offline = false
     await verify.click()
     await editor.getByText('Draft saved', { exact: true }).waitFor()
+    expect(await consent.isChecked()).toBe(false)
     await page.reload()
     await expect.poll(() => documentField.inputValue()).toBe('Last edit before disconnect')
     expect(sends).toBe(1)

@@ -57,6 +57,17 @@ const en = {
   responsibility: 'Responsibility',
   recipient: 'Recipient',
   workspace: 'Shared workspace',
+  sessionQuery: (query: string) => `Search for ${query} in other chats?`,
+  sessionScope: {
+    session_search:
+      'DSH session search has separate permissions from handoff history. It can return messages, reasoning and tool activity from chats started in the same directory.',
+    session_trace: 'Shows how this session relates to other accessible sessions, including parents and children.',
+    session_event_search: 'Searches one session, including messages, reasoning and tool activity.',
+    session_event_read: 'Reads the requested session event and any surrounding events included in the request.',
+    session_event_trace: 'Shows related events and replacements for the requested event in one session.',
+    read_handoff_history:
+      'Reads user and assistant text from completed turns before the handoff, including details omitted from the summary.',
+  },
   terminalScope: {
     terminal_open: 'Type in the sidebar terminal to take control. The Agent can still read its screen.',
     terminal_send: 'This sends input to the running program. If you have taken control, hand the terminal back first.',
@@ -148,6 +159,16 @@ const zh: typeof en = {
   responsibility: '职责',
   recipient: '接收者',
   workspace: '共享工作目录',
+  sessionQuery: (query: string) => `允许在其他会话中搜索 ${query} 吗？`,
+  sessionScope: {
+    session_search:
+      'DSH 会话搜索与交接历史单独授权。搜索可能返回在同一目录下创建的其他会话中的消息、思考内容或工具记录。',
+    session_trace: '查看该会话与其他可访问会话的关系，包括父会话和子会话。',
+    session_event_search: '搜索一个会话中的消息、思考内容和工具记录。',
+    session_event_read: '读取指定会话事件及本次请求包含的前后事件。',
+    session_event_trace: '查看单个会话中指定事件的关联和替换记录。',
+    read_handoff_history: '读取交接前已完成的用户消息和助手回复文本，可能包含摘要中省略的内容。',
+  },
   terminalScope: {
     terminal_open: '在侧栏终端输入即可接管。接管后，Agent 仍可读取终端屏幕。',
     terminal_send: '输入会发给正在运行的程序。若你已接管终端，需先在侧栏交还给 Agent。',

@@ -2,6 +2,7 @@ import { retainsConversation } from '../coordinator/native-session-navigation.ts
 import {
   createElement as h,
   useEffect,
+  useId,
   useRef,
   useState,
   useSyncExternalStore,
@@ -315,6 +316,7 @@ function Draft({
   const historyAvailable = useAgentSettings((state) =>
     state.status === 'ready' && state.value ? state.value.handoffHistoryTool !== false : !record.historyToolDisabled,
   )
+  const historyId = useId()
   const managed = useRouteOwnership((routes) => includesRoute(routes.providers, record.target.provider))
   const id = managed ? acpAgentIdFromRoute(record.target.provider) : undefined
   const profile = useAgentSettings((state) => (id ? iconProfiles(state)?.[id] : undefined))
@@ -397,7 +399,8 @@ function Draft({
     }
   }, [client, sessionId, record.id])
   function edit(changes: Partial<HandoffFields>) {
-    const next = { ...fields, ...changes }
+    // Removing a detail from the brief must not silently leave it available via history.
+    const next = { ...fields, ...changes, allowHistory: changes.allowHistory ?? false }
     setFields(next)
     if (changes.allowHistory !== undefined) return
     pending.current = next
@@ -436,13 +439,14 @@ function Draft({
         )
       else await client.change(sessionId, { kind, id: record.id, revision: revision.current }, revision)
     } catch (err) {
+      if (kind === 'send' && alive.current) setFields((current) => ({ ...current, allowHistory: false }))
       // An interrupted reply can follow an accepted prompt. Read its durable state before offering Send again.
       if (!(await check())) return
       let key = errorKey(err)
       if (key === 'handoffExecutionHost') {
         const saved = savedHandoffRevision(client.get(sessionId), record.id, {
           ...fields,
-          allowHistory: historyAvailable && fields.allowHistory,
+          allowHistory: false,
         })
         if (saved !== undefined) {
           revision.current = saved
@@ -450,7 +454,6 @@ function Draft({
           if (alive.current) {
             setManual(true)
             setDirty(false)
-            setFields((current) => ({ ...current, allowHistory: false }))
           }
         } else key = 'handoffDraftChanged'
       }
@@ -556,22 +559,29 @@ function Draft({
       }),
     ),
     !closed &&
-      historyAvailable &&
       !manual &&
       h(
-        'label',
+        'div',
         { className: css.history },
-        h('input', {
-          type: 'checkbox',
-          checked: fields.allowHistory,
-          disabled: busy,
-          onChange: (e: ChangeEvent<HTMLInputElement>) => edit({ allowHistory: e.target.checked }),
-        }),
+        historyAvailable &&
+          h('input', {
+            type: 'checkbox',
+            id: historyId,
+            'aria-describedby': historyId + '-scope',
+            checked: fields.allowHistory,
+            disabled: busy,
+            onChange: (e: ChangeEvent<HTMLInputElement>) => edit({ allowHistory: e.target.checked }),
+          }),
         h(
-          'span',
+          'div',
           null,
-          t('handoffAllowHistory'),
-          fields.allowHistory && h('span', { className: css.historyWarning }, t('handoffHistoryWarning')),
+          historyAvailable && h('label', { htmlFor: historyId }, t('handoffAllowHistory')),
+          h(
+            'div',
+            { id: historyId + '-scope', className: css.historyWarning },
+            historyAvailable && fields.allowHistory && h('div', null, t('handoffHistoryWarning')),
+            h('div', null, t('handoffSearchScope')),
+          ),
         ),
       ),
 

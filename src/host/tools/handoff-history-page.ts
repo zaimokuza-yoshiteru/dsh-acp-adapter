@@ -1,5 +1,5 @@
 import { HarnessError } from '@deepseek-ai/dsh-llm'
-import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import { deriveEventMessage, type SessionEvent, type SessionMessageProjection } from '@deepseek-ai/dsh-session'
 import { foldSurface } from '@deepseek-ai/dsh-session-store'
 import { Buffer } from 'node:buffer'
 
@@ -80,8 +80,22 @@ function excerpt(text: string, pattern: RegExp): string | undefined {
   return (from > 0 ? '…' : '') + text.slice(from, to) + (to < text.length ? '…' : '')
 }
 
-/** Resolve positional replacements at the authorized cut and return text from completed turns only. */
-export function handoffHistoryPage(events: readonly SessionEvent[], throughSeq: number, read: HistoryRead = {}) {
+function historySurface(prefix: readonly SessionEvent[], projections: readonly SessionMessageProjection[]) {
+  try {
+    return foldSurface(prefix, projections)
+  } catch {
+    // Never fall back to unprojected text or relay private log details on a missing interpreter.
+    throw handoffHistoryUnavailable()
+  }
+}
+
+/** Resolve replacements and message projections at the authorized cut, never from the live surface. */
+export function handoffHistoryPage(
+  events: readonly SessionEvent[],
+  throughSeq: number,
+  read: HistoryRead = {},
+  projections: readonly SessionMessageProjection[] = [],
+) {
   if (!Number.isSafeInteger(throughSeq) || throughSeq < 0 || throughSeq >= events.length)
     throw handoffHistoryUnavailable()
   const start = pageStart(read)
@@ -90,16 +104,19 @@ export function handoffHistoryPage(events: readonly SessionEvent[], throughSeq: 
       ? JSON.stringify([1, index, offset, start.role ?? null, start.query ?? null])
       : `${index}:${offset}`
   const prefix = events.slice(0, throughSeq + 1)
-  const nodes = foldSurface(prefix).nodes
+  const { nodes, projectedMessages } = historySurface(prefix, projections)
   if (start.index > nodes.length || (start.index === nodes.length && start.offset)) throw invalidCursor()
   const visible = new Set<number>()
-  let pending: number[] | undefined
+  let pending: { turn: number; messages: number[] } | undefined
   for (const event of prefix) {
-    if (event.type === 'turn/start') pending = []
-    if (event.type === 'user/message' && event.data.source.kind === 'user') pending?.push(event.seq)
-    if (event.type === 'assistant/message' && !event.data.interrupted) pending?.push(event.seq)
+    if (event.type === 'turn/start') pending = { turn: event.data.turn, messages: [] }
+    if (!pending) continue
+    if (event.type === 'user/message' && event.data.source.kind === 'user') pending.messages.push(event.seq)
+    if (event.type === 'assistant/message' && !event.data.interrupted && event.data.turn === pending.turn)
+      pending.messages.push(event.seq)
     if (event.type === 'turn/end') {
-      if (event.data.reason.kind === 'completed' && pending) for (const seq of pending) visible.add(seq)
+      if (event.data.reason.kind === 'completed' && event.data.turn === pending.turn)
+        for (const seq of pending.messages) visible.add(seq)
       pending = undefined
     }
   }
@@ -113,8 +130,9 @@ export function handoffHistoryPage(events: readonly SessionEvent[], throughSeq: 
     if (!visible.has(event.seq) || (event.type !== 'user/message' && event.type !== 'assistant/message')) continue
     const role = event.type === 'user/message' ? 'user' : 'assistant'
     if (start.role && role !== start.role) continue
-    const content = event.type === 'user/message' ? event.data.content : event.data.message.content
-    const body = content
+    const message = deriveEventMessage(event, projectedMessages)
+    if (message?.role !== role) continue
+    const body = message.content
       .filter((block) => block.type === 'text')
       .map((block) => block.text)
       .join('\n')

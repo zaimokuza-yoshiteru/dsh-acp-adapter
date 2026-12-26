@@ -110,6 +110,46 @@ describe('native ACP permission bridge', () => {
     },
   )
 
+  it('distinguishes verified DSH search from handoff access without trusting an Agent tool name', async () => {
+    const approval = { request: vi.fn<AcpNativeApprovalService['request']>(async () => 'rejected') }
+    const ask = vi.fn<AcpNativeUserQuestionService['ask']>(async () => ({ answers: [] }))
+    const options = [option('a', 'Allow', 'allow_once'), option('r', 'Reject', 'reject_once')]
+    const deps = { approval, userQuestions: { ask }, getAgent: () => livePermissionAgent }
+    const toolCall = { toolCallId: 'lookup', name: 'session_search', rawInput: { query: 'timeline' } }
+    await createAcpNativePermissionHandler(deps)({ ...params(options), toolCall })
+    expect(approval.request.mock.lastCall![0].reason).not.toContain('handoff')
+    await createAcpNativePermissionHandler({ ...deps, verifiedToolName: toolCall.name })({
+      ...params(options),
+      toolCall,
+    })
+    const result = approval.request.mock.lastCall![0]
+    expect(result.displayReason?.en).toContain('same directory')
+    expect(result.displayReason?.zh).toContain('交接历史')
+    expect(result.reason).toContain('Search for "timeline"')
+    expect(result.toolArgs).toEqual(toolCall.rawInput)
+    const extended = { ...toolCall, rawInput: { query: 'timeline', limit: 2, include: ['tools'] } }
+    await createAcpNativePermissionHandler({ ...deps, verifiedToolName: 'session_search' })({
+      ...params([
+        option('a', 'Allow just this lookup', 'allow_once'),
+        option('r', 'Reject this operation', 'reject_once'),
+      ]),
+      toolCall: extended,
+    })
+    const extra = approval.request.mock.lastCall![0]
+    expect(extra.reason).toContain('Allow just this lookup')
+    expect(extra.reason).toContain('"limit": 2')
+    expect(extra.reason).toContain('"tools"')
+
+    await createAcpNativePermissionHandler({ ...deps, verifiedToolName: 'read_handoff_history', locale: 'zh' })({
+      ...params([...options, option('all', 'Always allow', 'allow_always')]),
+      toolCall: { ...toolCall, name: 'read_handoff_history' },
+    })
+    const question = ask.mock.lastCall![0].questions[0]!.question
+    expect(question).toContain('交接前')
+    expect(question).not.toContain('会话搜索')
+    expect(question).toContain('timeline')
+  })
+
   it('shows sidebar access only for verified DSH terminal requests and preserves all approval facts', async () => {
     const approval = { request: vi.fn<AcpNativeApprovalService['request']>(async () => 'rejected') }
     const ask = vi.fn<AcpNativeUserQuestionService['ask']>(async () => ({ answers: [] }))
