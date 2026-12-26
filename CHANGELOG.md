@@ -4,6 +4,20 @@
 
 This log also covers release candidates. Check [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) for published installation commands, dates and package checksums.
 
+## 0.4.0-alpha.1.2
+
+### 中文
+
+- Antigravity 延迟加载的 DSH 工具会显示实际操作。两个文件路径冲突时保留原值供人工确认。未生效的允许规则不再显示为已批准。感谢 @zhuli720 的贡献（#189）。
+- Codex 选择题可以直接选择或自填。想同时发送选项和理由时，点「选择并补充说明」。修复推荐选项重名及备注错配问题。感谢 @ligengxs 的贡献（#187）。
+- Codex 自动审批明确报告额度用完时，立即显示提示，重复失败可展开逐次查看。主请求的错误和重试时间单独显示。补充 OpenCode 额度以及 Claude 输出长度和组织权限提示。
+
+### English
+
+- Antigravity approvals show the underlying DSH operation for deferred calls. Conflicting file paths remain visible for manual review. A withheld grant no longer reads as an approval. Thanks to @zhuli720 (#189).
+- Answer a Codex question by choosing an option or typing a custom response. Use **Choose and add a note** to send both a selection and its explanation. Fixed ambiguous recommended labels and mismatched notes. Thanks to @ligengxs (#187).
+- Codex auto-review limits appear during the turn. Expand repeated failures individually. The final request retains its own cause and retry time. Improved OpenCode quota errors and Claude output and organization restrictions.
+
 ## 0.4.0-alpha.1.1
 
 ### 中文
