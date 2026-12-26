@@ -4,7 +4,9 @@
 
 **Need a person to answer every request?** Turn off AI approval in the adapter and check the Agent’s own ask rules and DSH approval settings. The Agent decides when to ask. A built-in tool that runs directly sends no approval request to DSH.
 
-Check the scope beside blank or duplicate options. A standing grant can affect future calls. A pending request is cancelled if the operation changes or finishes. Verify any new request before answering.
+The adapter's approval card lists one-time choices before ongoing ones. Check the scope beside blank or duplicate options. A standing grant can affect future calls. Check the confirmation button and the Agent's wording before submitting. A pending request is cancelled if the operation changes or finishes. Verify any new request before answering.
+
+Check the target and arguments for file reads, searches and commands. If the tool identity cannot be verified, open **Request details** to see the original request. Allowing one read once grants no access to the next file.
 
 For a verified DSH `apply_patch` request, the card lists file operations and both paths of a move. Open **Request details** to read the full patch before deciding. If the file list cannot be verified, inspect the original request. Conflicting tool identities or an incomplete DSH patch require human review. An automatic allow cannot approve them.
 
@@ -88,6 +90,8 @@ DSH’s **Auto review** task and this plugin’s **AI approval** have separate s
 
 Missing models, identity changes, ambiguous single-use options, unclear authority and timeouts follow the chat’s human or background policy. Stopping a turn or disconnecting invalidates a pending answer. A refusal reason can reach the same connection in the next independently submitted message.
 
+Codex checks the available provider settings, login type and workspace before sharing evidence and again before accepting a decision. If the review model reports a usage limit, the approval card points you to the review account. This applies to the review only. Check the working Agent’s usage separately in Plan and usage.
+
 ### Choosing a review model
 
 Configure a text model in DSH or add a local Agent and select **Re-check**. Only advertised models appear. Each request checks the selected model and its isolation again. A failed check never switches to another model.
@@ -108,6 +112,7 @@ Eligible local Devin and OpenCode sessions on macOS and Linux can request a revi
 - **Claude Agent**. Direct installations of `claude-agent-acp` 0.117.1 and 0.119.2 qualify for some file reads and foreground Bash commands. Tool updates, arguments and one-time choices must agree. Explicit Ask rules, writes, web fetches, subtasks and ambiguous requests stay manual. Enable this again after switching review models. For file configuration, set `includeClaude: true` inside `reviewSelection`.
 - **Codex, CodeBuddy and Antigravity**. Some ordinary requests are indistinguishable from explicit confirmation rules. Existing session policies handle these requests.
 - When using Claude Agent or Codex as the reviewer, re-check and reselect the model after changing its local `settings.json` or `config.toml`. Changes to the model or service during a review return the request to manual handling.
+- When Codex uses a ChatGPT login, the adapter checks the account, selected workspace and service policies during review. If verification fails, confirm the login and workspace in Codex and decide the pending request manually.
 
 ### Devin
 

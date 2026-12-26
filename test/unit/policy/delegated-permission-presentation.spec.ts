@@ -132,6 +132,14 @@ it('uses the dedicated presenter for a verified Codex authorization scope withou
     content: { persist: 'session' },
   })
   expect(present).toHaveBeenCalledOnce()
+  const first = present.mock.calls[0]![0].questions[0]!
+  expect(first).toMatchObject({
+    id: expect.stringMatching(/^acp-permission:/),
+    acpScopes: ['allow_once', 'allow_session', 'allow_always'],
+  })
+  present.mockResolvedValueOnce({ answers: [{ id: first.id, selected: [first.options![1]!.label] }] })
+  expect(await createAcpNativeElicitationHandler(deps)(request)).toEqual({ action: 'cancel' })
+  expect(present.mock.calls[1]![0].questions[0]!.id).not.toBe(first.id)
   expect(direct).not.toHaveBeenCalled()
 })
 

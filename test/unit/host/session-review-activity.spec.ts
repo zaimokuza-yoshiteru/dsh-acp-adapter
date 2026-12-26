@@ -2,8 +2,13 @@ import { expect, it, vi } from 'vitest'
 import { SessionReviewActivity } from '../../../src/host/approval-review/session-activity.ts'
 
 import { approvalReviewAgent } from '../../../src/contract/approval-review.ts'
+import { cliReviewer } from '../../../src/contract/review-cli.ts'
 
 const connected = { peer: { name: 'OpenCode', version: 'custom-build' }, originVerified: true }
+
+it('does not offer Antigravity ACP as an isolated review source', () => {
+  expect(cliReviewer('antigravity', { name: 'Antigravity', command: 'agy', args: ['acp'], env: {} })).toBeUndefined()
+})
 
 it('separates a manual-only actor and an unavailable reviewer from a ready connection', () => {
   const activity = new SessionReviewActivity(vi.fn())

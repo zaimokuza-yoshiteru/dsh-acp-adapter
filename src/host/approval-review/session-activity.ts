@@ -7,7 +7,8 @@ export interface ApprovalReviewConnection {
   readonly originVerified: boolean
 }
 
-export type ReviewerFailure = 'model-unavailable' | 'unverified-reviewer' | 'review-unavailable'
+export type ReviewerFailure =
+  'model-unavailable' | 'unverified-reviewer' | 'unverified-review-account' | 'review-unavailable'
 
 /** Owned by one adapter. A late cleanup can release only the exact attempt it started. */
 export class SessionReviewActivity {

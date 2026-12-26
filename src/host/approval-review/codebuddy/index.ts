@@ -17,6 +17,13 @@ import { privateReviewSubprocess } from '../subprocess.ts'
 import { codeBuddyWorkspace, verifiedCodeBuddyBinary } from './workspace.ts'
 
 const unverified = () => new ApprovalReviewError('unverified-reviewer')
+const personalAccount = z.object({
+  type: z.literal('personal'),
+  token: z.string(),
+  enterprise: z.never().optional(),
+  enterpriseId: z.never().optional(),
+  enterpriseName: z.never().optional(),
+})
 const initialized = z.object({
   type: z.literal('control_response'),
   response: z.object({
@@ -25,13 +32,7 @@ const initialized = z.object({
     response: z.object({
       currentModelId: z.string(),
       models: z.array(z.object({ id: z.string() })),
-      account: z.object({
-        type: z.literal('personal'),
-        token: z.string(),
-        enterprise: z.never().optional(),
-        enterpriseId: z.never().optional(),
-        enterpriseName: z.never().optional(),
-      }),
+      account: z.unknown(),
     }),
   }),
 })
@@ -160,7 +161,9 @@ export class CodeBuddyReviewer extends IsolatedCliReviewer {
         const reply = initialized.safeParse(frame)
         if (!reply.success) throw unverified()
         const { account, models, currentModelId } = reply.data.response.response
-        if (account.token !== apiKey) throw unverified()
+        const selected = personalAccount.safeParse(account)
+        if (!selected.success || selected.data.token !== apiKey)
+          throw new ApprovalReviewError('unverified-review-account')
         if (currentModelId !== model || models.filter((item) => item.id === model).length !== 1) {
           throw new ApprovalReviewError('model-unavailable')
         }

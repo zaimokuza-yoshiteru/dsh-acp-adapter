@@ -273,7 +273,8 @@ it('isolates concurrent machine decisions while preserving the original full par
     await world.save('manual-refreshed-wide', { calls, legacyCalls })
     const manualOption = required(PARENT_PERMISSION_OPTIONS.find((option) => option.optionId === 'allow_session'))
     await card.getByRole('radio', { name: manualOption.name, exact: true }).click()
-    await card.getByRole('button', { name: 'Submit', exact: true }).click()
+    expect(world.effects('manual')).toEqual([])
+    await card.getByRole('button', { name: 'Confirm ongoing access', exact: true }).click()
     await manual.activation.result
     assertAudit(world, manual.child, 'manual', {
       outcome: 'selected',

@@ -177,6 +177,7 @@ export function profilePermissionHandlers(
         ...(binding.onUnavailable === undefined ? {} : { onUnavailable: binding.onUnavailable }),
         ...(binding.locale === undefined ? {} : { locale: binding.locale }),
         ...(hostToolName === undefined ? {} : { hostToolName }),
+        ...(hostToolName && hostToolCall && { hostToolCall }),
         ...(hostToolName === undefined || hostToolCall === undefined || binding.approval === undefined
           ? {}
           : {

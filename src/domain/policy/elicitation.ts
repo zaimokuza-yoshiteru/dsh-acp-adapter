@@ -4,9 +4,11 @@
  * 表单值会依据协商得到的基础 schema 校验，提交值不会持久化。SDK 目前仍将
  * 这部分协议标记为不稳定，因此未知或格式错误的变体会被拒绝，不做猜测性兼容。
  */
-import type { AcpQuestionItem } from '../../contract/permission-question.ts'
+import { randomUUID } from 'node:crypto'
+import { permissionQuestionTranslation, type AcpQuestionItem } from '../../contract/permission-question.ts'
 import type * as acp from '@agentclientprotocol/sdk'
 import { permissionCopy } from './permission-copy.ts'
+import { elicitationOperation } from './permissions.ts'
 import type { AcpExternalPolicyOutcome } from '../../contract/permission-policy.ts'
 import type { AcpPermissionPresentation } from './events.ts'
 
@@ -418,6 +420,7 @@ export interface AcpNativeElicitationDeps {
   readonly locale?: string
   /** Supplied only by the live host bridge after exact request/call correlation. */
   readonly hostToolName?: string
+  readonly hostToolCall?: acp.ToolCallUpdate
   /** Available only for the verified Codex MCP carrier, against the captured DSH lease. */
   readonly humanQuestionAllowed?: () => boolean
   readonly evaluateOnce?: (agent: unknown) => Promise<AcpExternalPolicyOutcome>
@@ -569,27 +572,52 @@ export function createAcpNativeElicitationHandler(
         options,
       }
     })
+    // "persist" is a wire field shared by all Codex requests. Never let it
+    // identify a saved selection across operations or simultaneous children.
+    const knownScope =
+      deps.hostToolName !== undefined &&
+      schema.fields.length === 1 &&
+      fields[0]?.scope &&
+      fields[0].options.some((option) => option.value !== 'once')
+    const permissionId = knownScope && deps.permissionQuestions ? `acp-permission:${randomUUID()}` : undefined
+    const operation = (chinese: boolean) =>
+      deps.hostToolName &&
+      deps.hostToolCall &&
+      deps.hostToolCall.toolCallId === (params as { toolCallId?: unknown }).toolCallId
+        ? elicitationOperation(deps.hostToolName, deps.hostToolCall, permissionCopy(chinese ? 'zh' : 'en'))
+        : undefined
+    const toolQuestion = (chinese: boolean) =>
+      chinese
+        ? `允许 Agent 调用 DSH 工具“${deps.hostToolName}”吗？`
+        : `Allow the Agent to use the DSH tool "${deps.hostToolName}"?`
+    const renderScope = (chinese: boolean) => {
+      const heading = toolQuestion(chinese)
+      const evidence = operation(chinese)
+      const titles: Record<string, string> = chinese ? codexScopeTitles.zh : codexScopeTitles.en
+      return {
+        header: chinese ? '授权范围' : 'Approval scope',
+        question: evidence ? `${heading}\n${evidence.facts}` : heading,
+        options: fields[0]!.options.map(({ value }) => ({ label: titles[value]! })),
+      }
+    }
     const questions = fields.map((field, index) => {
       // Only a verified, exact Codex bridge message is replaced. Other agents'
       // explanations remain intact, including any additional approval context.
-      const introduction =
-        deps.hostToolName === undefined
-          ? message
-          : zh
-            ? `允许 Agent 调用 DSH 工具“${deps.hostToolName}”吗？`
-            : `Allow the Agent to use the DSH tool "${deps.hostToolName}"?`
+      const scopeText = permissionId ? renderScope(zh) : undefined
+      const introduction = deps.hostToolName === undefined ? message : (scopeText?.question ?? toolQuestion(zh))
       // Older Claude bridges give typed text precedence over all checked items.
       const customHint =
         claude && field.type === 'array'
           ? schema.fields.find((item) => item.name === field.customField?.name)?.description
           : undefined
-      const questionText = field.question.trim()
+      const questionText = permissionId ? introduction : field.question.trim()
       const detailParts: string[] = []
       const seenDetails = new Set<string>()
       for (const part of [
         index === 0 && !(claude && introduction === 'Please answer the following questions.')
           ? introduction
           : undefined,
+        !permissionId && index === 0 ? operation(zh)?.detail : undefined,
         field.description,
         customHint === 'Type your own answer instead of choosing an option above (optional).'
           ? zh
@@ -605,8 +633,17 @@ export function createAcpNativeElicitationHandler(
       }
       const detail = detailParts.join('\n\n')
       return {
-        id: field.name,
-        question: field.question,
+        id: permissionId ?? field.name,
+        question: permissionId ? introduction : field.question,
+        ...(scopeText && {
+          header: scopeText.header,
+          acpTranslation: permissionQuestionTranslation(zh ? 'en' : 'zh', scopeText, renderScope(!zh)),
+        }),
+        ...(knownScope && {
+          acpScopes: field.options.map((option) =>
+            option.value === 'once' ? 'allow_once' : option.value === 'session' ? 'allow_session' : 'allow_always',
+          ),
+        }),
         ...(detail.length === 0 ? {} : { detail }),
         // DSH questions cannot be declared optional; say that Skip is a valid answer.
         ...(field.required || field.scope || claude ? {} : { header: zh ? '可选' : 'Optional' }),
@@ -671,7 +708,7 @@ export function createAcpNativeElicitationHandler(
       if (!answer || !current()) return { action: 'cancel' }
       const values: { name: string; value: string | number | boolean | readonly string[] }[] = []
       for (const field of fields) {
-        const item = answer.answers.find((candidate) => candidate.id === field.name)
+        const item = answer.answers.find((candidate) => candidate.id === (permissionId ?? field.name))
         const custom = item?.custom?.trim() ? item.custom : undefined
         if (item === undefined || (item.selected.length === 0 && custom === undefined)) {
           // Permission scope always needs an explicit choice, even when the

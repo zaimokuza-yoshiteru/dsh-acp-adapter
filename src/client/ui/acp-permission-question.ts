@@ -85,8 +85,23 @@ function PermissionQuestionSurface(props: Props) {
   // Older in-flight questions carry the operation only in detail. Keep that
   // content open; current producers put targets and approval scope in the question.
   const [detailsOpen, setDetailsOpen] = useState(question.header === undefined)
-  const options = question.options ?? []
+  const options = (question.options ?? []).map((option, index) => ({
+    label: option.label,
+    display: display.options?.[index]?.label ?? option.label,
+    scope: question.acpScopes?.[index],
+  }))
+  const ongoing = (scope?: string) => scope === 'allow_always' || scope === 'reject_always' || scope === 'allow_session'
+  options.sort((a, b) => Number(ongoing(a.scope)) - Number(ongoing(b.scope)))
   const selectedIndex = options.findIndex((option) => selected[question.id] === option.label)
+  const scope = options[selectedIndex]?.scope
+  const confirmation =
+    scope === 'allow_session'
+      ? 'acpConfirmSession'
+      : scope === 'allow_always'
+        ? 'acpConfirmAllow'
+        : scope === 'reject_always'
+          ? 'acpConfirmReject'
+          : 'acpQuestionSubmit'
   const [focusedIndex, setFocusedIndex] = useState(selectedIndex >= 0 ? selectedIndex : 0)
   const complete = pending.questions.every(
     (question) => question.options?.some((option) => option.label === selected[question.id]) === true,
@@ -221,8 +236,8 @@ function PermissionQuestionSurface(props: Props) {
           h(
             'div',
             { className: css.options, role: 'radiogroup', 'aria-label': props.t('acpQuestionChoices') },
-            ...(question.options ?? []).map((option, optionIndex) => {
-              const label = display.options?.[optionIndex]?.label ?? option.label
+            ...options.map((option, optionIndex) => {
+              const label = option.display
               const checked = selected[question.id] === option.label
               return h(
                 'button',
@@ -267,7 +282,12 @@ function PermissionQuestionSurface(props: Props) {
         { className: css.actions },
         h(
           Button,
-          { variant: 'ghost', disabled: !canAnswer || busy, onClick: () => void cancel() },
+          {
+            variant: 'ghost',
+            title: props.t('acpQuestionCancelHint'),
+            disabled: !canAnswer || busy,
+            onClick: () => void cancel(),
+          },
           props.t('acpQuestionCancel'),
         ),
         h(
@@ -277,7 +297,7 @@ function PermissionQuestionSurface(props: Props) {
             disabled: !canAnswer || busy || !complete,
             onClick: () => void submit(),
           },
-          busy ? props.t('acpQuestionSubmitting') : props.t('acpQuestionSubmit'),
+          busy ? props.t('acpQuestionSubmitting') : props.t(confirmation),
         ),
       ),
     ),

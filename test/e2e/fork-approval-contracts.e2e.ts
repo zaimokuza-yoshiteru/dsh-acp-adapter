@@ -391,7 +391,7 @@ it('preserves exact ACP authorization choices through the native question surfac
     await page.setViewportSize({ width: 390, height: 844 })
     await page.screenshot({ path: join(directory, 'permission-options.png') })
     await option.click()
-    await card.getByRole('button', { name: 'Submit', exact: true }).click()
+    await card.getByRole('button', { name: 'Confirm ongoing access', exact: true }).click()
     await settled
     const effect = readFileSync(join(host.workspaceCwd, 'workspace', 'exact-option.txt'), 'utf8')
     expect(effect).toBe('allow-session')
@@ -461,7 +461,7 @@ it('presents full child authorization choices at the root without using binary a
     expect(existsSync(marker)).toBe(false)
     await page.screenshot({ path: join(directory, 'child-options-presented.png') })
     await option.click()
-    await card.getByRole('button', { name: 'Submit', exact: true }).click()
+    await card.getByRole('button', { name: 'Confirm ongoing access', exact: true }).click()
     await activation.result
     const decisions = acpPermissionAudit(host, 'decided')
     host.save('child-options-boundary', {

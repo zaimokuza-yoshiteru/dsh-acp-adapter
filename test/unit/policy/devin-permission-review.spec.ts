@@ -336,6 +336,27 @@ it('versions the audit fingerprint and includes reviewed text without persisting
   expect(permissionOperationHash({ ...call, title: null })).not.toBe(digest)
 })
 
+it.each([false, true])(
+  'never treats a missing Codex review model as a high-risk verdict (unattended %s)',
+  async (unattended) => {
+    const f = fixture({ isUnattended: () => unattended })
+    Object.assign(f.reviewer, { agent: 'codex', reviewProfileId: 'codex', model: 'gpt-test', highRiskAction: 'deny' })
+    f.review.mockRejectedValue(new ApprovalReviewError('model-unavailable'))
+    const result = await f.handle(request())
+    expect(result.outcome).toEqual({ outcome: 'selected', optionId: 'deny-original-id' })
+    expect(f.ask).toHaveBeenCalledTimes(unattended ? 0 : 1)
+    expect(f.review).toHaveBeenCalledTimes(1)
+    expect(f.records.map((event) => event.data)).toContainEqual(
+      expect.objectContaining({ phase: 'ai-review-result', status: 'error', failureCode: 'model-unavailable' }),
+    )
+    expect(f.records.at(-1)?.data).toMatchObject({
+      phase: 'decided',
+      selectedOptionKind: 'reject_once',
+      ...(unattended && { decisionVia: 'unattended-delegation' }),
+    })
+  },
+)
+
 it('explains an unavailable reviewer on the existing manual card', async () => {
   const f = fixture({ humanReviewOnly: 'review-unavailable', locale: 'zh' })
   await f.handle(request())
@@ -436,7 +457,9 @@ it.each([
   'invalid-response',
   'incomplete-evidence',
   'unverified-reviewer',
+  'unverified-review-account',
   'model-unavailable',
+  'review-usage-limit',
   'review-unavailable',
   'timeout',
 ] as const)('records the safe %s reason and offers one manual decision', async (status) => {

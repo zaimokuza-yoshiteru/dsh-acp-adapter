@@ -271,7 +271,12 @@ describe.skipIf(process.platform === 'win32')('independent CodeBuddy reviewer', 
     'sends no task for %s',
     async (mode) => {
       const { run, messages, inference, specs } = fixture(mode)
-      await expect(run()).rejects.toBeDefined()
+      if (mode === 'account' || mode === 'enterprise')
+        await expect(run()).rejects.toMatchObject({
+          code: 'unverified-review-account',
+          message: 'Approval review unavailable',
+        })
+      else await expect(run()).rejects.toBeDefined()
       expect(inference.requestAttempt).not.toHaveBeenCalled()
       expect(messages).toHaveLength(0)
       if (mode === 'old' || mode === 'unverified') expect(specs).toHaveLength(0)
