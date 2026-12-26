@@ -10,6 +10,7 @@ import {
   createAcpFileSystemHandlers,
 } from '../../../src/runtime/client-capabilities/filesystem.ts'
 import { createAcpSidecar } from '../../../src/persistence/sidecar.ts'
+import { localFileObservations } from '../../../src/host/tools/file-observations.ts'
 
 function root(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-fs-'))
@@ -72,6 +73,9 @@ describe('ACP native filesystem handlers', () => {
     await handlers.writeTextFile({ sessionId: 'acp-1', path: file, content: 'one' })
     const mode = fs.statSync(file).mode & 0o777
     await handlers.writeTextFile({ sessionId: 'acp-1', path: file, content: 'two' })
+    await expect(
+      handlers.writeTextFile({ sessionId: 'acp-1', path: file + path.sep, content: 'bad' }),
+    ).rejects.toThrow()
     expect(fs.readFileSync(file, 'utf8')).toBe('two')
     expect(fs.statSync(file).mode & 0o777).toBe(mode)
     const otherDirectory = path.join(dir, 'other')
@@ -429,6 +433,32 @@ it('retains concurrent-edit detection during streamed old-file hashing', async (
   }
 })
 
+it('preserves an atomic editor save during the last hash of the old file', async () => {
+  const dir = root()
+  const file = path.join(dir, 'file.txt')
+  const saved = path.join(dir, 'editor.tmp')
+  const h = createAcpFileSystemHandlers({ profileId: 'fixture' })
+  const open = fs.createReadStream
+  let count = 0
+  const spy = vi.spyOn(fs, 'createReadStream').mockImplementation((...args) => {
+    const stream = open(...args)
+    // The open descriptor still refers to the old inode after a save by rename.
+    if (++count === 2) stream.once('open', () => fs.renameSync(saved, file))
+    return stream
+  })
+  try {
+    fs.writeFileSync(file, 'base')
+    fs.writeFileSync(saved, 'USER')
+    await expect(h.writeTextFile({ sessionId: 's', path: file, content: 'stale' })).rejects.toThrow(/concurrent/i)
+    expect(fs.readFileSync(file, 'utf8')).toBe('USER')
+    expect(fs.readdirSync(dir)).toEqual(['file.txt'])
+  } finally {
+    spy.mockRestore()
+    h.dispose()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 it('preserves a file created by another writer while preparing a new file', async () => {
   const dir = root(),
     file = path.join(dir, 'file.txt')
@@ -617,6 +647,103 @@ it('preserves a deletion and edits outside the read window, including through di
     await expect(h.writeTextFile(request)).rejects.toThrow(/concurrent file change/)
     expect(fs.existsSync(file)).toBe(false)
     expect(fs.readdirSync(real)).toEqual([])
+  } finally {
+    h.dispose()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+it('protects a file created along with its missing parent directories, even through an alias and reconnect', async () => {
+  const dir = root()
+  const alias = path.join(dir, 'alias')
+  const real = path.join(dir, 'real')
+  const relative = path.join('new', 'sub', '订单.txt')
+  const request = { sessionId: 's', path: path.join(real, relative) }
+  const factory = createAcpFileSystemFactory({ profileId: 'fixture', observations: localFileObservations({}) })
+  const first = factory()
+  const next = factory()
+  try {
+    fs.mkdirSync(real)
+    fs.symlinkSync(real, alias, process.platform === 'win32' ? 'junction' : 'dir')
+    await expect(first.readTextFile({ ...request, path: path.join(alias, relative) })).rejects.toThrow(/ENOENT/)
+    first.dispose()
+    fs.mkdirSync(path.dirname(request.path), { recursive: true })
+    fs.writeFileSync(request.path, 'first\nUSER')
+    await expect(next.writeTextFile({ ...request, content: 'old' })).rejects.toThrow(/concurrent file change/)
+    await next.readTextFile({ ...request, limit: 1 })
+    await expect(next.writeTextFile({ ...request, content: 'old' })).rejects.toThrow(/concurrent file change/)
+    expect(fs.readFileSync(request.path, 'utf8')).toBe('first\nUSER')
+    const { content } = await next.readTextFile(request)
+    await next.writeTextFile({ ...request, content: content + ' merged' })
+    expect(fs.readFileSync(request.path, 'utf8')).toBe('first\nUSER merged')
+  } finally {
+    first.dispose()
+    next.dispose()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+it.each([false, true])('requires a full reread after a directory alias changes target (shared=%s)', async (shared) => {
+  const dir = root()
+  const alias = path.join(dir, 'workspace')
+  const old = path.join(dir, 'old')
+  const current = path.join(dir, 'current')
+  const link = (target: string) => fs.symlinkSync(target, alias, process.platform === 'win32' ? 'junction' : 'dir')
+  const request = { sessionId: 's', path: path.join(alias, 'file.txt') }
+  const h = createAcpFileSystemHandlers({
+    profileId: 'fixture',
+    ...(shared && { observations: localFileObservations({}) }),
+  })
+  try {
+    fs.mkdirSync(old)
+    fs.mkdirSync(current)
+    link(old)
+    fs.writeFileSync(request.path, 'first\nold')
+    await h.readTextFile(request)
+    fs.unlinkSync(alias)
+    link(current)
+    fs.writeFileSync(request.path, 'first\nUSER')
+    await expect(h.writeTextFile({ ...request, content: 'stale' })).rejects.toThrow(/read/i)
+    await h.readTextFile({ ...request, limit: 1 })
+    await expect(h.writeTextFile({ ...request, content: 'stale' })).rejects.toThrow(/read/i)
+    expect(fs.readFileSync(request.path, 'utf8')).toBe('first\nUSER')
+    const { content } = await h.readTextFile(request)
+    await h.writeTextFile({ ...request, content: content + ' merged' })
+    expect(fs.readFileSync(request.path, 'utf8')).toBe('first\nUSER merged')
+    expect(fs.readFileSync(path.join(old, 'file.txt'), 'utf8')).toBe('first\nold')
+  } finally {
+    h.dispose()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+it.each([false, true])('cleans staging if a directory alias moves before publication (replace=%s)', async (replace) => {
+  const dir = root()
+  const alias = path.join(dir, 'workspace')
+  const old = path.join(dir, 'old')
+  const current = path.join(dir, 'current')
+  const link = (target: string) => fs.symlinkSync(target, alias, process.platform === 'win32' ? 'junction' : 'dir')
+  const request = { sessionId: 's', path: path.join(alias, 'file.txt'), content: 'candidate' }
+  const h = createAcpFileSystemHandlers({
+    profileId: 'fixture',
+    io: {
+      writeFile: async (...args) => {
+        await fs.promises.writeFile(...args)
+        fs.unlinkSync(alias)
+        link(current)
+      },
+    },
+  })
+  try {
+    fs.mkdirSync(old)
+    fs.mkdirSync(current)
+    link(old)
+    if (replace) fs.writeFileSync(request.path, 'old')
+    fs.writeFileSync(path.join(current, 'file.txt'), 'USER')
+    await expect(h.writeTextFile(request)).rejects.toThrow(/concurrent file change/)
+    expect(fs.readFileSync(request.path, 'utf8')).toBe('USER')
+    expect(fs.readdirSync(old)).toEqual(replace ? ['file.txt'] : [])
+    if (replace) expect(fs.readFileSync(path.join(old, 'file.txt'), 'utf8')).toBe('old')
   } finally {
     h.dispose()
     fs.rmSync(dir, { recursive: true, force: true })

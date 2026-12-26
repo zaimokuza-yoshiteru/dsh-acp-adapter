@@ -2,25 +2,21 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { FsObservation, FsTarget } from '@deepseek-ai/dsh-fs'
 import type { ToolBatchResult, ToolExecution } from '@deepseek-ai/dsh-tools'
 import { plainToolRecord } from '../../agents/mcp-tool.ts'
-import type { AcpFileObservations } from '../../runtime/client-capabilities/filesystem.ts'
+import { FileObservationStore, type AcpFileObservations } from '../../runtime/client-capabilities/filesystem.ts'
 import { isProgramTool } from './program-call-receipts.ts'
 
 // DSH file versions are opaque and belong to the execution host. Do not stat
 // a local path on behalf of a sandboxed or remote tool.
 type Version = FsObservation | { kind: 'acp'; owner: symbol; sessionId: string; hash: string }
-const observations = new WeakMap<object, Map<string, Version>>()
+const observations = new WeakMap<object, FileObservationStore<Version>>()
 
 function versionsFor(session: object) {
   let versions = observations.get(session)
   if (!versions) {
-    versions = new Map()
+    versions = new FileObservationStore<Version>()
     observations.set(session, versions)
   }
   return versions
-}
-
-function fileKey(host: string | undefined, target: string) {
-  return JSON.stringify([host ?? null, target])
 }
 
 // Both APIs use canonical local paths. A DSH version is opaque, so a change of
@@ -29,16 +25,19 @@ export function localFileObservations(session: object): AcpFileObservations {
   const versions = versionsFor(session)
   const owner = Symbol()
   return {
-    get(sessionId, path) {
-      const seen = versions.get(fileKey(undefined, path))
-      if (!seen) return undefined
+    get(sessionId, path, requested) {
+      const seen = versions.get(undefined, path, requested)
+      if (!seen) return seen
       if (seen.kind === 'absent') return null
       return seen.kind === 'acp' && seen.owner === owner && seen.sessionId === sessionId && seen.hash
     },
-    set(sessionId, path, hash) {
+    set(sessionId, path, hash, requested, full) {
       versions.set(
-        fileKey(undefined, path),
+        undefined,
+        path,
         hash === null ? { kind: 'absent' } : { kind: 'acp', owner, sessionId, hash },
+        requested,
+        full,
       )
     },
   }
@@ -76,36 +75,32 @@ export async function withFileObservations(
   const versions = versionsFor(session)
   const editorView = name === 'str_replace_editor' && args.command === 'view'
   const reading = name === 'read' || editorView
-  const keyOf = (target: FsTarget, actor: object | undefined) => {
+  const ownExecution = (actor: object | undefined) => {
     const exec = actor as ToolExecution | undefined
     return exec &&
       (exec.callId === callId || (program && exec.rootCallId === callId)) &&
       exec.agent?.session === session
-      ? fileKey(exec.host?.id, target.targetKey)
+      ? exec
       : undefined
   }
   // PTC can issue several reads of the same file in one program. Pair each
   // observation with its own result before the next child can write.
-  const reads = new WeakMap<object, { key: string; value: FsObservation }>()
+  const reads = new WeakMap<object, { target: FsTarget; value: FsObservation }>()
   const remove: (() => void)[] = []
   try {
     remove.push(
       ctx.on('fs/observed', (target, value, actor) => {
-        const key = keyOf(target, actor)
-        if (!key || !actor) return
-        const exec = actor as ToolExecution
+        const exec = ownExecution(actor)
+        if (!exec) return
         const view = exec.name === 'str_replace_editor' && plainToolRecord(exec.arguments)?.command === 'view'
         if (exec.name === 'read' || view) {
-          if (value.kind === 'absent') versions.set(key, value)
-          else {
-            if (!versions.has(key)) versions.set(key, value)
-            reads.set(exec, { key, value })
-          }
+          versions.set(exec.host?.id, target.targetKey, value, target.displayPath, value.kind === 'absent')
+          if (value.kind === 'present') reads.set(exec, { target, value })
         } else if (
           exec.name === 'apply_patch' ||
           (value.kind === 'present' && ['write', 'edit', 'str_replace_editor'].includes(exec.name))
         )
-          versions.set(key, value)
+          versions.set(exec.host?.id, target.targetKey, value, target.displayPath)
       }),
       ctx.on('tools/result', (exec, result) => {
         const read = reads.get(exec)
@@ -118,7 +113,7 @@ export async function withFileObservations(
               result.content[0]?.type === 'text' &&
               !result.content[0].text.includes('<response clipped>')
             : completeRead(result.meta)
-        if (full) versions.set(read.key, read.value)
+        if (full) versions.set(exec.host?.id, read.target.targetKey, read.value, read.target.displayPath)
       }),
     )
     if (!reading) {
@@ -126,9 +121,12 @@ export async function withFileObservations(
         new Error(
           'File changed since the previous read. Read the entire file again and merge the changes before retrying.',
         )
-      const observed = (key: string | undefined) => {
-        const seen = key && versions.get(key)
-        if (seen && seen.kind === 'acp')
+      const observed = (target: FsTarget, actor: object | undefined) => {
+        const exec = ownExecution(actor)
+        if (!exec) return undefined
+        const seen = versions.get(exec.host?.id, target.targetKey, target.displayPath)
+        if (seen === false) throw conflict()
+        if (seen?.kind === 'acp')
           throw new Error(
             'A different file tool observed this file. Use the DSH read tool to read the entire file and merge the changes before retrying.',
           )
@@ -138,9 +136,8 @@ export async function withFileObservations(
         ctx.on(
           'fs/write-intent',
           async (target, actor, next) => {
-            const key = keyOf(target, actor)
             const policy = await next()
-            const seen = observed(key)
+            const seen = observed(target, actor)
             if (!seen) return policy
             if (seen.kind === 'absent') {
               if (policy && policy.kind !== 'createIfAbsent') throw conflict()
@@ -157,9 +154,8 @@ export async function withFileObservations(
           ctx.on(
             event,
             async (target, actor, next) => {
-              const key = keyOf(target, actor)
               const policy = await next()
-              const seen = observed(key)
+              const seen = observed(target, actor)
               if (!seen) return policy
               if (seen.kind !== 'present' || (policy && policy.version !== seen.version)) throw conflict()
               return { version: seen.version }

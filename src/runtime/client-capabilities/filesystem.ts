@@ -55,8 +55,8 @@ export interface AcpFileOperationAudit {
 
 export interface AcpFileObservations {
   /** undefined means unseen, null means absent, false requires a full read in this interface. */
-  get(sessionId: string, path: string): string | null | false | undefined
-  set(sessionId: string, path: string, hash: string | null): void
+  get(sessionId: string, path: string, requested?: string): string | null | false | undefined
+  set(sessionId: string, path: string, hash: string | null, requested?: string, full?: boolean): void
 }
 
 export interface AcpFileSystemOptions {
@@ -226,25 +226,52 @@ function changedFile(): AcpFileFailure {
   )
 }
 
-function privateObservations(): AcpFileObservations {
-  const versions = new Map<string, string | null>()
-  return {
-    get: (id, path) => versions.get(id + '\0' + path),
-    set: (id, path, hash) => {
-      versions.set(id + '\0' + path, hash)
-    },
+/** Share versions across aliases, but remember where each requested path led.
+ * A preview can establish a baseline, never replace one or approve a redirect. */
+export class FileObservationStore<Value> {
+  private readonly versions = new Map<string, Value>()
+  private readonly targets = new Map<string, string>()
+
+  get(scope: string | undefined, resolved: string, requested = resolved): Value | false | undefined {
+    const previous = this.targets.get(JSON.stringify([scope, requested]))
+    if (previous !== undefined && previous !== resolved) return false
+    return this.versions.get(JSON.stringify([scope, resolved]))
   }
+
+  set(scope: string | undefined, resolved: string, value: Value, requested = resolved, full = true): void {
+    const name = JSON.stringify([scope, requested])
+    const key = JSON.stringify([scope, resolved])
+    if (full || !this.targets.has(name)) this.targets.set(name, resolved)
+    if (full || !this.versions.has(key)) this.versions.set(key, value)
+  }
+}
+
+// Match DSH's identity for a missing file, even when several directories
+// under a workspace alias don't exist yet.
+async function missingFilePath(target: string, signal: AbortSignal): Promise<string | undefined> {
+  let ancestor = path.dirname(target)
+  while (!signal.aborted) {
+    try {
+      const real = await abortable(fs.promises.realpath(ancestor), signal)
+      return path.join(real, path.relative(ancestor, target))
+    } catch (error: unknown) {
+      const parent = path.dirname(ancestor)
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || parent === ancestor) break
+      ancestor = parent
+    }
+  }
+  return undefined
 }
 
 /** Reconnects in the same runtime retain observations only for the same ACP session. */
 export function createAcpFileSystemFactory(options: AcpFileSystemOptions): () => AcpFileSystemHandlers {
-  const observations = options.observations ?? privateObservations()
+  const observations = options.observations ?? new FileObservationStore<string | null>()
   return () => createAcpFileSystemHandlers({ ...options, observations })
 }
 
 /** Native Agent Access file handlers. There is no workspace allow-list here by design. */
 export function createAcpFileSystemHandlers(options: AcpFileSystemOptions): AcpFileSystemHandlers {
-  const versions = options.observations ?? privateObservations()
+  const versions = options.observations ?? new FileObservationStore<string | null>()
   const maxBytes = options.maxBytes ?? ACP_FS_MAX_BYTES
   const lifecycle = new AbortController()
   const signal = options.signal === undefined ? lifecycle.signal : AbortSignal.any([options.signal, lifecycle.signal])
@@ -272,11 +299,8 @@ export function createAcpFileSystemHandlers(options: AcpFileSystemOptions): AcpF
         // Only a missing path during resolution is evidence of absence. A
         // failed open, bad range, cancellation or audit error is not.
         if ((error as NodeJS.ErrnoException).code === 'ENOENT' && !requestSignal.aborted) {
-          const parent = await abortable(fs.promises.realpath(path.dirname(target)), requestSignal).catch(
-            () => undefined,
-          )
-          if (parent && !requestSignal.aborted)
-            versions.set(params.sessionId, path.join(parent, path.basename(target)), null)
+          const missing = await missingFilePath(target, requestSignal)
+          if (missing && !requestSignal.aborted) versions.set(params.sessionId, missing, null, target)
         }
         throw error
       }
@@ -353,8 +377,7 @@ export function createAcpFileSystemHandlers(options: AcpFileSystemOptions): AcpF
       // A preview may establish a baseline but must not clear an existing conflict.
       assertNotAborted(requestSignal)
       const full = (params.line ?? 1) <= 1 && params.limit !== 0 && result === content
-      if (full || versions.get(params.sessionId, resolved) === undefined)
-        versions.set(params.sessionId, resolved, beforeHash)
+      versions.set(params.sessionId, resolved, beforeHash, target, full)
       await emitRead(
         options,
         params,
@@ -418,44 +441,35 @@ export function createAcpFileSystemHandlers(options: AcpFileSystemOptions): AcpF
       )
     }
     const parent = path.dirname(target)
-    let mode = 0o600
     let beforeHash: string | null = null
-    let resolved = target
-    try {
-      resolved = path.join(await abortable(fs.promises.realpath(parent), requestSignal), path.basename(target))
-      const stat = await fs.promises.lstat(target)
-      if (stat.isSymbolicLink()) throw new Error('symlink targets are not replaceable')
-      if (!stat.isFile()) throw new Error('target is not a regular file')
-      resolved = await abortable(fs.promises.realpath(target), requestSignal)
-      mode = stat.mode & 0o7777
-      beforeHash = await hashFile(target, requestSignal)
-    } catch (error: unknown) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-        await emit(options.audit, {
-          operation: 'write',
-          path: target,
-          bytes: bytes.byteLength,
-          beforeHash,
-          afterHash: null,
-          outcome: requestSignal.aborted ? abortOutcome(requestSignal, timeoutSignal) : 'error',
-          acpSessionId: params.sessionId,
-          profileId: options.profileId,
-        })
-        throw new Error(
-          `ACP fs/write_text_file failed for ${target}: ${error instanceof Error ? error.message : String(error)}`,
-        )
-      }
-    }
     let temp: string | undefined
     try {
-      const expected = versions.get(params.sessionId, resolved)
+      // Stage, publish and clean up in the same directory even if the user
+      // repoints a workspace symlink. Never follow a final symlink to publish.
+      if (target.endsWith(path.sep)) throw new Error('target is not a regular file')
+      const directory = await abortable(fs.promises.realpath(parent), requestSignal)
+      const destination = path.join(directory, path.basename(target))
+      const stat = await abortable(fs.promises.lstat(destination), requestSignal).catch((error: unknown) => {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+        throw error
+      })
+      let resolved = destination
+      let mode = 0o600
+      if (stat) {
+        if (stat.isSymbolicLink()) throw new Error('symlink targets are not replaceable')
+        if (!stat.isFile()) throw new Error('target is not a regular file')
+        resolved = await abortable(fs.promises.realpath(destination), requestSignal)
+        mode = stat.mode & 0o7777
+        beforeHash = await hashFile(destination, requestSignal)
+      }
+      const expected = versions.get(params.sessionId, resolved, target)
       if (expected === false)
         throw new AcpFileFailure(
           'concurrent-change',
-          'A different file tool or session observed this file. Read the entire file with fs/read_text_file and merge the changes before retrying.',
+          'The path changed target or a different file tool or session observed this file. Read the entire file with fs/read_text_file and merge the changes before retrying.',
         )
       if (expected !== undefined && expected !== beforeHash) throw changedFile()
-      const staged = path.join(parent, `.dsh-acp-${path.basename(target)}-${randomUUID()}.tmp`)
+      const staged = path.join(directory, `.dsh-acp-${path.basename(target)}-${randomUUID()}.tmp`)
       temp = staged
       const writing = writeFile(temp, bytes, { flag: 'wx', mode })
       try {
@@ -472,13 +486,14 @@ export function createAcpFileSystemHandlers(options: AcpFileSystemOptions): AcpF
         throw error
       }
       await abortable(fs.promises.chmod(temp, mode), requestSignal)
-      assertNotAborted(requestSignal)
-      if (versions.get(params.sessionId, resolved) !== expected) throw changedFile()
       if (beforeHash === null) {
+        if ((await abortable(fs.promises.realpath(parent), requestSignal)) !== directory) throw changedFile()
+        assertNotAborted(requestSignal)
+        if (versions.get(params.sessionId, resolved, target) !== expected) throw changedFile()
         // Publish the complete file without replacing a path created since
         // lstat. Another existence check before rename would still race.
         try {
-          await abortable(fs.promises.link(temp, target), requestSignal)
+          await abortable(fs.promises.link(temp, destination), requestSignal)
         } catch (error: unknown) {
           if ((error as NodeJS.ErrnoException).code === 'EEXIST')
             throw new AcpFileFailure('concurrent-change', 'concurrent file change')
@@ -491,13 +506,25 @@ export function createAcpFileSystemHandlers(options: AcpFileSystemOptions): AcpF
         publishing.add(resolved)
         let started = false
         try {
-          const stat = await abortable(fs.promises.lstat(target), requestSignal)
-          if (!stat.isFile() || (await hashFile(target, requestSignal)) !== beforeHash) throw changedFile()
+          const current = await abortable(fs.promises.lstat(destination, { bigint: true }), requestSignal)
+          if (!current.isFile() || (await hashFile(destination, requestSignal)) !== beforeHash) throw changedFile()
+          // A save by rename leaves an open stream reading the old inode.
+          // Also catch edits to bytes the stream already passed.
+          if ((await abortable(fs.promises.realpath(parent), requestSignal)) !== directory) throw changedFile()
+          const latest = await abortable(fs.promises.lstat(destination, { bigint: true }), requestSignal)
+          if (
+            latest.dev !== current.dev ||
+            latest.ino !== current.ino ||
+            latest.size !== current.size ||
+            latest.ctimeNs !== current.ctimeNs ||
+            latest.mtimeNs !== current.mtimeNs
+          )
+            throw changedFile()
           assertNotAborted(requestSignal)
-          if (versions.get(params.sessionId, resolved) !== expected) throw changedFile()
+          if (versions.get(params.sessionId, resolved, target) !== expected) throw changedFile()
           // Aborting the wait does not cancel an OS rename. Keep competing
           // writers out until that operation really settles.
-          const pending = rename(temp, target).finally(() => publishing.delete(resolved))
+          const pending = rename(temp, destination).finally(() => publishing.delete(resolved))
           started = true
           await abortable(pending, requestSignal)
         } catch (error: unknown) {
@@ -507,7 +534,7 @@ export function createAcpFileSystemHandlers(options: AcpFileSystemOptions): AcpF
         }
       }
       const afterHash = hash(bytes)
-      versions.set(params.sessionId, resolved, afterHash)
+      versions.set(params.sessionId, resolved, afterHash, target)
       await emitCompleted(options, {
         operation: 'write',
         path: target,
