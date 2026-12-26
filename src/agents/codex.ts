@@ -125,6 +125,61 @@ export function codexElicitationTool(
   return tool
 }
 
+/** Codex marks the owning question explicitly. Its wire field name can change on id collisions. */
+export function codexQuestionNotes(peer: string | undefined, request: CreateElicitationRequest) {
+  if (
+    peer !== '@agentclientprotocol/codex-acp' ||
+    request.mode !== 'form' ||
+    request._meta?.codex_approval_kind !== undefined
+  )
+    return
+  const delivery = plainToolRecord(request._meta?.codex)
+  if (!delivery || (delivery.delivery !== 'async' && !Object.hasOwn(delivery, 'autoResolutionMs'))) return
+  const schema = plainToolRecord(request.requestedSchema)
+  const fields = plainToolRecord(schema?.properties)
+  if (!fields) return
+  const notes = new Map<string, { name: string; other: string; hideOther: boolean; copyOtherToNote: boolean }>()
+  const seen = new Set<string>()
+  for (const [name, raw] of Object.entries(fields)) {
+    const note = plainToolRecord(raw)
+    const meta = plainToolRecord(plainToolRecord(note?._meta)?.codex)
+    if (meta?.role !== 'user_note') continue
+    const id = meta.questionId
+    if (typeof id !== 'string' || !Object.hasOwn(fields, id)) continue
+    // An ambiguous pair must not hide either note or affect other questions.
+    if (seen.has(id)) {
+      notes.delete(id)
+      continue
+    }
+    seen.add(id)
+    if (
+      meta.isSecret !== false ||
+      note?.type !== 'string' ||
+      Object.keys(note).some((key) => !['type', 'title', '_meta'].includes(key)) ||
+      (Array.isArray(schema?.required) && schema.required.includes(name))
+    )
+      continue
+    const choice = plainToolRecord(fields[id])
+    const question = plainToolRecord(plainToolRecord(choice?._meta)?.codex)
+    if (
+      question?.isOther !== true ||
+      question.isSecret !== false ||
+      choice?.type !== 'string' ||
+      !Array.isArray(choice.oneOf)
+    )
+      continue
+    // Codex reuses a real option with this label instead of appending its placeholder.
+    const other = choice.oneOf.map(plainToolRecord).find((option) => option?.const === 'None of the above')
+    if (!other || typeof other.const !== 'string' || other.title !== other.const) continue
+    const hideOther =
+      other === choice.oneOf.at(-1) && other.description === 'Provide a different answer in the note field.'
+    if (hideOther && choice.oneOf.length < 2) continue
+    // The async reply formatter drops the reserved label but retains user_note text.
+    notes.set(id, { name, other: other.const, hideOther, copyOtherToNote: !hideOther && delivery.delivery === 'async' })
+  }
+  return notes.size ? notes : undefined
+}
+
 /** Additional approval context, e.g. a connector or mandated reviewer, stays with the native form. */
 export function codexElicitationPolicyAvailable(
   peer: string | undefined,

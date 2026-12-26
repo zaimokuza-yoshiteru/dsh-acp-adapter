@@ -410,6 +410,8 @@ export interface AcpNativeElicitationDeps {
   readonly userQuestions?: AcpNativeUserQuestionService
   /** The correlated tool uses a separate optional string for each select’s custom answer. */
   readonly pairedQuestion?: 'claude' | 'opencode'
+  readonly customFields?:
+    ReadonlyMap<string, { name: string; other?: string; hideOther?: boolean; copyOtherToNote?: boolean }> | undefined
   /** Available only for verified external permission forms, never arbitrary questions. */
   readonly permissionQuestions?: AcpPermissionQuestionService
   readonly getAgent: () => unknown
@@ -455,10 +457,17 @@ export function createAcpNativeElicitationHandler(
     const zh = deps.locale?.toLowerCase().startsWith('zh') === true
     const scopeTitles: Record<string, string> = zh ? codexScopeTitles.zh : codexScopeTitles.en
     const claude = deps.pairedQuestion === 'claude'
-    const presented = deps.pairedQuestion
-      ? schema.fields.filter((field) => !field.name.endsWith('_custom'))
-      : schema.fields
+    const customFields: AcpNativeElicitationDeps['customFields'] = deps.pairedQuestion
+      ? new Map(
+          schema.fields
+            .filter((field) => field.name.endsWith('_custom'))
+            .map(({ name }) => [name.slice(0, -'_custom'.length), { name }]),
+        )
+      : deps.customFields
+    const hidden = new Set(Array.from(customFields?.values() ?? [], ({ name }) => name))
+    const presented = schema.fields.filter((field) => !hidden.has(field.name))
     const fields = presented.map((field) => {
+      const customField = customFields?.get(field.name)
       const scope =
         params._meta?.codex_approval_kind === 'mcp_tool_call' &&
         field.name === 'persist' &&
@@ -466,7 +475,9 @@ export function createAcpNativeElicitationHandler(
         (field.options?.length ?? 0) > 0 &&
         field.options!.every((option) => Object.hasOwn(scopeTitles, option.value))
       const options = displayOptions(
-        field.options?.map((option) => (scope ? { ...option, title: scopeTitles[option.value]! } : option)) ??
+        field.options
+          ?.filter((option) => !customField?.hideOther || option.value !== customField.other)
+          .map((option) => (scope ? { ...option, title: scopeTitles[option.value]! } : option)) ??
           (field.type === 'boolean'
             ? [
                 { value: 'true', title: zh ? '是' : 'Yes' },
@@ -476,6 +487,7 @@ export function createAcpNativeElicitationHandler(
       )
       return {
         ...field,
+        customField,
         scope,
         question: scope
           ? zh
@@ -497,7 +509,7 @@ export function createAcpNativeElicitationHandler(
       // Older Claude bridges give typed text precedence over all checked items.
       const customHint =
         claude && field.type === 'array'
-          ? schema.fields.find((item) => item.name === `${field.name}_custom`)?.description
+          ? schema.fields.find((item) => item.name === field.customField?.name)?.description
           : undefined
       const questionText = field.question.trim()
       const detailParts: string[] = []
@@ -586,13 +598,16 @@ export function createAcpNativeElicitationHandler(
           // Omit ordinary optional fields instead of fabricating an empty value.
           continue
         }
-        if (deps.pairedQuestion && custom !== undefined) {
-          values.push({ name: `${field.name}_custom`, value: custom })
-          if (item.selected.length === 0) continue
+        if (field.customField && custom !== undefined) {
+          values.push({ name: field.customField.name, value: custom })
+          if (item.selected.length === 0) {
+            if (field.customField.other !== undefined) values.push({ name: field.name, value: field.customField.other })
+            continue
+          }
         }
         // Enum answers must be explicit displayed choices; never interpret free
         // text as a permission scope or guess from a protocol identifier.
-        if (field.options.length > 0 && custom !== undefined && !deps.pairedQuestion) return { action: 'cancel' }
+        if (field.options.length > 0 && custom !== undefined && !field.customField) return { action: 'cancel' }
         if (field.type !== 'array' && item.selected.length > 1) return { action: 'cancel' }
         const selected: string[] = []
         for (const label of item.selected) {
@@ -609,6 +624,8 @@ export function createAcpNativeElicitationHandler(
             if (matches.length === 1) match = matches[0]
           }
           if (!match) return { action: 'cancel' }
+          if (custom === undefined && field.customField?.copyOtherToNote && match.value === field.customField.other)
+            values.push({ name: field.customField.name, value: match.value })
           selected.push(match.value)
         }
         if (field.type === 'array') values.push({ name: field.name, value: selected })

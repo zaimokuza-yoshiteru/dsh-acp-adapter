@@ -156,7 +156,7 @@ export interface AcpSessionRuntimeOptions {
     signal?: AbortSignal,
     hostToolName?: string,
     hostToolCall?: acp.ToolCallUpdate,
-    agentTool?: { readonly agentName: string; readonly toolCall: acp.ToolCallUpdate },
+    agentTool?: { readonly agentName: string; readonly toolCall?: acp.ToolCallUpdate },
     humanQuestionAllowed?: () => boolean,
   ) => Promise<acp.CreateElicitationResponse>
   /** One-shot diagnostic for optional private capability degradation. */
@@ -1702,8 +1702,9 @@ export class AcpSessionRuntime {
                     signal,
                     hostToolName,
                     hostToolName === undefined ? undefined : toolCall,
-                    connection.agentInfo != null && toolCall !== undefined
-                      ? { agentName: connection.agentInfo.name, toolCall }
+                    // Async user input belongs to the session even without a tool call.
+                    connection.agentInfo != null && this.sessionId !== undefined && scope.sessionId === this.sessionId
+                      ? { agentName: connection.agentInfo.name, ...(toolCall && { toolCall }) }
                       : undefined,
                     policyForm ? () => !this.declineUnattendedQuestion(hostToolName) : undefined,
                   ),
