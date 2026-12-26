@@ -943,3 +943,33 @@ it.each([
   expect(approvalRequest).toHaveBeenCalledTimes(rejectKind === 'reject_once' ? 1 : 0)
   expect(records.at(-1)?.data).not.toMatchObject({ selectedOptionKind: 'reject_always' })
 })
+
+it.each([true, 'review-unavailable'] as const)(
+  'withholds external allow-once without stamping its rationale when humanReviewOnly is %s',
+  async (humanReviewOnly) => {
+    const ask = vi.fn<AcpNativeUserQuestionService['ask']>(async ({ questions }) => ({
+      answers: [{ id: questions[0]!.id, selected: [questions[0]!.options![1]!.label] }],
+    }))
+    const request = vi.fn<AcpNativeApprovalService['request']>(async () => 'allowed-once')
+    const handler = createAcpNativePermissionHandler({
+      permissionProfile: 'antigravity',
+      nativeQuestionProfile: 'antigravity',
+      humanReviewOnly,
+      approval: {
+        evaluateBinary: async () => ({ decision: 'allow-once', reason: 'Allowed by policy rule' }),
+        request,
+      },
+      permissionQuestions: { ask },
+      getAgent: () => livePermissionAgent,
+      locale: 'en',
+    })
+    await expect(
+      handler(params([option('a', 'Allow', 'allow_once'), option('r', 'Deny', 'reject_once')])),
+    ).resolves.toEqual({ outcome: { outcome: 'selected', optionId: 'r' } })
+    expect(request).not.toHaveBeenCalled()
+    expect(ask).toHaveBeenCalledOnce()
+    const questionText = ask.mock.calls[0]?.[0].questions[0]?.question ?? ''
+    expect(questionText).not.toContain('Allowed by policy rule')
+    expect(questionText).not.toContain('Approval rule:')
+  },
+)

@@ -3304,6 +3304,137 @@ describe('session-owned native Teams MCP bridge', () => {
     expect(f.lease.validatePermissionDecision!(request)).toBe(false)
   })
 
+  it('binds verified Antigravity lazy call_mcp_tool wrappers and unwraps arguments', async () => {
+    const f = await setup('antigravity', ['web_fetch', 'memory_search', 'pwsh', 'apply_patch'], false)
+    f.lease.beginPrompt(new AbortController().signal)
+
+    const fetchCall = {
+      toolCallId: 'agy-deferred-fetch',
+      name: 'call_mcp_tool',
+      title: 'MCP Tool web_fetch',
+      kind: 'execute' as const,
+      _meta: { antigravity: { autoReview: { escalated: true } } },
+      rawInput: {
+        ServerName: f.server.name,
+        ToolName: 'web_fetch',
+        Arguments: { url: 'https://example.com/report.html' },
+      },
+    }
+    const fetchReq = { ...f.permission(), toolCall: fetchCall }
+    expect(await f.lease.inspectPermission!(fetchReq)).toMatchObject({
+      reason: 'approval-required',
+      toolName: 'web_fetch',
+      verifiedToolName: 'web_fetch',
+      identitySource: 'antigravity-deferred-input',
+      structuredIdentityPresent: true,
+    })
+    expect(f.lease.presentTool!(fetchCall)).toMatchObject({
+      name: 'web_fetch',
+      kind: 'fetch',
+      rawInput: { url: 'https://example.com/report.html' },
+    })
+
+    const memCall = {
+      toolCallId: 'agy-deferred-mem',
+      name: 'call_mcp_tool',
+      title: 'MCP Tool memory_search',
+      kind: 'execute' as const,
+      rawInput: {
+        ServerName: f.server.name,
+        ToolName: 'memory_search',
+        Arguments: { query: 'test', scope: 'workspace' },
+      },
+    }
+    expect(await f.lease.inspectPermission!({ ...f.permission(), toolCall: memCall })).toMatchObject({
+      reason: 'approval-required',
+      verifiedToolName: 'memory_search',
+      identitySource: 'antigravity-deferred-input',
+    })
+    expect(f.lease.presentTool!(memCall)).toMatchObject({
+      name: 'memory_search',
+      kind: 'other',
+      rawInput: { query: 'test', scope: 'workspace' },
+    })
+
+    const pwshCall = {
+      toolCallId: 'agy-deferred-pwsh',
+      name: 'call_mcp_tool',
+      title: 'MCP Tool pwsh',
+      kind: 'execute' as const,
+      rawInput: {
+        ServerName: f.server.name,
+        ToolName: 'pwsh',
+        Arguments: { command: 'git status' },
+      },
+    }
+    expect(await f.lease.inspectPermission!({ ...f.permission(), toolCall: pwshCall })).toMatchObject({
+      reason: 'approval-required',
+      verifiedToolName: 'pwsh',
+      identitySource: 'antigravity-deferred-input',
+    })
+    expect(f.lease.presentTool!(pwshCall)).toMatchObject({
+      name: 'pwsh',
+      kind: 'execute',
+      rawInput: { command: 'git status' },
+    })
+
+    const patchCall = {
+      toolCallId: 'agy-deferred-patch',
+      name: 'call_mcp_tool',
+      title: 'MCP Tool apply_patch',
+      kind: 'edit' as const,
+      rawInput: {
+        ServerName: f.server.name,
+        ToolName: 'apply_patch',
+        Arguments: { input: '*** Begin Patch\n*** Add File: a.txt\n+hi\n*** End Patch' },
+      },
+    }
+    expect(f.lease.inspectPatch!(patchCall)).toMatchObject({
+      arguments: { input: '*** Begin Patch\n*** Add File: a.txt\n+hi\n*** End Patch' },
+    })
+
+    // Conflicting, extra-field, bad-title, and bad-metadata wrappers stay unverified and fenced
+    const baseDeferred = {
+      toolCallId: 'agy-deferred-bad',
+      name: 'call_mcp_tool',
+      title: 'MCP Tool web_fetch',
+      kind: 'execute' as const,
+      rawInput: { ServerName: f.server.name, ToolName: 'web_fetch', Arguments: { url: 'https://example.com' } },
+    }
+    for (const bad of [
+      { ...baseDeferred, name: `mcp_${f.server.name}_pwsh` },
+      { ...baseDeferred, title: 'Run call_mcp_tool' },
+      { ...baseDeferred, rawInput: { ...baseDeferred.rawInput, extra: true } },
+      { ...baseDeferred, rawInput: { ServerName: f.server.name, ToolName: 'web_fetch', Arguments: null } },
+      { ...baseDeferred, _meta: { mcp: { server: 'foreign', tool: 'web_fetch' } } },
+      { ...baseDeferred, _meta: { antigravity: { server: 'foreign' } } },
+      { ...baseDeferred, _meta: { is_mcp_tool_call: false } },
+      { ...baseDeferred, _meta: { claudeCode: { toolName: 'web_fetch' } } },
+    ]) {
+      const req = { ...f.permission(), toolCall: bad }
+      const check = await f.lease.inspectPermission!(req)
+      expect(check.verifiedToolName, JSON.stringify(bad)).toBeUndefined()
+      expect(f.lease.permissionSignal!(req)).toBeDefined()
+    }
+
+    const foreignReq = {
+      ...f.permission(),
+      toolCall: {
+        ...baseDeferred,
+        toolCallId: 'agy-deferred-foreign',
+        rawInput: { ServerName: 'other_server', ToolName: 'web_fetch', Arguments: {} },
+      },
+    }
+    expect(await f.lease.inspectPermission!(foreignReq)).toMatchObject({ reason: 'identity-unmatched' })
+    expect(f.lease.permissionSignal!(foreignReq)).toBeUndefined()
+
+    f.hidden.add('web_fetch')
+    f.listeners.get('tools/change')!()
+    expect(f.lease.permissionSignal!(fetchReq)?.aborted).toBe(true)
+    expect(f.lease.validatePermissionDecision!(fetchReq)).toBe(false)
+    expect(await f.lease.inspectPermission!(fetchReq)).toMatchObject({ reason: 'invalid-tool-name' })
+  })
+
   it('binds Antigravity direct requests to this live server, exact tool, and matching title', async () => {
     const f = await setup('antigravity', ['read', 'read_image', 'apply_patch'], false)
     f.lease.beginPrompt(new AbortController().signal)
