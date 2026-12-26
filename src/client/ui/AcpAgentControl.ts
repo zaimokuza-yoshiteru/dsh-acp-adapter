@@ -100,7 +100,8 @@ export function AcpAgentControl({
   useLayoutEffect(() => {
     if (page && intentKey && sessionId) return guardFirstTurnSend(page, sessionId, intentKey, nativeStopLabel)
   }, [page, sessionId, intentKey, nativeStopLabel])
-  const [snapshot, setSnapshot] = useState<AcpAgentSessionSnapshotView | null>(null)
+  // Undefined means the stream has not answered. Null is a confirmed absence of controls.
+  const [snapshot, setSnapshot] = useState<AcpAgentSessionSnapshotView | null | undefined>(undefined)
   const profile = useAgentSettings((state) => {
     const id = snapshot?.profileId
     const agents = id ? iconProfiles(state) : undefined
@@ -123,7 +124,7 @@ export function AcpAgentControl({
     setError(null)
     setReadFailed(false)
     setPreferredSetting(undefined)
-    setSnapshot(null)
+    setSnapshot(undefined)
     if (selectedProvider === undefined || sessionId === undefined) return
     const abort = new AbortController()
     viewSignal.current = abort
@@ -149,7 +150,7 @@ export function AcpAgentControl({
       () => {
         if (current !== epoch.current) return
         setSnapshot((value) =>
-          value === null ? null : { ...value, editable: false, modeWritable: false, freshness: 'stale' },
+          value == null ? null : { ...value, editable: false, modeWritable: false, freshness: 'stale' },
         )
         setError({ key: 'agentControlUnavailable' })
         setReadFailed(true)
@@ -175,15 +176,15 @@ export function AcpAgentControl({
       return publishReview(selectedProvider, snapshot.approvalReview)
   }, [readFailed, snapshot, sessionId, selectedProvider, publishReview])
 
+  if (selectedProvider === undefined || sessionId === undefined) return null
   if (
-    selectedProvider === undefined ||
-    sessionId === undefined ||
-    (snapshot !== null &&
-      (snapshot.sessionId !== sessionId ||
-        `acp-${snapshot.profileId}` !== selectedProvider ||
-        (snapshot.preselection === true && !supportsPreselection)))
-  )
-    return null
+    snapshot === undefined ||
+    (snapshot && (snapshot.sessionId !== sessionId || `acp-${snapshot.profileId}` !== selectedProvider))
+  ) {
+    // The quota may arrive first. Reserve a compact trigger without exposing the previous Agent's settings.
+    return supportsPreselection ? h('span', { className: css.loading, 'aria-hidden': true }) : null
+  }
+  if (snapshot?.preselection && !supportsPreselection) return null
   if (snapshot === null) {
     if (error === null && !intent) return null
     return h(

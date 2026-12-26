@@ -14,6 +14,7 @@ const runtime = vi.hoisted(() => ({
   managed: false,
   withdrawn: false,
   initialReadFails: false,
+  initialReadEmpty: false,
   beforeFirstTurn: false,
   cold: false,
 }))
@@ -109,6 +110,7 @@ vi.mock('../../../src/client/data/agent-session-stream.ts', () => ({
       runtime.streamEvents.push(`agent:start:${sessionId}`)
       runtime.agentReadFailed = failed
       if (runtime.initialReadFails) return failed()
+      if (runtime.initialReadEmpty) return changed(null)
       const snapshot = agentSnapshot(sessionId)
       changed(
         !runtime.beforeFirstTurn
@@ -241,9 +243,19 @@ beforeEach(() => {
   runtime.beforeFirstTurn = false
   runtime.cold = false
   runtime.initialReadFails = false
+  runtime.initialReadEmpty = false
 })
 afterEach(() => {
   for (const cleanup of runtime.cleanups.values()) cleanup()
+})
+
+it('reserves a non-interactive menu only until the stream confirms there are no controls', () => {
+  runtime.initialReadEmpty = true
+  const { props } = setup()
+  expect(AcpAgentControl(props)).toMatchObject({ type: 'span', props: { 'aria-hidden': true } })
+  for (const effect of runtime.effects.splice(0)) effect()
+  runtime.cursor = 0
+  expect(AcpAgentControl(props)).toBeNull()
 })
 
 it('allows a cold mode choice but locks it after a stream failure', async () => {

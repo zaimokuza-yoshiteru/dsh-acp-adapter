@@ -11,6 +11,7 @@ This log also covers release candidates. Check [GitHub Releases](https://github.
 - 适配 DSH `0.4.0-alpha.2`。修复默认开启团队时从回复分叉失败的问题。首轮委派需要继承历史时，提前提示可用的替代方式。
 - 仅在收到宿主永久删除确认后清理相应的本机 ACP 记录。归档保留历史，删除后重试不再重新创建交接目标。
 - 交接草稿不保存原对话读取授权。发送前提示单独的 DSH 搜索权限，读取时复核执行主机、目录、接收方和历史范围。
+- 切换 Agent 时为加载中的菜单预留位置，减少额度条在鼠标下移动的情况。工具活动尚未出现时不再多留一行间距。
 - 键盘展开长差异时按需载入完整内容。审查模型缺失时，可从插件详情进入 DSH 模型设置。
 - 扩展诊断信息的凭据识别范围，保护分多次输出或被截断的私钥内容。
 
@@ -19,6 +20,7 @@ This log also covers release candidates. Check [GitHub Releases](https://github.
 - Target DSH `0.4.0-alpha.2`. Reply forks work with Team enabled by default. Delegation explains alternatives early when the first turn already carries history.
 - Clear local ACP records after DSH confirms permanent deletion. Archiving preserves history. Retrying a handoff cannot recreate a deleted destination.
 - Drafts no longer retain consent to share chat history. Handoffs explain separate DSH search permissions. Each read checks the execution host, directory, recipient and history boundary.
+- Reserve space for the Agent menu while it loads so the quota indicator is less likely to move out from under the pointer. Empty tool rows no longer add space in chat.
 - Opening a long diff with the keyboard loads the full content on demand. Plugin details can open DSH model settings when a review model is missing.
 - Diagnostics mask more credential formats, including private key material split across output frames or truncated in a log.
 
