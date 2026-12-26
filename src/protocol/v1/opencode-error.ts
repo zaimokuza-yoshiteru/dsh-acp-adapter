@@ -1,12 +1,12 @@
 import type { RequestError } from '@agentclientprotocol/sdk/unstable'
 import { plainToolRecord } from '../../agents/mcp-tool.ts'
 
-// OpenCode 2.4.6 sends the provider's failure kind on session/prompt.
-// HTTP 429 includes both request throttling and hard usage limits.
+// OpenCode 2.6.7 moved just provider.quota to -32003. Older versions
+// use -32603 for both hard quotas and request throttling (HTTP 429).
 function sessionFailure(error: RequestError) {
-  if (error.code !== -32603) return
   const data = plainToolRecord(error.data)
   if (data?.service !== 'session' || typeof data.errorName !== 'string') return
+  if (error.code !== -32603 && !(error.code === -32003 && data.errorName === 'provider.quota')) return
   return { name: data.errorName, status: data.status, message: error.message.replace(/^Internal error: /, '') }
 }
 

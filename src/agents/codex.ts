@@ -17,10 +17,15 @@ export function codexMessageForkMeta(messageId: string): Record<string, unknown>
 // approval rationale, link, or arbitrary substring as part of a retry time.
 export function codexRetryClock(message: string): string | undefined {
   if (message.length > 8192) return
-  const retry = message.replace(
-    /^(?:Upgrade to [\w +.-]{1,48} \((?:https:\/\/chatgpt\.com\/explore\/\w+|\[URL\])\), visit (?:https:\/\/chatgpt\.com\/codex\/settings\/usage|\[URL\]) to purchase more credits|To get more access now, send a request to your admin) or /i,
-    '',
-  )
+  // The CLI changed the usage URL and uses a 12-hour clock for same-day
+  // resets. Final JSON-RPC diagnostics may already have their links redacted.
+  const retry = message
+    .replace(/https:\/\/chatgpt\.com\/explore\/\w+(?=\),)/i, '[URL]')
+    .replace(/https:\/\/chatgpt\.com\/(?:codex\/)?settings\/usage(?= to purchase)/i, '[URL]')
+    .replace(
+      /^(?:(?:Upgrade to [\w +.-]{1,48} \(\[URL\]\), )?visit \[URL\] to purchase more credits|Upgrade to Plus to continue using Codex \(\[URL\]\),|To get more access now, send a request to your admin) or /i,
+      '',
+    )
   const value = /^try again at ([\w:, ]{4,48})\.?$/i.exec(retry)?.[1]
   if (!value) return
   if (/^(?:[01]?\d|2[0-3]):[0-5]\d$/.test(value)) return value
@@ -29,15 +34,16 @@ export function codexRetryClock(message: string): string | undefined {
     '(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)'
   const day = month + ' (?:[1-9]|[12]\\d|3[01])(?:st|nd|rd|th)?, 20\\d\\d'
   const clock = '(?:0?[1-9]|1[0-2]):[0-5]\\d [AP]M'
-  if (new RegExp('^(?:' + day + ' ' + clock + '|' + clock + ' on ' + day + ')$', 'i').test(value)) return value
+  if (new RegExp('^(?:' + day + ' ' + clock + '|' + clock + '(?: on ' + day + ')?)$', 'i').test(value)) return value
 }
+
+const usageNotice = /^You['’]ve hit your usage limit\.(?: |$)/
 
 // codex-acp 2.7 can replace the error message with additionalDetails.
 // Retain a clock only from the complete notice and only as corroboration.
 export function codexUsageRetryClock(text: string): string | undefined {
-  const prefix = "You've hit your usage limit. "
-  if (text.length <= 8192 && text.startsWith(prefix))
-    return codexRetryClock(text.slice(prefix.length).replace(/\n{1,2}$/, ''))
+  if (text.length <= 8192 && usageNotice.test(text))
+    return codexRetryClock(text.replace(usageNotice, '').replace(/\n{1,2}$/, ''))
 }
 
 /** A denial alone says nothing about quota. Only the reviewer's own failure
@@ -66,15 +72,16 @@ export function codexGuardianDenial(
     review?.status !== 'denied'
   )
     return
-  const prefix = "Automatic approval review failed: You've hit your usage limit."
+  const prefix = 'Automatic approval review failed: '
   const reason = review.rationale
   const limit =
     review.riskLevel == null &&
     review.userAuthorization == null &&
     typeof reason === 'string' &&
     reason.length <= 8192 &&
-    (reason === prefix || reason.startsWith(prefix + ' '))
-  return { turnId: end.turnId, limit, retryAt: limit ? codexRetryClock(reason.slice(prefix.length).trim()) : undefined }
+    reason.startsWith(prefix) &&
+    usageNotice.test(reason.slice(prefix.length))
+  return { turnId: end.turnId, limit, retryAt: limit ? codexUsageRetryClock(reason.slice(prefix.length)) : undefined }
 }
 
 /** Codex exposes model-dependent reasoning choices; discovery remains serial. */
