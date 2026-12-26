@@ -51,7 +51,7 @@ function view(record: HandoffRecord): AcpHandoffView {
     destinationSessionId: record.destinationUnavailable ? null : record.destinationSessionId,
     target: { provider, model, ...(reasoningEffort ? { reasoningEffort } : {}) },
     document: record.document,
-    allowHistory: record.allowHistory,
+    allowHistory: record.phase !== 'draft' && record.allowHistory,
     instruction: record.instruction,
   }
 }
@@ -222,7 +222,8 @@ export class AcpHandoffs extends Service {
         }
         if (command.kind === 'save' || command.kind === 'send') {
           if (current.phase !== 'draft') return current
-          const allowHistory = this.historyEnabled() && command.allowHistory
+          // Consent belongs to this delivery, never to a draft restored in another window.
+          const allowHistory = command.kind === 'send' && this.historyEnabled() && command.allowHistory
           if (current.revision !== command.revision) {
             if (
               command.kind === 'save' &&
@@ -546,7 +547,7 @@ export class AcpHandoffs extends Service {
       ) {
         // Send may beat the editor's debounced save. Keep the exact edits
         // in the current draft without queuing a message or granting history.
-        this.store.writeHandoff(record)
+        this.store.writeHandoff({ ...record, allowHistory: false })
         throw new RemoteError('session/agent-busy', transferHostError(this.ctx).message, {
           reason: 'HANDOFF_EXECUTION_HOST',
         })
@@ -572,7 +573,7 @@ export class AcpHandoffs extends Service {
       const delivery = deliveryPrompt(record)
       if (inputBudget !== undefined && Buffer.byteLength(delivery) > inputBudget) {
         // Send can beat the editor's debounced save. Keep the exact edits durable for retry.
-        const saved = this.store.writeHandoff(record)
+        const saved = this.store.writeHandoff({ ...record, allowHistory: false })
         throw new RemoteError('dsh-acp/handoff-budget', 'Shorten the handoff document or the current request.', {
           revision: saved.revision,
         })

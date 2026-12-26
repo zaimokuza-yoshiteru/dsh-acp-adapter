@@ -221,7 +221,7 @@ const zh = {
   errorOpenCodeProjectLauncher: '项目工具授权需要直接运行 opencode acp。请恢复启动命令或移除这些授权。',
   sessionTools: '会话工具',
   createAgentSessionTool: '允许模型新建 Agent 会话',
-  handoffHistoryTool: '允许交接后的 Agent 查阅原对话',
+  handoffHistoryTool: '交接时可选择让接收方查阅原对话',
   expandAgentSettings: '在输入框旁展开常用 Agent 设置',
   aiApprovalHelp:
     '默认审查本地 Devin 和 OpenCode 的部分请求。所选模型会在独立会话中收到脱敏的任务和操作，可能消耗额度。如需逐次确认 OpenCode Ask，请关闭此项。',
@@ -299,6 +299,7 @@ const zh = {
     'Codex 需要支持隔离审查的 codex-acp（2.17.0 起）。CodeBuddy 仅支持直装 {version} 和个人 API 密钥。Antigravity 无法完全关闭工具，可在 DSH 中另行配置同款模型。',
   reviewSearch: '搜索来源或模型',
   reviewSearchEmpty: '没有匹配的审查模型。',
+  openModelSettings: '打开 DSH 模型设置',
   reviewNoModels: '没有可用的审查模型。请检查 Agent 的模型列表，或在 DSH 中配置文本模型。',
   reviewModel: '审查模型',
   reviewChoose: '选择审查模型',
@@ -811,7 +812,8 @@ const zh = {
   handoffSaving: '正在保存…',
   handoffSaved: '草稿已保存',
   handoffSending: '正在发送…',
-  handoffHistoryWarning: '即使从摘要中删除了内容，接收方也可能从原对话中查到。',
+  handoffHistoryWarning: '接收方能查到从摘要中删去的内容。编辑后需重新勾选。',
+  handoffSearchScope: '另行批准 DSH 搜索后，即使不共享历史，也可能查到同目录的原对话。',
   handoffDiscardTitle: '放弃交接草稿？',
   handoffDiscardHint: '会清除交接文档和补充要求，保留两个会话。不会发送给新会话。',
   handoffKeep: '继续编辑',
@@ -826,7 +828,7 @@ const zh = {
   handoffRecipient: '交接给 {target}',
   handoffRetrySave: '重试保存',
   handoffSourceDraftChanged: '其他窗口已修改交接文档，请打开新会话查看。',
-  handoffAllowHistory: '额外允许新会话查阅交接前已完成的对话（用户消息和助手回复）',
+  handoffAllowHistory: '允许新会话查阅交接前已完成的问答',
   handoffTask: '接下来做什么？（可选）',
   legacyToolEnvironment:
     '旧版远程主机设置尚未迁移，工具可能在本机运行。已暂停自动交接。如需远程运行，请新建会话并选择主机和目录。',
@@ -1111,7 +1113,7 @@ const en: Record<AcpLocaleKey, string> = {
     'Project tool permissions require a direct opencode acp launch. Restore the command or remove these permissions.',
   sessionTools: 'Session tools',
   createAgentSessionTool: 'Allow models to start Agent chats',
-  handoffHistoryTool: 'Allow handoff recipients to read the original chat',
+  handoffHistoryTool: 'Offer the option to share chat history at handoff',
   expandAgentSettings: 'Expand common Agent settings beside the message box',
   aiApprovalHelp:
     'Reviews eligible local Devin and OpenCode requests by default. The selected model receives the redacted task and action in a separate session and may use quota. Keep this off to confirm each OpenCode Ask yourself.',
@@ -1191,6 +1193,7 @@ const en: Record<AcpLocaleKey, string> = {
     'Codex requires an isolation-capable codex-acp (from 2.17.0). CodeBuddy requires a direct installation of {version} with a personal API key. Antigravity retains tools, so configure the model separately in DSH if available.',
   reviewSearch: 'Search sources or models',
   reviewSearchEmpty: 'No matching review models.',
+  openModelSettings: 'Open DSH model settings',
   reviewNoModels: 'No review models available. Check the Agent’s model list or configure a text model in DSH.',
   reviewModel: 'Review model',
   reviewChoose: 'Choose a review model',
@@ -1730,7 +1733,9 @@ const en: Record<AcpLocaleKey, string> = {
   handoffSaving: 'Saving…',
   handoffSaved: 'Draft saved',
   handoffSending: 'Sending…',
-  handoffHistoryWarning: 'The recipient may find details you removed from the summary in the original chat.',
+  handoffHistoryWarning: 'The recipient may find details you removed from the summary. Editing clears this checkbox.',
+  handoffSearchScope:
+    'DSH session search has separate permissions. An approved search can find the original chat in this directory even without history sharing.',
   handoffDiscardTitle: 'Discard this handoff draft?',
   handoffDiscardHint:
     'This clears the document and instructions. Both chats are kept and nothing is sent to the new session.',
@@ -1746,7 +1751,7 @@ const en: Record<AcpLocaleKey, string> = {
   handoffRecipient: 'Handoff to {target}',
   handoffRetrySave: 'Retry save',
   handoffSourceDraftChanged: 'Another window edited the handoff. Open the new session to review it.',
-  handoffAllowHistory: 'Also allow the new session to read user and assistant messages from earlier completed turns',
+  handoffAllowHistory: 'Share earlier completed questions and answers with the new chat',
   handoffTask: 'What should happen next? (optional)',
   legacyToolEnvironment:
     'The old remote host selection was not migrated. Tools may run locally. Automatic handoff is paused. To run remotely, choose a host and directory in a new session.',

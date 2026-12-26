@@ -214,6 +214,32 @@ it('does not advance a previous automatic transfer when a reconnected client pol
   expect(await reconnected.historyFor(saved.requestedDestinationId)).toBeUndefined()
 })
 
+it('never restores consent from an older saved draft or carries it into a later send', async () => {
+  const f = fixture()
+  await f.begin()
+  f.source.finish('source summary')
+  const draft = (await f.service.action('original', { kind: 'status' }, f.allow))!
+  const id = draft.destinationSessionId!
+  f.store.writeHandoff({ ...f.store.readHandoff(id, f.id)!, allowHistory: true })
+  const restored = f.mount()
+  const view = (await restored.action(id, { kind: 'status' }, f.allow))!
+  expect(view).toMatchObject({ phase: 'draft', allowHistory: false })
+  expect(await restored.historyCandidateFor(id)).toBeUndefined()
+  await restored.action(
+    id,
+    {
+      kind: 'send',
+      id: view.id,
+      revision: view.revision,
+      document: view.document,
+      instruction: view.instruction,
+      allowHistory: view.allowHistory,
+    },
+    f.allow,
+  )
+  expect(await f.mount().historyFor(id)).toBeUndefined()
+})
+
 it('delivers an edited handoff without history when a stale client grants it after the setting is disabled', async () => {
   let enabled = true
   const f = fixture(() => enabled)
@@ -262,7 +288,7 @@ it.each(['source', 'destination', 'both', 'withdrawn', 'unavailable'] as const)(
       details: { reason: 'HANDOFF_EXECUTION_HOST' },
     })
     const saved = (await f.service.action(id, { kind: 'status' }, f.allow))!
-    expect(saved).toMatchObject({ ...edits, phase: 'draft', destinationSessionId: id })
+    expect(saved).toMatchObject({ ...edits, allowHistory: false, phase: 'draft', destinationSessionId: id })
     expect(saved.revision).toBeGreaterThan(draft.revision)
     expect(f.sessions.get(id)!.agent.followup).not.toHaveBeenCalled()
     expect(await f.service.historyFor(id)).toBeUndefined()
@@ -416,6 +442,8 @@ it('recovers one editable draft and delivers only its edited text to the selecte
   expect(destination.agent.model.select).toHaveBeenCalledWith(f.target)
   const edits = { id: f.id, document: 'reviewed text dsh-session:opaque', instruction: 'continue', allowHistory: true }
   const saved = await recovered.action(id, { kind: 'save', revision: draft!.revision, ...edits }, f.allow)
+  expect(saved?.allowHistory).toBe(false)
+  expect(f.store.readHandoff(id, f.id)?.allowHistory).toBe(false)
   await expect(
     recovered.action(id, { kind: 'save', revision: draft!.revision, ...edits, document: 'stale edit' }, f.allow),
   ).rejects.toThrow()
@@ -430,7 +458,10 @@ it('recovers one editable draft and delivers only its edited text to the selecte
   expect(JSON.stringify(delivered)).not.toContain('private detail')
   expect(await recovered.historyFor(id)).toEqual({ sourceSessionId: 'original', sourceCwd: '/project', throughSeq: 1 })
   destination.finish('received')
-  expect(await f.mount().action(id, { kind: 'status', id: f.id }, f.allow)).toMatchObject({ phase: 'completed' })
+  const reopened = f.mount()
+  expect(await reopened.action(id, { kind: 'status', id: f.id }, f.allow)).toMatchObject({ phase: 'completed' })
+  expect(await reopened.historyFor(id)).toEqual({ sourceSessionId: 'original', sourceCwd: '/project', throughSeq: 1 })
+  expect(await reopened.historyFor('original')).toBeUndefined()
   expect(f.create).toHaveBeenCalledTimes(1)
   expect(destination.agent.followup).toHaveBeenCalledTimes(1)
   expect(f.defaultSelection).not.toHaveBeenCalled()

@@ -246,7 +246,8 @@ it.each([false, true])(
   },
 )
 
-it('rejects a seeded delegated fork while its ACP parent runs, without a blank child dispatch', async () => {
+it.each([false, true])('blocks active ACP forks without dispatch (prior turn %s)', async (hasPriorTurn) => {
+  const scenario = hasPriorTurn ? 'seeded-fork-running' : 'seeded-fork-first-turn'
   const host = await fixture(false)
   let activation: SubagentActivation | undefined
   let parent: Agent | undefined
@@ -256,12 +257,14 @@ it('rejects a seeded delegated fork while its ACP parent runs, without a blank c
       child = host.ctx.agents.get(entry.id)
     })
     parent = await host.create('acp-subagent-fixture', 'mock-model-a')
-    const plan: OptionalToolPlan = { label: 'fork-parent-seed', calls: [] }
-    send(parent, `${OPTIONAL_TOOL_PLAN}${JSON.stringify(plan)}`)
-    await settled(parent, 0)
-    expect(
-      required(parent.session.snapshotEvents().findLast((event) => event.type === 'turn/end')).data.reason.kind,
-    ).toBe('completed')
+    if (hasPriorTurn) {
+      const plan: OptionalToolPlan = { label: 'fork-parent-seed', calls: [] }
+      send(parent, `${OPTIONAL_TOOL_PLAN}${JSON.stringify(plan)}`)
+      await settled(parent, 0)
+      expect(
+        required(parent.session.snapshotEvents().findLast((event) => event.type === 'turn/end')).data.reason.kind,
+      ).toBe('completed')
+    }
     send(parent, 'E2E_STEERING_HOLD')
     // Streaming output is not a committed assistant message yet. The fixture
     // records this barrier only after entering its cancellable held prompt.
@@ -275,14 +278,18 @@ it('rejects a seeded delegated fork while its ACP parent runs, without a blank c
       .filter((line) => /--> session\/(?:new|fork|prompt) /.test(line))
     activation = await start(host, parent, 'fork', 'SEEDED_CHILD_MUST_NOT_START_BLANK')
     const result = await activation.result
-    expect(required(child).session.header).toMatchObject({
+    const session = required(child).session
+    expect(session.header).toMatchObject({
       origin: 'subagent',
       isSeeded: true,
       parentSession: parent.id,
     })
-    expect(required(child).session.inheritedEventCount).toBeGreaterThan(0)
+    const childEvents = session.snapshotEvents()
+    const inherited = childEvents.slice(0, session.inheritedEventCount)
+    expect(inherited.filter((event) => event.type === 'turn/start')).toHaveLength(hasPriorTurn ? 2 : 1)
+    expect(inherited.filter((event) => event.type === 'turn/end')).toHaveLength(hasPriorTurn ? 1 : 0)
     expect(result.stopReason).toBe('error')
-    expect(JSON.stringify(required(child).session.snapshotEvents())).toContain('ACP_DELEGATED_FORK_UNAVAILABLE')
+    expect(JSON.stringify(childEvents)).toContain('ACP_DELEGATED_FORK_UNAVAILABLE')
     expect(
       host
         .wire()
@@ -290,9 +297,9 @@ it('rejects a seeded delegated fork while its ACP parent runs, without a blank c
         .filter((line) => /--> session\/(?:new|fork|prompt) /.test(line)),
     ).toEqual(before)
     expect(parent.status).toBe('running')
-    host.evidence('seeded-fork-running', { result, childEvents: required(child).session.snapshotEvents(), before })
+    host.evidence(scenario, { result, childEvents, before })
   } catch (error) {
-    host.evidence('seeded-fork-running-failure', {
+    host.evidence(`${scenario}-failure`, {
       error: String(error),
       childEvents: child?.session.snapshotEvents(),
       parentEvents: parent?.session.snapshotEvents(),

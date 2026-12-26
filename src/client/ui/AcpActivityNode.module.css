@@ -1,3 +1,11 @@
+/* DSH marks empty process headers only. Keep the subscribed ACP seat in the
+   flow without adding a gap until it renders content or recovery actions. */
+[data-chat-flow-kind='acp-activity']:has(
+  > [data-plugin='@zaimokuza/dsh-acp-adapter'][data-slot='conversation.chat.node']:empty
+) {
+  margin-top: 0;
+}
+
 .flow {
   display: flex;
   flex-direction: column;

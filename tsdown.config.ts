@@ -39,7 +39,7 @@ const externals = new Set<string>([
 
 /** Inline-safe wire/type layers (preset INLINE_SAFE): no shared runtime identity. */
 const INLINE_SAFE =
-  /^(?:@deepseek-ai\/dsh-(?:file-reference|session|llm|tools|brand|deque|output-retention|typert-protocol|util-crypto|util-text-search|util-values|util-workspace-path)(?:\/|$)|@deepseek-ai\/dsh-session-reference\/grammar$|@deepseek-ai\/dsh-token-meter\/client$|@deepseek-ai\/dsh-native-command\/types$|@deepseek-ai\/dsh-host-open-in-app\/shared$|@deepseek-ai\/dsh-plugin-manager\/registry$|@deepseek-ai\/dsh-agent-preset-registry\/display$|@deepseek-ai\/dsh-api-workspace-controller\/default-workspace$|@deepseek-ai\/dsh-spill-policy\/notice$)/
+  /^(?:@deepseek-ai\/dsh-(?:file-reference|session|llm|tools|brand|deque|output-retention|typert-protocol|util-crypto|util-text-search|util-text-secrets|util-values|util-workspace-path)(?:\/|$)|@deepseek-ai\/dsh-session-reference\/grammar$|@deepseek-ai\/dsh-token-meter\/client$|@deepseek-ai\/dsh-native-command\/types$|@deepseek-ai\/dsh-host-open-in-app\/shared$|@deepseek-ai\/dsh-plugin-manager\/registry$|@deepseek-ai\/dsh-agent-preset-registry\/display$|@deepseek-ai\/dsh-api-workspace-controller\/default-workspace$|@deepseek-ai\/dsh-spill-policy\/notice$)/
 /** Vendored framework libraries rescoped into @deepseek-ai (preset VENDORED_LIBRARY). */
 const VENDORED_LIBRARY = /^@deepseek-ai\/(cosmokit|schemastery)(\/|$)/
 /** Generated descriptor/codec contribution (preset GENERATED_REMOTE). */
@@ -47,7 +47,25 @@ const GENERATED_REMOTE = /^@deepseek-ai\/dsh-[a-z0-9]+(?:-[a-z0-9]+)*\/remote$/
 
 const nodeEnv = process.env.NODE_ENV ?? 'production'
 
+// The optional secret-mask UI ships the scanner, but a headless Host does not.
+// Inline the same pure helper in both artifacts without requiring another plugin.
+const scannerLicense = readFileSync(
+  resolvePath(packageRoot, 'node_modules/@deepseek-ai/dsh-util-text-secrets/LICENSE'),
+  'utf8',
+)
+const scannerNotice = '/*! @deepseek-ai/dsh-util-text-secrets\n' + scannerLicense + '*/\n'
 export default defineConfig([
+  {
+    entry: { redaction: 'src/contract/redaction.ts' },
+    outDir: 'lib/contract',
+    platform: 'node',
+    format: 'esm',
+    dts: false,
+    clean: false,
+    sourcemap: true,
+    deps: { alwaysBundle: ['@deepseek-ai/dsh-util-text-secrets'] },
+    outputOptions: { entryFileNames: 'redaction.js', banner: scannerNotice },
+  },
   {
     entry: { client: 'src/client/index.ts' },
     // The browser bundle lands next to the host half (single lib/ artifact dir);
@@ -143,7 +161,7 @@ export default defineConfig([
         })
         return `return module.exports; }, meta: () => ({ stylesheets: {${resources.join(',')}} }) });`
       },
-      intro: 'var module = { exports: {} }; var exports = module.exports;',
+      intro: scannerNotice + 'var module = { exports: {} }; var exports = module.exports;',
     },
   },
 ])

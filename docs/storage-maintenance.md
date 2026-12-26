@@ -4,6 +4,10 @@
 
 ## 整理或降级
 
+**永久删除会话**。归档、关闭窗口和暂停任务会保留历史。插件运行时收到 DSH 的永久删除确认后，会清理已删除会话在本机插件数据库中的绑定、工具详情、审批记录和交接草稿。为防止迟到的结果或重复请求恢复已删除的内容，库中会保留必要的会话和请求标识。遇到写锁时会重试，仍未完成且成功保存的清理请求会在下次启动时重试。
+
+此操作不删除外部 Agent 服务中的记录、备份或其他会话已收到的内容，也不保证物理覆写磁盘。插件停用期间错过的删除通知不会靠扫描缺失会话补删。
+
 **释放空间**。在 **插件详情 → 设置 → 插件维护 → ACP 插件存储** 查看数据库与写前日志（WAL）大小。选择 **下次启动时整理**，退出共享数据库的所有 DSH 实例后重新打开。重启前可以取消。请为验证副本和重写过程留足空间。完成后面板显示回收量。整理保留工具和审批历史，DSH 会话正文由宿主管理。
 
 **回退到不支持压缩的版本**。新库默认启用无损压缩。已有内联库在整理成功转换至少一条详情后才启用。判断是否需要还原时，请查看 `packedFormat`。即使只有小记录，启用了压缩的库也需要还原。
@@ -30,6 +34,10 @@ node ./lib/persistence/sidecar-maintenance-cli.js compact "/path/to/sidecar.sqli
 ```
 
 ## English
+
+**Delete a chat permanently.** Archiving, closing a window or stopping a task preserves history. When the running plugin receives DSH’s confirmation, it clears the deleted chats’ bindings, tool details, approvals and handoff drafts from its local database. It keeps the identifiers needed to block late writes and duplicate requests. Locked writes are retried. Any pending cleanup saved to disk is retried at the next start.
+
+Deletion leaves the external Agent’s records, backups and copies already delivered to other chats intact. It does not guarantee physical erasure. The plugin cannot infer missed deletions from absent chats while disabled.
 
 **Reclaim space.** Open **Plugin details → Settings → Plugin maintenance → ACP plugin storage** to check the database and write-ahead log (WAL). Choose **Compact on next startup**, quit all DSH instances sharing the database and reopen DSH. Cancel any time before restart. Allow extra space for the verified copy and database rewrite. The panel reports space reclaimed. Compaction preserves tool and approval history. DSH manages conversation text separately.
 

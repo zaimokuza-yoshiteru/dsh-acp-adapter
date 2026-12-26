@@ -1,6 +1,7 @@
 import { getEventListeners } from 'node:events'
 import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
+import type { AcpRemoteServiceDeps } from '../../../src/remote/dependencies.ts'
 import { AcpRemoteService } from '../../../src/remote/service.ts'
 import type { AcpActivityRecord } from '../../../src/persistence/sidecar.ts'
 
@@ -23,6 +24,7 @@ const idle = () => new Promise<void>((resolve) => setImmediate(resolve))
 const abortListenerCount = (signal: AbortSignal) => getEventListeners(signal, 'abort').length
 
 function createService(source: {
+  sessionDeletion?: AcpRemoteServiceDeps['sessionDeletion']
   snapshotPage: () => Promise<readonly AcpActivityRecord[]>
   head: () => Promise<number>
   subscribe: (sessionId: string, filter: unknown, listener: (activity: AcpActivityRecord) => void) => () => void
@@ -33,6 +35,7 @@ function createService(source: {
 }) {
   return new AcpRemoteService(new Context(), {
     registry: { agents: () => new Map(), probeCacheFor: () => undefined },
+    ...(source.sessionDeletion && { sessionDeletion: source.sessionDeletion }),
     ownedSessionReadGate: source.ownedSessionReadGate ?? (() => true),
     ...(source.activityReadStatus === undefined ? {} : { activityReadStatus: source.activityReadStatus }),
     activityTimeline: {
@@ -48,6 +51,44 @@ function createService(source: {
 }
 
 describe('ACP activity follow lifecycle', () => {
+  it('does not deliver buffered frames or an in-flight page after permanent deletion', async () => {
+    const deleted = new AbortController()
+    const release = vi.fn()
+    const held = Promise.withResolvers<number>()
+    const entered = Promise.withResolvers<void>()
+    let emit!: (activity: AcpActivityRecord) => void
+    const service = createService({
+      sessionDeletion: {
+        isDeleted: () => deleted.signal.aborted,
+        observe: () => ({ signal: deleted.signal, [Symbol.dispose]: release }),
+      },
+      snapshotPage: async () => [],
+      head: vi
+        .fn(async () => {
+          entered.resolve()
+          return held.promise
+        })
+        .mockResolvedValueOnce(0),
+      subscribe: (_id, _filter, listener) => {
+        emit = listener
+        return () => undefined
+      },
+    })
+    const stream = service.activityFollow('session-1', undefined, new AbortController().signal)[Symbol.asyncIterator]()
+    await stream.next()
+    emit(row(1))
+    emit(row(2))
+    expect((await stream.next()).done).toBeFalsy()
+    const page = service.activitySnapshot('session-1')
+    await entered.promise
+    deleted.abort()
+    held.resolve(2)
+    await expect(page).rejects.toMatchObject({ code: 'dsh-acp/user-rejected' })
+    expect((await stream.next()).done).toBe(true)
+    expect(release).toHaveBeenCalledOnce()
+    await expect(service.activitySnapshot('session-1')).rejects.toMatchObject({ code: 'dsh-acp/user-rejected' })
+  })
+
   it('opens a live-only subscription without reading historical revisions', async () => {
     const snapshotPage = vi.fn(async () => [])
     let listener: ((activity: AcpActivityRecord) => void) | undefined

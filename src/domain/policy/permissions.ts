@@ -497,10 +497,15 @@ function permissionFacts(
   const command = displayedCommand(tool, copy)
   const title = file?.title ?? tool.title ?? tool.name
   const lines: string[] = []
-  if (typeof title === 'string' && title.trim() !== '' && title !== command?.value)
+  const query = verifiedToolName === 'session_search' ? recordValue(tool.rawInput)?.query : undefined
+  const showQuery = typeof query === 'string' && query.trim() !== '' && title === verifiedToolName
+  if (showQuery) lines.push(copy.sessionQuery(visibleCommand(JSON.stringify(query))))
+  else if (typeof title === 'string' && title.trim() !== '' && title !== command?.value)
     lines.push(visibleCommand(surface === 'approval' ? redactSecretText(title) : title))
   else if (command === undefined) lines.push(copy.actions[tool.kind ?? ''] ?? copy.restrictedOperation)
-  // Only a live, verified DSH tool gets sidebar guidance. A same-named Agent tool may have different access.
+  // Only verified DSH tools get scope hints. A same-named Agent tool may have different access.
+  if (verifiedToolName && Object.hasOwn(copy.sessionScope, verifiedToolName))
+    lines.push(copy.sessionScope[verifiedToolName as keyof typeof copy.sessionScope])
   const terminalScope =
     verifiedToolName && Object.hasOwn(copy.terminalScope, verifiedToolName)
       ? copy.terminalScope[verifiedToolName as keyof typeof copy.terminalScope]
@@ -523,6 +528,7 @@ function permissionFacts(
         ? (tool as { readonly [dshTeamPresentation]?: DshTeamPermissionPresentation })[dshTeamPresentation]
         : undefined
     const presented = new Set<string>()
+    if (showQuery) presented.add('query')
     if (tool.kind === 'execute' && typeof record.description === 'string') {
       lines.push(visibleCommand(record.description))
       presented.add('description')
@@ -978,6 +984,12 @@ export function createAcpNativePermissionHandler(
     ) {
       try {
         const commandLine = params.toolCall.kind === 'execute' ? commandOf(params.toolCall) : undefined
+        // The native buttons already spell out these exact one-time choices.
+        // Keep any nonstandard option, and leave independent Agent tools untouched.
+        const standardHostChoices =
+          deps.verifiedToolName !== undefined &&
+          binary.allow.name === 'Allow this operation' &&
+          binary.reject?.name === 'Reject this operation'
         const reason = (text: PermissionCopy) =>
           [
             ...(humanPolicyReason === undefined ? [] : [humanPolicyReason(text)]),
@@ -989,8 +1001,12 @@ export function createAcpNativePermissionHandler(
               filePermissionText(params.toolCall, text, realDevin, 'approval'),
               deps.verifiedToolName,
             ),
-            binaryChoiceLine(text.allowOnce, binary.allow),
-            binary.reject === undefined ? text.rejectCancels : binaryChoiceLine(text.rejectOnce, binary.reject),
+            standardHostChoices ? undefined : binaryChoiceLine(text.allowOnce, binary.allow),
+            standardHostChoices
+              ? undefined
+              : binary.reject === undefined
+                ? text.rejectCancels
+                : binaryChoiceLine(text.rejectOnce, binary.reject),
           ]
             .filter((line) => line !== undefined)
             .join('\n')

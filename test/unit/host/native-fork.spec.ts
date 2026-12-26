@@ -218,6 +218,51 @@ describe('explicit ordinary native fork provenance', () => {
     expect(child.session.parentSession).toBeUndefined()
   })
 
+  it('accepts the Team startup event immediately after the seed, followed by native metadata', () => {
+    const { parent, child } = snapshots()
+    child.events.push(
+      { type: 'team/mode', seq: SessionSeq(5), time: 6, data: { enabled: true } },
+      {
+        type: 'session/title',
+        seq: SessionSeq(6),
+        time: 7,
+        data: { title: 'Branch', messageSeqs: [], source: { kind: 'user' } },
+      },
+    )
+    expect(() => assertNativeForkSeed(parent, child, 3)).not.toThrow()
+  })
+
+  it.each(['disabled', 'extra field', 'gap', 'duplicate', 'after title'])(
+    'rejects Team metadata outside the startup contract (%s)',
+    (scenario) => {
+      const { parent, child } = snapshots()
+      if (scenario === 'duplicate')
+        child.events.push({ type: 'team/mode', seq: SessionSeq(5), time: 6, data: { enabled: true } })
+      if (scenario === 'after title')
+        child.events.push({
+          type: 'session/title',
+          seq: SessionSeq(5),
+          time: 6,
+          data: { title: 'Branch', messageSeqs: [], source: { kind: 'user' } },
+        })
+      const data = scenario === 'extra field' ? { enabled: true, unexpected: 1 } : { enabled: scenario !== 'disabled' }
+      child.events.push({
+        type: 'team/mode',
+        seq: SessionSeq(scenario === 'gap' ? 6 : child.events.length),
+        time: 7,
+        data,
+      })
+      expect(() => assertNativeForkSeed(parent, child, 3)).toThrow(AcpNativeForkError)
+    },
+  )
+
+  it.each(['subagent', 'side', 'rewind'] as const)('rejects a %s fork even without its parent link', (origin) => {
+    const { parent, child } = snapshots()
+    child.session = { ...child.session, origin }
+    child.events.push({ type: 'team/mode', seq: SessionSeq(5), time: 6, data: { enabled: true } })
+    expect(() => assertNativeForkSeed(parent, child, 3)).toThrow(AcpNativeForkError)
+  })
+
   it.each(['source', 'cut', 'payload', 'subagent', 'appended activity'])(
     'rejects an incompatible %s before recording provenance',
     (mismatch) => {

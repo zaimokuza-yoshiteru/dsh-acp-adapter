@@ -81,11 +81,13 @@ export function observeNativeSlotAnchors(document: Document, aliases: ReadonlyMa
     if (node.nodeType !== 1) return
     const element = node as Element
     correctElement(element)
-    for (const child of element.querySelectorAll('[data-slot]')) correctElement(child)
+    if (!element.firstElementChild) return
+    for (const child of element.querySelectorAll('[data-slot^="acp.native."]')) correctElement(child)
   }
   const correct = (records: readonly MutationRecord[]): void => {
-    if (disposed) return
+    if (disposed || !aliases.size) return
     for (const record of records) {
+      if (!record.target.isConnected) continue
       if (record.type === 'attributes') correctElement(record.target as Element)
       else for (const node of record.addedNodes) correctSubtree(node)
     }

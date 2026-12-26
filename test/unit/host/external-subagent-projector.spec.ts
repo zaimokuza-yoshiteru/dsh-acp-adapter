@@ -81,7 +81,7 @@ const observation = {
 describe('external subagent projector', () => {
   it('ignores failed or evidence-incomplete delegations even when projection is automatic', async () => {
     const persistence = handleStorage()
-    const sidecar = { upsertActivity: vi.fn() }
+    const sidecar = { isSessionDeleted: () => false, upsertActivity: vi.fn() }
     const projector = new ExternalSubagentProjector(persistence, sidecar as never)
     const context = {
       profileId: 'claude',
@@ -107,6 +107,7 @@ describe('external subagent projector', () => {
       const persistence = handleStorage(records, order, eventState)
       const activities: Array<{ status: string; rawDetail?: string }> = []
       const projector = new ExternalSubagentProjector(persistence, {
+        isSessionDeleted: () => false,
         upsertActivity: vi.fn(async (row) => {
           activities.push(row)
           return row as never
@@ -150,7 +151,10 @@ describe('external subagent projector', () => {
   it('is idempotent for the same evidence and rejects when the parent has no durability seam', async () => {
     const records = new Map<string, { meta: SessionHeader; events: SessionEvent[] }>()
     const persistence = handleStorage(records)
-    const projector = new ExternalSubagentProjector(persistence, { upsertActivity: async (row) => row as never })
+    const projector = new ExternalSubagentProjector(persistence, {
+      isSessionDeleted: () => false,
+      upsertActivity: async (row) => row as never,
+    })
     const context = {
       profileId: 'claude',
       bindingGeneration: 1,
@@ -170,6 +174,7 @@ describe('external subagent projector', () => {
   it('persists a stream whose content and usage reproduce the reported result', async () => {
     const records = new Map<string, { meta: SessionHeader; events: SessionEvent[] }>()
     const projector = new ExternalSubagentProjector(handleStorage(records), {
+      isSessionDeleted: () => false,
       upsertActivity: async (row) => row as never,
     })
     const result = await projector.project(
@@ -200,6 +205,7 @@ describe('external subagent projector', () => {
     async (corruption) => {
       const records = new Map<string, { meta: SessionHeader; events: SessionEvent[] }>()
       const projector = new ExternalSubagentProjector(handleStorage(records), {
+        isSessionDeleted: () => false,
         upsertActivity: async (row) => row as never,
       })
       const context = {
@@ -251,6 +257,7 @@ describe('external subagent projector', () => {
     })
     const statuses: string[] = []
     const projector = new ExternalSubagentProjector(storage, {
+      isSessionDeleted: () => false,
       upsertActivity: async (row) => {
         statuses.push(row.status)
         return row as never
@@ -279,6 +286,7 @@ describe('external subagent projector', () => {
       const storage = handleStorage()
       const update = vi.fn(async (row) => row)
       const projector = new ExternalSubagentProjector(storage, {
+        isSessionDeleted: () => false,
         upsertActivity: update,
         listProjectedSubagentActivities: async () => [row] as never,
       })
@@ -297,6 +305,7 @@ describe('external subagent projector', () => {
       records.set('parent', { meta: { id: 'parent', cwd: '/tmp' } as never, events: [] })
       const activities = new Map<string, Record<string, unknown>>()
       const sidecar = {
+        isSessionDeleted: () => false,
         upsertActivity: vi.fn(async (row: Record<string, unknown>) => {
           const previous = activities.get(row.dshSessionId as string)
           const committed = {
@@ -358,11 +367,204 @@ describe('external subagent projector', () => {
     },
   )
 
+  it.each(['parent', 'child'] as const)(
+    'does not recreate or publish a child when the %s is deleted during a repair read',
+    async (deleted) => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-projection-'))
+      const sidecar = createAcpSidecar({ root })
+      const peer = createAcpSidecar({ root })
+      const records = new Map<string, { meta: SessionHeader; events: SessionEvent[] }>()
+      const storage = handleStorage(records)
+      const publish = vi.fn()
+      const projector = new ExternalSubagentProjector(storage, sidecar, publish)
+      const parent = SessionId('parent')
+      const context = {
+        profileId: 'claude',
+        bindingGeneration: 1,
+        rootAcpSessionId: 'root',
+        parentDshSessionId: parent,
+        parentCwd: '/tmp',
+        flushParent: async () => true,
+      }
+      try {
+        const result = await projector.project(observation, context)
+        const child = SessionId(result!.childSessionId)
+        records.delete(child)
+        publish.mockClear()
+        storage.create.mockClear()
+        storage.stat.mockImplementationOnce(async () => {
+          peer.purgeDeletedSessions([deleted === 'parent' ? parent : child])
+          return { header: { id: parent, cwd: '/tmp' } as SessionHeader, revision: SessionPersistenceRevision('old') }
+        })
+        expect(await projector.repairInterrupted()).toEqual({ committed: 0, repaired: 0, conflicted: 0 })
+        expect(await projector.project(observation, context)).toBeUndefined()
+        expect(storage.create).not.toHaveBeenCalled()
+        expect(storage.open).not.toHaveBeenCalled()
+        expect(publish).not.toHaveBeenCalled()
+        expect(await sidecar.listProjectedSubagentActivities()).toHaveLength(deleted === 'child' ? 0 : 1)
+      } finally {
+        await projector.close()
+        await peer.dispose()
+        await sidecar.dispose()
+        fs.rmSync(root, { recursive: true, force: true })
+      }
+    },
+  )
+
+  it.each(['missing', 'stored', 'live', 'stat failed', 'changed', 'invalid', 'published'] as const)(
+    'cleans only verified, unpublished children of a deleted parent (%s)',
+    async (state) => {
+      using dir = fs.mkdtempDisposableSync(path.join(os.tmpdir(), 'dsh-acp-staged-'))
+      const sidecar = createAcpSidecar({ root: dir.path })
+      const peer = createAcpSidecar({ root: dir.path })
+      const records = new Map<string, { meta: SessionHeader; events: SessionEvent[] }>()
+      const storage = handleStorage(records)
+      const projector = new ExternalSubagentProjector(storage, sidecar, undefined, () => state === 'live')
+      const parent = SessionId('parent')
+      try {
+        await expect(
+          projector.project(observation, {
+            profileId: 'claude',
+            bindingGeneration: 1,
+            rootAcpSessionId: 'root',
+            parentDshSessionId: parent,
+            parentCwd: '/tmp',
+            flushParent: async () => false,
+          }),
+        ).rejects.toThrow('ACP_SUBAGENT_PARENT_NOT_DURABLE')
+        const [row] = await sidecar.listProjectedSubagentActivities(true)
+        expect(row?.status).toBe('failed')
+        const child = SessionId(row!.dshSessionId)
+        const detail = JSON.parse(row!.rawDetail!)
+        expect(await sidecar.activityPage(child, 0)).toHaveLength(2)
+        // A stop, failed deletion or unrelated batch is not evidence of permanent removal.
+        await projector.discardUnpublished([parent])
+        expect(storage.stat).not.toHaveBeenCalled()
+        expect(await sidecar.activityPage(child, 0)).toHaveLength(2)
+        if (state === 'stored') records.set(child, { meta: detail.projectionHeader, events: [] })
+        if (state === 'published') {
+          await peer.upsertActivity({ ...row!, status: 'completed' })
+          await peer.upsertActivity({ ...row!, status: 'failed' })
+        }
+        if (state === 'stat failed') storage.stat.mockRejectedValueOnce(new Error('unavailable'))
+        if (state === 'invalid')
+          await peer.upsertActivity({
+            ...row!,
+            rawDetail: JSON.stringify({ ...detail, projectionDigest: 'tampered' }),
+          })
+        if (state === 'changed')
+          storage.stat.mockImplementationOnce(async () => {
+            await peer.upsertActivity({ ...row!, status: 'completed' })
+            return undefined
+          })
+        peer.purgeDeletedSessions([parent])
+        const cleanup = projector.discardUnpublished([parent])
+        if (state === 'stat failed') {
+          await expect(cleanup).rejects.toThrow('ACP_SUBAGENT_CLEANUP_PENDING')
+          expect(await peer.activityPage(child, 0)).toHaveLength(2)
+          const reopened = new ExternalSubagentProjector(storage, peer, undefined, () => false)
+          await reopened.repairInterrupted()
+          await reopened.close()
+        } else await cleanup
+        const erased = state === 'missing' || state === 'stat failed'
+        expect((await peer.activityPage(child, 0)).length === 0).toBe(erased)
+        expect(await peer.listProjectedSubagentIds()).toEqual(erased ? [] : [child])
+        expect(peer.isSessionDeleted(child)).toBe(false)
+        expect(storage.create).not.toHaveBeenCalled()
+        expect(storage.open).not.toHaveBeenCalled()
+      } finally {
+        await projector.close()
+        await peer.dispose()
+        await sidecar.dispose()
+      }
+    },
+  )
+
+  it.each(['flushing', 'creating'])(
+    'distinguishes an unpublished stage from a child being created (%s)',
+    async (phase) => {
+      using dir = fs.mkdtempDisposableSync(path.join(os.tmpdir(), 'dsh-acp-staged-'))
+      const sidecar = createAcpSidecar({ root: dir.path })
+      const storage = handleStorage()
+      const projector = new ExternalSubagentProjector(storage, sidecar, undefined, () => false)
+      const parent = SessionId('parent')
+      const started = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<void>()
+      const pause = () => {
+        started.resolve()
+        return release.promise
+      }
+      const create = storage.create.getMockImplementation()!
+      storage.create.mockImplementationOnce(async (header) => {
+        await pause()
+        return create(header)
+      })
+      const task = projector.project(observation, {
+        profileId: 'claude',
+        bindingGeneration: 1,
+        rootAcpSessionId: 'root',
+        parentDshSessionId: parent,
+        parentCwd: '/tmp',
+        flushParent: async () => {
+          if (phase === 'flushing') await pause()
+          return true
+        },
+      })
+      try {
+        await started.promise
+        sidecar.purgeDeletedSessions([parent])
+        await projector.discardUnpublished([parent])
+        release.resolve()
+        expect(await task).toBeUndefined()
+        expect(await sidecar.listProjectedSubagentIds()).toHaveLength(phase === 'flushing' ? 0 : 1)
+      } finally {
+        release.resolve()
+        await projector.close()
+        await sidecar.dispose()
+      }
+    },
+  )
+
+  it('skips native catalog publication if the child disappears while releasing the write handle', async () => {
+    const storage = handleStorage()
+    const removed = new Set<string>()
+    const create = storage.create.getMockImplementation()!
+    storage.create.mockImplementationOnce(async (meta) => {
+      const writer = await create(meta)
+      return {
+        ...writer,
+        [Symbol.asyncDispose]: async () => {
+          removed.add(meta.id)
+        },
+      }
+    })
+    const publish = vi.fn()
+    const upsertActivity = vi.fn(async (row) => row as never)
+    const projector = new ExternalSubagentProjector(
+      storage,
+      { isSessionDeleted: (id) => removed.has(id), upsertActivity },
+      publish,
+    )
+    expect(
+      await projector.project(observation, {
+        profileId: 'claude',
+        bindingGeneration: 1,
+        rootAcpSessionId: 'root',
+        parentDshSessionId: 'parent',
+        parentCwd: '/tmp',
+        flushParent: async () => true,
+      }),
+    ).toBeUndefined()
+    expect(upsertActivity).toHaveBeenCalledOnce()
+    expect(publish).not.toHaveBeenCalled()
+  })
+
   it('migrates authenticated V3 sidecar transactions through the released catalog and publishes discovery after commit', async () => {
     const records = new Map<string, { meta: SessionHeader; events: SessionEvent[] }>()
     records.set('parent', { meta: { id: 'parent', cwd: '/tmp' } as never, events: [] })
     let row: Record<string, unknown> | undefined
     const sidecar = {
+      isSessionDeleted: () => false,
       upsertActivity: async (value: Record<string, unknown>) => {
         row = value
         return value as never

@@ -73,7 +73,7 @@ export type ActivityNodeProps = {
   readonly journalHub: AcpActivityJournalHub
   readonly onOpenProjectedChild?: (parentSessionId: string, childSessionId: string) => void
   readonly jsonStringWrapping?: AcpJsonStringWrapping
-  readonly renderTool?: (row: AcpActivityView) => ReactNode
+  readonly renderTool?: (row: AcpActivityView, useDisclosure: ChatNodeViewProps['useDisclosure']) => ReactNode
 } & Pick<ChatNodeViewProps, 'openFile' | 'useDisclosure'>
 
 /**
@@ -702,10 +702,28 @@ export function ActivityRow(props: {
   readonly openFile: ActivityNodeProps['openFile']
   readonly onOpenProjectedChild?: (parentSessionId: string, childSessionId: string) => void
   readonly jsonStringWrapping?: AcpJsonStringWrapping
-  readonly renderTool?: (row: AcpActivityView) => ReactNode
+  readonly renderTool?: (row: AcpActivityView, useDisclosure: ChatNodeViewProps['useDisclosure']) => ReactNode
   readonly useDisclosure: ChatNodeViewProps['useDisclosure']
 }): ReactNode {
-  const { expanded: open, setExpanded: setOpen, toggle } = props.useDisclosure()
+  const { expanded, toggle } = props.useDisclosure()
+  const [nativeOpenCount, setNativeOpenCount] = useState(0)
+  const open = expanded || nativeOpenCount > 0
+  const useNativeDisclosure = props.useDisclosure
+  const deferred = props.row.detailDeferred === true
+  // Each native tool, program and subcall keeps its own disclosure. Request the
+  // deferred record only after the Host has actually opened one of them.
+  const useObservedDisclosure = useCallback(
+    function useObservedDisclosure() {
+      const state = useNativeDisclosure()
+      useEffect(() => {
+        if (!deferred || !state.expanded) return
+        setNativeOpenCount((count) => count + 1)
+        return () => setNativeOpenCount((count) => count - 1)
+      }, [state.expanded, deferred])
+      return state
+    },
+    [useNativeDisclosure, deferred],
+  )
   const [loaded, setLoaded] = useState<AcpActivityView | undefined>(undefined)
   const [failed, setFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
@@ -779,15 +797,18 @@ export function ActivityRow(props: {
     if (usesNativeActivityToolProjection(row))
       return h(
         'div',
-        { onClickCapture: () => setOpen(true) },
-        props.renderTool?.({
-          ...row,
-          rawDetail: JSON.stringify({
-            ...deferredFilePreview(row, props.t),
-            rawOutput: props.t(failed ? 'activity.detailLoadFailed' : 'activity.detailLoading'),
-          }),
-        }),
-        failed
+        null,
+        props.renderTool?.(
+          {
+            ...row,
+            rawDetail: JSON.stringify({
+              ...deferredFilePreview(row, props.t),
+              rawOutput: props.t(failed ? 'activity.detailLoadFailed' : 'activity.detailLoading'),
+            }),
+          },
+          useObservedDisclosure,
+        ),
+        open && failed
           ? h(
               Button,
               {
@@ -879,7 +900,7 @@ export function ActivityRow(props: {
     return h(
       'div',
       null,
-      props.renderTool?.(full),
+      props.renderTool?.(full, useObservedDisclosure),
       openChild === undefined
         ? null
         : h(
@@ -908,7 +929,10 @@ export function AcpActivityNode(
   const source = location.kind === 'step' ? location.step.data.source('acp-activity') : UNSETTLED_SOURCE
   const settled = useSyncExternalStore(source.subscribe, source.getSnapshot)
   if (props.node.data.settled !== true && settled !== undefined) return null
-  return h(AcpActivityContent, { ...props, renderTool: (row) => renderNativeActivityTool(props, row, props.t) })
+  return h(AcpActivityContent, {
+    ...props,
+    renderTool: (row, useDisclosure) => renderNativeActivityTool({ ...props, useDisclosure }, row, props.t),
+  })
 }
 
 /** Additive ACP activity renderer. Agent-provided presentation is never translated. */

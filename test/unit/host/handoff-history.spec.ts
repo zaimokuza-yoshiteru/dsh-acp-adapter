@@ -1,21 +1,46 @@
+import { createRequire } from 'node:module'
+import { pathToFileURL } from 'node:url'
 import { transferWorkspaces, type TransferWorkspace } from '../../support/transfer-workspaces.ts'
-import { detachedSession } from '../../support/session.ts'
-import { describe, expect, it, vi } from 'vitest'
+import { boundSession, detachedSession } from '../../support/session.ts'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { NativeToolRegistry, ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
 import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
+import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { Context } from '@deepseek-ai/cordis'
-import { SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
+import {
+  buildSessionHeader,
+  SessionId,
+  SessionLogOffset,
+  SessionSeq,
+  type SessionEvent,
+} from '@deepseek-ai/dsh-session'
+import { AttachmentId } from '@deepseek-ai/dsh-attachment'
 import { createAssistantMessage, createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { transferPlacement } from '../../../src/host/handoff/destination.ts'
+import { AcpSessionFacts } from '../../../src/host/composition/session-facts.ts'
 import { handoffHistoryPage } from '../../../src/host/tools/handoff-history-page.ts'
 import { installHandoffHistory } from '../../../src/host/tools/handoff-history.ts'
 
+const store = new Context()
+beforeAll(async () => {
+  await store.plugin(MemorySessionDataService)
+  await store.plugin(SessionProjectionRegistry)
+  await store.plugin(LocalFileSystem, { cwd: process.cwd() })
+  await store.plugin(WorkingDirectory, { defaultDirectory: process.cwd() })
+  await store.plugin(AcpSessionFacts)
+})
+afterAll(async () => {
+  await store.fiber.dispose()
+})
+
 function transcript(text = 'A') {
-  const session = detachedSession(SessionId('source'))
+  const id = SessionId('source')
+  const session = boundSession(store, id, undefined, buildSessionHeader(id, { cwd: '/project' }))
   const add = (turn: number, user: string, answer: string, cancelled = false) => {
     session.append('turn/start', { turn })
     session.append(
@@ -62,6 +87,55 @@ describe('history handed to an independent session', () => {
       ],
       nextCursor: null,
     })
+  })
+
+  it('replays DSH image offload at the grant cut and returns only the accompanying text', async () => {
+    const fromDsh = createRequire(import.meta.resolve('@deepseek-ai/dsh/package.json'))
+    const { imageOffloadProjection } = await import(
+      pathToFileURL(fromDsh.resolve('@deepseek-ai/dsh-compaction-image-offload/projection')).href
+    )
+    const session = detachedSession(SessionId('image-history'))
+    session.append('turn/start', { turn: 1 })
+    const attachment = {
+      attachmentId: AttachmentId('private-image'),
+      mediaType: 'image/png' as const,
+      bytes: 3,
+      width: 1,
+      height: 1,
+    }
+    const message = createUserMessage({
+      source: { kind: 'user' },
+      content: [
+        { type: 'text', text: 'visible caption' },
+        { type: 'image', attachment },
+      ],
+    })
+    const { seq } = session.append('user/message', message, { surfaceOp: 'append' })
+    const offload = {
+      type: imageOffloadProjection.type,
+      time: 0,
+      seq: SessionSeq(2),
+      data: { targets: [{ seq, imageIndexes: [0] }] },
+    } as SessionEvent
+    const end = session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    const events = [...(await session.readEvents()).slice(0, 2), offload, { ...end, seq: SessionSeq(3) }]
+    expect(() => handoffHistoryPage(events, 3)).toThrow('unavailable')
+    expect(handoffHistoryPage(events, 3, {}, [imageOffloadProjection]).messages).toEqual([
+      { role: 'user', text: 'visible caption' },
+    ])
+  })
+
+  it('requires a matching completed turn before exposing a user message or reply', async () => {
+    const { session, cut } = transcript()
+    const events = await session.readEvents()
+    const mismatch = events.map((event) =>
+      event.type === 'assistant/message' ? { ...event, data: { ...event.data, turn: 99 } } : event,
+    )
+    expect(handoffHistoryPage(mismatch, cut).messages).toEqual([{ role: 'user', text: 'A' }])
+    const unfinished = events.map((event) =>
+      event.type === 'turn/end' ? { ...event, data: { ...event.data, turn: 99 } } : event,
+    )
+    expect(handoffHistoryPage(unfinished, cut).messages).toEqual([])
   })
 
   it('paginates long messages without losing a character or crossing the source cut', async () => {
@@ -182,6 +256,8 @@ describe('history handed to an independent session', () => {
     )
     let provider = restored === 'other-provider' ? 'other' : 'original'
     const duringRead = vi.fn()
+    const data = session.readonlyView()
+    const states = vi.fn(data.getStates.bind(data))
     const destination = detachedSession(dest, undefined, { ...session.header, id: dest, cwd: row.directories[0] })
     destination.append('turn/start', { turn: 1 })
     const onDestinationRead = vi.fn()
@@ -199,9 +275,11 @@ describe('history handed to an independent session', () => {
           [Symbol.dispose]() {},
         }
       return {
-        header: { ...session.header, cwd: '/project' },
+        header: session.header,
         cursor: Number(session.seq) - 1,
         data: {
+          header: session.header,
+          getStates: states,
           get seq() {
             return session.seq
           },
@@ -296,10 +374,12 @@ describe('history handed to an independent session', () => {
       archived,
       decide,
       duringRead,
+      states,
       onDestinationRead,
       destination,
       guestSteers,
       liveAgent,
+      services,
       directories,
       session,
     }
@@ -396,10 +476,27 @@ describe('history handed to an independent session', () => {
 
   it('withholds a bounded page when the observed source moves before the read completes', async () => {
     const f = historyFixture()
-    const length = Number(f.session.seq)
+    expect(f.grant.throughSeq + 1).toBeLessThan(Number(f.session.seq))
     f.duringRead.mockImplementationOnce(() => f.session.append('workspace-root/change', { cwd: '/other' }))
     await expect(f.tool.execute({}, f.exec)).rejects.toThrow('unavailable')
-    expect(f.duringRead).toHaveBeenCalledExactlyOnceWith(0, length)
+    expect(f.duringRead).toHaveBeenCalledExactlyOnceWith(0, f.grant.throughSeq + 1)
+  })
+
+  it('restores a cold source from current directory and ACP facts without reading later messages', async () => {
+    const f = historyFixture('authorized', false)
+    await f.mounted
+    expect(f.visible()).toBe(true)
+    const cut = f.states()
+    expect(cut.meta.environment).toBeUndefined()
+    for (const key of ['workingDirectory', 'acpExecution']) {
+      const meta = { ...cut.meta }
+      delete meta[key]
+      f.states.mockReturnValueOnce({ ...cut, meta })
+      await expect(f.tool.execute({}, f.exec)).rejects.toThrow('unavailable')
+    }
+    expect(f.duringRead).not.toHaveBeenCalled()
+    expect(JSON.parse(await f.tool.execute({}, f.exec)).messages).toHaveLength(2)
+    expect(f.duringRead).toHaveBeenCalledExactlyOnceWith(0, f.grant.throughSeq + 1)
   })
 
   it('returns no source text when this tool registration is withdrawn during a read', async () => {
@@ -498,6 +595,40 @@ describe('history handed to an independent session', () => {
     expect(await offered()).toBe(false)
     await expect(tool.execute({}, exec)).rejects.toThrow('unavailable')
   })
+
+  it.each(['source', 'destination', 'cold source'])(
+    'withholds history when the %s switches tool host, including while reading a continuation',
+    async (side) => {
+      const f = historyFixture(undefined, false, 'x'.repeat(9000))
+      f.directories.set(f.source, '/project')
+      const meta = { registered: true, seq: 10 }
+      let remote = ''
+      Object.assign(f.services, {
+        sessions: { get: (id: string) => (id === f.source && side !== 'cold source' ? f.session : undefined) },
+        sessionProjections: {
+          getProjections: ({ header }: { header: { id: string } }) => ({
+            asOfSeq: 10,
+            meta: { workingDirectoryHost: meta, acpExecution: meta },
+            values: { workingDirectoryHost: header.id === remote ? 'ssh-dev' : null, acpExecution: {} },
+          }),
+        },
+      })
+      expect(await f.offered()).toBe(true)
+      const { nextCursor } = JSON.parse(await f.tool.execute({}, f.exec))
+      expect(nextCursor).toBeTruthy()
+      f.duringRead.mockImplementationOnce(() => {
+        remote = side === 'destination' ? f.dest : f.source
+      })
+      const resume = () => f.tool.execute({ cursor: nextCursor }, f.exec)
+      await expect(resume()).rejects.toMatchObject({ code: 'ACP_HANDOFF_HISTORY_UNAVAILABLE' })
+      expect(await f.offered()).toBe(false)
+      await expect(resume()).rejects.toThrow('unavailable')
+      expect(f.duringRead).toHaveBeenCalledTimes(2)
+      remote = ''
+      expect(await f.offered()).toBe(true)
+      expect(JSON.parse(await resume()).nextCursor).toBeNull()
+    },
+  )
 
   it('ignores pre-alpha working-directory changes but revokes a project grant after an admitted root move', async () => {
     const f = historyFixture()

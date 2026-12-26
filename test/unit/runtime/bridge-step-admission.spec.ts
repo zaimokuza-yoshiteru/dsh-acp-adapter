@@ -22,6 +22,8 @@ import { AgentToolRegistry, type ToolStep } from '@deepseek-ai/dsh-tools/pipelin
 import * as NativeRoot from '@deepseek-ai/dsh-tool-registry-native'
 import { PtcToolRegistry } from '@deepseek-ai/dsh-tool-registry-ptc'
 import { PtcRuntime } from '@deepseek-ai/dsh-ptc-runtime'
+import SandboxPolicyService from '@deepseek-ai/dsh-sandbox-policy'
+import ApprovalService from '@deepseek-ai/dsh-user-approval'
 import type { PtcRunRequest } from '@deepseek-ai/dsh-ptc-runtime'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { createDshToolBridge, createDshToolBridgeKey } from '../../../src/host/tools/bridge.ts'
@@ -49,6 +51,22 @@ class BindingProbeRuntime extends PtcRuntime {
   }
 }
 
+// Observe the Host's actual PTC admission without launching a privileged subprocess.
+class RetainedBindingProbe extends BindingProbeRuntime {
+  override get retainsState() {
+    return true
+  }
+  override get sandboxMode() {
+    return 'read-only' as const
+  }
+  readonly calls: { owner: object | undefined; mode: string | undefined }[] = []
+  override release = vi.fn(async (_owner: object) => {})
+  override async run(request: PtcRunRequest) {
+    this.calls.push({ owner: request.stateOwner, mode: request.sandboxPolicy?.mode })
+    return super.run(request)
+  }
+}
+
 class BridgeAdapter extends LlmAdapter {
   run?: (options: GenerateOptions) => Promise<void>
   failure: unknown
@@ -69,7 +87,7 @@ class BridgeAdapter extends LlmAdapter {
   }
 }
 
-async function fixture(mode: 'native' | 'ptc' = 'native') {
+async function fixture(mode: 'native' | 'ptc' | 'retained' = 'native') {
   const ctx = new Context()
   cleanups.push(() => ctx.fiber.dispose())
   await ctx.plugin(LlmRuntime)
@@ -80,12 +98,15 @@ async function fixture(mode: 'native' | 'ptc' = 'native') {
   const toolsFiber = await ctx.plugin(ToolsService)
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(AgentLoop)
-  ctx.provide('workingDirectory', { ensure: async () => process.cwd() } as never)
+  ctx.provide('workingDirectory', { get: () => process.cwd(), ensure: async () => process.cwd() } as never)
   if (mode === 'ptc') await ctx.plugin(BindingProbeRuntime)
-  const removeRoot =
-    mode === 'native'
-      ? ctx.tools.setRoot(new NativeRoot.NativeToolRegistry())
-      : new PtcToolRegistry(ctx, { name: 'run_code' }).mountRoot()
+  if (mode === 'retained') {
+    await ctx.plugin(SandboxPolicyService, { mode: 'read-only' })
+    await ctx.plugin(ApprovalService, { policy: 'ask' })
+    await ctx.plugin(RetainedBindingProbe)
+  }
+  const ptc = mode === 'native' ? undefined : new PtcToolRegistry(ctx, { name: 'run_code' })
+  const removeRoot = ptc ? ptc.mountRoot() : ctx.tools.setRoot(new NativeRoot.NativeToolRegistry())
   const readAdmission = installStepToolAdmissions(ctx)
   const key = createDshToolBridgeKey(readAdmission)
   const registry = new AgentToolRegistry()
@@ -113,7 +134,10 @@ async function fixture(mode: 'native' | 'ptc' = 'native') {
   )
   const adapter = new BridgeAdapter()
   ctx.llm.registerAdapter(['bridge-step'], adapter)
-  const agent = await ctx.agentLoop.create(SessionId(`step-${mode}`), { provider: 'bridge-step', model: 'fixture' })
+  const { agent } = await ctx.agents.create({
+    sessionId: SessionId(`step-${mode}`),
+    agentOptions: { provider: 'bridge-step', model: 'fixture' },
+  })
   registry.set(agent, ['conditional'])
   const connect = async (options: GenerateOptions, wireProfile?: string) => {
     const lease = await createDshToolBridge(
@@ -141,6 +165,7 @@ async function fixture(mode: 'native' | 'ptc' = 'native') {
   return {
     ctx,
     toolsFiber,
+    ptc,
     removeRoot,
     agent,
     adapter,
@@ -406,6 +431,50 @@ describe('Host admission reaches the MCP executor', () => {
       await reopened.lease.drainPrompt?.()
     }
     await f.send()
+  })
+
+  it('keeps PTC ownership with the live DSH Agent across provider selection, reset and a one-off grant', async () => {
+    const f = await fixture('retained')
+    f.ctx.llm.registerAdapter(['second-fixture'], f.adapter)
+    const runtime = f.ctx.ptcRuntime as RetainedBindingProbe
+    const approval = vi.fn(async () => 'allowed-once' as const)
+    f.ctx.on('approval/request', approval)
+    const providers: string[] = []
+    f.adapter.run = async (options) => {
+      providers.push(f.agent.model.current()!.provider)
+      const { client, lease } = await f.connect(options)
+      lease.beginPrompt(options.signal!)
+      const run = (extra = {}) =>
+        client.callTool({
+          name: 'run_code',
+          arguments: { code: 'await tools.conditional({})', description: 'Probe', ...extra },
+        })
+      expect((await run()).isError).not.toBe(true)
+      if (providers.length === 2) {
+        expect(runtime.release).not.toHaveBeenCalled()
+        await f.ptc!.reset(f.agent)
+        expect(runtime.release).toHaveBeenCalledWith(f.agent)
+        expect(
+          (await run({ sandbox_permissions: 'workspace-write', justification: 'Test fixture only' })).isError,
+        ).not.toBe(true)
+        expect((await run()).isError).not.toBe(true)
+      }
+      lease.endPrompt({ stopReason: 'end_turn' })
+      await lease.drainPrompt?.()
+    }
+    await f.send()
+    f.agent.model.select({ provider: 'second-fixture', model: 'fixture' })
+    await f.send()
+    expect(providers).toEqual(['bridge-step', 'second-fixture'])
+    expect(approval).toHaveBeenCalledOnce()
+    expect(runtime.calls.map(({ owner, mode }) => [owner === f.agent, mode])).toEqual([
+      [true, 'read-only'],
+      [true, 'read-only'],
+      [false, 'workspace-write'],
+      [true, 'read-only'],
+    ])
+    expect(runtime.calls[2]?.owner).toBeUndefined()
+    expect(f.execute).toHaveBeenCalledTimes(4)
   })
 
   it('withdraws the old run_code entry and admits its replacement only in the next Host step', async () => {

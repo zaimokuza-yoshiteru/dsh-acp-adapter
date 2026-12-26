@@ -136,7 +136,11 @@ async function harness(options: { resolverFirst?: boolean; noResolver?: boolean 
     ctx,
   )
   ctx.llm.registerAdapter(['acp-test'], adapter)
-  const agent = await ctx.agentLoop.create(targetId, { provider: 'acp-test', model: 'scripted' }, { cwd: root })
+  const { agent } = await ctx.agents.create({
+    sessionId: targetId,
+    agentOptions: { provider: 'acp-test', model: 'scripted' },
+    meta: { cwd: root },
+  })
   cleanup.push(() => adapter.disposeSession({ id: agent.session.id, identity: agent.session }))
   const errors: unknown[] = []
   ctx.on('agent/error', ({ error }) => {
@@ -716,11 +720,11 @@ describe('DSH session query results in shared ACP conversations', () => {
     const self = await h.query('session_event_read', { seq: 0 })
     expect(self).not.toMatchObject(refused)
     expect(list).not.toHaveBeenCalled()
-    const native = await h.ctx.agentLoop.create(
-      SessionId('native'),
-      { provider: 'native', model: 'other' },
-      { cwd: h.agent.session.header.cwd! },
-    )
+    const { agent: native } = await h.ctx.agents.create({
+      sessionId: SessionId('native'),
+      agentOptions: { provider: 'native', model: 'other' },
+      meta: { cwd: h.agent.session.header.cwd! },
+    })
     list.mockResolvedValue({ shares: [{ sessionIds: [targetId, native.id] }] })
     expect((await h.query('session_event_read', args, native)).isError).toBe(false)
     expect(list).not.toHaveBeenCalled()

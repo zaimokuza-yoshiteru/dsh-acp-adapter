@@ -16,6 +16,7 @@ export type UsePanelStore = <S>(selector: (snapshot: AcpPanelSnapshot) => S, equ
 
 /** The controller wire handed to the section (bound in apply; plain callbacks). */
 export interface AcpSectionWire {
+  readonly openModelSettings?: (() => void) | undefined
   formatLocale?(): string
   storageUsage(): Promise<AcpStorageView>
   scheduleStorageCompaction(enabled: boolean): Promise<AcpStorageView>

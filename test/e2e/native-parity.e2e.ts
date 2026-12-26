@@ -1827,7 +1827,11 @@ describe.each(profiles)('native product parity: %s protocol fixture', (profile) 
         expect(await generic.locator('[data-diff]').count()).toBe(0)
         await generic.getByText('E2E_RESULT_ONLY', { exact: true }).first().waitFor({ timeout: 5000 })
         await write.click()
-        await activity.getByRole('button', { name: /^Edit.*full\.txt/ }).click()
+        const edit = activity.getByRole('button', { name: /^Edit.*full\.txt/ })
+        // Keep mouse coverage on the other fixtures. Enter and Space must load
+        // the same deferred record even when the native row emits no click.
+        if (profile === 'codex') await edit.press(round === 0 ? 'Enter' : 'Space')
+        else await edit.click()
         if (round === 0) {
           await activity
             .getByText('Could not load details. Your conversation is unaffected.', { exact: true })

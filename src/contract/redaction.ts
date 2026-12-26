@@ -1,4 +1,25 @@
-/** Shared, dependency-free redaction for process diagnostics and ACP activity detail. */
+/** Shared redaction for process diagnostics and ACP activity detail. */
+import { CredentialScanner } from '@deepseek-ai/dsh-util-text-secrets'
+
+const scanner = new CredentialScanner()
+
+// DSH recognizes provider formats even in unlabelled prose. Keep the stricter
+// argument, field and signed URL rules below, including their stable labels.
+function maskKnownFormats(text: string): string {
+  let offset = 0
+  let output = ''
+  try {
+    while (scanner.find(text, offset)) {
+      output += text.slice(offset, scanner.start) + '<redacted>'
+      offset = scanner.end
+    }
+    return offset ? output + text.slice(offset) : text
+  } finally {
+    // The scanner memoizes its most recent input. Never retain diagnostics.
+    scanner.find('', 0)
+  }
+}
+
 const JWT = /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}/g
 const GITHUB = /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}/g
 const OPENAI = /\bsk-[A-Za-z0-9_-]{16,}/g
@@ -8,7 +29,10 @@ const AWS_ACCESS_KEY_ID = /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g
 const SLACK = /\bxox[bparsce]-[A-Za-z0-9-]{16,}\b/g
 const GOOGLE_API_KEY = /\bAIza[0-9A-Za-z_-]{35}\b/g
 const GOOGLE_CLIENT_SECRET = /\bGOCSPX-[A-Za-z0-9_-]{20,}\b/g
-const PEM_PRIVATE_KEY = /-----BEGIN ((?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY)-----[\s\S]*?-----END \1-----/g
+const PEM_PRIVATE_KEY = /-----BEGIN ([A-Z0-9 ]{0,40}PRIVATE KEY)-----[\s\S]*?(?:-----END \1-----|$)/g
+export function maskPrivateKeyBlocks(value: string): string {
+  return value.replace(PEM_PRIVATE_KEY, '<redacted-private-key>')
+}
 // Remove authority credentials and signed query values, preserving the rest of the URL.
 const URL_USERINFO = /(:\/\/)[^\s\\/?#<>"`]+@/g
 const SIGNED_QUERY = /([?&](?:sig|(?:x-amz-|x-goog-)?signature)=)[^&#\s"'`<>\\]+/gi
@@ -91,7 +115,8 @@ export function createSensitiveFieldMatcher() {
 }
 
 export function redactSecretText(value: string): string {
-  return value
+  // Mask complete and truncated blocks before a header rule can strip the opening line.
+  const masked = maskPrivateKeyBlocks(value)
     .replace(URL_USERINFO, '$1<redacted>@')
     .replace(SIGNED_QUERY, '$1<redacted>')
     .replace(CREDENTIAL_ARGUMENT, '$1$2<redacted>')
@@ -106,7 +131,6 @@ export function redactSecretText(value: string): string {
     .replace(SLACK, '<redacted-slack-token>')
     .replace(GOOGLE_API_KEY, '<redacted-google-key>')
     .replace(GOOGLE_CLIENT_SECRET, '<redacted-google-secret>')
-    .replace(PEM_PRIVATE_KEY, '<redacted-private-key>')
     .replace(BEARER, 'Bearer <redacted>')
     .replace(BASIC, 'Basic <redacted>')
     .replace(SENSITIVE_ASSIGNMENT, (match, key: string, separator: string, secret: string) => {
@@ -114,4 +138,5 @@ export function redactSecretText(value: string): string {
       if (NUMERIC_USAGE_FIELDS.has(key.toLowerCase()) && /^\d+$/.test(secret)) return match
       return `${key}${separator}<redacted>`
     })
+  return maskKnownFormats(masked)
 }

@@ -16,6 +16,18 @@ describe('StderrRing private-key redaction', () => {
     expect(snapshot).toContain('ordinary diagnostic')
   })
 
+  it('tracks a private block before a custom or header redactor consumes the opening line', () => {
+    for (const redact of [defaultRedactStderrLine, (line: string) => line]) {
+      const ring = new StderrRing(20, 4096, redact)
+      ring.push('Private-Key: -----BEGIN PGP PRIVATE KEY-----')
+      ring.push('synthetic fragment')
+      ring.push('-----END PGP PRIVATE KEY----- visible again')
+      const text = ring.snapshot().join('\n')
+      expect(text).not.toContain('synthetic fragment')
+      expect(text).toContain('visible again')
+    }
+  })
+
   it('masks bodies across pushes until the matching END marker', () => {
     const ring = new StderrRing(20, 4096, defaultRedactStderrLine)
     ring.push('-----BEGIN EC PRIVATE KEY-----')

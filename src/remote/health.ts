@@ -231,6 +231,12 @@ export class AgentHealth {
       const checked = providers.map(({ id }) => id).filter((id) => launches.has(id))
       if (checked.length) registry.modelsChanged?.(checked)
     }
+    const nativeReviewCatalogs =
+      hostCompatible && this.resolved.localAiReview && !targetAgentId && access.canManageSettings(principal)
+        ? await registry.nativeReviewCatalogs?.().catch(() => undefined)
+        : undefined
+    signal.throwIfAborted()
+    authorizeRecheck()
     const liveSessions: AcpLiveSessionContinuity[] | null =
       this.resolved.listLiveSessions === null
         ? null
@@ -238,12 +244,6 @@ export class AgentHealth {
             .listLiveSessions()
             .filter((entry) => access.callerCanReadSession(entry.sessionId))
             .map((entry) => ({ sessionId: entry.sessionId, continuity: entry.continuity }))
-    const nativeReviewCatalogs =
-      hostCompatible && this.resolved.localAiReview && !targetAgentId && access.canManageSettings(principal)
-        ? await registry.nativeReviewCatalogs?.().catch(() => undefined)
-        : undefined
-    signal.throwIfAborted()
-    authorizeRecheck()
     const hostVersion = this.resolved.hostVersion()
     return {
       ...(nativeReviewCatalogs?.length && access.canManageSettings(principal) && { nativeReviewCatalogs }),

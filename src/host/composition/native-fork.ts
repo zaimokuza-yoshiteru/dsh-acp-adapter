@@ -183,7 +183,7 @@ export function assertNativeForkSeed(source: SessionLogSnapshot, child: SessionL
     source.session.id === child.session.id ||
     !child.session.isSeeded ||
     child.session.parentSession !== undefined ||
-    child.session.origin === 'subagent' ||
+    child.session.origin !== undefined ||
     child.inheritedEventCount !== atSeq + 1 ||
     source.events[atSeq]?.seq !== atSeq
   )
@@ -191,14 +191,16 @@ export function assertNativeForkSeed(source: SessionLogSnapshot, child: SessionL
   const expected = buildForkSeed(source.events, SessionSeq(atSeq))
   if (!isDeepStrictEqual(child.events.slice(0, expected.length), expected))
     throw new AcpNativeForkError('invalid-seed', 'ACP fork history differs from the selected source prefix')
-  // Native creation and increasedForkTitle may append these metadata events.
-  // Any other child-owned activity needs its own admission, not retrospective adoption.
-  if (
-    child.events
-      .slice(expected.length)
-      .some((event) => event.type !== 'model/selection' && event.type !== 'session/title')
-  )
+  // A fresh root can initialize Team mode once, immediately after session/end-seed.
+  for (let index = expected.length; index < child.events.length; index++) {
+    const event = child.events[index]!
+    if (event.seq === index) {
+      if (event.type === 'model/selection' || event.type === 'session/title') continue
+      if (index === expected.length && event.type === 'team/mode' && isDeepStrictEqual(event.data, { enabled: true }))
+        continue
+    }
     throw new AcpNativeForkError('child-changed', 'ACP fork child already has non-inherited activity')
+  }
 }
 
 /** Bind an already-created native child without replacing Session creation or titles. */

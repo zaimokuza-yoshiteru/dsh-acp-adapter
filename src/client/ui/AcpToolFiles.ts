@@ -75,7 +75,7 @@ function ConfirmedFiles({ files, t, useShowCodeDiff }: FileProps & { files: Tool
     : t(files.truncated ? 'activity.fileChangesLimited' : 'activity.fileChanges', { count: files.files.length })
   return h(
     'div',
-    { className: css.changedFiles, 'data-acp-tool-files': files.turn },
+    { className: css.changedFiles, 'data-acp-tool-files': files.turn, 'data-turn-card': true },
     h(
       DisclosureRow,
       {

@@ -19,7 +19,8 @@ function snapshot(dir) {
     const [meta, ...rest] = row.split('\t')
     const path = rest.join('\t')
     files.set(path, meta)
-    if (/^packages\/[^/]+\/[^/]+\/package\.json$/.test(path)) ids.push([path, meta.split(' ')[2]])
+    if (/^(?:packages\/[^/]+|apps|vendor(?:\/im)?)\/[^/]+\/package\.json$/.test(path))
+      ids.push([path, meta.split(' ')[2]])
   }
   if (!ids.length || !files.has('packages/core/agent/package.json')) throw new Error('Expected a DSH repository')
   const manifests = new Map()
@@ -64,11 +65,13 @@ for (const path of new Set([...a.files.keys(), ...b.files.keys()])) {
   if (a.files.get(path) === b.files.get(path)) continue
   const status = !a.files.has(path) ? 'added' : !b.files.has(path) ? 'removed' : 'changed'
   counts[status]++
-  const [root, domain, name, folder] = path.split('/')
+  const parts = path.split('/')
+  const [root, domain] = parts
+  const depth = root === 'packages' || (root === 'vendor' && domain === 'im') ? 3 : 2
   roots[root] = (roots[root] ?? 0) + 1
-  const pkg = packages.get([root, domain, name].join('/'))
+  const pkg = packages.get(parts.slice(0, depth).join('/'))
   if (pkg) {
-    if (folder === 'src') pkg.source.push({ status, path })
+    if (parts[depth] === 'src') pkg.source.push({ status, path })
     else pkg.other++
   }
   if (/^docs\/upgrade-guide\/.*\/guide(\.zh)?\.md$/.test(path)) guides[path] = status

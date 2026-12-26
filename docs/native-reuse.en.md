@@ -47,10 +47,10 @@ The lead’s **Session panel** shows members, shared tasks and background jobs. 
 <summary>How session bindings, forks and history are verified</summary>
 
 - On first binding, only ordinary chats that always used the same ACP route and have no execution record can reuse history and instructions admitted by DSH. Mid-turn injection requires explicit support from the active connection. If cancellation is necessary, the adapter waits for outstanding results and approvals to settle.
-- Forking requires a verified parent binding, an idle parent and a completed fork point. For earlier replies the adapter checks an Agent cursor, or compares Codex history through the selected message with the complete child replay, before sending the first input. Registration recovery reuses a known child ID.
+- Forking requires a verified parent binding, an idle parent and a completed fork point. For earlier replies the adapter checks an Agent cursor, or compares Codex history through the selected message with the complete child replay, before sending the first input. Registration recovery reuses a known child ID. Even a first turn in progress can have history to inherit. Use an independent subtask to start an ACP task immediately.
 - Member control depends on the live DSH session tree, permissions, binding and active instance. Independent forks and vendor-internal tasks do not automatically become managed members. The default under **Plugins → Subagent** applies to new members without a model. Specialized delegation tools keep their own presets.
 - DSH owns history. For unloaded, unarchived JSONL chats with ACP bindings, the adapter can repair an incorrect empty-list marker after verifying history, related records and the cache. This leaves history intact and sends no input.
-- The plugin database stores bindings, dispatch, audit and settlement. During a plugin reload in the same Host, `acpHostContinuity` retains work in progress and local results awaiting persistence. Confirmed remote results only need a local write. Hosts have separate memory queues.
+- The plugin database stores bindings, dispatch, audit and settlement. During a plugin reload in the same Host, `acpHostContinuity` retains work in progress and local results awaiting persistence. Confirmed remote results only need a local write. Hosts have separate memory queues. See [archiving and permanent deletion](storage-maintenance.md#english).
 
 </details>
 

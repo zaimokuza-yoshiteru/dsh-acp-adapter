@@ -383,6 +383,7 @@ export interface ExternalProjectionRepairSummary {
 export class ExternalSubagentProjector {
   private accepting = true
   private readonly pending = new Set<Promise<unknown>>()
+  private readonly creating = new Set<SessionHeader>()
   private closing: Promise<void> | undefined
 
   /** Stop new transactions and retain their dependencies through the final status write.
@@ -414,9 +415,10 @@ export class ExternalSubagentProjector {
 
   constructor(
     private readonly persistence: Pick<SessionPersistence, 'create' | 'open' | 'stat'>,
-    private readonly sidecar: Pick<AcpSidecar, 'upsertActivity'> &
-      Partial<Pick<AcpSidecar, 'listProjectedSubagentActivities'>>,
+    private readonly sidecar: Pick<AcpSidecar, 'upsertActivity' | 'isSessionDeleted'> &
+      Partial<Pick<AcpSidecar, 'listProjectedSubagentActivities' | 'discardUnpublishedProjection'>>,
     private readonly publishChild?: (header: SessionHeader, label: string) => Promise<void>,
+    private readonly isLive?: (id: SessionId) => boolean,
   ) {}
 
   /** Borrow one admitted batch; shutdown waits through every transaction and caller writeback.
@@ -434,7 +436,61 @@ export class ExternalSubagentProjector {
     return this.run(() => operation((observation, context) => this.projectAccepted(observation, context)))
   }
 
-  private async commit(expected: ReturnType<typeof projectionLog>, alreadyPublished = false): Promise<boolean> {
+  private deleted(header: SessionHeader): boolean {
+    return (
+      this.sidecar.isSessionDeleted(header.id) ||
+      (header.parentSession !== undefined && this.sidecar.isSessionDeleted(header.parentSession))
+    )
+  }
+
+  /** A crash between staging and creation leaves no child header for DSH to
+   * enumerate. Only retire this projection if its parent was actually deleted. */
+  private async discardMissing(row: AcpActivityRecord, header: SessionHeader): Promise<void> {
+    const { id, parentSession: parent } = header
+    if (
+      !parent ||
+      parent === id ||
+      header.origin !== 'subagent' ||
+      row.activityId !== EXTERNAL_SUBAGENT_ACTIVITY_ANCHOR ||
+      (row.status !== 'running' && row.status !== 'failed') ||
+      !this.isLive ||
+      !this.sidecar.discardUnpublishedProjection ||
+      !this.sidecar.isSessionDeleted(parent) ||
+      this.sidecar.isSessionDeleted(id)
+    )
+      return
+    // The parent tombstone blocks new creates. A create already admitted may not yet be visible to stat.
+    for (const pending of this.creating) if (pending.id === id) return
+    if (this.isLive(id) || (await this.persistence.stat(id)) !== undefined || this.isLive(id)) return
+    this.sidecar.discardUnpublishedProjection(parent, row)
+  }
+
+  discardUnpublished(sessionIds: readonly SessionId[]): Promise<void> {
+    return this.run(async () => {
+      const parents = new Set(sessionIds)
+      const rows = (await this.sidecar.listProjectedSubagentActivities?.(true)) ?? []
+      let incomplete = false
+      for (const row of rows) {
+        const header = storedProjection(row)?.expected.header
+        if (!header?.parentSession || !parents.has(header.parentSession) || parents.has(header.id)) continue
+        try {
+          await this.discardMissing(row, header)
+        } catch {
+          // A failed stat is not absence. Keep that record for the next startup.
+          incomplete = true
+        }
+      }
+      if (incomplete) throw new Error('ACP_SUBAGENT_CLEANUP_PENDING')
+    })
+  }
+
+  /** Parent and child may be deleted separately. Recheck after asynchronous reads, before each
+   * native side effect, and before publishing a result from a possibly stale repair snapshot. */
+  private async commit(
+    expected: ReturnType<typeof projectionLog>,
+    alreadyPublished: boolean,
+  ): Promise<boolean | undefined> {
+    if (this.deleted(expected.header)) return
     // A published child has already crossed a flush barrier. Verify its contents
     // without taking write ownership. Missing and partial children still converge.
     if (alreadyPublished) {
@@ -444,18 +500,24 @@ export class ExternalSubagentProjector {
       } catch (error) {
         if (!(error instanceof SessionPersistenceNotFoundError)) throw error
       }
+      if (this.deleted(expected.header)) return
     }
     let handle: SessionHandle
     let created = false
+    this.creating.add(expected.header)
     try {
       handle = await this.persistence.create(expected.header)
       created = true
     } catch (error) {
       if (!(error instanceof SessionAlreadyExistsError)) throw error
+      if (this.deleted(expected.header)) return
       handle = await this.persistence.open(expected.header.id, 'write')
+    } finally {
+      this.creating.delete(expected.header)
     }
     await using writer = handle
     const { events } = await writer.read()
+    if (this.deleted(expected.header)) return
     const prefix = { header: expected.header, events: expected.events.slice(0, events.length) }
     if (events.length > expected.events.length || !sameProjection({ meta: writer.header, events }, prefix)) {
       throw new Error(`ACP_SUBAGENT_PROJECTION_CONFLICT: ${expected.header.id}`)
@@ -466,6 +528,21 @@ export class ExternalSubagentProjector {
     // completion only after this barrier and the writer's teardown succeed.
     await writer.flush()
     return created || remaining.length > 0
+  }
+
+  private async finish(
+    row: AcpActivityRecord,
+    expected: ReturnType<typeof projectionLog>,
+    label: string,
+  ): Promise<boolean | undefined> {
+    const created = await this.commit(expected, row.status === 'completed')
+    if (created === undefined || this.deleted(expected.header)) return
+    if (this.publishChild) {
+      await this.publishChild(expected.header, label)
+      if (this.deleted(expected.header)) return
+    }
+    await this.setProjectionStatus(row, 'completed')
+    return created
   }
 
   private async setProjectionStatus(row: AcpActivityRecord, status: 'completed' | 'failed'): Promise<void> {
@@ -510,6 +587,10 @@ export class ExternalSubagentProjector {
       }
       try {
         const parentId = stored.detail.parentDshSessionId
+        if (this.deleted(stored.expected.header)) {
+          await this.discardMissing(row, stored.expected.header)
+          continue
+        }
         if (!parents.has(parentId)) parents.set(parentId, (await this.persistence.stat(SessionId(parentId)))?.header)
         const parent = parents.get(parentId)
         if (
@@ -519,12 +600,12 @@ export class ExternalSubagentProjector {
         ) {
           throw new Error(`ACP_SUBAGENT_PARENT_NOT_DURABLE: ${stored.detail.parentDshSessionId}`)
         }
-        const created = await this.commit(stored.expected, row.status === 'completed')
-        await this.publishChild?.(stored.expected.header, stored.detail.projectionLabel)
-        await this.setProjectionStatus(row, 'completed')
+        const created = await this.finish(row, stored.expected, stored.detail.projectionLabel)
+        if (created === undefined) continue
         committed += 1
         if (created) repaired += 1
       } catch {
+        if (this.deleted(stored.expected.header)) continue
         conflicted += 1
         await this.setProjectionStatus(row, 'failed').catch(() => undefined)
       }
@@ -547,6 +628,7 @@ export class ExternalSubagentProjector {
     const id = childId(context, observation)
     const safe = safeObservation(observation)
     const expected = projectionLog(context, safe, id)
+    if (this.deleted(expected.header)) return
     const detail = recordDetail(id, context, safe, expected)
 
     // Stage the complete canonical transaction first. If the process crashes
@@ -556,7 +638,7 @@ export class ExternalSubagentProjector {
       dshSessionId: id,
       ownerDshSessionId: id,
       promptAnchorMessageId: EXTERNAL_SUBAGENT_ACTIVITY_ANCHOR,
-      activityId: 'external-subagent-record',
+      activityId: EXTERNAL_SUBAGENT_ACTIVITY_ANCHOR,
       time: Date.now(),
       kind: 'delegated',
       status: 'running',
@@ -568,11 +650,10 @@ export class ExternalSubagentProjector {
     // persistence listener cannot truthfully publish lineage.
     try {
       if (!(await context.flushParent())) throw new Error('ACP_SUBAGENT_PARENT_NOT_DURABLE')
-      const created = await this.commit(expected)
-      await this.publishChild?.(expected.header, detail.projectionLabel)
-      await this.setProjectionStatus(staged, 'completed')
-      return { childSessionId: id, created }
+      const created = await this.finish(staged, expected, detail.projectionLabel)
+      if (created !== undefined) return { childSessionId: id, created }
     } catch (error) {
+      if (this.deleted(expected.header)) return
       await this.setProjectionStatus(staged, 'failed').catch(() => undefined)
       throw error
     }

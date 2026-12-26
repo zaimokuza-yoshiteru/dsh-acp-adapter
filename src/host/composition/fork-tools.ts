@@ -1,55 +1,27 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { registerNonFileGuard } from '../tools/native-file-routing.ts'
-import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
+import type {} from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-tools'
-import { z } from 'zod'
+import { plainToolRecord } from '../../agents/mcp-tool.ts'
+import { registerNonFileGuard } from '../tools/native-file-routing.ts'
+import { hostLocale } from './host-locale.ts'
 
-const forkTurnSchema = z.object({ completed: z.boolean(), active: z.boolean() })
-type ForkTurnState = z.infer<typeof forkTurnSchema>
-
-const forkTurnProjection = {
-  key: 'acpForkDelegation',
-  stateVersion: 1,
-  stateSchema: forkTurnSchema,
-  init: () => ({ completed: false, active: false }),
-  apply: (state, event) =>
-    event.type === 'turn/end'
-      ? { completed: true, active: false }
-      : event.type === 'turn/start'
-        ? { ...state, active: true }
-        : state,
-} satisfies ProjectionDefinition<'acpForkDelegation', ForkTurnState>
-
-/**
- * Reject a known ACP child target when an active parent can only offer a
- * completed-history prefix. Tool definitions do not expose their configured
- * child route, so omitted targets retain native route validation and the ACP
- * provider's final seeded-fork gate. Keep the schema visible for native routes.
- * @param ctx - Host composition owning the projection and execution guard.
- * @param ownsProvider - Whether this plugin currently serves the explicit child route.
- */
-export async function installAcpForkTools(ctx: Context, ownsProvider: (provider: string) => boolean): Promise<void> {
-  const projection = await ctx.sessionProjections.register(forkTurnProjection)
-  ctx.fiber.assertActive()
-  ctx.inject(['tools'], (child) => {
+/** An active DSH fork inherits at least turn/start, even in the first step.
+ * Only preflight explicit ACP destinations. DSH resolves omitted destinations,
+ * and the provider checks the actual seed again before dispatch. */
+export function installAcpForkTools(ctx: Context, ownsProvider: (provider: string) => boolean): void {
+  ctx.inject(['tools', 'agents'], (child) => {
     registerNonFileGuard(child, (exec) => {
       if (exec.agent === undefined || exec.name !== 'subagent_fork') return
-      const args = exec.arguments
-      if (
-        typeof args !== 'object' ||
-        args === null ||
-        !('provider' in args) ||
-        typeof args.provider !== 'string' ||
-        !ownsProvider(args.provider)
-      )
-        return
-      const state = projection.stateOf(exec.agent.session)
-      if (state?.completed === true && state.active)
-        return {
-          reason:
-            'ACP_DELEGATED_FORK_UNAVAILABLE: An ACP child cannot inherit the completed prefix of an active conversation. Use subagent with a complete, self-contained task or select a native child route.',
-          info: { name: 'HarnessError', code: 'ACP_DELEGATED_FORK_UNAVAILABLE' },
-        }
+      const provider = plainToolRecord(exec.arguments)?.provider
+      if (typeof provider !== 'string' || !ownsProvider(provider)) return
+      if (child.agents.turnBoundaryOf(exec.agent.session).openTurnStartSeq === null) return
+      const message = hostLocale(child)?.toLowerCase().startsWith('zh')
+        ? '原对话仍在运行，ACP 子代理暂时无法继承它的历史。请用 subagent 创建独立子任务并提供完整说明，或选择原生模型分叉。'
+        : 'An ACP subagent cannot inherit this chat while the turn is running. Use subagent with a self-contained task or choose a native model for the fork.'
+      return {
+        reason: `ACP_DELEGATED_FORK_UNAVAILABLE: ${message}`,
+        info: { name: 'HarnessError', code: 'ACP_DELEGATED_FORK_UNAVAILABLE' },
+      }
     })
   })
 }

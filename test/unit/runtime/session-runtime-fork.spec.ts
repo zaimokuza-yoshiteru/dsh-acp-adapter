@@ -19,7 +19,6 @@ async function fixture(
     moveCursor?: boolean
     restore?: 'load' | 'resume'
     historical?: 'exact' | 'head' | 'wrong-prefix' | 'empty'
-    loadDelayMs?: number
     observe?: (value: unknown) => void
   } = {},
 ) {
@@ -51,7 +50,11 @@ async function fixture(
               event('agent_message_chunk','answer-a','answer');
               if (!child || ${JSON.stringify(options.historical)} === 'head') event('user_message_chunk','question-b','B');
             }
-            setTimeout(() => reply({}), ${options.loadDelayMs ?? 0}); return;
+            const complete = () => {
+              if (fs.existsSync(process.env.HOLD_LOAD)) setTimeout(complete, 10).unref();
+              else reply({});
+            };
+            complete(); return;
           }
           send({jsonrpc:'2.0',method:'session/update',params:{sessionId:request.params.sessionId,update:{sessionUpdate:'agent_message_chunk',messageId:'replayed-answer',content:{type:'text',text:'replayed'}}}});
           send({jsonrpc:'2.0',method:'session/update',params:{sessionId:request.params.sessionId,update:{sessionUpdate:'cursor_update',cursorId:'replayed-cursor',capabilities:{fork:{}},anchor:{type:'agent_message',messageId:'replayed-answer',position:'after'}}}});
@@ -73,10 +76,12 @@ async function fixture(
       });
     `,
   ]
-  const env = { CALLS_FILE: callsFile }
+  const hold = path.join(root, 'hold-load')
+  const env = { CALLS_FILE: callsFile, HOLD_LOAD: hold }
   let runtime: AcpSessionRuntime | undefined
   cleanups.push(async () => {
     try {
+      fs.rmSync(hold, { force: true })
       await runtime?.close()
     } finally {
       fs.rmSync(root, { recursive: true, force: true })
@@ -92,6 +97,8 @@ async function fixture(
   })
   return {
     runtime,
+    holdLoads: () => fs.writeFileSync(hold, ''),
+    releaseLoads: () => fs.unlinkSync(hold),
     calls: () =>
       fs
         .readFileSync(callsFile, 'utf8')
@@ -219,9 +226,10 @@ describe('runtime fork dispatch classification', () => {
       agent: { name: '@agentclientprotocol/codex-acp', version: 'next' },
       restore: 'load',
       historical: 'exact',
-      loadDelayMs: 60,
     })
     await parent.runtime.restore({ agentSessionId: 'agent-parent' })
+    // Keep the second RPC in flight regardless of the test runner's polling cadence.
+    parent.holdLoads()
     const abort = new AbortController()
     const read = parent.runtime.readCodexForkPrefix('agent-parent', 'answer-a', abort.signal)
     await expect.poll(() => parent.calls().filter((m) => m === 'session/load').length).toBe(2)
@@ -231,7 +239,9 @@ describe('runtime fork dispatch classification', () => {
     })
     const prompt = parent.runtime.prompt([{ type: 'text', text: 'next' }], () => {})
     abort.abort()
-    await expect(read).rejects.toThrow()
+    expect(parent.calls()).not.toContain('session/prompt')
+    parent.releaseLoads()
+    await expect(read).rejects.toMatchObject({ name: 'AbortError' })
     await expect(prompt).resolves.toMatchObject({ stopReason: 'end_turn' })
     expect(parent.runtime.acpSessionId).toBe('agent-parent')
     expect(parent.calls()).toEqual(['initialize', 'session/load', 'session/load', 'session/prompt'])

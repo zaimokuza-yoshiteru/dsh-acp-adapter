@@ -94,8 +94,16 @@
   margin: 3px 0 0;
 }
 
+.history label {
+  cursor: pointer;
+  font-weight: 500;
+}
 .historyWarning {
-  display: block;
+  display: grid;
+  gap: 4px;
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 18px;
   color: var(--dsw-alias-label-secondary);
 }
 

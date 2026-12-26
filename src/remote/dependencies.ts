@@ -255,6 +255,10 @@ export interface AcpRemoteServiceDeps {
   /** Authorizes a client-facing activity read against the current DSH session.
    * Missing authorization is fail-closed; it is never inferred from a string id. */
   activityAccess?: (sessionId: string) => boolean | Promise<boolean>
+  sessionDeletion?: {
+    isDeleted(id: string): boolean
+    observe(id: string): { signal: AbortSignal; [Symbol.dispose](): void }
+  }
   /** Shared strict gate for audit and activity reads; production uses durable ownership only. */
   ownedSessionReadGate?: (sessionId: string) => boolean | Promise<boolean>
   /** Strict decision for the live activity stream, including its initial binding race. */
@@ -309,6 +313,7 @@ export function resolveRemoteDependencies(deps: AcpRemoteServiceDeps) {
     agentSessionChanges: deps.agentSessionChanges ?? null,
     auditTimeline: deps.auditTimeline ?? null,
     activityTimeline: deps.activityTimeline ?? null,
+    sessionDeletion: deps.sessionDeletion,
     ownedSessionReadGate: deps.ownedSessionReadGate ?? deps.activityAccess ?? null,
     activityReadStatus: deps.activityReadStatus ?? null,
     projectedSubagentIds: deps.projectedSubagentIds ?? null,

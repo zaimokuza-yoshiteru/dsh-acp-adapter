@@ -114,7 +114,23 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
         if (id === 'usage') return { ...plan, status: 'partial', provider: 'antigravity', reason: 'quota-not-reported' }
         return { ...savePreview(id, id === 'alpha' ? 13 : 72), credits: '24226.0462905000' }
       })
-    restore = () => read.mockRestore()
+    // Deliver the menu after the meter. A moving target cancels DSH's native hover delay.
+    const betaMenu = Promise.withResolvers<void>()
+    const follow = prototype.agentSessionFollow
+    const controls = vi.spyOn(prototype, 'agentSessionFollow').mockImplementation(async function* (
+      this: AcpRemoteService,
+      ...args: Parameters<AcpRemoteService['agentSessionFollow']>
+    ) {
+      for await (const frame of follow.apply(this, args)) {
+        if (frame.snapshot?.profileId === 'beta') await betaMenu.promise
+        yield frame
+      }
+    })
+    restore = () => {
+      betaMenu.resolve()
+      controls.mockRestore()
+      read.mockRestore()
+    }
     browser = await launchBrowser({ headless: true, channel: process.env.DSH_E2E_BROWSER_CHANNEL })
     const page = await newEnglishPage(browser)
     const errors: string[] = []
@@ -140,6 +156,8 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
     expect(await trigger.innerText()).toBe('')
     expect(await trigger.getAttribute('aria-busy')).toBe('true')
     expect(await trigger.locator('progress').count()).toBe(0)
+    const menu = main.locator('[data-acp-agent-menu-trigger]')
+    await menu.waitFor()
     await trigger.hover()
     const tooltip = page.getByRole('tooltip').filter({ hasText: 'View plan and quota' })
     await tooltip.waitFor()
@@ -160,7 +178,11 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
     late.resolve()
     await vi.waitFor(() => expect(previews.has('alpha')).toBe(true))
     await page.mouse.move(0, 0)
+    expect(await menu.count()).toBe(0)
     await trigger.hover()
+    betaMenu.resolve()
+    await menu.waitFor()
+    expect(await trigger.evaluate((button) => button.matches(':hover'))).toBe(true)
     await tooltip.filter({ hasText: '64%' }).waitFor()
     await expectClosedMeter(64, '5-hour')
     await page.mouse.move(0, 0)

@@ -585,7 +585,8 @@ export function installAcpAssistantStream(ctx: Context, dependencies: Dependenci
           row,
           openFile: owner.openFile,
           useDisclosure: owner.useDisclosure,
-          renderTool: (full) => renderNativeActivityTool(owner, full, dependencies.t),
+          renderTool: (full, useDisclosure) =>
+            renderNativeActivityTool({ ...owner, useDisclosure }, full, dependencies.t),
         })
       const { node } = owner
       const root = localizeForkTool(node.data.root)
