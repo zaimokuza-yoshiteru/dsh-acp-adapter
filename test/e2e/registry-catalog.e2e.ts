@@ -368,11 +368,13 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
       .getByText('Connection check passed', { exact: true })
       .waitFor()
     expect(checkedAgents()).toEqual(['my-fast'])
-    const saved = (
-      host.ctx.settings.describe().find((row) => row.ns === 'dsh-acp-adapter')?.value as {
-        agents: Record<string, AcpAgentConfig>
-      }
-    ).agents['my-fast']
+    const savedAgent = (id: string) =>
+      (
+        host.ctx.settings.describe().find((row) => row.ns === 'dsh-acp-adapter')?.value as {
+          agents: Record<string, AcpAgentConfig>
+        }
+      ).agents[id]
+    const saved = savedAgent('my-fast')
     expect(saved.runtime).toBeUndefined()
     expect(saved.catalogId).toBe('fast-agent')
     expect(saved.env.FAST_AGENT_MODEL).toBe('my-choice')
@@ -429,7 +431,10 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     await detail.getByRole('button', { name: 'Connection settings', exact: true }).click()
     expect(await detail.getByLabel('Environment', { exact: true }).count()).toBe(0)
     await detail.getByRole('button', { name: /^Environment variables(?: \(\d+\))?$/ }).click()
-    expect(await detail.getByLabel('Environment', { exact: true }).inputValue()).toContain('FAST_AGENT_MODEL=my-choice')
+    // Catalog defaults are editable on creation. Saved values stay on the Host.
+    await detail.getByText('FAST_AGENT_MODEL', { exact: true }).waitFor()
+    expect(await detail.getByLabel('Environment', { exact: true }).inputValue()).toBe('')
+    expect((await page.content()).includes('my-choice')).toBe(false)
     expect(await detail.getByLabel('Arguments', { exact: true }).inputValue()).toBe(
       join(root, 'test/mock-agent/mock-agent.ts'),
     )
@@ -516,10 +521,18 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     await manageAgent(manual, '编辑')
     await detail.getByRole('button', { name: /^环境变量(?:（\d+）)?$/ }).click()
     const env = detail.getByLabel('环境变量', { exact: true })
-    await env.fill((await env.inputValue()).replace(authFile, signedOut))
+    await manual.getByText('MOCK_PROBE_AUTH_FILE', { exact: true }).waitFor()
+    expect(await env.inputValue()).toBe('')
+    expect((await page.content()).includes('manual-login-state')).toBe(false)
+    await env.fill(`MOCK_PROBE_AUTH_FILE=${signedOut}`)
     await detail.getByRole('button', { name: '保存', exact: true }).click()
     await manual.getByText('上次检查未通过', { exact: true }).waitFor()
     expect(await manual.getByText('连接检查通过', { exact: true }).count()).toBe(0)
+    expect(savedAgent('manual-agent').env).toEqual({
+      HOME: host.workspaceCwd,
+      MOCK_PROBE_AUTH_FILE: signedOut,
+      MOCK_PROBE_LOG_FILE: join(host.workspaceCwd, 'manual-probe.jsonl'),
+    })
     expect(checkedAgents()).toEqual(['my-fast', 'antigravity-acp', 'manual-agent', 'manual-agent', 'manual-agent'])
     await leavePluginDetail(detail, 'zh')
     const currentSettings = await openNativeSettings(page, 'zh')
