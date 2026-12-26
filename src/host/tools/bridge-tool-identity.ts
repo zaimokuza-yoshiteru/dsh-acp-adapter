@@ -3,9 +3,13 @@ import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { AcpPermissionCheck } from '../../domain/policy/permission-check.ts'
 import type { AcpMcpLease } from '../../runtime/session/mcp-lease.ts'
 import type { ToolDirectoryOwner } from './tool-directory-owner.ts'
-import { antigravityFileTarget } from './antigravity.ts'
 import { rejectPermissionOnce } from '../../domain/policy/permissions.ts'
-import { antigravityDirectTool, antigravityTitledTool, antigravityToolIdentity } from '../../agents/antigravity.ts'
+import {
+  antigravityFileTarget,
+  antigravityDirectTool,
+  antigravityTitledTool,
+  antigravityToolIdentity,
+} from '../../agents/antigravity.ts'
 import {
   codeBuddyConflictsWithTool,
   codeBuddyDeferredInput,

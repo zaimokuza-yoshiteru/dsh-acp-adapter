@@ -1,4 +1,5 @@
 import type * as acp from '@agentclientprotocol/sdk'
+import { antigravityFileTarget } from '../../agents/antigravity.ts'
 
 function toPlainRecord(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -121,20 +122,6 @@ function firstNumber(record: Record<string, unknown> | undefined, keys: string[]
     if (typeof val === 'number') return val
   }
   return undefined
-}
-
-/** Use the same target for display and approval. Never overwrite a conflicting wire alias. */
-export function antigravityFileTarget(name: unknown, rawInput: unknown): { path?: string; conflict?: true } {
-  if (name !== 'read' && name !== 'edit') return {}
-  const input = toPlainRecord(rawInput)
-  if (!input) return {}
-  const keys =
-    name === 'read'
-      ? ['path', 'file_path', 'AbsolutePath', 'absolute_path']
-      : ['path', 'file_path', 'TargetFile', 'target_file']
-  const path = firstString(input, keys)
-  if (path === undefined) return {}
-  return keys.some((key) => Object.hasOwn(input, key) && input[key] !== path) ? { conflict: true } : { path }
 }
 
 export function normalizeAntigravityPresentation(

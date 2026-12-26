@@ -9,6 +9,30 @@ export const antigravityCompatibility = {
   eagerCatalogBytes: 32 * 1024,
 } as const
 
+/** Use the same target for display and approval. Never overwrite a conflicting wire alias. */
+export function antigravityFileTarget(name: unknown, rawInput: unknown): { path?: string; conflict?: true } {
+  if (name !== 'read' && name !== 'edit') return {}
+  const input = plainToolRecord(rawInput)
+  if (!input) return {}
+  const keys =
+    name === 'read'
+      ? ['path', 'file_path', 'AbsolutePath', 'absolute_path']
+      : ['path', 'file_path', 'TargetFile', 'target_file']
+  const path = keys
+    .map((key) => input[key])
+    .find((value): value is string => typeof value === 'string' && value.length > 0)
+  if (path === undefined) return {}
+  return keys.some((key) => Object.hasOwn(input, key) && input[key] !== path) ? { conflict: true } : { path }
+}
+
+// Presentation only. A wire name may explain an ambiguity, never authorize a tool.
+export function antigravityPathConflict(call: ToolCallUpdate): boolean {
+  const input = plainToolRecord(call.rawInput)
+  const wrapped = typeof input?.ToolName === 'string' && Object.hasOwn(input, 'Arguments')
+  const name = wrapped ? input.ToolName : /(?:^|_)(read|edit)$/.exec(call.name ?? '')?.[1]
+  return antigravityFileTarget(name, wrapped ? input.Arguments : input).conflict === true
+}
+
 /** Match only the observed Antigravity interaction transport signature; this is not permission authority. */
 export function isAntigravityInteractionCall(value: unknown): boolean {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false

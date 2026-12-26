@@ -10,7 +10,7 @@ import {
   type AcpExternalPolicyRequest,
 } from '../../contract/permission-policy.ts'
 import { devinChangesPermissionMode } from '../../contract/devin-review.ts'
-import { isAntigravityInteractionCall } from '../../agents/antigravity.ts'
+import { antigravityPathConflict, isAntigravityInteractionCall } from '../../agents/antigravity.ts'
 import { automaticOnceOption, reviewPermissionRisk, type PermissionRiskReviewer } from './permission-review.ts'
 import type {
   AcpNativeQuestionUnavailable,
@@ -508,7 +508,9 @@ function permissionFacts(
   if (terminalScope) lines.push(terminalScope)
   // Terminal input can be a keystroke rather than a command. Show it verbatim with its target below.
   const missingInput = verifiedToolName === 'terminal_send' && typeof recordValue(tool.rawInput)?.text !== 'string'
-  if (tool.kind === 'execute' && (!terminalScope || command !== undefined || missingInput)) {
+  const conflictingPaths = profile === 'antigravity' && antigravityPathConflict(tool)
+  if (conflictingPaths) lines.push(copy.conflictingPaths)
+  if (tool.kind === 'execute' && (command !== undefined || (!conflictingPaths && (!terminalScope || missingInput)))) {
     lines.push(command === undefined ? copy.unknownCommand : `${command.label}: ${visibleCommand(command.value)}`)
   }
 

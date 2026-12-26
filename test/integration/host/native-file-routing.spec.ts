@@ -462,6 +462,9 @@ it('keeps both Antigravity file targets visible and requires a human when their 
       const card = f.ask.mock.calls.at(-1)![0].questions[0]!
       expect(card.question).toContain(args.path)
       expect(card.question).toContain(args.file_path)
+      expect(card.question).toContain('The file paths disagree')
+      expect(card.question).not.toContain('Command details were not provided')
+      expect(questionTextIn(card, 'zh').question).toContain('文件路径不一致')
     }
   }
   expect(f.ask).toHaveBeenCalledTimes(6)
