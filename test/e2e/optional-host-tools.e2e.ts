@@ -172,7 +172,15 @@ async function runApproved(
         { optionId: 'deny', kind: 'reject_once', name: 'Reject this operation' },
       ])
       stage = 'await-approval-ui'
-      const approval = page.locator('[data-approval-key]').filter({ hasText: step.name })
+      const cards = page.locator('[data-approval-key]')
+      // Verified cross-chat search presents the query and access scope in place of the wire name.
+      const approval =
+        step.name === 'session_search'
+          ? cards
+              .filter({ hasText: `Search for ${JSON.stringify(required(step.arguments?.query))} in other chats?` })
+              .filter({ hasText: 'separate permissions from handoff history' })
+              .filter({ hasText: 'chats started in the same directory' })
+          : cards.filter({ hasText: step.name })
       await approval.waitFor({ state: 'visible' })
       expect(world.records(plan.label).filter((record) => record.kind === 'call')).toHaveLength(index)
       expect(
