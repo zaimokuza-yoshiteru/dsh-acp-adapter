@@ -155,6 +155,7 @@ export interface AcpConnectionOptions extends AcpProcessOptions {
   fileSystemHandlers?: {
     readonly readTextFile: (
       params: acp.ReadTextFileRequest,
+      purpose?: 'internal',
     ) => acp.ReadTextFileResponse | Promise<acp.ReadTextFileResponse>
     readonly writeTextFile: (
       params: acp.WriteTextFileRequest,

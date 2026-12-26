@@ -420,8 +420,24 @@ function markProbePhase(error: unknown, probePhase: AcpProbePhase): AcpClientErr
 /** Object identity distinguishes consecutive turns of a reused ACP session. */
 interface PromptOwner {
   readonly sessionId: string
+  readonly fileTools: Map<string, 'read' | 'edit'>
   scoped: number
   unscoped: number
+}
+
+// ACP v1 has no required link from fs/read_text_file to a tool call. During
+// edits a full-file read can be the CLI preparing its patch, not a model read.
+// Only an unambiguous reference to a separate, live read can disambiguate it.
+function internalFileRead(owner: PromptOwner | undefined, params: acp.ReadTextFileRequest): boolean {
+  if (!owner) return true
+  if (![...owner.fileTools.values()].includes('edit')) return false
+  const refs = [
+    'toolCallId' in params ? params.toolCallId : undefined,
+    params._meta?.toolCallId,
+    params._meta?.tool_call_id,
+  ].filter((value) => value != null)
+  const id = refs[0]
+  return typeof id !== 'string' || owner.fileTools.get(id) !== 'read' || refs.some((value) => value !== id)
 }
 
 /**
@@ -959,7 +975,7 @@ export class AcpClientConnection {
     options.beforeDispatch?.()
     if (onUpdate !== undefined) this.updateListeners.add(onUpdate)
     this.setupReadSessionIds.delete(sessionId)
-    const owner: PromptOwner = { sessionId, scoped: 0, unscoped: 0 }
+    const owner: PromptOwner = { sessionId, fileTools: new Map(), scoped: 0, unscoped: 0 }
     this.promptOwners.set(sessionId, owner)
     this.quotaWindows?.begin()
     try {
@@ -1290,15 +1306,20 @@ export class AcpClientConnection {
           const handler = this.fileSystemHandlers?.readTextFile
           if (!this.hostOperationsAllowed() || handler === undefined)
             throw new Error('ACP fs/read_text_file is not available')
+          const owner = this.promptOwner(params.sessionId)
           if (
             !this.stagingSessionIds.has(params.sessionId) &&
             !this.setupReadSessionIds.has(params.sessionId) &&
-            !this.promptOwner(params.sessionId)
+            !owner
           )
             throw new Error(
               `ACP fs/read_text_file rejected: session ${params.sessionId} has no active prompt generation`,
             )
-          return this.trackPromptHostOperation(params.sessionId, () => handler(params))
+          // Snapshot at admission, before the next notification can end the edit.
+          const internal = internalFileRead(owner, params)
+          return this.trackPromptHostOperation(params.sessionId, () =>
+            internal ? handler(params, 'internal') : handler(params),
+          )
         })
         .onRequest('fs/write_text_file', ({ params }) => {
           const handler = this.fileSystemHandlers?.writeTextFile
@@ -1358,6 +1379,19 @@ export class AcpClientConnection {
   }
 
   private deliverSessionNotification(notification: AcpSessionNotification): void {
+    const update = notification.update
+    if (
+      this.fileSystemHandlers &&
+      (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update')
+    ) {
+      const tools = this.promptOwner(notification.sessionId)?.fileTools
+      const { toolCallId, status, kind } = update
+      if (tools && typeof toolCallId === 'string' && toolCallId) {
+        if (status === 'completed' || status === 'failed') tools.delete(toolCallId)
+        else if (kind === 'edit' || kind === 'move' || kind === 'delete') tools.set(toolCallId, 'edit')
+        else if (kind === 'read' && !tools.has(toolCallId)) tools.set(toolCallId, 'read')
+      }
+    }
     for (const listener of this.updateListeners) {
       try {
         listener(notification)

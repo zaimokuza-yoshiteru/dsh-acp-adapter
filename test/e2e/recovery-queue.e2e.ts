@@ -119,7 +119,8 @@ it('keeps native queued input operable across ACP crash recovery and closes pend
     await waitForReady('queue-started.ready')
     const remote = host.ctx.get('dshAcp') as AcpRemoteService
     const runningId = required(events.findLast((row) => row.type === 'turn/start')).sessionId
-    expect((await remote.recoverySnapshot(runningId, true)).waitStage).toBe('agent')
+    // The in-flight prompt has a durable send guard. It is not a crashed turn.
+    expect(await remote.recoverySnapshot(runningId, true)).toMatchObject({ kind: 'healthy', waitStage: 'agent' })
     const queued = await queue('E2E_RECOVERY_QUEUED_INPUT')
     const retained = await queue('E2E_RECOVERY_FOLLOWUP', true)
     expect(await queued.getByRole('button', { name: 'Remove queued message', exact: true }).isEnabled()).toBe(true)

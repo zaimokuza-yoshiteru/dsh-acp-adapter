@@ -850,7 +850,14 @@ export async function installInstalledProfileRegistry(
             .find((candidate) => candidate !== undefined)
           // An in-memory gate exists only when durable recovery persistence
           // failed, so it must outrank any older healthy sidecar record.
-          let visibleState = fallback ?? (await sidecar.readRecoveryState(sessionId as never))
+          // A live prompt holds the same send guard as a crashed one. Never
+          // turn active work or a pending local save into a recovery request.
+          const localStatus = adapters
+            .map((adapter) => adapter.localSettlementStatus(sessionId))
+            .find((candidate) => candidate !== undefined)
+          const idle = !localStatus && !adapters.some((adapter) => adapter.ownsActiveDispatch(sessionId))
+          let visibleState =
+            fallback ?? (await sidecar.readRecoveryState(sessionId as never, idle ? 'idle' : undefined))
           if (fallback === undefined && visibleState !== undefined) {
             const profileId =
               visibleState.provider === undefined ? undefined : acpAgentIdFromRoute(visibleState.provider)
@@ -865,12 +872,6 @@ export async function installInstalledProfileRegistry(
           // A real recovery outcome (especially outcome-unknown) always wins.
           // Settlement status is volatile display context and is never written
           // to the recovery sidecar.
-          const localStatus =
-            visibleState === undefined || visibleState.kind === 'healthy'
-              ? adapters
-                  .map((adapter) => adapter.localSettlementStatus(sessionId))
-                  .find((candidate) => candidate !== undefined)
-              : undefined
           const view = recoveryViewWithLocalStatus(sessionId, visibleState, localStatus)
           if (!view || view.kind === 'healthy' || !visibleState?.disconnectedDispatchKey) return view
           try {

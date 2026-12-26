@@ -513,7 +513,9 @@ it('allows only one of two simultaneous new-file writes to commit', async () => 
     )
     expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1)
     expect(results.find((result) => result.status === 'rejected')).toMatchObject({
-      reason: new Error(`ACP fs/write_text_file failed for ${file}: concurrent file change`),
+      reason: new Error(
+        `ACP fs/write_text_file failed for ${file}: concurrent file change. Read the current file again and merge your changes before retrying.`,
+      ),
     })
     expect(fs.readFileSync(file, 'utf8')).toBe(contents[results.findIndex((result) => result.status === 'fulfilled')])
     expect(fs.readdirSync(dir)).toEqual(['file.txt'])
@@ -746,6 +748,45 @@ it.each([false, true])('cleans staging if a directory alias moves before publica
     if (replace) expect(fs.readFileSync(path.join(old, 'file.txt'), 'utf8')).toBe('old')
   } finally {
     h.dispose()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+it.each([false, true])('keeps edit-internal reads separate across reconnects (shared=%s)', async (shared) => {
+  const dir = root()
+  const request = { sessionId: 's', path: path.join(dir, 'invoice.mjs') }
+  const factory = createAcpFileSystemFactory({
+    profileId: 'generic',
+    ...(shared && { observations: localFileObservations({}) }),
+  })
+  const first = factory()
+  const next = factory()
+  const replace = () => next.writeTextFile({ ...request, content: 'stale' })
+  try {
+    fs.writeFileSync(request.path, 'header\nUSER')
+    expect((await first.readTextFile(request, 'internal')).content).toBe('header\nUSER')
+    first.dispose()
+    await expect(replace()).rejects.toThrow(/read the entire file/i)
+    await next.readTextFile({ ...request, limit: 1 })
+    await expect(replace()).rejects.toThrow(/read the entire file/i)
+    const current = await next.readTextFile(request)
+    await next.writeTextFile({ ...request, content: current.content + ' merged' })
+    fs.writeFileSync(request.path, 'another agent')
+    await next.readTextFile(request, 'internal')
+    await expect(replace()).rejects.toThrow(/concurrent file change/i)
+    fs.unlinkSync(request.path)
+    await expect(next.readTextFile(request, 'internal')).rejects.toThrow(/ENOENT/)
+    await expect(replace()).rejects.toThrow(/concurrent file change/i)
+    expect(fs.existsSync(request.path)).toBe(false)
+    // A genuinely new file can still be created. A later creation by
+    // another writer would invalidate this absence before publication.
+    const fresh = { ...request, path: path.join(dir, 'new.txt') }
+    await expect(next.readTextFile(fresh, 'internal')).rejects.toThrow(/ENOENT/)
+    await next.writeTextFile({ ...fresh, content: 'new' })
+    expect(fs.readFileSync(fresh.path, 'utf8')).toBe('new')
+  } finally {
+    first.dispose()
+    next.dispose()
     fs.rmSync(dir, { recursive: true, force: true })
   }
 })

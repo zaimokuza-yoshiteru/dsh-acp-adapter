@@ -1475,6 +1475,34 @@ describe('M3a binding-first ACP provider', () => {
     )
     try {
       expect(await reopened.readRecoveryState(id)).toBeUndefined()
+      // The same guard must stop a manual first message, even if the user
+      // opens the chat and sends before the recovery stream arrives.
+      expect(await reopened.readRecoveryState(id, 'idle')).toMatchObject({
+        kind: 'outcome-unknown',
+        cause: 'dispatch-unconfirmed',
+        updatedAt: original.createdAt,
+      })
+      const direct = user('check the disk, do not repeat')
+      const manual = new AcpProfileAdapter(
+        'test',
+        profile,
+        seam(),
+        () => session(direct),
+        ledgerFor(reopened),
+        undefined,
+        createRuntime,
+        reopened,
+      )
+      try {
+        await expect(drain(manual.stream(request(id, direct)))).rejects.toMatchObject({
+          code: 'ACP_RECOVERY_REQUIRED',
+          message: expect.stringMatching(/check the result.*reconnect.*not sent/i),
+        })
+        expect(createRuntime).not.toHaveBeenCalled()
+        expect(await reopened.readRecoveryState(id)).toBeUndefined()
+      } finally {
+        await manual.close()
+      }
       await expect(drain(adapter.stream(request(id, message)))).rejects.toMatchObject({ code: 'ACP_RECOVERY_REQUIRED' })
       expect(createRuntime).not.toHaveBeenCalled()
       expect(await reopened.readDispatch(id, original.key)).toMatchObject(original)
@@ -1819,8 +1847,10 @@ describe('runtime failure and host disposal ownership', () => {
       const factory = vi.fn(() => ({ initialize, close, prompt, start: async () => {} }))
       const sidecar = {
         readModeIntent: async () => undefined,
-        readRecoveryState: async () => {
-          if (gate === 'read-error') throw new Error('read failed')
+        readRecoveryState: async (_id: string, projection?: 'idle') => {
+          // The cold-start check precedes initialization. Fail the subsequent
+          // authoritative read so this still exercises teardown of a live runtime.
+          if (gate === 'read-error' && !projection) throw new Error('read failed')
           return gate === 'recovery' ? { kind: 'reconnect-required' } : undefined
         },
         readLatestBinding: async () => (gate === 'outdated' ? { status: 'outdated' } : undefined),

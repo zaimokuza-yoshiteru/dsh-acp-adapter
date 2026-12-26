@@ -11,6 +11,7 @@ import Loader from '@deepseek-ai/cordis-plugin-loader'
 import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
 import { createRequire } from 'node:module'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { rename } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -36,7 +37,11 @@ import type { NativeFileToolName } from '../../../src/contract/delegation.ts'
 import { nativeFileToolNames } from '../../../src/contract/delegation.ts'
 import { createDshToolBridge, createDshToolBridgeKey } from '../../../src/host/tools/bridge.ts'
 import { createAcpFileSystemFactory } from '../../../src/runtime/client-capabilities/filesystem.ts'
-import { localFileObservations, withFileObservations } from '../../../src/host/tools/file-observations.ts'
+import {
+  beginFileSession,
+  localFileObservations,
+  withFileObservations,
+} from '../../../src/host/tools/file-observations.ts'
 import { AcpSessionFacts } from '../../../src/host/composition/session-facts.ts'
 import { installSessionQueryGuard } from '../../../src/host/tools/session-query-guard.ts'
 import { hasLocalToolHost } from '../../../src/host/handoff/execution-host.ts'
@@ -182,7 +187,8 @@ it('pairs each program child with its own read window and keeps the guard for la
   expect(readFileSync(file_path, 'utf8')).toBe(edited + ' merged')
 })
 
-it.each(['AA', 'MM', 'AM', 'MA'])(
+// A = ACP, M = DSH MCP, R = restored Agent memory with no live Host observations.
+it.each(['AA', 'MM', 'AM', 'MA', 'RA', 'RM'])(
   'guards user edits through %s across connections and partial rereads',
   async (mode) => {
     const dir = mkdtempSync(join(tmpdir(), 'acp-mixed-'))
@@ -199,14 +205,16 @@ it.each(['AA', 'MM', 'AM', 'MA'])(
       observations: localFileObservations(f.agent.session),
     })
     const params = { sessionId: 'file-session', path: file_path }
+    beginFileSession(f.agent.session, mode[0] === 'R')
     const first = factory()
     if (mode[0] === 'A') expect((await first.readTextFile(params)).content).toBe(original)
-    else
+    else if (mode[0] === 'M')
       expect((await (await f.open()).client.callTool({ name: 'read', arguments: { file_path } })).isError).not.toBe(
         true,
       )
     first.dispose()
     writeFileSync(file_path, user)
+    beginFileSession(f.agent.session, true)
     const acp = factory()
     cleanup.push(async () => acp.dispose())
     const { client } = await f.open()
@@ -243,6 +251,111 @@ it.each(['AA', 'MM', 'AM', 'MA'])(
     expect(readFileSync(file_path, 'utf8')).toBe(user)
   },
 )
+
+it.each(['AM', 'MA', 'MM'])(
+  'serializes publication across independent ACP and DSH writers (%s) without blocking unrelated files',
+  async (order) => {
+    const dir = mkdtempSync(join(tmpdir(), 'acp-race-'))
+    cleanup.push(async () => {
+      rmSync(dir, { recursive: true, force: true })
+    })
+    const shared = join(dir, 'shared.txt')
+    const other = join(dir, 'other.txt')
+    writeFileSync(shared, 'base')
+    const entered = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const pause = async () => {
+      entered.resolve()
+      await release.promise
+    }
+    const writer = async (api: string, first: boolean) => {
+      if (api === 'A') {
+        const acp = createAcpFileSystemFactory({
+          profileId: 'test',
+          io: {
+            rename: async (from, to) => {
+              if (first) await pause()
+              await rename(from, to)
+            },
+          },
+        })()
+        cleanup.push(async () => acp.dispose())
+        return {
+          read: () => acp.readTextFile({ sessionId: 'a', path: shared }),
+          write: (path: string, content: string) => acp.writeTextFile({ sessionId: 'a', path, content }),
+        }
+      }
+      const host = await localHost()
+      if (first) (host.ctx.fs as OfficialLocalFileSystem).internals.inspectTemp = pause
+      const { client } = await host.open()
+      const run = async (name: string, args: Record<string, string>) => {
+        const reply = await client.callTool({ name, arguments: args })
+        if (reply.isError) throw new Error(JSON.stringify(reply.content))
+      }
+      return {
+        read: () => run('read', { file_path: shared }),
+        write: (file_path: string, content: string) => run('write', { file_path, content }),
+      }
+    }
+    const first = await writer(order.charAt(0), true)
+    const second = await writer(order.charAt(1), false)
+    await Promise.all([first.read(), second.read()])
+    const writing = first.write(shared, 'first')
+    try {
+      await Promise.race([entered.promise, writing])
+      await second.write(other, 'independent')
+      await expect(second.write(shared, 'second')).rejects.toThrow(/change|read/i)
+      expect(readFileSync(shared, 'utf8')).toBe('base')
+    } finally {
+      release.resolve()
+      await writing
+    }
+    expect(readFileSync(other, 'utf8')).toBe('independent')
+    await expect(second.write(shared, 'stale')).rejects.toThrow(/change|read/i)
+    expect(readFileSync(shared, 'utf8')).toBe('first')
+    await second.read()
+    await second.write(shared, 'first + second')
+    expect(readFileSync(shared, 'utf8')).toBe('first + second')
+  },
+)
+
+it('reserves a local file only after policy decisions and releases it even without a tool result', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'acp-policy-'))
+  cleanup.push(async () => {
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const { ctx, agent } = await localHost()
+  const path = join(dir, 'shared.txt')
+  writeFileSync(path, 'base')
+  const target = await ctx.fs.resolve(path)
+  const acp = createAcpFileSystemFactory({ profileId: 'test' })()
+  cleanup.push(async () => acp.dispose())
+  const params = { sessionId: 'second', path }
+  await acp.readTextFile(params)
+  const write = (content: string) => acp.writeTextFile({ ...params, content })
+  const remove = ctx.on('fs/write-intent', async (_target, _actor, next) => {
+    await write('during policy')
+    return next()
+  })
+  const actor = { agent, callId: 'first', name: 'write' }
+  await expect(
+    withFileObservations(ctx, agent.session, actor.callId, actor.name, {}, async () => {
+      await ctx.waterfall('fs/write-intent', target, actor, () => undefined)
+      await expect(write('interleaved')).rejects.toThrow(/concurrent file change/)
+      throw new Error('dispatch interrupted')
+    }),
+  ).rejects.toThrow('dispatch interrupted')
+  remove()
+  expect(readFileSync(path, 'utf8')).toBe('during policy')
+  await write('after interruption')
+  // A remote execution must not reserve a local file even with an identical opaque key.
+  await withFileObservations(ctx, agent.session, actor.callId, actor.name, {}, async () => {
+    await ctx.waterfall('fs/write-intent', target, { ...actor, host: offline }, () => undefined)
+    await write('during remote edit')
+    return { results: [], additionalContexts: [], concluded: false }
+  })
+  expect(readFileSync(path, 'utf8')).toBe('during remote edit')
+})
 
 it('preserves a user edit beyond a preview through the DSH MCP bridge, even across a new connection', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'acp-observed-'))
@@ -1104,6 +1217,7 @@ it('routes selected official local tools in both MCP list and call while preserv
   const f = await localHost()
   const first = await f.open()
   expect(await first.list()).toEqual([...nativeFileToolNames].sort())
+  expect(first.lease.instructions).toContain('The default limit is also the maximum')
   const originalKey = f.key()
   f.set(['read', 'grep', 'write'])
   expect(f.key()).not.toEqual(originalKey)
@@ -1111,6 +1225,7 @@ it('routes selected official local tools in both MCP list and call while preserv
   expect(await first.list()).toEqual(['apply_patch', 'edit', 'glob'])
   const current = await f.open()
   expect(current.lease.instructions).toContain('grep, read, write')
+  expect(current.lease.instructions).not.toContain('The default limit is also the maximum')
   expect(await current.list()).toEqual(['apply_patch', 'edit', 'glob'])
   expect(await current.client.callTool({ name: 'read', arguments: { path: 'package.json' } })).toMatchObject({
     isError: true,

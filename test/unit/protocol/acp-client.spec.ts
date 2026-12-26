@@ -17,6 +17,7 @@ import type { AcpConnectionOptions, AcpSessionNotification } from '../../../src/
 import type { AcpConnectionSpec } from '../../../src/runtime/process/types.ts'
 import type { SubprocessSeam } from '../../../src/runtime/process/subprocess.ts'
 import { sharedTestSubprocess } from '../../fixtures/subprocess-seam-testing.ts'
+import { createAcpFileSystemHandlers } from '../../../src/runtime/client-capabilities/filesystem.ts'
 import { createAcpTerminalHandlers } from '../../../src/runtime/client-capabilities/terminal.ts'
 
 // Keep the actual SDK transport and validators. A writable wrapper lets one
@@ -308,6 +309,97 @@ describe('握手（happy / minimal-caps / no-config-options）', () => {
     await waitFor(() => conn.stderrLines().some((line) => line.includes('"terminal":true')))
     await waitFor(() => conn.stderrLines().some((line) => line.includes('terminal-ownership-rejected')))
     expect(conn.stderrLines().join('\n')).toContain('"terminal":true')
+    await conn.close()
+  }, 10_000)
+
+  it('does not treat the edit tool’s internal ACP read as a new model observation', async () => {
+    // Same sequence as Devin: a visible read, then another whole-file read
+    // and replacement inside edit. Exercise the actual SDK notification order.
+    const file = path.join(logDir, 'concurrent.txt')
+    fs.writeFileSync(file, 'base')
+    const script = String.raw`
+      const send = value => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...value }) + '\n')
+      let id = 1000, turn, sessionId, steps
+      function advance() {
+        while (steps.length) {
+          const step = steps.shift()
+          if (step.method) return send({ id: ++id, method: step.method, params: { sessionId, ...step.params } })
+          send({ method: 'session/update', params: { sessionId: step.other ?? sessionId, update: step } })
+        }
+        send({ id: turn, result: { stopReason: 'end_turn' } })
+      }
+      require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+        const msg = JSON.parse(line)
+        if (msg.method === 'initialize') send({ id: msg.id, result: { protocolVersion: 1 } })
+        else if (msg.method === 'session/new') send({ id: msg.id, result: { sessionId: 's' } })
+        else if (msg.method === 'session/prompt') {
+          turn = msg.id
+          sessionId = msg.params.sessionId
+          steps = JSON.parse(msg.params.prompt[0].text)
+          advance()
+        } else if (msg.id === id) advance()
+      })`
+    const outcomes: string[] = []
+    const conn = connectInline(script, {
+      fileSystemHandlers: createAcpFileSystemHandlers({
+        profileId: 'generic',
+        audit: (event) => {
+          outcomes.push(event.operation + ':' + event.outcome)
+        },
+      }),
+    })
+    await conn.initialize()
+    const { sessionId } = await conn.newSession()
+    const turn = (...steps: unknown[]) => conn.prompt(sessionId, [{ type: 'text', text: JSON.stringify(steps) }])
+    const start = (toolCallId: string, kind: string) => ({
+      sessionUpdate: 'tool_call',
+      toolCallId,
+      title: 'tool',
+      kind,
+    })
+    const update = (toolCallId: string, status: string) => ({ sessionUpdate: 'tool_call_update', toolCallId, status })
+    const read = { method: 'fs/read_text_file', params: { path: file } }
+    const write = (content: string) => ({ method: 'fs/write_text_file', params: { path: file, content } })
+    await turn(start('r', 'read'), read, update('r', 'completed'))
+    fs.writeFileSync(file, 'user')
+    await turn(start('a', 'edit'), update('a', 'in_progress'), read, write('lost'), update('a', 'failed'))
+    expect(outcomes).toEqual(['read:ok', 'read:ok', 'write:concurrent-change'])
+    expect(fs.readFileSync(file, 'utf8')).toBe('user')
+
+    // An overlapping call ending, a foreign session, or ambiguous metadata
+    // must not make the last active edit's preparation count as a reread.
+    await turn(
+      start('a', 'edit'),
+      start('b', 'move'),
+      update('a', 'completed'),
+      { ...update('b', 'completed'), other: 'elsewhere' },
+      start('r', 'read'),
+      { ...read, params: { path: file, _meta: { toolCallId: 'r', tool_call_id: 'b' } } },
+      write('stale'),
+      update('b', 'failed'),
+      read,
+      update('r', 'completed'),
+      start('retry', 'edit'),
+      read,
+      write('user + merged'),
+    )
+    expect(outcomes.slice(-5)).toEqual(['read:ok', 'write:concurrent-change', 'read:ok', 'read:ok', 'write:ok'])
+    expect(fs.readFileSync(file, 'utf8')).toBe('user + merged')
+    fs.writeFileSync(file, 'external')
+    // Missing terminal updates expire with their prompt owner. An explicit
+    // reference to a live read also works alongside a different active edit.
+    await turn(read, write('new turn'))
+    expect(fs.readFileSync(file, 'utf8')).toBe('new turn')
+    fs.writeFileSync(file, 'other')
+    await turn(
+      start('other-edit', 'delete'),
+      start('independent', 'read'),
+      { ...read, params: { path: file, _meta: { toolCallId: 'independent' } } },
+      update('independent', 'completed'),
+      update('other-edit', 'completed'),
+      write('other + merged'),
+    )
+    expect(fs.readFileSync(file, 'utf8')).toBe('other + merged')
     await conn.close()
   }, 10_000)
 

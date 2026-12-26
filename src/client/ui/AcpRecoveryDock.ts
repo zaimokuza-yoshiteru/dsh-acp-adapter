@@ -445,6 +445,10 @@ export function AcpRecoveryDock({
     .join('\n\n')
   const suggestReconnect =
     recovery.kind === 'reconnect-required' ||
+    (recovery.kind === 'outcome-unknown' &&
+      recovery.cause === 'dispatch-unconfirmed' &&
+      recovery.lastUserAction !== 'retry-original' &&
+      !!recovery.acpSessionId) ||
     recovery.kind === 'resumed-unverified' ||
     (recovery.kind === 'session-lost' && recovery.cause === 'id-not-found')
   const reconnectButton = h(

@@ -170,7 +170,7 @@ import { hostSystemPrompt } from '../../domain/session/host-system-prompt.ts'
 import { AcpPromptContentError, prepareAcpPrompt, skillRouteForTools } from '../../domain/session/prompt-content.ts'
 import { generatedContextBlock, type AcpPromptProjection } from '../../runtime/text-block-boundary.ts'
 import { createAcpFileSystemFactory } from '../../runtime/client-capabilities/filesystem.ts'
-import { localFileObservations } from '../tools/file-observations.ts'
+import { beginFileSession, localFileObservations } from '../tools/file-observations.ts'
 import { createAcpTerminalHandlers } from '../../runtime/client-capabilities/terminal.ts'
 import { HostTerminalOutcomes } from './terminal-outcomes.ts'
 import type { AcpHostToolControlOutcome } from '../../contract/tool-control-outcome.ts'
@@ -1109,6 +1109,10 @@ export class AcpProfileAdapter extends LlmAdapter {
     return this.recovery.fallback(sessionId)
   }
 
+  ownsActiveDispatch(sessionId: string): boolean {
+    return this.handoffs.has(sessionId) || this.runtimeForSession(sessionId)?.isBusy === true
+  }
+
   diagnosticWaitStage(sessionId: string) {
     const session = this.sessionOf(sessionId)
     const profile = this.readConfig()
@@ -1743,6 +1747,21 @@ export class AcpProfileAdapter extends LlmAdapter {
             ? '上次请求的结果尚未确认。自动继续已暂停，请先核对上次操作。'
             : 'Automatic continuation paused. Check the outcome of the previous ACP request.',
         })
+      // Our previous stream and its local settlement have drained at admission.
+      // A crash may have left a send guard without a recovery row. Do not start
+      // an Agent or overwrite that evidence with a generic load failure.
+      const prior = await durableSidecar.readRecoveryState(sessionKey as never, 'idle')
+      if (
+        prior?.kind === 'outcome-unknown' &&
+        prior.cause === 'dispatch-unconfirmed' &&
+        !hasReconnectableDispatch(prior)
+      )
+        throw LlmError.fromFailure({
+          code: 'ACP_RECOVERY_REQUIRED',
+          message: hostLocale(self.hostRoot)?.startsWith('zh')
+            ? '上次操作可能已经执行。请先核对结果，再重新连接原会话。本条消息尚未发送。'
+            : 'The last action may have completed. Check the result and reconnect the original session. This message was not sent.',
+        })
       // The route ID can survive replacement of the CLI between pre-step and prepareCall.
       // Verify the immutable generation before acquiring a transport or sending any context.
       if (
@@ -2139,6 +2158,7 @@ export class AcpProfileAdapter extends LlmAdapter {
           })
         }
         let binding: AcpBindingData | undefined = existingBinding?.status === 'ok' ? existingBinding.binding : undefined
+        if (session && binding) beginFileSession(session.identity ?? session, true)
         const interruptedDispatchKey = await interruptedBeforeThisInput(persistedRecovery, binding)
         const deferredDirectoryHandoff =
           persistedRecovery?.kind === 'reconnect-required' &&
@@ -2531,6 +2551,9 @@ export class AcpProfileAdapter extends LlmAdapter {
                 forkReason = 'parent-binding-unavailable'
               } else if (self.sessionOf(parentSessionId)?.facts.turnOpen === true) {
                 forkReason = 'parent-not-idle'
+              } else if (await durableSidecar.hasUncertainDispatch(parentSessionId as never)) {
+                // A crash may leave only a send guard after the child was seeded.
+                forkReason = 'parent-recovery-required'
               } else if (!isExactForkCut(session, parentSessionId, parentBinding)) {
                 forkReason = 'seed-not-latest-semantic-boundary'
               } else if (typeof runtime.fork !== 'function') {
@@ -2576,6 +2599,7 @@ export class AcpProfileAdapter extends LlmAdapter {
                         latest?.status !== 'ok' ||
                         acpCanonicalHash16(latest.binding) !== acpCanonicalHash16(parentBinding) ||
                         (recovery !== undefined && recovery.kind !== 'healthy') ||
+                        (await durableSidecar.hasUncertainDispatch(parentSessionId as never)) ||
                         !isExactForkCut(session, parentSessionId, latest.binding)
                       )
                         throw new AcpForkPreDispatchError('ACP_FORK_PRECONDITION_FAILED')
@@ -2690,6 +2714,8 @@ export class AcpProfileAdapter extends LlmAdapter {
               code: delegated ? 'ACP_DELEGATED_FORK_UNAVAILABLE' : 'ACP_FORK_UNAVAILABLE',
             })
           }
+          // A fork inherits Agent memory but no file versions from its parent.
+          if (session) beginFileSession(session.identity ?? session, forked)
           // Runtime startup has no prompt side effect; do it before the WAL so a
           // missing executable/login/session creation does not poison recovery.
           if (!forked) {
@@ -3033,7 +3059,9 @@ export class AcpProfileAdapter extends LlmAdapter {
           }
           await self.releaseRuntime(runtimeKey, runtime)
           throw LlmError.fromFailure({
-            message: 'ACP dispatch is blocked by a durable recovery guard; review the session before continuing',
+            message: hostLocale(self.hostRoot)?.startsWith('zh')
+              ? '这条消息尚未发送。请先核对上次操作的结果和会话恢复状态，再继续。'
+              : 'This message was not sent. Check the previous action and session recovery status before continuing.',
             code: 'ACP_RECOVERY_REQUIRED',
           })
         }
@@ -4539,6 +4567,7 @@ export class AcpProfileAdapter extends LlmAdapter {
       readonly assertCurrent?: () => void
       readonly disconnectedDispatchKey?: string
       readonly allowHistoryContinuation?: boolean
+      readonly explicitRetry?: 'retry-original'
     } = {},
   ): Promise<LaunchRestoreResult> {
     const session = this.sessionOf(sessionId)
@@ -4553,7 +4582,7 @@ export class AcpProfileAdapter extends LlmAdapter {
     this.assertLocalWorkingDirectory(this.canonicalCwd(session.workingDirectory))
     const state = await store.readRecoveryState(sessionId as never)
     if (
-      !permitsLaunchVerification(state, sessionId, binding, options.disconnectedDispatchKey) ||
+      !permitsLaunchVerification(state, sessionId, binding, options.disconnectedDispatchKey, options.explicitRetry) ||
       (!options.disconnectedDispatchKey && (await store.hasUncertainDispatch(sessionId as never)))
     )
       throw LlmError.fromFailure({
@@ -4736,6 +4765,7 @@ export class AcpProfileAdapter extends LlmAdapter {
           model && { id: model.id, value: model.currentValue },
           method,
           options.disconnectedDispatchKey,
+          options.explicitRetry,
         )
         assertCurrent()
         runtime.commitLaunchRestore()
@@ -4820,10 +4850,21 @@ export class AcpProfileAdapter extends LlmAdapter {
         this.handoffs.get(sessionId)?.generation?.id !== this.launchIdentity(profile)
       )
         throw LlmError.fromFailure({ message: 'An ACP request is still active.', code: 'ACP_RECOVERY_REQUIRED' })
+      // A manual retry may verify the original session under a compatible
+      // launcher. Record crash uncertainty first, never mark it retried until
+      // the exact session, launch, binding and guard are verified together.
+      let gate = priorRecovery
+      if ((!gate || gate.kind === 'healthy') && (await this.sidecar.hasUncertainDispatch(sessionId as never))) {
+        await this.sidecar.blockUnconfirmedAutoResume(sessionId as never)
+        gate = await this.sidecar.readRecoveryState(sessionId as never)
+        assertCurrent()
+      }
       const result = await this.recoverEditedLaunch(sessionId, binding, profile, {
         assertCurrent,
-        ...(hasReconnectableDispatch(priorRecovery) && {
-          disconnectedDispatchKey: priorRecovery.disconnectedDispatchKey,
+        explicitRetry: 'retry-original',
+        ...((hasReconnectableDispatch(gate) ||
+          (gate?.kind === 'outcome-unknown' && gate.cause === 'dispatch-unconfirmed')) && {
+          disconnectedDispatchKey: gate.disconnectedDispatchKey,
         }),
       })
       if (result.kind === 'restored') return

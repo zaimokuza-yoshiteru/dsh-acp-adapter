@@ -273,6 +273,7 @@ export interface AcpSidecar {
     model?: { readonly id: string; readonly value: string },
     method?: 'loaded' | 'resumed',
     disconnectedDispatchKey?: string,
+    explicitRetry?: 'retry-original',
   ): Promise<AcpBindingData>
   /** Persist the dispatch uncertainty before crossing the ACP process boundary. */
   beginDispatch(record: AcpDispatchRecord, interruptedDispatchKey?: string): Promise<void>
@@ -354,8 +355,8 @@ export interface AcpSidecar {
    * → `undefined`（resume 回退 request/header 窥测的信号）。
    */
   readLatestBinding(sessionId: SessionId): Promise<AcpBindingLookup | undefined>
-  /** Read the durable recovery state; missing rows mean healthy/never degraded. */
-  readRecoveryState(sessionId: SessionId): Promise<AcpRecoveryState | undefined>
+  /** Only idle readers may project an unconfirmed send left by a crash. Mutation checks use the actual row. */
+  readRecoveryState(sessionId: SessionId, projection?: 'idle'): Promise<AcpRecoveryState | undefined>
   /** Atomically replace the current recovery state for a DSH session. */
   writeRecoveryState(state: AcpRecoveryState, options?: { readonly clearDispatch?: true }): Promise<void>
   /**
@@ -1381,6 +1382,7 @@ class SidecarStore implements AcpSidecar {
     model?: { readonly id: string; readonly value: string },
     method: 'loaded' | 'resumed' = 'loaded',
     disconnectedDispatchKey?: string,
+    explicitRetry?: 'retry-original',
   ): Promise<AcpBindingData> {
     assertSafeSessionId(sessionId)
     this.drainQueue()
@@ -1394,14 +1396,18 @@ class SidecarStore implements AcpSidecar {
       const recoveryRow = this.stmtGetRecoveryState?.get(sessionId) as { payload: string } | undefined
       const recovery = recoveryRow && toRecoveryState(JSON.parse(recoveryRow.payload))
       const uncertain = this.ensureDb()
-        .prepare("SELECT dispatch_key FROM dispatch_ledger WHERE dsh_session_id=? AND state='dispatch-uncertain'")
+        .prepare(
+          "SELECT dispatch_key, provider FROM dispatch_ledger WHERE dsh_session_id=? AND state='dispatch-uncertain'",
+        )
         .all(sessionId)
       if (
         (recoveryRow && !recovery) ||
-        !permitsLaunchVerification(recovery, sessionId, current, disconnectedDispatchKey) ||
+        !permitsLaunchVerification(recovery, sessionId, current, disconnectedDispatchKey, explicitRetry) ||
         (disconnectedDispatchKey === undefined
           ? uncertain.length !== 0
-          : uncertain.length !== 1 || uncertain[0]!.dispatch_key !== disconnectedDispatchKey)
+          : uncertain.length !== 1 ||
+            uncertain[0]!.dispatch_key !== disconnectedDispatchKey ||
+            uncertain[0]!.provider !== current.provider)
       )
         throw new Error('ACP recovery or dispatch changed during launch verification')
       const { time: _readTime, ...data } = current
@@ -1444,6 +1450,8 @@ class SidecarStore implements AcpSidecar {
           generation: current.generation,
           updatedAt: time,
         })
+      else if (explicitRetry && recovery?.cause === 'dispatch-unconfirmed')
+        this.upsertRecoveryState({ ...recovery, lastUserAction: explicitRetry, updatedAt: time })
       return replacement
     })
   }
@@ -1578,36 +1586,44 @@ class SidecarStore implements AcpSidecar {
     }
   }
 
+  /** A crash can leave only the send guard. Project it without changing the
+   * persisted state used for compare-and-swap on an explicit reconnect. */
+  private interruptedRequest(sessionId: SessionId): AcpRecoveryState | undefined {
+    const guard = this.ensureDb()
+      .prepare(
+        "SELECT dispatch_key, provider, created_at FROM dispatch_ledger WHERE dsh_session_id=? AND state='dispatch-uncertain' LIMIT 1",
+      )
+      .get(sessionId)
+    if (!guard) return
+    const row = this.stmtGetBinding?.get(sessionId) as BindingRow | undefined
+    const binding = row && this.parseBindingRow(row)
+    return {
+      dshSessionId: sessionId,
+      kind: 'outcome-unknown',
+      cause: 'dispatch-unconfirmed',
+      provider: String(guard.provider),
+      disconnectedDispatchKey: String(guard.dispatch_key),
+      ...(binding &&
+        binding.provider === guard.provider && {
+          acpSessionId: binding.agentSessionId,
+          generation: binding.generation,
+        }),
+      updatedAt: Number(guard.created_at),
+    }
+  }
+
   async blockUnconfirmedAutoResume(sessionId: SessionId): Promise<boolean> {
     assertSafeSessionId(sessionId)
     if (!this.openIfExists()) return false
     return this.transaction(() => {
-      const guard = this.ensureDb()
-        .prepare(
-          "SELECT dispatch_key, provider FROM dispatch_ledger WHERE dsh_session_id=? AND state='dispatch-uncertain' LIMIT 1",
-        )
-        .get(sessionId)
+      const guard = this.interruptedRequest(sessionId)
       if (!guard) return false
       // The process may have exited before recording any recovery reason.
       // Keep the guard, a pending approval and stronger recovery decisions intact.
       const saved = this.stmtGetRecoveryState?.get(sessionId) as { payload: string } | undefined
       const previous = saved && toRecoveryState(JSON.parse(saved.payload))
       if (saved && (previous?.kind !== 'healthy' || previous.lastUserAction === 'rebind-blank')) return true
-      const row = this.stmtGetBinding?.get(sessionId) as BindingRow | undefined
-      const binding = row && this.parseBindingRow(row)
-      this.upsertRecoveryState({
-        dshSessionId: sessionId,
-        kind: 'outcome-unknown',
-        cause: 'dispatch-unconfirmed',
-        provider: String(guard.provider),
-        disconnectedDispatchKey: String(guard.dispatch_key),
-        ...(binding &&
-          binding.provider === guard.provider && {
-            acpSessionId: binding.agentSessionId,
-            generation: binding.generation,
-          }),
-        updatedAt: this.now(),
-      })
+      this.upsertRecoveryState({ ...guard, updatedAt: this.now() })
       return true
     })
   }
@@ -2042,13 +2058,14 @@ class SidecarStore implements AcpSidecar {
     }
   }
 
-  readRecoveryState(sessionId: SessionId): Promise<AcpRecoveryState | undefined> {
+  readRecoveryState(sessionId: SessionId, projection?: 'idle'): Promise<AcpRecoveryState | undefined> {
     assertSafeSessionId(sessionId)
     try {
       const db = this.openIfExists()
       if (db === undefined) return Promise.resolve(undefined)
       const row = this.stmtGetRecoveryState?.get(sessionId) as { payload: string } | undefined
-      if (row === undefined) return Promise.resolve(undefined)
+      if (row === undefined)
+        return Promise.resolve(projection === 'idle' ? this.interruptedRequest(sessionId) : undefined)
       let payload: unknown
       try {
         payload = JSON.parse(row.payload)
@@ -2061,6 +2078,8 @@ class SidecarStore implements AcpSidecar {
           `dsh-acp sidecar: recovery state for session ${JSON.stringify(sessionId as string)} is malformed; local recovery history is damaged`,
         )
       }
+      if (projection === 'idle' && state.kind === 'healthy' && state.lastUserAction !== 'rebind-blank')
+        return Promise.resolve(this.interruptedRequest(sessionId) ?? state)
       return Promise.resolve(state)
     } catch (error: unknown) {
       return Promise.reject(error instanceof Error ? error : new Error(errorMessage(error)))

@@ -511,7 +511,7 @@ const zh = {
   autoResumeUnconfirmed: '自动继续消息是否送达尚未确认。再次发送前，请先核对先前任务的结果。',
   recoveryContinueOnSend: '上次请求的结果尚未确认。发送新消息时会尝试重连原会话，上次请求不会重发。',
   recoveryReconnected: '已接回原 Agent 会话，可以直接发送新消息。上一条请求的执行结果仍未确认。',
-  recoveryOutcomeUnknown: '上次请求的结果尚未确认。重连后可以继续对话，上次请求不会重发。',
+  recoveryOutcomeUnknown: '上次操作可能已经执行，请先核对结果。重新连接原会话不会重发上次请求。',
   recoveryReconnectRequired: '暂时无法连接原会话，可以重试。',
   recoverySessionLost: 'Agent 未找到原会话，可以再试一次。',
   recoveryReconnectFailed: '这次重连未成功，你仍可以重试。',
@@ -1429,7 +1429,8 @@ const en: Record<AcpLocaleKey, string> = {
     'The previous request’s outcome is unknown. Sending a new message will try to reconnect this conversation without resending the previous request.',
   recoveryReconnected:
     'Reconnected to the original Agent session. You can send a new message. The previous request’s outcome is still unknown.',
-  recoveryOutcomeUnknown: 'The outcome of your last request is unknown. Reconnecting will not resend it.',
+  recoveryOutcomeUnknown:
+    'The outcome of your last request is unknown. Check the result first. Reconnecting will not resend it.',
   recoveryReconnectRequired: 'Couldn’t connect to the original session. You can try again.',
   recoverySessionLost: 'The Agent couldn’t find the original session. You can try again.',
   recoveryReconnectFailed: 'This attempt failed. You can try reconnecting again.',

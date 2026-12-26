@@ -294,7 +294,7 @@ it.each(['dispatch-uncertain', 'dispatch-race', 'config-race', 'external-lock'])
   },
 )
 
-it.each(['disconnected', 'managed-disconnected', 'manual-disconnected'])(
+it.each(['disconnected', 'managed-disconnected', 'manual-disconnected', 'manual-crash', 'manual-auto-paused'])(
   'preserves the lost prompt guard through %s launch migration and only dispatches new input',
   async (scenario) => {
     const f = await fixture(scenario)
@@ -316,16 +316,18 @@ it.each(['disconnected', 'managed-disconnected', 'manual-disconnected'])(
           acceptedMessageIds: ['old'],
         },
       })
-      await f.sidecar.writeRecoveryState({
-        dshSessionId: id,
-        kind: 'outcome-unknown',
-        cause: 'transport-disconnected',
-        disconnectedDispatchKey: 'lost',
-        provider: 'acp-test',
-        acpSessionId: nativeId,
-        generation: 1,
-        updatedAt: 2,
-      })
+      if (scenario === 'manual-auto-paused') await f.sidecar.blockUnconfirmedAutoResume(id)
+      else if (scenario !== 'manual-crash')
+        await f.sidecar.writeRecoveryState({
+          dshSessionId: id,
+          kind: 'outcome-unknown',
+          cause: 'transport-disconnected',
+          disconnectedDispatchKey: 'lost',
+          provider: 'acp-test',
+          acpSessionId: nativeId,
+          generation: 1,
+          updatedAt: 2,
+        })
       const commit = f.sidecar.commitVerifiedLaunch.bind(f.sidecar)
       let checked = false
       vi.spyOn(f.sidecar, 'commitVerifiedLaunch').mockImplementation(async (...args) => {
@@ -339,11 +341,21 @@ it.each(['disconnected', 'managed-disconnected', 'manual-disconnected'])(
         return result
       })
       f.edit()
-      if (scenario === 'manual-disconnected') {
+      if (scenario.startsWith('manual-')) {
+        if (scenario !== 'manual-disconnected') {
+          await expect(f.send()).rejects.toMatchObject({ code: 'ACP_RECOVERY_REQUIRED' })
+          expect(f.rpc()).toHaveLength(0)
+        }
         await f.subject.retryOriginal(id)
         expect(f.rpc().filter((call) => call.method === 'session/load')).toHaveLength(1)
         expect(f.rpc().filter((call) => call.method === 'session/prompt')).toHaveLength(0)
         expect(await f.sidecar.readDispatch(id, 'lost')).toMatchObject({ state: 'dispatch-uncertain' })
+        if (scenario !== 'manual-disconnected')
+          expect(await f.sidecar.readRecoveryState(id)).toMatchObject({
+            kind: 'outcome-unknown',
+            cause: 'dispatch-unconfirmed',
+            lastUserAction: 'retry-original',
+          })
       }
       if (scenario === 'managed-disconnected') {
         await f.sidecar.changeManagedModelIntent(id, {
