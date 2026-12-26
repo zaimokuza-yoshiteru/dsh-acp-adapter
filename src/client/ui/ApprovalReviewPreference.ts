@@ -131,6 +131,8 @@ export function ApprovalReviewPreference({
     (row) =>
       row.reviewModels !== undefined || row.devinReviewModels !== undefined || row.openCodeReviewModels !== undefined,
   )
+  const missing = settings.aiApproval && saved && !current && health.status === 'ready'
+  const openModels = !readOnly && !health.localReviewUnavailable && (unavailable || missing) && panel.openModelSettings
   let unavailableHint: string | undefined
   if (health.localReviewUnavailable) unavailableHint = t('aiApprovalUnavailable')
   else if (unavailable && (!saved || !settings.aiApproval)) {
@@ -228,9 +230,9 @@ export function ApprovalReviewPreference({
           ),
         }),
       ),
-    settings.aiApproval && saved && !current && health.status === 'ready'
-      ? h('p', { className: css.notice }, t('reviewModelMissing'))
-      : null,
+    missing ? h('p', { className: css.notice }, t('reviewModelMissing')) : null,
+    openModels &&
+      h('button', { type: 'button', className: css.modelSettingsLink, onClick: openModels }, t('openModelSettings')),
     settings.aiApproval &&
       current &&
       (saved?.includeClaude ||

@@ -67,6 +67,12 @@ it.skipIf(!supportsLocalApprovalReview(process.platform))(
       await notice.scrollIntoViewIfNeeded()
       await page.screenshot({ path: join(output, 'review-version-en.png'), animations: 'disabled' })
 
+      const openModels = englishRegion.getByRole('button', { name: en.openModelSettings, exact: true })
+      await openModels.press('Enter')
+      const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
+      await settings.getByText('Add model provider', { exact: true }).first().waitFor({ timeout: 6000 })
+      await page.screenshot({ path: join(output, 'review-model-settings.png'), animations: 'disabled' })
+
       await host.ctx.settings.replace('locale', { preference: 'zh' })
       await page.setViewportSize({ width: 390, height: 844 })
       await page.reload()
@@ -75,7 +81,9 @@ it.skipIf(!supportsLocalApprovalReview(process.platform))(
       const chineseRegion = chinese.getByRole('region', { name: zh.aiApproval, exact: true })
       const chineseNotice = chineseRegion.getByText(zh.reviewNoModels, { exact: true })
       await chineseNotice.waitFor()
-      await chineseNotice.scrollIntoViewIfNeeded()
+      const chineseShortcut = chineseRegion.getByRole('button', { name: zh.openModelSettings, exact: true })
+      await chineseShortcut.focus()
+      await chineseShortcut.evaluate((el) => el.scrollIntoView({ block: 'center' }))
       expect(await chineseRegion.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
       await page.screenshot({ path: join(output, 'review-version-zh.png'), animations: 'disabled' })
       expect(await chineseRegion.getByRole('switch', { name: zh.aiApproval, exact: true }).isDisabled()).toBe(true)

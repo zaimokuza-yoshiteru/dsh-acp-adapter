@@ -238,7 +238,19 @@ async function registerUi(ctx: ClientContext): Promise<void> {
     const { active } = ctx.locale.getLocale()
     return active === 'zh' ? 'zh-CN' : active
   }
+  const modelSettings = () => {
+    const navigation = ctx.get('settingsNavigation', false) as { open(target: { section: string }): void } | undefined
+    if (!navigation || typeof navigation.open !== 'function') return undefined
+    return ctx.slots
+      .entriesOfSlot('settings.section')
+      .some((entry) => entry.options.id === 'models' && entry.module === '@deepseek-ai/dsh-client-ui-settings-models')
+      ? navigation
+      : undefined
+  }
   const panelWire: AcpSectionWire = {
+    get openModelSettings() {
+      return modelSettings() ? () => modelSettings()?.open({ section: 'models' }) : undefined
+    },
     formatLocale,
     storageUsage: async () => {
       const result = await acpRemote.storageUsage()

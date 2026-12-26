@@ -46,7 +46,12 @@ const BASELINE_PACKAGES = PLATFORM_PACKAGES
 // Conversation drafts, plugin navigation and the preset roster are advisory.
 // The adapter mounts remote:dshAcp itself. Only its UI fiber may inject that
 // key after $mount. A top-level dependency would wait for its own service.
-const OPTIONAL_SERVICE_READS = new Set(['conversation', 'pluginNavigation', 'remote:agentPresets'])
+const OPTIONAL_SERVICE_READS = new Set([
+  'conversation',
+  'pluginNavigation',
+  'remote:agentPresets',
+  'settingsNavigation',
+])
 
 const failures: string[] = []
 const fail = (msg: string) => failures.push(msg)
