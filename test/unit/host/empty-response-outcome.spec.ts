@@ -604,6 +604,40 @@ describe('empty ACP responses after a failed tool', () => {
       review: { status: 'denied', riskLevel: null, userAuthorization: null, rationale },
     })
   const withLimit = [...denied('a', limit + ' Try again at 18:42.'), ...denied('b', limit + ' Try again at 18:42.')]
+  it('tags only observed, same-session Codex review failures for live quota feedback', async () => {
+    const result = await run({ ...codex, updates: withLimit })
+    const hints = result.rows.flatMap((row) => row.display?.codexReviewLimit ?? [])
+    expect(hints).toEqual([
+      { group: 1, retryAt: '18:42' },
+      { group: 1, retryAt: '18:42' },
+    ])
+    for (const options of [
+      { updates: withLimit, agentName: 'another' },
+      { updates: repeated },
+      { updates: withLimit.slice(1, 2) },
+      { updates: guardian('c', { threadId: 'elsewhere', review: { status: 'denied', rationale: limit } }) },
+    ]) {
+      const other = await run({ ...codex, ...options })
+      expect(other.rows.some((row) => row.display?.codexReviewLimit)).toBe(false)
+    }
+  })
+
+  it('uses the reported clock for a live review but gives a specific final failure precedence', async () => {
+    const message = 'Automatic approval review failed: You’ve hit your usage limit. Try again at 3:09 PM.'
+    const turn = { ...codex, updates: [...denied('a', message), ...denied('b', message)], locale: 'zh' }
+    const result = await run(turn)
+    expect(result.rows.flatMap((row) => row.display?.codexReviewLimit?.retryAt ?? [])).toEqual(['3:09 PM', '3:09 PM'])
+    expect(result.finish).toMatchObject({
+      reason: { failure: { message: 'Codex 自动审批提示额度已用完。请在 3:09 PM 重试。' } },
+    })
+    const rejection = new AcpClientError('protocol-error', 'private', {
+      cause: RequestError.internalError({ codexErrorInfo: 'sandboxError', message: 'Codex turn failed.' }),
+    })
+    await expect(run({ ...turn, rejection })).rejects.toMatchObject({
+      failure: { code: 'ACP_PROTOCOL_ERROR', message: 'Codex 沙箱执行失败。请检查执行环境和权限。' },
+    })
+  })
+
   const unknownZh = '部分操作未通过 Codex 自动审批。请展开本轮失败的步骤查看详情。'
   const unknownEn = 'Some actions did not pass Codex auto-review. Expand the failed steps for details.'
   it.each([

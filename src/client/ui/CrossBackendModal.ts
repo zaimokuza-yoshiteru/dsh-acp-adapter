@@ -1,9 +1,17 @@
 import { createElement as h, Fragment, useEffect, useState, useSyncExternalStore } from 'react'
-import type { HTMLAttributes, ReactNode } from 'react'
-import { Button, DisclosureRow, IconInfoOutlineMedium, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { ReactNode } from 'react'
+import {
+  Button,
+  DisclosureRow,
+  IconInfoOutlineMedium,
+  IconPlusOutlineMedium,
+  IconPlanOutlineMedium,
+  IconChevronRightOutlineMedium,
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { ScopedModal } from './ScopedModal.ts'
 import type { CrossBackendPhase } from '../data/cross-backend-controller.ts'
 import type { CrossBackendModelSelection } from '../data/cross-backend-controller.ts'
+import type { DisplayCatalog } from '../coordinator/composer-catalog.ts'
 import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types'
 import { isAcpAgentManagedModel, isAcpCurrentConfigModel } from '../../contract/model-selection.ts'
 import type { CrossBackendCoordinator } from '../coordinator/cross-backend-coordinator.ts'
@@ -29,49 +37,27 @@ export function crossBackendSelectionLabel(
   return provider && provider !== model ? `${provider} · ${model}` : model
 }
 
-function HandoffButton({
-  sessionId,
-  accessSource,
-  hint,
-  label,
-  disabled,
-  begin,
-}: {
-  sessionId: string
-  accessSource: SessionAccessSource
-  hint: string
-  label: string
-  disabled: boolean
-  begin(): void
-}): ReactNode {
-  const access = useSessionActionAccess(accessSource, [sessionId], 'dshAcp/handoff')
-  if (!access.allows(sessionId)) return null
-  return h(Tooltip, {
-    side: 'top',
-    portal: true,
-    label: hint,
-    children: h<HTMLAttributes<HTMLSpanElement>>(
-      'span',
-      {},
-      h(
-        Button,
-        {
-          variant: 'outline',
-          disabled,
-          'aria-description': hint,
-          onClick: () => {
-            if (access.allows(sessionId)) begin()
-          },
-        },
-        label,
-      ),
-    ),
-  })
+function choice(label: string, hint: string, icon: ReactNode, disabled: boolean, action: () => void, initial = false) {
+  return h(
+    Button,
+    {
+      variant: 'outline',
+      className: css.choice,
+      icon,
+      disabled,
+      onClick: action,
+      'aria-label': label,
+      'aria-description': hint,
+      ...(initial && !disabled ? { 'data-modal-autofocus': '' } : {}),
+    },
+    h('span', { className: css.label }, h('strong', null, label), h('span', null, hint)),
+    h(IconChevronRightOutlineMedium, { size: 16 }),
+  )
 }
 
 export function CrossBackendModal({
   coordinator,
-  loadModelCatalog,
+  modelCatalog,
   profileName,
   sessionAccessSource,
   language,
@@ -80,12 +66,12 @@ export function CrossBackendModal({
   coordinator: CrossBackendCoordinator
   language: () => 'zh' | 'en'
   sessionAccessSource: SessionAccessSource
-  loadModelCatalog: () => Promise<ModelCatalog | null>
+  modelCatalog: DisplayCatalog
   profileName: (provider: string) => string | undefined
   t: Translate
 }): ReactNode {
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false)
-  const [catalog, setCatalog] = useState<ModelCatalog | null>(null)
+  const catalog = useSyncExternalStore(modelCatalog.subscribe, modelCatalog.getSnapshot) ?? null
   const snapshot = useSyncExternalStore(
     (listener) => coordinator.subscribe(listener),
     () => coordinator.getSnapshot(),
@@ -95,24 +81,17 @@ export function CrossBackendModal({
   useEffect(() => {
     setDiagnosticsOpen(false)
   }, [pending?.ticket.key])
-  useEffect(() => {
-    if (pending === null) return
-    let active = true
-    void loadModelCatalog()
-      .then((value) => {
-        if (active) setCatalog(value)
-      })
-      .catch(() => {
-        if (active) setCatalog(null)
-      })
-    return () => {
-      active = false
-    }
-  }, [loadModelCatalog, pending?.ticket.key])
+  const source = pending?.ticket.sourceSessionId
+  const access = useSessionActionAccess(
+    sessionAccessSource,
+    source && pending?.canHandoff ? [source] : [],
+    'dshAcp/handoff',
+  )
   if (pending === null) return null
   const target = pending.ticket.targetSelection
   const modelSwitch = pending.reason === 'model-switch'
-  const canHandoff = pending.canHandoff === true && pending.failure === null
+  const canHandoff =
+    pending.canHandoff === true && pending.failure === null && access.allows(pending.ticket.sourceSessionId)
   const targetName = crossBackendSelectionLabel(target, catalog, profileName(target.provider), t)
   const descriptionKey = pending.ticket.sourceUnavailable
     ? 'crossBackendSourceUnavailable'
@@ -140,6 +119,26 @@ export function CrossBackendModal({
         : pending.handoffError
           ? t(pending.handoffError)
           : null
+  const confirm = () => void coordinator.confirm(pending.ticket.key, pending.failure?.phase === 'preset-unavailable')
+  const disabled = pending.busy || !pending.confirmable
+  const choices = canHandoff
+    ? h(
+        'div',
+        { className: css.choices, 'aria-busy': pending.busy },
+        choice(
+          t('handoffBlank'),
+          t('handoffBlankHint'),
+          h(IconPlusOutlineMedium, { size: 16 }),
+          disabled,
+          confirm,
+          true,
+        ),
+        choice(t('handoffStart'), t('handoffHint'), h(IconPlanOutlineMedium, { size: 16 }), disabled, () => {
+          if (access.allows(pending.ticket.sourceSessionId))
+            void coordinator.beginHandoff(pending.ticket.key, language())
+        }),
+      )
+    : undefined
   return h(
     ScopedModal,
     {
@@ -148,7 +147,7 @@ export function CrossBackendModal({
         void coordinator.cancel()
       },
       title: t('crossBackendTitle', { target: targetName }),
-      ...(pending.failure === null ? { description: t(descriptionKey) } : {}),
+      ...(pending.failure === null ? { description: t(canHandoff ? 'handoffChoice' : descriptionKey) } : {}),
       closeLabel: t(modelSwitch ? 'crossBackendKeepModel' : 'crossBackendCancel'),
       backdropBlur: false,
       className: [css.dialog, canHandoff && css.handoffDialog].filter(Boolean).join(' '),
@@ -167,50 +166,38 @@ export function CrossBackendModal({
           },
           t(modelSwitch ? 'crossBackendKeepModel' : 'crossBackendCancel'),
         ),
-        ...(canHandoff
-          ? [
-              h(HandoffButton, {
-                key: 'handoff',
-                sessionId: pending.ticket.sourceSessionId,
-                accessSource: sessionAccessSource,
-                label: t('handoffStart'),
-                hint: t('handoffHint', { target: targetName }),
-                disabled: pending.busy || !pending.confirmable,
-                begin: () => {
-                  void coordinator.beginHandoff(pending.ticket.key, language())
-                },
-              }),
-            ]
-          : []),
-        h(
-          Button,
-          {
-            variant: 'primary',
-            ...(pending.failure === null && !pending.busy && pending.confirmable ? { 'data-modal-autofocus': '' } : {}),
-            disabled: pending.busy || !pending.confirmable,
-            onClick: () => {
-              void coordinator.confirm(pending.ticket.key, pending.failure?.phase === 'preset-unavailable')
-            },
-          },
-          pending.busy
-            ? t('crossBackendWorking')
-            : t(
-                pending.failure?.phase === 'create-unknown'
-                  ? 'independentCheckCreated'
-                  : pending.failure?.phase === 'preset-unavailable'
-                    ? 'independentUseDefault'
-                    : hasDestination
-                      ? 'unroutedHistoryOpen'
-                      : 'handoffBlank',
-              ),
-        ),
+        canHandoff
+          ? pending.busy && h('span', { role: 'status' }, t('crossBackendWorking'))
+          : h(
+              Button,
+              {
+                variant: 'primary',
+                ...(pending.failure === null && !pending.busy && pending.confirmable
+                  ? { 'data-modal-autofocus': '' }
+                  : {}),
+                disabled,
+                onClick: confirm,
+              },
+              pending.busy
+                ? t('crossBackendWorking')
+                : t(
+                    pending.failure?.phase === 'create-unknown'
+                      ? 'independentCheckCreated'
+                      : pending.failure?.phase === 'preset-unavailable'
+                        ? 'independentUseDefault'
+                        : hasDestination
+                          ? 'unroutedHistoryOpen'
+                          : 'handoffBlank',
+                  ),
+            ),
       ),
     },
     error === null
-      ? undefined
+      ? choices
       : h(
           'div',
           null,
+          choices,
           h('p', { className: css.error, role: 'alert' }, error),
           pending.failure === null
             ? null

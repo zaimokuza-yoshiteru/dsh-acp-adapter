@@ -26,6 +26,7 @@ import type {
 
 import {
   createIndependentChild,
+  localSessionDirectory,
   isConversationRetained,
   presetUnavailable,
   reconcileIndependentChild,
@@ -502,7 +503,12 @@ export class CrossBackendCoordinator {
     }
 
     const workspaces = (this.ctx.get('workspaces') as IWorkspaces).list.getSnapshot()
-    const location = resolveCrossBackendLocation(sessionId, workspaces.items, row?.cwd, preset)
+    const location = resolveCrossBackendLocation(
+      sessionId,
+      workspaces.items,
+      localSessionDirectory(sessions, sessionId),
+      preset,
+    )
     const ticket: CrossBackendTicket = {
       key: randomUUID(),
       sourceSessionId: sessionId,
@@ -654,13 +660,13 @@ export class CrossBackendCoordinator {
       restoreSource: async (selection: CrossBackendModelSelection) => {
         if (!current()) return withdrawn
         try {
-          const result =
-            selection.provider !== ticket.targetSelection.provider
-              ? await remote.dshAcp.restoreHandoffSource(ticket.sourceSessionId, selection, ticket.targetSelection)
-              : await remote.session.selectModel({
-                  sessionId: ticket.sourceSessionId as SessionId,
-                  ...selection,
-                })
+          // The native selection RPC also changes the profile default, even
+          // when restoring an unsupported switch within the same Agent.
+          const result = await remote.dshAcp.restoreHandoffSource(
+            ticket.sourceSessionId,
+            selection,
+            ticket.targetSelection,
+          )
           return result.ok ? { ok: true } : { ok: false, message: result.error.message }
         } catch (error) {
           return { ok: false, message: error instanceof Error ? error.message : String(error) }

@@ -1,5 +1,6 @@
 import { Context, Service } from '@deepseek-ai/cordis'
-import { agentCarrier } from '@deepseek-ai/dsh-agent'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import { scopeTarget, type Scoped } from '@deepseek-ai/dsh-scope'
 import {
   readExternalPolicyDecision,
   type AcpElicitationPolicyRequest,
@@ -25,13 +26,13 @@ declare module '@deepseek-ai/cordis' {
   interface Events {
     /** Explicit opt-in for a verified Codex MCP approval form offering a one-time grant. */
     'dsh-acp/elicitation-permission-policy'(
-      this: ReturnType<typeof agentCarrier>,
+      this: Scoped<Agent>,
       request: AcpElicitationPolicyRequest,
       next: () => Promise<AcpExternalPolicyDecision>,
     ): Promise<AcpExternalPolicyDecision>
     /** Optional machine denial for an agy native command, before ACP offers permission choices. */
     'dsh-acp/pre-tool-policy'(
-      this: ReturnType<typeof agentCarrier>,
+      this: Scoped<Agent>,
       request: AcpPreToolPolicyRequest,
       next: () => Promise<AcpPreToolPolicyDecision>,
     ): Promise<AcpPreToolPolicyDecision>
@@ -41,7 +42,7 @@ declare module '@deepseek-ai/cordis' {
      * @mode waterfall
      */
     'dsh-acp/permission-policy'(
-      this: ReturnType<typeof agentCarrier>,
+      this: Scoped<Agent>,
       request: AcpExternalPolicyRequest,
       next: () => Promise<AcpExternalPolicyDecision>,
     ): Promise<AcpExternalPolicyDecision>
@@ -50,7 +51,7 @@ declare module '@deepseek-ai/cordis' {
      * @mode waterfall
      */
     'dsh-acp/binary-permission-policy'(
-      this: ReturnType<typeof agentCarrier>,
+      this: Scoped<Agent>,
       request: AcpExternalPolicyRequest,
       next: () => Promise<AcpExternalPolicyDecision>,
     ): Promise<AcpExternalPolicyDecision>
@@ -123,7 +124,7 @@ export default class AcpPermissionPolicy extends Service {
       })
       return () =>
         this.ctx.waterfall(
-          agentCarrier(input.agent),
+          scopeTarget(input.agent, input.agent),
           'dsh-acp/elicitation-permission-policy',
           input,
           async (): Promise<AcpExternalPolicyDecision> => {
@@ -137,7 +138,7 @@ export default class AcpPermissionPolicy extends Service {
   hasPreToolPolicy(agent: AcpPreToolPolicyRequest['agent']): boolean {
     return (
       this.accepting &&
-      this.ctx.events.dispatch('waterfall', [agentCarrier(agent), 'dsh-acp/pre-tool-policy']).length > 0
+      this.ctx.events.dispatch('waterfall', [scopeTarget(agent, agent), 'dsh-acp/pre-tool-policy']).length > 0
     )
   }
 
@@ -151,7 +152,7 @@ export default class AcpPermissionPolicy extends Service {
       })
       return () =>
         this.ctx.waterfall(
-          agentCarrier(input.agent),
+          scopeTarget(input.agent, input.agent),
           'dsh-acp/pre-tool-policy',
           input,
           async (): Promise<AcpPreToolPolicyDecision> => 'not-applicable',
@@ -186,11 +187,16 @@ export default class AcpPermissionPolicy extends Service {
         signal,
       })
       return () =>
-        this.ctx.waterfall(agentCarrier(input.agent), event, input, async (): Promise<AcpExternalPolicyDecision> => {
-          // Public next() consumers continue to receive the documented literal.
-          onChainEnd?.()
-          return 'not-applicable'
-        })
+        this.ctx.waterfall(
+          scopeTarget(input.agent, input.agent),
+          event,
+          input,
+          async (): Promise<AcpExternalPolicyDecision> => {
+            // Public next() consumers continue to receive the documented literal.
+            onChainEnd?.()
+            return 'not-applicable'
+          },
+        )
     })
   }
 

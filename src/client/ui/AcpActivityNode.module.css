@@ -8,6 +8,15 @@
 .row {
   min-width: 0;
 }
+.reviewLimit {
+  min-width: 0;
+}
+.reviewHint {
+  margin-inline-start: calc(22px + var(--dsh-content-font-delta, 0px));
+  color: var(--dsw-alias-label-secondary);
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  overflow-wrap: anywhere;
+}
 .nativeToolOwner {
   display: contents;
 }

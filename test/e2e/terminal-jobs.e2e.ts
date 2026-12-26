@@ -7,7 +7,7 @@ import type { TestBrowser } from './browser.ts'
 import { launchBrowser, newEnglishPage } from './browser.ts'
 import type { Page } from 'playwright'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { connectFreshWorkspace, writeComposerDraft } from '#host-support'
 import { launchAdapterWorld, root } from './scaffold.ts'
@@ -53,6 +53,7 @@ describe.each(['claude', 'codex', 'devin'])('native terminal jobs: %s', (profile
         ...(process.env.DSH_E2E_BROWSER_CHANNEL ? { channel: process.env.DSH_E2E_BROWSER_CHANNEL } : {}),
       })
       page = await newEnglishPage(browser)
+      page.setDefaultTimeout(15_000)
       page.on('pageerror', (error) => errors.push(error.message))
       await page.goto(host.authenticatedUrl)
       await connectFreshWorkspace(page, host.workspaceCwd)
@@ -83,6 +84,10 @@ describe.each(['claude', 'codex', 'devin'])('native terminal jobs: %s', (profile
       const fixture = latestFixture()
       await expect.poll(() => existsSync(fixture.readyFile)).toBe(true)
       expect(first.owner).toBe(id)
+      const heading = `ACP · ${basename(process.execPath)}`
+      expect(first.description).toBe(heading)
+      expect(first.label).not.toContain(fixture.readyFile)
+      expect(first.label).toContain('-e <redacted>')
       const running = page.getByRole('button', { name: 'Session panel Background jobs 1', exact: true })
       const panel = page.locator('[data-session-panel]:visible')
       const list = panel.locator('[data-session-panel-section="background-jobs"]')
@@ -103,7 +108,8 @@ describe.each(['claude', 'codex', 'devin'])('native terminal jobs: %s', (profile
       await row(first.id).locator('button[data-stop-state="idle"]').waitFor({ state: 'attached' })
       await row(first.id).hover()
       const details = page.locator('[data-session-panel-details]')
-      await details.getByText('acp-terminal job', { exact: true }).waitFor()
+      await row(first.id).getByText(heading, { exact: true }).waitFor()
+      await details.getByText(heading, { exact: true }).waitFor()
       await page.mouse.move(1, 1)
       await details.waitFor({ state: 'detached' })
       expect(first.label).not.toContain('E2E_JOB_TICK')

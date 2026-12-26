@@ -90,8 +90,8 @@ function sendFrame(frame: unknown, cb?: (error?: Error | null) => void) {
 function respond(id: RpcId, result: unknown) {
   sendFrame({ jsonrpc: '2.0', id, result })
 }
-function respondError(id: RpcId, code: number, message: string) {
-  sendFrame({ jsonrpc: '2.0', id, error: { code, message } })
+function respondError(id: RpcId, code: number, message: string, data?: unknown) {
+  sendFrame({ jsonrpc: '2.0', id, error: { code, message, data } })
 }
 function sendUpdate(sessionId: string, update: WireUpdate, cb?: (error?: Error | null) => void) {
   sendFrame({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update } }, cb)
@@ -907,7 +907,7 @@ function handlePrompt(request: MockRequest) {
   if (EMIT_NATIVE_SUBAGENT) return void runNativeSubagentTurn(session, msg)
   switch (state.scenario) {
     case 'regression':
-      return void regressionTurn(session, msg, { sendUpdate, sendAgentRequest, respond, log })
+      return void regressionTurn(session, msg, { sendUpdate, sendAgentRequest, respond, log }, respondError)
     case 'minimal-caps':
       return void runUpdateTurn(session, msg, MINIMAL_TURN_UPDATES)
     case 'rich-content':

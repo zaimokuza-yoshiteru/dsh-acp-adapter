@@ -5,9 +5,9 @@
 <h1 align="center">DSH ACP Adapter</h1>
 
 <p align="center">
-  <a href="https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.5"><img alt="DSH 0.3.0-rc.5" src="https://img.shields.io/badge/DSH-0.3.0--rc.5-4263EB"></a>
-  <a href="https://www.npmjs.com/package/@zaimokuza/dsh-acp-adapter?activeTab=versions"><img alt="npm next" src="https://img.shields.io/npm/v/%40zaimokuza%2Fdsh-acp-adapter/next?label=npm%20next"></a>
-  <a href="https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/actions/workflows/ci.yml/badge.svg?branch=0.3.0-alpha&amp;event=push"></a>
+  <a href="https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-alpha.1"><img alt="DSH 0.4.0-alpha.1" src="https://img.shields.io/badge/DSH-0.4.0--alpha.1-4263EB"></a>
+  <a href="https://www.npmjs.com/package/@zaimokuza/dsh-acp-adapter?activeTab=versions"><img alt="npm alpha" src="https://img.shields.io/npm/v/%40zaimokuza%2Fdsh-acp-adapter/alpha?label=npm%20alpha"></a>
+  <a href="https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/actions/workflows/ci.yml/badge.svg?branch=0.4.0-alpha&amp;event=push"></a>
 </p>
 
 [中文](README.md) · [Install and update](#install-and-update) · [Connect an Agent](#connect-an-agent) · [Troubleshooting](docs/native-reuse.en.md#troubleshooting-and-feedback)
@@ -20,21 +20,25 @@ Choose Devin, Codex, Claude Agent, OpenCode, Antigravity or CodeBuddy in the **D
 
 ## Install and update
 
+> [Back up your profile before starting DSH 0.4](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-alpha.1/docs/upgrade-guide/v0.4.0-alpha.1/workspace-environment/guide.md). Older versions cannot read migrated workspaces or new environment events.
+
+**Local testing** If you have the `@zaimokuza/dsh-acp-adapter@0.4.0-alpha.1.2` candidate, open **Add plugin** in DSH `0.4.0-alpha.1` and enter the full local path to the `.tgz` file. For npm, use a published version from the table.
+
 **First install** Check your DSH version in About. Open **Plugins → Add plugin**, paste the matching package spec, select **Install** and enable the adapter.
 
 | DSH           | Paste into “Package name or address”         |
 | ------------- | -------------------------------------------- |
+| 0.4.0-alpha.1 | `@zaimokuza/dsh-acp-adapter@0.4.0-alpha.1.1` |
 | 0.3.0-rc.5    | `@zaimokuza/dsh-acp-adapter@0.3.0-rc.5.2`    |
-| 0.3.0-alpha.1 | `@zaimokuza/dsh-acp-adapter@0.3.0-alpha.1.1` |
 
-**Updating an npm install** Go to **Plugins → Installed → ACP adapter → Versions** and select **Check again**. Expand the list, enable **Show prereleases**, then select **Update** beside the compatible version and confirm. The version list is unavailable for local packages and Git installs.
+**Updating an npm install** Go to **Plugins → Installed → ACP adapter → Version information** (**Versions** in DSH 0.3) and select **Check again**. Expand the list, enable **Show prereleases**, then select **Update** beside the compatible version and confirm. The version list is unavailable for local packages and Git installs.
 
-> You can expand the list to check for RCs even if DSH shows no recommended update. Omitting the version installs npm’s `latest`, which may be incompatible with your host. [Other versions](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) · [Migrate older profiles](docs/agent-compatibility.en.md#legacy-profiles-and-migration)
+> You can expand the list to check for Alpha and RC versions even if DSH shows no recommended update. Omitting the version installs npm’s `latest`, which may be incompatible with your host. [Other versions](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) · [Migrate older profiles](docs/agent-compatibility.en.md#legacy-profiles-and-migration)
 
 ## Connect an Agent
 
 1. [Install the Agent CLI and sign in](docs/agent-compatibility.en.md#launch-and-sign-in) on the computer running DSH.
-2. Open **Plugins → ACP adapter → Add Agent**. Search by name or command, select the Agent, save and wait for the connection check.
+2. Open **Plugins → ACP adapter → Settings → Add Agent**. In DSH 0.3, add the Agent directly in plugin details. Search by name or command, select the Agent, save and wait for the connection check.
 3. Open the model menu at the bottom right of a new conversation. Choose an Agent by its icon and name. If the connected Agent lists no models, use **Agent current configuration**.
 
 ![Six Agents, connection status and the Add Agent button in plugin details](docs/images/agents-en.png)

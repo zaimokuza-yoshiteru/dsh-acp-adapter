@@ -9,7 +9,7 @@ import {
   questionTextIn,
   type AcpQuestionText,
 } from '../../contract/permission-question.ts'
-import { captureSubagentTree, localSubagentIdentity, subagentPaths } from '../subagent/tree.ts'
+import { captureSubagentTree, subagentPaths } from '../subagent/tree.ts'
 
 type QuestionRequest = Parameters<AcpNativeUserQuestionService['ask']>[0]
 
@@ -59,20 +59,19 @@ export function externalAgentPermissionQuestions(
         throw new ExternalPermissionQuestionError('DELEGATED_CALLER')
       }
       if (tree.root === child) return native.ask(request)
-      if (localSubagentIdentity(ctx, child) === undefined) throw new ExternalPermissionQuestionError('DELEGATED_CALLER')
       const root = tree.root
       const rows = await tree.descendants(request.signal)
-      const path = subagentPaths(root.id, rows)(child.id)
+      // Only the exact runtime root presents this owner-only question. A
+      // historical parent id cannot redirect it or grant any session access.
+      const pathFor = subagentPaths(ctx, root.id, rows, 'presentation')
+      const path = pathFor(child.id)
       if (path === undefined) throw new ExternalPermissionQuestionError('DELEGATED_CALLER')
       const zh = locale?.toLowerCase().startsWith('zh') === true
       // Creators may be dormant. Only the native runtime root and this caller
       // own the live question; catalog ancestors supply display/resource facts.
       const chain = [root, child]
       const current = () =>
-        getAgent() === child &&
-        child.status === 'running' &&
-        tree.current() &&
-        localSubagentIdentity(ctx, child) !== undefined
+        getAgent() === child && child.status === 'running' && tree.current() && pathFor(child.id) !== undefined
       if (!current()) throw new ExternalPermissionQuestionError('ASK_ABORTED')
 
       const lifetime = new AbortController()

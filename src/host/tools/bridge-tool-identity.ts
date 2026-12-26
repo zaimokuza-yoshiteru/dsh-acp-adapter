@@ -4,7 +4,12 @@ import type { AcpPermissionCheck } from '../../domain/policy/permission-check.ts
 import type { AcpMcpLease } from '../../runtime/session/mcp-lease.ts'
 import type { ToolDirectoryOwner } from './tool-directory-owner.ts'
 import { rejectPermissionOnce } from '../../domain/policy/permissions.ts'
-import { antigravityDirectTool, antigravityTitledTool, antigravityToolIdentity } from '../../agents/antigravity.ts'
+import {
+  antigravityFileTarget,
+  antigravityDirectTool,
+  antigravityTitledTool,
+  antigravityToolIdentity,
+} from '../../agents/antigravity.ts'
 import {
   codeBuddyConflictsWithTool,
   codeBuddyDeferredInput,
@@ -24,7 +29,12 @@ export function bridgeToolIdentity(
   const identityOf = (
     call: acp.ToolCallUpdate,
     peerIdentity?: CorrelatedMcpIdentity,
-  ): { tool?: string; source?: AcpPermissionCheck['identitySource'] } => {
+  ): {
+    tool?: string
+    source?: AcpPermissionCheck['identitySource']
+    args?: Record<string, unknown>
+    ambiguous?: true
+  } => {
     if (wireProfile === 'antigravity') return antigravityToolIdentity(call, serverName)
     const meta = plainToolRecord(call._meta?.claudeCode)
     const candidates: Array<{ tool: string | undefined; source: AcpPermissionCheck['identitySource'] }> = []
@@ -113,9 +123,17 @@ export function bridgeToolIdentity(
       add(antigravityDirectTool(call.name, serverName))
       add(antigravityTitledTool(call.name, serverName))
       if (input?.serverName === serverName) add(input.toolName)
-      if (input?.ServerName === serverName) add(input.ToolName)
+      const missingServer =
+        call.name === 'call_mcp_tool' && (typeof input?.ServerName !== 'string' || !input.ServerName.trim())
+      if (input?.ServerName === serverName || missingServer) add(input?.ToolName)
       const mcp = plainToolRecord(call._meta?.mcp)
       if (mcp?.server === serverName) add(mcp.tool)
+      if (input?.ServerName === serverName || mcp?.server === serverName || missingServer) {
+        // A conflicting lazy title can identify a second local target for
+        // revocation. An unrelated server's unqualified title cannot.
+        if (call.title?.startsWith('MCP Tool ')) add(call.title.slice('MCP Tool '.length))
+        if (call.name !== 'call_mcp_tool') add(call.name)
+      }
     }
     return targets
   }
@@ -141,6 +159,7 @@ export function bridgeToolIdentity(
         call._meta?.['cognition.ai/toolName'] != null ||
         source === 'codex-input' ||
         source === 'codebuddy-deferred-input' ||
+        source === 'antigravity-deferred-input' ||
         source === 'antigravity-meta',
       titleMatchesCurrentTool: titleName !== undefined && definitions.has(titleName),
     }
@@ -149,7 +168,11 @@ export function bridgeToolIdentity(
     // registration has retired this bridge. A matching DSH title remains
     // ambiguous evidence and must not bypass the bridge's liveness fence.
     const ambiguous = identity.tool === undefined ? ambiguousTargets(call, titleName, peerIdentity) : undefined
-    if (ambiguous?.size === 0) return { ...facts, reason: 'identity-unmatched' }
+    const conflict =
+      wireProfile === 'antigravity' &&
+      antigravityFileTarget(identity.tool ?? call.name, identity.args ?? call.rawInput).conflict
+    if (ambiguous?.size === 0)
+      return { ...facts, reason: 'identity-unmatched', ...((identity.ambiguous || conflict) && { ambiguous: true }) }
     if (!directory.isLive()) return { ...facts, reason: 'inactive-connection' }
     if (capturedPrompt === undefined || capturedPrompt.aborted) return { ...facts, reason: 'inactive-prompt' }
     if (ambiguous) {
@@ -170,6 +193,7 @@ export function bridgeToolIdentity(
         response: rejectPermissionOnce(request),
       }
     const verified =
+      !conflict &&
       source !== undefined &&
       source !== 'devin-title' &&
       source !== 'antigravity-title' &&

@@ -22,7 +22,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { createUserMessage, LlmAdapter } from '@deepseek-ai/dsh-llm'
 import { connectFreshWorkspace, writeComposerDraft } from '#host-support'
 import { launchAdapterWorld, installedAdapterDirectory, root } from './scaffold.ts'
-import { backToPluginList, openAcpPluginDetail, returnToConversation } from './plugin-panel.helpers.ts'
+import { leavePluginDetail, openAcpPluginDetail, returnToConversation } from './plugin-panel.helpers.ts'
 import { createAcpSidecar } from '../../src/persistence/sidecar.ts'
 import { nativeParityProfiles } from '../../scripts/e2e-shards.ts'
 import {
@@ -920,7 +920,7 @@ describe.each(profiles)('native product parity: %s protocol fixture', (profile) 
       const detail = await openAcpPluginDetail(page, 'zh')
       const version = JSON.parse(readFileSync(join(installedAdapterDirectory, 'package.json'), 'utf8')).version
       await detail.getByText(`v${version}`, { exact: true }).waitFor()
-      await backToPluginList(detail, 'zh')
+      await leavePluginDetail(detail, 'zh')
       await returnToConversation(page)
       const chinesePanel = await openAudit(page, 'zh')
       await chinesePanel.getByRole('button', { name: '异常', exact: true }).waitFor()

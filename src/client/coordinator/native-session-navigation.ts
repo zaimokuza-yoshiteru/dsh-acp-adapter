@@ -1,3 +1,4 @@
+import { listedWorkingDirectory } from '@deepseek-ai/dsh-util-workspace-path'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 /** Navigation through DSH's Session ownership and native resource presentation. */
 import type { SessionCreateError, ISessions, SessionRetainInfo } from '@deepseek-ai/dsh-api-session-controller/client'
@@ -11,6 +12,11 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { TypertClientRemote } from '@deepseek-ai/dsh-typert-protocol'
 import type { CrossBackendLocation } from '../data/cross-backend-controller.ts'
 import type { SubagentAddress } from '@deepseek-ai/dsh-subagent/client'
+
+/** An independent local chat must never inherit a remote execution host's path. */
+export function localSessionDirectory(sessions: ISessions, id: SessionId) {
+  return sessions.binding(id)?.session.workingDirectory() ?? listedWorkingDirectory(sessions.list.getSnapshot(), id)
+}
 
 export function retainsConversation(info: SessionRetainInfo | null | undefined): boolean {
   return (info?.retainedBy.mainView ?? 0) > 0 || (info?.retainedFacets?.conversation ?? 0) > 0
@@ -26,19 +32,23 @@ export function sessionCreateFailure(error: unknown): SessionCreateError['rpcErr
   return undefined
 }
 
-export async function sourcePresetUnavailable(ctx: Context, preset: string): Promise<boolean> {
-  // Reading the optional roster is advisory: creation has its own Host grant and validation.
-  const registry = ctx.get('remote.agentPresets') as TypertClientRemote['agentPresets'] | undefined
+// The optional roster is advisory. Session creation has its own Host grant and validation.
+async function readAgentPresets(ctx: Context) {
+  const registry = ctx.get('remote:agentPresets') as TypertClientRemote['agentPresets'] | undefined
   const roster = await registry?.list?.().catch(() => undefined)
-  if (!roster?.ok) return false
-  const row = roster.value.presets.find((entry) => entry.id === preset)
+  return roster?.ok ? roster.value.presets : undefined
+}
+
+export async function sourcePresetUnavailable(ctx: Context, preset: string): Promise<boolean> {
+  const presets = await readAgentPresets(ctx)
+  if (!presets) return false
+  const row = presets.find((entry) => entry.id === preset)
   return row === undefined || row.broken !== undefined
 }
 
 export async function readDefaultAgentPreset(ctx: Context): Promise<string | undefined> {
-  const registry = ctx.get('remote.agentPresets') as TypertClientRemote['agentPresets'] | undefined
-  const roster = await registry?.list?.().catch(() => undefined)
-  return roster?.ok ? roster.value.presets.find((preset) => preset.isDefault)?.id : undefined
+  const presets = await readAgentPresets(ctx)
+  return presets?.find((preset) => preset.isDefault)?.id
 }
 
 export function createIndependentChild(

@@ -48,6 +48,7 @@ const actions: readonly RemoteAccessAction[] = [
   'dshAcp/createdAgentSessions',
   'dshAcp/teamMemberModels',
   'dshAcp/setTeamMemberModel',
+  'dshAcp/setTeamMemberMode',
   'subagents/selectModelByUser',
   'dshAcp/health',
   'dshAcp/accountUsage',
@@ -94,15 +95,20 @@ async function fixture(
   ctx.remoteAccess.registerPolicy('acp-resource-test', { bindings })
   const members = vi.fn(async () => [{ ...member, resourcePath: ['lead', member.sessionId] }])
   const models = vi.fn(async () => ({ currentModel: 'test-model', pendingModel: null, models: [], writable: true }))
-  const selectModel = vi.fn(async () => ({
-    currentModel: 'test-model',
-    pendingModel: null,
-    models: [],
-    writable: true,
-  }))
+  const selectModel = vi.fn<NonNullable<NonNullable<AcpRemoteServiceDeps['teamManagement']>['selectModel']>>(
+    async () => ({
+      currentModel: 'test-model',
+      pendingModel: null,
+      models: [],
+      writable: true,
+    }),
+  )
   const backend = vi.fn(async () => 'acp-test')
   const nativeFork = vi.fn(async () => {})
   const retryModelSwitchInput = vi.fn<NonNullable<AcpRemoteServiceDeps['retryModelSwitchInput']>>(async () => {})
+  const restoreHandoffSource = vi.fn<NonNullable<AcpRemoteServiceDeps['restoreHandoffSource']>>(
+    async (_id, _source, _target, authorize) => authorize(),
+  )
   const handoff = vi.fn<NonNullable<AcpRemoteServiceDeps['handoff']>>(async (_id, _command, authorize) => {
     authorize('destination')
     return null
@@ -135,6 +141,7 @@ async function fixture(
     ...options.reviewer,
     nativeFork,
     retryModelSwitchInput,
+    restoreHandoffSource,
     handoff,
     nativeForkScope,
     nativeForkUnsupported,
@@ -186,6 +193,7 @@ async function fixture(
     backend,
     bindings,
     retryModelSwitchInput,
+    restoreHandoffSource,
     handoff,
     nativeFork,
     nativeForkScope,
@@ -553,6 +561,32 @@ describe('ACP resources through the published Gateway and Peer', () => {
     beforeCommit = () => request.abort()
     await expect(clear()).rejects.toThrow()
     expect(applied).toEqual([3])
+  })
+
+  it('checks session and settings authority before and during same-Agent model restoration', async () => {
+    const h = await fixture()
+    const restore = () =>
+      h.call(h.restricted, 'restoreHandoffSource', {
+        id: 'original',
+        source: { provider: 'acp-test', model: 'A' },
+        target: { provider: 'acp-test', model: 'B' },
+      })
+    const endpoint = ['dshAcp/restoreHandoffSource'] as const
+    const grant = [...endpoint, 'session/selectModel'] as const
+    h.hold(['original'], true, endpoint, ['settings/mutate'])
+    await expect(restore()).rejects.toMatchObject({ code: 'dsh-acp/user-rejected' })
+    h.hold(['original'], false, grant)
+    await expect(restore()).rejects.toMatchObject({ code: 'dsh-acp/user-rejected' })
+    expect(h.restoreHandoffSource).not.toHaveBeenCalled()
+    h.hold(['original'], true, grant, ['settings/mutate'])
+    h.restoreHandoffSource.mockImplementationOnce(async (_id, _source, _target, authorize) => {
+      h.hold(['original'], false, grant)
+      authorize()
+    })
+    await expect(restore()).rejects.toMatchObject({ code: 'dsh-acp/user-rejected' })
+    h.hold(['original'], true, grant, ['settings/mutate'])
+    await restore()
+    expect(h.restoreHandoffSource).toHaveBeenCalledTimes(2)
   })
 
   it('requires independent creation authority and permission to use both ends of a handoff', async () => {
@@ -926,6 +960,69 @@ describe('ACP resources through the published Gateway and Peer', () => {
       return [internal]
     })
     await expect(h.call(h.restricted, 'teamMembers', { lead: 'lead' })).resolves.toEqual([])
+  })
+
+  it.each(['teamMemberModels', 'setTeamMemberModel', 'setTeamMemberMode'])(
+    'rechecks the complete member path when ownership lookup yields in %s',
+    async (method) => {
+      const gate = vi.fn(async () => true)
+      const mode = vi.fn()
+      const h = await fixture({
+        ownedSessionReadGate: gate,
+        agentSessionControl: () => ({
+          agentSessionSnapshot: vi.fn(),
+          setAgentSessionOption: vi.fn(),
+          setTeamMemberMode: mode,
+        }),
+      })
+      const resourcePath = ['lead', 'middle', 'member']
+      h.members.mockResolvedValue([{ ...member, resourcePath }])
+      h.hold(resourcePath)
+      gate.mockImplementationOnce(async () => {
+        h.hold(['lead', 'member'])
+        return true
+      })
+      const args = {
+        lead: 'lead',
+        sessionId: 'member',
+        ...(method === 'setTeamMemberModel' ? { model: 'test-model' } : {}),
+        ...(method === 'setTeamMemberMode' ? { modeId: 'plan' } : {}),
+      }
+      await expect(h.call(h.restricted, method, args)).rejects.toMatchObject({ code: 'dsh-acp/user-rejected' })
+      expect(gate).toHaveBeenCalledOnce()
+      expect(h.models).not.toHaveBeenCalled()
+      expect(h.selectModel).not.toHaveBeenCalled()
+      expect(mode).not.toHaveBeenCalled()
+    },
+  )
+
+  it('rechecks the middle ancestor before returning a catalog and before saving a selection', async () => {
+    const h = await fixture()
+    const resourcePath = ['lead', 'middle', 'member']
+    const args = { lead: 'lead', sessionId: 'member' }
+    const view = { currentModel: 'test-model', pendingModel: null, models: [], writable: true }
+    h.members.mockResolvedValue([{ ...member, resourcePath }])
+    h.hold(resourcePath)
+    h.models.mockImplementationOnce(async () => {
+      h.hold(['lead', 'member'])
+      return view
+    })
+    await expect(h.call(h.restricted, 'teamMemberModels', args)).rejects.toMatchObject({
+      code: 'dsh-acp/user-rejected',
+    })
+    h.hold(resourcePath)
+    const save = vi.fn()
+    h.selectModel.mockImplementationOnce(async (_lead, _id, _model, authorize) => {
+      h.hold(['lead', 'member'])
+      authorize?.()
+      save()
+      return view
+    })
+    await expect(h.call(h.restricted, 'setTeamMemberModel', { ...args, model: 'test-model' })).rejects.toMatchObject({
+      code: 'dsh-acp/user-rejected',
+    })
+    expect(h.selectModel).toHaveBeenCalledOnce()
+    expect(save).not.toHaveBeenCalled()
   })
 
   it.each(['teamMemberModels', 'setTeamMemberModel'])(

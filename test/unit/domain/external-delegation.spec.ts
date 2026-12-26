@@ -184,6 +184,88 @@ describe('external delegation normalizer', () => {
     ).toMatchObject({ status: 'cancelled', projectionEligible: false })
   })
 
+  it('preserves a pending Devin child through malformed status and blank summary frames', () => {
+    const normalizer = new ExternalDelegationNormalizer('devin')
+    const agentId = 'child'
+    normalizer.accept({ _meta: { 'cognition.ai/subagent_started': { agentId, task: 'Inspect' } } }, 1)
+    const complete = (success: unknown, summary: string) =>
+      normalizer.accept({ _meta: { 'cognition.ai/subagent_completed': { agentId, success, summary } } }, 2)
+    expect(complete('false', 'Error')).toBeUndefined()
+    expect(complete(true, '  ')).toBeUndefined()
+    expect(complete(true, 'Done')).toMatchObject({ status: 'completed', projectionEligible: true })
+  })
+
+  it.each(['async_launched', 'remote_launched', 'unrecognized', undefined])(
+    'keeps Claude %s provisional even when a launcher attaches text',
+    (status) => {
+      const normalizer = new ExternalDelegationNormalizer('claude')
+      normalizer.accept(
+        { toolCallId: 'call', rawInput: { prompt: 'Inspect' }, _meta: { claudeCode: { subagent: true } } },
+        1,
+      )
+      const response = (status: string | undefined) => ({
+        toolCallId: 'call',
+        _meta: {
+          claudeCode: { toolResponse: { status, agentId: 'agent', content: [{ type: 'text', text: 'Info' }] } },
+        },
+      })
+      expect(normalizer.accept(response(status), 2)).toBeUndefined()
+      expect(normalizer.resolveToolCall('call', 'completed', 3)).toMatchObject([{ status: 'unfinished' }])
+      expect(normalizer.accept(response('completed'), 4)).toMatchObject({
+        status: 'completed',
+        projectionEligible: true,
+      })
+      expect(normalizer.accept(response('completed'), 5)).toBeUndefined()
+    },
+  )
+
+  it('keeps native child sessions separate from equal Claude call ids and excludes private blocks', () => {
+    const normalizer = new ExternalDelegationNormalizer('claude')
+    normalizer.accept(
+      { toolCallId: 'same', rawInput: { prompt: 'Tool' }, _meta: { claudeCode: { subagent: true } } },
+      1,
+    )
+    const update = (sessionId: string, update: object) => normalizer.acceptNotification({ sessionId, update }, 2)
+    update('root', { sessionUpdate: 'subagent_spawned', subagentSessionId: 'same', task: 'Native' })
+    update('same', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Native done' } })
+    const native = update('root', {
+      sessionUpdate: 'subagent_state_update',
+      subagentSessionId: 'same',
+      state: 'completed',
+    })
+    expect(native).toMatchObject({ task: { text: 'Native' }, result: { text: 'Native done' } })
+    const legacy = normalizer.accept(
+      {
+        toolCallId: 'same',
+        _meta: {
+          claudeCode: {
+            toolResponse: {
+              status: 'completed',
+              agentId: 'agent',
+              content: [
+                { type: 'thinking', text: 'private' },
+                { type: 'text', text: 'Tool done' },
+              ],
+            },
+          },
+        },
+      },
+      3,
+    )
+    expect(legacy).toMatchObject({ task: { text: 'Tool' }, result: { text: 'Tool done' } })
+    expect(legacy?.vendorDelegationKey).not.toBe(native?.vendorDelegationKey)
+    expect(normalizer.finishPrompt(4)).toEqual([])
+  })
+
+  it('keeps a completed child with no public output out of synthetic transcripts', () => {
+    const normalizer = new ExternalDelegationNormalizer('claude')
+    const consume = (update: object) => normalizer.acceptNotification({ sessionId: 'root', update }, 1)
+    consume({ sessionUpdate: 'subagent_spawned', subagentSessionId: 'child', task: 'Inspect' })
+    expect(
+      consume({ sessionUpdate: 'subagent_state_update', subagentSessionId: 'child', state: 'completed' }),
+    ).toMatchObject({ status: 'completed', projectionEligible: false })
+  })
+
   it('normalizes Claude structured task/result/model/usage from one live lifecycle', () => {
     const normalizer = new ExternalDelegationNormalizer('claude')
     normalizer.accept(
@@ -195,6 +277,10 @@ describe('external delegation normalizer', () => {
       },
       10,
     )
+    const empty = { status: 'completed', agentId: 'agent-1', content: [] }
+    expect(
+      normalizer.accept({ toolCallId: 'call-1', _meta: { claudeCode: { toolResponse: empty } } }, 40),
+    ).toBeUndefined()
     expect(
       normalizer.accept(
         {

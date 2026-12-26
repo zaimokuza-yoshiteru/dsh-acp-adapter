@@ -195,6 +195,19 @@ describe('native ACP form elicitation bridge (M5c)', () => {
     expect(ask).not.toHaveBeenCalled()
   })
 
+  it.each([{ isSecret: true }, { _meta: { codex: { isSecret: true } } }])(
+    'does not present a marked secret even with neutral labels %j',
+    async (marker) => {
+      const ask = vi.fn(async () => ({ answers: [] }))
+      const handler = createAcpNativeElicitationHandler({ userQuestions: { ask }, getAgent })
+      const item = { type: 'string', title: 'Your input', ...marker }
+      await expect(handler(form({ plan: { type: 'string' }, plan_note: item }, ['plan']))).resolves.toEqual({
+        action: 'cancel',
+      })
+      expect(ask).not.toHaveBeenCalled()
+    },
+  )
+
   it('fails closed without the host service/Agent and never opens a URL', async () => {
     const params = form({ value: { type: 'string' } })
     await expect(createAcpNativeElicitationHandler({ getAgent })(params)).resolves.toEqual({

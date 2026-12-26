@@ -19,10 +19,10 @@ describe('client contribution', () => {
       'layout',
       'sidebarRight',
       'configForms',
-      'remote.models',
-      'remote.settings',
-      'remote.session',
-      'remote.workspace',
+      'remote:models',
+      'remote:settings',
+      'remote:session',
+      'remote:workspace',
     ])
   })
 
@@ -57,6 +57,9 @@ describe('client contribution', () => {
     const workspaces = { list: { getSnapshot: () => ({ items: [{ workspaceId: 'w', sessionIds: ['source'] }] }) } }
     const ctx = {
       modules: { loadCache: new Map() },
+      modelDirectories: {
+        catalogState: { getSnapshot: () => ({ status: 'idle', value: null }), subscribe: () => () => {} },
+      },
       contextMenus: { register: registerMenu },
       on: () => () => {},
       remote: {
@@ -135,10 +138,10 @@ describe('client contribution', () => {
     expect(lifecycle).toEqual(['mount'])
     expect(uiInjects).toEqual(
       expect.arrayContaining([
-        [...inject, 'remote.dshAcp'],
+        [...inject, 'remote:dshAcp'],
         ['modelDirectories'],
-        ['remote.subagents', 'uiSession', 'uiSession.sessionStatus'],
-        ['uiSession', 'uiSession.sessionStatus'],
+        ['remote:subagents', 'uiSession', 'uiSession:sessionStatus'],
+        ['uiSession', 'uiSession:sessionStatus'],
       ]),
     )
     expect(uiInjects).toHaveLength(4)

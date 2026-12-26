@@ -327,7 +327,7 @@ describe.skipIf(process.env.DSH_E2E_LIVE_LONG_TASK !== '1')('opt-in live ACP lon
       const operationAdmissions = new Map<string, number>()
       const eventChangeWaiters = new Set<(failure?: Error) => void>()
       const jobEvidence: {
-        readonly event: 'registered' | 'stopping' | 'settled' | 'removed'
+        readonly event: 'registered' | 'stopping' | 'detached' | 'settled' | 'removed'
         readonly id: string
         readonly owner?: string
         readonly kind: string

@@ -1,7 +1,44 @@
 import { describe, expect, it } from 'vitest'
-import { isSensitiveActivityField, redactSecretText } from '../../../../src/domain/observability/redaction.ts'
+import {
+  isSensitiveActivityField,
+  redactActivityValue,
+  redactSecretText,
+} from '../../../../src/domain/observability/redaction.ts'
 
 describe('shared secret redaction', () => {
+  it('redacts credential arguments in command text and argv at any position', () => {
+    const argv = ['cli', '--token', 'private value', '--json', '--api-key', 'second', '--verbose']
+    const command = String.raw`cli --token 'private '\''value' --json --api-key "second value" --verbose`
+    const safe = 'cli --token <redacted> --json --api-key <redacted> --verbose'
+    expect(redactActivityValue({ rawInput: { action: { argv } }, content: [{ text: 'Action: ' + command }] })).toEqual({
+      rawInput: {
+        action: { argv: ['cli', '--token', '[redacted]', '--json', '--api-key', '[redacted]', '--verbose'] },
+      },
+      content: [{ text: 'Action: ' + safe }],
+    })
+    expect(redactSecretText(String.raw`--access-token escaped\ value --password="two words" --ok`)).toBe(
+      '--access-token <redacted> --password=<redacted> --ok',
+    )
+    expect(redactSecretText('Action: cli --token private --ok\nStatus: Denied')).toBe(
+      'Action: cli --token <redacted> --ok\nStatus: Denied',
+    )
+    expect(redactSecretText('cli --password --token private')).not.toContain('private')
+    expect(redactSecretText(safe)).toBe(safe)
+    const ordinary = 'token expired --token-count 3 --tokenizer normal --max-tokens 20 inputTokens=42'
+    expect(redactSecretText(ordinary)).toBe(ordinary)
+    expect(redactActivityValue(ordinary.split(' '))).toEqual(ordinary.split(' '))
+  })
+
+  it('masks signed query values without hiding the host, adjacent parameters or ordinary prose', () => {
+    const signed = 'https://example.invalid/file?sig=a%2Bb%3D&part=2&X-Amz-Signature=body==#fragment'
+    const safe = 'https://example.invalid/file?sig=<redacted>&part=2&X-Amz-Signature=<redacted>#fragment'
+    expect(redactSecretText(signed)).toBe(safe)
+    expect(redactSecretText(safe)).toBe(safe)
+    expect(redactSecretText('sig=display https://example.invalid/?signal=on&signature=private&ok=1')).toBe(
+      'sig=display https://example.invalid/?signal=on&signature=<redacted>&ok=1',
+    )
+  })
+
   it('removes only user information from URL authorities, including encoded credentials', () => {
     const suffix = 'example.invalid:8443/@owner/report?email=a@b.example#@anchor'
     for (const userInfo of ['user:pass', 'token-only', 'user%40org:p%3Aa%2Fs', ':pass', 'user:p@ss']) {

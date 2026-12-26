@@ -246,6 +246,7 @@ function emptyResponseMessage(isChinese: boolean, hasFailedTool: boolean): strin
 }
 
 function finishReason(stopReason: string, locale?: string, codeBuddyResponse?: acp.PromptResponse): FinishReason {
+  if (stopReason === 'end_turn') return { kind: 'stop' }
   if (stopReason === 'max_tokens') return { kind: 'max-tokens' }
   const isChinese = locale !== undefined && /^zh(?:[-_]|$)/i.test(locale)
   if (stopReason === 'refusal')
@@ -268,7 +269,15 @@ function finishReason(stopReason: string, locale?: string, codeBuddyResponse?: a
     }
   if (stopReason === 'cancelled')
     return { kind: 'aborted', failure: { code: 'ACP_ABORTED', message: 'ACP prompt was cancelled' } }
-  return { kind: 'stop' }
+  return {
+    kind: 'error',
+    failure: {
+      code: 'ACP_PROTOCOL_ERROR',
+      message: isChinese
+        ? '无法识别 Agent 返回的结束状态。请先核对已完成的操作，再决定是否继续。'
+        : 'The Agent returned an unrecognized stop reason. Check which actions finished before continuing.',
+    },
+  }
 }
 
 export interface AcpProfileRuntime {
@@ -461,6 +470,7 @@ export class AcpProfileAdapter extends LlmAdapter {
       this.sessionControls.advanceBinding(id, parent, replacement),
     )
     this.dispatch = new ProfileStreamDispatch(this.handoffs, this.recovery, {
+      root: this.hostRoot,
       session: sessionOf,
       settle: (id, owner, signal) => {
         const lifetime = this.sessionOperationLifetime(id, owner, signal)
@@ -1122,9 +1132,13 @@ export class AcpProfileAdapter extends LlmAdapter {
     return undefined
   }
 
-  async setTeamMemberMode(sessionId: string, modeId: string): Promise<AgentSessionSnapshotView> {
+  async setTeamMemberMode(
+    sessionId: string,
+    modeId: string,
+    authorize?: () => void,
+  ): Promise<AgentSessionSnapshotView> {
     return {
-      ...(await this.sessionControls.setTeamMemberMode(sessionId, modeId)),
+      ...(await this.sessionControls.setTeamMemberMode(sessionId, modeId, { authorize })),
       ...this.nativeCommandView(sessionId),
     }
   }
@@ -1675,7 +1689,7 @@ export class AcpProfileAdapter extends LlmAdapter {
   ): AsyncIterable<StreamChunk> {
     const self = this
     return (async function* (): AsyncGenerator<StreamChunk> {
-      assertConversationRequest(options)
+      assertConversationRequest(options, self.hostRoot)
       const sessionKey = String(options.sessionId ?? '')
       if (sessionKey.length === 0)
         throw LlmError.fromFailure({ message: 'ACP requires a DSH session id', code: 'ACP_SESSION_UNAVAILABLE' })
@@ -3688,27 +3702,21 @@ export class AcpProfileAdapter extends LlmAdapter {
                     ...(receiptAnchor !== undefined && { activityAnchorMessageId: receiptAnchor }),
                     ...(runtime.historyForkPoint === undefined ? {} : { historyForkPoint: runtime.historyForkPoint }),
                   }
-            let responseLocale: string | undefined
-            if (
-              response.stopReason === 'refusal' ||
-              response.stopReason === 'max_turn_requests' ||
-              (response.stopReason === 'end_turn' && (!visibleContentEmitted || profileKind === 'devin'))
-            ) {
-              responseLocale = turnLocale()
-            }
+            const responseLocale =
+              response.stopReason !== 'end_turn' || !visibleContentEmitted || profileKind === 'devin'
+                ? turnLocale()
+                : undefined
+            const reportedFinish = finishReason(
+              response.stopReason,
+              responseLocale,
+              response.stopReason === 'refusal' && isCodeBuddyConnection(profile, runtime.agentInfo?.name)
+                ? response
+                : undefined,
+            )
             const responseFinish =
-              interruptedForInput &&
-              options.signal?.aborted !== true &&
-              response.stopReason !== 'refusal' &&
-              response.stopReason !== 'max_turn_requests'
+              interruptedForInput && options.signal?.aborted !== true && reportedFinish.kind !== 'error'
                 ? { kind: 'stop' as const }
-                : finishReason(
-                    String(response.stopReason),
-                    responseLocale,
-                    response.stopReason === 'refusal' && isCodeBuddyConnection(profile, runtime.agentInfo?.name)
-                      ? response
-                      : undefined,
-                  )
+                : reportedFinish
             // The subagent result uses the last assistant message. Include the Host's observed
             // blocker even if the Agent returns partial work or claims the operation succeeded.
             const delegationBlock = blockedReasons.size ? [...blockedReasons].join('\n') : undefined

@@ -10,7 +10,7 @@ import {
   type AcpExternalPolicyRequest,
 } from '../../contract/permission-policy.ts'
 import { devinChangesPermissionMode } from '../../contract/devin-review.ts'
-import { isAntigravityInteractionCall } from '../../agents/antigravity.ts'
+import { antigravityPathConflict, isAntigravityInteractionCall } from '../../agents/antigravity.ts'
 import { automaticOnceOption, reviewPermissionRisk, type PermissionRiskReviewer } from './permission-review.ts'
 import type {
   AcpNativeQuestionUnavailable,
@@ -508,7 +508,9 @@ function permissionFacts(
   if (terminalScope) lines.push(terminalScope)
   // Terminal input can be a keystroke rather than a command. Show it verbatim with its target below.
   const missingInput = verifiedToolName === 'terminal_send' && typeof recordValue(tool.rawInput)?.text !== 'string'
-  if (tool.kind === 'execute' && (!terminalScope || command !== undefined || missingInput)) {
+  const conflictingPaths = profile === 'antigravity' && antigravityPathConflict(tool)
+  if (conflictingPaths) lines.push(copy.conflictingPaths)
+  if (tool.kind === 'execute' && (command !== undefined || (!conflictingPaths && (!terminalScope || missingInput)))) {
     lines.push(command === undefined ? copy.unknownCommand : `${command.label}: ${visibleCommand(command.value)}`)
   }
 
@@ -865,8 +867,7 @@ export function createAcpNativePermissionHandler(
       const reason = parsed.reason && safeText(parsed.reason, 512)
       if (reason) {
         if (outcome === 'deny-once' || outcome === 'cancelled') denialReason = reason
-        else if (outcome === 'not-applicable' || outcome === 'allow-once')
-          humanPolicyReason = (text) => text.policyReason(reason)
+        else if (outcome === 'not-applicable') humanPolicyReason = (text) => text.policyReason(reason)
       }
       if (outcome === 'failed') {
         try {
@@ -889,10 +890,13 @@ export function createAcpNativePermissionHandler(
         // denial must never offer a later human grant as a fallback.
         if (outcome === 'deny-once')
           return decide({ outcome: 'cancelled', note: 'policy-deny-unrepresentable' }, 'external-policy')
+        // A withheld grant must go to a person regardless of the rule's wording.
+        // Do not show an approval that never took effect or offer it to a reviewer.
+        policyDeferredToHuman = true
       }
     }
 
-    if (reviewer !== undefined && !policyDeferredToHuman && humanPolicyReason === undefined) {
+    if (reviewer !== undefined && !policyDeferredToHuman) {
       const via = `${reviewer.agent}-ai` as const
       const outcome = await reviewPermissionRisk(
         reviewer,

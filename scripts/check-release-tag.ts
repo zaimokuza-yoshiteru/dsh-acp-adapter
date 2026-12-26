@@ -4,7 +4,6 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { assertRemoteTagMatchesLocal } from './github-release.ts'
 
-const branch = '0.3.0-alpha'
 type Read = <T>(path: string, jq?: string) => T
 type Rule = {
   id: number
@@ -82,6 +81,10 @@ export function checkReleaseTag(args: string[], read: Read = get) {
   const current = tags.find((t) => t.ref === ref)
   if (mode === 'preflight') {
     assert(!current, 'Release tag already exists. Do not recreate or move it.')
+    const target = manifest.engines?.dsh
+    const line = typeof target === 'string' && /^(\d+\.\d+)\.\d+(?:-[0-9A-Za-z.-]+)?$/.exec(target)
+    assert(line && tag.startsWith(`v${line[1]}.`), 'Expected an exact DSH target on the release line')
+    const branch = `${line[1]}.0-alpha`
     const runs = read<{
       workflow_runs: { head_branch: string; head_sha: string; event: string; status: string; conclusion: string }[]
     }>(`actions/workflows/ci.yml/runs?branch=${branch}&event=push&head_sha=${sha}&per_page=1`)

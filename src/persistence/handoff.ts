@@ -14,6 +14,7 @@ export const handoffRecordSchema = z.object({
   sourceIdentity: z.string().min(1).nullable(),
   targetIdentity: z.string().min(1).nullable(),
   workspaceId: z.string().nullable(),
+  environmentKey: z.string().min(1).optional(),
   sourceCwd: z.string().min(1),
   // The source project and its live checkout are separate authorization facts.
   sourceExecutionCwd: z.string().min(1).optional(),

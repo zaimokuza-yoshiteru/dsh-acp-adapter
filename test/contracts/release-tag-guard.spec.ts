@@ -4,7 +4,7 @@ import { checkReleaseTag } from '../../scripts/check-release-tag.ts'
 
 vi.mock('node:child_process', () => ({ execFileSync: vi.fn() }))
 
-const tag = 'v1.2.3-rc.1'
+const tag = 'v0.4.0-alpha.1.1'
 const sha = 'a'.repeat(40)
 const ref = `refs/tags/${tag}`
 const object = { sha: 'b'.repeat(40) }
@@ -23,7 +23,7 @@ function fixture() {
     rules: [{ type: 'update' }, { type: 'deletion' }],
     bypass_actors: [] as (typeof actor)[],
   }
-  const run = { head_branch: '0.3.0-alpha', event: 'push', head_sha: sha, status: 'completed', conclusion: 'success' }
+  const run = { head_branch: '0.4.0-alpha', event: 'push', head_sha: sha, status: 'completed', conclusion: 'success' }
   const evaluate = (type: string, id: number, result = 'pass') => ({
     enforcement: 'active',
     rule_type: type,
@@ -42,9 +42,13 @@ function fixture() {
   const data: Record<string, unknown> = {
     '': { owner: { type: 'User', id: 7 } },
     [`contents/package.json?ref=${sha}`]: {
-      content: Buffer.from(JSON.stringify({ name: '@zaimokuza/dsh-acp-adapter', version: tag.slice(1) })).toString(
-        'base64',
-      ),
+      content: Buffer.from(
+        JSON.stringify({
+          name: '@zaimokuza/dsh-acp-adapter',
+          version: tag.slice(1),
+          engines: { dsh: '0.4.0-alpha.1' },
+        }),
+      ).toString('base64'),
     },
     'rulesets?targets=tag&per_page=100': [creation, lock],
     'rulesets/1': creation,
@@ -53,10 +57,10 @@ function fixture() {
     [`commits/${ref}`]: { sha },
     [`rulesets/rule-suites?ref=${encodeURIComponent(ref)}&evaluate_status=active&per_page=100`]: [suite],
     'rulesets/rule-suites/3': suite,
-    [`actions/workflows/ci.yml/runs?branch=0.3.0-alpha&event=push&head_sha=${sha}&per_page=1`]: {
+    [`actions/workflows/ci.yml/runs?branch=0.4.0-alpha&event=push&head_sha=${sha}&per_page=1`]: {
       workflow_runs: [run],
     },
-    'git/ref/heads/0.3.0-alpha': { object: { sha } },
+    'git/ref/heads/0.4.0-alpha': { object: { sha } },
   }
   const check = (mode: string) => checkReleaseTag([mode, tag, sha], <T>(path: string) => data[path] as T)
   return { actor, creation, lock, run, suite, data, check }
@@ -89,14 +93,20 @@ it('requires an unused version on the verified development branch tip', () => {
     { head_sha: object.sha },
     { conclusion: 'failure' },
     { head_branch: 'main' },
+    { head_branch: '0.3.0-alpha' },
   ]) {
     const original = { ...run }
     Object.assign(run, change)
     expect(verify).toThrow('push CI')
     Object.assign(run, original)
   }
-  data['git/ref/heads/0.3.0-alpha'] = { object }
+  data['git/ref/heads/0.4.0-alpha'] = { object }
   expect(verify).toThrow('branch moved')
+  for (const dsh of ['0.3.0-rc.5', '^0.4.0', undefined]) {
+    const body = { name: '@zaimokuza/dsh-acp-adapter', version: tag.slice(1), engines: { dsh } }
+    data[`contents/package.json?ref=${sha}`] = { content: Buffer.from(JSON.stringify(body)).toString('base64') }
+    expect(verify).toThrow('exact DSH target')
+  }
   data[`contents/package.json?ref=${sha}`] = { content: Buffer.from('{}').toString('base64') }
   expect(verify).toThrow('version mismatch')
 })

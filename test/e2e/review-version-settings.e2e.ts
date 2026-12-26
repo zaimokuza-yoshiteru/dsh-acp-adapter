@@ -178,7 +178,7 @@ it.skipIf(!supportsLocalApprovalReview(process.platform))(
         const width = await picker.evaluate((anchor) => anchor.getBoundingClientRect().width)
         expect(Math.abs((menuWidth ?? 0) - width)).toBeLessThan(2)
       }
-      await search.fill('review-7')
+      await search.fill('７　Ｌｏｃａｌ')
       const chosen = 'DSH · Local AI · Review 7'
       await page.getByText(chosen, { exact: true }).waitFor()
       await checkMenuWidth()

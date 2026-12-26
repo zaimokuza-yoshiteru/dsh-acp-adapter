@@ -35,6 +35,9 @@ const config = {
     lib: ['ES2024', 'DOM', 'DOM.Iterable'],
     erasableSyntaxOnly: false,
     paths: {
+      // Generated Typert declarations refer back to this package. Resolve the current
+      // sources even when no bundle exists or lib/types belongs to an earlier build.
+      '@zaimokuza/dsh-acp-adapter/client': [join(root, 'src/client/index.ts')],
       '#host-scaffold': [join(output, 'scaffold.ts')],
       '#host-support': [join(output, 'support.ts')],
       '@deepseek-ai/dsh-launch-environment': hostTypes('util/launch-environment'),

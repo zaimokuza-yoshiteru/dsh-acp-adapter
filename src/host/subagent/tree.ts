@@ -112,8 +112,16 @@ export async function observeDormantSubagentRoot(ctx: Context, id: SessionId) {
   }
 }
 
-/** Index one native catalog cut. Its paths supply addresses, never runtime authority. */
-export function subagentPaths(root: SessionId, rows: readonly SubagentDescendantListEntry[]) {
+/** Catalog paths supply addresses. A resident creator or child must agree with
+ * its incoming edge before that path can be used for resource checks. Dormant
+ * ancestors stay unloaded, as in the native listDescendants traversal. */
+export function subagentPaths(
+  ctx: Context,
+  root: SessionId,
+  rows: readonly SubagentDescendantListEntry[],
+  purpose: 'resource' | 'presentation' = 'resource',
+) {
+  const agents = ctx.get('agents', false)
   const byId = new Map(rows.map((row) => [row.id, row]))
   return (id: SessionId): readonly { sessionId: string; name: string }[] | undefined => {
     const path: { sessionId: string; name: string }[] = []
@@ -123,9 +131,14 @@ export function subagentPaths(root: SessionId, rows: readonly SubagentDescendant
       seen.add(current)
       const row = byId.get(current)
       if (row === undefined || row.kind !== 'child' || row.mode === 'external') return undefined
-      path.unshift({ sessionId: row.id, name: ('name' in row ? row.name : undefined) ?? row.label ?? row.id })
+      const live = agents?.get(current)
+      if (live) {
+        if (purpose === 'resource' && live.session.header.parentSession !== row.parentId) return undefined
+        if (localSubagentIdentity(ctx, live)?.mode !== row.mode) return undefined
+      }
+      path.push({ sessionId: row.id, name: ('name' in row ? row.name : undefined) ?? row.label ?? row.id })
       current = row.parentId
     }
-    return path.length === 0 ? undefined : path
+    return path.length === 0 ? undefined : path.reverse()
   }
 }

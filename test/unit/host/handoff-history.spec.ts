@@ -1,3 +1,4 @@
+import { transferWorkspaces, type TransferWorkspace } from '../../support/transfer-workspaces.ts'
 import { detachedSession } from '../../support/session.ts'
 import { describe, expect, it, vi } from 'vitest'
 import { NativeToolRegistry, ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
@@ -9,6 +10,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { Context } from '@deepseek-ai/cordis'
 import { SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import { createAssistantMessage, createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { transferPlacement } from '../../../src/host/handoff/destination.ts'
 import { handoffHistoryPage } from '../../../src/host/tools/handoff-history-page.ts'
 import { installHandoffHistory } from '../../../src/host/tools/handoff-history.ts'
 
@@ -159,11 +161,13 @@ describe('history handed to an independent session', () => {
     const { session, cut } = transcript(text)
     const source = SessionId('source'),
       dest = SessionId('destination')
-    const row = { id: 'workspace', path: '/project', sessionIds: [source, dest] }
+    const row: TransferWorkspace = { id: 'workspace', directories: ['/project'], sessionIds: [source, dest] }
+    const workspaces = [row]
     const grant: {
       sourceSessionId: string
       throughSeq: number
       workspaceId?: string
+      environmentKey?: string
       sourceCwd: string
       sourceExecutionCwd?: string
       destinationWorktree?: string
@@ -171,14 +175,14 @@ describe('history handed to an independent session', () => {
       sourceSessionId: source,
       throughSeq: cut,
       workspaceId: row.id,
-      sourceCwd: row.path,
+      sourceCwd: row.directories[0],
     }
     const historyFor = vi.fn(async (_id: string): Promise<typeof grant | undefined> =>
       restored === 'blank' ? undefined : grant,
     )
     let provider = restored === 'other-provider' ? 'other' : 'original'
     const duringRead = vi.fn()
-    const destination = detachedSession(dest, undefined, { ...session.header, id: dest, cwd: row.path })
+    const destination = detachedSession(dest, undefined, { ...session.header, id: dest, cwd: row.directories[0] })
     destination.append('turn/start', { turn: 1 })
     const onDestinationRead = vi.fn()
     const observeSession = vi.fn(async (id: string) => {
@@ -222,7 +226,7 @@ describe('history handed to an independent session', () => {
           return candidate && { grant: candidate, isCurrent: () => provider === 'original' }
         },
       },
-      workspaceRegistry: { list: () => [row], archivedSessionIds: archived },
+      workspaceRegistry: transferWorkspaces(workspaces, archived),
       workingDirectory: { get: (session: { id: string }) => directories.get(session.id) },
       remoteAccess: { decide },
       liveshareShares: shared ? { list: async () => ({ shares: audiences }) } : undefined,
@@ -283,6 +287,8 @@ describe('history handed to an independent session', () => {
       source,
       dest,
       row,
+      placement: () => transferPlacement(scope as unknown as Context, source, grant.sourceCwd),
+      workspaces,
       grant,
       historyFor,
       exec,
@@ -502,6 +508,40 @@ describe('history handed to an independent session', () => {
     await expect(f.tool.execute({}, f.exec)).rejects.toThrow('unavailable')
   })
 
+  it('requires a fresh grant for extra directories and checks them again after the history read', async () => {
+    const f = historyFixture()
+    expect(await f.offered()).toBe(true)
+    f.row.directories.push('/support')
+    expect(await f.offered()).toBe(false)
+    await expect(f.tool.execute({}, f.exec)).rejects.toThrow('unavailable')
+    f.grant.environmentKey = f.placement()!.environmentKey!
+    expect(await f.offered()).toBe(true)
+    expect(await f.tool.execute({}, f.exec)).toContain('messages')
+    f.duringRead.mockImplementationOnce(() => {
+      f.row.directories[1] = '/different-support'
+    })
+    await expect(f.tool.execute({}, f.exec)).rejects.toThrow('unavailable')
+    expect(await f.offered()).toBe(false)
+  })
+
+  it('keeps same-path projects distinct and checks the saved environment of a cold source', async () => {
+    const f = historyFixture()
+    const other: TransferWorkspace = { id: 'other', directories: ['/project'], sessionIds: [] }
+    f.workspaces.unshift(other)
+    expect(await f.offered()).toBe(true)
+    f.duringRead.mockImplementationOnce(() => {
+      f.row.sessionIds = [f.dest]
+      other.sessionIds.push(f.source)
+    })
+    await expect(f.tool.execute({}, f.exec)).rejects.toThrow('unavailable')
+    other.sessionIds = []
+    f.row.sessionIds.push(f.source)
+    f.session.append('environment/change', { id: 'env-other' })
+    await expect(f.tool.execute({}, f.exec)).rejects.toThrow('unavailable')
+    f.session.append('environment/change', { id: 'env-workspace' })
+    expect(await f.tool.execute({}, f.exec)).toContain('messages')
+  })
+
   it('binds worktree history to both checkouts and the original project membership', async () => {
     const f = historyFixture()
     const checkout = '/feature-checkout'
@@ -510,13 +550,13 @@ describe('history handed to an independent session', () => {
     f.session.append('workspace-root/change', { cwd: checkout })
     f.directories.set(f.dest, checkout)
     expect(JSON.parse(await f.tool.execute({}, f.exec)).messages).toHaveLength(2)
-    f.directories.set(f.dest, f.row.path)
+    f.directories.set(f.dest, f.row.directories[0])
     await expect(f.tool.execute({}, f.exec)).rejects.toThrow('unavailable')
     f.directories.set(f.dest, checkout)
     f.row.sessionIds = [f.dest]
     await expect(f.tool.execute({}, f.exec)).rejects.toThrow('unavailable')
     f.row.sessionIds.push(f.source)
-    f.session.append('workspace-root/change', { cwd: f.row.path })
+    f.session.append('workspace-root/change', { cwd: f.row.directories[0] })
     await expect(f.tool.execute({}, f.exec)).rejects.toThrow('unavailable')
   })
 

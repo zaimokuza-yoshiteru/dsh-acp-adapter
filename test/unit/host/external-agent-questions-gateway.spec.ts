@@ -41,7 +41,7 @@ it('keeps child approvals owner-only through viewer revocation and owner reconne
     id: SessionId('child'),
     ctx: ctx.extend({}),
     status: 'running',
-    session: { id: 'child', header: { origin: 'subagent' }, isOwnSeq: () => true },
+    session: { id: 'child', header: { origin: 'subagent', parentSession: root.id }, isOwnSeq: () => true },
   } as unknown as Agent
   ctx.provide('agents', {
     get: (id: string) => (id === 'root' ? root : id === 'child' ? child : undefined),
@@ -61,7 +61,7 @@ it('keeps child approvals owner-only through viewer revocation and owner reconne
     getProjections: () =>
       liveProjectionSnapshot({
         acpExecution: { externalSubagent: false },
-        subagent: { seq: 1, label: 'Private child' },
+        subagent: { seq: 1, mode: 'continuable', label: 'Private child' },
       }),
   } as never)
   let rpc: ((endpoint: string, payload: unknown, signal: AbortSignal, peer: PeerScope) => Promise<unknown>) | undefined

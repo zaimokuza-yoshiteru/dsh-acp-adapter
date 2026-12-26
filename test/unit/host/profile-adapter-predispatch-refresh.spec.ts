@@ -52,7 +52,8 @@ async function harness(refresh: Refresh | 'pending-read' = 'directory') {
       if (request.method === 'session/prompt') {
         if (request.params.prompt.some(block => block.text === 'crash after dispatch')) process.exit(7);
         send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: session, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: session } } } });
-        reply({ stopReason: 'end_turn' });
+        const unknown = request.params.prompt.some(block => block.text === 'unknown stop reason');
+        reply({ stopReason: unknown ? 'future_stop_reason' : 'end_turn' });
       }
     });`
   const argv = [process.execPath, '-e', script]
@@ -206,6 +207,29 @@ async function drain(stream: AsyncIterable<unknown>): Promise<unknown> {
 const sessionId = 'refresh-session' as never
 
 describe('known pre-dispatch connection refresh', () => {
+  it('settles an unknown stop reason as a failed response without replaying work or losing the session', async () => {
+    const h = await harness()
+    h.disarm()
+    try {
+      const finish = await drain(h.adapter.stream(h.request('unknown stop reason')))
+      expect(finish).toMatchObject({
+        type: 'finish',
+        reason: { kind: 'error', failure: { code: 'ACP_PROTOCOL_ERROR' } },
+      })
+      expect(JSON.stringify(finish)).not.toContain('future_stop_reason')
+      expect(await h.sidecar.readDispatch(sessionId, h.dispatches[0]!.key)).toMatchObject({ state: 'settled' })
+      expect((await h.sidecar.readRecoveryState(sessionId))?.kind).not.toBe('outcome-unknown')
+      await expect(drain(h.adapter.stream(h.request('next input')))).resolves.toMatchObject({
+        type: 'finish',
+        reason: { kind: 'stop' },
+      })
+      expect(h.wire().filter((r) => r.method === 'session/new')).toHaveLength(1)
+      expect(h.wire().filter((r) => r.method === 'session/prompt')).toHaveLength(2)
+    } finally {
+      await h.close()
+    }
+  })
+
   it('stops an unsent input while prior Host work stays pending, preserving the binding and process', async () => {
     const h = await harness('pending-read')
     const controller = new AbortController()

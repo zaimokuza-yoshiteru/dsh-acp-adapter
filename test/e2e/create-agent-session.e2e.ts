@@ -1,7 +1,9 @@
-import { readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { LlmAdapter, ToolCallId, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
+import { required } from './required.ts'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { handoffWorkspaces } from '../../src/host/handoff/destination.ts'
 import { connectFreshWorkspace, writeComposerDraft } from '#host-support'
 import { launchBrowser, newEnglishPage, type TestBrowser } from './browser.ts'
@@ -66,6 +68,15 @@ it('lets an owner request an independent Agent chat and navigate to its first re
       .locator('[data-conversation-session]:visible')
       .first()
       .getAttribute('data-conversation-session')
+    const registry = required(handoffWorkspaces(host.ctx))
+    const workspace = required(registry.resolveBySession(SessionId(required(source))))
+    const cwd = registry.environments.mainDirectory(workspace.defaultEnvironmentId)
+    const reference = join(host.workspaceCwd, 'independent-reference')
+    mkdirSync(reference)
+    await registry.environments.setResources(workspace.defaultEnvironmentId, [
+      { kind: 'dir', path: cwd },
+      { kind: 'dir', path: reference },
+    ])
     await writeComposerDraft(page, page.locator('[data-composer-input]').first(), 'Ask Codex to work separately.')
     await page.getByRole('button', { name: 'Send message', exact: true }).click()
     await page.getByText('Created the independent chat.', { exact: true }).waitFor()
@@ -77,13 +88,8 @@ it('lets an owner request an independent Agent chat and navigate to its first re
     const target = host.ctx.agents.list().find((agent) => agent.model.current()?.provider === 'acp-codex')
     expect(target?.session.header.origin).toBeUndefined()
     expect(target?.session.header.parentSession).toBeUndefined()
-    const sourceAgent = host.ctx.agents.list().find((agent) => agent.id === source)
-    const workspace = handoffWorkspaces(host.ctx)
-      ?.list()
-      .find((row) => sourceAgent && row.sessionIds.includes(sourceAgent.id))
-    expect(workspace).toBeDefined()
-    expect(workspace?.sessionIds).toContain(target?.id)
-    expect(target?.session.header.cwd).toBe(workspace?.path)
+    expect(registry.resolveBySession(required(target).id)?.id).toBe(workspace.id)
+    expect(target?.session.header.cwd).toBe(cwd)
     expect(target?.model.current()?.model).toBe('mock-model-b')
     expect(host.ctx.agentDefaultModel.currentSelection()).toEqual(original)
     const requests = readFileSync(log, 'utf8')

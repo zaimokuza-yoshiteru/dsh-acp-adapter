@@ -69,7 +69,7 @@ it.each([
   }
   const modal = CrossBackendModal({
     coordinator,
-    loadModelCatalog: async () => catalog,
+    modelCatalog: { getSnapshot: () => catalog, subscribe: () => () => {} },
     profileName: () => 'My Agent',
     t,
   } as never) as {
@@ -109,7 +109,7 @@ it.each([
       }),
       subscribe: () => () => {},
     },
-    loadModelCatalog: async () => catalog,
+    modelCatalog: { getSnapshot: () => catalog, subscribe: () => () => {} },
     profileName: () => undefined,
     t,
   } as never) as { props: { description: string } }
@@ -144,7 +144,7 @@ it.each([undefined, 'handoffSourceBusy'] as const)(
         confirm,
         beginHandoff,
       },
-      loadModelCatalog: async () => catalog,
+      modelCatalog: { getSnapshot: () => catalog, subscribe: () => () => {} },
       profileName: () => 'My Agent',
       t,
       language: () => 'zh',
@@ -153,38 +153,24 @@ it.each([undefined, 'handoffSourceBusy'] as const)(
       props: {
         title: string
         description: string
-        footer: {
-          props: {
-            children: [
-              unknown,
-              {
-                type: (props: unknown) => {
-                  props: { label: string; children: { props: { children: { props: { onClick: () => void } } } } }
-                } | null
-                props: unknown
-              },
-              { props: { variant: string; children: string; onClick: () => void } },
-            ]
-          }
-        }
+        children: { props: { children: unknown } }
       }
     }
-    const [, handoff, blank] = modal.props.footer.props.children
-    expect(modal.props.title).toBe(t('crossBackendTitle', { target: 'My Agent · internal-model-id' }))
-    expect(modal.props.description).toBe('crossBackendDescription')
-    expect(blank.props).toMatchObject({ variant: 'primary', 'data-modal-autofocus': '' })
-    expect(blank.props.children).toBe('handoffBlank')
+    type Choice = { props: { 'aria-label': string; 'aria-description': string; onClick(): void } }
+    const wrapper = modal.props.children
+    const choices = handoffError ? (wrapper.props.children as [typeof wrapper])[0] : wrapper
+    const [blank, button] = choices.props.children as [Choice, Choice]
+    expect(modal.props.title).toBe(t('crossBackendTitle', { target: 'My Agent · Model Name' }))
+    expect(modal.props.description).toBe('handoffChoice')
+    expect(blank.props).toMatchObject({ 'aria-label': 'handoffBlank', 'data-modal-autofocus': '' })
+    expect(button.props['aria-description']).toBe('handoffHint')
     blank.props.onClick()
     expect(confirm).toHaveBeenCalledExactlyOnceWith('operation', false)
     expect(beginHandoff).not.toHaveBeenCalled()
-    const tooltip = handoff.type(handoff.props)!
-    expect(tooltip.props.label).toContain('My Agent')
-    const button = tooltip.props.children.props.children
     button.props.onClick()
     expect(beginHandoff).toHaveBeenCalledExactlyOnceWith('operation', 'zh')
     granted = false
     button.props.onClick()
     expect(beginHandoff).toHaveBeenCalledTimes(1)
-    expect(handoff.type(handoff.props)).toBeNull()
   },
 )

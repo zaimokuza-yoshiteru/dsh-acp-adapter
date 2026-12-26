@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createSystemMessage, createUserMessage, type SystemMessage } from '@deepseek-ai/dsh-llm'
+import { renderToolsSdk, type ToolSdkSchema } from '@deepseek-ai/dsh-tool-registry-ptc'
 import { hasPtcSkillDeclaration, hostSystemPrompt } from '../../../src/domain/session/host-system-prompt.ts'
 
 function section(name: string, text: string): SystemMessage {
@@ -61,26 +62,72 @@ describe('native system prompt boundary', () => {
     expect(hostSystemPrompt({ messages })).toBe('new b\n\nnew c')
     expect(hostSystemPrompt({ messages: [...messages, node([], { complete: true, sections: [] })] })).toBe('')
   })
-  it('takes PTC skill guidance only from the current SDK declaration of the exact binding', () => {
-    const declaration = 'interface ToolArgsMap {\n  skill: { name: string };\n}'
-    const initial = section('tools:sdk', declaration)
-    expect(hasPtcSkillDeclaration([initial])).toBe(true)
-    expect(
-      hasPtcSkillDeclaration([
-        initial,
-        section('tools:sdk', 'interface ToolArgsMap {\n  skill_search: {\n    skill: string;\n  };\n}'),
-      ]),
-    ).toBe(false)
-    expect(
-      hasPtcSkillDeclaration([
-        section('other', declaration),
-        createSystemMessage(declaration),
-        createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: declaration }] }),
-      ]),
-    ).toBe(false)
-  })
-
   it('does not promote user input or a later system message on an incapable route', () => {
     expect(hostSystemPrompt({ messages: [user, createSystemMessage('late')] })).toBe('')
+  })
+})
+
+describe('PTC skill guidance', () => {
+  const skill: ToolSdkSchema = {
+    name: 'skill',
+    description: 'Load the skill.',
+    parameters: {
+      type: 'object',
+      properties: { name: { type: 'string', description: 'Exact skill name.' } },
+      required: ['name'],
+    },
+    output: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] },
+  }
+  const active = (text: string) => section('tools:sdk', text)
+  const sdk = renderToolsSdk([skill])
+  const available = (...messages: SystemMessage[]) => hasPtcSkillDeclaration(messages, skill, renderToolsSdk)
+
+  it.each(['function-body', 'repl', 'script', 'scoped-repl'] as const)(
+    'matches a live declaration among other tools (%s)',
+    (format) => {
+      const bash = {
+        ...skill,
+        name: 'bash',
+        parameters: { type: 'object', properties: { command: { type: 'string' } } },
+      }
+      expect(available(active(renderToolsSdk([bash, skill, { ...skill, name: 'write' }], format)))).toBe(true)
+    },
+  )
+
+  it('does not treat a matching SDK block for an unrelated same-name tool as a skill loader', () => {
+    const shadow = { ...skill, parameters: { type: 'object', properties: {} } }
+    const messages = [active(renderToolsSdk([shadow]))]
+    expect(hasPtcSkillDeclaration(messages, shadow, renderToolsSdk)).toBe(false)
+  })
+
+  it('rejects near matches, quoted signatures, replaced registrations and malformed or duplicate bindings', () => {
+    for (const text of [
+      renderToolsSdk([{ ...skill, name: 'skill_search', description: sdk }]),
+      renderToolsSdk([
+        {
+          ...skill,
+          name: 'read',
+          parameters: { type: 'object', properties: { skill: { type: 'string', description: sdk } } },
+        },
+      ]),
+      renderToolsSdk([{ ...skill, parameters: { type: 'object', properties: { name: { type: 'number' } } } }]),
+      renderToolsSdk([{ ...skill, description: 'Replaced loader' }]),
+      renderToolsSdk([skill, skill]),
+      sdk.slice(0, -2),
+      'example' + sdk.slice(renderToolsSdk([]).length),
+      'interface ToolArgsMap {\n  skill: { name: string };\n}',
+    ])
+      expect(available(active(text))).toBe(false)
+  })
+
+  it('ignores other sources and stale declarations after replacement or retirement', () => {
+    expect(available(section('other', sdk), createSystemMessage(sdk))).toBe(false)
+    expect(available(active(sdk), active(renderToolsSdk([])))).toBe(false)
+    expect(available(active(sdk), { ...active(sdk), content: [] })).toBe(false)
+    const retired: SystemMessage = {
+      ...createSystemMessage('gone'),
+      source: { kind: 'system-prompt', sections: [{ name: 'tools:sdk', state: 'retired', noticeIndex: [0] }] },
+    }
+    expect(available(active(sdk), retired)).toBe(false)
   })
 })

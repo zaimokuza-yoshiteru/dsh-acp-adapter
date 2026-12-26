@@ -186,7 +186,7 @@ function liveNodes(harness: ReturnType<typeof makeAssembler>): ActivityMarker[] 
   return harness.snapshot().nodes.filter(isActivityMarker)
 }
 
-it('registers the automatic handoff with RC.5 Chat while preserving ordinary and legacy inputs on history replay', async () => {
+it('registers the automatic handoff with the native Chat renderer while preserving ordinary and legacy inputs on history replay', async () => {
   const { messageDefinition } = (await import(
     pathToFileURL(resolve(upstreamConversationPath, '../../../../ui-chat/src/client/conversation-nodes/message.ts'))
       .href

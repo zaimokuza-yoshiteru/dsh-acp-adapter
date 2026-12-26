@@ -46,7 +46,7 @@ import {
 import { codexConflictsWithTool, exactCodexMcpArguments } from '../../agents/codex.ts'
 import { plainToolRecord } from '../../agents/mcp-tool.ts'
 import { SessionLogOffset, type Session, type SessionEvent } from '@deepseek-ai/dsh-session'
-import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
+import { appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session-store'
 import { toolFilesRecord } from '../../contract/tool-files.ts'
 import { confirmedToolFiles } from './tool-files.ts'
 import { FileDiffReceipts, hostFileDiff } from './file-diff-receipts.ts'
@@ -1500,8 +1500,14 @@ export async function createDshToolBridge(
         deferred?.tool !== undefined &&
         identity.source === 'codebuddy-deferred-input' &&
         identity.tool === deferred.tool
-      const wrapperCall = deferred !== undefined
+      const agyDeferred = identity.source === 'antigravity-deferred-input'
+      const wrapperCall = deferred !== undefined || agyDeferred
       const definition = identity.tool === undefined ? undefined : definitions.get(identity.tool)
+      if (agyDeferred && !definition) {
+        // Do not label a malformed or foreign dispatch as a local shell command.
+        presented.delete(call.toolCallId)
+        return call
+      }
       if (wireProfile === 'codex') {
         // Nonempty ACP content may contain new diagnostics independent of the
         // prior rawOutput. Never hide it behind a remembered control receipt.
@@ -1573,11 +1579,19 @@ export async function createDshToolBridge(
       }
 
       const { rawInput, rawOutput, content, title } = normalizeAntigravityPresentation(
-        call.rawInput,
+        identity.args ?? call.rawInput,
         call.rawOutput,
         call.content,
         name,
       )
+      const isAgyExec = name === 'bash' || name === 'pwsh' || name.startsWith('terminal_')
+      const isAgyRead = name === 'read' || name === 'read_image'
+      const isAgyEdit =
+        name === 'edit' || name === 'write' || name === 'str_replace_editor' || (agyDeferred && name === 'apply_patch')
+      const isAgySearch = name === 'glob' || name === 'grep'
+      const isAgyFetch = name === 'web_fetch' || name === 'web_search'
+      const resetAgyExecKind =
+        agyDeferred && call.kind === 'execute' && !isAgyExec && !isAgyRead && !isAgyEdit && !isAgySearch && !isAgyFetch
 
       // Same tool title as the native host. Transport capability names stay out of the conversation row.
       return presentTeam({
@@ -1587,11 +1601,12 @@ export async function createDshToolBridge(
         ...(content !== undefined ? { content } : {}),
         title: typeof title === 'string' && title.trim() ? title : name,
         name,
-        ...(name === 'bash' || name === 'pwsh' || name.startsWith('terminal_') ? { kind: 'execute' as const } : {}),
-        ...(name === 'read' || name === 'read_image' ? { kind: 'read' as const } : {}),
-        ...(name === 'edit' || name === 'write' || name === 'str_replace_editor' ? { kind: 'edit' as const } : {}),
-        ...(name === 'glob' || name === 'grep' ? { kind: 'search' as const } : {}),
-        ...(name === 'web_fetch' || name === 'web_search' ? { kind: 'fetch' as const } : {}),
+        ...(isAgyExec ? { kind: 'execute' as const } : {}),
+        ...(isAgyRead ? { kind: 'read' as const } : {}),
+        ...(isAgyEdit ? { kind: 'edit' as const } : {}),
+        ...(isAgySearch ? { kind: 'search' as const } : {}),
+        ...(isAgyFetch ? { kind: 'fetch' as const } : {}),
+        ...(resetAgyExecKind ? { kind: 'other' as const } : {}),
       })
     },
     toolControlOutcome(toolCallId) {
@@ -1631,12 +1646,14 @@ export async function createDshToolBridge(
       // A permission envelope may carry additional approval context. Only unwrap
       // the exact wire shape that established this tool's identity, never a
       // presentation reconstructed from earlier streaming updates.
+      const agy = wireProfile === 'antigravity' ? antigravityToolIdentity(call, serverName) : undefined
+      if (agy?.source === 'antigravity-deferred-input' && agy.tool !== 'apply_patch') return { ambiguous: true }
       const wrapped =
         wireProfile === 'codebuddy'
           ? exactCodeBuddyDeferredArguments(call, serverName, 'apply_patch')
           : wireProfile === 'codex'
             ? exactCodexMcpArguments(call, serverName, 'apply_patch')
-            : undefined
+            : agy?.args
       const result = inspectDshPatch(ctx, agent, definitions.get('apply_patch'), wrapped ?? call.rawInput)
       if (result && 'ambiguous' in result) return result
       if (result && 'error' in result)
@@ -1737,7 +1754,14 @@ export async function createDshToolBridge(
   if (projectGrants.size > 0)
     listeners.push(
       ctx.on('session/event', (session, event) => {
-        if (session === agent.session && event.type === 'workspace-root/change') refreshDirectory()
+        // Revocation need not change the selected host. Switch and parameter
+        // policies do not emit tools/change when the allowed list changes.
+        if (session !== agent.session) return
+        if (
+          event.type === 'workspace-root/change' ||
+          pluginRecordOf(event)?.type === 'plugin:exec-host-policy/allowed-hosts'
+        )
+          refreshDirectory()
       }),
     )
   if (readNativeFileTools !== undefined || projectGrants.size > 0)

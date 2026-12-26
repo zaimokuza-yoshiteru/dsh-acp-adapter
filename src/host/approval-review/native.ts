@@ -1,16 +1,11 @@
+// Type augmentation only. DSH's Auto preset remains opt-in.
+import type {} from '@deepseek-ai/dsh-experimental-auto-review'
 import { BlockAssembler, createUserMessage, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import type LlmRuntime from '@deepseek-ai/dsh-llm'
 import { ApprovalReviewError, type ApprovalReviewDecision } from '../../contract/approval-review.ts'
 import type { ReviewInput } from './backend.ts'
 import { MAX_REVIEW_OUTPUT_BYTES, readReviewDecision, reviewPrompt } from './decision.ts'
 import { reviewDeadline, withReviewSignal } from './deadline.ts'
-
-// Match RC.5's review purpose even when DSH's experimental approval plugin is disabled.
-declare module '@deepseek-ai/dsh-llm/types' {
-  interface LlmRequestPurposeMap {
-    'auto-review': true
-  }
-}
 
 export interface NativeReviewBinding {
   current(): boolean

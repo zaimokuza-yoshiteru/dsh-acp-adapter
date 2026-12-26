@@ -17,10 +17,15 @@ export function codexMessageForkMeta(messageId: string): Record<string, unknown>
 // approval rationale, link, or arbitrary substring as part of a retry time.
 export function codexRetryClock(message: string): string | undefined {
   if (message.length > 8192) return
-  const retry = message.replace(
-    /^(?:Upgrade to [\w +.-]{1,48} \((?:https:\/\/chatgpt\.com\/explore\/\w+|\[URL\])\), visit (?:https:\/\/chatgpt\.com\/codex\/settings\/usage|\[URL\]) to purchase more credits|To get more access now, send a request to your admin) or /i,
-    '',
-  )
+  // The CLI changed the usage URL and uses a 12-hour clock for same-day
+  // resets. Final JSON-RPC diagnostics may already have their links redacted.
+  const retry = message
+    .replace(/https:\/\/chatgpt\.com\/explore\/\w+(?=\),)/i, '[URL]')
+    .replace(/https:\/\/chatgpt\.com\/(?:codex\/)?settings\/usage(?= to purchase)/i, '[URL]')
+    .replace(
+      /^(?:(?:Upgrade to [\w +.-]{1,48} \(\[URL\]\), )?visit \[URL\] to purchase more credits|Upgrade to Plus to continue using Codex \(\[URL\]\),|To get more access now, send a request to your admin) or /i,
+      '',
+    )
   const value = /^try again at ([\w:, ]{4,48})\.?$/i.exec(retry)?.[1]
   if (!value) return
   if (/^(?:[01]?\d|2[0-3]):[0-5]\d$/.test(value)) return value
@@ -29,15 +34,16 @@ export function codexRetryClock(message: string): string | undefined {
     '(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)'
   const day = month + ' (?:[1-9]|[12]\\d|3[01])(?:st|nd|rd|th)?, 20\\d\\d'
   const clock = '(?:0?[1-9]|1[0-2]):[0-5]\\d [AP]M'
-  if (new RegExp('^(?:' + day + ' ' + clock + '|' + clock + ' on ' + day + ')$', 'i').test(value)) return value
+  if (new RegExp('^(?:' + day + ' ' + clock + '|' + clock + '(?: on ' + day + ')?)$', 'i').test(value)) return value
 }
+
+const usageNotice = /^You['’]ve hit your usage limit\.(?: |$)/
 
 // codex-acp 2.7 can replace the error message with additionalDetails.
 // Retain a clock only from the complete notice and only as corroboration.
 export function codexUsageRetryClock(text: string): string | undefined {
-  const prefix = "You've hit your usage limit. "
-  if (text.length <= 8192 && text.startsWith(prefix))
-    return codexRetryClock(text.slice(prefix.length).replace(/\n{1,2}$/, ''))
+  if (text.length <= 8192 && usageNotice.test(text))
+    return codexRetryClock(text.replace(usageNotice, '').replace(/\n{1,2}$/, ''))
 }
 
 /** A denial alone says nothing about quota. Only the reviewer's own failure
@@ -66,15 +72,16 @@ export function codexGuardianDenial(
     review?.status !== 'denied'
   )
     return
-  const prefix = "Automatic approval review failed: You've hit your usage limit."
+  const prefix = 'Automatic approval review failed: '
   const reason = review.rationale
   const limit =
     review.riskLevel == null &&
     review.userAuthorization == null &&
     typeof reason === 'string' &&
     reason.length <= 8192 &&
-    (reason === prefix || reason.startsWith(prefix + ' '))
-  return { turnId: end.turnId, limit, retryAt: limit ? codexRetryClock(reason.slice(prefix.length).trim()) : undefined }
+    reason.startsWith(prefix) &&
+    usageNotice.test(reason.slice(prefix.length))
+  return { turnId: end.turnId, limit, retryAt: limit ? codexUsageRetryClock(reason.slice(prefix.length)) : undefined }
 }
 
 /** Codex exposes model-dependent reasoning choices; discovery remains serial. */
@@ -123,6 +130,68 @@ export function codexElicitationTool(
   if (call._meta?.claudeCode != null || call._meta?.['cognition.ai/toolName'] != null || call._meta?.mcp != null)
     return undefined
   return tool
+}
+
+/** Codex marks the owning question explicitly. Its wire field name can change on id collisions. */
+export function codexQuestionNotes(peer: string | undefined, request: CreateElicitationRequest) {
+  if (
+    peer !== '@agentclientprotocol/codex-acp' ||
+    request.mode !== 'form' ||
+    request._meta?.codex_approval_kind !== undefined
+  )
+    return
+  const delivery = plainToolRecord(request._meta?.codex)
+  if (!delivery) return
+  const timeout = delivery.autoResolutionMs
+  const asyncDelivery = delivery.delivery === 'async' && !Object.hasOwn(delivery, 'autoResolutionMs')
+  const blocking =
+    !Object.hasOwn(delivery, 'delivery') &&
+    (timeout === null || (typeof timeout === 'number' && Number.isSafeInteger(timeout) && timeout >= 0))
+  if (!asyncDelivery && !blocking) return
+  const schema = plainToolRecord(request.requestedSchema)
+  const fields = plainToolRecord(schema?.properties)
+  if (!fields) return
+  const notes = new Map<string, { name: string; other: string; hideOther: boolean; copyOtherToNote: boolean }>()
+  const seen = new Set<string>()
+  for (const [name, raw] of Object.entries(fields)) {
+    const note = plainToolRecord(raw)
+    const meta = plainToolRecord(plainToolRecord(note?._meta)?.codex)
+    if (meta?.role !== 'user_note') continue
+    const id = meta.questionId
+    if (typeof id !== 'string' || !id || !Object.hasOwn(fields, id)) continue
+    // An ambiguous pair must not hide either note or affect other questions.
+    if (seen.has(id)) {
+      notes.delete(id)
+      continue
+    }
+    seen.add(id)
+    if (
+      meta.isSecret !== false ||
+      note?.type !== 'string' ||
+      Object.keys(note).some((key) => !['type', 'title', '_meta'].includes(key)) ||
+      (Array.isArray(schema?.required) && schema.required.includes(name))
+    )
+      continue
+    const choice = plainToolRecord(fields[id])
+    const question = plainToolRecord(plainToolRecord(choice?._meta)?.codex)
+    if (
+      question?.isOther !== true ||
+      question.role !== undefined ||
+      question.isSecret !== false ||
+      choice?.type !== 'string' ||
+      !Array.isArray(choice.oneOf)
+    )
+      continue
+    // Codex reuses a real option with this label instead of appending its placeholder.
+    const other = choice.oneOf.map(plainToolRecord).find((option) => option?.const === 'None of the above')
+    if (!other || typeof other.const !== 'string' || other.title !== other.const) continue
+    const hideOther =
+      other === choice.oneOf.at(-1) && other.description === 'Provide a different answer in the note field.'
+    if (hideOther && choice.oneOf.length < 2) continue
+    // The async reply formatter drops the reserved label but retains user_note text.
+    notes.set(id, { name, other: other.const, hideOther, copyOtherToNote: !hideOther && asyncDelivery })
+  }
+  return notes.size ? notes : undefined
 }
 
 /** Additional approval context, e.g. a connector or mandated reviewer, stays with the native form. */

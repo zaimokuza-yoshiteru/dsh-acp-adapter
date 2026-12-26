@@ -208,16 +208,19 @@ export class ApprovalReviewIntents {
     const parent = directParent && agents?.get(directParent)
     const tree = captureSubagentTree(this.ctx, child)
     const turn = this.turns.get(child.session)
+    const identity = localSubagentIdentity(this.ctx, child)
     const hasLiveParent = () =>
       !!(
         parent &&
         tree &&
+        identity?.mode === 'continuable' &&
+        localSubagentIdentity(this.ctx, child)?.seq === identity.seq &&
         this.ctx.get('subagents', false)?.rootOf(parent) === tree.root &&
         currentProjections(this.ctx.get('sessionProjections', false), parent.session, [
           'subagentCatalog',
-        ])?.subagentCatalog?.some((entry) => entry.id === child.id && entry.mode !== 'external')
+        ])?.subagentCatalog?.some((entry) => entry.id === child.id && entry.mode === identity.mode)
       )
-    const verified = !!(tree && tree.root !== child && localSubagentIdentity(this.ctx, child) && hasLiveParent())
+    const verified = !!(tree && tree.root !== child && hasLiveParent())
     const classify = (input: UserMessage): TaskRole => {
       const recorded = turn?.messages.get(input.id)
       if (

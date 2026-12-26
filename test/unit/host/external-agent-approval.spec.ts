@@ -25,7 +25,17 @@ async function fixture() {
   session.append('approval/policy', { policy: 'never', source: 'delegation' })
   const agent = { id: session.id, session, ctx, status: 'running' } as Agent
   let live: Agent | undefined = agent
+  const pauses: string[] = []
+  const resumes: { id: string; cancelled?: boolean }[] = []
+  ctx.on('agent/paused', ({ agent: owner, id }) => {
+    if (owner === agent) pauses.push(id)
+  })
+  ctx.on('agent/resumed', ({ agent: owner, ...event }) => {
+    if (owner === agent) resumes.push(event)
+  })
   return {
+    pauses,
+    resumes,
     ctx,
     session,
     agent,
@@ -77,6 +87,8 @@ it.each(['allowed-once', 'rejected'] as const)(
       })
       expect(audit.map((record) => record.data.phase)).toEqual(['asked', 'decided'])
       expect(answers).toHaveBeenCalledOnce()
+      expect(f.pauses).toHaveLength(1)
+      expect(f.resumes).toEqual([{ id: f.pauses[0] }])
       expect(f.ctx.approval.overrideOf(f.session)).toBe('never')
       expect(f.ctx.sandboxPolicy.resolve({ session: f.session }).mode).toBe('workspace-write')
       expect(f.session.snapshotEvents().filter((event) => event.type === 'approval/asked')).toHaveLength(1)
@@ -107,8 +119,11 @@ it.each(['ask', 'never'] as const)(
       }
       const pending = f.approval.request({ ...request, signal: abort.signal })
       await called.promise
+      expect(f.pauses).toHaveLength(1)
+      expect(f.resumes).toEqual([])
       abort.abort()
       expect(await pending).toBe('cancelled')
+      expect(f.resumes).toEqual([{ id: f.pauses[0], cancelled: true }])
       gate.resolve('allowed-once')
       const next = f.approval.request(request)
       f.disposeAgent()
@@ -129,6 +144,47 @@ it('fails closed without an answerer, for a throwing answerer or a foreign Agent
     })
     expect(await f.approval.request({ agent: f.agent, toolName: 'external' })).toBe('unavailable')
     expect(await f.approval.request({ agent: { ...f.agent }, toolName: 'external' })).toBe('unavailable')
+    expect(f.pauses).toHaveLength(2)
+    expect(new Set(f.pauses).size).toBe(2)
+    expect(f.resumes).toEqual(f.pauses.map((id) => ({ id })))
+  } finally {
+    await f.ctx.fiber.dispose()
+  }
+})
+
+it('resumes overlapping external approvals by their own pause id, even when the second finishes first', async () => {
+  const f = await fixture()
+  const first = Promise.withResolvers<'rejected'>()
+  f.ctx.on('approval/request', ({ toolName }) =>
+    toolName === 'first' ? first.promise : Promise.resolve('allowed-once' as const),
+  )
+  try {
+    const pending = f.approval.request({ agent: f.agent, toolName: 'first' })
+    expect(await f.approval.request({ agent: f.agent, toolName: 'second' })).toBe('allowed-once')
+    expect(new Set(f.pauses).size).toBe(2)
+    expect(f.resumes).toEqual([{ id: f.pauses[1] }])
+    first.resolve('rejected')
+    expect(await pending).toBe('rejected')
+    expect(f.resumes).toEqual([{ id: f.pauses[1] }, { id: f.pauses[0] }])
+  } finally {
+    first.resolve('rejected')
+    await f.ctx.fiber.dispose()
+  }
+})
+
+it('pairs an aborted external approval even when a pause listener cancels before dispatch', async () => {
+  const f = await fixture()
+  const abort = new AbortController()
+  const answer = vi.fn(async () => 'allowed-once' as const)
+  f.ctx.on('agent/paused', () => abort.abort())
+  f.ctx.on('approval/request', answer)
+  try {
+    const request = { agent: f.agent, toolName: 'external', signal: abort.signal }
+    expect(await f.approval.request(request)).toBe('cancelled')
+    expect(await f.approval.request(request)).toBe('cancelled')
+    expect(answer).not.toHaveBeenCalled()
+    expect(f.pauses).toHaveLength(1)
+    expect(f.resumes).toEqual([{ id: f.pauses[0], cancelled: true }])
   } finally {
     await f.ctx.fiber.dispose()
   }

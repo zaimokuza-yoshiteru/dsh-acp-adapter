@@ -32,7 +32,6 @@ export type OptionalBundle =
   | 'plugin-market-bundle'
   | 'forge-bundle'
   | 'badge-skill-bundle'
-  | 'ralph-bundle'
 
 export function optionalBundleName(bundle: OptionalBundle) {
   return bundle === 'session-auto-resume' ||

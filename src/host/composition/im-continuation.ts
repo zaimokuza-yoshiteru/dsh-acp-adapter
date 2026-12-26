@@ -11,8 +11,12 @@ import { serviceIdentity } from './service-identity.ts'
 interface StoredMessage {
   key: string
   seq: number
-  chat: { key: string; source: string; bot: string; ref: { id: string } }
-  thread?: { id: string }
+  chat: {
+    key: string
+    source: string
+    bot: string
+    ref: { id: string; type: string; parent?: { id: string; type: string }; rootMessageId?: string }
+  }
   via: string
   addressed: boolean
   sender: { self: boolean; id: string }
@@ -45,7 +49,7 @@ interface ImService {
           owner: string
           composition: ImComposition
           generation: number
-          bindings: { chat: string; thread?: string; writable: boolean }[]
+          chat?: string
         }
       | undefined
     trigger(id: string): StoredMessage | undefined
@@ -58,6 +62,13 @@ interface ImService {
     ): { dispatch: string; outcome?: { kind: string; by?: string; sessions?: readonly string[] } } | undefined
   }
   chat(key: string): StoredMessage['chat'] | undefined
+  resolveChat(request: {
+    session: NonNullable<ReturnType<ImService['sessions']['get']>>
+    kind: 'read'
+    purpose: string
+    requested: string
+    trigger: StoredMessage
+  }): Promise<StoredMessage['chat']>
 }
 
 function digest(value: string): string {
@@ -116,30 +127,44 @@ function admittedDelivery(ctx: Context, sessionId: string, key: string) {
   const im: ImService | undefined = ctx.get('im', false)
   const session = im?.sessions.get(sessionId)
   const msg = im?.history.get(key)
-  const binding =
-    msg &&
-    session?.bindings.find((b) => b.chat === msg.chat.key && (b.thread === undefined || b.thread === msg.thread?.id))
+  if (!im || !msg || !session) return
+  // DSH 0.4 stores a default chat on the dispatcher, not a list of grants.
+  // A thread is a chat in its own right. Parent admission must not collapse
+  // sibling threads into the same recovery scope.
+  const { ref } = msg.chat
+  const thread = ref.type === 'thread'
+  if (thread && (!ref.parent?.id || ref.parent.type === 'thread' || !ref.rootMessageId)) return
+  const parent = thread ? ref.parent?.id : undefined
+  const current = im.chat(msg.chat.key)
+  if (
+    !current ||
+    current.key !== msg.chat.key ||
+    current.source !== msg.chat.source ||
+    current.bot !== msg.chat.bot ||
+    current.ref.id !== ref.id ||
+    current.ref.type !== ref.type ||
+    current.ref.parent?.id !== ref.parent?.id ||
+    current.ref.rootMessageId !== ref.rootMessageId
+  )
+    return
   // The original chat survives rule withdrawal. Match the live source registry
   // in the same order as IM intake, including rules without a dispatcher.
   const allows = (list: readonly string[] | undefined, id: string) =>
     list === undefined || list.length === 0 || list.includes(id)
-  const source =
-    msg &&
-    im?.sources
-      .list()
-      .find(
-        (rule) =>
-          (rule.bot === '*' || rule.bot === msg.chat.bot) &&
-          allows(rule.chats, msg.chat.ref.id) &&
-          allows(rule.users, msg.sender.id),
-      )
-  const routed = im?.store.state(key)
+  const source = im.sources
+    .list()
+    .find(
+      (rule) =>
+        (rule.bot === '*' || rule.bot === msg.chat.bot) &&
+        (allows(rule.chats, ref.id) || (parent !== undefined && allows(rule.chats, parent))) &&
+        allows(rule.users, msg.sender.id),
+    )
+  const routed = im.store.state(key)
   // Another IM strategy can call sessions.deliver with the same canonical ID.
   // Only the completed platform waterfall attests who handled that message.
   if (
-    !im ||
     !source?.dispatch ||
-    session?.sessionId !== sessionId ||
+    session.sessionId !== sessionId ||
     session.key !== `im:dispatcher:${source.id}` ||
     session.owner !== 'dispatcher' ||
     routed?.dispatch !== 'done' ||
@@ -147,7 +172,6 @@ function admittedDelivery(ctx: Context, sessionId: string, key: string) {
     routed.outcome.by !== 'dispatcher' ||
     routed.outcome.sessions?.length !== 1 ||
     routed.outcome.sessions[0] !== sessionId ||
-    !msg ||
     msg.key !== key ||
     msg.via !== 'platform' ||
     msg.sender.self !== false ||
@@ -156,10 +180,8 @@ function admittedDelivery(ctx: Context, sessionId: string, key: string) {
     msg.seq < 1 ||
     !Number.isSafeInteger(session.generation) ||
     !msg.chat.source ||
-    im.chat(msg.chat.key)?.source !== msg.chat.source ||
-    !binding ||
     source.id !== msg.chat.source ||
-    source.writable !== binding.writable ||
+    typeof source.writable !== 'boolean' ||
     // The dispatcher resets this generation on its next delivery if its
     // configured composition changed. Do not send into the old one meanwhile.
     session.composition.agentPreset !== source.dispatch.agentPreset ||
@@ -176,12 +198,14 @@ function admittedDelivery(ctx: Context, sessionId: string, key: string) {
       session.generation,
       msg.chat.key,
       msg.chat.source,
-      msg.thread?.id ?? null,
-      binding.thread ?? null,
-      binding.writable,
+      ref.type,
+      parent ?? null,
+      ref.rootMessageId ?? null,
+      session.chat ?? null,
+      source.writable,
     ]),
   )
-  return { im, msg, scope, owner: serviceIdentity(im) }
+  return { im, msg, session, scope, owner: serviceIdentity(im) }
 }
 
 export function captureImDisconnect(
@@ -221,6 +245,18 @@ export async function proveImContinuation(
     if (!key) return
     const delivery = admittedDelivery(ctx, sessionId, key)
     if (!delivery || delivery.scope !== fence.scope || delivery.msg.seq <= fence.seq) return
+
+    // Respect the live im/resolve-chat policy, including third-party restrictions.
+    // Resolve the exact triggering chat rather than the dispatcher's default.
+    if (signal?.aborted) return
+    const resolved = await delivery.im.resolveChat({
+      session: delivery.session,
+      kind: 'read',
+      purpose: 'dsh-acp-continuation',
+      requested: delivery.msg.chat.key,
+      trigger: delivery.msg,
+    })
+    if (resolved.key !== delivery.msg.chat.key || resolved.source !== delivery.msg.chat.source) return
 
     // IM assigns seq after asynchronous media reads. A pre-disconnect frame can therefore
     // have a newer seq. Only intake's own receivedAt establishes arrival order.

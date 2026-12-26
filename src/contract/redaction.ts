@@ -9,8 +9,19 @@ const SLACK = /\bxox[bparsce]-[A-Za-z0-9-]{16,}\b/g
 const GOOGLE_API_KEY = /\bAIza[0-9A-Za-z_-]{35}\b/g
 const GOOGLE_CLIENT_SECRET = /\bGOCSPX-[A-Za-z0-9_-]{20,}\b/g
 const PEM_PRIVATE_KEY = /-----BEGIN ((?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY)-----[\s\S]*?-----END \1-----/g
-// Credentials live before the last @ in the authority. Leave the host, path, query, and encoded characters intact.
+// Remove authority credentials and signed query values, preserving the rest of the URL.
 const URL_USERINFO = /(:\/\/)[^\s\\/?#<>"`]+@/g
+const SIGNED_QUERY = /([?&](?:sig|(?:x-amz-|x-goog-)?signature)=)[^&#\s"'`<>\\]+/gi
+// Match complete credential options, not flags such as --max-tokens or --tokenizer.
+const CREDENTIAL_OPTION =
+  /--(?:(?:(?:access|api|auth|bearer|refresh|session)[_-]?)?token|api[_-]?key|password|passwd|(?:client[_-]?)?secret)/
+const CREDENTIAL_FLAG = new RegExp(`^${CREDENTIAL_OPTION.source}$`, 'i')
+// Codex also flattens argv into an Action line. A shell word can contain adjacent quoted and escaped fragments.
+const SHELL_WORD = /(?:[^\s"'\\|;&]|\\[^\r\n]|'[^'\r\n]*(?:'|$)|"(?:[^"\\\r\n]|\\[^\r\n])*(?:"|$))+/
+const CREDENTIAL_ARGUMENT = new RegExp(
+  String.raw`(^|[\s"'])((?:${CREDENTIAL_OPTION.source}(?:[ \t]+|=))+)${SHELL_WORD.source}`,
+  'gim',
+)
 const SENSITIVE_FIELD = /(?:token|secret|password|passwd|authorization|api[_-]?key|cookie|credential|private[_-]?key)/i
 const NUMERIC_USAGE_FIELDS = new Set([
   'inputtokens',
@@ -66,6 +77,7 @@ export function createSensitiveFieldMatcher() {
     if (isSensitiveActivityField(key, value)) return true
     if (Array.isArray(parent)) {
       const name = parent[Number(key) - 1]
+      if (typeof name === 'string' && CREDENTIAL_FLAG.test(name)) return true
       if (Number(key) % 2 !== 1 || !isSensitiveHeaderName(name, value)) return false
       // Standalone pairs also occur without a containing "headers" property.
       return inHeaders || /^(?:(?:set-)?cookie|(?:proxy-)?authorization|api[_-]?key|x-[a-z0-9_-]+)$/i.test(name.trim())
@@ -81,6 +93,8 @@ export function createSensitiveFieldMatcher() {
 export function redactSecretText(value: string): string {
   return value
     .replace(URL_USERINFO, '$1<redacted>@')
+    .replace(SIGNED_QUERY, '$1<redacted>')
+    .replace(CREDENTIAL_ARGUMENT, '$1$2<redacted>')
     .replace(JSON_HEADER, '$1"<redacted>"')
     .replace(ESCAPED_HEADER, '$1$2 <redacted>$3')
     .replace(QUOTED_HEADER, '$1$2 <redacted>$3')

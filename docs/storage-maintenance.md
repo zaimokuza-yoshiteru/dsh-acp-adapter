@@ -4,7 +4,7 @@
 
 ## 整理或降级
 
-**释放空间**。在 **插件详情 → 插件维护 → ACP 插件存储** 查看数据库与写前日志（WAL）大小。选择 **下次启动时整理**，退出共享数据库的所有 DSH 实例后重新打开。重启前可以取消。请为验证副本和重写过程留足空间。完成后面板显示回收量。整理保留工具和审批历史，DSH 会话正文由宿主管理。
+**释放空间**。在 **插件详情 → 设置 → 插件维护 → ACP 插件存储** 查看数据库与写前日志（WAL）大小。选择 **下次启动时整理**，退出共享数据库的所有 DSH 实例后重新打开。重启前可以取消。请为验证副本和重写过程留足空间。完成后面板显示回收量。整理保留工具和审批历史，DSH 会话正文由宿主管理。
 
 **回退到不支持压缩的版本**。新库默认启用无损压缩。已有内联库在整理成功转换至少一条详情后才启用。判断是否需要还原时，请查看 `packedFormat`。即使只有小记录，启用了压缩的库也需要还原。
 
@@ -31,7 +31,7 @@ node ./lib/persistence/sidecar-maintenance-cli.js compact "/path/to/sidecar.sqli
 
 ## English
 
-**Reclaim space.** Open **Plugin details → Plugin maintenance → ACP plugin storage** to check the database and write-ahead log (WAL). Choose **Compact on next startup**, quit all DSH instances sharing the database and reopen DSH. Cancel any time before restart. Allow extra space for the verified copy and database rewrite. The panel reports space reclaimed. Compaction preserves tool and approval history. DSH manages conversation text separately.
+**Reclaim space.** Open **Plugin details → Settings → Plugin maintenance → ACP plugin storage** to check the database and write-ahead log (WAL). Choose **Compact on next startup**, quit all DSH instances sharing the database and reopen DSH. Cancel any time before restart. Allow extra space for the verified copy and database rewrite. The panel reports space reclaimed. Compaction preserves tool and approval history. DSH manages conversation text separately.
 
 **Downgrade to a version without compression.** New databases enable lossless compression by default. Existing inline databases enable it once manual compaction converts at least one detail. Check `packedFormat` to decide whether to restore the inline format. A database with compression enabled needs restoration even if all records are small.
 

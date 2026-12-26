@@ -146,11 +146,10 @@ function setup(owner = false) {
       select({ providers: ['acp-codex'], historicalProviders: [] }),
   }
   const control = () => {
-    seed([undefined, 0, snapshot, false, false, null, false, 0])
+    seed([snapshot, false, false, null, false, 0])
     const control = AcpAgentControl({
       ...common,
-      watchDefaultProvider: () => () => {},
-      getDefaultProvider: async () => 'acp-codex',
+      defaults: { getSnapshot: () => undefined, subscribe: () => () => {} },
       feedback: { report: vi.fn() },
     } as never)
     return nodes(control).find((node) => node.type === AgentSessionMenu)!

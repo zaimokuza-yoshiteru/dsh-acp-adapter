@@ -1,4 +1,5 @@
 import type * as acp from '@agentclientprotocol/sdk'
+import { antigravityFileTarget } from '../../agents/antigravity.ts'
 
 function toPlainRecord(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -169,13 +170,8 @@ export function normalizeAntigravityPresentation(
         nextContent = [{ type: 'content' as const, content: { type: 'text' as const, text: formatted_output } }]
       }
     }
-  } else if (name === 'read') {
-    const path = firstString(input, ['path', 'file_path', 'AbsolutePath', 'absolute_path'])
-    if (path !== undefined) {
-      nextInput = { ...(input ?? {}), path, file_path: path }
-    }
-  } else if (name === 'edit') {
-    const path = firstString(input, ['path', 'file_path', 'TargetFile', 'target_file'])
+  } else if (name === 'read' || name === 'edit') {
+    const { path } = antigravityFileTarget(name, input)
     if (path !== undefined) {
       nextInput = { ...(input ?? {}), path, file_path: path }
     }

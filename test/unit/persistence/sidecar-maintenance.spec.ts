@@ -1,4 +1,16 @@
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, mkdirSync } from 'node:fs'
+import {
+  chmodSync,
+  linkSync,
+  lstatSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+  readFileSync,
+  readdirSync,
+  existsSync,
+  mkdirSync,
+  symlinkSync,
+} from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
@@ -185,12 +197,57 @@ it('refuses a busy source or unowned scratch directory without touching existing
     reader.close()
   }
   const scratch = path + '.maintenance'
-  mkdirSync(scratch)
+  mkdirSync(scratch, { mode: 0o700 })
+  await expect(compactSidecar(path)).rejects.toMatchObject({ code: 'SIDECAR_MAINTENANCE_FAILED' })
+  expect(readdirSync(scratch)).toEqual([])
   const unexpected = join(scratch, 'copy.sqlite')
   writeFileSync(unexpected, 'foreign file')
   await expect(compactSidecar(path)).rejects.toMatchObject({ code: 'SIDECAR_MAINTENANCE_FAILED' })
   expect(readFileSync(unexpected, 'utf8')).toBe('foreign file')
 })
+
+const maintenanceMarker = 'dsh-acp activity maintenance v1\n'
+
+it('does not follow a workspace symlink or Windows junction into a marked directory', async () => {
+  const { path, root } = await fixture()
+  const target = join(root, 'other')
+  mkdirSync(target, { mode: 0o700 })
+  writeFileSync(join(target, 'owner'), maintenanceMarker, { mode: 0o600 })
+  writeFileSync(join(target, 'copy.sqlite'), 'foreign', { mode: 0o600 })
+  const scratch = path + '.maintenance'
+  symlinkSync(target, scratch, process.platform === 'win32' ? 'junction' : 'dir')
+  await expect(compactSidecar(path)).rejects.toMatchObject({ code: 'SIDECAR_MAINTENANCE_FAILED' })
+  expect(lstatSync(scratch).isSymbolicLink()).toBe(true)
+  expect(readFileSync(join(target, 'copy.sqlite'), 'utf8')).toBe('foreign')
+})
+
+it
+  .skipIf(process.platform === 'win32')
+  .each(['directory', 'owner', 'shared copy', 'linked owner', 'linked journal', 'hard-linked WAL'] as const)(
+  'refuses an unsafe maintenance %s before deleting any previous copy',
+  async (unsafe) => {
+    const { path, root } = await fixture()
+    const scratch = path + '.maintenance'
+    const marker = join(scratch, 'owner')
+    const copy = join(scratch, 'copy.sqlite')
+    const external = join(root, 'outside')
+    mkdirSync(scratch, { mode: 0o700 })
+    writeFileSync(external, maintenanceMarker, { mode: 0o600 })
+    writeFileSync(copy, 'foreign', { mode: 0o600 })
+    if (unsafe === 'linked owner') symlinkSync(external, marker)
+    else writeFileSync(marker, maintenanceMarker, { mode: 0o600 })
+    if (unsafe === 'directory') chmodSync(scratch, 0o755)
+    if (unsafe === 'owner') chmodSync(marker, 0o644)
+    if (unsafe === 'shared copy') chmodSync(copy, 0o644)
+    if (unsafe === 'hard-linked WAL') linkSync(external, copy + '-wal')
+    if (unsafe === 'linked journal') symlinkSync(external, copy + '-journal')
+    await expect(compactSidecar(path)).rejects.toMatchObject({ code: 'SIDECAR_MAINTENANCE_FAILED' })
+    expect(readFileSync(copy, 'utf8')).toBe('foreign')
+    expect(readFileSync(external, 'utf8')).toBe(maintenanceMarker)
+    if (unsafe === 'linked journal') expect(lstatSync(copy + '-journal').isSymbolicLink()).toBe(true)
+    if (unsafe === 'hard-linked WAL') expect(lstatSync(external).nlink).toBe(2)
+  },
+)
 
 it('reports a damaged compressed revision without making the source look restored', async () => {
   const { path, root, revisions } = await fixture()

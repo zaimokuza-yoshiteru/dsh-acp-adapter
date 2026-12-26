@@ -85,8 +85,8 @@ describe('ACP failures through the published LLM and AgentLoop boundary', () => 
       const unregister = ctx.llm.registerAdapter(['acp-test'], adapter)
       cleanup.push(unregister)
       const observed: LlmFailure[] = []
-      ctx.on('agent/request-error', ({ failure }, next) => {
-        observed.push(failure)
+      ctx.on('agent/request-finish', ({ reason }, next) => {
+        if (reason.kind === 'error' || reason.kind === 'aborted') observed.push(reason.failure)
         return next()
       })
       const agent = await driver.create(

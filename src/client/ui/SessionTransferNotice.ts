@@ -5,14 +5,15 @@ import { acpAgentIdFromRoute } from '../../contract/agent-config.ts'
 import type { AcpScopeSnapshot } from '../data/logic.ts'
 import { includesRoute, type UseRouteOwnership } from '../data/managed-routes.ts'
 import { draftReferences, referenceScope } from './reference-scope.ts'
-import { selectedAgentProvider, useComposerDefault, type ComposerDefaultProvider } from './composer-provider.ts'
+import { selectedAgentProvider, useComposerDefault } from './composer-provider.ts'
+import type { ComposerDefaults } from '../coordinator/composer-catalog.ts'
 import css from './SessionHandoff.module.css'
 
 const notices = { same: null, cross: 'crossWorkspaceReference', unknown: 'unknownWorkspaceReference' } as const
 
 type Props = PropsRuntime<'conversation.input.dock'> &
-  PropsLocale<'acpActivity'> &
-  ComposerDefaultProvider & {
+  PropsLocale<'acpActivity'> & {
+    readonly defaults: ComposerDefaults
     useRouteOwnership: UseRouteOwnership
     useAgentSettings: SnapshotSelectorHook<AcpScopeSnapshot>
   }
@@ -30,13 +31,12 @@ function Notice({
   useRouteOwnership,
   useWorkspaces,
   useAgentSettings,
-  getDefaultProvider,
-  watchDefaultProvider,
+  defaults,
   references,
   legacy,
   t,
 }: Props & { legacy: boolean; references: string }) {
-  const fallback = useComposerDefault(getDefaultProvider, watchDefaultProvider)
+  const fallback = useComposerDefault(defaults)?.provider
   const provider = selectedAgentProvider(useProjection('modelSelection'), fallback)
   const owned = useRouteOwnership((routes) => includesRoute(routes.providers, provider))
   const id = provider && owned ? acpAgentIdFromRoute(provider) : undefined

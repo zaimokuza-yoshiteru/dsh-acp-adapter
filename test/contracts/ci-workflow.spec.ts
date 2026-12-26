@@ -46,7 +46,7 @@ describe('CI coverage and isolation', () => {
   })
 
   it('checks all pull requests and restricts push CI to main and the shared Alpha and RC development branch', () => {
-    expect(workflow.on.push).toEqual({ branches: ['main', '0.3.0-alpha'] })
+    expect(workflow.on.push).toEqual({ branches: ['main', '0.3.0-alpha', '0.4.0-alpha'] })
     expect(workflow.on).toHaveProperty('pull_request', null)
     expect(workflow.on.workflow_dispatch.inputs.macos_intel).toMatchObject({ type: 'boolean', default: false })
     expect(workflow.concurrency).toEqual({

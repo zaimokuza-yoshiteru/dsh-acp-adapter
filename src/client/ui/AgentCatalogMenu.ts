@@ -1,5 +1,6 @@
-import { createElement as h, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { createElement as h, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { IconPlusOutlineMedium, Menu } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
 import { draftFromCatalogEntry, emptyDraft, type AgentDraft } from '../data/logic.ts'
 import { catalogEntries, type AcpCatalogEntry } from '../data/catalog.ts'
 import type { AcpTranslate } from './agent-settings-types.ts'
@@ -60,12 +61,17 @@ export function AgentCatalogMenu({
     }
   }, [addMenuOpen, addTrigger])
   const customAgentItemId = 'custom'
-  const needle = query.trim().toLowerCase()
-  const entries = addMenuOpen
-    ? catalogEntries().filter((entry) =>
-        [entry.name, entry.id, entry.command].some((field) => field.toLowerCase().includes(needle)),
-      )
-    : []
+  const catalog = useMemo(
+    () =>
+      addMenuOpen
+        ? new TextSearchIndex(catalogEntries(), (entry) => ({
+            fuzzy: [entry.name, entry.id],
+            substring: [entry.command],
+          }))
+        : undefined,
+    [addMenuOpen],
+  )
+  const entries = catalog?.search(query) ?? []
   const verified = entries.filter((entry) => entry.verification === 'adapter-tested')
   const unverified = entries.filter((entry) => entry.verification === 'unverified')
   const catalogItem = (entry: AcpCatalogEntry) => ({

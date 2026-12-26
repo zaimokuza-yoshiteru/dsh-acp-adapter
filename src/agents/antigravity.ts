@@ -9,6 +9,30 @@ export const antigravityCompatibility = {
   eagerCatalogBytes: 32 * 1024,
 } as const
 
+/** Use the same target for display and approval. Never overwrite a conflicting wire alias. */
+export function antigravityFileTarget(name: unknown, rawInput: unknown): { path?: string; conflict?: true } {
+  if (name !== 'read' && name !== 'edit') return {}
+  const input = plainToolRecord(rawInput)
+  if (!input) return {}
+  const keys =
+    name === 'read'
+      ? ['path', 'file_path', 'AbsolutePath', 'absolute_path']
+      : ['path', 'file_path', 'TargetFile', 'target_file']
+  const path = keys
+    .map((key) => input[key])
+    .find((value): value is string => typeof value === 'string' && value.length > 0)
+  if (path === undefined) return {}
+  return keys.some((key) => Object.hasOwn(input, key) && input[key] !== path) ? { conflict: true } : { path }
+}
+
+// Presentation only. A wire name may explain an ambiguity, never authorize a tool.
+export function antigravityPathConflict(call: ToolCallUpdate): boolean {
+  const input = plainToolRecord(call.rawInput)
+  const wrapped = typeof input?.ToolName === 'string' && Object.hasOwn(input, 'Arguments')
+  const name = wrapped ? input.ToolName : /(?:^|_)(read|edit)$/.exec(call.name ?? '')?.[1]
+  return antigravityFileTarget(name, wrapped ? input.Arguments : input).conflict === true
+}
+
 /** Match only the observed Antigravity interaction transport signature; this is not permission authority. */
 export function isAntigravityInteractionCall(value: unknown): boolean {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
@@ -63,21 +87,79 @@ function matchesToolInput(input: unknown, serverName: string, tool: string): boo
     (!Object.hasOwn(data, 'server') || data.server === serverName) &&
     (!Object.hasOwn(data, 'tool') || data.tool === tool) &&
     (!Object.hasOwn(data, 'serverName') || data.serverName === serverName) &&
-    (!Object.hasOwn(data, 'toolName') || data.toolName === tool) &&
-    (!Object.hasOwn(data, 'ServerName') || data.ServerName === serverName) &&
-    (!Object.hasOwn(data, 'ToolName') || data.ToolName === tool)
+    (!Object.hasOwn(data, 'toolName') || data.toolName === tool)
   )
 }
 
-/** A direct call needs the exact name and Run title, or an independently valid MCP envelope. */
+function isAntigravityReviewMeta(value: unknown): boolean {
+  const agy = plainToolRecord(value)
+  // The review result is informational. Never accept another tool or server claim here.
+  return agy !== undefined && Object.keys(agy).every((key) => key === 'autoReview')
+}
+
+function isSafeAntigravityMeta(meta: unknown): boolean {
+  if (meta === undefined) return true
+  const metadata = plainToolRecord(meta)
+  if (metadata === undefined) return false
+  return Object.entries(metadata).every(([key, value]) => {
+    if (key === 'is_mcp_tool_call') return value === true
+    return key === 'antigravity' && isAntigravityReviewMeta(value)
+  })
+}
+
+/** A malformed wrapper can fence a local tool, but cannot fall through to a
+ * direct name or metadata claim. Never unwrap partial approval context. */
+function antigravityDeferredInput(
+  call: ToolCallUpdate,
+  serverName: string,
+): { tool?: string; args?: Record<string, unknown>; ambiguous?: true } | undefined {
+  const input = plainToolRecord(call.rawInput)
+  if (
+    call.name !== 'call_mcp_tool' &&
+    !(input && ['ServerName', 'ToolName', 'Arguments'].some((key) => Object.hasOwn(input, key)))
+  )
+    return undefined
+  const malformed = call.name === 'call_mcp_tool' ? { ambiguous: true as const } : {}
+  if (
+    !input ||
+    !Object.hasOwn(input, 'ServerName') ||
+    typeof input.ServerName !== 'string' ||
+    !input.ServerName.trim() ||
+    !Object.hasOwn(input, 'ToolName') ||
+    typeof input.ToolName !== 'string' ||
+    !input.ToolName ||
+    Object.keys(input).some((key) => key !== 'ServerName' && key !== 'ToolName' && key !== 'Arguments') ||
+    !isSafeAntigravityMeta(call._meta)
+  )
+    return malformed
+  const args = Object.hasOwn(input, 'Arguments') ? plainToolRecord(input.Arguments) : {}
+  const tool = input.ToolName
+  const nameMatches =
+    call.name == null ||
+    call.name === 'call_mcp_tool' ||
+    call.name === tool ||
+    antigravityDirectTool(call.name, serverName) === tool ||
+    call.name === `mcp__${serverName}__${tool}` ||
+    call.name === `${serverName}_${tool}`
+  if (!args || !nameMatches || call.title !== `MCP Tool ${tool}`) return malformed
+  // A consistent foreign dispatch stays outside this lease and keeps its own policy.
+  if (input.ServerName !== serverName) return {}
+  return { tool, args }
+}
+
+/** Match a deferred envelope before considering a direct name or MCP metadata. */
 export function antigravityToolIdentity(
   call: ToolCallUpdate,
   serverName: string,
 ): {
   tool?: string
-  source?: 'antigravity-meta' | 'name'
+  source?: 'antigravity-meta' | 'antigravity-deferred-input' | 'name'
+  args?: Record<string, unknown>
+  ambiguous?: true
 } {
   if (isAntigravityInteractionCall(call)) return {}
+  const deferred = antigravityDeferredInput(call, serverName)
+  if (deferred !== undefined) return { source: 'antigravity-deferred-input', ...deferred }
   const metadata = plainToolRecord(call._meta)
   const mcp = plainToolRecord(metadata?.mcp)
   const hasMetadataIdentity =
@@ -88,8 +170,7 @@ export function antigravityToolIdentity(
     if (
       direct &&
       call.title === `Run ${call.name}` &&
-      (call._meta === undefined ||
-        (metadata && Object.keys(metadata).every((key) => key === 'is_mcp_tool_call' && metadata[key] === true))) &&
+      isSafeAntigravityMeta(call._meta) &&
       matchesToolInput(call.rawInput, serverName, direct)
     )
       return { tool: direct, source: 'name' }
@@ -128,6 +209,8 @@ export function antigravityToolIdentity(
     (call.title != null &&
       (direct !== undefined || call.title.startsWith('Run mcp_') || call.title.startsWith(serverName + '_')) &&
       antigravityTitledTool(call.title, serverName) !== tool) ||
+    (call.title?.startsWith('MCP Tool ') && call.title !== `MCP Tool ${tool}`) ||
+    (Object.hasOwn(metadata, 'antigravity') && !isAntigravityReviewMeta(metadata.antigravity)) ||
     Object.hasOwn(metadata, 'codebuddy.ai/toolName') ||
     (Object.hasOwn(metadata, 'is_mcp_tool_call') && metadata.is_mcp_tool_call !== true) ||
     !metaMatches(metadata, 'server', server) ||

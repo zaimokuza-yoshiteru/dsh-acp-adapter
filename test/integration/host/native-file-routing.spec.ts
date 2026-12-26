@@ -5,7 +5,7 @@ import { questionTextIn } from '../../../src/contract/permission-question.ts'
 import { profilePermissionHandlers } from '../../../src/host/composition/profile-permissions.ts'
 import { SessionReviewActivity } from '../../../src/host/approval-review/session-activity.ts'
 import { resolvePromptPermission } from '../../../src/runtime/session/prompt-permission.ts'
-import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createDetachedSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
@@ -34,6 +34,7 @@ import { nativeFileToolNames } from '../../../src/contract/delegation.ts'
 import { createDshToolBridge, createDshToolBridgeKey } from '../../../src/host/tools/bridge.ts'
 import { AcpSessionFacts } from '../../../src/host/composition/session-facts.ts'
 import { installSessionQueryGuard } from '../../../src/host/tools/session-query-guard.ts'
+import { hasLocalToolHost } from '../../../src/host/handoff/execution-host.ts'
 import { registerNonFileGuard } from '../../../src/host/tools/native-file-routing.ts'
 
 const cleanup: Array<() => Promise<unknown>> = []
@@ -130,16 +131,19 @@ async function localHost(Filesystem = OfficialLocalFileSystem, Subprocess = Loca
 
 type LocalHost = Awaited<ReturnType<typeof localHost>>
 
-async function mountExecHost(f: LocalHost, config: { allowHostSwitch?: boolean; style?: string } = {}) {
+const offline = { kind: 'exec-host', id: 'offline-build', cwd: '/build' } as const
+
+async function mountExecHost(f: LocalHost, config: { style?: string } = {}) {
   const host = createRequire(createRequire(import.meta.url).resolve('@deepseek-ai/dsh/package.json'))
   const bundle = pathToFileURL(host.resolve('@deepseek-ai/dsh-client-ui-exec-host/package.json')).href
   await f.ctx.plugin(Loader, { baseUrl: bundle })
   await f.ctx.loader.create({ name: '@deepseek-ai/dsh-exec-host' })
   const routing = await f.ctx.loader.create({
-    name: '@deepseek-ai/dsh-tool-exec-host',
+    name: '@deepseek-ai/dsh-exec-host-policy',
     config,
   })
   await f.ctx.loader.await()
+  expect(f.ctx.execHostPolicy.canSwitchHosts(f.agent.session)).toBe(false)
   f.refresh()
   return routing
 }
@@ -162,6 +166,7 @@ async function patchApproval(wireProfile?: string, host?: LocalHost) {
       revoke = false,
       metadata,
       snapshot = malformed,
+      snapshotTitle,
       handler,
     }: {
       tool?: string | null
@@ -171,6 +176,7 @@ async function patchApproval(wireProfile?: string, host?: LocalHost) {
       revoke?: boolean | (() => Promise<void>)
       metadata?: acp.ToolCallUpdate['_meta']
       snapshot?: unknown
+      snapshotTitle?: string
       handler?: Parameters<typeof resolvePromptPermission>[1]['handler']
     } = {},
   ) => {
@@ -194,7 +200,9 @@ async function patchApproval(wireProfile?: string, host?: LocalHost) {
         lease: () => lease,
         signal: new AbortController().signal,
         review: undefined,
-        snapshots: new Map([['one', { toolCallId: 'one', rawInput: snapshot }]]),
+        snapshots: new Map([
+          ['one', { toolCallId: 'one', rawInput: snapshot, ...(snapshotTitle && { title: snapshotTitle }) }],
+        ]),
         reviewedOperations: new WeakMap(),
         agent: () => undefined,
         verifiedCwd: () => undefined,
@@ -362,6 +370,149 @@ it.each(['claude', 'codex', 'devin', 'opencode', 'codebuddy', 'antigravity'] as 
     expect(ask).toHaveBeenCalledOnce()
   },
 )
+
+it('routes an exact lazy Antigravity patch through DSH preflight even when the dispatcher reports execute', async () => {
+  const { run, server, malformed } = await patchApproval('antigravity', await localHost(undefined, undefined, true))
+  const f = patchPolicy('antigravity')
+  const call = { handler: f.handler, tool: 'call_mcp_tool', title: 'MCP Tool apply_patch', kind: 'execute' as const }
+  const wrap = (args: unknown) => ({ ServerName: server, ToolName: 'apply_patch', Arguments: args })
+  const input = { input: patchInput }
+  const raw = wrap(input)
+  const denied = await run(wrap(malformed), call)
+  expect(denied.checks).toEqual(['invalid-patch'])
+  expect(denied.result).toMatchObject({ optionId: 'decline-this' })
+  expect(f.evaluate).not.toHaveBeenCalled()
+  f.evaluate.mockResolvedValue({ decision: 'allow-once', reason: 'Allowed by policy rule' })
+  expect((await run(raw, call)).result).toMatchObject({ optionId: 'ok' })
+  expect(f.evaluate.mock.calls[0]![0].params.toolCall).toMatchObject({
+    name: 'apply_patch',
+    kind: 'edit',
+    rawInput: input,
+  })
+  expect(f.ask).not.toHaveBeenCalled()
+  const sandbox = { ...input, sandbox_permissions: 'danger-full-access', justification: 'Move beyond this workspace' }
+  expect((await run(wrap(sandbox), call)).result).toMatchObject({ optionId: 'decline-this' })
+  const card = f.ask.mock.calls[0]![0].questions[0]!
+  expect(card.question).toContain('Apply patch · 4 files')
+  expect(card.question).toContain('Requested sandbox access: danger-full-access')
+  expect(card.question).toContain(sandbox.justification)
+  expect(card.question).not.toMatch(/Command details|Allowed by policy rule/)
+  expect(questionTextIn(card, 'zh').question).toContain('请求的沙箱权限: danger-full-access')
+  expect(card.detail).toContain(patchInput)
+  for (const args of [
+    { ...sandbox, sandbox_permissions: 'unknown' },
+    { ...input, unknown: true },
+  ]) {
+    expect((await run(wrap(args), call)).result).toMatchObject({ optionId: 'decline-this' })
+    const decision = f.evaluate.mock.calls.at(-1)![0]
+    expect(decision.dshTool).toBeUndefined()
+    expect(decision.params.toolCall.rawInput).toEqual(wrap(args))
+  }
+  expect((await run(undefined, { ...call, snapshot: raw })).result).toMatchObject({ optionId: 'decline-this' })
+  expect(
+    (await run(raw, { handler: f.handler, tool: call.tool, kind: call.kind, snapshotTitle: call.title })).result,
+  ).toMatchObject({ optionId: 'decline-this' })
+  expect(f.request).not.toHaveBeenCalled()
+})
+
+it('shows the actual operation for a verified lazy request and keeps late or incomplete decisions out', async () => {
+  const { run, server, lease } = await patchApproval('antigravity')
+  const f = patchPolicy('antigravity')
+  const call = { tool: 'call_mcp_tool', title: 'MCP Tool read', kind: 'execute' as const, handler: f.handler }
+  const args = { path: 'fixture.txt' }
+  const raw = { ServerName: server, ToolName: 'read', Arguments: args }
+  await run(raw, call)
+  const prompt = f.request.mock.calls[0]![0]
+  expect(prompt).toMatchObject({ toolName: 'read', toolArgs: args })
+  expect(prompt.reason).not.toContain('Command details')
+  expect(f.ask).not.toHaveBeenCalled()
+  f.evaluate.mockResolvedValueOnce('allow-once')
+  expect((await run(undefined, { ...call, snapshot: raw })).result).toMatchObject({ optionId: 'decline-this' })
+  expect(f.evaluate.mock.calls.at(-1)![0].dshTool).toBeUndefined()
+  expect(f.ask).toHaveBeenCalledOnce()
+  f.evaluate.mockImplementationOnce(async () => {
+    lease.endPrompt()
+    return 'allow-once'
+  })
+  expect((await run(raw, call)).result).toEqual({ outcome: 'cancelled' })
+  expect(f.request).toHaveBeenCalledOnce()
+})
+
+it('keeps both Antigravity file targets visible and requires a human when their aliases disagree', async () => {
+  const { run, server } = await patchApproval('antigravity')
+  const f = patchPolicy('antigravity')
+  f.evaluate.mockResolvedValue('allow-once')
+  const args = { path: 'first.txt', file_path: 'second.txt' }
+  for (const name of ['read', 'edit']) {
+    const direct = `mcp_${server}_${name}`
+    for (const { raw, tool, title } of [
+      { raw: args, tool: name, title: name },
+      { raw: args, tool: direct, title: `Run ${direct}` },
+      {
+        raw: { ServerName: server, ToolName: name, Arguments: args },
+        tool: 'call_mcp_tool',
+        title: `MCP Tool ${name}`,
+      },
+    ]) {
+      const answer = await run(raw, { tool, title, handler: f.handler })
+      expect(answer.result).toMatchObject({ optionId: 'decline-this' })
+      const decision = f.evaluate.mock.calls.at(-1)![0]
+      expect(decision.dshTool).toBeUndefined()
+      expect(decision.params.toolCall.rawInput).toEqual(raw)
+      const card = f.ask.mock.calls.at(-1)![0].questions[0]!
+      expect(card.question).toContain(args.path)
+      expect(card.question).toContain(args.file_path)
+      expect(card.question).toContain('The file paths disagree')
+      expect(card.question).not.toContain('Command details were not provided')
+      expect(questionTextIn(card, 'zh').question).toContain('文件路径不一致')
+    }
+  }
+  expect(f.ask).toHaveBeenCalledTimes(6)
+  expect(f.request).not.toHaveBeenCalled()
+})
+
+it('keeps incomplete or conflicting dispatches manual without claiming an exact external server', async () => {
+  const { run } = await patchApproval('antigravity')
+  const f = patchPolicy('antigravity')
+  f.evaluate.mockResolvedValue('allow-once')
+  const call = { tool: 'call_mcp_tool', title: 'MCP Tool read', kind: 'execute' as const, handler: f.handler }
+  const input = { ToolName: 'read', Arguments: { path: 'fixture.txt' } }
+  const foreign = { ...input, ServerName: 'outside' }
+  for (const raw of [input, { ...input, ToolName: 'unknown' }, { ...foreign, ToolName: 'edit' }]) {
+    expect((await run(raw, call)).result).toMatchObject({ optionId: 'decline-this' })
+    const decision = f.evaluate.mock.calls.at(-1)![0]
+    expect(decision.dshTool).toBeUndefined()
+    expect(decision.params.toolCall.rawInput).toEqual(raw)
+  }
+  expect((await run({}, { ...call, title: 'Run call_mcp_tool' })).result).toMatchObject({ optionId: 'decline-this' })
+  expect((await run(foreign, call)).result).toMatchObject({ optionId: 'ok' })
+  expect(f.evaluate.mock.calls.at(-1)![0].dshTool).toBeUndefined()
+  expect(f.ask).toHaveBeenCalledTimes(4)
+})
+
+it('never promotes mixed Antigravity wrapper claims to automatic approval through direct names or metadata', async () => {
+  const { run, server } = await patchApproval('antigravity')
+  const f = patchPolicy('antigravity')
+  const input = { ServerName: server, ToolName: 'read', Arguments: { path: 'fixture.txt' } }
+  const direct = `mcp_${server}_read`
+  const meta = { mcp: { server, tool: 'read' } }
+  f.evaluate.mockResolvedValue({ decision: 'allow-once', reason: 'Allowed by policy rule' })
+  for (const call of [
+    { tool: null, title: 'MCP Tool apply_patch', metadata: meta },
+    { tool: direct, title: `Run ${direct}` },
+    { tool: 'read', title: 'MCP Tool read', metadata: meta },
+  ]) {
+    const raw = { ...input, extra: 'human-only context' }
+    expect((await run(raw, { ...call, handler: f.handler })).result).toMatchObject({ optionId: 'decline-this' })
+    const decision = f.evaluate.mock.calls.at(-1)![0]
+    expect(decision.dshTool).toBeUndefined()
+    expect(decision.params.toolCall.rawInput).toEqual(raw)
+    const card = f.ask.mock.calls.at(-1)![0].questions[0]!
+    expect(card.question).not.toContain('Allowed by policy rule')
+    expect(card.detail).toContain('human-only context')
+  }
+  expect(f.request).not.toHaveBeenCalled()
+})
 
 it('summarizes a sandbox patch for human review without granting the requested access automatically', async () => {
   const { run, server } = await patchApproval('antigravity', await localHost(undefined, undefined, true))
@@ -601,10 +752,8 @@ it('checks patch syntax through the official switch view without making host too
   expect(await run({ input: '*** Begin Patch\n*** End Patch' })).toMatchObject({ prompts: 1, feedback: [] })
   expect(await run({ ...malformed, host: 'local' })).toMatchObject({ prompts: 1, feedback: [] })
 
-  f.agent.session.append('workspace-root/change', {
-    cwd: process.cwd(),
-    host: { id: 'offline-build', cwd: '/build' },
-  })
+  f.ctx.execHostPolicy.setAllowedHosts(f.agent.session, [{ kind: 'local' }, offline])
+  await f.ctx.execHostPolicy.setCurrentHost(f.agent, offline)
   const remote = await patchApproval(undefined, f)
   expect(await remote.run(malformed)).toMatchObject(invalid)
   // If routing changes while the audit write is pending, do not send a
@@ -630,7 +779,7 @@ it('leaves parameter-style argument conversion and scoped copies on the regular 
   await f.ctx.loader.await()
   const original = f.ctx.tools.get('apply_patch', f.agent)!
   f.agent.ctx.tools.register({ ...original })
-  await f.ctx.loader.create({ name: '@deepseek-ai/dsh-tool-exec-host' })
+  await f.ctx.loader.create({ name: '@deepseek-ai/dsh-exec-host-policy' })
   await f.ctx.loader.await()
   f.refresh()
   const shadowed = await patchApproval(undefined, f)
@@ -813,23 +962,28 @@ it('keeps host-selected DSH reads on MCP when a profile delegates local reads', 
   f.set(['read'])
   expect(await (await f.open()).list()).not.toContain('read')
 
-  const routing = await mountExecHost(f, { allowHostSwitch: true })
+  const routing = await mountExecHost(f)
+  expect(await (await f.open()).list()).not.toContain('change_host')
+  f.ctx.execHostPolicy.setAllowedHosts(f.agent.session, [{ kind: 'local' }, offline])
+  expect(f.ctx.execHostPolicy.canSwitchHosts(f.agent.session)).toBe(true)
+  f.refresh()
 
   const current = await f.open()
   expect(await current.list()).toEqual(expect.arrayContaining(['read', 'change_host', 'todo_write']))
   expect(current.lease.openCodeProjectToolNames?.()).toEqual(['todo_write'])
-  f.agent.session.append('workspace-root/change', {
-    cwd: process.cwd(),
-    host: { id: 'offline-build', cwd: '/build' },
-  })
+  await f.ctx.execHostPolicy.setCurrentHost(f.agent, offline)
   // This file exists locally. A remote selection with an offline host must fail at the selected host.
   const result = await current.client.callTool({ name: 'read', arguments: { file_path: 'package.json' } })
   expect(result.isError).toBe(true)
   expect(JSON.stringify(result.content)).toContain('offline-build')
+  expect(JSON.stringify(result.content)).not.toContain('@zaimokuza/dsh-acp-adapter')
 
   f.ctx.loader.remove(routing)
   await f.ctx.loader.await()
   f.refresh()
+  // Losing the policy service does not clear the Session's remote selection.
+  expect(await (await f.open()).list()).toContain('read')
+  await f.ctx.workingDirectory.setHost(f.agent, null)
   expect(await (await f.open()).list()).not.toContain('read')
 })
 
@@ -891,4 +1045,45 @@ it('retains Host tools for a current scoped guard or pre-execute policy until th
   expect(f.key()).toBe(baseline)
   removePost()
   expect(f.key()).toBe(routed)
+})
+
+it.each(['switch', 'parameter', 'prefix'])('withdraws local execution on an existing %s lease', async (style) => {
+  const f = await localHost()
+  await f.ctx.plugin(TodoTool, { allowParallelInProgress: false })
+  await mountExecHost(f, { style })
+  f.set(['read'])
+  f.setProjectTools(['read', 'todo_write'])
+  const current = await f.open()
+  expect(await current.list()).toContain('read')
+  expect(hasLocalToolHost(f.ctx, f.agent.session)).toBe(true)
+  expect(current.lease.openCodeProjectToolNames?.()).toEqual(['todo_write'])
+  const idle = await f.open()
+  expect(idle.lease.openCodeProjectToolNames?.()).toEqual(['todo_write'])
+  f.ctx.execHostPolicy.setAllowedHosts(f.agent.session, [offline])
+  expect(f.ctx.execHostPolicy.currentHost(f.agent.session)).toEqual({ kind: 'local' })
+  expect(current.lease.openCodeProjectToolNames?.()).toEqual([])
+  expect(current.lease.needsRefresh?.()).toBe(true)
+  const result = await current.client.callTool({ name: 'read', arguments: { file_path: 'package.json' } })
+  expect(result.isError).toBe(true)
+  expect(JSON.stringify(result.content)).toContain('local machine')
+  expect(JSON.stringify(result.content)).not.toContain('@zaimokuza/dsh-acp-adapter')
+  expect(hasLocalToolHost(f.ctx, f.agent.session)).toBe(false)
+  f.ctx.execHostPolicy.setAllowedHosts(f.agent.session, [{ kind: 'local' }])
+  expect(hasLocalToolHost(f.ctx, f.agent.session)).toBe(true)
+  // A lease that did not poll during the withdrawal cannot resurrect its old grant.
+  expect(idle.lease.openCodeProjectToolNames?.()).toEqual([])
+  expect((await f.open()).lease.openCodeProjectToolNames?.()).toEqual(['todo_write'])
+})
+
+it('checks removed local execution permission in a cold source without reattaching it', async () => {
+  const f = await localHost()
+  await mountExecHost(f)
+  const session = await createDetachedSession(f.ctx, { id: SessionId('offline-test'), meta: { cwd: process.cwd() } })
+  const data = session.readonlyView()
+  expect(hasLocalToolHost(f.ctx, session.id, data)).toBe(true)
+  f.ctx.execHostPolicy.setAllowedHosts(session, [offline])
+  expect(hasLocalToolHost(f.ctx, session.id, data)).toBe(false)
+  f.ctx.execHostPolicy.setAllowedHosts(session, [{ kind: 'local' }])
+  expect(hasLocalToolHost(f.ctx, session.id, data)).toBe(true)
+  expect(f.ctx.sessions.get(session.id)).toBeUndefined()
 })

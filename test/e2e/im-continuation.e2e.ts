@@ -13,7 +13,7 @@ const load = (file: string) => import(join(upstream, file))
 
 /** Exercise DSH's shipped IM service with an offline Satori test bot. */
 async function mountIm(ctx: Context, dispatch: { agentPreset: string; provider: string; model: string; cwd: string }) {
-  const { Satori, h } = await load('vendor/im/core/lib/index.js')
+  const { Satori, h, createThreadChat } = await load('vendor/im/core/lib/index.js')
   const { FakeAdapter, createTextMode } = await load('vendor/im/core/src/testing.ts')
   const { ImService } = await load('packages/experimental/im/src/index.ts')
   const { ImMessageKey } = await load('packages/experimental/im/src/api.ts')
@@ -29,12 +29,12 @@ async function mountIm(ctx: Context, dispatch: { agentPreset: string; provider: 
     dispatch,
   })
   const bot = required(Reflect.get(ctx, 'bots').find((item: object) => item instanceof FakeAdapter))
-  const receive = async (id: string, thread = 'thread-a', marker = id): Promise<SessionId> => {
+  const receive = async (id: string, thread = '', marker = id): Promise<SessionId> => {
     const time = Date.now()
+    const group = { id: 'chat', type: 'group' }
     const message = {
       id,
-      chat: { id: 'chat', type: 'group' },
-      thread: { id: thread },
+      chat: thread ? createThreadChat(group, thread) : group,
       sender: { id: 'member', name: 'Member' },
       content: h('message', h.text(marker)),
       mentions: { self: true, all: false, users: [] },
@@ -159,6 +159,7 @@ it('restores the bound ACP process only for a fresh delivery in the original IM 
       model: 'a',
     })
     const owner = await receive('initial', 'thread-a', 'SWITCH_TEST_ACTIVE')
+    expect(im.sessions.trigger(owner).chat.ref).toMatchObject({ type: 'thread', rootMessageId: 'thread-a' })
     const ends = () =>
       required(ctx.agents.get(owner))
         .session.snapshotEvents()
@@ -180,6 +181,7 @@ it('restores the bound ACP process only for a fresh delivery in the original IM 
 
     writeFileSync(fault, 'none')
     expect(await receive('foreign', 'thread-b', 'SWITCH_TEST_FOREIGN')).toBe(owner)
+    expect(im.sessions.trigger(owner).chat.ref.rootMessageId).toBe('thread-b')
     await vi.waitFor(() => expect(ends()).toEqual(['error', 'error']), { timeout: 15_000 })
     const afterForeign = required(await sidecar.readRecoveryState(owner))
     expect(afterForeign.imDisconnect).toEqual(interrupted.imDisconnect)

@@ -56,15 +56,13 @@ export async function verifyOfficePreviews({ host, page, home }) {
         .waitFor({ timeout: 30_000 })
       await sheet.locator('.fortune-sheet-overlay').waitFor({ timeout: 30_000 })
     } else {
-      await preview.getByRole('img', { name: 'PDF page 1', exact: true }).waitFor({ timeout: 60_000 })
-      await page.waitForFunction(
-        () => {
-          const pages = document.querySelectorAll('[data-textpreview-url] [data-pdf-text]')
-          return [...pages].some((node) => node.textContent.replace(/\s/g, '').includes('Officerendercontent123'))
-        },
-        null,
-        { timeout: 30_000 },
-      )
+      // DSH renders Office pages with PDF.js. Check both the painted page and its searchable text.
+      const firstPage = preview.locator('[data-pdf-preview] .page[data-page-number="1"][aria-label="PDF page 1"]')
+      await firstPage.locator('.canvasWrapper > canvas').first().waitFor({ timeout: 60_000 })
+      await firstPage
+        .locator('.textLayer')
+        .filter({ hasText: /Office\s*render\s*content\s*123/ })
+        .waitFor({ timeout: 30_000 })
     }
     assert.deepEqual(
       await readFile(join(cwd, name)),

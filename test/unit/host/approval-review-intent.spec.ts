@@ -37,10 +37,11 @@ function harness() {
   const child = create('child', 'root')
   const agents = { get: (id: string) => live.get(id) }
   const subagents = { rootOf: () => root }
+  const identity = { seq: 0, mode: 'continuable' }
   const sessionProjections = {
     getProjections: () =>
       liveProjectionSnapshot({
-        subagent: { seq: 0 },
+        subagent: identity,
         subagentCatalog: [{ id: child.id, mode: 'continuable' }],
         acpExecution: { externalSubagent: false },
       }),
@@ -97,6 +98,7 @@ function harness() {
   const capture = (msgs: UserMessage[] = [delegated]) => tracker.capture(child.id, child.session, msgs)!
   return {
     tracker,
+    identity,
     root,
     child,
     live,
@@ -137,6 +139,17 @@ describe('verified approval intent', () => {
       expect(f.capture().task()).toBeUndefined()
     },
   )
+
+  it('drops an in-flight review if the local child descriptor stops matching its creator catalog', () => {
+    const f = harness()
+    f.catalog()
+    f.childInput()
+    const pending = f.capture()
+    expect(pending.task()).toBeDefined()
+    f.identity.mode = 'one-shot'
+    expect(pending.current()).toBe(false)
+    expect(f.capture().task()).toBeUndefined()
+  })
 
   it('never borrows the last parent input for an SDK child or another task', () => {
     const f = harness()

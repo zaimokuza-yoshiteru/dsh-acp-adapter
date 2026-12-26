@@ -84,7 +84,7 @@ describe('ACP terminal retention through published native jobs and completion re
       const h = await harness()
       const result = Promise.withResolvers<Awaited<AcpTerminalJobHooks['done']>>()
       const cancel = vi.fn(() => result.resolve({ status: 'killed', detail: 'fixture cleanup' }))
-      const handle = h.start('foreground command', (output) => {
+      const handle = h.start(['foreground command'], (output) => {
         output('retained output', 'stdout')
         return { done: result.promise, cancel }
       })
@@ -112,7 +112,7 @@ describe('ACP terminal retention through published native jobs and completion re
     const h = await harness()
     const result = Promise.withResolvers<Awaited<AcpTerminalJobHooks['done']>>()
     const cancel = vi.fn(() => result.resolve({ status: 'killed', detail: 'actual SIGTERM' }))
-    const handle = h.start('still running', (output) => {
+    const handle = h.start(['still running'], (output) => {
       output('running output', 'stdout')
       return { done: result.promise, cancel }
     })
@@ -147,8 +147,9 @@ describe('ACP terminal retention through published native jobs and completion re
       waitForExit: async () => true,
       terminate() {},
     }
+    const spawn = vi.fn(() => process)
     const terminals = createAcpTerminalHandlers({
-      subprocess: { spawn: () => process, resolveExecutable: async (command) => command },
+      subprocess: { spawn, resolveExecutable: async (command) => command },
       profileId: 'fixture',
       dshSessionId: h.owner.agent.id,
       cwd: h.root,
@@ -167,7 +168,14 @@ describe('ACP terminal retention through published native jobs and completion re
       },
     })
     cleanup.push(() => terminals.dispose())
-    const { terminalId } = await terminals.createTerminal({ sessionId: 'acp', command: 'controlled' })
+    const executable = String.raw`C:\Program Files\nodejs\node.exe`
+    const args = ['-e', 'private script', '--token', 'private credential']
+    const { terminalId } = await terminals.createTerminal({ sessionId: 'acp', command: executable, args })
+    expect(spawn).toHaveBeenCalledWith(expect.objectContaining({ argv: [executable, ...args] }))
+    expect(h.rows()[0]).toMatchObject({
+      description: 'ACP · node.exe',
+      label: executable + ' -e <redacted> --token <redacted>',
+    })
     const request = { sessionId: 'acp', terminalId }
     stdout.write('complete output')
     command.resolve({ exitCode: 0, signal: null })
@@ -231,7 +239,7 @@ describe('ACP terminal retention through published native jobs and completion re
   it('tolerates native owner cleanup winning removal before ACP releases the same handle', async () => {
     const h = await harness()
     const result = Promise.withResolvers<Awaited<AcpTerminalJobHooks['done']>>()
-    const handle = h.start('owner cleanup', () => ({
+    const handle = h.start(['owner cleanup'], () => ({
       done: result.promise,
       cancel: () => result.resolve({ status: 'killed', detail: 'owner disposed' }),
     }))
@@ -243,7 +251,7 @@ describe('ACP terminal retention through published native jobs and completion re
 
   it('retains the native row when removal fails without rejecting an already released ACP handle', async () => {
     const h = await harness()
-    const handle = h.start('completed command', () => ({
+    const handle = h.start(['completed command'], () => ({
       done: Promise.resolve({ status: 'completed', detail: 'actual exit code: 0' }),
       cancel() {},
     }))

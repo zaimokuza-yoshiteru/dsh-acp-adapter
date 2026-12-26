@@ -6,6 +6,7 @@ import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { currentTool } from './current-tool.ts'
 
 const require = createRequire(import.meta.url)
+const hostPolicyPackage = '@deepseek-ai/dsh-exec-host-policy'
 // Cordis publishes FiberState as a type-only const enum. Check the value
 // against its declaration without importing a missing JavaScript binding.
 const activeFiber: FiberState.ACTIVE = 2
@@ -126,7 +127,7 @@ function isSwitchCopy(entry: ToolDefinition, host: Fiber | undefined) {
     typeof config === 'object' &&
     Reflect.get(config, 'style') === 'switch' &&
     host.getEffects().some((effect) => effect.label === 'tools.setHosts()') &&
-    providerPath(host, '@deepseek-ai/dsh-tool-exec-host') &&
+    providerPath(host, hostPolicyPackage) &&
     origin &&
     origin.origin === undefined &&
     origin.resolveHost === undefined &&
@@ -152,8 +153,9 @@ export function nativeToolProvider(
     const scopes = nativeToolScopes(ctx, agent)
     if (!scopes || !tools || currentTool(tools, definition.name, agent) !== definition) return
     const { scopeOf, scopeChainOf, root } = scopes
-    const host = providerAtScope(ctx, scopeOf, '@deepseek-ai/dsh-tool-exec-host')
+    const host = providerAtScope(ctx, scopeOf, hostPolicyPackage)
     if (definition.host === 'explicit') return
+    if (tools.getRegistration(definition.name, agent) !== (definition.origin ?? definition)) return
     if ((definition.origin !== undefined || definition.resolveHost !== undefined) && !isSwitchCopy(definition, host))
       return
     // A scoped registry may shadow either global registry, even when the

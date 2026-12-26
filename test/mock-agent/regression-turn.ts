@@ -1,4 +1,4 @@
-import type { MockSession, PromptMessage, MockPeer } from './types.ts'
+import type { MockSession, PromptMessage, MockPeer, RpcId } from './types.ts'
 // Keyless product scenarios. Profiles vary wire representations, never assertions.
 import fs from 'node:fs'
 import { join } from 'node:path'
@@ -23,6 +23,7 @@ export async function regressionTurn(
   session: MockSession,
   msg: PromptMessage,
   { sendUpdate, sendAgentRequest, respond, log }: MockPeer,
+  respondError: (id: RpcId, code: number, message: string, data?: unknown) => void,
 ) {
   if (await creatorTurn(session, msg, { sendUpdate, sendAgentRequest, respond, log })) return
   if (await presetTurn(session, msg, { sendUpdate, sendAgentRequest, respond, log })) return
@@ -571,6 +572,87 @@ export async function regressionTurn(
       await cancelled
       log('regression cancelled')
       return respond(msg.id, { stopReason: 'cancelled' })
+    } else if (profile === 'codex' && prompt.includes('检查当前项目的测试结果')) {
+      const fail = prompt.includes('确认额度')
+      const rationale = "Automatic approval review failed: You've hit your usage limit. Try again at 18:42."
+      for (const reviewId of fail ? ['r1'] : ['r1', 'r2', 'r3']) {
+        const ids = { threadId: session.id, turnId: 'same-turn', reviewId }
+        const toolCallId = 'guardian_assessment:' + reviewId
+        sendUpdate(session.id, {
+          sessionUpdate: 'tool_call',
+          toolCallId,
+          title: 'Guardian Review',
+          kind: 'think',
+          status: 'in_progress',
+          rawInput: { ...ids, review: { status: 'inProgress' } },
+        })
+        sendUpdate(session.id, {
+          sessionUpdate: 'tool_call_update',
+          toolCallId,
+          status: 'failed',
+          content: [
+            {
+              type: 'content',
+              content: { type: 'text', text: 'Status: Denied\nAction: Read\nRationale: ' + rationale },
+            },
+          ],
+          rawOutput: {
+            ...ids,
+            review: {
+              status: 'denied',
+              riskLevel: null,
+              userAuthorization: null,
+              rationale,
+            },
+          },
+        })
+      }
+      const gate = new AbortController()
+      void cancelled.then(() => gate.abort())
+      const directory = process.env.MOCK_REVIEW_GATE_DIR
+      if (!directory) throw new Error('Missing review fixture directory')
+      if (!(await waitForFileGate(directory, 'review-continue', 'quota review', gate.signal)))
+        return respond(msg.id, { stopReason: 'cancelled' })
+      if (fail) {
+        const message = "You've hit your usage limit. Try again at 20:30."
+        say(message)
+        return respondError(msg.id, -32603, 'Internal error', { codexErrorInfo: 'usageLimitExceeded', message })
+      }
+      say('请稍后再检查。')
+    } else if (profile === 'codex' && prompt.includes('发布策略')) {
+      const other = 'None of the above'
+      const answer = await Promise.race([
+        sendAgentRequest('elicitation/create', {
+          sessionId: session.id,
+          mode: 'form',
+          message: '选择发布策略',
+          _meta: { codex: { delivery: 'async' } },
+          requestedSchema: {
+            type: 'object',
+            properties: {
+              plan: {
+                type: 'string',
+                title: '选择发布策略',
+                oneOf: [
+                  { const: '预览版', title: '预览版' },
+                  { const: '正式版', title: '正式版' },
+                  { const: other, title: other, description: 'Provide a different answer in the note field.' },
+                ],
+                _meta: { codex: { isOther: true, isSecret: false } },
+              },
+              plan_note: {
+                type: 'string',
+                title: 'Additional answer or note',
+                _meta: { codex: { role: 'user_note', questionId: 'plan', isSecret: false } },
+              },
+            },
+          },
+        }),
+        cancelled.then(() => null),
+      ])
+      if (!answer) return respond(msg.id, { stopReason: 'cancelled' })
+      log('codex answer=' + JSON.stringify(answer))
+      say(answer.action === 'accept' ? '已收到发布策略。' : '已取消。')
     } else if (profile === 'claude' && prompt.includes('E2E_CLAUDE_ASK_')) {
       const { tool, request } = claudeQuestionFixture(session.id, prompt.includes('E2E_CLAUDE_ASK_BATCH'))
       sendUpdate(session.id, { sessionUpdate: 'tool_call', ...tool })

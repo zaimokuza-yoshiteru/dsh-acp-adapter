@@ -8,7 +8,14 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Principal } from '@deepseek-ai/dsh-typert-protocol'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type {} from '../handoff/service.ts'
-import { handoffWorkspaces, observedWorkingDirectory, transferLocation } from '../handoff/destination.ts'
+import {
+  executionLocation,
+  handoffPlacement,
+  observedEnvironment,
+  observedWorkingDirectory,
+  transferLocation,
+  matchesTransferSource,
+} from '../handoff/destination.ts'
 import { sameTransferLocation } from '../../contract/handoff.ts'
 import { sessionAudience } from '../composition/session-audience.ts'
 
@@ -22,39 +29,24 @@ function sharesLocation(
   ctx: Context,
   targetSession: Session,
   grant: HistoryGrant,
-  observed?: { header: SessionHeader; cwd: string | undefined },
+  observed?: { header: SessionHeader; cwd: string | undefined; environmentId: string | undefined },
 ) {
-  const registry = handoffWorkspaces(ctx)
-  const target = targetSession.header
-  const sourceId = SessionId(grant.sourceSessionId)
-  const liveSource = ctx.get('sessions', false)?.get(sourceId)
   if (
-    !registry ||
-    sourceId === target.id ||
-    liveSource?.header.origin === 'subagent' ||
+    grant.sourceSessionId === targetSession.id ||
     observed?.header.origin === 'subagent' ||
-    target.origin === 'subagent'
+    targetSession.header.origin === 'subagent'
   )
     return false
-  const expected = { workspaceId: grant.workspaceId ?? null, cwd: grant.destinationWorktree ?? grant.sourceCwd }
+  const placement = handoffPlacement(grant)
+  const expected = executionLocation(placement, grant.destinationWorktree)
   if (!sameTransferLocation(transferLocation(ctx, targetSession, 'execution'), expected)) return false
-  if ([sourceId, target.id].some((id) => registry.archivedSessionIds.includes(id))) return false
-  const sourceCwd = grant.sourceExecutionCwd ?? grant.sourceCwd
-  if (liveSource) {
-    if (transferLocation(ctx, liveSource, 'execution')?.cwd !== sourceCwd) return false
-  } else if (observed && observed.cwd !== sourceCwd) return false
-  const memberships = registry
-    .list()
-    .filter((workspace) => workspace.sessionIds.includes(sourceId) || workspace.sessionIds.includes(target.id))
-  if (memberships.length || grant.workspaceId !== undefined)
-    return memberships.some(
-      (workspace) =>
-        workspace.id === grant.workspaceId &&
-        workspace.path === grant.sourceCwd &&
-        workspace.sessionIds.includes(sourceId) &&
-        workspace.sessionIds.includes(target.id),
-    )
-  return true
+  return matchesTransferSource(
+    ctx,
+    grant.sourceSessionId,
+    placement,
+    grant.sourceExecutionCwd ?? grant.sourceCwd,
+    observed,
+  )
 }
 
 function recordPrincipal(principals: Set<Principal>, message: UserMessage) {
@@ -189,6 +181,7 @@ export function installHandoffHistory(ctx: Context, currentActivation: () => boo
           !sharesLocation(scope, agent.session, current.grant, {
             header: source.header,
             cwd: observedWorkingDirectory(source.header, events),
+            environmentId: observedEnvironment(events),
           })
         )
           throw unavailable()

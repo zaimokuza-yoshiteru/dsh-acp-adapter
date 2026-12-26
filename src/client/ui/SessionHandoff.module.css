@@ -29,7 +29,8 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 12px;
-  max-height: min(60dvh, 460px);
+  max-height: min(78dvh, 590px);
+  container-type: inline-size;
   overflow-y: auto;
   padding: 14px;
   border: 0;
@@ -93,8 +94,41 @@
   margin: 3px 0 0;
 }
 
+.historyWarning {
+  display: block;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.confirm {
+  max-height: 100%;
+  overflow: auto;
+}
+
 .actions {
   justify-content: flex-end;
+}
+
+.editor .actions > div:first-child {
+  margin-inline-end: auto;
+}
+
+.actions button {
+  max-width: 100%;
+  height: auto;
+  min-height: 36px;
+  white-space: normal;
+}
+
+@container (width < 390px) {
+  .actions:has(> button + button) {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .actions:has(> button + button) > div:first-child {
+    grid-column: 1 / -1;
+    margin-inline: auto;
+  }
 }
 
 .copyStatus,
@@ -126,6 +160,10 @@
 
 .retainedDocument summary {
   cursor: pointer;
+}
+
+.retainedDocument textarea {
+  margin-top: 8px;
 }
 
 /* Match the native editor's touch size so focusing the draft does not zoom the page. */

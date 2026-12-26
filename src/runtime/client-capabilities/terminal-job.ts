@@ -18,6 +18,6 @@ export interface AcpTerminalJobHandle {
 
 /** Registration preflights admission before invoking the synchronous starter. */
 export type AcpTerminalJobStarter = (
-  label: string,
+  argv: readonly [command: string, ...args: string[]],
   run: (output: AcpTerminalJobOutput) => AcpTerminalJobHooks,
 ) => AcpTerminalJobHandle

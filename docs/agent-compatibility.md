@@ -36,7 +36,9 @@ WorkBuddy Code CLI 与 CodeBuddy 共用入口。WorkBuddy 桌面内嵌程序和�
 
 适配器仅向 Antigravity 提示[预加载工具](https://antigravity.google/docs/mcp/#tool-loading-lazy-vs-eager)。当前会话可用的工具定义合计超过 32 KiB 时，适配器仍提供完整目录，交由客户端决定加载时机，避免每轮都请求加载大量参数说明。这个阈值由插件设定。客户端是否采纳提示取决于版本。维护者在已启用的 `mcp/tools/list` 诊断中可查看过滤后、添加提示前的 UTF-8 字节数 `schemaBytes` 和附带提示的工具数 `eagerHintCount`。`catalogBytes` 则包含提示，不能直接用于判断是否超过阈值。
 
-直连请求需要匹配当前会话的服务名和完整工具名。缺少 MCP 元数据时，还要核对对应的 `Run` 标题。标题本身不能授权，已停用的工具也不能通过旧请求执行。
+审批卡会显示实际操作，例如获取网页、搜索记忆或运行命令。延迟加载时，Antigravity 可能把这些操作统一标为执行命令。适配器核实请求后会按实际工具展示参数。修改文件时可展开查看完整补丁，申请扩大沙箱权限仍需人工确认。
+
+直连请求必须匹配当前会话的服务名和完整工具名。缺少 MCP 元数据时还要匹配 `Run` 标题。对延迟加载的 `call_mcp_tool`，适配器同时核对本次请求的 `ServerName`、`ToolName` 和 `MCP Tool <工具名>` 标题。可选的 `Arguments` 必须是对象。`_meta.antigravity.autoReview` 不能授权。身份冲突或出现额外字段时，原始请求会保留供人工核对。工具停用后，待处理的审批立即失效。
 
 ## 旧配置与迁移
 

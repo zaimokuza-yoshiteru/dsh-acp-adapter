@@ -4,6 +4,40 @@
 
 This log also covers release candidates. Check [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) for published installation commands, dates and package checksums.
 
+## 0.4.0-alpha.1.2
+
+### 中文
+
+- Antigravity 延迟加载的 DSH 工具会显示实际操作。两个文件路径冲突时保留原值供人工确认。未生效的允许规则不再显示为已批准。感谢 @zhuli720 的贡献（#189）。
+- Codex 选择题可以直接选择或自填。想同时发送选项和理由时，点「选择并补充说明」。修复推荐选项重名及备注错配问题。感谢 @ligengxs 的贡献（#187）。
+- Codex 自动审批明确报告额度用完时，立即显示提示，重复失败可展开逐次查看。主请求的错误和重试时间单独显示。补充 OpenCode 额度以及 Claude 输出长度和组织权限提示。
+
+### English
+
+- Antigravity approvals show the underlying DSH operation for deferred calls. Conflicting file paths remain visible for manual review. A withheld grant no longer reads as an approval. Thanks to @zhuli720 (#189).
+- Answer a Codex question by choosing an option or typing a custom response. Use **Choose and add a note** to send both a selection and its explanation. Fixed ambiguous recommended labels and mismatched notes. Thanks to @ligengxs (#187).
+- Codex auto-review limits appear during the turn. Expand repeated failures individually. The final request retains its own cause and retry time. Improved OpenCode quota errors and Claude output and organization restrictions.
+
+## 0.4.0-alpha.1.1
+
+### 中文
+
+- 对应 DSH `0.4.0-alpha.1`。支持多目录工作区，交接和历史共享会重新核对会话归属、目录与执行主机权限。
+- 切换 Agent 时可先看清空白会话与交接的区别。交接默认只分享确认过的文档和补充要求，历史查阅需主动勾选。新增保存进度、双窗口冲突提示和放弃确认。
+- 命令和模型搜索沿用 DSH 匹配规则。修复过期技能内容重复投递、Claude 委派重复显示和部分未知结束状态误报成功的问题。停止后不再接受新的终端和写入请求。
+- 适配即时消息的话题会话。断线后可从原话题继续，其他话题的消息不会触发恢复。
+- 交接任务开始前会再次核对两端的执行主机权限。查看或修改嵌套团队成员的模型和模式时，会重新检查整条成员路径的权限。
+- 适配双栏插件管理与模型目录。DSH 辅助任务选到 ACP 时会提示改用独立的原生模型，避免混入当前对话。
+
+### English
+
+- Targets DSH `0.4.0-alpha.1`. Handoff and shared history recheck membership, directories and execution permissions in multi-directory workspaces.
+- The switch dialog explains blank sessions and handoffs. Sharing history now requires an explicit choice. Drafts show save progress, warn about concurrent edits and confirm before discarding.
+- Command and reviewer searches use DSH matching. Fixed stale skill input, duplicate Claude delegation rows and unknown stop reasons appearing as success. Stopping a turn blocks new terminal and write requests.
+- Supports DSH thread chats. After a disconnect, a new message in the original IM thread can resume the session. Messages in other threads cannot trigger recovery.
+- Rechecks both execution hosts before a queued handoff starts. Access to nested team members is revalidated along the full path when viewing or changing models and modes.
+- Supports two-pane plugin management and the native model catalog. Auxiliary tasks routed to ACP explain how to choose a native model without reusing the active conversation.
+
 ## 0.3.0-rc.5.2
 
 ### 中文

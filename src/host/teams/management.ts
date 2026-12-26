@@ -4,12 +4,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SubagentDescendantListEntry } from '@deepseek-ai/dsh-subagent'
 import type { AcpRemoteServiceDeps } from '../../remote/service.ts'
 import { createMemberModels, type MemberModelDependencies } from './member-models.ts'
-import {
-  captureSubagentTree,
-  localSubagentIdentity,
-  observeDormantSubagentRoot,
-  subagentPaths,
-} from '../subagent/tree.ts'
+import { captureSubagentTree, observeDormantSubagentRoot, subagentPaths } from '../subagent/tree.ts'
 import { LlmError } from '@deepseek-ai/dsh-llm'
 
 /** ACP controls supplement the native tree without owning a separate Team roster. */
@@ -45,30 +40,27 @@ export function createTeamManagement(
   const localMember = (root: Agent | undefined, row: SubagentDescendantListEntry) => {
     if (row.kind !== 'child' || row.mode !== 'continuable') return undefined
     const child = ctx.get('agents', false)?.get(row.id)
-    if (
-      child !== undefined &&
-      (root === undefined ||
-        localSubagentIdentity(ctx, child) === undefined ||
-        captureSubagentTree(ctx, child)?.root !== root)
-    )
-      return undefined
+    if (child !== undefined && (root === undefined || captureSubagentTree(ctx, child)?.root !== root)) return undefined
     return { row, child }
   }
+  const liveProvider = (agent: Agent | undefined) =>
+    agent?.model.current()?.provider ?? agent?.session.requestHeader()?.config.provider ?? agent?.options.provider
   const resolveMember = async (leadId: string, memberId: string) => {
     const tree = await resolveLead(leadId)
     if (tree === undefined) throw new Error('ACP_TEAM_MEMBER_REQUIRED')
     const rows = await tree.descendants()
-    if (subagentPaths(leadId as SessionId, rows)(memberId as SessionId) === undefined)
-      throw new Error('ACP_TEAM_MEMBER_REQUIRED')
+    const pathFor = subagentPaths(ctx, leadId as SessionId, rows)
+    if (pathFor(memberId as SessionId) === undefined) throw new Error('ACP_TEAM_MEMBER_REQUIRED')
     const row = rows.find((entry) => entry.id === memberId)
     const member = row === undefined ? undefined : localMember(tree.root, row)
     if (member === undefined) throw new Error('ACP_TEAM_MEMBER_REQUIRED')
     const provider = await readBindingProvider(memberId)
     const current = () => {
-      const route = member.child?.model.current()?.provider ?? member.child?.session.requestHeader()?.config.provider
+      const route = liveProvider(member.child)
       return (
         tree.current() &&
         ctx.get('agents', false)?.get(member.row.id) === member.child &&
+        pathFor(member.row.id) !== undefined &&
         (route === undefined || route === provider)
       )
     }
@@ -79,6 +71,7 @@ export function createTeamManagement(
     if (models === undefined) throw new Error('ACP_TEAM_MODELS_UNAVAILABLE')
     const owner = await resolveMember(lead, id)
     const catalog = await models.catalog(owner.provider)
+    if (!owner.current()) throw new Error('ACP_TEAM_MEMBER_REQUIRED')
     const facts = await models.facts(id, owner.provider)
     if (!owner.current()) throw new Error('ACP_TEAM_MEMBER_REQUIRED')
     const choices =
@@ -87,7 +80,11 @@ export function createTeamManagement(
       !catalog.some((model) => model.id === facts.currentModel)
         ? [...catalog, { id: facts.currentModel, name: facts.currentModel }]
         : catalog
-    return { ...facts, models: choices, writable: facts.writable && owner.member.child?.status !== 'running' }
+    return {
+      owner,
+      save: models.save,
+      view: { ...facts, models: choices, writable: facts.writable && owner.member.child?.status !== 'running' },
+    }
   }
   return {
     readInteraction,
@@ -103,7 +100,8 @@ export function createTeamManagement(
       const tree = await resolveLead(id)
       if (tree === undefined) return []
       const rows = await tree.descendants()
-      const pathFor = subagentPaths(id as SessionId, rows)
+      const pathFor = subagentPaths(ctx, id as SessionId, rows)
+      const owners: { id: SessionId; agent: Agent | undefined; provider: string }[] = []
       const result = []
       for (const row of rows) {
         const path = pathFor(row.id)
@@ -115,14 +113,12 @@ export function createTeamManagement(
         const { child } = member
         const session = child?.session ?? ctx.get('sessions', false)?.get(row.id)
         const provider =
-          child?.model.current()?.provider ??
-          session?.requestHeader()?.config.provider ??
-          child?.options.provider ??
-          (await readBindingProvider(row.id))
+          liveProvider(child) ?? session?.requestHeader()?.config.provider ?? (await readBindingProvider(row.id))
         if (provider === undefined || !owns(provider)) continue
         const facts = await models?.facts(row.id, provider)
         if (!tree.current() || ctx.get('agents', false)?.get(row.id) !== child)
           throw new Error('ACP_TEAM_LEAD_UNAVAILABLE')
+        owners.push({ id: row.id, agent: child, provider })
         result.push({
           resourcePath,
           profileId: provider.slice(4),
@@ -136,27 +132,41 @@ export function createTeamManagement(
           modelUnavailableReason: facts?.unavailableReason ?? null,
         })
       }
+      // Reading a later member can yield long enough for an earlier member
+      // to be replaced. Publish only if the whole roster still belongs here.
       if (!tree.current()) throw new Error('ACP_TEAM_LEAD_UNAVAILABLE')
+      const agents = ctx.get('agents', false)
+      for (const { id, agent, provider } of owners) {
+        const route = liveProvider(agent)
+        if (agents?.get(id) !== agent || (route !== undefined && route !== provider) || !pathFor(id))
+          throw new Error('ACP_TEAM_LEAD_UNAVAILABLE')
+      }
       return result
     },
-    models: memberModels,
+    async models(lead, id) {
+      return (await memberModels(lead, id)).view
+    },
     async selectModel(lead, id, model, authorize) {
-      const view = await memberModels(lead, id)
+      // Keep the exact owner whose catalog made this choice writable.
+      const { owner, save, view } = await memberModels(lead, id)
       if (!view.writable || !view.models.some((item) => item.id === model))
         throw new Error('ACP_TEAM_MODEL_READ_ONLY_OR_UNAVAILABLE')
-      const owner = await resolveMember(lead, id)
-      if (owner.member.child?.status === 'running') throw new Error('ACP_TEAM_MEMBER_BUSY')
+      const assertIdle = () => {
+        if (!owner.current()) throw new Error('ACP_TEAM_MEMBER_REQUIRED')
+        if (owner.member.child?.status === 'running') throw new Error('ACP_TEAM_MEMBER_BUSY')
+      }
+      assertIdle()
       if (view.unavailableReason === 'model-switch' && model !== view.currentModel)
         throw LlmError.fromFailure({
           message:
             'This ACP member cannot change models after its first request. Keep its current model or create an independent session.',
           code: 'ACP_MODEL_SWITCH_UNAVAILABLE',
         })
-      await models!.save(id, owner.provider, model, () => {
+      await save(id, owner.provider, model, () => {
         authorize?.()
-        if (!owner.current() || owner.member.child?.status === 'running') throw new Error('ACP_TEAM_MEMBER_BUSY')
+        assertIdle()
       })
-      return await memberModels(lead, id)
+      return (await memberModels(lead, id)).view
     },
   }
 }

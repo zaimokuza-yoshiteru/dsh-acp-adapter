@@ -141,7 +141,8 @@ async function harness(
       steer: vi.fn(),
       inject: vi.fn(),
     } as unknown as Agent
-    await ctx.agents.register(agent)
+    cleanup.push(ctx.agents.enter(agent))
+    await ctx.agents.announce(agent, 'startup')
     const signal = new AbortController().signal
     const modelSelection = { provider: route, model: 'test-model' }
     const toolStep = ToolStep.capture(ctx.tools, agent)

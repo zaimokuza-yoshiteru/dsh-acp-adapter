@@ -5,6 +5,8 @@ import type { AcpPermissionCheck } from '../../domain/policy/permission-check.ts
 import type { AcpHostToolControlOutcome } from '../../contract/tool-control-outcome.ts'
 
 export interface PermissionInspection extends AcpPermissionCheck {
+  /** Conflicting declarations can require a human even without a local tool to revoke. */
+  readonly ambiguous?: true
   /** Only a live definition with matching structured MCP identity qualifies. */
   readonly verifiedToolName?: string
   readonly response?: acp.RequestPermissionResponse

@@ -5,12 +5,39 @@ import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import {
   DefaultPresetRepair,
   independentSessionNavigation,
+  readDefaultAgentPreset,
   reconcileIndependentChild,
+  sourcePresetUnavailable,
 } from '../../../src/client/coordinator/native-session-navigation.ts'
 
 const source = SessionId('history')
 const child = SessionId('created')
 const current = () => true
+
+it('reads the current associated preset roster and leaves availability to the Host when unavailable', async () => {
+  const list = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValue({
+      ok: true,
+      value: {
+        presets: [
+          { id: 'default', isDefault: true },
+          { id: 'old', broken: true },
+        ],
+      },
+    })
+  const get = vi.fn().mockReturnValueOnce(undefined).mockReturnValueOnce({}).mockReturnValue({ list })
+  const ctx = { get } as never
+  expect(await readDefaultAgentPreset(ctx)).toBeUndefined()
+  expect(await sourcePresetUnavailable(ctx, 'missing')).toBe(false)
+  expect(await sourcePresetUnavailable(ctx, 'old')).toBe(false)
+  expect(await readDefaultAgentPreset(ctx)).toBe('default')
+  expect(await sourcePresetUnavailable(ctx, 'old')).toBe(true)
+  expect(await sourcePresetUnavailable(ctx, 'default')).toBe(false)
+  expect(await sourcePresetUnavailable(ctx, 'unknown')).toBe(true)
+  expect(new Set(get.mock.calls.map(([name]) => name))).toEqual(new Set(['remote:agentPresets']))
+})
 
 it('opens the known ungrouped child only on request after a workspace attachment failure', async () => {
   const create = vi.fn().mockRejectedValue(

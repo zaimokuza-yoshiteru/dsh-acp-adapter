@@ -1,6 +1,7 @@
 import type { AcpAgentConfig } from '../../src/contract/agent-config.ts'
 import type { AcpRemoteService } from '../../src/remote/service.ts'
 import { required } from './required.ts'
+import type { Locator } from 'playwright'
 import type { TestBrowser } from './browser.ts'
 import { launchBrowser, newEnglishPage } from './browser.ts'
 import { join } from 'node:path'
@@ -9,7 +10,15 @@ import { it, expect, vi } from 'vitest'
 import { connectFreshWorkspace, writeComposerDraft } from '#host-support'
 import { launchAdapterWorld, root } from './scaffold.ts'
 import { expectCatalogMenuFits } from './catalog-menu.helpers.ts'
-import { backToPluginList, manageAgent, openAcpPluginDetail, openNativeSettings } from './plugin-panel.helpers.ts'
+import { leavePluginDetail, manageAgent, openAcpPluginDetail, openNativeSettings } from './plugin-panel.helpers.ts'
+
+async function checkPluginGuide(detail: Locator, locale: 'en' | 'zh') {
+  const english = locale === 'en'
+  await detail.getByRole('tab', { name: english ? 'Overview' : '概述', exact: true }).click()
+  await detail.getByRole('link', { name: english ? 'Connect an Agent' : '连接 Agent', exact: true }).waitFor()
+  await detail.getByRole('tab', { name: english ? 'Settings' : '设置', exact: true }).click()
+  await detail.locator('[data-dsh-acp-panel]').waitFor()
+}
 
 it('focuses the invalid executable and explains where to put arguments in both narrow-screen locales', async () => {
   const host = await launchAdapterWorld()
@@ -84,7 +93,7 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     const health = vi.spyOn(host.ctx.get('dshAcp') as AcpRemoteService, 'health')
     // The Host also discovers models in the background. Count only checks requested by the panel.
     const checkedAgents = () => health.mock.calls.flatMap(([request]) => (request?.recheck ? [request.agentId] : []))
-    await detail.getByRole('link', { name: 'Connect an Agent', exact: true }).waitFor()
+    await checkPluginGuide(detail, 'en')
     await detail
       .getByText('Install the Agent CLI on the computer running DSH and sign in if required.', { exact: true })
       .waitFor()
@@ -114,6 +123,10 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
       .poll(() => menu.getByRole('menuitem').allTextContents())
       .toEqual(['Google Antigravity', 'Add manually'])
     await expectCatalogMenuFits(menu)
+    await search.fill('ＡＧＹ　Ｇｏｏｇｌｅ')
+    await expect
+      .poll(() => menu.getByRole('menuitem').allTextContents())
+      .toEqual(['Google Antigravity', 'Add manually'])
     await search.fill('no-such-cli')
     await page.getByText('No matches. You can add an Agent manually.').waitFor()
     await expectCatalogMenuFits(menu)
@@ -232,7 +245,7 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     await menu.waitFor({ state: 'hidden' })
     await detail.waitFor({ state: 'visible' })
     await page.setViewportSize({ width: 1680, height: 1000 })
-    await backToPluginList(detail)
+    await leavePluginDetail(detail)
     detail = await openAcpPluginDetail(page)
     const select = async (name: string | RegExp) => {
       await detail.getByRole('button', { name: 'Add Agent', exact: true }).click()
@@ -421,14 +434,14 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
       join(root, 'test/mock-agent/mock-agent.ts'),
     )
     await detail.getByRole('button', { name: 'Cancel', exact: true }).click()
-    await backToPluginList(detail)
+    await leavePluginDetail(detail)
     const settings = await openNativeSettings(page)
     await settings.getByRole('button', { name: 'General', exact: true }).click()
     await settings.getByRole('button', { name: 'English', exact: true }).click()
     await page.getByRole('menuitem', { name: '中文', exact: true }).click()
     await page.getByRole('button', { name: '关闭', exact: true }).click()
     detail = await openAcpPluginDetail(page, 'zh')
-    await detail.getByRole('link', { name: '连接 Agent', exact: true }).waitFor()
+    await checkPluginGuide(detail, 'zh')
     expect(await detail.getByText('在运行 DSH 的电脑上安装 Agent CLI，按需登录。', { exact: true }).count()).toBe(0)
     await detail.getByRole('button', { name: '添加 Agent', exact: true }).click()
     const chineseVerifiedHeading = `已验证适配 · ${testedNames.length}`
@@ -508,7 +521,7 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     await manual.getByText('上次检查未通过', { exact: true }).waitFor()
     expect(await manual.getByText('连接检查通过', { exact: true }).count()).toBe(0)
     expect(checkedAgents()).toEqual(['my-fast', 'antigravity-acp', 'manual-agent', 'manual-agent', 'manual-agent'])
-    await backToPluginList(detail, 'zh')
+    await leavePluginDetail(detail, 'zh')
     const currentSettings = await openNativeSettings(page, 'zh')
     await currentSettings.getByRole('button', { name: '通用设置', exact: true }).click()
     await currentSettings.getByRole('button', { name: '中文', exact: true }).click()
@@ -533,7 +546,7 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
       ).data.reason.kind,
     ).toBe('completed')
     detail = await openAcpPluginDetail(page)
-    await detail.getByRole('link', { name: 'Connect an Agent', exact: true }).waitFor()
+    await checkPluginGuide(detail, 'en')
     expect(
       await detail
         .getByText('Install the Agent CLI on the computer running DSH and sign in if required.', { exact: true })
@@ -559,7 +572,7 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     await page.getByRole('menuitem', { name: 'Delete', exact: true }).press('Enter')
     await profile.getByRole('button', { name: 'Confirm deletion', exact: true }).click()
     await page.getByRole('alert').filter({ hasText: 'Deleted' }).waitFor()
-    await backToPluginList(detail)
+    await leavePluginDetail(detail)
     await page.getByRole('alert').filter({ hasText: 'Deleted' }).waitFor()
     expect(errors).toEqual([])
   } finally {

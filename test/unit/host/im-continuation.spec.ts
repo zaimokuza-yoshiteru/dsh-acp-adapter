@@ -8,6 +8,20 @@ describe('IM continuation after an interrupted ACP prompt', () => {
     expect(fence).toMatchObject({ seq: 2, scope: expect.stringMatching(/^[a-f0-9]{64}$/) })
     expect(await check()).toBe(true)
   })
+  it('accepts a directly allowed thread even when the dispatcher default is a different chat', async () => {
+    const f = imContinuationFixture()
+    f.sources[0]!.chats = [f.next.chat.ref.id]
+    expect(await f.check()).toBe(true)
+  })
+  it('respects an IM resolver denial even when the dispatcher source and receipt still match', async () => {
+    const f = imContinuationFixture()
+    Object.assign(f.services.im as object, {
+      resolveChat: async () => {
+        throw new Error('access denied')
+      },
+    })
+    expect(await f.check()).toBe(false)
+  })
   it('admits the native pre-step clock snapshot with the relay and refuses a queued copy or mixed content', async () => {
     const f = imContinuationFixture()
     const text = 'Time sampled while preparing the step.'
@@ -103,7 +117,7 @@ describe('IM continuation after an interrupted ACP prompt', () => {
     'different source dispatcher owns the record': (f) => {
       f.session.key = 'im:dispatcher:another'
     },
-    'current write grant disagrees with binding': (f) => {
+    'source write grant changed after disconnect': (f) => {
       f.sources[0]!.writable = false
     },
     'different IM strategy delivering under the native platform ID': (f) => {
@@ -120,7 +134,9 @@ describe('IM continuation after an interrupted ACP prompt', () => {
       f.next.chat.key = 'bot|other'
     },
     'other thread': (f) => {
-      f.next.thread.id = 'other'
+      f.next.chat.ref.id = 'group#other'
+      f.next.chat.ref.rootMessageId = 'other'
+      f.next.chat.key = 'bot|group#other'
     },
     'changed source rule': (f) => {
       f.first.chat.source = f.next.chat.source = 'other'
@@ -131,8 +147,17 @@ describe('IM continuation after an interrupted ACP prompt', () => {
     'different session': (f) => {
       f.session.sessionId = 'other'
     },
-    'removed chat binding': (f) => {
-      f.session.bindings.shift()
+    'changed default chat': (f) => {
+      f.session.chat = 'bot|other'
+    },
+    'changed thread parent': (f) => {
+      f.next.chat.ref.parent.id = 'changed'
+    },
+    'missing thread root': (f) => {
+      delete (f.next.chat.ref as Partial<typeof f.next.chat.ref>).rootMessageId
+    },
+    'host redirects the requested chat': (f) => {
+      Object.assign(f.services.im as object, { resolveChat: async () => ({ ...f.next.chat, key: 'bot|other' }) })
     },
     'different delivery owner': (f) => {
       f.session.owner = 'other'

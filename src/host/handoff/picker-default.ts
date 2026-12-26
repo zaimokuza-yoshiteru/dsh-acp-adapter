@@ -5,6 +5,8 @@ import { isDeepStrictEqual } from 'node:util'
 import type {} from '@deepseek-ai/dsh-settings'
 import { SessionId, type Session } from '@deepseek-ai/dsh-session'
 import type { AcpHandoffTarget } from '../../contract/handoff.ts'
+import { requiresAcpModelSwitchExit } from '../../contract/model-transition.ts'
+import { isAcpAgentManagedModel } from '../../contract/model-selection.ts'
 import { isSessionOnlyModelSelection, selectSessionModel } from '../composition/session-model-selection.ts'
 import {
   changedSession,
@@ -49,15 +51,20 @@ function knownRevision(write: PickerWrite, revision: number, value: unknown): bo
   return target !== undefined && same(value, target)
 }
 
-/** RC.5's native picker writes the profile preference even for a provisional cross-backend selection. */
+/** The native picker writes the profile preference even for a provisional selection. */
 export class HandoffPickerDefault {
   private pending: PickerWrite | undefined
+  private closed = false
+  private readonly priorChoice = new WeakMap<Session, AcpHandoffTarget>()
 
   constructor(
     private readonly ctx: Context,
-    owns: (provider: string) => boolean,
+    private readonly owns: (provider: string) => boolean,
+    private readonly canSwitchNamedModel: (provider: string) => boolean,
+    private readonly confirmedManagedModel?: (id: string, provider: string) => Promise<string | undefined>,
   ) {
     ctx.on('session/event', (session, event) => {
+      if (event.type === 'request/header') this.priorChoice.delete(session)
       // Native child and Teams pickers persist the member's selection without changing the profile default.
       if (
         event.type !== 'model/selection' ||
@@ -67,8 +74,12 @@ export class HandoffPickerDefault {
         return
       const previous = this.pending
       this.pending = undefined
-      const source = session.requestHeader()?.config.provider
-      if (!source || source === event.data.provider || (!owns(source) && !owns(event.data.provider))) return
+      const source = session.requestHeader()?.config
+      if (!source || (!owns(source.provider) && !owns(event.data.provider))) return
+      if (source.provider === event.data.provider && !this.requiresNewSession(session, event.data)) {
+        this.priorChoice.set(session, event.data)
+        return
+      }
       const ns = ctx
         .get('configEditor', false)
         ?.entries()
@@ -108,6 +119,7 @@ export class HandoffPickerDefault {
         captured.update.resolve()
     })
     ctx.effect(() => () => {
+      this.closed = true
       this.pending = undefined
     })
     ctx.on('session/disposed', (session) => {
@@ -127,6 +139,7 @@ export class HandoffPickerDefault {
     const agent = await mainAgent(this.ctx, sessionId)
     if (agent.status !== 'idle') throw changedSession()
     const sessions = handoffSessions(this.ctx)
+    const initialSeq = agent.session.seq
     await agent.runMaintenance(async (signal) => {
       const selected = await checkHandoffModel(this.ctx, target)
       using observed = await observeHandoffSession(this.ctx, agent.id, signal)
@@ -134,6 +147,8 @@ export class HandoffPickerDefault {
       signal.throwIfAborted()
       authorize()
       if (
+        this.closed ||
+        agent.session.seq !== initialSeq ||
         !currentHandoffAgent(this.ctx, agent, observed) ||
         handoffWorkspaces(this.ctx)?.archivedSessionIds.includes(agent.id) ||
         agent.session.header.isSeeded ||
@@ -148,24 +163,79 @@ export class HandoffPickerDefault {
     })
   }
 
+  private requiresNewSession(session: Session, target: AcpHandoffTarget) {
+    return requiresAcpModelSwitchExit(
+      session.requestHeader()?.config,
+      target,
+      this.owns,
+      this.ctx.get('agentPresets', false)?.presetForSession(session),
+      this.canSwitchNamedModel(target.provider),
+    )
+  }
+
   async restore(sessionId: string, source: AcpHandoffTarget, target: AcpHandoffTarget, authorize: () => void) {
     const id = SessionId(sessionId)
     const agent = this.ctx.get('agents', false)?.get(id)
-    if (!agent || agent.session.header.origin === 'subagent' || source.provider === target.provider)
-      throw changedSession()
+    if (!agent || agent.session.header.origin === 'subagent') throw changedSession()
     const current = agent.model.current()
     if (same(current, source)) return
     if (!same(current, target)) throw changedSession()
+    const { session } = agent
+    const selectionRevision = () =>
+      this.ctx.get('acpSessionFacts', false)?.read(session).lastModelSelectionSeq ?? session.seq
+    const initialRevision = selectionRevision()
+    const checkOwner = () => {
+      authorize()
+      if (
+        this.closed ||
+        !currentHandoffAgent(this.ctx, agent) ||
+        handoffWorkspaces(this.ctx)?.archivedSessionIds.includes(id)
+      )
+        throw changedSession()
+    }
+    const sameAgent = source.provider === target.provider
+    const header = session.requestHeader()
+    const used = header?.config
+    if (sameAgent) {
+      // Only undo an actual rejected switch, to the last used model or an
+      // observed in-session choice. A legacy alias needs its bound Agent's receipt.
+      if (!used || !this.requiresNewSession(session, target) || source.model === target.model) throw changedSession()
+      const effort = header?.adapterDefaults?.reasoningEffort ? undefined : used.reasoningEffort
+      if (
+        (used.model !== source.model || source.reasoningEffort !== effort) &&
+        !same(this.priorChoice.get(session), source)
+      ) {
+        if (
+          !isAcpAgentManagedModel(used.model) ||
+          source.reasoningEffort !== undefined ||
+          (await this.confirmedManagedModel?.(sessionId, source.provider)) !== source.model
+        )
+          throw changedSession()
+        checkOwner()
+      }
+    }
     const selected = await checkHandoffModel(this.ctx, source)
-    authorize()
-    if (agent !== this.ctx.get('agents', false)?.get(id) || !same(agent.model.current(), target)) throw changedSession()
+    checkOwner()
+    if (
+      selectionRevision() !== initialRevision ||
+      !same(agent.model.current(), target) ||
+      (sameAgent &&
+        (session.requestHeader()?.config.model !== used?.model || !this.requiresNewSession(session, target)))
+    )
+      throw changedSession()
     selectSessionModel(agent, selected)
     const captured = this.pending
     if (captured && same(captured.awaitingRestore.get(agent.session), target)) {
       captured.awaitingRestore.delete(agent.session)
       // A sibling can close instead of restoring. Its teardown must use a surviving
       // caller's authorization and async context, never the Loader's transaction.
-      const resume = AsyncLocalStorage.bind(() => this.finishRestore(captured, agent.session, authorize))
+      const restoredRevision = selectionRevision()
+      const resume = AsyncLocalStorage.bind(() =>
+        this.finishRestore(captured, session, () => {
+          checkOwner()
+          if (selectionRevision() !== restoredRevision || !same(agent.model.current(), source)) throw changedSession()
+        }),
+      )
       captured.restored.set(agent.session, resume)
       await resume()
     }

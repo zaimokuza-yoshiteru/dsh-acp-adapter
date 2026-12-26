@@ -9,6 +9,7 @@ import {
   rmdirSync,
   statfsSync,
   statSync,
+  type Stats,
   writeFileSync,
 } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
@@ -128,30 +129,56 @@ function publishCopy(source: DatabaseSync, copy: DatabaseSync, mode: SidecarMain
   }
 }
 
-function removeCopy(path: string): void {
-  for (const suffix of ['', '-journal', '-shm', '-wal']) rmSync(path + suffix, { force: true })
+const workspaceOwner = 'dsh-acp activity maintenance v1\n'
+
+function isPrivate(info: Stats): boolean {
+  // Windows ACLs are not represented by Node's POSIX mode bits or uid.
+  return process.platform === 'win32' || (info.uid === process.geteuid?.() && (info.mode & 0o077) === 0)
 }
 
-/** Only clean files inside our marked, private working directory while holding the database lock. */
+/** Check the entire set before deleting any file, including on final cleanup. */
+function removeCopy(path: string): void {
+  const dir = dirname(path)
+  const info = lstatSync(dir)
+  if (!info.isDirectory() || !isPrivate(info))
+    throw new Error('Sidecar maintenance workspace is not a private directory')
+  const marker = join(dir, 'owner')
+  const owner = lstatSync(marker, { throwIfNoEntry: false })
+  if (
+    !owner?.isFile() ||
+    owner.nlink !== 1 ||
+    !isPrivate(owner) ||
+    owner.size !== workspaceOwner.length ||
+    readFileSync(marker, 'utf8') !== workspaceOwner
+  )
+    throw new Error('Unrecognized sidecar maintenance workspace')
+  const files = [path, path + '-journal', path + '-shm', path + '-wal']
+  for (const file of files) {
+    const entry = lstatSync(file, { throwIfNoEntry: false })
+    if (entry && (!entry.isFile() || entry.nlink !== 1 || !isPrivate(entry)))
+      throw new Error('Unrecognized file in sidecar maintenance workspace')
+  }
+  for (const file of files) rmSync(file, { force: true })
+}
+
+/** Only the process that creates the directory may mark it, even if an existing one is empty. */
 function prepareWorkspace(dbPath: string): string {
   const dir = dbPath + '.maintenance'
-  const marker = join(dir, 'owner')
-  const magic = 'dsh-acp activity maintenance v1\n'
-  const info = lstatSync(dir, { throwIfNoEntry: false })
-  if (!info) mkdirSync(dir, { mode: 0o700 })
-  else if (!info.isDirectory()) throw new Error('Sidecar maintenance workspace is not a directory')
-  if (readdirSync(dir).length === 0) writeFileSync(marker, magic, { flag: 'wx', mode: 0o600 })
-  const owner = lstatSync(marker, { throwIfNoEntry: false })
-  if (!owner?.isFile() || owner.size !== magic.length || readFileSync(marker, 'utf8') !== magic)
-    throw new Error('Unrecognized sidecar maintenance workspace')
-  return join(dir, 'copy.sqlite')
+  if (!lstatSync(dir, { throwIfNoEntry: false })) {
+    mkdirSync(dir, { mode: 0o700 })
+    writeFileSync(join(dir, 'owner'), workspaceOwner, { flag: 'wx', mode: 0o600 })
+  }
+  const path = join(dir, 'copy.sqlite')
+  removeCopy(path) // Reclaim a previous interrupted copy while holding the database lock.
+  return path
 }
 
 function releaseWorkspace(path: string): void {
   removeCopy(path)
   const dir = dirname(path)
   // An unrelated file that appears during maintenance always remains intact.
-  if (readdirSync(dir).length === 1) {
+  const remaining = readdirSync(dir)
+  if (remaining.length === 1 && remaining[0] === 'owner') {
     rmSync(join(dir, 'owner'))
     rmdirSync(dir)
   }
@@ -171,7 +198,6 @@ export function maintainSidecar(path: string, mode: SidecarMaintenanceMode): Sid
     assertIntegrity(db)
     const stagePath = prepareWorkspace(path)
     try {
-      removeCopy(stagePath) // Reclaim our working copy if a previous process was killed.
       const usage = db
         .prepare(
           'SELECT (page_count-freelist_count)*page_size AS bytes FROM pragma_page_count, pragma_freelist_count, pragma_page_size',
