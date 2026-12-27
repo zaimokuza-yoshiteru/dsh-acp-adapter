@@ -3,8 +3,9 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { loadWorkflow } from '../support/workflows.ts'
+import { ciShards } from '../../scripts/ci-coverage.ts'
+import { repository } from '../../scripts/ci-runs.ts'
 import {
-  ciUiShards,
   createE2eShards,
   e2eInventory,
   E2E_SHARD_COUNT,
@@ -115,19 +116,37 @@ describe('CI coverage and isolation', () => {
     }
   })
 
+  const base = 'a'.repeat(40)
+  const branch = '0.4.0-alpha'
+  const all = Array.from({ length: E2E_SHARD_COUNT }, (_, i) => i + 1)
+  const edit = (path: string, change = '100644 100644 abc def M') => `:${change}\0${path}\0`
+  const pr = {
+    GITHUB_REPOSITORY: repository,
+    GITHUB_EVENT_NAME: 'pull_request',
+    GITHUB_BASE_REF: branch,
+    PR_HEAD_REPO: repository,
+    BASE_SHA: base,
+  }
+  const git = (command: string) => (command === 'rev-parse' ? base : edit('README.md'))
+
   it('selects only the catalog for verified guidance edits and defaults to every shard', () => {
-    const base = 'a'.repeat(40)
-    const all = Array.from({ length: E2E_SHARD_COUNT }, (_, i) => i + 1)
-    const edit = (path: string, change = '100644 100644 abc def M') => `:${change}\0${path}\0`
-    const plan = (diff: string, parent = base) =>
-      ciUiShards(base, (command) => (command === 'rev-parse' ? parent : diff))
+    const plan = (diff: string, parent = base) => ciShards(pr, (command) => (command === 'rev-parse' ? parent : diff))
     const docs = edit('README.md') + edit('README.en.md') + edit('.agents/skills/adapter-review/SKILL.md')
     expect(plan(docs)).toEqual(['docs'])
     expect(plan(docs, 'b'.repeat(40))).toEqual(all)
-    expect(ciUiShards(undefined, () => docs)).toEqual(all)
+    for (const overrides of [
+      { BASE_SHA: undefined },
+      { GITHUB_BASE_REF: 'main' },
+      { GITHUB_BASE_REF: 'feature' },
+      { PR_HEAD_REPO: 'fork/repo' },
+      { GITHUB_REPOSITORY: 'fork/repo', PR_HEAD_REPO: 'fork/repo' },
+    ])
+      expect(ciShards({ ...pr, ...overrides }, git)).toEqual(all)
     for (const path of [
       'src/index.ts',
       'pnpm-lock.yaml',
+      'package.json',
+      'CHANGELOG.md',
       'docs/plugin-detail.md',
       'docs/new.md',
       'test/e2e/registry-catalog.e2e.ts',
@@ -148,6 +167,45 @@ describe('CI coverage and isolation', () => {
     expect(plan(docs.slice(0, -1))).toEqual(all)
   })
 
+  it('never narrows a push over a cancelled or unverified parent, a release candidate, main or a dispatch', () => {
+    const push = { GITHUB_REPOSITORY: repository, GITHUB_EVENT_NAME: 'push', GITHUB_REF_NAME: branch, BASE_SHA: base }
+    const run = {
+      id: 9,
+      event: 'push',
+      head_sha: base,
+      head_branch: branch,
+      status: 'completed',
+      conclusion: 'success',
+    }
+    const plan = (env = {}, previous = {}, release = {}) =>
+      ciShards({ ...push, ...env }, git, <T>(path: string) => {
+        if (path === `actions/workflows/ci.yml/runs?branch=${branch}&event=push&head_sha=${base}&per_page=1`) {
+          return { workflow_runs: [{ ...run, ...previous }] } as T
+        }
+        return { tag_name: path.split('/').at(-1), draft: false, published_at: '2026-12-27', ...release } as T
+      })
+    expect(plan()).toEqual(['docs'])
+    expect(plan({ GITHUB_EVENT_NAME: 'workflow_dispatch' })).toEqual(all)
+    expect(plan({ GITHUB_REF_NAME: 'main' })).toEqual(all)
+    for (const previous of [
+      { conclusion: 'cancelled' },
+      { status: 'in_progress' },
+      { head_branch: 'main' },
+      { head_sha: 'b'.repeat(40) },
+      { event: 'pull_request' },
+    ]) {
+      expect(plan({}, previous)).toEqual(all)
+    }
+    for (const release of [{ draft: true }, { published_at: null }, { tag_name: 'v0.0.0' }]) {
+      expect(plan({}, {}, release)).toEqual(all)
+    }
+    expect(
+      ciShards(push, git, () => {
+        throw new Error('Unavailable')
+      }),
+    ).toEqual(all)
+  })
+
   it('keeps the existing required check and fails it when any independent runner does not succeed', () => {
     const shards = workflow.jobs['native-ui-shards']
     expect(shards.needs).toBe('ui-plan')
@@ -155,8 +213,19 @@ describe('CI coverage and isolation', () => {
     const planner = workflow.jobs['ui-plan']
     expect(planner.outputs.shards).toBe('${{ steps.plan.outputs.shards }}')
     const plan = planner.steps.find((step: { id?: string }) => step.id === 'plan')
-    expect(plan.env.BASE_SHA).toBe('${{ github.event.pull_request.base.sha }}')
-    expect(plan.run).toContain('node scripts/e2e-shards.ts --ci-plan')
+    expect(planner.permissions).toEqual({ contents: 'read', actions: 'read' })
+    expect(plan.env.BASE_SHA).toBe('${{ github.event.pull_request.base.sha || github.event.before }}')
+    expect(plan.env.GH_TOKEN).toBe("${{ github.event_name == 'push' && github.token || '' }}")
+    expect(plan.env.PR_HEAD_REPO).toBe('${{ github.event.pull_request.head.repo.full_name }}')
+    expect(plan.run).toContain('node scripts/ci-coverage.ts')
+    expect(workflow.jobs['published-compatibility']).toMatchObject({
+      needs: 'ui-plan',
+      if: `needs.ui-plan.outputs.shards != '["docs"]'`,
+    })
+    expect(workflow.jobs['install-transferred-tarball'].needs).toBe('published-compatibility')
+    const docs = shards.steps.find((step: { run?: string }) => step.run?.includes('documentation.spec.ts'))
+    expect(docs.if).toBe("matrix.shard == 'docs'")
+    expect(docs.run).toContain('pnpm format:check')
     expect(shards.strategy['fail-fast']).toBe(false)
     const evidence = shards.steps.find((step: { uses?: string }) => step.uses?.startsWith('actions/upload-artifact@'))
     expect(evidence.if).toBe('failure()')

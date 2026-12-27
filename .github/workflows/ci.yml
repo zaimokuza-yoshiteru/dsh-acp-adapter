@@ -21,6 +21,8 @@ concurrency:
 jobs:
   published-compatibility:
     name: DSH npm compatibility (${{ matrix.os }})
+    needs: ui-plan
+    if: needs.ui-plan.outputs.shards != '["docs"]'
     outputs:
       linux-attempt: ${{ steps.linux-package.outputs.attempt }}
       linux-sha256: ${{ steps.linux-package.outputs.sha256 }}
@@ -211,8 +213,11 @@ jobs:
           node scripts/verify-cli-upgrade.mjs "$RUNNER_TEMP/$release" "$TARBALL" "$baseline"
 
   ui-plan:
-    name: Select native UI coverage
+    name: Select CI coverage
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
     outputs:
       shards: ${{ steps.plan.outputs.shards }}
     steps:
@@ -224,13 +229,14 @@ jobs:
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
-      # A push can cancel an earlier run, so only narrow a complete PR diff.
-      - name: Compare the PR with its base, defaulting to full coverage
+      - name: Check for documentation-only edits, defaulting to full coverage
         id: plan
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
         run: |
-          shards="$(node scripts/e2e-shards.ts --ci-plan)"
+          shards="$(node scripts/ci-coverage.ts)"
           echo "shards=$shards" | tee -a "$GITHUB_OUTPUT"
 
   native-ui-shards:
@@ -318,6 +324,11 @@ jobs:
       - name: Typecheck all native UI fixtures against the selected scaffold
         if: matrix.shard == 1
         run: pnpm typecheck:e2e
+      - name: Check formatting and documentation contracts
+        if: matrix.shard == 'docs'
+        run: |
+          pnpm format:check
+          pnpm exec vitest run test/contracts/documentation.spec.ts
       - name: Check bilingual plugin details and catalog in the native UI
         if: matrix.shard == 'docs'
         run: node scripts/test-e2e.mjs test/e2e/registry-catalog.e2e.ts
