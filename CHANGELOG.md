@@ -4,6 +4,24 @@
 
 This log also covers release candidates. Check [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) for published installation commands, dates and package checksums.
 
+## 0.4.0-rc.1.1
+
+### 中文
+
+- 适配 DSH 0.4.0-rc.1。首次从 0.3 升级前请备份工作区、配置和会话。
+- 会话设置排队期间撤销权限、取消请求或重新打开会话时，阻止失效的请求修改设置。取消尚未执行的模型切换会保留上次确认的选择。
+- 窄窗口下同时显示模式与速度，保留高风险模式的警告图标。额度面板支持键盘切换，刷新失败后避免立即重复查询。
+- 修正 Claude Agent 的模型专属周额度和 Antigravity 的五小时额度显示。
+- 在排障面板中组合多个关键词查找记录。切换分类时保留搜索词，时间显示跟随 DSH 语言。
+
+### English
+
+- Target DSH 0.4.0-rc.1. Back up workspaces, settings and sessions before upgrading from 0.3.
+- Discard queued settings changes if permission is revoked, the request is cancelled or the session is replaced. Cancelling a queued model switch preserves the last confirmed selection.
+- Show mode and speed together in narrow panes and keep the warning icon for high-risk modes. Navigate the quota panel by keyboard and avoid immediate duplicate lookups after a refresh fails.
+- Show the applicable weekly limit for Claude Agent models and recognize Antigravity’s five-hour window.
+- Combine keywords in diagnostics, keep the search when switching filters and display timestamps in the DSH language.
+
 ## 0.4.0-alpha.3.1
 
 ### 中文
