@@ -26,10 +26,8 @@
 
 | DSH           | 复制到「包名或地址」                         |
 | ------------- | -------------------------------------------- |
+| 0.4.0-rc.1    | `@zaimokuza/dsh-acp-adapter@0.4.0-rc.1.1`    |
 | 0.4.0-alpha.3 | `@zaimokuza/dsh-acp-adapter@0.4.0-alpha.3.1` |
-| 0.3.0-rc.5    | `@zaimokuza/dsh-acp-adapter@0.3.0-rc.5.2`    |
-
-本地验证 DSH `0.4.0-rc.1` 与 `@zaimokuza/dsh-acp-adapter@0.4.0-rc.1.1` 时，在「添加插件」中选择候选包 `zaimokuza-dsh-acp-adapter-0.4.0-rc.1.1.tgz`。
 
 **通过 npm 包名安装后更新**　打开 **插件 → 已安装 → ACP 适配器 → 版本信息**（DSH 0.3 显示「版本」），点击 **重新检查**。展开列表，勾选 **显示预发布版本**，选择与 DSH 匹配的版本并确认更新。通过本地包或 Git 安装时，详情页没有这份版本列表。
 
