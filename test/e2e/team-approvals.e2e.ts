@@ -29,7 +29,7 @@ async function reviewInPeer(page: Page, language: 'en' | 'zh') {
   await page.keyboard.press('Tab')
   await expectFocused(confirm)
   if (language === 'en') await dialog.getByRole('listitem').last().scrollIntoViewIfNeeded()
-  return async () => {
+  return async (key: 'Enter' | 'Escape' = 'Escape') => {
     const status = dialog.getByRole('status')
     await status.waitFor()
     expect(await confirm.isDisabled()).toBe(true)
@@ -40,7 +40,7 @@ async function reviewInPeer(page: Page, language: 'en' | 'zh') {
         return [top + 1, bottom - 1].every((y) => node.contains(document.elementFromPoint(left + width / 2, y)))
       }),
     ).toBe(true)
-    await page.keyboard.press('Escape')
+    await page.keyboard.press(key)
     await dialog.waitFor({ state: 'hidden' })
   }
 }
@@ -68,6 +68,7 @@ it.each(['devin', 'codex'].flatMap((profile) => ['allow', 'reject'].map((decisio
     const secondChildReadStarted = new Promise<void>((resolve) => {
       notifySecondChildReadStarted = resolve
     })
+    const lateRead = Promise.withResolvers<void>()
     const log = join(host.workspaceCwd, 'team-approvals.log')
     const policyGate = join(host.workspaceCwd, 'team-approval-policy-ready')
     host.ctx.on('session/event', (session, event) => events.push({ sessionId: session.id, ...event }))
@@ -223,6 +224,8 @@ it.each(['devin', 'codex'].flatMap((profile) => ['allow', 'reject'].map((decisio
       let failNextChildRead = false
       vi.spyOn(remote, 'approvalChildren').mockImplementation(async (session) => {
         childReads++
+        // Pause discovery after the first batch decision, never the check that authorizes it.
+        if (decision === 'reject' && memberAudit('decided').length > 1) await lateRead.promise
         if (failNextChildRead) {
           failNextChildRead = false
           throw new RemoteError('dsh-acp/user-rejected', 'E2E_STABLE_CHILD_DISCOVERY_FAILURE', {
@@ -295,6 +298,7 @@ it.each(['devin', 'codex'].flatMap((profile) => ['allow', 'reject'].map((decisio
       await peer.locator(`[data-row-key="session:${lead.id}"]`).click()
       await peer.setViewportSize({ width: 390, height: 540 })
       const peerCard = peer.locator('[data-acp-team-approvals]')
+      const peerComposer = peer.locator(`[data-conversation-session="${lead.id}"] [data-composer-input]`)
       const peerPending = peerCard.locator('[data-team-pending-member]')
       await expectPending(teammates, peerPending)
       const closeEight = await reviewInPeer(peer, 'en')
@@ -324,6 +328,9 @@ it.each(['devin', 'codex'].flatMap((profile) => ['allow', 'reject'].map((decisio
       await page.setViewportSize({ width: 680, height: 900 })
       expect(await card.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
       await host.ctx.settings.replace('locale', { preference: 'zh' })
+      const draft = 'Keep this draft'
+      await writeComposerDraft(peer, peerComposer, draft)
+      await expect.poll(() => peerComposer.textContent()).toBe(draft)
       const closeSeven = await reviewInPeer(peer, 'zh')
       await card.getByRole('button', { name: decision === 'allow' ? '全部允许' : '全部拒绝', exact: true }).click()
       if (decision === 'allow') {
@@ -351,8 +358,22 @@ it.each(['devin', 'codex'].flatMap((profile) => ['allow', 'reject'].map((decisio
       await expect.poll(() => memberAudit('asked').length, { timeout: 10_000 }).toBe(9)
       // The batch is bounded to the original request identities.
       expect(memberAudit('decided')).toHaveLength(8)
-      await expectPending([required(teammates.find((member) => member.name === 'worker-1'))])
-      await card.locator('[data-team-approval-reason]').filter({ hasText: 'echo E2E_TEAM_LATE_PERMISSION' }).waitFor()
+      if (decision === 'reject') {
+        await peerCard.getByText('正在加载待处理请求…', { exact: true }).waitFor()
+        await closeSeven('Enter')
+        await expectFocused(peerComposer)
+        lateRead.resolve()
+      }
+      // An empty list during discovery is not proof the observer received the new request or its withdrawal.
+      const late = required(teammates.find((member) => member.name === 'worker-1'))
+      for (const panel of [card, peerCard]) {
+        await expectPending([late], panel.locator('[data-team-pending-member]'))
+        await panel
+          .locator('[data-team-approval-reason]')
+          .filter({ hasText: 'echo E2E_TEAM_LATE_PERMISSION' })
+          .waitFor()
+      }
+      if (decision === 'reject') await expectFocused(peerComposer)
       expect(memberAudit('decided')).toHaveLength(8)
       await card.getByRole('button', { name: '拒绝', exact: true }).click()
       await expect.poll(() => memberAudit('decided').length).toBe(9)
@@ -377,8 +398,9 @@ it.each(['devin', 'codex'].flatMap((profile) => ['allow', 'reject'].map((decisio
       ).toEqual([...bootstrapRequestIds, ...decidedAudit.map((entry) => entry.data.requestId)].sort())
       await expect.poll(() => card.count()).toBe(0)
       await expectPending([], peerPending)
-      await closeSeven()
-      await expectFocused(peer.locator(`[data-conversation-session="${lead.id}"] [data-composer-input]`))
+      if (decision === 'allow') await closeSeven()
+      await expectFocused(peerComposer)
+      expect(await peerComposer.textContent()).toBe(draft)
       expect(page.url()).toBe(url)
       expect(errors).toEqual([])
     } catch (error) {
@@ -417,6 +439,7 @@ it.each(['devin', 'codex'].flatMap((profile) => ['allow', 'reject'].map((decisio
       }
       throw error
     } finally {
+      lateRead.resolve()
       releaseSecondChildRead()
       await browser?.close()
       await host.close()

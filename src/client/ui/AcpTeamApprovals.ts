@@ -299,10 +299,13 @@ export function AcpTeamApprovals({
     const chat = returnTo.current
     returnTo.current = null
     if (!chat?.isConnected || chat.dataset.conversationSession !== sessionId || isBehindModal(chat)) return
-    if (chat.ownerDocument.activeElement !== chat.ownerDocument.body) return
-    const target = card.current?.querySelector<HTMLElement>('[data-team-pending-member]') ?? card.current
-    if (target) focusRequestSurface(target)
-    else chat.querySelector<HTMLElement>('[data-composer-input]')?.focus()
+    const doc = chat.ownerDocument
+    if (doc.activeElement !== doc.body) return
+    const row = card.current?.querySelector<HTMLElement>('[data-team-pending-member]')
+    if (row) return focusRequestSurface(row)
+    // The empty card may only be a loading placeholder. A later request must not reclaim focus.
+    chat.querySelector<HTMLElement>('[data-composer-input]')?.focus()
+    if (doc.activeElement === doc.body && card.current) focusRequestSurface(card.current)
   }, [review, sessionId])
   const confirmBatch = () => {
     if (!review || scopeChanged || busy || !isCurrent(sessionId)) return
