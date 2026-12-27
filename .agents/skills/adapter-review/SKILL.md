@@ -5,7 +5,7 @@ description: Review changes to this ACP adapter or assess a DSH upgrade. Use for
 
 # Review the affected boundary
 
-For a DSH upgrade, identify exact releases and use the target's `dsh-doc/references/upgrading.md`. Guide directories name the version being left. Check the tagged code when a prerelease backfills earlier directories or lacks the expected one.
+For a DSH upgrade, identify exact releases and use the target's `dsh-doc/references/upgrading.md`. Guide directories name the version being left. Read the applicable directory even when the delta below lists no guide edits. A prerelease may already include the migration. Check the tagged code when a guide is missing or was added early.
 
 Run `node .agents/skills/adapter-review/scripts/upstream-delta.mjs OLD_DSH_DIR NEW_DSH_DIR` from the adapter for a JSON inventory of two committed trees. Check both SHAs. It counts path changes, package `src/` files, export maps and guide edits. The declared flag covers the current adapter manifest. Inspect removed dependencies in the old manifest. Include apps, vendored services, config patches, event order, slot owners and role actions when tracing a changed contract. File changes alone do not establish an API break.
 

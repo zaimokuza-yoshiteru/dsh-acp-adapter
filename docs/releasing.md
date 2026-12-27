@@ -78,10 +78,10 @@ node scripts/github-release.ts --tag v0.1.6-alpha.2.0 --backfill --changelog CHA
 
 ## 桌面版本与回退
 
-跨宿主升级先备份配置、会话和插件数据库，再按[迁移验证步骤](../test/e2e/README.md#版本迁移的补充验证)核对旧会话恢复、审计保留和误降级拒绝。DSH 0.3 会跳过不兼容的旧插件。回退需要使用与旧插件匹配的宿主，并按宿主的迁移说明处理其数据。
+跨宿主升级前先按[存储与回退指引](storage-maintenance.md)备份宿主和插件数据，再按[迁移验证步骤](../test/e2e/README.md#版本迁移的补充验证)核对旧会话恢复、审计保留和误降级拒绝。
 
 更新桌面安装包时，先确认精确适配器版本已能从 npm 获取，再更新桌面项目的版本与 Registry integrity 清单，并用其锁定工具链打包、验收。只发布适配器不会更新已有桌面 ZIP。一个平台的结果不覆盖其他平台。
 
 仍需跨越 DSH 0.2.3-alpha.2 → alpha.3 的原生 SQLite 用户，请先按 [DSH SQLite 迁移指南](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.3-alpha.3/docs/upgrade-guide/v0.2.3-alpha.2/sqlite-event-rows/guide.zh.md) 停机备份宿主数据库及相关日志。
 
-回退时通过 DSH 原生插件管理安装此前已验证的精确版本，保留会话数据，并按 README 重启宿主、刷新页面。若目标插件早于数据库压缩支持，先用当前版本工具[还原新建或已转换的插件数据库](storage-maintenance.md)，成功后再安装旧版。桌面回退还需同步恢复版本和 integrity 清单，重新生成并验收安装产物。
+回退时先核对目标宿主和插件能否读取现有数据，按需离线恢复宿主备份或还原插件数据库。通过匹配版本的 DSH 安装已验证的精确插件版本，再重启宿主、刷新页面。桌面回退还需同步恢复版本和 integrity 清单，重新生成并验收安装产物。

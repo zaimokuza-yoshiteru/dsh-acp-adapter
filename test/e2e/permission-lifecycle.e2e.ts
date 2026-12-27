@@ -29,7 +29,7 @@ function record(name: string, rows: unknown) {
 async function capture(name: string, surface: Locator) {
   if (!evidence) return
   mkdirSync(evidence, { recursive: true })
-  await surface.screenshot({ path: join(evidence, name + '.png'), animations: 'disabled' })
+  await surface.page().screenshot({ path: join(evidence, name + '.png'), animations: 'disabled' })
 }
 
 async function fixture(profile: 'devin' | 'antigravity' | 'opencode' | 'codex', teams: boolean) {
@@ -102,11 +102,14 @@ async function fixture(profile: 'devin' | 'antigravity' | 'opencode' | 'codex', 
     await page.goto(host.authenticatedUrl)
     await connectFreshWorkspace(page, host.workspaceCwd, '.')
     const send = async (plan: OptionalToolPlan) => {
-      await writeComposerDraft(
-        page,
-        page.locator('[data-composer-input]').first(),
-        OPTIONAL_TOOL_PLAN + JSON.stringify(plan),
-      )
+      // Establish the editor selection with the normal shortcut, then insert
+      // even a multi-file patch in one edit. Check the full payload before send.
+      const editor = page.locator('[data-composer-input][contenteditable="true"]').first()
+      const body = JSON.stringify(plan)
+      await writeComposerDraft(page, editor, OPTIONAL_TOOL_PLAN)
+      await editor.press('End')
+      await page.keyboard.insertText(body)
+      await expect.poll(() => editor.textContent()).toBe(OPTIONAL_TOOL_PLAN + body)
       await page.getByRole('button', { name: 'Send message', exact: true }).click()
     }
     const question = page.locator('section[data-question-key]:visible')
@@ -319,6 +322,7 @@ it('shows the complete Antigravity patch, move and sandbox scope with keyboard a
   const world = await fixture('antigravity', false)
   try {
     const { host, page, question } = world
+    page.setDefaultTimeout(12_000)
     const source = '中文目录/旧版 订单说明.md'
     const dest = '迁移目录/较长中文路径与空格/新版 订单说明.md'
     const addition = '文档/验收/检查项目.md'

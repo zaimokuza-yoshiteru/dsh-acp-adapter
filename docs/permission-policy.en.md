@@ -65,11 +65,9 @@ On Windows with `@opencode/cli`, specify the npm launcher `opencode.cmd` and arg
 
 Existing Ask and Deny rules take precedence. Build may already allow some actions. A project grant saves a prompt only when the tool would otherwise ask and no other rule matches. DSH still checks arguments and execution rights.
 
-File tools that accept an explicit host or resolve one dynamically stay on DSH. They are ineligible for name-based grants and local file routing. Host selection has its own approval rules.
+File tools that accept an explicit host or resolve one dynamically stay on DSH. They are ineligible for name-based grants and local file routing. Host selection has its own approval rules. Removing the local machine from a session’s allowed hosts invalidates existing project tool grants on that connection.
 
 DSH stores grants in the Agent profile. OpenCode reads them through process-private configuration, leaving existing files intact. Use a per-user temporary directory on Windows. Project grants exclude SSH, other directories or modes, incompatible inline settings and unverifiable CLIs, connections, services or tools.
-
-Removing the local machine from a session’s allowed hosts invalidates existing project tool grants on that connection.
 
 ## Antigravity project command grants
 

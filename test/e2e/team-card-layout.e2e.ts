@@ -227,12 +227,8 @@ it('renders the native delegation pane without duplicate member cards at narrow 
     await closeMemberSettings(page)
     await page.setViewportSize({ width: 1440, height: 800 })
     setStage('wait for desktop layout before opening the docked session panel')
-    // Let the host's ResizeObserver switch from overlay to dock before toggling.
     await page.waitForFunction(
       () => (document.querySelector('[data-conversation-variant="main"]')?.clientWidth ?? 0) > 800,
-    )
-    await page.evaluate(
-      () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
     )
     const native = await openNativeMembers(page, lead.id)
     for (const [name, description] of names) {
@@ -282,10 +278,15 @@ it('renders the native delegation pane without duplicate member cards at narrow 
 
     setStage('target the lead panel with an embedded member chat')
     await openNativeMemberAside(page, target.id, lead.id)
-    await closeNativeMembers(page, lead.id)
+    // The embedded chat narrows the lead pane. DSH undocks its panel on the
+    // next layout observation. Clicking the old toggle here races that change.
+    await native.waitFor({ state: 'hidden' })
+    await page.locator(`[id="dsh-session-panel-toggle-${lead.id}"][aria-expanded="false"]:visible`).waitFor()
     const reopened = await openNativeMembers(page)
     expect(await reopened.getAttribute('id')).toBe(`dsh-session-panel-${lead.id}`)
     await revealActivityRow(reopened, 'subagents', target.id)
+    if (screenshotDir)
+      await page.screenshot({ path: join(screenshotDir, 'team-reopened-overlay.zh.png'), animations: 'disabled' })
     await closeNativeMembers(page)
     await page.locator(`[data-sidebar-chat] [data-conversation-session="${target.id}"]:visible`).waitFor()
     setStage('check read-only navigation to native Subagent model settings')

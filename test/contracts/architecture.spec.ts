@@ -1,56 +1,5 @@
-// architecture.spec.ts — 分层重构的依赖方向守卫：把「层」与「允许的跨层边」
-// 钉成可执行断言，任何新增违规 import 都会在此变红。
-//
-// 层划分（src/ 下，按路径前缀归类）：
-//   runtime          src/runtime/**            —— 进程/超时/stderr 等无协议语义的运行时件
-//   protocol         src/protocol/**           —— ACP 协议半（连接、翻译、命令；可依赖 runtime）
-//   domainPolicy     src/domain/policy/**      —— 审批桥、审计载荷、原生访问启动策略
-// domainObservability src/domain/observability/** —— 结构化日志包装与内存指标
-//                                             registry、共享脱敏 facade
-//   domainSession    src/domain/session/**     —— ACP 会话投影与 agent 配置 datum
-//   persistence      src/persistence/**        —— sidecar 旁路存储
-// contract src/contract/** —— dshAcp Remote 的收窄 wire 类型（
-//                                             host/client 两半共享的类型真源，零 import 叶子）
-//   remote           src/remote/**             —— dshAcp additive health/audit/activity/recovery service
-//   hostApprovalReview src/host/approval-review/** —— isolated review backends and their profile lifetime
-//   hostComposition  src/host/composition/**   —— 注册表组合、llm-stub、入口壳
-//   hostEntry        src/index.ts              —— 包入口（只允许 re-export hostComposition）
-//   clientData       src/client/data/**        —— 面板/选择器逻辑（仅可下行 import contract；
-//                                             公共 DSH 数据依赖按下方清单检查）
-//   clientUi         src/client/ui/**          —— UI 组件与样式（可 import react + 岛的文案类型）
-//   clientEntry      src/client/index.ts       —— client 入口
-//
-// 允许的跨层边（白名单；同层 import 恒允许）：
-//   protocol        → runtime
-//   domainPolicy    → protocol, runtime, domainObservability, contract
-//   domainObservability → （零 import 叶子；仅 redaction.ts 有精确 contract facade 边）
-//   persistence     → domainPolicy          ← 唯一 sideways 边：sidecar 落盘条目携带
-//                                             events.ts 的审计 payload 类型（sidecar 持久化规则），
-//                                             persistence 没有自己的协议依赖
-//   contract        → （零 import 叶子：wire 类型与无依赖共享纯函数真源，host 的 remote
-//                       与 client 两半共同下行消费；不进 HOST_LAYERS——它是共享层而非 host 私有）
-//   domainSession   → domainPolicy, domainObservability, protocol, runtime, persistence
-//   remote          → contract, protocol, runtime, domainSession, domainPolicy,
-// domainObservability（起可达 domainPolicy：health 行消费
-//                     capability-matrix 零 import 纯函数）
-//   hostComposition → domainSession, domainPolicy, domainObservability, protocol,
-//                     runtime, persistence, remote, contract
-//   hostEntry       → hostComposition
-//   clientData      → contract
-//   clientUi        → clientData, clientEntry, contract
-//   clientEntry     → contract, clientData, clientUi
-//
-// 推导出的显式禁令（白名单的必然后果，单列以便报错信息可读）：
-//   - runtime / protocol / domain* / persistence / contract / remote 不得 import host/*
-//   - protocol 及以下各层不得 import domain/host/remote（依赖只向下流）
-//   - client/* 的相对 import 只允许逃向 src/contract/（共享 wire 类型）；react 只允许出现在
-//     clientUi
-//   - clientData 只许同层 + contract 和清单中的 DSH 公共数据依赖
-//     仅 Remote 解码入口使用 dsh-util-values 校验隔离窗口的普通对象
-//
-// 实现：fs 直读 src/**/*.ts，正则抽静态 import/export-from 与动态 import 的
-// specifier，相对 specifier 解析回 src 相对路径定层后对照白名单。先例：
-// test/host-scope.spec.ts 的守卫风格（fs 读 + vitest expect）。
+// 层与例外以 layerOf、ALLOWED_CROSS_LAYER 和下方精确文件清单为准。
+// 即使放宽了某层的依赖，仍要单独检查 Host 隔离和浏览器可用的依赖。
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -129,10 +78,9 @@ const ALLOWED_CROSS_LAYER: Readonly<Record<Layer, readonly Layer[]>> = {
   domainPolicy: ['protocol', 'runtime', 'domainObservability', 'contract'],
   // observability is a zero-import leaf except for its exact compatibility facade edge below.
   domainObservability: [],
-  // sidecar 的落盘条目携带 events.ts 审计 payload 类型——persistence 唯一的 sideways 边。
+  // 持久化层共享审计条目类型和日志工具。
   persistence: ['domainPolicy', 'domainObservability'],
-  // contract 是零 import 叶子：收窄 wire 类型与共享纯函数真源，host 的 remote 与
-  // client 两半共同下行消费（共享层，不进 HOST_LAYERS）。
+  // 宿主和客户端共享远程数据类型与纯函数，contract 不依赖其他本地层。
   contract: [],
   domainSession: [
     'agentCompatibility',
@@ -168,10 +116,8 @@ const ALLOWED_CROSS_LAYER: Readonly<Record<Layer, readonly Layer[]>> = {
 // ---------- import specifier 抽取 ----------
 
 /**
- * 有意逃出 src/ 的相对 import 白名单（钉死精确的 fromFile → specifier 对）。
- * client 入口 value-import 生成的 remote contribution（strict zod codec +
- * TypertRemoteNamespaceMap merge；tsdown 把它内联进 lib/client.js，tsc 经 sibling
- * lib/typert.remote-client.d.ts 拿类型）——src 树外唯一被允许的边。
+ * 仅允许以下文件通过相对路径引入 src/ 以外的模块和资源。
+ * tsdown 将生成的 Typert 客户端代码内联到 lib/client.js，tsc 读取同目录下的声明文件。
  */
 const ALLOWED_SRC_ESCAPES: Readonly<Record<string, readonly string[]>> = {
   'client/index.ts': ['../../lib/typert.remote-client.js'],
@@ -231,10 +177,8 @@ const ALLOWED_CROSS_FILE_EDGES = new Set([
   'persistence/sidecar.ts->contract/config-options.ts',
   'protocol/v1/config-options.ts->contract/config-options.ts',
   'runtime/session/session-runtime.ts->contract/config-options.ts',
-  // Model route framing shared with the client; the same dependency-free leaf
-  // keeps the protocol's model classification and the persisted route bound consistent.
+  // Keep the stored route bound in sync with model selection.
   'persistence/sidecar.ts->contract/model-selection.ts',
-  'protocol/v1/config-options.ts->contract/model-selection.ts',
 ])
 
 const IMPORT_FROM_RE = /(?:import|export)\s[^'"]*?from\s+['"]([^'"]+)['"]/g
@@ -247,16 +191,6 @@ function specifiersOf(fileText: string): string[] {
   for (const m of fileText.matchAll(DYNAMIC_IMPORT_RE)) out.push(m[1]!)
   for (const m of fileText.matchAll(SIDE_EFFECT_IMPORT_RE)) out.push(m[1]!)
   return out
-}
-
-function walkTsFiles(dir: string): string[] {
-  const out: string[] = []
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const p = path.join(dir, entry.name)
-    if (entry.isDirectory()) out.push(...walkTsFiles(p))
-    else if (entry.name.endsWith('.ts')) out.push(p)
-  }
-  return out.sort()
 }
 
 // ---------- 依赖图 ----------
@@ -274,8 +208,10 @@ type NonRelativeImport = { fromFile: string; specifier: string }
 function buildGraph(): { edges: ImportEdge[]; nonRelative: NonRelativeImport[] } {
   const edges: ImportEdge[] = []
   const nonRelative: NonRelativeImport[] = []
-  for (const abs of walkTsFiles(SRC_DIR)) {
-    const fromFile = path.relative(SRC_DIR, abs).split(path.sep).join('/')
+  for (const file of fs.readdirSync(SRC_DIR, { recursive: true, encoding: 'utf8' }).sort()) {
+    if (!file.endsWith('.ts')) continue
+    const abs = path.join(SRC_DIR, file)
+    const fromFile = file.split(path.sep).join('/')
     const fromLayer = layerOf(fromFile)
     // 归类白名单本身也被钉死：任何落在已知层之外的文件立刻报错。
     expect(fromLayer, `未归类的 src 文件：${fromFile}`).toBeDefined()
@@ -309,7 +245,7 @@ const { edges, nonRelative } = buildGraph()
 
 // ---------- 断言 ----------
 
-describe(' 分层架构守卫', () => {
+describe('模块依赖边界', () => {
   it('入口文件存在且各归其位', () => {
     for (const entry of ['index.ts', 'host/composition/index.ts', 'client/index.ts']) {
       expect(fs.existsSync(path.join(SRC_DIR, entry)), `缺失入口：src/${entry}`).toBe(true)

@@ -10,7 +10,9 @@
 
 **释放空间**。在 **插件详情 → 设置 → 插件维护 → ACP 插件存储** 查看数据库与写前日志（WAL）大小。选择 **下次启动时整理**，退出共享数据库的所有 DSH 实例后重新打开。重启前可以取消。请为验证副本和重写过程留足空间。完成后面板显示回收量。整理保留工具和审批历史，DSH 会话正文由宿主管理。
 
-**回退到不支持压缩的版本**。新库默认启用无损压缩。已有内联库在整理成功转换至少一条详情后才启用。判断是否需要还原时，请查看 `packedFormat`。即使只有小记录，启用了压缩的库也需要还原。
+**从 DSH 0.4 回退到 0.3**。首次升级前，退出 DSH，备份配置、会话、插件数据库和 `<DSH_HOME>/storages/` 下的 `workspace.json`、`schedule.json`。使用 SQLite 存储这两项时，请备份相应数据库。回退时先另存当前数据，再在停机状态下恢复升级前的备份。旧版无法读取[迁移后的工作区、定时任务和包含 `environment/change` 的会话](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.1/docs/upgrade-guide/v0.4.0-alpha.1/workspace-environment/guide.zh.md)。下方的插件还原工具无法转换这些宿主数据。
+
+**回退到不支持压缩的插件版本**。新库默认启用无损压缩。已有内联库在整理成功转换至少一条详情后才启用。判断是否需要还原时，请查看 `packedFormat`。即使只有小记录，启用了压缩的库也需要还原。
 
 ### 离线检查和还原
 
@@ -41,7 +43,9 @@ Deletion leaves the external Agent’s records, backups and copies already deliv
 
 **Reclaim space.** Open **Plugin details → Settings → Plugin maintenance → ACP plugin storage** to check the database and write-ahead log (WAL). Choose **Compact on next startup**, quit all DSH instances sharing the database and reopen DSH. Cancel any time before restart. Allow extra space for the verified copy and database rewrite. The panel reports space reclaimed. Compaction preserves tool and approval history. DSH manages conversation text separately.
 
-**Downgrade to a version without compression.** New databases enable lossless compression by default. Existing inline databases enable it once manual compaction converts at least one detail. Check `packedFormat` to decide whether to restore the inline format. A database with compression enabled needs restoration even if all records are small.
+**Roll back from DSH 0.4 to 0.3.** Before upgrading, quit DSH and back up your profile, sessions, plugin database and the `workspace.json` and `schedule.json` files under `<DSH_HOME>/storages/`. If SQLite stores these two domains, back up the corresponding database. To roll back, quit DSH, save a separate copy of your current data and restore the pre-upgrade backup. Older versions cannot read [migrated workspaces, schedules or sessions containing `environment/change`](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.1/docs/upgrade-guide/v0.4.0-alpha.1/workspace-environment/guide.md). The plugin utility below cannot convert that DSH data.
+
+**Downgrade to a plugin version without compression.** New databases enable lossless compression by default. Existing inline databases enable it once manual compaction converts at least one detail. Check `packedFormat` to decide whether to restore the inline format. A database with compression enabled needs restoration even if all records are small.
 
 ### Offline inspection and restoration
 
