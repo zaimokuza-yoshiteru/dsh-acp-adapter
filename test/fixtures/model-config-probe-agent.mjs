@@ -7,6 +7,7 @@ const models = Array.from({ length: count }, (_, index) => ({
   value: `${process.env.PROBE_MODEL_PREFIX ?? ''}model-${index}`,
   name: `Model ${index}`,
 }))
+if (process.env.PROBE_DUPLICATE_MODEL === '1') models.push(models[0])
 const sessions = new Map()
 let nextSession = 0
 let activeWrites = 0
@@ -47,7 +48,11 @@ async function receive(request) {
     const agentInfo =
       process.env.PROBE_ANONYMOUS === 'null'
         ? null
-        : { name: process.env.PROBE_AGENT_NAME ?? 'model-config-fixture', version: '1' }
+        : {
+            name: process.env.PROBE_AGENT_NAME ?? 'model-config-fixture',
+            title: process.env.PROBE_AGENT_TITLE,
+            version: '1',
+          }
     send(id, {
       protocolVersion: 1,
       ...(process.env.PROBE_ANONYMOUS === '1' ? {} : { agentInfo }),
@@ -72,7 +77,7 @@ async function receive(request) {
       return
     }
     const sessionId = `probe-session-${nextSession}`
-    const session = { model: models[0].value, busy: false }
+    const session = { model: models[Number(process.env.PROBE_CURRENT_INDEX ?? 0)].value, busy: false }
     sessions.set(sessionId, session)
     log({ method, sessionId })
     send(id, { sessionId, configOptions: configOptions(session) })

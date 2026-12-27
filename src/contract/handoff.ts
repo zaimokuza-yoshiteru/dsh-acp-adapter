@@ -1,6 +1,7 @@
+import type {} from '@deepseek-ai/dsh-llm/types'
 import type { Principal } from '@deepseek-ai/dsh-typert-protocol'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'acp-handoff': {
       kind: 'acp-handoff'

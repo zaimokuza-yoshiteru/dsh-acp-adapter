@@ -82,11 +82,33 @@ it('revokes a title-only manual target without granting identity or cancelling i
   expect(lease.permissionSignal!(native)).toBeUndefined()
 })
 
-it.each(['unchanged', 'ended', 'replaced', 'unattended', 'worktree', 'worktree-revoked', 'worktree-extra'] as const)(
+const admissions = [
+  'unchanged',
+  'ended',
+  'replaced',
+  'unattended',
+  'worktree',
+  'worktree-revoked',
+  'worktree-extra',
+  'matching-arguments',
+  'conflict-once',
+  'conflict-multiple',
+  'finished',
+] as const
+
+it.each(admissions)(
   'rechecks the captured Codex elicitation admission at reply time without a tools/change event (%s)',
   async (change) => {
     const worktree = change.startsWith('worktree')
-    const tool = worktree ? 'exit_worktree' : 'target'
+    const conflict = change === 'conflict-once' || change === 'conflict-multiple'
+    const read = conflict || change === 'matching-arguments' || change === 'finished'
+    const tool = worktree ? 'exit_worktree' : read ? 'read' : 'target'
+    const input = { server: 'host', tool, ...(read && { arguments: { file_path: 'first.ts', limit: 10 } }) }
+    const meta = {
+      codex_approval_kind: 'mcp_tool_call',
+      ...(read && { tool_params: { limit: 10, file_path: conflict ? 'second.ts' : 'first.ts' } }),
+    }
+    const scopes = read && change !== 'conflict-once' ? ['once', 'session', 'always'] : ['once']
     const notify = vi.fn()
     const audit = vi.fn(async () => {
       if (change === 'worktree-revoked') currentAdmission.active = false
@@ -109,8 +131,9 @@ it.each(['unchanged', 'ended', 'replaced', 'unattended', 'worktree', 'worktree-r
       async close() {},
       elicitationSignal,
       validateElicitationDecision,
+      // A form with extra wording is captured by the same lease, but is not relabelled.
+      ...((worktree || (read && change !== 'conflict-multiple')) && { elicitationToolName: () => tool }),
       ...(worktree && {
-        elicitationToolName: () => tool,
         worktreeRefusal: () => ({ text: 'No session/fork', isCurrentOwner: () => true, notify }),
       }),
     }
@@ -132,10 +155,10 @@ it.each(['unchanged', 'ended', 'replaced', 'unattended', 'worktree', 'worktree-r
           else if (message.method === 'session/new') send({jsonrpc:'2.0',id:message.id,result:{sessionId:'acp'}});
           else if (message.method === 'session/prompt') {
             promptId = message.id;
-            send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'acp',update:{sessionUpdate:'tool_call',toolCallId:'target',title:'Host tool',status:'pending',rawInput:{server:'host',tool:'${tool}'},_meta:{is_mcp_tool_call:true}}}});
-            const properties = {persist:{type:'string',enum:['once']}};
+            send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'acp',update:{sessionUpdate:'tool_call',toolCallId:'target',title:'Host tool',status:'${change === 'finished' ? 'completed' : 'pending'}',rawInput:${JSON.stringify(input)},_meta:{is_mcp_tool_call:true}}}});
+            const properties = {persist:{type:'string',enum:${JSON.stringify(scopes)}}};
             if (${change === 'worktree-extra'}) properties.reason = {type:'string'};
-            send({jsonrpc:'2.0',id:900,method:'elicitation/create',params:{mode:'form',sessionId:'acp',toolCallId:'target',message:'Allow the tool?',_meta:{codex_approval_kind:'mcp_tool_call'},requestedSchema:{type:'object',properties,required:['persist']}}});
+            send({jsonrpc:'2.0',id:900,method:'elicitation/create',params:{mode:'form',sessionId:'acp',toolCallId:'target',message:'Allow the tool?',_meta:${JSON.stringify(meta)},requestedSchema:{type:'object',properties,required:['persist']}}});
           } else if (message.id === 900) {
             send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'acp',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:JSON.stringify(message.result)}}}});
             send({jsonrpc:'2.0',id:promptId,result:{stopReason:'end_turn'}});
@@ -175,6 +198,13 @@ it.each(['unchanged', 'ended', 'replaced', 'unattended', 'worktree', 'worktree-r
       undefined,
       { onDelegationBlocked },
     )
+    if (conflict || change === 'finished') {
+      // The same request must not fall through to a manual permission card.
+      expect(await Promise.race([prompt.then(() => 'done'), shown.promise.then(() => 'shown')])).toBe('done')
+      expect(JSON.parse(received.join(''))).toEqual({ action: 'cancel' })
+      expect(onDelegationBlocked).not.toHaveBeenCalled()
+      return
+    }
     if (change === 'unattended') {
       expect((await prompt).stopReason).toBe('end_turn')
       expect(JSON.parse(received.join(''))).toEqual({ action: 'cancel' })
@@ -204,7 +234,7 @@ it.each(['unchanged', 'ended', 'replaced', 'unattended', 'worktree', 'worktree-r
     expect(elicitationSignal).toHaveBeenCalledOnce()
     expect(validateElicitationDecision).toHaveBeenCalledTimes(2)
     expect(JSON.parse(received.join(''))).toEqual(
-      change === 'unchanged' || change === 'worktree-extra'
+      change === 'unchanged' || change === 'worktree-extra' || change === 'matching-arguments'
         ? { action: 'accept', content: { persist: 'once' } }
         : { action: 'cancel' },
     )

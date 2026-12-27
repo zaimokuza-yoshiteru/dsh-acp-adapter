@@ -1,26 +1,5 @@
-// bypass-api.spec.ts — 「插件旁路 API」的可执行回归门。
-//
-// 浏览器业务 API 只经 Typert。Host 仅在用户主动查询时向 Devin 官方固定 HTTPS 地址读取套餐额度。
-// 其 loopback、Origin、随机能力地址、工具白名单和生命周期由 team-bridge.spec.ts 验证。
-// 官方 agy 钩子另用进程私有 Unix socket，不绑定 TCP 地址。
-// 全部浏览器宿主交互只经 typert
-// typed Remote（strict descriptor 预生成，gateway 经 /api 信任围栏派发，承担
-// loopback/same-origin/CSRF 防线）； webServer 旁路路由已删除。本套件把
-// 这条结构性事实钉成可执行断言，任何旁路面回归都会在此变红：
-//
-//   1. 仅 Teams MCP 可创建回环监听；其他模块无 HTTP 旁路，
-//      浏览器业务仍不使用 fetch / XMLHttpRequest（剥注释后扫描）；
-//   2. Remote 调用面钉版：src/remote/service.ts 的 @Remote 装饰器只暴露当前
-//      additive health/backend/audit/activity/recovery/session-control surface——
-//      「写接口集合」即此清单，与 test/integration/host/health.spec.ts 的 typert 生成物钉版
-//      双侧对齐，新增/改名/删除必须两侧同步；
-//   3. wire 类型收窄钉版：src/contract/remote.ts（零 import 叶子，strict codec
-//      生成输入）的字段词表不含 `_meta` 与任何 credential 形态键
-//      （token/secret/password/credential/apiKey/authorization/env…），且无
-//      `unknown` 字段——SDK 的 `_meta?: Record<string, unknown>` 永不过线
-//      （数据最小化 + strict boundary 前提，见 contract/remote.ts 模块头）。
-//
-// 先例：test/contracts/architecture.spec.ts 的 fs 直读 + vitest expect 守卫风格。
+// 浏览器通过 Typert Remote 调用宿主。单独核查网络入口、公开方法和远程数据字段。
+// 传输清单只检查入口位置，连接的身份、权限和生命周期由相应的运行时测试覆盖。
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -31,22 +10,12 @@ import ts from 'typescript'
 const TEST_DIR = path.dirname(fileURLToPath(import.meta.url))
 const SRC_DIR = path.resolve(TEST_DIR, '..', '..', 'src')
 
-function walkTsFiles(dir: string): string[] {
-  const out: string[] = []
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const p = path.join(dir, entry.name)
-    if (entry.isDirectory()) out.push(...walkTsFiles(p))
-    else if (entry.name.endsWith('.ts')) out.push(p)
-  }
-  return out.sort()
-}
-
 /** 剥注释后的源码（块注释 + 行注释；键名/词表扫描在剥净文本上进行，注释提及不误伤）。 */
 function stripComments(text: string): string {
   return text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
 }
 
-/** 旁路面原语词表（任一命中即 回归）。 */
+/** 需要核对调用位置的网络接口。 */
 const HTTP_SURFACE_PATTERNS: ReadonlyArray<readonly [string, RegExp]> = [
   ['createServer', /\bcreateServer\b/],
   ['.listen(', /\.listen\s*\(/],
@@ -56,7 +25,7 @@ const HTTP_SURFACE_PATTERNS: ReadonlyArray<readonly [string, RegExp]> = [
   ['node:http(s)/node:net import', /from\s+['"]node:(?:https?|net)['"]/],
 ]
 
-/** 钉版的完整 Remote invocation 集合。 */
+/** 公开的远程方法。 */
 const PINNED_REMOTE_METHODS: readonly string[] = [
   'accountUsage',
   'activityCurrentPage',
@@ -82,6 +51,7 @@ const PINNED_REMOTE_METHODS: readonly string[] = [
   'recoveryFollow',
   'recoverySnapshot',
   'registerNativeFork',
+  'renameAgent',
   'nativeForkScope',
   'nativeForkUnsupported',
   'restoreHandoffSource',
@@ -100,11 +70,13 @@ const PINNED_REMOTE_METHODS: readonly string[] = [
   'teamMembers',
 ]
 
-describe(' 旁路 API 消除门', () => {
-  it('limits transport primitives to the MCP bridge, the private agy callbacks the local OpenCode generation client and the fixed Devin account client', () => {
+describe('网络和远程调用边界', () => {
+  it('仅允许已登记的工具桥、审批和账户模块使用网络接口', () => {
     const violations: string[] = []
-    for (const abs of walkTsFiles(SRC_DIR)) {
-      const rel = path.relative(SRC_DIR, abs).split(path.sep).join('/')
+    for (const file of fs.readdirSync(SRC_DIR, { recursive: true, encoding: 'utf8' }).sort()) {
+      if (!file.endsWith('.ts')) continue
+      const abs = path.join(SRC_DIR, file)
+      const rel = file.split(path.sep).join('/')
       const text = stripComments(fs.readFileSync(abs, 'utf8'))
       for (const [label, pattern] of HTTP_SURFACE_PATTERNS) {
         if (pattern.test(text)) violations.push(`${rel}: ${label}`)
@@ -133,7 +105,7 @@ describe(' 旁路 API 消除门', () => {
     expect(source).toContain("const socketPath = join(root, 'policy.sock')")
   })
 
-  it('Remote 调用面钉版：@Remote 装饰器只暴露当前公开面（无旁路增删）', () => {
+  it('@Remote 装饰器只暴露登记的公开方法', () => {
     const filename = path.join(SRC_DIR, 'remote', 'service.ts')
     const source = ts.createSourceFile(filename, fs.readFileSync(filename, 'utf8'), ts.ScriptTarget.Latest, true)
     const methods: string[] = []
@@ -160,7 +132,7 @@ describe(' 旁路 API 消除门', () => {
     expect(methods.sort()).toEqual([...PINNED_REMOTE_METHODS].sort())
   })
 
-  it('wire 类型收窄钉版：contract 无 _meta/credential 形态字段、无 unknown 字段', () => {
+  it('远程数据契约不包含 _meta、凭据或 unknown 字段', () => {
     const text = stripComments(fs.readFileSync(path.join(SRC_DIR, 'contract', 'remote.ts'), 'utf8'))
     // 字段声明形态的词表（`key?:` / `key:`）；authMethods 等合法键不被 \b 词边界误伤
     const forbiddenKey =

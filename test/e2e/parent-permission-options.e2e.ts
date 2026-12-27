@@ -317,7 +317,13 @@ async function choose(world: World, key: string, optionId: string) {
   const option = required(PARENT_PERMISSION_OPTIONS.find((entry) => entry.optionId === optionId))
   const card = world.card(key)
   await card.getByRole('radio', { name: option.name, exact: true }).click()
-  await card.getByRole('button', { name: world.submitLabel, exact: true }).click()
+  const name =
+    option.kind === 'allow_always'
+      ? world.locale === 'zh'
+        ? '确认持续允许'
+        : 'Confirm ongoing access'
+      : world.submitLabel
+  await card.getByRole('button', { name, exact: true }).click()
 }
 
 async function assertCardInsets(card: Locator) {

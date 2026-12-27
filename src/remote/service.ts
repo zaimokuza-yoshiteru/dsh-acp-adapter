@@ -5,6 +5,7 @@ import type { AcpReviewHistoryPage, AcpReviewHistoryResponse } from '../contract
 import type {
   AcpRemoteServiceDeps,
   AcpAgentSessionControlLike,
+  CanWriteSessionOption,
   AcpRecoveryAdapterLike,
   ResolvedDeps,
 } from './dependencies.ts'
@@ -17,6 +18,8 @@ export type {
 } from './dependencies.ts'
 export type { AcpProbeSnapshotLike } from './provider-health.ts'
 import { AgentHealth } from './health.ts'
+import { renameAgent } from './rename-agent.ts'
+import type { AcpAgentConfig } from '../contract/agent-config.ts'
 import { SessionJournal } from './journal.ts'
 import { RemoteTeams } from './teams.ts'
 import { RemoteAccess, validateSessionId } from './access.ts'
@@ -165,6 +168,31 @@ export class AcpRemoteService extends TypertRemoteService {
     authorize()
     if (!this.resolved.restoreHandoffSource) throw acpRemoteFailure('config', 'Session restoration is unavailable.')
     await this.resolved.restoreHandoffSource(id, source, target, authorize)
+  }
+
+  /** Move one profile and its saved environment without returning its values. */
+  @Remote
+  async renameAgent(
+    sourceId: string,
+    targetId: string,
+    expectedRevision: number,
+    profile: AcpAgentConfig,
+    remove: readonly string[],
+  ): Promise<void> {
+    const principal = principalOf(this.ctx.invocation)
+    const authorize = () => {
+      if (
+        !this.access.canManageSettings(principal) ||
+        (principal !== undefined &&
+          this.ctx.get('remoteAccess')?.decide({
+            principal,
+            action: 'dshAcp/renameAgent',
+            resources: [{ kind: 'global' }],
+          }).kind !== 'allow')
+      )
+        throw acpRemoteFailure('user-rejected', 'Host settings access is required to rename an Agent')
+    }
+    await renameAgent(this.ctx, authorize, sourceId, targetId, expectedRevision, profile, remove)
   }
 
   /** Report local storage totals only to a Host settings manager. */
@@ -468,8 +496,10 @@ export class AcpRemoteService extends TypertRemoteService {
   async ownedProviderRoutes(): Promise<AcpOwnedRoutesView> {
     const history = await this.resolved.bindingFacts?.listBoundProviders?.()
     const generations = this.resolved.registry.registeredProviderGenerations?.()
+    const reinstalled = this.resolved.registry.reinstalledProviders?.()
     return {
       providers: [...(this.resolved.registry.registeredProviders?.() ?? [])].sort(),
+      ...(reinstalled?.length && { reinstalledProviders: [...reinstalled].sort() }),
       ...(generations === undefined ? {} : { generations }),
       ...(this.resolved.registry.switchableProviders
         ? { switchableProviders: this.resolved.registry.switchableProviders() }
@@ -599,19 +629,23 @@ export class AcpRemoteService extends TypertRemoteService {
     request: AcpAgentSessionOptionWrite,
     signal?: AbortSignal,
   ): Promise<AcpAgentSessionSnapshotView> {
-    const sessionId = typeof target === 'string' ? target : target.sessionId
-    const principal = principalOf(this.ctx.invocation)
-    const canSelectModel = () =>
-      this.access.sessionActionAllowed(sessionId, principal, 'session/selectModel') &&
-      this.access.sessionActionAllowed(sessionId, principal, 'dshAcp/setAgentSessionOption')
     if (typeof target !== 'string') {
       return await this.writeFirstTurnSelection(target, request, signal)
     }
+    const sessionId = target
+    const principal = principalOf(this.ctx.invocation)
+    const currentSession = () => this.ctx.get('sessions', false)?.get(SessionId(sessionId))
+    const owner = currentSession()
+    const canWrite: CanWriteSessionOption = (kind) =>
+      currentSession() === owner &&
+      this.access.sessionActionAllowed(sessionId, principal, 'dshAcp/setAgentSessionOption') &&
+      (kind === 'option' || this.access.sessionActionAllowed(sessionId, principal, 'session/selectModel'))
     await this.access.requireOwnedSessionAccess(sessionId)
     const adapter = await this.agentSessionControlFor(sessionId)
+    if (!canWrite('option')) throw acpRemoteFailure('user-rejected', 'The session setting cannot be changed')
     return this.access.deliver(
       sessionId,
-      preserveAcpFailure(() => adapter.setAgentSessionOption(sessionId, request, canSelectModel, signal)),
+      preserveAcpFailure(() => adapter.setAgentSessionOption(sessionId, request, canWrite, signal)),
     )
   }
 
@@ -798,8 +832,16 @@ export class AcpRemoteService extends TypertRemoteService {
         ),
       )
     }
-    const bound = await facts.readBindingProvider(sessionId)
-    if (bound !== undefined) return { state: 'established', provider: bound, acpBinding: true }
+    const bound = facts.readBindingOwner
+      ? await facts.readBindingOwner(sessionId)
+      : { provider: await facts.readBindingProvider(sessionId), replacedAgent: undefined }
+    if (bound?.provider !== undefined)
+      return {
+        state: 'established',
+        provider: bound.provider,
+        acpBinding: true,
+        ...(bound.replacedAgent && { replacedAgent: true as const }),
+      }
     try {
       const header = await facts.peekHeaderProvider(sessionId)
       return header === undefined ? { state: 'blank' } : { state: 'established', provider: header }

@@ -228,6 +228,18 @@ function terminalDetail(row: AcpActivityView, value: unknown): TerminalDetail | 
   }
 }
 
+// The native generic error row takes its headline from the first line. Only
+// summarize a known failed process. Output text cannot establish an exit status.
+function failedCommandSummary(output: string, code: number, t?: ActivityNodeProps['t']): string {
+  const exit = t?.('activity.terminal.exitCode', { code }) ?? `exit code: ${code}`
+  const lines = output
+    .slice(0, 32768)
+    .replace(/\u001b\[[0-9;]*m/g, '')
+    .split(/\r?\n/)
+  const failed = lines.find((line) => /^\s*(?:[✖×✗❌]|not ok |FAIL(?:ED)?\b|AssertionError\b|Error:)/i.test(line))
+  return failed ? `[${exit}] ${failed.trim().slice(0, 240)}` : `[${exit}]`
+}
+
 function dotState(status: AcpActivityView['status']): StateDotState {
   if (status === 'running') return 'ongoing'
   if (status === 'completed') return 'done'
@@ -1241,7 +1253,15 @@ export function nativeActivityToolBlock(
   if (shell && terminal !== undefined) {
     if (translateOutput === undefined) output = terminal.output ?? output
     if (terminal.signal !== undefined) output += `\n[killed by signal: ${terminal.signal}]`
-    else if (terminal.exitCode !== undefined) output += `\n[exit code: ${terminal.exitCode}]`
+    else if (terminal.exitCode != null) {
+      if (
+        terminal.exitCode !== 0 &&
+        output &&
+        (row.status === 'failed' || (hostProcessFailed && row.status !== 'cancelled'))
+      ) {
+        output = failedCommandSummary(output, terminal.exitCode, translateOutput) + '\n' + output
+      } else output += `\n[exit code: ${terminal.exitCode}]`
+    }
   }
   // DSH infers exit 0 from a described shell result when a later note
   // obscures its final status line. Its Bash row cannot expand split results.

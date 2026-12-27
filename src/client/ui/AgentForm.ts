@@ -64,6 +64,12 @@ export function AgentForm(props: {
   const executionPreferences = useRef<HTMLDetailsElement>(null)
   const projectPermissions = useRef<HTMLDetailsElement>(null)
   const disabled = props.readOnly || busy
+  // A conflicted draft can be copied with the keyboard. Never leave staged
+  // credentials visible or carry them across a loss of write access.
+  useEffect(() => {
+    if (props.readOnly) setDraft((current) => (current.envText ? editAgentDraft(current, { envText: '' }) : current))
+  }, [props.readOnly])
+  const textField = (field: Parameters<typeof renderTextField>[0]) => renderTextField(field, props.readOnly)
   const validation = validateAgentDraft(draft, props.agents, props.editingId)
   const scope = props.editingId ?? 'new'
 
@@ -113,8 +119,14 @@ export function AgentForm(props: {
   const seededEntry = props.editingId === undefined ? catalogEntryOf(draft.catalogId ?? draft.id) : undefined
   const installUrl = seededEntry && catalogInstallUrl(seededEntry.installHint)
   const loginHint = agentLoginHint(draft.id, { ...draft, args: parseArgsText(draft.argsText) })
-  const envCount =
-    draft.envText.split('\n').filter((line) => line.trim()).length + Object.keys(draft.maskedEnv ?? {}).length
+  const savedKeys = draft.savedEnvKeys ?? []
+  const envCount = new Set([
+    ...savedKeys,
+    ...draft.envText
+      .split('\n')
+      .map((line) => line.split('=', 1)[0]!.trim())
+      .filter(Boolean),
+  ]).size
   const [picking, setPicking] = useState<OpenCodeProjectTool | undefined>()
   const overrides = draft.reasoningOverrides ?? []
   const [manualEffort, setManualEffort] = useState(false)
@@ -125,8 +137,7 @@ export function AgentForm(props: {
     draft.command === props.initial.command &&
     draft.argsText === props.initial.argsText &&
     draft.envText === props.initial.envText &&
-    Object.keys(draft.maskedEnv ?? {}).length === Object.keys(props.initial.maskedEnv ?? {}).length &&
-    Object.entries(props.initial.maskedEnv ?? {}).every(([key, value]) => draft.maskedEnv?.[key] === value)
+    !draft.removedEnvKeys?.length
       ? props.reasoningGroups
       : undefined
   const models = groups?.flatMap((group) => group.models) ?? []
@@ -257,7 +268,9 @@ export function AgentForm(props: {
           ),
         )
       : null,
-    validation.config && supportsCustomAccountRefresh(draft.id.trim(), validation.config)
+    validation.config &&
+      (!savedKeys.length || (props.editingId && props.agents[props.editingId]?.accountPolicy?.refresh)) &&
+      supportsCustomAccountRefresh(draft.id.trim(), validation.config)
       ? h(
           'div',
           { className: css.field },
@@ -603,7 +616,8 @@ export function AgentForm(props: {
             label: t('fieldEnv'),
             hint: t('fieldEnvHint'),
             error: validation.env,
-            value: draft.envText,
+            value: props.readOnly ? '' : draft.envText,
+            privateInput: true,
             disabled,
             multiline: true,
             placeholder: 'NO_COLOR=1',
@@ -611,9 +625,7 @@ export function AgentForm(props: {
               edit({ envText: value })
             },
           }),
-          // 疑似 secret 的存量 env 键只展示键名 + 已配置状态，值永不进文本框；
-          // 「移除」从草稿的 maskedEnv 删键（保存后即从 settings 抹去）。
-          draft.maskedEnv === undefined
+          savedKeys.length === 0
             ? null
             : h(
                 'div',
@@ -622,28 +634,27 @@ export function AgentForm(props: {
                 h(
                   'ul',
                   { className: css.maskedEnvRows },
-                  Object.keys(draft.maskedEnv)
-                    .sort()
-                    .map((key) =>
+                  [...savedKeys].sort().map((key) =>
+                    h(
+                      'li',
+                      { key, className: css.maskedEnvRow },
+                      h('code', { className: css.maskedEnvKey }, key),
                       h(
-                        'li',
-                        { key, className: css.maskedEnvRow },
-                        h('code', { className: css.maskedEnvKey }, key),
-                        h(
-                          Button,
-                          {
-                            variant: 'outline',
-                            size: 'sm',
-                            disabled,
-                            onClick: () => {
-                              setDraft((previous) => dropMaskedEnvKey(previous, key))
-                              setFailure(undefined)
-                            },
+                        Button,
+                        {
+                          variant: 'outline',
+                          size: 'sm',
+                          disabled,
+                          'aria-label': t('envRemoveNamed', { key }),
+                          onClick: () => {
+                            setDraft((previous) => dropMaskedEnvKey(previous, key))
+                            setFailure(undefined)
                           },
-                          t('envMaskedRemove'),
-                        ),
+                        },
+                        t('envMaskedRemove'),
                       ),
                     ),
+                  ),
                 ),
               ),
         )
@@ -689,8 +700,8 @@ export function AgentForm(props: {
         Button,
         {
           variant: 'primary',
-          // Field errors are reported on click; only the block-level runtime conflict has no field to point at.
-          disabled: disabled || validation.runtime !== undefined,
+          // Clicking Save can still reveal a collapsed invalid field.
+          disabled: disabled || validation.runtime !== undefined || (optionsOpen && validation.env !== undefined),
           onClick: save,
         },
         t(busy ? 'saving' : 'save'),
@@ -700,68 +711,76 @@ export function AgentForm(props: {
 }
 
 /** One labelled control with its hint or validation message. */
-function textField(props: {
-  t: AcpTranslate
-  id: string
-  label: string
-  hint?: string
-  value: string
-  disabled: boolean
-  onChange(value: string): void
-  error?: DraftError | undefined
-  multiline?: boolean
-  placeholder?: string
-  allowEmpty?: boolean
-  choices?: readonly { readonly id: string; readonly name: string }[] | undefined
-}): ReactNode {
+function renderTextField(
+  props: {
+    t: AcpTranslate
+    id: string
+    label: string
+    hint?: string
+    value: string
+    disabled: boolean
+    onChange(value: string): void
+    error?: DraftError | undefined
+    multiline?: boolean
+    privateInput?: boolean
+    placeholder?: string
+    allowEmpty?: boolean
+    choices?: readonly { readonly id: string; readonly name: string }[] | undefined
+  },
+  readOnly: boolean,
+): ReactNode {
   const invalid = props.error !== undefined
   const hasDescription = invalid || Boolean(props.hint)
   const descriptionId = hasDescription ? `${props.id}-description` : undefined
   const stale = props.value && props.choices && !props.choices.some((choice) => choice.id === props.value)
-  const control = props.choices
-    ? h(
-        'select',
-        {
-          id: props.id,
-          className: invalid ? css.inputInvalid : '',
-          value: props.value,
-          disabled: props.disabled,
-          'aria-describedby': descriptionId,
-          'aria-invalid': invalid || undefined,
-          onChange: (event: InputEvent) => props.onChange(event.target.value),
-        },
-        h('option', { value: '', disabled: !props.allowEmpty }, props.placeholder),
-        stale &&
-          h('option', { value: props.value, disabled: true }, props.t('effortUnavailable', { value: props.value })),
-        ...props.choices.map((choice) => h('option', { key: choice.id, value: choice.id }, choice.name)),
-      )
-    : props.multiline === true
-      ? h('textarea', {
-          id: props.id,
-          'aria-describedby': descriptionId,
-          className: invalid ? `${css.textarea} ${css.textareaInvalid}` : css.textarea,
-          value: props.value,
-          disabled: props.disabled,
-          placeholder: props.placeholder ?? '',
-          rows: 3,
-          ...(invalid ? { 'aria-invalid': true } : {}),
-          onChange: (event: InputEvent) => {
-            props.onChange(event.target.value)
+  const control =
+    props.choices && !readOnly
+      ? h(
+          'select',
+          {
+            id: props.id,
+            className: invalid ? css.inputInvalid : '',
+            value: props.value,
+            disabled: props.disabled,
+            'aria-describedby': descriptionId,
+            'aria-invalid': invalid || undefined,
+            onChange: (event: InputEvent) => props.onChange(event.target.value),
           },
-        })
-      : h(Input, {
-          id: props.id,
-          'aria-describedby': descriptionId,
-          className: invalid ? `${css.input} ${css.inputInvalid}` : css.input!,
-          type: 'text',
-          value: props.value,
-          disabled: props.disabled,
-          placeholder: props.placeholder ?? '',
-          ...(invalid ? { 'aria-invalid': true } : {}),
-          onChange: (event: InputEvent) => {
-            props.onChange(event.target.value)
-          },
-        })
+          h('option', { value: '', disabled: !props.allowEmpty }, props.placeholder),
+          stale &&
+            h('option', { value: props.value, disabled: true }, props.t('effortUnavailable', { value: props.value })),
+          ...props.choices.map((choice) => h('option', { key: choice.id, value: choice.id }, choice.name)),
+        )
+      : props.multiline === true
+        ? h('textarea', {
+            id: props.id,
+            'aria-describedby': descriptionId,
+            className: invalid ? `${css.textarea} ${css.textareaInvalid}` : css.textarea,
+            value: props.value,
+            disabled: props.disabled && (!readOnly || props.privateInput),
+            readOnly,
+            ...(props.privateInput && { autoComplete: 'off', spellCheck: false, autoCapitalize: 'off' }),
+            placeholder: props.placeholder ?? '',
+            rows: 3,
+            ...(invalid ? { 'aria-invalid': true } : {}),
+            onChange: (event: InputEvent) => {
+              props.onChange(event.target.value)
+            },
+          })
+        : h(Input, {
+            id: props.id,
+            'aria-describedby': descriptionId,
+            className: invalid ? `${css.input} ${css.inputInvalid}` : css.input!,
+            type: 'text',
+            value: props.value,
+            disabled: props.disabled && !readOnly,
+            readOnly,
+            placeholder: props.placeholder ?? '',
+            ...(invalid ? { 'aria-invalid': true } : {}),
+            onChange: (event: InputEvent) => {
+              props.onChange(event.target.value)
+            },
+          })
   return h(
     'div',
     { key: props.id, className: css.field },

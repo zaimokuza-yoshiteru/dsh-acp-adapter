@@ -17,7 +17,7 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
   let restore: (() => void) | undefined
   const late = Promise.withResolvers<void>()
   const firstBeta = Promise.withResolvers<void>()
-  const refresh = Promise.withResolvers<void>()
+  let refresh = Promise.withResolvers<void>()
   const detailRefresh = Promise.withResolvers<void>()
   try {
     // Direct local ACP launch makes these profiles eligible. The account RPC returns
@@ -155,6 +155,8 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
     await vi.waitFor(() => expect(automaticReads).toContain('alpha'), { timeout: 10_000 })
     expect(await trigger.innerText()).toBe('')
     expect(await trigger.getAttribute('aria-busy')).toBe('true')
+    expect(await trigger.getAttribute('aria-description')).toContain('Checking')
+    await trigger.locator('[data-state="ongoing"]').waitFor()
     expect(await trigger.locator('progress').count()).toBe(0)
     const menu = main.locator('[data-acp-agent-menu-trigger]')
     await menu.waitFor()
@@ -196,6 +198,8 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
     await trigger.click()
     await vi.waitFor(() => expect(calls).toEqual(['alpha', 'beta']))
     await mainPanel.getByText('Updating… Showing the last result').waitFor()
+    expect(await trigger.getAttribute('aria-description')).toContain('Updating… Showing the last result')
+    await mainPanel.getByRole('status').locator('[data-state="ongoing"]').waitFor()
     expect(read.mock.calls.slice(beforeOpen).map(([, active, peek]) => [active, !!peek])).toEqual([
       [false, true],
       [true, false],
@@ -330,6 +334,23 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
       ),
     ).toBeLessThanOrEqual(7)
     await page.screenshot({ path: join(evidence, 'composer-enterprise-390.png'), animations: 'disabled' })
+    // Changing the presentation of an open panel must not repeat a paid or manual lookup.
+    const beforeLocale = calls.length
+    await host.ctx.settings.replace('ui-theme', { preference: 'dark' })
+    await host.ctx.settings.replace('locale', { preference: 'zh' })
+    await expect.poll(() => page.evaluate(() => document.documentElement.style.colorScheme)).toBe('dark')
+    const zhTrigger = main.getByRole('button', { name: '查看套餐与额度' })
+    await mainPanel.getByText('Beta · 套餐与额度', { exact: true }).waitFor()
+    expect(await mainPanel.getByRole('progressbar', { name: '席位额度' }).getAttribute('value')).toBe('0')
+    expect(await zhTrigger.getAttribute('aria-description')).toContain('剩余 0%')
+    await mainPanel.getByRole('button', { name: '刷新账户信息' }).waitFor()
+    expect(await mainPanel.evaluate((panel) => panel.scrollWidth - panel.clientWidth)).toBeLessThanOrEqual(1)
+    await page.screenshot({ path: join(evidence, 'composer-enterprise-390-zh-dark.png'), animations: 'disabled' })
+    await host.ctx.settings.replace('locale', { preference: 'en' })
+    await host.ctx.settings.replace('ui-theme', { preference: 'light' })
+    await mainPanel.getByRole('button', { name: 'Refresh account information' }).waitFor()
+    expect(await trigger.getAttribute('aria-description')).toContain('Seat limit')
+    expect(calls).toHaveLength(beforeLocale)
     await trigger.click()
     await trigger.click()
     await mainPanel.getByText('24,226.05', { exact: true }).waitFor()
@@ -339,6 +360,7 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
     await trigger.click()
     await trigger.click()
     await mainPanel.getByText('Update failed. Showing the last result').waitFor()
+    expect(await trigger.getAttribute('aria-description')).toContain('Update failed. Showing the last result')
     expect(await quota.getAttribute('value')).toBe('72')
     await page.screenshot({ path: join(evidence, 'composer-stale-390.png'), animations: 'disabled' })
     previews.delete('beta')
@@ -414,6 +436,39 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
       .toBe(true)
     await page.keyboard.press('Escape')
     expect(await trigger.getAttribute('aria-expanded')).toBe('false')
+    await trigger.click()
+    await mainPanel.getByText('24,226.05', { exact: true }).waitFor()
+    // A keyboard user can enter the portaled account panel after opening it
+    // with the mouse, and return to the original input row from either end.
+    await trigger.press('Tab')
+    const closeButton = mainPanel.getByRole('button', { name: 'Close plan details' })
+    expect(await closeButton.evaluate((button) => button === document.activeElement)).toBe(true)
+    await page.keyboard.press('Shift+Tab')
+    await mainPanel.waitFor({ state: 'hidden' })
+    expect(await trigger.evaluate((button) => button === document.activeElement)).toBe(true)
+    await trigger.press('Enter')
+    const refreshButton = mainPanel.getByRole('button', { name: 'Refresh account information' })
+    await refreshButton.waitFor()
+    await page.keyboard.press('Tab')
+    expect(await refreshButton.evaluate((button) => button === document.activeElement)).toBe(true)
+    await page.keyboard.press('Tab')
+    await mainPanel.waitFor({ state: 'hidden' })
+    expect(await trigger.evaluate((button) => button === document.activeElement)).toBe(true)
+    await trigger.press('Enter')
+    await refreshButton.waitFor()
+    await refreshButton.focus()
+    refresh = Promise.withResolvers<void>()
+    holdRefresh = true
+    await page.keyboard.press('Enter')
+    await mainPanel.getByText('Updating… Showing the last result').waitFor()
+    expect(
+      await mainPanel.locator('[data-dsh-acp-account-details]').evaluate((group) => group === document.activeElement),
+    ).toBe(true)
+    await page.keyboard.press('Tab')
+    await mainPanel.waitFor({ state: 'hidden' })
+    expect(await trigger.evaluate((button) => button === document.activeElement)).toBe(true)
+    holdRefresh = false
+    refresh.resolve()
     await trigger.click()
     await mainPanel.getByText('24,226.05', { exact: true }).waitFor()
     // A remounted client must recover the fresh Host preview without another billing query.

@@ -1,5 +1,19 @@
-import type { ToolCallUpdate } from '@agentclientprotocol/sdk'
+import type { ContentBlock, ToolCallUpdate } from '@agentclientprotocol/sdk'
 import { plainToolRecord, qualifiedMcpTool } from './mcp-tool.ts'
+
+// agy 1.5.30 can terminate successfully with only this notice. Match the entire
+// assistant reply, never a fragment inside a normal response or tool output.
+export function antigravityVerificationNotice() {
+  const notice = '⚠ Verification Required'
+  let text: string | undefined = ''
+  return {
+    observe(content: ContentBlock) {
+      if (text === undefined) return
+      text = content.type === 'text' && text.length + content.text.length <= 80 ? text + content.text : undefined
+    },
+    matches: () => text?.trim() === notice,
+  }
+}
 
 /** Refined Antigravity wrapper's documented executable override. */
 export const antigravityCompatibility = {

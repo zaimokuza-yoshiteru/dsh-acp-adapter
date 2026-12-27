@@ -220,6 +220,8 @@ describe('ACP M6a session configuration convergence', () => {
       },
       clearModeIntent: async () => {},
       readDispatch: async (id: string, key: string) => ledger.read(id, key),
+      hasUncertainDispatch: async (id: string) =>
+        ledger.records.some((record) => record.dshSessionId === id && record.state === 'dispatch-uncertain'),
       clearDispatch: async (_id: string, key?: string) => {
         ledger.records = ledger.records.filter((record) => record.key !== key)
       },

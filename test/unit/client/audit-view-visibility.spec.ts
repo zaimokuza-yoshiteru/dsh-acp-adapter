@@ -135,7 +135,7 @@ describe('session-scoped troubleshooting', () => {
 
   it('stops blank, removed, native, unmounted, or unreadable Sessions before the backend lookup', () => {
     const backendOf = vi.fn()
-    const entry = createAcpAuditEntry({ backendOf } as never, createAcpJsonStringWrapping())
+    const entry = createAcpAuditEntry({ backendOf } as never, createAcpJsonStringWrapping(), () => 'en')
     const render = ({
       blank = false,
       removed = false,

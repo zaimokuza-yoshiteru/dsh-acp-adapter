@@ -1,6 +1,75 @@
-import { describe, expect, it } from 'vitest'
-import { recoveryViewWithLocalStatus } from '../../../src/host/composition/installed-profile-registry.ts'
-import type { AcpRecoveryState } from '../../../src/persistence/sidecar.ts'
+import { describe, expect, it, vi } from 'vitest'
+import {
+  bindingOwnerOf,
+  recoveryViewWithLocalStatus,
+} from '../../../src/host/composition/installed-profile-registry.ts'
+import type { AcpBindingRecord, AcpRecoveryState } from '../../../src/persistence/sidecar.ts'
+
+it('reports only a session-specific replacement flag until a matching blank reset has completed', async () => {
+  const binding: AcpBindingRecord = {
+    time: 4,
+    profileId: 'a',
+    provider: 'acp-a',
+    agentSessionId: 'native-id',
+    generation: 4,
+    canonicalCwd: '/workspace',
+    launchFingerprint: { profileInstance: 'private-first', command: 'private', args: [], envKeys: [] },
+    agent: {},
+    protocolVersion: 1,
+    capabilityHash: 'fixture',
+    configHash: 'fixture',
+    bindingEpoch: 4,
+    committedPromptOrdinal: 1,
+    historyBaseSeq: 0,
+    establishedAt: 0,
+    dshCommittedSeq: 4,
+  }
+  const readLatestBinding = vi.fn(async () => ({ status: 'ok' as const, binding }))
+  const readRecoveryState = vi.fn<() => Promise<AcpRecoveryState | undefined>>()
+  const read = (instance: string) =>
+    bindingOwnerOf('session-1', new Map([['a', instance]]), { readLatestBinding, readRecoveryState }, () => 'acp-a')
+  const current = { provider: 'acp-a' }
+  const prior = { ...current, replacedAgent: true }
+  expect(await read('private-first')).toEqual(current)
+  expect(readRecoveryState).not.toHaveBeenCalled()
+  expect(await read('private-second')).toEqual(prior)
+  const reset: AcpRecoveryState = {
+    dshSessionId: 'session-1',
+    kind: 'healthy',
+    lastUserAction: 'rebind-blank',
+    provider: 'acp-a',
+    acpSessionId: 'native-id',
+    generation: 5,
+    updatedAt: 10,
+  }
+  for (const mismatch of [{ generation: 3 }, { acpSessionId: 'another-id' }, { provider: 'acp-b' }]) {
+    readRecoveryState.mockResolvedValueOnce({ ...reset, ...mismatch })
+    expect(await read('private-second')).toEqual(prior)
+  }
+  readRecoveryState.mockResolvedValueOnce(reset)
+  expect(await read('private-second')).toEqual(current)
+  readLatestBinding.mockRejectedValueOnce(new Error('storage unavailable'))
+  await expect(read('private-second')).rejects.toThrow('storage unavailable')
+})
+
+it('does not trust a reused route name when the original binding is unreadable', async () => {
+  const sidecar = {
+    readLatestBinding: vi.fn(async () => ({ status: 'outdated' as const })),
+    readRecoveryState: vi.fn(),
+  }
+  const header = vi.fn(() => 'acp-a')
+  const current = new Map([['a', 'reinstalled']])
+  const read = () => bindingOwnerOf('session-1', current, sidecar, header)
+  await expect(read()).rejects.toThrow('Cannot verify the reinstalled Agent binding')
+  header.mockReturnValueOnce('acp-other')
+  await expect(read()).resolves.toBeUndefined()
+  await expect(bindingOwnerOf('session-1', new Map(), sidecar, header)).resolves.toBeUndefined()
+  await expect(
+    bindingOwnerOf('session-1', current, { ...sidecar, readLatestBinding: async () => undefined }, header),
+  ).resolves.toBeUndefined()
+  expect(header).toHaveBeenCalledTimes(2)
+  expect(sidecar.readRecoveryState).not.toHaveBeenCalled()
+})
 
 describe('ACP recovery view settlement context', () => {
   it('adds volatile settlement status to healthy views only', () => {

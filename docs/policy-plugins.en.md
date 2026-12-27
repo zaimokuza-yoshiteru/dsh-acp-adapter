@@ -1,6 +1,6 @@
 # Policy plugin API
 
-[简体中文](policy-plugins.md)
+[中文](policy-plugins.md)
 
 For Agent modes, project grants, background teams and independent AI review, see [session permissions](permission-policy.en.md).
 

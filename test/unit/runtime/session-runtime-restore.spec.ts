@@ -1,6 +1,8 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createInterface } from 'node:readline'
+import { PassThrough } from 'node:stream'
 import { expect, it } from 'vitest'
 import { sessionCompatibilityOptions } from '../../../src/agents/compatibility.ts'
 import {
@@ -9,7 +11,7 @@ import {
   AcpSessionRuntime,
 } from '../../../src/runtime/session/session-runtime.ts'
 import { sharedTestSubprocess } from '../../fixtures/subprocess-seam-testing.ts'
-import { AcpClientError } from '../../../src/protocol/v1/errors.ts'
+import { AcpClientError, AcpDisconnectedError } from '../../../src/protocol/v1/errors.ts'
 
 it.each(['resume', 'load'] as const)('records an actual %s RPC once, then reuses the live session', async (method) => {
   const cwd = mkdtempSync(join(tmpdir(), 'acp-restore-'))
@@ -412,6 +414,90 @@ it('does not respawn after close cancels a cancelled-session refresh backoff', a
     rmSync(cwd, { recursive: true, force: true })
   }
 })
+
+it.each(['idle', 'checking access', 'awaiting response'] as const)(
+  'handles ACP stdout EOF while %s before the provider reports process exit',
+  async (phase) => {
+    const disconnected = Promise.withResolvers<void>()
+    const calls: string[] = []
+    const firstOutput = new PassThrough()
+    const argv = ['fixture']
+    const runtime = new AcpSessionRuntime({
+      onPeerDisconnected: disconnected.resolve,
+      profileId: 'test',
+      config: { command: argv[0]!, args: [], env: {} },
+      cwd: tmpdir(),
+      subprocess: {
+        resolveExecutable: async (command) => command,
+        spawn: () => {
+          const stdin = new PassThrough()
+          const stdout = calls.length ? new PassThrough() : firstOutput
+          const done = Promise.withResolvers<{ exitCode: number; signal: null }>()
+          const exit = () => {
+            stdout.end()
+            done.resolve({ exitCode: 0, signal: null })
+          }
+          // Keep the process alive until the client retires its stdin, even after stdout ends.
+          const peer = createInterface({ input: stdin })
+          peer.once('close', exit)
+          peer.on('line', (line) => {
+            const { id, method, params } = JSON.parse(line)
+            calls.push(method === 'session/load' ? method + ' ' + params.sessionId : method)
+            if (method === 'session/prompt' && stdout === firstOutput) {
+              stdout.end()
+              return
+            }
+            const result =
+              method === 'initialize'
+                ? { protocolVersion: 1, agentCapabilities: { loadSession: true } }
+                : method === 'session/new'
+                  ? { sessionId: 'saved' }
+                  : method === 'session/prompt'
+                    ? { stopReason: 'end_turn' }
+                    : {}
+            stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\n')
+          })
+          return {
+            stdin,
+            stdout,
+            stderr: new PassThrough(),
+            done: done.promise,
+            terminate: exit,
+            waitForExit: async () => done.promise.then(() => true),
+          }
+        },
+      },
+      prepareLaunch: async () => ({ argv, env: {}, spawnPlan: { argv, env: {} } }),
+    })
+    const disconnect = async () => {
+      firstOutput.end()
+      await disconnected.promise
+    }
+    try {
+      await runtime.start()
+      const initial = ['initialize', 'session/new']
+      if (phase === 'awaiting response') {
+        await expect(runtime.prompt([], () => {})).rejects.toBeInstanceOf(AcpDisconnectedError)
+        expect(calls).toEqual([...initial, 'session/prompt'])
+        return
+      }
+      if (phase === 'idle') await disconnect()
+      else
+        await expect(
+          runtime.prompt([], () => {}, undefined, undefined, undefined, undefined, { recheckAccess: disconnect }),
+        ).rejects.toMatchObject({ code: 'ACP_PROMPT_NOT_DISPATCHED', cancelled: false })
+      expect(runtime.idleNativeProcessExited).toBe(false)
+      expect(runtime.liveAgentCapabilities).toBeUndefined()
+      expect(calls).toEqual(initial)
+      await runtime.initialize()
+      await expect(runtime.restore({ agentSessionId: 'saved' })).resolves.toBe('loaded')
+      await expect(runtime.prompt([], () => {})).resolves.toEqual({ stopReason: 'end_turn' })
+      expect(calls).toEqual([...initial, 'initialize', 'session/load saved', 'session/prompt'])
+    } finally {
+      await runtime.close()
+    }
+  },
+)
 
 it('restores the saved session in a new process after the Agent exited while idle', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'acp-idle-exit-'))

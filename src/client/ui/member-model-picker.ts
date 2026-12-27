@@ -1,7 +1,7 @@
 import { createElement, useSyncExternalStore, type ComponentType } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
-import type { RenderOpts } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { PropsLocale, RenderOpts } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ModelLabelOwner, ModelSelectInjected } from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SessionProjectionMap } from '@deepseek-ai/dsh-session-projection/types'
@@ -21,6 +21,22 @@ type LabelSources = {
 
 type NativePickerProps = { Native: ComponentType<EntryProps>; nativeProps: EntryProps }
 
+/** DSH draws effort separately. Clarify collisions like “SWE-2 High High” only
+ * on the trigger, leaving its accessible name and searchable catalog untouched. */
+function effortQualifier({ placement, selected, provider, model }: ModelLabelOwner, props: EntryProps) {
+  if (placement !== 'trigger' || !selected) return
+  const { directory, t } = props as unknown as ModelSelectInjected & PropsLocale<'model'>
+  const { current, retainedEffort } = directory.getSnapshot()
+  if (current?.provider !== provider.id || current.model !== model.id) return
+  const { reasoning } = model
+  const id = current.reasoningEffort ?? reasoning?.defaultEffort
+  const caption =
+    reasoning === undefined ? retainedEffort : (reasoning.efforts.find((item) => item.id === id)?.name ?? id)
+  const effort = caption?.trim().toLowerCase()
+  const name = model.name.trimEnd().toLowerCase()
+  if (effort && (name === effort || name.endsWith(' ' + effort))) return t('menu.effort')
+}
+
 /** Subscribe once per picker, even when the directory contains hundreds of models. */
 function createModelPicker({ routes, settings }: LabelSources) {
   const subscribe = (listener: () => void) => settings.subscribe(listener)
@@ -36,12 +52,14 @@ function createModelPicker({ routes, settings }: LabelSources) {
     // so a model-label extension installed before or after us still wins.
     const renderSlot: typeof render = (key, owner, options) => {
       if (key !== 'conversation.input.model.label') return render(key, owner, options)
-      const { provider } = owner as ModelLabelOwner
+      const label = owner as ModelLabelOwner
+      const { provider } = label
       const id = acpAgentIdFromRoute(provider.id)
       const opts = options as RenderOpts | undefined
       if (!id || !providers.includes(provider.id) || opts?.fallback == null) return render(key, owner, options)
 
       const agent = agents && Object.hasOwn(agents, id) ? agents[id] : undefined
+      const qualifier = effortQualifier(label, nativeProps)
       return render(key, owner, {
         ...opts,
         fallback: createElement(
@@ -55,6 +73,12 @@ function createModelPicker({ routes, settings }: LabelSources) {
             { style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
             opts.fallback,
           ),
+          qualifier &&
+            createElement(
+              'span',
+              { 'aria-hidden': true, style: { flex: 'none', color: 'var(--dsw-alias-label-caption)' } },
+              '· ' + qualifier,
+            ),
         ),
       })
     }
@@ -70,6 +94,7 @@ export function installMemberModelPickerGuard(
   refused: () => void,
   readFailed: () => void,
   sources: LabelSources,
+  offerAlternative?: (sessionId: SessionId, target: Parameters<ModelSelectInjected['select']>[0]) => boolean,
 ): void {
   const ModelPicker = createModelPicker(sources)
   composeNativeSlot(
@@ -91,8 +116,13 @@ export function installMemberModelPickerGuard(
     (Native, props) => {
       const sessionId = props.sessionId as SessionId
       const native = props as unknown as ModelSelectInjected
-      if (sessions.subagentAddress(sessionId)?.mode !== 'continuable')
-        return createElement(ModelPicker, { Native, nativeProps: props })
+      const address = sessions.subagentAddress(sessionId)
+      if (address === undefined && offerAlternative) {
+        const select: ModelSelectInjected['select'] = async (target) =>
+          offerAlternative(sessionId, target) ? { ok: true, value: undefined } : native.select(target)
+        return createElement(ModelPicker, { Native, nativeProps: { ...props, select } })
+      }
+      if (address?.mode !== 'continuable') return createElement(ModelPicker, { Native, nativeProps: props })
       const select: ModelSelectInjected['select'] = async (target) => {
         const binding = sessions.binding(sessionId)
         const facts = binding?.session.projections.faceOf('acpExecution').getSnapshot() as

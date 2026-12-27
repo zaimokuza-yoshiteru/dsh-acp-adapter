@@ -119,6 +119,8 @@ input.on('line', async (line) => {
       state.history.push(...markers)
       save(session, state)
       if (fault === 'disconnect-after-prompt') process.exit(49)
+      if (fault === 'prompt-429')
+        return send({ id, error: { code: -32603, message: 'Too many requests', data: { httpStatusCode: 429 } } })
       if (fault === 'prompt-error') return fail('The selected model rejected the submitted prompt')
       send({
         method: 'session/update',

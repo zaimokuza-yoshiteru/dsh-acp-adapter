@@ -9,6 +9,7 @@ import { CodexReviewer } from './codex/index.ts'
 import { cliReviewer, reviewModelValidators, type CliReviewer } from '../../contract/review-cli.ts'
 import type { ReviewSource } from '../../contract/review-source.ts'
 import type { NativeReviewBinding } from './native.ts'
+import type { ReviewerFailure } from './session-activity.ts'
 import { OpenCodeReviewer } from './opencode/reviewer.ts'
 import { verifyOpenCodeActorOrigin } from './opencode/review-config.ts'
 import type { ApprovalReviewBackend, ReviewInferenceObserver, ReviewInput } from './backend.ts'
@@ -52,7 +53,7 @@ export type TrackPermissionReview = (
   reviewer: ReviewSource,
 ) => {
   readonly inference?: ReviewInferenceObserver
-  finish(failure?: 'model-unavailable' | 'unverified-reviewer' | 'review-unavailable'): void
+  finish(failure?: ReviewerFailure): void
 }
 
 interface ReviewRoute {
@@ -287,6 +288,7 @@ export class ApprovalReviewScope {
             error instanceof ApprovalReviewError &&
             (error.code === 'model-unavailable' ||
               error.code === 'review-unavailable' ||
+              error.code === 'unverified-review-account' ||
               error.code === 'unverified-reviewer')
           )
             failure = error.code

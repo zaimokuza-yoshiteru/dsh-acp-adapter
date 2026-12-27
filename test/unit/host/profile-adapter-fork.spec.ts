@@ -155,6 +155,7 @@ function sidecarProxy(
     readNativeFork: sidecar.readNativeFork.bind(sidecar),
     readModeIntent: async () => undefined,
     readRecoveryState: sidecar.readRecoveryState.bind(sidecar),
+    hasUncertainDispatch: sidecar.hasUncertainDispatch.bind(sidecar),
     writeRecoveryState: overrides.writeRecoveryState ?? sidecar.writeRecoveryState.bind(sidecar),
   } as unknown as AcpSidecar
 }
@@ -1207,7 +1208,89 @@ describe('delegated fork history contract', () => {
 })
 
 describe('ordinary seeded fork admission', () => {
-  it.each(['unsupported', 'busy-parent', 'missing-parent', 'old-cut'] as const)(
+  it.each(['inherited', 'unsettled-parent', 'late-guard'] as const)(
+    'validates the source and requires a fresh file read in the child (%s)',
+    async (scenario) => {
+      const { root, sidecar } = await harness()
+      const sessions = new Map<string, FixtureSession>()
+      const counts = { starts: 0, forks: 0, prompts: 0 }
+      const factory = runtimeFactory(counts, async () => undefined)
+      const startUnconfirmed = () =>
+        sidecar.beginDispatch({
+          key: 'unfinished',
+          dshSessionId: 'parent' as never,
+          provider: 'acp-test',
+          model: 'model-a',
+          state: 'dispatch-uncertain',
+          createdAt: Date.now(),
+        })
+      const file = path.join(root, 'invoice.txt')
+      let forkAttempts = 0
+      const adapter = new AcpProfileAdapter(
+        'test',
+        profile,
+        seam(),
+        (id) => sessions.get(id),
+        ledgerFor(sidecar),
+        undefined,
+        (options) => {
+          const runtime = factory(options)
+          const fork = runtime.fork!
+          runtime.fork = async (...args) => {
+            forkAttempts++
+            if (scenario === 'late-guard') await startUnconfirmed()
+            return fork(...args)
+          }
+          const files = options.createFileSystemHandlers!({ cwd: root, env: {} })
+          const prompt = runtime.prompt
+          runtime.prompt = async (...args) => {
+            if (runtime.acpSessionId === 'agent-child' && scenario === 'inherited') {
+              const params = { sessionId: 'agent-child', path: file }
+              await expect(files.writeTextFile({ ...params, content: 'cap=500' })).rejects.toThrow(/change|read/i)
+              expect(fs.readFileSync(file, 'utf8')).toBe('cap=417')
+              expect((await files.readTextFile(params)).content).toBe('cap=417')
+              await files.writeTextFile({ ...params, content: 'cap=417 merged' })
+            }
+            return prompt(...args)
+          }
+          runtime.close = async () => files.dispose()
+          return runtime
+        },
+        sidecar,
+      )
+      try {
+        const initial = user('invoice currently has cap=500')
+        const parent = makeSession(initial)
+        sessions.set('parent', parent)
+        await drain(adapter.stream(request('parent', initial)))
+        const marked = await parentWithReplay(sidecar, 'parent', parent)
+        sessions.set('parent', marked)
+        const input = user('continue editing')
+        sessions.set('child', childFromParent(marked, 'parent', input))
+        fs.writeFileSync(file, 'cap=417')
+        if (scenario === 'unsettled-parent') await startUnconfirmed()
+        const result = drain(adapter.stream(request('child', input)))
+        if (scenario === 'inherited') {
+          await result
+          expect(fs.readFileSync(file, 'utf8')).toBe('cap=417 merged')
+          expect(counts).toEqual({ starts: 1, forks: 1, prompts: 2 })
+        } else {
+          await expect(result).rejects.toMatchObject({ code: 'ACP_FORK_UNAVAILABLE' })
+          expect(forkAttempts).toBe(scenario === 'late-guard' ? 1 : 0)
+          expect(counts).toEqual({ starts: 1, forks: 0, prompts: 1 })
+          expect(await sidecar.hasUncertainDispatch('parent' as never)).toBe(true)
+          expect(await sidecar.readRecoveryState('child' as never)).toBeUndefined()
+          expect(await sidecar.readLatestBinding('child' as never)).toBeUndefined()
+        }
+      } finally {
+        await adapter.close()
+        await sidecar.dispose()
+        fs.rmSync(root, { recursive: true, force: true })
+      }
+    },
+  )
+
+  it.each(['unsupported', 'busy-parent', 'missing-parent', 'disposed-during-check', 'old-cut'] as const)(
     'rejects %s without dispatching an empty replacement conversation',
     async (scenario) => {
       const { root, sidecar } = await harness()
@@ -1239,6 +1322,14 @@ describe('ordinary seeded fork admission', () => {
             : marked,
         )
         if (scenario === 'missing-parent') sessions.delete('parent')
+        if (scenario === 'disposed-during-check') {
+          const check = sidecar.hasUncertainDispatch.bind(sidecar)
+          vi.spyOn(sidecar, 'hasUncertainDispatch').mockImplementation(async (id) => {
+            const pending = await check(id)
+            if (id === 'parent') sessions.delete('parent')
+            return pending
+          })
+        }
         const message = user('continue with the inherited history')
         sessions.set('child', childFromParent(marked, 'parent', message, scenario === 'old-cut' ? 2 : 3))
         const counts = { starts: 0, forks: 0, prompts: 0 }

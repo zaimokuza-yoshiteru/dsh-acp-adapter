@@ -7,8 +7,7 @@ import type { AcpAgentConfig } from '../data/logic.ts'
 import type { HealthState } from '../data/stores/panel-store.ts'
 import { profileIcon } from './AgentIcon.ts'
 import css from './AcpSection.module.css'
-import { accountUsageLinks, accountUsageProvider } from '../../contract/account-usage.ts'
-import { accountTarget } from './account-query.ts'
+import { accountOptions, accountTarget } from './account-query.ts'
 import { AccountUsageRow } from './AccountUsageRow.ts'
 
 import { AgentForm } from './AgentForm.ts'
@@ -76,8 +75,8 @@ export function AgentCard(props: {
   const dot = busy ? 'ongoing' : state === 'ready' ? 'done' : retired || lastCheckFailed ? 'warning' : 'idle'
   const diagnostic = checkingAgent ? undefined : healthDiagnostic(t, config.command, healthRow, checkError)
 
-  const accountProvider = props.mayReadAccount ? accountUsageProvider(id, config) : undefined
-  const accountLinks = accountUsageLinks(id, config)
+  const { provider, links: accountLinks } = accountOptions(id, config)
+  const accountProvider = props.mayReadAccount ? provider : undefined
   const launcher = accountTarget(id, config)
   const account =
     !props.readOnly && !props.stale && !retired && (accountProvider || accountLinks.length)

@@ -4,6 +4,44 @@
 
 This log also covers release candidates. Check [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) for published installation commands, dates and package checksums.
 
+## 0.4.0-rc.1.1
+
+### 中文
+
+- 适配 DSH 0.4.0-rc.1。首次从 0.3 升级前请备份工作区、配置和会话。
+- 会话设置排队期间撤销权限、取消请求或重新打开会话时，阻止失效的请求修改设置。取消尚未执行的模型切换会保留上次确认的选择。
+- 窄窗口下同时显示模式与速度，保留高风险模式的警告图标。额度面板支持键盘切换，刷新失败后避免立即重复查询。
+- 修正 Claude Agent 的模型专属周额度和 Antigravity 的五小时额度显示。
+- 在排障面板中组合多个关键词查找记录。切换分类时保留搜索词，时间显示跟随 DSH 语言。
+
+### English
+
+- Target DSH 0.4.0-rc.1. Back up workspaces, settings and sessions before upgrading from 0.3.
+- Discard queued settings changes if permission is revoked, the request is cancelled or the session is replaced. Cancelling a queued model switch preserves the last confirmed selection.
+- Show mode and speed together in narrow panes and keep the warning icon for high-risk modes. Navigate the quota panel by keyboard and avoid immediate duplicate lookups after a refresh fails.
+- Show the applicable weekly limit for Claude Agent models and recognize Antigravity’s five-hour window.
+- Combine keywords in diagnostics, keep the search when switching filters and display timestamps in the DSH language.
+
+## 0.4.0-alpha.3.1
+
+### 中文
+
+- 适配 DSH 0.4.0-alpha.3。会话交接、任务和重新发送沿用宿主新的消息来源声明方式。
+- 恢复会话后，修改已有文件前先重读。多个 Agent 编辑同一文件时，插件会拦截过期写入，编辑工具的内部预读不会解除冲突。大文件可按顺序分段读取。
+- 意外退出后，若上次操作的结果未知，打开会话即可核对并重新连接。重连不会重复提交上次请求。
+- 审批卡区分单次与持续授权，目标变化时取消旧请求。Codex 审查会复核账号与工作区，审查额度不足时单独提示。
+- 移除 Agent 后保留会话和文字草稿。编辑环境变量时只显示变量名。Devin 的大型模型列表可先选择，再加载所选模型的设置。
+- 窄窗口和分屏时，Agent 图标会随 DSH 模型选择器的折叠状态移动。
+
+### English
+
+- Target DSH 0.4.0-alpha.3 and use its updated message source declarations for handoffs, tasks and resends.
+- Restored sessions must reread existing files before editing them. When Agents share a file, an editor’s internal preview cannot clear a stale write. Large files can be read in consecutive pages.
+- Reopen an interrupted session to check whether the last operation took effect. Reconnecting does not resend the request.
+- Approval cards distinguish one-time and persistent access. A changed target cancels the old request. Codex reviews recheck account and workspace identity and report reviewer quota limits separately.
+- Removing an Agent preserves the conversation and its text draft. Environment settings show saved variable names only. Large Devin catalogs let you select a model while its settings load.
+- In narrow windows and split panes, the Agent icon follows the native model selector’s compact state.
+
 ## 0.4.0-alpha.2.1
 
 ### 中文

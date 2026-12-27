@@ -241,8 +241,13 @@ it.each(['devin', 'codex'].flatMap((profile) => ['allow', 'reject'].map((decisio
       expect(new Set(initialRequests).size).toBe(8)
       expect(childReads).toBeGreaterThanOrEqual(2)
       const url = page.url()
-      mkdirSync(join(root, '.local/team-approvals'), { recursive: true })
-      await page.screenshot({ path: join(root, `.local/team-approvals/eight-${profile}-${decision}.png`) })
+      const evidence = process.env.DSH_E2E_PERMISSION_EVIDENCE
+      const directory = evidence ?? join(root, '.local/team-approvals')
+      mkdirSync(directory, { recursive: true })
+      await (evidence ? card : page).screenshot({
+        path: join(directory, `eight-${profile}-${decision}.png`),
+        animations: 'disabled',
+      })
       expect(await card.innerText()).toContain('echo E2E_TEAM_PERMISSION')
       failNextChildRead = true
       await card

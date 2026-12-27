@@ -236,7 +236,7 @@ export async function verifyOpenCodeActorOrigin(profile: Pick<AcpAgentConfig, 'e
 }
 
 /** Preserve the CLI's own base settings, account, and organization policies. Only the review cwd is new. */
-export function reviewEnvironment(config: Record<string, string>) {
+function reviewEnvironment(config: Record<string, string>) {
   const source = { ...process.env, ...config }
   const env: Record<string, string> = {}
   for (const [key, value] of Object.entries(source)) {

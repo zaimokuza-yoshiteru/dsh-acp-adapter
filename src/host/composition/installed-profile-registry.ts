@@ -67,6 +67,39 @@ import type { AcpRecoveryState } from '../../persistence/sidecar.ts'
 
 export type ActivityReadStatus = 'owned' | 'binding-pending' | 'denied'
 
+/** A same-id reinstall rotates the installation identity. Keep that identity and
+ * all launch inputs on the Host. A storage error must not imply a safe match. */
+export async function bindingOwnerOf(
+  sessionId: string,
+  installations: ReadonlyMap<string, string>,
+  sidecar: Pick<AcpSidecar, 'readLatestBinding' | 'readRecoveryState'>,
+  headerProvider: () => string | undefined,
+): Promise<{ provider: string; replacedAgent?: true } | undefined> {
+  if (!isSafeSessionId(sessionId)) return undefined
+  const lookup = await sidecar.readLatestBinding(sessionId as never)
+  // An old header identifies the route, never its installation. Falling back
+  // to that name alone would unblock a draft before the Host rejects the send.
+  if (lookup?.status === 'outdated' && installations.size) {
+    const profile = acpAgentIdFromRoute(headerProvider() ?? '')
+    if (profile && installations.has(profile)) throw new Error('Cannot verify the reinstalled Agent binding')
+  }
+  if (lookup?.status !== 'ok') return undefined
+  const { provider, profileId, launchFingerprint, agentSessionId, generation } = lookup.binding
+  const installation = installations.get(profileId)
+  if (!installation || installation === launchFingerprint.profileInstance) return { provider }
+  // Only an explicit, durable reset can abandon this exact old binding.
+  const reset = await sidecar.readRecoveryState(sessionId as never)
+  if (
+    reset?.kind === 'healthy' &&
+    reset.lastUserAction === 'rebind-blank' &&
+    reset.provider === provider &&
+    reset.acpSessionId === agentSessionId &&
+    reset.generation === generation + 1
+  )
+    return { provider }
+  return { provider, replacedAgent: true }
+}
+
 /**
  * Resolve the activity stream's strict read status. A confirmed owned live ACP
  * route with no durable binding returns a temporary pending signal for initial-
@@ -561,8 +594,10 @@ export async function installInstalledProfileRegistry(
   // The native picker can change a model (or its effort) without changing
   // provider or starting a prompt. Cordis owns this listener's lifetime.
   ctx.on('session/event', (session, event) => {
-    if (event.type === 'model/selection' && controlSubscribers.has(session.id) && ownsProvider(event.data.provider))
-      controlsChanged(session.id)
+    if (event.type !== 'model/selection' || !ownsProvider(event.data.provider)) return
+    const profile = acpAgentIdFromRoute(event.data.provider)
+    if (profile !== undefined) profileAdapters.get(profile)?.preferModel(event.data.provider, event.data.model)
+    if (controlSubscribers.has(session.id)) controlsChanged(session.id)
   })
   // A turn finishing or a browser leaving the conversation does not dispose
   // the host session. Its actual teardown releases ACP processes and jobs.
@@ -604,6 +639,7 @@ export async function installInstalledProfileRegistry(
   let nativeForkRegistrar: ReturnType<typeof createNativeForkRegistrar> | undefined
   let initializeNativeForkScope: (() => void) | undefined
   let handoffs: AcpHandoffs | undefined
+  let profileInstances: ReadonlyMap<string, string> = new Map()
   if (options.installRemote === true && canRegisterRemote && sidecar !== undefined && existingRemote === undefined) {
     const handoffService = (handoffs = new AcpHandoffs(
       ctx,
@@ -713,6 +749,7 @@ export async function installInstalledProfileRegistry(
         // Settings panel's targeted check is always reported as unknown.
         agents: (active) => new Map(Object.entries(agents).filter(([id, p]) => !active || p === activeAgents[id])),
         registeredProviders: () => [...registrations.keys()].map(acpRouteId),
+        reinstalledProviders: () => [...registrations.keys()].filter((id) => profileInstances.has(id)).map(acpRouteId),
         switchableProviders: () =>
           [...registrations.keys()]
             .filter((id) => profileAdapters.get(id)?.supportsNamedModelSwitch(acpRouteId(id)))
@@ -747,6 +784,13 @@ export async function installInstalledProfileRegistry(
       // the additive provider composition useful to the stock header utility
       // without creating a second Agent lifecycle in the provider bridge.
       backendFacts: {
+        readBindingOwner: (sessionId) =>
+          bindingOwnerOf(
+            sessionId,
+            profileInstances,
+            sidecar,
+            () => sessionStore?.get(sessionId)?.requestHeader()?.config.provider,
+          ),
         readBindingProvider: async (sessionId) => {
           if (!isSafeSessionId(sessionId)) return undefined
           const lookup = await sidecar.readLatestBinding(sessionId as never).catch(() => undefined)
@@ -819,7 +863,14 @@ export async function installInstalledProfileRegistry(
             .find((candidate) => candidate !== undefined)
           // An in-memory gate exists only when durable recovery persistence
           // failed, so it must outrank any older healthy sidecar record.
-          let visibleState = fallback ?? (await sidecar.readRecoveryState(sessionId as never))
+          // A live prompt holds the same send guard as a crashed one. Never
+          // turn active work or a pending local save into a recovery request.
+          const localStatus = adapters
+            .map((adapter) => adapter.localSettlementStatus(sessionId))
+            .find((candidate) => candidate !== undefined)
+          const idle = !localStatus && !adapters.some((adapter) => adapter.ownsActiveDispatch(sessionId))
+          let visibleState =
+            fallback ?? (await sidecar.readRecoveryState(sessionId as never, idle ? 'idle' : undefined))
           if (fallback === undefined && visibleState !== undefined) {
             const profileId =
               visibleState.provider === undefined ? undefined : acpAgentIdFromRoute(visibleState.provider)
@@ -834,12 +885,6 @@ export async function installInstalledProfileRegistry(
           // A real recovery outcome (especially outcome-unknown) always wins.
           // Settlement status is volatile display context and is never written
           // to the recovery sidecar.
-          const localStatus =
-            visibleState === undefined || visibleState.kind === 'healthy'
-              ? adapters
-                  .map((adapter) => adapter.localSettlementStatus(sessionId))
-                  .find((candidate) => candidate !== undefined)
-              : undefined
           const view = recoveryViewWithLocalStatus(sessionId, visibleState, localStatus)
           if (!view || view.kind === 'healthy' || !visibleState?.disconnectedDispatchKey) return view
           try {
@@ -1147,7 +1192,6 @@ export async function installInstalledProfileRegistry(
   initializeNativeForkScope?.()
 
   let registeredProfileIds: string | undefined
-  let profileInstances: ReadonlyMap<string, string> = new Map()
   const refreshConfig = (): void => {
     if (disposed) return
     const snapshot: typeof agents = structuredClone(config.agents.get())

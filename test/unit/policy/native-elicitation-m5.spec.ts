@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type * as acp from '@agentclientprotocol/sdk'
 import { isOpenCodeQuestion } from '../../../src/agents/compatibility.ts'
+import { questionTextIn } from '../../../src/contract/permission-question.ts'
 import { openCodeQuestionFixture } from '../../fixtures/opencode-question.ts'
 import {
   createAcpNativeElicitationHandler,
@@ -334,6 +335,16 @@ describe('native ACP form elicitation bridge (M5c)', () => {
         const result = await handler(fields ? { ...form(fields), _meta: params._meta } : params)
         expect(evaluateOnce).toHaveBeenCalledTimes(scenario === 'deferred' || scenario === 'unattended' ? 1 : 0)
         expect(ask).toHaveBeenCalledTimes(scenario === 'unattended' ? 0 : 1)
+        if (scenario === 'deferred')
+          expect(ask).toHaveBeenCalledWith(
+            expect.objectContaining({
+              questions: [expect.objectContaining({ acpScopes: ['allow_once', 'allow_session', 'allow_always'] })],
+            }),
+          )
+        if (scenario === 'unverified')
+          expect(ask).toHaveBeenCalledWith(
+            expect.objectContaining({ questions: [expect.not.objectContaining({ acpScopes: expect.anything() })] }),
+          )
         if (scenario === 'unattended') expect(result.action).toBe('cancel')
         if (scenario === 'deferred') expect(result).toEqual({ action: 'accept', content: { persist: 'session' } })
       },
@@ -423,6 +434,103 @@ describe('native ACP form elicitation bridge (M5c)', () => {
       }
     },
   )
+
+  it.each([
+    [
+      'bash',
+      'command',
+      'node inspect.mjs --password fixture-credential',
+      'Command: node inspect.mjs',
+      '命令: node inspect.mjs',
+    ],
+    ['read', 'file_path', '订单/甲.json', 'Read file: 订单/甲.json', '读取文件: 订单/甲.json'],
+    ['grep', 'pattern', 'invoice.*', 'Search contents: invoice.*', '搜索内容: invoice.*'],
+  ] as const)(
+    'shows the matching %s operation, not a neighbouring call or its credentials',
+    async (tool, key, value, en, zh) => {
+      const args = { [key]: value, cwd: '/fixture', env: { API_KEY: 'fixture-secret' }, extraScope: 'workspace' }
+      const hostToolCall = {
+        toolCallId: 'caller',
+        _meta: { is_mcp_tool_call: true },
+        rawInput: { tool, server: 'dshteam_fixture', arguments: args },
+      }
+      const ask = vi.fn<AcpNativeUserQuestionService['ask']>(async ({ questions: [question] }) => ({
+        answers: [{ id: question!.id, selected: [question!.options!.find((o) => o.label === 'Allow once')!.label] }],
+      }))
+      const handler = createAcpNativeElicitationHandler({
+        getAgent,
+        hostToolName: tool,
+        hostToolCall,
+        userQuestions: { ask },
+        permissionQuestions: { ask },
+      })
+      const request = {
+        ...form({ persist: { type: 'string', enum: ['always', 'once', 'session'] } }),
+        toolCallId: 'caller',
+        _meta: { codex_approval_kind: 'mcp_tool_call' },
+      }
+      await expect(handler(request)).resolves.toEqual({ action: 'accept', content: { persist: 'once' } })
+      const question = ask.mock.calls[0]![0].questions[0]!
+      expect(question.question).toContain(en)
+      expect(question.question).toContain('Working directory: /fixture')
+      expect(question.question).toContain('workspace')
+      expect(questionTextIn(question, 'zh').question).toContain(zh)
+      expect(questionTextIn(question, 'zh').options?.[1]?.label).toBe('仅允许一次')
+      expect(JSON.stringify(question)).not.toMatch(/fixture-credential|fixture-secret|dshteam_fixture/)
+      expect(args.env.API_KEY).toBe('fixture-secret')
+      await handler({ ...request, toolCallId: 'neighbour' })
+      expect(ask.mock.calls[1]![0].questions[0]!.question).not.toContain('/fixture')
+      const single = { ...request, ...form({ persist: { type: 'string', enum: ['once'] } }) }
+      await expect(handler(single)).resolves.toEqual({ action: 'accept', content: { persist: 'once' } })
+      const native = ask.mock.calls[2]![0].questions[0]!
+      expect(native.id).toBe('persist')
+      expect(native.detail).toContain(en)
+      expect(native.detail).not.toMatch(/fixture-credential|fixture-secret|dshteam_fixture/)
+    },
+  )
+
+  it('hides only the verified Codex bridge route and preserves arguments, extra scope and external identities', async () => {
+    const ask = vi.fn<AcpNativeUserQuestionService['ask']>(async () => ({ answers: [] }))
+    const show = async (tool: string, payload: Record<string, unknown>, local = true) => {
+      const server = local ? 'dshteam_fixture' : 'dshteam_external'
+      const message = `Allow the ${server} MCP server to run tool "${tool}"?`
+      const rawInput = { server, tool, ...payload }
+      const handler = createAcpNativeElicitationHandler({
+        getAgent,
+        ...(local && {
+          hostToolName: tool,
+          hostToolCall: { toolCallId: 'caller', _meta: { is_mcp_tool_call: true }, rawInput },
+        }),
+        userQuestions: { ask },
+        permissionQuestions: { ask },
+      })
+      await handler({
+        ...form({ persist: { type: 'string', enum: ['once', 'session'] } }),
+        message,
+        toolCallId: 'caller',
+        _meta: { codex_approval_kind: 'mcp_tool_call' },
+      })
+      expect(rawInput).toEqual({ server, tool, ...payload })
+      const question = ask.mock.calls.at(-1)![0].questions[0]!
+      expect(JSON.stringify(question)).not.toMatch(/dshteam_fixture|fixture-secret/)
+      return question
+    }
+    const empty = await show('custom', { arguments: {} })
+    expect(empty.question).toBe('Allow the Agent to use the DSH tool "custom"?')
+    expect(empty.detail).toBeUndefined()
+    const files = [{ path: 'delivery.txt' }, { path: 'sales.xlsx', description: 'Sales report' }]
+    const present = await show('present', { arguments: { files, token: 'fixture-secret' } })
+    expect(present.question).toContain('File path: "delivery.txt"')
+    expect(questionTextIn(present, 'zh').question).toContain('文件路径: "sales.xlsx" · "Sales report"')
+    const other = await show('present', { arguments: { files: [...files, { path: 'draft', target: 'external' }] } })
+    expect(other.question).toContain('delivery.txt')
+    expect(other.question).toContain('"target": "external"')
+    const extended = await show('forward', { arguments: { server: 'other-mcp', tool: 'export' }, scope: 'team' })
+    expect(extended.question).toContain('other-mcp')
+    expect(extended.question).toContain('export')
+    expect(extended.question).toContain('team')
+    expect((await show('custom', {}, false)).detail).toContain('dshteam_external')
+  })
 
   it('preserves titled options/descriptions, disambiguates collisions and maps arrays back to values', async () => {
     const oneOf = [

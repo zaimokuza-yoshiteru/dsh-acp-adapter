@@ -67,15 +67,23 @@
   flex: none;
 }
 
-/* Follow the native model selector's compact state even in a desktop split pane.
-   Show the Agent once, moving it here only when DSH replaces its model label. */
-.trigger:has(.compactAgentIcon) .triggerIcon {
-  display: var(--dsh-composer-model-text-display, inline-flex);
-}
 .compactAgentIcon {
-  display: var(--dsh-composer-model-icon-display, none);
+  display: none;
   flex: none;
   line-height: 0;
+}
+
+/* DSH scopes its compact model variables to the model slot. Match the row
+   outside our style scope so the Agent appears once, even in a split pane. */
+[data-model-compact] .trigger:where(:scope, *):has(.compactAgentIcon) .triggerIcon {
+  display: none;
+}
+[data-model-compact] .compactAgentIcon:where(:scope, *) {
+  display: inline-flex;
+}
+
+.triggerText {
+  display: contents;
 }
 
 .summary,
@@ -156,6 +164,19 @@
 }
 
 /* The full setting and value stay available in the tooltip and menu. */
+@container (min-width: 561px) {
+  .trigger[data-acp-agent-menu-trigger]:not(.retryTrigger) {
+    max-width: clamp(220px, 42cqi, 304px);
+  }
+  .triggerLabel {
+    flex-shrink: 0;
+    max-width: 50%;
+  }
+  .triggerLabel:only-child {
+    max-width: none;
+    flex-shrink: 1;
+  }
+}
 @container (max-width: 560px) {
   .loading {
     width: 68px;
@@ -178,12 +199,44 @@
   .trigger:not(.retryTrigger) {
     max-width: 86px;
   }
-  .summary,
   .more {
     display: none;
   }
 }
+/* Reserve the rest of the row for DSH's compact controls and the stacked
+   quota meter. Longer values can wrap within the same native 28px button. */
+@container (min-width: 305px) and (max-width: 374px) {
+  .trigger:has(.summary) {
+    max-width: min(150px, 100cqi - 205px);
+    padding-inline: 4px;
+  }
+  .triggerText:has(.summary) {
+    --separator-width: 9px;
+    display: flex;
+    flex-wrap: wrap;
+    min-width: 0;
+    overflow: hidden;
+    column-gap: var(--separator-width);
+    line-height: 14px;
+  }
+  /* The dot occupies the gap and falls outside the text box on a line break. */
+  .summary {
+    margin-inline-start: calc(-1 * var(--separator-width));
+  }
+  .separator {
+    display: inline-block;
+    width: var(--separator-width);
+    white-space: normal;
+    text-align: center;
+  }
+  .trigger:has(.summary) .chevron {
+    display: none;
+  }
+}
 @container (max-width: 304px) {
+  .summary {
+    display: none;
+  }
   .loading {
     width: 40px;
   }

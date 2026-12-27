@@ -696,7 +696,7 @@ describe('M3a binding-first ACP provider', () => {
     }
   })
 
-  it('blocks a missing remote session and persists recovery state', async () => {
+  it('persists a missing remote session even when Stop arrives during cleanup', async () => {
     const { sidecar, root } = sidecarAt()
     try {
       const first = { starts: 0, prompts: 0, restores: 0 }
@@ -712,6 +712,7 @@ describe('M3a binding-first ACP provider', () => {
         sidecar,
       )
       await drain(initial.stream(request('lost-session', message)))
+      const stop = new AbortController()
       const second = { starts: 0, prompts: 0, restores: 0 }
       const restarted = new AcpProfileAdapter(
         'test',
@@ -720,12 +721,16 @@ describe('M3a binding-first ACP provider', () => {
         () => session(message),
         ledgerFor(sidecar),
         undefined,
-        runtimeFactory(second, new Error('session not found')),
+        () => ({
+          ...runtimeFactory(second, new Error('session not found'))(undefined),
+          close: async () => stop.abort(),
+        }),
         sidecar,
       )
-      await expect(drain(restarted.stream(request('lost-session', message)))).rejects.toMatchObject({
-        code: 'ACP_SESSION_NOT_FOUND',
-      })
+      await expect(
+        drain(restarted.stream({ ...request('lost-session', message), signal: stop.signal })),
+      ).rejects.toMatchObject({ code: 'ACP_SESSION_NOT_FOUND' })
+      expect(stop.signal.aborted).toBe(true)
       expect(second.prompts).toBe(0)
       expect((await sidecar.readRecoveryState('lost-session' as never))?.kind).toBe('session-lost')
     } finally {
@@ -902,8 +907,8 @@ describe('M3a binding-first ACP provider', () => {
     }
   })
 
-  it.each(['disconnect', 'locked', 'sign-in'] as const)(
-    'retries the same idle binding on the next send after cold restore fails with %s',
+  it.each(['disconnect', 'locked', 'sign-in', 'stopped'] as const)(
+    'retries the same idle binding on the next send after cold restore (%s)',
     async (mode) => {
       const { sidecar, root } = sidecarAt()
       const id = 'recover-idle' as never
@@ -914,6 +919,8 @@ describe('M3a binding-first ACP provider', () => {
       let events = live.events
       live.snapshotEvents = () => [...events]
       let available = true
+      const stop = new AbortController()
+      const restoring = Promise.withResolvers<void>()
       const calls: unknown[] = []
       const lookup: string[] = []
       const counts = { starts: 0, prompts: 0, restores: 0 }
@@ -927,9 +934,14 @@ describe('M3a binding-first ACP provider', () => {
           undefined,
           () => ({
             ...runtimeFactory(counts)(undefined),
-            restore: async (bound) => {
+            restore: async (bound, signal) => {
               lookup.push(bound.agentSessionId)
               if (available) return 'resumed'
+              if (mode === 'stopped') {
+                restoring.resolve()
+                await new Promise<void>((resolve) => signal!.addEventListener('abort', () => resolve(), { once: true }))
+                throw new AcpClientError('aborted', 'The restore RPC was abandoned')
+              }
               if (mode === 'disconnect') throw new AcpDisconnectedError({})
               if (mode === 'sign-in') throw new AcpClientError('auth_required', 'Sign in to the Agent')
               throw new AcpClientError('protocol-error', 'Failed to open the session', {
@@ -953,24 +965,33 @@ describe('M3a binding-first ACP provider', () => {
         adapter = makeAdapter()
         const saved = await sidecar.readLatestBinding(id)
         const recovery = await sidecar.readRecoveryState(id)
+        const dispatch = vi.spyOn(sidecar, 'beginDispatch')
         events = [
           ...events,
           { type: 'step/start', seq: 3, data: { turn: 2, step: 0 } },
           { type: 'user/message', seq: 4, data: unsent },
         ]
         available = false
-        await expect(drain(adapter.stream(request(id, unsent)))).rejects.toMatchObject({
-          code: mode === 'sign-in' ? 'ACP_AUTH_REQUIRED' : 'ACP_RECONNECT_REQUIRED',
-          message: expect.stringContaining(
-            {
-              'sign-in': 'The Agent requires sign-in.',
-              locked: 'Another Agent client has the original session open.',
-              disconnect: 'The connection to the original Agent session was interrupted.',
-            }[mode],
-          ),
-        })
+        const sending = drain(adapter.stream({ ...request(id, unsent), signal: stop.signal }))
+        if (mode === 'stopped') {
+          await restoring.promise
+          stop.abort(new Error('Stopped while restoring the original session'))
+          await expect(sending).rejects.toBe(stop.signal.reason)
+        } else {
+          await expect(sending).rejects.toMatchObject({
+            code: mode === 'sign-in' ? 'ACP_AUTH_REQUIRED' : 'ACP_RECONNECT_REQUIRED',
+            message: expect.stringContaining(
+              {
+                'sign-in': 'The Agent requires sign-in.',
+                locked: 'Another Agent client has the original session open.',
+                disconnect: 'The connection to the original Agent session was interrupted.',
+              }[mode],
+            ),
+          })
+        }
         expect(await sidecar.readLatestBinding(id)).toEqual(saved)
         expect(await sidecar.readRecoveryState(id)).toEqual(recovery)
+        expect(dispatch).not.toHaveBeenCalled()
         expect(await sidecar.hasUncertainDispatch(id)).toBe(false)
         expect(calls).toHaveLength(1)
         available = true
@@ -981,6 +1002,7 @@ describe('M3a binding-first ACP provider', () => {
         ]
         await drain(adapter.stream(request(id, next)))
         expect(lookup).toEqual(['agent-session-1', 'agent-session-1'])
+        expect(dispatch).toHaveBeenCalledTimes(1)
         expect(counts.starts).toBe(1)
         expect(calls).toHaveLength(2)
         expect(calls[1]).toContainEqual({ type: 'text', text: 'input after recovery' })
@@ -993,7 +1015,7 @@ describe('M3a binding-first ACP provider', () => {
     },
   )
 
-  it('keeps a silent side effect guarded when a dispatched prompt returns auth_required', async () => {
+  it.each([true, false])('guards a silent side effect after dispatched auth_required (RPC error: %s)', async (rpc) => {
     const { sidecar, root } = sidecarAt()
     const id = 'auth-rejected' as never
     const first = user('perform the append')
@@ -1011,13 +1033,20 @@ describe('M3a binding-first ACP provider', () => {
         ...runtimeFactory(counts)(undefined),
         prompt: async () => {
           fs.appendFileSync(effect, 'append\n')
+          if (rpc)
+            throw new AcpClientError('auth_required', 'Sign in', {
+              cause: new RequestError(-32000, 'OAuth token expired'),
+            })
           throw new AcpClientError('auth_required', 'Agent login required')
         },
       }),
       sidecar,
     )
     try {
-      await expect(drain(adapter.stream(request(id, first)))).rejects.toMatchObject({ code: 'ACP_AUTH_REQUIRED' })
+      await expect(drain(adapter.stream(request(id, first)))).rejects.toMatchObject({
+        code: 'ACP_AUTH_REQUIRED',
+        ...(rpc && { message: expect.stringContaining('The request was sent. The Agent may have acted') }),
+      })
       expect(await sidecar.readRecoveryState(id)).toMatchObject({ kind: 'outcome-unknown', cause: 'auth-required' })
       expect(await sidecar.hasUncertainDispatch(id)).toBe(true)
       await expect(drain(adapter.stream(request(id, first)))).rejects.toMatchObject({ code: 'ACP_RECOVERY_REQUIRED' })
@@ -1446,6 +1475,34 @@ describe('M3a binding-first ACP provider', () => {
     )
     try {
       expect(await reopened.readRecoveryState(id)).toBeUndefined()
+      // The same guard must stop a manual first message, even if the user
+      // opens the chat and sends before the recovery stream arrives.
+      expect(await reopened.readRecoveryState(id, 'idle')).toMatchObject({
+        kind: 'outcome-unknown',
+        cause: 'dispatch-unconfirmed',
+        updatedAt: original.createdAt,
+      })
+      const direct = user('check the disk, do not repeat')
+      const manual = new AcpProfileAdapter(
+        'test',
+        profile,
+        seam(),
+        () => session(direct),
+        ledgerFor(reopened),
+        undefined,
+        createRuntime,
+        reopened,
+      )
+      try {
+        await expect(drain(manual.stream(request(id, direct)))).rejects.toMatchObject({
+          code: 'ACP_RECOVERY_REQUIRED',
+          message: expect.stringMatching(/check the result.*reconnect.*not sent/i),
+        })
+        expect(createRuntime).not.toHaveBeenCalled()
+        expect(await reopened.readRecoveryState(id)).toBeUndefined()
+      } finally {
+        await manual.close()
+      }
       await expect(drain(adapter.stream(request(id, message)))).rejects.toMatchObject({ code: 'ACP_RECOVERY_REQUIRED' })
       expect(createRuntime).not.toHaveBeenCalled()
       expect(await reopened.readDispatch(id, original.key)).toMatchObject(original)
@@ -1790,8 +1847,10 @@ describe('runtime failure and host disposal ownership', () => {
       const factory = vi.fn(() => ({ initialize, close, prompt, start: async () => {} }))
       const sidecar = {
         readModeIntent: async () => undefined,
-        readRecoveryState: async () => {
-          if (gate === 'read-error') throw new Error('read failed')
+        readRecoveryState: async (_id: string, projection?: 'idle') => {
+          // The cold-start check precedes initialization. Fail the subsequent
+          // authoritative read so this still exercises teardown of a live runtime.
+          if (gate === 'read-error' && !projection) throw new Error('read failed')
           return gate === 'recovery' ? { kind: 'reconnect-required' } : undefined
         },
         readLatestBinding: async () => (gate === 'outdated' ? { status: 'outdated' } : undefined),

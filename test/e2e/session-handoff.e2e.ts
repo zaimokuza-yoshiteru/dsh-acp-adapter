@@ -239,6 +239,130 @@ async function withHandoff(scenario: string, run: (fixture: Awaited<ReturnType<t
   }
 }
 
+it('preserves a Devin draft through cancel and blank before delivering only the edited handoff to Codex', async () => {
+  const host = await launchAdapterWorld()
+  let browser: TestBrowser | undefined
+  try {
+    const evidence = process.env.DSH_E2E_EVIDENCE_DIR
+    if (evidence) mkdirSync(evidence, { recursive: true })
+    const log = (profile: string) => join(host.workspaceCwd, profile + '-handoff.log')
+    const prompts = (profile: string) =>
+      existsSync(log(profile))
+        ? readFileSync(log(profile), 'utf8')
+            .split('\n')
+            .filter((line) => line.includes('regression prompt='))
+        : []
+    const fixture = (id: 'devin' | 'codex') => ({
+      name: id === 'devin' ? 'Devin' : 'Codex',
+      command: process.execPath,
+      args: [join(root, 'test/mock-agent/mock-agent.ts')],
+      env: { HOME: host.workspaceCwd, MOCK_PROFILE: id, MOCK_SCENARIO: 'regression', MOCK_LOG: log(id) },
+    })
+    await host.ctx.settings.replace('dsh-acp-adapter', { agents: { devin: fixture('devin'), codex: fixture('codex') } })
+    await expect
+      .poll(() => host.ctx.llm.listProviders().map((row) => row.id))
+      .toEqual(expect.arrayContaining(['acp-devin', 'acp-codex']))
+    const original = { provider: 'acp-devin', model: 'mock-model-a' }
+    await host.ctx.agentDefaultModel.saveSelection(original)
+    browser = await launchBrowser({ headless: true, channel: process.env.DSH_E2E_BROWSER_CHANNEL })
+    const page = await newEnglishPage(browser)
+    const capture = async (name: string) => {
+      if (evidence) await page.screenshot({ path: join(evidence, 'handoff-' + name + '.png'), animations: 'disabled' })
+    }
+    await page.goto(host.authenticatedUrl)
+    await connectFreshWorkspace(page, host.workspaceCwd)
+    const active = page.locator('[data-conversation-session]:visible').first()
+    const input = active.locator('[data-composer-input]')
+    await writeComposerDraft(page, input, 'Review the patch marked SOURCE_ONLY.')
+    const settled = host.whenTurnSettled()
+    await active.getByRole('button', { name: 'Send message', exact: true }).click()
+    const source = await settled
+    await active.getByText('E2E_DONE mock-model-a', { exact: true }).waitFor()
+    await writeComposerDraft(page, input, 'DRAFT-A')
+    const dialog = page.getByRole('dialog', { name: /^Switch to .*Mock Model B$/ })
+    const checkSource = async () => {
+      await active.getByRole('button', { name: /^Select model, current Mock Model A/ }).waitFor()
+      expect(await active.getAttribute('data-conversation-session')).toBe(source)
+      await expect.poll(() => input.innerText()).toBe('DRAFT-A')
+      expect(await input.isEditable()).toBe(true)
+      await expect.poll(() => host.ctx.agentDefaultModel.currentSelection()).toEqual(original)
+    }
+    const choose = async () => {
+      await active.getByRole('button', { name: /^Select model/ }).click()
+      await page.getByRole('menuitem', { name: /^Model/ }).click()
+      await page
+        .getByRole('menuitemradio', { name: 'Mock Model B', exact: true })
+        .filter({ has: page.locator('[data-provider-id="acp-codex"]') })
+        .click()
+      await dialog.waitFor()
+    }
+    const restore = async () => {
+      await page.locator('[data-row-key="session:' + source + '"]').click()
+      await checkSource()
+    }
+    await choose()
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'hidden' })
+    await checkSource()
+    await capture('cancel')
+    await choose()
+    await dialog.getByRole('button', { name: 'Start blank', exact: true }).click()
+    await active.getByRole('button', { name: /^Select model, current Mock Model B/ }).waitFor()
+    const blank = required(await active.getAttribute('data-conversation-session'))
+    expect(blank).not.toBe(source)
+    expect((await input.innerText()).trim()).toBe('')
+    expect(await active.getByText(/SOURCE_ONLY|DRAFT-A/).count()).toBe(0)
+    expect(prompts('codex')).toHaveLength(0)
+    expect(prompts('devin')).toHaveLength(1)
+    await capture('blank')
+    await restore()
+    await choose()
+    await dialog.getByRole('button', { name: 'Hand off session', exact: true }).click()
+    const editor = page.locator('[data-acp-handoff-editor]')
+    const document = editor.getByRole('textbox', { name: 'Handoff document', exact: true })
+    await document.waitFor()
+    await expect.poll(() => document.inputValue(), { timeout: 15_000 }).toContain('E2E_DONE mock-model-a')
+    const destination = SessionId(required(await active.getAttribute('data-conversation-session')))
+    expect(destination).not.toBe(source)
+    await document.fill('SUMMARY-B')
+    expect(await editor.getByRole('checkbox').isChecked()).toBe(false)
+    expect(prompts('codex')).toHaveLength(0)
+    await capture('edited')
+    await editor.getByRole('button', { name: 'Send', exact: true }).click()
+    await active.getByText('E2E_DONE mock-model-b', { exact: true }).waitFor()
+    expect(host.ctx.tools.get('read_handoff_history', required(host.ctx.agents.get(destination)))).toBeUndefined()
+    await restore()
+    await capture('returned')
+    expect(prompts('devin')).toHaveLength(2)
+    expect(prompts('devin').join('')).not.toContain('DRAFT-A')
+    const received = prompts('codex')
+    expect(received).toHaveLength(1)
+    expect(received[0]?.match(/SUMMARY-B/g)).toHaveLength(1)
+    expect(received[0]).not.toMatch(/DRAFT-A|SOURCE_ONLY|E2E_DONE mock-model-a|read_handoff_history/)
+    if (evidence)
+      writeFileSync(
+        join(evidence, 'handoff-result.json'),
+        JSON.stringify(
+          {
+            originalCalls: prompts('devin').length,
+            blankCalls: 0,
+            acceptedSummaries: received.length,
+            draftPreserved: (await input.innerText()) === 'DRAFT-A',
+            editable: await input.isEditable(),
+            historyGranted: false,
+            draftSent: false,
+            sourceTextSent: false,
+          },
+          null,
+          2,
+        ),
+      )
+  } finally {
+    await browser?.close()
+    await host.close()
+  }
+})
+
 it('creates a blank session by default without requesting source content or changing the default model', async () => {
   await withHandoff(
     'blank',

@@ -4,6 +4,7 @@ import {
   IconChevronDownOutlineMedium,
   IconChevronUpOutlineMedium,
   IconRightUpOutlineMedium,
+  StateDot,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {
   supportsAccountPreview,
@@ -96,8 +97,29 @@ export function accountUsageSummary(view: AcpAccountUsageView, t: AcpTranslate, 
   }
 }
 
-/** Choose a reported primary period, never an unrelated named add-on.
- * A model family must be identifiable before selecting an Antigravity bucket. */
+/** Include only the selected model's scope and the provider's general limits. */
+function applicableWindows(view: AcpAccountUsageView, model = ''): UsageWindow[] {
+  if (view.provider === 'antigravity') {
+    const family = /^(?:[^/]+\/)?gemini[-.]/i.test(model)
+      ? 'gemini'
+      : /^(?:[^/]+\/)?(?:claude|gpt|llama)[-.]/i.test(model)
+        ? '3p'
+        : null
+    if (!family) return []
+    // The interactive CLI reports just the bucket ID. Use the same periods as the detail labels.
+    return view.windows
+      .filter((item) => item.key === family + '-5h' || item.key === family + '-weekly')
+      .map((item) => ({ ...item, minutes: item.minutes ?? (item.key.endsWith('-5h') ? 300 : 10080) }))
+  }
+  // Claude aliases such as "opusplan" may switch families during a turn.
+  const family = /^(?:claude-(?:\d+[.-])*)?(opus|sonnet)(?:[.-]\d+)*(?:\[1m\])?$/i.exec(model)?.[1]?.toLowerCase()
+  return view.windows.filter((item) => {
+    if (view.provider === 'claude' && family && item.key.startsWith('secondary:'))
+      return item.bucketName?.toLowerCase() === family
+    return (item.scope === 'seat' && !item.key.includes(':')) || ['primary', 'secondary', 'monthly'].includes(item.key)
+  })
+}
+
 export function accountIndicator(
   view: AcpAccountUsageView | undefined,
   model: string | undefined,
@@ -105,16 +127,7 @@ export function accountIndicator(
   locale: string,
 ) {
   if (!view || (view.status !== 'ready' && view.status !== 'partial')) return
-  const family = /^(?:[^/]+\/)?gemini[-.]/i.test(model ?? '')
-    ? 'gemini'
-    : /^(?:[^/]+\/)?(?:claude|gpt|llama)[-.]/i.test(model ?? '')
-      ? '3p'
-      : null
-  const eligible = view.windows.filter((item) => {
-    if (view.provider === 'antigravity')
-      return family && (item.key === family + '-5h' || item.key === family + '-weekly')
-    return (item.scope === 'seat' && !item.key.includes(':')) || ['primary', 'secondary', 'monthly'].includes(item.key)
-  })
+  const eligible = applicableWindows(view, model)
   // A short window with capacity must not hide an exhausted weekly allowance.
   const exhausted = eligible.filter((item) =>
     item.remainingPercent === null ? item.remainingCount === 0 : item.remainingPercent === 0,
@@ -136,14 +149,13 @@ export function accountIndicator(
         ? minutes % 60 === 0
           ? t('accountShortHours', { hours: minutes / 60 })
           : t('accountShortMinutes', { minutes })
-        : periodLabel(selected, true, t)
+        : periodLabel(selected, selected.key === 'primary', t)
   const amount = quotaAmount(selected, locale)
   const details = [
     item.label,
     item.remaining,
     item.reset,
     view.checkedAt && t('accountAsOf', { time: localTime(view.checkedAt, locale) }),
-    view.stale && t('accountStale'),
   ]
     .filter(Boolean)
     .join(' · ')
@@ -201,6 +213,18 @@ export function accountNotice(view: AcpAccountUsageView, t: AcpTranslate): strin
   if (!view.windows.length) return t('accountNoQuota')
   if (view.plan === null) return t('accountPlanNotReported')
   return null
+}
+
+/** Keep the compact trigger and both detail views on the same refresh state. */
+export function accountQueryNotice({ phase, view }: Pick<AccountQuery, 'phase' | 'view'>, t: AcpTranslate) {
+  if (phase === 'reading') {
+    const previous = view && (view.windows.length || view.plan !== null || view.credits !== null)
+    return t(previous ? 'accountUpdating' : 'accountReading')
+  }
+  if (phase === 'expired') return t('accountExpired')
+  if (phase === 'unverified') return t('accountUnverified')
+  if (phase === 'idle' || view?.status === 'available') return null
+  return view ? accountNotice(view, t) : t('accountUnavailable')
 }
 
 function hasDevinQuota(view: AcpAccountUsageView | null) {
@@ -271,21 +295,20 @@ function AccountDetails({
     )
   const updating = phase === 'reading'
   const usage = view ? accountUsageSummary(view, t, locale) : null
-  const notice = updating
-    ? t(view ? 'accountUpdating' : 'accountReading')
-    : phase === 'expired'
-      ? t('accountExpired')
-      : phase === 'unverified'
-        ? t('accountUnverified')
-        : view
-          ? accountNotice(view, t)
-          : t('accountUnavailable')
+  const notice = accountQueryNotice(query, t)
   const manual = launcher.manual || !!view?.manualCheckId || !supportsAccountPreview(view?.provider ?? undefined)
   const refresh = updating ? null : refreshLabel(view, t)
   const checkedAt = view?.checkedAt
   return h(
     Fragment,
     null,
+    notice &&
+      h(
+        'span',
+        { role: 'status', className: styles.notice, 'data-updating': updating || undefined },
+        updating && h(StateDot, { state: 'ongoing', size: 12 }),
+        notice,
+      ),
     usage && (usage.plan || usage.credits)
       ? h(
           'dl',
@@ -325,7 +348,6 @@ function AccountDetails({
           ? h('span', { className: css.hint }, t('accountSharedHint'))
           : null
       : null,
-    notice && h('span', { role: 'status', className: styles.notice, 'data-updating': updating || undefined }, notice),
     accountWebsite(view, t),
     (checkedAt != null || refresh) &&
       h(

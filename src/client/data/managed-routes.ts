@@ -2,6 +2,9 @@ import { createSnapshotStore, type SnapshotSelectorHook } from '@deepseek-ai/dsh
 import type { AcpOwnedRoutesView } from '../../contract/remote.ts'
 
 const emptyRoutes: AcpOwnedRoutesView = { providers: [], historicalProviders: [] }
+// Distinct snapshots let the composer offer a manual retry after the last
+// automatic read. Neither grants ownership, even for a previously live route.
+const failedRoutes: AcpOwnedRoutesView = { providers: [], historicalProviders: [] }
 const retryDelays = [250, 1_000, 4_000] as const
 
 export type UseRouteOwnership = SnapshotSelectorHook<AcpOwnedRoutesView>
@@ -22,11 +25,17 @@ export class ManagedAcpRouteCatalog {
   owns = (provider: string | undefined): boolean => includesRoute(this.store.getSnapshot().providers, provider)
 
   hasSnapshot(): boolean {
-    return this.store.getSnapshot() !== emptyRoutes
+    return this.status === 'ready'
+  }
+
+  get status(): 'loading' | 'ready' | 'failed' {
+    const current = this.store.getSnapshot()
+    return current === emptyRoutes ? 'loading' : current === failedRoutes ? 'failed' : 'ready'
   }
 
   refresh(): Promise<void> {
     clearTimeout(this.retry)
+    if (this.status === 'failed') this.store.set(emptyRoutes)
     return this.readRoutes(++this.revision, 0)
   }
 
@@ -34,8 +43,8 @@ export class ManagedAcpRouteCatalog {
     if (this.disposed || revision !== this.revision) return
     const routes = await this.read().catch(() => undefined)
     if (this.disposed || revision !== this.revision) return
-    this.store.set(routes ?? emptyRoutes)
     const delay = retryDelays[attempt]
+    this.store.set(routes ?? (delay === undefined ? failedRoutes : emptyRoutes))
     if (routes === undefined && delay !== undefined) {
       this.retry = setTimeout(() => void this.readRoutes(revision, attempt + 1), delay)
     }

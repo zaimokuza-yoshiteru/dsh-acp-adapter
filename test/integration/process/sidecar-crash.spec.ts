@@ -74,6 +74,13 @@ describe('崩溃恢复（kill -9 + WAL）', () => {
 
       // On a cold restart only the unconfirmed request requires manual review.
       const interrupted = SessionId('sess-crash')
+      expect(await store.readRecoveryState(interrupted, 'idle')).toMatchObject({
+        kind: 'outcome-unknown',
+        cause: 'dispatch-unconfirmed',
+        disconnectedDispatchKey: 'dispatch-at-crash',
+      })
+      expect(await store.readRecoveryState(interrupted)).toBeUndefined()
+      expect(await store.readRecoveryState(SessionId('sess-settled'), 'idle')).toBeUndefined()
       expect(await store.blockUnconfirmedAutoResume(SessionId('sess-before-dispatch'))).toBe(false)
       expect(await store.blockUnconfirmedAutoResume(SessionId('sess-settled'))).toBe(false)
       expect(await store.blockUnconfirmedAutoResume(interrupted)).toBe(true)

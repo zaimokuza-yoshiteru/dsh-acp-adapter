@@ -1,3 +1,6 @@
+import type {} from '@deepseek-ai/dsh-llm/types'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { NativeToolRegistry } from '@deepseek-ai/dsh-tool-registry-native'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -17,7 +20,7 @@ import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { createDshToolBridge } from '../../../src/host/tools/bridge.ts'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'bridge-feedback': { kind: 'bridge-feedback' }
   }
@@ -183,8 +186,9 @@ async function createHarness(sessionId: string) {
       parameters: { message_id: { type: 'string', required: true } },
       output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
       async execute(args) {
+        const message = agent.inbox.nextStep.find((item) => item.id === args.message_id)
         if (!agent.inbox.remove(MessageId(args.message_id))) throw new Error('Feedback was already removed')
-        return feedbackText
+        return message?.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('') ?? ''
       },
     }),
   )
@@ -238,6 +242,75 @@ function send(agent: Agent, text: string): void {
 }
 
 describe('real AgentLoop and HTTP bridge feedback handoff', () => {
+  it.each([false, true])(
+    'refreshes guidance after consuming a queued user requirement, remaining=%s',
+    async (remaining) => {
+      const fixture = await createHarness('user-queue-' + remaining)
+      const { adapter, agent, client, lease } = fixture
+      adapter.firstResponse = textResponse('continued the original task')
+      const queued = (text: string) =>
+        createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] })
+      const requirement = queued('Add a regression test')
+      const pending = queued('Check the mobile layout')
+      const steps: {
+        tool: string
+        nextStep: number
+        nextTurn: number
+        guidance: string
+        consumedRequirement: boolean
+      }[] = []
+      const invoke = async (tool: string, args: Record<string, string> = {}) => {
+        const result = await client.callTool({ name: tool, arguments: args })
+        expect(result.isError).not.toBe(true)
+        const text = JSON.stringify(result.content)
+        const guidance = text.includes('DSH has queued input')
+          ? 'yield'
+          : text.includes('DSH no longer has queued input')
+            ? 'continue'
+            : 'none'
+        steps.push({
+          tool,
+          nextStep: agent.inbox.nextStep.length,
+          nextTurn: agent.inbox.nextTurn.length,
+          guidance,
+          consumedRequirement: text.includes('Add a regression test'),
+        })
+      }
+      adapter.beforeRequest = async (options, index) => {
+        fixture.beginBridgePrompt(options.signal!)
+        if (index === 0) {
+          agent.inject(requirement)
+          if (remaining) agent.inject(pending)
+          await invoke('native_step')
+          await invoke('consume_feedback', { message_id: requirement.id })
+          await invoke('native_step')
+        }
+        lease.endPrompt({ stopReason: 'end_turn' })
+        await lease.drainPrompt!()
+      }
+      send(agent, 'Review the patch')
+      await agent.whenIdle()
+      expect(steps.map((step) => step.guidance)).toEqual(
+        remaining ? ['yield', 'yield', 'yield'] : ['yield', 'continue', 'none'],
+      )
+      expect(steps.map((step) => step.nextStep)).toEqual(remaining ? [2, 1, 1] : [1, 0, 0])
+      expect(steps.map((step) => step.nextTurn)).toEqual([0, 0, 0])
+      expect(steps.map((step) => step.consumedRequirement)).toEqual([false, true, false])
+      expect(adapter.requests).toHaveLength(remaining ? 2 : 1)
+      expect(adapter.requests.flatMap(messageTexts)).not.toContain('Add a regression test')
+      if (remaining) expect(messageTexts(adapter.requests[1]!)).toContain('Check the mobile layout')
+      expect([agent.inbox.nextStep, agent.inbox.nextTurn]).toEqual([[], []])
+      const evidence = process.env.DSH_E2E_EVIDENCE_DIR
+      if (evidence) {
+        mkdirSync(evidence, { recursive: true })
+        writeFileSync(
+          join(evidence, 'queue-' + (remaining ? 'pending' : 'drained') + '.json'),
+          JSON.stringify({ remaining, steps, requests: adapter.requests.length, finalInbox: 0 }, null, 2),
+        )
+      }
+    },
+  )
+
   it.each([false, true])(
     'refreshes the handoff after a native tool consumes feedback, remaining=%s',
     async (remaining) => {

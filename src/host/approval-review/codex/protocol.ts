@@ -3,17 +3,16 @@ import { z } from 'zod'
 import { ApprovalReviewError } from '../../../contract/approval-review.ts'
 import type { ReviewInferenceObserver } from '../backend.ts'
 import { MAX_REVIEW_OUTPUT_BYTES, readReviewDecision } from '../decision.ts'
+import { ReviewRouting } from './routing.ts'
 
 const unavailable = () => new ApprovalReviewError('unverified-reviewer')
+// Keep an isolated review failure separate from the conversation's quota.
+// Server messages, retry hints and arbitrary nested fields stay private.
+const usageLimit = z.object({ codexErrorInfo: z.literal('usageLimitExceeded') })
+const requestLimit = z.object({ code: z.literal(-32603), data: usageLimit })
 const empty = z.array(z.never()).length(0)
 const identifier = z.string().min(1)
 const server = z.object({ userAgent: z.string() })
-const config = z.object({
-  config: z.object({
-    model_provider: identifier.nullish(),
-    model_providers: z.record(z.string(), z.record(z.string(), z.unknown())).nullish(),
-  }),
-})
 const isolated = z.object({
   isolatedDynamicTools: z.literal(true),
   approvalPolicy: z.literal('never'),
@@ -35,6 +34,11 @@ const noHooks = z.object({
 })
 const started = z.object({ turn: z.object({ id: identifier, status: z.literal('inProgress'), error: z.null() }) })
 const event = z.object({ threadId: identifier, turnId: identifier })
+const terminalLimit = z.object({ willRetry: z.literal(false), error: usageLimit })
+const failedLimit = z.object({
+  threadId: identifier,
+  turn: z.object({ id: identifier, status: z.literal('failed'), error: usageLimit }),
+})
 const item = event.extend({ item: z.object({ type: z.enum(['userMessage', 'reasoning', 'agentMessage']) }) })
 const answer = z.object({
   type: z.literal('agentMessage'),
@@ -74,18 +78,31 @@ export async function reviewConversation(
   inference?: ReviewInferenceObserver,
 ) {
   let seq = 0
-  function send(method: string, params: object, id?: number) {
+  const routing = new ReviewRouting()
+  function send(method: string, params?: object, id?: number) {
     if (!stdin.writable) throw unavailable()
     stdin.write(JSON.stringify({ id, method, params }) + '\n')
   }
 
-  async function next() {
+  async function next(pending?: string) {
     for (;;) {
       const frame = await frames.next()
       if (frame.done) throw unavailable()
       const message = frame.value
       // This client cannot approve tools or answer questions, even if the server requests it.
-      if ('error' in message || ('method' in message && 'id' in message)) throw unavailable()
+      if ('method' in message && 'id' in message) throw unavailable()
+      if ('error' in message) {
+        if (message.id === seq && pending === 'turn/start' && requestLimit.safeParse(message.error).success)
+          throw new ApprovalReviewError('review-usage-limit')
+        if (message.id === seq && (pending === 'account/read' || pending === 'configRequirements/read'))
+          throw new ApprovalReviewError('unverified-review-account')
+        throw unavailable()
+      }
+      if (message.method === 'account/updated') {
+        if (seq <= 1) throw unavailable()
+        routing.notice(message)
+        continue
+      }
       if (
         [
           'remoteControl/status/changed',
@@ -99,11 +116,11 @@ export async function reviewConversation(
       return message
     }
   }
-  async function call(method: string, params: object) {
+  async function call(method: string, params?: object) {
     const id = ++seq
     send(method, params, id)
     if (method === 'turn/start') inference?.requestAttempt()
-    const message = await next()
+    const message = await next(method)
     if (message.id !== id || !('result' in message)) throw unavailable()
     return message.result
   }
@@ -119,10 +136,7 @@ export async function reviewConversation(
   const version = /^dsh_acp_adapter\/0\.(\d+)\.\d+\s/.exec(init.userAgent)
   if (!version || Number(version[1]) < 179) throw unavailable()
   send('initialized', {})
-  const { config: settings } = checked(config, await call('config/read', { includeLayers: false }))
-  const provider = settings.model_provider ?? 'openai'
-  const transport = settings.model_providers?.[provider]
-  if (transport?.auth || transport?.command) throw unavailable()
+  const provider = await routing.begin(call)
   const start = checked(
     isolated,
     await call('thread/start', {
@@ -153,6 +167,7 @@ export async function reviewConversation(
   // Isolated threads retain managed hooks. Do not send evidence if policy requires them.
   const hooks = checked(noHooks, await call('hooks/list', { threadId }))
   if (hooks.data[0].cwd !== cwd) throw unavailable()
+  await routing.confirm(call)
   await beforeInference()
   const turn = checked(
     started,
@@ -167,6 +182,9 @@ export async function reviewConversation(
   for (;;) {
     const { method, params } = await next()
     if (method === 'turn/completed') {
+      const limit = failedLimit.safeParse(params)
+      if (limit.success && limit.data.threadId === threadId && limit.data.turn.id === turnId)
+        throw new ApprovalReviewError('review-usage-limit')
       const final = checked(finished, params)
       const answers = final.turn.items.filter((entry) => entry.type === 'agentMessage')
       if (
@@ -177,6 +195,7 @@ export async function reviewConversation(
         output !== answers[0]?.text
       )
         throw unavailable()
+      await routing.confirm(call)
       return readReviewDecision(output)
     }
     if (method === 'turn/started') {
@@ -186,6 +205,8 @@ export async function reviewConversation(
     }
     const target = checked(event, params)
     if (target.threadId !== threadId || target.turnId !== turnId) throw unavailable()
+    if (method === 'error' && terminalLimit.safeParse(params).success)
+      throw new ApprovalReviewError('review-usage-limit')
     if (method === 'thread/tokenUsage/updated') {
       // A provider can emit an undeclared function even with tools=[]. Codex rejects it internally,
       // potentially starting another sample without emitting item/started for the invalid tool.

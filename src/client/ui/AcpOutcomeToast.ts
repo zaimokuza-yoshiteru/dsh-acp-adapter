@@ -21,6 +21,7 @@ const copy: Record<AcpUiOutcome, AcpLocaleKey> = {
   'member-model-unavailable': 'teamModelKeepCurrent',
   'session-option-failed': 'actionSaveFailed',
   'agent-permission-mode': 'agentPermissionModeNotice',
+  'agent-check-required': 'removedAgentChoiceBlocked',
   'fork-failed': 'nativeForkFailed',
   'fork-workspace-attach-failed': 'nativeForkWorkspaceAttachFailed',
   'fork-storage-failed': 'nativeForkStorageFailed',

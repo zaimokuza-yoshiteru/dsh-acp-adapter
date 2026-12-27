@@ -23,7 +23,28 @@ function fixture() {
     rules: [{ type: 'update' }, { type: 'deletion' }],
     bypass_actors: [] as (typeof actor)[],
   }
-  const run = { head_branch: '0.4.0-alpha', event: 'push', head_sha: sha, status: 'completed', conclusion: 'success' }
+  const run = {
+    id: 11,
+    head_branch: '0.4.0-alpha',
+    event: 'push',
+    head_sha: sha,
+    status: 'completed',
+    conclusion: 'success',
+  }
+  const jobs = [
+    ...['ubuntu-24.04', 'macos-15', 'windows-2022'].map((os) => ({
+      name: `DSH npm compatibility (${os})`,
+      labels: [os],
+    })),
+    ...[
+      'Install the verified CI tarball (Linux)',
+      'Native UI (1)',
+      'Native UI (2)',
+      'Native UI (3)',
+      'Native UI (4)',
+      'Native UI parity (exact source scaffold)',
+    ].map((name) => ({ name, labels: ['ubuntu-24.04'] })),
+  ].map((job) => ({ ...job, head_sha: sha, conclusion: 'success' }))
   const evaluate = (type: string, id: number, result = 'pass') => ({
     enforcement: 'active',
     rule_type: type,
@@ -61,9 +82,10 @@ function fixture() {
       workflow_runs: [run],
     },
     'git/ref/heads/0.4.0-alpha': { object: { sha } },
+    'actions/runs/11/jobs?filter=latest&per_page=100': { jobs },
   }
   const check = (mode: string) => checkReleaseTag([mode, tag, sha], <T>(path: string) => data[path] as T)
-  return { actor, creation, lock, run, suite, data, check }
+  return { actor, creation, lock, run, jobs, suite, data, check }
 }
 
 it('projects the tag commit to its SHA in gh before a large patch can overflow the Node buffer', () => {
@@ -109,6 +131,25 @@ it('requires an unused version on the verified development branch tip', () => {
   }
   data[`contents/package.json?ref=${sha}`] = { content: Buffer.from('{}').toString('base64') }
   expect(verify).toThrow('version mismatch')
+})
+
+it('rejects green documentation runs, Intel substitution and missing or unrelated release checks', () => {
+  const { data, jobs, check } = fixture()
+  data[`git/matching-refs/tags/${tag}`] = []
+  const verify = () => check('preflight')
+  for (const job of jobs) {
+    job.conclusion = 'skipped'
+    expect(verify).toThrow('Missing push CI')
+    job.conclusion = 'success'
+  }
+  const mac = jobs.find((job) => job.labels.includes('macos-15'))!
+  mac.labels = ['macos-15-intel']
+  expect(verify).toThrow('macos-15')
+  mac.labels = ['macos-15']
+  mac.head_sha = object.sha
+  expect(verify).toThrow('macos-15')
+  data['actions/runs/11/jobs?filter=latest&per_page=100'] = { jobs: [{ ...jobs[0], name: 'Native UI (docs)' }] }
+  expect(verify).toThrow('Missing push CI')
 })
 
 it('rejects missing or broadened protections and silent exemptions', () => {

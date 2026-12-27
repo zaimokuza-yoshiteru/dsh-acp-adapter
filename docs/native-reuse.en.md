@@ -25,9 +25,17 @@ In a multi-directory workspace, new sessions start in the main directory. Existi
 
 If two windows edit the draft, copy any local edits you need before loading the saved version. If the other window already sent or discarded the handoff, copy your unsaved changes before closing this window. After a disconnect, check delivery status first. Discarding a draft clears its text and keeps both sessions.
 
+**Removed Agent.** Once the window receives the change, sending pauses and the original chat and draft text stay in place. Adding an Agent with the same name does not reconnect it to the old chat. Choose an available model to start a new chat and copy any draft text you need. Choose a new model if a blank chat inherited a removed default. Save local attachments separately before reloading.
+
+**Editing environment variables.** The editor lists saved names only. Leave the input blank to keep saved values, enter `KEY=value` to replace one, or `KEY=` to set an empty string. To delete a variable, select Remove next to its name and save. The Host still stores values in its configuration and supplies them to the launched process. Protect that file and its backups.
+
 ### Model and reasoning preferences
 
 Choosing a model explicitly in a main chat can update the DSH global default and affect blank chats that inherit it. If a model needs a new conversation, cancelling restores the original selection and keeps the prior default. A newer preference saved in the meantime takes priority. Changing a member’s model affects only that member.
+
+After switching models, check the Agent settings at the bottom left of the composer. Options such as speed and reasoning effort depend on the selected model. With a large Devin catalog, you can choose a model while the adapter checks settings in the background. The selected model gets priority.
+
+For separate shortcuts, go to **Plugin details → Settings → Sessions and collaboration** and turn on **Expand common Agent settings beside the message box**. These options move back into the Agent menu when the composer narrows. The button shows a summary. Open the menu to check the other settings.
 
 **Default reasoning effort** · After checking the connection, open **Manage → Edit → Default reasoning effort**. Choose an effort for this Agent, then add model-specific choices as needed. For example, choose Medium for the Agent and Low for one model. **Reset defaults** clears both when you save.
 
@@ -37,11 +45,11 @@ If the list is unavailable, enter the exact, case-sensitive IDs from the Agent. 
 
 ### Skills, commands and references
 
-Choose a skill from DSH’s slash menu and review the editable `/name` before sending. Availability depends on mode, permissions and execution host. **Agent commands** lists commands the peer reports. Search by name, argument or description using multiple terms. DSH handles its own commands first when names overlap.
+Choose a skill from DSH’s slash menu and review the editable `/name` before sending. Availability depends on mode, permissions and execution host. In **Agent commands**, combine multiple search terms to narrow the list.
 
 Drag a chat into the composer to insert a reference or onto the sidebar to open it. Check the recipient before referencing another workspace. If read access or sharing scope cannot be verified, remove the reference or adjust sharing before sending.
 
-The lead’s **Session panel** shows members, shared tasks and background jobs. Click a member to enter the chat or use the button at the end of the row to open it in the sidebar. **Select model → Subagents** controls [human input](permission-policy.en.md#team-scoped-rules-and-background-runs) and can interrupt running members you have permission to stop. An acknowledgment means the interrupt request was accepted.
+Changing Team mode also sets the default for future root sessions. The lead’s **Session panel** shows members, shared tasks and background jobs. Click a member to enter the chat or use the button at the end of the row to open it in the sidebar. **Select model → Subagents** controls [human input](permission-policy.en.md#team-scoped-rules-and-background-runs) and can interrupt running members you have permission to stop. An acknowledgment means the interrupt request was accepted.
 
 <details>
 <summary>How session bindings, forks and history are verified</summary>
@@ -72,7 +80,9 @@ When Codex allows a custom answer, select an option or type your own answer on t
 
 - The bridge uses the active `ToolStep` and `tools.execute`. Removing or replacing a tool cancels pending approvals for the old definition. PTC exposes only `run_code` directly. The Host still checks the underlying tools.
 - DSH Bash declares `description` as required to the model. Execution accepts omission but rejects blank descriptions. Sandbox and approval rules still apply.
-- ACP file writes preserve bytes, final symlinks, hash rechecks after staging and new-file conflict checks. Switching worktrees requires a connection with fork support. Otherwise start a chat in the target worktree. The adapter waits for ongoing operations to settle and registers the new directory.
+- The ACP file interface and the DSH tool bridge guard against overlapping writes to the same local file within one plugin instance. After a conflict, reread the entire file with the interface you will use to write and merge any changes. For a large file, read consecutive pages from line one using the same tool and file version. A preview or an edit tool’s internal read cannot clear a conflict. Switching interfaces also requires a full read because their versions differ. Remote hosts have separate records.
+- When an Agent session resumes after DSH restarts, previous file versions are unavailable. Reread existing files in full before modifying them. Creating new files still works. In a fresh session, a direct first ACP write checks for changes during staging and refuses to replace final symlinks. Other processes, terminals and Agent tools that write directly to disk do not participate in this coordination.
+- When multiple sessions edit one Git worktree, the DSH workspace summary can include another session’s files. Use separate worktrees for independent reviews. Switching worktrees requires a connection with fork support. Otherwise start a chat in the target worktree. The adapter waits for ongoing operations to settle and registers the new directory.
 - Remote execution affects supported DSH tools. The Agent process, login and built-in tools stay where configured. If all operations need DSH auditing, also restrict built-in tools at the Agent.
 
 </details>
@@ -85,7 +95,9 @@ When Codex auto-review reports a usage limit, the chat shows it immediately. Exp
 
 If a limit error appears while the bar still shows capacity, select **Refresh account information** in the panel. The bar reflects the last check. Your model, workspace or session may have a separate budget. A retry time alone cannot identify a quota window. If the outcome is unknown, check what ran before retrying to avoid repeating work.
 
-The bar usually shows the shortest applicable window. An exhausted personal seat takes priority, followed by an exhausted window with the latest known reset. Open the panel for all reported balances and reset times in your time zone. Full timestamps in chat errors include the host’s UTC offset. A gauge means no percentage could be verified. Context occupancy and session costs cannot establish a subscription balance.
+The bar usually shows the shortest window for the current model. An exhausted personal seat takes priority, followed by the exhausted window with the latest known reset. Open the panel for all reported balances and reset times in your time zone. Full timestamps in chat errors include the host’s UTC offset.
+
+**Reading your balance.** Check the timestamp on a previous result. A gauge icon alone means the remaining quota for the selected model is unknown. If the provider reports only a count, the panel shows that count. Organizations may share quota. Keep personal seat and account limits separate. Context usage and session costs cannot establish a subscription balance.
 
 - **Devin and Codex**. With verified local file-based sign-in and a visible composer, usage refreshes every five minutes or at an earlier reset. Hidden pages pause updates and check only overdue data on return. A previous result for the same login can stay visible while updating, for up to ten minutes or until any window resets.
 - **Claude Agent and Antigravity**. The adapter shows verified first-party CLI limits. For third-party services or API keys, check with the provider.
@@ -105,7 +117,7 @@ The bar usually shows the shortest applicable window. An exhausted personal seat
 
 ## Experimental DSH features with ACP
 
-Check the [DSH plugin list](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-alpha.1/packages/util/official-bundles/src/plugin-manager.ts) and your platform. Most features are under **Plugins** or **Plugins → More**. Tool access requires a mode that exposes the tool and an Agent with MCP support.
+Find most features under **Plugins** or **Plugins → More**. Availability varies by platform. See the [DSH plugin list](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.1/packages/util/official-bundles/src/plugin-manager.ts). Tool access requires a mode that exposes the tool and an Agent with MCP support.
 
 | Feature                                       | Conditions and limitations                                                                                                                                                                                                                                                                                                                                                                                    |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -119,7 +131,15 @@ Check the [DSH plugin list](https://github.com/deepseek-ai/deepseek-harness/blob
 | Custom indexes and badge skill                | Install plugins under **Discover**. Creator can use `plugin_market`. The `dsh-badge` skill requires a mode that can load skills.                                                                                                                                                                                                                                                                              |
 | Developer tools                               | A zero total can mean unknown usage. Redact sensitive information in Host `fetch` logs before sharing.                                                                                                                                                                                                                                                                                                        |
 
+## Find past messages
+
+Use DSH sidebar search to find indexed prompts, replies and reasoning. Select a result to reopen the conversation. Tools run by the Agent itself may be absent from DSH tool search. Expand the tool steps for the relevant turn in the original conversation. You can also check diagnostics for permissions, file operations and terminal activity.
+
 ## Troubleshooting and feedback
+
+If you leave a new chat before sending the first message, it may disappear from the sidebar. Select **New Session** in the same workspace and check for your draft.
+
+If output stalls, refresh the ACP diagnostics panel in the chat to see whether it is waiting for an Agent, a tool or a person. Cancelling a permission request only dismisses that request. Use Stop to end the turn. If Antigravity asks for verification, complete it in Antigravity. If authentication failed after dispatch, check the workspace and task history before sending again.
 
 | Symptom                         | What to try                                                                                                                                                                                                                                                                                                                                  |
 | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -129,8 +149,8 @@ Check the [DSH plugin list](https://github.com/deepseek-ai/deepseek-harness/blob
 | The session disconnects         | Send a new message to attempt recovery or choose **Reconnect original session**. Resolve login, exclusive lock or missing session ID errors first. When the target matches but explicitly lacks restore support, the adapter can start an Agent session with up to four visible, confirmed exchanges, each text limited to 4,096 characters. |
 | An IM session disconnects       | Send a new message in the original chat and thread. The adapter checks its source, thread and delivery receipt. A different thread cannot resume the interrupted task. A request with an unknown outcome is never resent automatically.                                                                                                      |
 | The model cannot be confirmed   | Only for a message confirmed unsent, choose **Reconnect and confirm model**, verify the model, then choose **Resend unsent message**. Confirmation itself sends no message. Resetting context prevents resending that input.                                                                                                                 |
-| The outcome is unknown          | Choose **View delivery status** below the original message and check the outcome before retrying.                                                                                                                                                                                                                                            |
+| The outcome is unknown          | Choose **View delivery status** below the original message. Check the files and outcome. If results remain unconfirmed after a Host crash, choose **Reconnect original session** before sending a new message. Reconnecting does not resend the previous request.                                                                            |
 
-Open **More actions → Troubleshooting and feedback** in an established ACP chat. This requires read access to that chat. Search covers loaded records. Choose **Load earlier records** to extend the range.
+Open **More actions → Troubleshooting and feedback** in an established ACP chat. This requires read access to that chat. Separate keywords with spaces to match categories, summaries and recorded causes together. Search covers loaded records and excludes raw technical details. Choose **Load earlier records** to extend the range, or **Load more** for technical records.
 
 Choose **Export safe summary → Download JSON**. Export the latest records by default or start from the beginning. Audit and activity revision lists each have a limit of 5,000 records, independent of filters and search. The file stays on your machine. Include versions and error IDs when reporting a problem. **Copy technical details** may contain commands or paths. A DSH session ZIP may also contain messages, arguments and attachments. Inspect and redact before sharing.

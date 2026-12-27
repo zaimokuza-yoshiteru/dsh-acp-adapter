@@ -194,16 +194,28 @@ export function codexQuestionNotes(peer: string | undefined, request: CreateElic
   return notes.size ? notes : undefined
 }
 
+/** A captured bridge approval must describe the live operation, even when
+ * extended metadata or wording requires a person instead of a policy. */
+export function codexElicitationMatchesCall(params: CreateElicitationRequest, call: ToolCallUpdate): boolean {
+  if (call.status === 'completed' || call.status === 'failed') return false
+  const meta = params._meta
+  if (meta?.codex_approval_kind !== 'mcp_tool_call' || call._meta?.is_mcp_tool_call !== true) return false
+  const input = plainToolRecord(call.rawInput)
+  return (
+    input !== undefined && (!Object.hasOwn(meta, 'tool_params') || isDeepStrictEqual(meta.tool_params, input.arguments))
+  )
+}
+
 /** Additional approval context, e.g. a connector or mandated reviewer, stays with the native form. */
 export function codexElicitationPolicyAvailable(
   peer: string | undefined,
   params: CreateElicitationRequest,
   call: ToolCallUpdate,
 ): boolean {
-  if (peer !== '@agentclientprotocol/codex-acp' || call.status === 'completed' || call.status === 'failed') return false
+  if (peer !== '@agentclientprotocol/codex-acp' || !codexElicitationMatchesCall(params, call)) return false
   if (!call._meta || Object.keys(call._meta).some((key) => key !== 'is_mcp_tool_call')) return false
   const meta = params._meta
-  if (!meta || meta.codex_approval_kind !== 'mcp_tool_call') return false
+  if (!meta) return false
   const recognized = [
     'codex_approval_kind',
     'persist',
@@ -212,13 +224,7 @@ export function codexElicitationPolicyAvailable(
     'tool_params',
     'tool_params_display',
   ]
-  if (Object.keys(meta).some((key) => !recognized.includes(key))) return false
-  const input = plainToolRecord(call.rawInput)
-  return (
-    input !== undefined &&
-    call._meta.is_mcp_tool_call === true &&
-    (!Object.hasOwn(meta, 'tool_params') || isDeepStrictEqual(meta.tool_params, input.arguments))
-  )
+  return Object.keys(meta).every((key) => recognized.includes(key))
 }
 
 export function codexConflictsWithTool(call: ToolCallUpdate, serverName: string, tool: string): boolean {

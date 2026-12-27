@@ -7,7 +7,7 @@ export function activityRow(panel: Locator, section: ActivitySection, id: string
   return panel.locator(`[data-session-panel-section="${section}"] [data-activity-row="${id}"]`)
 }
 
-/** Opening the section and revealing extra rows are separate actions in RC.3.
+/** Opening the section and revealing extra rows are separate actions.
  * Keep activityRow side-effect free for assertions on detached or hidden items. */
 export async function revealActivityRow(panel: Locator, section: ActivitySection, id: string): Promise<Locator> {
   const group = panel.locator(`[data-session-panel-section="${section}"]`)
@@ -47,6 +47,12 @@ async function sessionPanel(page: Page, sessionId?: string) {
   const panelId = `dsh-session-panel-${id}`
   const trigger = page.locator(
     `[data-session-panel-toggle][id="dsh-session-panel-toggle-${id}"]:not([aria-disabled="true"]):visible`,
+  )
+  // RC.1 registers a probe as overlay-only before ResizeObserver measures its
+  // docking space. Reading aria-expanded in that first frame can close a panel
+  // that the Host has just restored. Wait for measurement and the ensuing paint.
+  await trigger.evaluate(
+    () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
   )
   const expanded = trigger.and(page.locator(`[aria-expanded="true"][aria-controls="${panelId}"]`))
   const panel = page.locator(`[data-session-panel][id="${panelId}"]`)

@@ -52,6 +52,11 @@ export const devinModelProbeOptions = {
   probeModelConfigConcurrency: 8,
 } as const
 
+/** Publish large directories early only for the negotiated Devin peer. */
+export function isLargeDevinCatalog(peer: Implementation | null | undefined, distinctModels: number): boolean {
+  return distinctModels > 64 && matchesAgentPeer('devin', peer)
+}
+
 /** Devin retains large discovery results in its own files, outside DSH tool output. */
 export const devinToolDiscoveryInstructions =
   'To discover this server’s tools, use mcp_list_tools. If Devin saves the catalog to an overflow file, use Devin’s built-in grep to locate the needed definitions and read to inspect bounded sections of that exact returned file. Use those native tools directly. Never use exec, shell commands or DSH file tools to inspect the catalog. Your native tool permissions still apply. Use the discovered DSH tools through this MCP connection.'

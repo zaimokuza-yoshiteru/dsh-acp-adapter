@@ -25,6 +25,8 @@ export interface AcpQuestionItem extends AcpQuestionText {
   readonly id: string
   readonly multiSelect?: boolean
   readonly acpTranslation?: AcpQuestionTranslation
+  /** Presentation only. The Host resolves answers by their original label. */
+  readonly acpScopes?: readonly string[]
 }
 
 // DSH requires a complete fallback string. Carry changed portions of large localized

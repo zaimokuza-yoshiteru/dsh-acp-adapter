@@ -1,7 +1,6 @@
 import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { Config, acpSettingsSchema } from '../../src/host/composition/config.ts'
-import { readFileSync } from 'node:fs'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { describe, expect, it } from 'vitest'
 import { LlmAdapter } from '@deepseek-ai/dsh-llm'
@@ -18,7 +17,6 @@ const client = readFileSync(new URL('src/client/index.ts', root), 'utf8')
 describe('native DSH non-interference contract', () => {
   it('keeps native AgentLoop/ModelPicker rows enabled', () => {
     expect(patch).not.toMatch(/id:\s+agent-loop[\s\S]*disabled:\s*true/)
-    expect(patch).not.toMatch(/id:\s+ui-model-selection[\s\S]*disabled:\s*true/)
     expect(patch).not.toContain('agent-loop-acp')
     expect(patch).not.toContain('ui-model-selection')
     expect(client).not.toContain("register({ name: 'model'")

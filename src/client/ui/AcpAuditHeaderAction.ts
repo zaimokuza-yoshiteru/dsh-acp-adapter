@@ -1,5 +1,6 @@
-import { createElement as h, useEffect, useRef, useState } from 'react'
+import { createElement as h, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
+import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
 import type { AcpUiFeedback } from '../data/feedback.ts'
 import { auditRecords, auditRequest, refreshedAuditSelection, type AuditRecords } from '../data/audit-pages.ts'
 import {
@@ -36,34 +37,35 @@ type Filter = AcpDiagnosticView
 interface AcpAuditViewProps {
   sessionId: string
   running?: boolean
+  locale: string
   canExport?: boolean
   canReadRecovery?: boolean
   onClose?: () => void
   isCurrent?: () => boolean
   feedback?: AcpUiFeedback
-  remote?: AcpRemoteLike
   pendingHuman?: (sessionId: string) => object | undefined
-  t?: Translate
+  t: Translate
   jsonStringWrapping?: AcpJsonStringWrapping
 }
 
-type LoadedAcpAuditViewProps = Omit<AcpAuditViewProps, 't'> & { readonly t: Translate }
+type LoadedAcpAuditViewProps = AcpAuditViewProps & { readonly remote: AcpRemoteLike }
 
 export function auditEntryMatchesFilter(entry: AcpAuditTimelineEntry, filter: Filter): boolean {
   return matchesDiagnosticView(entry, filter)
 }
 
-/** Search only user-meaningful audit facts; compact raw JSON stays in details. */
-export function auditEntryMatchesQuery(t: Translate, entry: AcpAuditTimelineEntry, query: string): boolean {
-  const normalized = query.trim().toLocaleLowerCase()
-  if (normalized === '') return true
-  return [
-    categoryLabel(t, entry.category),
-    auditSummaryOf(t, entry),
-    entry.subject ?? '',
-    entry.status ?? '',
-    auditRecordedCause(t, entry) ?? '',
-  ].some((value) => value.toLocaleLowerCase().includes(normalized))
+/** Equal substring weights preserve ledger order, including when multiple
+ * terms match separate columns. Never index the private detail payload. */
+export function auditSearchIndex(t: Translate, entries: readonly AcpAuditTimelineEntry[]) {
+  return new TextSearchIndex(entries, (entry) => ({
+    substring: [
+      categoryLabel(t, entry.category),
+      auditSummaryOf(t, entry),
+      entry.status ?? undefined,
+      entry.subject ?? undefined,
+      auditRecordedCause(t, entry) ?? undefined,
+    ],
+  }))
 }
 
 /** Display only explicit recorded reasons, never infer a cause from an outcome. */
@@ -190,9 +192,9 @@ function entryTone(entry: AcpAuditTimelineEntry): TagTone {
   return entry.severity === 'info' ? 'neutral' : entry.severity === 'error' ? 'danger' : 'warning'
 }
 
-function timeOf(epoch: number): string {
+function timeOf(epoch: number, locale: string): string {
   try {
-    return new Date(epoch).toLocaleString()
+    return new Date(epoch).toLocaleString(locale)
   } catch {
     return String(epoch)
   }
@@ -222,15 +224,8 @@ export function auditStatusText(t: Translate, snapshot: AuditRecoverySnapshot, r
   return running === false ? t('auditIdle') : null
 }
 
-function AcpAuditView(props: AcpAuditViewProps): ReactNode {
-  if (props.t === undefined) return null
-  // Losing either permission retires the previous snapshot and export controller.
-  const key = JSON.stringify([props.sessionId, props.canExport, props.canReadRecovery])
-  return h(AcpAuditLoadedView, { ...props, key, t: props.t })
-}
-
 function AcpAuditLoadedView(props: LoadedAcpAuditViewProps): ReactNode {
-  const { sessionId, remote, t, jsonStringWrapping, running, isCurrent } = props
+  const { sessionId, remote, t, jsonStringWrapping, running, isCurrent, locale } = props
   const revoked = useRef(false)
   const [denied, setDenied] = useState(false)
   const currentAccess = () => !revoked.current && isCurrent?.() !== false
@@ -263,7 +258,7 @@ function AcpAuditLoadedView(props: LoadedAcpAuditViewProps): ReactNode {
   const hasMore = records?.next != null
 
   useEffect(() => {
-    if (!remote || props.canReadRecovery === false) return
+    if (props.canReadRecovery === false) return
     let active = true
     const publish = (snapshot: AuditRecoverySnapshot | null) => {
       if (active && currentAccess()) setChecked({ snapshot, at: Date.now() })
@@ -278,7 +273,7 @@ function AcpAuditLoadedView(props: LoadedAcpAuditViewProps): ReactNode {
   }, [sessionId, remote, running, refresh, props.canReadRecovery])
 
   const load = (reset: boolean, previous?: AuditRecords): void => {
-    if (!remote || loadingRef.current || !currentAccess()) return
+    if (loadingRef.current || !currentAccess()) return
     const epoch = ++requestEpoch.current
     loadingRef.current = true
     setLoading(true)
@@ -321,7 +316,6 @@ function AcpAuditLoadedView(props: LoadedAcpAuditViewProps): ReactNode {
     loadingRef.current = false
     setRecords(undefined)
     setError(false)
-    setQuery('')
     setSelected(null)
     load(true)
     return () => {
@@ -337,10 +331,21 @@ function AcpAuditLoadedView(props: LoadedAcpAuditViewProps): ReactNode {
     }
   }, [selectedSeq])
 
-  // Resolve localized search text at render time; direct locale bindings may retain identity.
-  const visible = entries.filter(
-    (entry) => auditEntryMatchesFilter(entry, filter) && auditEntryMatchesQuery(t, entry, query),
+  // Locale bindings can retain their identity on a language switch. Rebuild
+  // only when the visible data or language changes, not for each keystroke.
+  const searching = query.trim().length > 0
+  const scoped = useMemo(
+    () => records?.entries.filter((entry) => auditEntryMatchesFilter(entry, filter)) ?? [],
+    [records, filter],
   )
+  const index = useMemo(() => (searching ? auditSearchIndex(t, scoped) : null), [searching, scoped, t, locale])
+  const visible = useMemo(() => index?.search(query) ?? scoped, [index, scoped, query])
+  useEffect(() => {
+    if (selected && !visible.some((row) => row.seq === selected.seq)) {
+      focusRow.current = null
+      setSelected(null)
+    }
+  }, [visible, selected])
   const selectedCause =
     selected && (selected.severity !== 'info' || selected.summaryCode === 'permission.ai-review-result')
       ? (auditRecordedCause(t, selected) ?? (selected.severity !== 'info' ? t('auditNoCause') : null))
@@ -391,7 +396,7 @@ function AcpAuditLoadedView(props: LoadedAcpAuditViewProps): ReactNode {
             : status
               ? h('strong', { role: 'status' }, status)
               : null,
-          checked ? h('span', { className: css.muted }, t('auditChecked', { time: timeOf(checked.at) })) : null,
+          checked ? h('span', { className: css.muted }, t('auditChecked', { time: timeOf(checked.at, locale) })) : null,
         ),
         h(
           'div',
@@ -444,10 +449,7 @@ function AcpAuditLoadedView(props: LoadedAcpAuditViewProps): ReactNode {
               'aria-label': t('auditSearch'),
               onChange: (event: { currentTarget: { value: string } }) => {
                 setQuery(event.currentTarget.value)
-                if (selected && !auditEntryMatchesQuery(t, selected, event.currentTarget.value)) {
-                  focusRow.current = null
-                  setSelected(null)
-                }
+                if (scrollRef.current) scrollRef.current.scrollTop = 0
               },
             }),
           ),
@@ -495,8 +497,13 @@ function AcpAuditLoadedView(props: LoadedAcpAuditViewProps): ReactNode {
           h('span', null, t('auditScope')),
           h(
             'span',
-            null,
-            [t(newest ? 'auditNewest' : 'auditOldest'), t('auditLoaded', { count: entries.length })].join(' · '),
+            { role: 'status' },
+            [
+              t(newest ? 'auditNewest' : 'auditOldest'),
+              searching
+                ? t('auditMatched', { count: scoped.length, matches: visible.length })
+                : t('auditLoaded', { count: scoped.length }),
+            ].join(' · '),
           ),
         ),
         records?.skipped ? h('p', { className: css.error }, t('auditSkipped')) : null,
@@ -566,7 +573,7 @@ function AcpAuditLoadedView(props: LoadedAcpAuditViewProps): ReactNode {
                     h(
                       'time',
                       { className: css.time, dateTime: new Date(entry.time).toJSON() ?? undefined },
-                      timeOf(entry.time),
+                      timeOf(entry.time, locale),
                     ),
                   ),
                 ),
@@ -587,7 +594,9 @@ function AcpAuditLoadedView(props: LoadedAcpAuditViewProps): ReactNode {
               t(newest ? 'auditEarlier' : 'auditLoadMore'),
             )
           : null,
-        !hasMore && !records?.skipped && entries.length > 0 ? h('p', { className: css.end }, t('auditPageEnd')) : null,
+        !searching && !hasMore && !records?.skipped && entries.length > 0
+          ? h('p', { className: css.end }, t('auditPageEnd'))
+          : null,
       ),
       selected === null
         ? null
@@ -625,7 +634,7 @@ function AcpAuditLoadedView(props: LoadedAcpAuditViewProps): ReactNode {
               h(
                 'dl',
                 { className: css.overview },
-                h('div', null, h('dt', null, t('auditTime')), h('dd', null, timeOf(selected.time))),
+                h('div', null, h('dt', null, t('auditTime')), h('dd', null, timeOf(selected.time, locale))),
                 h('div', null, h('dt', null, t('auditSequence')), h('dd', null, String(selected.seq))),
               ),
               h(
@@ -673,6 +682,14 @@ export function createAcpAuditView(
   remote: AcpRemoteLike,
   jsonStringWrapping?: AcpJsonStringWrapping,
 ): (props: AcpAuditViewProps) => ReactNode {
-  return (props) =>
-    h(AcpAuditView, { ...props, remote, ...(jsonStringWrapping === undefined ? {} : { jsonStringWrapping }) })
+  return (props) => {
+    // Losing either permission retires the previous snapshot and export controller.
+    const key = JSON.stringify([props.sessionId, props.canExport, props.canReadRecovery])
+    return h(AcpAuditLoadedView, {
+      ...props,
+      key,
+      remote,
+      ...(jsonStringWrapping === undefined ? {} : { jsonStringWrapping }),
+    })
+  }
 }

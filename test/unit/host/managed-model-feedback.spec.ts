@@ -78,8 +78,116 @@ function usage(model: string, used: number, size: number, sessionId = binding.ag
   return turn
 }
 
-it.each(['same confirmation', 'still pending', 'changed choice', 'reselected'] as const)(
-  'checks the pending resend inside the control queue (%s)',
+function managedSession() {
+  return withSessionFacts({
+    workingDirectory: binding.canonicalCwd,
+    managedModelRoute: () => true,
+    snapshotEvents: () => [],
+  })
+}
+
+it.each([false, true])(
+  'keeps the original session across managed lookup and dormant mode writes (replaced=%s)',
+  async (replace) => {
+    const id = SessionId('mode-lookup')
+    await store.append(id, { kind: 'binding', data: binding })
+    const mode = {
+      type: 'select' as const,
+      id: 'mode',
+      category: 'mode',
+      name: 'Mode',
+      currentValue: 'code',
+      options: [
+        { value: 'code', name: 'Code' },
+        { value: 'plan', name: 'Plan' },
+      ],
+    }
+    await store.writeOptionSnapshot(id, acpOptionsSnapshotOf([mode], undefined, 'hash', 1))
+    let session = managedSession()
+    const read = store.readManagedModelIntent.bind(store)
+    vi.spyOn(store, 'readManagedModelIntent').mockImplementationOnce(async (sessionId) => {
+      const result = await read(sessionId)
+      if (replace) session = managedSession()
+      return result
+    })
+    const subprocess = await sharedTestSubprocess()
+    const adapter = new AcpProfileAdapter(
+      'local',
+      () => config,
+      { ok: true, seam: { ...subprocess.seam, localExecution: true } },
+      () => session,
+      {} as never,
+      undefined,
+      () => {
+        throw new Error('Dormant mode writes must not start the Agent')
+      },
+      store,
+    )
+    try {
+      const write = adapter.setAgentSessionOption(id, { kind: 'config', id: 'mode', value: 'plan' }, () => true)
+      if (replace) {
+        await expect(write).rejects.toMatchObject({ code: 'ACP_SESSION_OPTIONS_READ_ONLY' })
+        expect(await store.readModeIntent(id)).toBeUndefined()
+      } else {
+        await write
+        expect(await store.readModeIntent(id)).toMatchObject({ modeId: 'plan' })
+      }
+    } finally {
+      await adapter.close()
+    }
+  },
+)
+
+it.each(['cancelled', 'owner replaced'])(
+  'keeps the confirmed model when the binding read outlives the request or its Host owner (%s)',
+  async (scenario) => {
+    const id = SessionId('model-lookup')
+    await store.append(id, { kind: 'binding', data: binding })
+    const confirmed = await store.changeManagedModelIntent(id, {
+      bindingKey: modeIntentBindingKey(binding),
+      optionId: 'model',
+      target: a,
+      confirmed: true,
+    })
+    let session = managedSession()
+    const controller = new AbortController()
+    const read = store.readLatestBinding.bind(store)
+    vi.spyOn(store, 'readLatestBinding').mockImplementationOnce(async (sessionId) => {
+      const result = await read(sessionId)
+      if (scenario === 'cancelled') controller.abort()
+      else session = managedSession()
+      return result
+    })
+    const subprocess = await sharedTestSubprocess()
+    const createRuntime = vi.fn(() => {
+      throw new Error('A stale request must not start the Agent')
+    })
+    const adapter = new AcpProfileAdapter(
+      'local',
+      () => config,
+      { ok: true, seam: { ...subprocess.seam, localExecution: true } },
+      () => session,
+      {} as never,
+      undefined,
+      createRuntime,
+      store,
+    )
+    try {
+      await expect(
+        adapter.setAgentSessionOption(id, { kind: 'config', id: 'model', value: b }, () => true, controller.signal),
+      ).rejects.toMatchObject(
+        scenario === 'cancelled' ? { name: 'AbortError' } : { code: 'ACP_MODEL_SWITCH_UNAVAILABLE' },
+      )
+      expect(createRuntime).not.toHaveBeenCalled()
+      expect(await store.readManagedModelIntent(id)).toEqual(confirmed)
+    } finally {
+      await adapter.close()
+    }
+  },
+)
+
+it.each(['same confirmation', 'still pending', 'changed choice', 'reselected', 'model access revoked', 'cancelled'])(
+  'checks model changes and retries inside the control queue (%s)',
   async (scenario) => {
     const id = SessionId('queued-retry')
     await store.append(id, { kind: 'binding', data: binding })
@@ -97,23 +205,23 @@ it.each(['same confirmation', 'still pending', 'changed choice', 'reselected'] a
       target: a,
       confirmed: true,
     })
-    const session = withSessionFacts({
-      workingDirectory: binding.canonicalCwd,
-      managedModelRoute: () => true,
-      snapshotEvents: () => [],
-    })
+    const session = managedSession()
     const entered = Promise.withResolvers<void>()
     const release = Promise.withResolvers<void>()
     let refuseFirst = scenario === 'still pending'
-    const set = vi.fn(async (_id: string, value: string | boolean) => {
-      entered.resolve()
-      await release.promise
-      if (refuseFirst) {
-        refuseFirst = false
-        return
-      }
-      option.currentValue = String(value)
-    })
+    let modelAccess = true
+    const set = vi.fn(
+      async (_id: string, value: string | boolean, _signal?: AbortSignal, beforeDispatch?: () => void) => {
+        entered.resolve()
+        await release.promise
+        beforeDispatch?.()
+        if (refuseFirst) {
+          refuseFirst = false
+          return
+        }
+        option.currentValue = String(value)
+      },
+    )
     const subprocess = await sharedTestSubprocess()
     const adapter = new AcpProfileAdapter(
       'local',
@@ -136,13 +244,37 @@ it.each(['same confirmation', 'still pending', 'changed choice', 'reselected'] a
       }),
       store,
     )
-    const select = (value: string, retry?: AcpManagedModelIntent) =>
-      adapter.setAgentSessionOption(id, { kind: 'config', id: option.id, value }, () => true, undefined, retry)
+    const select = (value: string, retry?: AcpManagedModelIntent, signal?: AbortSignal) =>
+      adapter.setAgentSessionOption(
+        id,
+        { kind: 'config', id: option.id, value },
+        (kind) => kind === 'option' || modelAccess,
+        signal,
+        retry,
+      )
     try {
       const first = select(b)
       await Promise.race([entered.promise, first])
       const pending = await store.readManagedModelIntent(id)
       expect(pending).toMatchObject({ target: b, confirmed: false })
+      if (scenario === 'cancelled') {
+        const controller = new AbortController()
+        const second = select(a, undefined, controller.signal)
+        controller.abort()
+        release.resolve()
+        await Promise.all([first, expect(second).rejects.toMatchObject({ name: 'AbortError' })])
+        expect(set.mock.calls.map(([, value]) => value)).toEqual([b])
+        expect(await store.readManagedModelIntent(id)).toMatchObject({ target: b, confirmed: true, revision: 3 })
+        return
+      }
+      if (scenario === 'model access revoked') {
+        modelAccess = false
+        release.resolve()
+        await expect(first).rejects.toMatchObject({ code: 'ACP_MODEL_SWITCH_UNAVAILABLE' })
+        expect(option.currentValue).toBe(a)
+        expect(await store.readManagedModelIntent(id)).toEqual(pending)
+        return
+      }
       const choices = [first]
       if (scenario === 'changed choice' || scenario === 'reselected') choices.push(select(a))
       if (scenario === 'reselected') choices.push(select(b))

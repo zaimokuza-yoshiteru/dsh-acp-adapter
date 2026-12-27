@@ -420,6 +420,21 @@ describe('session control owner lifecycle', () => {
     }
   })
 
+  it('does not save a dormant mode when the setting grant expires during the binding read', async () => {
+    const f = await fixture(true)
+    const write = vi.spyOn(f.sidecar, 'writeModeIntent')
+    const read = vi.spyOn(f.sidecar, 'readLatestBinding')
+    try {
+      await expect(
+        f.adapter.setAgentSessionOption('controls', { kind: 'mode', id: 'plan' }, () => !read.mock.calls.length),
+      ).rejects.toMatchObject({ category: 'user-rejected' })
+      expect(write).not.toHaveBeenCalled()
+      expect(f.runtime.setMode).not.toHaveBeenCalled()
+    } finally {
+      await f.cleanup()
+    }
+  })
+
   it('rechecks Team access after reading the binding and before saving a mode intent', async () => {
     const f = await fixture()
     const writeIntent = vi.spyOn(f.sidecar, 'writeModeIntent')
@@ -519,9 +534,54 @@ describe('session control owner lifecycle', () => {
       f.finish.resolve()
       await expect(queued).rejects.toMatchObject({ name: 'AbortError' })
       await expect(first).resolves.toMatchObject({ configOptions: [{ currentValue: false }] })
-      expect(f.set).toHaveBeenCalledExactlyOnceWith('auto_compact', false, undefined, accepted.signal)
+      expect(f.set).toHaveBeenCalledExactlyOnceWith('auto_compact', false, undefined, expect.any(Function))
       expect(f.runtime.setMode).not.toHaveBeenCalled()
       expect((await f.sidecar.readOptionSnapshot('controls' as never))?.options[0]?.value).toBe(false)
+    } finally {
+      await f.cleanup()
+    }
+  })
+
+  it.each([
+    { kind: 'config' as const, id: 'auto_compact', value: true },
+    { kind: 'mode' as const, id: 'plan' },
+  ])('does not dispatch a queued $kind after the setting grant is revoked', async (choice) => {
+    const f = await fixture()
+    try {
+      let allowed = true
+      const first = f.adapter.setAgentSessionOption('controls', { kind: 'config', id: 'auto_compact', value: false })
+      await f.entered.promise
+      const queued = f.adapter.setAgentSessionOption('controls', choice, () => allowed)
+      allowed = false
+      f.finish.resolve()
+      await expect(queued).rejects.toMatchObject({ category: 'user-rejected' })
+      await expect(first).resolves.toMatchObject({ configOptions: [{ currentValue: false }] })
+      expect(f.set).toHaveBeenCalledOnce()
+      expect(f.runtime.setMode).not.toHaveBeenCalled()
+    } finally {
+      await f.cleanup()
+    }
+  })
+
+  it.each([
+    { kind: 'config' as const, id: 'auto_compact', value: false },
+    { kind: 'mode' as const, id: 'plan' },
+  ])('does not dispatch a $kind when the Host owner changes in the ACP queue', async (choice) => {
+    const f = await fixture()
+    const dispatch = vi.fn()
+    const queued = async (beforeDispatch?: () => void) => {
+      await Promise.resolve()
+      f.replaceSession()
+      beforeDispatch?.()
+      dispatch()
+    }
+    vi.mocked(f.runtime.setMode!).mockImplementation((_id, _signal, check) => queued(check))
+    vi.mocked(f.runtime.setConfigOption!).mockImplementation((_id, _value, _signal, check) => queued(check))
+    try {
+      await expect(f.adapter.setAgentSessionOption('controls', choice)).rejects.toMatchObject({
+        code: 'ACP_SESSION_OPTIONS_READ_ONLY',
+      })
+      expect(dispatch).not.toHaveBeenCalled()
     } finally {
       await f.cleanup()
     }

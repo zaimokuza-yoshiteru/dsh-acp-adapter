@@ -24,7 +24,7 @@ import {
   panelSettingsOf,
   validateAgentDraft,
 } from './logic.ts'
-import type { AcpProviderHealth, AcpScopeSnapshot, AgentDraft } from './logic.ts'
+import type { AcpAgentConfig, AcpProviderHealth, AcpScopeSnapshot, AgentDraft } from './logic.ts'
 import type { ApprovalReviewSelection, ReviewHighRiskAction } from '../../contract/approval-review.ts'
 import { acpProbeConfigKey } from '../../contract/agent-config.ts'
 import type { AcpRemoteLike } from './acp-remote.ts'
@@ -44,6 +44,8 @@ export interface AcpPanelControllerDeps {
   scope: SettingsScopeLike
   /** Settings wire face (write side: path-addressed mutate with revision fencing). */
   mutate(ops: AcpSettingsOp[], expectedRevision?: number): Promise<boolean>
+  /** A Host-side move answers without values. Refresh the native form after it settles. */
+  reload(): Promise<void>
   refusedMessage: () => string
   /** The mounted dshAcp remote namespace; see ./acp-remote.ts. */
   remote: AcpRemoteLike
@@ -63,6 +65,7 @@ export class AcpPanelController {
   private readonly unsubscribeScope: () => void
   private readonly remote: AcpRemoteLike
   private readonly write: AcpPanelControllerDeps['mutate']
+  private readonly reload: AcpPanelControllerDeps['reload']
   private readonly refusedMessage: () => string
   private readonly pendingChecks = new Set<string>()
   private readonly changedDuringRead = new Set<string>()
@@ -72,20 +75,28 @@ export class AcpPanelController {
   constructor(deps: AcpPanelControllerDeps) {
     this.scopeSnapshot = deps.scope.getSnapshot()
     this.write = deps.mutate
+    this.reload = deps.reload
     this.refusedMessage = deps.refusedMessage
     this.remote = deps.remote
     this.unsubscribeScope = deps.scope.subscribe(() => {
       const previous = this.scopeSnapshot.value?.agents
       this.scopeSnapshot = deps.scope.getSnapshot()
       const current = this.scopeSnapshot.value?.agents
+      let reread = false
       if (previous && current) {
         for (const [id, config] of Object.entries(previous)) {
           const next = current[id]
           if (next !== config && (!next || acpProbeConfigKey(next) !== acpProbeConfigKey(config)))
             this.forgetAgentHealth(id)
+          else if (next && config.savedEnv?.revision !== next.savedEnv?.revision) {
+            // Only a change in this profile's hidden environment affects its check.
+            this.forgetAgentHealth(id)
+            reread = true
+          }
         }
       }
       this.sink?.resync(this.project())
+      if (reread && this.health.status === 'ready') void this.refreshHealth()
     })
   }
 
@@ -223,8 +234,8 @@ export class AcpPanelController {
 
   /**
    * Write one agent (add, edit, or rename) through the settings wire, fenced
-   * by the revision the panel read at. A rename is one atomic mutate (unset +
-   * set), so a refused pair cannot strand a half-moved entry. The draft MUST
+   * by the revision the panel read at. A rename with hidden variables is
+   * one Host-side edit. The draft MUST
    * already pass validation — the form gates its save button on it; a failure
    * here is a wiring bug and throws rather than degrading into a silent no-op.
    * @param editingId - the row being edited (undefined while adding).
@@ -233,6 +244,19 @@ export class AcpPanelController {
    */
   async saveAgent(editingId: string | undefined, draft: AgentDraft): Promise<string | undefined> {
     const agents = this.scopeSnapshot.value?.agents ?? {}
+    const revision = this.scopeSnapshot.revision
+    const previous = editingId === undefined ? undefined : agents[editingId]
+    if (
+      this.disposed ||
+      this.scopeSnapshot.status !== 'ready' ||
+      !this.scopeSnapshot.writable ||
+      revision === undefined ||
+      (editingId !== undefined && !previous) ||
+      // The profile token catches hidden rotations. The namespace revision
+      // below still fences the write itself against a concurrent mutation.
+      draft.savedEnvRevision !== previous?.savedEnv?.revision
+    )
+      return this.refusedMessage()
     const validation = validateAgentDraft(draft, agents, editingId)
     if (validation.config === undefined) {
       throw new Error(
@@ -240,7 +264,6 @@ export class AcpPanelController {
       )
     }
     const id = draft.id.trim()
-    const previous = editingId === undefined ? undefined : agents[editingId]
     // Only the model selector changes this preference. A fresh launch probe may
     // invalidate the catalog, but must not silently select another reviewer.
     if (previous?.openCodeReviewModel !== undefined)
@@ -255,24 +278,61 @@ export class AcpPanelController {
         openCodeProjectTools: openCodeProjectTools.map(({ directory, tool }) => ({ directory, tool })),
       }),
     }
-    const ops: AcpSettingsOp[] =
-      editingId !== undefined && editingId !== id
-        ? [
-            { op: 'unset', path: ['agents', editingId] },
-            { op: 'set', path: ['agents', id], value },
-          ]
-        : [{ op: 'set', path: ['agents', id], value }]
-    const failure = await this.mutate(ops)
+    const removed = draft.removedEnvKeys ?? []
+    const savedKeys = previous?.savedEnv?.keys ?? Object.keys(previous?.env ?? {})
+    if (removed.some((key) => !savedKeys.includes(key))) return this.refusedMessage()
+    let failure: string | undefined
+    let reloading: Promise<void> | undefined
+    if (editingId !== undefined && editingId !== id && savedKeys.length) {
+      let accepted = false
+      try {
+        accepted = (await this.remote.renameAgent(editingId, id, revision, value, removed)).ok
+      } catch {
+        // Do not echo transport errors containing write-only request data.
+      }
+      // The mirror can be queued behind model discovery. Once committed,
+      // start the targeted check without waiting for that second round trip.
+      reloading = this.reload().catch(() => {})
+      if (!accepted) failure = this.refusedMessage()
+    } else {
+      const ops: AcpSettingsOp[] = []
+      if (editingId !== undefined && editingId !== id) ops.push({ op: 'unset', path: ['agents', editingId] })
+      if (previous && savedKeys.length) {
+        const { env, ...fields } = value
+        for (const [key, field] of Object.entries(fields)) {
+          if (JSON.stringify(field) !== JSON.stringify(previous[key as keyof AcpAgentConfig]))
+            ops.push({ op: 'set', path: ['agents', id, key], value: field })
+        }
+        for (const key of Object.keys(previous)) {
+          if (Object.hasOwn(value, key) || key === 'savedEnv' || key === 'accountPolicy') continue
+          // An unset would restore inherited consent for the previous launcher.
+          if (key === 'autoRefreshAccount') ops.push({ op: 'set', path: ['agents', id, key], value: false })
+          else ops.push({ op: 'unset', path: ['agents', id, key] })
+        }
+        for (const key of removed)
+          if (!Object.hasOwn(env, key)) ops.push({ op: 'unset', path: ['agents', id, 'env', key] })
+        for (const [key, field] of Object.entries(env))
+          ops.push({ op: 'set', path: ['agents', id, 'env', key], value: field })
+      } else ops.push({ op: 'set', path: ['agents', id], value })
+      if (ops.length) failure = await this.mutate(ops)
+    }
     if (failure === undefined && !this.disposed) {
       if (editingId !== undefined && editingId !== id) {
         this.forgetAgentHealth(editingId)
         this.sink?.resync(this.project())
       }
-      if (editingId !== id || !previous || acpProbeConfigKey(previous) !== acpProbeConfigKey(validation.config)) {
+      if (
+        editingId !== id ||
+        !previous ||
+        removed.length ||
+        Object.keys(value.env).length ||
+        acpProbeConfigKey(previous) !== acpProbeConfigKey(validation.config)
+      ) {
         if (this.health.status === 'loading') this.pendingChecks.add(id)
         else void this.refreshAgentHealth(id, 'saved')
       }
     }
+    if (reloading) await reloading
     return failure
   }
 
@@ -370,8 +430,8 @@ export class AcpPanelController {
     const revision = this.scopeSnapshot.revision
     try {
       return (await this.write(ops, revision)) ? undefined : this.refusedMessage()
-    } catch (error: unknown) {
-      return errorMessageOf(error)
+    } catch {
+      return this.refusedMessage()
     }
   }
 

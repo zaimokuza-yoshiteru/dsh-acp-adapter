@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { supportsAccountPreview, type AcpAccountProvider } from '../../contract/account-usage.ts'
-import { watchAccount, type AccountResult, type AccountTarget } from './account-query.ts'
+import { watchAccount, type AccountRefreshState, type AccountResult, type AccountTarget } from './account-query.ts'
 import type { AcpSectionWire } from './agent-settings-types.ts'
 
 export function useAccountQuery(
@@ -15,9 +15,11 @@ export function useAccountQuery(
   const refresh = useRef<(() => void) | undefined>(undefined)
   const [result, setResult] = useState<AccountResult>({ phase: 'idle' })
   const wasOpen = useRef(false)
+  const refreshState = useRef<AccountRefreshState>({})
   // Drop every field synchronously on a scope change, including loss of access.
   useLayoutEffect(() => {
     wasOpen.current = false
+    refreshState.current = {}
     setResult({ phase: 'idle' })
   }, [scope, id, key, provider, read])
 
@@ -33,7 +35,14 @@ export function useAccountQuery(
     const mode = !anchor ? 'details' : open ? 'open' : wasOpen.current ? 'close' : 'mount'
     if (mode === 'close') setResult((current) => (current.view?.manualCheckId ? { phase: 'idle' } : current))
     wasOpen.current = open
-    const query = watchAccount({ id, key, custom: !!custom, manual: !!manual, prompt }, provider, read, mode, setResult)
+    const query = watchAccount(
+      { id, key, custom: !!custom, manual: !!manual, prompt },
+      provider,
+      read,
+      mode,
+      setResult,
+      refreshState.current,
+    )
     refresh.current = query.refresh
     let inView = !anchor
     const visibility = () => query.visible(!doc.hidden && inView)

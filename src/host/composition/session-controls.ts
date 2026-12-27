@@ -354,8 +354,15 @@ export class SessionControls<Runtime extends SessionControlRuntime> {
     sessionId: string,
     request: AgentSessionOptionWrite,
     signal?: AbortSignal,
+    authorize?: () => void,
   ): Promise<AgentSessionSnapshotView> {
-    signal?.throwIfAborted()
+    // The Host and the ACP connection each serialize changes. Recheck on both
+    // queues, then let the session owner settle any request already dispatched.
+    const checkAccess = () => {
+      signal?.throwIfAborted()
+      authorize?.()
+    }
+    checkAccess()
     if (this.access.runtime(sessionId) === undefined) {
       const owner = this.access.sessionOwner(sessionId)
       const snapshot = await this.agentSessionSnapshot(sessionId)
@@ -363,10 +370,14 @@ export class SessionControls<Runtime extends SessionControlRuntime> {
       this.assertSessionOwner(sessionId, owner)
       const choice = teamModeChoices(snapshot).find(({ write }) => sameOptionWrite(write, request))
       if (choice !== undefined && snapshot.modeWritable)
-        return await this.setTeamMemberMode(sessionId, choice.id, { expected: { owner, write: request }, signal })
+        return await this.setTeamMemberMode(sessionId, choice.id, {
+          expected: { owner, write: request },
+          signal,
+          authorize,
+        })
     }
-    return await this.serializeSessionControlWrite(sessionId, async () => {
-      signal?.throwIfAborted()
+    return await this.serializeSessionControlWrite(sessionId, async (owner) => {
+      checkAccess()
       const runtime = this.access.runtime(sessionId)
       if (runtime === undefined || this.access.handoffPending(sessionId))
         throw LlmError.fromFailure({
@@ -385,7 +396,12 @@ export class SessionControls<Runtime extends SessionControlRuntime> {
           code: 'ACP_BINDING_UNAVAILABLE',
         })
       this.assertRuntime(sessionId, runtime)
-      signal?.throwIfAborted()
+      checkAccess()
+      const beforeDispatch = () => {
+        checkAccess()
+        this.assertSessionOwner(sessionId, owner)
+        this.assertRuntimeOwner(sessionId, runtime)
+      }
       if (request.kind === 'mode') {
         if (runtime.setMode === undefined)
           throw LlmError.fromFailure({
@@ -397,7 +413,7 @@ export class SessionControls<Runtime extends SessionControlRuntime> {
             message: `Agent mode "${request.id}" is not available`,
             code: 'ACP_CONFIG_UNSUPPORTED',
           })
-        await runtime.setMode(request.id, undefined, signal)
+        await runtime.setMode(request.id, undefined, beforeDispatch)
       } else {
         const option = runtime.configOptions?.find((candidate) => candidate.id === request.id)
         if (option === undefined || isAcpModelOrReasoningOption(option)) {
@@ -424,7 +440,7 @@ export class SessionControls<Runtime extends SessionControlRuntime> {
             message: 'This Agent does not expose session controls',
             code: 'ACP_CONFIG_UNSUPPORTED',
           })
-        await runtime.setConfigOption(request.id, request.value, undefined, signal)
+        await runtime.setConfigOption(request.id, request.value, undefined, beforeDispatch)
       }
       this.assertRuntimeOwner(sessionId, runtime)
       await this.access.persistSnapshot(sessionId, runtime)
@@ -751,7 +767,7 @@ export class SessionControls<Runtime extends SessionControlRuntime> {
     }
   }
 
-  private assertSessionOwner(sessionId: string, owner: object | undefined): void {
+  assertSessionOwner(sessionId: string, owner: object | undefined): void {
     if (this.access.sessionOwner(sessionId) !== owner)
       throw LlmError.fromFailure({
         message: 'Agent session owner changed before its controls could be written',

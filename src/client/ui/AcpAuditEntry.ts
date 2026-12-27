@@ -63,7 +63,11 @@ type Props = PropsRuntime<'conversation.session.header.utilities'> &
 
 /** Keep diagnostics outside the shared View roster. A route change or loss of
  * access unmounts the owner and its native Modal together, including exports. */
-export function createAcpAuditEntry(remote: AcpRemoteLike, wrapping: AcpJsonStringWrapping) {
+export function createAcpAuditEntry(
+  remote: AcpRemoteLike,
+  wrapping: AcpJsonStringWrapping,
+  formatLocale: () => string,
+) {
   const View = createAcpAuditView(remote, wrapping)
 
   function VerifiedEntry({
@@ -120,6 +124,7 @@ export function createAcpAuditEntry(remote: AcpRemoteLike, wrapping: AcpJsonStri
       },
       h(View, {
         sessionId,
+        locale: formatLocale(),
         t,
         pendingHuman,
         feedback,

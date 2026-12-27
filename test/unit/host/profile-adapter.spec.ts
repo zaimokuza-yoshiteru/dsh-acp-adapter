@@ -226,6 +226,132 @@ describe('AcpProfileAdapter generation and dispatch boundaries', () => {
     expect(sawGuard).toBe(true)
     expect(ledger.records).toEqual([])
   })
+  it('retires replaced probes without delaying the next directory and waits for every generation on close', async () => {
+    let current = profile('first')
+    const release = Promise.withResolvers<void>()
+    const retired: string[] = []
+    const factory = vi.fn(({ command }: AcpAgentConfig) => ({
+      listModels: async (provider: string) => [{ provider, name: command, id: command }],
+      close: async () => {
+        retired.push(command)
+        if (command === 'first') await release.promise
+      },
+    }))
+    const adapter = new AcpProfileAdapter(
+      'test',
+      () => current,
+      seam(),
+      () => undefined,
+      new Ledger(),
+      factory,
+    )
+    try {
+      const list = async () => (await adapter.listModels('acp-test')).map((model) => model.id)
+      expect(await list()).toEqual(['first'])
+      current = profile('second')
+      expect(await list()).toEqual(['second'])
+      current = { ...current, defaultReasoningEffort: 'high' }
+      expect(await list()).toEqual(['second'])
+      expect(retired).toEqual(['first'])
+      const settled = vi.fn()
+      const closing = adapter.close().then(settled)
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(retired).toEqual(['first', 'second'])
+      expect(settled).not.toHaveBeenCalled()
+      release.resolve()
+      await closing
+      expect(settled).toHaveBeenCalledOnce()
+      expect(factory).toHaveBeenCalledTimes(2)
+    } finally {
+      release.resolve()
+      await adapter.close()
+    }
+  })
+
+  it('reports a retired probe failure only after the replacement has also been closed', async () => {
+    let current = profile('old')
+    const failure = new Error('retired probe cleanup')
+    const closed: string[] = []
+    const adapter = new AcpProfileAdapter(
+      'test',
+      () => current,
+      seam(),
+      () => undefined,
+      new Ledger(),
+      ({ command }) => ({
+        listModels: async () => [],
+        close: async () => {
+          closed.push(command)
+          if (command === 'old') throw failure
+        },
+      }),
+    )
+    current = profile('new')
+    await adapter.listModels('acp-test')
+    await new Promise((resolve) => setImmediate(resolve))
+    await expect(adapter.close()).rejects.toMatchObject({ errors: [{ errors: [failure] }] })
+    expect(closed).toEqual(['old', 'new'])
+  })
+
+  it('rejects late probe admission while closing and after an adapter is disposed', async () => {
+    const release = Promise.withResolvers<void>()
+    const factory = vi.fn(() => ({
+      listModels: async () => [{ id: 'a', name: 'A', provider: 'acp-test' }],
+      close: () => release.promise,
+    }))
+    const adapter = new AcpProfileAdapter('test', profile, seam(), () => undefined, new Ledger(), factory)
+    const closing = adapter.close()
+    try {
+      expect(await adapter.listModels('acp-test')).toEqual([])
+      expect(adapter.probeSnapshot('acp-test')).toBeUndefined()
+      release.resolve()
+      await closing
+      await expect(adapter.resolveModel('acp-test', 'a')).rejects.toMatchObject({ code: 'ACP_UNKNOWN_PROFILE' })
+      expect(factory).toHaveBeenCalledOnce()
+    } finally {
+      release.resolve()
+      await closing
+    }
+  })
+
+  it('closes the live runtime while independent probe cleanup is pending', async () => {
+    const message = user('hello')
+    const release = Promise.withResolvers<void>()
+    const close = vi.fn(async () => {})
+    const adapter = new AcpProfileAdapter(
+      'test',
+      profile,
+      seam(),
+      () => session(message),
+      new Ledger(),
+      () => ({ listModels: async () => [], close: () => release.promise }),
+      () => ({
+        acpSessionId: 'active',
+        start: async () => undefined,
+        prompt: async () => ({ stopReason: 'end_turn' }) as never,
+        close,
+      }),
+      durableSidecar,
+    )
+    try {
+      for await (const _ of adapter.stream(request('active', [message]))) {
+        /* drain */
+      }
+      expect(close).not.toHaveBeenCalled()
+      const settled = vi.fn()
+      const closing = adapter.close().then(settled)
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(close).toHaveBeenCalledOnce()
+      expect(settled).not.toHaveBeenCalled()
+      release.resolve()
+      await closing
+      expect(settled).toHaveBeenCalledOnce()
+    } finally {
+      release.resolve()
+      await adapter.close()
+    }
+  })
+
   it('shares one profile probe cache between picker and health, including recheck', async () => {
     const current = profile('shared-agent')
     let snapshot: unknown

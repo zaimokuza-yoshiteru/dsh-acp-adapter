@@ -235,6 +235,14 @@
 }
 
 @container (max-width: 36rem) {
+  /* Long paths wrap on phones. Leave the original scroll budget on short
+     windows, where the choices and sticky actions need the remaining space. */
+  @media (min-height: 48rem) {
+    .header {
+      max-height: min(28vh, 240px);
+    }
+  }
+
   .content {
     border-block: 0.5px solid var(--dsw-alias-border-l1);
     padding-block: 6px;

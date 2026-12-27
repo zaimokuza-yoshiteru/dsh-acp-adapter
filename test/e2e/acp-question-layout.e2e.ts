@@ -467,7 +467,7 @@ it.each(['en', 'zh', 'follow-browser'] as const)(
         await card
           .getByRole('radio')
           .evaluateAll((elements) => elements.map((element) => element.getAttribute('aria-label'))),
-      ).toEqual(options.map(({ name }) => name))
+      ).toEqual(['Allow', 'Deny', 'Allow Always (risky)'])
       expect(await card.locator('[role="radio"][aria-checked="true"]').count()).toBe(0)
       expect(
         await card.getByRole('button', { name: locale === 'zh' ? '提交选择' : 'Submit', exact: true }).isDisabled(),
@@ -508,6 +508,11 @@ it.each(['en', 'zh', 'follow-browser'] as const)(
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
       await page.setViewportSize({ width: 1680, height: 1000 })
       await disclosure.click()
+      await card.getByRole('radio', { name: 'Allow Always (risky)', exact: true }).click()
+      await card
+        .getByRole('button', { name: locale === 'zh' ? '确认持续允许' : 'Confirm ongoing access', exact: true })
+        .waitFor()
+      expect(responses).toEqual([])
       await card.getByRole('radio', { name: 'Allow', exact: true }).click()
       await card.getByRole('button', { name: locale === 'zh' ? '提交选择' : 'Submit', exact: true }).click()
       await settled

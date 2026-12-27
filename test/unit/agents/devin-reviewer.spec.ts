@@ -38,7 +38,7 @@ rl.createInterface({input:process.stdin}).on('line',line=>{
  const emit=(update)=>send({method:'session/update',params:{sessionId:m.params.sessionId,update}})
  switch(m.method){
   case 'initialize':send({id:m.id,result:{protocolVersion:1,agentInfo:{name:'affogato',title:'Devin Agent',version:'3000.16.16'},agentCapabilities:{sessionCapabilities:process.env.TEST_RETIRE==='1'?{}:{close:{}}}}});break
-  case 'session/new':writeRegistry();send({id:m.id,result:{sessionId:'r'+ ++sessions,configOptions:[{id:'model',category:'model',name:'Model',type:'select',currentValue:process.env.TEST_MODEL,options:[]}]}});break
+  case 'session/new':writeRegistry();send({id:m.id,result:{sessionId:'r'+ ++sessions,configOptions:process.env.TEST_MODEL?[{id:'model',category:'model',name:'Model',type:'select',currentValue:process.env.TEST_MODEL,options:[]}]:[]}});break
   case 'session/prompt':{
    const text=m.params.prompt[0].text
    if(text==='/mcp'){
@@ -217,14 +217,17 @@ describe.skipIf(!supportsLocalApprovalReview(process.platform))('real ACP transp
     expect(await records()).toEqual([])
   })
 
-  it('never dispatches when the model differs or the business profile uses Devin Cloud', async () => {
-    returnedModel = 'unexpected-model'
-    await expect(call('Review model')).rejects.toMatchObject({ code: 'model-unavailable' })
-    profile.args.push('--cloud')
-    await expect(call('Review cloud')).rejects.toThrow()
-    expect((await records()).filter((m) => m.method === 'session/prompt')).toHaveLength(0)
-    expect(spawns).toHaveLength(1)
-  })
+  it.each(['unexpected-model', ''])(
+    'withholds evidence when the model is %j or the profile uses Cloud',
+    async (value) => {
+      returnedModel = value
+      await expect(call('Review model')).rejects.toMatchObject({ code: 'model-unavailable' })
+      profile.args.push('--cloud')
+      await expect(call('Review cloud')).rejects.toThrow()
+      expect((await records()).filter((m) => m.method === 'session/prompt')).toHaveLength(0)
+      expect(spawns).toHaveLength(1)
+    },
+  )
 
   it('discards a completed decision when the caller deadline expires during mandatory retirement', async () => {
     const deadline = new AbortController()

@@ -45,7 +45,7 @@ Direct calls must match the current session's server and full tool name. Without
 <details>
 <summary>A new task fails after an upgrade or an old profile will not start</summary>
 
-- **`Unknown agent preset: acp-adapter`**. Under **Settings → Agent presets → Standard mode**, choose **Set as new task default**. Select the Agent in the model menu. History for chats created with the standalone ACP preset is retained. To resume the original chat, review the [storage and rollback steps](storage-maintenance.md#english) and use a compatible pair such as DSH `0.3.0-rc.3` with adapter `0.3.0-rc.3.2`.
+- **`Unknown agent preset: acp-adapter`**. Under **Settings → Agent presets → Standard mode**, choose **Set as new task default**. Select the Agent in the model menu. DSH keeps the history of chats created with the standalone ACP preset. To continue one of those chats on an older release, check the [rollback requirements](storage-maintenance.md#english) and restore a pre-upgrade backup in a separate environment. Older DSH versions may be unable to open migrated workspaces or chats.
 - **Qwen Code**. Check the connection using generic ACP in the unverified catalog. If the old Windows `.cmd` launcher fails, specify the executable and arguments.
 - **Kimi**. Profiles with `runtime: kimi`, or ID `kimi` with no runtime, stay disabled. Settings and history are retained. The adapter will neither probe nor launch these profiles or switch them to generic ACP. You can remove them manually.
 - **Devin**. Each session supplies its own bridge. The adapter leaves existing user MCP configuration and launchers in place.

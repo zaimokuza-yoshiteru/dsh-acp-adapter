@@ -10,7 +10,7 @@
 import type * as acp from '@agentclientprotocol/sdk/unstable'
 import type { observeReviewReply, ReviewReplyActivity } from './review-reply-activity.ts'
 import { isOpenCodePeer } from '../../agents/opencode.ts'
-import { codexElicitationPolicyAvailable } from '../../agents/codex.ts'
+import { codexElicitationMatchesCall, codexElicitationPolicyAvailable } from '../../agents/codex.ts'
 import { codexOnceApproval } from '../../domain/policy/elicitation.ts'
 import {
   mergeToolCallSnapshot,
@@ -1148,7 +1148,7 @@ export class AcpSessionRuntime {
                 // here so a rejected local admission leaves them for the real next prompt.
                 if (
                   setupSignal.aborted ||
-                  connection.isClosed ||
+                  !connection.isTransportAvailable ||
                   this.connection !== connection ||
                   this.sessionId !== sessionId
                 )
@@ -1273,14 +1273,14 @@ export class AcpSessionRuntime {
     configId: string,
     value: string | boolean,
     signal?: AbortSignal,
-    beforeDispatchSignal?: AbortSignal,
+    beforeDispatch?: () => void,
   ): Promise<void> {
     if (this.isBusy) throw new Error('ACP_CONFIG_CHANGE_DURING_PROMPT')
     const connection = this.connection
     const sessionId = this.sessionId
     if (connection === undefined || sessionId === undefined) throw new Error('ACP session is not started')
     const run = this.configWrite.then(async () => {
-      beforeDispatchSignal?.throwIfAborted()
+      beforeDispatch?.()
       signal?.throwIfAborted()
       if (connection !== this.connection || sessionId !== this.sessionId)
         throw new Error('ACP configuration connection changed')
@@ -1299,13 +1299,13 @@ export class AcpSessionRuntime {
   }
 
   /** Set a legacy ACP mode for this runtime's session. */
-  async setMode(modeId: string, signal?: AbortSignal, beforeDispatchSignal?: AbortSignal): Promise<void> {
+  async setMode(modeId: string, signal?: AbortSignal, beforeDispatch?: () => void): Promise<void> {
     if (this.isBusy) throw new Error('ACP_CONFIG_CHANGE_DURING_PROMPT')
     const connection = this.connection
     const sessionId = this.sessionId
     if (connection === undefined || sessionId === undefined) throw new Error('ACP session is not started')
     const run = this.configWrite.then(async () => {
-      beforeDispatchSignal?.throwIfAborted()
+      beforeDispatch?.()
       signal?.throwIfAborted()
       if (connection !== this.connection || sessionId !== this.sessionId)
         throw new Error('ACP configuration connection changed')
@@ -1664,10 +1664,15 @@ export class AcpSessionRuntime {
                 if (targetSignal !== undefined)
                   signal = AbortSignal.any(signal === undefined ? [targetSignal] : [signal, targetSignal])
                 const hostToolName = lease?.elicitationToolName?.(params, toolCall)
+                // A conflicting target is unsafe to present as well as to approve
+                // automatically. The lease also captures forms with extra wording.
+                const captured = targetSignal !== undefined || hostToolName !== undefined
+                if (captured && (!toolCall || !codexElicitationMatchesCall(params, toolCall)))
+                  return { action: 'cancel' }
                 const decisionCurrent = () =>
                   !isAborted(signal) &&
                   lease === this.mcpLease &&
-                  (hostToolName === undefined ||
+                  (!captured ||
                     (toolCall !== undefined && this.promptToolSnapshots?.get(toolCall.toolCallId) === toolCall)) &&
                   lease?.signal.aborted !== true &&
                   lease?.validateElicitationDecision?.(params, toolCall) !== false

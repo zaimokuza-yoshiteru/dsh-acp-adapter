@@ -783,6 +783,7 @@ describe('AcpRemoteService current public surface', () => {
       'recoveryFollow',
       'recoverySnapshot',
       'registerNativeFork',
+      'renameAgent',
       'restoreHandoffSource',
       'retryModelSwitchInput',
       'retryOriginal',

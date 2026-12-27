@@ -27,6 +27,7 @@ interface Props {
   feedback?: AcpUiFeedback
   isCurrent?: () => boolean
   t: Translate
+  locale?: string
   onDenied: () => void
 }
 
@@ -61,11 +62,11 @@ export function describeDownload(value: AcpSupportExport) {
 type Result = ReturnType<typeof describeDownload>
 type State = 'idle' | 'loading' | 'failed' | 'cancelled' | Result
 
-function coverage(t: Translate, key: AcpLocaleKey, log: ReturnType<typeof describeLog>) {
+function coverage(t: Translate, key: AcpLocaleKey, log: ReturnType<typeof describeLog>, locale?: string) {
   const span =
     log.start === undefined || log.end === undefined
       ? null
-      : [new Date(log.start).toLocaleString(), new Date(log.end).toLocaleString()].join(' – ')
+      : [new Date(log.start).toLocaleString(locale), new Date(log.end).toLocaleString(locale)].join(' – ')
   return h(
     'p',
     null,
@@ -87,6 +88,7 @@ export function useAuditSupport({
   sessionId,
   remote,
   t,
+  locale,
   pendingHuman,
   feedback,
   isCurrent,
@@ -205,7 +207,7 @@ export function useAuditSupport({
             'p',
             null,
             t(range === 'recent' ? 'auditExportRangeRecent' : 'auditExportRangeEarliest', {
-              limit: ACP_SUPPORT_EXPORT_ROW_LIMIT.toLocaleString(),
+              limit: ACP_SUPPORT_EXPORT_ROW_LIMIT.toLocaleString(locale),
             }),
           ),
           h('p', null, t('auditExportPrivacy')),
@@ -236,8 +238,8 @@ export function useAuditSupport({
                       'div',
                       { role: 'status', className: css.exportResult },
                       h('strong', null, t(state.partial ? 'auditExportPartial' : 'auditExportComplete')),
-                      coverage(t, 'auditExportAudit', state.audit),
-                      coverage(t, 'auditExportActivity', state.activity),
+                      coverage(t, 'auditExportAudit', state.audit, locale),
+                      coverage(t, 'auditExportActivity', state.activity, locale),
                       state.unreadable ? h('p', null, t('auditExportUnreadable', { count: state.unreadable })) : null,
                       state.unreadableActivities
                         ? h('p', null, t('auditExportActivityUnreadable', { count: state.unreadableActivities }))

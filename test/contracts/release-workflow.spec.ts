@@ -91,6 +91,10 @@ describe('npm release contract', () => {
   })
 
   it('validates the tag, freezes the Registry and tests the exact packed artifact before upload', () => {
+    expect(pack['runs-on']).toBe('ubuntu-24.04')
+    expect(pack.steps.find((step: Step) => step.run === 'node scripts/ci-runs.ts')).toMatchObject({
+      env: { GH_TOKEN: '${{ github.token }}' },
+    })
     const steps: Step[] = pack.steps
     const commands = steps.map((step) =>
       (step.run ?? '')
@@ -100,6 +104,7 @@ describe('npm release contract', () => {
     )
     const order = [
       'node scripts/verify-release.ts',
+      'node scripts/ci-runs.ts',
       "node scripts/sync-release-registry.ts --reuse ${{ steps.registry-checkpoint.outputs.result == 'true' && '--require-frozen' || '' }}",
       'pnpm install --frozen-lockfile',
       'npm pack --pack-destination dist/npm',

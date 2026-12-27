@@ -7,6 +7,9 @@ import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 export interface OptionalToolStep {
   name: string
   arguments?: Record<string, unknown>
+  /** Exercise nonstandard option order and observe a request without ever executing its tool. */
+  choices?: 'binary' | 'persistent-first' | 'persistent-middle' | 'codex-form'
+  approvalOnly?: boolean
   /** Some Agents call MCP directly without first issuing session/request_permission. */
   directMcp?: boolean
   /** Test-owned gate: cancelling this one MCP call must not cancel the ACP turn. */
@@ -30,6 +33,7 @@ export interface OptionalToolRecord {
   cwd: string
   kind: 'directory' | 'call' | 'permission' | 'cancelled' | 'complete' | 'failure'
   name?: string
+  callId?: string
   names?: string[]
   catalogBytes?: number
   catalogIncludesCommand?: boolean
@@ -117,29 +121,66 @@ export async function optionalToolsTurn(session: MockSession, msg: PromptMessage
     sendPlan('in_progress')
     for (const [index, step] of plan.calls.entries()) {
       if (!names.includes(step.name)) throw new Error(`Official tool missing from tools/list: ${step.name}`)
+      const agy = process.env.MOCK_PROFILE === 'antigravity' && step.choices !== undefined
+      const codexForm = step.choices === 'codex-form'
+      const toolName = agy ? `mcp_${server.name}_${step.name}` : `mcp__${server.name}__${step.name}`
       const toolCall = {
         toolCallId: `optional-${plan.label}-${index}`,
-        name: `mcp__${server.name}__${step.name}`,
-        title: `Calling ${step.name} from ${server.name}`,
+        name: toolName,
+        title: agy ? `Run ${toolName}` : `Calling ${step.name} from ${server.name}`,
         kind: 'other',
         status: 'pending',
-        rawInput: step.arguments ?? {},
+        ...(codexForm
+          ? {
+              _meta: { is_mcp_tool_call: true },
+              rawInput: { server: server.name, tool: step.name, arguments: step.arguments ?? {} },
+            }
+          : { rawInput: step.arguments ?? {} }),
       }
       peer.sendUpdate(session.id, { sessionUpdate: 'tool_call', ...toolCall })
-      if (!step.directMcp) {
+      if (codexForm) {
+        const answer = await peer.sendAgentRequest('elicitation/create', {
+          sessionId: session.id,
+          toolCallId: toolCall.toolCallId,
+          mode: 'form',
+          message: `Allow the ${server.name} MCP server to run tool "${step.name}"?`,
+          _meta: { codex_approval_kind: 'mcp_tool_call' },
+          requestedSchema: {
+            type: 'object',
+            properties: { persist: { type: 'string', enum: ['always', 'once', 'session'] } },
+            required: ['persist'],
+          },
+        })
+        record({ kind: 'permission', callId: toolCall.toolCallId, name: step.name, result: answer })
+        // These presentation probes only request approval. No command is ever dispatched.
+        peer.sendUpdate(session.id, {
+          sessionUpdate: 'tool_call_update',
+          toolCallId: toolCall.toolCallId,
+          status: 'failed',
+        })
+        continue
+      }
+      if (!step.directMcp || step.approvalOnly) {
+        const yes = { optionId: 'allow', kind: 'allow_once', name: 'Allow this operation' }
+        const no = { optionId: 'deny', kind: 'reject_once', name: 'Reject this operation' }
+        const ongoing = { optionId: 'persist', kind: 'allow_always', name: 'Allow future operations' }
+        const options =
+          step.choices === 'persistent-first'
+            ? [ongoing, yes, no]
+            : step.choices === 'persistent-middle'
+              ? [no, ongoing, yes]
+              : step.choices === 'binary'
+                ? [no, yes]
+                : plan.scopeOptions
+                  ? [yes, no, ongoing]
+                  : [yes, no]
         const answer = await peer.sendAgentRequest('session/request_permission', {
           sessionId: session.id,
           toolCall,
-          options: [
-            { optionId: 'allow', kind: 'allow_once', name: 'Allow this operation' },
-            { optionId: 'deny', kind: 'reject_once', name: 'Reject this operation' },
-            ...(plan.scopeOptions
-              ? [{ optionId: 'persist', kind: 'allow_always', name: 'Allow future operations' }]
-              : []),
-          ],
+          options,
         })
-        record({ kind: 'permission', name: step.name, result: answer })
-        if (answer.outcome.optionId !== 'allow') {
+        record({ kind: 'permission', callId: toolCall.toolCallId, name: step.name, result: answer })
+        if (step.approvalOnly || answer.outcome.optionId !== 'allow') {
           peer.sendUpdate(session.id, {
             sessionUpdate: 'tool_call_update',
             toolCallId: toolCall.toolCallId,
@@ -155,7 +196,7 @@ export async function optionalToolsTurn(session: MockSession, msg: PromptMessage
           { name: step.name, arguments: step.arguments ?? {} },
           { signal: AbortSignal.any([controller.signal, callController.signal]) },
         )
-        record({ kind: 'call', name: step.name, result })
+        record({ kind: 'call', callId: toolCall.toolCallId, name: step.name, result })
         peer.sendUpdate(session.id, {
           sessionUpdate: 'tool_call_update',
           toolCallId: toolCall.toolCallId,

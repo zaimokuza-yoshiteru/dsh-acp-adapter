@@ -291,8 +291,9 @@ it('keeps the sent mode reply and withdraws the queued option on the same connec
   })
   const option = vi.spyOn(AcpClientConnection.prototype, 'setConfigOption')
   try {
-    const sent = runtime.setMode('plan', undefined, requested.signal)
-    const queued = runtime.setConfigOption('mode', 'plan', undefined, requested.signal)
+    const beforeDispatch = () => requested.signal.throwIfAborted()
+    const sent = runtime.setMode('plan', undefined, beforeDispatch)
+    const queued = runtime.setConfigOption('mode', 'plan', undefined, beforeDispatch)
     await observed.promise
     requested.abort()
     await expect(sent).resolves.toBeUndefined()

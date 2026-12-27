@@ -429,6 +429,38 @@ export class CrossBackendCoordinator {
     this.emit()
   }
 
+  /** A removed source cannot be selected again. Offer a destination before the native
+   * picker can persist the choice on the source and as the global model preference. */
+  offerForRemovedAgent(sessionId: SessionId, provider: string, next: CrossBackendModelSelection): void {
+    const observed = this.observed.get(sessionId)
+    const sessions = this.ctx.get('sessions') as unknown as ISessions
+    const row = sessions.list.getSnapshot().byId[sessionId]
+    if (
+      this.disposed ||
+      !observed ||
+      !row ||
+      row.origin === 'subagent' ||
+      sessions.binding(sessionId) !== observed.binding ||
+      (this.ownsRoute(provider) && !includesRoute(this.routes.getSnapshot().reinstalledProviders ?? [], provider)) ||
+      observed.staging ||
+      this.pending?.ticket.sourceSessionId === sessionId ||
+      this.queued.some((item) => item.ticket.sourceSessionId === sessionId)
+    )
+      return
+    const projection = observed.binding.session.projections.faceOf('modelSelection').getSnapshot() as
+      ModelProjection | undefined
+    if (projection?.lastUsed?.provider !== provider) return
+    const sessionPreset = observed.binding.session.projections.faceOf('agentPreset').getSnapshot()
+    const preset = typeof sessionPreset === 'string' ? sessionPreset : row.projectionValues?.agentPreset
+    this.offerChoice(sessionId, observed, projection, {
+      next,
+      preset,
+      open: this.navigation?.from(sessionId),
+      sourceUnavailable: true,
+      transition: false,
+    })
+  }
+
   private observe(sessionId: SessionId, observed: ObservedSession): void {
     if (this.disposed || this.observed.get(sessionId) !== observed) return
     const sessions = this.ctx.get('sessions') as unknown as ISessions
@@ -480,21 +512,16 @@ export class CrossBackendCoordinator {
     const next = projection.next
     if (next === null || sameSelection(projection.lastUsed, next)) return
     const sourceProvider = projection.lastUsed?.provider
-    const sourceStatus = (routes: AcpOwnedRoutesView) => {
-      if (includesRoute(routes.providers, sourceProvider)) return 'active'
-      return includesRoute(routes.historicalProviders, sourceProvider) ? 'historical' : 'native'
-    }
-    const initialRoutes = this.routes.getSnapshot()
-    const source = sourceStatus(initialRoutes)
-    const targetOwned = this.ownsRoute(next.provider)
+    const historical =
+      !this.ownsRoute(sourceProvider) && includesRoute(this.routes.getSnapshot().historicalProviders, sourceProvider)
     const transition = shouldConfirmBackendTransition(
       { lastUsed: projection.lastUsed, next, blank: row?.blank === true, preset, canSwitchSessionModel },
       this.ownsRoute,
     )
-    if (!transition && source !== 'historical') return
+    if (!transition && !historical) return
     // A retired model cannot be written back. Its pending choice can survive
     // cancel, navigation or reload; only a new choice opens this dialog.
-    if (firstObservation && source === 'historical') return
+    if (firstObservation && historical) return
 
     if (this.handoffs && row?.blank === false && next.provider !== sourceSelection?.provider) {
       // A destination receiving its first handoff can already be nonblank before
@@ -502,6 +529,44 @@ export class CrossBackendCoordinator {
       if (!sameSelection(picked?.selection, next)) return
     }
 
+    this.offerChoice(sessionId, observed, projection, {
+      next,
+      preset,
+      open: sameSelection(picked?.selection, next) ? picked?.open : undefined,
+      sourceSelection: sourceSelection ?? undefined,
+      transition,
+    })
+  }
+
+  private offerChoice(
+    sessionId: SessionId,
+    observed: ObservedSession,
+    projection: ModelProjection,
+    {
+      next,
+      preset,
+      open,
+      sourceSelection,
+      sourceUnavailable,
+      transition,
+    }: {
+      next: CrossBackendModelSelection
+      preset: unknown
+      open: OpenDestination | undefined
+      sourceSelection?: CrossBackendModelSelection | undefined
+      sourceUnavailable?: true
+      transition: boolean
+    },
+  ): void {
+    const sessions = this.ctx.get('sessions') as unknown as ISessions
+    const sourceProvider = projection.lastUsed?.provider
+    const sourceStatus = (routes: AcpOwnedRoutesView) => {
+      if (includesRoute(routes.providers, sourceProvider)) return 'active'
+      return includesRoute(routes.historicalProviders, sourceProvider) ? 'historical' : 'native'
+    }
+    const initialRoutes = this.routes.getSnapshot()
+    const source = sourceStatus(initialRoutes)
+    const targetOwned = this.ownsRoute(next.provider)
     const workspaces = (this.ctx.get('workspaces') as IWorkspaces).list.getSnapshot()
     const location = resolveCrossBackendLocation(
       sessionId,
@@ -512,11 +577,12 @@ export class CrossBackendCoordinator {
     const ticket: CrossBackendTicket = {
       key: randomUUID(),
       sourceSessionId: sessionId,
-      sourceSelection: sourceSelection ?? undefined,
+      sourceSelection,
+      ...(sourceUnavailable && { sourceUnavailable }),
       targetSelection: next,
       location: location ?? {},
     }
-    if (picked?.open && sameSelection(picked.selection, next)) this.ticketOpen.set(ticket.key, picked.open)
+    if (open) this.ticketOpen.set(ticket.key, open)
     // Track both the execution source and any previously pending selection
     // the stock picker would restore. A same-named replacement cannot inherit intent.
     const restoreOwned = this.ownsRoute(sourceSelection?.provider)
@@ -549,6 +615,7 @@ export class CrossBackendCoordinator {
     const sessions = this.ctx.get('sessions') as unknown as ISessions
     const row = sessions.list.getSnapshot().byId[ticket.sourceSessionId as SessionId]
     if (
+      !ticket.sourceUnavailable &&
       !historicalSource &&
       row &&
       isAcpSessionModelSwitch(projection.lastUsed, ticket.targetSelection, ticket.location.agentPreset, true)
@@ -567,7 +634,7 @@ export class CrossBackendCoordinator {
         return
       }
     }
-    if (historicalSource) {
+    if (historicalSource && !ticket.sourceUnavailable) {
       const backend = await this.ctx.remote.dshAcp.backendOf(ticket.sourceSessionId).catch(() => undefined)
       const bound =
         backend?.ok &&

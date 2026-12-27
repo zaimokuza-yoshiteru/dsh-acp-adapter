@@ -594,6 +594,16 @@ describe('createAcpSidecar 基本读写（v2 envelope 契约）', () => {
     await store.dispose()
     store = createAcpSidecar({ root, now: () => TIME_BASE + 1 })
     expect(await store.blockUnconfirmedAutoResume(SessionId('another'))).toBe(false)
+    const healthy = { dshSessionId: id, kind: 'healthy' as const, provider: BINDING_A.provider, updatedAt: TIME_BASE }
+    await store.writeRecoveryState(healthy)
+    expect(await store.readRecoveryState(id, 'idle')).toMatchObject({
+      kind: 'outcome-unknown',
+      cause: 'dispatch-unconfirmed',
+      disconnectedDispatchKey: 'before-approval',
+      acpSessionId: BINDING_A.agentSessionId,
+      updatedAt: TIME_BASE,
+    })
+    expect(await store.readRecoveryState(id)).toMatchObject(healthy)
     expect(await store.blockUnconfirmedAutoResume(id)).toBe(true)
     const gate = await store.readRecoveryState(id)
     expect(gate).toMatchObject({
@@ -603,6 +613,7 @@ describe('createAcpSidecar 基本读写（v2 envelope 契约）', () => {
       disconnectedDispatchKey: 'before-approval',
     })
     await store.commitOriginalReconnect(id, BINDING_A, gate, 'before-approval', 'resumed')
+    expect(await store.readRecoveryState(id, 'idle')).toMatchObject({ ...gate, lastUserAction: 'retry-original' })
     expect(await store.blockUnconfirmedAutoResume(id)).toBe(true)
     expect(await store.readRecoveryState(id)).toMatchObject({ ...gate, lastUserAction: 'retry-original' })
     expect(await store.hasUncertainDispatch(id)).toBe(true)

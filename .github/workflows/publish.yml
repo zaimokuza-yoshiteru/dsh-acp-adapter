@@ -19,7 +19,8 @@ concurrency:
 jobs:
   pack:
     name: Test, pack, and verify npm tarball
-    runs-on: macos-15
+    # The release contains portable JS and assets. CI tests native hosts separately.
+    runs-on: ubuntu-24.04
     outputs:
       dist-tag: ${{ steps.release.outputs.dist-tag }}
       tarball: ${{ steps.release.outputs.tarball }}
@@ -38,6 +39,10 @@ jobs:
       - name: Verify release tag and version
         id: release
         run: node scripts/verify-release.ts
+      - name: Require full push CI including macOS ARM64 on the tagged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci-runs.ts
       - name: Verify ordinary Unix user
         run: node scripts/check-ci-user.mjs
       - name: Find frozen Registry input from an earlier attempt
