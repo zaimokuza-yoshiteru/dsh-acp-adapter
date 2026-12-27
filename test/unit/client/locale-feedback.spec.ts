@@ -96,6 +96,9 @@ function unwrap(component: () => unknown): unknown {
 function locale() {
   let dictionary = en
   return {
+    get language() {
+      return dictionary === zh ? 'zh-CN' : 'en'
+    },
     t: (key: AcpLocaleKey, params?: Record<string, unknown>) => {
       let copy = dictionary[key]
       for (const [name, value] of Object.entries(params ?? {})) copy = copy.replaceAll(`{${name}}`, String(value))
@@ -601,7 +604,7 @@ it('recomputes diagnostic search against the current language with a stable tran
     recoverySnapshot: vi.fn(async () => ({ ok: true, value: { dshSessionId: 'session', kind: 'healthy' } })),
   }
   const view = createAcpAuditView(remote as never)
-  const current = () => render(() => unwrap(() => view({ sessionId: 'session', t: copy.t } as never)))
+  const current = () => render(() => unwrap(() => view({ sessionId: 'session', t: copy.t, locale: copy.language })))
   current()
   await vi.waitFor(() => expect(text(current())).toContain('Filesystem operation recorded'))
   const search = elements(current()).find((node) => node.props.type === 'search')!
@@ -610,6 +613,8 @@ it('recomputes diagnostic search against the current language with a stable tran
   copy.switch()
   expect(elements(current()).filter((node) => node.type === 'tr')).toHaveLength(0)
   expect(text(current())).toContain(zh.auditNoMatch)
+  ;(search.props.onChange as (event: unknown) => void)({ currentTarget: { value: zh.auditSummaryFilesystem } })
+  expect(elements(current()).filter((node) => node.type === 'tr')).toHaveLength(1)
   expect(remote.auditTimeline).toHaveBeenCalledOnce()
 })
 

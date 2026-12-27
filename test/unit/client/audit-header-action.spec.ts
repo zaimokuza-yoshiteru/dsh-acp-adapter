@@ -9,11 +9,10 @@ import type { AcpAuditTimelineEntry } from '../../../src/contract/remote.ts'
 import { auditTimelineRowOf } from '../../../src/host/composition/audit-row.ts'
 import {
   auditEntryMatchesFilter,
-  auditEntryMatchesQuery,
+  auditSearchIndex,
   auditSummaryOf,
   auditStatusText,
   auditRecordedCause,
-  createAcpAuditView,
 } from '../../../src/client/ui/AcpAuditHeaderAction.ts'
 import { en, zh } from '../../../src/client/ui/locales.ts'
 import { acpJsonTreeLabels } from '../../../src/client/ui/json-tree.ts'
@@ -30,6 +29,8 @@ const entry = (partial: Partial<AcpAuditTimelineEntry>): AcpAuditTimelineEntry =
   detail: null,
   ...partial,
 })
+const auditEntryMatchesQuery = (t: (key: AcpLocaleKey) => string, item: AcpAuditTimelineEntry, query: string) =>
+  auditSearchIndex(t, [item]).search(query).length === 1
 const translate = (key: AcpLocaleKey) => en[key]
 const owns = (provider: string | undefined): boolean => provider === 'acp-codex'
 
@@ -114,9 +115,11 @@ describe('ACP audit header utility behavior', () => {
       status: 'exited',
       detail: '{"internalSecret":"not-a-search-target"}',
     })
-    expect(auditEntryMatchesQuery((key) => zh[key], item, '终端')).toBe(true)
-    expect(auditEntryMatchesQuery((key) => en[key], item, 'printf')).toBe(true)
-    expect(auditEntryMatchesQuery((key) => en[key], item, 'exited')).toBe(true)
+    expect(auditEntryMatchesQuery((key) => zh[key], item, '终端　ＳＭＯＫＥ')).toBe(true)
+    expect(auditEntryMatchesQuery((key) => en[key], item, 'files PRÍNTF exited')).toBe(true)
+    expect(auditEntryMatchesQuery((key) => en[key], item, 'files internalSecret')).toBe(false)
+    const next = { ...item, seq: 2, subject: 'PRINTf next' }
+    expect(auditSearchIndex(translate, [item, next]).search('printf terminal')).toEqual([item, next])
     expect(auditEntryMatchesQuery((key) => en[key], item, 'internalSecret')).toBe(false)
     expect(auditEntryMatchesQuery((key) => en[key], item, '  ')).toBe(true)
   })
@@ -302,14 +305,6 @@ describe('ACP audit header utility behavior', () => {
     expect(auditSummaryOf((key) => en[key], entry({ status: 'provider-new-state' }))).toBe(
       'Permission decision recorded · provider-new-state',
     )
-  })
-
-  it('does not render the audit view without its locale seat', () => {
-    const element = createAcpAuditView({} as never)({} as never)
-    expect(element).not.toBeNull()
-    const wrapped = element as { type: (props: unknown) => unknown; props: unknown }
-    expect(typeof wrapped.type).toBe('function')
-    expect(wrapped.type(wrapped.props)).toBeNull()
   })
 
   it('uses the locale dictionary for JSON inspector labels and action parameters', () => {

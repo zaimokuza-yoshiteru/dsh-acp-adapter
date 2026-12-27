@@ -364,6 +364,9 @@
 }
 
 @container audit-table (max-width: 520px) {
+  .eventColumn:lang(zh) {
+    width: 82px;
+  }
   .event {
     vertical-align: top;
   }

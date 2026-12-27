@@ -11,7 +11,7 @@ import { ACP_PACKAGE, returnToConversation } from './plugin-panel.helpers.ts'
 import { acpPermissionAudit } from './acp-permission-audit.ts'
 import { required } from './required.ts'
 import { closeAudit, openAudit, sessionActions } from './audit-entry.ts'
-import { en } from '../../src/client/ui/locales.ts'
+import { en, zh } from '../../src/client/ui/locales.ts'
 
 /** Assert the native discovery action opens the existing bundle entry, not a second ACP settings surface. */
 async function openAcpFromNativeMore(page: Page): Promise<void> {
@@ -160,6 +160,37 @@ it('keeps ACP drafts and diagnostics scoped through native navigation without ex
     expect(await search.evaluate((node) => node === document.activeElement)).toBe(true)
     expect(await diagnosticsTab.count()).toBe(0)
     await capture('native-acp-diagnostics-wide.png')
+    await diagnostics.getByRole('button', { name: en.auditTechnical, exact: true }).click()
+    await expect.poll(() => search.inputValue()).toBe('preserved-on-resize')
+    await search.fill('')
+    const rows = page.locator('[data-audit-scroll] tbody tr')
+    await rows.first().locator('time').waitFor()
+    await search.fill('continuity　ＣＯＤＥＸ')
+    await expect.poll(() => rows.count()).toBe(2)
+    await capture('diagnostics-list-en.png')
+    await host.ctx.settings.replace('locale', { preference: 'zh' })
+    await host.ctx.settings.replace('ui-theme', { preference: 'dark' })
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.getByRole('region', { name: zh.auditTitle, exact: true }).waitFor()
+    const zhSearch = page.getByRole('searchbox', { name: zh.auditSearch, exact: true })
+    await expect.poll(() => zhSearch.inputValue()).toBe('continuity　ＣＯＤＥＸ')
+    await expect.poll(() => rows.count()).toBe(0)
+    expect(await page.getByText(zh.auditPageEnd, { exact: true }).count()).toBe(0)
+    await zhSearch.fill('连续性　ＣＯＤＥＸ')
+    await expect.poll(() => rows.count()).toBe(2)
+    const timestamp = rows.first().locator('time')
+    await expect
+      .poll(() =>
+        timestamp.evaluate(
+          (time) => time.textContent === new Date((time as HTMLTimeElement).dateTime).toLocaleString('zh-CN'),
+        ),
+      )
+      .toBe(true)
+    await capture('diagnostics-list-zh-dark.png')
+    await host.ctx.settings.replace('locale', { preference: 'en' })
+    await host.ctx.settings.replace('ui-theme', { preference: 'light' })
+    await page.setViewportSize({ width: 1680, height: 1000 })
+    await diagnostics.waitFor()
     await closeAudit(page)
     await expect.poll(() => trigger.evaluate((node) => node === document.activeElement)).toBe(true)
     expect(await page.getByRole('tab', { name: 'Chat', exact: true }).getAttribute('aria-selected')).toBe('true')

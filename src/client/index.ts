@@ -423,7 +423,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
           },
         }),
       },
-      createAcpAuditEntry(acpRemote, jsonStringWrapping),
+      createAcpAuditEntry(acpRemote, jsonStringWrapping, formatLocale),
     ),
   )
   const removedAgents = new RemovedAgentBlocks((id) => sessions.scope(id)?.get('conversation')?.blocks)
