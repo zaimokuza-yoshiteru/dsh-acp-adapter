@@ -8,6 +8,7 @@ description: Choose and run regression checks for the ACP adapter, verify a buil
 Start with the smallest check that would catch the regression. Extend it for a different consumer or failure mode.
 
 - Logic or contracts — `pnpm exec vitest run <spec>`. Verify the selected count and a meaningful negative case.
+- Documentation — use the [CI coverage guide](../../../test/e2e/README.md#ci-检查范围) to reproduce the documentation checks and confirm which jobs actually ran.
 - Types, configuration or tooling — `pnpm typecheck`.
 - Exports, workers or package contents — `pnpm build`, then exercise the affected built entry or installation.
 - Host or UI — choose a matching scaffold and scenario from the [E2E guide](../../../test/e2e/README.md). Inspect affected layouts, themes and focus. For races, pause work at the boundary and observe settlement after the transition.
