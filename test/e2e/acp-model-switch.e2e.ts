@@ -9,6 +9,7 @@ import type { AcpRemoteService } from '../../src/remote/service.ts'
 import { ACP_AGENT_MANAGED_MODEL_ID } from '../../src/contract/model-selection.ts'
 import { required, requiredProjection } from './required.ts'
 import { launchAdapterWorld, root } from './scaffold.ts'
+import { launchBrowser, newEnglishPage, type TestBrowser } from './browser.ts'
 
 type WireEvent = {
   method: string
@@ -24,6 +25,7 @@ type WireEvent = {
 }
 type Host = Awaited<ReturnType<typeof launchAdapterWorld>>
 const provider = 'acp-switch-fixture'
+const legacyModelLabel = 'Engineering org/EnterpriseSoftwareReasoningModelExtendedContextPreviewBuild'
 async function openFixture(host: Host, preset: string, managed: boolean, env: Record<string, string> = {}) {
   const directory = join(host.workspaceCwd, 'agent-store')
   mkdirSync(directory)
@@ -43,7 +45,7 @@ async function openFixture(host: Host, preset: string, managed: boolean, env: Re
         env: {
           HOME: host.workspaceCwd,
           MOCK_SWITCH_DIRECTORY: directory,
-          ...(managed ? { MOCK_SWITCH_AGENT_NAME: 'OpenCode' } : {}),
+          ...(managed ? { MOCK_SWITCH_AGENT_NAME: 'OpenCode', MOCK_SWITCH_LABEL: legacyModelLabel } : {}),
           ...env,
         },
       },
@@ -811,18 +813,65 @@ it.each([
 
 it('keeps a delivered protocol failure out of the resend path and permits an explicit return to A', async () => {
   const host = await launchAdapterWorld()
+  let browser: TestBrowser | undefined
   try {
     const run = await start(host, 'standard', true)
     const controls = host.ctx.get('dshAcp') as AcpRemoteService
     const session = run.agent.session
-    const select = (value: string) => controls.setAgentSessionOption(session.id, { kind: 'config', id: 'model', value })
-    await select('b')
+    await controls.setAgentSessionOption(session.id, { kind: 'config', id: 'model', value: 'b' })
     run.fault('prompt-error')
     expect((await run.submit('SECOND')).kind).toBe('error')
     expect(requiredProjection(host, session, 'acpExecution')?.unsentModelSwitch).toBeUndefined()
     expect((await controls.agentSessionSnapshot(session.id)).managedModel?.recovery).toBe('possibly-delivered')
     run.fault('none')
-    expect((await select('a')).managedModel?.recovery).toBeUndefined()
+    browser = await launchBrowser({ headless: true, channel: process.env.DSH_E2E_BROWSER_CHANNEL })
+    const page = await newEnglishPage(browser)
+    await page.goto(host.authenticatedUrl)
+    const ungrouped = page.locator('[data-row-key="workspace:"]')
+    if ((await ungrouped.getAttribute('aria-expanded')) === 'false') await ungrouped.click()
+    await page.locator(`[data-row-key="session:${session.id}"]`).click()
+    const dock = page.locator('[data-acp-managed-model-recovery]')
+    const restore = dock.getByRole('button', { name: `Switch back to ${legacyModelLabel}`, exact: true })
+    await restore.waitFor()
+    await page.setViewportSize({ width: 320, height: 360 })
+    await page.locator('[data-sidebar-collapsed="true"]').waitFor()
+    // On very short screens Tab must scroll the focused action into view within the dock.
+    const expectUsable = (action: typeof restore) =>
+      expect
+        .poll(() =>
+          action.evaluate((button) => {
+            const range = document.createRange()
+            range.selectNodeContents(button)
+            const text = range.getBoundingClientRect()
+            const box = button.getBoundingClientRect()
+            const panel = button.parentElement!.getBoundingClientRect()
+            const center = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+            const overflow = Math.max(
+              Math.max(0, panel.left) - box.left,
+              box.right - Math.min(innerWidth, panel.right),
+              Math.max(0, panel.top) - box.top,
+              box.bottom - Math.min(innerHeight, panel.bottom),
+              box.left - text.left,
+              text.right - box.right,
+              box.top - text.top,
+              text.bottom - box.bottom,
+            )
+            return button === document.activeElement && button.contains(center) && overflow <= 1
+          }),
+        )
+        .toBe(true)
+    await restore.focus()
+    await expectUsable(restore)
+    await page.keyboard.press('Tab')
+    await expectUsable(dock.getByRole('button', { name: 'New chat', exact: true }))
+    await page.keyboard.press('Shift+Tab')
+    await expectUsable(restore)
+    await page.keyboard.press('Enter')
+    await dock.waitFor({ state: 'hidden' })
+    const restored = (await controls.agentSessionSnapshot(session.id)).managedModel
+    expect(restored?.confirmed).toBe('a')
+    expect(restored?.recovery).toBeUndefined()
+    expect(run.prompts()).toHaveLength(2)
     expect((await run.submit('CONTINUE')).kind).toBe('completed')
     expect(run.prompts().map((p) => [p.model, p.markers])).toEqual([
       ['a', ['SWITCH_TEST_FIRST']],
@@ -830,6 +879,7 @@ it('keeps a delivered protocol failure out of the resend path and permits an exp
       ['a', ['SWITCH_TEST_CONTINUE']],
     ])
   } finally {
+    await browser?.close()
     await host.close()
   }
 })
