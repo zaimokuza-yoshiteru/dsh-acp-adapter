@@ -61,7 +61,7 @@ export function projectionIsAcp(value: unknown, ownsRoute: OwnsAcpRoute): boolea
   return ownsRoute(providerOf(record.lastUsed)) || ownsRoute(providerOf(record.next))
 }
 
-function continuationNotice(recovery: AcpRecoveryView): AcpLocaleKey | undefined {
+export function continuationNotice(recovery: AcpRecoveryView): AcpLocaleKey | undefined {
   if (recovery.kind !== 'outcome-unknown') return
   if (
     recovery.lastUserAction === 'retry-original' &&

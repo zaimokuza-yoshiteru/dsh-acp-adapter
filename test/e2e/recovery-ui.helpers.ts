@@ -3,12 +3,13 @@ import type { Locator, Page } from 'playwright'
 import { rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeComposerDraft } from '#host-support'
+import { en } from '../../src/client/ui/locales.ts'
 
 export const loadFailureMarker = (directory: string) => join(directory, 'remote-session-load-failure.once')
 
 /** An ordinary disconnect leaves the composer ready for a fresh input. */
 export async function expectAutomaticRecovery(page: Page): Promise<void> {
-  const notice = page.getByRole('status').filter({ hasText: 'Sending a new message will try to reconnect' })
+  const notice = page.getByRole('status').filter({ hasText: en.recoveryContinueOnSend })
   await notice.waitFor()
   // No recovery decision is required. The sole optional action only reads history.
   expect((await notice.getByRole('button').allTextContents()).every((label) => label === 'Troubleshoot')).toBe(true)

@@ -26,7 +26,7 @@ import type { AcpDiagnosticView } from '../../contract/remote.ts'
 import { isApprovalReviewFailureCode } from '../../contract/approval-review.ts'
 import { matchesDiagnosticView } from '../../contract/diagnostics.ts'
 import { useAuditSupport } from './AcpAuditSupport.ts'
-import { localSettlementText, recoveryText } from './AcpRecoveryDock.ts'
+import { continuationNotice, localSettlementText, recoveryText } from './AcpRecoveryDock.ts'
 import css from './AcpAuditHeaderAction.module.css'
 import { acpJsonTreeLabels, type AcpJsonStringWrapping } from './json-tree.ts'
 declare const __DSH_ACP_ADAPTER_VERSION__: string
@@ -379,6 +379,7 @@ function AcpAuditLoadedView(props: LoadedAcpAuditViewProps): ReactNode {
   const recovery = snapshot?.recovery
   const status = snapshot ? auditStatusText(t, snapshot, running) : null
   const needsRecovery = recovery && recovery.kind !== 'healthy'
+  const hasCurrentIssue = needsRecovery || recovery?.localStatus === 'storage-error'
   return h(
     'section',
     { className: css.root, 'aria-label': t('auditTitle') },
@@ -477,7 +478,7 @@ function AcpAuditLoadedView(props: LoadedAcpAuditViewProps): ReactNode {
               'div',
               { className: css.currentIssue, role: 'status' },
               h('p', null, status),
-              h('p', null, t('auditRecoveryAction')),
+              continuationNotice(recovery) ? null : h('p', null, t('auditRecoveryAction')),
               props.onClose
                 ? h(Button, { variant: 'outline', size: 'sm', onClick: props.onClose }, t('auditBack'))
                 : null,
@@ -519,7 +520,7 @@ function AcpAuditLoadedView(props: LoadedAcpAuditViewProps): ReactNode {
                 : hasMore
                   ? t('auditScanMore')
                   : filter === 'issues'
-                    ? t('auditNoIssues')
+                    ? t(hasCurrentIssue ? 'auditNoOtherIssues' : 'auditNoIssues')
                     : t('auditEmpty'),
             )
           : null,

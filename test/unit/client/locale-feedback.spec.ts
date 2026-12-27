@@ -138,6 +138,28 @@ it('translates a retained diagnostic read failure without rereading or clearing 
   expect(remote.recoverySnapshot).toHaveBeenCalledOnce()
 })
 
+it.each([
+  [{ kind: 'healthy', localStatus: 'storage-error' }, false],
+  [{ kind: 'outcome-unknown', cause: 'dispatch-unconfirmed', lastUserAction: 'retry-original' }, false],
+  [{ kind: 'reconnect-required', cause: 'load-failed' }, true],
+] as const)('matches empty diagnostics and available recovery actions for %o', async (state, manual) => {
+  const remote = {
+    auditTimeline: async () => ({
+      ok: true,
+      value: { sessionId: 'session', entries: [], nextCursor: null, hasMore: false },
+    }),
+    recoverySnapshot: async () => ({ ok: true, value: { dshSessionId: 'session', ...state } }),
+  }
+  const view = createAcpAuditView(remote as never)
+  const copy = locale()
+  const current = () => text(render(() => unwrap(() => view({ sessionId: 'session', t: copy.t } as never))))
+  await vi.waitFor(() => expect(current()).toContain(en.auditNoOtherIssues))
+  expect(current().includes(en.auditRecoveryAction)).toBe(manual)
+  copy.switch()
+  expect(current()).toContain(zh.auditNoOtherIssues)
+  expect(current().includes(zh.auditRecoveryAction)).toBe(manual)
+})
+
 it('keeps refresh failures outside the hidden list while a narrow view displays a selected record', async () => {
   const t = locale().t
   const result = {
