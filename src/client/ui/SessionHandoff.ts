@@ -3,14 +3,16 @@ import {
   createElement as h,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
   type ChangeEvent,
   type FormEvent,
   type ReactNode,
+  type RefObject,
 } from 'react'
-import { Button, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button, isBehindModal, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { DisplayCatalog } from '../coordinator/composer-catalog.ts'
 import type { SnapshotSelectorHook } from '@deepseek-ai/dsh-client-store'
@@ -61,14 +63,25 @@ function DiscardDraft({
   onDiscard,
   revision,
   editing,
+  conflictNotice,
 }: Pick<HandoffProps, 't'> & {
   disabled: boolean
   onDiscard(revision: number): void
   revision: number
   editing?: boolean
+  conflictNotice?: RefObject<HTMLDivElement | null>
 }) {
   const [confirming, setConfirming] = useState<number>()
   const close = () => setConfirming(undefined)
+  useLayoutEffect(() => {
+    if (confirming === undefined || !disabled) return
+    setConfirming(undefined)
+    // The disabled trigger cannot receive return focus. Show both Load and Copy without activating either.
+    const notice = conflictNotice?.current
+    if (!notice || isBehindModal(notice) || notice.ownerDocument.activeElement !== notice.ownerDocument.body) return
+    notice.focus({ preventScroll: true })
+    notice.scrollIntoView({ block: 'center' })
+  }, [confirming, disabled, conflictNotice])
   return h(
     'div',
     null,
@@ -84,7 +97,7 @@ function DiscardDraft({
       t('handoffDiscard'),
     ),
     h(ScopedModal, {
-      open: confirming !== undefined,
+      open: confirming !== undefined && !disabled,
       onClose: close,
       closeLabel: t('crossBackendCancel'),
       title: t('handoffDiscardTitle'),
@@ -342,6 +355,7 @@ function Draft({
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const closed = record.phase !== 'draft'
   const conflict = error === 'handoffDraftChanged' || (!busy && record.revision > revision.current)
+  const conflictNotice = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!historyAvailable)
       setFields((current) => (current.allowHistory ? { ...current, allowHistory: false } : current))
@@ -588,7 +602,11 @@ function Draft({
     issue &&
       h(
         'div',
-        { role: 'alert', className: css.error },
+        {
+          role: 'alert',
+          className: css.error,
+          ...(issue === 'handoffDraftChanged' && { ref: conflictNotice, tabIndex: -1 }),
+        },
         t(issue),
         !closed && unconfirmed
           ? h(
@@ -644,6 +662,7 @@ function Draft({
         : h(DiscardDraft, {
             t,
             editing: true,
+            conflictNotice,
             revision: record.revision,
             disabled: busy || conflict || unconfirmed,
             onDiscard: () => void finish('cancel'),
