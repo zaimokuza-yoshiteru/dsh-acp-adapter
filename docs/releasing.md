@@ -25,14 +25,14 @@
 
 由仓库所有者在本地用已登录的 `gh` 只读核对。将 `$tag` 设为 `v<version>`，`$sha` 设为已通过 CI 的开发分支完整提交 SHA，两次使用同一组值。
 
-1. 推送前运行 `node scripts/check-release-tag.ts preflight "$tag" "$sha"`。确认版本、开发分支最新提交、push CI、标签未占用及保护规则后，再为该提交创建并推送标签。
+1. 推送前运行 `node scripts/check-release-tag.ts preflight "$tag" "$sha"`。脚本会核对版本、开发分支最新提交、标签占用及保护规则，并检查该提交的 push CI 确实通过三平台兼容性（含 macOS ARM64）、Linux 安装升级和全部 UI 分片。仅通过文档检查或手动运行不能用于发布。
 2. 推送后、批准 npm 发布前运行 `node scripts/check-release-tag.ts audit "$tag" "$sha"`。GitHub 的 `Bypassed rule violations` 提示应仅来自所有者首次创建标签所需的[创建例外](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets#restrict-creations)。更新和删除由独立规则禁止，任何人都没有例外。
 
 任一步失败都应停止，核对规则、实际推送者和提交。若 GitHub 规则记录尚未出现，可稍后重跑只读检查。禁止重复推送、移动或删除已创建的标签。
 
-[发布工作流](../.github/workflows/publish.yml)依次执行以下步骤。手动运行时也要选择该版本标签。
+[发布工作流](../.github/workflows/publish.yml)在打包前会对标签实际指向的提交再次核对完整 push CI。缺少成功记录或无法核实时，工作流会在冻结目录前停止。手动运行时也要选择该版本标签。
 
-1. 冻结 [Agent 目录快照](#agent-目录快照)，执行测试、构建、打包和独立安装检查。
+1. 在 Ubuntu 24.04 冻结 [Agent 目录快照](#agent-目录快照)，执行测试、构建、打包和独立安装检查。若引入原生二进制或更换打包工具链，先用同一提交、锁文件和冻结快照在 Linux x64 与 macOS ARM64 各自执行 `pnpm install --frozen-lockfile` 和 `npm pack`，避免跨目录共享 `node_modules` 影响源码映射。随后逐字节比对并验证两端安装。
 2. 通过 `npm-publish` 环境保护后，将已验证的 CI 安装包发布到对应的 npm 通道。
 3. `github-release` 任务核对 npm 版本和校验值，创建或复用 GitHub Release，附加同一份安装包。它不会重新打包或覆盖内容不同的同名资产。
 

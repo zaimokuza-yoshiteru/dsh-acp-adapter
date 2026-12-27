@@ -1,10 +1,9 @@
 #!/usr/bin/env node
 /** Owner-side check only. No Git writes or ruleset credentials in Actions. */
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { developmentBranch, get, requireFullPush, type Read } from './ci-runs.ts'
 import { assertRemoteTagMatchesLocal } from './github-release.ts'
 
-type Read = <T>(path: string, jq?: string) => T
 type Rule = {
   id: number
   target: string
@@ -81,22 +80,8 @@ export function checkReleaseTag(args: string[], read: Read = get) {
   const current = tags.find((t) => t.ref === ref)
   if (mode === 'preflight') {
     assert(!current, 'Release tag already exists. Do not recreate or move it.')
-    const target = manifest.engines?.dsh
-    const line = typeof target === 'string' && /^(\d+\.\d+)\.\d+(?:-[0-9A-Za-z.-]+)?$/.exec(target)
-    assert(line && tag.startsWith(`v${line[1]}.`), 'Expected an exact DSH target on the release line')
-    const branch = `${line[1]}.0-alpha`
-    const runs = read<{
-      workflow_runs: { head_branch: string; head_sha: string; event: string; status: string; conclusion: string }[]
-    }>(`actions/workflows/ci.yml/runs?branch=${branch}&event=push&head_sha=${sha}&per_page=1`)
-    const run = runs.workflow_runs[0]
-    assert(
-      run?.head_sha === sha &&
-        run.head_branch === branch &&
-        run.event === 'push' &&
-        run.status === 'completed' &&
-        run.conclusion === 'success',
-      'No successful push CI for this development commit',
-    )
+    const branch = developmentBranch(manifest.engines?.dsh, tag)
+    requireFullPush(read, branch, sha)
     assert(
       read<{ object: { sha: string } }>(`git/ref/heads/${branch}`).object.sha === sha,
       'Remote development branch moved',
@@ -138,22 +123,6 @@ export function checkReleaseTag(args: string[], read: Read = get) {
     ),
     'Update and deletion protection not confirmed',
   )
-}
-
-function get<T>(path: string, jq?: string): T {
-  const url = 'repos/zaimokuza-yoshiteru/dsh-acp-adapter' + (path ? '/' + path : '')
-  const args = ['api', '--hostname', 'github.com', '--method', 'GET', url]
-  if (jq) args.push('--jq', jq)
-  try {
-    const response = execFileSync('gh', args, {
-      encoding: 'utf8',
-      stdio: 'pipe',
-      timeout: 30000,
-    })
-    return JSON.parse(response)
-  } catch {
-    throw new Error(`Unable to read ${path || 'repository'} with gh. Check access and connectivity.`)
-  }
 }
 
 if (import.meta.main) {
