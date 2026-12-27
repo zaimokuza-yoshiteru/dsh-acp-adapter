@@ -309,6 +309,7 @@ export class ProfileModelCatalog {
 export async function convergeConfig(
   runtime: AcpProfileRuntime,
   options: Pick<GenerateOptions, 'model' | 'reasoningEffort' | 'signal'>,
+  beforeDispatch?: () => void,
 ): Promise<void> {
   // Legacy embedding fakes without the new runtime property are not an ACP
   // session implementation. Keep their existing contract; the real runtime
@@ -352,8 +353,9 @@ export async function convergeConfig(
         code: 'ACP_CONFIG_UNSUPPORTED',
       })
     try {
-      await runtime.setConfigOption(option.id, value, options.signal)
+      await runtime.setConfigOption(option.id, value, options.signal, beforeDispatch)
     } catch (error) {
+      if (error instanceof LlmError && error.code === 'ACP_MODEL_SWITCH_UNAVAILABLE') throw error
       throw LlmError.fromFailure(
         {
           ...(error instanceof LlmError ? error.failure : {}),

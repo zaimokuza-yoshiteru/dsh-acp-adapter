@@ -51,6 +51,9 @@ export interface AcpRecoveryAdapterLike {
   rebindBlank(sessionId: string): Promise<void>
 }
 
+/** Managed model and reasoning choices also need the Host's model-selection grant. */
+export type CanWriteSessionOption = (kind: 'option' | 'model') => boolean
+
 export interface AcpAgentSessionControlLike {
   subscribeDiscoveryChanges?(listener: () => void): () => void
   firstTurnControls?(sessionId: string): AcpAgentSessionSnapshotView | undefined
@@ -65,7 +68,7 @@ export interface AcpAgentSessionControlLike {
   setAgentSessionOption(
     sessionId: string,
     request: AcpAgentSessionOptionWrite,
-    canSelectModel?: () => boolean,
+    canWrite?: CanWriteSessionOption,
     signal?: AbortSignal,
   ): Promise<AcpAgentSessionSnapshotView>
 }

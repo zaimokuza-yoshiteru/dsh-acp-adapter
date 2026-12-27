@@ -40,6 +40,7 @@ import { sameTransferLocation } from '../../contract/handoff.ts'
 import { hasLocalToolHost } from '../handoff/execution-host.ts'
 import { createCodeBuddyReviewRecorder } from './codebuddy-review.ts'
 import { SessionControls, acpSelectValues } from './session-controls.ts'
+import type { CanWriteSessionOption } from '../../remote/dependencies.ts'
 import type {
   AcpAgentSessionSnapshotView as AgentSessionSnapshotView,
   AcpAgentSessionOptionWrite as AgentSessionOptionWrite,
@@ -1162,7 +1163,7 @@ export class AcpProfileAdapter extends LlmAdapter {
   async setAgentSessionOption(
     sessionId: string,
     request: AgentSessionOptionWrite,
-    canSelectModel?: () => boolean,
+    canWrite?: CanWriteSessionOption,
     requestSignal?: AbortSignal,
     retry?: AcpManagedModelIntent,
   ): Promise<AgentSessionSnapshotView> {
@@ -1171,6 +1172,7 @@ export class AcpProfileAdapter extends LlmAdapter {
     if (session?.managedModelRoute?.(provider) && request.kind === 'config') {
       const idleAtAdmission = !session.facts.turnOpen
       const handled = await this.sessionControls.serializeSessionControlWrite(sessionId, async (owner) => {
+        requestSignal?.throwIfAborted()
         const sidecar = this.sidecar
         if (!sidecar || !owner) throw managedModelUnavailable()
         const intent = await sidecar.readManagedModelIntent(sessionId as never)
@@ -1192,9 +1194,14 @@ export class AcpProfileAdapter extends LlmAdapter {
         )
           throw managedModelUnavailable()
         if (!intent || (intent.optionId !== request.id && !isReasoning)) return false
-        const authorized = () =>
-          canSelectModel?.() === true && this.sessionOf(sessionId)?.managedModelRoute?.(provider) === true
+        const authorized = () => {
+          if (canWrite?.('model') !== true) return false
+          const current = this.sessionOf(sessionId)
+          return (current?.identity ?? current) === owner && current?.managedModelRoute?.(provider) === true
+        }
         const lookup = await sidecar.readLatestBinding(sessionId as never)
+        // The pending selection is durable even when the Agent has not yet been contacted.
+        requestSignal?.throwIfAborted()
         if (
           !idleAtAdmission ||
           !authorized() ||
@@ -1255,10 +1262,16 @@ export class AcpProfileAdapter extends LlmAdapter {
         return true
       })
       if (handled) return await this.agentSessionSnapshot(sessionId)
+      // Ordinary controls enter a second queue. Never adopt a replacement
+      // session that appeared while we were identifying the model option.
+      this.sessionControls.assertSessionOwner(sessionId, session.identity ?? session)
     }
     if (retry) throw managedModelUnavailable()
+    const authorize = () => {
+      if (canWrite && !canWrite('option')) throw new AcpClientError('aborted', 'The session setting cannot be changed')
+    }
     return {
-      ...(await this.sessionControls.setAgentSessionOption(sessionId, request, requestSignal)),
+      ...(await this.sessionControls.setAgentSessionOption(sessionId, request, requestSignal, authorize)),
       ...this.nativeCommandView(sessionId),
     }
   }
@@ -1509,7 +1522,9 @@ export class AcpProfileAdapter extends LlmAdapter {
           throw unavailable()
         restored = true
         this.runtimeBindings.set(runtime, binding)
-        await convergeConfig(runtime, { ...target, signal })
+        await convergeConfig(runtime, { ...target, signal }, () => {
+          if (authorized && !authorized()) throw unavailable()
+        })
         await assertRuntime()
         const selected = acpModelSelection(target.model)
         if (

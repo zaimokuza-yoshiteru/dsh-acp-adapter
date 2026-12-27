@@ -569,6 +569,39 @@ describe('ACP resources through the published Gateway and Peer', () => {
     },
   )
 
+  it('rechecks the setting grant after resolving the Agent without granting model selection', async () => {
+    const applied = vi.fn()
+    const h = await fixture({
+      agentSessionControl: () => ({
+        agentSessionSnapshot: vi.fn(),
+        setAgentSessionOption: async (_id, request, canWrite) => {
+          applied(request, canWrite?.('option'), canWrite?.('model'))
+          return {} as never
+        },
+      }),
+    })
+    const request = { kind: 'mode', id: 'plan' }
+    const change = () => h.call(h.restricted, 'setAgentSessionOption', { target: 'member', request })
+    let session = { id: SessionId('member') }
+    h.ctx.provide('sessions', { get: () => session })
+    h.hold(['member'], false, ['dshAcp/setAgentSessionOption'])
+    h.backend.mockImplementationOnce(async () => {
+      session = { id: SessionId('member') }
+      return 'acp-test'
+    })
+    await expect(change()).rejects.toMatchObject({ code: 'dsh-acp/user-rejected' })
+    expect(applied).not.toHaveBeenCalled()
+    h.backend.mockImplementationOnce(async () => {
+      h.hold(['member'], false, ['session/selectModel'])
+      return 'acp-test'
+    })
+    await expect(change()).rejects.toMatchObject({ code: 'dsh-acp/user-rejected' })
+    expect(applied).not.toHaveBeenCalled()
+    h.hold(['member'], false, ['dshAcp/setAgentSessionOption'])
+    await change()
+    expect(applied).toHaveBeenCalledExactlyOnceWith(request, true, false)
+  })
+
   it('clears first-turn settings only with the current grants and live request signal', async () => {
     const request = new AbortController()
     let beforeCommit = () => {}

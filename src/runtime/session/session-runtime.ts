@@ -1273,14 +1273,14 @@ export class AcpSessionRuntime {
     configId: string,
     value: string | boolean,
     signal?: AbortSignal,
-    beforeDispatchSignal?: AbortSignal,
+    beforeDispatch?: () => void,
   ): Promise<void> {
     if (this.isBusy) throw new Error('ACP_CONFIG_CHANGE_DURING_PROMPT')
     const connection = this.connection
     const sessionId = this.sessionId
     if (connection === undefined || sessionId === undefined) throw new Error('ACP session is not started')
     const run = this.configWrite.then(async () => {
-      beforeDispatchSignal?.throwIfAborted()
+      beforeDispatch?.()
       signal?.throwIfAborted()
       if (connection !== this.connection || sessionId !== this.sessionId)
         throw new Error('ACP configuration connection changed')
@@ -1299,13 +1299,13 @@ export class AcpSessionRuntime {
   }
 
   /** Set a legacy ACP mode for this runtime's session. */
-  async setMode(modeId: string, signal?: AbortSignal, beforeDispatchSignal?: AbortSignal): Promise<void> {
+  async setMode(modeId: string, signal?: AbortSignal, beforeDispatch?: () => void): Promise<void> {
     if (this.isBusy) throw new Error('ACP_CONFIG_CHANGE_DURING_PROMPT')
     const connection = this.connection
     const sessionId = this.sessionId
     if (connection === undefined || sessionId === undefined) throw new Error('ACP session is not started')
     const run = this.configWrite.then(async () => {
-      beforeDispatchSignal?.throwIfAborted()
+      beforeDispatch?.()
       signal?.throwIfAborted()
       if (connection !== this.connection || sessionId !== this.sessionId)
         throw new Error('ACP configuration connection changed')

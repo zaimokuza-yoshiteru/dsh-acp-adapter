@@ -5,6 +5,7 @@ import type { AcpReviewHistoryPage, AcpReviewHistoryResponse } from '../contract
 import type {
   AcpRemoteServiceDeps,
   AcpAgentSessionControlLike,
+  CanWriteSessionOption,
   AcpRecoveryAdapterLike,
   ResolvedDeps,
 } from './dependencies.ts'
@@ -628,19 +629,23 @@ export class AcpRemoteService extends TypertRemoteService {
     request: AcpAgentSessionOptionWrite,
     signal?: AbortSignal,
   ): Promise<AcpAgentSessionSnapshotView> {
-    const sessionId = typeof target === 'string' ? target : target.sessionId
-    const principal = principalOf(this.ctx.invocation)
-    const canSelectModel = () =>
-      this.access.sessionActionAllowed(sessionId, principal, 'session/selectModel') &&
-      this.access.sessionActionAllowed(sessionId, principal, 'dshAcp/setAgentSessionOption')
     if (typeof target !== 'string') {
       return await this.writeFirstTurnSelection(target, request, signal)
     }
+    const sessionId = target
+    const principal = principalOf(this.ctx.invocation)
+    const currentSession = () => this.ctx.get('sessions', false)?.get(SessionId(sessionId))
+    const owner = currentSession()
+    const canWrite: CanWriteSessionOption = (kind) =>
+      currentSession() === owner &&
+      this.access.sessionActionAllowed(sessionId, principal, 'dshAcp/setAgentSessionOption') &&
+      (kind === 'option' || this.access.sessionActionAllowed(sessionId, principal, 'session/selectModel'))
     await this.access.requireOwnedSessionAccess(sessionId)
     const adapter = await this.agentSessionControlFor(sessionId)
+    if (!canWrite('option')) throw acpRemoteFailure('user-rejected', 'The session setting cannot be changed')
     return this.access.deliver(
       sessionId,
-      preserveAcpFailure(() => adapter.setAgentSessionOption(sessionId, request, canSelectModel, signal)),
+      preserveAcpFailure(() => adapter.setAgentSessionOption(sessionId, request, canWrite, signal)),
     )
   }
 
