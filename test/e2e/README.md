@@ -42,10 +42,6 @@ pnpm test:e2e test/e2e/acp-elicitation-detail.e2e.ts -t 'AskUserQuestion'
 node scripts/e2e-shards.ts
 ```
 
-[常规 CI](../../.github/workflows/ci.yml) 默认跑三平台兼容性、安装升级和全部 UI 分片。`main`、外部 PR 和手动运行始终跑全量。仅当[范围检查](../../scripts/ci-coverage.ts)确认本仓库开发分支的 PR 或推送只修改了清单内已有的说明文档时，才改跑 Ubuntu 上的格式、文档契约、构建和[双语插件详情与目录](registry-catalog.e2e.ts)。推送还要求直接父提交已通过该分支的 push CI，且当前版本已有公开 Release。修改插件详情、增删或重命名文件、变更权限、缺少历史或查询失败都会跑全量。
-
-全量 CI 在开发分支和普通 PR 上用 Apple 芯片验证兼容性。[发布打包](../../docs/releasing.md)使用 Ubuntu 24.04。向 `main` 提升本仓库的 `0.3.0-alpha` 或 `0.4.0-alpha` 及推送到 `main` 时，macOS 15 使用 Intel 运行器，保留相同的必需检查名称。手动运行默认使用 Apple 芯片，勾选 `macos_intel` 可复测 Intel 路径。任务会核对运行器与 Node 架构并写入摘要，架构不符时立即失败。若 macOS 任务在任何步骤执行前被取消，先核对 GitHub 注释。确认是运行器容量不足时，等本轮结束后只重跑该任务。重试不会更换架构。
-
 不带过滤条件的 `pnpm test:e2e` 会运行全部已启用的场景。先检查终端里有没有遗留的真实测试开关。复现 CI 分片时使用该任务的参数，例如 `pnpm test:e2e --ci-shard 1/4`，不要附加文件或标题过滤。完整检查按耗时分为四片，每片串行执行且不重试。[原生一致性测试](native-parity.e2e.ts)的三个 Agent 各运行一次，第四片只分配其他场景。
 
 - **实验性功能**　[终端、搜索与 Forge](optional-host-tools.e2e.ts)和[用户终端](browser-terminal-access.e2e.ts)验证真实宿主权限。[自动继续](session-auto-resume.e2e.ts)和[队列恢复](recovery-queue.e2e.ts)核对回执、取消与重复发送。[辅助模型](experimental-auxiliary.e2e.ts)与[插件索引和徽章技能](experimental-catalogs.e2e.ts)使用本地提供方和回环索引。[语音、翻译与 Office](optional-input-ui.e2e.ts)和[统计](optional-statistics.e2e.ts)核对原生控件与缺失值。Web 只验 Office 不可用的情况。
@@ -63,6 +59,33 @@ node scripts/e2e-shards.ts
 核对选中的测试数量和跳过项。用同一请求或会话 ID 串起原始选项、界面答复、协议回执、实际副作用和刷新后的状态。对拒绝、取消和重连，确认没有意外执行或重复派发。
 
 支持失败采集的场景会写入 `.local/e2e-failures/`。重检与宿主指令用例可用 `DSH_E2E_EVIDENCE_LABEL=before` 或 `after` 区分证据。浏览器 trace 可能包含页面、网络数据和临时地址，分享前先脱敏。结果随本次 CI 或 PR 记录，注明候选版本、宿主、平台、实测范围和未覆盖项。
+
+## CI 检查范围
+
+在 [GitHub Actions](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/actions/workflows/ci.yml) 选中对应提交的运行记录，打开 **Select CI coverage**，查看日志中的 `shards`。两种结果都会运行 `Native UI parity (exact source scaffold)` 汇总检查。
+
+| 日志               | 实际执行                                                                                                                                                                                                   |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `shards=["docs"]`  | Ubuntu 上的 `Native UI (docs)` 构建指定版本的 DSH 和插件，检查格式、[文档契约](../contracts/documentation.spec.ts)及[双语插件详情和 Agent 目录](registry-catalog.e2e.ts)。跳过三平台兼容性和独立安装升级。 |
+| `shards=[1,2,3,4]` | Linux、macOS 和 Windows 兼容性，跨运行器安装升级，全部四个 UI 分片。                                                                                                                                       |
+
+**哪些修改适用文档检查？** 仅限推送到本仓库开发分支，或从本仓库向开发分支提交 PR。所有改动都应是对[清单](../../scripts/ci-coverage.ts)内已有文档的内容编辑，例如同步修改中英文 README。修改 `docs/plugin-detail*.md` 或 `CHANGELOG.md`、增删或重命名文件、改变文件权限都会跑全量。`main`、外部 PR 和手动运行始终跑全量。
+
+**为什么只改了文档仍跑全量？** 推送前的远端提交必须是新提交的第一父提交，且已通过该分支的 push CI。一次推送多个线性提交、上次运行被取消、当前版本还没有公开的 GitHub Release，或无法核实历史和发布状态，都会跑全量。
+
+按[运行](#运行)准备好宿主并构建插件后，可在插件根目录复测文档检查。
+
+```sh
+pnpm format:check
+pnpm exec vitest run test/contracts/documentation.spec.ts
+node scripts/test-e2e.mjs test/e2e/registry-catalog.e2e.ts
+```
+
+### macOS 运行器
+
+全量 CI 在开发分支和普通 PR 上使用 Apple 芯片。本仓库从 `0.3.0-alpha` 或 `0.4.0-alpha` 向 `main` 提交 PR 以及推送到 `main` 时使用 Intel。手动运行默认使用 Apple 芯片，勾选 `macos_intel` 可复测 Intel 路径。
+
+两种架构共用必需检查名称 `DSH npm compatibility (macos-15)`。查看任务摘要确认运行器和 Node 的实际架构，架构不符时检查会失败。若任务在任何步骤执行前被取消，先查看 GitHub 注释。确认运行器容量不足时，等本轮结束后只重跑该任务。重试不会更换架构。
 
 ## 真实 Agent 冒烟
 

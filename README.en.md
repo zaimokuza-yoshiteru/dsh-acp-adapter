@@ -29,9 +29,13 @@ Choose Devin, Codex, Claude Agent, OpenCode, Antigravity or CodeBuddy in the **D
 | 0.4.0-rc.1    | `@zaimokuza/dsh-acp-adapter@0.4.0-rc.1.1`    |
 | 0.4.0-alpha.3 | `@zaimokuza/dsh-acp-adapter@0.4.0-alpha.3.1` |
 
-**Updating an npm install** Go to **Plugins → Installed → ACP adapter → Version information** (**Versions** in DSH 0.3) and select **Check again**. Expand the list, enable **Show prereleases**, then select **Update** beside the compatible version and confirm. The version list is unavailable for local packages and Git installs.
+**Updating an npm install**
 
-> You can expand the list to check for Alpha and RC versions even if DSH shows no recommended update. Omitting the version installs npm’s `latest`, which may be incompatible with your host. [Other versions](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) · [Migrate older profiles](docs/agent-compatibility.en.md#legacy-profiles-and-migration)
+1. Go to **Plugins → Installed → ACP adapter**. Find **Version information** in the right sidebar or open the tab of the same name on narrow screens. DSH 0.3 calls it **Versions**.
+2. Select **Check again**. You can expand the list even if DSH says “No newer version to install directly.” **Show prereleases** appears only when the results include a newer prerelease. Select it to see Alpha and RC versions.
+3. Use the table above to find the version that matches your DSH installation. Select **Update** next to it and confirm.
+
+> Local packages and Git installs have no version list. Omitting the version during installation selects npm’s `latest`, which may be incompatible with your host. [Other versions](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) · [Migrate older profiles](docs/agent-compatibility.en.md#legacy-profiles-and-migration)
 
 ## Connect an Agent
 
