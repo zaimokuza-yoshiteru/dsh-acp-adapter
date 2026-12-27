@@ -206,11 +206,11 @@
   padding: 8px var(--acp-question-inset) 0;
 }
 
-/* Reserve room for feedback even before a failed submission. Let the
-   actions move below it before splitting the buttons onto separate rows. */
+/* Two lines of feedback fit beside a 36px button. Reserve that width in
+   the status font so ordinary actions still fit on one row on a phone. */
 .status {
   min-width: 0;
-  flex: 1 1 10rem;
+  flex: 1 1 9em;
   min-height: 1lh;
   margin: 0;
   color: var(--dsw-alias-state-error-primary);
