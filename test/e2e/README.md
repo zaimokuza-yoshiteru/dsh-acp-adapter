@@ -44,7 +44,7 @@ node scripts/e2e-shards.ts
 
 [常规 CI](../../.github/workflows/ci.yml) 保留三平台兼容性检查。当[分片脚本](../../scripts/e2e-shards.ts)确认整个 PR 只编辑已有的说明文档时，UI 检查只运行[插件详情与目录](registry-catalog.e2e.ts)。开发分支和 `main` 的推送、手动运行和无法确认范围的 PR 均跑完整分片。
 
-开发分支和普通 PR 在 Apple 芯片上验证兼容性。[发布打包](../../docs/releasing.md)使用 Ubuntu 24.04。向 `main` 提升本仓库的 `0.3.0-alpha` 或 `0.4.0-alpha` 及推送到 `main` 时，macOS 15 使用 Intel 运行器，保留相同的必需检查名称。手动运行默认使用 Apple 芯片，勾选 `macos_intel` 可复测 Intel 路径。任务摘要写明实际架构。若 macOS 任务在任何步骤执行前被取消，先核对 GitHub 注释。确认是运行器容量不足时，等本轮结束后只重跑该任务。重试不会更换架构。
+开发分支和普通 PR 在 Apple 芯片上验证兼容性。[发布打包](../../docs/releasing.md)使用 Ubuntu 24.04。向 `main` 提升本仓库的 `0.3.0-alpha` 或 `0.4.0-alpha` 及推送到 `main` 时，macOS 15 使用 Intel 运行器，保留相同的必需检查名称。手动运行默认使用 Apple 芯片，勾选 `macos_intel` 可复测 Intel 路径。任务会核对运行器与 Node 架构并写入摘要，架构不符时立即失败。若 macOS 任务在任何步骤执行前被取消，先核对 GitHub 注释。确认是运行器容量不足时，等本轮结束后只重跑该任务。重试不会更换架构。
 
 不带过滤条件的 `pnpm test:e2e` 会运行全部已启用的场景。先检查终端里有没有遗留的真实测试开关。复现 CI 分片时使用该任务的参数，例如 `pnpm test:e2e --ci-shard 1/4`，不要附加文件或标题过滤。完整检查按耗时分为四片，每片串行执行且不重试。[原生一致性测试](native-parity.e2e.ts)的三个 Agent 各运行一次，第四片只分配其他场景。
 

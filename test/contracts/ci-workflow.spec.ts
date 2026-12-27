@@ -60,14 +60,42 @@ describe('CI coverage and isolation', () => {
       'macos-15',
       'windows-2022',
     ])
-    const runner = workflow.jobs['published-compatibility']['runs-on']
-    expect(runner).toContain("matrix.os == 'macos-15'")
+    const compatibility = workflow.jobs['published-compatibility']
+    expect(compatibility['runs-on']).toBe('${{ matrix.macos || matrix.os }}')
+    const [mac] = compatibility.strategy.matrix.include
+    expect(mac.os).toBe('macos-15')
+    const runner = mac.macos
     expect(runner).toContain("github.ref == 'refs/heads/main'")
+    expect(runner).toContain("github.event_name == 'pull_request' && github.base_ref == 'main'")
+    expect(runner).toContain("github.head_ref == '0.3.0-alpha' || github.head_ref == '0.4.0-alpha'")
     expect(runner).toContain('github.event.pull_request.head.repo.full_name == github.repository')
-    expect(runner).toContain("'macos-15-intel' || matrix.os")
+    expect(runner).toContain("github.event_name == 'workflow_dispatch' && inputs.macos_intel")
+    expect(runner).toContain("'macos-15-intel' || 'macos-15'")
     expect(runner).not.toContain('run_attempt')
     expect(JSON.stringify(workflow)).not.toContain('secrets.')
     expect(loadWorkflow('publish').concurrency['cancel-in-progress']).toBe(false)
+  })
+
+  it.skipIf(process.platform === 'win32')('rejects mismatched macOS machines and translated Node processes', () => {
+    const steps = workflow.jobs['published-compatibility'].steps
+    const guard = steps.find((step: { env?: { MACOS_RUNNER?: string } }) => step.env?.MACOS_RUNNER)
+    expect(guard.if).toBe("matrix.os == 'macos-15'")
+    expect(guard.env.MACOS_RUNNER).toBe('${{ matrix.macos }}')
+    const check = (label: string, arch: string, nodeArch: string) =>
+      spawnSync('bash', ['-e', '-c', 'node() { echo "$TEST_ARCH"; }\n' + guard.run], {
+        env: {
+          MACOS_RUNNER: label,
+          RUNNER_OS: 'macOS',
+          RUNNER_ARCH: arch,
+          TEST_ARCH: nodeArch,
+          GITHUB_STEP_SUMMARY: '/dev/null',
+        },
+      }).status
+    expect(check('macos-15', 'ARM64', 'arm64')).toBe(0)
+    expect(check('macos-15-intel', 'X64', 'x64')).toBe(0)
+    expect(check('macos-15', 'ARM64', 'x64')).toBe(1)
+    expect(check('macos-15', 'X64', 'x64')).toBe(1)
+    expect(check('macos-15-intel', 'ARM64', 'arm64')).toBe(1)
   })
 
   it('isolates the account comparison and requires explicit authorization for live Devin usage', () => {

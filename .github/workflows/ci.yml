@@ -29,15 +29,18 @@ jobs:
       matrix:
         # pnpm 10's node-gyp supports VS 2022; windows-2025 now ships VS 18.
         os: [ubuntu-24.04, macos-15, windows-2022]
-    # Preserve the required check name. The release commit is tested on Apple
-    # silicon on the development branch. Use the Intel pool for promotion.
-    runs-on: >-
-      ${{ matrix.os == 'macos-15' &&
-          ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-           (github.event_name == 'pull_request' && github.base_ref == 'main' &&
-            (github.head_ref == '0.3.0-alpha' || github.head_ref == '0.4.0-alpha') && github.event.pull_request.head.repo.full_name == github.repository) ||
-           (github.event_name == 'workflow_dispatch' && inputs.macos_intel)) &&
-          'macos-15-intel' || matrix.os }}
+        # Keep the required check name stable. Only promotion and explicit
+        # Intel checks may leave the Apple silicon pool, including on retries.
+        include:
+          - os: macos-15
+            macos: >-
+              ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+                   (github.event_name == 'pull_request' && github.base_ref == 'main' &&
+                    (github.head_ref == '0.3.0-alpha' || github.head_ref == '0.4.0-alpha') &&
+                    github.event.pull_request.head.repo.full_name == github.repository) ||
+                   (github.event_name == 'workflow_dispatch' && inputs.macos_intel)) &&
+                  'macos-15-intel' || 'macos-15' }}
+    runs-on: ${{ matrix.macos || matrix.os }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -49,9 +52,17 @@ jobs:
           package-manager-cache: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: runner.os != 'Windows'
-      - name: Report macOS architecture
-        if: runner.os == 'macOS'
-        run: echo "macOS 15 · $RUNNER_ARCH" >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify macOS runner and Node architecture
+        if: matrix.os == 'macos-15'
+        env:
+          MACOS_RUNNER: ${{ matrix.macos }}
+        run: |
+          node_arch="$(node -p 'process.arch')"
+          echo "$MACOS_RUNNER · $RUNNER_OS $RUNNER_ARCH · Node $node_arch" >> "$GITHUB_STEP_SUMMARY"
+          case "$MACOS_RUNNER:$RUNNER_OS:$RUNNER_ARCH:$node_arch" in
+            macos-15:macOS:ARM64:arm64|macos-15-intel:macOS:X64:x64) ;;
+            *) echo "::error::Unexpected macOS runner or Node architecture"; exit 1 ;;
+          esac
       - name: Verify ordinary Unix user
         if: runner.os != 'Windows'
         run: node scripts/check-ci-user.mjs
