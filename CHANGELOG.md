@@ -4,6 +4,22 @@
 
 This log also covers release candidates. Check [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) for published installation commands, dates and package checksums.
 
+## 0.4.0-rc.1.2
+
+### 中文
+
+- 继续适配 DSH 0.4.0-rc.1。窄窗口也能看清长期授权按钮上的完整说明，展开请求详情时左右留白一致。
+- 在另一窗口处理审批后，批量确认窗口会在按钮旁说明不能继续的原因。取消后，焦点回到剩余请求或原会话输入框，后到的请求不会打断草稿编辑。
+- 在另一窗口更新交接草稿后，旧的放弃确认会自动关闭。历史会话中，切回原模型的按钮能完整显示长名称。
+- 断线排障会根据当前会话说明如何继续。保存 Agent 设置失败时，页面会定位到出错字段或 OpenCode 启动器与项目权限的冲突说明。
+
+### English
+
+- Continue to support DSH 0.4.0-rc.1. Narrow windows now show the full scope of ongoing permissions and keep even margins around expanded request details.
+- When another window handles a request, the batch dialog explains why confirmation is unavailable next to the buttons. Cancelling returns focus to a remaining request or the original composer. Later requests leave the draft in focus.
+- Editing a handoff draft elsewhere closes the outdated discard prompt. The button for switching back to the original model in an older session now fits long model names.
+- Diagnostics explain how to continue after a disconnect. If Agent settings fail validation, the form brings the invalid field or the conflict between the OpenCode launcher and project permissions into view.
+
 ## 0.4.0-rc.1.1
 
 ### 中文
