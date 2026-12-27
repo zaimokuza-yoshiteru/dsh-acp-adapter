@@ -825,9 +825,15 @@ describe.each(profiles)('native product parity: %s protocol fixture', (profile) 
       await search.fill('not-found')
       expect(await panel.locator('tbody tr').count()).toBe(1)
       await panel.getByRole('button', { name: 'Operations', exact: true }).click()
-      await expect.poll(() => search.inputValue()).toBe('not-found')
-      await expect.poll(() => panel.locator('tbody tr').count()).toBe(1)
-      expect(await panel.innerText()).toContain('/missing-diagnostic-fixture')
+      // The old Issues page also has one matching row. Wait for both
+      // permission records to arrive with the file error on the new page.
+      await panel
+        .getByRole('status')
+        .filter({ hasText: /1 matched · 3 loaded$/ })
+        .waitFor()
+      expect(await search.inputValue()).toBe('not-found')
+      expect(await panel.locator('tbody tr').count()).toBe(1)
+      expect(await panel.locator('tbody tr').innerText()).toContain('/missing-diagnostic-fixture')
       await search.fill('')
       await expect.poll(() => panel.locator('tbody tr').count()).toBe(3)
       expect(await panel.innerText()).toContain('Allowed this operation')
