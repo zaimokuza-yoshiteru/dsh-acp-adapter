@@ -117,6 +117,8 @@ it('tracks model-specific speed through selection, acknowledgement, reload, rese
     const readSpeed = async () =>
       (await service.agentSessionSnapshot(sessionId)).configOptions?.find((o) => o.id === 'speed')?.currentValue
     await expectLabel('Code · Standard')
+    const chevron = '[data-icon*="chevron-down-outline"]'
+    await trigger.locator(chevron).waitFor()
     const model = card.locator('[data-slot="conversation.input.model"] button').first()
     const expectSameRow = async () => {
       await expect
@@ -126,6 +128,14 @@ it('tracks model-specific speed through selection, acknowledgement, reload, rese
           return Math.abs(controls.y + controls.height / 2 - picker.y - picker.height / 2)
         })
         .toBeLessThan(2)
+    }
+    const expectVisibleSpeed = async (value: string) => {
+      const summary = trigger.locator('[data-acp-option-summary="config:speed"]')
+      await summary.waitFor({ state: 'visible' })
+      expect(await summary.innerText()).toContain(value)
+      expect(await summary.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+      expect(await trigger.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1)
+      await expectSameRow()
     }
     const mark = '[data-acp-agent-icon="devin"]'
     await model.locator(mark).waitFor()
@@ -190,6 +200,8 @@ it('tracks model-specific speed through selection, acknowledgement, reload, rese
     await host.ctx.settings.update('dsh-acp-adapter', { expandAgentSettings: true })
     const expanded = card.locator('[data-acp-expanded-setting="config:speed"]')
     await expanded.waitFor()
+    await trigger.locator(chevron).waitFor()
+    await expanded.locator(chevron).waitFor()
     await expectLabel('Smart')
     expect(await expanded.textContent()).toBe('Fast')
     await capture('composer-expanded-zh-dark')
@@ -201,7 +213,7 @@ it('tracks model-specific speed through selection, acknowledgement, reload, rese
     await trigger.locator(mark).waitFor()
     expect(await model.locator(mark).isVisible()).toBe(false)
     expect(await trigger.getAttribute('aria-label')).toContain('Fast')
-    await expectSameRow()
+    await expectVisibleSpeed('Fast')
     await capture('composer-390-zh-dark')
     await trigger.click()
     await speed.waitFor()
@@ -213,6 +225,23 @@ it('tracks model-specific speed through selection, acknowledgement, reload, rese
     expect(bounds.x + bounds.width).toBeLessThanOrEqual(390)
     await page.keyboard.press('Escape')
     await page.keyboard.press('Escape')
+    await setSpeed('Standard')
+    await expectLabel('Smart · Standard')
+    await expectVisibleSpeed('Standard')
+    await capture('composer-standard-390-zh-dark')
+    await setSpeed('Fast')
+    await expectLabel('Smart · Fast')
+    // Only the isolated mock changes mode. No message is sent in this mode.
+    await trigger.click()
+    await page.getByRole('menuitem', { name: /^Bypass Permissions/ }).click()
+    await expectLabel('Bypass Permissions · Fast')
+    expect(await trigger.locator(mark).count()).toBe(0)
+    await trigger.locator('[data-icon*="warning-triangle-outline"]').waitFor()
+    await expectVisibleSpeed('Fast')
+    await capture('composer-warning-390-zh-dark')
+    await trigger.click()
+    await page.getByRole('menuitem', { name: /^Smart/ }).click()
+    await expectLabel('Smart · Fast')
     await host.ctx.settings.update('dsh-acp-adapter', { expandAgentSettings: false })
     await host.ctx.settings.replace('locale', { preference: 'en' })
     await page.setViewportSize({ width: 1440, height: 960 })

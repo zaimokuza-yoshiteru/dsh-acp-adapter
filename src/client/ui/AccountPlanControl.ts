@@ -7,6 +7,7 @@ import {
   useState,
   type CSSProperties,
   type ComponentProps,
+  type FocusEvent,
   type KeyboardEvent,
   type MouseEvent,
 } from 'react'
@@ -16,6 +17,7 @@ import {
   IconCloseOutlineMedium,
   IconGaugeOutlineMedium,
   MenuSurface,
+  StateDot,
   Tooltip,
   useDismissOnOutsidePointer,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
@@ -28,7 +30,7 @@ import type { ComposerDefaults } from '../coordinator/composer-catalog.ts'
 import { ApprovalReviewHistory, type ReadApprovalReviews } from './ApprovalReviewHistory.ts'
 import { ApprovalReviewBadge } from './ApprovalReviewBadge.ts'
 import type { ComposerReviewStatus } from '../data/stores/composer-review.ts'
-import { accountLabels, accountIndicator, AccountUsageContent } from './AccountUsageRow.ts'
+import { accountLabels, accountIndicator, accountQueryNotice, AccountUsageContent } from './AccountUsageRow.ts'
 import type { AcpSectionWire } from './AcpSection.ts'
 import { useAccountQuery } from './use-account-query.ts'
 import { profileIcon } from './AgentIcon.ts'
@@ -103,9 +105,8 @@ export function AccountPlanControl({
   const query = useAccountQuery(permitted ? targetKey : null, launcher, queries, read, expanded, anchor)
   const indicator = accountIndicator(query.view, selection?.model, t, formatLocale?.() ?? 'en')
   const pending = query.phase === 'reading'
-  const description = [labels.check, indicator?.details, pending && t(indicator ? 'accountUpdating' : 'accountReading')]
-    .filter(Boolean)
-    .join(' · ')
+  const notice = !indicator || pending || query.view?.stale ? accountQueryNotice(query, t) : null
+  const description = [indicator?.details, notice].filter(Boolean).join(' · ')
   const panelId = `dsh-acp-plan-${sessionId}-${instanceId}`
   const anchorStyle: CSSProperties & Record<'--acp-plan-anchor', string> = {
     '--acp-plan-anchor': `--acp-plan-${instanceId.replaceAll(':', '')}`,
@@ -130,6 +131,10 @@ export function AccountPlanControl({
   const close = () => {
     setOpen(false)
     anchor.current?.focus({ preventScroll: true })
+  }
+  const dismissOnBlur = ({ relatedTarget }: FocusEvent) => {
+    if (open && relatedTarget && relatedTarget !== anchor.current && !surface.current?.contains(relatedTarget))
+      setOpen(false)
   }
   return h(
     'span',
@@ -159,7 +164,7 @@ export function AccountPlanControl({
       }),
     showPlan &&
       h(Tooltip, {
-        label: description,
+        label: description ? labels.check + ' · ' + description : labels.check,
         side: 'top',
         delayMs: 500,
         portal: true,
@@ -175,7 +180,7 @@ export function AccountPlanControl({
             'aria-controls': open ? panelId : undefined,
             'aria-label': labels.check,
             'aria-busy': pending || undefined,
-            'aria-description': indicator?.details,
+            'aria-description': description || undefined,
             'data-stale': query.view?.stale || undefined,
             onClick: (event: MouseEvent<HTMLButtonElement>) => {
               if (open) return close()
@@ -183,10 +188,15 @@ export function AccountPlanControl({
               setOpenedFor(targetKey)
               setOpen(true)
             },
+            onBlur: dismissOnBlur,
             onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => {
-              if (open && event.key === 'Escape') {
+              if (!open) return
+              if (event.key === 'Escape') {
                 event.stopPropagation()
                 close()
+              } else if (event.key === 'Tab' && !event.shiftKey) {
+                event.preventDefault()
+                closeButton.current?.focus({ preventScroll: true })
               }
             },
           },
@@ -196,11 +206,10 @@ export function AccountPlanControl({
                 { className: css.meter, 'data-dsh-acp-quota': '' },
                 h('span', { className: css.period }, indicator.period),
                 indicator.value !== null && h('progress', { value: indicator.value, max: 100, 'aria-hidden': true }),
-                h('span', null, indicator.amount),
-                query.view?.stale && h('span', { 'aria-hidden': true }, '!'),
+                h('span', null, indicator.amount, query.view?.stale && h('span', { 'aria-hidden': true }, ' !')),
               )
-            : pending && (queries === 'devin' || queries === 'codex')
-              ? h('span', { className: css.loadingMeter, 'aria-hidden': true })
+            : pending
+              ? h('span', { className: css.loadingMeter, 'aria-hidden': true }, h(StateDot, { state: 'ongoing' }))
               : h(IconGaugeOutlineMedium, { size: 16 }),
         ),
       }),
@@ -217,10 +226,22 @@ export function AccountPlanControl({
               className: css.panel,
               style: anchorStyle,
               'aria-labelledby': `${panelId}-title`,
+              onBlur: dismissOnBlur,
               onKeyDown: (event) => {
                 if (event.key === 'Escape') {
                   event.stopPropagation()
                   close()
+                } else if (event.key === 'Tab') {
+                  // The native portal is at the end of the document. Resume keyboard
+                  // navigation at the composer when the user leaves either edge.
+                  const actions = event.currentTarget.querySelectorAll('button:not(:disabled), a[href]')
+                  const edge = event.shiftKey ? closeButton.current : actions[actions.length - 1]
+                  // During refresh focus moves to the details group. With no
+                  // links or retry button, the only action precedes that group.
+                  if (event.target === edge || (!event.shiftKey && edge === closeButton.current)) {
+                    event.preventDefault()
+                    close()
+                  }
                 }
               },
             },

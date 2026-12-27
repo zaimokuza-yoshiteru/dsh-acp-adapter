@@ -82,6 +82,10 @@
   display: inline-flex;
 }
 
+.triggerText {
+  display: contents;
+}
+
 .summary,
 .more {
   color: var(--dsw-alias-label-tertiary);
@@ -168,7 +172,7 @@
     flex-shrink: 0;
     max-width: 50%;
   }
-  .triggerLabel:has(+ .chevron) {
+  .triggerLabel:only-child {
     max-width: none;
     flex-shrink: 1;
   }
@@ -195,12 +199,44 @@
   .trigger:not(.retryTrigger) {
     max-width: 86px;
   }
-  .summary,
   .more {
     display: none;
   }
 }
+/* Reserve the rest of the row for DSH's compact controls and the stacked
+   quota meter. Longer values can wrap within the same native 28px button. */
+@container (min-width: 305px) and (max-width: 374px) {
+  .trigger:has(.summary) {
+    max-width: min(150px, 100cqi - 205px);
+    padding-inline: 4px;
+  }
+  .triggerText:has(.summary) {
+    --separator-width: 9px;
+    display: flex;
+    flex-wrap: wrap;
+    min-width: 0;
+    overflow: hidden;
+    column-gap: var(--separator-width);
+    line-height: 14px;
+  }
+  /* The dot occupies the gap and falls outside the text box on a line break. */
+  .summary {
+    margin-inline-start: calc(-1 * var(--separator-width));
+  }
+  .separator {
+    display: inline-block;
+    width: var(--separator-width);
+    white-space: normal;
+    text-align: center;
+  }
+  .trigger:has(.summary) .chevron {
+    display: none;
+  }
+}
 @container (max-width: 304px) {
+  .summary {
+    display: none;
+  }
   .loading {
     width: 40px;
   }

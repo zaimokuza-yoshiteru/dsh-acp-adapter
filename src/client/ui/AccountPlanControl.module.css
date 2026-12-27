@@ -49,11 +49,10 @@
   color: var(--dsw-alias-label-tertiary);
 }
 .loadingMeter {
+  display: inline-flex;
+  justify-content: center;
   width: 38px;
-  height: 4px;
   margin-inline: 6px;
-  border-radius: var(--dsw-radius-sm);
-  background: var(--dsw-alias-interactive-bg-active);
 }
 .meter progress {
   width: 38px;
@@ -82,6 +81,19 @@
   .meter progress,
   .loadingMeter {
     width: 20px;
+  }
+}
+/* Make room for the Agent's current option without losing the quota bar. */
+@container (min-width: 305px) and (max-width: 374px) {
+  .meter:has(progress) {
+    flex-direction: column;
+    gap: 2px;
+    line-height: 16px;
+    padding-inline: 2px;
+  }
+  .meter progress {
+    order: 1;
+    width: 30px;
   }
 }
 @container (max-width: 320px) {
@@ -115,10 +127,18 @@
 .panel [data-dsh-acp-account-details] {
   gap: 8px 12px;
 }
+/* A refresh transfers focus from its button to the live account details. */
+[data-dsh-acp-account-details]:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 4px;
+  border-radius: var(--dsw-radius-sm);
+}
 .notice[data-updating] {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   color: var(--dsw-alias-label-secondary);
   font-size: 12px;
-  order: -1;
 }
 .trigger[aria-expanded='true'],
 .trigger:active {
@@ -224,4 +244,7 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 2px 8px;
+}
+.footer > button {
+  margin-inline-start: auto;
 }

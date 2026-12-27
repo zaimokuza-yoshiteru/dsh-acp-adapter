@@ -136,9 +136,10 @@ export function AgentSessionMenu({
   const summary = agentControlSummary(groups, primaryGroup, inlineGroups, preferredSetting)
   const secondary = !unconfirmed && summary.visible
   const compactLabel = !primaryGroup && secondary ? secondary.name : label
-  const toggleLabel = (group: AgentControlGroup, prefix = '') =>
+  const toggleLabel = (group: AgentControlGroup, prefix?: ReactNode) =>
     h('span', { className: css.toggleLabel }, prefix, h('span', null, group.name), ' ', group.current)
   const showName = primaryGroup && secondary && showAgentToggleName(secondary)
+  const separator = h('span', { className: css.separator }, ' · ')
   const main = primaryGroup?.choices.find((choice) => choice.current)
   const warn = bypassChoice(primaryGroup, main)
   const title = [
@@ -290,17 +291,22 @@ export function AgentSessionMenu({
           !warn && agentIcon && h('span', { className: css.compactAgentIcon, 'aria-hidden': true }, agentIcon),
           h(
             'span',
-            { className: css.triggerLabel },
-            inlineSetting && primaryGroup && showAgentToggleName(primaryGroup)
-              ? toggleLabel(primaryGroup)
-              : compactLabel,
-          ),
-          secondary &&
+            { className: css.triggerText },
             h(
               'span',
-              { className: css.summary, 'data-acp-option-summary': secondary.id },
-              showName ? toggleLabel(secondary, ' · ') : ' · ' + secondary.current,
+              { className: css.triggerLabel },
+              inlineSetting && primaryGroup && showAgentToggleName(primaryGroup)
+                ? toggleLabel(primaryGroup)
+                : compactLabel,
             ),
+            secondary &&
+              h(
+                'span',
+                { className: css.summary, 'data-acp-option-summary': secondary.id },
+                showName ? toggleLabel(secondary, separator) : separator,
+                !showName && secondary.current,
+              ),
+          ),
           secondary && summary.more > 0 && h('span', { className: css.more }, '+' + summary.more),
           h(IconChevronDownOutlineMedium, {
             size: 12,

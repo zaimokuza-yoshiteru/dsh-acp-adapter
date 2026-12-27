@@ -46,10 +46,15 @@ function fixture(initial: AcpAccountUsageView = empty, mode: Parameters<typeof w
     return cache
   }
   const events: AccountResult[] = []
-  const watcher = watchAccount(standard('profile'), 'devin', read, mode, (state) => events.push(state))
-  dispose.push(watcher.dispose)
+  const refreshState = {}
+  const watch = (next: Parameters<typeof watchAccount>[3]) => {
+    const watcher = watchAccount(standard('profile'), 'devin', read, next, (state) => events.push(state), refreshState)
+    dispose.push(watcher.dispose)
+    return watcher
+  }
   return {
-    watcher,
+    watcher: watch(mode),
+    watch,
     events,
     calls,
     read,
@@ -267,6 +272,129 @@ it('does not spin or poll billing when usage is unavailable', async () => {
   expect(f.last()?.view?.windows).toEqual([])
   await advance(20)
   expect(f.reads()).toEqual(['auto', 'auto'])
+})
+
+it('does not repeat a failed manual refresh on focus when the Host still has the same old preview', async () => {
+  const previous = { ...usage(42), checkedAt: Date.now() - period - 1000 }
+  const f = fixture(previous, 'open')
+  f.load(async () => {
+    throw new Error('transport')
+  })
+  f.watcher.visible(true)
+  await advance()
+  expect(f.last()).toEqual({ phase: 'failed' })
+  f.watcher.focus()
+  await advance(100)
+  expect(f.reads()).toEqual(['manual'])
+  expect(f.last()).toEqual({ phase: 'failed' })
+  f.replace(usage(23))
+  f.watcher.focus()
+  await advance()
+  expect(f.last()?.view?.windows[0]?.remainingPercent).toBe(23)
+  expect(f.reads()).toEqual(['manual'])
+})
+
+it.each([false, true])(
+  'retries a failed refresh once after the cooldown while still open (reset=%s)',
+  async (reset) => {
+    const f = fixture(usage(42, reset ? Date.now() + 2000 : null), 'open')
+    f.load(async () => {
+      throw new Error('transport')
+    })
+    f.watcher.visible(true)
+    await advance(1000)
+    f.watcher.focus()
+    f.load(async () => usage(0))
+    await advance(period - 1001)
+    expect(f.reads()).toEqual(['manual'])
+    expect(f.last()).toEqual({ phase: 'failed' })
+    await advance(1)
+    expect(f.reads()).toEqual(['manual', 'auto'])
+    expect(f.last()).toEqual({ phase: 'done', view: usage(0) })
+  },
+)
+
+it.each(['reopen', 'new preview', 'automatic retry'])(
+  'keeps a failed refresh visible after closing until recovery by %s',
+  async (recovery) => {
+    const previous = { ...usage(42), checkedAt: Date.now() - 1000 }
+    const f = fixture(previous, 'open')
+    f.load(async () => {
+      throw new Error('transport')
+    })
+    f.watcher.visible(true)
+    await advance(10_000)
+    expect(f.last()).toEqual({ phase: 'failed' })
+    f.watcher.dispose()
+    const closed = f.watch('close')
+    closed.visible(true)
+    await advance()
+    closed.focus()
+    await advance()
+    expect(f.last()).toEqual({ phase: 'failed' })
+    expect(f.reads()).toEqual(['manual'])
+    f.load(async () => usage(0))
+    if (recovery === 'reopen') {
+      closed.dispose()
+      f.watch('open').visible(true)
+    } else if (recovery === 'new preview') {
+      f.replace(usage(0))
+      closed.focus()
+    } else {
+      await advance(period - 10_001)
+      expect(f.reads()).toEqual(['manual'])
+      await advance(1)
+    }
+    await advance()
+    expect(f.last()).toMatchObject({ phase: 'done', view: { windows: [{ remainingPercent: 0 }] } })
+    expect(f.reads()).toEqual(
+      recovery === 'reopen' ? ['manual', 'manual'] : recovery === 'new preview' ? ['manual'] : ['manual', 'auto'],
+    )
+  },
+)
+
+it.each([false, true])(
+  'settles a refresh after close without overwriting a newer check (reopen: %s)',
+  async (reopen) => {
+    const previous = usage(42)
+    const f = fixture(previous, 'open')
+    const first = Promise.withResolvers<AcpAccountUsageView>()
+    f.load(() => first.promise)
+    f.watcher.visible(true)
+    await advance()
+    f.watcher.dispose()
+    const closed = f.watch('close')
+    closed.visible(true)
+    await advance()
+    expect(f.last()).toEqual({ phase: 'reading', view: previous })
+    if (reopen) {
+      closed.dispose()
+      f.load(async () => usage(0))
+      f.watch('open').visible(true)
+      await advance()
+    }
+    first.reject(new Error('transport'))
+    await advance()
+    expect(f.last()).toEqual(reopen ? { phase: 'done', view: usage(0) } : { phase: 'failed' })
+    expect(f.reads()).toEqual(reopen ? ['manual', 'manual'] : ['manual'])
+  },
+)
+
+it('does not turn closing a manual check with an overdue preview into another live read', async () => {
+  const previous = { ...usage(42), checkedAt: Date.now() - period - 1000 }
+  const f = fixture(previous, 'close')
+  f.watcher.visible(true)
+  await advance()
+  f.watcher.focus()
+  await advance(30_001)
+  expect(f.reads()).toEqual([])
+  expect(f.last()?.view).toEqual(previous)
+  f.replace(usage(83))
+  f.watcher.focus()
+  await advance()
+  expect(f.last()?.view?.windows[0]?.remainingPercent).toBe(83)
+  await advance(period)
+  expect(f.reads()).toEqual(['auto'])
 })
 it.each(['unchanged', 'unavailable'])(
   'bounds repeated lookups across composers when the automatic reply is %s',
