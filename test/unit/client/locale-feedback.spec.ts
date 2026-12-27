@@ -44,6 +44,7 @@ vi.mock('react', () => ({
   },
   useCallback: (callback: unknown) => callback,
   useSyncExternalStore: (_subscribe: unknown, read: () => unknown) => read(),
+  useLayoutEffect: (effect: () => void) => hooks.effects.push(effect),
   useEffect: (effect: () => (() => void) | undefined, dependencies: readonly unknown[]) => {
     const index = hooks.cursor++
     const previous = hooks.cells[index] as readonly unknown[] | undefined
