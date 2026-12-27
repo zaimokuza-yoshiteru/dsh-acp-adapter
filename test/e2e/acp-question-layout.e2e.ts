@@ -61,7 +61,7 @@ async function geometry(card: Locator) {
       const target = element.querySelector(selector)
       if (target === null) throw new Error(`Missing question surface ${selector}`)
       const { x, y, width, height } = target.getBoundingClientRect()
-      return { x, y, width, height }
+      return { x, y, width, height, clientWidth: target.clientWidth }
     }
     const { x, y, width, height } = element.getBoundingClientRect()
     return {
@@ -97,6 +97,9 @@ async function assertFits(page: Page, card: Locator) {
   expect(box.footer.y + box.footer.height).toBeLessThanOrEqual(box.card.y + box.card.height + 1)
   expect(box.body.height).toBeGreaterThan(0)
   expect(Math.abs(box.operation.x - box.detail.x)).toBeLessThanOrEqual(1)
+  const leftInset = box.detail.x - box.body.x
+  const rightInset = box.body.clientWidth - box.detail.width - leftInset
+  expect(Math.abs(leftInset - rightInset)).toBeLessThanOrEqual(1)
   expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
   // The card hides overflow. Check both the text inside each control and

@@ -86,7 +86,7 @@
 
 .detail {
   min-width: 0;
-  margin-inline: var(--acp-question-row-inset);
+  padding-inline: var(--acp-question-row-inset);
 }
 
 .detail [data-disclosure-row] {
