@@ -112,6 +112,19 @@
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+.batchFooter {
+  min-width: 0;
+  width: 100%;
+}
+.batchNotice {
+  margin: 0;
+  color: var(--dsw-alias-state-warn-primary);
+  font: var(--dsw-font-xs-13);
+  overflow-wrap: anywhere;
+}
+.batchNotice:not(:empty) {
+  margin-bottom: 8px;
+}
 .batchScope {
   list-style: none;
   padding: 0;

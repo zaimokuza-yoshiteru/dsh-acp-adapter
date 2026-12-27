@@ -18,6 +18,9 @@ vi.mock('react', () => ({
   useEffect: (effect: () => unknown) => {
     if (hooks.active) hooks.effects.push(effect)
   },
+  useLayoutEffect: (effect: () => void) => {
+    if (hooks.active) hooks.effects.push(effect)
+  },
   useRef: (current: unknown) => {
     if (!hooks.active) return { current }
     const slot = hooks.cursor++
@@ -431,7 +434,7 @@ it.each(['confirm', 'dismiss', 'replace'] as const)(
     }
     if (action === 'replace') {
       expect(confirm.props.disabled).toBe(true)
-      expect(textContent(dialog)).toContain('teamBatchChanged')
+      expect(textContent(dialog.props.footer)).toContain('teamBatchChanged')
     } else {
       expect(elements(render()).some((node) => node.props.title === 'teamReviewBatch')).toBe(false)
     }

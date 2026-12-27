@@ -4,6 +4,7 @@ import { expect, it } from 'vitest'
 import { launchBrowser, newEnglishPage, type TestBrowser } from './browser.ts'
 import { manageAgent, openAcpPluginDetail } from './plugin-panel.helpers.ts'
 import { launchAdapterWorld } from './scaffold.ts'
+import { en } from '../../src/client/ui/locales.ts'
 
 it('chooses an OpenCode project directory from the Host and persists only the saved single-tool rule', async () => {
   const host = await launchAdapterWorld()
@@ -49,7 +50,21 @@ it('chooses an OpenCode project directory from the Host and persists only the sa
       await field.scrollIntoViewIfNeeded()
       await page.screenshot({ path: join(evidence, 'opencode-project-directory.png'), animations: 'disabled' })
     }
-    await detail.getByRole('button', { name: 'Save', exact: true }).click()
+    const save = detail.getByRole('button', { name: 'Save', exact: true })
+    const settings = detail.getByRole('button', { name: 'Connection settings', exact: true })
+    const executable = detail.locator('#dsh-acp-local-command')
+    await detail.getByText(en.openCodeProjectPermissions, { exact: true }).click()
+    if ((await settings.getAttribute('aria-expanded')) !== 'true') await settings.click()
+    await executable.fill('my-wrapper')
+    await settings.click()
+    await save.click()
+    const conflict = detail.getByText(en.errorOpenCodeProjectLauncher, { exact: true })
+    await conflict.waitFor({ timeout: 5000 })
+    await expect.poll(() => conflict.evaluate((node) => node === document.activeElement)).toBe(true)
+    expect(stored().agents.local.openCodeProjectTools ?? []).toEqual([])
+    await settings.click()
+    await executable.fill(command)
+    await save.click()
     await expect
       .poll(() => stored().agents.local.openCodeProjectTools)
       .toEqual([{ directory: project, tool: 'todo_write' }])

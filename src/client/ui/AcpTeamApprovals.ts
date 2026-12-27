@@ -1,7 +1,7 @@
-import { createElement as h, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { createElement as h, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { MouseEvent, ReactNode } from 'react'
 import css from './AcpTeamApprovals.module.css'
-import { Button, StateDot } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button, isBehindModal, StateDot } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { ScopedModal } from './ScopedModal.ts'
 import type { PropsLocale, PropsRuntime, HostObservable } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session-status/client'
@@ -278,6 +278,35 @@ export function AcpTeamApprovals({
       !pendingCarriers.some((row) => row.pending === request) ||
       !actionableChildRequest(request),
   )
+  const card = useRef<HTMLElement>(null)
+  const cancel = useRef<HTMLButtonElement>(null)
+  const confirm = useRef<HTMLButtonElement>(null)
+  const returnTo = useRef<HTMLElement | null>(null)
+  const closeBatch = () => {
+    returnTo.current = card.current?.closest<HTMLElement>('[data-conversation-session]') ?? null
+    setBatchReview(undefined)
+  }
+  useLayoutEffect(() => {
+    // Disabling the focused confirmation can move focus to body before this commit finishes.
+    const button = cancel.current
+    if (scopeChanged && button && !isBehindModal(button)) {
+      const doc = button.ownerDocument
+      if (doc.activeElement === confirm.current || doc.activeElement === doc.body) button.focus()
+    }
+  }, [scopeChanged])
+  useLayoutEffect(() => {
+    // Modal restores its own trigger when possible. A changed batch may have removed it or the entire card.
+    const chat = returnTo.current
+    returnTo.current = null
+    if (!chat?.isConnected || chat.dataset.conversationSession !== sessionId || isBehindModal(chat)) return
+    const doc = chat.ownerDocument
+    if (doc.activeElement !== doc.body) return
+    const row = card.current?.querySelector<HTMLElement>('[data-team-pending-member]')
+    if (row) return focusRequestSurface(row)
+    // The empty card may only be a loading placeholder. A later request must not reclaim focus.
+    chat.querySelector<HTMLElement>('[data-composer-input]')?.focus()
+    if (doc.activeElement === doc.body && card.current) focusRequestSurface(card.current)
+  }, [review, sessionId])
   const confirmBatch = () => {
     if (!review || scopeChanged || busy || !isCurrent(sessionId)) return
     setBatchReview(undefined)
@@ -310,6 +339,7 @@ export function AcpTeamApprovals({
     'section',
     {
       className: css.card,
+      ref: card,
       'data-acp-team-approvals': '',
       'data-acp-child-approvals': '',
       'aria-label': pendingTitle,
@@ -488,19 +518,24 @@ export function AcpTeamApprovals({
           contentClassName: css.batchContent!,
           description: t('teamBatchHint', { count: review.entries.length }),
           closeLabel: t('teamManageClose'),
-          onClose: () => setBatchReview(undefined),
+          onClose: closeBatch,
           footer: h(
             'div',
-            { className: css.actions },
+            { className: css.batchFooter },
+            h('p', { role: 'status', className: css.batchNotice }, scopeChanged ? t('teamBatchChanged') : null),
             h(
-              Button,
-              { variant: 'outline', ...{ 'data-modal-autofocus': '' }, onClick: () => setBatchReview(undefined) },
-              t('cancel'),
-            ),
-            h(
-              Button,
-              { variant: 'primary', disabled: busy || scopeChanged === true, onClick: confirmBatch },
-              t('teamConfirmBatch', { count: review.entries.length }),
+              'div',
+              { className: css.actions },
+              h(
+                Button,
+                { ref: cancel, variant: 'outline', ...{ 'data-modal-autofocus': '' }, onClick: closeBatch },
+                t('cancel'),
+              ),
+              h(
+                Button,
+                { ref: confirm, variant: 'primary', disabled: busy || scopeChanged === true, onClick: confirmBatch },
+                t('teamConfirmBatch', { count: review.entries.length }),
+              ),
             ),
           ),
         },
@@ -520,7 +555,6 @@ export function AcpTeamApprovals({
             ),
           ),
         ),
-        scopeChanged ? h('p', { role: 'status', className: css.hint }, t('teamBatchChanged')) : null,
       ),
     error === undefined ? null : h('p', { role: 'status', className: css.error }, error),
   )

@@ -146,7 +146,7 @@ const zh = {
   teamConfirmBatch: '确认逐项允许一次（{count} 项）',
   teamBatchScope: '将允许的成员和操作',
   teamBatchNoDetail: '请求未提供操作目标或其他说明。',
-  teamBatchChanged: '待审请求已变化。请关闭后重新核对当前列表。',
+  teamBatchChanged: '待审请求已变化。请关闭后查看最新状态。',
   teamBatchHint: '仅处理当前 {count} 项审批；允许仅限本次，其他问题需单独处理',
   teamAnswerFailed: '{count} 个请求提交失败，请查看仍待处理的请求后重试。',
   teamApprovalOne: '1 项待审批',
@@ -509,7 +509,8 @@ const zh = {
   autoResumePending: 'DSH 正在自动继续，等待 Agent 确认收到消息。',
   autoResumeDelivered: 'Agent 已收到自动继续消息。请查看回复确认先前任务的结果。',
   autoResumeUnconfirmed: '自动继续消息是否送达尚未确认。再次发送前，请先核对先前任务的结果。',
-  recoveryContinueOnSend: '上次请求的结果尚未确认。发送新消息时会尝试重连原会话，上次请求不会重发。',
+  recoveryContinueOnSend:
+    '上次请求的结果未知，请先核对。发送新消息或在可用时选择“继续发送队列”，会尝试重连原会话，不会重发上次请求。',
   recoveryReconnected: '已接回原 Agent 会话，可以直接发送新消息。上一条请求的执行结果仍未确认。',
   recoveryOutcomeUnknown: '上次操作可能已经执行，请先核对结果。重新连接原会话不会重发上次请求。',
   recoveryReconnectRequired: '暂时无法连接原会话，可以重试。',
@@ -568,6 +569,7 @@ const zh = {
   auditOperations: '操作记录',
   auditTechnical: '技术记录',
   auditNoIssues: '暂无已记录的 ACP 异常。',
+  auditNoOtherIssues: '未记录其他 ACP 异常。',
   auditScanMore: '已检查范围内暂无匹配记录，仍有记录待检查。',
   auditScope: '仅显示 ACP 记录，可能不含 Agent 内部错误。',
   auditAccessDenied: '无法继续访问此会话的排障记录',
@@ -1048,7 +1050,7 @@ const en: Record<AcpLocaleKey, string> = {
   teamConfirmBatch: 'Allow each once ({count})',
   teamBatchScope: 'Members and operations to allow',
   teamBatchNoDetail: 'The request provides no target or further details.',
-  teamBatchChanged: 'Pending requests have changed. Close this dialog and review the current list.',
+  teamBatchChanged: 'Pending requests changed. Close this dialog to check their current status.',
   teamBatchHint: 'Only the current {count} approvals, once each. Handle other requests individually.',
   teamAnswerFailed: 'Failed submissions ({count}). Review the pending requests and retry.',
   teamApprovalOne: '1 approval',
@@ -1429,7 +1431,7 @@ const en: Record<AcpLocaleKey, string> = {
   autoResumeDelivered: 'The Agent received the automatic continuation. Check the reply for the earlier task’s outcome.',
   autoResumeUnconfirmed: 'Automatic continuation delivery is unconfirmed. Check the earlier task before sending again.',
   recoveryContinueOnSend:
-    'The previous request’s outcome is unknown. Sending a new message will try to reconnect this conversation without resending the previous request.',
+    'The last request’s outcome is unknown. Check what ran first. Send a new message or, if available, select “Resume queue” to try reconnecting without resending the last request.',
   recoveryReconnected:
     'Reconnected to the original Agent session. You can send a new message. The previous request’s outcome is still unknown.',
   recoveryOutcomeUnknown:
@@ -1493,6 +1495,7 @@ const en: Record<AcpLocaleKey, string> = {
   auditOperations: 'Operations',
   auditTechnical: 'Technical records',
   auditNoIssues: 'No recorded ACP issues.',
+  auditNoOtherIssues: 'No other ACP issues recorded.',
   auditScanMore: 'No matching records in the checked range; more records remain to be checked.',
   auditScope: 'Only recorded ACP events appear here. Internal Agent errors may be missing.',
   auditAccessDenied: 'Access to troubleshooting records for this chat is unavailable.',

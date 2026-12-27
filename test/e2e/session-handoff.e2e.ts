@@ -1001,6 +1001,37 @@ it('protects local edits when another window has already saved a different hando
         expect(await otherEditor.getByRole('checkbox').isChecked()).toBe(false)
         expect(targetPrompts()).toHaveLength(0)
 
+        // A newer save can also arrive while the other window is about to discard.
+        const originalSize = required(other.viewportSize())
+        await other.setViewportSize({ width: 390, height: 540 })
+        await otherEditor.getByRole('button', { name: 'Discard handoff', exact: true }).click()
+        const discard = other.getByRole('dialog', { name: 'Discard this handoff draft?' })
+        await discard.getByRole('button', { name: 'Discard handoff', exact: true }).focus()
+        await page.bringToFront()
+        await documentField.fill('Updated while confirming discard')
+        await editor.getByText('Draft saved', { exact: true }).waitFor()
+        await other.bringToFront()
+        // Headless windows can both retain focus. Trigger the same refresh as switching windows.
+        await other.evaluate(() => window.dispatchEvent(new Event('focus')))
+        const conflict = otherEditor.getByRole('alert').filter({ hasText: /Another window changed/ })
+        await conflict.waitFor()
+        expect(await discard.isVisible()).toBe(false)
+        expect(
+          await conflict.evaluate((alert) => {
+            const box = alert.getBoundingClientRect()
+            const editor = alert.closest('form')!.getBoundingClientRect()
+            return alert === document.activeElement && box.top >= editor.top - 1 && box.bottom <= editor.bottom + 1
+          }),
+        ).toBe(true)
+        await other.keyboard.press('Enter')
+        expect(await otherField.inputValue()).toBe('Draft from the first window')
+        await other.keyboard.press('Tab')
+        const reload = otherEditor.getByRole('button', { name: 'Load saved draft' })
+        expect(await reload.evaluate((el) => el === document.activeElement)).toBe(true)
+        await other.keyboard.press('Enter')
+        await expect.poll(() => otherField.inputValue()).toBe('Updated while confirming discard')
+        await other.setViewportSize(originalSize)
+
         // Hold B's autosave behind A's final action. Its late reply contains A's
         // terminal state, never an acknowledgement of B's pending text.
         const clipboard = await captureHandoffClipboard(other)

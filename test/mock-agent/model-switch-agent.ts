@@ -20,7 +20,10 @@ const options = (model: string, id = 'model') => [
     category: 'model',
     name: 'Model',
     currentValue: model,
-    options: modelIds.map((value) => ({ name: value.toUpperCase(), value })),
+    options: modelIds.map((value) => ({
+      name: value === 'a' ? (process.env.MOCK_SWITCH_LABEL ?? 'A') : value.toUpperCase(),
+      value,
+    })),
   },
 ]
 const lifetime = new AbortController()

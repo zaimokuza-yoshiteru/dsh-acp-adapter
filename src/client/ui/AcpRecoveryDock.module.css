@@ -163,6 +163,24 @@
   --dsw-elevation-stroke-color: var(--dsw-alias-border-l1);
 }
 
+[data-acp-managed-model-recovery] .historySurface {
+  /* Long Agent-provided model names share this space with the composer. */
+  box-sizing: border-box;
+  max-height: clamp(36dvh, 100dvh - 14rem, 50dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+[data-acp-managed-model-recovery] .historySurface > button {
+  min-width: 0;
+  max-width: 100%;
+  height: auto;
+  min-height: 28px;
+  padding-block: 4px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .historySurface .summaryText {
   flex-basis: 17em;
 }
