@@ -423,6 +423,10 @@
   flex-direction: column;
   gap: 6px;
 }
+.field,
+.error[tabindex] {
+  scroll-margin-block: 16px;
+}
 .preferenceDetails {
   font-size: 13px;
 }

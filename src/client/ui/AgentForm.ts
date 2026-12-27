@@ -46,7 +46,13 @@ export function AgentForm(props: {
   }, [])
   const [invalidSubmissions, setInvalidSubmissions] = useState(0)
   useEffect(() => {
-    if (invalidSubmissions > 0) form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
+    if (!invalidSubmissions) return
+    const invalid = form.current?.querySelector<HTMLElement>('[aria-invalid="true"], [role="alert"][tabindex="-1"]')
+    if (!invalid) return
+    invalid.focus()
+    // Native focus can leave the explanation below the fold on touch screens.
+    const field = invalid.closest(`.${css.field}`) ?? invalid
+    field.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [invalidSubmissions])
   const [failure, setFailure] = useState<{
     key: 'actionSaveFailed' | 'projectDirectoryPickerFailed'
@@ -498,7 +504,7 @@ export function AgentForm(props: {
             { className: css.advancedFields },
             h('p', { className: css.hint }, t('openCodeProjectPermissionsHint')),
             projectError?.key === 'errorOpenCodeProjectLauncher'
-              ? h('p', { className: css.error, role: 'alert' }, t(projectError.key))
+              ? h('p', { className: css.error, role: 'alert', tabIndex: -1 }, t(projectError.key))
               : null,
             picking && !disabled && directOpenCode && projectTools.includes(picking) && props.picker
               ? props.picker.render(props.picker.factory, {

@@ -25,7 +25,13 @@ it('focuses the invalid executable and explains where to put arguments in both n
   let browser: TestBrowser | undefined
   try {
     browser = await launchBrowser({ headless: true, channel: process.env.DSH_E2E_BROWSER_CHANNEL })
-    const page = await newEnglishPage(browser)
+    const page = await browser.newPage({
+      viewport: { width: 1440, height: 960 },
+      locale: 'en-US',
+      timezoneId: 'Asia/Shanghai',
+      isMobile: true,
+      hasTouch: true,
+    })
     await page.goto(host.authenticatedUrl)
     await connectFreshWorkspace(page, host.workspaceCwd)
     const detail = await openAcpPluginDetail(page)
@@ -50,7 +56,8 @@ it('focuses the invalid executable and explains where to put arguments in both n
       expect(await advanced.getAttribute('aria-expanded')).toBe('true')
       expect(await executable.getAttribute('aria-invalid')).toBe('true')
       const description = required(await executable.getAttribute('aria-describedby'))
-      expect(await detail.locator(`[id="${description}"]`).innerText()).toContain(error)
+      const message = detail.locator(`[id="${description}"]`)
+      expect(await message.innerText()).toContain(error)
       const box = required(await executable.boundingBox())
       expect(box.y).toBeGreaterThanOrEqual(0)
       expect(box.y + box.height).toBeLessThanOrEqual(844)
@@ -61,6 +68,12 @@ it('focuses the invalid executable and explains where to put arguments in both n
           animations: 'disabled',
         })
       }
+      expect(
+        await message.evaluate((node) => {
+          const { left, top, bottom, width } = node.getBoundingClientRect()
+          return [top + 1, bottom - 1].every((y) => node.contains(document.elementFromPoint(left + width / 2, y)))
+        }),
+      ).toBe(true)
       await executable.fill('/opt/My Agent/bin/agent')
       await expect.poll(() => executable.getAttribute('aria-invalid')).toBe(null)
       await detail.getByRole('button', { name: cancel, exact: true }).click()
