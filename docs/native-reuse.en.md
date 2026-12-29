@@ -137,6 +137,8 @@ Use DSH sidebar search to find indexed prompts, replies and reasoning. Select a 
 
 ## Troubleshooting and feedback
 
+If an older adapter fails to start with `volatile is not a function`, another plugin may have installed an older Schemastery in the same profile. [Update the adapter](../README.en.md#install-and-update) to a version matching DSH and restart DSH. The adapter bundles its settings validator, so you can leave the other plugins’ dependencies in place.
+
 If you leave a new chat before sending the first message, it may disappear from the sidebar. Select **New Session** in the same workspace and check for your draft.
 
 If output stalls, refresh the ACP diagnostics panel in the chat to see whether it is waiting for an Agent, a tool or a person. Cancelling a permission request only dismisses that request. Use Stop to end the turn. If Antigravity asks for verification, complete it in Antigravity. If authentication failed after dispatch, check the workspace and task history before sending again.

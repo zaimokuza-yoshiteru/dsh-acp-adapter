@@ -9,6 +9,7 @@
 // 规范出处：reference/deepseek-harness packages/client/tsdown.client.ts（preset）、
 // packages/client/web/src/platform.ts（baseline）、scripts/verify-client-packages.ts（门禁）。
 import { execFileSync } from 'node:child_process'
+import { registerHooks } from 'node:module'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import { existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -208,6 +209,24 @@ const REQUIRED_ARTIFACTS = [
 ]
 for (const rel of REQUIRED_ARTIFACTS) {
   if (!existsSync(join(root, rel))) fail(`产物缺失: ${rel}（先跑 pnpm build）`)
+}
+
+// A hoisted profile dependency can mask DSH's Schemastery with a version
+// predating .volatile(). Exercise the emitted config without either library
+// available from the profile, even when the build machine has both installed.
+const isolation = registerHooks({
+  resolve(specifier, context, next) {
+    if (/^@deepseek-ai\/(schemastery|cosmokit)(\/|$)/.test(specifier))
+      throw new Error(`Host settings must not resolve ${specifier} from the profile`)
+    return next(specifier, context)
+  },
+})
+try {
+  const { Config } = await import(new URL('../lib/host/composition/config.js', import.meta.url).href)
+  if (Config({ expandAgentSettings: true }).expandAgentSettings.get() !== true)
+    fail('The built host configuration lost volatile settings')
+} finally {
+  isolation.deregister()
 }
 
 // ---------------------------------------------------------------------------
