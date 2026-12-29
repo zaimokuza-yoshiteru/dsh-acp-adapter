@@ -323,12 +323,13 @@ it('recovers a failed Host health read even when the user has no configured Agen
 })
 
 it.each([zh, en])('keeps the launch diagnostic and a single edit action while rechecking', (locale) => {
+  const id = 'constructor' // Valid ID, also inherited by an empty error map.
   const config = { name: 'Devin', command: 'devin', args: [], env: {} }
   const snapshot: AcpPanelSnapshot = {
     settings: {
       status: 'ready',
       writable: true,
-      agents: { devin: config },
+      agents: { [id]: config },
       aiApproval: false,
       devinReviewModel: 'swe-2-high',
       revision: 1,
@@ -337,11 +338,11 @@ it.each([zh, en])('keeps the launch diagnostic and a single edit action while re
       status: 'loading',
       fetchedAt: 1,
       message: undefined,
-      checkingAgentIds: ['devin'],
+      checkingAgentIds: [id],
       agentErrors: {},
       rows: [
         {
-          id: 'devin',
+          id,
           ...config,
           loginHint: null,
           executable: false,
@@ -359,7 +360,7 @@ it.each([zh, en])('keeps the launch diagnostic and a single edit action while re
     },
   }
   const { tree } = renderPanel(snapshot, locale)
-  const card = nodes(tree).find((node) => node.props['data-dsh-acp-agent'] === 'devin')
+  const card = nodes(tree).find((node) => node.props['data-dsh-acp-agent'] === id)
   expect(text(card)).toContain(locale.refreshing)
   expect(text(card)).toContain('acperr-20300101T010203Z-1-abcdef')
   expect(

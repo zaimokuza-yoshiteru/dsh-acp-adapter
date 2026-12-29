@@ -56,7 +56,8 @@ export function AgentCard(props: {
     previouslyExpanded.current = confirming ? 'delete' : props.editing ? 'edit' : undefined
   }, [expanded, confirming, props.editing])
   const refreshingPanel = props.health.status === 'loading'
-  const checkError = props.health.agentErrors[id]
+  const { agentErrors } = props.health
+  const checkError = Object.hasOwn(agentErrors, id) ? agentErrors[id] : undefined
   const healthRow = healthRowOf(props.health.rows, id)
   const state = healthRow?.state
   // A failed check is a fact about that check, shown apart from "never checked".
