@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import type { ContentBlock, ToolCallContent } from '@agentclientprotocol/sdk'
-import { activityToolOutput, joinActivityToolOutput } from '../../../src/client/ui/activity-tool-output.ts'
+import {
+  activityOutputJson,
+  activityToolOutput,
+  joinActivityToolOutput,
+} from '../../../src/client/ui/activity-tool-output.ts'
 import { en, zh, type AcpLocaleKey } from '../../../src/client/ui/locales.ts'
 
 const translate =
@@ -285,6 +289,30 @@ describe('ACP tool output for native plain-text cards', () => {
     expect(result.text).toContain('This tool output type cannot be displayed: future-media')
     expect(result.text).not.toContain('SECRET_FUTURE_PAYLOAD')
     expect(result.hasUnrepresentedSupplement).toBe(true)
+  })
+
+  it('bounds embedded text in JSON fallbacks without changing the original result or sibling metadata', () => {
+    const body = 'x'.repeat(4_096)
+    const resource = { uri: 'file:///tmp/report', text: body + 'omitted' }
+    const raw = {
+      result: { content: [{ type: 'resource', resource }], _meta: { cursor: 'next' } },
+      error: { message: 'Connection lost' },
+    }
+    const before = JSON.stringify(raw)
+    for (const locale of [zh, en]) {
+      const text = activityToolOutput(raw, undefined, translate(locale)).text
+      expect(JSON.parse(text)).toEqual({
+        ...raw,
+        result: {
+          ...raw.result,
+          content: [
+            { type: 'resource', resource: { ...resource, text: body + '\n' + locale['activity.output.truncated'] } },
+          ],
+        },
+      })
+    }
+    expect(JSON.parse(activityOutputJson(raw)).result.content[0].resource.text).toBe(body + '\n…')
+    expect(JSON.stringify(raw)).toBe(before)
   })
 
   it('retains different dedicated-card atoms without mistaking same-kind diffs for duplicates', () => {

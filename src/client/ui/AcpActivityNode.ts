@@ -53,7 +53,13 @@ export { reviewActivityElement } from './ReviewReplyActivityNode.ts'
 import css from './AcpActivityNode.module.css'
 import { nativeOwner, NativeTerminalOutputNotice, type NativeToolOwner } from './native-tool-renderer.ts'
 import type { AcpLocaleKey } from './locales.ts'
-import { activityToolOutput, mcpApprovalIssue, type ActivityToolOutputItem } from './activity-tool-output.ts'
+import {
+  activityOutputJson,
+  activityToolOutput,
+  mcpApprovalIssue,
+  mcpEnvelopeContent,
+  type ActivityToolOutputItem,
+} from './activity-tool-output.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
@@ -536,7 +542,7 @@ function foldLimitReviews(rows: readonly ActivityPresentationRow[]): readonly Ac
 function json(value: unknown): string {
   if (typeof value === 'string') return value
   try {
-    return JSON.stringify(value ?? {})
+    return activityOutputJson(value ?? {})
   } catch {
     return '{}'
   }
@@ -1251,16 +1257,20 @@ export function nativeActivityToolBlock(
   const hostProcessFailed =
     hostOutcome !== undefined &&
     (hostOutcome.signal !== null || (hostOutcome.exitCode !== null && hostOutcome.exitCode !== 0))
+  const subCalls = programSubCalls(detail.hostProgramCalls)
+  const rawOutput = subCalls.length
+    ? (mcpEnvelopeContent(detail.rawOutput, true) ?? detail.rawOutput)
+    : detail.rawOutput
   const display =
     translateOutput === undefined
       ? undefined
       : activityToolOutput(
-          shell ? (terminal?.output ?? detail.rawOutput) : detail.rawOutput,
+          shell ? (terminal?.output ?? rawOutput) : rawOutput,
           toolDisplayContent(detail, row.status === 'failed' || row.status === 'cancelled'),
           translateOutput,
           shell ? terminal : undefined,
         )
-  let output = display?.text ?? contentText(detail.rawOutput ?? detail.content)
+  let output = display?.text ?? contentText(rawOutput ?? detail.content)
   if (shell && terminal !== undefined) {
     if (translateOutput === undefined) output = terminal.output ?? output
     if (terminal.signal !== undefined) output += `\n[killed by signal: ${terminal.signal}]`
@@ -1299,7 +1309,7 @@ export function nativeActivityToolBlock(
     call: { name, argsRaw },
     content: output === '' ? [] : [{ type: 'text', text: output }],
     isError: row.status === 'failed' || row.status === 'cancelled' || hostProcessFailed,
-    subCalls: programSubCalls(detail.hostProgramCalls),
+    subCalls,
     ...(row.status === 'cancelled' ? { error: { name: 'Interrupted', code: 'interrupted' } } : {}),
     ...(meta === undefined ? {} : { meta }),
   }

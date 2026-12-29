@@ -60,6 +60,88 @@ describe('DSH program calls in ACP work details', () => {
     { parentCallId: 'root', callId: 'second', name: 'run_code', seq: 13, time: 12, isError: false },
     { parentCallId: 'second', callId: 'nested', name: 'edit', seq: 12, time: 11, isError: true },
   ]
+  it('shows the program result without copying Host receipt metadata or image bytes into the output', () => {
+    const rawOutput = {
+      result: {
+        content: [
+          { type: 'text', text: 'Error: code run failed (exception): ToolCallError: test guard denied skill' },
+          { type: 'image', mimeType: 'image/png', data: 'PRIVATE_BASE64' },
+        ],
+        structuredContent: null,
+        _meta: { 'zaimokuza.dsh/program-call': '5e62499e-f0db-44d5-ac5c-97fc0f70f4ae' },
+      },
+      error: null,
+    }
+    const detail = { toolName: 'run_code', hostProgramCalls: { rootCallId: 'root', calls }, rawOutput }
+    const activity = withDetail(detail, { status: 'failed' })
+    const block = nativeActivityToolBlock(activity, undefined, undefined, t)
+    expect(block).toMatchObject({
+      isError: true,
+      content: [
+        {
+          type: 'text',
+          text: 'Error: code run failed (exception): ToolCallError: test guard denied skill\nThis image cannot be previewed in this tool record. image/png',
+        },
+      ],
+    })
+    expect(block.subCalls).toHaveLength(2)
+    expect(JSON.stringify(nativeActivityToolBlock(activity))).not.toMatch(/PRIVATE_BASE64|zaimokuza.dsh/)
+    expect(activity.rawDetail).toBe(JSON.stringify(detail))
+  })
+  it('does not use receipt-shaped metadata as proof or discard other metadata on a confirmed program', () => {
+    const receipt = { 'zaimokuza.dsh/program-call': 'unconfirmed' }
+    for (const confirmed of [false, true]) {
+      const rawOutput = {
+        result: {
+          content: [{ type: 'text', text: 'Inspect result' }],
+          _meta: confirmed ? { ...receipt, cursor: 'next' } : receipt,
+        },
+        error: null,
+      }
+      const activity = withDetail({
+        toolName: 'run_code',
+        ...(confirmed && { hostProgramCalls: { rootCallId: 'root', calls } }),
+        rawOutput,
+      })
+      const block = nativeActivityToolBlock(activity, undefined, undefined, t)
+      expect(block.subCalls).toHaveLength(confirmed ? 2 : 0)
+      expect(block).toMatchObject({ content: [{ type: 'text', text: JSON.stringify(rawOutput) }] })
+    }
+  })
+  it.each([false, true])(
+    'keeps unrelated metadata and transport errors without exposing media in the raw fallback (translated=%s)',
+    (translated) => {
+      const rawOutput = {
+        result: {
+          content: [
+            { type: 'image', mimeType: 'image/png', data: 'PRIVATE_BASE64' },
+            { type: 'audio', mimeType: 'audio/wav', data: 'PRIVATE_AUDIO' },
+            {
+              type: 'resource_link',
+              name: 'Report',
+              uri: 'https://example.test/report?ticket=PRIVATE_QUERY',
+              description: 'Download from https://example.test/report?ticket=PRIVATE_DESCRIPTION',
+              icons: [{ src: 'data:image/png;base64,PRIVATE_ICON' }],
+            },
+            { type: 'resource', resource: { uri: 'file:///tmp/data', blob: 'PRIVATE_BLOB' } },
+          ],
+          _meta: { cursor: 'next' },
+        },
+        error: { message: 'connection failed' },
+      }
+      const detail = { toolName: 'run_code', hostProgramCalls: { rootCallId: 'root', calls }, rawOutput }
+      const activity = withDetail(detail, { status: 'failed' })
+      const block = nativeActivityToolBlock(activity, undefined, undefined, translated ? t : undefined)
+      const text = JSON.stringify(block)
+      expect(text).toContain('connection failed')
+      expect(text).toContain('cursor')
+      expect(text).toContain('image/png')
+      expect(text).toContain('Download from https://example.test/report')
+      expect(text).toContain('https://example.test/report')
+      expect(text).not.toContain('PRIVATE_')
+      expect(activity.rawDetail).toBe(JSON.stringify(detail))
+    },
+  )
   it('renders a single ACP root with the original nested DSH identities and outcomes', () => {
     const block = nativeActivityToolBlock(
       withDetail({ toolName: 'run_code', hostProgramCalls: { rootCallId: 'root', calls } }),
@@ -70,6 +152,20 @@ describe('DSH program calls in ACP work details', () => {
       { callId: 'second', name: 'run_code', subCalls: [{ callId: 'nested', name: 'edit', isError: true }] },
     ])
   })
+  it.each([false, true])(
+    'keeps business data resembling media intact in a structured result (enveloped=%s)',
+    (enveloped) => {
+      const data = { type: 'image', data: 'an image classification', score: 0.9 }
+      const rawOutput = {
+        result: enveloped ? { content: [{ type: 'text', text: 'Findings' }], structuredContent: data } : data,
+        error: null,
+      }
+      const activity = withDetail({ rawOutput })
+      expect(nativeActivityToolBlock(activity, undefined, undefined, t)).toMatchObject({
+        content: [{ type: 'text', text: JSON.stringify(rawOutput) }],
+      })
+    },
+  )
   it('keeps two independent disclosure owners for a program without subcalls', () => {
     const useDisclosure = vi.fn(() => ({ expanded: false, toggle() {}, setExpanded() {} }))
     const renderFactorySlot = vi.fn((_name: string, _props: NativeToolOwner) => 'native-program')
