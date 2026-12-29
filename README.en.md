@@ -26,10 +26,10 @@ Choose Devin, Codex, Claude Agent, OpenCode, Antigravity or CodeBuddy in the **D
 
 | DSH           | Paste into “Package name or address”         |
 | ------------- | -------------------------------------------- |
-| 0.4.0-rc.1    | `@zaimokuza/dsh-acp-adapter@0.4.0-rc.1.4`    |
+| 0.4.0-rc.2    | `@zaimokuza/dsh-acp-adapter@0.4.0-rc.2.1`    |
 | 0.4.0-alpha.3 | `@zaimokuza/dsh-acp-adapter@0.4.0-alpha.3.1` |
 
-To test `@zaimokuza/dsh-acp-adapter@0.4.0-rc.2.1` locally on DSH `0.4.0-rc.2`, open **Add plugin** and select `zaimokuza-dsh-acp-adapter-0.4.0-rc.2.1.tgz`. The new host skips the rc.1 adapter until you install the matching build. Keep your existing profile.
+After a DSH upgrade, the older adapter may appear as “Not running” with a compatibility warning. Keep it installed and follow the steps below to update to the matching version.
 
 **Updating an npm install**
 

@@ -26,10 +26,10 @@
 
 | DSH           | 复制到「包名或地址」                         |
 | ------------- | -------------------------------------------- |
-| 0.4.0-rc.1    | `@zaimokuza/dsh-acp-adapter@0.4.0-rc.1.4`    |
+| 0.4.0-rc.2    | `@zaimokuza/dsh-acp-adapter@0.4.0-rc.2.1`    |
 | 0.4.0-alpha.3 | `@zaimokuza/dsh-acp-adapter@0.4.0-alpha.3.1` |
 
-在 DSH `0.4.0-rc.2` 本地试用候选版 `@zaimokuza/dsh-acp-adapter@0.4.0-rc.2.1` 时，请在 **添加插件** 中选择 `zaimokuza-dsh-acp-adapter-0.4.0-rc.2.1.tgz`。新宿主会跳过 rc.1 的插件包，装好匹配版本即可继续使用原配置。
+升级 DSH 后，如果旧版适配器显示「未运行」并提示版本不兼容，保留已安装的插件，按下方步骤更新到匹配版本即可。
 
 **更新通过 npm 安装的插件**
 
