@@ -134,7 +134,7 @@ export class AcpPanelController {
     if (!recheck && this.health.status === 'ready' && this.health.rows.some((row) => row.checking))
       return this.readHealth(false, this.health)
     const checkingAgentIds = recheck ? Object.keys(this.scopeSnapshot.value?.agents ?? {}).sort() : []
-    this.health = { ...this.health, status: 'loading', message: undefined, checkingAgentIds, agentErrors: {} }
+    this.health = { ...this.health, status: 'loading', message: undefined, checkingAgentIds }
     this.sink?.healthLoading(checkingAgentIds)
     try {
       await this.readHealth(recheck)
@@ -170,7 +170,7 @@ export class AcpPanelController {
         fetchedAt,
         message: undefined,
         checkingAgentIds: [],
-        agentErrors: following?.agentErrors ?? {},
+        agentErrors: recheck ? {} : this.health.agentErrors,
         ...(hostVersion === undefined ? {} : { hostVersion }),
         ...(result.value?.nativeReviewCatalogs && { nativeReviewCatalogs: result.value.nativeReviewCatalogs }),
         ...(result.value?.localReviewUnavailable === true ? { localReviewUnavailable: true } : {}),
@@ -194,7 +194,6 @@ export class AcpPanelController {
     this.health = {
       ...this.health,
       checkingAgentIds: [...this.health.checkingAgentIds, agentId].sort(),
-      agentErrors: withoutKey(this.health.agentErrors, agentId),
     }
     this.sink?.agentHealthLoading(agentId)
     try {
@@ -436,8 +435,11 @@ export class AcpPanelController {
   }
 
   private failHealth(message: string): void {
-    this.health = { ...this.health, status: 'unreachable', message, checkingAgentIds: [] }
-    this.sink?.healthUnreachable(message)
+    // A later retry of one card cannot confirm the other checks in a failed batch.
+    const failed = Object.fromEntries(this.health.checkingAgentIds.map((id) => [id, message]))
+    const agentErrors = { ...this.health.agentErrors, ...failed }
+    this.health = { ...this.health, status: 'unreachable', message, checkingAgentIds: [], agentErrors }
+    this.sink?.healthUnreachable(message, agentErrors)
   }
 
   /** An obsolete check must not update a newly saved configuration that uses the same id. */

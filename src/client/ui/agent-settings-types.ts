@@ -19,6 +19,7 @@ export interface AcpSectionWire {
   readonly openModelSettings?: (() => void) | undefined
   formatLocale?(): string
   storageUsage(): Promise<AcpStorageView>
+  scanLocalAgents(): Promise<string[]>
   scheduleStorageCompaction(enabled: boolean): Promise<AcpStorageView>
   accountUsage(
     target: AccountTarget,
