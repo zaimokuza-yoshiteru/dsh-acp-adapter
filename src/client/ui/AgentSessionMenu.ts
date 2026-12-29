@@ -142,6 +142,7 @@ export function AgentSessionMenu({
   const separator = h('span', { className: css.separator }, ' · ')
   const main = primaryGroup?.choices.find((choice) => choice.current)
   const warn = bypassChoice(primaryGroup, main)
+  const compactIcon = !warn && agentIcon
   const title = [
     ...(primaryGroup ? [primaryGroup.name, label] : [t('agentControlTooltip')]),
     ...summary.details,
@@ -268,6 +269,8 @@ export function AgentSessionMenu({
             type: 'button',
             'data-acp-agent-menu-trigger': inlineSetting === undefined ? '' : undefined,
             'data-acp-expanded-setting': inlineSetting,
+            'data-with-summary': secondary ? '' : undefined,
+            'data-with-agent-icon': compactIcon ? '' : undefined,
             'aria-label': !unconfirmed && (inlineSetting || secondary) ? title : undefined,
             'aria-description': status,
             'aria-busy': disabled || undefined,
@@ -288,7 +291,7 @@ export function AgentSessionMenu({
               ? controlIcon(primaryGroup ?? summary.visible, main, 16)
               : h(IconSlidersTwoOutlineMedium, { size: 16 }),
           ),
-          !warn && agentIcon && h('span', { className: css.compactAgentIcon, 'aria-hidden': true }, agentIcon),
+          compactIcon && h('span', { className: css.compactAgentIcon, 'aria-hidden': true }, compactIcon),
           h(
             'span',
             { className: css.triggerText },

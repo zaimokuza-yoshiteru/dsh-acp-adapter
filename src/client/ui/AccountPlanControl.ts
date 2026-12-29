@@ -104,6 +104,7 @@ export function AccountPlanControl({
   const expanded = open && !requiresClick
   const query = useAccountQuery(permitted ? targetKey : null, launcher, queries, read, expanded, anchor)
   const indicator = accountIndicator(query.view, selection?.model, t, formatLocale?.() ?? 'en')
+  const progress = indicator?.value ?? null
   const pending = query.phase === 'reading'
   const notice = !indicator || pending || query.view?.stale ? accountQueryNotice(query, t) : null
   const description = [indicator?.details, notice].filter(Boolean).join(' · ')
@@ -203,9 +204,13 @@ export function AccountPlanControl({
           indicator
             ? h(
                 'span',
-                { className: css.meter, 'data-dsh-acp-quota': '' },
+                {
+                  className: css.meter,
+                  'data-dsh-acp-quota': '',
+                  'data-with-progress': progress !== null || undefined,
+                },
                 h('span', { className: css.period }, indicator.period),
-                indicator.value !== null && h('progress', { value: indicator.value, max: 100, 'aria-hidden': true }),
+                progress !== null && h('progress', { value: progress, max: 100, 'aria-hidden': true }),
                 h('span', null, indicator.amount, query.view?.stale && h('span', { 'aria-hidden': true }, ' !')),
               )
             : pending

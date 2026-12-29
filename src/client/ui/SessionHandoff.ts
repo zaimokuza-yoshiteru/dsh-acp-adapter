@@ -84,7 +84,7 @@ function DiscardDraft({
   }, [confirming, disabled, conflictNotice])
   return h(
     'div',
-    null,
+    { className: css.discard },
     h(
       Button,
       {
@@ -105,7 +105,7 @@ function DiscardDraft({
       className: css.confirm!,
       footer: h(
         'div',
-        { className: css.actions },
+        { className: css.actions, 'data-paired': true },
         h(
           Button,
           { variant: 'outline', ...{ 'data-modal-autofocus': '' }, onClick: close },
@@ -522,7 +522,10 @@ function Draft({
       : conflict
         ? 'handoffDraftChanged'
         : error
-  const canSend = !closed && !busy && !conflict && !unconfirmed && Boolean(fields.document.trim())
+  const showCopy =
+    closed || manual || conflict || unconfirmed || issue === 'handoffSaveFailed' || issue === 'handoffTargetUnavailable'
+  const showSend = !closed && !conflict && !unconfirmed
+  const canSend = showSend && !busy && Boolean(fields.document.trim())
   return h(
     'form',
     {
@@ -652,7 +655,7 @@ function Draft({
       ),
     h(
       'div',
-      { className: css.actions },
+      { className: css.actions, 'data-paired': (showCopy && (closed || showSend)) || undefined },
       closed
         ? h(
             Button,
@@ -667,12 +670,7 @@ function Draft({
             disabled: busy || conflict || unconfirmed,
             onDiscard: () => void finish('cancel'),
           }),
-      (closed ||
-        manual ||
-        conflict ||
-        unconfirmed ||
-        issue === 'handoffSaveFailed' ||
-        issue === 'handoffTargetUnavailable') &&
+      showCopy &&
         h(
           Button,
           {
@@ -686,9 +684,7 @@ function Draft({
           },
           t('handoffCopy'),
         ),
-      !closed &&
-        !conflict &&
-        !unconfirmed &&
+      showSend &&
         h(
           Button,
           { variant: manual ? 'outline' : 'primary', type: 'submit', disabled: !canSend },

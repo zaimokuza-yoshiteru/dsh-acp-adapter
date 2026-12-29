@@ -736,6 +736,7 @@ function renderTextField(
   readOnly: boolean,
 ): ReactNode {
   const invalid = props.error !== undefined
+  const inputDisabled = props.disabled && !readOnly
   const hasDescription = invalid || Boolean(props.hint)
   const descriptionId = hasDescription ? `${props.id}-description` : undefined
   const stale = props.value && props.choices && !props.choices.some((choice) => choice.id === props.value)
@@ -776,10 +777,12 @@ function renderTextField(
         : h(Input, {
             id: props.id,
             'aria-describedby': descriptionId,
-            className: invalid ? `${css.input} ${css.inputInvalid}` : css.input!,
+            className: [css.input, invalid && css.inputInvalid, inputDisabled && css.inputDisabled]
+              .filter(Boolean)
+              .join(' '),
             type: 'text',
             value: props.value,
-            disabled: props.disabled && !readOnly,
+            disabled: inputDisabled,
             readOnly,
             placeholder: props.placeholder ?? '',
             ...(invalid ? { 'aria-invalid': true } : {}),
