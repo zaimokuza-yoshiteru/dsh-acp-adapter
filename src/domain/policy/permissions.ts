@@ -11,8 +11,8 @@ import {
 } from '../../contract/permission-policy.ts'
 import { devinChangesPermissionMode } from '../../contract/devin-review.ts'
 import {
+  antigravityEscalated,
   antigravityPathConflict,
-  isAntigravityBoardRead,
   isAntigravityInteractionCall,
 } from '../../agents/antigravity.ts'
 import { automaticOnceOption, reviewPermissionRisk, type PermissionRiskReviewer } from './permission-review.ts'
@@ -802,11 +802,12 @@ export function createAcpNativePermissionHandler(
     let evaluate: AcpNativeApprovalService['evaluateExternal']
     const realDevin = deps.permissionProfile === 'devin' && !deps.syntheticApproval
     const actor = deps.permissionProfile ?? 'opencode'
+    const escalated =
+      actor === 'antigravity' && (antigravityEscalated(params._meta) || antigravityEscalated(params.toolCall._meta))
+    const humanReviewOnly = deps.humanReviewOnly || escalated
     const reviewer =
-      !deps.syntheticApproval && !deps.humanReviewOnly && deps.riskReviewer?.actor === actor
-        ? deps.riskReviewer
-        : undefined
-    let humanCard = reviewer !== undefined || deps.humanReviewOnly !== undefined
+      !deps.syntheticApproval && !humanReviewOnly && deps.riskReviewer?.actor === actor ? deps.riskReviewer : undefined
+    let humanCard = reviewer !== undefined || !!humanReviewOnly
     let reviewCall = params.toolCall
     let agent: unknown
     try {
@@ -949,7 +950,6 @@ export function createAcpNativePermissionHandler(
     let policyDeferredToHuman = false
     if (evaluate !== undefined) {
       let parsed: AcpExternalPolicyExplanation
-      let boardRead = false
       try {
         const policy = await evaluate.call(deps.approval, {
           agent,
@@ -960,18 +960,7 @@ export function createAcpNativePermissionHandler(
           ...(signal === undefined ? {} : { signal }),
         })
         // A registered rule can explicitly return not-applicable to end its chain in a human card.
-        boardRead =
-          policy === NO_EXTERNAL_POLICY &&
-          deps.permissionProfile === 'antigravity' &&
-          deps.audit !== undefined &&
-          !deps.humanReviewOnly &&
-          binary?.reject !== undefined &&
-          deps.verifiedToolName !== undefined &&
-          isAntigravityBoardRead(deps.verifiedToolName)
-        parsed =
-          policy === NO_EXTERNAL_POLICY
-            ? { decision: boardRead ? 'allow-once' : 'not-applicable' }
-            : readExternalPolicyDecision(policy)
+        parsed = policy === NO_EXTERNAL_POLICY ? { decision: 'not-applicable' } : readExternalPolicyDecision(policy)
         policyDeferredToHuman = policy !== NO_EXTERNAL_POLICY && parsed.decision === 'not-applicable'
       } catch {
         parsed = { decision: 'failed' }
@@ -998,16 +987,8 @@ export function createAcpNativePermissionHandler(
       if (outcome === 'allow-once' || outcome === 'deny-once') {
         const kind = outcome === 'allow-once' ? 'allow_once' : 'reject_once'
         const option = automaticOnceOption(params.options, kind, realDevin)
-        if (option && (outcome === 'deny-once' || !deps.humanReviewOnly))
-          return decide(
-            {
-              outcome: 'selected',
-              optionId: option.optionId,
-              selectedOptionKind: kind,
-              ...(boardRead && { note: 'antigravity-bridge-read' }),
-            },
-            'external-policy',
-          )
+        if (option && (outcome === 'deny-once' || !humanReviewOnly))
+          return decide({ outcome: 'selected', optionId: option.optionId, selectedOptionKind: kind }, 'external-policy')
         // An ambiguous allow needs the full human choice; an unrepresentable
         // denial must never offer a later human grant as a fallback.
         if (outcome === 'deny-once')
@@ -1181,6 +1162,7 @@ export function createAcpNativePermissionHandler(
           question: nativeInteractionQuestion
             ? params.toolCall.title!
             : [
+                escalated ? text.antigravityEscalation : undefined,
                 humanPolicyReason?.(text),
                 permissionFacts(
                   params.toolCall,

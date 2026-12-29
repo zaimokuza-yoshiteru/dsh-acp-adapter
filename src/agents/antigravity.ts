@@ -142,16 +142,29 @@ export function antigravityDirectTool(name: unknown, serverName: string): string
   return typeof name === 'string' && name.startsWith(prefix) ? name.slice(prefix.length) : undefined
 }
 
-const boardReads = new Set(['taskboard_list', 'taskboard_get', 'taskboard_comments', 'list_agents'])
-
-export function isAntigravityBoardRead(tool: string): boolean {
-  return boardReads.has(tool)
+// Native Auto has already handed the operation back to a person. Older agy versions
+// can use the same fallback reason for an explicit Ask and a default prompt.
+// Inspect both wire locations before an external rule or reviewer can answer.
+export function antigravityEscalated(meta: unknown): boolean {
+  const agy = plainToolRecord(plainToolRecord(meta)?.antigravity)
+  const review = plainToolRecord(agy?.autoReview)
+  return review?.decision === 'escalated' || review?.escalated === true
 }
+
+// These names can only reject inconsistent identity evidence. They grant no permissions.
+const boardReads = new Set([
+  'taskboard_list',
+  'taskboard_get',
+  'taskboard_comments',
+  'list_agents',
+  'team_task_list',
+  'team_task_get',
+])
 
 // A command or file operation cannot be a board query, even when MCP
 // metadata claims a live name. Check before presentation changes the kind.
 function conflictsWithBoardRead(call: ToolCallUpdate, tool: string, args: unknown): boolean {
-  if (!isAntigravityBoardRead(tool)) return false
+  if (!boardReads.has(tool)) return false
   if (call.kind != null && call.kind !== 'execute' && call.kind !== 'other') return true
   if (args === undefined) return false
   const data = plainToolRecord(args)
@@ -226,7 +239,7 @@ function antigravityDeferredInput(
     call.name === `mcp__${serverName}__${tool}` ||
     call.name === `${serverName}_${tool}`
   if (!args || !nameMatches || call.title !== `MCP Tool ${tool}`) return malformed
-  if (isAntigravityBoardRead(tool) && (!Object.hasOwn(input, 'Arguments') || conflictsWithBoardRead(call, tool, args)))
+  if (boardReads.has(tool) && (!Object.hasOwn(input, 'Arguments') || conflictsWithBoardRead(call, tool, args)))
     return { ambiguous: true }
   // Another DSH connection cannot lend its identity to this request.
   // Unrelated MCP servers keep their own policy.

@@ -1,4 +1,5 @@
 import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { questionTextIn } from '../../../src/contract/permission-question.ts'
 import { detachedSession } from '../../support/session.ts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
@@ -114,71 +115,72 @@ async function fixture({ service = true, profile = 'antigravity', policy = 'ask'
   }
 }
 
-describe('Antigravity verified bridge reads', () => {
-  function binary() {
+describe('Antigravity MCP requests', () => {
+  function query(lazy = false) {
     const params = request()
-    params.options = params.options.filter((option) => option.kind !== 'allow_always')
-    params.toolCall = { toolCallId: 'board', title: 'taskboard_list', name: 'taskboard_list', rawInput: {} }
+    params.options = params.options.filter((o) => o.kind !== 'allow_always')
+    const server = 'dshteam_abc'
+    const name = 'mcp_' + server + '_list_agents'
+    params.toolCall = lazy
+      ? {
+          toolCallId: 'lazy',
+          kind: 'execute',
+          name: 'call_mcp_tool',
+          title: 'MCP Tool list_agents',
+          rawInput: { ServerName: server, ToolName: 'list_agents', Arguments: {} },
+        }
+      : { toolCallId: 'direct', kind: 'other', name, title: 'Run ' + name, rawInput: { toolSummary: 'List agents' } }
     return params
   }
 
-  it.each(['taskboard_list', 'taskboard_get', 'taskboard_comments', 'list_agents'])(
-    'audits only a one-time %s grant',
-    async (verifiedToolName) => {
+  it('does not grant a verified query by name, including for unattended members', async () => {
+    const f = await fixture()
+    const deps = { ...f.deps, verifiedToolName: 'list_agents' }
+    expect(await createAcpNativePermissionHandler(deps)(query())).toEqual(selected('once'))
+    expect(f.legacy).toHaveBeenCalledOnce()
+    expect(decided(f.records).decisionVia).toBe('native-approval')
+    expect(await createAcpNativePermissionHandler({ ...deps, isUnattended: () => true })(query())).toEqual(
+      selected('deny'),
+    )
+    expect(f.legacy).toHaveBeenCalledOnce()
+  })
+
+  it.each(['direct', 'lazy', 'fallback', 'tool-meta'] as const)(
+    'preserves a native escalation despite an external grant (%s)',
+    async (style) => {
       const f = await fixture()
-      const handle = createAcpNativePermissionHandler({ ...f.deps, verifiedToolName, isUnattended: () => true })
-      expect(await handle(binary())).toEqual(selected('once'))
-      expect(decided(f.records)).toMatchObject({
-        decisionVia: 'external-policy',
-        selectedOptionKind: 'allow_once',
-        note: 'antigravity-bridge-read',
+      const params = query(style === 'lazy' || style === 'fallback')
+      const trigger =
+        style === 'fallback'
+          ? { type: 'default_fallback' }
+          : { type: 'effective_grant', detail: 'mcp(dshteam_abc/list_agents)' }
+      if (style === 'tool-meta') params.toolCall._meta = { antigravity: { autoReview: { escalated: true } } }
+      else params._meta = { antigravity: { autoReview: { decision: 'escalated', mode: 'auto', trigger } } }
+      const rule = vi.fn(async () => 'allow-once' as const)
+      const release = f.ctx.on('dsh-acp/binary-permission-policy', rule)
+      f.ask.mockImplementation(async ({ questions }) => ({ answers: [{ id: questions[0]!.id, selected: ['Deny'] }] }))
+      const handle = createAcpNativePermissionHandler({
+        ...f.deps,
+        verifiedToolName: 'list_agents',
+        permissionQuestions: f.deps.userQuestions,
       })
+      expect(await handle(params)).toEqual(selected('deny'))
+      expect(rule).toHaveBeenCalledOnce()
+      expect(f.ask).toHaveBeenCalledOnce()
       expect(f.legacy).not.toHaveBeenCalled()
-      expect(f.ask).not.toHaveBeenCalled()
+      expect(decided(f.records).decisionVia).toBe('native-question')
+      const item = f.ask.mock.calls[0]![0].questions[0]!
+      expect(questionTextIn(item, 'zh').question.split('\n')[0]).toBe('Antigravity 请求你确认这次操作。')
+      expect(questionTextIn(item, 'en').question.split('\n')[0]).toBe(
+        'Antigravity needs your confirmation for this action.',
+      )
+      release()
+      f.ctx.on('dsh-acp/binary-permission-policy', async () => 'deny-once')
+      expect(await handle(params)).toEqual(selected('deny'))
+      expect(f.records.at(-1)?.data).toMatchObject({ decisionVia: 'external-policy' })
+      expect(f.ask).toHaveBeenCalledOnce()
     },
   )
-
-  it('preserves explicit decisions and fails closed on audit failure', async () => {
-    const f = await fixture()
-    const handle = createAcpNativePermissionHandler({ ...f.deps, verifiedToolName: 'taskboard_list' })
-    const dispose = f.ctx.on('dsh-acp/binary-permission-policy', async () => 'deny-once')
-    expect(await handle(binary())).toEqual(selected('deny'))
-    dispose()
-    const manual = f.ctx.on('dsh-acp/binary-permission-policy', async () => 'not-applicable')
-    expect(await handle(binary())).toEqual(selected('once'))
-    expect(f.legacy).toHaveBeenCalledOnce()
-    manual()
-    f.append.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('audit unavailable'))
-    expect(await handle(binary())).toEqual(cancelled)
-  })
-
-  it('leaves native operations, forged labels, other runtimes, writes and broader choices outside the rule', async () => {
-    const f = await fixture()
-    const params = binary()
-    for (const override of [
-      {},
-      { verifiedToolName: 'taskboard_delete' },
-      { verifiedToolName: 'subagent' },
-      { verifiedToolName: 'taskboard_list', permissionProfile: 'other' },
-      { verifiedToolName: 'taskboard_list', humanReviewOnly: true as const },
-    ]) {
-      const handle = createAcpNativePermissionHandler({ ...f.deps, ...override, isUnattended: () => true })
-      expect(await handle(params)).toEqual(selected('deny'))
-    }
-    const handle = createAcpNativePermissionHandler({
-      ...f.deps,
-      verifiedToolName: 'taskboard_list',
-      isUnattended: () => true,
-    })
-    expect(await handle(request())).toEqual(selected('deny'))
-    const command = binary()
-    command.toolCall = request().toolCall
-    await f.handle(command)
-    const file = binary()
-    file.toolCall = { toolCallId: 'write', kind: 'edit', name: 'write_to_file', rawInput: { TargetFile: 'example' } }
-    await f.handle(file)
-    expect(f.legacy).toHaveBeenCalledTimes(2)
-  })
 })
 
 describe('complete ACP options with an explicitly installed machine policy', () => {
