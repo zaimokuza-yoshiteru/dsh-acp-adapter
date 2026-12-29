@@ -1,5 +1,6 @@
 /** Build-time registry catalog. No runtime network or host-platform assumptions. */
 
+import { ANTIGRAVITY_CLI, catalogCommand, testedAdapters } from '../../contract/catalog-command.ts'
 import { runtimeForCatalogId, type AcpAgentId } from '../../contract/agent-config.ts'
 import registryJson from '../../../assets/registry/registry.json' with { type: 'json' }
 import executablesJson from '../../../assets/registry/executables.json' with { type: 'json' }
@@ -58,14 +59,6 @@ const LOGIN_HINTS: Readonly<Partial<Record<AcpAgentId, string>>> = {
   codebuddy: 'codebuddy',
 }
 
-/** These launch and sign-in defaults describe Google's CLI, separately from the registry's standalone server. */
-const ANTIGRAVITY_CLI = {
-  command: 'agy',
-  subcommand: 'acp',
-  loginFlag: '--login',
-  installHint: 'https://antigravity.google/docs/cli/acp',
-} as const
-
 export function antigravityCliLoginHint(command?: string, args?: readonly string[]): string | undefined {
   if (!command || args?.[0] !== ANTIGRAVITY_CLI.subcommand) return undefined
   // The browser may be on a different OS from the Host. Use the configured path's syntax.
@@ -84,18 +77,6 @@ export function antigravityCliLoginHint(command?: string, args?: readonly string
   }
   return [executable, ANTIGRAVITY_CLI.subcommand, ANTIGRAVITY_CLI.loginFlag].join(' ')
 }
-
-/** Adapter-tested catalog entries in menu order. An installed CLI name can fill a binary distribution's PATH command. */
-const testedAdapters = new Map(
-  [
-    { id: 'devin', binaryCommand: 'devin' },
-    { id: 'codebuddy-code' },
-    { id: 'codex-acp' },
-    { id: 'claude-acp', binaryCommand: 'claude-agent-acp' },
-    { id: 'antigravity-acp' },
-    { id: 'opencode', binaryCommand: 'opencode' },
-  ].map(({ id, binaryCommand }, rank) => [id, { rank, binaryCommand }] as const),
-)
 
 // ---------- catalog 合成 ----------
 
@@ -140,11 +121,7 @@ function installHintOf(agent: RegistryAgent): string {
   return agent.website ?? agent.id
 }
 
-function launchDefaultsOf(
-  agent: RegistryAgent,
-  executable: ExecutableEntry | undefined,
-  binaryCommand: string | undefined,
-) {
+function launchDefaultsOf(agent: RegistryAgent, executable: ExecutableEntry | undefined) {
   // Google's registry binary is a separate ACP server with its own version, flags and sign-in.
   if (agent.id === 'antigravity-acp') {
     return {
@@ -156,7 +133,7 @@ function launchDefaultsOf(
     }
   }
   return {
-    command: executable?.kind === 'binary' ? (binaryCommand ?? executable.command) : (executable?.command ?? ''),
+    command: catalogCommand(agent.id, executable),
     args: [...(executable?.args ?? [])],
     env: { ...executable?.env },
     version: executable?.version ?? agent.version,
@@ -183,7 +160,7 @@ export function buildCatalogEntries(
     if (agent.id === 'kimi' || agent.id === 'kimi-code') continue
     const runtime = runtimeForCatalogId(agent.id)
     const tested = testedAdapters.get(agent.id)
-    const launch = launchDefaultsOf(agent, executableEntries[agent.id], tested?.binaryCommand)
+    const launch = launchDefaultsOf(agent, executableEntries[agent.id])
     entries.push({
       id: agent.id,
       name: agent.name,

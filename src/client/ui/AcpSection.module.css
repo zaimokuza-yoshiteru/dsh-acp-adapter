@@ -120,17 +120,42 @@
   gap: 8px;
   min-width: 0;
 }
+.agentActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.agentActions > .sectionTitle {
+  margin-inline-end: auto;
+}
 .addMenu {
-  width: 100%;
-  min-width: min(180px, 100%);
   box-sizing: border-box;
 }
-/* The native search rule sets a 216px minimum after its anchor-width rule.
-   Size the actual portaled card, keeping DSH placement and viewport margins. */
-/* With DSH style isolation the card itself is the scope root. */
+.agentActions > .addMenu {
+  width: 144px;
+}
+.addMenu .addButton {
+  border-style: solid;
+  height: 32px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+@container acp-panel (max-width: 480px) {
+  .agentActions > .sectionTitle {
+    flex-basis: 100%;
+  }
+  .agentActions > .addMenu {
+    flex: 1 1 136px;
+  }
+  .addMenu .addButton {
+    height: 40px;
+  }
+}
+/* Keep names and search readable even when the header trigger is compact. */
 :scope.catalogMenu[data-match-anchor-width][data-anchor-side],
 .catalogMenu[data-match-anchor-width][data-anchor-side] {
-  --catalog-width: min(anchor-size(width), calc(100vw - 24px));
+  --catalog-width: min(max(280px, anchor-size(width)), calc(100vw - 24px));
   width: var(--catalog-width);
   min-width: var(--catalog-width);
   max-width: var(--catalog-width);

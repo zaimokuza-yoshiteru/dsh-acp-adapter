@@ -787,6 +787,7 @@ describe('AcpRemoteService current public surface', () => {
       'restoreHandoffSource',
       'retryModelSwitchInput',
       'retryOriginal',
+      'scanLocalAgents',
       'scheduleStorageCompaction',
       'selectBlankSessionModel',
       'setAgentSessionOption',

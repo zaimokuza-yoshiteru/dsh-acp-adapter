@@ -271,6 +271,11 @@ async function registerUi(ctx: ClientContext): Promise<void> {
       if (!result.ok) throw result.error
       return result.value
     },
+    scanLocalAgents: async () => {
+      const result = await acpRemote.scanLocalAgents()
+      if (!result.ok) throw result.error
+      return result.value
+    },
     scheduleStorageCompaction: async (enabled) => {
       const result = await acpRemote.scheduleStorageCompaction(enabled)
       if (!result.ok) throw result.error

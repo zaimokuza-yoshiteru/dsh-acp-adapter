@@ -17,6 +17,7 @@ export type {
   AcpRemoteServiceDeps,
 } from './dependencies.ts'
 export type { AcpProbeSnapshotLike } from './provider-health.ts'
+import { catalogCommands } from '../domain/session/registry-versions.ts'
 import { AgentHealth } from './health.ts'
 import { renameAgent } from './rename-agent.ts'
 import type { AcpAgentConfig } from '../contract/agent-config.ts'
@@ -212,6 +213,32 @@ export class AcpRemoteService extends TypertRemoteService {
       throw acpRemoteFailure('user-rejected', 'Host settings access is required to manage storage')
     if (!this.storage) throw acpRemoteFailure('config', 'ACP storage maintenance is unavailable')
     return this.storage
+  }
+
+  /** Resolve known launchers without running them or disclosing filesystem paths. */
+  @Remote
+  async scanLocalAgents(): Promise<string[]> {
+    const principal = principalOf(this.ctx.invocation)
+    const authorize = () => {
+      if (
+        !this.access.canManageSettings(principal) ||
+        (principal !== undefined &&
+          this.ctx.get('remoteAccess')?.decide({
+            principal,
+            action: 'dshAcp/scanLocalAgents',
+            resources: [{ kind: 'global' }],
+          }).kind !== 'allow')
+      )
+        throw acpRemoteFailure('user-rejected', 'Host settings access is required to scan local Agents')
+    }
+    authorize()
+    const { subprocess, checkExecutable } = this.resolved
+    if (!subprocess.ok) throw acpRemoteFailure('config', 'Executable lookup unavailable')
+    const signal = AbortSignal.timeout(10000)
+    const found = await Promise.all(catalogCommands.map(({ command }) => checkExecutable(command, {}, signal)))
+    signal.throwIfAborted()
+    authorize()
+    return catalogCommands.filter((_, index) => found[index]).map(({ id }) => id)
   }
 
   /** Global account metadata is visible only to a caller who can manage Host settings. */
