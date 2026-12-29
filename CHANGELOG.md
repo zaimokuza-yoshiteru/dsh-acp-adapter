@@ -4,6 +4,24 @@
 
 This log also covers release candidates. Check [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) for published installation commands, dates and package checksums.
 
+## 0.4.0-rc.1.4
+
+### 中文
+
+- 在 DSH 0.4.0-rc.1 中升级插件时，即使同一配置里的其他插件仍需旧版依赖，适配器也会使用指定版本的 MCP 传输依赖。
+- 恢复或分叉会话后，使用可选编辑器时保留已获授权的 DSH 读取入口。尚未完成、被遮盖或被改写的读取结果不能用来确认可覆盖的文件版本。
+- 审批摘要和审计记录会隐藏含引号、转义和嵌套字段的凭据，同时保留后续命令和用量数字。
+- Codex 限额提示隐藏私有额度池名称并保留可确认的重试时间。Claude Agent 计费和服务过载提示不再引用无关的额度重置时间。
+- MCP 授权取消时提示检查请求是否被拒绝或流程是否中断。工具卡片保留错误信息，限制内嵌资源的展示长度，并隐藏媒体数据和敏感链接参数。
+
+### English
+
+- Upgrades on DSH 0.4.0-rc.1 use pinned MCP transport dependencies even when another plugin in the same profile needs older versions.
+- Restored and forked chats keep an authorized DSH reader when using the optional editor. Pending, masked or rewritten reads cannot establish a file version for an overwrite.
+- Approval summaries and audit records mask credentials in quoted arguments, escaped values and nested fields while keeping subsequent commands and usage counts visible.
+- Codex limit messages hide private pool names and retain verified retry times. Claude Agent billing and overload messages omit unrelated quota reset times.
+- Cancelled MCP approvals now suggest checking for a declined request or an interruption. Tool cards keep error details, bound embedded text and hide media payloads and sensitive link parameters.
+
 ## 0.4.0-rc.1.3
 
 ### 中文

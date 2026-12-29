@@ -29,6 +29,8 @@
 | 0.4.0-rc.1    | `@zaimokuza/dsh-acp-adapter@0.4.0-rc.1.3`    |
 | 0.4.0-alpha.3 | `@zaimokuza/dsh-acp-adapter@0.4.0-alpha.3.1` |
 
+在 DSH `0.4.0-rc.1` 本地验证候选版 `@zaimokuza/dsh-acp-adapter@0.4.0-rc.1.4` 时，在「添加插件」中选择 `zaimokuza-dsh-acp-adapter-0.4.0-rc.1.4.tgz`。
+
 **更新通过 npm 安装的插件**
 
 1. 打开 **插件 → 已安装 → ACP 适配器**。在右栏找到 **版本信息**，窄屏下切换到同名标签页。DSH 0.3 中叫「版本」。
