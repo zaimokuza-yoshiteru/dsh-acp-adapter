@@ -89,6 +89,10 @@ function withFirstTurnOptions(
 
 const semanticEventTypes = ['user/message', 'assistant/message', 'tool/call', 'tool/result', 'request/header']
 
+export function isSemanticSessionEvent(event: SessionEventLike): boolean {
+  return semanticEventTypes.includes(event.type)
+}
+
 /** One committed event; unrelated events retain identity and no transcript is cached. */
 export function applySessionFact(previous: SessionFacts, event: SessionEventLike): SessionFacts {
   let state = previous
@@ -141,7 +145,7 @@ export function applySessionFact(previous: SessionFacts, event: SessionEventLike
     state = {
       ...state,
       inheritedRemaining: state.inheritedRemaining - 1,
-      forkReplay: acpReplayPayloadOf(event) ?? (semanticEventTypes.includes(event.type) ? null : state.forkReplay),
+      forkReplay: acpReplayPayloadOf(event) ?? (isSemanticSessionEvent(event) ? null : state.forkReplay),
     }
   if (previous.inheritedRemaining === 0) {
     const resume = state.autoResume
@@ -260,7 +264,7 @@ export function applySessionFact(previous: SessionFacts, event: SessionEventLike
       ),
     }
   }
-  if (semanticEventTypes.includes(event.type)) {
+  if (isSemanticSessionEvent(event)) {
     if (!state.hasSemanticHistory)
       state = {
         ...state,

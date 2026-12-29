@@ -6,6 +6,7 @@ import type { SessionLogSnapshot } from '@deepseek-ai/dsh-session-query'
 import type {} from '@deepseek-ai/dsh-session-query'
 import { acpCanonicalHash16, type AcpBindingData, type AcpSidecar } from '../../persistence/sidecar.ts'
 import { acpReplayPayloadOf, type AcpReplayPayloadV1 } from '../../domain/session/acp-replay-payload.ts'
+import { isSemanticSessionEvent } from '../../domain/session/session-facts.ts'
 import type { AcpNativeForkSource } from '../../persistence/native-fork-source.ts'
 import { AcpNativeForkError } from '../../domain/session/native-fork-error.ts'
 import { acpForkMessage } from '../../contract/fork-messages.ts'
@@ -109,12 +110,26 @@ async function replyForkUnsupported(
     end !== source.seq
   )
     return false
+  let historyAfterReply = false
   for (let index = atSeq - start - 1; index >= 0; index--) {
     const event = events[index]!
     if (event.type === 'turn/start') break
-    if (event.type !== 'assistant/message') continue
+    if (event.type !== 'assistant/message') {
+      historyAfterReply ||= isSemanticSessionEvent(event)
+      continue
+    }
+    // A stop while streaming persists partial text with no replay marker.
+    // Only look through that partial reply for an owned cut in this turn.
+    const messageSource = event.data.message?.source
+    if (event.data.interrupted && messageSource?.provider === binding.provider && messageSource.replayState == null) {
+      historyAfterReply = true
+      continue
+    }
     const payload = acpReplayPayloadOf(event)
     if (!payload || !forkReplayOwnsBinding(payload, sessionId, binding)) return false
+    // DSH cuts at turn/end. Later steering or tool events in that prefix
+    // clear this marker when the child inherits the session history.
+    if (historyAfterReply) return liveUnsupported(sessionId, source, binding) || 'historical-position'
     const head = events.findLast((item) => item.type === 'turn/start' || item.type === 'turn/end')?.seq === atSeq
     if (head)
       return (
