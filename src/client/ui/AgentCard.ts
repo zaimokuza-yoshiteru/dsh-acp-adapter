@@ -45,12 +45,16 @@ export function AgentCard(props: {
   }, [removal, confirming])
   const [menu, setMenu] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
+  const editTrigger = useRef<HTMLButtonElement>(null)
   const expanded = confirming || props.editing
-  const previouslyExpanded = useRef(false)
+  const previouslyExpanded = useRef<'edit' | 'delete' | undefined>(undefined)
   useEffect(() => {
-    if (!expanded && previouslyExpanded.current) trigger.current?.focus({ preventScroll: true })
-    previouslyExpanded.current = expanded
-  }, [expanded])
+    if (!expanded && previouslyExpanded.current) {
+      const target = previouslyExpanded.current === 'edit' ? editTrigger : trigger
+      target.current?.focus({ preventScroll: true })
+    }
+    previouslyExpanded.current = confirming ? 'delete' : props.editing ? 'edit' : undefined
+  }, [expanded, confirming, props.editing])
   const refreshingPanel = props.health.status === 'loading'
   const checkError = props.health.agentErrors[id]
   const healthRow = healthRowOf(props.health.rows, id)
@@ -73,7 +77,8 @@ export function AgentCard(props: {
         : stateText(t, state)
   const busy = checkingAgent || readingHealth
   const dot = busy ? 'ongoing' : state === 'ready' ? 'done' : retired || lastCheckFailed ? 'warning' : 'idle'
-  const diagnostic = checkingAgent ? undefined : healthDiagnostic(t, config.command, healthRow, checkError)
+  // Keep the last result mounted during a retry, including an open diagnostic reference.
+  const diagnostic = healthDiagnostic(t, config.command, healthRow, checkError)
 
   const { provider, links: accountLinks } = accountOptions(id, config)
   const accountProvider = props.mayReadAccount ? provider : undefined
@@ -95,21 +100,20 @@ export function AgentCard(props: {
     h(
       'div',
       { key: 'head', className: css.rowHead },
+      h('span', { className: css.rowName }, profileIcon(id, config, 22), h('span', null, config.name)),
       h(
         'div',
-        { className: css.rowIdentity },
-        h('span', { className: css.rowName }, profileIcon(id, config, 22), h('span', null, config.name)),
+        { className: css.rowActions },
         h(
           'span',
           { role: 'status', className: css.connectionStatus },
           h(StateDot, { state: dot, size: busy ? 12 : 7 }),
-          checkingAgent ? t('refreshing') : readingHealth ? t('readingHealth') : statusText,
+          h(
+            'span',
+            { className: css.statusLabel, 'data-reserve': checkingAgent ? statusText : t('refreshing') },
+            h('span', null, checkingAgent ? t('refreshing') : readingHealth ? t('readingHealth') : statusText),
+          ),
         ),
-      ),
-      account,
-      h(
-        'div',
-        { className: css.rowActions },
         h(
           Button,
           {
@@ -120,23 +124,27 @@ export function AgentCard(props: {
           },
           t('refresh'),
         ),
-        launchFailed && !checkingAgent && !props.editorOpen && !props.readOnly && !confirming
-          ? h(Button, { variant: 'outline', size: 'sm', onClick: props.onEdit }, t('fixCommand'))
-          : null,
+        h(
+          Button,
+          {
+            variant: 'ghost',
+            size: 'sm',
+            ref: editTrigger,
+            disabled: props.editorOpen || confirming,
+            onClick: props.onEdit,
+          },
+          t('edit'),
+        ),
         h(Menu, {
           open: menu,
           portal: true,
           align: 'end',
           dense: true,
           autoFocus: true,
-          items: [
-            { id: 'edit', label: t('edit'), disabled: props.editorOpen },
-            { id: 'delete', label: t('remove'), danger: true, disabled: props.readOnly || props.editing },
-          ],
+          items: [{ id: 'delete', label: t('remove'), danger: true, disabled: props.readOnly || props.editing }],
           onClose: () => setMenu(false),
           onSelect: (action: string) => {
             setMenu(false)
-            if (action === 'edit' && !props.editorOpen) props.onEdit()
             if (action === 'delete' && !props.readOnly && !props.editing) setRemoval(config)
           },
           anchor: h(
@@ -151,12 +159,12 @@ export function AgentCard(props: {
               'aria-expanded': menu,
               onClick: () => setMenu(!menu),
             },
-            t('manageAgent'),
             h(IconChevronDownOutlineMedium, { size: 12 }),
           ),
         }),
       ),
     ),
+    account,
   ]
   if (diagnostic !== undefined) {
     children.push(

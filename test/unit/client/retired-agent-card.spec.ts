@@ -304,3 +304,50 @@ it('recovers a failed Host health read even when the user has no configured Agen
   ;(retry!.props.onClick as () => void)()
   expect(panel.refreshHealth).toHaveBeenCalledExactlyOnceWith(false)
 })
+
+it.each([zh, en])('keeps the launch diagnostic and a single edit action while rechecking', (locale) => {
+  const config = { name: 'Devin', command: 'devin', args: [], env: {} }
+  const snapshot: AcpPanelSnapshot = {
+    settings: {
+      status: 'ready',
+      writable: true,
+      agents: { devin: config },
+      aiApproval: false,
+      devinReviewModel: 'swe-2-high',
+      revision: 1,
+    },
+    health: {
+      status: 'loading',
+      fetchedAt: 1,
+      message: undefined,
+      checkingAgentIds: ['devin'],
+      agentErrors: {},
+      rows: [
+        {
+          id: 'devin',
+          ...config,
+          loginHint: null,
+          executable: false,
+          version: null,
+          state: 'unavailable',
+          probe: {
+            status: 'error',
+            at: 1,
+            phase: 'initialize',
+            failureKind: 'spawn-failure',
+            message: '[acperr-20300101T010203Z-1-abcdef]',
+          },
+        },
+      ],
+    },
+  }
+  const { tree } = renderPanel(snapshot, locale)
+  const card = nodes(tree).find((node) => node.props['data-dsh-acp-agent'] === 'devin')
+  expect(text(card)).toContain(locale.refreshing)
+  expect(text(card)).toContain('acperr-20300101T010203Z-1-abcdef')
+  expect(
+    nodes(card)
+      .filter((node) => node.type === 'Button')
+      .map(text),
+  ).toEqual([locale.refresh, locale.edit])
+})
