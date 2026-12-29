@@ -87,6 +87,7 @@ export function AgentCatalogMenu({
   return h(Menu, {
     open: addMenuOpen,
     portal: true,
+    align: 'end',
     dense: true,
     maxVisibleRows: 10,
     search: {

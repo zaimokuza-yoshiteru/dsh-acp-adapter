@@ -51,6 +51,7 @@ const actions: readonly RemoteAccessAction[] = [
   'dshAcp/setTeamMemberMode',
   'subagents/selectModelByUser',
   'dshAcp/health',
+  'dshAcp/scanLocalAgents',
   'dshAcp/accountUsage',
   'dshAcp/renameAgent',
   'dshAcp/storageUsage',
@@ -83,6 +84,7 @@ const member: AcpTeamMemberView = {
 
 async function fixture(
   options: {
+    scanSeam?: Extract<NonNullable<AcpRemoteServiceDeps['subprocess']>, { ok: true }>['seam']
     reviewer?: Pick<AcpRemoteServiceDeps, 'registry' | 'subprocess'>
     storage?: AcpRemoteServiceDeps['storage']
     ownedSessionReadGate?: AcpRemoteServiceDeps['ownedSessionReadGate']
@@ -159,7 +161,9 @@ async function fixture(
     ...(options.agentSessionControl && { agentSessionControl: options.agentSessionControl }),
     ...options.sessionReads,
     ...(options.recentApprovalReviews && { recentApprovalReviews: options.recentApprovalReviews }),
-    checkExecutable: async () => true,
+    ...(options.scanSeam
+      ? { subprocess: { ok: true as const, seam: options.scanSeam } }
+      : { checkExecutable: async () => true }),
     queryVersion: async () => null,
     ownedSessionReadGate: options.ownedSessionReadGate ?? (async () => true),
     teamManagement: options.management?.(ctx) ?? { members, models, selectModel },
@@ -430,6 +434,27 @@ describe('ACP resources through the published Gateway and Peer', () => {
       read.mockRestore()
     },
   )
+  it('scans only preset commands for managers without launching or exposing paths', async () => {
+    const spawn = vi.fn()
+    const resolveExecutable = vi.fn(async (command: string) => {
+      if (['codex-acp', 'agy', 'opencode'].includes(command)) return '/fixture/bin/' + command
+      throw new Error('missing')
+    })
+    const h = await fixture({ scanSeam: { localExecution: true, spawn, resolveExecutable } })
+    h.hold([], true, [], ['dshAcp/scanLocalAgents'])
+    await expect(h.call(h.restricted, 'scanLocalAgents')).rejects.toMatchObject({ code: 'dsh-acp/user-rejected' })
+    expect(resolveExecutable).not.toHaveBeenCalled()
+    h.hold([], true, [], ['dshAcp/scanLocalAgents', 'settings/mutate'])
+    await expect(h.call(h.restricted, 'scanLocalAgents')).resolves.toEqual(['antigravity-acp', 'codex-acp', 'opencode'])
+    const names = resolveExecutable.mock.calls.map(([name]) => name)
+    expect(names).toContain('claude-agent-acp')
+    expect(names).not.toContain('kimi')
+    expect(names).not.toContain('')
+    expect(spawn).not.toHaveBeenCalled()
+    resolveExecutable.mockRejectedValue(new Error('missing'))
+    await expect(h.call(h.owner, 'scanLocalAgents')).resolves.toEqual([])
+  })
+
   it('requires global settings management before observing or scheduling storage maintenance', async () => {
     const view = { bytes: 4096, reclaimedBytes: 0, state: 'idle' as const }
     const storage = { status: vi.fn(() => view), schedule: vi.fn(() => ({ ...view, state: 'scheduled' as const })) }

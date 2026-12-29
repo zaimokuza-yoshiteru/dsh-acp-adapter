@@ -9,6 +9,7 @@ vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
   Tooltip: 'Tooltip',
   IconPlusOutlineMedium: 'Plus',
   IconChevronDownOutlineMedium: 'Chevron',
+  IconSearchOutlineMedium: 'Search',
   IconRefreshOutlineMedium: 'Refresh',
 }))
 import { AcpSection, type AcpSectionWire } from '../../../src/client/ui/AcpSection.ts'
@@ -40,6 +41,7 @@ function renderPanel(snapshot: AcpPanelSnapshot, locale = en, mayManage = true) 
   const panel: AcpSectionWire = {
     accountUsage: vi.fn(),
     storageUsage: vi.fn(),
+    scanLocalAgents: vi.fn(),
     scheduleStorageCompaction: vi.fn(),
     refreshHealth: vi.fn(),
     refreshAgentHealth: vi.fn(),
@@ -109,6 +111,7 @@ it.each([zh, en])(
     }
     const restricted = renderPanel(snapshot, locale, false)
     expect(text(restricted.tree)).toContain(locale.readOnly)
+    expect(text(restricted.tree)).not.toContain(locale.scanLocal)
     expect(text(restricted.tree)).not.toContain(locale.maintenanceSettings)
     expect(nodes(restricted.tree).filter((node) => node.props['data-dsh-acp-account'] !== undefined)).toHaveLength(0)
     expect(
@@ -117,6 +120,20 @@ it.each([zh, en])(
         .map((node) => node.props.disabled),
     ).toEqual([true, true, true])
     const off = renderPanel(snapshot, locale)
+    const controls = nodes(off.tree).flatMap((node) => {
+      if (node.type === 'h2' && text(node) === locale.agentConfiguration) return ['title']
+      if (node.type === 'Menu' && text(node.props.anchor).trim() === locale.scanLocal) return ['scan']
+      if (
+        node.type === 'Menu' &&
+        isNode(node.props.anchor) &&
+        node.props.anchor.props['data-dsh-acp-add'] !== undefined
+      )
+        return ['add']
+      if (node.props['data-dsh-acp-agent'] !== undefined) return ['agent']
+      if (node.type === 'button' && text(node).trim() === locale.refreshAll) return ['check']
+      return []
+    })
+    expect(controls).toEqual(['title', 'add', 'scan', 'agent', 'agent', 'agent', 'check'])
     expect(text(off.tree)).toContain(locale.storageTitle)
     expect(off.panel.storageUsage).not.toHaveBeenCalled()
     const switches = nodes(off.tree).filter((node) => node.type === 'Switch' && node.props.label === locale.aiApproval)

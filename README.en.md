@@ -40,7 +40,7 @@ Choose Devin, Codex, Claude Agent, OpenCode, Antigravity or CodeBuddy in the **D
 ## Connect an Agent
 
 1. [Install the Agent CLI and sign in](docs/agent-compatibility.en.md#launch-and-sign-in) on the computer running DSH.
-2. Open **Plugins → ACP adapter → Settings → Add Agent**. In DSH 0.3, add the Agent directly in plugin details. Search by name or command, select the Agent, save and wait for the connection check.
+2. Open **Plugins → ACP adapter → Settings** and click **Scan local ACP** to find known commands on the DSH host’s PATH. Select an Agent, review the settings, save and wait for the connection check. If it is missing, use **Add Agent** to search or enter a path manually.
 3. Open the model menu at the bottom right of a new conversation. Choose an Agent by its icon and name. If the connected Agent lists no models, use **Agent current configuration**.
 
 ![Six Agents, connection status and the Add Agent button in plugin details](docs/images/agents-en.png)

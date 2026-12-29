@@ -119,6 +119,24 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     expect(addBounds.y + addBounds.height).toBeLessThanOrEqual(844)
     mkdirSync(join(root, '.local/registry-ui'), { recursive: true })
     await page.screenshot({ path: join(root, '.local/registry-ui/get-started-390-en.png'), animations: 'disabled' })
+    const scan = vi
+      .spyOn(host.ctx.get('dshAcp') as AcpRemoteService, 'scanLocalAgents')
+      .mockResolvedValue(['codex-acp'])
+    const setup = detail.getByText('Install the Agent CLI on the computer running DSH and sign in if required.', {
+      exact: true,
+    })
+    const setupTop = required(await setup.boundingBox()).y
+    await detail.getByRole('button', { name: 'Scan local ACP', exact: true }).press('Enter')
+    const detected = page.getByRole('menuitem', { name: 'Codex', exact: true })
+    await detected.waitFor()
+    expect(required(await setup.boundingBox()).y).toBe(setupTop)
+    await detected.click()
+    await detail.getByRole('button', { name: 'Connection settings', exact: true }).click()
+    expect(await detail.locator('#dsh-acp-new-command').inputValue()).toBe('codex-acp')
+    expect(checkedAgents()).toEqual([])
+    expect(scan).toHaveBeenCalledTimes(1)
+    scan.mockRestore()
+    await detail.getByRole('button', { name: 'Cancel', exact: true }).click()
     await page.setViewportSize({ width: 1680, height: 1000 })
     await addButton.click()
     const menu = page.getByRole('menu')
@@ -183,7 +201,6 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     const trigger = required(await addButton.boundingBox(), 'open catalog trigger')
     await page.screenshot({
       path: join(evidence, 'catalog-verified.png'),
-      clip: { x: trigger.x - 8, y: trigger.y - 8, width: trigger.width + 16, height: Math.min(478, 1000 - trigger.y) },
       animations: 'disabled',
     })
     await page.setViewportSize({ width: 1680, height: Math.floor(trigger.y) - 1 })
@@ -191,12 +208,13 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     expect(await addButton.getAttribute('aria-expanded')).toBe('false')
     expect(await addButton.evaluate((node) => node === document.activeElement)).toBe(true)
     expect(await detail.getByText('AI approval off', { exact: true }).count()).toBe(1)
-    await page.keyboard.press('Shift+Tab')
-    expect(await addButton.evaluate((node) => node === document.activeElement)).toBe(false)
-    expect(
-      await page.locator(':focus').evaluate((node) => node.matches('a[href], button:enabled, [tabindex="0"]')),
-    ).toBe(true)
     await page.keyboard.press('Tab')
+    expect(
+      await detail
+        .getByRole('button', { name: 'Scan local ACP', exact: true })
+        .evaluate((node) => node === document.activeElement),
+    ).toBe(true)
+    await page.keyboard.press('Shift+Tab')
     expect(await addButton.evaluate((node) => node === document.activeElement)).toBe(true)
     expect(await detail.getByRole('textbox').count()).toBe(0)
     for (const viewport of [
@@ -243,7 +261,7 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     expect(opening.atClick).not.toBe(opening.before)
     await expectCatalogMenuFits(menu)
     // Moving the anchor again after the menu opened must dismiss it and restore focus.
-    await addButton.evaluate((button) => button.scrollIntoView({ block: 'end', behavior: 'instant' }))
+    await addButton.evaluate((button) => button.scrollIntoView({ block: 'start', behavior: 'instant' }))
     await menu.waitFor({ state: 'detached' })
     const afterScroll = required(await addButton.boundingBox(), 'catalog trigger after panel scroll')
     expect(afterScroll.y).not.toBe(opening.atClick)

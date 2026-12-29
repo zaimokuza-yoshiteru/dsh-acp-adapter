@@ -58,6 +58,7 @@ const PINNED_REMOTE_METHODS: readonly string[] = [
   'retryOriginal',
   'confirmUnsentModel',
   'retryModelSwitchInput',
+  'scanLocalAgents',
   'scheduleStorageCompaction',
   'selectBlankSessionModel',
   'setAgentSessionOption',

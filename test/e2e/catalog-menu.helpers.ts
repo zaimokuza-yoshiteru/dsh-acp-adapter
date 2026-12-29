@@ -18,8 +18,10 @@ export async function expectCatalogMenuFits(menu: Locator): Promise<void> {
         if (
           !trigger ||
           !card ||
-          Math.abs(card.width - Math.min(trigger.width, innerWidth - 24)) > 1 ||
-          (trigger.left >= 12 && trigger.right <= innerWidth - 12 && Math.abs(card.left - trigger.left) > 1)
+          Math.abs(card.width - Math.min(Math.max(280, trigger.width), innerWidth - 24)) > 1 ||
+          (trigger.right >= card.width + 12 &&
+            trigger.right <= innerWidth - 12 &&
+            Math.abs(card.right - trigger.right) > 1)
         )
           failures.push('Catalog popup and trigger differ: ' + JSON.stringify({ trigger, card }))
         if (
