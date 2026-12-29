@@ -6,6 +6,8 @@
 
 在插件根目录用 [`.nvmrc`](../../.nvmrc) 指定的 Node。插件依赖来自锁文件。浏览器测试还会用到 DSH 的 Web 测试环境，`DSH_UPSTREAM_CHECKOUT` 指向该源码目录，不改变插件的 npm 依赖。
 
+涉及工具的用例要区分两种模式。`launchAdapterWorld({ sessionMode: 'ptc' })` 使用 Web 默认的智能体模式，顶层仅暴露 `run_code`。验证直接工具调用时用 `sessionMode: 'standard'` 或沿用上游测试环境的传统模式。不要根据顶层工具列表推断程序内工具是否可用。
+
 首次准备时，设置源码路径，核对插件要求的宿主标签和实际检出的标签是否一致。
 
 ```sh

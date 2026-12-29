@@ -10,6 +10,7 @@ import { installInheritedModelSelection } from './inherited-model-selection.ts'
 import { installDelegationPolicy } from './delegation-policy.ts'
 import { resolveTerminalJobs } from './terminal-jobs.ts'
 import { Context } from '@deepseek-ai/cordis'
+import { assertOwnerLive } from './fiber-owner.ts'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createDshToolBridge, createDshToolBridgeKey } from '../tools/bridge.ts'
 import { installSessionQueryGuard } from '../tools/session-query-guard.ts'
@@ -321,7 +322,7 @@ export async function installInstalledProfileRegistry(
   ensureHostLiveDiagnostics(ctx)
   const continuity = ensureHostContinuity(ctx)
   const executionFacts = await ctx.plugin(AcpSessionFacts)
-  ctx.fiber.assertActive()
+  assertOwnerLive(ctx)
   const registrations = new Map<string, AdapterRegistrationHandle>()
   let routeGenerations = new Map<string, { identity: string; generation: string }>()
   const ownsProvider = (provider: string): boolean => {
@@ -349,7 +350,7 @@ export async function installInstalledProfileRegistry(
     } catch {
       ctx.logger.warn('ACP storage maintenance status could not be read or saved.')
     }
-    ctx.fiber.assertActive()
+    assertOwnerLive(ctx)
   }
   const historyRepair =
     sidecar &&

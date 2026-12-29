@@ -107,10 +107,27 @@ async function worker(phase, directory, hostProject) {
   const { ctx, shutdown } = await startHost(directory, hostProject)
   try {
     if (phase.endsWith('-windows-state')) return await windowsStatePhase(ctx, directory, phase)
-    const rows = (await ctx.agentPresets.remoteExportList()).presets
+    const seeding = phase.startsWith('seed-')
+    const { presets: rows, unavailable } = await ctx.agentPresets.remoteExportList()
     const roster = rows.map((row) => row.id)
-    for (const id of native) assert(rows.some((row) => row.id === id && !row.broken))
-    assert.equal(roster.includes(legacy), phase.startsWith('seed-'), JSON.stringify(roster))
+    for (const id of native) {
+      if (seeding || id === 'ptc') {
+        assert(
+          rows.some((row) => row.id === id && !row.broken),
+          id,
+        )
+      } else {
+        // The stock Web profile still resolves hidden IDs for existing sessions.
+        assert(!roster.includes(id), id)
+        assert.equal(unavailable?.[id]?.id, id === 'cordis' ? 'standard' : id)
+        assert.equal(unavailable[id].broken, undefined)
+      }
+    }
+    assert.equal(roster.includes(legacy), seeding, JSON.stringify(roster))
+    if (!seeding) {
+      assert.equal(unavailable?.[legacy], undefined)
+      if (phase !== 'old-default') assert.equal(ctx.agentPresets.defaultId, 'ptc')
+    }
     const workspace = join(directory, 'workspace')
     const current = join(directory, 'source.json')
     if (phase === 'seed-default') {
@@ -167,7 +184,6 @@ async function worker(phase, directory, hostProject) {
       writeFileSync(current, JSON.stringify({ sessionId, agentSession: first.session }))
     } else if (phase === 'retired-session') {
       const { sessionId, agentSession } = json(current)
-      assert.equal(ctx.agentPresets.defaultId, 'standard')
       assert.equal(ctx.agents.get(sessionId), undefined)
       const readHistory = async () => {
         using observation = await ctx.sessionQuery.observeSession(sessionId)
@@ -189,7 +205,7 @@ async function worker(phase, directory, hostProject) {
         ['session/prompt'],
       )
       const blank = await ctx.sessionController.create({ cwd: workspace })
-      assert.equal(ctx.agentPresets.presetForSession(ctx.sessions.get(blank.sessionId)), 'standard')
+      assert.equal(ctx.agentPresets.presetForSession(ctx.sessions.get(blank.sessionId)), 'ptc')
     }
     console.log(JSON.stringify({ phase, roster, default: ctx.agentPresets.defaultId }))
   } finally {

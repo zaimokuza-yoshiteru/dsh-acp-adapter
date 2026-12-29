@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import { ConversationNavigation } from '../../../src/client/coordinator/conversation-navigation.ts'
 import { SessionCreateError } from '@deepseek-ai/dsh-api-session-controller/client'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import {
@@ -12,6 +13,56 @@ import {
 
 const source = SessionId('history')
 const child = SessionId('created')
+
+it('uses the live pane after a slow create and never opens a withdrawn or reused occurrence', () => {
+  const openResource = vi.fn()
+  const openSession = vi.fn()
+  let mayFollow = true
+  const navigation = new ConversationNavigation({
+    get: (service: string) =>
+      service === 'remoteAccess' ? { source: () => ({ getSnapshot: () => mayFollow }) } : undefined,
+    sidebarRight: { mounted: { getSnapshot: () => 'main' }, openResource },
+    uiWorkspace: { openSession },
+  } as never)
+  let pane = 'previous'
+  const panel = {
+    hasAttribute: (key: string) => key === 'data-dockkit-float' && pane === 'float',
+    getAttribute: (key: string) => (key === 'data-dockkit-pane' ? pane : null),
+  }
+  let session = source
+  class Occurrence {
+    isConnected = true
+    getClientRects = () => [{}]
+    ownerDocument = { visibilityState: 'visible' }
+    getAttribute = (key: string) => (key === 'data-conversation-session' ? session : null)
+    closest = (key: string) => (key === '[data-conversation-session]' ? this : panel)
+  }
+  const occurrence = new Occurrence()
+  const ownerDocument = {
+    defaultView: { Element: Occurrence },
+    addEventListener: (event: string, listener: (ev: object) => void) => {
+      if (event === 'focusin') listener({ target: occurrence })
+    },
+    removeEventListener: vi.fn(),
+  }
+  const detach = navigation.attachDocument({ ownerDocument } as never)
+  const open = navigation.from(source)
+  pane = 'next'
+  open(child)
+  expect(openResource).toHaveBeenLastCalledWith(expect.any(String), { kind: 'subagentchat', paneId: 'next' })
+  pane = 'float'
+  open(child)
+  expect(openResource).toHaveBeenLastCalledWith(expect.any(String), { kind: 'subagentchat', destination: 'float' })
+  mayFollow = false
+  expect(() => open(child)).toThrow('Session history is unavailable')
+  mayFollow = true
+  session = SessionId('another')
+  expect(() => open(child)).toThrow('no longer visible')
+  expect(openResource).toHaveBeenCalledTimes(2)
+  expect(openSession).not.toHaveBeenCalled()
+  detach?.()
+})
+
 const current = () => true
 
 it('reads the current associated preset roster and leaves availability to the Host when unavailable', async () => {
@@ -260,4 +311,60 @@ it('uses exact cold blankness for mode repair and rejects a different published 
   await expect(repair.run(ctx as never, child, current)).rejects.toThrow('could not reuse the original')
   await expect(repair.run(ctx as never, child, current)).rejects.toThrow('has not been confirmed')
   expect(create).toHaveBeenCalledExactlyOnceWith({ sessionId: child, cwd: '/work' })
+})
+
+it.each(['standard', 'minimal', 'cordis', 'private'])(
+  'keeps the recorded ID when the Host hides %s from the picker',
+  async (id) => {
+    const value = {
+      presets: [{ id: 'ptc', isDefault: true }],
+      unavailable: {
+        standard: { id: 'standard' },
+        minimal: { id: 'minimal' },
+        cordis: { id: 'standard' },
+        private: { id: 'private' },
+      },
+    }
+    const ctx = { get: () => ({ list: async () => ({ ok: true, value }) }) } as never
+    const create = vi.fn(async () => child)
+    const open = vi.fn()
+    const start = independentSessionNavigation(
+      { create },
+      () => ({ workspaceId: 'w', agentPreset: id }),
+      open,
+      async () => 'missing',
+      (preset) => sourcePresetUnavailable(ctx, preset),
+    )
+    expect(await start(source, current, 'create')).toBe('idle')
+    expect(create).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'w', agentPreset: id, sessionId: expect.any(String) })
+    expect(open).toHaveBeenCalledExactlyOnceWith(child, source)
+    expect(await readDefaultAgentPreset(ctx)).toBe('ptc')
+  },
+)
+
+it.each(['gone', 'constructor', 'broken'])('requires a separate fallback decision for %s', async (id) => {
+  const value = {
+    presets: [
+      { id: 'ptc', isDefault: true },
+      { id: 'broken', broken: 'failed' },
+    ],
+    unavailable: { cordis: { id: 'standard' } },
+  }
+  const ctx = { get: () => ({ list: async () => ({ ok: true, value }) }) } as never
+  const create = vi.fn(async () => child)
+  const open = vi.fn()
+  const start = independentSessionNavigation(
+    { create },
+    () => ({ cwd: '/project', agentPreset: id }),
+    open,
+    async () => 'missing',
+    (preset) => sourcePresetUnavailable(ctx, preset),
+  )
+  expect(await start(source, current, 'create')).toBe('preset-unavailable')
+  expect(await start(source, current, 'create')).toBe('preset-unavailable')
+  expect(create).not.toHaveBeenCalled()
+  expect(open).not.toHaveBeenCalled()
+  expect(await start(source, current, 'use-default')).toBe('idle')
+  expect(create).toHaveBeenCalledExactlyOnceWith({ cwd: '/project', sessionId: expect.any(String) })
+  expect(open).toHaveBeenCalledExactlyOnceWith(child, source)
 })

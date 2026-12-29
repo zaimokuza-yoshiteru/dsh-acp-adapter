@@ -340,7 +340,6 @@ export function installCreateAgentSession(
             const work = createIndependentSession(deps, source.id, owner, args, () => {
               requireEnabled()
               exec.signal.throwIfAborted()
-              child.fiber.assertActive()
               if (closing || !liveRoot(source) || authority.owner(source.session) !== owner)
                 throw new Error('ACP_SESSION_OWNER_REQUIRED: The owning conversation is no longer active.')
               if (!sameTransferLocation(transferLocation(scope, source.session, 'placement'), placement))

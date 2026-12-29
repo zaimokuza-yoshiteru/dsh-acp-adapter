@@ -29,8 +29,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     child.effect(() => child.settings.configure({ auto: false }, ctx.fiber))
   })
   await installInstalledProfileRegistry(ctx, config, { installRemote: true })
+  if (ctx.fiber.isDisposed) return
   await watchSessionTool(ctx, ctx, () => config.handoffHistoryTool?.get() !== false, installHandoffHistory)
-  installLegacySettingsImport(ctx)
+  if (!ctx.fiber.isDisposed) installLegacySettingsImport(ctx)
 }
 
 export { installInstalledProfileRegistry } from './installed-profile-registry.ts'

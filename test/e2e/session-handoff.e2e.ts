@@ -885,11 +885,38 @@ it('rechecks an issued history cursor after the native workspace archive action'
   })
 })
 
-it.each(['blank', 'handoff'] as const)(
-  'keeps a sidebar-only %s transition in the pane that chose it',
-  async (choice) => {
+async function disconnectHandoffOnSend(page: Page) {
+  let offline = false
+  let sends = 0
+  await page.route('**/api/dshAcp/handoff', async (route) => {
+    const command = route.request().postDataJSON()?.payload?.args?.command
+    if (command?.kind === 'send') {
+      sends++
+      offline = true
+    }
+    if (offline) return route.abort('connectionreset')
+    return route.continue()
+  })
+  return {
+    reconnect() {
+      offline = false
+    },
+    get sends() {
+      return sends
+    },
+  }
+}
+
+it.each([
+  ['blank', 'sidebar'],
+  ['handoff', 'sidebar'],
+  ['blank', 'float'],
+  ['handoff', 'float'],
+] as const)(
+  'keeps a %s transition in its current %s without replacing the main conversation',
+  async (choice, surface) => {
     await withHandoff(
-      'sidebar-' + choice,
+      surface + '-' + choice,
       async ({
         page,
         choose,
@@ -909,6 +936,22 @@ it.each(['blank', 'handoff'] as const)(
         const sourcePane = await dockSessionBeside(page, sourceId)
         const pane = page.locator('[data-dockkit-pane]').filter({ has: sourcePane })
         const paneId = required(await pane.getAttribute('data-dockkit-pane'))
+        if (surface === 'float') {
+          const tab = pane.locator('[data-dockkit-tab][aria-selected="true"]:visible')
+          await tab.hover()
+          const bounds = required(await tab.boundingBox())
+          const dock = required(
+            await tab.evaluate((el) => el.closest('[data-dockkit-surface]')?.getBoundingClientRect().toJSON()),
+          )
+          await page.mouse.move(bounds.x + 6, bounds.y + bounds.height / 2)
+          await page.mouse.down()
+          try {
+            await page.mouse.move(Math.max(190, dock.x - 240), dock.y + dock.height / 2, { steps: 8 })
+          } finally {
+            await page.mouse.up()
+          }
+          await page.locator('[data-dockkit-float]').filter({ has: sourcePane }).waitFor()
+        }
         await choose()
         if (choice === 'blank') await blank.click()
         else {
@@ -916,18 +959,92 @@ it.each(['blank', 'handoff'] as const)(
           await editor.waitFor()
         }
         const destination = page.locator(
-          `[data-dockkit-pane="${paneId}"] [data-sidebar-chat] [data-conversation-session]:visible`,
+          surface === 'float'
+            ? `[data-dockkit-float] [data-sidebar-chat] [data-conversation-session]:not([data-conversation-session="${sourceId}"]):visible`
+            : `[data-dockkit-pane="${paneId}"] [data-sidebar-chat] [data-conversation-session]:visible`,
         )
+        await destination.waitFor()
+        if (surface === 'float') {
+          expect(await sourcePane.isVisible()).toBe(true)
+          if (choice === 'handoff') {
+            const doc = editor.getByRole('textbox', { name: 'Handoff document' })
+            const submit = editor.locator('button[type="submit"]')
+            const insidePanel = () =>
+              editor.evaluate((el) => {
+                const panel = el.closest('[data-dockkit-float]')!.getBoundingClientRect()
+                const box = el.getBoundingClientRect()
+                const button = el.querySelector('button[type="submit"]')!.getBoundingClientRect()
+                return (
+                  box.top >= panel.top &&
+                  box.bottom <= panel.bottom + 1 &&
+                  button.bottom <= panel.bottom + 1 &&
+                  button.top > panel.top
+                )
+              })
+            await expect.poll(insidePanel).toBe(true)
+            await doc.focus()
+            await page.keyboard.press('Tab')
+            await expect
+              .poll(() =>
+                editor
+                  .getByRole('textbox')
+                  .nth(1)
+                  .evaluate((e) => document.activeElement === e),
+              )
+              .toBe(true)
+            await submit.focus()
+            expect(await insidePanel()).toBe(true)
+            await doc.focus()
+            // The first field should not scroll the recipient out of view.
+            await expect
+              .poll(() =>
+                editor.locator('strong').evaluate((title) => {
+                  const box = title.getBoundingClientRect()
+                  const fields = title.parentElement!.parentElement!.getBoundingClientRect()
+                  return box.top >= fields.top && box.bottom <= fields.bottom
+                }),
+              )
+              .toBe(true)
+          }
+        }
         await expect.poll(() => destination.getAttribute('data-conversation-session')).not.toBe(sourceId)
         const id = required(await destination.getAttribute('data-conversation-session'))
         expect(await main.getAttribute('data-conversation-session')).toBe(mainId)
         expect(sourceAdapter.summaries).toBe(choice === 'blank' ? 0 : 1)
         if (evidence)
-          await page.screenshot({ path: join(evidence, 'sidebar-' + choice + '.png'), animations: 'disabled' })
+          await page.screenshot({ path: join(evidence, surface + '-' + choice + '.png'), animations: 'disabled' })
         expect(targetPrompts()).toEqual([])
         expect(await hasHistoryTool(id)).toBe(false)
         if (choice === 'handoff') {
           expect(await editor.getByRole('textbox', { name: 'Handoff document' }).inputValue()).toContain('SOURCE_ONLY')
+          if (surface === 'float') {
+            const connection = await disconnectHandoffOnSend(page)
+            await editor.getByRole('button', { name: 'Send', exact: true }).click()
+            const alert = editor.getByRole('alert')
+            const verify = alert.getByRole('button', { name: 'Check status' })
+            await verify.waitFor()
+            // Check actual visibility before any Playwright action can scroll to the button.
+            await expect
+              .poll(() =>
+                alert.evaluate((notice) => {
+                  const box = notice.getBoundingClientRect()
+                  const panel = notice.closest('[data-dockkit-float]')!.getBoundingClientRect()
+                  const button = notice.querySelector('button')!.getBoundingClientRect()
+                  const hit = document.elementFromPoint(button.x + button.width / 2, button.y + button.height / 2)
+                  return box.top >= panel.top && box.bottom <= panel.bottom && notice.contains(hit)
+                }),
+              )
+              .toBe(true)
+            expect(await editor.locator('button[type="submit"]').count()).toBe(0)
+            if (evidence)
+              await page.screenshot({ path: join(evidence, 'float-handoff-offline.png'), animations: 'disabled' })
+            connection.reconnect()
+            await verify.press('Enter')
+            await editor.getByText('Draft saved', { exact: true }).waitFor()
+            expect(connection.sends).toBe(1)
+            expect(targetPrompts()).toEqual([])
+            expect(await hasHistoryTool(id)).toBe(false)
+          }
         } else {
           expect(await destination.locator('[data-composer-input]').innerText()).not.toContain('SOURCE_ONLY')
         }
@@ -940,17 +1057,7 @@ it('checks an unknown delivery before retry and retains edits made just before a
   await withHandoff('offline', async ({ choose, preview, editor, page, documentField, targetPrompts, evidence }) => {
     await choose()
     await preview()
-    let offline = false
-    let sends = 0
-    await page.route('**/api/dshAcp/handoff', async (route) => {
-      const command = route.request().postDataJSON()?.payload?.args?.command
-      if (command?.kind === 'send') {
-        sends++
-        offline = true
-      }
-      if (offline) return route.abort('connectionreset')
-      return route.continue()
-    })
+    const connection = await disconnectHandoffOnSend(page)
     await documentField.fill('Last edit before disconnect')
     const consent = editor.getByRole('checkbox')
     await consent.check()
@@ -961,13 +1068,13 @@ it('checks an unknown delivery before retry and retains edits made just before a
     expect(await editor.getByRole('button', { name: 'Send', exact: true }).count()).toBe(0)
     expect(await editor.getByRole('button', { name: 'Copy handoff' }).isEnabled()).toBe(true)
     if (evidence) await page.screenshot({ path: join(evidence, 'handoff-offline.png'), animations: 'disabled' })
-    offline = false
+    connection.reconnect()
     await verify.click()
     await editor.getByText('Draft saved', { exact: true }).waitFor()
     expect(await consent.isChecked()).toBe(false)
     await page.reload()
     await expect.poll(() => documentField.inputValue()).toBe('Last edit before disconnect')
-    expect(sends).toBe(1)
+    expect(connection.sends).toBe(1)
     expect(targetPrompts()).toHaveLength(0)
   })
 })

@@ -25,7 +25,11 @@ async function registerProfile(host: AdapterWorld) {
   await expect.poll(() => host.ctx.llm.listProviders().some((item) => item.id === provider)).toBe(true)
 }
 
-it.each(['standard', 'cordis'])('resolves an inherited legacy default in %s and in a native child', async (preset) => {
+it.each([
+  ['standard', 'standard'],
+  ['ptc', 'ptc'],
+  ['cordis', 'standard'],
+])('resolves an inherited legacy model in %s (effective %s) and in a native child', async (preset, effective) => {
   const host = await launchAdapterWorld()
   try {
     await registerProfile(host)
@@ -35,7 +39,7 @@ it.each(['standard', 'cordis'])('resolves an inherited legacy default in %s and 
       agentPreset: preset,
     })
     const parent = required(host.ctx.agents.get(sessionId))
-    expect(host.ctx.agentPresets.presetForSession(parent.session)).toBe(preset)
+    expect(host.ctx.agentPresets.presetForSession(parent.session)).toBe(effective)
     const firstChoice = requiredProjection(host, parent.session, 'modelSelection')
     const settled = host.whenTurnSettled()
     await host.ctx.sessionController.prompt(

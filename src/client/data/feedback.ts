@@ -1,3 +1,5 @@
+import { readToolNotice } from '../../contract/tool-notice.ts'
+
 export type AcpUiOutcome =
   | 'saved'
   | 'save-failed'
@@ -31,7 +33,8 @@ export type AcpUiOutcomeSnapshot = {
   readonly sequence: number
   readonly sourceSession?: { readonly id: string; readonly title: string | null }
 } & (
-  { readonly outcome: AcpUiOutcome } | { readonly outcome: 'delegated-question-unavailable'; readonly message: string }
+  | { readonly outcome: AcpUiOutcome }
+  | { readonly outcome: 'delegated-question-unavailable' | 'tool-notice'; readonly message: string }
 )
 
 /** One app-scoped outcome store read by the shell overlay and written by ACP surfaces. */
@@ -53,11 +56,12 @@ export class AcpUiFeedback {
   }
 
   /** Preserve the Host-localized limitation without recreating an approval. */
-  readonly reportQuestionLimitation = (
+  readonly reportLimitation = (
     message: string,
     sourceSession: NonNullable<AcpUiOutcomeSnapshot['sourceSession']>,
+    outcome: 'delegated-question-unavailable' | 'tool-notice' = 'delegated-question-unavailable',
   ): void => {
-    this.snapshot = { outcome: 'delegated-question-unavailable', message, sourceSession, sequence: ++this.sequence }
+    this.snapshot = { outcome, message, sourceSession, sequence: ++this.sequence }
     for (const listener of [...this.listeners]) listener()
   }
 
@@ -68,7 +72,7 @@ export class AcpUiFeedback {
   }
 }
 
-/** Follow only the adapter's stable permission/question failure markers. */
+/** Follow only the adapter's known tool, permission and question failures. */
 export function followAcpQuestionLimitations(
   subscribe: (listener: (sessionId: string, message: string) => void) => () => void,
   feedback: AcpUiFeedback,
@@ -85,13 +89,16 @@ export function followAcpQuestionLimitations(
     worktreeUnsupported,
   ]
   return subscribe((sessionId, error) => {
+    if (sessionId === '') return
+    const notice = readToolNotice(error)
+    if (notice) return feedback.reportLimitation(notice, { id: sessionId, title: titleOf(sessionId) }, 'tool-notice')
     const suffix = suffixes.find((value) => error.endsWith(value))
-    if (sessionId === '' || suffix === undefined) return
+    if (suffix === undefined) return
     const message = error.slice(0, -suffix.length).trim()
     if (message === '') return
     const source = { id: sessionId, title: titleOf(sessionId) }
     if (suffix === auditFailure) feedback.report('permission-audit-failed', source)
     else if (suffix === worktreeUnsupported) feedback.report('worktree-unsupported', source)
-    else feedback.reportQuestionLimitation(message, source)
+    else feedback.reportLimitation(message, source)
   })
 }

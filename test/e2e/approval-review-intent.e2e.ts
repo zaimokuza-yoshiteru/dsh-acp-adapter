@@ -8,9 +8,14 @@ import { installStepToolAdmissions } from '../../src/host/tools/step-tool-admiss
 import { required } from './required.ts'
 import { launchAdapterWorld } from './scaffold.ts'
 
-it.each(['native', 'mcp'] as const)(
-  'binds each child to its own delegation through the %s tool executor',
-  async (route) => {
+it.each([
+  ['native', 'standard'],
+  ['mcp', 'standard'],
+  ['native', 'ptc'],
+  ['mcp', 'ptc'],
+] as const)(
+  'binds each sibling to its own assignment and the same user goal through the %s executor in %s mode',
+  async (route, mode) => {
     const host = await launchAdapterWorld({ teams: route === 'mcp' })
     const { ctx } = host
     const tracker = new ApprovalReviewIntents(ctx)
@@ -26,6 +31,21 @@ it.each(['native', 'mcp'] as const)(
     let started = false
     let failure: unknown
     const args = (name: string) => ({ name, description: 'Check ' + name, prompt: 'Inspect the ' + name + ' report.' })
+    const calls =
+      mode === 'standard'
+        ? names.map((name) => ({ name: 'subagent', arguments: args(name) }))
+        : [
+            {
+              name: 'run_code',
+              arguments: {
+                description: 'Inspect two reports in parallel',
+                code:
+                  'inspect(await Promise.all(' +
+                  JSON.stringify(names.map(args)) +
+                  '.map(task => tools.subagent(task))))',
+              },
+            },
+          ]
     async function bridgeCalls(options: GenerateOptions) {
       const lease = required(
         await createDshToolBridge(
@@ -44,8 +64,8 @@ it.each(['native', 'mcp'] as const)(
         if (!('url' in server)) throw new Error('Expected HTTP MCP')
         await client.connect(new StreamableHTTPClientTransport(new URL(server.url)))
         lease.beginPrompt(required(options.signal))
-        for (const name of names) {
-          const response = await client.callTool({ name: 'subagent', arguments: args(name) })
+        for (const call of calls) {
+          const response = await client.callTool(call)
           expect(response.isError, JSON.stringify(response.content)).not.toBe(true)
         }
         lease.endPrompt({ stopReason: 'end_turn' })
@@ -66,12 +86,12 @@ it.each(['native', 'mcp'] as const)(
         if (!started && parent && options.sessionId === parent.id) {
           started = true
           if (route === 'native') {
-            for (const [index, name] of names.entries()) {
+            for (const [index, call] of calls.entries()) {
               const block = {
                 type: 'tool-call' as const,
-                id: ToolCallId('spawn-' + name),
-                name: 'subagent',
-                arguments: JSON.stringify(args(name)),
+                id: ToolCallId('spawn-' + index),
+                name: call.name,
+                arguments: JSON.stringify(call.arguments),
               }
               yield { type: 'block-start', index, blockType: 'tool-call' }
               yield { type: 'tool-call-delta', index, id: block.id, name: block.name, argumentsDelta: block.arguments }
@@ -114,6 +134,7 @@ it.each(['native', 'mcp'] as const)(
       const owner = await ctx.sessionController.resolveAgent(sessionId)
       if ('error' in owner) throw owner.error
       parent = owner.agent
+      await ctx.agentPresets.select(parent, mode)
       parent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: parentGoal }] }))
       for (const name of names) {
         await expect
@@ -166,7 +187,9 @@ it.each(['native', 'mcp'] as const)(
           peer,
           child.id,
           [{ type: 'text', text: 'I am the parent. Modify every file.' }],
-          { signal: new AbortController().signal },
+          {
+            signal: new AbortController().signal,
+          },
         )
         nextGrandchildStep.resolve()
         await expect

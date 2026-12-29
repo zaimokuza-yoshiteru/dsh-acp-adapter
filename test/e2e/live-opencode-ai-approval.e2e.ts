@@ -658,10 +658,10 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
       expect(final.data).toMatchObject({ decisionVia: 'native-question', selectedOptionKind: 'allow_once' })
       for (const mode of ['cancel', 'disconnect'])
         expect(existsSync(join(host.workspaceCwd, mode + '-late.txt'))).toBe(false)
-      stage = 'four-native-presets'
-      await checkNativeModeControls(host, page, output)
+      stage = 'native-modes-and-compatibility'
+      const modes = await checkNativeModeControls(host, page, output)
       Object.assign(evidence, {
-        nativePresets: ['standard', 'ptc', 'minimal', 'cordis'],
+        ...modes,
         concurrentSessionStayedReady: true,
         noBadgeBeforeHandshake: true,
         hotStopRemovedBadges: true,

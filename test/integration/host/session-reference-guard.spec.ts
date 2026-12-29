@@ -678,6 +678,25 @@ describe('DSH session query results in shared ACP conversations', () => {
     expect(list).toHaveBeenCalledTimes(2)
   })
 
+  it('discards a query from the previous guard execution while admitting new reads after restart', async () => {
+    const h = await queryHarness()
+    h.shares([targetId, sourceId])
+    const args = { session_id: sourceId, seq: h.seq }
+    const remove = h.ctx.on('tools/execute', async (_exec, next) => {
+      const outcome = await next()
+      expect(JSON.stringify(outcome)).toContain(marker)
+      await h.guard.restart()
+      return outcome
+    })
+    const late = await h.query('session_event_read', args)
+    remove()
+    expect(late).toMatchObject(refused)
+    expect(JSON.stringify(late)).toContain('stopped or restarted')
+    expect(JSON.stringify(late)).not.toContain(marker)
+    expect(JSON.stringify(await h.query('session_event_read', args))).toContain(marker)
+    expect(h.readEvent).toHaveBeenCalledTimes(2)
+  })
+
   it('recognizes distinct Cordis proxies for the same installed directory', async () => {
     const h = await queryHarness()
     class Directory extends Service {

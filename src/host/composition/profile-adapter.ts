@@ -200,6 +200,7 @@ import { hostLocale } from './host-locale.ts'
 import { acpDirectoryForkMessage } from '../../contract/fork-messages.ts'
 import { forkReplayMatchesBinding, forkSourceHint, inheritedForkMessage } from './native-fork.ts'
 import { AcpClientError, AcpDisconnectedError } from '../../protocol/v1/errors.ts'
+import { disconnectedAfterSend } from '../../contract/turn-failure.ts'
 import { codeBuddyRefusalFailure, requestFailureMessage, signInFailureHint } from '../../protocol/v1/request-error.ts'
 import { isCodeBuddyConnection } from '../../agents/codebuddy.ts'
 import { antigravityVerificationNotice } from '../../agents/antigravity.ts'
@@ -4335,20 +4336,15 @@ export class AcpProfileAdapter extends LlmAdapter {
                 failure.cause instanceof RequestError)
             ) {
               const zh = turnLocale()?.toLowerCase().startsWith('zh') ?? false
-              const why =
-                failure instanceof AcpDisconnectedError
-                  ? zh
-                    ? 'Agent 连接已中断。'
-                    : 'The Agent disconnected.'
-                  : signInFailureHint(failure.cause as RequestError, zh)
-              const advice =
-                failure instanceof AcpDisconnectedError
-                  ? zh
-                    ? '本轮执行结果未知，请先核对已完成的操作，再决定是否重试。'
-                    : ' The outcome is unknown. Check what ran before retrying.'
-                  : zh
-                    ? '请求已发出，无法确认 Agent 在认证失败前做了哪些操作。不会自动重发，请先核对文件和任务记录。'
-                    : ' The request was sent. The Agent may have acted before authentication failed. It will not be resent automatically. Check your files and task history first.'
+              if (failure instanceof AcpDisconnectedError)
+                throw LlmError.fromFailure(
+                  { message: zh ? disconnectedAfterSend.zh : disconnectedAfterSend.en, code: failure.code },
+                  { cause: failure },
+                )
+              const why = signInFailureHint(failure.cause as RequestError, zh)
+              const advice = zh
+                ? '请求已发出，无法确认 Agent 在认证失败前做了哪些操作。不会自动重发，请先核对文件和任务记录。'
+                : ' The request was sent. The Agent may have acted before authentication failed. It will not be resent automatically. Check your files and task history first.'
               throw LlmError.fromFailure({ message: why + advice, code: failure.code }, { cause: failure })
             }
             if (failure instanceof AcpClientError && failure.kind !== 'crash') {

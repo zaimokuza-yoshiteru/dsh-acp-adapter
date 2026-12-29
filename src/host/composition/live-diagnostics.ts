@@ -10,7 +10,7 @@ declare module '@deepseek-ai/cordis' {
 /** A disabled observer owned by this Host, shared across adapter remounts. */
 export function ensureHostLiveDiagnostics(ctx: Context): LiveDiagnosticTrace {
   const root = ctx[Context.root]
-  root.fiber.assertActive()
+  root.fiber.assertLive()
   const existing = root.get('acpLiveDiagnostics', false)
   if (existing !== undefined) return existing
   const trace = createLiveDiagnosticTrace()

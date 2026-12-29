@@ -34,6 +34,7 @@ import {
 } from './AcpActivityNode.ts'
 import type { ActivityNodeProps, ActivityPresentationRow } from './AcpActivityNode.ts'
 import { composeNativeSlot, type EntryProps } from './native-tool-renderer.ts'
+import { acpFailureSummary } from '../../contract/turn-failure.ts'
 import { forkDisplayCopy } from '../../contract/fork-messages.ts'
 import { createForkToolDisplay } from './fork-tool-display.ts'
 import { nativeHeaderViewRegistration, ownsNativeHeaderViews } from './native-header-views.ts'
@@ -564,10 +565,22 @@ export function installAcpAssistantStream(ctx: Context, dependencies: Dependenci
     'conversation.chat.node',
     (entry) => entry.options.key === 'turn-error',
     (Native, props) => {
-      const { node } = props as unknown as ChatNodeViewProps<'turn-error'>
-      const copy = forkDisplayCopy(node.data.code, node.data.message)
-      if (copy === undefined) return h(Native, props)
-      return h(Native, { ...props, node: { ...node, data: { ...node.data, message: ctx.locale.resolveText(copy) } } })
+      const { node, t } = props as unknown as ChatNodeViewProps<'turn-error'>
+      const { code, message } = node.data
+      if (!code?.startsWith('ACP_')) return h(Native, props)
+      const copy = forkDisplayCopy(code, message)
+      const summary = copy
+        ? ctx.locale.resolveText(copy)
+        : acpFailureSummary(code, message, ctx.locale.resolveText({ en: 'en', zh: 'zh' }) === 'zh')
+      // Preserve DSH's native status and expandable diagnostic. The override
+      // belongs only to this error row, never to the app's locale registry.
+      const translate: typeof t = (key, params) =>
+        key === 'message.failureWithAction' && summary ? summary : t(key, params)
+      return h(Native, {
+        ...props,
+        t: translate,
+        ...(copy && { node: { ...node, data: { ...node.data, message: summary } } }),
+      })
     },
   )
   // Native tool nodes still use the native Tool tree. Only their sidecar detail

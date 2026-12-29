@@ -14,6 +14,7 @@ import { hasLocalToolHost } from '../handoff/execution-host.ts'
 import { executionLocation, handoffPlacement, transferLocation, matchesTransferSource } from '../handoff/destination.ts'
 import { sameTransferLocation } from '../../contract/handoff.ts'
 import { sessionAudience } from '../composition/session-audience.ts'
+import { captureExecution } from '../composition/fiber-owner.ts'
 
 import { handoffHistoryPage, handoffHistoryUnavailable as unavailable } from './handoff-history-page.ts'
 
@@ -129,7 +130,8 @@ function historyAuthority(scope: Context) {
 /** The Host supplies both session identities and rechecks the grant for every page. */
 export function installHandoffHistory(ctx: Context, currentActivation: () => boolean = () => true): void {
   ctx.inject(['agents', 'tools', 'sessionQuery', 'workspaceRegistry', 'acpHandoffs'], async (scope) => {
-    const active = () => scope.fiber.uid !== null && currentActivation()
+    const scopeCurrent = captureExecution(scope)
+    const active = () => scopeCurrent() && currentActivation()
     const requireAuthority = historyAuthority(scope)
     let reportedReadFailure = false
     const registry = new AgentToolRegistry()
@@ -170,6 +172,7 @@ export function installHandoffHistory(ctx: Context, currentActivation: () => boo
         if (!stillCurrent() || grant.throughSeq > source.cursor || !sharesLocation(scope, session, grant, source))
           throw unavailable()
         const events = await readObservedEvents(source, 0, grant.throughSeq + 1)
+        if (!stillCurrent()) throw unavailable()
         const current = await scope.acpHandoffs.historyCandidateFor(agent.id)
         if (
           !current ||
@@ -201,6 +204,7 @@ export function installHandoffHistory(ctx: Context, currentActivation: () => boo
     const confirmed = new WeakMap<Agent, () => boolean>()
     const latest = new WeakMap<Agent, object>()
     const refresh = async (agent: Agent, signal = new AbortController().signal) => {
+      if (!active()) return
       const generation = {}
       latest.set(agent, generation)
       let canOffer: (() => boolean) | undefined

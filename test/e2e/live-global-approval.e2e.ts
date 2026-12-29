@@ -182,7 +182,7 @@ for (const actor of agents)
           const page = await newEnglishPage(browser)
           await page.goto(host.authenticatedUrl)
           await connectFreshWorkspace(page, host.workspaceCwd)
-          await page.getByRole('button', { name: 'Standard mode', exact: true }).waitFor()
+          await page.getByRole('button', { name: 'Legacy mode', exact: true }).waitFor()
           evidence.preset = 'standard'
           const card = page.locator('section[data-question-key]')
           const marker = 'READ_' + randomUUID()

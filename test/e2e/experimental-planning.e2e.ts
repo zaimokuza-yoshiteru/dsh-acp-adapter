@@ -4,12 +4,44 @@ import { expect, it } from 'vitest'
 import { connectFreshWorkspace, writeComposerDraft } from '#host-support'
 import { OPTIONAL_TOOL_PLAN, type OptionalToolPlan } from '../mock-agent/optional-tools-turn.ts'
 import { launchBrowser, newEnglishPage, type TestBrowser } from './browser.ts'
-import { launchOptionalToolWorld } from './optional-tool-world.ts'
+import { callResult, launchOptionalToolWorld } from './optional-tool-world.ts'
 import { acpPermissionAudit } from './acp-permission-audit.ts'
 import { required } from './required.ts'
 
-it('preserves approvals and live ACP checklists when Execution Host and Timeline are both enabled', async () => {
-  const world = await launchOptionalToolWorld(['client-ui-exec-host', 'timeline'])
+it('routes Timeline through the default PTC program and persists the ACP checklist', async () => {
+  const world = await launchOptionalToolWorld(['client-ui-exec-host', 'timeline'], { sessionMode: 'ptc' })
+  try {
+    const agent = await world.create()
+    const checklist = 'Inspect release checks'
+    const records = await world.run(agent, {
+      label: 'planning-program',
+      checklist,
+      calls: [
+        {
+          name: 'run_code',
+          arguments: {
+            description: 'Start a release timeline',
+            code: 'inspect(await tools.timeline_tree({action: "start", title: "Release checks"}))',
+          },
+          directMcp: true,
+        },
+      ],
+    })
+    expect(records.find((event) => event.kind === 'directory')?.names).toEqual(['run_code'])
+    expect(callResult(records, 'run_code').isError).toBe(false)
+    expect(world.nativeCalls.map((call) => [call.name, call.isError])).toEqual([
+      ['timeline_tree', false],
+      ['run_code', false],
+    ])
+    const writes = agent.session.snapshotEvents().filter((event) => event.type === 'todo/write')
+    expect(writes.at(-1)?.data.todos).toEqual([{ content: checklist, status: 'completed' }])
+  } finally {
+    await world.close()
+  }
+})
+
+it('preserves standard mode approvals and live ACP checklists with Execution Host and Timeline enabled', async () => {
+  const world = await launchOptionalToolWorld(['client-ui-exec-host', 'timeline'], { sessionMode: 'standard' })
   let browser: TestBrowser | undefined
   try {
     browser = await launchBrowser({ headless: true })

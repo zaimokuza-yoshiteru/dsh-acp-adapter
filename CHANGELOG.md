@@ -4,6 +4,20 @@
 
 This log also covers release candidates. Check [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) for published installation commands, dates and package checksums.
 
+## 0.4.1-alpha.1.1
+
+### 中文
+
+- 适配 DSH 0.4.1-alpha.1。新版默认使用智能体模式，旧会话仍按原有模式恢复。交接遇到缺失或损坏的模式时，可确认使用当前默认模式，原会话和草稿保留。
+- 子任务的 AI 审批会核对父任务限制和工具回执。无法确认来源时保留人工审批。DSH 自动审查拒绝、无法关联外部请求或远端执行服务版本不兼容时，会说明原因。
+- 交接可在侧栏和浮窗中继续。小窗口内可滚动查看交接内容，并在发送中断后核对结果，避免重复提交。
+
+### English
+
+- Supports DSH 0.4.1-alpha.1. New chats use Agent Mode by default. Existing sessions keep their original mode. When a mode is missing or broken, you can confirm the current default for a handoff without losing your original chat or draft.
+- AI review checks the parent task constraints and tool receipts for delegated work. Unverified requests stay with you for manual approval. The adapter explains DSH Auto denials, unlinked external calls and incompatible remote execution services.
+- Continue handoffs in sidebars and floating windows. Scroll through the draft in a small panel and check delivery after an interruption before sending again.
+
 ## 0.4.0-rc.2.1
 
 ### 中文

@@ -31,7 +31,7 @@ it.each(isolationModes)('keeps Agent controls scoped to native DSH presets with 
   mkdirSync(evidence, { recursive: true })
   try {
     const roster = await host.ctx.agentPresets.remoteExportList()
-    for (const id of ['standard', 'ptc', 'minimal', 'cordis']) {
+    for (const id of ['standard', 'ptc']) {
       expect(roster.presets.find((row) => row.id === id)).toEqual(expect.objectContaining({ id }))
       expect(roster.presets.find((row) => row.id === id)?.broken).toBeUndefined()
     }
@@ -41,7 +41,8 @@ it.each(isolationModes)('keeps Agent controls scoped to native DSH presets with 
     expect((await host.ctx.agentPresets.readDocument('standard')).content).toContain(
       '@deepseek-ai/dsh-compaction-basic',
     )
-    expect((await host.ctx.agentPresets.readDocument('cordis')).content).toContain('@deepseek-ai/dsh-tool-cordis')
+    expect(roster.unavailable).toMatchObject({ minimal: { id: 'minimal' }, cordis: { id: 'standard' } })
+    expect((await host.ctx.agentPresets.readDocument('ptc')).content).toContain('@deepseek-ai/dsh-tool-registry-ptc')
     const skill = join(host.workspaceCwd, '.agents/skills/acp-preset-fixture')
     // Give the fixture its own project root rather than inheriting the scaffold checkout's skill root.
     execFileSync('git', ['init', '-q', host.workspaceCwd])
@@ -87,7 +88,7 @@ it.each(isolationModes)('keeps Agent controls scoped to native DSH presets with 
     expect(standardId).not.toBeNull()
     const standard = host.ctx.agents.get(SessionId(standardId!))!
     expect(host.ctx.agentPresets.serviceFor(standard, 'compaction')).toBeDefined()
-    const chooser = page.getByRole('button', { name: 'Standard mode', exact: true })
+    const chooser = page.getByRole('button', { name: 'Legacy mode', exact: true })
     for (const theme of ['light', 'dark'] as const) {
       await page.setViewportSize({ width: 390, height: 844 })
       await page.emulateMedia({ colorScheme: theme })
@@ -369,7 +370,7 @@ it('can resend the original message after the Agent refuses the pending model', 
     const page = await newEnglishPage(browser)
     await page.goto(host.authenticatedUrl)
     await connectFreshWorkspace(page, host.workspaceCwd)
-    await page.getByRole('button', { name: 'Standard mode', exact: true }).waitFor()
+    await page.getByRole('button', { name: 'Legacy mode', exact: true }).waitFor()
     const draft = page.locator('[data-composer-input]').first()
     const send = page.getByRole('button', { name: 'Send message', exact: true })
     const first = host.whenTurnSettled()

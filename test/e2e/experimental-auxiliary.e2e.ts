@@ -1,4 +1,6 @@
-import { readFileSync } from 'node:fs'
+import { connectFreshWorkspace, connectFreshWorkspaceZh } from '#host-support'
+import { launchBrowser, type TestBrowser } from './browser.ts'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createUserMessage, ToolCallId, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-session-title-llm'
@@ -12,7 +14,9 @@ import { OPTIONAL_TOOL_PLAN } from '../mock-agent/optional-tools-turn.ts'
 type World = Awaited<ReturnType<typeof launchOptionalToolWorld>>
 
 function promptCount(world: World) {
-  const wire = readFileSync(join(world.workspaceCwd, 'optional-agent.log'), 'utf8')
+  const path = join(world.workspaceCwd, 'optional-agent.log')
+  if (!existsSync(path)) return 0
+  const wire = readFileSync(path, 'utf8')
   return wire.split('\n').filter((line) => line.includes('--> session/prompt id=')).length
 }
 
@@ -112,111 +116,231 @@ it('routes eligible human text to an explicit local title model and lets a manua
 })
 
 const probe = 'review_receipt_probe'
+const direct = { name: probe, arguments: {} }
+const program = {
+  name: 'run_code',
+  arguments: {
+    description: 'Check both fixture receipts',
+    code: `inspect(await tools.${probe}({}))\ninspect(await tools.${probe}({}))`,
+  },
+}
 
-// Control for the MCP path: a DSH model response carries the native tool/call
-// and surface entries which RC.2 requires before consulting the reviewer.
-async function* nativeTurn(replied: boolean): AsyncIterable<StreamChunk> {
-  if (replied) {
-    yield { type: 'block-start', index: 0, blockType: 'text' }
-    yield { type: 'text-delta', index: 0, text: 'done' }
-    yield { type: 'block-end', index: 0, block: { type: 'text', text: 'done' } }
-    yield { type: 'finish', reason: { kind: 'stop' } }
-    return
+async function* toolResponse(
+  calls: readonly { name: string; arguments: object }[],
+): AsyncIterableIterator<StreamChunk> {
+  for (const [index, call] of calls.entries()) {
+    const block = {
+      type: 'tool-call' as const,
+      id: ToolCallId(`${call.name}-${index}`),
+      name: call.name,
+      arguments: JSON.stringify(call.arguments),
+    }
+    yield { type: 'block-start', index, blockType: 'tool-call' }
+    yield { type: 'tool-call-delta', index, id: block.id, name: block.name, argumentsDelta: block.arguments }
+    yield { type: 'block-end', index, block }
   }
-  const block = { type: 'tool-call' as const, id: ToolCallId('review-probe'), name: probe, arguments: '{}' }
-  yield { type: 'block-start', index: 0, blockType: 'tool-call' }
-  yield { type: 'tool-call-delta', index: 0, id: block.id, name: block.name, argumentsDelta: block.arguments }
-  yield { type: 'block-end', index: 0, block }
   yield { type: 'finish', reason: { kind: 'tool-calls' } }
 }
 
-it.each(['primary', 'local-review'])(
-  'requires a pending native call and an eligible reviewer (route: %s)',
-  async (route) => {
-    const localReview = route === 'local-review'
-    const extraPatches = localReview
-      ? [
-          `- id: auxiliary-model-auto-review
+const localReview = `- id: auxiliary-model-auto-review
   config:
     model: { provider: local-review, model: a }
-`,
-        ]
-      : []
-    const world = await launchOptionalToolWorld(['auto-review'], { extraPatches })
-    const { ctx } = world
-    try {
-      const reviewer = new NativePermissionFixture()
-      reviewer.response = JSON.stringify({ risk: 'low', decision: 'allow' })
-      ctx.effect(() => ctx.llm.registerAdapter(['local-review'], reviewer))
-      expect(ctx.permissionPresets.names).toContain('auto')
-      const execute = vi.fn(async () => 'fixture only')
-      ctx.tools.register({
-        name: probe,
-        description: 'Return an in-memory receipt.',
-        parameters: { type: 'object', properties: {} },
-        output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: String(value) }] },
-        execute,
-      })
-      const mcp = await world.create()
-      const native = await world.create()
-      const presets = ctx.permissionPresets
-      const current = presets.current.bind(presets)
-      expect(current(mcp.session)).toBe('workspace-write')
-      const denied: string[] = []
-      const reviewers: string[] = []
-      ctx.on('tools/result', (exec, result) => {
-        if (exec.name === probe && result.isError) {
-          expect(result.error.info?.code).toBe('AUTO_REVIEW_FAILED')
-          denied.push(result.error.message)
-        }
-      })
-      let count = 0
-      ctx.on('llm/stream', (request, next) => {
-        if (String(request.purpose) === 'auto-review') reviewers.push(request.provider)
-        if (request.sessionId === native.id && request.purpose === undefined) return nativeTurn(count++ > 0)
-        return next()
-      })
-      // The real Auto preset writes danger-full-access. Exercise its actual
-      // pre-execute hook via a selection read without changing either sandbox.
-      const selection = vi
-        .spyOn(presets, 'current')
-        .mockImplementation((session) =>
-          session === mcp.session || session === native.session ? 'auto' : current(session),
-        )
-      try {
-        const result = await world.run(mcp, { label: 'review-direct', calls: [{ name: probe, directMcp: true }] })
-        expect(callResult(result, probe).isError).toBe(true)
-        expect(denied[0]).toContain('pending root call')
-        expect(reviewers).toEqual([])
-        expect(execute).not.toHaveBeenCalled()
-        native.followup(
-          createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Check the fixture' }] }),
-        )
-        await native.whenIdle()
-        if (localReview) {
-          expect(reviewers).toEqual(['local-review'])
-          expect(reviewer.requests).toMatchObject([{ purpose: 'auto-review', provider: 'local-review', model: 'a' }])
-          expect(reviewer.requests[0]?.tools ?? []).toEqual([])
-          expect(denied).toHaveLength(1)
-          expect(execute).toHaveBeenCalledOnce()
-        } else {
-          expect(reviewers).toEqual(['acp-devin'])
-          expect(reviewer.requests).toHaveLength(0)
-          expect(denied[1]).toContain('manual approval')
-          expect(execute).not.toHaveBeenCalled()
-        }
-        expect(promptCount(world)).toBe(1)
-      } finally {
+`
+
+async function autoWorld(sessionMode: 'standard' | 'ptc', primary = false) {
+  const world = await launchOptionalToolWorld(['auto-review'], {
+    sessionMode,
+    extraPatches: primary ? [] : [localReview],
+  })
+  const { ctx } = world
+  try {
+    const agent = await world.create()
+    const reviewer = new NativePermissionFixture()
+    ctx.effect(() => ctx.llm.registerAdapter(['local-review'], reviewer))
+    const execute = vi.fn(async () => 'fixture only')
+    ctx.tools.register({
+      name: probe,
+      description: 'Return an in-memory receipt.',
+      parameters: { type: 'object', properties: {} },
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: String(value) }] },
+      execute,
+    })
+    const failures: { code: unknown; message: string }[] = []
+    ctx.on('tools/result', (exec, result) => {
+      if (exec.agent === agent && result.isError)
+        failures.push({ code: result.error.info?.code, message: result.error.message })
+    })
+    const prompts: (string | undefined)[] = []
+    ctx.on(
+      'approval/request',
+      async (request) => {
+        prompts.push(request.reason)
+        return 'rejected'
+      },
+      { prepend: true },
+    )
+    const routes: string[] = []
+    ctx.on('llm/stream', (request, next) => {
+      if (request.purpose === 'auto-review') routes.push(request.provider)
+      return next()
+    })
+    // Run the Host's real pre-execute hook, keeping the sandbox at workspace-write.
+    const presets = ctx.permissionPresets
+    const current = presets.current.bind(presets)
+    expect(presets.names).toContain('auto')
+    expect(current(agent.session)).toBe('workspace-write')
+    const selection = vi
+      .spyOn(presets, 'current')
+      .mockImplementation((session) => (session === agent.session ? 'auto' : current(session)))
+    return {
+      ...world,
+      agent,
+      reviewer,
+      execute,
+      failures,
+      prompts,
+      routes,
+      selection,
+      async close() {
         selection.mockRestore()
+        await world.close()
+      },
+    }
+  } catch (error) {
+    await world.close()
+    throw error
+  }
+}
+
+it.each(['standard', 'ptc'] as const)(
+  'explains an unlinked MCP call once and never dispatches it in Auto (%s)',
+  async (mode) => {
+    const world = await autoWorld(mode)
+    let browser: TestBrowser | undefined
+    try {
+      const { agent, ctx } = world
+      const zh = mode === 'ptc'
+      await ctx.settings.replace('locale', { preference: zh ? 'zh' : 'en' })
+      const sourceTitle = zh ? '核对发布清单' : 'Review the release checklist'
+      ctx.sessionTitle.rename(agent.session, sourceTitle)
+      browser = await launchBrowser({ headless: true })
+      const page = await browser.newPage({
+        viewport: { width: zh ? 390 : 1366, height: 860 },
+        locale: zh ? 'zh-CN' : 'en-US',
+      })
+      await page.goto(world.authenticatedUrl)
+      if (zh) await connectFreshWorkspaceZh(page, world.workspaceCwd, '.')
+      else await connectFreshWorkspace(page, world.workspaceCwd, '.')
+      const notices: { id: string; message: string }[] = []
+      ctx.on('api-session/error', (id, message) => notices.push({ id, message }))
+      const tool = mode === 'standard' ? direct : program
+      const request = { ...tool, directMcp: true }
+      const records = await world.run(agent, { label: 'review-bridge', calls: [request, request] })
+      const results = records.filter((record) => record.kind === 'call')
+      expect(results).toHaveLength(2)
+      expect(world.failures).toMatchObject([{ code: 'AUTO_REVIEW_FAILED' }, { code: 'AUTO_REVIEW_FAILED' }])
+      expect(notices).toEqual([{ id: agent.id, message: expect.stringContaining('[AUTO_REVIEW_FAILED]') }])
+      const notice = required(notices[0]).message
+      const summary = zh ? '操作未执行' : 'Nothing ran'
+      expect(notice).toContain(summary)
+      const toast = page.getByRole('alert').filter({ hasText: summary })
+      await toast.waitFor({ state: 'visible', timeout: 6000 })
+      expect(await toast.innerText()).toContain(sourceTitle)
+      expect(await toast.innerText()).not.toContain('[AUTO_REVIEW_FAILED]')
+      await expect
+        .poll(() =>
+          toast.evaluate((el) => {
+            const rect = el.getBoundingClientRect()
+            return Number(getComputedStyle(el).opacity) > 0.95 && rect.left >= 0 && rect.right <= window.innerWidth
+          }),
+        )
+        .toBe(true)
+      const evidence = process.env.DSH_E2E_EVIDENCE_DIR
+      if (evidence) {
+        mkdirSync(evidence, { recursive: true })
+        await page.screenshot({ path: join(evidence, 'auto-review-' + mode + '.png') })
       }
-      expect(current(mcp.session)).toBe('workspace-write')
-      expect(current(native.session)).toBe('workspace-write')
-      execute.mockClear()
-      const control = await world.run(mcp, { label: 'manual-control', calls: [{ name: probe, directMcp: true }] })
-      expect(callResult(control, probe).isError).toBe(false)
-      expect(execute).toHaveBeenCalledOnce()
+      for (const [index, record] of results.entries()) {
+        const failed = callResult([record], tool.name)
+        expect(failed.isError).toBe(true)
+        expect(failed.text).toContain(required(world.failures[index]).message)
+        expect(failed.text).toContain(notice)
+      }
+      expect(world.routes).toEqual([])
+      expect(world.prompts).toEqual([])
+      expect(world.execute).not.toHaveBeenCalled()
+      expect(promptCount(world)).toBe(1)
+
+      world.selection.mockRestore()
+      expect(ctx.permissionPresets.current(agent.session)).toBe('workspace-write')
+      const control = await world.run(agent, { label: 'manual-control', calls: [request] })
+      expect(callResult(control, tool.name).isError).toBe(false)
+      expect(world.execute).toHaveBeenCalledTimes(mode === 'standard' ? 1 : 2)
+      expect(notices).toHaveLength(1)
     } finally {
+      await browser?.close()
       await world.close()
     }
   },
 )
+
+it.each([
+  ['standard', 'primary'],
+  ['standard', 'allow'],
+  ['standard', 'deny'],
+  ['standard', 'invalid'],
+  ['ptc', 'allow'],
+  ['ptc', 'deny'],
+] as const)('reviews the whole native %s response before executing its tools (%s)', async (mode, decision) => {
+  const world = await autoWorld(mode, decision === 'primary')
+  try {
+    const { agent, ctx, reviewer } = world
+    const calls = mode === 'ptc' ? [program] : [direct, direct]
+    let started = false
+    ctx.on('llm/stream', (request, next) => {
+      if (request.sessionId !== agent.id || request.purpose !== undefined) return next()
+      if (started) return new NativePermissionFixture().stream(request)
+      started = true
+      return toolResponse(calls)
+    })
+    if (decision === 'invalid') {
+      // A text-only approval from the previous protocol cannot authorize any action.
+      reviewer.response = JSON.stringify({ risk: 'low', decision: 'allow' })
+    } else if (decision !== 'primary') {
+      const verdicts = calls.map((_, index) =>
+        index === 0 && decision === 'deny'
+          ? { index: 1, risk: 'high', userApproval: 'forbidden', outcome: 'deny', rationale: 'Fixture rejected.' }
+          : { index: index + 1, risk: 'low', userApproval: 'direct', outcome: 'allow' },
+      )
+      vi.spyOn(reviewer, 'stream').mockImplementation(async function* (request) {
+        reviewer.requests.push(request)
+        yield* toolResponse([{ name: 'verdict', arguments: { verdicts } }])
+      })
+    }
+
+    agent.followup(
+      createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Check both receipts' }] }),
+    )
+    await agent.whenIdle()
+    expect(started).toBe(true)
+    expect(promptCount(world)).toBe(0)
+    const attempts = decision === 'invalid' ? 2 : 1
+    expect(world.routes).toEqual(Array(attempts).fill(decision === 'primary' ? 'acp-devin' : 'local-review'))
+    expect(reviewer.requests).toHaveLength(decision === 'primary' ? 0 : attempts)
+    for (const request of reviewer.requests)
+      expect(request).toMatchObject({ purpose: 'auto-review', model: 'a', tools: [{ name: 'verdict' }] })
+    expect(world.execute).toHaveBeenCalledTimes(decision === 'allow' ? 2 : 0)
+    const codes = world.failures.map((error) => error.code)
+    if (decision === 'primary' || decision === 'invalid') {
+      expect(world.prompts).toHaveLength(1)
+      if (decision === 'primary') expect(world.prompts[0]).toContain('manual approval')
+      expect(codes).toEqual(['AUTO_REVIEW_USER_REJECTED', 'AUTO_REVIEW_USER_REJECTED'])
+    } else {
+      expect(world.prompts).toEqual([])
+      const expected = mode === 'ptc' ? ['AUTO_REVIEW_DENIED'] : ['AUTO_REVIEW_DENIED', 'AUTO_REVIEW_STOPPED']
+      expect(codes).toEqual(decision === 'deny' ? expected : [])
+    }
+  } finally {
+    await world.close()
+  }
+})

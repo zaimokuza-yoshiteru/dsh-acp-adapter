@@ -231,10 +231,12 @@ describe('native working-directory/access admission', () => {
     expect(f.adapterFor).not.toHaveBeenCalled()
   })
 
-  it.each(['route', 'unregister', 'replace'] as const)(
+  it.each(['route', 'unregister', 'replace', 'restart'] as const)(
     'refuses a %s change while checking an initially unbound Session',
     async (change) => {
       const f = await fixture({ requested: false })
+      const owner = await f.ctx.plugin(() => {})
+      Object.assign(f.agent, { ctx: owner.ctx })
       let registered: Agent | undefined = f.agent
       f.ctx.provide('agents', { get: () => registered } as never)
       const reading = Promise.withResolvers<void>()
@@ -251,6 +253,7 @@ describe('native working-directory/access admission', () => {
           header: { config: { provider: 'acp-other', model: 'fixture' } },
           reason: 'initial',
         })
+      else if (change === 'restart') await owner.restart()
       else if (change === 'unregister') registered = undefined
       else registered = { ...f.agent } as Agent
       binding.resolve(undefined)

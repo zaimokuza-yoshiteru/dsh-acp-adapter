@@ -66,6 +66,7 @@ export async function launchAdapterWorld({
   actionCards,
   computerUse,
   timedAskUser,
+  sessionMode,
   teamMembers,
   terminalShell,
   renderProbe = false,
@@ -82,6 +83,8 @@ export async function launchAdapterWorld({
   teams?: boolean
   actionCards?: NativeScaffoldOptions['actionCards']
   computerUse?: NativeScaffoldOptions['computerUse']
+  /** Direct-tool fixtures inherit the upstream Legacy scaffold. Use ptc for the Web default. */
+  sessionMode?: 'standard' | 'ptc'
   timedAskUser?: { timeout: number }
   teamMembers?: number
   terminalShell?: { path: string; name: string; args: string[] }
@@ -129,7 +132,9 @@ export async function launchAdapterWorld({
       profile: { packages, ...(packageManager !== undefined && { packageManager }) },
       extraOverlayPath,
       ...(timedAskUser === undefined
-        ? { agentPresets: { default: 'standard' } }
+        ? sessionMode === 'ptc'
+          ? { agentPresets: { default: 'ptc' } }
+          : {}
         : {
             agentPresets: {
               default: 'timed-ask-user',

@@ -46,14 +46,14 @@ export function AcpOutcomeToast({
   const success =
     snapshot.outcome === 'support-download' || snapshot.outcome === 'saved' || snapshot.outcome === 'deleted'
   const message =
-    snapshot.outcome === 'delegated-question-unavailable'
+    'message' in snapshot
       ? snapshot.message
       : t(copy[snapshot.outcome], snapshot.outcome === 'session-option-failed' ? { reference: '' } : undefined)
   const source = snapshot.sourceSession
   // Keep a long conversation title from covering the instructions on mobile.
   // Never shorten a fallback ID used to recover a specific branch.
   const sourceLabel =
-    snapshot.outcome.startsWith('fork-') && source?.title !== source?.id
+    (snapshot.outcome.startsWith('fork-') || snapshot.outcome === 'tool-notice') && source?.title !== source?.id
       ? source?.title?.trim().replace(/^(.{36}).+/su, '$1…') || source?.id
       : (source?.title ?? source?.id)
   const sessionLabel =
@@ -65,6 +65,7 @@ export function AcpOutcomeToast({
     ...((snapshot.outcome === 'worktree-unsupported' || snapshot.outcome === 'fork-history-unsupported') && {
       holdMs: 6500,
     }),
+    ...(snapshot.outcome === 'tool-notice' && { holdMs: 9000 }),
     text:
       snapshot.sourceSession === undefined
         ? message

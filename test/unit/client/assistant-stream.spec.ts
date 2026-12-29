@@ -617,18 +617,40 @@ describe('native assistant renderer composition', () => {
       } as never,
       {} as never,
     )
-    const render = <T>(key: string, data: T): T => {
+    const renderedProps = <T>(key: string, data: T) => {
       const entry = slots
         .entries('conversation.chat.node')
         .find((e) => e.options.key === key && e.registrant === 'acp-chat-normalization')!
-      const element = (entry.component as (props: unknown) => { props: { node: { data: T } } })({ node: { data } })
-      return element.props.node.data
+      const element = (
+        entry.component as (props: unknown) => { props: { node: { data: T }; t: (key: string) => string } }
+      )({ node: { data }, t: (key: string) => 'native:' + key })
+      return element.props
     }
+    const render = <T>(key: string, data: T): T => renderedProps(key, data).node.data
     try {
+      const summary = 'message.failureWithAction'
+      const denied = Object.freeze({ code: 'ACP_RESOURCE_EXHAUSTED', message: 'private agent details' })
+      const failure = renderedProps('turn-error', denied)
+      expect(failure.node.data).toBe(denied)
+      expect(failure.t(summary)).toBe('Agent 的资源或配额已耗尽。')
+      expect(failure.t('message.failureDetails')).toBe('native:message.failureDetails')
+      expect(renderedProps('turn-error', { code: 'UNKNOWN', message: denied.message }).t(summary)).toBe(
+        'native:' + summary,
+      )
+      const disconnected = {
+        code: 'ACP_CRASH',
+        message: 'The Agent disconnected. The outcome is unknown. Check what ran before retrying.',
+      }
+      expect(renderedProps('turn-error', disconnected).t(summary)).toContain('结果未知')
+      expect(
+        renderedProps('turn-error', { ...disconnected, message: 'Crash during startup' }).t(summary),
+      ).not.toContain('结果未知')
       const data = Object.freeze({ code: 'ACP_FORK_UNAVAILABLE', message: acpForkMessage('en', 'side') })
       expect(render('turn-error', data)).toEqual({ ...data, message: acpForkMessage('zh', 'side') })
       language = 'en'
       expect(render('turn-error', data)).toEqual(data)
+      expect(renderedProps('turn-error', data).t(summary)).toBe(data.message)
+      expect(renderedProps('turn-error', denied).t(summary)).toContain('resource or usage limit')
       const unrelated = { ...data, code: 'UNRELATED' }
       expect(render('turn-error', unrelated)).toBe(unrelated)
       const unknown = { code: data.code, message: 'other diagnostic' }

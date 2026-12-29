@@ -29,6 +29,8 @@ Choose Devin, Codex, Claude Agent, OpenCode, Antigravity or CodeBuddy in the **D
 | 0.4.0-rc.2    | `@zaimokuza/dsh-acp-adapter@0.4.0-rc.2.1`    |
 | 0.4.0-alpha.3 | `@zaimokuza/dsh-acp-adapter@0.4.0-alpha.3.1` |
 
+For local testing with DSH `0.4.1-alpha.1`, select `zaimokuza-dsh-acp-adapter-0.4.1-alpha.1.1.tgz` in **Add plugin**. The candidate `@zaimokuza/dsh-acp-adapter@0.4.1-alpha.1.1` is unpublished.
+
 After a DSH upgrade, the older adapter may appear as “Not running” with a compatibility warning. Keep it installed and follow the steps below to update to the matching version.
 
 **Updating an npm install**

@@ -8,13 +8,16 @@ import { expectAnchoredMenu } from './composer-dropdown.ts'
 import { required } from './required.ts'
 import type { launchAdapterWorld } from './scaffold.ts'
 
-/** Reuse the live OpenCode suite's isolated, tool-free loopback reply in each native preset. */
+/** Exercise both picker modes and the hidden/aliased IDs with OpenCode's isolated loopback reply. */
 export async function checkNativeModeControls(
   host: Awaited<ReturnType<typeof launchAdapterWorld>>,
   page: Page,
   evidence: string,
 ) {
   const service = host.ctx.get('dshAcp') as AcpRemoteService
+  const roster = await host.ctx.agentPresets.remoteExportList()
+  const nativePresets: string[] = []
+  const compatibilityPresets: Record<string, string> = {}
   await page.setViewportSize({ width: 1680, height: 1000 })
   for (const preset of ['standard', 'ptc', 'minimal', 'cordis']) {
     const main = page.locator('[data-conversation-session]:visible:not([data-sidebar-chat] *)')
@@ -23,7 +26,16 @@ export async function checkNativeModeControls(
     await expect.poll(() => main.getAttribute('data-conversation-session')).not.toBe(previous)
     const sessionId = SessionId(required(await main.getAttribute('data-conversation-session')))
     const agent = required(host.ctx.agents.get(sessionId))
-    expect(await host.ctx.agentPresets.select(agent, preset)).toBe(preset)
+    const effective = await host.ctx.agentPresets.select(agent, preset)
+    expect(effective).toBe(preset === 'cordis' ? 'standard' : preset)
+    expect(host.ctx.agentPresets.presetForSession(agent.session)).toBe(effective)
+    if (preset === 'standard' || preset === 'ptc') {
+      expect(roster.presets.some((row) => row.id === preset && !row.broken)).toBe(true)
+      nativePresets.push(effective)
+    } else {
+      expect(roster.unavailable?.[preset]?.id).toBe(effective)
+      compatibilityPresets[preset] = effective
+    }
     await host.ctx.sessionController.selectModel({ sessionId, provider: 'acp-local', model: 'main/business' })
     const usage = main.getByRole('button', { name: 'View usage guide' })
     await usage.waitFor()
@@ -86,4 +98,5 @@ export async function checkNativeModeControls(
     await page.mouse.move(0, 0)
     await page.screenshot({ path: join(evidence, 'native-mode-' + preset + '.png'), animations: 'disabled' })
   }
+  return { nativePresets, compatibilityPresets }
 }

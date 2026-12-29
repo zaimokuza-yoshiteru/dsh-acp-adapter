@@ -1,4 +1,4 @@
-/** Zero inference: inspect a native Standard session's resolved tools over both MCP transports. */
+/** Zero inference: inspect a Legacy mode session's resolved tools over both MCP transports. */
 import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import { projectToolSchema } from '@deepseek-ai/dsh-tools'
 import assert from 'node:assert/strict'
@@ -72,8 +72,14 @@ try {
   const signal = new AbortController().signal
   const toolStep = ToolStep.capture(ctx.tools, agent)
   const schemas = toolStep.declarations.map((tool) => projectToolSchema(tool, false))
-  // These preset-scoped tools were absent from the old bare-Agent preflight.
-  for (const name of ['workflow', 'plugin_manager', 'schedule_create', 'ask_user_question', 'list_subagent_models'])
+  // The Web standard preset mounts tool-cordis, and this profile supplies plugin management.
+  for (const name of [
+    'cordis_inspect',
+    'plugin_manager',
+    'schedule_create',
+    'ask_user_question',
+    'list_subagent_models',
+  ])
     assert.equal(schemas.filter((tool) => tool.name === name).length, 1, `LIVE_CATALOG_STANDARD_${name}`)
   const admission = {
     agent,

@@ -83,6 +83,10 @@ CodeBuddy `auto` can write files without sending DSH a request, even with `permi
 
 DSH’s **Auto review** task and this plugin’s **AI approval** have separate settings. Changing DSH’s auxiliary model does not enable the plugin’s reviewer or change its selected model. If DSH routes an auxiliary review to the active ACP provider, the call is blocked. Select a native model for that task or review manually.
 
+DSH Auto reviews a whole response, including operations inside `run_code`. A denial stops the batch. DSH may ask you once if the review service fails. If DSH cannot link an external request to the current reply, the tool did not run. The reviewer never received the request, so changing review models cannot restore the missing record. Check the original session before resubmitting.
+
+For delegated tasks the plugin checks the parent’s user goal, the assignment and the confirmed activation. The assignment alone cannot authorize an action while the program is pending, after the user changes the task, when ownership is unclear or when access has been revoked.
+
 1. In **Plugin details → Settings → Approvals → AI approval**, select a source and model, then enable review. It is off by default. You can use the same Agent and model, another model, another Agent or a DSH text model. Long lists support search by source, name or model ID.
 2. Each review runs in a separate session or a single text request. The reviewer cannot take over the working session or run tools. The provider receives the redacted task and operation, which may include paths or edits. Review uses the current account and may consume quota.
 3. On first enablement, an authorized operation below high risk is allowed once. A high-risk action or one that explicitly conflicts with the task is declined once. Turn on **Ask me before AI declines an action** to decide these requests yourself. The configuration values are `highRiskAction: deny` and `highRiskAction: ask`, respectively. An older configuration with only `aiApproval: true` retains manual review.

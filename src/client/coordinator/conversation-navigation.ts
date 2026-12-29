@@ -32,20 +32,26 @@ export class ConversationNavigation {
   readonly from = (source: string): OpenDestination => {
     const last = this.last?.deref()
     const origin = last?.getAttribute('data-conversation-session') === source ? last : undefined
-    const pane = origin?.closest('[data-dockkit-pane]')
-    const paneId = pane?.getAttribute('data-dockkit-pane') as PaneId | null | undefined
     const displayed = this.ctx.sidebarRight.mounted.getSnapshot()
     return (child) => {
       if (
         origin &&
-        (!origin.isConnected ||
+        (origin.getAttribute('data-conversation-session') !== source ||
+          !origin.isConnected ||
           origin.ownerDocument.visibilityState === 'hidden' ||
           origin.getClientRects().length === 0)
       )
         throw new Error('Source conversation is no longer visible')
-      if (this.ctx.sidebarRight.mounted.getSnapshot() !== displayed || (!paneId && displayed !== source))
+      // Dockkit keeps the same conversation mounted when a tab moves during creation.
+      const panel = origin?.closest('[data-dockkit-pane], [data-dockkit-float]')
+      if (this.ctx.sidebarRight.mounted.getSnapshot() !== displayed || (!panel && displayed !== source))
         throw new Error('Source conversation changed')
-      openIndependentChild(this.ctx, child, paneId ?? undefined)
+      if (!panel) return openIndependentChild(this.ctx, child)
+      if (panel.hasAttribute('data-dockkit-float'))
+        return openIndependentChild(this.ctx, child, { destination: 'float' })
+      const paneId = panel.getAttribute('data-dockkit-pane')
+      if (!paneId) throw new Error('Source pane is unavailable')
+      openIndependentChild(this.ctx, child, { paneId: paneId as PaneId })
     }
   }
 }

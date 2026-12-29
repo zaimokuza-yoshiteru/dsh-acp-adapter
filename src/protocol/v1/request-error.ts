@@ -1,3 +1,4 @@
+import { providerFailureHint } from '../../contract/turn-failure.ts'
 import type { PromptResponse, RequestError } from '@agentclientprotocol/sdk/unstable'
 import { codexRetryClock } from '../../agents/codex.ts'
 import {
@@ -256,25 +257,6 @@ export function codeBuddyRefusalFailure(response: PromptResponse, zh: boolean) {
       reason,
       zh ? '继续对话时，Agent 会跳过本轮内容。' : 'The Agent will skip this turn when you continue.',
     ),
-  }
-}
-
-export function providerFailureHint(code: string, zh: boolean): string {
-  switch (code) {
-    case 'ACP_RESOURCE_EXHAUSTED':
-      return zh ? 'Agent 的资源或配额已耗尽。' : 'The Agent reached a resource or usage limit.'
-    case 'ACP_RATE_LIMITED':
-      return zh ? '请求过于频繁。' : 'The Agent reached a rate limit.'
-    case 'ACP_CONTEXT_WINDOW_EXCEEDED':
-      return zh
-        ? '超出模型上下文窗口，请缩短输入或开启新会话。'
-        : 'The context window is full. Shorten the input or start a new chat.'
-    case 'ACP_MODEL_UNAVAILABLE':
-      return zh ? '当前模型不可用，请选择其他模型。' : 'This model is unavailable. Choose a different model.'
-    case 'ACP_UPSTREAM_ERROR':
-      return zh ? '模型服务暂时不可用。' : 'The model service is temporarily unavailable.'
-    default:
-      return ''
   }
 }
 

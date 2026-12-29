@@ -321,7 +321,7 @@ describe('history handed to an independent session', () => {
     }
     const liveAgent = vi.fn((): unknown => exec.agent)
     const scope = {
-      fiber: { uid: 1 },
+      fiber: { isDisposed: false, signal: new AbortController().signal },
       on,
       logger: { warn: vi.fn() },
       tools: { include },

@@ -11,6 +11,7 @@ import { acpForkMessage } from '../../contract/fork-messages.ts'
 import { hostLocale } from './host-locale.ts'
 import { acpAgentIdFromRoute } from '../../domain/session/agent-config.ts'
 import { serviceIdentity } from './service-identity.ts'
+import { captureExecution } from './fiber-owner.ts'
 
 /** Guard Git effects early and use native directory admission for every direct caller. */
 export function installWorkingDirectoryGuard(
@@ -64,16 +65,22 @@ export function installWorkingDirectoryGuard(
     }),
   )
   ctx.inject(['workingDirectory', 'fs'], (child) => {
+    const guardCurrent = captureExecution(child)
     child.on('working-directory/access', async ({ agent, path, signal }, next) => {
       const profileId = profileOf(agent)
       if (profileId === undefined || path === '') return next()
       const registry = child.get('agents', false)
       const initialEntry = registry?.get(agent.id)
+      const agentCurrent = captureExecution(agent.ctx)
       const registryIdentity = serviceIdentity(registry)
+      const ownerChanged = () =>
+        new HarnessError(
+          acpForkMessage(hostLocale(child), 'directoryOwnerChanged'),
+          'ACP_WORKING_DIRECTORY_UNAVAILABLE',
+        )
       const assertOwner = (allowUnpublished = false) => {
         signal.throwIfAborted()
-        child.fiber.assertActive()
-        agent.ctx.fiber.assertActive()
+        if (!guardCurrent() || !agentCurrent()) throw ownerChanged()
         const activeRegistry = child.get('agents', false)
         const registered = activeRegistry?.get(agent.id)
         // Native child setup sets its initial directory before agents.enter().
@@ -84,10 +91,7 @@ export function installWorkingDirectoryGuard(
           serviceIdentity(activeRegistry) !== registryIdentity ||
           (registry !== undefined && registered !== agent && !unpublished)
         )
-          throw new HarnessError(
-            acpForkMessage(hostLocale(child), 'directoryOwnerChanged'),
-            'ACP_WORKING_DIRECTORY_UNAVAILABLE',
-          )
+          throw ownerChanged()
       }
       const stateUnavailable = (cause: unknown) => {
         assertOwner(true)
