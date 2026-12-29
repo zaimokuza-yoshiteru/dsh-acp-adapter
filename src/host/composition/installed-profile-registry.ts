@@ -338,6 +338,9 @@ export async function installInstalledProfileRegistry(
   let disposed = false
   const log = createAcpLogger(ctx.logger)
   const sidecar = installAcpSidecar(ctx, continuity.uncommittedWithdrawals)
+  // Startup can end during maintenance, before the ordered cleanup below
+  // takes ownership of this disposer.
+  const releaseSidecar = ctx.effect(() => () => sidecar?.dispose())
   const sessionDeletion = sidecar && installSessionDeletion(ctx, sidecar)
   const storage = options.installRemote && sidecar ? new StoragePreference(sidecar.root) : undefined
   if (storage) {
@@ -1134,7 +1137,7 @@ export async function installInstalledProfileRegistry(
       return dispose
     }
     yield own(executionFacts.dispose)
-    yield own(ctx.effect(() => () => sidecar?.dispose()))
+    yield own(releaseSidecar)
     if (historyRepair) yield own(historyRepair.dispose)
     if (persistenceFiber !== undefined) yield own(persistenceFiber.dispose)
     if (nativeForkRegistrar !== undefined) yield own(nativeForkRegistrar.releaseQuery)
