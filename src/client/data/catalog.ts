@@ -62,6 +62,8 @@ const LOGIN_HINTS: Readonly<Partial<Record<AcpAgentId, string>>> = {
 const ANTIGRAVITY_CLI = {
   command: 'agy',
   subcommand: 'acp',
+  loginSubcommand: 'login',
+  statusFlag: '--status',
   installHint: 'https://antigravity.google/docs/cli/acp',
 } as const
 
@@ -83,7 +85,8 @@ export function antigravityCliLoginHint(command?: string, args?: readonly string
       ? `& '${command.replace(/['\u2018-\u201b]/gu, '$&$&')}'`
       : `'${command.replaceAll("'", "'\\''")}'`
   }
-  return `${executable} login --status\n${executable} login`
+  const login = [executable, ANTIGRAVITY_CLI.loginSubcommand]
+  return [[...login, ANTIGRAVITY_CLI.statusFlag].join(' '), login.join(' ')].join('\n')
 }
 
 /** Adapter-tested catalog entries in menu order. An installed CLI name can fill a binary distribution's PATH command. */

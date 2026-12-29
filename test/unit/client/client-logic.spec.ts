@@ -611,6 +611,11 @@ describe('草稿种子：emptyDraft / draftFromCatalogEntry / draftFromAgent', (
     expect(agentLoginHint(draft.id, { ...config, args: ['--help'] })).toBeUndefined()
   })
 
+  it.each(['\r', '\n', '\0'])('omits the sign-in hint for a path containing %j', (control) => {
+    const command = `/opt/Agent${control}Tools/agy`
+    expect(agentLoginHint('custom-id', { command, args: ['acp'] })).toBeUndefined()
+  })
+
   it.each([
     ['agy.exe', 'agy.exe'],
     ['//opt/Agent Tools/agy', "'//opt/Agent Tools/agy'"],
