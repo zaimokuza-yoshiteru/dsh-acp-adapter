@@ -18,7 +18,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { coversClientRequest, PLATFORM_EXTERNALS, PLATFORM_PACKAGES } from './dsh-platform-snapshot.ts'
 import { assertTarballEntries } from './install-gate.ts'
-import { findMissingRelativeRuntimeImports } from './verify-runtime-closure.ts'
+import { findMissingRuntimeImports } from './verify-runtime-closure.ts'
 import { DSH_COMPAT_RANGE, DSH_SOURCE_VERSION } from './dsh-target.ts'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -446,19 +446,21 @@ if (packOutput !== null) {
     // tarball file set before declaring the package installable.
     // JSON data files (assets/registry snapshots) participate as import
     // targets even though they are never scanned for their own imports.
-    const runtimeFiles = [...actual].filter(
-      (file) => file.endsWith('.js') || file.endsWith('.mjs') || file.endsWith('.json'),
-    )
-    const missingRuntimeImports = findMissingRelativeRuntimeImports(runtimeFiles, (file) =>
-      readFileSync(join(root, file), 'utf8'),
+    const runtimeFiles = [...actual].filter((file) => /\.(?:[cm]?js|json)$/.test(file))
+    // These libraries must be inlined even if a declaration uses their types.
+    const packages = new Set([...Object.keys(pkg.dependencies), ...Object.keys(pkg.peerDependencies)])
+    packages.delete('@deepseek-ai/schemastery')
+    packages.delete('@deepseek-ai/cosmokit')
+    const missingRuntimeImports = findMissingRuntimeImports(
+      runtimeFiles,
+      (file) => readFileSync(join(root, file), 'utf8'),
+      packages,
     )
     for (const missing of missingRuntimeImports) {
       fail(`tarball runtime closure missing ${missing.file} → ${missing.specifier} (${missing.resolved})`)
     }
     if (missingRuntimeImports.length === 0)
-      console.log(
-        `[verify-bundle] runtime relative-import closure: ${String(runtimeFiles.length)} JavaScript artifacts checked`,
-      )
+      console.log(`[verify-bundle] runtime import closure: ${String(runtimeFiles.length)} package files checked`)
   }
 }
 

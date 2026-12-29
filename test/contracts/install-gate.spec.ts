@@ -21,7 +21,7 @@ import {
   waitForAuthenticatedBootstrap,
 } from '../../scripts/install-gate.ts'
 import { DSH_SOURCE_TAG } from '../../scripts/dsh-target.ts'
-import { findMissingRelativeRuntimeImports } from '../../scripts/verify-runtime-closure.ts'
+import { findMissingRuntimeImports } from '../../scripts/verify-runtime-closure.ts'
 
 describe('DSH clean-install gate contracts', () => {
   const stockPreset = `- id: preset-standard
@@ -165,6 +165,34 @@ describe('DSH clean-install gate contracts', () => {
     expect(() => assertTarballEntries([...valid, 'lib/host-compat/agent-loop.js'])).toThrow(/forbidden development/)
   })
 
+  it('rejects undeclared imports that only work with hoisted or development packages', () => {
+    const files = ['lib/host/entry.js', 'lib/session.mjs', 'lib/actions.js']
+    const entries = [
+      `import 'node:fs'
+       import '@agentclientprotocol/sdk/unstable'
+       import 'zod/does-not-exist'
+       import '../actions'
+       export { z } from 'zod'
+       // require('only-a-comment')
+       const example = "import('only-an-example')"
+       export { default } from '@deepseek-ai/schemastery'`,
+      `await import('undici'); require('undeclared/subpath')`,
+      'export const run = () => {}',
+    ]
+    expect(
+      findMissingRuntimeImports(
+        files,
+        (file) => entries[files.indexOf(file)]!,
+        new Set(['@agentclientprotocol/sdk', 'zod', 'undici']),
+      ),
+    ).toEqual([
+      { file: 'lib/host/entry.js', specifier: 'zod/does-not-exist', resolved: '<missing package export>' },
+      { file: 'lib/host/entry.js', specifier: '../actions', resolved: 'lib/actions' },
+      { file: 'lib/host/entry.js', specifier: '@deepseek-ai/schemastery', resolved: '<undeclared package>' },
+      { file: 'lib/session.mjs', specifier: 'undeclared/subpath', resolved: '<undeclared package>' },
+    ])
+  })
+
   it('catches a missing relative host runtime module in the tarball', () => {
     const files = [
       'lib/index.js',
@@ -176,7 +204,7 @@ describe('DSH clean-install gate contracts', () => {
       ['lib/host/composition/index.js', 'import "./installed-profile-registry.js"'],
       ['lib/host/composition/installed-profile-registry.js', 'import "../../contract/config-options.js"'],
     ])
-    expect(findMissingRelativeRuntimeImports(files, (file) => source.get(file) ?? '')).toEqual([
+    expect(findMissingRuntimeImports(files, (file) => source.get(file) ?? '', new Set())).toEqual([
       {
         file: 'lib/host/composition/installed-profile-registry.js',
         specifier: '../../contract/config-options.js',
@@ -184,7 +212,11 @@ describe('DSH clean-install gate contracts', () => {
       },
     ])
     expect(
-      findMissingRelativeRuntimeImports([...files, 'lib/contract/config-options.js'], (file) => source.get(file) ?? ''),
+      findMissingRuntimeImports(
+        [...files, 'lib/contract/config-options.js'],
+        (file) => source.get(file) ?? '',
+        new Set(),
+      ),
     ).toEqual([])
   })
 

@@ -1,19 +1,19 @@
+import { existsSync } from 'node:fs'
+import { isBuiltin } from 'node:module'
 import { dirname, join, normalize } from 'node:path'
+import ts from 'typescript'
 
-/**
- * Find relative JavaScript imports whose resolved runtime module is absent
- * from a package file set. The callback is deliberately separate from the
- * file list so callers can compare disk source with the npm tarball manifest.
- *
- * This checks emitted host/runtime artifacts as well as generated entry
- * points. Type-only imports are already gone from emitted JavaScript; only
- * runtime ESM, dynamic import, and require forms are considered.
- */
-export function findMissingRelativeRuntimeImports(files: readonly string[], readFile: (file: string) => string) {
+/** Scan emitted code. A development-only dependency or a hoisted copy from
+ * another plugin can otherwise make an incomplete package appear to work. */
+export function findMissingRuntimeImports(
+  files: readonly string[],
+  readFile: (file: string) => string,
+  packages: ReadonlySet<string>,
+) {
   const actual = new Set(files.map(normalizeFile))
   const failures = []
   for (const file of actual) {
-    if (!file.endsWith('.js')) continue
+    if (!/\.[cm]?js$/.test(file)) continue
     let source
     try {
       source = readFile(file)
@@ -21,9 +21,19 @@ export function findMissingRelativeRuntimeImports(files: readonly string[], read
       failures.push({ file, specifier: '<file-unreadable>', resolved: file })
       continue
     }
-    for (const specifier of relativeSpecifiers(source)) {
+    for (const { fileName: specifier } of ts.preProcessFile(source, true, true).importedFiles) {
+      if (isBuiltin(specifier)) continue
+      if (!specifier.startsWith('.')) {
+        const name = specifier
+          .split('/')
+          .slice(0, specifier.startsWith('@') ? 2 : 1)
+          .join('/')
+        if (!packages.has(name)) failures.push({ file, specifier, resolved: '<undeclared package>' })
+        else if (!canResolveExport(specifier)) failures.push({ file, specifier, resolved: '<missing package export>' })
+        continue
+      }
       const resolved = resolveRuntimeImport(file, specifier)
-      if (resolved === undefined || !runtimeCandidates(resolved).some((candidate) => actual.has(candidate))) {
+      if (resolved === undefined || !runtimeCandidates(file, resolved).some((candidate) => actual.has(candidate))) {
         failures.push({ file, specifier, resolved: resolved ?? '<outside-package>' })
       }
     }
@@ -35,27 +45,23 @@ function normalizeFile(file: string) {
   return String(file).replaceAll('\\', '/').replace(/^\.\//, '')
 }
 
-function relativeSpecifiers(source: string) {
-  const result = new Set<string>()
-  const patterns = [
-    /\b(?:import|export)\s+[^'"`]*?\sfrom\s*['"](\.{1,2}\/[^'"]+)['"]/g,
-    /\bimport\s*['"](\.{1,2}\/[^'"]+)['"]/g,
-    /\bimport\s*\(\s*['"](\.{1,2}\/[^'"]+)['"]\s*\)/g,
-    /\brequire\s*\(\s*['"](\.{1,2}\/[^'"]+)['"]\s*\)/g,
-  ]
-  for (const pattern of patterns) {
-    for (const match of source.matchAll(pattern)) result.add(match[1]!)
-  }
-  return result
-}
-
 function resolveRuntimeImport(file: string, specifier: string) {
   const base = normalize(join(dirname(file), specifier)).replaceAll('\\', '/')
   if (base === '..' || base.startsWith('../')) return undefined
   return base
 }
 
-function runtimeCandidates(resolved: string) {
-  if (/\.[cm]?js$/.test(resolved) || resolved.endsWith('.json')) return [resolved]
+function canResolveExport(specifier: string) {
+  try {
+    // Node resolves a missing file URL too. Check it without executing the module.
+    return existsSync(new URL(import.meta.resolve(specifier)))
+  } catch {
+    return false
+  }
+}
+
+function runtimeCandidates(file: string, resolved: string) {
+  // The package ships .js and .mjs as ESM. Only CommonJS probes extensions.
+  if (!file.endsWith('.cjs') || /\.[cm]?js$/.test(resolved) || resolved.endsWith('.json')) return [resolved]
   return [resolved, `${resolved}.js`, `${resolved}/index.js`]
 }
