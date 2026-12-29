@@ -56,6 +56,9 @@ export type AcpSessionForkReason =
   | 'parent-binding-mismatch'
   | 'seed-not-latest-semantic-boundary'
   | 'candidate-not-available'
+  | 'access-denied'
+  | 'auth-required'
+  | 'child-unverified'
 
 export interface AcpSessionForkAuditData {
   readonly outcome: AcpSessionForkOutcome

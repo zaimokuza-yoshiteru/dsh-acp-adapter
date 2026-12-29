@@ -1,7 +1,8 @@
 import { hasModelSpecificConfiguration } from '../../agents/compatibility.ts'
 import { codexMessageForkMeta } from '../../agents/codex.ts'
 import { isLargeDevinCatalog } from '../../agents/devin.ts'
-import type { AcpHistoryForkPoint } from '../../contract/fork-point.ts'
+import { isAntigravityStep, type AcpHistoryForkPoint } from '../../contract/fork-point.ts'
+import { antigravityPeer, type AntigravityIdentity } from '../../agents/antigravity.ts'
 /**
  * ACP 协议连接（自 acp-client.ts 切出的协议半；进程半——spawn、stdio 泵、
  * stderr 环、拆除梯子、托管范围清理——见 src/runtime/process/agent-process.ts）：
@@ -861,21 +862,49 @@ export class AcpClientConnection {
    */
   async forkSession(
     sessionId: string,
-    params: { cwd?: string; mcpServers?: readonly acp.McpServer[]; historyForkPoint?: AcpHistoryForkPoint } = {},
+    params: {
+      cwd?: string
+      mcpServers?: readonly acp.McpServer[]
+      identity?: AntigravityIdentity
+      historyForkPoint?: AcpHistoryForkPoint
+      onDispatch?: () => void
+    } = {},
     options: AcpRpcOptions = {},
   ): Promise<acp.ForkSessionResponse> {
+    const position = () => {
+      const p = params.historyForkPoint
+      if (p === undefined) return {}
+      switch (p.kind) {
+        case 'cursor':
+          if (p.cursorId) return { cursorId: p.cursorId }
+          break
+        case 'codex-message':
+          if (p.messageId) return { _meta: codexMessageForkMeta(p.messageId) }
+          break
+        case 'antigravity-message':
+          if (isAntigravityStep(p.messageId) && antigravityPeer(params.identity, this))
+            return { _meta: { jetbrains: { air: { fork: { version: 1, messageId: p.messageId } } } } }
+          break
+        default: {
+          const neverPoint: never = p
+          void neverPoint
+        }
+      }
+      throw new Error('ACP_FORK_POINT_UNSUPPORTED')
+    }
     const response = await this.rpc<acp.ForkSessionResponse>(
       'session/fork',
-      (agent) =>
-        agent.request('session/fork', {
+      (agent) => {
+        const request = {
           sessionId,
           cwd: params.cwd ?? this.spec.cwd,
           mcpServers: [...(params.mcpServers ?? [])],
-          ...(params.historyForkPoint?.kind === 'cursor' ? { cursorId: params.historyForkPoint.cursorId } : {}),
-          ...(params.historyForkPoint?.kind === 'codex-message'
-            ? { _meta: codexMessageForkMeta(params.historyForkPoint.messageId) }
-            : {}),
-        } satisfies acp.ForkSessionRequest),
+          ...position(),
+        } satisfies acp.ForkSessionRequest
+        options.signal?.throwIfAborted()
+        params.onDispatch?.()
+        return agent.request('session/fork', request)
+      },
       options,
       DEFAULT_SESSION_SETUP_TIMEOUT_MS,
     )

@@ -18,6 +18,7 @@ export type AcpUiOutcome =
   | 'fork-workspace-attach-failed'
   | 'fork-storage-failed'
   | 'fork-access-denied'
+  | 'fork-auth-required'
   | 'fork-unavailable'
   | 'fork-unsupported'
   | 'fork-history-unsupported'

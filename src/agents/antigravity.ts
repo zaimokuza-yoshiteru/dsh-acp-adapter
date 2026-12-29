@@ -1,6 +1,47 @@
 import type { AuthMethod, ContentBlock, ToolCallUpdate } from '@agentclientprotocol/sdk'
 import { plainToolRecord, qualifiedMcpTool } from './mcp-tool.ts'
 
+export interface AntigravityIdentity {
+  descriptorId: unknown
+  runtime: unknown
+  agent?: { readonly name?: string; readonly version?: string } | undefined
+  protocolVersion?: number | undefined
+}
+
+export function antigravityCandidate(identity: AntigravityIdentity): boolean {
+  const v = identity.agent?.version
+  if (
+    identity.descriptorId !== 'antigravity' ||
+    identity.runtime !== 'antigravity' ||
+    identity.protocolVersion !== 1 ||
+    identity.agent?.name !== 'Antigravity ACP Server' ||
+    !v ||
+    v.length > 256
+  )
+    return false
+  const parsed = /^1\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.exec(v)
+  return !!parsed && (Number(parsed[1]) > 5 || (parsed[1] === '5' && Number(parsed[2]) >= 28))
+}
+
+export function antigravityPeer(
+  identity: AntigravityIdentity | undefined,
+  live: {
+    readonly agentInfo?: { readonly name?: string; readonly version?: string } | null | undefined
+    readonly protocolVersion?: number | undefined
+    readonly agentCapabilities?: import('@agentclientprotocol/sdk/unstable').AgentCapabilities | undefined
+  },
+): boolean {
+  return (
+    !!identity &&
+    antigravityCandidate(identity) &&
+    live.protocolVersion === 1 &&
+    live.agentInfo?.name === identity.agent?.name &&
+    live.agentInfo?.version === identity.agent?.version &&
+    live.agentCapabilities?.sessionCapabilities?.fork != null &&
+    live.agentCapabilities.loadSession === true
+  )
+}
+
 // agy 1.5.30 can terminate successfully with only this notice. Match the entire
 // assistant reply, never a fragment inside a normal response or tool output.
 export function antigravityVerificationNotice() {

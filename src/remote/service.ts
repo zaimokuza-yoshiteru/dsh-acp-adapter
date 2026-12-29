@@ -34,8 +34,9 @@ import type { Context } from '@deepseek-ai/cordis'
 import { Remote, RemoteError, TypertRemoteService, principalOf } from '@deepseek-ai/dsh-typert-protocol'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { acpAgentIdFromRoute, acpRouteId, ACP_AGENT_ID_PATTERN, ACP_SETTINGS_NS } from '../contract/agent-config.ts'
-import { AcpClientError, publicAcpErrorMessage } from '../protocol/v1/errors.ts'
+import { AcpClientError } from '../protocol/v1/errors.ts'
 import { AcpNativeForkError } from '../domain/session/native-fork-error.ts'
+import { antigravityPreDispatchError } from '../runtime/session/session-runtime.ts'
 import type {
   AcpApprovalChildView,
   AcpTeamMemberView,
@@ -309,20 +310,30 @@ export class AcpRemoteService extends TypertRemoteService {
     })
   }
 
+  private requireForkAccess(check: () => boolean, message: string) {
+    try {
+      if (check()) return
+    } catch {
+      // ACL and scope providers can fail with private diagnostics. Fail closed.
+    }
+    throw acpRemoteFailure('user-rejected', message)
+  }
+
   /** Identify this Host's fork journal owner without exposing paths or granting access. */
   @Remote({ resources: { session: (sessionId) => SessionId(sessionId) } })
   nativeForkScope(sessionId: string): string {
-    if (!this.access.callerCanReadSession(sessionId))
-      throw acpRemoteFailure('user-rejected', 'ACP fork source access is not authorized')
+    this.requireForkAccess(
+      () => this.access.callerCanReadSession(sessionId),
+      'ACP fork source access is not authorized',
+    )
     try {
       if (this.resolved.nativeForkScope === undefined) throw new Error('ACP native fork scope is unavailable')
       return this.resolved.nativeForkScope()
-    } catch (error) {
+    } catch {
       throw new RemoteError(
         'dsh-acp/native-fork-scope-unavailable',
         'ACP fork recovery storage is unavailable; no fork was started',
         { sessionId },
-        { cause: error },
       )
     }
   }
@@ -333,44 +344,159 @@ export class AcpRemoteService extends TypertRemoteService {
     sessionId: string,
     atSeq: number,
     scope: string,
-  ): Promise<boolean | 'historical-position'> {
+  ): Promise<boolean | 'historical-position' | 'needs-prepare' | 'unavailable'> {
     if (!Number.isSafeInteger(atSeq) || atSeq < 0) throw badRequest('Invalid fork boundary')
     const principal = principalOf(this.ctx.invocation)
     const authorize = () => {
-      if (!this.access.sessionActionAllowed(sessionId, principal, 'session/fork'))
-        throw acpRemoteFailure('user-rejected', 'Forking this session is not authorized')
+      this.requireForkAccess(
+        () => this.access.sessionActionAllowed(sessionId, principal, 'session/fork'),
+        'Forking this session is not authorized',
+      )
       if (scope !== this.nativeForkScope(sessionId))
         throw new RemoteError('dsh-acp/native-fork-scope-unavailable', 'The fork journal owner changed', { sessionId })
     }
     authorize()
-    const unsupported = await this.resolved.nativeForkUnsupported?.(sessionId, atSeq).catch(() => false)
+    return this.checkedFork(
+      authorize,
+      async () => (await this.resolved.nativeForkUnsupported?.(sessionId, atSeq)) ?? 'unavailable',
+    )
+  }
+
+  // Recheck authority on both exits. Never forward a dependency's RemoteError or its details.
+  private async checkedFork<T>(
+    authorize: () => void,
+    work: () => Promise<T>,
+    registration?: { sessionId: string; sourceSessionId: string; atSeq: number },
+  ): Promise<T> {
+    let result: T
+    try {
+      result = await work()
+    } catch (error) {
+      authorize()
+      if (registration && error instanceof AcpNativeForkError)
+        throw new RemoteError('dsh-acp/native-fork-rejected', 'ACP native fork registration was rejected.', {
+          ...registration,
+          reason: error.reason,
+        })
+      switch (antigravityPreDispatchError(error).code) {
+        case 'ACP_FORK_AUTH_REQUIRED':
+          throw acpRemoteFailure('auth-required', 'The ACP Agent requires authentication.')
+        case 'ACP_FORK_ACCESS_DENIED':
+          throw acpRemoteFailure('user-rejected', 'ACP fork access is not authorized.')
+        default:
+          throw new RemoteError('gateway/internal', 'The ACP fork operation is unavailable.', {})
+      }
+    }
     authorize()
-    return unsupported ?? false
+    return result
+  }
+
+  private forkAuthority(sessionId: string, scope: string, child: string | undefined, mode: 'prepare' | 'handle') {
+    const principal = principalOf(this.ctx.invocation)
+    // Only the Host can promote a recovery read to a historical grant. The
+    // stronger check then applies to every exit, including failed preparation.
+    let historical = mode === 'handle'
+    const authorize = () => {
+      this.requireForkAccess(
+        () =>
+          !!scope &&
+          this.access.sessionActionAllowed(sessionId, principal, 'session/fork') &&
+          (!child ||
+            (this.access.forkRegistrationAllowed(sessionId, principal) &&
+              this.access.forkRegistrationAllowed(child, principal) &&
+              (!historical || this.access.sessionActionAllowed(child, principal, 'session/fork')))) &&
+          this.resolved.nativeForkScope?.() === scope,
+        'Native fork authorization changed',
+      )
+    }
+    authorize()
+    const requireHistorical = () => {
+      historical = true
+      authorize()
+    }
+    return { principal, scope, authorize, requireHistorical }
+  }
+
+  @Remote({ resources: { session: (sessionId) => SessionId(sessionId) } })
+  async prepareNativeFork(
+    sessionId: string,
+    atSeq: number,
+    scope: string,
+    operationId: string,
+    child?: string,
+  ): Promise<
+    'ready' | 'ordinary' | 'registered' | 'bound' | 'unavailable' | 'historical-position' | 'fork-unsupported'
+  > {
+    if (
+      !Number.isSafeInteger(atSeq) ||
+      atSeq < 0 ||
+      !this.resolved.prepareNativeFork ||
+      !/^([a-f0-9]{8}-)([a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(operationId) ||
+      (child !== undefined && (!child || child === sessionId))
+    )
+      throw badRequest('Invalid fork preparation')
+    const authority = this.forkAuthority(sessionId, scope, child, 'prepare')
+    const prepare = this.resolved.prepareNativeFork
+    const status = await this.checkedFork(authority.authorize, () =>
+      prepare(sessionId, atSeq, authority, operationId, child),
+    )
+    switch (status) {
+      case 'ready':
+        authority.requireHistorical()
+        return status
+      case 'ordinary':
+      case 'registered':
+      case 'bound':
+      case 'historical-position':
+      case 'fork-unsupported':
+        return status
+      case 'auth-required':
+        throw acpRemoteFailure('auth-required', 'The ACP Agent requires authentication.')
+      case 'access-denied':
+        throw acpRemoteFailure('user-rejected', 'ACP fork access is not authorized.')
+      default:
+        return 'unavailable'
+    }
   }
 
   /** Preserve native ordinary-fork provenance without introducing a parent relationship. */
   @Remote({
     resources: { session: (sessionId, sourceSessionId) => [SessionId(sessionId), SessionId(sourceSessionId)] },
   })
-  async registerNativeFork(sessionId: string, sourceSessionId: string, atSeq: number): Promise<void> {
+  async registerNativeFork(
+    sessionId: string,
+    sourceSessionId: string,
+    atSeq: number,
+    handle?: string,
+    scope?: string,
+  ): Promise<void> {
     if (!Number.isSafeInteger(atSeq) || atSeq < 0 || sessionId === sourceSessionId)
       throw badRequest('Invalid ACP native fork source or cut')
-    if (!this.access.callerCanReadSession(sessionId) || !this.access.callerCanReadSession(sourceSessionId))
-      throw acpRemoteFailure('user-rejected', 'ACP fork access is not authorized for both sessions')
-    try {
-      if (this.resolved.nativeFork === undefined)
-        throw new AcpNativeForkError('unavailable', 'ACP native fork registration is unavailable')
-      await this.resolved.nativeFork(sessionId, sourceSessionId, atSeq)
-    } catch (error) {
-      if (error instanceof AcpNativeForkError)
-        throw new RemoteError(
-          'dsh-acp/native-fork-rejected',
-          publicAcpErrorMessage(error.message),
-          { sessionId, sourceSessionId, atSeq, reason: error.reason },
-          { cause: error },
-        )
-      throw error
+    const principal = principalOf(this.ctx.invocation)
+    const authority =
+      handle === undefined ? undefined : this.forkAuthority(sourceSessionId, scope ?? '', sessionId, 'handle')
+    const authorize = () => {
+      if (authority) return authority.authorize()
+      this.requireForkAccess(
+        () =>
+          this.access.sessionActionAllowed(sourceSessionId, principal, 'session/fork') &&
+          this.access.callerCanReadSession(sessionId) &&
+          this.access.forkRegistrationAllowed(sourceSessionId, principal) &&
+          this.access.forkRegistrationAllowed(sessionId, principal),
+        'ACP fork access is not authorized for both sessions',
+      )
     }
+    authorize()
+    return this.checkedFork(
+      authorize,
+      async () => {
+        if (this.resolved.nativeFork === undefined)
+          throw new AcpNativeForkError('unavailable', 'ACP native fork registration is unavailable')
+        if (authority) await this.resolved.nativeFork(sessionId, sourceSessionId, atSeq, handle, authority)
+        else await this.resolved.nativeFork(sessionId, sourceSessionId, atSeq, undefined, undefined, authorize)
+      },
+      { sessionId, sourceSessionId, atSeq },
+    )
   }
 
   /** Read a bounded sidecar page. Raw payloads never cross the Remote boundary. */
