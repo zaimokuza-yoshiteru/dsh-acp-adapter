@@ -530,7 +530,7 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     expect(checkedAgents()).toEqual(['my-fast', 'antigravity-acp', 'manual-agent'])
     writeFileSync(authFile, 'authenticated')
     await manual.getByRole('button', { name: '重新检查', exact: true }).click()
-    const ready = manual.getByText('正常', { exact: true })
+    const ready = manual.getByText('连接检查通过', { exact: true })
     await ready.waitFor()
     const centers = await Promise.all(
       [

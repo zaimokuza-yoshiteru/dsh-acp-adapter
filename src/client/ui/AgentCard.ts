@@ -61,24 +61,34 @@ export function AgentCard(props: {
   const state = healthRow?.state
   // A failed check is a fact about that check, shown apart from "never checked".
   // It does not claim to track the Agent's login or installation afterwards.
-  const lastCheckFailed = state !== 'ready' && (healthRow?.probe.status === 'error' || checkError !== undefined)
+  const requestFailed = checkError !== undefined || props.health.status === 'unreachable'
+  const lastCheckFailed = state !== 'ready' && healthRow?.probe.status === 'error'
   const retired = healthRow?.unavailableReason === 'agent-retired'
   const checkingAgent =
     !retired &&
     (props.health.checkingAgentIds.includes(id) ||
       (healthRow?.checking && props.health.status === 'ready' && checkError === undefined))
-  const readingHealth = !healthRow && (props.health.status === 'idle' || refreshingPanel)
+  const readingHealth = !retired && (refreshingPanel || (!healthRow && props.health.status === 'idle'))
   const statusText = retired
     ? t('stateAgentRetired')
-    : lastCheckFailed
-      ? t('stateLastCheckFailed')
-      : state === undefined
-        ? t('stateSavedUnverified')
-        : stateText(t, state)
+    : requestFailed
+      ? t('stateCheckIncomplete')
+      : lastCheckFailed
+        ? t('stateLastCheckFailed')
+        : state === undefined
+          ? t('stateSavedUnverified')
+          : stateText(t, state)
   const busy = checkingAgent || readingHealth
-  const dot = busy ? 'ongoing' : state === 'ready' ? 'done' : retired || lastCheckFailed ? 'warning' : 'idle'
-  // Keep the last result mounted during a retry, including an open diagnostic reference.
+  const dot = busy
+    ? 'ongoing'
+    : retired || requestFailed || lastCheckFailed
+      ? 'warning'
+      : state === 'ready'
+        ? 'done'
+        : 'idle'
   const diagnostic = healthDiagnostic(t, config.command, healthRow, checkError)
+  // Keep a previous result readable while retrying. Do not announce it again as a new failure.
+  const previous = !retired && (busy || props.health.status === 'unreachable')
 
   const { provider, links: accountLinks } = accountOptions(id, config)
   const accountProvider = props.mayReadAccount ? provider : undefined
@@ -171,7 +181,11 @@ export function AgentCard(props: {
       h(
         'div',
         { key: 'diagnostic', className: css.diagnostic },
-        h('p', { className: css.error, role: 'alert' }, diagnostic.message),
+        h(
+          'p',
+          previous ? { className: css.hint } : { className: css.error, role: 'alert' },
+          retired ? diagnostic.message : t('previousDiagnostic', { message: diagnostic.message }),
+        ),
         diagnostic.reference
           ? h(
               'details',
@@ -188,7 +202,7 @@ export function AgentCard(props: {
       ),
     )
   }
-  if (state === 'auth-required') {
+  if (!requestFailed && state === 'auth-required') {
     const hint = agentLoginHint(id, config)
     children.push(
       h(
@@ -198,7 +212,7 @@ export function AgentCard(props: {
       ),
     )
   }
-  if (state === 'incompatible') {
+  if (!requestFailed && state === 'incompatible') {
     children.push(h('p', { key: 'incompatible-hint', className: css.hint }, t('incompatibleInstruction')))
   }
 
@@ -226,7 +240,7 @@ export function AgentCard(props: {
         key: `edit-${id}-${props.editorKey}`,
         t,
         initial: draftFromAgent(id, config),
-        reasoningGroups: props.stale || props.readOnly || checkError ? undefined : healthRow?.reasoningGroups,
+        reasoningGroups: props.stale || props.readOnly || requestFailed ? undefined : healthRow?.reasoningGroups,
         editingId: id,
         showCommand: launchFailed,
         agents: props.agents,

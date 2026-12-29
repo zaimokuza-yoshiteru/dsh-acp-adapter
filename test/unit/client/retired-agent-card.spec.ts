@@ -351,3 +351,96 @@ it.each([zh, en])('keeps the launch diagnostic and a single edit action while re
       .map(text),
   ).toEqual([locale.refresh, locale.edit])
 })
+
+it.each([zh, en])(
+  'distinguishes an unavailable check from a failed Agent probe and preserves only prior diagnostics during a retry',
+  (locale) => {
+    const agent = { name: 'Sample', command: 'sample', args: [], env: {} }
+    const profile = { ...agent, id: 'example', loginHint: null, executable: true, version: null }
+    const snapshot: AcpPanelSnapshot = {
+      settings: {
+        status: 'ready',
+        writable: true,
+        agents: { example: agent },
+        aiApproval: false,
+        devinReviewModel: 'swe-2-high',
+        revision: 1,
+      },
+      health: {
+        status: 'ready',
+        fetchedAt: 1,
+        message: undefined,
+        checkingAgentIds: [],
+        agentErrors: { example: 'sensitive transport detail' },
+        rows: [
+          {
+            ...profile,
+            state: 'ready',
+            probe: {
+              status: 'ok',
+              at: 1,
+              modelCount: 1,
+              authMethods: null,
+              agentInfo: null,
+              capabilities: null,
+              cleanup: null,
+              capabilityHash: null,
+              protocolVersion: 1,
+              versionCompatibility: 'current',
+              matrix: [],
+            },
+          },
+        ],
+      },
+    }
+    function check(health: AcpPanelSnapshot['health'], label: string, dot: string) {
+      const { tree } = renderPanel({ ...snapshot, health }, locale)
+      const row = nodes(tree).find((node) => node.props['data-dsh-acp-agent'] === 'example')
+      expect(text(row)).not.toContain(locale.stateReady)
+      expect(text(row)).toContain(label)
+      expect(text(row)).not.toContain('sensitive transport detail')
+      expect(nodes(row).find((node) => node.type === 'StateDot')?.props.state).toBe(dot)
+      return row
+    }
+    const failed = check(snapshot.health, locale.stateCheckIncomplete, 'warning')
+    expect(text(failed)).toContain(locale.healthCheckTransportFailed.replace('{reference}', ''))
+    check({ ...snapshot.health, status: 'unreachable', agentErrors: {} }, locale.stateCheckIncomplete, 'warning')
+    check({ ...snapshot.health, status: 'loading', agentErrors: {} }, locale.readingHealth, 'ongoing')
+    for (const state of ['auth-required', 'incompatible'] as const) {
+      const unavailable = check(
+        { ...snapshot.health, rows: snapshot.health.rows.map((row) => ({ ...row, state })) },
+        locale.stateCheckIncomplete,
+        'warning',
+      )
+      expect(text(unavailable)).not.toContain(locale.incompatibleInstruction)
+      expect(text(unavailable)).not.toContain(locale.loginGenericInstruction)
+    }
+    const retry = check({ ...snapshot.health, checkingAgentIds: ['example'] }, locale.refreshing, 'ongoing')
+    expect(text(retry)).toContain(locale.previousDiagnostic.replace('{message}', ''))
+    expect(nodes(retry).some((node) => node.props.role === 'alert')).toBe(false)
+    const probe: AcpPanelSnapshot['health'] = {
+      ...snapshot.health,
+      agentErrors: {},
+      rows: [
+        {
+          ...profile,
+          state: 'unavailable',
+          executable: false,
+          probe: {
+            status: 'error',
+            at: 2,
+            phase: 'initialize',
+            failureKind: 'spawn-failure',
+            message: '[acperr-20300101T010203Z-1-abcdef]',
+          },
+        },
+      ],
+    }
+    check(probe, locale.stateLastCheckFailed, 'warning')
+    const pending = check({ ...probe, checkingAgentIds: ['example'] }, locale.refreshing, 'ongoing')
+    expect(text(pending)).toContain('acperr-20300101T010203Z-1-abcdef')
+    expect(
+      nodes(pending).find((node) => node.type === 'Button' && text(node) === locale.refresh)?.props.disabled,
+    ).toBe(true)
+  },
+)
