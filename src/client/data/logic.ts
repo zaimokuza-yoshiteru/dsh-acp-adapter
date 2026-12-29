@@ -117,7 +117,7 @@ export function agentLoginHint(
 ): string | undefined {
   return (
     config.loginHint?.trim() ||
-    antigravityCliLoginHint(config.command, config.args) ||
+    antigravityCliLoginHint(config.command, config.args, effectiveRuntimeOf(id, config) === 'antigravity') ||
     catalogEntryOf(catalogIdOf(id, config))?.loginHint
   )
 }
@@ -633,7 +633,14 @@ export interface AcpProviderHealth {
         /** 端到端能力矩阵（host 计算的交集结论，UI 只展示它，不直译 capabilities 布尔）。 */
         matrix: readonly AcpCapabilityMatrixRow[]
       }
-    | { status: 'error'; at: number; failureKind: string; message: string; phase: AcpProbePhase | null }
+    | {
+        status: 'error'
+        at: number
+        failureKind: string
+        message: string
+        phase: AcpProbePhase | null
+        personalOAuth?: boolean
+      }
 }
 
 /**
@@ -782,7 +789,16 @@ function decodeProbeRow(raw: unknown): AcpProviderHealth['probe'] | undefined {
     const phase = raw['phase']
     if (typeof failureKind !== 'string' || typeof message !== 'string') return undefined
     if (!(phase === null || phase === 'initialize' || phase === 'session')) return undefined
-    return { status: 'error', at: raw['at'], failureKind, message, phase }
+    const personalOAuth = raw['personalOAuth']
+    if (personalOAuth !== undefined && typeof personalOAuth !== 'boolean') return undefined
+    return {
+      status: 'error',
+      at: raw['at'],
+      failureKind,
+      message,
+      phase,
+      ...(personalOAuth !== undefined && { personalOAuth }),
+    }
   }
   return undefined
 }

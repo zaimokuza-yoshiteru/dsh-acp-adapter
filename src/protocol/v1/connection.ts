@@ -753,6 +753,29 @@ export class AcpClientConnection {
     this.setupReadSessionIds.add(id)
   }
 
+  /** Authentication can print one-time URLs to stderr, even after the RPC settles. */
+  async authenticate(methodId: string, options: AcpRpcOptions = {}): Promise<void> {
+    this.process.suppressStderr()
+    try {
+      await this.rpc('authenticate', (agent) => agent.request('authenticate', { methodId }), options, 180_000)
+    } catch (error) {
+      // Do not propagate untrusted OAuth diagnostics or their cause into Host errors.
+      if (error instanceof AcpClientError) {
+        if (error.kind === 'timeout') throw new AcpClientError('timeout', 'ACP authorization timed out.')
+        if (
+          error.kind === 'aborted' ||
+          (error.cause instanceof acp.RequestError &&
+            (error.cause.code === -32800 || /cancelled|canceled|access_denied/i.test(error.cause.message)))
+        )
+          throw new AcpClientError('aborted', 'ACP authorization was cancelled.')
+      }
+      throw new AcpClientError(
+        'auth_required',
+        'ACP authorization failed. Check the account and browser on the Agent host.',
+      )
+    }
+  }
+
   /** 建 ACP 会话；只透传调用方已验证且 Agent 已广告支持的 MCP 定义。 */
   async newSession(
     params: { cwd?: string; mcpServers?: readonly acp.McpServer[] } = {},
@@ -1104,6 +1127,7 @@ export class AcpClientConnection {
     const {
       cwd,
       timeoutMs,
+      onSessionAuthRequired,
       probeModelConfigOptions = false,
       probeModelConfigConcurrency = 1,
       onModelCatalog,
@@ -1161,6 +1185,7 @@ export class AcpClientConnection {
         createdSessions.push(session.sessionId)
         conn.assertNotAborted('model discovery', signal)
       } catch (error: unknown) {
+        if (error instanceof AcpClientError && error.kind === 'auth_required') onSessionAuthRequired?.(conn.authMethods)
         throw markProbePhase(error, 'session')
       }
       const initialConfigOptions = session.configOptions ?? pushedConfigOptions.get(session.sessionId)
@@ -1570,7 +1595,7 @@ export class AcpClientConnection {
         return new AcpClientError(
           'auth_required',
           `ACP agent "${this.command}" requires authentication (${operation}); sign in with the agent's own tooling or explicitly configure its required credentials in the ACP profile Connection settings. Parent KEY/TOKEN/SECRET/PASSWORD variables are not inherited`,
-          { cause: error },
+          operation === 'session/new' ? {} : { cause: error },
         )
       }
       if (reason === 'resource-exhausted') {

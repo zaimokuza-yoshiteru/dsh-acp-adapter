@@ -62,11 +62,10 @@ const LOGIN_HINTS: Readonly<Partial<Record<AcpAgentId, string>>> = {
 const ANTIGRAVITY_CLI = {
   command: 'agy',
   subcommand: 'acp',
-  loginFlag: '--login',
   installHint: 'https://antigravity.google/docs/cli/acp',
 } as const
 
-export function antigravityCliLoginHint(command?: string, args?: readonly string[]): string | undefined {
+export function antigravityCliLoginHint(command?: string, args?: readonly string[], bound = false): string | undefined {
   if (!command || args?.[0] !== ANTIGRAVITY_CLI.subcommand) return undefined
   // The browser may be on a different OS from the Host. Use the configured path's syntax.
   const windowsPath =
@@ -74,7 +73,9 @@ export function antigravityCliLoginHint(command?: string, args?: readonly string
     (!command.startsWith('/') && command.includes('\\')) ||
     (command.startsWith('//') && /\.exe$/iu.test(command))
   const name = command.split(windowsPath ? /[\\/]/u : '/').at(-1)
-  if (!/^agy(?:\.exe)?$/iu.test(name ?? '')) return undefined
+  if (!/^agy(?:\.exe)?$/iu.test(name ?? '') && !(bound && /^agy-[\w-]+(?:\.(?:exe|cmd|bat))?$/iu.test(name ?? '')))
+    return undefined
+  if (/[\r\n\0]/u.test(command)) return undefined
   let executable = command
   if (command !== name) {
     // PowerShell recognizes typographic single quotes as well as ASCII apostrophes.
@@ -82,7 +83,7 @@ export function antigravityCliLoginHint(command?: string, args?: readonly string
       ? `& '${command.replace(/['\u2018-\u201b]/gu, '$&$&')}'`
       : `'${command.replaceAll("'", "'\\''")}'`
   }
-  return [executable, ANTIGRAVITY_CLI.subcommand, ANTIGRAVITY_CLI.loginFlag].join(' ')
+  return `${executable} login --status\n${executable} login`
 }
 
 /** Adapter-tested catalog entries in menu order. An installed CLI name can fill a binary distribution's PATH command. */

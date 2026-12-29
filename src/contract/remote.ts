@@ -286,6 +286,7 @@ export interface AcpProviderHealth {
         readonly status: 'error'
         readonly at: number
         readonly failureKind: string
+        readonly personalOAuth?: boolean
         readonly message: string
         readonly phase: AcpProbePhaseView | null
       }

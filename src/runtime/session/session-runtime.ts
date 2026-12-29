@@ -10,6 +10,7 @@
 import type * as acp from '@agentclientprotocol/sdk/unstable'
 import type { observeReviewReply, ReviewReplyActivity } from './review-reply-activity.ts'
 import { isOpenCodePeer } from '../../agents/opencode.ts'
+import { authorizeAntigravity, type AntigravityOAuth } from './antigravity-auth.ts'
 import { codexElicitationMatchesCall, codexElicitationPolicyAvailable } from '../../agents/codex.ts'
 import { codexOnceApproval } from '../../domain/policy/elicitation.ts'
 import {
@@ -97,6 +98,7 @@ export interface AcpRuntimeContextUsage {
 }
 
 export interface AcpSessionRuntimeOptions {
+  readonly antigravityOAuth?: () => AntigravityOAuth
   /** Optional observer borrowed from the Host/run owner; the runtime never owns its sink. */
   readonly diagnosticTrace?: LiveDiagnosticTrace
   /** DSH session id used only by the opt-in live-test diagnostic observer. */
@@ -1465,21 +1467,30 @@ export class AcpSessionRuntime {
     ])
     setupSignal.throwIfAborted()
     try {
-      await this.receiveSession(
-        connection,
-        () =>
-          connection.newSession(
-            { cwd: this.options.cwd, mcpServers: this.mcpLease?.servers ?? [] },
-            { signal: setupSignal },
-          ),
-        (session) => {
-          if (this.launchRestore?.mayStartReplacement && session.sessionId === this.launchRestore.originalId)
-            throw new Error('ACP replacement returned the previous native session ID')
-          return session.sessionId
-        },
-        setupSignal,
-        true,
-      )
+      const create = () =>
+        this.receiveSession(
+          connection,
+          () =>
+            connection.newSession(
+              { cwd: this.options.cwd, mcpServers: this.mcpLease?.servers ?? [] },
+              { signal: setupSignal },
+            ),
+          (session) => {
+            if (this.launchRestore?.mayStartReplacement && session.sessionId === this.launchRestore.originalId)
+              throw new Error('ACP replacement returned the previous native session ID')
+            return session.sessionId
+          },
+          setupSignal,
+          true,
+        )
+      try {
+        await create()
+      } catch (error) {
+        const auth = this.options.antigravityOAuth
+        if (!auth || !(error instanceof AcpClientError) || error.kind !== 'auth_required') throw error
+        // Re-enter receiveSession once, discarding controls staged by the rejected request.
+        await authorizeAntigravity(auth(), connection, setupSignal, create)
+      }
       this.deliveredMcpInstructions = null
     } catch (error) {
       if (this.connection === connection && this.connectionAbort === connectionAbort)

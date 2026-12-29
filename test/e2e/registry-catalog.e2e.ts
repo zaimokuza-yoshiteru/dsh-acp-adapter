@@ -298,16 +298,16 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     const agyCommand = detail.getByLabel('Executable', { exact: true })
     expect(await agyCommand.inputValue()).toBe('agy')
     expect(await detail.getByLabel('Arguments', { exact: true }).inputValue()).toBe('acp')
-    await detail.getByText(/If sign-in is required.*agy acp --login/).waitFor()
+    await detail.getByText(/If sign-in is required.*\s+agy login --status\s+agy login/).waitFor()
     await agyCommand.fill('/opt/Agent Tools/agy')
     await detail
       .getByText(
-        "If sign-in is required, run this in a terminal on the machine running the Agent: '/opt/Agent Tools/agy' acp --login",
+        "If sign-in is required, run this in a terminal on the machine running the Agent: '/opt/Agent Tools/agy' login --status '/opt/Agent Tools/agy' login",
         { exact: true },
       )
       .waitFor()
     await agyCommand.fill('agy_acp_server.par')
-    expect(await detail.getByText(/acp --login/).count()).toBe(0)
+    expect(await detail.getByText(/login --status/).count()).toBe(0)
     await detail.getByRole('button', { name: 'Cancel', exact: true }).click()
     await select(/^Codex\s+\S/)
     expect(await detail.getByLabel('Environment', { exact: true }).count()).toBe(0)
@@ -476,7 +476,7 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     expect(await detail.getByRole('link', { name: '查看安装指南', exact: true }).getAttribute('href')).toBe(agyGuideUrl)
     await page.setViewportSize({ width: 390, height: 844 })
     await detail.getByRole('button', { name: '连接设置', exact: true }).click()
-    const login = detail.getByText(/如需登录.*agy acp --login/)
+    const login = detail.getByText(/如需登录.*\s+agy login --status\s+agy login/)
     await login.scrollIntoViewIfNeeded()
     const bounds = required(await login.boundingBox(), 'Chinese CLI sign-in hint')
     expect(bounds.x).toBeGreaterThanOrEqual(0)
@@ -486,7 +486,7 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     const longCommand = join(host.workspaceCwd, cacheKey, 'agy')
     await detail.getByLabel('可执行命令', { exact: true }).fill(longCommand)
     const longLogin = detail.getByText(/如需登录/).filter({ hasText: cacheKey })
-    expect(await longLogin.textContent()).toContain('acp --login')
+    expect(await longLogin.textContent()).toContain('login --status')
     expect(await longLogin.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
     await detail.getByRole('button', { name: '保存', exact: true }).click()
     const launchError = detail.getByRole('alert').filter({ hasText: cacheKey })

@@ -40,6 +40,7 @@ export interface AcpProbeSnapshotLike {
     | {
         readonly kind: 'error'
         readonly failureKind: string
+        readonly personalOAuth?: boolean
         readonly error: { readonly message: string }
         /** probe 失败阶段（未标记时 health 行归 null）。 */
         readonly probePhase?: 'initialize' | 'session' | undefined
@@ -172,6 +173,7 @@ export function probeRow(
     status: 'error',
     at,
     failureKind: result.failureKind,
+    ...(result.personalOAuth !== undefined && { personalOAuth: result.personalOAuth }),
     message: publicAcpErrorMessage(result.error.message),
     phase: result.probePhase ?? null,
   }

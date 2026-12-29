@@ -607,27 +607,46 @@ describe('草稿种子：emptyDraft / draftFromCatalogEntry / draftFromAgent', (
       runtime: 'antigravity',
       catalogId: 'antigravity-acp',
     })
-    expect(agentLoginHint(draft.id, config)).toBe('agy acp --login')
+    expect(agentLoginHint(draft.id, config)).toBe('agy login --status\nagy login')
     expect(agentLoginHint(draft.id, { ...config, args: ['--help'] })).toBeUndefined()
   })
 
   it.each([
-    ['agy.exe', 'agy.exe acp --login'],
-    ['//opt/Agent Tools/agy', "'//opt/Agent Tools/agy' acp --login"],
-    ["/Applications/Sam's Agent Tools/agy", "'/Applications/Sam'\\''s Agent Tools/agy' acp --login"],
-    ['C:\\Program Files\\Sam’s Tools\\agy.exe', "& 'C:\\Program Files\\Sam’’s Tools\\agy.exe' acp --login"],
-    ["C:/Agent's Tools/agy.exe", "& 'C:/Agent''s Tools/agy.exe' acp --login"],
-    ['\\\\host\\share name\\agy.exe', "& '\\\\host\\share name\\agy.exe' acp --login"],
-  ])('signs in with the executable configured on the Host: %s', (command, expected) => {
+    ['agy.exe', 'agy.exe'],
+    ['//opt/Agent Tools/agy', "'//opt/Agent Tools/agy'"],
+    ["/Applications/Sam's Agent Tools/agy", "'/Applications/Sam'\\''s Agent Tools/agy'"],
+    ['C:\\Program Files\\Sam’s Tools\\agy.exe', "& 'C:\\Program Files\\Sam’’s Tools\\agy.exe'"],
+    ["C:/Agent's Tools/agy.exe", "& 'C:/Agent''s Tools/agy.exe'"],
+    ['\\\\host\\share name\\agy.exe', "& '\\\\host\\share name\\agy.exe'"],
+  ])('signs in with the executable configured on the Host: %s', (command, executable) => {
     const config = { command, args: ['acp', '--stdio'] }
-    expect(agentLoginHint('custom-id', config)).toBe(expected)
+    expect(agentLoginHint('custom-id', config)).toBe(`${executable} login --status\n${executable} login`)
     expect(agentLoginHint('custom-id', { ...config, loginHint: 'company-login' })).toBe('company-login')
+  })
+
+  it('keeps a configured Antigravity wrapper and proxy without inferring identity from the catalog', () => {
+    const profile: AcpAgentConfig = {
+      name: 'Work',
+      command: 'agy-xq',
+      args: ['acp', '--stdio'],
+      env: {},
+      runtime: 'antigravity',
+    }
+    const config = { ...profile, savedEnv: { keys: ['HTTPS_PROXY'], revision: 'proxy-revision' } }
+    expect(agentLoginHint('work', config)).toBe('agy-xq login --status\nagy-xq login')
+    const draft = draftFromAgent('work', config)
+    expect(draft.savedEnvKeys).toEqual(['HTTPS_PROXY'])
+    expect(draft.savedEnvRevision).toBe('proxy-revision')
+    expect(draft.removedEnvKeys).toBeUndefined()
+    expect(draft.envText).toBe('')
+    expect(validateAgentDraft(draft, { work: config }, 'work').config).toEqual(profile)
+    expect(agentLoginHint('work', { command: 'agy-xq', args: ['acp'], catalogId: 'antigravity-acp' })).toBeUndefined()
   })
 
   it('preserves the sign-in executable and both arguments when parsed by the Host shell', () => {
     const windows = process.platform === 'win32'
     const command = windows ? "C:\\Sam's $AGENT_DIRECTORY\\agy.exe" : "/opt/Sam's $AGENT_DIRECTORY/agy"
-    const hint = agentLoginHint('custom-id', { command, args: ['acp'] })!
+    const hint = agentLoginHint('custom-id', { command, args: ['acp'] })!.split('\n')[0]!
     const tokens = windows
       ? execFileSync(
           'powershell.exe',
@@ -648,7 +667,7 @@ describe('草稿种子：emptyDraft / draftFromCatalogEntry / draftFromAgent', (
           { env: { ...process.env, DSH_TEST_SIGN_IN: hint }, encoding: 'utf8', timeout: 20_000 },
         )
       : execFileSync('/bin/sh', ['-c', `set -- ${hint}; printf '%s\\n' "$@"`], { encoding: 'utf8' })
-    expect(tokens.trimEnd().split(/\r?\n/u)).toEqual([command, 'acp', '--login'])
+    expect(tokens.trimEnd().split(/\r?\n/u)).toEqual([command, 'login', '--status'])
   }, 30_000)
 
   it.each(['/opt/agy_acp_server.par', 'C:\\Tools\\agy_acp_server.exe', '/opt/refined-agy', '/opt/my-agy'])(
@@ -852,6 +871,14 @@ describe('decodeHealthResponse', () => {
     const retired = { ...neverRow, state: 'unavailable', unavailableReason: 'agent-retired' }
     expect(decodeHealthResponse({ providers: [retired] })).toEqual([retired])
     expect(decodeHealthResponse({ providers: [{ ...retired, unavailableReason: 'arbitrary-text' }] })).toBeUndefined()
+  })
+
+  it('accepts only a boolean for negotiated personal OAuth availability', () => {
+    const row = (personalOAuth: unknown) => ({ ...authErrorRow, probe: { ...authErrorRow.probe, personalOAuth } })
+    for (const flag of [true, false]) {
+      expect(decodeHealthResponse({ providers: [row(flag)] })).toEqual([row(flag)])
+    }
+    expect(decodeHealthResponse({ providers: [row('yes')] })).toBeUndefined()
   })
 
   it('合法响应：三种 probe 分支逐字段解出；未知顶层/行键剥离', () => {

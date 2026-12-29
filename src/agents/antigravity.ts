@@ -1,4 +1,4 @@
-import type { ContentBlock, ToolCallUpdate } from '@agentclientprotocol/sdk'
+import type { AuthMethod, ContentBlock, ToolCallUpdate } from '@agentclientprotocol/sdk'
 import { plainToolRecord, qualifiedMcpTool } from './mcp-tool.ts'
 
 // agy 1.5.30 can terminate successfully with only this notice. Match the entire
@@ -17,6 +17,7 @@ export function antigravityVerificationNotice() {
 
 /** Refined Antigravity wrapper's documented executable override. */
 export const antigravityCompatibility = {
+  authMethod: 'oauth-personal',
   executableOverrideEnv: 'REFINED_AGY_ACP_BIN',
   probeModelConfigOptions: true,
   // Adapter budget for serialized schemas, not an Agent limit or token estimate.
@@ -45,6 +46,12 @@ export function antigravityPathConflict(call: ToolCallUpdate): boolean {
   const wrapped = typeof input?.ToolName === 'string' && Object.hasOwn(input, 'Arguments')
   const name = wrapped ? input.ToolName : /(?:^|_)(read|edit)$/.exec(call.name ?? '')?.[1]
   return antigravityFileTarget(name, wrapped ? input.Arguments : input).conflict === true
+}
+
+export function supportsPersonalOAuth(methods: readonly AuthMethod[]): boolean {
+  return methods.some(
+    (method) => method.id === antigravityCompatibility.authMethod && !('type' in method && method.type === 'terminal'),
+  )
 }
 
 /** Match only the observed Antigravity interaction transport signature; this is not permission authority. */

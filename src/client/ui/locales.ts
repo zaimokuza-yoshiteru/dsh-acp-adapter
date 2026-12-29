@@ -421,6 +421,8 @@ const zh = {
   actionSaveFailed: '保存失败，请重试。{reference}',
   actionDeleteFailed: '删除失败，请重试。{reference}',
   loginInstruction: '请在运行 Agent 的主机终端登录：{hint}',
+  agyAuthorize: 'CLI 已登录？在新会话中选择此 Agent 并发送消息，按提示授权 ACP。授权后请重新检查以刷新模型。',
+  agyNoMethod: '此服务未提供 oauth-personal。请检查启动器和版本，再按该版本的说明登录。',
   loginSetupInstruction: '如需登录，请在运行 Agent 的主机终端执行：{hint}',
   loginGenericInstruction: '登录或 API 配置请按 Agent 官方说明，在运行 Agent 的主机上完成',
   auditSummaryRestoreReused: '继续使用当前 Agent 连接',
@@ -1338,6 +1340,10 @@ const en: Record<AcpLocaleKey, string> = {
   actionSaveFailed: 'Saving failed. Try again.{reference}',
   actionDeleteFailed: 'Deleting failed. Try again.{reference}',
   loginInstruction: 'Sign in from a terminal on the machine running the Agent: {hint}',
+  agyAuthorize:
+    'Already signed in to the CLI? Select this Agent in a new chat and send a message. Approve ACP access when prompted, then recheck to refresh models.',
+  agyNoMethod:
+    'This server does not offer oauth-personal. Check the launcher and follow the sign-in instructions for your version.',
   loginSetupInstruction: 'If sign-in is required, run this in a terminal on the machine running the Agent: {hint}',
   loginGenericInstruction: 'For sign-in or API setup, follow the Agent’s instructions on the machine where it runs.',
   auditSummaryRestoreReused: 'Continued on the active Agent connection',
