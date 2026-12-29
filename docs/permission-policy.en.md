@@ -26,6 +26,10 @@ DSH hides its permission preset picker for ACP models. Entering `/permission` al
 
 DSH defaults to `ask`. The `never` policy immediately rejects requests requiring native approval. The `danger-full-access` preset combines a permissive sandbox with `never`. Operations requiring no approval may still run. Choosing ACP preserves the DSH permission preset.
 
+**Why am I still asked in an automatic mode?** Devin Smart, Codex Auto review and Antigravity Auto each assess risk. The Agent may ask you to confirm, and DSH checks access before running a tool. Check the source and action on the approval card. The adapter’s AI approval is a separate setting.
+
+The adapter marks verified DSH queries for member lists, team task lists and task details as read-only. Agents may use these hints to reduce prompts. Queries can still reveal project data. Keep explicit permission rules for operations you want to confirm each time.
+
 ## Team-scoped rules and background runs
 
 In the lead chat, open **Select model → Subagents → When human input is needed**. This setting affects subsequent requests from ACP leads and members managed by the adapter in this team. You can set it before creating the first member. Choose **Global** to restore the default from **Plugin details → Settings → Sessions and collaboration → Delegation and teams**.
