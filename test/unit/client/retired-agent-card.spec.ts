@@ -456,8 +456,8 @@ it.each([zh, en])(
     check(probe, locale.stateLastCheckFailed, 'warning')
     const pending = check({ ...probe, checkingAgentIds: ['example'] }, locale.refreshing, 'ongoing')
     expect(text(pending)).toContain('acperr-20300101T010203Z-1-abcdef')
-    expect(
-      nodes(pending).find((node) => node.type === 'Button' && text(node) === locale.refresh)?.props.disabled,
-    ).toBe(true)
+    expect(nodes(pending).find((node) => node.type === 'Button' && text(node) === locale.refresh)?.props.disabled).toBe(
+      true,
+    )
   },
 )
