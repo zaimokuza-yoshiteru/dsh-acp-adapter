@@ -26,10 +26,8 @@
 
 | DSH           | 复制到「包名或地址」                         |
 | ------------- | -------------------------------------------- |
-| 0.4.0-rc.1    | `@zaimokuza/dsh-acp-adapter@0.4.0-rc.1.3`    |
+| 0.4.0-rc.1    | `@zaimokuza/dsh-acp-adapter@0.4.0-rc.1.4`    |
 | 0.4.0-alpha.3 | `@zaimokuza/dsh-acp-adapter@0.4.0-alpha.3.1` |
-
-在 DSH `0.4.0-rc.1` 本地验证候选版 `@zaimokuza/dsh-acp-adapter@0.4.0-rc.1.4` 时，在「添加插件」中选择 `zaimokuza-dsh-acp-adapter-0.4.0-rc.1.4.tgz`。
 
 **更新通过 npm 安装的插件**
 
