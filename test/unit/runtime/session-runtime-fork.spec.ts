@@ -66,6 +66,8 @@ afterEach(async () => {
 
 async function fixture(
   options: {
+    createMcpLease?: AcpSessionRuntimeOptions['createMcpLease']
+    controls?: 'changed' | 'omitted' | 'empty' | 'null'
     supported?: boolean
     wire?: object[][]
     remoteError?: string
@@ -84,6 +86,9 @@ async function fixture(
     '-e',
     `
       const fs = require('node:fs');
+      const controls = ${JSON.stringify(options.controls)}; let parentReads = 0;
+      const state = value => ({modes:{currentModeId:value,availableModes:[{id:value,name:value}]},
+        configOptions:[{type:'select',category:'model',id:'model',name:'Model',currentValue:value,options:[{value,name:value}]}]});
       const send = value => process.stdout.write(JSON.stringify(value) + '\\n');
       require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
         const request = JSON.parse(line);
@@ -103,6 +108,7 @@ async function fixture(
           send({jsonrpc:'2.0',id:request.id,error:refusal.error})
           return
         }
+        if (request.method === 'session/new') reply({sessionId:'unexpected-new-session'});
         if (request.method === 'session/load') {
           const turns = ${JSON.stringify(options.wire)};
           if(turns){
@@ -110,7 +116,7 @@ async function fixture(
             const limit=child?({exact:37,empty:36,head:38,'wrong-prefix':37})[${JSON.stringify(options.historical)}]:38;
             if(child&&${JSON.stringify(options.historical)}==='wrong-prefix')turns[2][1].content.text+=' ';
             for(const update of turns.slice(0,limit).flat())send({jsonrpc:'2.0',method:'session/update',params:{sessionId:request.params.sessionId,update}});
-            reply({});return;
+            reply(controls && child ? state('current') : {});return;
           }
           if (${JSON.stringify(options.historical)} !== undefined) {
             const child = request.params.sessionId === 'agent-child';
@@ -120,8 +126,20 @@ async function fixture(
               event('agent_message_chunk','answer-a','answer');
               if (!child || ${JSON.stringify(options.historical)} === 'head') event('user_message_chunk','question-b','B');
             }
+            if (controls) {
+              const notify = update => send({jsonrpc:'2.0',method:'session/update',params:{sessionId:request.params.sessionId,update}});
+              notify({sessionUpdate:'config_option_update',configOptions:state('old-replay').configOptions});
+              notify({sessionUpdate:'current_mode_update',currentModeId:'old-replay'});
+              const catalog = name => ({sessionUpdate:'available_commands_update',availableCommands:[{name,description:name}]});
+              notify(catalog(child ? 'child' : parentReads === 0 ? 'parent' : 'parent-replay'));
+              send({jsonrpc:'2.0', method:'session/update', params:{sessionId:'nested', update:catalog('nested')}});
+            }
             const complete = () => {
               if (fs.existsSync(process.env.HOLD_LOAD)) setTimeout(complete, 10).unref();
+              else if (controls && !child) reply(state(++parentReads === 1 ? 'parent' : 'parent-replay'));
+              else if (controls==='changed') reply(state('current'));
+              else if (controls==='empty') reply({configOptions:[]});
+              else if (controls==='null') reply({configOptions:null,modes:null});
               else reply({});
             };
             complete(); return;
@@ -133,7 +151,7 @@ async function fixture(
         if (request.method === 'session/fork') {
           ${
             options.remoteError === undefined
-              ? "reply({ sessionId: 'agent-child',configOptions:[{type:'select',category:'model',id:'model',name:'Model',currentValue:'model-a',options:[{value:'model-a',name:'Model A'}]}] });" +
+              ? "reply({ sessionId: 'agent-child',...(controls ? state('fork') : {configOptions:state('model-a').configOptions}) });" +
                 (options.revokeCursor
                   ? "setTimeout(()=>send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'agent-child',update:{sessionUpdate:'cursor_update',cursorId:'cursor-a',capabilities:{fork:null}}}}),20);"
                   : '') +
@@ -158,6 +176,7 @@ async function fixture(
     }
   })
   const config: AcpSessionRuntimeOptions = {
+    ...(options.createMcpLease && { createMcpLease: options.createMcpLease }),
     ...(options.wire && { effectiveRuntime: 'antigravity' }),
     profileId: 'fork-fixture',
     cwd: root,
@@ -1057,7 +1076,16 @@ describe('runtime fork dispatch classification', () => {
     'verifies an audited 38-prompt history on an isolated SDK peer %s',
     async (historical) => {
       const h = syntheticHistory()
+      const servers = [{ type: 'http' as const, name: 'child-bridge', url: 'http://localhost:1111/child', headers: [] }]
       const world = await fixture({
+        controls: 'changed',
+        createMcpLease: async () => ({
+          servers,
+          signal: new AbortController().signal,
+          beginPrompt() {},
+          endPrompt() {},
+          async close() {},
+        }),
         wire: h.wire,
         historical,
         agent: identity.agent,
@@ -1127,12 +1155,10 @@ describe('runtime fork dispatch classification', () => {
         'session/fork',
         'session/load',
       ])
-      expect(
-        world
-          .frames()
-          .filter((f) => f.method === 'session/load')
-          .every((f) => JSON.stringify(f.params.mcpServers) === '[]'),
-      ).toBe(true)
+      const frames = world.frames().filter((f) => f.method === 'session/load' || f.method === 'session/fork')
+      expect(frames.map((f) => f.params.mcpServers)).toEqual([[], [], servers, servers])
+      expect(world.runtime.currentModeId).toBe(historical === 'exact' ? 'current' : undefined)
+      expect(world.runtime.configOptions?.[0]?.currentValue).toBe(historical === 'exact' ? 'current' : undefined)
       expect(world.frames().find((f) => f.method === 'session/fork')?.params._meta).toEqual({
         jetbrains: { air: { fork: { version: 1, messageId: 'step-150' } } },
       })
@@ -1224,6 +1250,93 @@ describe('runtime fork dispatch classification', () => {
       expect(childNotices).toEqual([])
     },
   )
+
+  it.each(['changed', 'omitted', 'empty', 'null'] as const)(
+    'publishes only controls from the verified child (%s)',
+    async (controls) => {
+      const world = await fixture({
+        agent: { name: '@agentclientprotocol/codex-acp', version: '2.7.0' },
+        restore: 'load',
+        historical: 'exact',
+        controls,
+      })
+      const child = await world.runtime.fork(
+        'agent-parent',
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { kind: 'codex-message', messageId: 'answer-a' },
+        async () => undefined,
+      )
+      const expected = controls === 'changed' ? 'current' : 'fork'
+      const values = controls === 'empty' ? [] : [expected]
+      expect(world.runtime.currentModeId).toBe(expected)
+      expect(world.runtime.configOptions?.map((x) => x.currentValue)).toEqual(values)
+      expect(child.modes?.currentModeId).toBe(expected)
+      expect(child.configOptions?.map((x) => x.currentValue)).toEqual(values)
+    },
+  )
+
+  it.each(['exact', 'wrong-prefix'] as const)(
+    'holds child state until the replay matches and isolates the live parent (%s)',
+    async (historical) => {
+      const agent = { name: '@agentclientprotocol/codex-acp', version: '2.7.0' }
+      const parent = await fixture({ agent, restore: 'load', historical, controls: 'changed' })
+      await parent.runtime.restore({ agentSessionId: 'agent-parent' })
+      const world = await fixture({ agent, restore: 'load', historical, controls: 'changed' })
+      world.holdLoads()
+      const pending = world.runtime.fork(
+        'agent-parent',
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { kind: 'codex-message', messageId: 'answer-a' },
+        (id) => parent.runtime.readCodexForkPrefix('agent-parent', id),
+      )
+      try {
+        await expect.poll(() => world.calls()).toContain('session/load')
+        expect(world.runtime.acpSessionId).toBeUndefined()
+        expect(world.runtime.currentModeId).toBeUndefined()
+        expect(world.runtime.configOptions).toBeUndefined()
+        expect(world.runtime.nativeCommands).toBeUndefined()
+        await expect(world.runtime.prompt([{ type: 'text', text: 'early' }], () => {})).rejects.toThrow()
+        await expect(world.runtime.start()).rejects.toThrow()
+        await expect(world.runtime.fork('another-parent')).rejects.toThrow()
+        await expect(world.runtime.restore({ agentSessionId: 'other' })).rejects.toThrow()
+      } finally {
+        world.releaseLoads()
+        if (historical === 'exact') await expect(pending).resolves.toMatchObject({ sessionId: 'agent-child' })
+        else await expect(pending).rejects.toThrow('ACP_FORK_HISTORY')
+      }
+      expect(world.calls()).toEqual(['initialize', 'session/fork', 'session/load'])
+      expect(world.runtime.nativeCommands?.commands.map((c) => c.name)).toEqual(
+        historical === 'exact' ? ['child'] : undefined,
+      )
+      expect(parent.runtime.nativeCommands?.commands.map((c) => c.name)).toEqual(['parent'])
+      expect(world.runtime.currentModeId).toBe(historical === 'exact' ? 'current' : undefined)
+      expect(world.runtime.configOptions?.[0]?.currentValue).toBe(historical === 'exact' ? 'current' : undefined)
+      expect(parent.runtime.currentModeId).toBe('parent')
+      expect(parent.runtime.configOptions?.[0]?.currentValue).toBe('parent')
+    },
+  )
+
+  it('reserves the child runtime before persisting fork intent, without a competing session/new', async () => {
+    const world = await fixture()
+    const persisted = Promise.withResolvers<void>()
+    const pending = world.runtime.fork('agent-parent', undefined, undefined, () => persisted.promise)
+    try {
+      await expect(world.runtime.start()).rejects.toThrow()
+      await expect(world.runtime.fork('second-parent')).rejects.toBeInstanceOf(AcpForkPreDispatchError)
+      expect(world.runtime.acpSessionId).toBeUndefined()
+    } finally {
+      persisted.resolve()
+      await pending
+    }
+    expect(world.calls()).toEqual(['initialize', 'session/fork'])
+    expect(world.runtime.acpSessionId).toBe('agent-child')
+  })
 
   it('releases the cold source subscription before forking the verified historical child', async () => {
     const world = await fixture({

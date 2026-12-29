@@ -448,6 +448,8 @@ export class AcpSessionRuntime {
     { readonly originalId: string; connection?: AcpClientConnection; mayStartReplacement: boolean } | undefined
   private readonly unconfirmedExits = new Set<AcpClientConnection>()
   private sessionId: string | undefined
+  // The child runtime belongs to the fork until history and controls can be published together.
+  private forkPending = false
   private forkReplayRead:
     | {
         connection: AcpClientConnection
@@ -642,7 +644,7 @@ export class AcpSessionRuntime {
     )
   }
   get isBusy(): boolean {
-    return this.promptClaimed || this.forkReplayRead !== undefined
+    return this.promptClaimed || this.forkPending || this.forkReplayRead !== undefined
   }
   get hostSettlementPending(): boolean {
     return this.hostSettlementPendingValue
@@ -741,6 +743,7 @@ export class AcpSessionRuntime {
   }
 
   async start(signal?: AbortSignal): Promise<void> {
+    if (this.forkPending) throw new AcpPromptNotDispatchedError()
     const candidate = this.launchRestore
     if (candidate) {
       // A peer without native restore may create a replacement on the same gated connection.
@@ -855,6 +858,7 @@ export class AcpSessionRuntime {
   ): Promise<'reused' | 'resumed' | 'loaded'> {
     if (this.launchRestore) throw new Error('ACP launch restore has not been committed')
     this.lastRestoreRefreshedCancelledSessionValue = false
+    if (this.forkPending) throw new AcpPromptNotDispatchedError()
     if (this.forkReplayRead) await this.forkReplayRead.settled
     if (this.promptClaimed) throw new Error('ACP_PROMPT_ALREADY_ACTIVE')
     if (this.refreshBeforeRestore) {
@@ -998,41 +1002,48 @@ export class AcpSessionRuntime {
       this.refreshBeforeRestore
     )
       throw new AcpForkPreDispatchError('ACP_FORK_PRECONDITION_FAILED')
-    return this.readCodexForkReplay(sessionId, messageId, 'source', signal)
+    return (await this.readForkReplay(sessionId, messageId, 'source', signal)).digest
   }
 
-  private async readCodexForkReplay(
+  private async readForkReplay(
     sessionId: string,
     messageId: string,
     role: 'source' | 'child',
     signal?: AbortSignal,
-  ): Promise<string> {
+    antigravity?: AntigravityIdentity,
+  ): Promise<{ digest: string; snapshot: acp.LoadSessionResponse }> {
     const connection = this.connection
     if (
       !connection ||
       this.forkReplayRead ||
-      !isCodexMessageForkPeer(connection.agentInfo) ||
+      !(antigravity
+        ? role === 'child' && antigravityPeer(antigravity, connection)
+        : isCodexMessageForkPeer(connection.agentInfo)) ||
       !connection.agentCapabilities?.loadSession
     )
       throw new Error('ACP_FORK_HISTORY_UNAVAILABLE')
-    const replay = new CodexForkReplay(messageId)
+    const replay = antigravity ? new AntigravityForkReplay() : new CodexForkReplay(messageId)
     const done = Promise.withResolvers<void>()
     const read = { connection, sessionId, replay, settled: done.promise }
     this.forkReplayRead = read
     try {
       await this.configWrite
       signal?.throwIfAborted()
-      await connection.loadSession(
+      const snapshot = await connection.loadSession(
         sessionId,
         { cwd: this.options.cwd, mcpServers: this.mcpLease?.servers ?? [] },
-        role === 'child' && signal ? { signal } : {},
+        antigravity
+          ? { signal: AbortSignal.any([AbortSignal.timeout(30000), ...(signal ? [signal] : [])]) }
+          : role === 'child' && signal
+            ? { signal }
+            : {},
       )
       // A cancelled branch must not abandon an in-flight read and poison the source connection.
       signal?.throwIfAborted()
-      const digest = replay.digest(role)
+      const digest = replay instanceof AntigravityForkReplay ? replay.childDigest(messageId) : replay.digest(role)
       if (this.connection !== connection || connection.exited || !digest)
         throw new Error('ACP_FORK_HISTORY_UNAVAILABLE')
-      return digest
+      return { digest, snapshot }
     } finally {
       if (this.forkReplayRead === read) this.forkReplayRead = undefined
       done.resolve()
@@ -1063,9 +1074,12 @@ export class AcpSessionRuntime {
   ): Promise<acp.ForkSessionResponse> {
     let dispatched = false
     let received = false
+    if (this.isBusy || this.sessionCreation || this.starting)
+      throw new AcpForkPreDispatchError('ACP_FORK_PRECONDITION_FAILED')
+    if (this.sessionId !== undefined) throw new Error('ACP runtime already owns a session')
+    this.forkPending = true
     try {
       signal?.throwIfAborted()
-      if (this.sessionId !== undefined) throw new Error('ACP runtime already owns a session')
       await this.initialize(signal)
       const connection = this.connection
       if (connection === undefined) throw new Error('ACP connection is not started')
@@ -1107,12 +1121,8 @@ export class AcpSessionRuntime {
             // A cold source has no live DSH writer. Release its temporary native subscription before forking.
             if (!connection.agentCapabilities.sessionCapabilities?.close)
               throw new Error('ACP_FORK_HISTORY_UNAVAILABLE')
-            expectedPrefix = await this.readCodexForkReplay(
-              parentSessionId,
-              historyForkPoint.messageId,
-              'source',
-              signal,
-            )
+            expectedPrefix = (await this.readForkReplay(parentSessionId, historyForkPoint.messageId, 'source', signal))
+              .digest
             await connection.closeSession(parentSessionId, signal ? { signal } : {})
           }
         } catch (error) {
@@ -1129,7 +1139,7 @@ export class AcpSessionRuntime {
       }
       signal?.throwIfAborted()
       validateBeforeDispatch?.()
-      const response = await this.receiveSession(
+      return await this.receiveSession(
         connection,
         async () => {
           const child = await connection.forkSession(
@@ -1149,51 +1159,30 @@ export class AcpSessionRuntime {
           // after this callback. A valid child already exists at this boundary.
           received =
             typeof child?.sessionId === 'string' && child.sessionId.length > 0 && child.sessionId !== parentSessionId
-          return child
+          if (!historyForkPoint || historyForkPoint.kind === 'cursor') return child
+          try {
+            const { digest, snapshot } = await this.readForkReplay(
+              child.sessionId,
+              historyForkPoint.messageId,
+              'child',
+              signal,
+              historyForkPoint.kind === 'antigravity-message' ? identity : undefined,
+            )
+            if (digest !== expectedPrefix) throw new Error('ACP_FORK_HISTORY_MISMATCH')
+            // Replay notifications can describe old controls. Publish only the verified
+            // child's load response, keeping fork fields if the peer omitted them.
+            return {
+              ...child,
+              ...(snapshot.configOptions != null && { configOptions: snapshot.configOptions }),
+              ...(snapshot.modes != null && { modes: snapshot.modes }),
+            }
+          } catch (error) {
+            throw new AcpForkHistoryUnverifiedError(error)
+          }
         },
         (response) => response.sessionId,
         signal,
       )
-      if (historyForkPoint?.kind === 'antigravity-message') {
-        const replay = new AntigravityForkReplay()
-        const done = Promise.withResolvers<void>()
-        const read = { connection, sessionId: response.sessionId, replay, settled: done.promise }
-        this.forkReplayRead = read
-        try {
-          if (!antigravityPeer(identity, connection)) throw new Error('ACP_FORK_HISTORY_UNAVAILABLE')
-          await connection.loadSession(
-            response.sessionId,
-            { cwd: this.options.cwd, mcpServers: [] },
-            { signal: AbortSignal.any([AbortSignal.timeout(30000), ...(signal ? [signal] : [])]) },
-          )
-          if (
-            signal?.aborted ||
-            this.connection !== connection ||
-            connection.exited ||
-            replay.childDigest(historyForkPoint.messageId) !== expectedPrefix
-          )
-            throw new Error('ACP_FORK_HISTORY_MISMATCH')
-        } catch (error) {
-          throw new AcpForkHistoryUnverifiedError(error)
-        } finally {
-          if (this.forkReplayRead === read) this.forkReplayRead = undefined
-          done.resolve()
-        }
-      }
-      if (historyForkPoint?.kind === 'codex-message') {
-        try {
-          const actualPrefix = await this.readCodexForkReplay(
-            response.sessionId,
-            historyForkPoint.messageId,
-            'child',
-            signal,
-          )
-          if (actualPrefix !== expectedPrefix) throw new Error('ACP_FORK_HISTORY_MISMATCH')
-        } catch (error) {
-          throw new AcpForkHistoryUnverifiedError(error)
-        }
-      }
-      return response
     } catch (error) {
       await this.close().catch(() => undefined)
       if (received && !(error instanceof AcpForkHistoryUnverifiedError)) throw new AcpForkHistoryUnverifiedError(error)
@@ -1202,6 +1191,8 @@ export class AcpSessionRuntime {
           ? antigravityPreDispatchError(error)
           : new AcpForkPreDispatchError('ACP_FORK_TEMPORARY', error)
       throw error
+    } finally {
+      this.forkPending = false
     }
   }
 
@@ -1214,6 +1205,7 @@ export class AcpSessionRuntime {
     onSuccessfulToolResult?: () => void,
     promptOptions: AcpPromptOptions = {},
   ): Promise<acp.PromptResponse> {
+    if (this.forkPending) throw new AcpPromptNotDispatchedError()
     if (this.forkReplayRead) await this.forkReplayRead.settled
     if (this.launchRestore) throw new AcpPromptNotDispatchedError()
     if (this.promptClaimed) throw new Error('ACP_PROMPT_ALREADY_ACTIVE')
@@ -1818,7 +1810,10 @@ export class AcpSessionRuntime {
     const connection = new AcpClientConnection(spec, {
       enableSessionCursors: true,
       hostOperationsAllowed: () =>
-        this.launchRestore === undefined && !this.forkReplayRead && !connectionAbort.signal.aborted,
+        this.launchRestore === undefined &&
+        !this.forkPending &&
+        !this.forkReplayRead &&
+        !connectionAbort.signal.aborted,
       ...(this.options.onProcessWarn === undefined ? {} : { onProcessWarn: this.options.onProcessWarn }),
       ...(this.options.enablePlanUpdates === true ? { enablePlanUpdates: true } : {}),
       ...(this.options.enableClaudeDraftSubagents === true ? { enableClaudeDraftSubagents: true } : {}),
@@ -1923,6 +1918,13 @@ export class AcpSessionRuntime {
         if (connectionAbort.signal.aborted) return
         const read = this.forkReplayRead
         if (read?.connection === connection) {
+          // Some peers announce the live command directory only during child load.
+          // Never apply historical controls or publish commands before verification.
+          if (
+            read.sessionId === notification.sessionId &&
+            notification.update.sessionUpdate === 'available_commands_update'
+          )
+            this.stageSessionCreationUpdate(connection, connectionAbort, notification)
           read.replay.observe(
             notification.update,
             read.sessionId === notification.sessionId ? undefined : notification.sessionId,
