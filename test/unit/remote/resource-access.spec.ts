@@ -470,12 +470,67 @@ describe('ACP resources through the published Gateway and Peer', () => {
       code: 'dsh-acp/config',
       message: 'Executable lookup unavailable',
     })
-    resolveExecutable.mockImplementation(async (command) => {
+    resolveExecutable.mockClear().mockImplementation(async (command) => {
       h.hold([])
       return '/fixture/bin/' + command
     })
     await expect(h.call(h.restricted, 'scanLocalAgents')).rejects.toMatchObject({ code: 'dsh-acp/user-rejected' })
+    expect(resolveExecutable).toHaveBeenCalledOnce()
     expect(spawn).not.toHaveBeenCalled()
+  })
+
+  it('scans a single-slot SSH executor in order and stops on the first transport failure', async () => {
+    let busy = false
+    const resolveExecutable = vi.fn(async (command: string) => {
+      if (busy) throw new Error('SSH helper pending request limit reached')
+      busy = true
+      await Promise.resolve()
+      busy = false
+      if (command === 'codebuddy-code')
+        throw Object.assign(new Error('missing'), { code: 'SUBPROCESS_EXECUTABLE_NOT_FOUND' })
+      return '/remote/private/' + command
+    })
+    const h = await fixture({ scanSeam: { spawn: vi.fn(), resolveExecutable } })
+    const result = await h.call(h.owner, 'scanLocalAgents')
+    expect(result).toEqual(expect.arrayContaining([{ id: 'codebuddy-code', command: 'codebuddy' }]))
+    expect(resolveExecutable.mock.calls.length).toBeGreaterThan(4)
+
+    resolveExecutable.mockClear().mockRejectedValueOnce(new Error('SSH connection lost'))
+    await expect(h.call(h.owner, 'scanLocalAgents')).rejects.toMatchObject({ code: 'dsh-acp/config' })
+    expect(resolveExecutable).toHaveBeenCalledOnce()
+  })
+
+  it('ends the whole scan after ten seconds even if a lookup ignores cancellation', async () => {
+    const started = Promise.withResolvers<AbortSignal | undefined>()
+    const late = Promise.withResolvers<string>()
+    const resolveExecutable = vi.fn(async (_command: string, _env?: unknown, signal?: AbortSignal) => {
+      started.resolve(signal)
+      return late.promise
+    })
+    const h = await fixture({ scanSeam: { spawn: vi.fn(), resolveExecutable } })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      resolveExecutable.mockImplementationOnce(async () => {
+        await new Promise<void>((resolve) => setTimeout(resolve, 6_000))
+        return '/private/first'
+      })
+      const call = h.call(h.owner, 'scanLocalAgents')
+      const failed = expect(call).rejects.toMatchObject({
+        code: 'dsh-acp/config',
+        message: 'Executable lookup unavailable',
+      })
+      await vi.advanceTimersByTimeAsync(6_000)
+      const signal = await started.promise
+      expect(signal?.aborted).toBe(false)
+      await vi.advanceTimersByTimeAsync(4_000)
+      await failed
+      expect(signal?.aborted).toBe(true)
+      late.resolve('/private/second')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(resolveExecutable).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('requires global settings management before observing or scheduling storage maintenance', async () => {

@@ -235,31 +235,49 @@ export class AcpRemoteService extends TypertRemoteService {
     }
     authorize()
     const { subprocess } = this.resolved
-    if (!subprocess.ok) throw acpRemoteFailure('config', 'Executable lookup unavailable')
-    const signal = AbortSignal.timeout(10000)
-    const found = await Promise.all(
-      catalogCommands.map(async ({ id, commands }) => {
-        for (const command of commands) {
-          try {
-            await subprocess.seam.resolveExecutable(command, {}, signal)
-            return { id, command }
-          } catch (error) {
-            // A disconnected executor cannot tell us that a program is missing.
-            if (!(
-              error &&
-              typeof error === 'object' &&
-              'code' in error &&
-              error.code === 'SUBPROCESS_EXECUTABLE_NOT_FOUND'
-            ))
-              throw acpRemoteFailure('config', 'Executable lookup unavailable')
-          }
+    const unavailable = () => acpRemoteFailure('config', 'Executable lookup unavailable')
+    if (!subprocess.ok) throw unavailable()
+    const controller = new AbortController()
+    const { signal } = controller
+    // SSH shares its ordinary RPC capacity with other operations and can have a single slot.
+    const batchSize = subprocess.seam.localExecution ? 4 : 1
+    const lookup = async ({ id, commands }: (typeof catalogCommands)[number]): Promise<CatalogMatch | undefined> => {
+      for (const command of commands) {
+        if (signal.aborted) throw unavailable()
+        authorize()
+        try {
+          await subprocess.seam.resolveExecutable(command, {}, signal)
+          return { id, command }
+        } catch (error) {
+          // A disconnected executor cannot tell us that a program is missing.
+          if (error && typeof error === 'object' && 'code' in error && error.code === 'SUBPROCESS_EXECUTABLE_NOT_FOUND')
+            continue
+          controller.abort()
+          throw unavailable()
         }
-        return undefined
-      }),
-    )
-    signal.throwIfAborted()
-    authorize()
-    return found.filter((match): match is CatalogMatch => match !== undefined)
+      }
+      return undefined
+    }
+    // One budget covers all commands and aliases. Bound our own wait even when
+    // the provider is stuck on an inaccessible PATH entry and ignores the signal.
+    const deadline = Promise.withResolvers<never>()
+    const timer = setTimeout(() => {
+      controller.abort()
+      deadline.reject(unavailable())
+    }, 10_000)
+    try {
+      const found: CatalogMatch[] = []
+      for (let offset = 0; offset < catalogCommands.length; offset += batchSize) {
+        const batch = catalogCommands.slice(offset, offset + batchSize)
+        const matches = await Promise.race([Promise.all(batch.map(lookup)), deadline.promise])
+        for (const match of matches) if (match) found.push(match)
+      }
+      authorize()
+      return found
+    } finally {
+      clearTimeout(timer)
+      controller.abort()
+    }
   }
 
   /** Global account metadata is visible only to a caller who can manage Host settings. */
