@@ -135,7 +135,7 @@ export function classifyRequestError(
 function resetTimestamp(value: unknown): string | undefined {
   const time =
     typeof value === 'string' &&
-    /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(value) &&
+    /^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(value) &&
     new Date(value.slice(0, 10)).toJSON()?.startsWith(value.slice(0, 10))
       ? Date.parse(value)
       : typeof value === 'number' && Number.isSafeInteger(value)
@@ -156,7 +156,9 @@ function retryHint(error: RequestError, zh: boolean, peer?: string): string {
   const nested =
     (data.meterId == null || data.meterId === limit.rateLimitType) &&
     (peer !== claudePeer || limit.status === 'rejected')
-  const date = resetTimestamp(data.resetsAt ?? (nested ? limit.resetsAt : undefined))
+  const date =
+    (peer !== claudePeer || data.errorKind === 'rate_limit') &&
+    resetTimestamp(data.resetsAt ?? (nested ? limit.resetsAt : undefined))
   if (date) return zh ? `重置时间为 ${date}。` : `Resets at ${date}.`
   // An OpenCode workspace budget does not reset on HTTP Retry-After.
   if (peer === 'OpenCode' && classifyOpenCodeError(error) === 'resource-exhausted') return ''
@@ -169,33 +171,42 @@ function retryHint(error: RequestError, zh: boolean, peer?: string): string {
   return ''
 }
 
+// Inspect each field name once. Retain simple assignments for the shared
+// redactor, but do not display a fragment of a header or compound value.
+function unsafeAssignment(line: string): boolean {
+  const labels =
+    /(?<![\w-])(?=[\w-]*(?:token|key|secret|passw(?:or)?d|credential|cookie|authorization))[\w-]+["']?\s*([:=])\s*(\S*)/gi
+  for (const [, separator, value] of line.matchAll(labels)) {
+    if (separator === ':' || !value || /["'`\\{}[\]]|,\S/.test(value)) return true
+  }
+  return false
+}
+
 // Never serialize error.data, tool inputs, stack traces, or streamed text.
 // Redact before applying a length bound, including for top-level errors.
 function diagnostic(value: unknown): string {
   if (typeof value !== 'string' || value.length > 8192) return ''
   // A quota notice can contain an account link and the only reset time.
   const line = value
-    .replace(/^internal (?:server )?error:\s*/i, '')
+    .replace(/^\s*internal (?:server )?error:\s*/i, '')
     // The shared redactor treats "tokens:" as a credential label. Rephrase
     // only complete, known numeric counters. The rest still gets scanned.
     .replace(
-      /^[ \t]*(input|output|total|remaining|cache ?(?:read|write)) ?tokens[ \t]*:[ \t]*(0|[1-9]\d{0,14})(?=$|\.(?:[ \t]|$))/i,
+      /^[ \t]*(input|output|total|remaining|cache[ _]?(?:read|write))[ _]?tokens[ \t]*:[ \t]*(0|[1-9]\d{0,14})(?=$|\.(?:[ \t]|$))/i,
       (_, kind: string, count: string) =>
-        `${count} ${kind.toLowerCase().replace(/^cache ?/, 'cache ')} token${count === '1' ? '' : 's'}`,
+        `${count} ${kind.toLowerCase().replace(/^cache[ _]?/, 'cache ')} token${count === '1' ? '' : 's'}`,
     )
     // Parentheses can be part of a URL query. Only restore the punctuation
     // used around a plan link in a Codex usage notice.
     .replace(/\bhttps?:\/\/\S+/gi, (url) => (url.endsWith('),') ? '[URL]),' : '[URL]'))
-  // Drop compound headers, quoted or incomplete assignments, command lines
+  // Drop compound headers, complex or incomplete assignments, command lines
   // and response bodies. A partial mask can leak a second credential or
   // treat the next diagnostic as the value of a dangling assignment.
   if (
-    /(?:^|\s)--?[\w-]+(?:\s|=)|[{\[]\s*["'{]|-----BEGIN |<\/?[a-z][\w:-]*(?:\s|>)/i.test(line) ||
+    /(?:^|[\s"'])--?[\w-]+(?:\s|=|["'])|[{\[]\s*["'{]|-----BEGIN |<\/?[a-z][\w:-]*(?:\s|>)/i.test(line) ||
     /(?:\/(?:Users|home)\/|[A-Z]:[\\/]Users[\\/])/i.test(line) ||
     /\b(?:cookie|authorization|key)\s*[:=]|\b(?:api[ _-]?key|bearer|basic)\s+\S/i.test(line) ||
-    /\b[\w-]*(?:token|key|secret|passw(?:or)?d|credential|cookie|authorization)[\w-]*["']?\s*(?::|=\s*(?:["']|$))/i.test(
-      line,
-    )
+    unsafeAssignment(line)
   )
     return ''
   const text =
@@ -295,9 +306,28 @@ function codexSpendLimit(message: string) {
   }
 }
 
+// A private pool name can appear in any field, even on an HTTP 429.
+// Keep only the validated retry instruction before selecting a failure hint.
+const namedCodexLimit = /You['’]ve hit your usage limit for\s/i
+function publicLimitDetail(line: string): string {
+  if (!namedCodexLimit.test(line)) return line
+  const suffix =
+    /^You['’]ve hit your usage limit for [^\r\n]{1,128}\. Switch to another model now, or (try again at .{4,49})$/i.exec(
+      line.replace(/^(?:Quota exceeded:|Usage limit reached\.)\s*/i, ''),
+    )?.[1]
+  return suffix && codexRetryClock(suffix) ? suffix : ''
+}
+
+function codexRetryHint(lines: string[], zh: boolean, fallback?: string) {
+  const clocks = [...new Set(lines.flatMap((line) => codexRetryClock(line) ?? []))]
+  const clock = clocks.length === 1 ? clocks[0] : clocks.length === 0 ? fallback : undefined
+  return clock && (zh ? `请在 ${clock} 重试。` : `Try again at ${clock}.`)
+}
+
 function codexQuotaMessage(
   error: RequestError,
   details: string[],
+  named: boolean,
   retry: string,
   zh: boolean,
   options: FailureOptions,
@@ -306,9 +336,7 @@ function codexQuotaMessage(
   const nativeQuota = error.code === -32003
   const usage = /^(?:You['’]ve hit your usage limit|Usage limit reached)\.(?: |$)/i
   const spend = nativeQuota && data.poolId == null && data.codexErrorInfo == null && codexSpendLimit(error.message)
-  // The limit name can come from a private provider. Keep only the retry clock.
-  const named = nativeQuota && /^You['’]ve hit your usage limit for /.test(error.message)
-  const extra = spend || named ? [] : [...new Set(details.map((line) => line.replace(usage, '')).filter(Boolean))]
+  const extra = spend ? [] : [...new Set(details.map((line) => line.replace(usage, '')).filter(Boolean))]
   const format = (hint: string) => joinDiagnostics(zh, hint, retry, ...extra)
   switch (spend || data.codexErrorInfo) {
     case 'workspaceCredits':
@@ -367,28 +395,20 @@ function codexQuotaMessage(
           : 'Codex reached a usage or spending limit. Check your usage in Codex.',
       )
   }
-  if (named) {
-    const suffix =
-      /^You['’]ve hit your usage limit for [^\r\n]{1,128}\. Switch to another model now, or (try again at .{4,49})$/.exec(
-        error.message,
-      )?.[1]
-    if (suffix && codexRetryClock(suffix)) extra.push(suffix)
-  }
-  const clocks = [...new Set(extra.flatMap((line) => codexRetryClock(line) ?? []))]
-  const clock =
-    clocks.length === 1
-      ? clocks[0]
-      : !nativeQuota &&
-          data.codexErrorInfo === 'usageLimitExceeded' &&
-          !extra.some((line) => /\d|try again|reset/i.test(line))
-        ? options.streamRetryAt
-        : undefined
-  const when = clock && (zh ? `请在 ${clock} 重试。` : `Try again at ${clock}.`)
+  const fallback =
+    !nativeQuota &&
+    data.codexErrorInfo === 'usageLimitExceeded' &&
+    !named &&
+    !extra.some((line) => /\d|try again|reset/i.test(line))
+      ? options.streamRetryAt
+      : undefined
+  const when = codexRetryHint(extra, zh, fallback)
   // A reviewer may use a different allowance. Attribute its clock explicitly
   // and never substitute it for a model reset or a more specific limit.
   const review =
     !retry &&
     !when &&
+    !named &&
     !extra.length &&
     data.poolId == null &&
     (data.codexErrorInfo === 'usageLimitExceeded' || (nativeQuota && details.some((line) => usage.test(line)))) &&
@@ -568,12 +588,17 @@ export function requestFailureMessage(
     details.push(explanation(data.message), explanation(data.additionalDetails))
     if (buddy && !top && data.category === 'internal') details.push(explanation(data.details))
   }
-  const lines = [...new Set(details.filter(Boolean))]
+  const named = details.some((line) => namedCodexLimit.test(line))
+  const lines = [...new Set(details.map(publicLimitDetail).filter(Boolean))]
+  if (named && code === 'ACP_RATE_LIMITED') {
+    const next = retry || codexRetryHint(lines, zh) || (zh ? '请稍后重试。' : 'Try again later.')
+    return joinDiagnostics(zh, providerFailureHint(code, zh), next)
+  }
   const quota =
     exhausted &&
     ((codex && error.code === -32003) ||
       (error.code === -32603 && (codex || (!options.peer && data.codexErrorInfo !== undefined)))) &&
-    codexQuotaMessage(error, lines, retry, zh, options)
+    codexQuotaMessage(error, lines, named, retry, zh, options)
   let hint = codexHint || providerFailureHint(code, zh)
   if (codex && code === 'ACP_PROTOCOL_ERROR' && error.code === -32603 && data.codexErrorInfo === 'tooManyDenials') {
     const approval = !lines.length && options.internalFallback?.()
@@ -588,7 +613,7 @@ export function requestFailureMessage(
     if (!codexHint && (code === 'ACP_RATE_LIMITED' || code === 'ACP_UPSTREAM_ERROR'))
       hint += zh ? '请稍后重试。' : ' Try again later.'
     if (exhausted && (!claude || data.errorKind === 'rate_limit'))
-      hint += zh ? '请查看账户用量。' : 'Check your account usage.'
+      hint = joinDiagnostics(zh, hint, zh ? '请查看账户用量。' : 'Check your account usage.')
   }
   const detail = quota || joinDiagnostics(zh, hint, retry, ...lines)
   // Only a generic internal failure can fall back to verified Host observations.
