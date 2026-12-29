@@ -133,6 +133,7 @@ const forkOutcomes: Readonly<Record<NativeForkFailure, AcpUiOutcome>> = {
   'workspace-attach': 'fork-workspace-attach-failed',
   storage: 'fork-storage-failed',
   'access-denied': 'fork-access-denied',
+  'auth-required': 'fork-auth-required',
   unavailable: 'fork-unavailable',
   'fork-unsupported': 'fork-unsupported',
   'fork-history-unsupported': 'fork-history-unsupported',
@@ -230,8 +231,11 @@ async function registerUi(ctx: ClientContext): Promise<void> {
     sessions,
     scope: (source) => acpRemote.nativeForkScope(source),
     unsupported: (source, atSeq, scope) => acpRemote.nativeForkUnsupported(source, atSeq, scope),
+    prepare: (source, atSeq, scope, operationId, child) =>
+      acpRemote.prepareNativeFork(source, atSeq, scope, operationId, child),
     journal: (scope, source, atSeq) => createNativeForkJournal(() => sessionStorage, scope, source, atSeq),
-    register: (child, source, atSeq) => acpRemote.registerNativeFork(child, source, atSeq),
+    register: (child, source, atSeq, handle, scope) =>
+      acpRemote.registerNativeFork(child, source, atSeq, handle, scope),
     open: (child) => ctx.uiWorkspace.openSession(child),
     failed: (source, child, reason) =>
       feedback.report(reason === undefined ? 'fork-failed' : forkOutcomes[reason], {

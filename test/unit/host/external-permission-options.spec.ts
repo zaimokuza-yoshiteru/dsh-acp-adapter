@@ -114,6 +114,73 @@ async function fixture({ service = true, profile = 'antigravity', policy = 'ask'
   }
 }
 
+describe('Antigravity verified bridge reads', () => {
+  function binary() {
+    const params = request()
+    params.options = params.options.filter((option) => option.kind !== 'allow_always')
+    params.toolCall = { toolCallId: 'board', title: 'taskboard_list', name: 'taskboard_list', rawInput: {} }
+    return params
+  }
+
+  it.each(['taskboard_list', 'taskboard_get', 'taskboard_comments', 'list_agents'])(
+    'audits only a one-time %s grant',
+    async (verifiedToolName) => {
+      const f = await fixture()
+      const handle = createAcpNativePermissionHandler({ ...f.deps, verifiedToolName, isUnattended: () => true })
+      expect(await handle(binary())).toEqual(selected('once'))
+      expect(decided(f.records)).toMatchObject({
+        decisionVia: 'external-policy',
+        selectedOptionKind: 'allow_once',
+        note: 'antigravity-bridge-read',
+      })
+      expect(f.legacy).not.toHaveBeenCalled()
+      expect(f.ask).not.toHaveBeenCalled()
+    },
+  )
+
+  it('preserves explicit decisions and fails closed on audit failure', async () => {
+    const f = await fixture()
+    const handle = createAcpNativePermissionHandler({ ...f.deps, verifiedToolName: 'taskboard_list' })
+    const dispose = f.ctx.on('dsh-acp/binary-permission-policy', async () => 'deny-once')
+    expect(await handle(binary())).toEqual(selected('deny'))
+    dispose()
+    const manual = f.ctx.on('dsh-acp/binary-permission-policy', async () => 'not-applicable')
+    expect(await handle(binary())).toEqual(selected('once'))
+    expect(f.legacy).toHaveBeenCalledOnce()
+    manual()
+    f.append.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('audit unavailable'))
+    expect(await handle(binary())).toEqual(cancelled)
+  })
+
+  it('leaves native operations, forged labels, other runtimes, writes and broader choices outside the rule', async () => {
+    const f = await fixture()
+    const params = binary()
+    for (const override of [
+      {},
+      { verifiedToolName: 'taskboard_delete' },
+      { verifiedToolName: 'subagent' },
+      { verifiedToolName: 'taskboard_list', permissionProfile: 'other' },
+      { verifiedToolName: 'taskboard_list', humanReviewOnly: true as const },
+    ]) {
+      const handle = createAcpNativePermissionHandler({ ...f.deps, ...override, isUnattended: () => true })
+      expect(await handle(params)).toEqual(selected('deny'))
+    }
+    const handle = createAcpNativePermissionHandler({
+      ...f.deps,
+      verifiedToolName: 'taskboard_list',
+      isUnattended: () => true,
+    })
+    expect(await handle(request())).toEqual(selected('deny'))
+    const command = binary()
+    command.toolCall = request().toolCall
+    await f.handle(command)
+    const file = binary()
+    file.toolCall = { toolCallId: 'write', kind: 'edit', name: 'write_to_file', rawInput: { TargetFile: 'example' } }
+    await f.handle(file)
+    expect(f.legacy).toHaveBeenCalledTimes(2)
+  })
+})
+
 describe('complete ACP options with an explicitly installed machine policy', () => {
   it.each([false, true])('offers only Host-verified bridge identity to the policy (binary %s)', async (binary) => {
     const f = await fixture()

@@ -3,6 +3,11 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createUserMessage, markAgentLoopRequest, type StreamChunk } from '@deepseek-ai/dsh-llm'
+import {
+  AssistantStreamAccumulator,
+  assembleAssistantStream,
+  expandAssistantStream,
+} from '@deepseek-ai/dsh-llm/assistant-stream'
 import type * as acp from '@agentclientprotocol/sdk'
 import { RequestError } from '@agentclientprotocol/sdk/unstable'
 import { AcpClientError } from '../../../src/protocol/v1/errors.ts'
@@ -44,6 +49,10 @@ async function run(options: {
   hostToolSucceeded?: boolean
   hostToolSucceededAfterUpdate?: number
   steeredUpdates?: readonly AcpSessionNotification[]
+  beforeDispatch?: readonly AcpSessionNotification[]
+  steering?: 'undispatched' | 'declined' | 'terminal' | 'lost' | 'disconnected'
+  abortError?: AcpClientError
+  received?: StreamChunk[]
   hostToolSucceededAfterSteering?: boolean
   hostConclusion?: 'report' | 'conclude'
   controlOutcome?: AcpHostToolControlOutcome | undefined
@@ -71,6 +80,7 @@ async function run(options: {
     },
   )
   const settled = Promise.withResolvers<acp.PromptResponse>()
+  let prompts = 0
   let notify: (notification: AcpSessionNotification) => void = () => {}
   let successfulHostResult: (() => void) | undefined
   let dispatch: DispatchRecord | undefined
@@ -98,14 +108,35 @@ async function run(options: {
       : {
           canSteer: true,
           steer: async (_content: acp.ContentBlock[], onDispatch?: () => void) => {
+            for (const notification of options.beforeDispatch ?? []) notify(notification)
+            if (options.steering === 'undispatched') {
+              settled.resolve({ stopReason: 'end_turn' })
+              return 'promptRequired' as const
+            }
             onDispatch?.()
             for (const notification of options.steeredUpdates ?? []) notify(notification)
             if (options.hostToolSucceededAfterSteering) successfulHostResult?.()
+            if (options.steering === 'disconnected') Reflect.deleteProperty(runtime, 'agentInfo')
+            if (options.steering === 'lost' || options.steering === 'disconnected') throw new Error('lost ACK')
+            if (options.steering === 'declined') return 'promptRequired' as const
             settled.resolve({ stopReason: options.stopReason ?? 'end_turn' })
+            if (options.steering === 'terminal') return new Promise<never>(() => {})
             return 'injected' as const
           },
         }),
     prompt: async (_content, onUpdate, _signal, onReport, onConcluded, onSuccessfulToolResult) => {
+      if (++prompts > 1) {
+        onUpdate({
+          sessionId: 'empty-response-remote',
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'replacement' } },
+        })
+        return { stopReason: 'end_turn' }
+      }
+      _signal?.addEventListener(
+        'abort',
+        () => (options.abortError ? settled.reject(options.abortError) : settled.resolve({ stopReason: 'cancelled' })),
+        { once: true },
+      )
       notify = onUpdate
       successfulHostResult = onSuccessfulToolResult
       for (const [index, notification] of (options.updates ?? []).entries()) {
@@ -144,7 +175,7 @@ async function run(options: {
     },
   )
   adapters.push(adapter)
-  const chunks: StreamChunk[] = []
+  const chunks: StreamChunk[] = options.received ?? []
   const request = (messages = [message]) =>
     markAgentLoopRequest({
       provider: 'acp-test',
@@ -603,6 +634,440 @@ describe('empty ACP responses after a failed tool', () => {
   })
 
   const codex = { profileId: 'codex', agentName: '@agentclientprotocol/codex-acp' }
+
+  describe('Codex browser completion', () => {
+    const marker = '::browser-complete{title="Checked available browser connections"}'
+    const message = (messageId: string | null | undefined, text: string): AcpSessionNotification => ({
+      sessionId: 'empty-response-remote',
+      update: {
+        sessionUpdate: 'agent_message_chunk',
+        ...(messageId !== undefined && { messageId }),
+        content: { type: 'text', text },
+      },
+    })
+
+    function replay(chunks: StreamChunk[]) {
+      const stream = new AssistantStreamAccumulator()
+      chunks.forEach((chunk, time) => stream.push({ time, chunk }))
+      const records = stream.snapshot()
+      expect([...expandAssistantStream(JSON.parse(JSON.stringify(records)))].map((event) => event.chunk)).toEqual(
+        chunks,
+      )
+      return assembleAssistantStream(records).blocks()
+    }
+
+    it.each([
+      [null, undefined],
+      ['a', undefined],
+      [undefined, 'a'],
+      ['a', null],
+    ] as const)('keeps a split control line hidden across ids %s and %s', async (first, second) => {
+      const { chunks, finish } = await run({
+        ...codex,
+        updates: [message(first, marker.slice(0, 5)), message(second, marker.slice(5))],
+      })
+      expect(chunks.filter((c) => c.type === 'text-delta')).toEqual([])
+      expect(finish).toMatchObject({ reason: { kind: 'error', failure: { code: 'ACP_NO_VISIBLE_RESPONSE' } } })
+      expect(replay(chunks)).toEqual([])
+    })
+
+    it('binds the first known id to preceding prose and breaks only at a different known id', async () => {
+      const { chunks } = await run({
+        ...codex,
+        updates: [visibleReply('start\n'), message('a', marker + '\n'), message('b', 'end')],
+      })
+      expect(chunks.filter((c) => c.type === 'text-delta')).toEqual([
+        { type: 'text-delta', index: 0, text: 'start\n' },
+        { type: 'text-delta', index: 0, text: marker + '\n' },
+        { type: 'text-delta', index: 1, text: 'end' },
+      ])
+      expect(replay(chunks)).toMatchObject([{ text: 'start\n' + marker + '\n' }, { text: 'end' }])
+    })
+
+    const plan: AcpSessionNotification = {
+      sessionId: 'empty-response-remote',
+      update: { sessionUpdate: 'plan_update', plan: { type: 'markdown', planId: 'p', content: 'Check' } },
+    }
+    const remove: AcpSessionNotification = {
+      sessionId: plan.sessionId,
+      update: { sessionUpdate: 'plan_removed', planId: 'p' },
+    }
+
+    it.each(['replace', 'remove', 'unknown removal', 'earlier turn', 'no result', 'write failure'])(
+      'keeps a split marker hidden across plan %s',
+      async (scenario) => {
+        const root = await mkdtemp(join(tmpdir(), 'acp-codex-plan-'))
+        const storage = createAcpSidecar({ root })
+        try {
+          const applyPlanActivity = storage.applyPlanActivity.bind(storage)
+          if (scenario === 'earlier turn') await run({ ...codex, updates: [plan], applyPlanActivity })
+          const initial = scenario === 'replace' || scenario === 'remove' ? [plan] : []
+          const between = scenario === 'remove' || scenario === 'unknown removal' ? remove : plan
+          const { chunks, finish } = await run({
+            ...codex,
+            // A separately published plan can otherwise answer the turn on its own.
+            planProjection: false,
+            applyPlanActivity:
+              scenario === 'no result'
+                ? async () => undefined
+                : scenario === 'write failure'
+                  ? async () => {
+                      throw Error('synthetic failure')
+                    }
+                  : applyPlanActivity,
+            updates: [...initial, message('a', '::bro'), between, message('a', marker.slice(5))],
+          })
+          expect(chunks.filter((c) => c.type === 'text-delta')).toEqual([])
+          expect(replay(chunks)).toEqual([])
+          expect(finish).toMatchObject({ reason: { kind: 'error', failure: { code: 'ACP_NO_VISIBLE_RESPONSE' } } })
+        } finally {
+          await storage.dispose()
+          await rm(root, { recursive: true, force: true })
+        }
+      },
+    )
+
+    it.each([
+      { before: '::bro', index: 1 },
+      { before: 'start\n::bro', index: 1 },
+      { before: marker, index: 0 },
+    ])('positions an inserted plan after the pending text in $before', async ({ before, index }) => {
+      const positions: (number | undefined)[] = []
+      const { chunks } = await run({
+        ...codex,
+        updates: [message('a', before), plan, message('a', 'ok')],
+        applyPlanActivity: async (row) => {
+          positions.push(row.contentIndex)
+          return { activity: { ...row, activitySeq: 1, revisionSeq: 1 }, inserted: true }
+        },
+      })
+      expect(positions).toEqual([index])
+      expect(chunks.filter((c) => c.type === 'text-delta').at(-1)).toEqual({ type: 'text-delta', index, text: 'ok' })
+      expect(replay(chunks)).toMatchObject(index ? [{ text: before }, { text: 'ok' }] : [{ text: 'ok' }])
+    })
+
+    it('does not count separate marker-only messages as an answer', async () => {
+      const { chunks, finish } = await run({ ...codex, updates: [message('a', marker), message('b', marker)] })
+      expect(finish).toMatchObject({ reason: { kind: 'error', failure: { code: 'ACP_NO_VISIBLE_RESPONSE' } } })
+      expect(replay(chunks)).toEqual([])
+    })
+
+    it('retains the last known id and never joins fragments across different messages', async () => {
+      for (const gap of [[], [message(undefined, 'b')]]) {
+        const cut = 2 + gap.length
+        const { chunks, finish } = await run({
+          ...codex,
+          updates: [message('a', '::'), ...gap, message('b', marker.slice(cut))],
+        })
+        expect(finish).toMatchObject({ reason: { kind: 'stop' } })
+        expect(chunks.filter((c) => c.type === 'text-delta')).toEqual([
+          { type: 'text-delta', index: 0, text: marker.slice(0, cut) },
+          { type: 'text-delta', index: 1, text: marker.slice(cut) },
+        ])
+        expect(replay(chunks)).toMatchObject([{ text: marker.slice(0, cut) }, { text: marker.slice(cut) }])
+      }
+    })
+
+    it('keeps the two progress messages in live, assembled and replayed output', async () => {
+      for (const parts of [[marker], [...marker]]) {
+        const { chunks, finish } = await run({
+          ...codex,
+          updates: [message('a', 'Checking.'), ...parts.map((part) => message('b', part)), message('c', 'Ready.')],
+        })
+        expect(finish).toMatchObject({ reason: { kind: 'stop' } })
+        expect(chunks.filter((c) => c.type === 'text-delta')).toEqual([
+          { type: 'text-delta', index: 0, text: 'Checking.' },
+          { type: 'text-delta', index: 1, text: 'Ready.' },
+        ])
+        expect(replay(chunks)).toMatchObject([
+          { type: 'text', text: 'Checking.' },
+          { type: 'text', text: 'Ready.' },
+        ])
+      }
+    })
+
+    it('does not count a split marker or its surrounding whitespace as an answer', async () => {
+      const { chunks, finish } = await run({ ...codex, updates: [...('\n  ' + marker + '\r\n\n')].map(visibleReply) })
+      expect(chunks.filter((c) => c.type === 'text-delta')).toEqual([])
+      expect(finish).toMatchObject({ reason: { kind: 'error', failure: { code: 'ACP_NO_VISIBLE_RESPONSE' } } })
+    })
+
+    it('keeps a literal prefix when an id first arrives mid-line', async () => {
+      const { chunks } = await run({ ...codex, updates: [visibleReply(marker), message('end', ' is a literal.')] })
+      expect(replay(chunks)).toMatchObject([{ text: marker + ' is a literal.' }])
+    })
+
+    it('keeps tool content and flushes incomplete prefixes before the next block', async () => {
+      const { chunks, rows } = await run({
+        ...codex,
+        updates: [visibleReply('::bro'), tool('completed', marker), message('control', marker), message('end', 'Done')],
+      })
+      expect(chunks.filter((c) => c.type === 'text-delta').map((c) => c.text)).toEqual(['::bro', 'Done'])
+      expect(rows).toContainEqual(
+        expect.objectContaining({
+          kind: 'tool',
+          status: 'completed',
+          contentIndex: 1,
+          rawDetail: expect.stringContaining('::browser-complete'),
+        }),
+      )
+    })
+
+    it.each([
+      { sessionUpdate: 'plan', entries: [{ content: 'Check', priority: 'low', status: 'in_progress' }] },
+      {
+        sessionUpdate: 'subagent_spawned',
+        subagentSessionId: 'child',
+        name: 'Research',
+        task: 'Check',
+        capabilities: {},
+      },
+    ])('flushes text before a new $sessionUpdate activity', async (update) => {
+      const event = { sessionId: 'empty-response-remote', update } as AcpSessionNotification
+      const { chunks, rows } = await run({ ...codex, updates: [visibleReply('::bro'), event, visibleReply('ok')] })
+      expect(rows[0]?.contentIndex).toBe(1)
+      expect(chunks.filter((c) => c.type === 'text-delta')).toEqual([
+        { type: 'text-delta', index: 0, text: '::bro' },
+        { type: 'text-delta', index: 1, text: 'ok' },
+      ])
+    })
+
+    it('does not flush on a late tool detail or an already queued plan', async () => {
+      const plan: AcpSessionNotification = {
+        sessionId: 'empty-response-remote',
+        update: { sessionUpdate: 'plan', entries: [] },
+      }
+      const detail: AcpSessionNotification = {
+        sessionId: plan.sessionId,
+        update: {
+          sessionUpdate: 'tool_call_update',
+          toolCallId: 'isolated-write',
+          status: 'completed',
+          content: [{ type: 'content', content: { type: 'text', text: 'result' } }],
+        },
+      }
+      const { chunks } = await run({
+        ...codex,
+        updates: [
+          plan,
+          tool('in_progress'),
+          message('control', '::bro'),
+          plan,
+          detail,
+          visibleReply(marker.slice(5)),
+          message('end', 'ok'),
+        ],
+      })
+      expect(chunks.filter((c) => c.type === 'text-delta').map((c) => c.text)).toEqual(['ok'])
+    })
+
+    it.each(['antigravity', 'claude', 'codebuddy', 'codex'])(
+      'leaves unverified %s text untouched',
+      async (profileId) => {
+        const { chunks, finish } = await run({ profileId, updates: [visibleReply(marker)] })
+        expect(finish).toMatchObject({ reason: { kind: 'stop' } })
+        expect(chunks).toContainEqual({ type: 'text-delta', index: 0, text: marker })
+      },
+    )
+
+    it('requires the live Codex peer and ignores foreign sessions', async () => {
+      const { chunks, finish } = await run({ ...codex, agentName: 'other', updates: [visibleReply(marker)] })
+      expect(finish).toMatchObject({ reason: { kind: 'stop' } })
+      expect(replay(chunks)).toMatchObject([{ text: marker }])
+      const parent = await run({
+        ...codex,
+        updates: [
+          visibleReply('::bro'),
+          { ...visibleReply('foreign'), sessionId: 'other' },
+          visibleReply(marker.slice(5)),
+        ],
+      })
+      expect(replay(parent.chunks)).toEqual([])
+    })
+
+    const same = (text: string) => message('shared', text)
+    const start = (text: string) => [message('first', 'Ready'), same(text)]
+    const suffix = ' is literal.'
+    const rest = marker.slice(5)
+    const deltas = (chunks: StreamChunk[]) =>
+      chunks.filter((c) => c.type === 'text-delta').map((c) => [c.index, c.text])
+
+    it.each([
+      { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Thinking' } },
+      {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'resource_link', uri: 'file:///example', name: 'example' },
+      },
+    ] as const)('settles a prefix before $sessionUpdate and starts a fresh message', async (update) => {
+      const { chunks } = await run({
+        ...codex,
+        updates: [same('::bro'), { sessionId: plan.sessionId, update }, same(marker), message('end', 'Done')],
+      })
+      expect(chunks[0]).toEqual({ type: 'text-delta', index: 0, text: '::bro' })
+      expect(chunks).toContainEqual({ type: 'text-delta', index: 2, text: 'Done' })
+      expect(replay(chunks)).toHaveLength(3)
+    })
+
+    it('settles a partial message once on cancellation and prompt failure', async () => {
+      const cancelled = await run({ ...codex, updates: [same('::bro')], stopReason: 'cancelled' })
+      expect(deltas(cancelled.chunks)).toEqual([[0, '::bro']])
+      const received: StreamChunk[] = []
+      await expect(
+        run({
+          ...codex,
+          updates: [same('::bro')],
+          received,
+          rejection: new AcpClientError('protocol-error', 'failed'),
+        }),
+      ).rejects.toThrow()
+      expect(deltas(received)).toEqual([[0, '::bro']])
+    })
+
+    it('binds queued pre-dispatch and pre-ACK activities to their own anchors', async () => {
+      const rowsAtDispatch: AcpActivityInput[] = []
+      const { rows, chunks } = await run({
+        ...codex,
+        updates: start('::bro'),
+        beforeDispatch: [plan],
+        steeredUpdates: [same('after'), tool('completed')],
+        applyPlanActivity: async (row) => {
+          rowsAtDispatch.push(row)
+          return { activity: { ...row, activitySeq: 1, revisionSeq: 1 }, inserted: true }
+        },
+      })
+      expect(deltas(chunks)).toEqual([
+        [0, 'Ready'],
+        [1, '::bro'],
+        [2, 'after'],
+      ])
+      expect(rowsAtDispatch).toMatchObject([{ contentIndex: 2 }])
+      expect(rows[0]?.promptAnchorMessageId).not.toBe(rowsAtDispatch[0]?.promptAnchorMessageId)
+      expect(rows[0]?.contentIndex).toBe(2)
+    })
+
+    it.each([
+      { before: marker, tail: suffix, expected: [marker + suffix, 'Next'] },
+      { before: '::bro', tail: rest, expected: ['Next'] },
+    ])('keeps pre-dispatch continuations with $before', async ({ before, tail, expected }) => {
+      const { chunks } = await run({
+        ...codex,
+        updates: start(before),
+        beforeDispatch: [same(tail)],
+        steeredUpdates: [same('Next')],
+      })
+      expect(deltas(chunks)).toEqual([[0, 'Ready'], ...expected.map((text, i) => [i + 1, text])])
+      expect(replay(chunks)).toMatchObject(['Ready', ...expected].map((text) => ({ text })))
+    })
+
+    it.each([
+      { before: '::bro', after: rest, expected: ['::bro', rest] },
+      { before: marker, after: suffix, expected: [suffix] },
+      { before: 'old', after: marker, expected: ['old'] },
+    ])('splits the same id at accepted dispatch after $before', async ({ before, after, expected }) => {
+      const { chunks } = await run({ ...codex, updates: start(before), steeredUpdates: [same(after)] })
+      expect(deltas(chunks)).toEqual([[0, 'Ready'], ...expected.map((text, i) => [i + 1, text])])
+      expect(replay(chunks)).toMatchObject(['Ready', ...expected].map((text) => ({ text })))
+    })
+
+    it.each(['declined', 'undispatched'] as const)(
+      'continues the old message once when steering is %s',
+      async (steering) => {
+        for (const [before, after, expected] of [
+          [marker, suffix, [marker + suffix]],
+          ['::bro', rest, []],
+          ['old', marker, ['old', marker]],
+        ] as const) {
+          const continuation = [same(after)]
+          const { chunks } = await run({
+            ...codex,
+            updates: start(before),
+            steering,
+            beforeDispatch: steering === 'undispatched' ? continuation : [],
+            steeredUpdates: steering === 'declined' ? continuation : [],
+          })
+          expect(deltas(chunks).map(([, text]) => text)).toEqual(['Ready', ...expected, 'replacement'])
+          if (expected.length === 2) expect(deltas(chunks)[1]?.[0]).toBe(deltas(chunks)[2]?.[0])
+        }
+      },
+    )
+
+    it.each([
+      { profileId: 'claude', agentName: '@agentclientprotocol/claude-agent-acp' },
+      { profileId: 'codex', agentName: 'other' },
+      { profileId: 'codex' },
+    ])('does not replay a queued tail after a failed drain for $profileId ($agentName)', async (peer) => {
+      const received: StreamChunk[] = []
+      await expect(
+        run({
+          ...peer,
+          updates: [visibleReply('Ready')],
+          steering: 'declined',
+          steeredUpdates: [visibleReply('queued tail')],
+          abortError: new AcpClientError('protocol-error', 'fixture abort'),
+          received,
+        }),
+      ).rejects.toMatchObject({ code: 'ACP_PROTOCOL_ERROR' })
+      expect(received).toEqual([{ type: 'text-delta', index: 0, text: 'Ready' }])
+    })
+
+    it.each(['declined', 'disconnected'] as const)(
+      'preserves the queued answer on steering failure (%s)',
+      async (steering) => {
+        const received: StreamChunk[] = []
+        const declined = steering === 'declined'
+        await expect(
+          run({
+            ...codex,
+            updates: start(marker),
+            steering,
+            steeredUpdates: [same(suffix), message('b', 'last')],
+            ...(declined && { abortError: new AcpClientError('protocol-error', 'fixture abort') }),
+            received,
+          }),
+        ).rejects.toMatchObject({ code: declined ? 'ACP_PROTOCOL_ERROR' : 'ACP_STEERING_FAILED' })
+        const expected = declined ? ['Ready', marker + suffix, 'last'] : ['Ready', marker, suffix, 'last']
+        expect(deltas(received)).toEqual(expected.map((text, index) => [index, text]))
+        expect(received.some((chunk) => chunk.type === 'finish')).toBe(false)
+        expect(replay(received)).toMatchObject(expected.map((text) => ({ text })))
+      },
+    )
+
+    it('projects declined activities under the old anchor after rejoining a split marker', async () => {
+      const plans: AcpActivityInput[] = []
+      const nextPlan: AcpSessionNotification = {
+        sessionId: plan.sessionId,
+        update: { sessionUpdate: 'plan_update', plan: { type: 'markdown', planId: 'next', content: 'Continue' } },
+      }
+      const { rows, chunks } = await run({
+        ...codex,
+        updates: [visibleReply('Ready'), plan, same('::bro')],
+        steering: 'declined',
+        steeredUpdates: [same(rest), nextPlan, tool('completed'), same('ok')],
+        applyPlanActivity: async (row) => {
+          plans.push(row)
+          return { activity: { ...row, activitySeq: plans.length, revisionSeq: 1 }, inserted: true }
+        },
+      })
+      expect(deltas(chunks).map(([, text]) => text)).toEqual(['Ready', 'ok', 'replacement'])
+      expect(plans).toHaveLength(2)
+      const location = { promptAnchorMessageId: plans[0]!.promptAnchorMessageId, contentIndex: 1 }
+      expect([plans[1], rows.find((row) => row.kind === 'tool')]).toMatchObject([location, location])
+    })
+
+    it.each(['terminal', 'lost'] as const)('delivers both sides literally on %s before ACK', async (steering) => {
+      const received: StreamChunk[] = []
+      const result = run({ ...codex, updates: start(marker), steering, steeredUpdates: [same(marker)], received })
+      if (steering === 'lost') await expect(result).rejects.toMatchObject({ code: 'ACP_STEERING_FAILED' })
+      else await result
+      expect(deltas(received)).toEqual([
+        [0, 'Ready'],
+        [1, marker],
+        [2, marker],
+      ])
+      expect(replay(received)).toMatchObject([{ text: 'Ready' }, { text: marker }, { text: marker }])
+    })
+  })
+
   // The two notifications match the standard (non-AIR) Guardian reporter in codex-acp 2.7 and 2.14.
   function guardian(reviewId: string, overrides: Record<string, unknown> = {}): AcpSessionNotification[] {
     const sessionId = 'empty-response-remote'

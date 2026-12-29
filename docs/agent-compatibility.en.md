@@ -8,16 +8,26 @@ Choose a verified entry in **Add Agent** when available. For other Agents, enter
 
 Install the CLI and any required ACP adapter. Sign in from a terminal. The plugin runs the ACP command for you, so you can close the terminal after signing in.
 
-| Agent                                                      | ACP command        | Authentication                |
-| ---------------------------------------------------------- | ------------------ | ----------------------------- |
-| Devin                                                      | `devin acp`        | `devin auth login`            |
-| CodeBuddy CLI (WorkBuddy Code CLI)                         | `codebuddy --acp`  | `codebuddy`                   |
-| OpenCode                                                   | `opencode acp`     | Configure your model provider |
-| [Antigravity CLI](https://antigravity.google/docs/cli/acp) | `agy acp`          | `agy acp --login`             |
-| Claude Agent                                               | `claude-agent-acp` | `claude`                      |
-| Codex                                                      | `codex-acp`        | `codex login`                 |
+| Agent                                                      | ACP command        | Authentication                                       |
+| ---------------------------------------------------------- | ------------------ | ---------------------------------------------------- |
+| Devin                                                      | `devin acp`        | `devin auth login`                                   |
+| CodeBuddy CLI (WorkBuddy Code CLI)                         | `codebuddy --acp`  | `codebuddy`                                          |
+| OpenCode                                                   | `opencode acp`     | Configure your model provider                        |
+| [Antigravity CLI](https://antigravity.google/docs/cli/acp) | `agy acp`          | `agy login --status`, then `agy login` if signed out |
+| Claude Agent                                               | `claude-agent-acp` | `claude`                                             |
+| Codex                                                      | `codex-acp`        | `codex login`                                        |
 
 WorkBuddy Code CLI shares the CodeBuddy CLI entry. Tencent provides separate interfaces for the WorkBuddy desktop runtime and cloud task API. [Tencent ACP documentation](https://www.codebuddy.cn/docs/cli/acp)
+
+### ACP requests authentication after Antigravity CLI sign-in
+
+1. Check the account on the Agent host with the launcher in Connection settings. For example, if your Antigravity profile runs `agy-xq acp`, run `agy-xq login --status`. Run `agy-xq login` only if signed out. Keep the launch arguments and proxy environment. With unified sign-in, skip `agy acp --login`. Use it only if your older CLI requires it.
+2. Select the Agent in a new DSH chat. If authentication blocked initial model discovery, select **Agent current configuration**. Send a message. If the server offers `oauth-personal`, choose **Authorize ACP** and sign in with Google on the Agent host. Connection checks do not start authorization.
+3. After authorization, the plugin retries session creation once in the same process and sends your message once. You do not need to resend it. Recheck the connection in Settings to refresh models. The Agent controls whether new processes reuse authorization.
+
+If no browser opens, stop the turn. For CLI sign-in, run `agy-xq login --no-browser` in a private terminal on the host. Open the page and enter the code in that terminal. If ACP still requires authorization, start the same command in a trusted interactive ACP client on the host. Select `oauth-personal` and open the Google sign-in page it provides. Keep links, codes and tokens out of chat and logs.
+
+If you cancel, authorization times out or the retry fails, the plugin stops before sending your message. If the server lacks this method, check the launcher and follow the instructions for your version.
 
 ## Differences that affect your workflow
 

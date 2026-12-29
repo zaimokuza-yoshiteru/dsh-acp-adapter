@@ -182,11 +182,17 @@ export function AgentCard(props: {
   }
   if (state === 'auth-required') {
     const hint = agentLoginHint(id, config)
+    const personalOAuth = healthRow?.probe.status === 'error' ? healthRow.probe.personalOAuth : undefined
     children.push(
       h(
         'p',
-        { key: 'login-hint', className: css.hint },
-        hint === undefined ? t('loginGenericInstruction') : t('loginInstruction', { hint }),
+        { key: 'login-hint', className: css.hint, style: { whiteSpace: 'pre-line' } },
+        personalOAuth === undefined ? null : t(personalOAuth ? 'agyAuthorize' : 'agyNoMethod') + '\n',
+        hint === undefined
+          ? t('loginGenericInstruction')
+          : t(personalOAuth === undefined ? 'loginInstruction' : 'loginSetupInstruction', {
+              hint: hint.includes('\n') ? '\n' + hint : hint,
+            }),
       ),
     )
   }

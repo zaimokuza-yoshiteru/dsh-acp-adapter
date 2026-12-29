@@ -140,6 +140,9 @@ const ALLOWED_CROSS_FILE_EDGES = new Set([
   'runtime/session/fork-point.ts->agents/codex.ts',
   // Replay proofs and persisted identities use the same canonical JSON encoding.
   'runtime/session/codex-fork-replay.ts->contract/json-values.ts',
+  'runtime/session/antigravity-fork-replay.ts->contract/json-values.ts',
+  'runtime/session/antigravity-fork-replay.ts->contract/fork-point.ts',
+  'runtime/session/session-runtime.ts->agents/antigravity.ts',
   'persistence/sidecar-values.ts->contract/json-values.ts',
   // Only protocol facts cross these boundaries; approval ownership stays with the common runtime.
   'runtime/session/session-runtime.ts->agents/opencode.ts',
@@ -151,6 +154,7 @@ const ALLOWED_CROSS_FILE_EDGES = new Set([
   // Type-only evidence passed to the Host’s tool directory for initial inspection and revalidation.
   'runtime/session/mcp-lease.ts->agents/mcp-tool.ts',
   'domain/policy/permissions.ts->agents/antigravity.ts',
+  'runtime/session/antigravity-auth.ts->agents/antigravity.ts',
   'protocol/v1/errors.ts->contract/redaction.ts',
   // The ledger and its durable decoder share the recorded shape; projected row identities
   // also use one unambiguous anchor across recovery, lookup, and SQLite migration.

@@ -90,7 +90,27 @@ export interface AcpRemoteServiceDeps {
   ) => Promise<void>
   /** Read the identity initialized by the Sidecar owner; this callback never writes it. */
   nativeForkScope?: () => string
-  nativeForkUnsupported?: (sessionId: string, atSeq: number) => Promise<boolean | 'historical-position'>
+  prepareNativeFork?: (
+    source: string,
+    atSeq: number,
+    authority: { principal: unknown; scope: string; authorize: () => void; requireHistorical: () => void },
+    operationId: string,
+    child?: string,
+  ) => Promise<
+    | 'ready'
+    | 'ordinary'
+    | 'registered'
+    | 'bound'
+    | 'unavailable'
+    | 'historical-position'
+    | 'fork-unsupported'
+    | 'auth-required'
+    | 'access-denied'
+  >
+  nativeForkUnsupported?: (
+    sessionId: string,
+    atSeq: number,
+  ) => Promise<boolean | 'historical-position' | 'needs-prepare' | 'unavailable'>
   handoff?: (
     sessionId: string,
     command: AcpHandoffCommand,
@@ -98,7 +118,14 @@ export interface AcpRemoteServiceDeps {
     principal?: Principal,
   ) => Promise<AcpHandoffView | null>
   /** Accept an explicit source only after the native child prefix is verified. */
-  nativeFork?: (sessionId: string, sourceSessionId: string, atSeq: number) => Promise<void>
+  nativeFork?: (
+    sessionId: string,
+    sourceSessionId: string,
+    atSeq: number,
+    handle?: string,
+    authority?: { principal: unknown; scope: string; authorize: () => void },
+    authorizeOrdinary?: () => void,
+  ) => Promise<void>
   retryModelSwitchInput?: (
     sessionId: string,
     failureSeq: number,
@@ -298,6 +325,7 @@ export function resolveRemoteDependencies(deps: AcpRemoteServiceDeps) {
     subprocess,
     nativeForkScope: deps.nativeForkScope,
     nativeForkUnsupported: deps.nativeForkUnsupported,
+    prepareNativeFork: deps.prepareNativeFork,
     handoff: deps.handoff,
     selectBlankSessionModel: deps.selectBlankSessionModel,
     restoreHandoffSource: deps.restoreHandoffSource,

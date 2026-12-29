@@ -1,5 +1,5 @@
 /** Resource and principal checks shared by session, journal and settings endpoints. */
-import type {} from '@deepseek-ai/dsh-api-remote-access'
+import type { RemoteAccessAction } from '@deepseek-ai/dsh-api-remote-access'
 import type { ResolvedDeps } from './dependencies.ts'
 import { acpRemoteFailure, badRequest } from './errors.ts'
 import type { Context } from '@deepseek-ai/cordis'
@@ -40,7 +40,24 @@ export class RemoteAccess {
       | 'subagents/selectModelByUser'
       | 'dshAcp/clearAgentPreselection',
   ): boolean {
-    if (!this.callerCanReadSession(sessionId)) return false
+    return this.callerCanReadSession(sessionId) && this.decideSessionAction(sessionId, principal, action)
+  }
+
+  // The child is not a target of the prepare RPC. Check its read and registration
+  // actions explicitly instead of applying the caller's current RPC to it.
+  forkRegistrationAllowed(sessionId: string, principal: Principal | undefined): boolean {
+    if (this.deletion?.isDeleted(sessionId)) return false
+    return (
+      this.decideSessionAction(sessionId, principal, 'session/events') &&
+      this.decideSessionAction(sessionId, principal, 'dshAcp/registerNativeFork')
+    )
+  }
+
+  private decideSessionAction(
+    sessionId: string,
+    principal: Principal | undefined,
+    action: RemoteAccessAction,
+  ): boolean {
     if (principal === undefined) return true
     const access = this.ctx.get('remoteAccess')
     return (

@@ -233,6 +233,8 @@ export interface AcpProbeResult {
 }
 
 export interface AcpProbeOptions extends AcpConnectionOptions {
+  /** Observe negotiation on an initial session rejection without starting a login during discovery. */
+  onSessionAuthRequired?: (methods: readonly acp.AuthMethod[]) => void
   /** probe 会话的 cwd；缺省建 `os.tmpdir()` 下临时目录并在结束后清理。 */
   cwd?: string
   /** initialize 与 session/new 各自的超时预算（默认 15s，devin 冷启动实测约 3s）。 */

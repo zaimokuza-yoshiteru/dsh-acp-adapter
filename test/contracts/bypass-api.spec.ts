@@ -54,6 +54,7 @@ const PINNED_REMOTE_METHODS: readonly string[] = [
   'renameAgent',
   'nativeForkScope',
   'nativeForkUnsupported',
+  'prepareNativeFork',
   'restoreHandoffSource',
   'retryOriginal',
   'confirmUnsentModel',

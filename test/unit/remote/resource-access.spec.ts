@@ -6,11 +6,13 @@ import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import type { PeerScope } from '@deepseek-ai/dsh-typert-protocol'
+import { RemoteError, type PeerScope } from '@deepseek-ai/dsh-typert-protocol'
 import type { RemoteAccessAction, RemoteAccessBinding } from '@deepseek-ai/dsh-api-remote-access'
 import type {} from '@deepseek-ai/dsh-api-gateway'
 import { createTeamManagement } from '../../../src/host/teams/management.ts'
-import { createAcpSidecar } from '../../../src/persistence/sidecar.ts'
+import { createAcpSidecar, type AcpSidecar } from '../../../src/persistence/sidecar.ts'
+import { createNativeForkRegistrar } from '../../../src/host/composition/native-fork.ts'
+import { syntheticHistory } from '../../fixtures/antigravity-history.ts'
 import { projectApprovalReviewPage } from '../../../src/host/composition/review-history.ts'
 import { AccountUsageService } from '../../../src/remote/account/service.ts'
 import { AcpRemoteService, type AcpRemoteServiceDeps } from '../../../src/remote/service.ts'
@@ -68,6 +70,7 @@ const actions: readonly RemoteAccessAction[] = [
   'dshAcp/registerNativeFork',
   'dshAcp/nativeForkScope',
   'dshAcp/nativeForkUnsupported',
+  'dshAcp/prepareNativeFork',
   'dshAcp/retryModelSwitchInput',
   'dshAcp/confirmUnsentModel',
 ]
@@ -115,7 +118,7 @@ async function fixture(
     }),
   )
   const backend = vi.fn(async (): Promise<string | undefined> => 'acp-test')
-  const nativeFork = vi.fn(async () => {})
+  const nativeFork = vi.fn<NonNullable<AcpRemoteServiceDeps['nativeFork']>>(async () => {})
   const retryModelSwitchInput = vi.fn<NonNullable<AcpRemoteServiceDeps['retryModelSwitchInput']>>(async () => {})
   const restoreHandoffSource = vi.fn<NonNullable<AcpRemoteServiceDeps['restoreHandoffSource']>>(
     async (_id, _source, _target, authorize) => authorize(),
@@ -125,6 +128,7 @@ async function fixture(
     return null
   })
   const nativeForkUnsupported = vi.fn(async () => true)
+  const prepareNativeFork = vi.fn(async (): Promise<'ready' | 'auth-required' | 'access-denied'> => 'ready')
   const nativeForkScope = vi.fn(() => '11111111-1111-4111-8111-111111111111')
   const approvalChildren = vi.fn(async (): Promise<readonly AcpApprovalChildView[]> => [
     {
@@ -156,6 +160,7 @@ async function fixture(
     handoff,
     nativeForkScope,
     nativeForkUnsupported,
+    prepareNativeFork,
     ...(options.agentSessionControl && { agentSessionControl: options.agentSessionControl }),
     ...options.sessionReads,
     ...(options.recentApprovalReviews && { recentApprovalReviews: options.recentApprovalReviews }),
@@ -210,6 +215,7 @@ async function fixture(
     nativeFork,
     nativeForkScope,
     nativeForkUnsupported,
+    prepareNativeFork,
   }
 }
 
@@ -914,13 +920,34 @@ describe('ACP resources through the published Gateway and Peer', () => {
     const h = await fixture()
     const args = { sessionId: 'source', atSeq: 8, scope: '11111111-1111-4111-8111-111111111111' }
     const check = () => h.call(h.restricted, 'nativeForkUnsupported', args)
+    const prepare = () =>
+      h.call(h.restricted, 'prepareNativeFork', { ...args, operationId: '22222222-2222-4222-8222-222222222222' })
     h.hold(['another-session'], false, [...actions, 'session/fork'])
     await expect(check()).rejects.toMatchObject({ code: 'remote-access/denied' })
     h.hold(['source'])
     await expect(check()).rejects.toMatchObject({ code: 'dsh-acp/user-rejected' })
     expect(h.nativeForkUnsupported).not.toHaveBeenCalled()
+    await expect(prepare()).rejects.toMatchObject({ code: 'dsh-acp/user-rejected' })
+    expect(h.prepareNativeFork).not.toHaveBeenCalled()
     h.hold(['source'], false, [...actions, 'session/fork'])
     await expect(check()).resolves.toBe(true)
+    await expect(prepare()).resolves.toBe('ready')
+    h.prepareNativeFork.mockResolvedValueOnce('auth-required')
+    await expect(prepare()).rejects.toMatchObject({
+      code: 'dsh-acp/auth-required',
+      message: 'The ACP Agent requires authentication.',
+    })
+    h.prepareNativeFork.mockResolvedValueOnce('access-denied')
+    await expect(prepare()).rejects.toMatchObject({
+      code: 'dsh-acp/user-rejected',
+      message: 'ACP fork access is not authorized.',
+    })
+    h.prepareNativeFork.mockImplementationOnce(async () => {
+      h.hold(['source'])
+      return 'auth-required' as const
+    })
+    await expect(prepare()).rejects.toMatchObject({ code: 'dsh-acp/user-rejected' })
+    h.hold(['source'], false, [...actions, 'session/fork'])
     h.nativeForkUnsupported.mockImplementationOnce(async () => {
       h.hold(['source'])
       return true
@@ -931,9 +958,103 @@ describe('ACP resources through the published Gateway and Peer', () => {
     await expect(check()).rejects.toMatchObject({ code: 'dsh-acp/native-fork-scope-unavailable' })
   })
 
+  it.each(['nativeForkUnsupported', 'prepareNativeFork', 'nativeFork'] as const)(
+    'rechecks ACL before reporting %s exceptions',
+    async (method) => {
+      const h = await fixture()
+      const scope = '11111111-1111-4111-8111-111111111111'
+      const operationId = '22222222-2222-4222-8222-222222222222'
+      const args = { sessionId: 'source', atSeq: 7, scope }
+      const call = () =>
+        method === 'nativeFork'
+          ? h.call(h.restricted, 'registerNativeFork', {
+              ...args,
+              sessionId: 'child',
+              sourceSessionId: 'source',
+              handle: operationId,
+            })
+          : h.call(
+              h.restricted,
+              method,
+              method === 'prepareNativeFork' ? { ...args, operationId, child: 'child' } : args,
+            )
+      for (const revoked of [false, true]) {
+        h.hold(['source', 'child'], false, [...actions, 'session/events', 'session/fork'])
+        h[method].mockImplementationOnce(async () => {
+          if (revoked) h.hold(['source', 'child'], false, [...actions, 'session/events'])
+          throw new RemoteError('dsh-acp/auth-required', '/private/token', { kind: null, correlationId: 'secret' })
+        })
+        const error = await call().catch((e: unknown) => e)
+        expect(error).toMatchObject(
+          revoked
+            ? {
+                code: 'dsh-acp/user-rejected',
+                message:
+                  method === 'nativeForkUnsupported'
+                    ? 'Forking this session is not authorized'
+                    : 'Native fork authorization changed',
+              }
+            : { code: 'dsh-acp/auth-required', message: 'The ACP Agent requires authentication.' },
+        )
+        expect(JSON.stringify(error)).not.toMatch(/private|secret/)
+      }
+    },
+  )
+
+  function grantFork(
+    h: Awaited<ReturnType<typeof fixture>>,
+    childActions: readonly RemoteAccessAction[] = ['session/events', 'dshAcp/registerNativeFork'],
+    sourceFork = true,
+  ) {
+    const sourceActions: RemoteAccessAction[] = [
+      'session/events',
+      'dshAcp/prepareNativeFork',
+      'dshAcp/registerNativeFork',
+    ]
+    if (sourceFork) sourceActions.push('session/fork')
+    h.bindings.mockReturnValue(
+      ['source', 'child'].map((id): RemoteAccessBinding => ({
+        role: { name: id, resource: 'session', actions: id === 'source' ? sourceActions : childActions },
+        resource: { kind: 'session', id: SessionId(id) },
+      })),
+    )
+  }
+
+  it.each(['session/events', 'dshAcp/registerNativeFork', 'session/fork', 'dshAcp/prepareNativeFork'] as const)(
+    'checks child %s at the correct recovery boundary',
+    async (missing) => {
+      const h = await fixture()
+      const all: RemoteAccessAction[] = [
+        'session/events',
+        'dshAcp/registerNativeFork',
+        'session/fork',
+        'dshAcp/prepareNativeFork',
+      ]
+      grantFork(
+        h,
+        all.filter((action) => action !== missing),
+      )
+      const args = {
+        sessionId: 'source',
+        child: 'child',
+        atSeq: 7,
+        scope: '11111111-1111-4111-8111-111111111111',
+        operationId: '22222222-2222-4222-8222-222222222222',
+      }
+      await expect(h.call(h.restricted, 'prepareNativeFork', args)).rejects.toMatchObject({
+        code: 'dsh-acp/user-rejected',
+      })
+      // Only historical authorization (the fixture returns ready) needs both extra actions.
+      expect(h.prepareNativeFork).toHaveBeenCalledTimes(
+        missing === 'session/fork' || missing === 'dshAcp/prepareNativeFork' ? 1 : 0,
+      )
+      expect(h.nativeFork).not.toHaveBeenCalled()
+    },
+  )
+
   it('preserves typed fork refusal details through the real Gateway', async () => {
     const h = await fixture()
-    h.hold(['source', 'child'])
+    grantFork(h)
     h.nativeFork.mockRejectedValueOnce(new AcpNativeForkError('child-changed', 'child has new activity'))
     await expect(
       h.call(h.restricted, 'registerNativeFork', { sessionId: 'child', sourceSessionId: 'source', atSeq: 7 }),
@@ -942,18 +1063,88 @@ describe('ACP resources through the published Gateway and Peer', () => {
       details: { sessionId: 'child', sourceSessionId: 'source', atSeq: 7, reason: 'child-changed' },
     })
   })
+  it.each(['source', 'child', 'source-fork', 'source-fork-error'])(
+    'rechecks ordinary registration before writing when %s access is revoked',
+    async (revoked) => {
+      const h = await fixture()
+      const history = syntheticHistory()
+      const child = history.seed()
+      const started = Promise.withResolvers<void>()
+      const resume = Promise.withResolvers<void>()
+      let throwOnRead = false
+      const readSession = vi.fn(async (id: string) => {
+        started.resolve()
+        await resume.promise
+        if (throwOnRead)
+          throw new RemoteError('dsh-acp/auth-required', '/private/token', { kind: null, correlationId: 'secret' })
+        return id === 'source' ? history.parent : child
+      })
+      const source = { dshSessionId: 'child', sourceSessionId: 'source', atSeq: 308 }
+      let recorded = false
+      const recordNativeFork = vi.fn(async () => {
+        recorded = true
+      })
+      const sidecar = {
+        readNativeFork: async () => (recorded ? source : undefined),
+        readLatestBinding: async (id: string) =>
+          id === 'source' ? { status: 'ok', binding: history.binding } : undefined,
+        recordNativeFork,
+      } as unknown as AcpSidecar
+      h.ctx.provide('sessions', { get: () => undefined } as never)
+      h.ctx.provide('sessionQuery', { readSession } as never)
+      await h.ctx.plugin((scope) => {
+        const registrar = createNativeForkRegistrar(scope, sidecar)
+        h.nativeFork.mockImplementation((dshSessionId, sourceSessionId, atSeq, handle, authority, authorizeOrdinary) =>
+          registrar.register({ dshSessionId, sourceSessionId, atSeq }, handle, authority, authorizeOrdinary),
+        )
+      })
+      const register = () =>
+        h.call(h.restricted, 'registerNativeFork', { sessionId: 'child', sourceSessionId: 'source', atSeq: 308 })
+      grantFork(h)
+      const pending = register()
+      await started.promise
+      if (revoked.startsWith('source-fork')) {
+        grantFork(h, undefined, false)
+        throwOnRead = revoked === 'source-fork-error'
+      } else {
+        h.bindings.mockReset()
+        h.hold([revoked === 'child' ? 'source' : 'child'], false, [...actions, 'session/events', 'session/fork'])
+      }
+      resume.resolve()
+      await expect(pending).rejects.toMatchObject({
+        code: 'dsh-acp/user-rejected',
+        message: 'ACP fork access is not authorized for both sessions',
+      })
+      throwOnRead = false
+      expect(recordNativeFork).not.toHaveBeenCalled()
+      grantFork(h)
+      await register()
+      readSession.mockClear()
+      await register()
+      expect(recordNativeFork).toHaveBeenCalledExactlyOnceWith(source)
+      expect(readSession).not.toHaveBeenCalled()
+    },
+  )
+
   it('requires access to both the source and child before accepting fork provenance', async () => {
     const h = await fixture()
     for (const allowed of [['source'], ['child'], []]) {
-      h.hold(allowed)
+      h.hold(allowed, false, [...actions, 'session/events', 'session/fork'])
       await expect(
         h.call(h.restricted, 'registerNativeFork', { sessionId: 'child', sourceSessionId: 'source', atSeq: 7 }),
       ).rejects.toMatchObject({ code: 'remote-access/denied' })
       expect(h.nativeFork).not.toHaveBeenCalled()
     }
-    h.hold(['source', 'child'])
+    grantFork(h)
     await h.call(h.restricted, 'registerNativeFork', { sessionId: 'child', sourceSessionId: 'source', atSeq: 7 })
-    expect(h.nativeFork).toHaveBeenCalledExactlyOnceWith('child', 'source', 7)
+    expect(h.nativeFork).toHaveBeenCalledExactlyOnceWith(
+      'child',
+      'source',
+      7,
+      undefined,
+      undefined,
+      expect.any(Function),
+    )
   })
   it('only links independent chats visible to this source session reader', async () => {
     const h = await fixture()

@@ -1,7 +1,7 @@
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 export type NativeForkIntent =
   | { readonly phase: 'creating' | 'abandoned'; readonly attempt?: string }
-  | { readonly phase: 'created' | 'workspace-attach'; readonly child: string }
+  | { readonly phase: 'created' | 'opened' | 'workspace-attach'; readonly child: string }
 
 export interface NativeForkJournal {
   read(): NativeForkIntent | undefined
@@ -36,7 +36,7 @@ function decode(raw: string | null): NativeForkIntent | undefined {
       return { phase: value.phase, attempt: value.attempt }
   }
   if (
-    (value.phase === 'created' || value.phase === 'workspace-attach') &&
+    (value.phase === 'created' || value.phase === 'opened' || value.phase === 'workspace-attach') &&
     'child' in value &&
     typeof value.child === 'string' &&
     /^[A-Za-z0-9._-]{1,256}$/.test(value.child) &&

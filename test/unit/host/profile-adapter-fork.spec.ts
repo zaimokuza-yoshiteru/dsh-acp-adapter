@@ -320,6 +320,9 @@ describe('provider adapter ACP fork boundary', () => {
   it.each([
     ['ACP_FORK_UNSUPPORTED', /does not advertise session forking \(session\/fork\)/],
     ['ACP_FORK_PRECONDITION_FAILED', /source of this branch could not be verified/],
+    ['ACP_FORK_AUTH_REQUIRED', /Agent authentication failed/],
+    ['ACP_FORK_ACCESS_DENIED', /Fork access was revoked/],
+    ['ACP_FORK_TEMPORARY', /cannot be branched right now/],
   ] as const)('uses a typed %s failure to explain why a seeded fork was refused', async (code, reason) => {
     const { root, sidecar } = await harness()
     try {
