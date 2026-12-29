@@ -46,7 +46,8 @@ const CREDENTIAL_ARGUMENT = new RegExp(
   String.raw`(^|[\s"'])((?:${CREDENTIAL_OPTION.source}(?:[ \t]+|=))+)${SHELL_WORD.source}`,
   'gim',
 )
-const SENSITIVE_FIELD = /(?:token|secret|password|passwd|authorization|api[_-]?key|cookie|credential|private[_-]?key)/i
+const SENSITIVE_FIELD =
+  /(?:token|secret|password|passwd|authorization|(?:api|private|access|auth)[_-]?key|cookie|credential)/i
 const NUMERIC_USAGE_FIELDS = new Set([
   'inputtokens',
   'outputtokens',
@@ -65,7 +66,7 @@ const ESCAPED_HEADER = new RegExp(String.raw`(\\["'])(${HEADER_FIELD_NAME}[ \t]*
 const JSON_HEADER = new RegExp(String.raw`("${HEADER_FIELD_NAME}"\s*:\s*)"(?:\\[\s\S]|[^"\\])*"`, 'gi')
 // A preceding label such as "Agent error:" must not consume the following key/value pair.
 const SENSITIVE_ASSIGNMENT = new RegExp(
-  String.raw`\b((?=[a-z])[a-z0-9_-]*${SENSITIVE_FIELD.source}[a-z0-9_-]*)\b(["']?\s*[=:]\s*["']?)([^\s"',}{\[]+)`,
+  String.raw`\b((?=\w)[a-z0-9_-]*${SENSITIVE_FIELD.source}[a-z0-9_-]*)\b(["']?\s*[=:]\s*["']?)([^\s"',}{\[]+)`,
   'gi',
 )
 
