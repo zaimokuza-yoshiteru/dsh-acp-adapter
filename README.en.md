@@ -29,6 +29,8 @@ Choose Devin, Codex, Claude Agent, OpenCode, Antigravity or CodeBuddy in the **D
 | 0.4.0-rc.1    | `@zaimokuza/dsh-acp-adapter@0.4.0-rc.1.3`    |
 | 0.4.0-alpha.3 | `@zaimokuza/dsh-acp-adapter@0.4.0-alpha.3.1` |
 
+To test `@zaimokuza/dsh-acp-adapter@0.4.0-rc.1.4` locally with DSH `0.4.0-rc.1`, choose the candidate file `zaimokuza-dsh-acp-adapter-0.4.0-rc.1.4.tgz` in **Add plugin**.
+
 **Updating an npm install**
 
 1. Go to **Plugins → Installed → ACP adapter**. Find **Version information** in the right sidebar or open the tab of the same name on narrow screens. DSH 0.3 calls it **Versions**.

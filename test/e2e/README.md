@@ -149,6 +149,8 @@ node scripts/check-devin-live.ts "$(command -v devin)"
 
 ### 原生 Web CLI 跨宿主升级
 
+MCP SDK 使用的 `cross-spawn`、`@hono/node-server` 和 `hono` 由插件直接锁定。已有配置中，其他插件可能让包管理器复用较旧的间接依赖。升级 SDK 或调整这些版本时，安装和升级脚本会从实际导入方[检查解析结果](../../scripts/verify-dev-dependencies.ts)，包括 `@hono/node-server` 加载的 Hono。复测时也应保留一个需要旧版本的共存插件，确认两个插件各自加载预期版本。
+
 使用与改动对应的同一个 tarball。安装与升级脚本使用临时 DSH 配置，安装依赖需要访问 registry。以下命令要求本地已有旧版标签，`CANDIDATE_TGZ` 指向候选包。旧版选择与 [CI 的安装和升级步骤](../../.github/workflows/ci.yml)一致。
 
 ```sh

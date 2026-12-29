@@ -28,7 +28,11 @@ import type { AcpReviewHistoryEntry } from '../../contract/review-history.ts'
 import { createHash } from 'node:crypto'
 import type { ApprovalReviewDecision, ApprovalReviewFailureCode } from '../../contract/approval-review.ts'
 import type { AcpPermissionCheck } from './permission-check.ts'
-import { createSensitiveFieldMatcher, redactSecretText as redactCommonSecretText } from '../observability/redaction.ts'
+import {
+  createSensitiveFieldMatcher,
+  isPublicTokenArgument,
+  redactSecretText as redactCommonSecretText,
+} from '../observability/redaction.ts'
 import type { PermissionOption, ToolCallLocation, ToolCallUpdate } from '@agentclientprotocol/sdk'
 
 /** 审批审计 entry 在 sidecar 里的 `kind`（src/persistence/sidecar.ts entry 联合的判别值之一）。 */
@@ -160,7 +164,9 @@ const REDACT_DEPTH_MAX = 6
 const REDACT_ARRAY_MAX = 32
 const REDACT_STRING_MAX = 200
 
-const SHELL_SECRET_VALUE = `(?:"[^"]*"|'[^']*'|[^\\s'"]+)`
+// The common redactor already delimited the shell word. Keep subsequent
+// commands in the approval evidence when normalizing options for audit.
+const SHELL_SECRET_VALUE = String.raw`(?:<redacted>(?=&&|[;|])|"[^"]*"|'[^']*'|[^\s'"]+)`
 const SECRET_JSON_PROPERTY_PATTERN = new RegExp(
   `((?:["']?)(?:token|secret|password|passwd|api[-_]?key|authorization|credential|private[-_]?key)(?:["']?)\\s*[:=]\\s*)(?:"[^"]*"|'[^']*'|[^,\\s}\\]]+(?=\\s*[,}\\]]))`,
   'gi',
@@ -193,8 +199,12 @@ export function redactSecretText(value: string): string {
       const quote = first === '"' || first === "'" ? first : ''
       return `${prefix}${quote}<redacted>${quote}`
     })
-    .replace(SECRET_ENV_ASSIGNMENT_PATTERN, '$1=<redacted>')
-    .replace(SECRET_OPTION_PATTERN, '$1=<redacted>')
+    .replace(SECRET_ENV_ASSIGNMENT_PATTERN, maskAuditArgument)
+    .replace(SECRET_OPTION_PATTERN, maskAuditArgument)
+}
+
+function maskAuditArgument(match: string, key: string): string {
+  return isPublicTokenArgument(match) ? match : `${key}=<redacted>`
 }
 
 function isPlainObjectValue(value: unknown): value is Record<string, unknown> {

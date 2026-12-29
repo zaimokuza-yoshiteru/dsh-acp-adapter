@@ -132,7 +132,7 @@ it('keeps MCP approval diagnostics separate from the original program output', a
     const cancelled = page.locator('[data-acp-mcp-approval="cancelled"]')
     await rejected.waitFor()
     expect(await rejected.innerText()).toContain('审批答复未送达')
-    expect(await cancelled.innerText()).toContain('MCP 工具授权已取消')
+    expect(await cancelled.innerText()).toContain('可能是请求被拒绝，也可能是审批流程中断')
     const program = page.locator('[data-program-call="run_code"]').first()
     for (const i of [0, 1]) {
       const disclosure = program.locator('[data-disclosure-row]').nth(i)
@@ -142,14 +142,18 @@ it('keeps MCP approval diagnostics separate from the original program output', a
     expect(await program.innerText()).not.toContain('审批答复')
     await host.ctx.settings.replace('ui-theme', { preference: 'dark' })
     await page.setViewportSize({ width: 390, height: 844 })
-    await rejected.scrollIntoViewIfNeeded()
-    expect(await rejected.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+    for (const notice of [rejected, cancelled]) {
+      await notice.scrollIntoViewIfNeeded()
+      await expect
+        .poll(() => notice.evaluate((el) => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth + 1))
+        .toBe(true)
+    }
     await screenshot('mcp-approval-mobile')
     await page.setViewportSize({ width: 1280, height: 860 })
     await host.ctx.settings.replace('ui-theme', { preference: 'light' })
     await host.ctx.settings.replace('locale', { preference: 'en' })
     await expect.poll(() => rejected.innerText()).toContain('MCP approval failed')
-    expect(await cancelled.innerText()).toContain('MCP approval was cancelled')
+    expect(await cancelled.innerText()).toContain('The request may have been declined or interrupted')
     expect(readFileSync(log, 'utf8').match(/regression prompt=/g)).toHaveLength(1)
     await screenshot('mcp-approval')
   })

@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-/** Verify the installed development packages and the DSH peers their consumers actually load. */
+/** Verify the installed direct packages and the DSH peers their consumers actually load. */
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import lt from 'semver/functions/lt.js'
 import satisfies from 'semver/functions/satisfies.js'
 import { DSH_SOURCE_VERSION } from './dsh-target.ts'
 
@@ -26,10 +27,48 @@ const isFramework = (name: string) =>
 const readPackage = (directory: string): InstalledPackage =>
   JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8'))
 
+// Not every package exports its manifest. Walk Node's search paths from the
+// real importer so a private copy wins even with a hoisted install.
+function resolvePackage(consumer: string, name: string) {
+  const require = createRequire(join(consumer, 'package.json'))
+  for (const base of require.resolve.paths(name) ?? []) {
+    const path = join(base, name)
+    if (existsSync(join(path, 'package.json'))) return realpathSync(path)
+  }
+}
+
+/** DSH can retain an older transitive version shared with a second plugin.
+ * Check the SDK's own resolution, not the unrelated copies in that profile. */
+export function verifyMcpDependencies(root: string, currentVersion?: string) {
+  const { version, dependencies: pins = {} } = readPackage(root)
+  if (currentVersion !== undefined && lt(version, currentVersion)) {
+    // Releases predating the transport pins have none. A partial set is still an error.
+    if (!['cross-spawn', 'hono', '@hono/node-server'].some((name) => Object.hasOwn(pins, name))) return
+  }
+  function check(consumer: string, dependency: string) {
+    const dir = resolvePackage(consumer, dependency)
+    const actual = dir && readPackage(dir).version
+    if (!dir || !pins[dependency] || actual !== pins[dependency])
+      throw new Error(
+        `${readPackage(consumer).name} resolves ${dependency}@${actual ?? 'missing'}, expected ${pins[dependency] ?? 'a direct pin'}`,
+      )
+    return dir
+  }
+  const client = check(root, '@modelcontextprotocol/client')
+  const node = check(root, '@modelcontextprotocol/node')
+  check(client, 'cross-spawn')
+  check(node, 'hono')
+  // The actual hono/ws importer has its own peer resolution under pnpm.
+  check(check(node, '@hono/node-server'), 'hono')
+}
+
 /** Check reachable instances from each consumer's real location, including its private peer resolution. */
 export function verifyDevelopmentInstall(root: string, target: string): number {
   const installedRoot = realpathSync(join(root, 'node_modules'))
-  const dev: Record<string, string> = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).devDependencies
+  const { dependencies = {}, devDependencies: dev } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as {
+    dependencies?: Record<string, string>
+    devDependencies: Record<string, string>
+  }
   const visited = new Set<string>()
   // Published framework edges use ranges. Enforce root pins and require every
   // consumer of a transitive-only framework package to agree on its version.
@@ -55,15 +94,10 @@ export function verifyDevelopmentInstall(root: string, target: string): number {
     if (manifest.main && !existsSync(join(location, manifest.main)))
       throw new Error(`${name} is missing its published entry ${manifest.main}`)
     if (!isDsh(name) && !framework) return
-    const require = createRequire(join(location, 'package.json'))
     const visit = (dependency: string, expected: string, optional: boolean) => {
       if (!isDsh(dependency) && !isFramework(dependency)) return
-      // Some packages don't export package.json. Use the consumer's Node search paths
-      // to inspect the selected package itself without executing its entry point.
-      for (const base of require.resolve.paths(dependency) ?? []) {
-        const path = join(base, dependency)
-        if (existsSync(join(path, 'package.json'))) return check(path, dependency, expected, name)
-      }
+      const path = resolvePackage(location, dependency)
+      if (path) return check(path, dependency, expected, name)
       if (!optional) throw new Error(`${name} requires missing ${dependency}@${expected}`)
     }
     for (const [dependency, expected] of Object.entries({ ...manifest.dependencies, ...manifest.optionalDependencies }))
@@ -71,17 +105,18 @@ export function verifyDevelopmentInstall(root: string, target: string): number {
     for (const [peer, expected] of Object.entries(manifest.peerDependencies ?? {}))
       visit(peer, expected, manifest.peerDependenciesMeta?.[peer]?.optional === true)
   }
-  for (const [name, version] of Object.entries(dev)) {
-    if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version))
-      throw new Error(`${name} must pin a published version: ${version}`)
-    check(join(installedRoot, name), name, version, 'devDependencies')
+  for (const [section, packages] of Object.entries({ dependencies, devDependencies: dev })) {
+    for (const [name, version] of Object.entries(packages)) {
+      if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version))
+        throw new Error(`${name} must pin a published version: ${version}`)
+      check(join(installedRoot, name), name, version, section)
+    }
   }
-  return Object.keys(dev).length
+  if (dependencies['@modelcontextprotocol/client']) verifyMcpDependencies(root)
+  return Object.keys(dependencies).length + Object.keys(dev).length
 }
 
 if (import.meta.main) {
   const count = verifyDevelopmentInstall(dirname(dirname(fileURLToPath(import.meta.url))), DSH_SOURCE_VERSION)
-  console.log(
-    `Verified ${count} exact published development packages and their DSH dependency graph (DSH ${DSH_SOURCE_VERSION})`,
-  )
+  console.log(`Verified ${count} exact direct packages and their DSH dependency graph (DSH ${DSH_SOURCE_VERSION})`)
 }

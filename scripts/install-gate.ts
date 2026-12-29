@@ -18,6 +18,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseDocument } from 'yaml'
 import { DSH_SOURCE_TAG } from './dsh-target.ts'
+import { verifyMcpDependencies } from './verify-dev-dependencies.ts'
 
 export interface InstallGateArgs {
   hostRoot: string
@@ -547,6 +548,12 @@ async function main() {
       assertAcpConfigSentinel(updatedDump)
       assertOnlyBundleCompositionChanged(initialDump, updatedDump)
     }
+    // Compare the final installed version, including when --update-spec names a registry tag.
+    // A candidate tarball must always satisfy today's checks.
+    verifyMcpDependencies(
+      join(dshHome, 'profiles', profileName, 'node_modules', packageName),
+      args.spec === undefined ? undefined : packageJson.version,
+    )
     let boot: { skipped: true } | { status: number; output: string } = { skipped: true }
     if (!args.skipBoot) boot = await bootAndCheck(args.hostRoot, dshHome)
     if (args.updateSpec !== undefined) writeFileSync(join(dshHome, 'profiles', profileName, 'cordis.patch.yml'), '[]\n')

@@ -745,7 +745,8 @@ const zh = {
   'activity.output.unknown': '此工具输出类型无法展示：{type}',
   'activity.mcpApproval.rejected':
     'MCP 工具未获授权。请求可能被拒绝，也可能是审批答复未送达。请在「{audit}」查看「{permissions}」记录，并核对 Agent 的审批设置。',
-  'activity.mcpApproval.cancelled': 'MCP 工具授权已取消。请在「{audit}」查看「{permissions}」记录，确认审批是否中断。',
+  'activity.mcpApproval.cancelled':
+    'MCP 工具授权已取消。可能是请求被拒绝，也可能是审批流程中断。请在「{audit}」查看「{permissions}」记录。',
   'activity.output.truncated': '资源文本过长，已省略后续内容',
   'activity.status.pending': '待处理',
   'activity.status.running': '进行中',
@@ -1682,7 +1683,7 @@ const en: Record<AcpLocaleKey, string> = {
   'activity.mcpApproval.rejected':
     'MCP approval failed. The request may have been declined or the reply may not have arrived. Check “{permissions}” in “{audit}” and the Agent’s approval settings.',
   'activity.mcpApproval.cancelled':
-    'MCP approval was cancelled. Check “{permissions}” in “{audit}” for an interrupted request.',
+    'MCP approval was cancelled. The request may have been declined or interrupted. Check “{permissions}” in “{audit}”.',
   'activity.output.truncated': 'Resource text is too long; the remaining content is omitted.',
   'activity.status.pending': 'Pending',
   'activity.status.running': 'Running',

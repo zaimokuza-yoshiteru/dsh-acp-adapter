@@ -27,7 +27,7 @@ export function hasDynamicToolHost(tool: ToolDefinition): boolean {
 /** Supplied by the installed profile after matching the local launcher and workspace. */
 export type ReadNativeFileTools = () => readonly NativeFileToolName[] | undefined
 
-const nonFilePolicies = new WeakSet<EffectMeta>()
+const passThroughPolicies = new WeakSet<EffectMeta>()
 
 /** Record just this registration. A second guard in the very same fiber still
  * needs to preserve the Host tool, since a guard can inspect its arguments. */
@@ -36,7 +36,7 @@ export function registerNonFileGuard(ctx: Context, guard: Parameters<Context['to
     if (!nativeFileToolNames.some((name) => name === exec.name)) return guard(exec)
   })
   const effect = typeof dispose === 'function' && (Reflect.get(dispose, Context.effect) as EffectMeta | undefined)
-  if (effect && effect.label === 'tools.guard()') nonFilePolicies.add(effect)
+  if (effect && effect.label === 'tools.guard()') passThroughPolicies.add(effect)
   return dispose
 }
 
@@ -48,7 +48,24 @@ export function registerNonFileExecution(ctx: Context, handler: Events['tools/ex
     return handler.call(this, exec, next)
   })
   const effect = Reflect.get(dispose, Context.effect) as EffectMeta | undefined
-  if (effect?.label === 'ctx.on("tools/execute")') nonFilePolicies.add(effect)
+  if (effect?.label === 'ctx.on("tools/execute")') passThroughPolicies.add(effect)
+  return dispose
+}
+
+/** Capture only a pending read's original rendering. This observer returns the
+ * result unchanged and must not reroute searches in concurrent sessions. */
+export function captureFileReadText(ctx: Context, target: object, pending: WeakMap<object, { text?: string }>) {
+  const dispose = ctx.on('tools/execute', async (exec, next) => {
+    if (exec !== target) return next()
+    dispose()
+    const result = await next()
+    const read = pending.get(exec)
+    const block = result.content.length === 1 ? result.content[0] : undefined
+    if (read && !result.isError && block?.type === 'text') read.text = block.text
+    return result
+  })
+  const effect = Reflect.get(dispose, Context.effect) as EffectMeta | undefined
+  if (effect?.label === 'ctx.on("tools/execute")') passThroughPolicies.add(effect)
   return dispose
 }
 
@@ -173,7 +190,7 @@ function hasFileExecutionPolicy(
     ],
   ])
   return someToolEffect(ctx, scopes, scopeOf, (fiber, effect) => {
-    if (nonFilePolicies.has(effect)) return false
+    if (passThroughPolicies.has(effect)) return false
     if (effect.label === 'tools.guard()') return true
     const owners = standard.get(effect.label)
     return !!owners && (!fiber.runtime || !owners.includes(fiber.runtime.callback))

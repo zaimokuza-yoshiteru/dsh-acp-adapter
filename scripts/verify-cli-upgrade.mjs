@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 import { acpReplayPayloadOf } from '../src/domain/session/acp-replay-payload.ts'
+import { verifyMcpDependencies } from './verify-dev-dependencies.ts'
 import {
   assertAcpConfigSentinel,
   assertBundleRemoved,
@@ -176,6 +177,7 @@ function verify(directory, { released, candidate, releasedProject }) {
     const defaults = cli(project, dump).stdout
     assertOnlyBundleCompositionChanged(stock, defaults)
     const phase = project === releasedProject ? 'upgrade-baseline' : 'current'
+    if (phase === 'current') verifyMcpDependencies(installed)
     assertComposedDump(defaults, phase)
     const configured = cli(project, ['--profile', 'web', '--dump-config']).stdout
     assertComposedDump(configured, phase)
