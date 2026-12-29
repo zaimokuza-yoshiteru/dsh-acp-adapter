@@ -13,12 +13,14 @@ export async function expectCatalogMenuFits(menu: Locator): Promise<void> {
         const right = left + (viewport?.width ?? innerWidth)
         const bottom = top + (viewport?.height ?? innerHeight)
         const failures: string[] = []
-        const trigger = document.querySelector('[data-dsh-acp-add][aria-expanded="true"]')?.getBoundingClientRect()
+        const trigger = document
+          .querySelector(':is([data-dsh-acp-add],[data-dsh-acp-scan])[aria-expanded="true"]')
+          ?.getBoundingClientRect()
         const card = element.closest('[data-menu-popup]')?.getBoundingClientRect()
         if (
           !trigger ||
           !card ||
-          Math.abs(card.width - Math.min(Math.max(280, trigger.width), innerWidth - 24)) > 1 ||
+          Math.abs(card.width - Math.min(trigger.width, innerWidth - 24)) > 1 ||
           (trigger.right >= card.width + 12 &&
             trigger.right <= innerWidth - 12 &&
             Math.abs(card.right - trigger.right) > 1)

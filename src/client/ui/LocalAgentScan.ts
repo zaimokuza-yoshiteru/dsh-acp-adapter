@@ -1,98 +1,35 @@
-import { createElement as h, useRef, useState } from 'react'
-import { IconSearchOutlineMedium, Menu } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { catalogIdOf } from '../../contract/agent-config.ts'
-import { catalogEntries } from '../data/catalog.ts'
+import { effectiveRuntimeOf } from '../../contract/agent-config.ts'
+import { catalogCandidates, type CatalogMatch } from '../../contract/catalog-command.ts'
+import { catalogEntryOf } from '../data/catalog.ts'
 import { draftFromCatalogEntry, type AcpAgentConfig, type AgentDraft } from '../data/logic.ts'
-import type { AcpSectionWire, AcpTranslate } from './agent-settings-types.ts'
-import { AgentIcon } from './AgentIcon.ts'
-import css from './AcpSection.module.css'
 
-export function LocalAgentScan({
-  t,
-  panel,
-  agents,
-  openAdd,
-}: {
-  t: AcpTranslate
-  panel: Pick<AcpSectionWire, 'scanLocalAgents'>
-  agents: Readonly<Record<string, AcpAgentConfig>>
-  openAdd(seed: AgentDraft): void
-}) {
-  const [result, setResult] = useState<'idle' | 'loading' | 'failed' | string[]>('idle')
-  const generation = useRef(0)
-  const close = () => {
-    generation.current++
-    setResult('idle')
+type Agents = Readonly<Record<string, AcpAgentConfig>>
+
+/** A launcher name proves neither login nor ACP support. Retain the catalog's trust label. */
+export function availableLaunchers(matches: CatalogMatch[], agents: Agents): Map<string, string> {
+  const found = new Map<string, string>()
+  for (const { id, command } of matches) {
+    const entry = catalogEntryOf(id)
+    if (!entry || !catalogCandidates(id, entry.command).includes(command)) continue
+    if (
+      Object.entries(agents).some(([key, config]) =>
+        entry.runtime
+          ? effectiveRuntimeOf(key, config) === entry.runtime
+          : config.catalogId === id ||
+            (config.command === command && JSON.stringify(config.args) === JSON.stringify(entry.args)),
+      )
+    )
+      continue
+    found.set(id, command)
   }
-  const scan = async () => {
-    if (result !== 'idle') return close()
-    const request = ++generation.current
-    setResult('loading')
-    try {
-      const ids = await panel.scanLocalAgents()
-      if (request === generation.current) setResult(ids)
-    } catch {
-      if (request === generation.current) setResult('failed')
-    }
-  }
-  const configured = new Set(Object.entries(agents).map(([id, config]) => catalogIdOf(id, config)))
-  const matches = Array.isArray(result) ? catalogEntries().filter((entry) => result.includes(entry.id)) : []
-  const available = matches.filter((entry) => !configured.has(entry.id) && !Object.hasOwn(agents, entry.id))
-  const status =
-    result === 'loading'
-      ? 'scanningLocal'
-      : result === 'failed'
-        ? 'scanFailed'
-        : matches.length === 0
-          ? 'scanEmpty'
-          : 'scanConfigured'
-  return h(Menu, {
-    open: result !== 'idle',
-    onClose: close,
-    portal: true,
-    align: 'end',
-    dense: true,
-    maxVisibleRows: 8,
-    className: css.addMenu ?? '',
-    anchor: h(
-      'button',
-      {
-        type: 'button',
-        className: css.addButton,
-        onClick: scan,
-        'aria-haspopup': 'menu',
-        'aria-expanded': result !== 'idle',
-        'aria-busy': result === 'loading',
-      },
-      h(IconSearchOutlineMedium, { size: 14 }),
-      t('scanLocal'),
-    ),
-    items: available.length
-      ? [
-          { type: 'label', id: 'scan-heading', text: t('scanFound', { count: available.length }) },
-          ...available.map(({ id, name }) => ({ id, label: name, icon: h(AgentIcon, { id, size: 17 }) })),
-        ]
-      : [],
-    children: available.length
-      ? null
-      : h(
-          'div',
-          {
-            role: 'status',
-            style: {
-              padding: '8px 12px',
-              maxWidth: 'min(260px, 70vw)',
-              whiteSpace: 'normal',
-              fontSize: 13,
-              lineHeight: 1.5,
-            },
-          },
-          t(status),
-        ),
-    onSelect: (id: string) => {
-      close()
-      const seed = draftFromCatalogEntry(id)
-      if (seed) openAdd(seed)
-    },
-  })
+  return found
+}
+
+/** A user-chosen profile id need not be the identity of the Agent. */
+export function scannedDraft(id: string, command: string, agents: Agents): AgentDraft | undefined {
+  const draft = draftFromCatalogEntry(id)
+  if (!draft || !catalogCandidates(id, draft.command).includes(command)) return
+  let suffix = 2
+  while (Object.hasOwn(agents, draft.id)) draft.id = id + '-' + suffix++
+  return { ...draft, command }
 }

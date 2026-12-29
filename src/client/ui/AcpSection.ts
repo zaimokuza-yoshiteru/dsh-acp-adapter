@@ -2,7 +2,6 @@
 
 import { createElement as h, useEffect, useRef, useState } from 'react'
 import { AgentPreferences } from './AgentPreferences.ts'
-import { LocalAgentScan } from './LocalAgentScan.ts'
 import { AgentCatalogMenu } from './AgentCatalogMenu.ts'
 import type { ReactNode } from 'react'
 import type { RenderFactorySlot, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -95,11 +94,15 @@ function Loaded({
   const editorKey = useRef(0)
   const section = useRef<HTMLDivElement>(null)
   const addTrigger = useRef<HTMLButtonElement>(null)
+  const scanTrigger = useRef<HTMLButtonElement>(null)
+  const openedFromScan = useRef(false)
   const restoreAdd = useRef(false)
   useEffect(() => {
     if (!editor && restoreAdd.current) {
       restoreAdd.current = false
-      addTrigger.current?.focus()
+      const target = openedFromScan.current ? scanTrigger.current : undefined
+      ;(target ?? addTrigger.current)?.focus()
+      openedFromScan.current = false
     }
   }, [editor])
   // Opening the panel reads saved health. Adding an Agent or choosing Re-check runs a probe.
@@ -121,7 +124,8 @@ function Loaded({
     setEditor((previous) => (previous?.key === key ? null : previous))
     if (changed) panel.notifyOutcome?.('saved')
   }
-  const openAdd = (seed: AgentDraft): void => {
+  const openAdd = (seed: AgentDraft, scanned = false): void => {
+    openedFromScan.current = scanned
     setEditor({ key: ++editorKey.current, mode: 'add', seed })
   }
   const openEdit = (id: string): void => {
@@ -167,7 +171,16 @@ function Loaded({
       editor?.mode !== 'add'
         ? h(AgentCatalogMenu, { t, addTrigger, readOnly: readOnly || editor !== null, openAdd })
         : null,
-      mayScan && !readOnly && !editor ? h(LocalAgentScan, { t, panel, agents, openAdd }) : null,
+      mayScan && !readOnly && !editor
+        ? h(AgentCatalogMenu, {
+            key: 'scan',
+            t,
+            addTrigger: scanTrigger,
+            readOnly: false,
+            scan: { panel, agents },
+            openAdd: (seed: AgentDraft) => openAdd(seed, true),
+          })
+        : null,
     ),
   )
 

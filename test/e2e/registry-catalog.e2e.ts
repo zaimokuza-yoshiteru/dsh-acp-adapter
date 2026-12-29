@@ -123,24 +123,35 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     expect(addBounds.y + addBounds.height).toBeLessThanOrEqual(844)
     mkdirSync(join(root, '.local/registry-ui'), { recursive: true })
     await page.screenshot({ path: join(root, '.local/registry-ui/get-started-390-en.png'), animations: 'disabled' })
-    const scan = vi
-      .spyOn(host.ctx.get('dshAcp') as AcpRemoteService, 'scanLocalAgents')
-      .mockResolvedValue(['codex-acp'])
+    const scan = vi.spyOn(host.ctx.get('dshAcp') as AcpRemoteService, 'scanLocalAgents').mockResolvedValue([
+      { id: 'codex-acp', command: 'codex-acp' },
+      { id: 'codebuddy-code', command: 'codebuddy' },
+    ])
     const setup = detail.getByText('Install the Agent CLI on the computer running DSH and sign in if required.', {
       exact: true,
     })
     const setupTop = required(await setup.boundingBox()).y
-    await detail.getByRole('button', { name: 'Scan local ACP', exact: true }).press('Enter')
-    const detected = page.getByRole('menuitem', { name: 'Codex', exact: true })
+    const scanButton = detail.getByRole('button', { name: 'Scan DSH host', exact: true })
+    await scanButton.press('Enter')
+    const detected = page.getByRole('menuitem', { name: /^Codex/ })
     await detected.waitFor()
     expect(required(await setup.boundingBox()).y).toBe(setupTop)
-    await detected.click()
+    await expectCatalogMenuFits(page.getByRole('menu'))
+    await detected.focus()
+    const scanBounds = required(await scanButton.boundingBox(), 'scan trigger')
+    await page.setViewportSize({ width: 390, height: Math.max(1, Math.floor(scanBounds.y) - 1) })
+    await page.getByRole('menu').waitFor({ state: 'detached' })
+    expect(await scanButton.evaluate((node) => node === document.activeElement)).toBe(true)
+    await resizePlugins(page, { width: 390, height: 844 })
+    await scanButton.press('Enter')
+    await page.getByRole('menuitem', { name: /^Codebuddy Code/ }).press('Enter')
     await detail.getByRole('button', { name: 'Connection settings', exact: true }).click()
-    expect(await detail.locator('#dsh-acp-new-command').inputValue()).toBe('codex-acp')
+    expect(await detail.locator('#dsh-acp-new-command').inputValue()).toBe('codebuddy')
     expect(checkedAgents()).toEqual([])
-    expect(scan).toHaveBeenCalledTimes(1)
+    expect(scan).toHaveBeenCalledTimes(2)
     scan.mockRestore()
     await detail.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await expect.poll(() => scanButton.evaluate((node) => node === document.activeElement)).toBe(true)
     await resizePlugins(page, { width: 1680, height: 1000 })
     await addButton.click()
     const menu = page.getByRole('menu')
@@ -215,7 +226,7 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     await page.keyboard.press('Tab')
     expect(
       await detail
-        .getByRole('button', { name: 'Scan local ACP', exact: true })
+        .getByRole('button', { name: 'Scan DSH host', exact: true })
         .evaluate((node) => node === document.activeElement),
     ).toBe(true)
     await page.keyboard.press('Shift+Tab')

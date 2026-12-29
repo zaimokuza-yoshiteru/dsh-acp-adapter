@@ -10,7 +10,7 @@
  * @module @zaimokuza/dsh-acp-adapter/domain/session/registry-versions
  */
 
-import { catalogCommand } from '../../contract/catalog-command.ts'
+import { catalogCandidates, catalogCommand } from '../../contract/catalog-command.ts'
 import executablesJson from '../../../assets/registry/executables.json' with { type: 'json' }
 
 interface ExecutableEntry {
@@ -31,6 +31,6 @@ export function registryVersionOf(registryAgentId: string): string | undefined {
 
 /** Only the bundled catalog can supply commands to the Host PATH lookup. */
 export const catalogCommands = Object.entries(executableEntries).flatMap(([id, entry]) => {
-  const command = catalogCommand(id, entry)
-  return /^[a-z0-9][a-z0-9._+-]*$/iu.test(command) ? [{ id, command }] : []
+  const commands = catalogCandidates(id, catalogCommand(id, entry))
+  return commands.length ? [{ id, commands }] : []
 })

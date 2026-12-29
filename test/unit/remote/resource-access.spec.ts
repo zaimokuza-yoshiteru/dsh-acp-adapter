@@ -436,23 +436,40 @@ describe('ACP resources through the published Gateway and Peer', () => {
   )
   it('scans only preset commands for managers without launching or exposing paths', async () => {
     const spawn = vi.fn()
+    const missing = Object.assign(new Error('missing'), { code: 'SUBPROCESS_EXECUTABLE_NOT_FOUND' })
     const resolveExecutable = vi.fn(async (command: string) => {
-      if (['codex-acp', 'agy', 'opencode'].includes(command)) return '/fixture/bin/' + command
-      throw new Error('missing')
+      if (['codebuddy', 'codex-acp', 'agy', 'opencode'].includes(command)) return '/fixture/bin/' + command
+      throw missing
     })
     const h = await fixture({ scanSeam: { localExecution: true, spawn, resolveExecutable } })
     h.hold([], true, [], ['dshAcp/scanLocalAgents'])
     await expect(h.call(h.restricted, 'scanLocalAgents')).rejects.toMatchObject({ code: 'dsh-acp/user-rejected' })
     expect(resolveExecutable).not.toHaveBeenCalled()
     h.hold([], true, [], ['dshAcp/scanLocalAgents', 'settings/mutate'])
-    await expect(h.call(h.restricted, 'scanLocalAgents')).resolves.toEqual(['antigravity-acp', 'codex-acp', 'opencode'])
+    await expect(h.call(h.restricted, 'scanLocalAgents')).resolves.toEqual([
+      { id: 'antigravity-acp', command: 'agy' },
+      { id: 'codebuddy-code', command: 'codebuddy' },
+      { id: 'codex-acp', command: 'codex-acp' },
+      { id: 'opencode', command: 'opencode' },
+    ])
     const names = resolveExecutable.mock.calls.map(([name]) => name)
     expect(names).toContain('claude-agent-acp')
     expect(names).not.toContain('kimi')
     expect(names).not.toContain('')
     expect(spawn).not.toHaveBeenCalled()
-    resolveExecutable.mockRejectedValue(new Error('missing'))
+    resolveExecutable.mockRejectedValue(missing)
     await expect(h.call(h.owner, 'scanLocalAgents')).resolves.toEqual([])
+    resolveExecutable.mockRejectedValue(new Error('private remote diagnostic'))
+    await expect(h.call(h.owner, 'scanLocalAgents')).rejects.toMatchObject({
+      code: 'dsh-acp/config',
+      message: 'Executable lookup unavailable',
+    })
+    resolveExecutable.mockImplementation(async (command) => {
+      h.hold([])
+      return '/fixture/bin/' + command
+    })
+    await expect(h.call(h.restricted, 'scanLocalAgents')).rejects.toMatchObject({ code: 'dsh-acp/user-rejected' })
+    expect(spawn).not.toHaveBeenCalled()
   })
 
   it('requires global settings management before observing or scheduling storage maintenance', async () => {
