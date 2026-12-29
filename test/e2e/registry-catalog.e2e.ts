@@ -494,7 +494,7 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     await detail.getByRole('button', { name: '保存', exact: true }).click()
     const launchError = detail.getByRole('alert').filter({ hasText: cacheKey })
     await launchError.waitFor()
-    await detail.getByRole('button', { name: '修改命令', exact: true }).click()
+    await manageAgent(detail.locator('[data-dsh-acp-agent]').filter({ hasText: cacheKey }), '编辑')
     expect(await detail.getByLabel('可执行命令', { exact: true }).inputValue()).toBe(longCommand)
     await detail.getByRole('button', { name: '取消', exact: true }).click()
     expect(await launchError.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
@@ -530,7 +530,21 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     expect(checkedAgents()).toEqual(['my-fast', 'antigravity-acp', 'manual-agent'])
     writeFileSync(authFile, 'authenticated')
     await manual.getByRole('button', { name: '重新检查', exact: true }).click()
-    await manual.getByText('连接检查通过', { exact: true }).waitFor()
+    const ready = manual.getByText('正常', { exact: true })
+    await ready.waitFor()
+    const centers = await Promise.all(
+      [
+        ready,
+        manual.getByRole('button', { name: '重新检查', exact: true }),
+        manual.getByRole('button', { name: '编辑', exact: true }),
+      ].map((control) =>
+        control.evaluate((element) => {
+          const rect = element.getBoundingClientRect()
+          return rect.top + rect.height / 2
+        }),
+      ),
+    )
+    expect(Math.max(...centers) - Math.min(...centers)).toBeLessThan(2)
     expect(checkedAgents()).toEqual(['my-fast', 'antigravity-acp', 'manual-agent', 'manual-agent'])
     const signedOut = join(host.workspaceCwd, 'replacement-login-state')
     writeFileSync(signedOut, 'signed-out')
@@ -543,7 +557,7 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     await env.fill(`MOCK_PROBE_AUTH_FILE=${signedOut}`)
     await detail.getByRole('button', { name: '保存', exact: true }).click()
     await manual.getByText('上次检查未通过', { exact: true }).waitFor()
-    expect(await manual.getByText('连接检查通过', { exact: true }).count()).toBe(0)
+    expect(await ready.count()).toBe(0)
     expect(savedAgent('manual-agent').env).toEqual({
       HOME: host.workspaceCwd,
       MOCK_PROBE_AUTH_FILE: signedOut,

@@ -691,8 +691,7 @@ it('requires a deliberate lookup for an inferred launcher and binds each lookup 
     await row('codex').getByText('60% remaining').waitFor({ state: 'hidden' })
     const card = detail.locator('[data-dsh-acp-agent="codex"]')
     const edit = async () => {
-      await card.getByRole('button', { name: /^Manage / }).click()
-      await page.getByRole('menuitem', { name: 'Edit', exact: true }).click()
+      await card.getByRole('button', { name: 'Edit', exact: true }).click()
     }
     await edit()
     const allow = card.getByRole('checkbox', { name: 'Allow automatic quota refresh' })
