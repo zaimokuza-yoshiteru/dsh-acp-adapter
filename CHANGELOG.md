@@ -4,6 +4,22 @@
 
 This log also covers release candidates. Check [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) for published installation commands, dates and package checksums.
 
+## 0.4.0-rc.2.1
+
+### 中文
+
+- 适配 DSH 0.4.0-rc.2。升级宿主后，请安装匹配版本的适配器，保留原有配置和会话。
+- 在同一轮回复后插话再停止时，插件会检查已加载的会话。确认 Agent 无法从该位置分叉时，会说明原因并保留原会话。
+- ACP 写入不再覆盖只读文件，暂存期间检测到权限变更会停止写入。在 POSIX 系统上，替换已有文件时保留读、写和执行位，新建文件的默认权限仍为 `0600`。
+- 调整输入框、额度、审批记录和会话交接的布局，减少界面变化时的样式重算。窄屏下保留 Agent 图标和 0% 额度进度条。
+
+### English
+
+- Supports DSH 0.4.0-rc.2. Install the matching adapter after upgrading DSH and keep your existing profile and sessions.
+- If you add a message after a reply in the same turn and then stop, the adapter checks the loaded session before branching. When it can confirm the Agent cannot resume there, it explains why and keeps the original chat open.
+- ACP writes refuse read-only targets and stop if permissions change during staging. On POSIX, replacements preserve read, write and execute bits. New files still default to `0600`.
+- The composer, quota meter, review history and handoff controls use more targeted style updates. Narrow layouts keep the Agent icon and show a progress bar even at 0% remaining.
+
 ## 0.4.0-rc.1.4
 
 ### 中文

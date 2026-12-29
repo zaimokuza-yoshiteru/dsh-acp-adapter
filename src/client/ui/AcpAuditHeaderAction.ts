@@ -471,7 +471,12 @@ function AcpAuditLoadedView(props: LoadedAcpAuditViewProps): ReactNode {
       { className: css.split, hidden: support.open },
       h(
         'div',
-        { className: css.tablePane, 'data-audit-scroll': true, ref: scrollRef },
+        {
+          className: css.tablePane,
+          'data-audit-scroll': true,
+          'data-details-open': selected !== null || undefined,
+          ref: scrollRef,
+        },
         props.canReadRecovery === false ? h('p', { className: css.muted }, t('auditExportMissingStatus')) : null,
         needsRecovery
           ? h(

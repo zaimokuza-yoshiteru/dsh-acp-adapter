@@ -6,6 +6,9 @@ import { Context } from '@deepseek-ai/cordis'
 import { AcpNativeForkCoordinator } from '../../../src/client/coordinator/native-fork.ts'
 import { createNativeForkJournal } from '../../../src/client/coordinator/native-fork-journal.ts'
 import { AcpNativeForkRecovery } from '../../../src/client/ui/AcpNativeForkRecovery.ts'
+import { AcpUiFeedback } from '../../../src/client/data/feedback.ts'
+import { AcpOutcomeToast } from '../../../src/client/ui/AcpOutcomeToast.ts'
+import { en, zh } from '../../../src/client/ui/locales.ts'
 
 function fixture() {
   const child = SessionId('child')
@@ -55,6 +58,32 @@ describe('ACP native fork coordinator', () => {
     await h.coordinator.fork(SessionId('source'), 7)
     expect(h.failed).toHaveBeenCalledExactlyOnceWith('source', undefined, 'fork-history-unsupported')
     expect(h.fork).not.toHaveBeenCalled()
+    expect(h.records.size).toBe(0)
+  })
+
+  it('guides users past a reply followed by input or tool activity in either language', () => {
+    const feedback = new AcpUiFeedback()
+    feedback.report('fork-history-unsupported')
+    for (const [locale, action] of [
+      [zh, '等下一条完整回复后再试'],
+      [en, 'try after the next reply'],
+    ] as const) {
+      const t = (key: keyof typeof en) => locale[key]
+      const toast = AcpOutcomeToast({ feedback, t } as never) as { props: { text: string } }
+      expect(toast.props.text).toContain(action)
+    }
+  })
+
+  it('bounds a long source title but keeps the exact identifier when recovering a child', () => {
+    const feedback = new AcpUiFeedback()
+    const t = (key: keyof typeof en, params?: { session: string }) =>
+      key === 'toastSessionOutcome' ? params!.session : en[key]
+    const label = () => (AcpOutcomeToast({ feedback, t } as never) as { props: { text: string } }).props.text
+    const id = 'session-11111111-1111-4111-8111-111111111111'
+    feedback.report('fork-history-unsupported', { id, title: '测试'.repeat(80) })
+    expect(label()).toBe('测试'.repeat(18) + '…')
+    feedback.report('fork-failed', { id, title: null })
+    expect(label()).toBe(id)
   })
 
   it('reports the current Agent capability without creating an empty child or a recovery intent', async () => {

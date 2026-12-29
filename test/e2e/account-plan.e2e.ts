@@ -315,6 +315,7 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
     await mainPanel.screenshot({ path: join(evidence, 'composer-enterprise.png'), animations: 'disabled' })
     await page.setViewportSize({ width: 390, height: 844 })
     await page.locator('[data-sidebar-collapsed="true"]').waitFor()
+    await trigger.locator('[data-dsh-acp-quota] progress[value="0"]').waitFor()
     await expect
       .poll(async () => {
         const box = await mainPanel.boundingBox()

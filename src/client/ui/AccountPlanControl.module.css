@@ -85,7 +85,7 @@
 }
 /* Make room for the Agent's current option without losing the quota bar. */
 @container (min-width: 305px) and (max-width: 374px) {
-  .meter:has(progress) {
+  .meter[data-with-progress] {
     flex-direction: column;
     gap: 2px;
     line-height: 16px;

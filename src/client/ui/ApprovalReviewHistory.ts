@@ -262,7 +262,12 @@ export function ApprovalReviewHistory({
                     { key },
                     h(
                       'tr',
-                      { 'data-acp-review-row': key, className: css.summary, onClick: () => toggle(key) },
+                      {
+                        'data-acp-review-row': key,
+                        'data-expanded': open || undefined,
+                        className: css.summary,
+                        onClick: () => toggle(key),
+                      },
                       h(
                         'td',
                         null,

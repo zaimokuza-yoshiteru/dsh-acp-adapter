@@ -57,6 +57,8 @@ const zh = {
   nativeForkWorkspaceAttachFailed: '子会话已创建，但工作区关联失败，已暂停此分叉。请检查工作区',
   nativeForkStorageFailed: '无法保存分叉恢复记录，已停止后续操作。请检查浏览器存储并保留已有子会话',
   nativeForkAccessDenied: '此分叉所需权限不足。请检查会话访问权限',
+  nativeForkHistoryUnsupported:
+    '无法从这里分叉。请选最新的完整回复。若之后有插话或工具操作，请等下一条完整回复后再试。',
   nativeForkUnavailable: 'ACP 分叉服务暂不可用。请检查 Host 存储，并重新启用 ACP 插件后重试',
   nativeForkInvalidSeed: '复制历史与所选分叉位置不符，已保留子会话。请检查历史并选择有效的分叉位置',
   nativeForkSourceConflict: '子会话已记录其他分叉来源，不能覆盖。请查看已有子会话的历史',
@@ -995,6 +997,8 @@ const en: Record<AcpLocaleKey, string> = {
   nativeForkStorageFailed:
     'Could not save fork recovery information; further work stopped. Check browser storage and keep any existing child.',
   nativeForkAccessDenied: 'This fork requires session access you do not have. Check the session access permissions.',
+  nativeForkHistoryUnsupported:
+    'Can’t branch here. Use the latest complete reply. If a message or tool action followed it, try after the next reply.',
   nativeForkUnavailable:
     'The ACP fork service is unavailable. Check Host storage, then re-enable the ACP plugin and retry.',
   nativeForkInvalidSeed:

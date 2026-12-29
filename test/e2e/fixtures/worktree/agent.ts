@@ -131,6 +131,18 @@ async function prompt(frame: Frame) {
     respond(frame.id, { stopReason: 'end_turn' })
     return
   }
+  const pause = process.env.WORKTREE_FIXTURE_PARTIAL_PROMPT
+  if (pause && text.includes(pause)) {
+    session.turn = {
+      cancelled: false,
+      cancel() {
+        session.turn = null
+        respond(frame.id, { stopReason: 'cancelled' })
+      },
+    }
+    peer.sendUpdate(id, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Partial reply' } })
+    return
+  }
   const line = text.split('\n').find((candidate) => candidate.startsWith(OPTIONAL_TOOL_PLAN))
   if (line !== undefined) {
     const plan = JSON.parse(line.slice(OPTIONAL_TOOL_PLAN.length)) as WorktreePlan

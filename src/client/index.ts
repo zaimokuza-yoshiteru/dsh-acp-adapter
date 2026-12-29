@@ -222,6 +222,10 @@ async function registerUi(ctx: ClientContext): Promise<void> {
     remote: acpRemote,
   })
   const feedback = new AcpUiFeedback()
+  const sessionTitle = (id: string) => {
+    const summary = sessions.list.getSnapshot().byId[id as SessionId]
+    return summary?.title ?? summary?.displayTitle ?? null
+  }
   const nativeFork = new AcpNativeForkCoordinator({
     sessions,
     scope: (source) => acpRemote.nativeForkScope(source),
@@ -232,20 +236,15 @@ async function registerUi(ctx: ClientContext): Promise<void> {
     failed: (source, child, reason) =>
       feedback.report(reason === undefined ? 'fork-failed' : forkOutcomes[reason], {
         id: child ?? source,
-        title: null,
+        // A refused fork stays in the source conversation. A recovery
+        // notice still needs the exact child id to locate that branch.
+        title: child === undefined ? sessionTitle(source) : null,
       }),
   })
   ctx.effect(() => nativeFork.dispose, 'dsh-acp: native fork coordinator')
   ctx.effect(
     () =>
-      followAcpQuestionLimitations(
-        (listener) => ctx.remote.$on('api-session/error', listener),
-        feedback,
-        (id) => {
-          const summary = sessions.list.getSnapshot().byId[id as SessionId]
-          return summary?.title ?? summary?.displayTitle ?? null
-        },
-      ),
+      followAcpQuestionLimitations((listener) => ctx.remote.$on('api-session/error', listener), feedback, sessionTitle),
     'dsh-acp: child question limitation feedback',
   )
   const jsonStringWrapping = createAcpJsonStringWrapping()

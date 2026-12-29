@@ -116,7 +116,7 @@
   justify-content: flex-end;
 }
 
-.editor .actions > div:first-child {
+.actions > .discard {
   margin-inline-end: auto;
 }
 
@@ -128,12 +128,12 @@
 }
 
 @container (width < 390px) {
-  .actions:has(> button + button) {
+  .actions[data-paired] {
     display: grid;
     grid-template-columns: 1fr 1fr;
   }
 
-  .actions:has(> button + button) > div:first-child {
+  .actions[data-paired] > .discard {
     grid-column: 1 / -1;
     margin-inline: auto;
   }

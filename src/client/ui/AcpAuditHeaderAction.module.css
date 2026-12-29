@@ -338,7 +338,7 @@
 }
 
 @container acp-audit (max-width: 720px) {
-  .split:has(.details) .tablePane {
+  .tablePane[data-details-open] {
     display: none;
   }
   .details {
