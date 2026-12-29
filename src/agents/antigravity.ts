@@ -94,6 +94,27 @@ export function antigravityDirectTool(name: unknown, serverName: string): string
   return typeof name === 'string' && name.startsWith(prefix) ? name.slice(prefix.length) : undefined
 }
 
+const boardReads = new Set(['taskboard_list', 'taskboard_get', 'taskboard_comments', 'list_agents'])
+
+export function isAntigravityBoardRead(tool: string): boolean {
+  return boardReads.has(tool)
+}
+
+// A command or file operation cannot be a board query, even when MCP
+// metadata claims a live name. Check before presentation changes the kind.
+function conflictsWithBoardRead(call: ToolCallUpdate, tool: string, args: unknown): boolean {
+  if (!isAntigravityBoardRead(tool)) return false
+  if (call.kind != null && call.kind !== 'execute' && call.kind !== 'other') return true
+  if (args === undefined) return false
+  const data = plainToolRecord(args)
+  return (
+    !data ||
+    ['CommandLine', 'commandLine', 'command', 'AbsolutePath', 'TargetFile', 'TargetContent', 'CodeContent'].some(
+      (key) => Object.hasOwn(data, key),
+    )
+  )
+}
+
 function matchesToolInput(input: unknown, serverName: string, tool: string): boolean {
   const data = plainToolRecord(input)
   if (!data) return true
@@ -142,6 +163,7 @@ function antigravityDeferredInput(
     !Object.hasOwn(input, 'ToolName') ||
     typeof input.ToolName !== 'string' ||
     !input.ToolName ||
+    input.ToolName.trim() !== input.ToolName ||
     Object.keys(input).some((key) => key !== 'ServerName' && key !== 'ToolName' && key !== 'Arguments') ||
     !isSafeAntigravityMeta(call._meta)
   )
@@ -156,8 +178,11 @@ function antigravityDeferredInput(
     call.name === `mcp__${serverName}__${tool}` ||
     call.name === `${serverName}_${tool}`
   if (!args || !nameMatches || call.title !== `MCP Tool ${tool}`) return malformed
-  // A consistent foreign dispatch stays outside this lease and keeps its own policy.
-  if (input.ServerName !== serverName) return {}
+  if (isAntigravityBoardRead(tool) && (!Object.hasOwn(input, 'Arguments') || conflictsWithBoardRead(call, tool, args)))
+    return { ambiguous: true }
+  // Another DSH connection cannot lend its identity to this request.
+  // Unrelated MCP servers keep their own policy.
+  if (input.ServerName !== serverName) return input.ServerName.startsWith('dshteam_') ? { ambiguous: true } : {}
   return { tool, args }
 }
 
@@ -174,6 +199,8 @@ export function antigravityToolIdentity(
   if (isAntigravityInteractionCall(call)) return {}
   const deferred = antigravityDeferredInput(call, serverName)
   if (deferred !== undefined) return { source: 'antigravity-deferred-input', ...deferred }
+  if (call.name == null && call.title?.startsWith('MCP Tool ') && call._meta?.mcp === undefined)
+    return { ambiguous: true }
   const metadata = plainToolRecord(call._meta)
   const mcp = plainToolRecord(metadata?.mcp)
   const hasMetadataIdentity =
@@ -185,6 +212,7 @@ export function antigravityToolIdentity(
       direct &&
       call.title === `Run ${call.name}` &&
       isSafeAntigravityMeta(call._meta) &&
+      !conflictsWithBoardRead(call, direct, call.rawInput) &&
       matchesToolInput(call.rawInput, serverName, direct)
     )
       return { tool: direct, source: 'name' }
@@ -219,18 +247,25 @@ export function antigravityToolIdentity(
 
   if (
     !nameMatches ||
+    conflictsWithBoardRead(call, tool, call.rawInput) ||
     !matchesToolInput(call.rawInput, serverName, tool) ||
     (call.title != null &&
       (direct !== undefined || call.title.startsWith('Run mcp_') || call.title.startsWith(serverName + '_')) &&
       antigravityTitledTool(call.title, serverName) !== tool) ||
     (call.title?.startsWith('MCP Tool ') && call.title !== `MCP Tool ${tool}`) ||
     (Object.hasOwn(metadata, 'antigravity') && !isAntigravityReviewMeta(metadata.antigravity)) ||
-    Object.hasOwn(metadata, 'codebuddy.ai/toolName') ||
+    ['codebuddy.ai/toolName', 'cognition.ai/permissionRule', 'cognition.ai/inferenceToolName'].some((key) =>
+      Object.hasOwn(metadata, key),
+    ) ||
     (Object.hasOwn(metadata, 'is_mcp_tool_call') && metadata.is_mcp_tool_call !== true) ||
     !metaMatches(metadata, 'server', server) ||
     !metaMatches(metadata, 'serverName', server) ||
     !metaMatches(metadata, 'tool', tool) ||
     !metaMatches(metadata, 'toolName', tool) ||
+    !metaMatches(metadata, 'ServerName', server) ||
+    !metaMatches(metadata, 'ToolName', tool) ||
+    !metaMatches(mcp, 'ServerName', server) ||
+    !metaMatches(mcp, 'ToolName', tool) ||
     !metaMatches(mcp, 'serverName', server) ||
     !metaMatches(mcp, 'toolName', tool) ||
     !claudeIdentityValid ||

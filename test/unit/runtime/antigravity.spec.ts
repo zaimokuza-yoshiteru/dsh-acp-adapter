@@ -5,7 +5,68 @@ import {
   normalizeAntigravityPresentation,
   resolveAntigravityNativeTool,
 } from '../../../src/host/tools/antigravity.ts'
-import { isAntigravityInteractionCall } from '../../../src/agents/antigravity.ts'
+import { antigravityToolIdentity, isAntigravityInteractionCall } from '../../../src/agents/antigravity.ts'
+
+describe('Antigravity MCP permission identity', () => {
+  const server = 'dshteam_abcdef'
+  const tool = 'taskboard_list'
+  const rawInput = { ServerName: server, ToolName: tool, Arguments: { status: 'todo' } }
+  const call = {
+    toolCallId: 'lazy',
+    name: 'call_mcp_tool',
+    kind: 'execute' as const,
+    title: 'MCP Tool taskboard_list',
+    rawInput,
+  }
+  const mcp = { server, tool }
+
+  it('recognizes the large-catalog envelope with optional review metadata', () => {
+    for (const candidate of [
+      call,
+      { ...call, name: null },
+      { ...call, _meta: { antigravity: { autoReview: {} }, is_mcp_tool_call: true } },
+    ])
+      expect(antigravityToolIdentity(candidate, server)).toEqual({
+        tool,
+        source: 'antigravity-deferred-input',
+        args: rawInput.Arguments,
+      })
+  })
+
+  it('requires a complete direct name and matching Run title without metadata', () => {
+    const name = `mcp_${server}_${tool}`
+    const direct = { toolCallId: 'direct', name, title: `Run ${name}`, rawInput: {} }
+    expect(antigravityToolIdentity(direct, server)).toEqual({ tool, source: 'name' })
+    expect(antigravityToolIdentity({ ...direct, title: 'Run mcp_other_glob' }, server).tool).toBeUndefined()
+  })
+
+  it('never repairs incomplete, foreign or contradictory transport evidence from a title or metadata', () => {
+    for (const candidate of [
+      { toolCallId: 'title', title: call.title },
+      { ...call, title: 'MCP Tool taskboard_get' },
+      { ...call, name: 'run_command' },
+      { ...call, kind: 'edit' as const },
+      { ...call, rawInput: { ...rawInput, CommandLine: 'echo' } },
+      { ...call, rawInput: { ...rawInput, Arguments: { CommandLine: 'echo' } } },
+      { ...call, rawInput: { ServerName: server, ToolName: tool } },
+      { ...call, rawInput: { ...rawInput, ServerName: 'dshteam_other' }, _meta: { mcp } },
+      { ...call, rawInput: { ...rawInput, ToolName: tool + ' ' } },
+      { ...call, rawInput: { ServerName: server, ToolName: tool }, _meta: { mcp } },
+      ...[null, [], '{}', 1].map((Arguments) => ({ ...call, rawInput: { ...rawInput, Arguments } })),
+      ...[
+        { is_mcp_tool_call: false },
+        { mcp: null },
+        { mcp: { ...mcp, server: 'other' } },
+        { toolName: 'other' },
+        { mcp: { ...mcp, ToolName: 'other' } },
+        { claudeCode: { toolName: `mcp__${server}__${tool}`, mcpServer: { name: 'other' } } },
+        { 'cognition.ai/toolName': 'other' },
+        { 'codebuddy.ai/toolName': 'other' },
+      ].map((_meta) => ({ ...call, _meta })),
+    ])
+      expect(antigravityToolIdentity(candidate, server).tool).toBeUndefined()
+  })
+})
 
 describe('antigravity MCP adapter and schema parsing', () => {
   it('fingerprints the executable variable consumed by the confirmed wrapper', () => {

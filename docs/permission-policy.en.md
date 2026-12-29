@@ -71,6 +71,8 @@ DSH stores grants in the Agent profile. OpenCode reads them through process-priv
 
 ## Antigravity project command grants
 
+For Antigravity, the adapter can allow `taskboard_list`, `taskboard_get`, `taskboard_comments` and `list_agents` once after the bridge verifies the connection and live tool definition. This requires an audit channel, exactly one allow-once and one reject-once option, and no decision from the [external policy chain](policy-plugins.en.md). A rule can return `not-applicable` directly to suppress this default. DSH still applies its sandbox, permissions and guards at execution. Board writes, subagent creation, native commands and file operations are outside this list.
+
 Shell commands and MCP tools have separate grants. ACP may still prompt on a new or reconnected session after a CLI Global Allow or Project rule. The adapter has no option to remember a command for a project. Keep the Agent’s ask rules when a person must confirm.
 
 ## Human confirmation in CodeBuddy

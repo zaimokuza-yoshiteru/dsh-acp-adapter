@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type * as acp from '@agentclientprotocol/sdk'
 import { createDshToolBridge } from '../../../src/host/tools/bridge.ts'
+import { resolvePromptPermission } from '../../../src/runtime/session/prompt-permission.ts'
 import type { AcpMcpLease } from '../../../src/runtime/session/mcp-lease.ts'
 import { AcpSessionRuntime } from '../../../src/runtime/session/session-runtime.ts'
 import { sharedTestSubprocess } from '../../fixtures/subprocess-seam-testing.ts'
@@ -11,12 +12,12 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
 })
 
-it('revokes a title-only manual target without granting identity or cancelling independent Agent permissions', async () => {
+async function antigravityBridge() {
   const owner = new Context()
   cleanups.push(() => owner.fiber.dispose())
   const agent = { id: 'lead', inbox: { nextStep: [], nextTurn: [] } }
   const definitions = new Map(
-    ['target', 'unrelated'].map((name) => [
+    ['target', 'unrelated', 'taskboard_list'].map((name) => [
       name,
       { name, description: name, parameters: { type: 'object' as const, properties: {} } },
     ]),
@@ -46,6 +47,93 @@ it('revokes a title-only manual target without granting identity or cancelling i
   cleanups.push(() => lease.close())
   lease.beginPrompt(new AbortController().signal)
   const server = lease.servers[0]!
+  return { lease, server, definitions, listeners }
+}
+
+it('audits the live lazy MCP target, suppresses human-only routing and withdraws a late grant', async () => {
+  const { lease, server, definitions, listeners } = await antigravityBridge()
+  const request = (name = 'taskboard_list'): acp.RequestPermissionRequest => ({
+    sessionId: 'session',
+    toolCall: {
+      toolCallId: 'lazy',
+      name: 'call_mcp_tool',
+      title: `MCP Tool ${name}`,
+      kind: 'execute',
+      rawInput: { ServerName: server.name, ToolName: name, Arguments: { status: 'todo' } },
+    },
+    options: [
+      { optionId: 'yes', name: 'Allow', kind: 'allow_once' },
+      { optionId: 'no', name: 'Reject', kind: 'reject_once' },
+    ],
+  })
+  const audit = vi.fn()
+  let revoke = false
+  const scope: Parameters<typeof resolvePromptPermission>[1] = {
+    snapshots: new Map(),
+    reviewedOperations: new WeakMap(),
+    lease: () => lease,
+    review: { reviewInput: () => ({ task: () => 'board' }) },
+    signal: undefined,
+    agent: () => undefined,
+    verifiedCwd: () => undefined,
+    isCurrent: () => true,
+    rememberFeedback() {},
+    onPermissionCheck: audit,
+    handler: async (params, _signal, _feedback, review, verified, hints) => {
+      expect(review?.humanOnly).toBe(false)
+      expect(hints?.humanReviewOnly).toBeUndefined()
+      expect(verified).toBe('taskboard_list')
+      expect(params.toolCall.rawInput).toEqual({ status: 'todo' })
+      if (revoke) {
+        definitions.delete('taskboard_list')
+        listeners.get('tools/change')!()
+      }
+      return { outcome: { outcome: 'selected', optionId: 'yes' } }
+    },
+  }
+  expect((await resolvePromptPermission(request(), scope)).outcome).toEqual({ outcome: 'selected', optionId: 'yes' })
+  expect(audit.mock.calls[0]![0]).toMatchObject({
+    identitySource: 'antigravity-deferred-input',
+    reason: 'approval-required',
+    verifiedToolName: 'taskboard_list',
+  })
+  const manual = vi.fn(async () => ({ outcome: { outcome: 'cancelled' as const } }))
+  const native = request()
+  native.toolCall = {
+    toolCallId: 'native',
+    kind: 'execute',
+    rawInput: { CommandLine: 'echo' },
+    _meta: { mcp: { server: server.name, tool: 'taskboard_list' } },
+  }
+  await resolvePromptPermission(native, { ...scope, review: undefined, handler: manual })
+  expect(manual).toHaveBeenCalledWith(native, expect.anything(), expect.anything(), undefined, undefined, {
+    humanReviewOnly: true,
+  })
+  for (const patch of [
+    { name: null, rawInput: undefined },
+    { rawInput: { ServerName: 'dshteam_other', ToolName: 'taskboard_list', Arguments: {} } },
+    { _meta: { mcp: { server: 'other', tool: 'taskboard_list' } } },
+  ]) {
+    const params = request()
+    Object.assign(params.toolCall, patch)
+    await resolvePromptPermission(params, { ...scope, review: undefined, handler: manual })
+    expect(manual).toHaveBeenLastCalledWith(
+      expect.objectContaining({ toolCall: expect.objectContaining({ title: params.toolCall.title }) }),
+      expect.anything(),
+      expect.anything(),
+      undefined,
+      undefined,
+      { humanReviewOnly: true },
+    )
+  }
+  expect((await resolvePromptPermission(request('unknown'), scope)).outcome).toMatchObject({ optionId: 'no' })
+  revoke = true
+  expect((await resolvePromptPermission(request(), scope)).outcome).toEqual({ outcome: 'cancelled' })
+  expect((await resolvePromptPermission(request(), scope)).outcome).toMatchObject({ optionId: 'no' })
+})
+
+it('revokes a title-only manual target without granting identity or cancelling independent Agent permissions', async () => {
+  const { lease, server, definitions, listeners } = await antigravityBridge()
   const request: acp.RequestPermissionRequest = {
     sessionId: 'acp',
     toolCall: { toolCallId: 'title-only', title: `${server.name}_target` },
