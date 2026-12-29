@@ -21,13 +21,13 @@ WorkBuddy Code CLI shares the CodeBuddy CLI entry. Tencent provides separate int
 
 ### ACP requests authentication after Antigravity CLI sign-in
 
-1. Check the account on the Agent host with the launcher in Connection settings. For example, if your Antigravity profile runs `agy-xq acp`, run `agy-xq login --status`. Run `agy-xq login` only if signed out. Keep the launch arguments and proxy environment. With unified sign-in, skip `agy acp --login`. Use it only if your older CLI requires it.
-2. Select the Agent in a new DSH chat. If authentication blocked initial model discovery, select **Agent current configuration**. Send a message. If the server offers `oauth-personal`, choose **Authorize ACP** and sign in with Google on the Agent host. Connection checks do not start authorization.
-3. After authorization, the plugin retries session creation once in the same process and sends your message once. You do not need to resend it. Recheck the connection in Settings to refresh models. The Agent controls whether new processes reuse authorization.
+1. Run `agy login --status` on the Agent host and check the account. Run `agy login` if signed out. Substitute the configured launcher for `agy` when using a custom command.
+2. Select Antigravity in a new DSH chat. If sign-in blocked model discovery, choose **Agent current configuration**. When your first message prompts you to **Authorize ACP**, confirm and complete Google sign-in on the host. Connection checks do not open a browser.
+3. After authorization, the adapter retries session creation once in the same process, then sends the message. Cancellation, timeout or failed creation stops the send. Recheck the connection in Settings to refresh the model list.
 
-If no browser opens, stop the turn. For CLI sign-in, run `agy-xq login --no-browser` in a private terminal on the host. Open the page and enter the code in that terminal. If ACP still requires authorization, start the same command in a trusted interactive ACP client on the host. Select `oauth-personal` and open the Google sign-in page it provides. Keep links, codes and tokens out of chat and logs.
+If the browser cannot open, stop the turn and run `agy login --no-browser` in a private terminal on the host. Keep authorization links, codes and tokens private.
 
-If you cancel, authorization times out or the retry fails, the plugin stops before sending your message. If the server lacks this method, check the launcher and follow the instructions for your version.
+**Signed in but seeing only Verification Required?** Complete verification in Antigravity with the same account and confirm it can answer. Check for completed actions before retrying. Changing approval modes cannot complete account verification.
 
 ## Differences that affect your workflow
 
