@@ -209,7 +209,7 @@ const zh = {
   nativeFileTools: '优先用 Agent 执行的本地文件工具',
   nativeFileWorkspaces: '启用原生文件工具的项目目录',
   nativeFileWorkspacesHint:
-    '每行一个绝对目录。仅为已验证能直接操作该目录的本机 Agent 勾选工具。需要 DSH 文件观察或沙箱写入时仍使用 DSH。',
+    '每行一个绝对目录。仅勾选已在该目录验证的本机 Agent 工具。沙箱写入和版本检查仍由 DSH 处理。DSH 能修改文件时，也会保留已开放的 read 供完整重读。',
   errorNativeFileWorkspace: '请输入绝对目录，每行一个。',
   openCodeProjectPermissions: 'OpenCode 项目工具授权',
   openCodeProjectPermissionsHint:
@@ -1116,7 +1116,7 @@ const en: Record<AcpLocaleKey, string> = {
   nativeFileTools: 'File tools to run through the local Agent',
   nativeFileWorkspaces: 'Project directories for native file tools',
   nativeFileWorkspacesHint:
-    'Enter one absolute directory per line. Select tools you have verified on this local Agent. DSH retains operations that require file observation or sandboxed writes.',
+    'Enter one absolute directory per line. Select tools verified on this local Agent. DSH handles sandboxed writes and version checks. If DSH can modify files, it keeps read available where permitted so the Agent can reread the full file.',
   errorNativeFileWorkspace: 'Enter one absolute directory per line.',
   openCodeProjectPermissions: 'OpenCode project tool permissions',
   openCodeProjectPermissionsHint:

@@ -220,7 +220,11 @@ export async function withFileObservations(
               const policy = await next()
               const seen = observed(target, actor)
               if (!seen) return policy
-              if (seen.kind !== 'present' || (policy && policy.version !== seen.version)) throw conflict()
+              if (seen.kind !== 'present')
+                throw new Error(
+                  'DSH has no current file version. Read the entire file through DSH and merge any changes before retrying. If no DSH reader is available, report that limitation.',
+                )
+              if (policy && policy.version !== seen.version) throw conflict()
               return { version: seen.version }
             },
             { prepend: true },

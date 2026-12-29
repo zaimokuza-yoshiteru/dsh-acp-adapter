@@ -115,13 +115,13 @@ async function localHost(Filesystem = OfficialLocalFileSystem, Subprocess = Loca
       step = capture()
     },
     key: () => key(ctx, agent.id, step.toolStep.declarations, readSelected, readProjectTools),
-    async open(wireProfile?: string) {
+    async open(wireProfile?: string, omitted: string[] = []) {
       const lease = (await createDshToolBridge(
         ctx,
         agent.id,
         { mcpCapabilities: { http: true } },
         wireProfile,
-        step.toolStep.declarations,
+        step.toolStep.declarations.filter(({ name }) => !omitted.includes(name)),
         readStep,
         undefined,
         readSelected,
@@ -153,6 +153,7 @@ it('pairs each program child with its own read window and keeps the guard for la
   const edited = 'first\nUSER'
   writeFileSync(file_path, original)
   const { ctx, agent } = await localHost()
+  beginFileSession(agent.session, true)
   const pipeline = new ToolExecutionPipeline(ctx, { get: (name, scope) => ctx.tools.get(name, scope) })
   const program = async (root: string, work: () => Promise<void>) => {
     await withFileObservations(ctx, agent.session, root, 'run_code', {}, async () => {
@@ -174,6 +175,10 @@ it('pairs each program child with its own read window and keeps the guard for la
     return pipeline.complete(prepared.exec, result)
   }
   await program('first', async () => {
+    expect((await child('first', 'write', { content: 'unread' })).isError).toBe(true)
+    expect((await child('first', 'read', { limit: 1 })).isError).not.toBe(true)
+    expect((await child('first', 'write', { content: 'partial' })).isError).toBe(true)
+    expect(readFileSync(file_path, 'utf8')).toBe(original)
     expect((await child('first', 'read', {})).isError).not.toBe(true)
   })
   writeFileSync(file_path, edited)
@@ -1265,27 +1270,149 @@ it.each(['host', 'environment'])(
   },
 )
 
+it.each(['antigravity', 'codex', 'claude', 'devin', 'opencode', 'codebuddy'])(
+  'keeps a complete DSH reread available for restored and conflicting %s patches',
+  async (profile) => {
+    const dir = mkdtempSync(join(tmpdir(), 'acp-routed-patch-'))
+    cleanup.push(async () => rmSync(dir, { recursive: true, force: true }))
+    const file_path = join(dir, 'merge.txt')
+    writeFileSync(file_path, 'first\nUSER\n')
+    const f = await localHost()
+    beginFileSession(f.agent.session, true)
+    f.set(['read', 'grep', 'write', 'edit'])
+    const { client, list, lease } = await f.open(profile)
+    expect(await list()).toEqual(['apply_patch', 'glob', 'read'])
+    expect(lease.instructions).toContain('Prefer Agent-native reads')
+    const read = (limit?: number) => client.callTool({ name: 'read', arguments: { file_path, limit } })
+    const patch = (from: string, to: string) =>
+      client.callTool({
+        name: 'apply_patch',
+        arguments: {
+          input: ['*** Begin Patch', '*** Update File: ' + file_path, '@@', '-' + from, '+' + to, '*** End Patch'].join(
+            '\n',
+          ),
+        },
+      })
+    const unseen = await patch('first', 'second')
+    expect(unseen.isError).toBe(true)
+    expect(JSON.stringify(unseen.content)).toContain('DSH has no current file version')
+    expect((await read(1)).isError).not.toBe(true)
+    expect((await patch('first', 'second')).isError).toBe(true)
+    expect(readFileSync(file_path, 'utf8')).toBe('first\nUSER\n')
+    expect((await read()).isError).not.toBe(true)
+    expect((await patch('first', 'second')).isError).not.toBe(true)
+    expect(readFileSync(file_path, 'utf8')).toBe('second\nUSER\n')
+    writeFileSync(file_path, 'second\nNEW USER EDIT\n')
+    expect((await patch('second', 'third')).isError).toBe(true)
+    expect(readFileSync(file_path, 'utf8')).toBe('second\nNEW USER EDIT\n')
+    expect((await read()).isError).not.toBe(true)
+    expect((await patch('second', 'third')).isError).not.toBe(true)
+    expect(readFileSync(file_path, 'utf8')).toBe('third\nNEW USER EDIT\n')
+  },
+)
+
+it.each(['write', 'edit'] as const)('recovers a fresh %s conflict with the same DSH reader', async (name) => {
+  const dir = mkdtempSync(join(tmpdir(), 'acp-routed-conflict-'))
+  cleanup.push(async () => rmSync(dir, { recursive: true, force: true }))
+  const file_path = join(dir, 'merge.txt')
+  writeFileSync(file_path, 'first\noriginal\n')
+  const f = await localHost()
+  beginFileSession(f.agent.session, false)
+  f.set(nativeFileToolNames.filter((tool) => tool !== name))
+  const { client, list } = await f.open()
+  expect(await list()).toEqual([name, 'read'].sort())
+  const change = (from: string, to: string, tail: string) =>
+    client.callTool({
+      name,
+      arguments:
+        name === 'write'
+          ? { file_path, content: to + '\n' + tail + '\n' }
+          : { file_path, old_string: from, new_string: to },
+    })
+  expect((await change('first', 'second', 'original')).isError).not.toBe(true)
+  writeFileSync(file_path, 'second\nUSER\n')
+  expect((await change('second', 'third', 'original')).isError).toBe(true)
+  expect(readFileSync(file_path, 'utf8')).toBe('second\nUSER\n')
+  const read = await client.callTool({ name: 'read', arguments: { file_path } })
+  expect(JSON.stringify(read.content)).toContain('USER')
+  expect((await change('second', 'third', 'USER')).isError).not.toBe(true)
+  expect(readFileSync(file_path, 'utf8')).toBe('third\nUSER\n')
+})
+
+it('never grants an undeclared reader or relaxes restored writes, edits and deletes without one', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'acp-no-reader-'))
+  cleanup.push(async () => rmSync(dir, { recursive: true, force: true }))
+  const file_path = join(dir, 'unseen.txt')
+  writeFileSync(file_path, 'USER\n')
+  const f = await localHost()
+  beginFileSession(f.agent.session, true)
+  f.set(['read'])
+  const { client, list, lease } = await f.open('antigravity', ['read'])
+  expect(await list()).toEqual(['apply_patch', 'edit', 'glob', 'grep', 'write'])
+  expect(lease.instructions).toContain('enable DSH read')
+  const calls = [
+    { name: 'read', arguments: { file_path } },
+    { name: 'write', arguments: { file_path, content: 'overwrite' } },
+    { name: 'edit', arguments: { file_path, old_string: 'USER', new_string: 'other' } },
+    { name: 'apply_patch', arguments: { input: '*** Begin Patch\n*** Delete File: ' + file_path + '\n*** End Patch' } },
+  ]
+  for (const request of calls) {
+    expect((await client.callTool(request)).isError).toBe(true)
+    expect(readFileSync(file_path, 'utf8')).toBe('USER\n')
+  }
+})
+
 it('routes selected official local tools in both MCP list and call while preserving the native Host root', async () => {
   const f = await localHost()
   const first = await f.open()
   expect(await first.list()).toEqual([...nativeFileToolNames].sort())
   expect(first.lease.instructions).toContain('The default limit is also the maximum')
   const originalKey = f.key()
+  f.set(['read'])
+  const readOnly = await f.open(undefined, ['write', 'edit', 'apply_patch'])
+  expect(await readOnly.list()).toEqual(['glob', 'grep'])
+  expect(readOnly.lease.instructions).not.toContain('The default limit is also the maximum')
+  expect(first.lease.needsRefresh?.()).toBe(true)
   f.set(['read', 'grep', 'write'])
   expect(f.key()).not.toEqual(originalKey)
   expect(first.lease.needsRefresh?.()).toBe(true)
-  expect(await first.list()).toEqual(['apply_patch', 'edit', 'glob'])
+  expect(await first.list()).toEqual(['apply_patch', 'edit', 'glob', 'read'])
   const current = await f.open()
-  expect(current.lease.instructions).toContain('grep, read, write')
-  expect(current.lease.instructions).not.toContain('The default limit is also the maximum')
-  expect(await current.list()).toEqual(['apply_patch', 'edit', 'glob'])
-  expect(await current.client.callTool({ name: 'read', arguments: { path: 'package.json' } })).toMatchObject({
+  expect(current.lease.instructions).toContain('for grep, write.')
+  expect(current.lease.instructions).toContain('The default limit is also the maximum')
+  expect(await current.list()).toEqual(['apply_patch', 'edit', 'glob', 'read'])
+  f.set(['read', 'grep', 'write', 'edit', 'apply_patch'])
+  expect(current.lease.needsRefresh?.()).toBe(true)
+  expect(await current.list()).toEqual(['glob'])
+  const delegated = await f.open()
+  expect(delegated.lease.instructions).not.toContain('The default limit is also the maximum')
+  expect(await delegated.list()).toEqual(['glob'])
+  expect(await delegated.client.callTool({ name: 'read', arguments: { file_path: 'package.json' } })).toMatchObject({
     isError: true,
   })
   expect(f.ctx.tools.get('read', f.agent)).toBeDefined()
   f.set([])
-  expect(current.lease.needsRefresh?.()).toBe(true)
+  expect(delegated.lease.needsRefresh?.()).toBe(true)
   expect(await (await f.open()).list()).toEqual([...nativeFileToolNames].sort())
+})
+
+it('keeps overlapping file observations from activating native tools as OpenCode grants', async () => {
+  const f = await localHost()
+  await f.ctx.plugin(TodoTool, { allowParallelInProgress: false })
+  f.refresh()
+  f.setProjectTools(['read', 'edit', 'todo_write'])
+  const granted = await f.open('opencode')
+  expect(granted.lease.openCodeProjectToolNames?.()).toEqual(['read', 'edit', 'todo_write'])
+  await withFileObservations(f.ctx, {}, 'other-session', 'run_code', {}, async () => {
+    f.set(['read', 'edit'])
+    const fallback = await f.open('opencode')
+    expect(await fallback.list()).toContain('read')
+    expect(fallback.lease.openCodeProjectToolNames?.()).toEqual(['todo_write'])
+    expect(granted.lease.openCodeProjectToolNames?.()).toEqual(['todo_write'])
+    expect(granted.lease.needsRefresh?.()).toBe(true)
+    return { results: [], additionalContexts: [], concluded: false }
+  })
+  expect((await f.open('opencode')).lease.openCodeProjectToolNames?.()).toEqual(['todo_write'])
 })
 
 it('keeps host-selected DSH reads on MCP when a profile delegates local reads', async () => {
@@ -1293,8 +1420,16 @@ it('keeps host-selected DSH reads on MCP when a profile delegates local reads', 
   await f.ctx.plugin(TodoTool, { allowParallelInProgress: false })
   f.refresh()
   f.setProjectTools(['read', 'todo_write', 'change_host'])
-  expect((await f.open()).lease.openCodeProjectToolNames?.()).toEqual(['read', 'todo_write'])
+  const granted = await f.open()
+  expect(granted.lease.openCodeProjectToolNames?.()).toEqual(['read', 'todo_write'])
   f.set(['read'])
+  expect(granted.lease.needsRefresh?.()).toBe(true)
+  expect(granted.lease.openCodeProjectToolNames?.()).toEqual(['todo_write'])
+  expect(await granted.list()).not.toContain('read')
+  const local = await f.open()
+  expect(await local.list()).toContain('read')
+  expect(local.lease.openCodeProjectToolNames?.()).toEqual(['todo_write'])
+  f.set(['read', 'write', 'edit', 'apply_patch'])
   expect(await (await f.open()).list()).not.toContain('read')
 
   const routing = await mountExecHost(f)
@@ -1350,14 +1485,14 @@ it('keeps Host search when a different subprocess provider presents the local cl
   expect(f.key()).toBe(baseline)
 })
 
-it('routes only read and search with the stock Loader filesystem, sandbox policy and timeout middleware', async () => {
+it('keeps DSH read with sandboxed writers while routing search on the stock Loader filesystem', async () => {
   const f = await localHost(OfficialLocalFileSystem, LocalSubprocess, true)
   expect(f.ctx.fs.sandboxMode).toBe('workspace-write')
   expect(Array.from(f.ctx.loader.entries()).map((entry) => entry.fiber?.runtime?.name)).toContain('timeout-policy')
   f.set(nativeFileToolNames)
   const connection = await f.open()
-  expect(await connection.list()).toEqual(['apply_patch', 'edit', 'write'])
-  expect(connection.lease.instructions).toContain('for glob, grep, read.')
+  expect(await connection.list()).toEqual(['apply_patch', 'edit', 'read', 'write'])
+  expect(connection.lease.instructions).toContain('for glob, grep.')
 })
 
 it('retains Host tools for a current scoped guard or pre-execute policy until the registration ends', async () => {
