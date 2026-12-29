@@ -10,7 +10,7 @@ import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
 import { createRequire } from 'node:module'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { rename } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -1357,6 +1357,40 @@ async function localReadSession(name: string, restored = true, content = 'USER\n
   const write = { name: 'write', arguments: { file_path: path, content: content + 'merged' } }
   return { f, path, read, write }
 }
+
+it.skipIf(process.platform === 'win32')('keeps ACP files private across restored DSH writer changes', async () => {
+  const { f, path } = await localReadSession('str_replace_editor')
+  const { client } = await f.open('codex')
+  const acp = createAcpFileSystemFactory({ profileId: 'test', observations: localFileObservations(f.agent.session) })()
+  cleanup.push(async () => acp.dispose())
+  const mode = (file: string) => statSync(file).mode & 0o777
+  // Use the same filesystem and process umask without changing the test worker's environment.
+  const reference = path + '.reference'
+  writeFileSync(reference, '', { mode: 0o644 })
+  const write = (file_path: string) => client.callTool({ name: 'write', arguments: { file_path, content: 'DSH' } })
+  expect((await write(path + '.write')).isError).not.toBe(true)
+  const patch = await client.callTool({
+    name: 'apply_patch',
+    arguments: { input: `*** Begin Patch\n*** Add File: ${path}.patch\n+DSH\n*** End Patch` },
+  })
+  expect(patch.isError).not.toBe(true)
+  const editor = await client.callTool({
+    name: 'str_replace_editor',
+    arguments: { command: 'create', path: path + '.editor', file_text: 'DSH' },
+  })
+  expect(editor.isError).not.toBe(true)
+  for (const suffix of ['.write', '.patch', '.editor']) expect(mode(path + suffix)).toBe(mode(reference))
+
+  const file_path = path + '.acp'
+  await acp.writeTextFile({ sessionId: 's', path: file_path, content: 'ACP' })
+  expect(mode(file_path)).toBe(0o600)
+  expect((await write(file_path)).isError).toBe(true)
+  expect(readFileSync(file_path, 'utf8')).toBe('ACP')
+  expect((await client.callTool({ name: 'read', arguments: { file_path } })).isError).not.toBe(true)
+  expect((await write(file_path)).isError).not.toBe(true)
+  expect(readFileSync(file_path, 'utf8')).toBe('DSH')
+  expect(mode(file_path)).toBe(0o600)
+})
 
 it('keeps a permitted DSH read for a restored standalone editor when its own view clips the file', async () => {
   const content = 'first\n' + 'long repeated line\n'.repeat(1000) + 'USER\n'
