@@ -142,6 +142,8 @@ If an older adapter fails to start with `volatile is not a function`, another pl
 
 If you leave a new chat before sending the first message, it may disappear from the sidebar. Select **New Session** in the same workspace and check for your draft.
 
+If you see `user rejected MCP tool call`, check **Troubleshooting and feedback → Permissions** and your Agent’s approval mode. Both a declined request and a failed approval response can produce this message. If you saw no prompt, include the Agent, CLI and plugin versions and whether you were in the main chat or a subagent session when reporting the problem.
+
 If output stalls, refresh the ACP diagnostics panel in the chat to see whether it is waiting for an Agent, a tool or a person. Cancelling a permission request only dismisses that request. Use Stop to end the turn. If Antigravity asks for verification, complete it in Antigravity. If authentication failed after dispatch, check the workspace and task history before sending again.
 
 | Symptom                         | What to try                                                                                                                                                                                                                                                                                                                                  |

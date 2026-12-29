@@ -29,6 +29,60 @@ function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
+/** A display hint only. A rejected MCP approval can also mean that the
+ * approval RPC failed. Neither the actor nor an inner tool's outcome is known.
+ * Never search a program, a successful MCP result or arbitrary output for it.
+ */
+export function mcpApprovalIssue(detail: unknown): 'rejected' | 'cancelled' | undefined {
+  if (!record(detail) || detail.hostProgramCalls || detail.hostTerminalOutcome || detail.hostControlOutcome) return
+  const { rawInput, rawOutput, content, toolName } = detail
+  if (!record(rawInput)) return
+  const bridge =
+    typeof rawInput.server === 'string' &&
+    /^(?:dsh|dshteam_[a-f0-9]{16})$/.test(rawInput.server) &&
+    typeof rawInput.tool === 'string' &&
+    rawInput.tool !== '' &&
+    record(rawInput.arguments) &&
+    (toolName == null || toolName === rawInput.tool || toolName === `mcp__${rawInput.server}__${rawInput.tool}`)
+  const directProgram =
+    (toolName === 'run_code' || toolName === 'cua_run_code') &&
+    typeof rawInput.code === 'string' &&
+    !('server' in rawInput || 'tool' in rawInput)
+  if (!bridge && !directProgram) return
+
+  let caption: string | undefined
+  if (content != null) {
+    if (!Array.isArray(content) || content.length > 1) return
+    if (content.length === 1) {
+      const atom = content[0]
+      if (!record(atom) || atom.type !== 'content' || !record(atom.content)) return
+      if (atom.content.type !== 'text' || typeof atom.content.text !== 'string') return
+      caption = atom.content.text.trim()
+    }
+  }
+  let message: string
+  if (record(rawOutput)) {
+    if (
+      rawOutput.result !== null ||
+      Object.keys(rawOutput).length !== 2 ||
+      !record(rawOutput.error) ||
+      Object.keys(rawOutput.error).length !== 1 ||
+      typeof rawOutput.error.message !== 'string'
+    )
+      return
+    message = rawOutput.error.message
+  } else {
+    // Some program rows carry only the one-line diagnostic shown in the source card.
+    if (!directProgram && rawInput.tool !== 'run_code' && rawInput.tool !== 'cua_run_code') return
+    const text = rawOutput ?? caption
+    if (typeof text !== 'string' || !text.trim().startsWith('error: ')) return
+    message = text.trim().slice('error: '.length)
+  }
+  if (caption && caption !== message && caption !== `error: ${message}`) return
+  if (message === 'user rejected MCP tool call') return 'rejected'
+  if (message === 'user cancelled MCP tool call') return 'cancelled'
+}
+
 function resourceMetadata(value: Record<string, unknown>): string {
   return [metadata(value.title) ?? metadata(value.name), metadata(value.mimeType), resourceUri(value.uri)]
     .filter((item): item is string => item !== undefined)

@@ -107,6 +107,34 @@ export async function regressionTurn(
       respond(msg.id, { stopReason: controller.signal.aborted ? 'cancelled' : 'end_turn' })
       return
     }
+    if (profile === 'codex' && prompt.includes('请检查 dsh-doc 的 MCP 授权状态。')) {
+      for (const toolCallId of ['rejected', 'cancelled']) {
+        sendUpdate(session.id, {
+          sessionUpdate: 'tool_call',
+          toolCallId,
+          title: 'dshteam_0867544f17003968: run_code',
+          kind: 'execute',
+          status: 'in_progress',
+          rawInput: {
+            server: 'dshteam_0867544f17003968',
+            tool: 'run_code',
+            arguments: { code: "const s = await tools.skill({name:'dsh-doc'}); inspect(s);" },
+          },
+          _meta: { is_mcp_tool_call: true },
+        })
+        sendUpdate(session.id, {
+          sessionUpdate: 'tool_call_update',
+          toolCallId,
+          status: 'failed',
+          rawOutput:
+            toolCallId === 'rejected'
+              ? 'error: user rejected MCP tool call'
+              : { result: null, error: { message: 'user cancelled MCP tool call' } },
+        })
+      }
+      say('模拟工具调用已结束。')
+      return respond(msg.id, { stopReason: 'end_turn' })
+    }
     if (prompt.includes('E2E_UNFINISHED_TOOL_STOP')) {
       sendUpdate(session.id, {
         sessionUpdate: 'tool_call',
