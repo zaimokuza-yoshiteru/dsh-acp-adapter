@@ -431,6 +431,113 @@ describe('structured ACP provider failures', () => {
     ).toBeUndefined()
   })
 
+  it.each([
+    '@agentclientprotocol/codex-acp',
+    '@agentclientprotocol/claude-agent-acp',
+    'affogato',
+    'OpenCode',
+    'Antigravity ACP Server',
+    'codebuddy-code',
+  ])('keeps retry details after a redacted field for %s in both locales', (peer) => {
+    const error = RequestError.internalError({
+      status: 429,
+      message: 'Limit reached. token=private',
+      additionalDetails: '请在20:30重试。',
+    })
+    expect(requestFailureMessage(error, 'ACP_RATE_LIMITED', true, { peer })).toBe(
+      '请求过于频繁。Limit reached. token=<redacted> 请在20:30重试。',
+    )
+    expect(requestFailureMessage(error, 'ACP_RATE_LIMITED', false, { peer })).toBe(
+      'The Agent reached a rate limit. Limit reached. token=<redacted> 请在20:30重试。',
+    )
+  })
+
+  it('masks each credential independently when provider fields become separate words', () => {
+    for (const key of ['AccessKey', 'access_key', 'authKey', '_token', '0_api_key']) {
+      const error = RequestError.internalError({
+        message: 'token=first',
+        additionalDetails: `${key}=second Retry at 20:30.`,
+      })
+      for (const zh of [true, false]) {
+        expect(requestFailureMessage(error, 'ACP_PROTOCOL_ERROR', zh)).toBe(
+          `token=<redacted> ${key}=<redacted> Retry at 20:30.`,
+        )
+      }
+    }
+  })
+
+  it('keeps independent details separate without inserting spaces after Chinese punctuation', () => {
+    const error = RequestError.internalError({
+      category: 'internal',
+      message: '服务繁忙。',
+      additionalDetails: 'Retry later. secret=private',
+      details: 'Try another region.',
+    })
+    const peer = 'codebuddy-code'
+    expect(requestFailureMessage(error, 'ACP_PROTOCOL_ERROR', true, { peer })).toBe(
+      '服务繁忙。Retry later. secret=<redacted> Try another region.',
+    )
+    expect(requestFailureMessage(error, 'ACP_PROTOCOL_ERROR', false, { peer })).toBe(
+      '服务繁忙。 Retry later. secret=<redacted> Try another region.',
+    )
+  })
+
+  it('preserves Codex budget advice after a redacted provider detail', () => {
+    const error = RequestError.internalError({
+      codexErrorInfo: 'sessionBudgetExceeded',
+      message: 'Account token=private',
+      additionalDetails: 'Check the session budget.',
+    })
+    const peer = '@agentclientprotocol/codex-acp'
+    expect(requestFailureMessage(error, 'ACP_RESOURCE_EXHAUSTED', true, { peer })).toBe(
+      '本次会话的预算已用完。请检查会话预算。Account token=<redacted> Check the session budget.',
+    )
+  })
+
+  it('drops credential headers and incomplete assignments without losing a separate instruction', () => {
+    for (const message of [
+      'X-Session-Token: private',
+      'auth-key=private',
+      'access_tokens: 1024',
+      'Input tokens: 1024private',
+      'Remaining tokens: 123.456',
+      'Remaining tokens: 123. access_tokens: private',
+      'Password: private value',
+      'Failed. token: private value',
+      'access_token=',
+      'Authorization: Bearer private',
+    ]) {
+      const error = RequestError.internalError({ message, additionalDetails: 'Retry later.' })
+      for (const zh of [true, false])
+        expect(requestFailureMessage(error, 'ACP_PROTOCOL_ERROR', zh)).toBe('Retry later.')
+    }
+  })
+
+  it.each([
+    ['Input tokens: 1024', '1024 input tokens'],
+    ['InputTokens: 1', '1 input token'],
+    ['Token limit: 1200', 'Token limit: 1200'],
+    ['Remaining tokens: 0. Retry at 20:30', '0 remaining tokens. Retry at 20:30'],
+    ['Output tokens: 20. token=private', '20 output tokens. token=<redacted>'],
+  ])('preserves safe token counts and still redacts the rest of %s', (message, expected) => {
+    const error = RequestError.internalError({ message })
+    for (const zh of [true, false]) expect(requestFailureMessage(error, 'ACP_PROTOCOL_ERROR', zh)).toBe(expected)
+  })
+
+  it('keeps the CodeBuddy refusal notice separate from the last redacted assignment', () => {
+    const error = RequestError.internalError({ category: 'internal', details: 'Busy. token=private' })
+    const response = {
+      stopReason: 'refusal' as const,
+      _meta: { 'codebuddy.ai/errorMessage': JSON.stringify(error.toErrorResponse()) },
+    }
+    expect(codeBuddyRefusalFailure(response, true)?.message).toBe(
+      'Busy. token=<redacted> 继续对话时，Agent 会跳过本轮内容。',
+    )
+    expect(codeBuddyRefusalFailure(response, false)?.message).toBe(
+      'Busy. token=<redacted> The Agent will skip this turn when you continue.',
+    )
+  })
+
   it('redacts before bounding, deduplicates and ignores opaque error data', () => {
     const reason = 'Try at 12:34. token=private'
     const display = (data: unknown) =>

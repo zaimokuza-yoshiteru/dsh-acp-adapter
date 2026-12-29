@@ -427,9 +427,11 @@ export async function createDshToolBridge(
     ...(readNativeFileTools && {
       isRoutedToAgent: (definition: ToolDefinition) => {
         const name = nativeFileToolNames.find((candidate) => candidate === definition.name)
-        return (
-          name !== undefined && readNativeFileTools()?.includes(name) === true && bridge.readRoutes([name]).has(name)
-        )
+        if (name === undefined) return false
+        const selected = readNativeFileTools()
+        if (!selected?.includes(name)) return false
+        // A reader's route depends on which writers are actually delegated.
+        return bridge.readRoutes(selected).routed.has(name)
       },
     }),
     ...(readAdmission === undefined ? {} : { readAdmission }),
@@ -622,7 +624,7 @@ export async function createDshToolBridge(
   // The connection owns caller identity. Keep native tool names intact so
   // upstream prompts, descriptions and plugin instructions share one contract.
   const scopedInstructions =
-    bridgeInstructions(definitions) +
+    bridgeInstructions(definitions, bridge.preferred.has('read')) +
     (bridge.routed.size === 0
       ? ''
       : ` For this workspace, the user selected Agent-native file operations for ${[...bridge.routed].sort().join(', ')}. Use an available native equivalent under its existing permissions. Respect explicit approval requirements and report unavailable operations.`)
@@ -1346,8 +1348,8 @@ export async function createDshToolBridge(
     needsRefresh: () => {
       if (directory.needsRefresh()) return true
       if (readNativeFileTools === undefined) return false
-      const current = bridge.readRoutes()
-      return current.size !== bridge.routed.size || [...bridge.routed].some((name) => !current.has(name))
+      const current = bridge.readRoutes().preferred
+      return current.size !== bridge.preferred.size || [...bridge.preferred].some((name) => !current.has(name))
     },
     instructions: `Current DSH tools connection: MCP server ${serverName}. ${toolDiscoveryInstructions(wireProfile)} ${scopedInstructions} Keep this address and caller identity within this session.${hasTeams ? ' Agent names resolve within the caller’s subagent tree.' : ''} To yield, give a brief progress update and end your response to receive pending DSH messages.`,
     servers,

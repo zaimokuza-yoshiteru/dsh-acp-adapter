@@ -4,6 +4,24 @@
 
 This log also covers release candidates. Check [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) for published installation commands, dates and package checksums.
 
+## 0.4.0-rc.1.3
+
+### 中文
+
+- 在 DSH 0.4.0-rc.1 中，同一配置目录装有旧版 Schemastery 时，适配器也能启动并即时应用设置变更。
+- 恢复或分叉会话后，如果 DSH 仍负责修改文件，即使优先使用 Agent 的本地读取工具，也会保留已获授权的 DSH 读取入口。修改前仍需完整重读，防止覆盖人工改动。
+- 并行会话中，优先交给 Agent 的文件操作临时回到 DSH 时，OpenCode 不会因此启用同名工具的项目免询问授权。
+- 服务返回的错误详情含敏感字段时，脱敏后仍会保留其他字段中的重试时间和处理建议。
+- DSH 工具的 MCP 授权失败或取消时，相关工具卡片会提示如何排查。保留原始错误，方便核对审批答复是否送达。
+
+### English
+
+- The adapter starts and applies settings changes in DSH 0.4.0-rc.1 even when the same profile contains an older Schemastery.
+- Restored and forked chats keep an authorized DSH reader available when DSH still handles edits, even if you prefer Agent-native reads. A full reread before editing protects changes made outside the chat.
+- When concurrent chats temporarily route an Agent-native file operation through DSH, OpenCode no longer picks up a project grant for the matching tool.
+- Redacting sensitive fields in provider errors preserves retry times and recovery advice in separate fields.
+- Failed or cancelled MCP approvals for DSH tools now show troubleshooting guidance alongside the original error. You can check whether the approval reply reached the Agent.
+
 ## 0.4.0-rc.1.2
 
 ### 中文

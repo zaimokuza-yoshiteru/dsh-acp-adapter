@@ -176,16 +176,26 @@ function diagnostic(value: unknown): string {
   // A quota notice can contain an account link and the only reset time.
   const line = value
     .replace(/^internal (?:server )?error:\s*/i, '')
+    // The shared redactor treats "tokens:" as a credential label. Rephrase
+    // only complete, known numeric counters. The rest still gets scanned.
+    .replace(
+      /^[ \t]*(input|output|total|remaining|cache ?(?:read|write)) ?tokens[ \t]*:[ \t]*(0|[1-9]\d{0,14})(?=$|\.(?:[ \t]|$))/i,
+      (_, kind: string, count: string) =>
+        `${count} ${kind.toLowerCase().replace(/^cache ?/, 'cache ')} token${count === '1' ? '' : 's'}`,
+    )
     // Parentheses can be part of a URL query. Only restore the punctuation
     // used around a plan link in a Codex usage notice.
     .replace(/\bhttps?:\/\/\S+/gi, (url) => (url.endsWith('),') ? '[URL]),' : '[URL]'))
-  // Drop compound headers, quoted assignments, command lines and response
-  // bodies. A token-by-token replacement can leave a second credential visible.
+  // Drop compound headers, quoted or incomplete assignments, command lines
+  // and response bodies. A partial mask can leak a second credential or
+  // treat the next diagnostic as the value of a dangling assignment.
   if (
     /(?:^|\s)--?[\w-]+(?:\s|=)|[{\[]\s*["'{]|-----BEGIN |<\/?[a-z][\w:-]*(?:\s|>)/i.test(line) ||
     /(?:\/(?:Users|home)\/|[A-Z]:[\\/]Users[\\/])/i.test(line) ||
     /\b(?:cookie|authorization|key)\s*[:=]|\b(?:api[ _-]?key|bearer|basic)\s+\S/i.test(line) ||
-    /\b[\w-]*(?:token|key|secret|passw(?:or)?d|credential|cookie|authorization)[\w-]*["']?\s*[:=]\s*["']/i.test(line)
+    /\b[\w-]*(?:token|key|secret|passw(?:or)?d|credential|cookie|authorization)[\w-]*["']?\s*(?::|=\s*(?:["']|$))/i.test(
+      line,
+    )
   )
     return ''
   const text =
@@ -193,6 +203,18 @@ function diagnostic(value: unknown): string {
       .trim()
       .split(/[\r\n\u0085\u2028\u2029]/, 1)[0] ?? ''
   return /^(?:internal (?:server )?error[.!]?|[\[{].*)$/i.test(text) ? '' : text
+}
+
+// Keep independent provider fields separate through the final redaction.
+// Otherwise an assignment like token=<redacted> absorbs the next word.
+function joinDiagnostics(zh: boolean, ...lines: (string | false | undefined)[]): string {
+  let text = ''
+  for (const line of lines) {
+    if (!line) continue
+    if (text && (!zh || !/[。！？]$/.test(text))) text += ' '
+    text += line
+  }
+  return text
 }
 
 export function signInFailureHint(error: RequestError, zh: boolean): string {
@@ -218,7 +240,11 @@ export function codeBuddyRefusalFailure(response: PromptResponse, zh: boolean) {
     kind === 'auth_required' ? signInFailureHint(error, zh) : requestFailureMessage(error, code, zh, { peer })
   return {
     code,
-    message: reason + (zh ? '继续对话时，Agent 会跳过本轮内容。' : ' The Agent will skip this turn when you continue.'),
+    message: joinDiagnostics(
+      zh,
+      reason,
+      zh ? '继续对话时，Agent 会跳过本轮内容。' : 'The Agent will skip this turn when you continue.',
+    ),
   }
 }
 
@@ -283,7 +309,7 @@ function codexQuotaMessage(
   // The limit name can come from a private provider. Keep only the retry clock.
   const named = nativeQuota && /^You['’]ve hit your usage limit for /.test(error.message)
   const extra = spend || named ? [] : [...new Set(details.map((line) => line.replace(usage, '')).filter(Boolean))]
-  const format = (hint: string) => [hint, retry, ...extra].filter(Boolean).join(zh ? '' : ' ')
+  const format = (hint: string) => joinDiagnostics(zh, hint, retry, ...extra)
   switch (spend || data.codexErrorInfo) {
     case 'workspaceCredits':
       return format(
@@ -377,17 +403,18 @@ function codexQuotaMessage(
     : scoped
       ? `This request reached its ${period}usage limit.`
       : `You’ve reached your ${period}Codex usage limit.`
-  const more = extra.filter((line) => !codexRetryClock(line)).join(' ')
+  const more = extra.filter((line) => !codexRetryClock(line))
   const next =
     retry ||
     when ||
     reviewAdvice ||
-    (!more && (zh ? '请在「套餐与额度」或 Codex 中查看用量。' : 'Check your usage in Plan and quota or in Codex.'))
+    (!more.length &&
+      (zh ? '请在「套餐与额度」或 Codex 中查看用量。' : 'Check your usage in Plan and quota or in Codex.'))
   const admin =
     extra.some((line) => /^To get more access now, send a request to your admin or /i.test(line)) &&
     (zh ? '如需提前恢复，请联系管理员。' : 'For earlier access, contact your administrator.')
   const switchModel = named && (zh ? '可切换模型。' : 'You can switch models.')
-  return [hint, switchModel, next, admin, more].filter(Boolean).join(zh ? '' : ' ')
+  return joinDiagnostics(zh, hint, switchModel, next, admin, ...more)
 }
 
 // The v1 placeholder "Codex turn failed." can accompany a specific cause.
@@ -498,7 +525,7 @@ export function requestFailureMessage(
   const codexHint = codex && error.code === -32603 && codexFailureHint(data.codexErrorInfo, code, zh)
   const specific =
     options.peer === 'OpenCode' ? openCodeFailureHint(error, zh) : buddy ? codeBuddyFailureHint(error, zh) : undefined
-  if (specific) return [specific, retry].filter(Boolean).join(zh ? '' : ' ')
+  if (specific) return joinDiagnostics(zh, specific, retry)
   const claude =
     options.peer === claudePeer && (error.code === -32603 || error.code === -32003)
       ? claudeFailureHint(data, code, zh)
@@ -563,7 +590,7 @@ export function requestFailureMessage(
     if (exhausted && (!claude || data.errorKind === 'rate_limit'))
       hint += zh ? '请查看账户用量。' : 'Check your account usage.'
   }
-  const detail = quota || [hint, retry, ...lines].filter(Boolean).join(zh ? '' : ' ')
+  const detail = quota || joinDiagnostics(zh, hint, retry, ...lines)
   // Only a generic internal failure can fall back to verified Host observations.
   const generic = data.codexErrorInfo == null || data.codexErrorInfo === 'other'
   const message =

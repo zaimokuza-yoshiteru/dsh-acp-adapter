@@ -53,7 +53,7 @@ export { reviewActivityElement } from './ReviewReplyActivityNode.ts'
 import css from './AcpActivityNode.module.css'
 import { nativeOwner, NativeTerminalOutputNotice, type NativeToolOwner } from './native-tool-renderer.ts'
 import type { AcpLocaleKey } from './locales.ts'
-import { activityToolOutput, type ActivityToolOutputItem } from './activity-tool-output.ts'
+import { activityToolOutput, mcpApprovalIssue, type ActivityToolOutputItem } from './activity-tool-output.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
@@ -886,7 +886,7 @@ export function ActivityRow(props: {
       ),
       h(
         'div',
-        { className: css.reviewHint, role: 'status' },
+        { className: css.activityHint, role: 'status' },
         retryAt ? props.t('activity.reviewRetry', { time: retryAt }) : props.t('activity.reviewCheck'),
       ),
     )
@@ -908,11 +908,21 @@ export function ActivityRow(props: {
       body,
     )
   }
-  if (usesNativeActivityToolProjection(full))
+  if (usesNativeActivityToolProjection(full)) {
+    const approval = full.status === 'failed' ? mcpApprovalIssue(detailValue(full)) : undefined
     return h(
       'div',
       null,
       props.renderTool?.(full, useObservedDisclosure),
+      approval &&
+        h(
+          'div',
+          { className: css.activityHint, role: 'status', 'data-acp-mcp-approval': approval },
+          props.t(`activity.mcpApproval.${approval}`, {
+            audit: props.t('auditTitle'),
+            permissions: props.t('auditCategoryPermission'),
+          }),
+        ),
       openChild === undefined
         ? null
         : h(
@@ -928,6 +938,7 @@ export function ActivityRow(props: {
             props.t(full.display.unavailable === 'invalid' ? 'activity.detailInvalid' : 'activity.detailTooLarge'),
           ),
     )
+  }
   return activityRowElement({ ...props, row: full, open, onToggle: toggle })
 }
 

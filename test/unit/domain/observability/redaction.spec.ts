@@ -6,6 +6,21 @@ import {
 } from '../../../../src/domain/observability/redaction.ts'
 
 describe('shared secret redaction', () => {
+  it('masks access keys and prefixed credentials in diagnostics and saved tool output', () => {
+    const fields = { access_key: 'one', authKey: 'two', _token: 'three', '0_api_key': 'four' }
+    const safe = 'access_key=<redacted> authKey=<redacted> _token=<redacted> 0_api_key=<redacted>'
+    expect(redactSecretText('access_key=one authKey=two _token=three 0_api_key=four')).toBe(safe)
+    expect(redactSecretText(safe)).toBe(safe)
+    expect(redactActivityValue({ ...fields, inputTokens: 42, key: 'setting' })).toEqual({
+      access_key: '[redacted]',
+      authKey: '[redacted]',
+      _token: '[redacted]',
+      '0_api_key': '[redacted]',
+      inputTokens: 42,
+      key: 'setting',
+    })
+  })
+
   it('masks unlabelled provider formats in prose and structured activity without hiding counters', () => {
     const secrets = ['glpat-' + 'a'.repeat(20), 'npm_' + 'b'.repeat(36), 'hf_' + 'c'.repeat(30)]
     const value = 'Before ' + secrets.join(' / ') + ' after'

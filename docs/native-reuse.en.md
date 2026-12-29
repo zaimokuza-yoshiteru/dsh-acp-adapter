@@ -81,6 +81,7 @@ When Codex allows a custom answer, select an option or type your own answer on t
 - The bridge uses the active `ToolStep` and `tools.execute`. Removing or replacing a tool cancels pending approvals for the old definition. PTC exposes only `run_code` directly. The Host still checks the underlying tools.
 - DSH Bash declares `description` as required to the model. Execution accepts omission but rejects blank descriptions. Sandbox and approval rules still apply.
 - The ACP file interface and the DSH tool bridge guard against overlapping writes to the same local file within one plugin instance. After a conflict, reread the entire file with the interface you will use to write and merge any changes. For a large file, read consecutive pages from line one using the same tool and file version. A preview or an edit tool’s internal read cannot clear a conflict. Switching interfaces also requires a full read because their versions differ. Remote hosts have separate records.
+- If you prefer Agent-native reads but DSH still handles writes, edits or patches, the adapter keeps DSH `read` available when the current step permits it. After resuming or forking a chat, ask the Agent to reread existing files in full through DSH before editing them. If reading is unavailable, check the project permissions. The adapter never grants access automatically.
 - When an Agent session resumes after DSH restarts, previous file versions are unavailable. Reread existing files in full before modifying them. Creating new files still works. In a fresh session, a direct first ACP write checks for changes during staging and refuses to replace final symlinks. Other processes, terminals and Agent tools that write directly to disk do not participate in this coordination.
 - When multiple sessions edit one Git worktree, the DSH workspace summary can include another session’s files. Use separate worktrees for independent reviews. Switching worktrees requires a connection with fork support. Otherwise start a chat in the target worktree. The adapter waits for ongoing operations to settle and registers the new directory.
 - Remote execution affects supported DSH tools. The Agent process, login and built-in tools stay where configured. If all operations need DSH auditing, also restrict built-in tools at the Agent.
@@ -137,7 +138,11 @@ Use DSH sidebar search to find indexed prompts, replies and reasoning. Select a 
 
 ## Troubleshooting and feedback
 
+If an older adapter fails to start with `volatile is not a function`, another plugin may have installed an older Schemastery in the same profile. [Update the adapter](../README.en.md#install-and-update) to a version matching DSH and restart DSH. The adapter bundles its settings validator, so you can leave the other plugins’ dependencies in place.
+
 If you leave a new chat before sending the first message, it may disappear from the sidebar. Select **New Session** in the same workspace and check for your draft.
+
+If you see `user rejected MCP tool call`, check **Troubleshooting and feedback → Permissions** and your Agent’s approval mode. Both a declined request and a failed approval response can produce this message. If you saw no prompt, include the Agent, CLI and plugin versions and whether you were in the main chat or a subagent session when reporting the problem.
 
 If output stalls, refresh the ACP diagnostics panel in the chat to see whether it is waiting for an Agent, a tool or a person. Cancelling a permission request only dismisses that request. Use Stop to end the turn. If Antigravity asks for verification, complete it in Antigravity. If authentication failed after dispatch, check the workspace and task history before sending again.
 
