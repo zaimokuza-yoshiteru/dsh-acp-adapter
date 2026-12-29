@@ -3,15 +3,26 @@ import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { AcpNativeForkRejection } from '../../contract/remote.ts'
 import type { AcpRemoteLike } from '../data/acp-remote.ts'
-import { NativeForkJournalError, sameForkIntent, type NativeForkJournal } from './native-fork-journal.ts'
+import {
+  NativeForkJournalError,
+  sameForkIntent,
+  type NativeForkIntent,
+  type NativeForkJournal,
+} from './native-fork-journal.ts'
 
 export type NativeForkFailure =
   | 'workspace-attach'
   | 'storage'
   | 'access-denied'
+  | 'auth-required'
   | 'fork-unsupported'
   | 'fork-history-unsupported'
   | AcpNativeForkRejection
+
+function forkFailure(code?: string): NativeForkFailure | undefined {
+  if (code === 'dsh-acp/auth-required') return 'auth-required'
+  if (code === 'dsh-acp/user-rejected' || code === 'remote-access/denied') return 'access-denied'
+}
 
 export interface NativeForkRecovery {
   readonly kind: 'unknown' | 'abandoned' | 'cleanup'
@@ -27,6 +38,7 @@ interface NativeForkDependencies {
   readonly sessions: Pick<ISessions, 'fork'>
   readonly scope: AcpRemoteLike['nativeForkScope']
   readonly unsupported: AcpRemoteLike['nativeForkUnsupported']
+  readonly prepare?: AcpRemoteLike['prepareNativeFork']
   readonly register: AcpRemoteLike['registerNativeFork']
   readonly journal: (scope: string, source: string, atSeq: number) => NativeForkJournal
   readonly open: (child: SessionId) => void
@@ -112,7 +124,12 @@ export class AcpNativeForkCoordinator {
     return operation
   }
 
-  private async perform(source: SessionId, atSeq: number, restart?: NativeForkRecovery): Promise<void> {
+  private async perform(
+    source: SessionId,
+    atSeq: number,
+    restart?: NativeForkRecovery,
+    expected?: { scope: string; intent?: NativeForkIntent },
+  ): Promise<void> {
     let child: SessionId | undefined
     let reason: NativeForkFailure | undefined
     let outcomeUnknown = false
@@ -122,11 +139,7 @@ export class AcpNativeForkCoordinator {
     try {
       const scope = await this.deps.scope(source)
       if (!scope.ok) {
-        failed(
-          scope.error.code === 'remote-access/denied' || scope.error.code === 'dsh-acp/user-rejected'
-            ? 'access-denied'
-            : 'unavailable',
-        )
+        failed(forkFailure(scope.error.code) ?? 'unavailable')
         return
       }
       if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(scope.value)) {
@@ -134,8 +147,14 @@ export class AcpNativeForkCoordinator {
         return
       }
       if (this.disposed) return
+      if (expected && scope.value !== expected.scope) {
+        failed('unavailable')
+        return
+      }
       const journal = this.deps.journal(scope.value, source, atSeq)
       const intent = journal.read()
+      // A rebuild owns only an empty slot. Recovery may adopt only the exact record just observed.
+      if (expected && !sameForkIntent(intent, expected.intent)) return
       if (
         intent?.phase === 'creating' ||
         (intent?.phase === 'abandoned' && (restart?.scope !== scope.value || restart.attempt !== intent.attempt))
@@ -155,26 +174,65 @@ export class AcpNativeForkCoordinator {
         failed('workspace-attach')
         return
       }
+      if (intent?.phase === 'opened' && !this.deps.prepare) {
+        failed('unavailable')
+        return
+      }
+      let operationId: string | undefined
+      let registeredAlready = false
+      let needsPrepare = child !== undefined && !!this.deps.prepare
       if (child === undefined) {
         const check = await this.deps.unsupported(source, atSeq, scope.value).catch(() => undefined)
         if (this.disposed) return
         // A recovered child or an unresolved creation always takes precedence,
         // including when another coordinator updated this tab during the query.
-        if (!sameForkIntent(journal.read(), intent)) return this.perform(source, atSeq, restart)
-        if (check?.ok && check.value) {
-          failed(check.value === 'historical-position' ? 'fork-history-unsupported' : 'fork-unsupported')
+        const latest = journal.read()
+        if (!sameForkIntent(latest, intent)) {
+          if (expected || restart || !latest || latest.phase === 'opened') return
+          return this.perform(source, atSeq, undefined, { scope: scope.value, intent: latest })
+        }
+        if (!check?.ok) {
+          failed(forkFailure(check?.error.code) ?? 'unavailable')
           return
         }
-        if (check?.ok === false && check.error.code === 'dsh-acp/native-fork-scope-unavailable') {
-          failed('unavailable')
+        if (check.value === 'needs-prepare') needsPrepare = true
+        else if (check.value !== false) {
+          failed(
+            check.value === 'historical-position'
+              ? 'fork-history-unsupported'
+              : check.value === true
+                ? 'fork-unsupported'
+                : 'unavailable',
+          )
           return
         }
-        if (check?.ok === false && check.error.code === 'dsh-acp/user-rejected') {
-          failed('access-denied')
+      }
+      if (needsPrepare) {
+        const id = randomUUID()
+        const result = await this.deps.prepare?.(source, atSeq, scope.value, id, child)
+        if (this.disposed || !sameForkIntent(journal.read(), intent)) return
+        if (!result?.ok) {
+          failed(forkFailure(result?.error.code) ?? 'unavailable')
           return
         }
-        // Missing evidence (including a peer without this optional read grant)
-        // leaves native admission in charge of the operation and its permissions.
+        if (result.value === 'ready') operationId = id
+        else if (child && result.value === 'bound' && intent?.phase === 'opened') {
+          // Only a confirmed open followed by a durable binding completes the previous branch.
+          if (!journal.replace(intent, undefined)) return
+          return this.perform(source, atSeq, undefined, { scope: scope.value })
+        } else if (child && (result.value === 'registered' || result.value === 'bound')) registeredAlready = true
+        else if (!child || result.value !== 'ordinary') {
+          failed(
+            result.value === 'fork-unsupported'
+              ? 'fork-unsupported'
+              : result.value === 'historical-position'
+                ? 'fork-history-unsupported'
+                : 'unavailable',
+          )
+          return
+        }
+      }
+      if (child === undefined) {
         // A lost native response cannot be retried as another creation. Persist
         // uncertainty before dispatch, then refine it as soon as Native names a child.
         const creating = { phase: 'creating', attempt: randomUUID() } as const
@@ -228,20 +286,29 @@ export class AcpNativeForkCoordinator {
         }
       }
       if (this.disposed || child === undefined) return
-      const created = { phase: 'created', child } as const
+      const created = intent?.phase === 'opened' ? intent : ({ phase: 'created', child } as const)
       if (!sameForkIntent(journal.read(), created)) return
-      const registered = await this.deps.register(child, source, atSeq)
+      const registered = registeredAlready
+        ? { ok: true as const }
+        : operationId
+          ? await this.deps.register(child, source, atSeq, operationId, scope.value)
+          : await this.deps.register(child, source, atSeq)
       if (this.disposed || !sameForkIntent(journal.read(), created)) return
       if (!registered.ok) {
         reason =
           registered.error.code === 'dsh-acp/native-fork-rejected'
             ? registered.error.details.reason
-            : registered.error.code === 'remote-access/denied' || registered.error.code === 'dsh-acp/user-rejected'
-              ? 'access-denied'
-              : undefined
+            : forkFailure(registered.error.code)
         throw registered.error
       }
       this.deps.open(child)
+      // Keep the seed addressable for an explicit recheck until the first
+      // remote binding exists. No grant or operation ID is persisted.
+      if (created.phase === 'opened') return
+      if (operationId) {
+        journal.replace(created, { phase: 'opened', child })
+        return
+      }
       try {
         journal.replace(created, undefined)
       } catch {

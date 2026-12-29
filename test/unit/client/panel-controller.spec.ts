@@ -335,10 +335,18 @@ describe('AcpPanelController targeted health checks', () => {
     const read = controller.refreshHealth()
     expect(store.getSnapshot().health.checkingAgentIds).toEqual([])
     await read
+    expect(store.getSnapshot().health.agentErrors).toEqual({})
     const all = controller.refreshHealth(true)
     expect(store.getSnapshot().health.checkingAgentIds).toEqual(['devin', 'generic'])
     await all
     expect(store.getSnapshot().health).toMatchObject({ status: 'unreachable', checkingAgentIds: [] })
+    expect(store.getSnapshot().health.agentErrors).toEqual({ devin: 'unreachable', generic: 'unreachable' })
+    health.mockResolvedValue({ ok: true, value: view([row('devin', '1'), row('generic', '1')]) })
+    await controller.refreshAgentHealth('generic')
+    await controller.refreshHealth(false)
+    expect(store.getSnapshot().health.agentErrors).toEqual({ devin: 'unreachable' })
+    await controller.refreshHealth(true)
+    expect(store.getSnapshot().health.agentErrors).toEqual({})
     controller.dispose()
   })
 
@@ -418,7 +426,9 @@ describe('AcpPanelController targeted health checks', () => {
     await vi.waitFor(() => expect(store.getSnapshot().health.agentErrors).toEqual({ 'new-agent': 'Connection failed' }))
     expect(store.getSnapshot().health.status).toBe('ready')
     expect(store.getSnapshot().settings.agents['new-agent']).toEqual(config)
-    await controller.refreshAgentHealth('new-agent')
+    const retry = controller.refreshAgentHealth('new-agent')
+    expect(store.getSnapshot().health.agentErrors).toEqual({ 'new-agent': 'Connection failed' })
+    await retry
     expect(store.getSnapshot().health.agentErrors).toEqual({})
     expect(store.getSnapshot().health.rows.map(({ id, version }) => [id, version])).toEqual([
       ['generic', '1'],

@@ -664,8 +664,10 @@ export async function installInstalledProfileRegistry(
       ctx,
       sidecar,
       (id, owner, binding, point) =>
-        ownsProvider(binding.provider) &&
-        profileAdapters.get(binding.profileId)?.liveReplyForkUnsupported(id, owner, binding, point) === true,
+        ownsProvider(binding.provider)
+          ? (profileAdapters.get(binding.profileId)?.liveForkStatus(id, owner, binding, point) ?? 'busy')
+          : 'busy',
+      (binding) => (ownsProvider(binding.provider) ? profileAdapters.get(binding.profileId) : undefined),
     ))
     let nativeForkScope:
       { readonly ok: true; readonly value: string } | { readonly ok: false; readonly error: unknown } | undefined
@@ -742,8 +744,9 @@ export async function installInstalledProfileRegistry(
         return nativeForkScope.value
       },
       nativeForkUnsupported: registrar.unsupported,
-      nativeFork: (sessionId, sourceSessionId, atSeq) =>
-        registrar.register({ dshSessionId: sessionId, sourceSessionId, atSeq }),
+      prepareNativeFork: registrar.prepare,
+      nativeFork: (sessionId, sourceSessionId, atSeq, handle, authority, authorizeOrdinary) =>
+        registrar.register({ dshSessionId: sessionId, sourceSessionId, atSeq }, handle, authority, authorizeOrdinary),
       registry: {
         nativeReviewCatalogs: () => nativeReviewCatalogs(ctx),
         // Remote health addresses a configured profile by its stable settings

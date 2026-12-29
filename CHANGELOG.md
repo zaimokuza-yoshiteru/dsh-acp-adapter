@@ -4,6 +4,22 @@
 
 This log also covers release candidates. Check [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) for published installation commands, dates and package checksums.
 
+## 0.4.0-rc.2.2
+
+### 中文
+
+- 在 DSH 0.4.0-rc.2 中，可以从「添加 Agent」旁扫描 DSH 主机上的已知启动命令。扫描不会启动 Agent 或保存配置。重新检查连接时，保留上一次的诊断和展开状态。
+- 为可核实的成员列表和团队任务查询提供只读标注，让 Agent 按自己的权限规则判断。Antigravity 转交人工的请求保留确认步骤，DSH 仍会在执行前检查授权。
+- Antigravity 需要登录时可确认后在主机授权。支持从已核实的历史回复分叉。分叉后重新加载子会话的工具和配置，无法核实历史时保留原会话。
+- Codex 独立的浏览器完成标记不再作为回答展示，正文和代码中的相同文本仍然保留。
+
+### English
+
+- Scan the DSH host for known Agent commands next to **Add Agent** in DSH 0.4.0-rc.2. Scanning neither starts Agents nor saves settings. Connection rechecks keep the previous diagnostic and its expanded state.
+- Verified member and team task queries carry read-only hints so Agents can apply their own permission rules. Antigravity requests escalated to a person still require confirmation. DSH checks access before execution.
+- Authorize Antigravity on the host when prompted. Fork from a verified past reply and reload the child session’s tools and settings. If the history cannot be verified, the original chat stays intact.
+- Hide standalone Codex browser completion markers while preserving matching text in prose and code.
+
 ## 0.4.0-rc.2.1
 
 ### 中文

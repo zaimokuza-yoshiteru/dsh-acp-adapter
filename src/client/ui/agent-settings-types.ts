@@ -5,6 +5,7 @@ import type { AccountTarget } from './account-query.ts'
 import type { AcpLocaleKey } from './locales.ts'
 import type { AcpPanelSnapshot } from '../data/stores/panel-store.ts'
 import { type AcpAccountUsageView } from '../../contract/account-usage.ts'
+import type { CatalogMatch } from '../../contract/catalog-command.ts'
 import type { AcpStorageView } from '../../contract/remote.ts'
 import type { ApprovalReviewSelection, ReviewHighRiskAction } from '../../contract/approval-review.ts'
 
@@ -19,6 +20,7 @@ export interface AcpSectionWire {
   readonly openModelSettings?: (() => void) | undefined
   formatLocale?(): string
   storageUsage(): Promise<AcpStorageView>
+  scanLocalAgents(): Promise<CatalogMatch[]>
   scheduleStorageCompaction(enabled: boolean): Promise<AcpStorageView>
   accountUsage(
     target: AccountTarget,

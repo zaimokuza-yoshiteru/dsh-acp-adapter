@@ -21,6 +21,7 @@ import type { AcpStubAgentConfig } from '../../domain/session/agent-config.ts'
 import { effectiveRuntimeOf, retiredAgentReason } from '../../contract/agent-config.ts'
 import { matchesReviewer, type CliReviewer } from '../../contract/review-cli.ts'
 import { modelProbeOptions, supportsAgentManagedModels } from '../../agents/compatibility.ts'
+import { supportsPersonalOAuth } from '../../agents/antigravity.ts'
 import { acpConfigOptionsSnapshot } from '../../protocol/v1/config-options.ts'
 import { optionsForModel, reasoningChoices } from '../../domain/session/acp-config-options.ts'
 import { acpCanonicalHash16 } from '../../persistence/sidecar.ts'
@@ -110,6 +111,7 @@ export interface AcpProbeCacheEntry {
     | {
         readonly kind: 'error'
         readonly failureKind: ProbeFailureKind
+        readonly personalOAuth?: boolean
         readonly error: LlmError
         readonly probePhase: AcpProbePhase | undefined
       }
@@ -391,6 +393,7 @@ export class AcpStubAdapter extends LlmAdapter {
       if (cached.result.kind === 'ok') return cached.result.models
       const catalog = this.lastGoodCatalog.get(provider)
       if (catalog?.key === key) return catalog.models
+      if (cached.result.personalOAuth) return probeModels(provider, undefined)
       throw cached.result.error
     }
     const pending = this.inflight.get(provider)
@@ -496,6 +499,7 @@ export class AcpStubAdapter extends LlmAdapter {
     queue: ModelDiscoveryQueue,
     partial: (models: readonly LlmModelInfo[]) => void,
   ): Promise<readonly LlmModelInfo[]> {
+    let personalOAuth: boolean | undefined
     const publish = (probe: AcpProbeResult | Omit<AcpProbeResult, 'cleanup'>) => {
       signal.throwIfAborted()
       const models = probeModels(provider, probe.configOptions)
@@ -569,6 +573,11 @@ export class AcpStubAdapter extends LlmAdapter {
             },
         {
           ...this.probeOptions,
+          ...(runtimeId === 'antigravity' && {
+            onSessionAuthRequired: (methods: readonly acp.AuthMethod[]) => {
+              personalOAuth = supportsPersonalOAuth(methods)
+            },
+          }),
           ...(preparation?.cwd === undefined ? {} : { cwd: preparation.cwd }),
           ...modelDiscovery,
           signal,
@@ -606,7 +615,13 @@ export class AcpStubAdapter extends LlmAdapter {
       this.cache.set(provider, {
         key,
         at: Date.now(),
-        result: { kind: 'error', failureKind: failure.kind, error: failure.error, probePhase: failure.phase },
+        result: {
+          kind: 'error',
+          failureKind: failure.kind,
+          error: failure.error,
+          probePhase: failure.phase,
+          ...(personalOAuth !== undefined && { personalOAuth }),
+        },
       })
       const catalog = this.lastGoodCatalog.get(provider)
       if (catalog?.key === key) {
@@ -615,6 +630,8 @@ export class AcpStubAdapter extends LlmAdapter {
         )
         return catalog.models
       }
+      // Keep the first interactive turn reachable without marking the probe healthy.
+      if (personalOAuth) return probeModels(provider, undefined)
       throw failure.error
     } finally {
       if (preparation !== undefined) {

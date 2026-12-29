@@ -40,6 +40,7 @@ export function AcpSection(props: AcpSectionProps): ReactNode {
   const mayBrowse = props.useRemoteAccess?.('directoryPicker/list')
   const mayPick = props.useRemoteAccess?.('directoryPicker/pick')
   const mayManage = props.useRemoteAccess?.('settings/mutate')
+  const mayScan = props.useRemoteAccess?.('dshAcp/scanLocalAgents')
   const mayReadAccount = props.useRemoteAccess?.('dshAcp/accountUsage')
   const mayReadStorage = props.useRemoteAccess?.('dshAcp/storageUsage')
   const maySchedule = props.useRemoteAccess?.('dshAcp/scheduleStorageCompaction')
@@ -59,6 +60,7 @@ export function AcpSection(props: AcpSectionProps): ReactNode {
     useStore,
     panel,
     picker,
+    mayScan: mayScan === true,
     mayManage: mayManage === true,
     mayReadAccount: mayReadAccount === true,
     mayReadStorage: mayReadStorage === true,
@@ -67,6 +69,7 @@ export function AcpSection(props: AcpSectionProps): ReactNode {
 }
 
 function Loaded({
+  mayScan,
   mayManage,
   mayReadAccount,
   mayReadStorage,
@@ -76,6 +79,7 @@ function Loaded({
   useStore,
   panel,
 }: {
+  mayScan: boolean
   mayManage: boolean
   mayReadAccount: boolean
   mayReadStorage: boolean
@@ -90,11 +94,15 @@ function Loaded({
   const editorKey = useRef(0)
   const section = useRef<HTMLDivElement>(null)
   const addTrigger = useRef<HTMLButtonElement>(null)
+  const scanTrigger = useRef<HTMLButtonElement>(null)
+  const openedFromScan = useRef(false)
   const restoreAdd = useRef(false)
   useEffect(() => {
     if (!editor && restoreAdd.current) {
       restoreAdd.current = false
-      addTrigger.current?.focus()
+      const target = openedFromScan.current ? scanTrigger.current : undefined
+      ;(target ?? addTrigger.current)?.focus()
+      openedFromScan.current = false
     }
   }, [editor])
   // Opening the panel reads saved health. Adding an Agent or choosing Re-check runs a probe.
@@ -116,7 +124,8 @@ function Loaded({
     setEditor((previous) => (previous?.key === key ? null : previous))
     if (changed) panel.notifyOutcome?.('saved')
   }
-  const openAdd = (seed: AgentDraft): void => {
+  const openAdd = (seed: AgentDraft, scanned = false): void => {
+    openedFromScan.current = scanned
     setEditor({ key: ++editorKey.current, mode: 'add', seed })
   }
   const openEdit = (id: string): void => {
@@ -154,7 +163,26 @@ function Loaded({
   const readOnly = !settings.writable || !mayManage
   const agents = settings.agents
   const ids = sortedAgentIds(agents)
-  children.push(h('h2', { key: 'agents-title', className: css.sectionTitle }, t('agentConfiguration')))
+  children.push(
+    h(
+      'div',
+      { key: 'agents-title', className: css.agentActions },
+      h('h2', { className: css.sectionTitle }, t('agentConfiguration')),
+      editor?.mode !== 'add'
+        ? h(AgentCatalogMenu, { t, addTrigger, readOnly: readOnly || editor !== null, openAdd })
+        : null,
+      mayScan && !readOnly && !editor
+        ? h(AgentCatalogMenu, {
+            key: 'scan',
+            t,
+            addTrigger: scanTrigger,
+            readOnly: false,
+            scan: { panel, agents },
+            openAdd: (seed: AgentDraft) => openAdd(seed, true),
+          })
+        : null,
+    ),
+  )
 
   if (readOnly) children.push(h('p', { key: 'ro', className: css.notice }, t('readOnly')))
   if (snapshot.health.hostVersion !== undefined)
@@ -190,6 +218,28 @@ function Loaded({
         h('li', null, t('setupInstall')),
         h('li', null, t('setupAdd')),
         h('li', null, t('setupSelect')),
+      ),
+    )
+  }
+
+  if (editor?.mode === 'add') {
+    children.push(
+      h(
+        'div',
+        { key: 'add', className: css.rowCard },
+        h(AgentForm, {
+          picker,
+          key: `add-form-${editor.key}`,
+          t,
+          initial: editor.seed,
+          editingId: undefined,
+          agents,
+          readOnly,
+          panel,
+          editorKey: editor.key,
+          onClose: closeEditor,
+          onOpenAgent: openEdit,
+        }),
       ),
     )
   }
@@ -234,52 +284,19 @@ function Loaded({
     )
   }
 
-  if (editor?.mode === 'add') {
+  if (editor?.mode !== 'add' && (checkAll || retryHealth))
     children.push(
       h(
-        'div',
-        { key: 'add', className: css.rowCard },
-        h(AgentForm, {
-          picker,
-          key: `add-form-${editor.key}`,
-          t,
-          initial: editor.seed,
-          editingId: undefined,
-          agents,
-          readOnly,
-          panel,
-          editorKey: editor.key,
-          onClose: closeEditor,
-          onOpenAgent: openEdit,
-        }),
-      ),
-    )
-  }
-
-  // Match the native Models settings footer: two equal-width dashed entry
-  // points below the rows. The template chooser itself is the host Menu
-  // primitive, so its surface and interaction stay native across themes.
-  if (editor?.mode !== 'add')
-    children.push(
-      h(
-        'div',
-        { key: 'actions', className: css.addActions },
-        h(AgentCatalogMenu, { t, addTrigger, readOnly: readOnly || editor !== null, openAdd }),
-        checkAll || retryHealth
-          ? h(
-              'button',
-              {
-                type: 'button',
-                className: css.addButton,
-                disabled: refreshing || checkingAnyAgent || (checkAll && readOnly),
-                onClick: () => {
-                  panel.refreshHealth(checkAll)
-                },
-              },
-              h(IconRefreshOutlineMedium, { size: 14 }),
-              t(refreshing && checkingAnyAgent ? 'refreshing' : checkAll ? 'refreshAll' : 'activity.detailRetry'),
-            )
-          : null,
+        'button',
+        {
+          key: 'check',
+          type: 'button',
+          className: css.addButton,
+          disabled: refreshing || checkingAnyAgent || (checkAll && readOnly),
+          onClick: () => panel.refreshHealth(checkAll),
+        },
+        h(IconRefreshOutlineMedium, { size: 14 }),
+        t(refreshing && checkingAnyAgent ? 'refreshing' : checkAll ? 'refreshAll' : 'activity.detailRetry'),
       ),
     )
 

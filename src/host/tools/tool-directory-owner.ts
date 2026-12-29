@@ -10,6 +10,7 @@ interface ToolDirectoryOptions {
   readonly tools: Pick<Context['tools'], 'get'>
   /** Exact advertised owners; replacement registrations never update this directory. */
   readonly definitions: ReadonlyMap<string, ToolDefinition>
+  readonly readOnlyQueries?: ReadonlyMap<ToolDefinition, ToolDefinition['execute']>
   readonly lifetime: AbortSignal
   readonly isConnectionAvailable: () => boolean
   readonly isRoutedToAgent?: (definition: ToolDefinition) => boolean
@@ -100,6 +101,12 @@ export class ToolDirectoryOwner {
     const { agent, tools, readAdmission, definitions } = this.options
     const admission = readAdmission?.(agent)
     if (readAdmission !== undefined && (admission === undefined || (requireActive && !admission.isActive())))
+      return false
+    const advertised = this.options.readOnlyQueries?.get(definition)
+    if (
+      advertised &&
+      (definition.execute !== advertised || definition.host !== 'independent' || definition.resolveHost)
+    )
       return false
     const registered = definitions.get(name)
     return (

@@ -15,8 +15,10 @@ import type { SessionLogSnapshot } from '@deepseek-ai/dsh-session-query'
 import {
   assertNativeForkSeed,
   createNativeForkRegistrar,
+  inheritedForkMessage,
   registerNativeFork,
 } from '../../../src/host/composition/native-fork.ts'
+import { forkDisplayCopy } from '../../../src/contract/fork-messages.ts'
 import { AcpNativeForkError } from '../../../src/domain/session/native-fork-error.ts'
 import {
   applySessionFact,
@@ -57,6 +59,22 @@ function snapshots() {
 }
 
 describe('explicit ordinary native fork provenance', () => {
+  it.each(['auth-required', 'access-denied', 'candidate-not-available'] as const)(
+    'reopens %s in either locale',
+    (reason) => {
+      const zh = inheritedForkMessage('zh', reason, undefined)
+      const en = inheritedForkMessage('en', reason, undefined)
+      if (reason === 'auth-required') {
+        expect(zh).toBe('Agent 认证失败。请重新登录或检查 ACP 连接配置。')
+        expect(en).toBe('Agent authentication failed. Sign in again or check the ACP connection settings.')
+      }
+      for (const code of ['ACP_FORK_UNAVAILABLE', 'ACP_DELEGATED_FORK_UNAVAILABLE']) {
+        expect(forkDisplayCopy(code, zh)?.en).toBe(en)
+        expect(forkDisplayCopy(code, en)?.zh).toBe(zh)
+        expect(forkDisplayCopy(code, en + ' private')).toBeUndefined()
+      }
+    },
+  )
   async function liveSource(forkSupported = false) {
     const ctx = new Context()
     const binding = {
@@ -126,28 +144,28 @@ describe('explicit ordinary native fork provenance', () => {
     try {
       expect(await registrar.unsupported('source', 2)).toBe(true)
       recovery.mockResolvedValueOnce({ kind: 'reconnect-required' })
-      expect(await registrar.unsupported('source', 2)).toBe(false)
+      expect(await registrar.unsupported('source', 2)).toBe('unavailable')
       binding.committedPromptOrdinal++
-      expect(await registrar.unsupported('source', 2)).toBe(false)
+      expect(await registrar.unsupported('source', 2)).toBe('unavailable')
       binding.committedPromptOrdinal--
       events.push({ type: 'turn/start', seq: 4, data: {} }, { type: 'turn/end', seq: 5, data: {} })
-      expect(await registrar.unsupported('source', 2)).toBe(false)
-      expect(await registrar.unsupported('source', 5)).toBe(false)
+      expect(await registrar.unsupported('source', 2)).toBe('unavailable')
+      expect(await registrar.unsupported('source', 5)).toBe('unavailable')
       binding.committedPromptOrdinal++
-      expect(await registrar.unsupported('source', 2)).toBe('historical-position')
+      expect(await registrar.unsupported('source', 2)).toBe(true)
       expect(release).toHaveBeenCalledTimes(6)
       cut.inheritedEventCount = 4
       readEvents.mockClear()
-      expect(await registrar.unsupported('source', 2)).toBe(false)
+      expect(await registrar.unsupported('source', 2)).toBe('unavailable')
       expect(readEvents).not.toHaveBeenCalled()
-      expect(await registrar.unsupported('source', 5)).toBe(false)
+      expect(await registrar.unsupported('source', 5)).toBe('unavailable')
       expect(readEvents).toHaveBeenCalledWith(4, 6)
       cut.inheritedEventCount = 0
       readEvents.mockImplementationOnce(async (from, to) => {
         events.push({ type: 'session/title', seq: 6, data: {} })
         return events.slice(from, to)
       })
-      expect(await registrar.unsupported('source', 2)).toBe(false)
+      expect(await registrar.unsupported('source', 2)).toBe('unavailable')
       expect(readEvents).toHaveBeenLastCalledWith(0, 6)
       expect(release).toHaveBeenCalledTimes(9)
     } finally {
@@ -170,13 +188,13 @@ describe('explicit ordinary native fork provenance', () => {
       expect(events.reduce(applySessionFact, initialSessionFacts(events.length)).forkReplay).toBeNull()
       expect(await registrar.unsupported('source', 4)).toBe(supported ? 'historical-position' : true)
       partial.interrupted = false
-      expect(await registrar.unsupported('source', 4)).toBe(false)
+      expect(await registrar.unsupported('source', 4)).toBe('unavailable')
       partial.interrupted = true
       source.provider = 'other'
-      expect(await registrar.unsupported('source', 4)).toBe(false)
+      expect(await registrar.unsupported('source', 4)).toBe('unavailable')
       source.provider = binding.provider
       events[1] = { type: 'step/start', seq: 1, data: {} }
-      expect(await registrar.unsupported('source', 4)).toBe(false)
+      expect(await registrar.unsupported('source', 4)).toBe('unavailable')
     } finally {
       await ctx.fiber.dispose()
     }

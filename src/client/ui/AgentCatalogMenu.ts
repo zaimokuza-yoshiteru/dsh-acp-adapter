@@ -1,26 +1,48 @@
 import { createElement as h, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
-import { IconPlusOutlineMedium, Menu } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { IconPlusOutlineMedium, IconSearchOutlineMedium, Menu } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
-import { draftFromCatalogEntry, emptyDraft, type AgentDraft } from '../data/logic.ts'
+import { draftFromCatalogEntry, emptyDraft, type AcpAgentConfig, type AgentDraft } from '../data/logic.ts'
 import { catalogEntries, type AcpCatalogEntry } from '../data/catalog.ts'
-import type { AcpTranslate } from './agent-settings-types.ts'
+import type { CatalogMatch } from '../../contract/catalog-command.ts'
+import { availableLaunchers, scannedDraft } from './LocalAgentScan.ts'
+import type { AcpSectionWire, AcpTranslate } from './agent-settings-types.ts'
 import { adapterPackage } from './portal-scope.ts'
 import { AgentIcon } from './AgentIcon.ts'
 import css from './AcpSection.module.css'
 
 export function AgentCatalogMenu({
   t,
+  scan,
   addTrigger,
   readOnly,
   openAdd,
 }: {
   t: AcpTranslate
+  scan?: { panel: Pick<AcpSectionWire, 'scanLocalAgents'>; agents: Readonly<Record<string, AcpAgentConfig>> }
   addTrigger: RefObject<HTMLButtonElement | null>
   readOnly: boolean
   openAdd(seed: AgentDraft): void
 }) {
-  const [addMenuOpen, setAddMenuOpen] = useState(false)
+  const [open, setAddMenuOpen] = useState(false)
   const [query, setQuery] = useState('')
+  const [result, setResult] = useState<CatalogMatch[] | 'loading' | 'failed'>('loading')
+  const addMenuOpen = open && !readOnly
+  const scanPanel = scan?.panel
+  useEffect(() => {
+    if (!addMenuOpen || !scanPanel) return
+    let current = true
+    void scanPanel.scanLocalAgents().then(
+      (matches) => {
+        if (current) setResult(matches)
+      },
+      () => {
+        if (current) setResult('failed')
+      },
+    )
+    return () => {
+      current = false
+    }
+  }, [addMenuOpen, scanPanel])
   const addFooter = useRef<HTMLSpanElement>(null)
   // The native search field and footer share this menu's own portaled card.
   // Scope the card (including its anchor width), even when search has no matches.
@@ -71,22 +93,37 @@ export function AgentCatalogMenu({
         : undefined,
     [addMenuOpen],
   )
-  const entries = catalog?.search(query) ?? []
+  const matches = scan ? availableLaunchers(Array.isArray(result) ? result : [], scan.agents) : undefined
+  const entries = (catalog?.search(query) ?? []).filter((entry) => !matches || matches.has(entry.id))
+  const emptyMessage =
+    !matches || matches.size
+      ? t('catalogEmpty')
+      : result === 'loading'
+        ? t('scanningLocal')
+        : result === 'failed'
+          ? t('scanFailed')
+          : result.length === 0
+            ? t('scanEmpty')
+            : t('scanConfigured')
   const verified = entries.filter((entry) => entry.verification === 'adapter-tested')
   const unverified = entries.filter((entry) => entry.verification === 'unverified')
-  const catalogItem = (entry: AcpCatalogEntry) => ({
-    id: entry.id,
-    label: h(
-      'span',
-      { className: css.catalogEntry, title: entry.name },
-      h(AgentIcon, { id: entry.id, size: 17 }),
-      h('span', { className: css.catalogName, 'data-acp-catalog-name': '' }, entry.name),
-      entry.version === undefined ? null : h('span', { className: css.catalogVersion }, entry.version),
-    ),
-  })
+  const catalogItem = (entry: AcpCatalogEntry) => {
+    const detail = matches?.get(entry.id) ?? entry.version
+    return {
+      id: entry.id,
+      label: h(
+        'span',
+        { className: css.catalogEntry, title: entry.name },
+        h(AgentIcon, { id: entry.id, size: 17 }),
+        h('span', { className: css.catalogName, 'data-acp-catalog-name': '' }, entry.name),
+        detail === undefined ? null : h('span', { className: css.catalogVersion }, detail),
+      ),
+    }
+  }
   return h(Menu, {
     open: addMenuOpen,
     portal: true,
+    align: 'end',
     dense: true,
     maxVisibleRows: 10,
     search: {
@@ -94,13 +131,16 @@ export function AgentCatalogMenu({
       value: query,
       onChange: setQuery,
       clearLabel: t('catalogClear'),
-      emptyMessage: t('catalogEmpty'),
+      emptyMessage,
       skipAutoFocusOnTouch: true,
     },
     className: css.addMenu ?? '',
     listClassName: css.catalogMenu,
     minWidthFromAnchor: true,
     items: [
+      ...(matches && entries.length
+        ? [{ type: 'label' as const, id: 'scan-heading', text: t('scanFound', { count: entries.length }) }]
+        : []),
       ...(verified.length === 0
         ? []
         : [
@@ -145,7 +185,7 @@ export function AgentCatalogMenu({
         openAdd(emptyDraft())
         return
       }
-      const seed = draftFromCatalogEntry(id)
+      const seed = scan ? scannedDraft(id, matches?.get(id) ?? '', scan.agents) : draftFromCatalogEntry(id)
       if (seed !== undefined) openAdd(seed)
     },
     anchor: h(
@@ -153,18 +193,21 @@ export function AgentCatalogMenu({
       {
         type: 'button',
         ref: addTrigger,
-        'data-dsh-acp-add': '',
+        ...(scan
+          ? { 'data-dsh-acp-scan': '', 'aria-busy': addMenuOpen && result === 'loading' }
+          : { 'data-dsh-acp-add': '' }),
         className: css.addButton,
         disabled: readOnly,
         'aria-haspopup': 'menu',
         'aria-expanded': addMenuOpen,
         onClick: () => {
           setQuery('')
+          if (scan) setResult('loading')
           setAddMenuOpen((previous) => !previous)
         },
       },
-      h(IconPlusOutlineMedium, { size: 14 }),
-      t('addAgent'),
+      h(scan ? IconSearchOutlineMedium : IconPlusOutlineMedium, { size: 14 }),
+      t(scan ? 'scanLocal' : 'addAgent'),
     ),
   })
 }

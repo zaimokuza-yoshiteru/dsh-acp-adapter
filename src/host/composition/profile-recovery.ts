@@ -180,12 +180,14 @@ export class ProfileRecovery {
     try {
       if (this.sidecar === undefined) throw new Error('ACP sidecar is unavailable')
       await this.sidecar.writeRecoveryState(recovery)
-    } catch (error: unknown) {
+    } catch {
       this.remember(recovery)
-      throw LlmError.fromFailure({
-        message: `ACP recovery state could not be persisted: ${error instanceof Error ? error.message : String(error)}`,
-        code: 'ACP_RECOVERY_STATE_UNAVAILABLE',
-      })
+      // A failed recovery write cannot change the outcome of a dispatched fork.
+      if (errorCode !== 'ACP_FORK_FAILED' && errorCode !== 'ACP_FORK_UNAVAILABLE')
+        throw LlmError.fromFailure({
+          message: 'ACP recovery state could not be persisted.',
+          code: 'ACP_RECOVERY_STATE_UNAVAILABLE',
+        })
     }
     throw LlmError.fromFailure({
       message: userMessage,

@@ -10,7 +10,11 @@ import {
   type AcpExternalPolicyRequest,
 } from '../../contract/permission-policy.ts'
 import { devinChangesPermissionMode } from '../../contract/devin-review.ts'
-import { antigravityPathConflict, isAntigravityInteractionCall } from '../../agents/antigravity.ts'
+import {
+  antigravityEscalated,
+  antigravityPathConflict,
+  isAntigravityInteractionCall,
+} from '../../agents/antigravity.ts'
 import { automaticOnceOption, reviewPermissionRisk, type PermissionRiskReviewer } from './permission-review.ts'
 import type {
   AcpNativeQuestionUnavailable,
@@ -798,11 +802,12 @@ export function createAcpNativePermissionHandler(
     let evaluate: AcpNativeApprovalService['evaluateExternal']
     const realDevin = deps.permissionProfile === 'devin' && !deps.syntheticApproval
     const actor = deps.permissionProfile ?? 'opencode'
+    const escalated =
+      actor === 'antigravity' && (antigravityEscalated(params._meta) || antigravityEscalated(params.toolCall._meta))
+    const humanReviewOnly = deps.humanReviewOnly || escalated
     const reviewer =
-      !deps.syntheticApproval && !deps.humanReviewOnly && deps.riskReviewer?.actor === actor
-        ? deps.riskReviewer
-        : undefined
-    let humanCard = reviewer !== undefined || deps.humanReviewOnly !== undefined
+      !deps.syntheticApproval && !humanReviewOnly && deps.riskReviewer?.actor === actor ? deps.riskReviewer : undefined
+    let humanCard = reviewer !== undefined || !!humanReviewOnly
     let reviewCall = params.toolCall
     let agent: unknown
     try {
@@ -982,7 +987,7 @@ export function createAcpNativePermissionHandler(
       if (outcome === 'allow-once' || outcome === 'deny-once') {
         const kind = outcome === 'allow-once' ? 'allow_once' : 'reject_once'
         const option = automaticOnceOption(params.options, kind, realDevin)
-        if (option && (outcome === 'deny-once' || !deps.humanReviewOnly))
+        if (option && (outcome === 'deny-once' || !humanReviewOnly))
           return decide({ outcome: 'selected', optionId: option.optionId, selectedOptionKind: kind }, 'external-policy')
         // An ambiguous allow needs the full human choice; an unrepresentable
         // denial must never offer a later human grant as a fallback.
@@ -1157,6 +1162,7 @@ export function createAcpNativePermissionHandler(
           question: nativeInteractionQuestion
             ? params.toolCall.title!
             : [
+                escalated ? text.antigravityEscalation : undefined,
                 humanPolicyReason?.(text),
                 permissionFacts(
                   params.toolCall,

@@ -14,6 +14,7 @@ import type { ApprovalReviewIntents } from '../subagent/approval-intent.ts'
 import type { ReadStepToolAdmission } from './step-tool-admissions.ts'
 import { currentTool } from './current-tool.ts'
 import { revisitForgePanel } from './forge-panel.ts'
+import { isNativeReadOnlyQuery } from './read-only-tools.ts'
 import { nativeToolProvider } from './native-tool-provider.ts'
 import { acpWorktreeUnsupported } from '../../contract/fork-messages.ts'
 import {
@@ -416,7 +417,15 @@ export async function createDshToolBridge(
     return tool && !hasDynamicToolHost(tool)
   })
   const projectGrants = uniqueOpenCodeProjectTools(localProjectTools, definitions)
+  // Agents can retain the MCP catalog for the lifetime of this connection.
+  // Bind each hint to its exact owner and implementation, never just the name.
+  const readOnlyQueries = new Map(
+    [...definitions.values()]
+      .filter((definition) => isNativeReadOnlyQuery(ctx, agent, definition))
+      .map((definition) => [definition, definition.execute] as const),
+  )
   const directory = new ToolDirectoryOwner({
+    readOnlyQueries,
     agent,
     tools,
     definitions,
@@ -734,8 +743,9 @@ export async function createDshToolBridge(
     server.setRequestHandler('tools/list', async () => {
       const available = [...definitions]
         .filter(([, definition]) => directory.isDefinitionLive(definition, false))
-        .map(([name]) => ({
+        .map(([name, definition]) => ({
           name,
+          ...(readOnlyQueries.has(definition) && { annotations: { readOnlyHint: true } }),
           description: visible.get(name)!.description,
           inputSchema: {
             ...visible.get(name)!.parameters,

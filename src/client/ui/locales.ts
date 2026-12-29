@@ -1,6 +1,7 @@
 import { approvalReviewFailures, permissionAuditFailureMessage } from '../../contract/approval-review.ts'
 import {
   acpDirectoryForkMessage,
+  acpForkMessage,
   acpForkUnsupportedReason,
   acpWorktreeUnsupported,
 } from '../../contract/fork-messages.ts'
@@ -59,6 +60,7 @@ const zh = {
   nativeForkAccessDenied: '此分叉所需权限不足。请检查会话访问权限',
   nativeForkHistoryUnsupported:
     '无法从这里分叉。请选最新的完整回复。若之后有插话或工具操作，请等下一条完整回复后再试。',
+  nativeForkAuthRequired: acpForkMessage('zh', 'auth-required'),
   nativeForkUnavailable: 'ACP 分叉服务暂不可用。请检查 Host 存储，并重新启用 ACP 插件后重试',
   nativeForkInvalidSeed: '复制历史与所选分叉位置不符，已保留子会话。请检查历史并选择有效的分叉位置',
   nativeForkSourceConflict: '子会话已记录其他分叉来源，不能覆盖。请查看已有子会话的历史',
@@ -324,6 +326,12 @@ const zh = {
   setupAdd: '点击「添加 Agent」并保存，插件会自动检查连接。',
   setupSelect: '新建会话，在模型菜单中选择 Agent 和模型。',
   addAgent: '添加 Agent',
+  scanLocal: '扫描 DSH 主机',
+  scanningLocal: '正在扫描…',
+  scanEmpty: '未在 DSH 的 PATH 中找到已知的 ACP 命令。可通过「添加 Agent」手动指定路径。',
+  scanConfigured: '找到的 Agent 均已配置。',
+  scanFound: '主机命令 · {count}',
+  scanFailed: '扫描失败，请重试或手动添加 Agent。',
   addCustom: '手动添加',
   refresh: '重新检查',
   accountTitle: '套餐与额度',
@@ -423,6 +431,8 @@ const zh = {
   actionSaveFailed: '保存失败，请重试。{reference}',
   actionDeleteFailed: '删除失败，请重试。{reference}',
   loginInstruction: '请在运行 Agent 的主机终端登录：{hint}',
+  agyAuthorize: 'CLI 已登录？在新会话中选择此 Agent 并发送消息，按提示授权 ACP。授权后请重新检查以刷新模型。',
+  agyNoMethod: '此服务未提供 oauth-personal。请检查启动器和版本，再按该版本的说明登录。',
   loginSetupInstruction: '如需登录，请在运行 Agent 的主机终端执行：{hint}',
   loginGenericInstruction: '登录或 API 配置请按 Agent 官方说明，在运行 Agent 的主机上完成',
   auditSummaryRestoreReused: '继续使用当前 Agent 连接',
@@ -439,11 +449,9 @@ const zh = {
   catalogSearch: '搜索名称或启动命令',
   catalogClear: '清除搜索',
   catalogEmpty: '没有匹配项。可手动添加。',
-  manageAgent: '管理',
   manageNamed: '管理 {name}',
   draftStale: '这份配置已更改或删除，草稿已转为只读。未保存的环境变量输入已清空。请复制其他所需内容后取消。',
   reviewCheck: '请检查审查模型',
-  fixCommand: '修改命令',
   errorReference: '诊断编号',
   removeChecking: '正在检查受影响的会话…',
   removeUnknown: '无法确认会话数量。删除后，关联会话可能无法继续。',
@@ -461,7 +469,7 @@ const zh = {
   catalogManualCommand: '请在运行 Agent 的主机安装对应平台的程序，并填写命令路径',
   edit: '编辑',
   remove: '删除',
-  confirmRemoveAgent: '确认删除此配置',
+  confirmRemoveAgent: '确认删除',
   removeConfirm: '删除「{name}」的配置？它将从模型菜单中移除，聊天记录会保留。',
   removeConfirmBound:
     '{count} 个既有会话正在使用此 Agent 配置。删除后这些会话将无法使用该 Agent，也不会自动改用其他 Agent',
@@ -503,6 +511,8 @@ const zh = {
   openExisting: '打开已有配置',
   stateSavedUnverified: '待检查',
   stateReady: '连接检查通过',
+  stateCheckIncomplete: '检查未完成',
+  previousDiagnostic: '上次检查 · {message}',
   stateLastCheckFailed: '上次检查未通过',
   'subagent.openRecord': '打开只读记录',
   incompatibleInstruction: 'ACP 已停用；请使用与插件兼容的 DSH 版本，再重新加载插件。普通模型会话不受影响',
@@ -999,6 +1009,7 @@ const en: Record<AcpLocaleKey, string> = {
   nativeForkAccessDenied: 'This fork requires session access you do not have. Check the session access permissions.',
   nativeForkHistoryUnsupported:
     'Can’t branch here. Use the latest complete reply. If a message or tool action followed it, try after the next reply.',
+  nativeForkAuthRequired: acpForkMessage('en', 'auth-required'),
   nativeForkUnavailable:
     'The ACP fork service is unavailable. Check Host storage, then re-enable the ACP plugin and retry.',
   nativeForkInvalidSeed:
@@ -1240,6 +1251,12 @@ const en: Record<AcpLocaleKey, string> = {
   setupAdd: 'Select Add Agent and save it to check the connection.',
   setupSelect: 'Start a new session and choose the Agent and model in the model menu.',
   addAgent: 'Add Agent',
+  scanLocal: 'Scan DSH host',
+  scanningLocal: 'Scanning…',
+  scanEmpty: 'No known ACP commands found on the DSH PATH. Use Add Agent to specify a path.',
+  scanConfigured: 'All detected Agents are already configured.',
+  scanFound: 'Host commands · {count}',
+  scanFailed: 'Scan failed. Try again or add an Agent manually.',
   addCustom: 'Add manually',
   refresh: 'Re-check',
   accountTitle: 'Plan and quota',
@@ -1346,6 +1363,10 @@ const en: Record<AcpLocaleKey, string> = {
   actionSaveFailed: 'Saving failed. Try again.{reference}',
   actionDeleteFailed: 'Deleting failed. Try again.{reference}',
   loginInstruction: 'Sign in from a terminal on the machine running the Agent: {hint}',
+  agyAuthorize:
+    'Already signed in to the CLI? Select this Agent in a new chat and send a message. Approve ACP access when prompted, then recheck to refresh models.',
+  agyNoMethod:
+    'This server does not offer oauth-personal. Check the launcher and follow the sign-in instructions for your version.',
   loginSetupInstruction: 'If sign-in is required, run this in a terminal on the machine running the Agent: {hint}',
   loginGenericInstruction: 'For sign-in or API setup, follow the Agent’s instructions on the machine where it runs.',
   auditSummaryRestoreReused: 'Continued on the active Agent connection',
@@ -1362,12 +1383,10 @@ const en: Record<AcpLocaleKey, string> = {
   catalogSearch: 'Search names or commands',
   catalogClear: 'Clear search',
   catalogEmpty: 'No matches. You can add an Agent manually.',
-  manageAgent: 'Manage',
   manageNamed: 'Manage {name}',
   draftStale:
     'This profile changed or was removed. Your draft is read-only. Unsaved environment input was cleared. Copy any other changes you need, then cancel.',
   reviewCheck: 'Check review model',
-  fixCommand: 'Edit command',
   errorReference: 'Diagnostic reference',
   removeChecking: 'Checking affected sessions…',
   removeUnknown: 'Could not count affected sessions. Deleting this configuration may prevent them from resuming.',
@@ -1429,6 +1448,8 @@ const en: Record<AcpLocaleKey, string> = {
   openExisting: 'Open existing configuration',
   stateSavedUnverified: 'Not checked',
   stateReady: 'Connection check passed',
+  stateCheckIncomplete: 'Check incomplete',
+  previousDiagnostic: 'Previous check · {message}',
   stateLastCheckFailed: 'Last check failed',
   'subagent.openRecord': 'Open read-only record',
   incompatibleInstruction:

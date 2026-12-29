@@ -59,6 +59,7 @@ export class AcpAgentProcess {
   /** 进程半的响亮告警通道（缺省落 console.error——无 hook 也要响亮）。 */
   private readonly onWarn: (message: string) => void
   private readonly stderrRing: StderrRing
+  private stderrSuppressed = false
   private readonly stderrLeftoverCap: number
   private stderrFrame = ''
   private stderrFrameBytes = 0
@@ -172,10 +173,10 @@ export class AcpAgentProcess {
       this.stdinStream.on('error', () => {})
       handle.stderr?.setEncoding('utf8')
       handle.stderr?.on('data', (chunk: string) => {
-        this.ingestStderr(chunk)
+        if (!this.stderrSuppressed) this.ingestStderr(chunk)
       })
       handle.stderr?.once('end', () => {
-        this.flushStderrLeftover()
+        if (!this.stderrSuppressed) this.flushStderrLeftover()
       })
     }
   }
@@ -230,6 +231,12 @@ export class AcpAgentProcess {
       this.syncSpawnFailure ??
       (isSubprocessLaunchFailure(this.processFailureError) ? this.processFailureError : undefined)
     )
+  }
+
+  /** Keep draining the pipe, but never retain output from a sensitive exchange. */
+  suppressStderr(): void {
+    this.stderrSuppressed = true
+    this.stderrFrame = ''
   }
 
   /** 脱敏后的 stderr 环形缓冲快照（供健康/诊断端点与 crash 分类）。 */

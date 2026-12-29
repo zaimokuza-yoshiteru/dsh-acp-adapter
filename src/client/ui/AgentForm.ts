@@ -269,8 +269,10 @@ export function AgentForm(props: {
           }),
           h(
             'p',
-            { className: css.hint },
-            loginHint === undefined ? t('loginGenericInstruction') : t('loginSetupInstruction', { hint: loginHint }),
+            { className: css.hint, style: { whiteSpace: 'pre-line' } },
+            loginHint === undefined
+              ? t('loginGenericInstruction')
+              : t('loginSetupInstruction', { hint: loginHint.includes('\n') ? '\n' + loginHint : loginHint }),
           ),
         )
       : null,

@@ -8,16 +8,26 @@
 
 安装对应的 CLI 及其所需的 ACP 适配程序，先在终端完成登录。插件会运行下表中的 ACP 命令，无需手动保持进程运行。
 
-| Agent                                                      | ACP 命令           | 认证                 |
-| ---------------------------------------------------------- | ------------------ | -------------------- |
-| Devin                                                      | `devin acp`        | `devin auth login`   |
-| CodeBuddy CLI（WorkBuddy Code CLI）                        | `codebuddy --acp`  | `codebuddy`          |
-| OpenCode                                                   | `opencode acp`     | 按所选模型服务商配置 |
-| [Antigravity CLI](https://antigravity.google/docs/cli/acp) | `agy acp`          | `agy acp --login`    |
-| Claude Agent                                               | `claude-agent-acp` | `claude`             |
-| Codex                                                      | `codex-acp`        | `codex login`        |
+| Agent                                                      | ACP 命令           | 认证                                           |
+| ---------------------------------------------------------- | ------------------ | ---------------------------------------------- |
+| Devin                                                      | `devin acp`        | `devin auth login`                             |
+| CodeBuddy CLI（WorkBuddy Code CLI）                        | `codebuddy --acp`  | `codebuddy`                                    |
+| OpenCode                                                   | `opencode acp`     | 按所选模型服务商配置                           |
+| [Antigravity CLI](https://antigravity.google/docs/cli/acp) | `agy acp`          | `agy login --status`，未登录时运行 `agy login` |
+| Claude Agent                                               | `claude-agent-acp` | `claude`                                       |
+| Codex                                                      | `codex-acp`        | `codex login`                                  |
 
 WorkBuddy Code CLI 与 CodeBuddy 共用入口。WorkBuddy 桌面内嵌程序和云任务 API 有各自的接入方式。[腾讯 ACP 文档](https://www.codebuddy.cn/docs/cli/acp)
+
+### Antigravity 已登录，ACP 仍要求认证
+
+1. 在运行 Agent 的主机上执行 `agy login --status`，核对账号。未登录时执行 `agy login`。如果连接使用了自定义启动器，请将 `agy` 换成对应的命令。
+2. 在 DSH 新会话里选择 Antigravity。若登录前没有获取到模型，选择 **Agent 当前配置**。首次发送时如提示 **授权 ACP**，确认后在主机浏览器完成 Google 登录。重新检查连接不会打开登录页面。
+3. 授权成功后，插件在原进程中重试创建会话一次，再发送消息。取消、超时或建会失败时不会发送。回到插件设置重新检查连接即可刷新模型列表。
+
+浏览器无法打开时，先停止本轮，在主机的私人终端运行 `agy login --no-browser`，按提示完成登录。请勿分享授权链接、验证码或令牌。
+
+**已登录但回复只有 Verification Required**　请使用相同账号在 Antigravity 中完成验证，确认能正常对话。重试前检查是否已有操作完成。切换审批模式无法完成账号验证。
 
 ## 哪些差异影响使用
 
