@@ -8,7 +8,9 @@ import { nativeFileRoutes, type ReadNativeFileTools } from './native-file-routin
 import type { ReadStepToolAdmission } from './step-tool-admissions.ts'
 import { createTeamToolContext } from '../teams/tool-context.ts'
 
-const fileWriters = ['write', 'edit', 'apply_patch'] as const
+function hasDshWriter(names: ReadonlyMap<string, ToolSchema>, delegated?: ReadonlySet<string>): boolean {
+  return ['write', 'edit', 'apply_patch', 'str_replace_editor'].some((name) => names.has(name) && !delegated?.has(name))
+}
 
 export function bridgeInstructions(names: ReadonlyMap<string, ToolSchema>, preferNativeRead = false): string {
   const skillRoute = isSkillLoader(names.get('skill'))
@@ -16,7 +18,7 @@ export function bridgeInstructions(names: ReadonlyMap<string, ToolSchema>, prefe
     : names.has(RUN_CODE_NAME)
       ? `Use a DSH skill only if declared in the host SDK, through "${RUN_CODE_NAME}" as documented.`
       : 'If asked for a DSH skill, explain that this connection has no skill loader.'
-  const hasWriter = fileWriters.some((name) => names.has(name))
+  const hasWriter = hasDshWriter(names)
   let readHint = ''
   if (names.has('read')) {
     readHint = ' For DSH read, omit offset and limit for the first page. The default limit is also the maximum.'
@@ -83,7 +85,7 @@ export function bridgeDefinitions(
     // Native reads cannot establish an execution-host version after restore, fork
     // or a conflicting write. Keep the admitted reader alongside any DSH writer.
     const routed = new Set(preferred)
-    if (fileWriters.some((name) => definitions.has(name) && !preferred.has(name))) routed.delete('read')
+    if (hasDshWriter(definitions, preferred)) routed.delete('read')
     return { preferred, routed }
   }
   const { preferred, routed } = readRoutes()
