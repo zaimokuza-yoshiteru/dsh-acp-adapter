@@ -121,41 +121,22 @@
   min-width: 0;
 }
 .agentActions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
+  display: grid;
   gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 256px), 1fr));
 }
 .agentActions > .sectionTitle {
-  margin-inline-end: auto;
+  grid-column: 1/-1;
 }
 .addMenu {
+  width: 100%;
+  min-width: 0;
   box-sizing: border-box;
 }
-.agentActions > .addMenu {
-  width: 144px;
-}
-.addMenu .addButton {
-  border-style: solid;
-  height: 32px;
-  padding: 0 10px;
-  font-size: 13px;
-}
-@container acp-panel (max-width: 480px) {
-  .agentActions > .sectionTitle {
-    flex-basis: 100%;
-  }
-  .agentActions > .addMenu {
-    flex: 1 1 136px;
-  }
-  .addMenu .addButton {
-    height: 40px;
-  }
-}
-/* Keep names and search readable even when the header trigger is compact. */
+/* Both portals use the same accessible trigger width, even on a narrow host. */
 :scope.catalogMenu[data-match-anchor-width][data-anchor-side],
 .catalogMenu[data-match-anchor-width][data-anchor-side] {
-  --catalog-width: min(max(280px, anchor-size(width)), calc(100vw - 24px));
+  --catalog-width: min(anchor-size(width), calc(100vw - 24px));
   width: var(--catalog-width);
   min-width: var(--catalog-width);
   max-width: var(--catalog-width);

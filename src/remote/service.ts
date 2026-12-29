@@ -17,6 +17,7 @@ export type {
   AcpRemoteServiceDeps,
 } from './dependencies.ts'
 export type { AcpProbeSnapshotLike } from './provider-health.ts'
+import type { CatalogMatch } from '../contract/catalog-command.ts'
 import { catalogCommands } from '../domain/session/registry-versions.ts'
 import { AgentHealth } from './health.ts'
 import { renameAgent } from './rename-agent.ts'
@@ -218,7 +219,7 @@ export class AcpRemoteService extends TypertRemoteService {
 
   /** Resolve known launchers without running them or disclosing filesystem paths. */
   @Remote
-  async scanLocalAgents(): Promise<string[]> {
+  async scanLocalAgents(): Promise<CatalogMatch[]> {
     const principal = principalOf(this.ctx.invocation)
     const authorize = () => {
       if (
@@ -233,13 +234,32 @@ export class AcpRemoteService extends TypertRemoteService {
         throw acpRemoteFailure('user-rejected', 'Host settings access is required to scan local Agents')
     }
     authorize()
-    const { subprocess, checkExecutable } = this.resolved
+    const { subprocess } = this.resolved
     if (!subprocess.ok) throw acpRemoteFailure('config', 'Executable lookup unavailable')
     const signal = AbortSignal.timeout(10000)
-    const found = await Promise.all(catalogCommands.map(({ command }) => checkExecutable(command, {}, signal)))
+    const found = await Promise.all(
+      catalogCommands.map(async ({ id, commands }) => {
+        for (const command of commands) {
+          try {
+            await subprocess.seam.resolveExecutable(command, {}, signal)
+            return { id, command }
+          } catch (error) {
+            // A disconnected executor cannot tell us that a program is missing.
+            if (!(
+              error &&
+              typeof error === 'object' &&
+              'code' in error &&
+              error.code === 'SUBPROCESS_EXECUTABLE_NOT_FOUND'
+            ))
+              throw acpRemoteFailure('config', 'Executable lookup unavailable')
+          }
+        }
+        return undefined
+      }),
+    )
     signal.throwIfAborted()
     authorize()
-    return catalogCommands.filter((_, index) => found[index]).map(({ id }) => id)
+    return found.filter((match): match is CatalogMatch => match !== undefined)
   }
 
   /** Global account metadata is visible only to a caller who can manage Host settings. */
