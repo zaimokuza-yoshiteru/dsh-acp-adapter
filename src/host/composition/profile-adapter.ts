@@ -3328,18 +3328,21 @@ export class AcpProfileAdapter extends LlmAdapter {
               signal: promptSignal,
             })
             if (remoteSettled || runtime.canSteer !== true || runtime.steer === undefined) return false
-            // Finish notifications already admitted before the steering request.
-            // Agents may emit new tools before acknowledging injection, so the
-            // request boundary, rather than its response, owns their projection.
+            // Drain admitted work. The old message can still grow until dispatch.
             await contentDeliveryTail
             if (steeringReferences && !remoteSettled) await steeringReferences.checkAudience(nextOptions.signal)
             if (remoteSettled) return false
           } catch (error) {
             throw new SteeringFailure(error, false)
           }
+          // Disconnect can clear the peer before the steering request rejects.
+          const codex = activities.isCodexPeer()
+          if (opening?.stream === handoff) opening.replayOnSteeringFailure = codex
           let restoreProjection: (() => void) | undefined
+          let decide: ReturnType<typeof activities.beginSteering> | undefined
           let missingDirectory: LlmError | undefined
           const applyProjectionAtDispatch = (): void => {
+            if (remoteSettled) throw new AcpPromptNotDispatchedError()
             if (steeringReferences && !steeringReferences.actorsAllowed()) throw new AcpPromptNotDispatchedError()
             missingDirectory = self.unavailableLocalWorkingDirectory(runtimeCwd)
             if (missingDirectory) throw missingDirectory
@@ -3366,7 +3369,7 @@ export class AcpProfileAdapter extends LlmAdapter {
             const previousSuccessfulToolResultConfirmed = successfulToolResultConfirmed
             const previousRemoteCancellationHook = remoteCancellationHook
             const previousSystem = promptSystem
-            const restoreSegment = reply.holdSteeringBoundary()
+            decide = activities.beginSteering(codex)
             restoreProjection = (): void => {
               promptSystem = previousSystem
               steeringInstructionsPending = false
@@ -3381,7 +3384,7 @@ export class AcpProfileAdapter extends LlmAdapter {
               turnConclusionConfirmed = previousTurnConclusionConfirmed
               successfulToolResultEligible = previousSuccessfulToolResultEligible
               successfulToolResultConfirmed = previousSuccessfulToolResultConfirmed
-              restoreSegment()
+              decide?.('promptRequired')
             }
             // Dispatch owns output projection, but only the ACK establishes
             // whether the Agent accepted these replacement instructions.
@@ -3406,7 +3409,23 @@ export class AcpProfileAdapter extends LlmAdapter {
           }
           let result: 'injected' | 'promptRequired'
           try {
-            result = await runtime.steer(nextPrompt.content, applyProjectionAtDispatch, nextPrompt.projection)
+            const ack = runtime.steer(nextPrompt.content, applyProjectionAtDispatch, nextPrompt.projection)
+            // A lost ACK must not strand a settled Codex stream. Never certify
+            // replacement instructions or retry the prompt on an unknown result.
+            const outcome = codex
+              ? await Promise.race([
+                  ack.then((value) => {
+                    // Resolve at ACK observation, before the race continuation.
+                    if (remoteSettled && decide) return 'terminal' as const
+                    if (value === 'promptRequired') restoreProjection?.()
+                    else decide?.(value)
+                    return value
+                  }),
+                  prompting.then(() => 'terminal' as const),
+                ])
+              : await ack
+            if (outcome === 'terminal') return decide !== undefined
+            result = outcome
           } catch (error) {
             // From the point the RPC is invoked, rejection no longer proves
             // whether the Agent accepted the injected prompt. Only the concrete
@@ -3414,6 +3433,7 @@ export class AcpProfileAdapter extends LlmAdapter {
             const remoteRequestSent = !(error instanceof AcpSteeringRequestError) || error.remoteRequestSent
             if (!remoteRequestSent) restoreProjection?.()
             else {
+              decide?.('unknown')
               hostInstructionOutcome = 'failed'
               updateDeliveredHostInstructions()
             }
@@ -3425,7 +3445,7 @@ export class AcpProfileAdapter extends LlmAdapter {
             throw new SteeringFailure(new Error('ACP steering runtime did not confirm its dispatch boundary'), true)
           }
           if (result !== 'injected') {
-            restoreProjection?.()
+            if (!codex) restoreProjection?.()
             return false
           }
           promptSystem = nextSystem
@@ -3575,11 +3595,18 @@ export class AcpProfileAdapter extends LlmAdapter {
             return terminalSettlement.committed()
           }
         }
+        const finishMessage = () => {
+          if (!remoteSettled) {
+            remoteSettled = true
+            activities.finishMessage()
+          }
+          return contentDeliveryTail
+        }
         const handlePromptResponse = async (
           response: acp.PromptResponse,
           settlementAlreadyComplete = false,
         ): Promise<void> => {
-          remoteSettled = true
+          const delivery = finishMessage()
           stopWatchingInput?.()
           if (response.stopReason !== 'end_turn' || promptSignal.aborted) {
             hostInstructionOutcome = 'failed'
@@ -3593,7 +3620,7 @@ export class AcpProfileAdapter extends LlmAdapter {
             !promptSignal.aborted &&
             !interruptedForInput
           try {
-            await contentDeliveryTail
+            await delivery
             activities.finishExternalDelegations()
             if (historyNotice)
               activities.scheduleActivity({
@@ -4044,12 +4071,13 @@ export class AcpProfileAdapter extends LlmAdapter {
             wake = undefined
           }
         }
-        const prompting = promptResult.then(handlePromptResponse, async (error: unknown) => {
-          remoteSettled = true
+        const prompting: Promise<void> = promptResult.then(handlePromptResponse, async (error: unknown) => {
+          const delivery = finishMessage()
           hostInstructionOutcome = 'failed'
           updateDeliveredHostInstructions()
           stopWatchingInput?.()
           stopWatchingDirectory?.()
+          await delivery.catch(() => undefined)
           const settlementFailure = error instanceof AcpHostSettlementError ? error : undefined
           if (
             settlementFailure?.code === 'ACP_HOST_FEEDBACK_COMMIT_FAILED' &&
@@ -4071,7 +4099,6 @@ export class AcpProfileAdapter extends LlmAdapter {
                   wake = undefined
                   return
                 }
-                await contentDeliveryTail.catch(() => undefined)
                 await writeUnsupportedChunkAudit()
                 activities.finishExternalDelegations()
                 activities.settleRunningActivities()
@@ -4121,7 +4148,6 @@ export class AcpProfileAdapter extends LlmAdapter {
             wake = undefined
             return
           }
-          await contentDeliveryTail.catch(() => undefined)
           await writeUnsupportedChunkAudit()
           activities.finishExternalDelegations()
           activities.settleRunningActivities()
