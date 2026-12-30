@@ -70,6 +70,7 @@ async function fixture(
     controls?: 'changed' | 'omitted' | 'empty' | 'null'
     supported?: boolean
     wire?: object[][]
+    coldChild?: boolean
     remoteError?: string
     agent?: { name: string; version: string }
     revokeCursor?: boolean
@@ -86,6 +87,7 @@ async function fixture(
     '-e',
     `
       const fs = require('node:fs');
+      let forkedHere = false;
       const controls = ${JSON.stringify(options.controls)}; let parentReads = 0;
       const state = value => ({modes:{currentModeId:value,availableModes:[{id:value,name:value}]},
         configOptions:[{type:'select',category:'model',id:'model',name:'Model',currentValue:value,options:[{value,name:value}]}]});
@@ -116,6 +118,12 @@ async function fixture(
             const limit=child?({exact:37,empty:36,head:38,'wrong-prefix':37})[${JSON.stringify(options.historical)}]:38;
             if(child&&${JSON.stringify(options.historical)}==='wrong-prefix')turns[2][1].content.text+=' ';
             for(const update of turns.slice(0,limit).flat())send({jsonrpc:'2.0',method:'session/update',params:{sessionId:request.params.sessionId,update}});
+            if (child && ${options.coldChild === true}) {
+              // Loading the child withdraws the fork's model until a fresh connection confirms it.
+              const mode = {type:'select',id:'mode',category:'mode',name:'Mode',currentValue:'default',
+                options:[{value:'default',name:'Default'}]};
+              return reply(forkedHere ? {configOptions:[mode]} : state('model-a'));
+            }
             reply(controls && child ? state('current') : {});return;
           }
           if (${JSON.stringify(options.historical)} !== undefined) {
@@ -149,6 +157,7 @@ async function fixture(
           reply({});
         }
         if (request.method === 'session/fork') {
+          forkedHere = true;
           ${
             options.remoteError === undefined
               ? "reply({ sessionId: 'agent-child',...(controls ? state('fork') : {configOptions:state('model-a').configOptions}) });" +
@@ -351,6 +360,7 @@ describe('runtime fork dispatch classification', () => {
     'ordinary-lost',
     'ag-denied',
     'repeat-bound',
+    'cold-child-model',
     'repeat-unbound',
     'repeat-lost',
     'repeat-corrupt',
@@ -389,6 +399,7 @@ describe('runtime fork dispatch classification', () => {
         historical,
         agent: identity.agent,
         supported: scenario !== 'no-fork',
+        coldChild: scenario === 'cold-child-model',
         ...(scenario === 'unknown' && { remoteError: 'dispatch failed' }),
         restore: scenario === 'no-load' ? 'resume' : 'load',
       })
@@ -1033,6 +1044,25 @@ describe('runtime fork dispatch classification', () => {
           expect((await sidecar.readRecoveryState(SessionId('child')))?.kind).toBe('reconciliation-required')
           expect(world.calls()).not.toContain('session/prompt')
           expect(world.calls().filter((method) => method === 'session/fork')).toHaveLength(1)
+          return
+        }
+        if (scenario === 'cold-child-model') {
+          await expect(drain(adapter.stream(request('child', message)))).rejects.toMatchObject({
+            code: 'ACP_CONFIG_UNSUPPORTED',
+          })
+          expect(world.calls()).not.toContain('session/prompt')
+          expect(await sidecar.readLatestBinding(SessionId('child'))).toMatchObject({
+            status: 'ok',
+            binding: { agentSessionId: 'agent-child', committedPromptOrdinal: 0 },
+          })
+          expect(await sidecar.hasUncertainDispatch(SessionId('child'))).toBe(false)
+          const beforeRetry = world.calls().length
+          await drain(adapter.stream(request('child', message)))
+          expect(world.frames().slice(beforeRetry)).toMatchObject([
+            { method: 'initialize' },
+            { method: 'session/load', params: { sessionId: 'agent-child' } },
+            { method: 'session/prompt', params: { sessionId: 'agent-child' } },
+          ])
           return
         }
         await drain(adapter.stream(request('child', message)))

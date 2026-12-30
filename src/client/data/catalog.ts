@@ -125,7 +125,7 @@ function installHintOf(agent: RegistryAgent): string {
 }
 
 function launchDefaultsOf(agent: RegistryAgent, executable: ExecutableEntry | undefined) {
-  // Google's registry binary is a separate ACP server with its own version, flags and sign-in.
+  // A Registry-managed binary may use a different executable and per-session flags than the installed CLI.
   if (agent.id === 'antigravity-acp') {
     return {
       command: ANTIGRAVITY_CLI.command,

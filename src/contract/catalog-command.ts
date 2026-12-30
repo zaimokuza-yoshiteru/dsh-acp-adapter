@@ -1,4 +1,4 @@
-/** These launch and sign-in defaults describe Google's CLI, separately from the registry's standalone server. */
+/** Use Google's locally installed CLI for launch, login and status checks. */
 export const ANTIGRAVITY_CLI = {
   command: 'agy',
   subcommand: 'acp',
