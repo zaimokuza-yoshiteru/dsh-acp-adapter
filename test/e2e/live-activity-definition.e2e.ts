@@ -120,15 +120,29 @@ function requestPromptDefinition(): ConversationNodeDefinition<{ readonly prompt
 }
 
 function makeAssembler(includeRequestPrompt = true, includeSettledActivity = false) {
-  const definitions: readonly ConversationNodeDefinition[] = [
-    ...(includeRequestPrompt ? [requestPromptDefinition()] : []),
-    createAcpEffectiveRouteDefinition(),
-    createAcpLiveActivityDefinition((provider) => provider === 'acp-devin'),
-    acpPromptAnchorDefinition,
-    ...(includeSettledActivity ? [createAcpActivityDefinition((provider) => provider === 'acp-devin')] : []),
-  ]
-  return assemblerFor({ entries: () => definitions, fallbackEntry: () => undefined })
+  const registry = new ConversationEventRegistry(new Context())
+  if (includeRequestPrompt) registry.register(requestPromptDefinition())
+  registry.register(createAcpEffectiveRouteDefinition())
+  registry.register(createAcpLiveActivityDefinition((provider) => provider === 'acp-devin'))
+  registry.register(acpPromptAnchorDefinition)
+  if (includeSettledActivity) registry.register(createAcpActivityDefinition((provider) => provider === 'acp-devin'))
+  return assemblerFor(registry)
 }
+
+it('limits ACP activity handlers to their own event types', () => {
+  const registry = new ConversationEventRegistry(new Context())
+  registry.register(createAcpEffectiveRouteDefinition())
+  registry.register(acpPromptAnchorDefinition)
+  registry.register(createAcpLiveActivityDefinition(() => true))
+  registry.register(createAcpActivityDefinition(() => true))
+  const kinds = (type: string) => [...registry.forEvent(type)].map(({ definition }) => definition.kind)
+  expect(kinds('turn/start')).toEqual(['acp-effective-route'])
+  expect(kinds('user/message')).toEqual(['acp-prompt-anchor', 'acp-activity-live'])
+  expect(kinds('request/header')).toEqual(['acp-effective-route', 'acp-activity'])
+  expect(kinds('assistant/message')).toEqual(['acp-activity'])
+  expect(kinds('assistant/live-chunk')).toEqual([])
+  expect(kinds('unknown/event')).toEqual([])
+})
 
 function assemblerFor(eventDefinitions: ConversationEventDefinitions) {
   const view: ConversationViewDefinition<ConversationViewNode, ActivitySnapshot> = {

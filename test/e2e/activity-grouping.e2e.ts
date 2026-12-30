@@ -1,10 +1,12 @@
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
 import type { SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionEvent } from '@deepseek-ai/dsh-session/types'
 import type {
   ConversationNodeAssembler as NativeAssembler,
+  ConversationEventRegistry as NativeRegistry,
   ConversationNodeDefinition,
   ConversationViewDefinition,
   ConversationGroupDefinition,
@@ -30,22 +32,29 @@ const chatPackage = join(scaffold, 'packages/client/ui-chat')
 const conversationPackage = join(scaffold, 'packages/client/ui-conversation')
 const chatModule = (name: string) =>
   import(pathToFileURL(join(chatPackage, `src/client/conversation-nodes/${name}.ts`)).href)
-const [{ ConversationNodeAssembler }, { chatViewDefinition }, { processGroupDefinition }, ...nativeDefinitions] =
-  (await Promise.all([
-    import(pathToFileURL(join(conversationPackage, 'src/client/conversation/assembler.ts')).href),
-    chatModule('chat-snapshot-builder'),
-    chatModule('process-groups'),
-    chatModule('message'),
-    chatModule('assistant'),
-    chatModule('turn-process'),
-    chatModule('tool'),
-    chatModule('turn-tail'),
-  ])) as [
-    { ConversationNodeAssembler: typeof NativeAssembler },
-    { chatViewDefinition: ConversationViewDefinition<ChatConversationViewNode, ChatSnapshot> },
-    { processGroupDefinition: ConversationGroupDefinition<ChatConversationViewNode, unknown, ProcessGroupData> },
-    ...Record<string, ConversationNodeDefinition>[],
-  ]
+const [
+  { ConversationNodeAssembler },
+  { ConversationEventRegistry },
+  { chatViewDefinition },
+  { processGroupDefinition },
+  ...nativeDefinitions
+] = (await Promise.all([
+  import(pathToFileURL(join(conversationPackage, 'src/client/conversation/assembler.ts')).href),
+  import(pathToFileURL(join(conversationPackage, 'src/client/conversation/event-registry.ts')).href),
+  chatModule('chat-snapshot-builder'),
+  chatModule('process-groups'),
+  chatModule('message'),
+  chatModule('assistant'),
+  chatModule('turn-process'),
+  chatModule('tool'),
+  chatModule('turn-tail'),
+])) as [
+  { ConversationNodeAssembler: typeof NativeAssembler },
+  { ConversationEventRegistry: typeof NativeRegistry },
+  { chatViewDefinition: ConversationViewDefinition<ChatConversationViewNode, ChatSnapshot> },
+  { processGroupDefinition: ConversationGroupDefinition<ChatConversationViewNode, unknown, ProcessGroupData> },
+  ...Record<string, ConversationNodeDefinition>[],
+]
 
 const markerData = {
   ownerDshSessionId: 'session',
@@ -81,10 +90,9 @@ function harness(acp = true, normalize = false) {
         ]
       : []),
   ]
-  const assembler = new ConversationNodeAssembler(
-    { entries: () => definitions, fallbackEntry: () => undefined },
-    { entries: () => [chatViewDefinition] },
-  )
+  const registry = new ConversationEventRegistry(new Context())
+  for (const definition of definitions) registry.register(definition)
+  const assembler = new ConversationNodeAssembler(registry, { entries: () => [chatViewDefinition] })
   const builder = chatViewDefinition.create()
   const group = { state: processGroupDefinition.create() }
   const events: SessionEventLikeEntry[] = []

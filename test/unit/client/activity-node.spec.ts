@@ -10,15 +10,24 @@ import {
   usesNativeActivityToolProjection,
   visibleActivityRows,
 } from '../../../src/client/ui/AcpActivityNode.ts'
-import { createAcpActivityDefinition } from '../../../src/client/ui/activity-definitions.ts'
+import { createAcpActivityDefinition as activityInput } from '../../../src/client/ui/activity-definitions.ts'
 import { AcpActivityJournalStore, activityJournalFeedback } from '../../../src/client/data/activity-journal.ts'
 import { AcpActivityJournalHub } from '../../../src/client/data/activity-journal.ts'
 import { acpReplayPayloadOf } from '../../../src/client/data/acp-replay-payload.ts'
 import { acpReplayPayloadOf as hostReplayPayloadOf } from '../../../src/domain/session/acp-replay-payload.ts'
-import type { ConversationLocation } from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type { ConversationLocation, ConversationMatchHandler } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { ReactElement } from 'react'
 import { en, zh } from '../../../src/client/ui/locales.ts'
 import type { AcpActivityView } from '../../../src/contract/remote.ts'
+
+// Exercise the individual handlers here. The source harness drives DSH's registry and routing.
+function createAcpActivityDefinition(...args: Parameters<typeof activityInput>) {
+  const definition = activityInput(...args)
+  const { match } = definition
+  if (typeof match === 'function') throw new Error('expected event-specific ACP matchers')
+  const dispatch: ConversationMatchHandler = (event) => match[event.type]?.(event) ?? null
+  return { ...definition, match: dispatch }
+}
 
 const activityTranslate = (locale: 'en' | 'zh') =>
   ((key, params) => {
