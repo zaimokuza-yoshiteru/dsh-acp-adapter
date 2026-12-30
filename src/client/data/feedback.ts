@@ -1,3 +1,4 @@
+import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { readToolNotice } from '../../contract/tool-notice.ts'
 
 export type AcpUiOutcome =
@@ -40,20 +41,17 @@ export type AcpUiOutcomeSnapshot = {
 
 /** One app-scoped outcome store read by the shell overlay and written by ACP surfaces. */
 export class AcpUiFeedback {
-  private snapshot: AcpUiOutcomeSnapshot | null = null
   private sequence = 0
-  private readonly listeners = new Set<() => void>()
-
-  readonly getSnapshot = (): AcpUiOutcomeSnapshot | null => this.snapshot
-
-  readonly subscribe = (listener: () => void): (() => void) => {
-    this.listeners.add(listener)
-    return () => this.listeners.delete(listener)
-  }
+  private readonly store = createSnapshotStore<AcpUiOutcomeSnapshot | null>(null)
+  readonly getSnapshot = this.store.getSnapshot
+  readonly subscribe = this.store.subscribe
 
   readonly report = (outcome: AcpUiOutcome, sourceSession?: AcpUiOutcomeSnapshot['sourceSession']): void => {
-    this.snapshot = { outcome, sequence: ++this.sequence, ...(sourceSession === undefined ? {} : { sourceSession }) }
-    for (const listener of [...this.listeners]) listener()
+    this.store.set({
+      outcome,
+      sequence: ++this.sequence,
+      ...(sourceSession === undefined ? {} : { sourceSession: { ...sourceSession } }),
+    })
   }
 
   /** Preserve the Host-localized limitation without recreating an approval. */
@@ -62,14 +60,12 @@ export class AcpUiFeedback {
     sourceSession: NonNullable<AcpUiOutcomeSnapshot['sourceSession']>,
     outcome: 'delegated-question-unavailable' | 'tool-notice' = 'delegated-question-unavailable',
   ): void => {
-    this.snapshot = { outcome, message, sourceSession, sequence: ++this.sequence }
-    for (const listener of [...this.listeners]) listener()
+    this.store.set({ outcome, message, sourceSession: { ...sourceSession }, sequence: ++this.sequence })
   }
 
   readonly dismiss = (sequence: number): void => {
-    if (this.snapshot?.sequence !== sequence) return
-    this.snapshot = null
-    for (const listener of [...this.listeners]) listener()
+    if (this.getSnapshot()?.sequence !== sequence) return
+    this.store.set(null)
   }
 }
 
