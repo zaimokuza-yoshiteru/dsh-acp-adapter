@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { valid } from 'semver'
 import { describe, expect, it } from 'vitest'
-import { npmTarballFilename } from '../../scripts/github-release.ts'
+import { developmentBranch } from '../../scripts/ci-runs.ts'
 
 const root = new URL('../..', import.meta.url)
 const rootPath = fileURLToPath(root)
@@ -79,17 +79,17 @@ describe('public documentation contract', () => {
     expect(read('README.en.md')).toContain('[中文](README.md)')
   }, 45_000)
 
-  it('pairs each published adapter with the same DSH version in both languages', () => {
+  it('matches the package, target host and CI branch in both README install guides', () => {
     const zh = read('README.md')
     const en = read('README.en.md')
     const installPairs = (guide: string) =>
       [...guide.matchAll(/^\|\s*([^|\s]+)\s*\|\s*`@zaimokuza\/dsh-acp-adapter@([^`]+)`\s*\|/gm)].map(
         ([, dsh, adapter]) => ({ dsh, adapter }),
       )
-    const published = installPairs(zh)
-    expect(published).toEqual(installPairs(en))
-    expect(published.length).toBeGreaterThanOrEqual(2)
-    for (const { dsh, adapter } of published) {
+    const pairs = installPairs(zh)
+    expect(pairs).toEqual(installPairs(en))
+    expect(pairs.length).toBeGreaterThanOrEqual(2)
+    for (const { dsh, adapter } of pairs) {
       expect(valid(dsh)).toBe(dsh)
       expect(valid(adapter)).toBe(adapter)
     }
@@ -97,15 +97,14 @@ describe('public documentation contract', () => {
     expect(zh).toContain('显示预发布版本')
     expect(en).toContain('Plugins → Add plugin')
     expect(en).toContain('Show prereleases')
-    const current = published.find(({ adapter }) => adapter === pkg.version)
-    if (current) expect(current.dsh).toBe(pkg.engines.dsh)
+    const current = pairs.find(({ adapter }) => adapter === pkg.version)
+    expect(current?.dsh).toBe(pkg.engines.dsh)
     for (const guide of [zh, en]) {
       for (const agent of ['Devin', 'Codex', 'Claude Agent', 'OpenCode', 'Antigravity', 'CodeBuddy'])
         expect(guide).toContain(agent)
-      if (!current) {
-        expect(guide).toContain(`\`${pkg.engines.dsh}\``)
-        expect(guide).toContain(npmTarballFilename(pkg.name, pkg.version))
-      }
+      expect(guide).toContain(`/releases/tag/dsh-v${pkg.engines.dsh}`)
+      expect(guide).toContain(`badge.svg?branch=${developmentBranch(pkg.engines.dsh, 'v' + pkg.version)}&`)
+      expect(guide).not.toMatch(/尚未发布|is unpublished|\.tgz`/)
       const bare = '\n' + pkg.name + '\n'
       expect(guide).toContain(bare)
       expect(guide.indexOf(bare)).toBeLessThan(guide.indexOf('| DSH'))

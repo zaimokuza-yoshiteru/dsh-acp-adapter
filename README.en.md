@@ -5,9 +5,9 @@
 <h1 align="center">DSH ACP Adapter</h1>
 
 <p align="center">
-  <a href="https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.2"><img alt="DSH 0.4.0-rc.2" src="https://img.shields.io/badge/DSH-0.4.0--rc.2-4263EB"></a>
+  <a href="https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.1-alpha.1"><img alt="DSH 0.4.1-alpha.1" src="https://img.shields.io/badge/DSH-0.4.1--alpha.1-4263EB"></a>
   <a href="https://www.npmjs.com/package/@zaimokuza/dsh-acp-adapter?activeTab=versions"><img alt="npm latest" src="https://img.shields.io/npm/v/%40zaimokuza%2Fdsh-acp-adapter/latest?label=npm%20latest"></a>
-  <a href="https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/actions/workflows/ci.yml/badge.svg?branch=0.4.0-alpha&amp;event=push"></a>
+  <a href="https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/actions/workflows/ci.yml/badge.svg?branch=0.4.1-alpha&amp;event=push"></a>
 </p>
 
 [中文](README.md) · [Install and update](#install-and-update) · [Connect an Agent](#connect-an-agent) · [Troubleshooting](docs/native-reuse.en.md#troubleshooting-and-feedback)
@@ -22,22 +22,22 @@ Choose Devin, Codex, Claude Agent, OpenCode, Antigravity or CodeBuddy in the **D
 
 > [Back up your profile before starting DSH 0.4](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.1/docs/upgrade-guide/v0.4.0-alpha.1/workspace-environment/guide.md). Older versions cannot read migrated workspaces or new environment events.
 
-Open **Plugins → Add plugin** in DSH, paste the package name below, select **Install**, and enable the adapter.
+Check your DSH version in **About**. Open **Plugins → Add plugin**, paste the package name, select **Install** and enable the adapter.
 
 ```text
 @zaimokuza/dsh-acp-adapter
 ```
 
-This installs npm’s `latest` version. If you use Alpha, run an older DSH, or see a compatibility warning, check your DSH version in **About** and use the matching entry below.
+The bare name installs npm’s `latest`. **For DSH Alpha, copy the full package spec below.** For other versions or compatibility warnings, check [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) for a matching release.
 
 | DSH           | Paste into “Package name or address”         |
 | ------------- | -------------------------------------------- |
 | 0.4.0-rc.2    | `@zaimokuza/dsh-acp-adapter@0.4.0-rc.2.4`    |
-| 0.4.0-alpha.3 | `@zaimokuza/dsh-acp-adapter@0.4.0-alpha.3.1` |
+| 0.4.1-alpha.1 | `@zaimokuza/dsh-acp-adapter@0.4.1-alpha.1.1` |
 
-For local testing with DSH `0.4.1-alpha.1`, select `zaimokuza-dsh-acp-adapter-0.4.1-alpha.1.1.tgz` in **Add plugin**. The candidate `@zaimokuza/dsh-acp-adapter@0.4.1-alpha.1.1` is unpublished.
+> **Shared hosts** DSH 0.4.1 Alpha tools `write` and `apply_patch` request `0644` when creating files on POSIX. Keep sensitive files in a private directory. If you use SSH, [check permissions on the remote host](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.1-alpha.1/docs/upgrade-guide/v0.4.0-rc.2/new-text-file-permissions/guide.md).
 
-After a DSH upgrade, the older adapter may appear as “Not running” with a compatibility warning. Keep it installed and follow the steps below to update to the matching version.
+After a DSH upgrade, the adapter may appear as “Not running” under `@zaimokuza/dsh-acp-adapter`. Keep it installed and follow the steps below. Only compatible versions have an update button.
 
 **Update the adapter**
 
@@ -45,7 +45,7 @@ After a DSH upgrade, the older adapter may appear as “Not running” with a co
 2. Select **Check again** and expand the list. If a newer Alpha or RC is available, select **Show prereleases**. This also applies when the RC is the default for new installs.
 3. Use the table above to find the version that matches your DSH installation. Select **Update** next to it and confirm.
 
-> Local packages and Git installs have no version list. [Other versions](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) · [Migrate older profiles](docs/agent-compatibility.en.md#legacy-profiles-and-migration)
+> Local packages and Git installs have no version list. [Migrate older profiles](docs/agent-compatibility.en.md#legacy-profiles-and-migration)
 
 ## Connect an Agent
 

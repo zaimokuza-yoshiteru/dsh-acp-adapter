@@ -20,7 +20,7 @@
 
 1. 对照[原生复用说明](native-reuse.md)核实兼容边界。按 [E2E 指南](../test/e2e/README.md)在 PR 中分别说明 Web、桌面端、协议夹具和真实 Agent 的验证范围。日志、配置与候选包留在已忽略的 `.local/`。
 2. 核对 `package.json` 中的插件版本、宿主版本和依赖。在 [CHANGELOG](../CHANGELOG.md) 中为该版本写中英文摘要，发布工作流会用到它。
-3. 更新两份 README 和 `docs/plugin-detail*.md`。安装表暂时保留已发布的 Alpha 和 RC，另列本地候选包的安装方式。确认详情页的 `blob/v<插件版本>/README…` 链接指向本次标签。打包测试会核对详情页和清单。
+3. 更新两份 README 和 `docs/plugin-detail*.md`。安装表写明目标 DSH 与对应适配器，保留另一通道已验证的版本。发布状态以 GitHub Releases 为准。仅在本地验证时才用「添加插件」选择候选 `.tgz`。临时路径和“尚未发布”字样不要写入随包分发的页面。确认详情页的 `blob/v<插件版本>/README…` 链接指向本次标签。打包测试会核对详情页和清单。
 4. PR 通过必需检查后合入开发分支。核对合并后的提交内容，记录提交 SHA。检出该提交后，可在仓库根目录用已登录的 `gh` 运行 `node scripts/ci-runs.ts`，只读核对该提交的完整 push CI。分支上的绿色徽章也可能来自文档检查。
 
 ### 打标签与发布
@@ -47,7 +47,7 @@ npm view '@zaimokuza/dsh-acp-adapter@<version>' version dist.integrity dist.tarb
 
 1. 核对 npm 通道、版本、下载地址和校验值，确认 GitHub Release 中的 `.tgz` 与 npm 下载包一致。GitHub 自动生成的 Source code ZIP/TAR 只包含源码。
 2. 在匹配的 DSH 中用完整包名验证全新安装和从上一版升级。检查插件运行状态、冷启动、原会话、配置和审批记录。若目标宿主是 DSH 默认版本，完成下方默认版本检查。
-3. npm、GitHub Release 和安装验证均成功后，通过 PR 在开发分支更新两份 README 的安装表，各保留一组最新的 Alpha 与 RC，移除候选说明。
+3. npm、GitHub Release 和安装验证均成功后，复核两份 README 中的版本、徽章及安装路径。若有出入，通过 PR 修正文档后再合入主分支。
 
 ### 调整默认安装版本
 
