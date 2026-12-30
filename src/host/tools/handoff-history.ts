@@ -87,18 +87,22 @@ function historyAuthority(scope: Context) {
     audience = sessionAudience(scope, agent.id, new Set([source])),
   ) => {
     using destination = await scope.sessionQuery.observeSession(agent.id, { signal, projectionMode: 'none' })
-    const events = await readObservedEvents(destination)
     signal.throwIfAborted()
-    if (destination.header.id !== agent.id) throw unavailable()
     const length = observedLength(destination)
-    const boundary = events.findLastIndex((event) => event.type === 'turn/start' || event.type === 'turn/end')
-    const start = events[boundary]
-    if (requireTurn && start?.type !== 'turn/start') throw unavailable()
+    if (destination.header.id !== agent.id || Number(agent.session.seq) !== length) throw unavailable()
+    // Use the live Host projection only at this exact observation cut. The
+    // source still has its own grant and may have a different history length.
+    const { openTurnStartSeq } = scope.agents.turnBoundaryOf(agent.session)
+    if (requireTurn && openTurnStartSeq === null) throw unavailable()
+    const events = openTurnStartSeq === null ? [] : await readObservedEvents(destination, openTurnStartSeq)
+    signal.throwIfAborted()
+    const start = events[0]
     const principals = new Set<Principal>()
-    if (start?.type === 'turn/start') {
-      // The durable cut also works if the plugin was hot-mounted after this turn began.
-      for (let i = boundary + 1; i < events.length; i++) {
+    if (openTurnStartSeq !== null) {
+      if (start?.type !== 'turn/start' || start.seq !== openTurnStartSeq) throw unavailable()
+      for (let i = 1; i < events.length; i++) {
         const event = events[i]!
+        if (event.type === 'turn/start' || event.type === 'turn/end') throw unavailable()
         if (event.type === 'user/message') recordPrincipal(principals, event.data)
         if (event.type === 'agent/inbox/spliced' && event.data.target === 'next-step')
           event.data.inserted.forEach((message) => recordPrincipal(principals, message))

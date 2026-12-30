@@ -321,7 +321,7 @@ export async function installInstalledProfileRegistry(
 ): Promise<InstalledProfileRegistry> {
   ensureHostLiveDiagnostics(ctx)
   const continuity = ensureHostContinuity(ctx)
-  const executionFacts = await ctx.plugin(AcpSessionFacts)
+  const executionFacts = await ctx.use(AcpSessionFacts)
   assertOwnerLive(ctx)
   const registrations = new Map<string, AdapterRegistrationHandle>()
   let routeGenerations = new Map<string, { identity: string; generation: string }>()
@@ -419,7 +419,7 @@ export async function installInstalledProfileRegistry(
           const catalog =
             sessionStore === undefined
               ? undefined
-              : childCtx.plugin({
+              : childCtx.use({
                   name: 'dsh-acp-external-child-catalog',
                   apply(catalogCtx: Context) {
                     publishChild = installExternalChildCatalog(catalogCtx, sessionStore, sidecar)

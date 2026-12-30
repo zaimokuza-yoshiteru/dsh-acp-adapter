@@ -20,7 +20,7 @@ export function watchSessionTool(
       active = undefined
       await previous.dispose()
     } else {
-      const fiber = scope.plugin((child) => {
+      const fiber = scope.use((child) => {
         const childCurrent = captureExecution(child)
         mount(child, () => ownerCurrent() && scopeCurrent() && childCurrent() && generation === activation && enabled())
       })

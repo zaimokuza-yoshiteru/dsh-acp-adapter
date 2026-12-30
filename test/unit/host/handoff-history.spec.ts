@@ -261,6 +261,7 @@ describe('history handed to an independent session', () => {
     const destination = detachedSession(dest, undefined, { ...session.header, id: dest, cwd: row.directories[0] })
     destination.append('turn/start', { turn: 1 })
     const onDestinationRead = vi.fn()
+    const turnBoundaryOf = vi.fn(() => ({ openTurnStartSeq: SessionSeq(0) as number | null }))
     const observeSession = vi.fn(async (id: string) => {
       if (id === dest)
         return {
@@ -325,7 +326,7 @@ describe('history handed to an independent session', () => {
       on,
       logger: { warn: vi.fn() },
       tools: { include },
-      agents: { list: () => (restored ? [exec.agent] : []), get: liveAgent },
+      agents: { list: () => (restored ? [exec.agent] : []), get: liveAgent, turnBoundaryOf },
       acpHandoffs: services.acpHandoffs,
       sessionQuery: { observeSession },
       get: (key: keyof typeof services) => services[key],
@@ -376,6 +377,7 @@ describe('history handed to an independent session', () => {
       duringRead,
       states,
       onDestinationRead,
+      turnBoundaryOf,
       destination,
       guestSteers,
       liveAgent,
@@ -441,6 +443,41 @@ describe('history handed to an independent session', () => {
     } finally {
       await ctx.fiber.dispose()
     }
+  })
+
+  it('reads just the open destination turn and checks its actors on every page', async () => {
+    const f = historyFixture()
+    for (let turn = 1; turn <= 100; turn++) {
+      f.destination.append('turn/end', { turn, reason: { kind: 'completed' } })
+      f.destination.append('turn/start', { turn: turn + 1 })
+    }
+    f.turnBoundaryOf.mockReturnValue({ openTurnStartSeq: 200 })
+    await expect(f.tool.execute({}, f.exec)).resolves.toContain('messages')
+    expect(f.onDestinationRead).toHaveBeenCalledExactlyOnceWith(200, 201)
+    expect(f.turnBoundaryOf).toHaveBeenCalledWith(f.destination)
+    f.duringRead.mockClear()
+    f.decide.mockReturnValue({ kind: 'deny' })
+    f.destination.append(
+      'user/message',
+      createUserMessage({
+        source: { kind: 'user', principal: { kind: 'share-viewer', shareId: 'link' } },
+        content: [{ type: 'text', text: 'guest' }],
+      }),
+      { surfaceOp: 'append' },
+    )
+    await expect(f.tool.execute({}, f.exec)).rejects.toThrow('unavailable')
+    expect(f.onDestinationRead).toHaveBeenLastCalledWith(200, 202)
+    expect(f.duringRead).not.toHaveBeenCalled()
+  })
+
+  it('withholds history on a missing or inconsistent open turn projection', async () => {
+    const f = historyFixture()
+    f.destination.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    for (const openTurnStartSeq of [null, 0, 1]) {
+      f.turnBoundaryOf.mockReturnValue({ openTurnStartSeq })
+      await expect(f.tool.execute({}, f.exec)).rejects.toThrow('unavailable')
+    }
+    expect(f.duringRead).not.toHaveBeenCalled()
   })
 
   it('binds the call to the original turn even while the initial grant is loading', async () => {
