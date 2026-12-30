@@ -487,12 +487,19 @@ export function turnActivities(host: TurnActivityHost) {
     }
   }
   const finishExternalDelegations = (): void => {
+    const refreshed = new Set<string>()
     for (const fact of delegationNormalizer.finishPrompt(Date.now())) {
-      rememberExternalFact(fact)
       const toolCallId = fact.sourceToolCallId
-      const base = toolCallId === undefined ? undefined : toolActivityBases.get(toolCallId)
+      if (toolCallId === undefined) continue
+      const previous = externalFactsByTool.get(toolCallId)?.get(fact.vendorDelegationKey)
+      rememberExternalFact(fact)
+      // A terminal tool already marked all pending children unfinished. Refresh that row once,
+      // but preserve every visible transition and its revision when the tool is still running.
+      if (refreshed.has(toolCallId) && previous?.status === fact.status && previous.label === fact.label) continue
+      refreshed.add(toolCallId)
+      const base = toolActivityBases.get(toolCallId)
       const current = base === undefined ? undefined : currentActivities.get(base.activityId)
-      if (toolCallId === undefined || base === undefined || current === undefined) continue
+      if (base === undefined || current === undefined) continue
       scheduleActivity(withExternalDelegations({ ...base, status: current.status }, factsForTool(toolCallId)))
     }
   }
