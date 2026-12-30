@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest'
+import { commandField } from '../../../src/contract/operation-fields.ts'
 import {
   readReviewOperationDetail,
   reviewOperationDetail,
@@ -7,6 +8,27 @@ import {
 
 const privateValue = 'fixture-private-value'
 const hidden = '<redacted>'
+
+it('keeps non-shell command and argv fields out of review history while retaining paths', () => {
+  expect(
+    reviewOperationDetail({
+      kind: 'other',
+      rawInput: { command: 'data', argv: ['also data'], path: 'one', file_path: 'two' },
+    }),
+  ).toEqual({ paths: ['two', 'one'] })
+})
+
+it('uses command_line only for Antigravity review details', () => {
+  const rawInput = { command_line: 'echo A', argv: 'echo B' }
+  expect(commandField(rawInput, 'devin')).toBe('echo B')
+  expect(commandField(rawInput, 'antigravity')).toBe('echo A')
+  expect(reviewOperationDetail({ kind: 'execute', rawInput })).toEqual({ command: 'echo <redacted>' })
+  const call = { kind: 'execute', rawInput: { command_line: 'git status', argv: 'git diff' } }
+  expect(reviewOperationDetail(call)).toEqual({ command: 'git diff' })
+  expect(reviewOperationDetail(call, 'antigravity')).toEqual({ command: 'git status' })
+  expect(reviewOperationDetail({ kind: 'execute', rawInput: { command_line: 'git status' } })).toBeUndefined()
+  expect(reviewOperationDetail({ kind: 'execute', rawInput: { command: [privateValue] } })).toBeUndefined()
+})
 
 it('keeps the approved command, the boundaries of its argv and explicit paths on a second read', () => {
   const call = {

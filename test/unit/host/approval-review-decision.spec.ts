@@ -307,6 +307,18 @@ it('rejects prose, multiple answers and ambiguous or incomplete decisions inside
     expect(() => readReviewDecision(text)).toThrow()
 })
 
+it('requires command evidence beyond the command_line display alias', () => {
+  const call: ToolCallUpdate = {
+    toolCallId: 'shell',
+    name: 'shell',
+    kind: 'execute',
+    rawInput: { command_line: 'git status' },
+  }
+  expect(() => reviewPrompt('Check the branch', call, 'en')).toThrow(
+    expect.objectContaining({ code: 'incomplete-evidence' }),
+  )
+})
+
 it('uses a reported read location or a proposed diff when approval arguments are sparse', () => {
   const target = { path: '/workspace/README.md' }
   const read: ToolCallUpdate = { toolCallId: 'read-1', name: 'read', kind: 'read', locations: [target] }

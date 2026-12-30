@@ -61,6 +61,7 @@ export async function reviewPermissionRisk(
   append: ((data: AcpAiReviewAuditData) => Promise<boolean>) | undefined,
   now: () => number,
   signal?: AbortSignal,
+  display: ToolCallUpdate = toolCall,
 ): Promise<Outcome> {
   if (toolCall.toolCallId !== params.toolCall.toolCallId)
     return { kind: 'human', reason: (copy) => copy.reviewUnavailable }
@@ -71,8 +72,8 @@ export async function reviewPermissionRisk(
   if (highRiskAction === 'deny' && !reject) return { kind: 'human', reason: (copy) => copy.reviewNoRejectOnce }
   const auditUnavailable: Outcome = { kind: 'human', reason: (copy) => copy.reviewAuditUnavailable }
   if (!append) return auditUnavailable
-  const operation = reviewOperation(toolCall.kind)
-  const detail = reviewOperationDetail(toolCall)
+  const operation = reviewOperation(display.kind)
+  const detail = reviewOperationDetail(display, reviewer.actor)
   const attempt = {
     ...(operation && { operation }),
     ...(detail && { detail }),

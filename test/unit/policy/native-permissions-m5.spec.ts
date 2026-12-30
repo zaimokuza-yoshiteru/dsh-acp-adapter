@@ -322,6 +322,54 @@ describe('native ACP permission bridge', () => {
     }
   })
 
+  it('discloses opaque MCP fields on multi-choice questions without interpreting command aliases', async () => {
+    const ask = vi.fn<AcpNativeUserQuestionService['ask']>(async () => ({ answers: [] }))
+    const name = 'future_lookup'
+    const rawInput = { command: 'data', argv: ['more'], description: 'label', cwd: 'value' }
+    await createAcpNativePermissionHandler({
+      getAgent: () => livePermissionAgent,
+      userQuestions: { ask },
+      verifiedToolName: name,
+    })({
+      ...params([option('a', 'Allow', 'allow_once'), option('all', 'Always allow', 'allow_always')]),
+      toolCall: { toolCallId: 'mcp', kind: 'execute', name, rawInput },
+    })
+    const question = ask.mock.lastCall![0].questions[0]!
+    expect(question.question).toContain(name)
+    expect(question.question).toContain(JSON.stringify(rawInput, null, 2))
+    expect(question.question).not.toMatch(/Command:|Command details were not provided/)
+    expect(question.detail).toContain(JSON.stringify({ rawInput }, null, 2))
+  })
+
+  it('keeps shell hints display-only when the request omits kind', async () => {
+    const request = vi.fn<AcpNativeApprovalService['request']>(async () => 'rejected')
+    const handler = createAcpNativePermissionHandler({ approval: { request }, getAgent: () => livePermissionAgent })
+    await handler({
+      ...params([option('once', 'Allow', 'allow_once')]),
+      toolCall: { toolCallId: 'shell', name: 'shell', rawInput: { command: 'echo hello' } },
+    })
+    const card = request.mock.calls[0]![0]
+    expect(card.displayReason?.en).toContain('Command: echo hello')
+    expect(card).not.toHaveProperty('commandLine')
+  })
+
+  it.each([
+    { rawInput: { command_line: 'echo A', argv: 'echo B' }, expected: 'echo B' },
+    { rawInput: { command_line: 'echo A' }, expected: undefined },
+  ])('keeps non-AGY command display aligned with native approval for $rawInput', async ({ rawInput, expected }) => {
+    const request = vi.fn<AcpNativeApprovalService['request']>(async () => 'rejected')
+    const handler = createAcpNativePermissionHandler({ approval: { request }, getAgent: () => livePermissionAgent })
+    await handler({
+      ...params([option('once', 'Allow', 'allow_once')]),
+      toolCall: { toolCallId: 'shell', kind: 'execute', rawInput },
+    })
+    const card = request.mock.calls[0]![0]
+    expect(card.commandLine).toBe(expected)
+    expect(card.displayReason?.en).toContain(expected ? `Command: ${expected}` : 'Command details were not provided')
+    expect(card.displayReason?.en).not.toContain('Command: echo A')
+    expect(card.displayReason?.en).toContain('"command_line": "echo A"')
+  })
+
   it('makes missing command details explicit on the native approval card', async () => {
     const approval = { request: vi.fn(async () => 'rejected' as const) }
     const handler = createAcpNativePermissionHandler({ approval, getAgent: () => livePermissionAgent })

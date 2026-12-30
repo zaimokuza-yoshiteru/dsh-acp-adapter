@@ -5,6 +5,7 @@ import { questionTextIn } from '../../../src/contract/permission-question.ts'
 import { profilePermissionHandlers } from '../../../src/host/composition/profile-permissions.ts'
 import { SessionReviewActivity } from '../../../src/host/approval-review/session-activity.ts'
 import { resolvePromptPermission } from '../../../src/runtime/session/prompt-permission.ts'
+import { deliverPermissionResponse } from '../../../src/protocol/v1/permission-response.ts'
 import { createDetachedSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
@@ -534,7 +535,8 @@ async function patchApproval(wireProfile?: string, host?: LocalHost) {
           }),
       },
     )
-    return { result: result.outcome, prompts, checks, feedback }
+    const delivered = await deliverPermissionResponse(result, () => true)
+    return { result: delivered.outcome, prompts, checks, feedback }
   }
   return { run, name, server, malformed, allow, reject, lease }
 }
@@ -559,7 +561,11 @@ it('rejects only definite syntax errors from the advertised DSH patch implementa
   expect(sensitive.feedback[0]?.text).toContain('Invalid patch at line 2')
   expect(sensitive.feedback[0]?.text).not.toContain('private.txt')
   for (const choices of [[allow], [allow, reject, { ...reject, optionId: 'other' }]]) {
-    expect(await run(malformed, { options: choices })).toMatchObject({ prompts: 0, result: { outcome: 'cancelled' } })
+    expect(await run(malformed, { options: choices })).toMatchObject({
+      prompts: 0,
+      result: { outcome: 'cancelled' },
+      feedback: [{ text: expect.stringContaining('Invalid patch') }],
+    })
   }
   for (const raw of [
     undefined,
@@ -725,7 +731,7 @@ it('routes an exact lazy Antigravity patch through DSH preflight even when the d
   expect((await run(raw, call)).result).toMatchObject({ optionId: 'ok' })
   expect(f.evaluate.mock.calls[0]![0].params.toolCall).toMatchObject({
     name: 'apply_patch',
-    kind: 'edit',
+    kind: 'execute',
     rawInput: input,
   })
   expect(f.ask).not.toHaveBeenCalled()
@@ -851,6 +857,26 @@ it('never promotes mixed Antigravity wrapper claims to automatic approval throug
     expect(card.detail).toContain('human-only context')
   }
   expect(f.request).not.toHaveBeenCalled()
+})
+
+it('preflights only direct lazy Antigravity patches and preserves execute policy denials', async () => {
+  const { run, server, malformed } = await patchApproval('antigravity')
+  const f = patchPolicy('antigravity')
+  const call = { handler: f.handler, tool: 'call_mcp_tool', title: 'MCP Tool apply_patch', kind: 'execute' as const }
+  const envelope = (args: unknown) => ({ ServerName: server, ToolName: 'apply_patch', Arguments: args })
+  expect((await run(envelope(malformed), call)).checks).toEqual(['invalid-patch'])
+  expect(f.evaluate).not.toHaveBeenCalled()
+  const input = { input: patchInput }
+  f.evaluate.mockResolvedValueOnce('deny-once')
+  expect((await run(envelope(input), call)).result).toEqual({ outcome: 'selected', optionId: 'decline-this' })
+  expect(f.evaluate.mock.calls[0]![0].params.toolCall).toMatchObject({ kind: 'execute', rawInput: input })
+  expect(f.ask).not.toHaveBeenCalled()
+  f.evaluate.mockResolvedValueOnce('allow-once')
+  await run(undefined, { ...call, snapshot: envelope(malformed) })
+  expect(f.ask).toHaveBeenCalledOnce()
+  const policy = f.evaluate.mock.calls[1]![0]
+  expect(policy.dshTool).toBeUndefined()
+  expect(policy.params.toolCall.rawInput).toEqual(envelope(malformed))
 })
 
 it('summarizes a sandbox patch for human review without granting the requested access automatically', async () => {

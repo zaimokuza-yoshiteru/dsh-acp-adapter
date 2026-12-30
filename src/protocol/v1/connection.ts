@@ -2,6 +2,7 @@ import { hasModelSpecificConfiguration } from '../../agents/compatibility.ts'
 import { codexMessageForkMeta } from '../../agents/codex.ts'
 import { isLargeDevinCatalog } from '../../agents/devin.ts'
 import { isAntigravityStep, type AcpHistoryForkPoint } from '../../contract/fork-point.ts'
+import { deliverPermissionResponse } from './permission-response.ts'
 import { antigravityPeer, type AntigravityIdentity } from '../../agents/antigravity.ts'
 /**
  * ACP 协议连接（自 acp-client.ts 切出的协议半；进程半——spawn、stdio 泵、
@@ -633,6 +634,7 @@ export class AcpClientConnection {
     sessionId: string | undefined,
     check: () => T | Promise<T>,
     cancelled: T,
+    deliver?: (decision: T, current: () => boolean) => T | Promise<T>,
   ): Promise<T> {
     const owner = this.promptOwner(sessionId)
     if (!owner || !this.hostOperationsAllowed()) return cancelled
@@ -640,7 +642,9 @@ export class AcpClientConnection {
     owner[kind]++
     try {
       const decision = await check()
-      return this.promptOwner(sessionId) === owner && this.hostOperationsAllowed() ? decision : cancelled
+      const current = () => this.promptOwner(sessionId) === owner && this.hostOperationsAllowed()
+      // Give the permission owner the original response even on revocation so it can withdraw the selection.
+      return deliver ? deliver(decision, current) : current() ? decision : cancelled
     } finally {
       owner[kind]--
     }
@@ -1346,7 +1350,12 @@ export class AcpClientConnection {
           const cancelled: acp.RequestPermissionResponse = { outcome: { outcome: 'cancelled' } }
           const handler = this.onPermissionRequest
           if (handler === undefined) return cancelled
-          return this.observePermissionCheck(params.sessionId, () => handler(params), cancelled)
+          return this.observePermissionCheck(
+            params.sessionId,
+            () => handler(params),
+            cancelled,
+            deliverPermissionResponse,
+          )
         })
         // Elicitation is handled only when the full host broker + Remote + UI seam
         // is present; otherwise the standard decline response remains fail-closed.

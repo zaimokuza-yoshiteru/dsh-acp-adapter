@@ -2110,7 +2110,8 @@ export class AcpSessionRuntime {
         const next = mergeToolCallSnapshot(prior, update)
         snapshots.set(update.toolCallId, next)
         const pending = prior && this.reviewedOperations.get(prior)
-        if (pending) {
+        if (prior && pending) {
+          this.reviewedOperations.delete(prior)
           // Compare to the permission payload, which can override an earlier
           // snapshot. Once invalidated, even an identical update cannot revive it.
           const patched = mergeToolCallSnapshot(pending.call, update)

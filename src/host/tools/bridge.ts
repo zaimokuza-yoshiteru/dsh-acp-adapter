@@ -40,12 +40,8 @@ import {
   antigravityPresentationTool,
   antigravityToolIdentity,
 } from '../../agents/antigravity.ts'
-import {
-  codeBuddyConflictsWithTool,
-  codeBuddyDeferredInput,
-  exactCodeBuddyDeferredArguments,
-} from '../../agents/codebuddy.ts'
-import { codexConflictsWithTool, exactCodexMcpArguments } from '../../agents/codex.ts'
+import { codeBuddyConflictsWithTool, codeBuddyDeferredInput } from '../../agents/codebuddy.ts'
+import { codexConflictsWithTool } from '../../agents/codex.ts'
 import { plainToolRecord } from '../../agents/mcp-tool.ts'
 import { SessionLogOffset, type Session, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session-store'
@@ -640,11 +636,31 @@ export async function createDshToolBridge(
       ? ''
       : ` For this workspace, the user selected Agent-native file operations for ${[...bridge.routed].sort().join(', ')}. Use an available native equivalent under its existing permissions. Respect explicit approval requirements and report unavailable operations.`)
   const presented = new Map<string, string>()
+  const presentTeam = (result: acp.ToolCallUpdate, definition?: ToolDefinition): acp.ToolCallUpdate => {
+    if (
+      !teamContext ||
+      !definition ||
+      (definition.name !== 'subagent' &&
+        definition.name !== 'subagent_fork' &&
+        definition.name !== 'subagent_oar' &&
+        definition.name !== 'send_message') ||
+      !directory.isLive() ||
+      !directory.isDefinitionLive(definition) ||
+      !directory.prompt ||
+      directory.prompt.aborted
+    )
+      return result
+    // The native delegation tools inherit the parent's directory; none accepts a cwd argument.
+    const workspace =
+      definition.name === 'send_message' ? undefined : ctx.get('workingDirectory', false)?.get(agent.session)
+    return withDshTeamPermissionPresentation(result, { tool: definition.name, ...(workspace && { workspace }) })
+  }
   const { identityOf, definitionOf, elicitationTarget, inspectPermission } = bridgeToolIdentity(
     wireProfile,
     serverName,
     definitions,
     directory,
+    presentTeam,
   )
   const sessions = new Set<Server>()
   const calls = new Set<Promise<unknown>>()
@@ -1591,34 +1607,18 @@ export async function createDshToolBridge(
       }
       if (name === undefined) return call
       presented.set(call.toolCallId, name)
-      const presentTeam = (result: acp.ToolCallUpdate): acp.ToolCallUpdate => {
-        if (
-          !teamContext ||
-          !definition ||
-          (definition.name !== 'subagent' &&
-            definition.name !== 'subagent_fork' &&
-            definition.name !== 'subagent_oar' &&
-            definition.name !== 'send_message') ||
-          !directory.isLive() ||
-          !directory.isDefinitionLive(definition) ||
-          !directory.prompt ||
-          directory.prompt.aborted
-        )
-          return result
-        // The native delegation tools inherit the parent's directory; none accepts a cwd argument.
-        const workspace =
-          definition.name === 'send_message' ? undefined : ctx.get('workingDirectory', false)?.get(agent.session)
-        return withDshTeamPermissionPresentation(result, { tool: definition.name, ...(workspace && { workspace }) })
-      }
 
       if (wireProfile !== 'antigravity') {
-        return presentTeam({
-          ...call,
-          ...(acceptedDeferred && deferred.params !== undefined ? { rawInput: deferred.params } : {}),
-          title: name,
-          name,
-          ...(name === 'bash' ? { kind: 'execute' as const } : {}),
-        })
+        return presentTeam(
+          {
+            ...call,
+            ...(acceptedDeferred && deferred.params !== undefined ? { rawInput: deferred.params } : {}),
+            title: name,
+            name,
+            ...(name === 'bash' ? { kind: 'execute' as const } : {}),
+          },
+          definition,
+        )
       }
 
       const { rawInput, rawOutput, content, title } = normalizeAntigravityPresentation(
@@ -1637,20 +1637,23 @@ export async function createDshToolBridge(
         agyDeferred && call.kind === 'execute' && !isAgyExec && !isAgyRead && !isAgyEdit && !isAgySearch && !isAgyFetch
 
       // Same tool title as the native host. Transport capability names stay out of the conversation row.
-      return presentTeam({
-        ...call,
-        rawInput,
-        rawOutput,
-        ...(content !== undefined ? { content } : {}),
-        title: typeof title === 'string' && title.trim() ? title : name,
-        name,
-        ...(isAgyExec ? { kind: 'execute' as const } : {}),
-        ...(isAgyRead ? { kind: 'read' as const } : {}),
-        ...(isAgyEdit ? { kind: 'edit' as const } : {}),
-        ...(isAgySearch ? { kind: 'search' as const } : {}),
-        ...(isAgyFetch ? { kind: 'fetch' as const } : {}),
-        ...(resetAgyExecKind ? { kind: 'other' as const } : {}),
-      })
+      return presentTeam(
+        {
+          ...call,
+          rawInput,
+          rawOutput,
+          ...(content !== undefined ? { content } : {}),
+          title: typeof title === 'string' && title.trim() ? title : name,
+          name,
+          ...(isAgyExec ? { kind: 'execute' as const } : {}),
+          ...(isAgyRead ? { kind: 'read' as const } : {}),
+          ...(isAgyEdit ? { kind: 'edit' as const } : {}),
+          ...(isAgySearch ? { kind: 'search' as const } : {}),
+          ...(isAgyFetch ? { kind: 'fetch' as const } : {}),
+          ...(resetAgyExecKind ? { kind: 'other' as const } : {}),
+        },
+        definition,
+      )
     },
     toolControlOutcome(toolCallId) {
       return directory.isLive() && directory.prompt !== undefined && !directory.prompt.aborted
@@ -1676,27 +1679,21 @@ export async function createDshToolBridge(
         },
       }
     },
-    inspectPatch(call) {
-      // A matching qualified name must not override contradictory MCP metadata.
+    inspectPatch(call, verifiedArguments) {
+      // The permission path already supplies verified arguments. Standalone
+      // inspections must establish the same envelope before unwrapping it.
+      const agy =
+        !verifiedArguments && (wireProfile === 'antigravity' || call._meta?.mcp !== undefined)
+          ? antigravityToolIdentity(call, serverName)
+          : undefined
       if (
         codeBuddyConflictsWithTool(call, serverName, 'apply_patch') ||
         codexConflictsWithTool(call, serverName, 'apply_patch') ||
-        (call._meta &&
-          Object.hasOwn(call._meta, 'mcp') &&
-          antigravityToolIdentity(call, serverName).tool !== 'apply_patch')
+        (call._meta && Object.hasOwn(call._meta, 'mcp') && agy?.tool !== 'apply_patch') ||
+        (agy?.source === 'antigravity-deferred-input' && agy.tool !== 'apply_patch')
       )
         return { ambiguous: true }
-      // A permission envelope may carry additional approval context. Only unwrap
-      // the exact wire shape that established this tool's identity, never a
-      // presentation reconstructed from earlier streaming updates.
-      const agy = wireProfile === 'antigravity' ? antigravityToolIdentity(call, serverName) : undefined
-      if (agy?.source === 'antigravity-deferred-input' && agy.tool !== 'apply_patch') return { ambiguous: true }
-      const wrapped =
-        wireProfile === 'codebuddy'
-          ? exactCodeBuddyDeferredArguments(call, serverName, 'apply_patch')
-          : wireProfile === 'codex'
-            ? exactCodexMcpArguments(call, serverName, 'apply_patch')
-            : agy?.args
+      const wrapped = verifiedArguments ?? (wireProfile === 'antigravity' ? agy?.args : undefined)
       const result = inspectDshPatch(ctx, agent, definitions.get('apply_patch'), wrapped ?? call.rawInput)
       if (result && 'ambiguous' in result) return result
       if (result && 'error' in result)

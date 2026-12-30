@@ -1,4 +1,5 @@
 import type { AuthMethod, ContentBlock, ToolCallUpdate } from '@agentclientprotocol/sdk'
+import { singleTargetPathKeys } from '../contract/operation-fields.ts'
 import { plainToolRecord, qualifiedMcpTool } from './mcp-tool.ts'
 
 export interface AntigravityIdentity {
@@ -78,7 +79,10 @@ export function antigravityFileTarget(name: unknown, rawInput: unknown): { path?
     .map((key) => input[key])
     .find((value): value is string => typeof value === 'string' && value.length > 0)
   if (path === undefined) return {}
-  return keys.some((key) => Object.hasOwn(input, key) && input[key] !== path) ? { conflict: true } : { path }
+  // Other display aliases can contradict a target but cannot establish one.
+  return singleTargetPathKeys.some((key) => Object.hasOwn(input, key) && input[key] !== path)
+    ? { conflict: true }
+    : { path }
 }
 
 // Presentation only. A wire name may explain an ambiguity, never authorize a tool.
@@ -203,6 +207,78 @@ function isSafeAntigravityMeta(meta: unknown): boolean {
   })
 }
 
+const mcpKeys = new Set([
+  'server',
+  'serverName',
+  'ServerName',
+  'tool',
+  'toolName',
+  'ToolName',
+  'mcp',
+  'is_mcp_tool_call',
+  'Arguments',
+  'claudeCode',
+])
+
+function isMcpIdentityKey(key: string): boolean {
+  return mcpKeys.has(key) || key.startsWith('cognition.ai/') || key.startsWith('codebuddy.ai/')
+}
+
+/** Restore the native AGY execution kind without rewriting any argument or MCP envelope. */
+export function nativeAntigravityPermission(call: ToolCallUpdate): ToolCallUpdate {
+  const input = plainToolRecord(call.rawInput)
+  const bash = call.name === 'bash' && call.kind === 'other'
+  const unnamed = call.name == null && call.kind == null && typeof input?.CommandLine === 'string'
+  if (!bash && !unnamed) return call
+  if (
+    call.title?.startsWith('MCP Tool ') ||
+    call.title?.startsWith('Run mcp_') ||
+    call.title?.startsWith('mcp_') ||
+    call.title === 'Run call_mcp_tool' ||
+    call.title === 'call_mcp_tool' ||
+    call.title?.startsWith('dshteam_') ||
+    [input, call._meta].some((record) => record && Object.keys(record).some(isMcpIdentityKey))
+  )
+    return call
+  return { ...call, kind: 'execute' }
+}
+
+function deferredEnvelope(input: Record<string, unknown> | undefined) {
+  if (
+    !input ||
+    !Object.hasOwn(input, 'ServerName') ||
+    typeof input.ServerName !== 'string' ||
+    !input.ServerName.trim() ||
+    !Object.hasOwn(input, 'ToolName') ||
+    typeof input.ToolName !== 'string' ||
+    !input.ToolName ||
+    input.ToolName.trim() !== input.ToolName ||
+    Object.keys(input).some((key) => key !== 'ServerName' && key !== 'ToolName' && key !== 'Arguments')
+  )
+    return
+  const explicit = Object.hasOwn(input, 'Arguments')
+  const args = explicit ? plainToolRecord(input.Arguments) : {}
+  if (args) return { server: input.ServerName, tool: input.ToolName, args, explicit }
+}
+
+/** Display only. Foreign dispatches carry data even when the transport kind is execute. */
+export function antigravityMcpDispatch(call: ToolCallUpdate): boolean {
+  if (call._meta?.is_mcp_tool_call === true || plainToolRecord(call._meta?.mcp)) return true
+  if (call.name?.startsWith('mcp_') && call.title === `Run ${call.name}`) return true
+  if (call.name === 'call_mcp_tool') return true
+  const envelope = deferredEnvelope(plainToolRecord(call.rawInput))
+  return (
+    envelope !== undefined &&
+    call.title === `MCP Tool ${envelope.tool}` &&
+    (call.name == null || (call.name === envelope.tool && envelope.explicit))
+  )
+}
+
+/** A snapshot may supply context for display, never the request's required arguments. */
+export function hasDirectAntigravityArguments(call: ToolCallUpdate, tool: string): boolean {
+  return call.title === `MCP Tool ${tool}` && Object.hasOwn(plainToolRecord(call.rawInput) ?? {}, 'Arguments')
+}
+
 /** A malformed wrapper can fence a local tool, but cannot fall through to a
  * direct name or metadata claim. Never unwrap partial approval context. */
 function antigravityDeferredInput(
@@ -216,21 +292,9 @@ function antigravityDeferredInput(
   )
     return undefined
   const malformed = call.name === 'call_mcp_tool' ? { ambiguous: true as const } : {}
-  if (
-    !input ||
-    !Object.hasOwn(input, 'ServerName') ||
-    typeof input.ServerName !== 'string' ||
-    !input.ServerName.trim() ||
-    !Object.hasOwn(input, 'ToolName') ||
-    typeof input.ToolName !== 'string' ||
-    !input.ToolName ||
-    input.ToolName.trim() !== input.ToolName ||
-    Object.keys(input).some((key) => key !== 'ServerName' && key !== 'ToolName' && key !== 'Arguments') ||
-    !isSafeAntigravityMeta(call._meta)
-  )
-    return malformed
-  const args = Object.hasOwn(input, 'Arguments') ? plainToolRecord(input.Arguments) : {}
-  const tool = input.ToolName
+  const envelope = deferredEnvelope(input)
+  if (!envelope || !isSafeAntigravityMeta(call._meta)) return malformed
+  const { tool, args, server } = envelope
   const nameMatches =
     call.name == null ||
     call.name === 'call_mcp_tool' ||
@@ -238,12 +302,12 @@ function antigravityDeferredInput(
     antigravityDirectTool(call.name, serverName) === tool ||
     call.name === `mcp__${serverName}__${tool}` ||
     call.name === `${serverName}_${tool}`
-  if (!args || !nameMatches || call.title !== `MCP Tool ${tool}`) return malformed
-  if (boardReads.has(tool) && (!Object.hasOwn(input, 'Arguments') || conflictsWithBoardRead(call, tool, args)))
+  if (!nameMatches || call.title !== `MCP Tool ${tool}`) return malformed
+  if (boardReads.has(tool) && (!envelope.explicit || conflictsWithBoardRead(call, tool, args)))
     return { ambiguous: true }
   // Another DSH connection cannot lend its identity to this request.
   // Unrelated MCP servers keep their own policy.
-  if (input.ServerName !== serverName) return input.ServerName.startsWith('dshteam_') ? { ambiguous: true } : {}
+  if (server !== serverName) return server.startsWith('dshteam_') ? { ambiguous: true } : {}
   return { tool, args }
 }
 

@@ -75,7 +75,13 @@ export function projectApprovalReviews(
     if (data.phase === 'ai-review-started' || data.phase === 'ai-review-result') {
       const question = asked.get(id) ?? (data.phase === 'ai-review-result' ? started.get(id) : undefined)
       const operation = reviewOperation(data.operation) ?? question?.operation
-      const detail = readReviewOperationDetail(data.detail) ?? question?.detail
+      // An MCP transport may have been recorded as execute before review
+      // classified its arguments. Never restore a command from that envelope.
+      const fallback =
+        question?.operation === 'execute' && operation !== 'execute'
+          ? readReviewOperationDetail({ paths: question.detail?.paths })
+          : question?.detail
+      const detail = readReviewOperationDetail(data.detail) ?? fallback
       if (data.phase === 'ai-review-started') started.set(id, { operation, detail })
       else started.delete(id)
       asked.delete(id)
