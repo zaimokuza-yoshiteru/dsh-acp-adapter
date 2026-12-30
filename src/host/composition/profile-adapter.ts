@@ -409,7 +409,6 @@ export class AcpProfileAdapter extends LlmAdapter {
   private readonly admittedToolSchemas = new Map<string, readonly ToolSchema[] | undefined>()
   private readonly admittedToolSchemaOwners = new Map<string, object>()
   private readonly sessionControls: SessionControls<AcpProfileRuntime>
-  private claudeDraftDegradationReported = false
   private projectionAdmissionClosed = false
   private readonly pendingExternalProjections = new Set<Promise<void>>()
   /** Prompt response handlers can enqueue terminal writes after transport cancellation. */
@@ -5557,11 +5556,6 @@ export class AcpProfileAdapter extends LlmAdapter {
                 operation: 'session-process',
                 result: 'warning',
               })
-            },
-            onCapabilityDegraded: (message: string): void => {
-              if (this.claudeDraftDegradationReported) return
-              this.claudeDraftDegradationReported = true
-              this.log?.(message)
             },
           }),
       config: profile,

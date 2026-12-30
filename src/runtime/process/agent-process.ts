@@ -45,7 +45,6 @@ function toError(value: unknown): Error {
  * 但那不是本类放弃拆除的理由）。
  */
 export class AcpAgentProcess {
-  /** 最终 argv[0]（调用方解析 wrapArgv/spawnPlan 后的可执行文件）。 */
   readonly command: string
   /** spawn 同步抛错时无句柄；流违约仍保留句柄用于清理。 */
   private readonly handle: AcpSubprocessHandle | undefined
@@ -101,8 +100,6 @@ export class AcpAgentProcess {
     )
     this.stderrLeftoverCap = Math.max(0, (options.stderrMaxBytes ?? DEFAULT_STDERR_MAX_BYTES) - 1)
 
-    // 结构化 spawn：argv 直达 seam，不经 shell（堵注入面； 经 spawnPlan/wrapArgv
-    // 包 confine——spawnPlan 存在时其 env 整体替换 spec.env，由连接层在传入前解析）。
     // graceMs = 拆除梯子第 2 级的升级间隔（terminate 的 SIGTERM→SIGKILL 定时由 seam 持有）。
     // env = profile 显式覆盖；subprocess service 负责 scrubbed parent env 底座。
     let handle: AcpSubprocessHandle | undefined

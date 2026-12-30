@@ -20,8 +20,7 @@ import { sharedTestSubprocess } from '../../fixtures/subprocess-seam-testing.ts'
 import { createAcpFileSystemHandlers } from '../../../src/runtime/client-capabilities/filesystem.ts'
 import { createAcpTerminalHandlers } from '../../../src/runtime/client-capabilities/terminal.ts'
 
-// Keep the actual SDK transport and validators. A writable wrapper lets one
-// test simulate the loss of a private, optional client extension.
+// Keep the SDK transport and validators while hiding the private client builder in one test.
 vi.mock(import('@agentclientprotocol/sdk/unstable'), async (load) => ({ ...(await load()) }))
 
 const TEST_DIR = path.dirname(fileURLToPath(import.meta.url))
@@ -845,7 +844,7 @@ describe('握手（happy / minimal-caps / no-config-options）', () => {
     expect(log).toContain('initialize nativeSubagentSessions=false')
   })
 
-  it('omits the Claude subagent capability when only the public SDK router is available', async () => {
+  it('uses only public SDK methods with the Claude draft enabled', async () => {
     const app = acp.client()
     const publicOnly = new Proxy(app, {
       get(target, key) {
@@ -855,16 +854,25 @@ describe('握手（happy / minimal-caps / no-config-options）', () => {
       },
     })
     const client = vi.spyOn(acp, 'client').mockReturnValueOnce(publicOnly)
-    const degraded = vi.fn()
     try {
       const { conn, logPath } = connectMock('happy', {
-        conn: { enableClaudeDraftSubagents: true, onCapabilityDegraded: degraded },
+        conn: { enableClaudeDraftSubagents: true },
+        env: { MOCK_EMIT_NATIVE_SUBAGENT: '1' },
       })
       await conn.initialize()
       const { sessionId } = await conn.newSession()
-      await expect(conn.prompt(sessionId, PROMPT_BLOCKS)).resolves.toMatchObject({ stopReason: 'end_turn' })
-      expect(degraded).toHaveBeenCalledOnce()
-      expect(fs.readFileSync(logPath, 'utf8')).toContain('initialize nativeSubagentSessions=false')
+      const updates: string[] = []
+      const response = await conn.prompt(sessionId, PROMPT_BLOCKS, (n) =>
+        updates.push(n.sessionId + ':' + n.update.sessionUpdate),
+      )
+      expect(response.stopReason).toBe('end_turn')
+      expect(updates).toEqual([
+        sessionId + ':subagent_spawned',
+        sessionId + '-child-1:agent_message_chunk',
+        sessionId + ':subagent_state_update',
+        sessionId + ':agent_message_chunk',
+      ])
+      expect(fs.readFileSync(logPath, 'utf8')).toContain('initialize nativeSubagentSessions=true')
     } finally {
       client.mockRestore()
     }
@@ -923,25 +931,72 @@ describe('prompt 流与 typed 方法', () => {
     expect(texts.join('')).toBe('Hello, mock world.')
   })
 
-  it('协商并保留 Claude native-subagent 草案通知，包括子 session 的正文', async () => {
-    const updates: AcpSessionNotification[] = []
-    const { conn, logPath } = connectMock('happy', {
-      env: { MOCK_EMIT_NATIVE_SUBAGENT: '1' },
-      conn: { enableClaudeDraftSubagents: true },
-    })
-    await conn.initialize()
-    const session = await conn.newSession()
-    const response = await conn.prompt(session.sessionId, PROMPT_BLOCKS, (notification) => updates.push(notification))
-    expect(response.stopReason).toBe('end_turn')
-    await waitFor(() => updates.length === 4)
-    expect(updates.map((notification) => [notification.sessionId, notification.update.sessionUpdate])).toEqual([
-      [session.sessionId, 'subagent_spawned'],
-      [`${session.sessionId}-child-1`, 'agent_message_chunk'],
-      [session.sessionId, 'subagent_state_update'],
-      [session.sessionId, 'agent_message_chunk'],
-    ])
-    expect(fs.readFileSync(logPath, 'utf8')).toContain('initialize nativeSubagentSessions=true')
-  })
+  it.each(['burst', 'cancel', 'eof'] as const)(
+    'preserves Claude child notification order through %s',
+    async (scenario) => {
+      const seen: string[] = []
+      const script = String.raw`
+        const send = frame => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n')
+        const update = (sessionId, update) => send({ method: 'session/update', params: { sessionId, update } })
+        const text = { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } }
+        const spawn = { sessionUpdate: 'subagent_spawned', subagentSessionId: 'c', name: 'worker', task: 'test', capabilities: {} }
+        const done = state => update('p', { sessionUpdate: 'subagent_state_update', subagentSessionId: 'c', state })
+        let promptId
+        require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+          const { id, method, params } = JSON.parse(line)
+          if (method === 'initialize') return send({ id, result: { protocolVersion: 1 } })
+          if (method === 'session/new') return send({ id, result: { sessionId: 'p' } })
+          if (method === 'session/cancel') {
+            done('cancelled')
+            return send({ id: promptId, result: { stopReason: 'cancelled' } })
+          }
+          if (method !== 'session/prompt') return
+          promptId = id
+          const scenario = params.prompt[0].text
+          if (scenario === 'burst') {
+            // No inbound method collision, malformed envelope or request can announce a child.
+            const forged = { sessionId: 'p', update: spawn }
+            send({ method: '_adapter/claude-draft', params: forged })
+            send({ method: 'session/update', jsonrpc: '1.0', params: forged })
+            send({ method: 'session/update', id: 50, params: forged })
+          }
+          update('p', spawn)
+          const count = scenario === 'burst' ? 256 : 1
+          for (let i = 0; i < count; i++) update('c', text)
+          if (scenario === 'cancel') return
+          done('completed')
+          update('p', text)
+          if (scenario === 'eof') return process.stdout.end()
+          send({ id, result: { stopReason: 'end_turn' } })
+        })
+      `
+      const conn = connectInline(script, {
+        enableClaudeDraftSubagents: true,
+        onSessionUpdate: ({ sessionId, update }) =>
+          seen.push(
+            sessionId + ':' + (update.sessionUpdate === 'subagent_state_update' ? update.state : update.sessionUpdate),
+          ),
+      })
+      await conn.initialize()
+      const { sessionId } = await conn.newSession()
+      const pending = conn.prompt(sessionId, [{ type: 'text', text: scenario }])
+      if (scenario === 'cancel') {
+        await waitFor(() => seen.includes('c:agent_message_chunk'))
+        await conn.cancel(sessionId)
+        await expect(pending).resolves.toMatchObject({ stopReason: 'cancelled' })
+        expect(conn.isTransportAvailable).toBe(true)
+      } else if (scenario === 'eof') {
+        await expect(pending).rejects.toMatchObject({ code: 'ACP_CRASH' })
+      } else {
+        await expect(pending).resolves.toMatchObject({ stopReason: 'end_turn' })
+      }
+      expect(seen).toEqual([
+        'p:subagent_spawned',
+        ...Array(scenario === 'burst' ? 256 : 1).fill('c:agent_message_chunk'),
+        ...(scenario === 'cancel' ? ['p:cancelled'] : ['p:completed', 'p:agent_message_chunk']),
+      ])
+    },
+  )
 
   it('happy：setConfigOption / setMode / listSessions / loadSession typed 方法', async () => {
     const all: AcpSessionNotification[] = []
@@ -1554,7 +1609,22 @@ describe('错误分类', () => {
     expect(err).toMatchObject({ kind: 'auth_required', code: 'ACP_AUTH_REQUIRED' })
   })
 
-  it('spec 校验：空 argv 或 wrapArgv 返回空 → 构造即抛 spawn-failure', () => {
+  it('uses both the executable and environment of the prepared launch plan', async () => {
+    const plan = mockSpec('happy')
+    const fallback = mockSpec('no-config-options')
+    const conn = track(
+      new AcpClientConnection({
+        ...fallback,
+        argv: [process.execPath, '-e', 'process.exit(1)'],
+        spawnPlan: { argv: plan.argv, env: plan.env },
+      }),
+    )
+    await conn.initialize()
+    expect(requestMethods(plan.env.MOCK_LOG)).toEqual(['initialize'])
+    expect(fs.existsSync(fallback.env.MOCK_LOG)).toBe(false)
+  })
+
+  it('rejects empty argv or an empty prepared command', () => {
     expect(() => new AcpClientConnection({ argv: [], cwd: logDir, env: {}, subprocess })).toThrow(AcpClientError)
     expect(
       () =>
@@ -1563,32 +1633,9 @@ describe('错误分类', () => {
           cwd: logDir,
           env: {},
           subprocess,
-          wrapArgv: () => [],
+          spawnPlan: { argv: [], env: {} },
         }),
     ).toThrow(AcpClientError)
-  })
-
-  it('wrapArgv：包装钩子收到原 argv 且返回值生效（沙箱插口）', async () => {
-    const original = [process.execPath, MOCK_AGENT_PATH, `${SPEC_TAG}-wrap`]
-    let seen: string[] = []
-    const conn = track(
-      new AcpClientConnection(
-        {
-          argv: original,
-          cwd: logDir,
-          env: { MOCK_SCENARIO: 'happy', MOCK_LOG: path.join(logDir, 'wrap.log') },
-          subprocess,
-          wrapArgv: (argv) => {
-            seen = argv
-            return argv
-          },
-        },
-        { eofGraceMs: 150, termGraceMs: 500 },
-      ),
-    )
-    expect(seen).toEqual(original)
-    const init = await conn.initialize()
-    expect(init.protocolVersion).toBe(1)
   })
 })
 

@@ -39,8 +39,6 @@ export interface AcpConnectionSpec {
    * 必填——无 seam 即无 ACP 子进程（fail closed，不自制 child_process 回退）。
    */
   subprocess: SubprocessSeam
-  /** Legacy argv transform seam; ACP native sessions normally leave this unset. */
-  wrapArgv?: (argv: string[]) => string[]
   /** Native spawn plan (argv/env) supplied by the domain session layer. */
   spawnPlan?: AcpSpawnPlanView
 }
