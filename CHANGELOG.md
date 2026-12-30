@@ -4,6 +4,20 @@
 
 This log also covers release candidates. Check [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) for published installation commands, dates and package checksums.
 
+## 0.4.0-rc.2.4
+
+### 中文
+
+- 修复自动继续消息撤回或被取走后，界面误用上一条消息的回执显示「已送达」的问题。
+- 多层委派中，成员已经汇报进展后又遇到审批或提问阻塞，直属上级现在能在结束通知中收到原因。取消时不会额外发送通知。
+- 如果项目有意禁用 DSH 文件读取工具，可在「编辑 Agent → 委派模式与文件工具」开启「恢复或分叉后按 DSH 策略写入」。默认关闭。未记录版本的文件由 DSH 判断能否修改，若宿主未检查版本，可能覆盖或删除他人的更改。已知文件版本和审批仍受保护。
+
+### English
+
+- Fixed a stale delivery status after a new automatic continuation was withdrawn or claimed.
+- In nested delegations, a member’s direct parent now receives the reason a step was blocked even after a progress report. Cancellation sends no extra notice.
+- For projects that intentionally disable DSH file readers, **Edit Agent → Delegated mode and file tools** offers **Use DSH file policy after a restore or fork**. This is off by default. DSH decides whether to permit changes to unobserved files. Without host version checks this can overwrite or delete others’ changes. Known versions and approvals remain protected.
+
 ## 0.4.0-rc.2.3
 
 ### 中文

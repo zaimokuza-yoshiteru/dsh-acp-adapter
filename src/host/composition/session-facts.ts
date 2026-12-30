@@ -75,7 +75,14 @@ const acpExecutionProjection = {
         view = state.soleRequestProvider && state.acpReplaySeen ? ownAcpRequestView : ownRequestView
       else if (state.completedWithoutModel && !state.turnOpen && !state.acpReplaySeen && !state.unsentModelSwitch)
         view = unroutedHistoryView
-      if (!state.externalSubagent && state.soleRequestProvider && state.autoResume)
+      // Enqueuing a new wakeup supersedes the old receipt, even if the new one is withdrawn.
+      // Historical turns without an inbox event still use the exact replay anchor.
+      if (
+        !state.externalSubagent &&
+        state.soleRequestProvider &&
+        state.autoResume &&
+        (state.latestOwnResumeId === undefined || state.latestOwnResumeId === state.autoResume.messageId)
+      )
         view = {
           ...view,
           autoResume: {

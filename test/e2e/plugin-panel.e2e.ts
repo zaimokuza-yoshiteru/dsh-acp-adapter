@@ -344,6 +344,9 @@ it('hosts ACP configuration on the native bundle detail page', async () => {
     await detail.getByLabel(en.delegatedNativeMode, { exact: true }).fill('plan')
     await detail.getByLabel('read', { exact: true }).check()
     await detail.getByLabel(en.nativeFileWorkspaces, { exact: true }).fill(host.workspaceCwd)
+    const restoredWrites = detail.getByRole('checkbox', { name: en.allowUnobservedRestoredWrites, exact: true })
+    expect(await restoredWrites.isChecked()).toBe(false)
+    await restoredWrites.check()
     await panel.getByRole('button', { name: 'Save', exact: true }).click()
     await expect.poll(readAdapterSettings).toMatchObject({
       agents: {
@@ -351,6 +354,7 @@ it('hosts ACP configuration on the native bundle detail page', async () => {
           delegatedMode: 'plan',
           nativeFileTools: ['read'],
           nativeFileWorkspaces: [host.workspaceCwd],
+          allowUnobservedRestoredWrites: true,
         },
       },
     })
@@ -364,7 +368,12 @@ it('hosts ACP configuration on the native bundle detail page', async () => {
     await detail.getByText(en.profileExecutionPreferences, { exact: true }).click()
     expect(await detail.getByLabel(en.delegatedNativeMode, { exact: true }).inputValue()).toBe('plan')
     expect(await detail.getByLabel('read', { exact: true }).isChecked()).toBe(true)
-    await panel.getByRole('button', { name: 'Cancel', exact: true }).click()
+    expect(await restoredWrites.isChecked()).toBe(true)
+    await restoredWrites.uncheck()
+    await panel.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect
+      .poll(readAdapterSettings)
+      .toMatchObject({ agents: { devin: { allowUnobservedRestoredWrites: false } } })
     await card.waitFor()
 
     await panel.getByRole('button', { name: 'Add Agent', exact: true }).click()

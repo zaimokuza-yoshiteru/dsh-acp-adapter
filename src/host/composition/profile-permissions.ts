@@ -34,6 +34,7 @@ import type { ReviewInferenceObserver } from '../approval-review/backend.ts'
 export interface AcpNativeQuestionBinding {
   readonly isUnattended?: () => boolean
   readonly observeNativeBlocks?: (receive: (reason: string) => void) => () => void
+  readonly recordBlockedReply?: (text: string) => void
   readonly reportBlockedToLead?: (text: string, signal: AbortSignal) => Promise<void>
   readonly userQuestions?: AcpNativeUserQuestionService
   readonly permissionQuestions?: import('../../domain/policy/elicitation.ts').AcpPermissionQuestionService

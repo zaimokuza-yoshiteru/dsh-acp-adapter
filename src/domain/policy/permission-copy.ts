@@ -101,6 +101,7 @@ const en = {
   delegatedPermissionUnavailable:
     'The host does not yet support these authorization options for child sessions; no permission was granted.',
   delegatedQuestionUnavailable: 'The host does not yet support questions for child sessions; no answer was submitted.',
+  delegatedRejection: (tool: string) => `DSH did not approve ${tool} for this delegated step.`,
   unattendedPermission: (tool: string) =>
     `DSH withheld approval for ${tool} because the delegated request required a human decision.`,
   unattendedQuestion: 'A delegated step required human input. DSH cancelled the question without submitting an answer.',
@@ -204,6 +205,7 @@ const zh: typeof en = {
   rejectCancels: '选择「拒绝」会取消本次请求。',
   delegatedPermissionUnavailable: '宿主暂不支持子会话的此类授权选项；本次未授权。',
   delegatedQuestionUnavailable: '宿主暂不支持子会话的此类问答；本次未提交答案。',
+  delegatedRejection: (tool) => `DSH 未批准委派步骤中的 ${tool} 操作。`,
   unattendedPermission: (tool) => `委派步骤需要人工确认，DSH 未授予本次 ${tool} 操作权限。`,
   unattendedQuestion: '委派步骤需要人工输入，DSH 已取消该问题，未提交答案。',
   unattendedMore: '本轮还有其他请求需要人工处理。',

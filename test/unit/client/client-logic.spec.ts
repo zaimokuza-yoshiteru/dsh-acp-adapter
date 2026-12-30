@@ -1117,6 +1117,28 @@ describe('catalog identity survives profile customization', () => {
   })
 })
 
+it('keeps restored file consent on display edits and revokes it for a different launcher', () => {
+  const save = (draft: AgentDraft) => validateAgentDraft(draft, { devin: devinConfig }, 'devin').config!
+  const draft = draftFromAgent('devin', devinConfig)
+  expect(save(draft)).not.toHaveProperty('allowUnobservedRestoredWrites')
+  const stored = save(editAgentDraft(draft, { allowUnobservedRestoredWrites: true }))
+  expect(stored.allowUnobservedRestoredWrites).toBe(true)
+  const reopened = draftFromAgent('devin', stored)
+  expect(save(editAgentDraft(reopened, { name: 'Work' })).allowUnobservedRestoredWrites).toBe(true)
+  for (const patch of [
+    { id: 'another' },
+    { command: 'custom' },
+    { argsText: 'other' },
+    { envText: 'LANG=en' },
+    { allowUnobservedRestoredWrites: false },
+  ])
+    expect(save(editAgentDraft(reopened, patch)).allowUnobservedRestoredWrites).toBe(false)
+  const masked = draftFromAgent('devin', { ...stored, savedEnv: { keys: ['LANG'], revision: 'v1' } })
+  const disabled = save(dropMaskedEnvKey(masked, 'LANG'))
+  expect(disabled.allowUnobservedRestoredWrites).toBe(false)
+  expect(save(draftFromAgent('devin', disabled))).toEqual(disabled)
+})
+
 it('round trips native file and member settings through the editor and validates exact workspace paths', () => {
   const original = {
     ...devinConfig,

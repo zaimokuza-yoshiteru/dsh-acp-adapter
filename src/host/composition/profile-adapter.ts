@@ -4062,6 +4062,11 @@ export class AcpProfileAdapter extends LlmAdapter {
               !promptSignal.aborted
             ) {
               reply.text((visibleContentEmitted ? '\n\n' : '') + delegationBlock)
+              try {
+                if (response.stopReason !== 'cancelled') blockedMember?.recordBlockedReply?.(delegationBlock)
+              } catch {
+                self.log?.('dsh-acp could not track the delegated approval notice', { operation: 'permission' })
+              }
               if (teammateReportConfirmed) {
                 try {
                   await blockedMember?.reportBlockedToLead?.(delegationBlock, promptSignal)

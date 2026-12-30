@@ -130,6 +130,29 @@ it('intercepts only managed members by default and preserves foreground and unre
   expect(await f.question(f.root)).toEqual({ answers: [{ id: 'q', selected: ['answer'] }] })
 })
 
+it('reports only rejected native requests observed by the same prompt, including policy-level denials', async () => {
+  const f = await fixture()
+  const member = await f.child('worker', 'acp-demo')
+  member.session.append('approval/policy', { policy: 'never', source: 'delegation' })
+  const previous = vi.fn()
+  f.policy.observeNativeBlocks(member, previous)
+  const late = f.approval(member)
+  const receive = vi.fn()
+  f.policy.observeNativeBlocks(member, receive)
+  expect(await late).toBe('rejected')
+  expect(await f.ctx.approval.request({ agent: member, toolName: 'cancelled', signal: AbortSignal.abort() })).toBe(
+    'cancelled',
+  )
+  expect(previous).not.toHaveBeenCalled()
+  expect(receive).not.toHaveBeenCalled()
+  expect(await f.ctx.approval.request({ agent: member, toolName: 'untrusted argument', reason: 'private text' })).toBe(
+    'rejected',
+  )
+  expect(receive).toHaveBeenCalledTimes(1)
+  expect(receive.mock.calls[0]![0]).not.toMatch(/untrusted|private/)
+  expect(f.approvalCard).not.toHaveBeenCalled()
+})
+
 it('uses only the live root override, saves reset, and keeps inherited history out of an independent fork', async () => {
   const f = await fixture()
   const member = await f.child('member', 'acp-demo')
