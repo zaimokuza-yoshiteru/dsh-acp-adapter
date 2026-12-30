@@ -180,7 +180,16 @@ function setup(owner = false) {
     confirmRebind = false,
     kind: AcpRecoveryView['kind'] = 'outcome-unknown',
     cause: string | null = null,
-    { open = true, failedRetry = false, auditSession = '', auto = '', running = false, provider = 'acp-codex' } = {},
+    {
+      open = true,
+      failedRetry = false,
+      auditSession = '',
+      auto = '',
+      running = false,
+      provider = 'acp-codex',
+      openState = 'open',
+      removed = false,
+    } = {},
   ) => {
     seed([
       kind === 'healthy' ? null : { dshSessionId: 'lead', kind, cause, detail: null },
@@ -198,7 +207,7 @@ function setup(owner = false) {
       ...common,
       createNewSession,
       openAudit,
-      useSession: (select: (value: object) => unknown) => select({ running, openState: 'ready' }),
+      useSession: (select: (value: object) => unknown) => select({ running, openState, removed }),
       useProjection: (key: string, select: (value: object) => unknown) => {
         if (key === 'inbox')
           return select({ 'next-turn': auto === 'queued' ? [{ source: { kind: 'session-auto-resume' } }] : [] })
@@ -479,6 +488,14 @@ it('keeps continuation receipts read-only and scoped to the authorized route and
   grants(h.state, 'lead', [])
   expect(status('delivered')).not.toContain('autoResumeDelivered')
   expect(h.remote.retryOriginal).not.toHaveBeenCalled()
+})
+
+it('ignores cached delivery until the current Session has opened', () => {
+  const h = setup(true)
+  for (const state of [{ openState: 'loading' }, { removed: true }]) {
+    const view = h.recovery(false, 'healthy', null, { auto: 'delivered', ...state })
+    expect(nodes(view).flatMap(({ props }) => props.children ?? [])).not.toContain('autoResumeDelivered')
+  }
 })
 
 it('offers no recovery decisions for an interrupted turn before its automatic reconnect', () => {

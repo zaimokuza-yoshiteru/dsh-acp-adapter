@@ -206,6 +206,7 @@ export function AcpRecoveryDock({
   )
   const projection = useProjection('modelSelection')
   const resume = useProjection('acpExecution', (view) => view?.autoResume)
+  const sessionOpen = useSession((state) => state.openState === 'open' && !state.removed)
   const queued = useProjection('inbox', (inbox) => inbox?.['next-turn'].some(isAutoResumeMessage) === true)
   const canReadRecovery = useAccess('dshAcp/recoveryFollow')
   const currentProvider = projection?.next?.provider ?? projection?.lastUsed?.provider
@@ -369,7 +370,7 @@ export function AcpRecoveryDock({
         : null
     // DSH's startup status means followup was enqueued. Only an ACP receipt
     // tied to that exact message proves delivery. A real recovery gate wins.
-    if (!canReadRecovery || !ownsCurrent) return managed
+    if (!sessionOpen || !canReadRecovery || !ownsCurrent) return managed
     const status = queued === true ? 'queued' : resume?.provider === currentProvider ? resume?.status : undefined
     if (!status) return managed
     const label: Record<typeof status, AcpLocaleKey> = {
