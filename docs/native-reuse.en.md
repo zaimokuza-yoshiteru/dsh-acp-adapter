@@ -10,7 +10,7 @@ New tasks use **Agent Mode** by default. DSH exposes its tools through `run_code
 
 **Chat mode** limits DSH tools only. The external Agent may still read or edit files and run commands under its own permissions. Check the Agent menu before your first message. Switching from Agent Mode to Chat mode keeps the options you chose for the same Agent and model. Switching models in an established ACP chat still requires a separate session.
 
-Existing sessions can keep a hidden mode. When switching models, confirm a fallback only if DSH cannot find or load the original mode. Sidebar and floating handoffs open in the same kind of panel and leave the main chat in place.
+Existing sessions can keep a hidden mode. If DSH cannot find or load the original mode, **Start blank** asks you to confirm switching to the default mode. **Hand off session** requires the original mode and skips the summary request if this check fails. Sidebar and floating handoffs open in the same kind of panel and leave the main chat in place.
 
 In a multi-directory workspace, new sessions start in the main directory. Existing sessions can keep a different working directory, including a Git worktree. Two workspaces can share a path. Verify the workspace and destination before sharing history. Reauthorize if membership or the directory list changes.
 

@@ -98,8 +98,17 @@ async function prepare(host: AdapterWorld, page: Page, scenario: string, browser
         .catch(() => {})
     })
   }
+  const removeMode =
+    scenario === 'removed-mode'
+      ? await host.ctx.agentPresets.register({ id: 'temporary-handoff', name: 'Temporary mode', plugins: [] })
+      : undefined
   await page.goto(host.authenticatedUrl)
   await connectFreshWorkspace(page, host.workspaceCwd)
+  if (removeMode) {
+    await page.getByRole('button', { name: 'Legacy mode', exact: true }).click()
+    await page.getByRole('menuitem', { name: /^Temporary mode/ }).click()
+    await page.getByRole('button', { name: 'Temporary mode', exact: true }).waitFor()
+  }
   const settled = host.whenTurnSettled()
   await writeComposerDraft(page, page.locator('[data-composer-input]').first(), 'Please discuss SOURCE_ONLY.')
   await page.getByRole('button', { name: 'Send message', exact: true }).click()
@@ -175,6 +184,7 @@ async function prepare(host: AdapterWorld, page: Page, scenario: string, browser
     editor,
     documentField,
     sourceAdapter,
+    removeMode,
     targetPrompts,
     choose,
     backToSource,
@@ -510,6 +520,48 @@ it('keeps legacy SSH delivery manual and copies the edited draft without history
       agent.session.append('workspace-root/change', { cwd })
       await migration.waitFor({ state: 'hidden' })
       expect(targetPrompts()).toHaveLength(0)
+    },
+  )
+})
+
+it('checks a removed source mode before requesting a handoff summary', async () => {
+  await withHandoff(
+    'removed-mode',
+    async ({
+      host,
+      page,
+      source,
+      choose,
+      handoff,
+      dialog,
+      blank,
+      sourceAdapter,
+      targetPrompts,
+      removeMode,
+      evidence,
+    }) => {
+      await choose()
+      await required(removeMode)()
+      await handoff.click()
+      await dialog.getByRole('alert').filter({ hasText: 'No summary was requested.' }).waitFor({ timeout: 10000 })
+      expect(sourceAdapter.summaries).toBe(0)
+      expect(targetPrompts()).toHaveLength(0)
+      if (evidence) await page.screenshot({ path: join(evidence, 'removed-mode-after.png'), animations: 'disabled' })
+      await page.setViewportSize({ width: 390, height: 844 })
+      await host.ctx.settings.replace('ui-theme', { preference: 'dark' })
+      await host.ctx.settings.replace('locale', { preference: 'zh' })
+      const narrow = page.getByRole('dialog')
+      await narrow.getByRole('alert').filter({ hasText: '未请求摘要' }).waitFor()
+      await expect.poll(() => page.evaluate(() => document.documentElement.style.colorScheme)).toBe('dark')
+      expect(await narrow.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+      if (evidence) await page.screenshot({ path: join(evidence, 'removed-mode-zh-390.png'), animations: 'disabled' })
+      await host.ctx.settings.replace('locale', { preference: 'en' })
+      await blank.click()
+      await dialog.getByRole('button', { name: 'Create with the default mode', exact: true }).waitFor()
+      await page.keyboard.press('Escape')
+      await dialog.waitFor({ state: 'hidden' })
+      expect(await source.locator('[data-composer-input]').innerText()).toBe('My unsent source draft')
+      expect(sourceAdapter.summaries).toBe(0)
     },
   )
 })

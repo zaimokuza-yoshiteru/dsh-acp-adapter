@@ -866,6 +866,7 @@ const zh = {
   handoffCopied: '已复制文档和任务，未授权读取历史。',
   handoffCopyFailed: '复制失败，请检查剪贴板权限后重试。',
   handoffSend: '发送',
+  handoffPresetUnavailable: '无法加载原会话的模式，未请求摘要。请恢复该模式后重试，或选择「新建空白会话」。',
   handoffSourceBusy: '请等待当前回复结束后再交接。',
   handoffTargetUnavailable: '所选模型已不可用，请重新选择。',
   handoffForbidden: '你没有交接此会话的权限。',
@@ -1828,6 +1829,8 @@ const en: Record<AcpLocaleKey, string> = {
   handoffCopied: 'Document and task copied. No history access granted.',
   handoffCopyFailed: 'Copy failed. Check clipboard access and try again.',
   handoffSend: 'Send',
+  handoffPresetUnavailable:
+    'Could not load the original mode. No summary was requested. Restore the mode and try again, or choose “Start blank”.',
   handoffSourceBusy: 'Wait for the current response to finish, then hand off the session.',
   handoffTargetUnavailable: 'The selected model is unavailable. Choose another model.',
   handoffForbidden: 'You do not have permission to hand off this session.',

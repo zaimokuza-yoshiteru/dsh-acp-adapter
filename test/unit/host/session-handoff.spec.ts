@@ -195,6 +195,36 @@ it('rejects an automatic picker request from an older client before generating o
   expect(f.create).not.toHaveBeenCalled()
 })
 
+it.each(['removed', 'broken'] as const)('does not request a summary for a %s source mode', async (state) => {
+  const f = fixture()
+  const resolve = vi.fn(async (id: string) => {
+    if (state === 'removed') throw Object.assign(new Error('Missing preset'), { code: 'agent-preset/not-found' })
+    return { id, broken: 'Private activation diagnostic' }
+  })
+  f.root.provide('agentPresets', { presetForSession: () => 'custom', resolve })
+  await expect(f.begin()).rejects.toMatchObject({
+    code: 'agent-preset/invalid',
+    details: { reason: 'HANDOFF_PRESET_UNAVAILABLE' },
+  })
+  expect(resolve).toHaveBeenCalledExactlyOnceWith('custom')
+  expect(f.store.readHandoff('original')).toBeUndefined()
+  expect(f.source.agent.followup).not.toHaveBeenCalled()
+  expect(f.create).not.toHaveBeenCalled()
+})
+
+it('uses the effective hidden mode for the summary and the new session', async () => {
+  const f = fixture()
+  const resolve = vi.fn(async (id: string) => ({ id }))
+  f.root.provide('agentPresets', { presetForSession: () => 'standard', resolve })
+  await f.begin()
+  expect(resolve).toHaveBeenCalledExactlyOnceWith('standard')
+  expect(f.source.agent.followup).toHaveBeenCalledOnce()
+  f.source.finish('Summary')
+  const next = await f.service.action('original', { kind: 'status' }, f.allow)
+  expect(next?.phase).toBe('draft')
+  expect(f.create).toHaveBeenCalledWith(expect.objectContaining({ agentPreset: 'standard' }))
+})
+
 it('does not advance a previous automatic transfer when a reconnected client polls it', async () => {
   const f = fixture()
   await f.begin()
