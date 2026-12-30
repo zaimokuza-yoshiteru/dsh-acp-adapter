@@ -1,6 +1,6 @@
 /** Validated Agent configuration shared by Loader and the ACP settings editor. */
 import { createHmac, randomBytes } from 'node:crypto'
-import z from '@deepseek-ai/schemastery'
+import z from './config-schema.ts'
 import type { Volatile } from '@deepseek-ai/cordis'
 import {
   ACP_AGENT_IDS,

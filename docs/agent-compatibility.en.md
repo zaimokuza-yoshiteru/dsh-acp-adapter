@@ -8,16 +8,26 @@ Choose a verified entry in **Add Agent** when available. For other Agents, enter
 
 Install the CLI and any required ACP adapter. Sign in from a terminal. The plugin runs the ACP command for you, so you can close the terminal after signing in.
 
-| Agent                                                      | ACP command        | Authentication                |
-| ---------------------------------------------------------- | ------------------ | ----------------------------- |
-| Devin                                                      | `devin acp`        | `devin auth login`            |
-| CodeBuddy CLI (WorkBuddy Code CLI)                         | `codebuddy --acp`  | `codebuddy`                   |
-| OpenCode                                                   | `opencode acp`     | Configure your model provider |
-| [Antigravity CLI](https://antigravity.google/docs/cli/acp) | `agy acp`          | `agy acp --login`             |
-| Claude Agent                                               | `claude-agent-acp` | `claude`                      |
-| Codex                                                      | `codex-acp`        | `codex login`                 |
+| Agent                                                      | ACP command        | Authentication                                       |
+| ---------------------------------------------------------- | ------------------ | ---------------------------------------------------- |
+| Devin                                                      | `devin acp`        | `devin auth login`                                   |
+| CodeBuddy CLI (WorkBuddy Code CLI)                         | `codebuddy --acp`  | `codebuddy`                                          |
+| OpenCode                                                   | `opencode acp`     | Configure your model provider                        |
+| [Antigravity CLI](https://antigravity.google/docs/cli/acp) | `agy acp`          | `agy login --status`, then `agy login` if signed out |
+| Claude Agent                                               | `claude-agent-acp` | `claude`                                             |
+| Codex                                                      | `codex-acp`        | `codex login`                                        |
 
 WorkBuddy Code CLI shares the CodeBuddy CLI entry. Tencent provides separate interfaces for the WorkBuddy desktop runtime and cloud task API. [Tencent ACP documentation](https://www.codebuddy.cn/docs/cli/acp)
+
+### ACP requests authentication after Antigravity CLI sign-in
+
+1. Run `agy login --status` on the Agent host and check the account. Run `agy login` if signed out. Substitute the configured launcher for `agy` when using a custom command.
+2. Select Antigravity in a new DSH chat. If sign-in blocked model discovery, choose **Agent current configuration**. When your first message prompts you to **Authorize ACP**, confirm and complete Google sign-in on the host. Connection checks do not open a browser.
+3. After authorization, the adapter retries session creation once in the same process, then sends the message. Cancellation, timeout or failed creation stops the send. Recheck the connection in Settings to refresh the model list.
+
+If the browser cannot open, stop the turn and run `agy login --no-browser` in a private terminal on the host. Keep authorization links, codes and tokens private.
+
+**Signed in but seeing only Verification Required?** Complete verification in Antigravity with the same account and confirm it can answer. Check for completed actions before retrying. Changing approval modes cannot complete account verification.
 
 ## Differences that affect your workflow
 
@@ -28,7 +38,7 @@ WorkBuddy Code CLI shares the CodeBuddy CLI entry. Tencent provides separate int
 | Claude Agent | The adapter handles delegation and questions from live notifications. Third-party services may lack first-party subscription data.              |
 | CodeBuddy    | Reasoning options depend on the model. The adapter can reconnect to the original session after you stop a turn.                                 |
 | OpenCode     | Main sessions can switch models after identity and restore checks. Project tool grants use separate checks.                                     |
-| Antigravity  | Use local `agy acp`. The version and arguments for the independent Registry ACP server do not apply to this command.                            |
+| Antigravity  | Use the installed CLI with `agy acp`. The Registry may use a different executable, version or per-session arguments.                            |
 
 Other entries use standard protocol capabilities. The bundled catalog may show a different version from your installed CLI. Check the command, login and executable path on the machine running DSH.
 

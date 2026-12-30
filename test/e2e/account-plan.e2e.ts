@@ -315,6 +315,7 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
     await mainPanel.screenshot({ path: join(evidence, 'composer-enterprise.png'), animations: 'disabled' })
     await page.setViewportSize({ width: 390, height: 844 })
     await page.locator('[data-sidebar-collapsed="true"]').waitFor()
+    await trigger.locator('[data-dsh-acp-quota] progress[value="0"]').waitFor()
     await expect
       .poll(async () => {
         const box = await mainPanel.boundingBox()
@@ -690,8 +691,7 @@ it('requires a deliberate lookup for an inferred launcher and binds each lookup 
     await row('codex').getByText('60% remaining').waitFor({ state: 'hidden' })
     const card = detail.locator('[data-dsh-acp-agent="codex"]')
     const edit = async () => {
-      await card.getByRole('button', { name: /^Manage / }).click()
-      await page.getByRole('menuitem', { name: 'Edit', exact: true }).click()
+      await card.getByRole('button', { name: 'Edit', exact: true }).click()
     }
     await edit()
     const allow = card.getByRole('checkbox', { name: 'Allow automatic quota refresh' })

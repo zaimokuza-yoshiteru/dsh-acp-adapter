@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
-import { verifyDevelopmentInstall } from '../../../scripts/verify-dev-dependencies.ts'
+import { verifyDevelopmentInstall, verifyMcpDependencies } from '../../../scripts/verify-dev-dependencies.ts'
 
 const target = '0.2.2-rc.3'
 const entry = '@deepseek-ai/dsh-fixture-entry'
@@ -34,6 +34,55 @@ function fixture(optional = false) {
   if (!optional) manifest(join(modules, peer), { name: peer, version: target })
   return { root, privatePeer: join(indirect, 'node_modules', peer) }
 }
+
+it('also verifies the runtime SDK used in development against the exact published pin', () => {
+  const { root } = fixture()
+  const sdk = '@agentclientprotocol/sdk'
+  const write = (version: string) =>
+    manifest(root, { devDependencies: { [entry]: target, [peer]: target }, dependencies: { [sdk]: version } })
+  manifest(join(root, 'node_modules', sdk), { name: sdk, version: '2.13.2' })
+  write('2.13.1')
+  expect(() => verifyDevelopmentInstall(root, target)).toThrow('resolved @agentclientprotocol/sdk@2.13.2')
+  write('^2.13.2')
+  expect(() => verifyDevelopmentInstall(root, target)).toThrow('must pin')
+  write('2.13.2')
+  expect(verifyDevelopmentInstall(root, target)).toBe(3)
+})
+
+it('allows missing transport pins only for a spec that resolves to an older release', () => {
+  const { root } = fixture()
+  const current = '0.4.0-rc.1.4'
+  const install = (version: string, dependencies = {}) => manifest(root, { name: 'adapter', version, dependencies })
+  install('0.4.0-rc.1.3')
+  verifyMcpDependencies(root, current)
+  expect(() => verifyMcpDependencies(root)).toThrow('expected a direct pin')
+  install('0.4.0-rc.1.3', { hono: '4.13.28' })
+  expect(() => verifyMcpDependencies(root, current)).toThrow('expected a direct pin')
+  for (const version of [current, current + '+build', '0.4.0-rc.1.10', '0.4.0', 'invalid']) {
+    install(version)
+    expect(() => verifyMcpDependencies(root, current)).toThrow()
+  }
+})
+
+it('checks MCP transport dependencies at the consumer even with a correct top-level version', () => {
+  const { root } = fixture()
+  const modules = join(root, 'node_modules')
+  const plugin = join(modules, 'adapter')
+  const client = '@modelcontextprotocol/client'
+  const server = '@modelcontextprotocol/node'
+  const pins = { 'cross-spawn': '7.1.2', hono: '4.13.28', '@hono/node-server': '2.2.0' }
+  const packages = { ...pins, [client]: '2.5.0', [server]: '2.1.2' }
+  for (const [name, version] of Object.entries(packages)) manifest(join(modules, name), { name, version })
+  manifest(plugin, { name: 'adapter', version: '0.4.0-rc.1.4', dependencies: packages })
+  manifest(join(modules, 'another-plugin/node_modules/hono'), { name: 'hono', version: '4.13.7' })
+  verifyMcpDependencies(plugin)
+  const privateHono = join(modules, '@hono/node-server/node_modules/hono')
+  manifest(privateHono, { name: 'hono', version: '4.13.7' })
+  expect(() => verifyMcpDependencies(plugin, '0.4.0-rc.1.5')).toThrow('@hono/node-server resolves hono@4.13.7')
+  manifest(privateHono, { name: 'hono', version: pins.hono })
+  manifest(join(modules, server, 'node_modules/hono'), { name: 'hono', version: '4.13.7' })
+  expect(() => verifyMcpDependencies(plugin)).toThrow(`${server} resolves hono@4.13.7`)
+})
 
 it('rejects a consumer resolving its own stale peer even when the root has the exact target', () => {
   const { root, privatePeer } = fixture()

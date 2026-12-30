@@ -9,6 +9,7 @@ vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
   Tooltip: 'Tooltip',
   IconPlusOutlineMedium: 'Plus',
   IconChevronDownOutlineMedium: 'Chevron',
+  IconSearchOutlineMedium: 'Search',
   IconRefreshOutlineMedium: 'Refresh',
 }))
 import { AcpSection, type AcpSectionWire } from '../../../src/client/ui/AcpSection.ts'
@@ -40,6 +41,7 @@ function renderPanel(snapshot: AcpPanelSnapshot, locale = en, mayManage = true) 
   const panel: AcpSectionWire = {
     accountUsage: vi.fn(),
     storageUsage: vi.fn(),
+    scanLocalAgents: vi.fn(),
     scheduleStorageCompaction: vi.fn(),
     refreshHealth: vi.fn(),
     refreshAgentHealth: vi.fn(),
@@ -109,6 +111,7 @@ it.each([zh, en])(
     }
     const restricted = renderPanel(snapshot, locale, false)
     expect(text(restricted.tree)).toContain(locale.readOnly)
+    expect(text(restricted.tree)).not.toContain(locale.scanLocal)
     expect(text(restricted.tree)).not.toContain(locale.maintenanceSettings)
     expect(nodes(restricted.tree).filter((node) => node.props['data-dsh-acp-account'] !== undefined)).toHaveLength(0)
     expect(
@@ -117,6 +120,20 @@ it.each([zh, en])(
         .map((node) => node.props.disabled),
     ).toEqual([true, true, true])
     const off = renderPanel(snapshot, locale)
+    const controls = nodes(off.tree).flatMap((node) => {
+      if (node.type === 'h2' && text(node) === locale.agentConfiguration) return ['title']
+      if (node.type === 'Menu' && text(node.props.anchor).trim() === locale.scanLocal) return ['scan']
+      if (
+        node.type === 'Menu' &&
+        isNode(node.props.anchor) &&
+        node.props.anchor.props['data-dsh-acp-add'] !== undefined
+      )
+        return ['add']
+      if (node.props['data-dsh-acp-agent'] !== undefined) return ['agent']
+      if (node.type === 'button' && text(node).trim() === locale.refreshAll) return ['check']
+      return []
+    })
+    expect(controls).toEqual(['title', 'add', 'scan', 'agent', 'agent', 'agent', 'check'])
     expect(text(off.tree)).toContain(locale.storageTitle)
     expect(off.panel.storageUsage).not.toHaveBeenCalled()
     const switches = nodes(off.tree).filter((node) => node.type === 'Switch' && node.props.label === locale.aiApproval)
@@ -304,3 +321,144 @@ it('recovers a failed Host health read even when the user has no configured Agen
   ;(retry!.props.onClick as () => void)()
   expect(panel.refreshHealth).toHaveBeenCalledExactlyOnceWith(false)
 })
+
+it.each([zh, en])('keeps the launch diagnostic and a single edit action while rechecking', (locale) => {
+  const id = 'constructor' // Valid ID, also inherited by an empty error map.
+  const config = { name: 'Devin', command: 'devin', args: [], env: {} }
+  const snapshot: AcpPanelSnapshot = {
+    settings: {
+      status: 'ready',
+      writable: true,
+      agents: { [id]: config },
+      aiApproval: false,
+      devinReviewModel: 'swe-2-high',
+      revision: 1,
+    },
+    health: {
+      status: 'loading',
+      fetchedAt: 1,
+      message: undefined,
+      checkingAgentIds: [id],
+      agentErrors: {},
+      rows: [
+        {
+          id,
+          ...config,
+          loginHint: null,
+          executable: false,
+          version: null,
+          state: 'unavailable',
+          probe: {
+            status: 'error',
+            at: 1,
+            phase: 'initialize',
+            failureKind: 'spawn-failure',
+            message: '[acperr-20300101T010203Z-1-abcdef]',
+          },
+        },
+      ],
+    },
+  }
+  const { tree } = renderPanel(snapshot, locale)
+  const card = nodes(tree).find((node) => node.props['data-dsh-acp-agent'] === id)
+  expect(text(card)).toContain(locale.refreshing)
+  expect(text(card)).toContain('acperr-20300101T010203Z-1-abcdef')
+  expect(
+    nodes(card)
+      .filter((node) => node.type === 'Button')
+      .map(text),
+  ).toEqual([locale.refresh, locale.edit])
+})
+
+it.each([zh, en])(
+  'distinguishes an unavailable check from a failed Agent probe and preserves only prior diagnostics during a retry',
+  (locale) => {
+    const agent = { name: 'Sample', command: 'sample', args: [], env: {} }
+    const profile = { ...agent, id: 'example', loginHint: null, executable: true, version: null }
+    const snapshot: AcpPanelSnapshot = {
+      settings: {
+        status: 'ready',
+        writable: true,
+        agents: { example: agent },
+        aiApproval: false,
+        devinReviewModel: 'swe-2-high',
+        revision: 1,
+      },
+      health: {
+        status: 'ready',
+        fetchedAt: 1,
+        message: undefined,
+        checkingAgentIds: [],
+        agentErrors: { example: 'sensitive transport detail' },
+        rows: [
+          {
+            ...profile,
+            state: 'ready',
+            probe: {
+              status: 'ok',
+              at: 1,
+              modelCount: 1,
+              authMethods: null,
+              agentInfo: null,
+              capabilities: null,
+              cleanup: null,
+              capabilityHash: null,
+              protocolVersion: 1,
+              versionCompatibility: 'current',
+              matrix: [],
+            },
+          },
+        ],
+      },
+    }
+    function check(health: AcpPanelSnapshot['health'], label: string, dot: string) {
+      const { tree } = renderPanel({ ...snapshot, health }, locale)
+      const row = nodes(tree).find((node) => node.props['data-dsh-acp-agent'] === 'example')
+      expect(text(row)).not.toContain(locale.stateReady)
+      expect(text(row)).toContain(label)
+      expect(text(row)).not.toContain('sensitive transport detail')
+      expect(nodes(row).find((node) => node.type === 'StateDot')?.props.state).toBe(dot)
+      return row
+    }
+    const failed = check(snapshot.health, locale.stateCheckIncomplete, 'warning')
+    expect(text(failed)).toContain(locale.healthCheckTransportFailed.replace('{reference}', ''))
+    check({ ...snapshot.health, status: 'unreachable', agentErrors: {} }, locale.stateCheckIncomplete, 'warning')
+    check({ ...snapshot.health, status: 'loading', agentErrors: {} }, locale.readingHealth, 'ongoing')
+    for (const state of ['auth-required', 'incompatible'] as const) {
+      const unavailable = check(
+        { ...snapshot.health, rows: snapshot.health.rows.map((row) => ({ ...row, state })) },
+        locale.stateCheckIncomplete,
+        'warning',
+      )
+      expect(text(unavailable)).not.toContain(locale.incompatibleInstruction)
+      expect(text(unavailable)).not.toContain(locale.loginGenericInstruction)
+    }
+    const retry = check({ ...snapshot.health, checkingAgentIds: ['example'] }, locale.refreshing, 'ongoing')
+    expect(text(retry)).toContain(locale.previousDiagnostic.replace('{message}', ''))
+    expect(nodes(retry).some((node) => node.props.role === 'alert')).toBe(false)
+    const probe: AcpPanelSnapshot['health'] = {
+      ...snapshot.health,
+      agentErrors: {},
+      rows: [
+        {
+          ...profile,
+          state: 'unavailable',
+          executable: false,
+          probe: {
+            status: 'error',
+            at: 2,
+            phase: 'initialize',
+            failureKind: 'spawn-failure',
+            message: '[acperr-20300101T010203Z-1-abcdef]',
+          },
+        },
+      ],
+    }
+    check(probe, locale.stateLastCheckFailed, 'warning')
+    const pending = check({ ...probe, checkingAgentIds: ['example'] }, locale.refreshing, 'ongoing')
+    expect(text(pending)).toContain('acperr-20300101T010203Z-1-abcdef')
+    expect(nodes(pending).find((node) => node.type === 'Button' && text(node) === locale.refresh)?.props.disabled).toBe(
+      true,
+    )
+  },
+)

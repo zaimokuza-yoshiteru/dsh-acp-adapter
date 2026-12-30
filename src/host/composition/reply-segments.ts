@@ -37,13 +37,22 @@ export class ReplySegments {
     }
   }
 
-  private delta(kind: DeltaKind, text: string, messageId?: string | null): void {
+  private matchingSegment(kind: DeltaKind, messageId?: string | null) {
     if (
       this.segment?.kind !== kind ||
       (messageId != null && this.segment.messageId !== undefined && this.segment.messageId !== messageId)
-    ) {
-      this.segment = { kind, index: this.nextIndex++ }
-    }
+    )
+      return undefined
+    return this.segment
+  }
+
+  /** Preview an insertion point without allocating a block or emitting a delta. */
+  positionAfterText(messageId?: string): number {
+    return this.matchingSegment('text', messageId) ? this.nextIndex : this.nextIndex + 1
+  }
+
+  private delta(kind: DeltaKind, text: string, messageId?: string | null): void {
+    this.segment = this.matchingSegment(kind, messageId) ?? { kind, index: this.nextIndex++ }
     if (messageId != null) this.segment.messageId = messageId
     this.emit({ type: kind === 'text' ? 'text-delta' : 'reasoning-delta', index: this.segment.index, text })
   }

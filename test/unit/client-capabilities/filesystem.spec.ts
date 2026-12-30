@@ -94,6 +94,80 @@ describe('ACP native filesystem handlers', () => {
     fs.rmSync(dir, { recursive: true, force: true })
   })
 
+  it.skipIf(process.platform === 'win32')(
+    'stages privately and preserves only ordinary executable permissions',
+    async () => {
+      const dir = root()
+      const file = path.join(dir, 'script')
+      const handlers = createAcpFileSystemHandlers({
+        profileId: 'test',
+        io: {
+          writeFile: async (...args) => {
+            await fs.promises.writeFile(...args)
+            const staged = String(args[0])
+            expect(fs.statSync(staged).mode & 0o7777).toBe(0o600)
+            expect(fs.statSync(path.dirname(staged)).mode & 0o777).toBe(0o700)
+          },
+        },
+      })
+      try {
+        fs.writeFileSync(file, 'original')
+        fs.chmodSync(file, 0o4751)
+        await handlers.writeTextFile({ sessionId: 's', path: file, content: 'replacement' })
+        expect(fs.statSync(file).mode & 0o7777).toBe(0o751)
+        expect(fs.readFileSync(file, 'utf8')).toBe('replacement')
+      } finally {
+        handlers.dispose()
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    },
+  )
+
+  it.skipIf(process.platform === 'win32')('preserves a permission-only change during ACP staging', async () => {
+    const dir = root()
+    const file = path.join(dir, 'shared')
+    const request = { sessionId: 's', path: file }
+    const handlers = createAcpFileSystemHandlers({
+      profileId: 'test',
+      io: {
+        writeFile: async (...args) => {
+          await fs.promises.writeFile(...args)
+          fs.chmodSync(file, 0o600)
+        },
+      },
+    })
+    try {
+      fs.writeFileSync(file, 'original')
+      fs.chmodSync(file, 0o644)
+      await handlers.readTextFile(request)
+      await expect(handlers.writeTextFile({ ...request, content: 'stale' })).rejects.toThrow(/concurrent file change/)
+      expect(fs.statSync(file).mode & 0o777).toBe(0o600)
+      expect(fs.readFileSync(file, 'utf8')).toBe('original')
+      expect(fs.readdirSync(dir)).toEqual(['shared'])
+    } finally {
+      handlers.dispose()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('refuses to replace a read-only file even in a writable directory', async () => {
+    const dir = root()
+    const file = path.join(dir, 'protected')
+    const handlers = createAcpFileSystemHandlers({ profileId: 'test' })
+    try {
+      fs.writeFileSync(file, 'original')
+      fs.chmodSync(file, 0o444)
+      await expect(handlers.writeTextFile({ sessionId: 's', path: file, content: 'new' })).rejects.toThrow(/read-only/)
+      expect(fs.readFileSync(file, 'utf8')).toBe('original')
+      expect(fs.statSync(file).mode & 0o222).toBe(0)
+      expect(fs.readdirSync(dir)).toEqual(['protected'])
+    } finally {
+      handlers.dispose()
+      fs.chmodSync(file, 0o600)
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('rejects invalid paths/UTF-8 and aborts before dispatch', async () => {
     const dir = root()
     const invalid = path.join(dir, 'bad')
@@ -333,6 +407,102 @@ describe('ACP native filesystem handlers', () => {
     }
   })
 
+  it('does not remove unrelated entries in the staging directory after publishing', async () => {
+    const dir = root()
+    let marker = ''
+    const handlers = createAcpFileSystemHandlers({
+      profileId: 'test',
+      io: {
+        writeFile: async (...args) => {
+          await fs.promises.writeFile(...args)
+          marker = path.join(path.dirname(String(args[0])), 'other')
+          fs.writeFileSync(marker, 'keep')
+        },
+      },
+    })
+    try {
+      await handlers.writeTextFile({ sessionId: 's', path: path.join(dir, 'file'), content: 'new' })
+      expect(fs.readFileSync(marker, 'utf8')).toBe('keep')
+      expect(fs.readdirSync(path.dirname(marker))).toEqual(['other'])
+    } finally {
+      handlers.dispose()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('does not publish, chmod or clean through a replaced staging directory', async () => {
+    const dir = root()
+    const other = path.join(dir, 'other')
+    let marker = ''
+    const handlers = createAcpFileSystemHandlers({
+      profileId: 'test',
+      io: {
+        writeFile: async (...args) => {
+          await fs.promises.writeFile(...args)
+          const temp = String(args[0])
+          const stage = path.dirname(temp)
+          fs.renameSync(stage, path.join(dir, 'moved'))
+          marker = path.join(other, path.basename(temp))
+          fs.writeFileSync(marker, 'keep')
+          fs.symlinkSync(other, stage, process.platform === 'win32' ? 'junction' : 'dir')
+        },
+      },
+    })
+    try {
+      fs.mkdirSync(other)
+      const file = path.join(dir, 'file')
+      await expect(handlers.writeTextFile({ sessionId: 's', path: file, content: 'new' })).rejects.toThrow(/concurrent/)
+      expect(fs.existsSync(file)).toBe(false)
+      expect(fs.readFileSync(marker, 'utf8')).toBe('keep')
+    } finally {
+      handlers.dispose()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('returns a committed write even if cancellation interrupts staging cleanup', async () => {
+    const dir = root()
+    const file = path.join(dir, 'file')
+    const handlers = createAcpFileSystemHandlers({ profileId: 'test' })
+    const release = Promise.withResolvers<void>()
+    const remove = fs.promises.rmdir
+    const spy = vi.spyOn(fs.promises, 'rmdir').mockImplementationOnce(async (directory) => {
+      await remove(directory)
+      handlers.dispose()
+      await release.promise
+    })
+    try {
+      await expect(handlers.writeTextFile({ sessionId: 's', path: file, content: 'new' })).resolves.toEqual({})
+      expect(spy).toHaveBeenCalledOnce()
+      expect(fs.readFileSync(file, 'utf8')).toBe('new')
+    } finally {
+      release.resolve()
+      spy.mockRestore()
+      handlers.dispose()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('removes a private staging directory whose creation outlives cancellation', async () => {
+    const dir = root()
+    const handlers = createAcpFileSystemHandlers({ profileId: 'test' })
+    const create = fs.promises.mkdtemp
+    const spy = vi.spyOn(fs.promises, 'mkdtemp').mockImplementationOnce(async (prefix) => {
+      const stage = await create(prefix)
+      handlers.dispose()
+      return stage
+    })
+    try {
+      const write = handlers.writeTextFile({ sessionId: 's', path: path.join(dir, 'file'), content: 'new' })
+      await expect(write).rejects.toThrow(/aborted/)
+      await vi.waitFor(() => expect(fs.readdirSync(dir)).toEqual([]))
+    } finally {
+      spy.mockRestore()
+      handlers.dispose()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it.each([false, true])(
     'cleans a late temporary write after cancellation (partial reject=%s)',
     async (rejectAfterWrite) => {
@@ -344,6 +514,7 @@ describe('ACP native filesystem handlers', () => {
       const releaseWrite = Promise.withResolvers<void>()
       const writeFinished = Promise.withResolvers<void>()
       let writerStarted = false
+      let staged = false
       const handlers = createAcpFileSystemHandlers({
         profileId: 'test',
         signal: controller.signal,
@@ -354,6 +525,7 @@ describe('ACP native filesystem handlers', () => {
             await releaseWrite.promise
             try {
               await fs.promises.writeFile(target, data, options)
+              staged = true
               if (rejectAfterWrite) throw new Error('partial write failed')
             } finally {
               writeFinished.resolve()
@@ -368,6 +540,7 @@ describe('ACP native filesystem handlers', () => {
         await expect(write).rejects.toThrow(/aborted/)
         releaseWrite.resolve()
         await writeFinished.promise
+        expect(staged).toBe(true)
         await vi.waitFor(() => expect(fs.readdirSync(dir).filter((name) => name.includes('.dsh-acp-'))).toEqual([]))
         expect(fs.readFileSync(file, 'utf8')).toBe('original')
       } finally {

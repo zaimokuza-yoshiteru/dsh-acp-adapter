@@ -120,14 +120,20 @@
   gap: 8px;
   min-width: 0;
 }
+.agentActions {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 256px), 1fr));
+}
+.agentActions > .sectionTitle {
+  grid-column: 1/-1;
+}
 .addMenu {
   width: 100%;
-  min-width: min(180px, 100%);
+  min-width: 0;
   box-sizing: border-box;
 }
-/* The native search rule sets a 216px minimum after its anchor-width rule.
-   Size the actual portaled card, keeping DSH placement and viewport margins. */
-/* With DSH style isolation the card itself is the scope root. */
+/* Both portals use the same accessible trigger width, even on a narrow host. */
 :scope.catalogMenu[data-match-anchor-width][data-anchor-side],
 .catalogMenu[data-match-anchor-width][data-anchor-side] {
   --catalog-width: min(anchor-size(width), calc(100vw - 24px));
@@ -323,26 +329,31 @@
     background: currentColor;
   }
 }
-.rowIdentity {
-  display: grid;
-  grid-template-columns: minmax(0, clamp(186px, 27cqi, 270px)) minmax(0, 1fr);
-  align-items: center;
-  gap: 12px;
-  flex: 1 1 320px;
-  min-width: 0;
-}
 .connectionStatus {
-  display: inline-flex;
-  align-items: center;
+  margin-inline-end: 8px;
+  display: inline-grid;
+  grid-template-columns: 12px minmax(0, 1fr);
+  place-items: center;
   gap: 7px;
   color: var(--dsw-alias-label-secondary);
   font: var(--dsw-font-xs-13);
   overflow-wrap: anywhere;
 }
-.connectionStatus > span {
-  flex: none;
+/* Size the slot for both labels so retries cannot reflow the action row. */
+.statusLabel {
+  display: grid;
+  align-items: center;
+}
+.statusLabel > span,
+.statusLabel::after {
+  grid-area: 1 / 1;
+}
+.statusLabel::after {
+  content: attr(data-reserve);
+  visibility: hidden;
 }
 .rowName {
+  flex: 1 1 160px;
   display: inline-flex;
   align-items: center;
   gap: 10px;
@@ -353,6 +364,8 @@
   font-weight: 500;
 }
 .rowActions {
+  margin-inline-start: auto;
+  justify-content: flex-end;
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
@@ -453,7 +466,7 @@
   margin-block: 10px 6px;
 }
 /* Move a long choice below its label before the selected value is clipped. */
-.preferenceRow:has(> select) {
+.preferenceRow.withSelect {
   flex-wrap: wrap;
   row-gap: 4px;
 }
@@ -510,7 +523,7 @@
 .input {
   min-width: 0;
 }
-.input:has(input:disabled) {
+.input.inputDisabled {
   opacity: 0.6;
 }
 .input.inputInvalid,
@@ -570,6 +583,7 @@
   }
 }
 .deleteBlock {
+  justify-content: flex-end;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -647,6 +661,9 @@
   font-size: 12px;
   user-select: all;
 }
+.deleteBlock > .error {
+  flex-basis: 100%;
+}
 .deleteImpact {
   flex-basis: 100%;
   margin: 0;
@@ -657,15 +674,8 @@
   border-block-start: 0.5px solid var(--dsw-alias-border-l2);
 }
 @container acp-panel (max-width: 670px) {
-  .rowIdentity {
-    grid-template-columns: minmax(0, 1fr) auto;
-    flex-basis: 100%;
-  }
   .connectionStatus {
     font-size: 12px;
-  }
-  .rowActions {
-    margin-inline-start: auto;
   }
 }
 @container acp-panel (max-width: 460px) {

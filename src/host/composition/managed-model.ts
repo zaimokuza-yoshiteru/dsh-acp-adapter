@@ -1,7 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { LlmError } from '@deepseek-ai/dsh-llm'
-import { supportsAcpSessionControls } from '../../contract/model-transition.ts'
+import { supportsAcpFirstTurnControls, supportsAcpSessionControls } from '../../contract/model-transition.ts'
 import { isAcpAgentManagedModel } from '../../contract/model-selection.ts'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 
@@ -27,10 +27,18 @@ export function permitsManagedModelScope(ctx: Context, agent: Agent, model: stri
 }
 
 export function permitsOrdinaryModelScope(ctx: Context, agent: Agent): boolean {
+  return permitsComposedPreset(ctx, agent, supportsAcpSessionControls)
+}
+
+export function permitsFirstTurnControls(ctx: Context, agent: Agent): boolean {
+  return !agent.session.header.isSeeded && permitsComposedPreset(ctx, agent, supportsAcpFirstTurnControls)
+}
+
+function permitsComposedPreset(ctx: Context, agent: Agent, supports: (preset: unknown) => boolean): boolean {
   if (agent.session.header.origin === 'subagent') return false
   const presets = ctx.get('agentPresets', false)
   const preset = presets?.presetForSession(agent.session)
-  return supportsAcpSessionControls(preset) && presets?.composedPreset(agent.ctx) === preset
+  return supports(preset) && presets?.composedPreset(agent.ctx) === preset
 }
 
 export function managedModelUnavailable(): LlmError {

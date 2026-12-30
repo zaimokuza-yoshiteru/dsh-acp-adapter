@@ -26,7 +26,7 @@ export interface HealthState {
   message: string | undefined
   /** 正在执行卡片级检查的 agent；不同 agent 可并行，同一 agent 自动去重。 */
   checkingAgentIds: string[]
-  /** 卡片级检查的传输/载荷错误；成功重检或全量刷新会清除对应错误。 */
+  /** 卡片级检查的传输/载荷错误；收到对应的主动检查回执才清除错误。 */
   agentErrors: Record<string, string>
   /** The Host runs another DSH version than this adapter is built for. */
   hostVersion?: { required: string; running: string }
@@ -68,14 +68,14 @@ const panelActions = {
     draft.health.status = 'loading'
     draft.health.message = undefined
     draft.health.checkingAgentIds = checkingAgentIds
-    draft.health.agentErrors = {}
   },
   /** A refresh landed: rows replace wholesale, the error clears. */
   healthReady(draft: AcpPanelSnapshot, health: HealthState): void {
     draft.health = health
   },
   /** A refresh failed (network/HTTP/malformed): keep the last good rows, surface the message. */
-  healthUnreachable(draft: AcpPanelSnapshot, message: string): void {
+  healthUnreachable(draft: AcpPanelSnapshot, message: string, agentErrors: HealthState['agentErrors']): void {
+    draft.health.agentErrors = agentErrors
     draft.health.status = 'unreachable'
     draft.health.message = message
     draft.health.checkingAgentIds = []
@@ -86,7 +86,6 @@ const panelActions = {
       draft.health.checkingAgentIds.push(agentId)
       draft.health.checkingAgentIds.sort()
     }
-    delete draft.health.agentErrors[agentId]
   },
   /** Merge only the checked row so concurrent checks cannot overwrite each other. */
   agentHealthReady(draft: AcpPanelSnapshot, agentId: string, row: AcpProviderHealth, fetchedAt: number): void {

@@ -1,5 +1,4 @@
 import type { Context } from '@deepseek-ai/cordis'
-import type { PaneId } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { openIndependentChild } from './native-session-navigation.ts'
 
@@ -32,20 +31,33 @@ export class ConversationNavigation {
   readonly from = (source: string): OpenDestination => {
     const last = this.last?.deref()
     const origin = last?.getAttribute('data-conversation-session') === source ? last : undefined
-    const pane = origin?.closest('[data-dockkit-pane]')
-    const paneId = pane?.getAttribute('data-dockkit-pane') as PaneId | null | undefined
     const displayed = this.ctx.sidebarRight.mounted.getSnapshot()
+    const captured = origin && this.ctx.sidebarRight.focusedTarget(origin)
+    // Stale sidebar markup must not redirect a same-session action to the main view.
+    const main = displayed === source && !origin?.closest('[data-sidebar-right-session]')
     return (child) => {
       if (
         origin &&
-        (!origin.isConnected ||
+        (origin.getAttribute('data-conversation-session') !== source ||
+          !origin.isConnected ||
           origin.ownerDocument.visibilityState === 'hidden' ||
           origin.getClientRects().length === 0)
       )
         throw new Error('Source conversation is no longer visible')
-      if (this.ctx.sidebarRight.mounted.getSnapshot() !== displayed || (!paneId && displayed !== source))
-        throw new Error('Source conversation changed')
-      openIndependentChild(this.ctx, child, paneId ?? undefined)
+      const sidebar = this.ctx.sidebarRight
+      if (sidebar.mounted.getSnapshot() !== displayed) throw new Error('Source conversation changed')
+      // A tab can move between dock panes without changing its identity.
+      const target = origin && sidebar.focusedTarget(origin)
+      if (main && !captured && !target) return openIndependentChild(this.ctx, child)
+      if (
+        !captured?.occurrence ||
+        target?.occurrence !== captured.occurrence ||
+        target.navigationRevision !== captured.navigationRevision ||
+        target.host !== 'dock' ||
+        !sidebar.isTargetCurrent(target)
+      )
+        throw new Error('Source pane is unavailable')
+      openIndependentChild(this.ctx, child, target.paneId)
     }
   }
 }

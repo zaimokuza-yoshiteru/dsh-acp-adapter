@@ -748,6 +748,12 @@ describe('cross-backend coordinator', () => {
   it('requires a handoff without a verified switch or concrete model identities', () => {
     const route = { provider: 'acp-codex', model: 'a' }
     const next = { ...route, model: 'b' }
+    expect(
+      shouldConfirmBackendTransition(
+        { lastUsed: route, next, blank: false, preset: 'chat', canSwitchSessionModel: true },
+        owns,
+      ),
+    ).toBe(true)
     for (const preset of [undefined, 'standard', 'cordis', 'ptc', 'minimal', 'custom'])
       expect(shouldConfirmBackendTransition({ lastUsed: route, next, blank: false, preset }, owns)).toBe(true)
     const current = { ...route, model: ACP_CURRENT_CONFIG_MODEL_ID }

@@ -7,6 +7,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { dirname, relative, resolve as resolvePath, sep } from 'node:path'
 import { transform } from 'lightningcss'
@@ -54,7 +55,23 @@ const scannerLicense = readFileSync(
   'utf8',
 )
 const scannerNotice = '/*! @deepseek-ai/dsh-util-text-secrets\n' + scannerLicense + '*/\n'
+const schemaPackage = createRequire(import.meta.url).resolve('@deepseek-ai/schemastery/package.json')
+const cosmokitPackage = createRequire(schemaPackage).resolve('@deepseek-ai/cosmokit/package.json')
+const schemaNotice = [schemaPackage, cosmokitPackage]
+  .map((file) => '/*! ' + readFileSync(resolvePath(dirname(file), 'LICENSE'), 'utf8') + '*/\n')
+  .join('')
 export default defineConfig([
+  {
+    entry: { 'config-schema': 'src/host/composition/config-schema.ts' },
+    outDir: 'lib/host/composition',
+    platform: 'node',
+    format: 'esm',
+    dts: false,
+    clean: false,
+    sourcemap: true,
+    deps: { alwaysBundle: [VENDORED_LIBRARY] },
+    outputOptions: { entryFileNames: 'config-schema.js', banner: schemaNotice },
+  },
   {
     entry: { redaction: 'src/contract/redaction.ts' },
     outDir: 'lib/contract',

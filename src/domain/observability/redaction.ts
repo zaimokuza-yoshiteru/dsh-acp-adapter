@@ -3,6 +3,7 @@ import { createSensitiveFieldMatcher, redactSecretText } from '../../contract/re
 export {
   createSensitiveFieldMatcher,
   isSensitiveActivityField,
+  isPublicTokenArgument,
   maskPrivateKeyBlocks,
   redactSecretText,
 } from '../../contract/redaction.ts'

@@ -29,15 +29,74 @@ function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
+/** A display hint only. A rejected MCP approval can also mean that the
+ * approval RPC failed. Neither the actor nor an inner tool's outcome is known.
+ * Never search a program, a successful MCP result or arbitrary output for it.
+ */
+export function mcpApprovalIssue(detail: unknown): 'rejected' | 'cancelled' | undefined {
+  if (!record(detail) || detail.hostProgramCalls || detail.hostTerminalOutcome || detail.hostControlOutcome) return
+  const { rawInput, rawOutput, content, toolName } = detail
+  if (!record(rawInput)) return
+  // A mixed dispatcher/command payload may name a different tool or server.
+  // Match the Codex envelope or the DSH program's own parameters only.
+  const bridge =
+    Object.keys(rawInput).length === 3 &&
+    typeof rawInput.server === 'string' &&
+    /^(?:dsh|dshteam_[a-f0-9]{16})$/.test(rawInput.server) &&
+    typeof rawInput.tool === 'string' &&
+    rawInput.tool.trim() !== '' &&
+    record(rawInput.arguments) &&
+    (toolName == null || toolName === rawInput.tool || toolName === `mcp__${rawInput.server}__${rawInput.tool}`)
+  const directProgram =
+    (toolName === 'run_code' || toolName === 'cua_run_code') &&
+    typeof rawInput.code === 'string' &&
+    Object.keys(rawInput).every((key) =>
+      ['code', 'description', 'timeoutMs', 'sandbox_permissions', 'justification'].includes(key),
+    )
+  if (!bridge && !directProgram) return
+
+  let caption: string | undefined
+  if (content != null) {
+    if (!Array.isArray(content) || content.length > 1) return
+    if (content.length === 1) {
+      const atom = content[0]
+      if (!record(atom) || atom.type !== 'content' || !record(atom.content)) return
+      if (atom.content.type !== 'text' || typeof atom.content.text !== 'string') return
+      caption = atom.content.text.trim()
+    }
+  }
+  let message: string
+  if (record(rawOutput)) {
+    if (
+      rawOutput.result !== null ||
+      Object.keys(rawOutput).length !== 2 ||
+      !record(rawOutput.error) ||
+      Object.keys(rawOutput.error).length !== 1 ||
+      typeof rawOutput.error.message !== 'string'
+    )
+      return
+    message = rawOutput.error.message
+  } else {
+    // Some program rows carry only the one-line diagnostic shown in the source card.
+    if (!directProgram && rawInput.tool !== 'run_code' && rawInput.tool !== 'cua_run_code') return
+    const text = rawOutput ?? caption
+    if (typeof text !== 'string' || !text.trim().startsWith('error: ')) return
+    message = text.trim().slice('error: '.length)
+  }
+  if (caption && caption !== message && caption !== `error: ${message}`) return
+  if (message === 'user rejected MCP tool call') return 'rejected'
+  if (message === 'user cancelled MCP tool call') return 'cancelled'
+}
+
 function resourceMetadata(value: Record<string, unknown>): string {
   return [metadata(value.title) ?? metadata(value.name), metadata(value.mimeType), resourceUri(value.uri)]
     .filter((item): item is string => item !== undefined)
     .join(' · ')
 }
 
-function boundedText(value: string, t: Translate): string {
+function boundedText(value: string, t?: Translate): string {
   const clean = resourceText(value)
-  return clean.length > 4_096 ? `${clean.slice(0, 4_096)}\n${t('activity.output.truncated')}` : clean
+  return clean.length > 4_096 ? `${clean.slice(0, 4_096)}\n${t?.('activity.output.truncated') ?? '…'}` : clean
 }
 
 function contentItems(value: unknown, t: Translate): ActivityToolOutputItem[] {
@@ -102,11 +161,50 @@ function mcpContent(value: unknown): boolean {
   }
 }
 
+/** Keep error details and unfamiliar metadata in the JSON fallback, but apply the
+ * same media restrictions as the normal card. Leave the journal unchanged. */
+export function activityOutputJson(value: unknown, t?: Translate): string {
+  const payload = record(value) && record(value.result) && Array.isArray(value.result.content) ? value.result : value
+  const content = record(payload) && Array.isArray(payload.content) ? payload.content : payload
+  const atoms = new Set(
+    (Array.isArray(content) ? content : [content]).map((item) =>
+      record(item) && item.type === 'content' ? item.content : item,
+    ),
+  )
+  return JSON.stringify(value, (_key, atom: unknown) => {
+    if (!record(atom) || !atoms.has(atom)) return atom
+    if (atom.type === 'image' || atom.type === 'audio' || atom.type === 'resource_link') return mediaFields(atom)
+    if (atom.type === 'resource' && record(atom.resource)) {
+      const resource = atom.resource
+      return {
+        type: 'resource',
+        resource: {
+          ...mediaFields(resource),
+          text: typeof resource.text === 'string' ? boundedText(resource.text, t) : undefined,
+        },
+      }
+    }
+    return atom
+  })
+}
+
+function mediaFields(atom: Record<string, unknown>) {
+  // Signed URLs can recur in descriptions or icon sources. Only copy inert labels.
+  return {
+    type: atom.type,
+    name: metadata(atom.name),
+    title: metadata(atom.title),
+    description: metadata(atom.description),
+    mimeType: metadata(atom.mimeType),
+    uri: resourceUri(atom.uri),
+  }
+}
+
 /** Codex wraps MCP content in a transport result. Unwrap only its known shape:
  * unknown result fields and meaningful metadata/errors retain their raw view.
  * This is display decoding, never evidence of execution or a successful status.
  */
-function mcpEnvelopeContent(value: unknown): readonly unknown[] | undefined {
+export function mcpEnvelopeContent(value: unknown, hasHostSubcalls = false): readonly unknown[] | undefined {
   if (
     !record(value) ||
     value.error !== null ||
@@ -115,10 +213,18 @@ function mcpEnvelopeContent(value: unknown): readonly unknown[] | undefined {
   )
     return undefined
   const result = value.result
+  // The Host already used this receipt to reconstruct the subcall tree.
+  // A peer's metadata alone cannot establish that the program ran.
+  const meta = result._meta
+  const programReceipt =
+    hasHostSubcalls &&
+    record(meta) &&
+    Object.keys(meta).length === 1 &&
+    typeof meta['zaimokuza.dsh/program-call'] === 'string'
   if (
     Object.keys(result).some((key) => !['content', 'structuredContent', '_meta', 'isError'].includes(key)) ||
     result.structuredContent != null ||
-    result._meta != null ||
+    (meta != null && !programReceipt) ||
     (result.isError !== undefined && typeof result.isError !== 'boolean') ||
     !Array.isArray(result.content) ||
     !result.content.every(mcpContent)
@@ -136,7 +242,7 @@ function rawItems(value: unknown, t: Translate): ActivityToolOutputItem[] {
   if (typeof value === 'string') return value === '' ? [] : [{ kind: 'text', text: value }]
   if ((Array.isArray(value) && value.length === 0) || (record(value) && Object.keys(value).length === 0)) return []
   try {
-    const text = JSON.stringify(value)
+    const text = activityOutputJson(value, t)
     return text === undefined ? [] : [{ kind: 'text', text }]
   } catch {
     return [{ kind: 'unknown', text: t('activity.output.unknown', { type: '' }) }]

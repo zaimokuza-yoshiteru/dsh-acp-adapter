@@ -26,6 +26,10 @@ DSH hides its permission preset picker for ACP models. Entering `/permission` al
 
 DSH defaults to `ask`. The `never` policy immediately rejects requests requiring native approval. The `danger-full-access` preset combines a permissive sandbox with `never`. Operations requiring no approval may still run. Choosing ACP preserves the DSH permission preset.
 
+**Why am I still asked in an automatic mode?** Devin Smart, Codex Auto review and Antigravity Auto each assess risk. The Agent may ask you to confirm, and DSH checks access before running a tool. Check the source and action on the approval card. The adapter’s AI approval is a separate setting.
+
+The adapter marks verified DSH queries for member lists, team task lists and task details as read-only. Agents may use these hints to reduce prompts. Queries can still reveal project data. Keep explicit permission rules for operations you want to confirm each time.
+
 ## Team-scoped rules and background runs
 
 In the lead chat, open **Select model → Subagents → When human input is needed**. This setting affects subsequent requests from ACP leads and members managed by the adapter in this team. You can set it before creating the first member. Choose **Global** to restore the default from **Plugin details → Settings → Sessions and collaboration → Delegation and teams**.
@@ -65,11 +69,15 @@ On Windows with `@opencode/cli`, specify the npm launcher `opencode.cmd` and arg
 
 Existing Ask and Deny rules take precedence. Build may already allow some actions. A project grant saves a prompt only when the tool would otherwise ask and no other rule matches. DSH still checks arguments and execution rights.
 
+When you select a file operation for Agent-native execution in the same project, the corresponding DSH tool cannot use a project grant to skip approval. Normal permission checks still apply if DSH keeps the tool for rereading files or sandboxed operations.
+
 File tools that accept an explicit host or resolve one dynamically stay on DSH. They are ineligible for name-based grants and local file routing. Host selection has its own approval rules. Removing the local machine from a session’s allowed hosts invalidates existing project tool grants on that connection.
 
 DSH stores grants in the Agent profile. OpenCode reads them through process-private configuration, leaving existing files intact. Use a per-user temporary directory on Windows. Project grants exclude SSH, other directories or modes, incompatible inline settings and unverifiable CLIs, connections, services or tools.
 
 ## Antigravity project command grants
+
+Auto evaluates tool calls in Antigravity. When Antigravity escalates a request for human review, the adapter keeps it manual even if an external policy suggests approval. External policies can still deny it. If no one is available to confirm, the operation does not run.
 
 Shell commands and MCP tools have separate grants. ACP may still prompt on a new or reconnected session after a CLI Global Allow or Project rule. The adapter has no option to remember a command for a project. Keep the Agent’s ask rules when a person must confirm.
 

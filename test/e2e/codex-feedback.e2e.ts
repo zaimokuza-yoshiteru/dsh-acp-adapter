@@ -115,6 +115,50 @@ it('returns a Codex choice, free answer and opt-in structured note through the n
   })
 })
 
+it('keeps MCP approval diagnostics separate from the original program output', async () => {
+  await withCodex(async ({ host, page, screenshot, send, log }) => {
+    const settled = host.whenTurnSettled(35_000)
+    void settled.catch(() => {})
+    await send('请检查 dsh-doc 的 MCP 授权状态。')
+    await page.getByText('模拟工具调用已结束。', { exact: true }).waitFor()
+    await settled
+    const turn = page.locator('[data-turn-process="1"][data-turn-process-tool-calls]')
+    await expect.poll(() => turn.isEnabled(), { timeout: 12_000 }).toBe(true)
+    if ((await turn.getAttribute('aria-expanded')) === 'false') await turn.click()
+    for (const step of await page.locator('[data-step-process][data-chat-turn="1"] > div > button').all()) {
+      if ((await step.getAttribute('aria-expanded')) === 'false') await step.click()
+    }
+    const rejected = page.locator('[data-acp-mcp-approval="rejected"]')
+    const cancelled = page.locator('[data-acp-mcp-approval="cancelled"]')
+    await rejected.waitFor()
+    expect(await rejected.innerText()).toContain('审批答复未送达')
+    expect(await cancelled.innerText()).toContain('可能是请求被拒绝，也可能是审批流程中断')
+    const program = page.locator('[data-program-call="run_code"]').first()
+    for (const i of [0, 1]) {
+      const disclosure = program.locator('[data-disclosure-row]').nth(i)
+      if ((await disclosure.getAttribute('aria-expanded')) === 'false') await disclosure.press('Enter')
+    }
+    await expect.poll(() => program.innerText()).toContain('error: user rejected MCP tool call')
+    expect(await program.innerText()).not.toContain('审批答复')
+    await host.ctx.settings.replace('ui-theme', { preference: 'dark' })
+    await page.setViewportSize({ width: 390, height: 844 })
+    for (const notice of [rejected, cancelled]) {
+      await notice.scrollIntoViewIfNeeded()
+      await expect
+        .poll(() => notice.evaluate((el) => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth + 1))
+        .toBe(true)
+    }
+    await screenshot('mcp-approval-mobile')
+    await page.setViewportSize({ width: 1280, height: 860 })
+    await host.ctx.settings.replace('ui-theme', { preference: 'light' })
+    await host.ctx.settings.replace('locale', { preference: 'en' })
+    await expect.poll(() => rejected.innerText()).toContain('MCP approval failed')
+    expect(await cancelled.innerText()).toContain('The request may have been declined or interrupted')
+    expect(readFileSync(log, 'utf8').match(/regression prompt=/g)).toHaveLength(1)
+    await screenshot('mcp-approval')
+  })
+})
+
 it('shows a single expandable quota notice while Codex is still running without retrying or interrupting it', async () => {
   await withCodex(async ({ host, page, screenshot, send, log }) => {
     const settled = host.whenTurnSettled(35_000)

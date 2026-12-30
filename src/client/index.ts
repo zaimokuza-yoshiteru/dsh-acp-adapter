@@ -63,7 +63,7 @@ import { AcpNativeForkRecovery } from './ui/AcpNativeForkRecovery.ts'
 import { AccountPlanControl } from './ui/AccountPlanControl.ts'
 import { accountRevision } from './ui/account-query.ts'
 import { createComposerReview, createComposerSnapshot } from './data/stores/composer-review.ts'
-import { MountedAcpAgentControl } from './ui/AcpAgentControl.ts'
+import { AcpChatModeNotice, MountedAcpAgentControl } from './ui/AcpAgentControl.ts'
 import {
   AcpExternalSubagentComposer,
   followExternalSubagentRecords,
@@ -133,6 +133,7 @@ const forkOutcomes: Readonly<Record<NativeForkFailure, AcpUiOutcome>> = {
   'workspace-attach': 'fork-workspace-attach-failed',
   storage: 'fork-storage-failed',
   'access-denied': 'fork-access-denied',
+  'auth-required': 'fork-auth-required',
   unavailable: 'fork-unavailable',
   'fork-unsupported': 'fork-unsupported',
   'fork-history-unsupported': 'fork-history-unsupported',
@@ -222,30 +223,32 @@ async function registerUi(ctx: ClientContext): Promise<void> {
     remote: acpRemote,
   })
   const feedback = new AcpUiFeedback()
+  const sessionTitle = (id: string) => {
+    const summary = sessions.list.getSnapshot().byId[id as SessionId]
+    return summary?.title ?? summary?.displayTitle ?? null
+  }
   const nativeFork = new AcpNativeForkCoordinator({
     sessions,
     scope: (source) => acpRemote.nativeForkScope(source),
     unsupported: (source, atSeq, scope) => acpRemote.nativeForkUnsupported(source, atSeq, scope),
+    prepare: (source, atSeq, scope, operationId, child) =>
+      acpRemote.prepareNativeFork(source, atSeq, scope, operationId, child),
     journal: (scope, source, atSeq) => createNativeForkJournal(() => sessionStorage, scope, source, atSeq),
-    register: (child, source, atSeq) => acpRemote.registerNativeFork(child, source, atSeq),
+    register: (child, source, atSeq, handle, scope) =>
+      acpRemote.registerNativeFork(child, source, atSeq, handle, scope),
     open: (child) => ctx.uiWorkspace.openSession(child),
     failed: (source, child, reason) =>
       feedback.report(reason === undefined ? 'fork-failed' : forkOutcomes[reason], {
         id: child ?? source,
-        title: null,
+        // A refused fork stays in the source conversation. A recovery
+        // notice still needs the exact child id to locate that branch.
+        title: child === undefined ? sessionTitle(source) : null,
       }),
   })
   ctx.effect(() => nativeFork.dispose, 'dsh-acp: native fork coordinator')
   ctx.effect(
     () =>
-      followAcpQuestionLimitations(
-        (listener) => ctx.remote.$on('api-session/error', listener),
-        feedback,
-        (id) => {
-          const summary = sessions.list.getSnapshot().byId[id as SessionId]
-          return summary?.title ?? summary?.displayTitle ?? null
-        },
-      ),
+      followAcpQuestionLimitations((listener) => ctx.remote.$on('api-session/error', listener), feedback, sessionTitle),
     'dsh-acp: child question limitation feedback',
   )
   const jsonStringWrapping = createAcpJsonStringWrapping()
@@ -269,6 +272,11 @@ async function registerUi(ctx: ClientContext): Promise<void> {
     formatLocale,
     storageUsage: async () => {
       const result = await acpRemote.storageUsage()
+      if (!result.ok) throw result.error
+      return result.value
+    },
+    scanLocalAgents: async () => {
+      const result = await acpRemote.scanLocalAgents()
       if (!result.ok) throw result.error
       return result.value
     },
@@ -724,7 +732,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
         row?.projectionValues?.agentPreset,
       )
     },
-    (child, source) => navigation.from(source)(child),
+    navigation.from,
     (child, location) => reconcileIndependentChild(ctx, child, location),
     (preset) => sourcePresetUnavailable(ctx, preset),
     (repair, child, current) => repair.run(ctx, child, current),
@@ -913,6 +921,18 @@ async function registerUi(ctx: ClientContext): Promise<void> {
     ),
   )
   installNativePermissionControl(ctx, managedRoutes, defaults, () => feedback.report('agent-permission-mode'))
+  ctx.slots.inject('conversation.input.dock', () =>
+    ctx.slots.register(
+      {
+        name: 'conversation.input.dock',
+        id: 'dsh-acp-chat-mode',
+        order: 83,
+        locale: 'acpActivity',
+        inject: () => ({ defaults, hooks: { routeOwnership: managedRoutes.store } }),
+      },
+      AcpChatModeNotice,
+    ),
+  )
   ctx.slots.inject('conversation.input.left', () =>
     ctx.slots.register(
       {

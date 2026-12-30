@@ -1,5 +1,46 @@
-import type { ContentBlock, ToolCallUpdate } from '@agentclientprotocol/sdk'
+import type { AuthMethod, ContentBlock, ToolCallUpdate } from '@agentclientprotocol/sdk'
 import { plainToolRecord, qualifiedMcpTool } from './mcp-tool.ts'
+
+export interface AntigravityIdentity {
+  descriptorId: unknown
+  runtime: unknown
+  agent?: { readonly name?: string; readonly version?: string } | undefined
+  protocolVersion?: number | undefined
+}
+
+export function antigravityCandidate(identity: AntigravityIdentity): boolean {
+  const v = identity.agent?.version
+  if (
+    identity.descriptorId !== 'antigravity' ||
+    identity.runtime !== 'antigravity' ||
+    identity.protocolVersion !== 1 ||
+    identity.agent?.name !== 'Antigravity ACP Server' ||
+    !v ||
+    v.length > 256
+  )
+    return false
+  const parsed = /^1\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.exec(v)
+  return !!parsed && (Number(parsed[1]) > 5 || (parsed[1] === '5' && Number(parsed[2]) >= 28))
+}
+
+export function antigravityPeer(
+  identity: AntigravityIdentity | undefined,
+  live: {
+    readonly agentInfo?: { readonly name?: string; readonly version?: string } | null | undefined
+    readonly protocolVersion?: number | undefined
+    readonly agentCapabilities?: import('@agentclientprotocol/sdk/unstable').AgentCapabilities | undefined
+  },
+): boolean {
+  return (
+    !!identity &&
+    antigravityCandidate(identity) &&
+    live.protocolVersion === 1 &&
+    live.agentInfo?.name === identity.agent?.name &&
+    live.agentInfo?.version === identity.agent?.version &&
+    live.agentCapabilities?.sessionCapabilities?.fork != null &&
+    live.agentCapabilities.loadSession === true
+  )
+}
 
 // agy 1.5.30 can terminate successfully with only this notice. Match the entire
 // assistant reply, never a fragment inside a normal response or tool output.
@@ -17,6 +58,7 @@ export function antigravityVerificationNotice() {
 
 /** Refined Antigravity wrapper's documented executable override. */
 export const antigravityCompatibility = {
+  authMethod: 'oauth-personal',
   executableOverrideEnv: 'REFINED_AGY_ACP_BIN',
   probeModelConfigOptions: true,
   // Adapter budget for serialized schemas, not an Agent limit or token estimate.
@@ -45,6 +87,12 @@ export function antigravityPathConflict(call: ToolCallUpdate): boolean {
   const wrapped = typeof input?.ToolName === 'string' && Object.hasOwn(input, 'Arguments')
   const name = wrapped ? input.ToolName : /(?:^|_)(read|edit)$/.exec(call.name ?? '')?.[1]
   return antigravityFileTarget(name, wrapped ? input.Arguments : input).conflict === true
+}
+
+export function supportsPersonalOAuth(methods: readonly AuthMethod[]): boolean {
+  return methods.some(
+    (method) => method.id === antigravityCompatibility.authMethod && !('type' in method && method.type === 'terminal'),
+  )
 }
 
 /** Match only the observed Antigravity interaction transport signature; this is not permission authority. */
@@ -92,6 +140,40 @@ export function isAntigravityInteractionCall(value: unknown): boolean {
 export function antigravityDirectTool(name: unknown, serverName: string): string | undefined {
   const prefix = `mcp_${serverName}_`
   return typeof name === 'string' && name.startsWith(prefix) ? name.slice(prefix.length) : undefined
+}
+
+// Native Auto has already handed the operation back to a person. Older agy versions
+// can use the same fallback reason for an explicit Ask and a default prompt.
+// Inspect both wire locations before an external rule or reviewer can answer.
+export function antigravityEscalated(meta: unknown): boolean {
+  const agy = plainToolRecord(plainToolRecord(meta)?.antigravity)
+  const review = plainToolRecord(agy?.autoReview)
+  return review?.decision === 'escalated' || review?.escalated === true
+}
+
+// These names can only reject inconsistent identity evidence. They grant no permissions.
+const boardReads = new Set([
+  'taskboard_list',
+  'taskboard_get',
+  'taskboard_comments',
+  'list_agents',
+  'team_task_list',
+  'team_task_get',
+])
+
+// A command or file operation cannot be a board query, even when MCP
+// metadata claims a live name. Check before presentation changes the kind.
+function conflictsWithBoardRead(call: ToolCallUpdate, tool: string, args: unknown): boolean {
+  if (!boardReads.has(tool)) return false
+  if (call.kind != null && call.kind !== 'execute' && call.kind !== 'other') return true
+  if (args === undefined) return false
+  const data = plainToolRecord(args)
+  return (
+    !data ||
+    ['CommandLine', 'commandLine', 'command', 'AbsolutePath', 'TargetFile', 'TargetContent', 'CodeContent'].some(
+      (key) => Object.hasOwn(data, key),
+    )
+  )
 }
 
 function matchesToolInput(input: unknown, serverName: string, tool: string): boolean {
@@ -142,6 +224,7 @@ function antigravityDeferredInput(
     !Object.hasOwn(input, 'ToolName') ||
     typeof input.ToolName !== 'string' ||
     !input.ToolName ||
+    input.ToolName.trim() !== input.ToolName ||
     Object.keys(input).some((key) => key !== 'ServerName' && key !== 'ToolName' && key !== 'Arguments') ||
     !isSafeAntigravityMeta(call._meta)
   )
@@ -156,8 +239,11 @@ function antigravityDeferredInput(
     call.name === `mcp__${serverName}__${tool}` ||
     call.name === `${serverName}_${tool}`
   if (!args || !nameMatches || call.title !== `MCP Tool ${tool}`) return malformed
-  // A consistent foreign dispatch stays outside this lease and keeps its own policy.
-  if (input.ServerName !== serverName) return {}
+  if (boardReads.has(tool) && (!Object.hasOwn(input, 'Arguments') || conflictsWithBoardRead(call, tool, args)))
+    return { ambiguous: true }
+  // Another DSH connection cannot lend its identity to this request.
+  // Unrelated MCP servers keep their own policy.
+  if (input.ServerName !== serverName) return input.ServerName.startsWith('dshteam_') ? { ambiguous: true } : {}
   return { tool, args }
 }
 
@@ -174,6 +260,8 @@ export function antigravityToolIdentity(
   if (isAntigravityInteractionCall(call)) return {}
   const deferred = antigravityDeferredInput(call, serverName)
   if (deferred !== undefined) return { source: 'antigravity-deferred-input', ...deferred }
+  if (call.name == null && call.title?.startsWith('MCP Tool ') && call._meta?.mcp === undefined)
+    return { ambiguous: true }
   const metadata = plainToolRecord(call._meta)
   const mcp = plainToolRecord(metadata?.mcp)
   const hasMetadataIdentity =
@@ -185,6 +273,7 @@ export function antigravityToolIdentity(
       direct &&
       call.title === `Run ${call.name}` &&
       isSafeAntigravityMeta(call._meta) &&
+      !conflictsWithBoardRead(call, direct, call.rawInput) &&
       matchesToolInput(call.rawInput, serverName, direct)
     )
       return { tool: direct, source: 'name' }
@@ -219,18 +308,25 @@ export function antigravityToolIdentity(
 
   if (
     !nameMatches ||
+    conflictsWithBoardRead(call, tool, call.rawInput) ||
     !matchesToolInput(call.rawInput, serverName, tool) ||
     (call.title != null &&
       (direct !== undefined || call.title.startsWith('Run mcp_') || call.title.startsWith(serverName + '_')) &&
       antigravityTitledTool(call.title, serverName) !== tool) ||
     (call.title?.startsWith('MCP Tool ') && call.title !== `MCP Tool ${tool}`) ||
     (Object.hasOwn(metadata, 'antigravity') && !isAntigravityReviewMeta(metadata.antigravity)) ||
-    Object.hasOwn(metadata, 'codebuddy.ai/toolName') ||
+    ['codebuddy.ai/toolName', 'cognition.ai/permissionRule', 'cognition.ai/inferenceToolName'].some((key) =>
+      Object.hasOwn(metadata, key),
+    ) ||
     (Object.hasOwn(metadata, 'is_mcp_tool_call') && metadata.is_mcp_tool_call !== true) ||
     !metaMatches(metadata, 'server', server) ||
     !metaMatches(metadata, 'serverName', server) ||
     !metaMatches(metadata, 'tool', tool) ||
     !metaMatches(metadata, 'toolName', tool) ||
+    !metaMatches(metadata, 'ServerName', server) ||
+    !metaMatches(metadata, 'ToolName', tool) ||
+    !metaMatches(mcp, 'ServerName', server) ||
+    !metaMatches(mcp, 'ToolName', tool) ||
     !metaMatches(mcp, 'serverName', server) ||
     !metaMatches(mcp, 'toolName', tool) ||
     !claudeIdentityValid ||

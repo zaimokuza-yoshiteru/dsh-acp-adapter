@@ -9,6 +9,7 @@
 // 规范出处：reference/deepseek-harness packages/client/tsdown.client.ts（preset）、
 // packages/client/web/src/platform.ts（baseline）、scripts/verify-client-packages.ts（门禁）。
 import { execFileSync } from 'node:child_process'
+import { registerHooks } from 'node:module'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import { existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -17,7 +18,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { coversClientRequest, PLATFORM_EXTERNALS, PLATFORM_PACKAGES } from './dsh-platform-snapshot.ts'
 import { assertTarballEntries } from './install-gate.ts'
-import { findMissingRelativeRuntimeImports } from './verify-runtime-closure.ts'
+import { findMissingRuntimeImports } from './verify-runtime-closure.ts'
 import { DSH_COMPAT_RANGE, DSH_SOURCE_VERSION } from './dsh-target.ts'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -208,6 +209,24 @@ const REQUIRED_ARTIFACTS = [
 ]
 for (const rel of REQUIRED_ARTIFACTS) {
   if (!existsSync(join(root, rel))) fail(`产物缺失: ${rel}（先跑 pnpm build）`)
+}
+
+// A hoisted profile dependency can mask DSH's Schemastery with a version
+// predating .volatile(). Exercise the emitted config without either library
+// available from the profile, even when the build machine has both installed.
+const isolation = registerHooks({
+  resolve(specifier, context, next) {
+    if (/^@deepseek-ai\/(schemastery|cosmokit)(\/|$)/.test(specifier))
+      throw new Error(`Host settings must not resolve ${specifier} from the profile`)
+    return next(specifier, context)
+  },
+})
+try {
+  const { Config } = await import(new URL('../lib/host/composition/config.js', import.meta.url).href)
+  if (Config({ expandAgentSettings: true }).expandAgentSettings.get() !== true)
+    fail('The built host configuration lost volatile settings')
+} finally {
+  isolation.deregister()
 }
 
 // ---------------------------------------------------------------------------
@@ -427,19 +446,21 @@ if (packOutput !== null) {
     // tarball file set before declaring the package installable.
     // JSON data files (assets/registry snapshots) participate as import
     // targets even though they are never scanned for their own imports.
-    const runtimeFiles = [...actual].filter(
-      (file) => file.endsWith('.js') || file.endsWith('.mjs') || file.endsWith('.json'),
-    )
-    const missingRuntimeImports = findMissingRelativeRuntimeImports(runtimeFiles, (file) =>
-      readFileSync(join(root, file), 'utf8'),
+    const runtimeFiles = [...actual].filter((file) => /\.(?:[cm]?js|json)$/.test(file))
+    // These libraries must be inlined even if a declaration uses their types.
+    const packages = new Set([...Object.keys(pkg.dependencies), ...Object.keys(pkg.peerDependencies)])
+    packages.delete('@deepseek-ai/schemastery')
+    packages.delete('@deepseek-ai/cosmokit')
+    const missingRuntimeImports = findMissingRuntimeImports(
+      runtimeFiles,
+      (file) => readFileSync(join(root, file), 'utf8'),
+      packages,
     )
     for (const missing of missingRuntimeImports) {
       fail(`tarball runtime closure missing ${missing.file} → ${missing.specifier} (${missing.resolved})`)
     }
     if (missingRuntimeImports.length === 0)
-      console.log(
-        `[verify-bundle] runtime relative-import closure: ${String(runtimeFiles.length)} JavaScript artifacts checked`,
-      )
+      console.log(`[verify-bundle] runtime import closure: ${String(runtimeFiles.length)} package files checked`)
   }
 }
 

@@ -345,6 +345,14 @@ it('leaves a withdrawn first-turn choice clearable and rechecks access on click'
   expect(fixture.remote.clearAgentPreselection).toHaveBeenCalledOnce()
 })
 
+it('shows only the localized Agent authentication failure for a rejected fork', () => {
+  const feedback = new AcpUiFeedback()
+  feedback.report('fork-auth-required')
+  const toast = AcpOutcomeToast({ feedback, t: english }) as { props: { text: string } }
+  expect(toast.props.text).toBe('Agent authentication failed. Sign in again or check the ACP connection settings.')
+  expect(zh.nativeForkAuthRequired).toBe('Agent 认证失败。请重新登录或检查 ACP 连接配置。')
+})
+
 it('keeps the full source identity and limits wrapping to source-session failure toasts', () => {
   const feedback = new AcpUiFeedback()
   const sourceSession = { id: 'session-source', title: 'W'.repeat(80) }

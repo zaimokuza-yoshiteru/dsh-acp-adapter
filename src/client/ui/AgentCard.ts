@@ -45,35 +45,51 @@ export function AgentCard(props: {
   }, [removal, confirming])
   const [menu, setMenu] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
+  const editTrigger = useRef<HTMLButtonElement>(null)
   const expanded = confirming || props.editing
-  const previouslyExpanded = useRef(false)
+  const previouslyExpanded = useRef<'edit' | 'delete' | undefined>(undefined)
   useEffect(() => {
-    if (!expanded && previouslyExpanded.current) trigger.current?.focus({ preventScroll: true })
-    previouslyExpanded.current = expanded
-  }, [expanded])
+    if (!expanded && previouslyExpanded.current) {
+      const target = previouslyExpanded.current === 'edit' ? editTrigger : trigger
+      target.current?.focus({ preventScroll: true })
+    }
+    previouslyExpanded.current = confirming ? 'delete' : props.editing ? 'edit' : undefined
+  }, [expanded, confirming, props.editing])
   const refreshingPanel = props.health.status === 'loading'
-  const checkError = props.health.agentErrors[id]
+  const { agentErrors } = props.health
+  const checkError = Object.hasOwn(agentErrors, id) ? agentErrors[id] : undefined
   const healthRow = healthRowOf(props.health.rows, id)
   const state = healthRow?.state
   // A failed check is a fact about that check, shown apart from "never checked".
   // It does not claim to track the Agent's login or installation afterwards.
-  const lastCheckFailed = state !== 'ready' && (healthRow?.probe.status === 'error' || checkError !== undefined)
+  const requestFailed = checkError !== undefined || props.health.status === 'unreachable'
+  const lastCheckFailed = state !== 'ready' && healthRow?.probe.status === 'error'
   const retired = healthRow?.unavailableReason === 'agent-retired'
   const checkingAgent =
     !retired &&
     (props.health.checkingAgentIds.includes(id) ||
       (healthRow?.checking && props.health.status === 'ready' && checkError === undefined))
-  const readingHealth = !healthRow && (props.health.status === 'idle' || refreshingPanel)
+  const readingHealth = !retired && (refreshingPanel || (!healthRow && props.health.status === 'idle'))
   const statusText = retired
     ? t('stateAgentRetired')
-    : lastCheckFailed
-      ? t('stateLastCheckFailed')
-      : state === undefined
-        ? t('stateSavedUnverified')
-        : stateText(t, state)
+    : requestFailed
+      ? t('stateCheckIncomplete')
+      : lastCheckFailed
+        ? t('stateLastCheckFailed')
+        : state === undefined
+          ? t('stateSavedUnverified')
+          : stateText(t, state)
   const busy = checkingAgent || readingHealth
-  const dot = busy ? 'ongoing' : state === 'ready' ? 'done' : retired || lastCheckFailed ? 'warning' : 'idle'
-  const diagnostic = checkingAgent ? undefined : healthDiagnostic(t, config.command, healthRow, checkError)
+  const dot = busy
+    ? 'ongoing'
+    : retired || requestFailed || lastCheckFailed
+      ? 'warning'
+      : state === 'ready'
+        ? 'done'
+        : 'idle'
+  const diagnostic = healthDiagnostic(t, config.command, healthRow, checkError)
+  // Keep a previous result readable while retrying. Do not announce it again as a new failure.
+  const previous = !retired && (busy || props.health.status === 'unreachable')
 
   const { provider, links: accountLinks } = accountOptions(id, config)
   const accountProvider = props.mayReadAccount ? provider : undefined
@@ -95,21 +111,20 @@ export function AgentCard(props: {
     h(
       'div',
       { key: 'head', className: css.rowHead },
+      h('span', { className: css.rowName }, profileIcon(id, config, 22), h('span', null, config.name)),
       h(
         'div',
-        { className: css.rowIdentity },
-        h('span', { className: css.rowName }, profileIcon(id, config, 22), h('span', null, config.name)),
+        { className: css.rowActions },
         h(
           'span',
           { role: 'status', className: css.connectionStatus },
           h(StateDot, { state: dot, size: busy ? 12 : 7 }),
-          checkingAgent ? t('refreshing') : readingHealth ? t('readingHealth') : statusText,
+          h(
+            'span',
+            { className: css.statusLabel, 'data-reserve': checkingAgent ? statusText : t('refreshing') },
+            h('span', null, checkingAgent ? t('refreshing') : readingHealth ? t('readingHealth') : statusText),
+          ),
         ),
-      ),
-      account,
-      h(
-        'div',
-        { className: css.rowActions },
         h(
           Button,
           {
@@ -120,23 +135,27 @@ export function AgentCard(props: {
           },
           t('refresh'),
         ),
-        launchFailed && !checkingAgent && !props.editorOpen && !props.readOnly && !confirming
-          ? h(Button, { variant: 'outline', size: 'sm', onClick: props.onEdit }, t('fixCommand'))
-          : null,
+        h(
+          Button,
+          {
+            variant: 'ghost',
+            size: 'sm',
+            ref: editTrigger,
+            disabled: props.editorOpen || confirming,
+            onClick: props.onEdit,
+          },
+          t('edit'),
+        ),
         h(Menu, {
           open: menu,
           portal: true,
           align: 'end',
           dense: true,
           autoFocus: true,
-          items: [
-            { id: 'edit', label: t('edit'), disabled: props.editorOpen },
-            { id: 'delete', label: t('remove'), danger: true, disabled: props.readOnly || props.editing },
-          ],
+          items: [{ id: 'delete', label: t('remove'), danger: true, disabled: props.readOnly || props.editing }],
           onClose: () => setMenu(false),
           onSelect: (action: string) => {
             setMenu(false)
-            if (action === 'edit' && !props.editorOpen) props.onEdit()
             if (action === 'delete' && !props.readOnly && !props.editing) setRemoval(config)
           },
           anchor: h(
@@ -151,19 +170,23 @@ export function AgentCard(props: {
               'aria-expanded': menu,
               onClick: () => setMenu(!menu),
             },
-            t('manageAgent'),
             h(IconChevronDownOutlineMedium, { size: 12 }),
           ),
         }),
       ),
     ),
+    account,
   ]
   if (diagnostic !== undefined) {
     children.push(
       h(
         'div',
         { key: 'diagnostic', className: css.diagnostic },
-        h('p', { className: css.error, role: 'alert' }, diagnostic.message),
+        h(
+          'p',
+          previous ? { className: css.hint } : { className: css.error, role: 'alert' },
+          retired ? diagnostic.message : t('previousDiagnostic', { message: diagnostic.message }),
+        ),
         diagnostic.reference
           ? h(
               'details',
@@ -180,17 +203,23 @@ export function AgentCard(props: {
       ),
     )
   }
-  if (state === 'auth-required') {
+  if (!requestFailed && state === 'auth-required') {
     const hint = agentLoginHint(id, config)
+    const personalOAuth = healthRow?.probe.status === 'error' ? healthRow.probe.personalOAuth : undefined
     children.push(
       h(
         'p',
-        { key: 'login-hint', className: css.hint },
-        hint === undefined ? t('loginGenericInstruction') : t('loginInstruction', { hint }),
+        { key: 'login-hint', className: css.hint, style: { whiteSpace: 'pre-line' } },
+        personalOAuth === undefined ? null : t(personalOAuth ? 'agyAuthorize' : 'agyNoMethod') + '\n',
+        hint === undefined
+          ? t('loginGenericInstruction')
+          : t(personalOAuth === undefined ? 'loginInstruction' : 'loginSetupInstruction', {
+              hint: hint.includes('\n') ? '\n' + hint : hint,
+            }),
       ),
     )
   }
-  if (state === 'incompatible') {
+  if (!requestFailed && state === 'incompatible') {
     children.push(h('p', { key: 'incompatible-hint', className: css.hint }, t('incompatibleInstruction')))
   }
 
@@ -218,7 +247,7 @@ export function AgentCard(props: {
         key: `edit-${id}-${props.editorKey}`,
         t,
         initial: draftFromAgent(id, config),
-        reasoningGroups: props.stale || props.readOnly || checkError ? undefined : healthRow?.reasoningGroups,
+        reasoningGroups: props.stale || props.readOnly || requestFailed ? undefined : healthRow?.reasoningGroups,
         editingId: id,
         showCommand: launchFailed,
         agents: props.agents,

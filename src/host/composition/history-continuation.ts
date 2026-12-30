@@ -198,8 +198,10 @@ export async function startHistoryContinuation({
       'Agent 的权限或会话设置已改变。此前的对话尚未发送。',
     )
   verify()
+  // A replacement starts with an empty Agent history in its own generation.
+  const { antigravityInheritedPrefix: _previousPrefix, ...base } = source
   const replacement: AcpBindingData = {
-    ...source,
+    ...base,
     agentSessionId: id,
     generation: source.generation + 1,
     bindingEpoch: source.bindingEpoch + 1,

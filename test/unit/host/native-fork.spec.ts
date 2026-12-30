@@ -15,9 +15,16 @@ import type { SessionLogSnapshot } from '@deepseek-ai/dsh-session-query'
 import {
   assertNativeForkSeed,
   createNativeForkRegistrar,
+  inheritedForkMessage,
   registerNativeFork,
 } from '../../../src/host/composition/native-fork.ts'
+import { forkDisplayCopy } from '../../../src/contract/fork-messages.ts'
 import { AcpNativeForkError } from '../../../src/domain/session/native-fork-error.ts'
+import {
+  applySessionFact,
+  initialSessionFacts,
+  type SessionEventLike,
+} from '../../../src/domain/session/session-facts.ts'
 import {
   acpCanonicalHash16,
   createAcpSidecar,
@@ -52,7 +59,23 @@ function snapshots() {
 }
 
 describe('explicit ordinary native fork provenance', () => {
-  it('uses the latest completed reply and falls back for stale bindings, recovery, and an older cut', async () => {
+  it.each(['auth-required', 'access-denied', 'candidate-not-available'] as const)(
+    'reopens %s in either locale',
+    (reason) => {
+      const zh = inheritedForkMessage('zh', reason, undefined)
+      const en = inheritedForkMessage('en', reason, undefined)
+      if (reason === 'auth-required') {
+        expect(zh).toBe('Agent 认证失败。请重新登录或检查 ACP 连接配置。')
+        expect(en).toBe('Agent authentication failed. Sign in again or check the ACP connection settings.')
+      }
+      for (const code of ['ACP_FORK_UNAVAILABLE', 'ACP_DELEGATED_FORK_UNAVAILABLE']) {
+        expect(forkDisplayCopy(code, zh)?.en).toBe(en)
+        expect(forkDisplayCopy(code, en)?.zh).toBe(zh)
+        expect(forkDisplayCopy(code, en + ' private')).toBeUndefined()
+      }
+    },
+  )
+  async function liveSource(forkSupported = false) {
     const ctx = new Context()
     const binding = {
       profileId: 'test',
@@ -75,7 +98,7 @@ describe('explicit ordinary native fork provenance', () => {
       committedActivitySeq: 0,
       launchFingerprint: acpCanonicalHash16(binding.launchFingerprint),
     }
-    const events = [
+    const events: SessionEventLike[] = [
       { type: 'turn/start', seq: 0, data: {} },
       { type: 'assistant/message', seq: 1, data: { message: { source: { replayState: { response: payload } } } } },
       { type: 'turn/end', seq: 2, data: {} },
@@ -89,12 +112,12 @@ describe('explicit ordinary native fork provenance', () => {
     }
     const release = vi.fn()
     const readEvents = vi.fn(async (from: number, to: number) => events.slice(from, to))
-    let inheritedEventCount = 0
+    const cut = { inheritedEventCount: 0 }
     ctx.provide('sessions', { get: () => source } as never)
     ctx.provide('sessionQuery', {
       observeSession: async () => ({
         source: 'live',
-        inheritedEventCount,
+        inheritedEventCount: cut.inheritedEventCount,
         cursor: events.length - 1,
         data: { readEvents },
         [Symbol.dispose]: release,
@@ -110,36 +133,96 @@ describe('explicit ordinary native fork provenance', () => {
           readRecoveryState: recovery,
           hasUncertainDispatch: async () => false,
         } as unknown as AcpSidecar,
-        (_id, owner) => owner === source,
+        (_id, owner) => owner === source && !forkSupported,
       )
     })
+    return { ctx, registrar, events, binding, payload, release, readEvents, recovery, cut }
+  }
+
+  it('uses the latest completed reply and falls back for stale bindings, recovery, and an older cut', async () => {
+    const { ctx, registrar, events, binding, release, readEvents, recovery, cut } = await liveSource()
     try {
       expect(await registrar.unsupported('source', 2)).toBe(true)
       recovery.mockResolvedValueOnce({ kind: 'reconnect-required' })
-      expect(await registrar.unsupported('source', 2)).toBe(false)
+      expect(await registrar.unsupported('source', 2)).toBe('unavailable')
       binding.committedPromptOrdinal++
-      expect(await registrar.unsupported('source', 2)).toBe(false)
+      expect(await registrar.unsupported('source', 2)).toBe('unavailable')
       binding.committedPromptOrdinal--
       events.push({ type: 'turn/start', seq: 4, data: {} }, { type: 'turn/end', seq: 5, data: {} })
-      expect(await registrar.unsupported('source', 2)).toBe(false)
-      expect(await registrar.unsupported('source', 5)).toBe(false)
+      expect(await registrar.unsupported('source', 2)).toBe('unavailable')
+      expect(await registrar.unsupported('source', 5)).toBe('unavailable')
       binding.committedPromptOrdinal++
-      expect(await registrar.unsupported('source', 2)).toBe('historical-position')
+      expect(await registrar.unsupported('source', 2)).toBe(true)
       expect(release).toHaveBeenCalledTimes(6)
-      inheritedEventCount = 4
+      cut.inheritedEventCount = 4
       readEvents.mockClear()
-      expect(await registrar.unsupported('source', 2)).toBe(false)
+      expect(await registrar.unsupported('source', 2)).toBe('unavailable')
       expect(readEvents).not.toHaveBeenCalled()
-      expect(await registrar.unsupported('source', 5)).toBe(false)
+      expect(await registrar.unsupported('source', 5)).toBe('unavailable')
       expect(readEvents).toHaveBeenCalledWith(4, 6)
-      inheritedEventCount = 0
+      cut.inheritedEventCount = 0
       readEvents.mockImplementationOnce(async (from, to) => {
         events.push({ type: 'session/title', seq: 6, data: {} })
         return events.slice(from, to)
       })
-      expect(await registrar.unsupported('source', 2)).toBe(false)
+      expect(await registrar.unsupported('source', 2)).toBe('unavailable')
       expect(readEvents).toHaveBeenLastCalledWith(0, 6)
       expect(release).toHaveBeenCalledTimes(9)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it.each([true, false])('checks a partial reply after steering (fork supported: %s)', async (supported) => {
+    const { ctx, registrar, events, binding } = await liveSource(supported)
+    try {
+      const source = { provider: binding.provider }
+      const partial = { message: { source }, interrupted: true }
+      events.splice(
+        2,
+        2,
+        { type: 'user/message', seq: 2, data: {} },
+        { type: 'assistant/message', seq: 3, data: partial },
+        { type: 'turn/end', seq: 4, data: { reason: { kind: 'aborted' } } },
+      )
+      expect(events.reduce(applySessionFact, initialSessionFacts(events.length)).forkReplay).toBeNull()
+      expect(await registrar.unsupported('source', 4)).toBe(supported ? 'historical-position' : true)
+      partial.interrupted = false
+      expect(await registrar.unsupported('source', 4)).toBe('unavailable')
+      partial.interrupted = true
+      source.provider = 'other'
+      expect(await registrar.unsupported('source', 4)).toBe('unavailable')
+      source.provider = binding.provider
+      events[1] = { type: 'step/start', seq: 1, data: {} }
+      expect(await registrar.unsupported('source', 4)).toBe('unavailable')
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('checks the same stopped-turn prefix that the child will inherit', async () => {
+    const { ctx, registrar, events, binding, payload } = await liveSource(true)
+    try {
+      const end = { type: 'turn/end', seq: 3, data: { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } } }
+      for (const type of ['step/end', 'tool/call', 'tool/result', 'request/header', 'user/message']) {
+        events.splice(2, 2, { type, seq: 2, data: {} }, end)
+        const seed = events.reduce(applySessionFact, initialSessionFacts(events.length))
+        expect(seed.forkReplay).toEqual(type === 'step/end' ? payload : null)
+        expect(await registrar.unsupported('source', end.seq), type).toBe(
+          seed.forkReplay ? false : 'historical-position',
+        )
+      }
+      // An answer to the steering input restores an exact cut. A later
+      // request outside this turn must not affect the selected prefix.
+      const response = { ...payload, committedPromptOrdinal: ++binding.committedPromptOrdinal }
+      events.splice(
+        3,
+        1,
+        { type: 'assistant/message', seq: 3, data: { message: { source: { replayState: { response } } } } },
+        { ...end, seq: 4 },
+        { type: 'request/header', seq: 5, data: {} },
+      )
+      expect(await registrar.unsupported('source', 4)).toBe(false)
     } finally {
       await ctx.fiber.dispose()
     }

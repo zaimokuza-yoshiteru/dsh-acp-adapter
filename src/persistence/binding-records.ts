@@ -151,6 +151,8 @@ export interface AcpBindingData {
   readonly executionHost?: 'local' | 'unidentified'
   /** 本代际可见历史的起始 seq（含；见类型注释）。 */
   readonly historyBaseSeq: number
+  /** Verified absolute AIR turn count and prefix hash at native child creation. */
+  readonly antigravityInheritedPrefix?: string
   /** 建立时间（epoch 毫秒）。 */
   readonly establishedAt: number
   /** 本 binding 担保的 DSH 已提交日志前缀上界（不含；见类型注释）。 */
@@ -464,6 +466,9 @@ export function toBindingRecord(time: number, raw: unknown): AcpBindingRecord | 
   )
     return undefined
   if (typeof historyBaseSeq !== 'number' || !Number.isInteger(historyBaseSeq) || historyBaseSeq < 0) return undefined
+  const inherited = raw.antigravityInheritedPrefix
+  if (inherited !== undefined && (typeof inherited !== 'string' || !/^([1-9]\d{0,3}):[a-f0-9]{64}$/.test(inherited)))
+    return undefined
   if (typeof establishedAt !== 'number' || !Number.isFinite(establishedAt)) return undefined
   if (typeof dshCommittedSeq !== 'number' || !Number.isInteger(dshCommittedSeq) || dshCommittedSeq < 0) return undefined
   if (raw.workspaceId !== undefined && raw.workspaceId !== null && typeof raw.workspaceId !== 'string') return undefined
@@ -477,6 +482,7 @@ export function toBindingRecord(time: number, raw: unknown): AcpBindingRecord | 
     return undefined
   return {
     ...(raw.workspaceId !== undefined && { workspaceId: raw.workspaceId }),
+    ...(inherited !== undefined && { antigravityInheritedPrefix: inherited }),
     ...(raw.executionHost !== undefined && { executionHost: raw.executionHost }),
     ...(historySource !== undefined && { historyContinuationSource: historySource }),
     ...(historyControl !== undefined && { historyControlKey: historyControl }),

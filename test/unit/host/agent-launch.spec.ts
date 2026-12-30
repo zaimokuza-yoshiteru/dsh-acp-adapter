@@ -144,6 +144,19 @@ describe('session HTTP MCP loopback routing', () => {
 })
 
 describe('Antigravity local harness routing', () => {
+  it.each(['agy', 'agy.exe', 'agy-xq'])('keeps %s and its ACP arguments and proxy', async (command) => {
+    const profile = {
+      ...config({ HTTPS_PROXY: 'http://profile-proxy.invalid' }),
+      runtime: 'antigravity' as const,
+      command,
+      args: ['acp', '--stdio'],
+    }
+    const launch = await prepare(profile, 'antigravity')
+    expect(launch.argv).toEqual([command, 'acp', '--stdio'])
+    expect(launch.spawnPlan?.argv).toEqual(launch.argv)
+    expect(launch.spawnPlan?.env.HTTPS_PROXY).toBe(profile.env.HTTPS_PROXY)
+  })
+
   it('preserves implicit OS proxy discovery when there is no explicit proxy environment', async () => {
     const profile = config({ ANTIGRAVITY_HARNESS_PATH: '/official/localharness_external' })
     expect((await prepare(profile, 'antigravity')).env).toEqual(profile.env)

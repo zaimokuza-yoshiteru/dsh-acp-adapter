@@ -75,6 +75,88 @@ const journalRow = (revisionSeq: number) => ({
   presentation: `A${String(revisionSeq)}`,
 })
 
+describe('MCP approval diagnostics', () => {
+  const message = 'user rejected MCP tool call'
+  const code = "const s = await tools.skill({name:'dsh-doc'}); inspect(s);"
+  const rawInput = { server: 'dshteam_0867544f17003968', tool: 'run_code', arguments: { code } }
+  const envelope = { result: null, error: { message } }
+  const text = (value: string) => ({ type: 'content', content: { type: 'text', text: value } })
+  function render(detail: object, status: AcpActivityView['status'] = 'failed', locale: 'en' | 'zh' = 'en') {
+    const rawDetail = JSON.stringify({ toolName: 'run_code', rawInput, rawOutput: envelope, ...detail })
+    const row = { ...journalRow(1), status, rawDetail }
+    const t = activityTranslate(locale)
+    const result = ActivityRow({
+      row,
+      t,
+      openFile: vi.fn(),
+      renderTool: (current) => JSON.stringify(nativeActivityToolBlock(current, undefined, undefined, t)),
+      useDisclosure: () => ({ expanded: false, toggle() {}, setExpanded() {} }),
+    }) as ReactElement<{ children: [string, ReactElement<{ children: string }> | undefined] }>
+    expect(row.rawDetail).toBe(rawDetail)
+    const [native, notice] = result.props.children
+    return { native, hint: notice?.props.children }
+  }
+
+  // codex-acp 2.14.1 returns the same failed tool update for selecting its
+  // reject_once option ("cancel") and answering with outcome "cancelled".
+  it.each([
+    ['en', 'declined', 'interrupted', en.auditCategoryPermission],
+    ['zh', '拒绝', '中断', zh.auditCategoryPermission],
+  ] as const)(
+    'explains both meanings of a cancelled approval in %s without changing the copied result',
+    (locale, declined, interrupted, permission) => {
+      const rawOutput = { result: null, error: { message: 'user cancelled MCP tool call' } }
+      const { native, hint } = render({ toolName: undefined, toolKind: 'execute', rawOutput }, 'failed', locale)
+      expect(JSON.parse(native)).toMatchObject({
+        isError: true,
+        content: [{ type: 'text', text: JSON.stringify(rawOutput) }],
+      })
+      expect(hint).toContain(declined)
+      expect(hint).toContain(interrupted)
+      expect(hint).toContain(permission)
+    },
+  )
+
+  it.each([
+    {},
+    { rawOutput: `error: ${message}` },
+    { rawInput: { code }, rawOutput: null, content: [text(`error: ${message}`)] },
+    { toolName: 'cua_run_code', rawInput: { code, description: 'Inspect the tool', timeoutMs: 2500 } },
+    { toolName: 'read', rawInput: { ...rawInput, tool: 'read', arguments: { file_path: 'a.txt' } } },
+  ])('explains failed approval without changing the native output (%j)', (detail) => {
+    const { native, hint } = render(detail)
+    expect(native).toContain(message)
+    expect(native).not.toContain('MCP approval failed')
+    expect(hint).toContain('reply may not have arrived')
+    expect(hint).not.toContain('dshteam_')
+  })
+
+  it.each(['completed', 'running', 'cancelled'] as const)('ignores a %s activity', (status) => {
+    expect(render({}, status).hint).toBeUndefined()
+  })
+
+  it.each([
+    { rawInput: { ...rawInput, server: 'foreign' } },
+    { rawInput: { ...rawInput, toolName: 'mcp__foreign__run_code', params: { code } } },
+    { rawInput: { code, ServerName: 'foreign', ToolName: 'run_code', Arguments: { code } } },
+    { rawInput: { code, command: 'print-diagnostic' }, rawOutput: `error: ${message}` },
+    { toolName: 'bash', rawInput: { command: code }, rawOutput: `error: ${message}` },
+    { rawOutput: { result: { content: [text(message)] }, error: null } },
+    { rawOutput: { ...envelope, result: { content: [] } } },
+    { rawOutput: { ...envelope, error: { message, code: 42 } } },
+    {
+      rawOutput: 'Error: code run failed (exception): ToolCallError: skill "dsh-doc" is unknown or no longer available',
+    },
+    { rawOutput: 'Error: code run failed (exception): ToolCallError: test guard denied skill' },
+    { rawOutput: `error: ${message}\nmore output` },
+    { content: [text('Different failure')] },
+    { content: [text(message), text('more output')] },
+    { hostProgramCalls: { rootCallId: 'run', calls: [] } },
+  ])('does not infer approval from an unrelated or ambiguous tool result (%j)', (detail) => {
+    expect(render(detail).hint).toBeUndefined()
+  })
+})
+
 describe('ACP activity conversation node', () => {
   it.each([
     {

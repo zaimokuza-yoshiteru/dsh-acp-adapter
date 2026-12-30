@@ -153,7 +153,9 @@ function safeWindowNumber(value: number | null | undefined): number | undefined 
 /** Hash old content without retaining file-sized buffers; cancellation closes the stream. */
 async function hashFile(target: string, signal: AbortSignal): Promise<string> {
   signal.throwIfAborted()
-  const stream = fs.createReadStream(target, { highWaterMark: 64 * 1024, signal })
+  // Non-truncating r+ also checks write access to the original file. A
+  // writable parent alone can otherwise allow replacement by rename.
+  const stream = fs.createReadStream(target, { flags: 'r+', highWaterMark: 64 * 1024, signal })
   try {
     const digest = createHash('sha256')
     for await (const chunk of stream) digest.update(chunk as Buffer)
@@ -250,6 +252,44 @@ function changedFile(): AcpFileFailure {
     'concurrent-change',
     'concurrent file change. Read the current file again and merge your changes before retrying.',
   )
+}
+
+function unchangedTarget(before: fs.BigIntStats, current: fs.BigIntStats): boolean {
+  return (
+    current.dev === before.dev &&
+    current.ino === before.ino &&
+    current.mode === before.mode &&
+    current.size === before.size &&
+    current.ctimeNs === before.ctimeNs &&
+    current.mtimeNs === before.mtimeNs
+  )
+}
+
+async function createStage(parent: string) {
+  const directory = await fs.promises.mkdtemp(path.join(parent, '.dsh-acp-'))
+  const stat = await fs.promises.lstat(directory, { bigint: true })
+  if (!stat.isDirectory()) throw changedFile()
+  const temp = path.join(directory, randomUUID() + '.tmp')
+  async function checkDirectory() {
+    const current = await fs.promises.lstat(directory, { bigint: true })
+    if (!current.isDirectory() || current.dev !== stat.dev || current.ino !== stat.ino) throw changedFile()
+  }
+  async function remove(writing: Promise<void> | undefined, renamed: boolean) {
+    // Let a cancelled write finish before removing its partial output. A
+    // failed exclusive open never owned the conflicting directory entry.
+    if (writing) {
+      try {
+        await writing
+      } catch (error: unknown) {
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') return
+      }
+    }
+    await checkDirectory()
+    if (writing && !renamed) await fs.promises.rm(temp, { force: true })
+    // Leave unrelated entries alone even if another process added them.
+    await fs.promises.rmdir(directory)
+  }
+  return { temp, checkDirectory, remove }
 }
 
 /** Share versions across aliases, but remember where each requested path led.
@@ -499,24 +539,32 @@ export function createAcpFileSystemHandlers(options: AcpFileSystemOptions): AcpF
     }
     const parent = path.dirname(target)
     let beforeHash: string | null = null
-    let temp: string | undefined
+    let creatingStage: ReturnType<typeof createStage> | undefined
+    let writing: Promise<void> | undefined
+    const cleanup = (renamed = false) => {
+      if (!creatingStage) return
+      const removing = creatingStage.then((stage) => stage.remove(writing, renamed))
+      return abortable(removing, requestSignal).catch(() => {})
+    }
     try {
       // Stage, publish and clean up in the same directory even if the user
       // repoints a workspace symlink. Never follow a final symlink to publish.
       if (target.endsWith(path.sep)) throw new Error('target is not a regular file')
       const directory = await abortable(fs.promises.realpath(parent), requestSignal)
       const destination = path.join(directory, path.basename(target))
-      const stat = await abortable(fs.promises.lstat(destination), requestSignal).catch((error: unknown) => {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
-        throw error
-      })
+      const stat = await abortable(fs.promises.lstat(destination, { bigint: true }), requestSignal).catch(
+        (error: unknown) => {
+          if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+          throw error
+        },
+      )
       let resolved = destination
-      let mode = 0o600
       if (stat) {
         if (stat.isSymbolicLink()) throw new Error('symlink targets are not replaceable')
         if (!stat.isFile()) throw new Error('target is not a regular file')
+        // Respect read-only bits even when the current user can override them.
+        if ((stat.mode & 0o222n) === 0n) throw new Error('target is read-only')
         resolved = await abortable(fs.promises.realpath(destination), requestSignal)
-        mode = stat.mode & 0o7777
         beforeHash = await hashFile(destination, requestSignal)
       }
       const expected = versions.get(params.sessionId, resolved, target)
@@ -526,27 +574,20 @@ export function createAcpFileSystemHandlers(options: AcpFileSystemOptions): AcpF
           'The current file has no confirmed read for this session and tool. Read the entire file separately with fs/read_text_file and merge the changes before retrying.',
         )
       if (expected !== undefined && expected !== beforeHash) throw changedFile()
-      const staged = path.join(directory, `.dsh-acp-${path.basename(target)}-${randomUUID()}.tmp`)
-      temp = staged
-      const writing = writeFile(temp, bytes, { flag: 'wx', mode })
-      try {
-        await abortable(writing, requestSignal)
-      } catch (error: unknown) {
-        if (requestSignal.aborted) {
-          void writing
-            .then(
-              () => fs.promises.rm(staged, { force: true }),
-              () => fs.promises.rm(staged, { force: true }),
-            )
-            .catch(() => undefined)
-        }
-        throw error
-      }
-      await abortable(fs.promises.chmod(temp, mode), requestSignal)
+      // The private sibling keeps replacement bytes inaccessible while their
+      // final POSIX mode is applied and the original is checked for changes.
+      creatingStage = createStage(directory)
+      const { temp, checkDirectory } = await abortable(creatingStage, requestSignal)
+      writing = writeFile(temp, bytes, { flag: 'wx', mode: 0o600 })
+      await abortable(writing, requestSignal)
+      await abortable(checkDirectory(), requestSignal)
+      // ACP creates private files independently of the DSH write tool.
+      // Never transfer set-ID or sticky bits to Agent-provided contents.
+      await abortable(fs.promises.chmod(temp, stat ? Number(stat.mode & 0o777n) : 0o600), requestSignal)
       const release = reserveLocalFileMutation(resolved)
       let pending: Promise<void> | undefined
       try {
-        if (beforeHash === null) {
+        if (!stat) {
           if ((await abortable(fs.promises.realpath(parent), requestSignal)) !== directory) throw changedFile()
           assertNotAborted(requestSignal)
           if (versions.get(params.sessionId, resolved, target) !== expected) throw changedFile()
@@ -554,19 +595,14 @@ export function createAcpFileSystemHandlers(options: AcpFileSystemOptions): AcpF
           pending = fs.promises.link(temp, destination)
         } else {
           const current = await abortable(fs.promises.lstat(destination, { bigint: true }), requestSignal)
-          if (!current.isFile() || (await hashFile(destination, requestSignal)) !== beforeHash) throw changedFile()
+          if (!unchangedTarget(stat, current) || (await hashFile(destination, requestSignal)) !== beforeHash)
+            throw changedFile()
+          await abortable(checkDirectory(), requestSignal)
           // A save by rename leaves an open stream reading the old inode.
           // Also catch edits to bytes the stream already passed.
           if ((await abortable(fs.promises.realpath(parent), requestSignal)) !== directory) throw changedFile()
           const latest = await abortable(fs.promises.lstat(destination, { bigint: true }), requestSignal)
-          if (
-            latest.dev !== current.dev ||
-            latest.ino !== current.ino ||
-            latest.size !== current.size ||
-            latest.ctimeNs !== current.ctimeNs ||
-            latest.mtimeNs !== current.mtimeNs
-          )
-            throw changedFile()
+          if (!unchangedTarget(stat, latest)) throw changedFile()
           assertNotAborted(requestSignal)
           if (versions.get(params.sessionId, resolved, target) !== expected) throw changedFile()
           pending = rename(temp, destination)
@@ -579,9 +615,9 @@ export function createAcpFileSystemHandlers(options: AcpFileSystemOptions): AcpF
         throw error
       }
       // Publication is committed. Cleanup failure must not invite a retry.
-      if (beforeHash === null) await fs.promises.rm(temp, { force: true }).catch(() => {})
       const afterHash = hash(bytes)
       versions.set(params.sessionId, resolved, afterHash, target)
+      await cleanup(stat !== undefined)
       await emitCompleted(options, {
         operation: 'write',
         path: target,
@@ -594,10 +630,7 @@ export function createAcpFileSystemHandlers(options: AcpFileSystemOptions): AcpF
       })
       return {}
     } catch (error: unknown) {
-      if (temp !== undefined) {
-        if (requestSignal.aborted) void fs.promises.rm(temp, { force: true }).catch(() => {})
-        else await fs.promises.rm(temp, { force: true }).catch(() => {})
-      }
+      await cleanup()
       const concurrent = error instanceof AcpFileFailure && error.reason === 'concurrent-change'
       await emit(options.audit, {
         ...(concurrent && { reason: 'concurrent-change' as const }),

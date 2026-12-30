@@ -1,6 +1,39 @@
 import type { AcpCursorUpdate, AcpHistoryForkPoint } from '../../contract/fork-point.ts'
 import type { AcpSessionNotification } from '../../protocol/v1/types.ts'
 import { isCodexMessageForkPeer } from '../../agents/codex.ts'
+import { isAntigravityStep, type AntigravityPoint } from '../../contract/fork-point.ts'
+
+export class AntigravityAnswer {
+  private latest = -1
+  private visible: string | undefined
+  private invalid = false
+  private responding = false
+  observe(update: AcpSessionNotification['update']) {
+    switch (update.sessionUpdate) {
+      case 'user_message_chunk':
+        if (this.responding) this.invalid = true
+        break
+      case 'tool_call':
+      case 'tool_call_update':
+        this.responding = true
+        break
+      case 'agent_message_chunk':
+      case 'agent_thought_chunk': {
+        this.responding = true
+        const id = update.messageId
+        if (!isAntigravityStep(id) || Number(id.slice(5)) < this.latest || update.content.type !== 'text') {
+          this.invalid = true
+          return
+        }
+        this.latest = Number(id.slice(5))
+        if (update.sessionUpdate === 'agent_message_chunk' && update.content.text.trim()) this.visible = id
+      }
+    }
+  }
+  point(): AntigravityPoint | undefined {
+    return !this.invalid && this.visible ? { kind: 'antigravity-message', messageId: this.visible } : undefined
+  }
+}
 
 type Entity = { type: string; id: string }
 type Cursor = { anchor: Readonly<Record<string, unknown>> | undefined; writable: boolean }
@@ -81,11 +114,13 @@ export class AcpSessionForkCursors {
 /** One wire prompt owns its boundary. A partial/cancelled prompt publishes none. */
 export class AcpPromptForkPoints {
   private lastEntity: Entity | undefined
+  private readonly agy = new AntigravityAnswer()
 
   constructor(private readonly cursors = new AcpSessionForkCursors()) {}
 
   observe(notification: AcpSessionNotification): void {
     const update = notification.update
+    this.agy.observe(update)
     if (update.sessionUpdate === 'cursor_update') {
       this.cursors.observe(update)
       return
@@ -115,8 +150,10 @@ export class AcpPromptForkPoints {
 
   completed(
     agent: { readonly name?: string; readonly version?: string } | null | undefined,
+    antigravity = false,
   ): AcpHistoryForkPoint | undefined {
     const entity = this.lastEntity
+    if (antigravity) return (entity && this.cursors.after(entity)) ?? this.agy.point()
     if (entity === undefined) return undefined
     return (
       this.cursors.after(entity) ??

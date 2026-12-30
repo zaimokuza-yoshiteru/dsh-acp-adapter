@@ -6,6 +6,85 @@ import {
 } from '../../../../src/domain/observability/redaction.ts'
 
 describe('shared secret redaction', () => {
+  it('masks access keys and prefixed credentials in diagnostics and saved tool output', () => {
+    const fields = { access_key: 'one', authKey: 'two', _token: 'three', '0_api_key': 'four' }
+    const safe = 'access_key=<redacted> authKey=<redacted> _token=<redacted> 0_api_key=<redacted>'
+    expect(redactSecretText('access_key=one authKey=two _token=three 0_api_key=four')).toBe(safe)
+    expect(redactSecretText(safe)).toBe(safe)
+    expect(redactActivityValue({ ...fields, inputTokens: 42, key: 'setting' })).toEqual({
+      access_key: '[redacted]',
+      authKey: '[redacted]',
+      _token: '[redacted]',
+      '0_api_key': '[redacted]',
+      inputTokens: 42,
+      key: 'setting',
+    })
+  })
+
+  it('masks the same key options in argv and command text, leaving neighboring arguments visible', () => {
+    for (const option of ['--access-key', '--auth_key', '--private-key', '--secret-key']) {
+      const argv = ['tool', option, 'private value', '--json']
+      expect(redactActivityValue(argv)).toEqual(['tool', option, '[redacted]', '--json'])
+      const safe = `tool ${option} <redacted> --json`
+      expect(redactSecretText(`tool ${option} "private value" --json`)).toBe(safe)
+      expect(redactSecretText(`tool "${option}" "private value" --json`)).toBe(`tool "${option}" <redacted> --json`)
+      expect(redactSecretText(safe)).toBe(safe)
+    }
+    const publicArgs = 'tool --access-key-file example.txt --private-key-path fixture.pem --keymap dvorak'
+    expect(redactSecretText(publicArgs)).toBe(publicArgs)
+    const counts = 'tool --max-tokens=100 --token-count=5 --tokenizer=standard'
+    expect(redactSecretText(counts)).toBe(counts)
+  })
+
+  it('masks complete assignment values including quotes, escaped spaces and adjacent fragments', () => {
+    for (const value of [
+      "'first private'",
+      '"first private"',
+      'first\\ private',
+      'first" private"',
+      'first",private"',
+      '[first private]',
+      '{first private}',
+      '`first private`',
+      'first,private',
+    ]) {
+      const safe = 'access_key=<redacted> tool --json'
+      expect(redactSecretText(`access_key=${value} tool --json`)).toBe(safe)
+      expect(redactSecretText(safe)).toBe(safe)
+    }
+    expect(redactSecretText('tool "access_key=first private" --ok')).toBe('tool "access_key=<redacted>" --ok')
+  })
+
+  it('leaves JSON string boundaries intact for an inline credential', () => {
+    const input = '{"message":"invalid token=PRIVATE","status":"failed"}'
+    expect(redactSecretText(input)).toBe(input.replace('PRIVATE', '<redacted>'))
+  })
+
+  it('keeps nested credential values out of saved activity text without dropping independent fields', () => {
+    const payload = {
+      token: ['first', { nested: 'private' }],
+      credentials: { profile: { label: 'private } ]' }, key: 'private' },
+      nested: { password: 123456 },
+      visible: { message: 'Keep me', inputTokens: 24 },
+    }
+    const clean = redactSecretText(JSON.stringify(payload))
+    expect(clean).not.toMatch(/first|private|123456/)
+    expect(JSON.parse(clean).visible).toEqual(payload.visible)
+    expect(redactSecretText(clean)).toBe(clean)
+    for (const value of ['[first, [second], private]', '{nested:{a:1}, key:private}', JSON.stringify(payload)]) {
+      const safe = 'prefix token=<redacted> --ok'
+      expect(redactSecretText('prefix token=' + value + ' --ok')).toBe(safe)
+    }
+    expect(redactSecretText('access_key=[first, [private], private')).toBe('access_key=<redacted>')
+    expect(redactSecretText('inputTokens=2,outputTokens=1')).toBe('inputTokens=2,outputTokens=1')
+  })
+
+  it('keeps long hyphenated labels unchanged unless they name a credential value', () => {
+    const label = 'a-token-'.repeat(256) + 'id'
+    expect(redactSecretText(label)).toBe(label)
+    expect(redactSecretText(label + '=private')).toBe(label + '=<redacted>')
+  })
+
   it('masks unlabelled provider formats in prose and structured activity without hiding counters', () => {
     const secrets = ['glpat-' + 'a'.repeat(20), 'npm_' + 'b'.repeat(36), 'hf_' + 'c'.repeat(30)]
     const value = 'Before ' + secrets.join(' / ') + ' after'
@@ -113,6 +192,12 @@ describe('shared secret redaction', () => {
     expect(isSensitiveActivityField('inputTokens', 42)).toBe(false)
     expect(isSensitiveActivityField('cacheReadTokens', 0)).toBe(false)
     expect(isSensitiveActivityField('inputTokens', '42')).toBe(true)
+    expect(isSensitiveActivityField('input_tokens', 42)).toBe(false)
+    expect(redactSecretText('input_tokens: 42')).toBe('input_tokens: 42')
+    expect(redactSecretText('input_tokens: 42 PRIVATE')).not.toContain('PRIVATE')
+    expect(redactSecretText('input_tokens: 42\n  PRIVATE')).not.toContain('PRIVATE')
+    expect(isSensitiveActivityField('output_tokens', 'private')).toBe(true)
+    expect(redactSecretText('input_tokens=PRIVATE,output_tokens=3')).not.toContain('PRIVATE')
     expect(isSensitiveActivityField('inputTokens', -1)).toBe(true)
     expect(isSensitiveActivityField('outputTokens', Number.MAX_SAFE_INTEGER + 1)).toBe(true)
     expect(isSensitiveActivityField('token', 42)).toBe(true)

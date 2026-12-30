@@ -103,13 +103,13 @@
   outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: -2px;
 }
-.summary:has(.action[aria-expanded='true']) {
-  background: var(--dsw-alias-interactive-bg-active);
-}
 @media (hover: hover) {
   .summary:hover {
     background: var(--dsw-alias-interactive-bg-hover);
   }
+}
+.summary[data-expanded] {
+  background: var(--dsw-alias-interactive-bg-active);
 }
 .summary .timeCol,
 .summary .toolCol,

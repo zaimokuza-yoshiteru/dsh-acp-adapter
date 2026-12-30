@@ -63,7 +63,7 @@ export function profilePermissionHandlers(
   host: PermissionHost,
 ): Pick<
   RuntimeOptions,
-  'onPermissionRequest' | 'onPermissionCheck' | 'unattendedQuestionReason' | 'onElicitationRequest'
+  'onPermissionRequest' | 'onPermissionCheck' | 'unattendedQuestionReason' | 'onElicitationRequest' | 'antigravityOAuth'
 > {
   const handlePermission = async (
     params: acp.RequestPermissionRequest,
@@ -134,6 +134,52 @@ export function profilePermissionHandlers(
     return handle({}, signal)
   }
   return {
+    ...(runtime === 'antigravity' && {
+      antigravityOAuth: () => {
+        const binding = host.questions()
+        const agent = binding?.getAgent()
+        const zh = binding?.locale?.toLowerCase().startsWith('zh') ?? false
+        const current = () => !!agent && binding?.getAgent() === agent && !binding?.isUnattended?.()
+        return {
+          zh,
+          current,
+          confirm: async (signal: AbortSignal) => {
+            if (!current() || !binding?.userQuestions || signal.aborted) return 'unavailable'
+            const id = 'antigravity-oauth'
+            const lang = zh ? 'zh' : 'en'
+            const display = {
+              question: {
+                zh: '允许 Antigravity 打开 Google 授权页面并重试创建会话吗？',
+                en: 'Allow Antigravity to open Google sign-in and retry session creation?',
+              },
+              detail: {
+                zh: '即使 CLI 已登录，ACP 仍可能需要授权。请在运行 Agent 的主机上完成授权。浏览器未打开时，请停止本轮，用可信的本机 ACP 客户端选择 oauth-personal。仅 CLI 登录可用原启动器执行 login --no-browser。勿将链接或验证码粘贴到聊天中。',
+                en: 'ACP may need authorization even after CLI sign-in. Finish on the Agent host. If no browser opens, stop this turn and select oauth-personal in a trusted local ACP client. For CLI sign-in only, use your launcher with login --no-browser. Keep links and codes out of chat.',
+              },
+              approve: { en: 'Authorize ACP', zh: '授权 ACP' },
+            }
+            const authorize = display.approve[lang]
+            const cancel = zh ? '取消' : 'Cancel'
+            const question = {
+              id,
+              question: display.question[lang],
+              detail: display.detail[lang],
+              options: [{ label: cancel }, { label: authorize }],
+              intent: { kind: 'approval' as const, approve: authorize, reject: cancel, display },
+            }
+            const { answers } = await binding.userQuestions.ask({ agent, signal, questions: [question] })
+            const [answer] = answers
+            return answers.length === 1 &&
+              answer?.id === id &&
+              !answer.custom &&
+              answer.selected.length === 1 &&
+              answer.selected[0] === authorize
+              ? 'authorize'
+              : 'cancel'
+          },
+        }
+      },
+    }),
     onPermissionRequest: (params, signal, onPolicyDenial, context, verifiedToolName, hints) =>
       handlePermission(
         params,

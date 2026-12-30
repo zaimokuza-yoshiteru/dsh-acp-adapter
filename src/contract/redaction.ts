@@ -37,37 +37,126 @@ export function maskPrivateKeyBlocks(value: string): string {
 const URL_USERINFO = /(:\/\/)[^\s\\/?#<>"`]+@/g
 const SIGNED_QUERY = /([?&](?:sig|(?:x-amz-|x-goog-)?signature)=)[^&#\s"'`<>\\]+/gi
 // Match complete credential options, not flags such as --max-tokens or --tokenizer.
-const CREDENTIAL_OPTION =
-  /--(?:(?:(?:access|api|auth|bearer|refresh|session)[_-]?)?token|api[_-]?key|password|passwd|(?:client[_-]?)?secret)/
-const CREDENTIAL_FLAG = new RegExp(`^${CREDENTIAL_OPTION.source}$`, 'i')
-// Codex also flattens argv into an Action line. A shell word can contain adjacent quoted and escaped fragments.
-const SHELL_WORD = /(?:[^\s"'\\|;&]|\\[^\r\n]|'[^'\r\n]*(?:'|$)|"(?:[^"\\\r\n]|\\[^\r\n])*(?:"|$))+/
-const CREDENTIAL_ARGUMENT = new RegExp(
-  String.raw`(^|[\s"'])((?:${CREDENTIAL_OPTION.source}(?:[ \t]+|=))+)${SHELL_WORD.source}`,
-  'gim',
+const KEY_NAME = /(?:api|private|access|auth|secret|session|signing|client|subscription|storage[_-]?account)[_-]?key/
+const CREDENTIAL_OPTION = new RegExp(
+  `--(?:(?:(?:access|api|auth|bearer|refresh|session)[_-]?)?token|${KEY_NAME.source}|password|passwd|(?:client[_-]?)?secret)`,
 )
-const SENSITIVE_FIELD = /(?:token|secret|password|passwd|authorization|api[_-]?key|cookie|credential|private[_-]?key)/i
+const CREDENTIAL_FLAG = new RegExp(`^${CREDENTIAL_OPTION.source}$`, 'i')
+const SENSITIVE_FIELD = new RegExp(
+  `(?:token|secret|password|passwd|authorization|${KEY_NAME.source}|cookie|credential)`,
+  'i',
+)
 const NUMERIC_USAGE_FIELDS = new Set([
   'inputtokens',
   'outputtokens',
   'totaltokens',
   'cachereadtokens',
   'cachewritetokens',
+  'input_tokens',
+  'output_tokens',
+  'total_tokens',
+  'cache_read_tokens',
+  'cache_write_tokens',
 ])
-const HEADER_FIELD_NAME = String.raw`(?!(?:${[...NUMERIC_USAGE_FIELDS].join('|')})[ \t]*:)[a-z0-9_.-]*${SENSITIVE_FIELD.source}[a-z0-9_.-]*`
+// Test the name once before consuming it. Two greedy runs surrounding a
+// repeated word like "token" have many equivalent splits on long log lines.
+const USAGE_NAME = [...NUMERIC_USAGE_FIELDS].join('|')
+const USAGE_ARGUMENT = new RegExp(`^(?:${USAGE_NAME})=\\d+(?:,(?:${USAGE_NAME})=\\d+)*$`, 'i')
+
+/** The audit pass also sees CLI options and groups of comma-separated counters. */
+export function isPublicTokenArgument(value: string): boolean {
+  return USAGE_ARGUMENT.test(value) || /^(?:(?:--)?(?:max-tokens|token-count)=\d+|--tokenizer=[\w.-]+)$/i.test(value)
+}
+
+const USAGE_LINE = new RegExp(String.raw`^[ \t]*(?:${USAGE_NAME})[ \t]*[:=][ \t]*\d+[ \t]*$`, 'i')
+const HEADER_FIELD_NAME = String.raw`(?=[\w.-]*${SENSITIVE_FIELD.source})[\w.-]+`
 const HEADER_LINE = new RegExp(String.raw`^([ \t]*${HEADER_FIELD_NAME}[ \t]*:)[^\r\n]*(?:\r?\n[ \t]+[^\r\n]*)*`, 'gim')
-// Stop at the closing quote so the following shell arguments and destination remain visible.
+// Adjacent shell fragments form one word, e.g. "--token="value. Stop
+// before another argument, a command separator or a JSON delimiter.
+const WORD_TAIL =
+  /(?:(?![,}\]]\s*(?:["}\],]|$))[^\s"'\\|;&)<>]|\\[^\r\n]|'[^'\r\n]*(?:'|$)|"(?:[^"\\\r\n]|\\[^\r\n])*(?:"|$))*/
 const QUOTED_HEADER = new RegExp(
-  String.raw`(?<!\\)(["'])(${HEADER_FIELD_NAME}[ \t]*:)(?:\\[^\r\n]|(?!\1)[^\\\r\n])*(\1|$)`,
+  String.raw`(?<!\\)(["'])(${HEADER_FIELD_NAME}[ \t]*[:=])(?:\\[^\r\n]|(?!\1)[^\\\r\n])*(\1|$)${WORD_TAIL.source}`,
   'gim',
 )
 const ESCAPED_HEADER = new RegExp(String.raw`(\\["'])(${HEADER_FIELD_NAME}[ \t]*:)[^\r\n]*?(\1|$)`, 'gim')
 const JSON_HEADER = new RegExp(String.raw`("${HEADER_FIELD_NAME}"\s*:\s*)"(?:\\[\s\S]|[^"\\])*"`, 'gi')
-// A preceding label such as "Agent error:" must not consume the following key/value pair.
+const SENSITIVE_NAME = String.raw`(?=[\w-]*${SENSITIVE_FIELD.source})[\w-]+`
+const GROUPED_ASSIGNMENT = new RegExp(String.raw`(?<![\w-])${SENSITIVE_NAME}(["']?)\s*[:=]\s*([\[{])`, 'gi')
+// Leave simple assignments and comma-separated usage counters to the
+// scalar matcher. Quotes, escapes, lists and shell operators need context.
+const COMPOUND_VALUE = /(?=[^\s"'\\|;&]*(?:["'\\`|;]|&&)|[^\s,]*,\S)/
+const SHELL_VALUE_PREFIX = new RegExp(
+  String.raw`(?:^|[\s;,"'])(?:(?:${CREDENTIAL_OPTION.source}["']?(?:[ \t]+|=))+` +
+    String.raw`|(?!(?:${USAGE_NAME})[ \t]*=[ \t]*\d+,[\w-]+=)${SENSITIVE_NAME}[ \t]*=[ \t]*${COMPOUND_VALUE.source})`,
+  'gim',
+)
+// Preserve the command boundary already identified by maskShellValues.
+// A bare '&' in a URL still belongs to the value being masked.
 const SENSITIVE_ASSIGNMENT = new RegExp(
-  String.raw`\b((?=[a-z])[a-z0-9_-]*${SENSITIVE_FIELD.source}[a-z0-9_-]*)\b(["']?\s*[=:]\s*["']?)([^\s"',}{\[]+)`,
+  String.raw`(?<![\w-])(${SENSITIVE_NAME})(["']?\s*[=:]\s*["']?)(<redacted>(?=&&|[;|])|[^\s"',}{\[]+)`,
   'gi',
 )
+
+// A quoted fragment can be part of the value or close an enclosing shell
+// command or JSON string. Track the enclosing quote separately so an
+// approval still describes what runs after the assignment.
+function maskShellValues(text: string): string {
+  let offset = 0
+  let output = ''
+  let outer = ''
+  for (const match of text.matchAll(SHELL_VALUE_PREFIX)) {
+    if (match.index < offset) continue
+    const start = match.index + match[0].length
+    for (let i = offset; i < start; i++) {
+      const char = text[i]
+      if (char === '\\') i++
+      else if (char === outer || char === '\n') outer = ''
+      else if (!outer && (char === '"' || char === "'")) outer = char
+    }
+    output += text.slice(offset, start) + '<redacted>'
+    let inner = ''
+    for (offset = start; offset < text.length; offset++) {
+      const char = text[offset]!
+      if (char === '\r' || char === '\n') break
+      if (char === '\\' && inner !== "'") offset++
+      else if (inner) {
+        if (char === inner) inner = ''
+      } else if ((char === outer && offset > start) || /[\s|;&]/.test(char)) break
+      else if (char === '"' || char === "'" || char === '`') inner = char
+    }
+  }
+  return offset ? output + text.slice(offset) : text
+}
+
+/** A credential value can span nested objects or lists in a log line.
+ * Skip the whole value, including quoted delimiters, before masking scalars.
+ * Keep JSON containers valid and consume the rest of an incomplete value. */
+function maskGroupedAssignments(text: string): string {
+  let offset = 0
+  let output = ''
+  for (const match of text.matchAll(GROUPED_ASSIGNMENT)) {
+    if (match.index < offset) continue
+    // A bracket in a CLI option can be literal. Let the shell-word scanner
+    // find the end of that argument instead of consuming the next command.
+    if (CREDENTIAL_FLAG.test(match[0].split(/[ \t=]/, 1)[0]!)) continue
+    const start = match.index + match[0].length - 1
+    output += text.slice(offset, start)
+    output += match[1] === '"' ? (match[2] === '[' ? '["<redacted>"]' : '{"value":"<redacted>"}') : '<redacted>'
+    let depth = 1
+    let quote = ''
+    for (offset = start + 1; offset < text.length && depth; offset++) {
+      const char = text[offset]
+      if (char === '\\') offset++
+      else if (quote) {
+        if (char === quote) quote = ''
+      } else if (char === '"' || char === "'") quote = char
+      else if (char === '[' || char === '{') depth++
+      else if (char === ']' || char === '}') depth--
+    }
+  }
+  return offset ? output + text.slice(offset) : text
+}
 
 /** These exact structured counters are public usage metadata, not credentials. */
 function isSafeNumericUsageField(key: string, value: unknown): boolean {
@@ -116,14 +205,24 @@ export function createSensitiveFieldMatcher() {
 
 export function redactSecretText(value: string): string {
   // Mask complete and truncated blocks before a header rule can strip the opening line.
-  const masked = maskPrivateKeyBlocks(value)
+  const headers = maskPrivateKeyBlocks(value)
     .replace(URL_USERINFO, '$1<redacted>@')
     .replace(SIGNED_QUERY, '$1<redacted>')
-    .replace(CREDENTIAL_ARGUMENT, '$1$2<redacted>')
     .replace(JSON_HEADER, '$1"<redacted>"')
     .replace(ESCAPED_HEADER, '$1$2 <redacted>$3')
-    .replace(QUOTED_HEADER, '$1$2 <redacted>$3')
-    .replace(HEADER_LINE, '$1 <redacted>')
+    .replace(QUOTED_HEADER, (match, open: string, field: string, close: string, offset: number, text: string) => {
+      if (close && USAGE_LINE.test(match.slice(1, -1))) return match
+      if (field.endsWith(':')) return open + field + ' <redacted>' + close
+      // A shell command after -c can start with an environment assignment.
+      // Mask the individual value below so the reviewer still sees the operation.
+      if (/(?:^|\s)(?:-[a-z]*c[a-z]*|--command)\s+(?:--\s+)?$/i.test(text.slice(Math.max(0, offset - 64), offset)))
+        return match
+      return open + field + '<redacted>' + close
+    })
+  const grouped = maskGroupedAssignments(headers).replace(HEADER_LINE, (line, field: string) =>
+    USAGE_LINE.test(line) ? line : field + ' <redacted>',
+  )
+  const masked = maskShellValues(grouped)
     .replace(JWT, '<redacted-jwt>')
     .replace(GITHUB, '<redacted-token>')
     .replace(OPENAI, '<redacted-token>')
@@ -136,6 +235,8 @@ export function redactSecretText(value: string): string {
     .replace(SENSITIVE_ASSIGNMENT, (match, key: string, separator: string, secret: string) => {
       if (secret === '<redacted>\\') return match
       if (NUMERIC_USAGE_FIELDS.has(key.toLowerCase()) && /^\d+$/.test(secret)) return match
+      if (isPublicTokenArgument(match)) return match
+      if (/^"\s*:\s*$/.test(separator)) return `${key}${separator}"<redacted>"`
       return `${key}${separator}<redacted>`
     })
   return maskKnownFormats(masked)

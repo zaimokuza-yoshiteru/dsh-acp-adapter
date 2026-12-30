@@ -6,6 +6,8 @@ DSH handles input, conversations and Host tools. The external Agent manages its 
 
 ## Sessions and input
 
+**Chat mode** limits DSH tools only. The external Agent may still read or edit files and run commands under its own permissions. Check the Agent menu before your first message. Switching from Standard mode to Chat mode keeps the options you chose for the same Agent and model. Switching models in an established ACP chat still requires a separate session.
+
 In a multi-directory workspace, new sessions start in the main directory. Existing sessions can keep a different working directory, including a Git worktree. Two workspaces can share a path. Verify the workspace and destination before sharing history. Reauthorize if membership or the directory list changes.
 
 | Goal                      | Steps                                                                                                                                                                                                                                                                                                              |
@@ -37,7 +39,7 @@ After switching models, check the Agent settings at the bottom left of the compo
 
 For separate shortcuts, go to **Plugin details → Settings → Sessions and collaboration** and turn on **Expand common Agent settings beside the message box**. These options move back into the Agent menu when the composer narrows. The button shows a summary. Open the menu to check the other settings.
 
-**Default reasoning effort** · After checking the connection, open **Manage → Edit → Default reasoning effort**. Choose an effort for this Agent, then add model-specific choices as needed. For example, choose Medium for the Agent and Low for one model. **Reset defaults** clears both when you save.
+**Default reasoning effort** · After checking the connection, open **Edit → Default reasoning effort**. Choose an effort for this Agent, then add model-specific choices as needed. For example, choose Medium for the Agent and Low for one model. **Reset defaults** clears both when you save.
 
 An explicit choice in the conversation takes priority. When switching to a named model, DSH tries its saved effort, then the Agent preference, then the value reported by the Agent. It skips unsupported levels. Models without a separate effort control are unaffected.
 
@@ -56,6 +58,9 @@ Changing Team mode also sets the default for future root sessions. The lead’s 
 
 - On first binding, only ordinary chats that always used the same ACP route and have no execution record can reuse history and instructions admitted by DSH. Mid-turn injection requires explicit support from the active connection. If cancellation is necessary, the adapter waits for outstanding results and approvals to settle.
 - Forking requires a verified parent binding, an idle parent and a completed fork point. For earlier replies the adapter checks an Agent cursor, or compares Codex history through the selected message with the complete child replay, before sending the first input. Registration recovery reuses a known child ID. Even a first turn in progress can have history to inherit. Use an independent subtask to start an ACP task immediately.
+- DSH branches at the end of the turn. If you add another message or a tool runs after the visible reply, stopping the turn can leave the Agent without a matching fork point. When viewing history after a restart, the adapter may be unable to check that point in advance. Continue in the original chat and branch after the next complete reply.
+- Forking at an earlier Antigravity reply requires an ACP Server with load and fork support (stable 1.x from 1.5.28). The adapter reads the source on a temporary connection without host tools. Before the first send it verifies the full history through the selected turn and stops if the position is ambiguous. Check the model and mode shown in the new chat. It has its own tool connection.
+- If verification expires before the first send, the host restarts, or the original chat is busy, wait for that chat to become idle. Select the same reply again in the same browser tab. If the outcome is unknown, follow the recovery prompt first.
 - Member control depends on the live DSH session tree, permissions, binding and active instance. Independent forks and vendor-internal tasks do not automatically become managed members. The default under **Plugins → Subagent** applies to new members without a model. Specialized delegation tools keep their own presets.
 - DSH owns history. For unloaded, unarchived JSONL chats with ACP bindings, the adapter can repair an incorrect empty-list marker after verifying history, related records and the cache. This leaves history intact and sends no input.
 - The plugin database stores bindings, dispatch, audit and settlement. During a plugin reload in the same Host, `acpHostContinuity` retains work in progress and local results awaiting persistence. Confirmed remote results only need a local write. Hosts have separate memory queues. See [archiving and permanent deletion](storage-maintenance.md#english).
@@ -81,6 +86,8 @@ When Codex allows a custom answer, select an option or type your own answer on t
 - The bridge uses the active `ToolStep` and `tools.execute`. Removing or replacing a tool cancels pending approvals for the old definition. PTC exposes only `run_code` directly. The Host still checks the underlying tools.
 - DSH Bash declares `description` as required to the model. Execution accepts omission but rejects blank descriptions. Sandbox and approval rules still apply.
 - The ACP file interface and the DSH tool bridge guard against overlapping writes to the same local file within one plugin instance. After a conflict, reread the entire file with the interface you will use to write and merge any changes. For a large file, read consecutive pages from line one using the same tool and file version. A preview or an edit tool’s internal read cannot clear a conflict. Switching interfaces also requires a full read because their versions differ. Remote hosts have separate records.
+- If you prefer Agent-native reads but DSH still handles writes, edits or patches (including the optional `str_replace_editor`), the adapter keeps DSH `read` available when the current step permits it. After resuming or forking a chat, ask the Agent to reread existing files in full through DSH before editing them. A pending read or a response masked or replaced by Host policy cannot establish a file version for overwriting. If reading is unavailable, check the project permissions. The adapter never grants access automatically.
+- On POSIX, DSH `write` and `apply_patch` (Add File) now request [`0644` for new text files](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.2/docs/upgrade-guide/v0.4.0-rc.2/new-text-file-permissions/guide.md). With `umask 022`, other users who can reach the directory can read them. Use `umask 077` on the writing host or a private directory for sensitive files. Over SSH, the remote helper’s mask applies. ACP `fs/write_text_file` creates private files (`0600`), preserves existing read, write and execute bits, and refuses read-only targets. Agent-native tools set their own permissions.
 - When an Agent session resumes after DSH restarts, previous file versions are unavailable. Reread existing files in full before modifying them. Creating new files still works. In a fresh session, a direct first ACP write checks for changes during staging and refuses to replace final symlinks. Other processes, terminals and Agent tools that write directly to disk do not participate in this coordination.
 - When multiple sessions edit one Git worktree, the DSH workspace summary can include another session’s files. Use separate worktrees for independent reviews. Switching worktrees requires a connection with fork support. Otherwise start a chat in the target worktree. The adapter waits for ongoing operations to settle and registers the new directory.
 - Remote execution affects supported DSH tools. The Agent process, login and built-in tools stay where configured. If all operations need DSH auditing, also restrict built-in tools at the Agent.
@@ -117,7 +124,7 @@ The bar usually shows the shortest window for the current model. An exhausted pe
 
 ## Experimental DSH features with ACP
 
-Find most features under **Plugins** or **Plugins → More**. Availability varies by platform. See the [DSH plugin list](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.1/packages/util/official-bundles/src/plugin-manager.ts). Tool access requires a mode that exposes the tool and an Agent with MCP support.
+Find most features under **Plugins** or **Plugins → More**. Availability varies by platform. See the [DSH plugin list](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.2/packages/util/official-bundles/src/plugin-manager.ts). Tool access requires a mode that exposes the tool and an Agent with MCP support.
 
 | Feature                                       | Conditions and limitations                                                                                                                                                                                                                                                                                                                                                                                    |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -137,7 +144,11 @@ Use DSH sidebar search to find indexed prompts, replies and reasoning. Select a 
 
 ## Troubleshooting and feedback
 
+If an older adapter fails to start with `volatile is not a function`, another plugin may have installed an older Schemastery in the same profile. [Update the adapter](../README.en.md#install-and-update) to a version matching DSH and restart DSH. The adapter bundles its settings validator, so you can leave the other plugins’ dependencies in place.
+
 If you leave a new chat before sending the first message, it may disappear from the sidebar. Select **New Session** in the same workspace and check for your draft.
+
+If you see `user rejected MCP tool call`, check **Troubleshooting and feedback → Permissions** and your Agent’s approval mode. Both a declined request and a failed approval response can produce this message. If you saw no prompt, include the Agent, CLI and plugin versions and whether you were in the main chat or a subagent session when reporting the problem.
 
 If output stalls, refresh the ACP diagnostics panel in the chat to see whether it is waiting for an Agent, a tool or a person. Cancelling a permission request only dismisses that request. Use Stop to end the turn. If Antigravity asks for verification, complete it in Antigravity. If authentication failed after dispatch, check the workspace and task history before sending again.
 

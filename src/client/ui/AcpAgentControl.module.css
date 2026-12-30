@@ -75,7 +75,7 @@
 
 /* DSH scopes its compact model variables to the model slot. Match the row
    outside our style scope so the Agent appears once, even in a split pane. */
-[data-model-compact] .trigger:where(:scope, *):has(.compactAgentIcon) .triggerIcon {
+[data-model-compact] .trigger[data-with-agent-icon]:where(:scope, *) .triggerIcon {
   display: none;
 }
 [data-model-compact] .compactAgentIcon:where(:scope, *) {
@@ -206,11 +206,11 @@
 /* Reserve the rest of the row for DSH's compact controls and the stacked
    quota meter. Longer values can wrap within the same native 28px button. */
 @container (min-width: 305px) and (max-width: 374px) {
-  .trigger:has(.summary) {
+  .trigger[data-with-summary] {
     max-width: min(150px, 100cqi - 205px);
     padding-inline: 4px;
   }
-  .triggerText:has(.summary) {
+  .trigger[data-with-summary] .triggerText {
     --separator-width: 9px;
     display: flex;
     flex-wrap: wrap;
@@ -229,7 +229,7 @@
     white-space: normal;
     text-align: center;
   }
-  .trigger:has(.summary) .chevron {
+  .trigger[data-with-summary] .chevron {
     display: none;
   }
 }
@@ -240,7 +240,7 @@
   .loading {
     width: 40px;
   }
-  .trigger:has(.compactAgentIcon) .triggerLabel {
+  .trigger[data-with-agent-icon] .triggerLabel {
     position: absolute;
     clip-path: inset(50%);
     width: 1px;

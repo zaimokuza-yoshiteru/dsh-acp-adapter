@@ -66,21 +66,26 @@ export function admitCurrentStep(
   const inputs = currentIds
     .map((id) => messagesById.get(id))
     .filter((message): message is UserMessage => message !== undefined && message.role === 'user')
-  // A manual follow-up supersedes the optional restart instruction if the Host
-  // claims both together. Keep other plugin context and receipt only what we send.
-  const human = inputs.findLast((message) => message.source.kind === 'user')
-  const continuation = human ? undefined : inputs.findLast(isAutoResumeMessage)
-  const admitted = inputs.filter((message) => message === continuation || !isAutoResumeMessage(message))
-  if (admitted.length === 0) throw new AcpAdmissionError('ACP_NO_CURRENT_INPUT')
+  const { admitted, anchor } = admitStepInputs(inputs)
   const proof: CurrentStepProof = {
     turn: step.turn,
     step: step.step,
     startSeq: step.startSeq,
     endSeq: null,
     acceptedMessageIds: admitted.map((message) => String(message.id)),
-    anchorMessageId: String((human ?? continuation ?? admitted.at(-1)!).id),
+    anchorMessageId: String(anchor.id),
     projectionFiltered: options.messages.length !== admitted.length,
   }
   onProof?.(proof)
   return admitted
+}
+
+export function admitStepInputs(inputs: readonly UserMessage[]) {
+  // A manual follow-up supersedes the optional restart instruction if the Host
+  // claims both together. Keep other plugin context and receipt only what we send.
+  const human = inputs.findLast((message) => message.source.kind === 'user')
+  const continuation = human ? undefined : inputs.findLast(isAutoResumeMessage)
+  const admitted = inputs.filter((message) => message === continuation || !isAutoResumeMessage(message))
+  if (admitted.length === 0) throw new AcpAdmissionError('ACP_NO_CURRENT_INPUT')
+  return { admitted, anchor: human ?? continuation ?? admitted.at(-1)! }
 }

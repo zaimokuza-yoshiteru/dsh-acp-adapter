@@ -47,7 +47,7 @@ export function DelegationInput({
       : inherited && t(shortLabels[inherited])
   return h(
     'label',
-    { className: css.preferenceRow },
+    { className: `${css.preferenceRow} ${css.withSelect}` },
     t('delegationInput'),
     h(
       'select',

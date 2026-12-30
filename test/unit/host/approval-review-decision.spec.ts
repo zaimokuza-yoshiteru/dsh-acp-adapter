@@ -2,12 +2,87 @@ import type { ToolCallUpdate } from '@agentclientprotocol/sdk'
 import { expect, it } from 'vitest'
 import { readReviewDecision, reviewPrompt } from '../../../src/host/approval-review/decision.ts'
 import { redactLegacyPermissionInput, summarizeRawInputForAudit } from '../../../src/domain/policy/events.ts'
+import { redactSecretText } from '../../../src/contract/redaction.ts'
 
 const action: ToolCallUpdate = {
   toolCallId: 'write:1',
   name: 'write',
   rawInput: { file_path: 'README', content: 'Correct a typo' },
 }
+
+it.each([
+  'sh -c "TOKEN=PRIVATE curl https://example.test/report"',
+  'sh -c "echo token=PRIVATE" && deploy',
+  'sh -c "echo token=PRIVATE" argument',
+  "bash -lc 'echo token=PRIVATE' && deploy",
+  'sh -c "echo token=PRIVATE" && echo "deploy"',
+  'sh -c "echo --token PRIVATE" && deploy',
+  'echo token=PRIVATE&&deploy',
+  'echo token=PRIVATE||fallback',
+  'tool --token PRIVATE&&deploy',
+  'tool --token PRIVATE||fallback',
+  'sh -c "echo token=PRIVATE&&deploy"',
+  'echo token=PRIVATE;deploy',
+  'echo token=PRIVATE|deploy',
+  'tool --token PRIVATE;deploy',
+  'tool --token PRIVATE|deploy',
+  'sh -lc "TOKEN=PRIVATE; echo done"',
+  'sh -ce "TOKEN=PRIVATE git status && deploy"',
+  'bash -c -- "TOKEN=PRIVATE git status && deploy"',
+])('keeps every operation visible to reviewers and the audit in %s', (command) => {
+  const rawInput = { command }
+  const expected = command.replace('PRIVATE', '<redacted>')
+  const audit = { command: expected.replace('--token ', '--token=') }
+  const review = reviewPrompt('Check the report', { toolCallId: 'check', name: 'shell', rawInput }, 'en')
+  expect(redactSecretText(command)).toBe(expected)
+  expect(redactSecretText(expected)).toBe(expected)
+  expect(JSON.parse(summarizeRawInputForAudit(rawInput).summary)).toEqual(audit)
+  expect(review).toContain(JSON.stringify(audit))
+})
+
+it.each([
+  'tool token="PRIVATE&&HIDDEN" --ok',
+  "tool --token 'PRIVATE||HIDDEN' --ok",
+  'curl https://example.invalid/?token=PRIVATE&session=HIDDEN',
+  'curl https://example.invalid/?token=PRIVATE&&session=HIDDEN',
+  'curl https://example.invalid/?token=PRIVATE;session=HIDDEN',
+  'tool --token "PRIVATE;HIDDEN" --ok',
+])('keeps quoted and URL credentials together in %s', (command) => {
+  const rawInput = { command }
+  const review = reviewPrompt('Check the report', { toolCallId: 'check', name: 'shell', rawInput }, 'en')
+  for (const safe of [redactSecretText(command), summarizeRawInputForAudit(rawInput).summary, review]) {
+    expect(safe).not.toMatch(/PRIVATE|HIDDEN/)
+    expect(safe).toContain('<redacted>')
+  }
+})
+
+it.each([
+  'tool "--token=HIDDEN"PRIVATE --json',
+  'tool "--token="PRIVATE --json',
+  'tool "--token="HIDDEN,PRIVATE --json',
+  'tool --token=[PRIVATE --json && deploy',
+  "curl -H 'X-Token: {PRIVATE' --json && deploy",
+  "tool 'access_key=HIDDEN'PRIVATE --json",
+  'tool "--token=HIDDEN"more" PRIVATE" --json',
+  'curl -H "input_tokens: HIDDEN PRIVATE" --json',
+  'curl -H "inputTokens: 42 PRIVATE" --json',
+])('masks the full credential word and retains the next option in %s', (command) => {
+  const rawInput = { command }
+  const review = reviewPrompt('Review', { toolCallId: 'check', name: 'shell', rawInput }, 'en')
+  for (const safe of [redactSecretText(command), summarizeRawInputForAudit(rawInput).summary, review]) {
+    expect(safe).not.toMatch(/HIDDEN|PRIVATE/)
+    expect(safe).toContain('--json')
+  }
+})
+
+it.each([
+  'inputTokens=2,outputTokens=1',
+  'input_tokens=2,output_tokens=1',
+  'tool --max-tokens=80 --token-count=3 --tokenizer=standard',
+])('keeps public usage metadata visible in %s', (command) => {
+  expect(redactSecretText(command)).toBe(command)
+  expect(JSON.parse(summarizeRawInputForAudit({ command }).summary)).toEqual({ command })
+})
 
 it.each([
   { headers: { Cookie: 'sid=private-fixture; other=second-fixture' } },

@@ -14,12 +14,14 @@ import type { ApprovalReviewIntents } from '../subagent/approval-intent.ts'
 import type { ReadStepToolAdmission } from './step-tool-admissions.ts'
 import { currentTool } from './current-tool.ts'
 import { revisitForgePanel } from './forge-panel.ts'
+import { isNativeReadOnlyQuery } from './read-only-tools.ts'
 import { nativeToolProvider } from './native-tool-provider.ts'
 import { acpWorktreeUnsupported } from '../../contract/fork-messages.ts'
 import {
   inspectDshPatch,
   hasDynamicToolHost,
   registersFileTool,
+  registerNonFileExecution,
   type ReadNativeFileTools,
 } from './native-file-routing.ts'
 import { nativeFileToolNames } from '../../contract/delegation.ts'
@@ -416,7 +418,15 @@ export async function createDshToolBridge(
     return tool && !hasDynamicToolHost(tool)
   })
   const projectGrants = uniqueOpenCodeProjectTools(localProjectTools, definitions)
+  // Agents can retain the MCP catalog for the lifetime of this connection.
+  // Bind each hint to its exact owner and implementation, never just the name.
+  const readOnlyQueries = new Map(
+    [...definitions.values()]
+      .filter((definition) => isNativeReadOnlyQuery(ctx, agent, definition))
+      .map((definition) => [definition, definition.execute] as const),
+  )
   const directory = new ToolDirectoryOwner({
+    readOnlyQueries,
     agent,
     tools,
     definitions,
@@ -427,9 +437,11 @@ export async function createDshToolBridge(
     ...(readNativeFileTools && {
       isRoutedToAgent: (definition: ToolDefinition) => {
         const name = nativeFileToolNames.find((candidate) => candidate === definition.name)
-        return (
-          name !== undefined && readNativeFileTools()?.includes(name) === true && bridge.readRoutes([name]).has(name)
-        )
+        if (name === undefined) return false
+        const selected = readNativeFileTools()
+        if (!selected?.includes(name)) return false
+        // A reader's route depends on which writers are actually delegated.
+        return bridge.readRoutes(selected).routed.has(name)
       },
     }),
     ...(readAdmission === undefined ? {} : { readAdmission }),
@@ -622,7 +634,7 @@ export async function createDshToolBridge(
   // The connection owns caller identity. Keep native tool names intact so
   // upstream prompts, descriptions and plugin instructions share one contract.
   const scopedInstructions =
-    bridgeInstructions(definitions) +
+    bridgeInstructions(definitions, bridge.preferred.has('read')) +
     (bridge.routed.size === 0
       ? ''
       : ` For this workspace, the user selected Agent-native file operations for ${[...bridge.routed].sort().join(', ')}. Use an available native equivalent under its existing permissions. Respect explicit approval requirements and report unavailable operations.`)
@@ -732,8 +744,9 @@ export async function createDshToolBridge(
     server.setRequestHandler('tools/list', async () => {
       const available = [...definitions]
         .filter(([, definition]) => directory.isDefinitionLive(definition, false))
-        .map(([name]) => ({
+        .map(([name, definition]) => ({
           name,
+          ...(readOnlyQueries.has(definition) && { annotations: { readOnlyHint: true } }),
           description: visible.get(name)!.description,
           inputSchema: {
             ...visible.get(name)!.parameters,
@@ -1015,6 +1028,15 @@ export async function createDshToolBridge(
           const programStart = programTool && callAdmission ? agent.session.seq : undefined
           let result: ToolExecutionResult
           let batch: ToolBatchResult
+          // An approval can outlive the MCP directory it came from. Recheck
+          // only this announced query when DSH is ready to dispatch it.
+          const stopChecking = readOnlyQueries.has(definition)
+            ? registerNonFileExecution(ctx, async (exec, next) => {
+                if (exec.callId === hostCallId && (!sameAdmission() || !directory.isDefinitionLive(definition)))
+                  throw new AcpHostSettlementError('ACP_HOST_TOOL_NOT_DISPATCHED')
+                return next()
+              })
+            : undefined
           try {
             const recordSpawn =
               definition.name === 'subagent' && callAdmission
@@ -1096,6 +1118,7 @@ export async function createDshToolBridge(
             }
             throw error
           } finally {
+            stopChecking?.()
             bodySignal.removeEventListener('abort', onDispatchAbort)
           }
           const additionalContexts = batch.additionalContexts
@@ -1346,8 +1369,8 @@ export async function createDshToolBridge(
     needsRefresh: () => {
       if (directory.needsRefresh()) return true
       if (readNativeFileTools === undefined) return false
-      const current = bridge.readRoutes()
-      return current.size !== bridge.routed.size || [...bridge.routed].some((name) => !current.has(name))
+      const current = bridge.readRoutes().preferred
+      return current.size !== bridge.preferred.size || [...bridge.preferred].some((name) => !current.has(name))
     },
     instructions: `Current DSH tools connection: MCP server ${serverName}. ${toolDiscoveryInstructions(wireProfile)} ${scopedInstructions} Keep this address and caller identity within this session.${hasTeams ? ' Agent names resolve within the caller’s subagent tree.' : ''} To yield, give a brief progress update and end your response to receive pending DSH messages.`,
     servers,

@@ -338,6 +338,9 @@ export async function installInstalledProfileRegistry(
   let disposed = false
   const log = createAcpLogger(ctx.logger)
   const sidecar = installAcpSidecar(ctx, continuity.uncommittedWithdrawals)
+  // Startup can end during maintenance, before the ordered cleanup below
+  // takes ownership of this disposer.
+  const releaseSidecar = ctx.effect(() => () => sidecar?.dispose())
   const sessionDeletion = sidecar && installSessionDeletion(ctx, sidecar)
   const storage = options.installRemote && sidecar ? new StoragePreference(sidecar.root) : undefined
   if (storage) {
@@ -661,8 +664,10 @@ export async function installInstalledProfileRegistry(
       ctx,
       sidecar,
       (id, owner, binding, point) =>
-        ownsProvider(binding.provider) &&
-        profileAdapters.get(binding.profileId)?.liveReplyForkUnsupported(id, owner, binding, point) === true,
+        ownsProvider(binding.provider)
+          ? (profileAdapters.get(binding.profileId)?.liveForkStatus(id, owner, binding, point) ?? 'busy')
+          : 'busy',
+      (binding) => (ownsProvider(binding.provider) ? profileAdapters.get(binding.profileId) : undefined),
     ))
     let nativeForkScope:
       { readonly ok: true; readonly value: string } | { readonly ok: false; readonly error: unknown } | undefined
@@ -739,8 +744,9 @@ export async function installInstalledProfileRegistry(
         return nativeForkScope.value
       },
       nativeForkUnsupported: registrar.unsupported,
-      nativeFork: (sessionId, sourceSessionId, atSeq) =>
-        registrar.register({ dshSessionId: sessionId, sourceSessionId, atSeq }),
+      prepareNativeFork: registrar.prepare,
+      nativeFork: (sessionId, sourceSessionId, atSeq, handle, authority, authorizeOrdinary) =>
+        registrar.register({ dshSessionId: sessionId, sourceSessionId, atSeq }, handle, authority, authorizeOrdinary),
       registry: {
         nativeReviewCatalogs: () => nativeReviewCatalogs(ctx),
         // Remote health addresses a configured profile by its stable settings
@@ -1134,7 +1140,7 @@ export async function installInstalledProfileRegistry(
       return dispose
     }
     yield own(executionFacts.dispose)
-    yield own(ctx.effect(() => () => sidecar?.dispose()))
+    yield own(releaseSidecar)
     if (historyRepair) yield own(historyRepair.dispose)
     if (persistenceFiber !== undefined) yield own(persistenceFiber.dispose)
     if (nativeForkRegistrar !== undefined) yield own(nativeForkRegistrar.releaseQuery)

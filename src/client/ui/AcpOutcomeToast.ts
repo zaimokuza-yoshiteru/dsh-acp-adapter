@@ -26,9 +26,10 @@ const copy: Record<AcpUiOutcome, AcpLocaleKey> = {
   'fork-workspace-attach-failed': 'nativeForkWorkspaceAttachFailed',
   'fork-storage-failed': 'nativeForkStorageFailed',
   'fork-access-denied': 'nativeForkAccessDenied',
+  'fork-auth-required': 'nativeForkAuthRequired',
   'fork-unavailable': 'nativeForkUnavailable',
   'fork-unsupported': 'auditForkUnsupported',
-  'fork-history-unsupported': 'auditForkHistoryUnsupported',
+  'fork-history-unsupported': 'nativeForkHistoryUnsupported',
   'fork-invalid-seed': 'nativeForkInvalidSeed',
   'fork-source-conflict': 'nativeForkSourceConflict',
   'fork-child-bound': 'nativeForkChildBound',
@@ -50,14 +51,21 @@ export function AcpOutcomeToast({
       ? snapshot.message
       : t(copy[snapshot.outcome], snapshot.outcome === 'session-option-failed' ? { reference: '' } : undefined)
   const source = snapshot.sourceSession
-  const sourceLabel = source?.title ?? source?.id
+  // Keep a long conversation title from covering the instructions on mobile.
+  // Never shorten a fallback ID used to recover a specific branch.
+  const sourceLabel =
+    snapshot.outcome.startsWith('fork-') && source?.title !== source?.id
+      ? source?.title?.trim().replace(/^(.{36}).+/su, '$1…') || source?.id
+      : (source?.title ?? source?.id)
   const sessionLabel =
     snapshot.outcome === 'delegated-question-unavailable' && source?.title != null && source.title !== source.id
       ? `${source.title} (${source.id})`
       : sourceLabel
   return h(Toast, {
     key: `acp-outcome-${snapshot.sequence}`,
-    ...(snapshot.outcome === 'worktree-unsupported' && { holdMs: 6500 }),
+    ...((snapshot.outcome === 'worktree-unsupported' || snapshot.outcome === 'fork-history-unsupported') && {
+      holdMs: 6500,
+    }),
     text:
       snapshot.sourceSession === undefined
         ? message
