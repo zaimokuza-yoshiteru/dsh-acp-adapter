@@ -2,7 +2,7 @@
 
 ## 开发分支
 
-以 `package.json` 的 `engines.dsh` 为准。Alpha 与 RC 共用对应主次版本的开发分支，例如 DSH 0.4.x 对应 `0.4.0-alpha`。功能、修复和发布准备都从该分支开始，PR 也合入该分支。完成部署和安装验证后，再通过 PR 将已发布内容及对应文档合入 `main`。
+以 `package.json` 的 `engines.dsh` 为准。Alpha 与 RC 共用对应完整版本号的开发分支。例如，DSH 0.4.0 RC 使用 `0.4.0-alpha`，0.4.1 Alpha 使用 `0.4.1-alpha`。新分支需同时加入 `scripts/ci-runs.ts` 和 `.github/workflows/ci.yml`，不同分支的检查结果不能互用。功能、修复和发布准备都从该分支开始，PR 也合入该分支。完成部署和安装验证后，再通过 PR 将已发布内容及对应文档合入 `main`。
 
 仅改文档时保留当前版本，无需打标签或运行发布工作流。文档 PR 同样合入开发分支。可按 [CI 检查范围](../test/e2e/README.md#ci-检查范围)核对本次运行执行了哪些测试。
 

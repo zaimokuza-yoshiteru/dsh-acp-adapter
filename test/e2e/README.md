@@ -85,7 +85,7 @@ node scripts/test-e2e.mjs test/e2e/registry-catalog.e2e.ts
 
 ### macOS 运行器
 
-全量 CI 在开发分支和普通 PR 上使用 Apple 芯片。本仓库从 `0.3.0-alpha` 或 `0.4.0-alpha` 向 `main` 提交 PR 以及推送到 `main` 时使用 Intel。手动运行默认使用 Apple 芯片，勾选 `macos_intel` 可复测 Intel 路径。
+全量 CI 在开发分支和普通 PR 上使用 Apple 芯片。本仓库从 `0.3.0-alpha`、`0.4.0-alpha` 或 `0.4.1-alpha` 向 `main` 提交 PR 以及推送到 `main` 时使用 Intel。手动运行默认使用 Apple 芯片，勾选 `macos_intel` 可复测 Intel 路径。
 
 两种架构共用必需检查名称 `DSH npm compatibility (macos-15)`。查看任务摘要确认运行器和 Node 的实际架构，架构不符时检查会失败。若任务在任何步骤执行前被取消，先查看 GitHub 注释。确认运行器容量不足时，等本轮结束后只重跑该任务。重试不会更换架构。
 

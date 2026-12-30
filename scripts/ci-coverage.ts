@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import pkg from '../package.json' with { type: 'json' }
-import { get, repository, successfulPush, type Read } from './ci-runs.ts'
+import { developmentBranches, get, repository, successfulPush, type Read } from './ci-runs.ts'
 import { E2E_SHARD_COUNT } from './e2e-shards.ts'
 
 // Only edits to existing guidance qualify. Renames, mode changes and
@@ -22,7 +22,7 @@ export function ciShards(env: NodeJS.ProcessEnv, run: Git = git, read: Read = ge
   const pr = event === 'pull_request'
   const branch = pr ? env.GITHUB_BASE_REF : env.GITHUB_REF_NAME
   if (env.GITHUB_REPOSITORY !== repository || (pr ? env.PR_HEAD_REPO !== repository : event !== 'push')) return full
-  if (branch !== '0.3.0-alpha' && branch !== '0.4.0-alpha') return full
+  if (!branch || !developmentBranches.includes(branch)) return full
   if (!base || !/^[0-9a-f]{40}$/.test(base)) return full
   try {
     if (run('rev-parse', 'HEAD^1').trim() !== base) return full
