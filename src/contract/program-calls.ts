@@ -11,6 +11,7 @@ export interface AcpProgramCalls {
     readonly name: string
     readonly file?: string
     readonly isError: boolean
+    readonly daemonIncompatible?: true
     readonly seq: number
     readonly time: number
   }[]

@@ -5,7 +5,7 @@ type Failure = Extract<ToolExecutionResult, { isError: true }>['error']
 
 // DSH drops the original cause when it converts FsError to a tool result.
 // FS_IO_ERROR alone says nothing about the execution host's protocol.
-function incompatibleDaemon(
+export function incompatibleDaemon(
   name: string,
   code: string,
 ): code is

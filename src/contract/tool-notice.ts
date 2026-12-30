@@ -28,6 +28,8 @@ const messages = {
   },
 }
 
+export const daemonIncompatibleMessage = messages.daemon
+
 const variants = {
   EXEC_HOST_PROTOCOL_UNSUPPORTED: [messages.daemon],
   EXEC_HOST_DAEMON_UPGRADE_REQUIRED: [messages.daemon],

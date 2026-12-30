@@ -6,6 +6,7 @@ import {
   acpWorktreeUnsupported,
 } from '../../contract/fork-messages.ts'
 import { acpRouteNames } from '../../contract/model-labels.ts'
+import { daemonIncompatibleMessage } from '../../contract/tool-notice.ts'
 
 /**
  * Copy dictionaries for ACP configuration, conversations, Teams, and diagnostics. Precedent:
@@ -740,6 +741,7 @@ const zh = {
   auditForkOlderBoundary: '分叉点不是最新语义边界',
   auditForkCandidateUnavailable: '缺少可验证的分叉信息',
   'activity.unavailable': 'Agent 活动暂时不可用。',
+  'activity.daemonIncompatible': daemonIncompatibleMessage.zh,
   'activity.initialReadRetrying': '暂时无法读取活动记录，正在重试…',
   'activity.reconnecting': '正在重新连接活动记录…',
   'activity.retry': '重试',
@@ -1690,6 +1692,7 @@ const en: Record<AcpLocaleKey, string> = {
   auditForkOlderBoundary: 'Fork point is not the latest semantic boundary',
   auditForkCandidateUnavailable: 'Verifiable fork information unavailable',
   'activity.unavailable': 'Agent activity is temporarily unavailable.',
+  'activity.daemonIncompatible': daemonIncompatibleMessage.en,
   'activity.initialReadRetrying': 'Activity history could not be read. Retrying…',
   'activity.reconnecting': 'Reconnecting to activity history…',
   'activity.retry': 'Retry',

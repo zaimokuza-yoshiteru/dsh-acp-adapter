@@ -273,6 +273,26 @@ describe('prompt-local DSH file diff receipts', () => {
 })
 
 describe('bounded program receipts', () => {
+  it('retains only a verified daemon mismatch flag for failed calls belonging to this program', () => {
+    const receipts = new ProgramCallReceipts()
+    const error = { name: 'ExecHostError', code: 'EXEC_HOST_PROTOCOL_UNSUPPORTED', reason: 'PRIVATE_REASON' }
+    const failure = { name: 'grep', isError: true, error }
+    const issued = receipts.issue('run_code', 'root', [
+      settled(1, failure),
+      settled(2, { ...failure, rootCallId: 'another' }),
+      settled(3, { ...failure, isError: false }),
+      settled(4, { ...failure, error: { ...error, name: 'Error' } }),
+      settled(5, { ...failure, error: { name: 'FsError', code: 'FS_IO_ERROR', reason: error.code } }),
+      settled(6, { ...failure, error: { name: 'AutoReviewDeniedError', code: 'AUTO_REVIEW_DENIED' } }),
+    ])
+    const calls = receipts.claim('id', { _meta: issued }, 'run_code')!.program.calls
+    expect(calls).toHaveLength(5)
+    expect(calls[0]).toMatchObject({ callId: 'call-1', daemonIncompatible: true })
+    for (const other of calls.slice(1)) expect(other).not.toHaveProperty('daemonIncompatible')
+    expect(JSON.stringify(calls)).not.toMatch(/PRIVATE_|EXEC_HOST|AUTO_REVIEW/)
+    expect(JSON.stringify(issued)).not.toMatch(/daemon|PRIVATE_|EXEC_HOST|AUTO_REVIEW/)
+  })
+
   it.each([33, 90])(
     'keeps a settled prefix from %i calls even when the root output exceeds the journal envelope',
     (count) => {
