@@ -4,6 +4,20 @@
 
 This log also covers release candidates. Check [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) for published installation commands, dates and package checksums.
 
+## 0.4.0-rc.2.3
+
+### 中文
+
+- 修复切到聊天模式后 Agent 菜单消失、首条消息可能发送失败的问题。同一 Agent 和模型的预选项会保留。输入框会提示外部 Agent 的工具权限。
+- 从侧栏新建独立会话时，即使临时切换焦点，结果也会在原标签页所在的面板打开。来源已关闭或已切换时，保留新会话供重试。
+- DSH 工具在等待审批时发生变化，适配器会在执行前重新检查带有只读标记的查询。重新连接时，变更后的处理函数不会沿用原标记。
+
+### English
+
+- Restored the Agent menu in Chat mode and fixed a first-message failure after switching modes. Preselected settings stay with the same Agent and model. The composer explains which permissions still apply to external tools.
+- A new independent session opens in the panel containing the original sidebar tab even if focus moves during creation. If the tab closes or changes, retrying reuses the new session.
+- Queries advertised as read-only are checked again after DSH approval. A changed handler no longer inherits the previous hint when reconnecting.
+
 ## 0.4.0-rc.2.2
 
 ### 中文

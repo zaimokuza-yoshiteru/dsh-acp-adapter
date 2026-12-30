@@ -31,6 +31,8 @@ Choose Devin, Codex, Claude Agent, OpenCode, Antigravity or CodeBuddy in the **D
 
 After a DSH upgrade, the older adapter may appear as “Not running” with a compatibility warning. Keep it installed and follow the steps below to update to the matching version.
 
+To try the local `@zaimokuza/dsh-acp-adapter@0.4.0-rc.2.3` candidate in DSH `0.4.0-rc.2`, select `zaimokuza-dsh-acp-adapter-0.4.0-rc.2.3.tgz` under **Add plugin**.
+
 **Updating an npm install**
 
 1. Go to **Plugins → Installed → ACP adapter**. Find **Version information** in the right sidebar or open the tab of the same name on narrow screens. DSH 0.3 calls it **Versions**.
