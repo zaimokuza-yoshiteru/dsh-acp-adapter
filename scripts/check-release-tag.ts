@@ -2,6 +2,7 @@
 /** Owner-side check only. No Git writes or ruleset credentials in Actions. */
 import assert from 'node:assert/strict'
 import { developmentBranch, get, requireFullPush, type Read } from './ci-runs.ts'
+import { releaseChannel } from './release-channel.ts'
 import { assertRemoteTagMatchesLocal } from './github-release.ts'
 
 type Rule = {
@@ -61,7 +62,8 @@ export function checkReleaseTag(args: string[], read: Read = get) {
     args.length === 3 &&
       (mode === 'preflight' || mode === 'audit') &&
       tag &&
-      /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(tag) &&
+      tag.startsWith('v') &&
+      releaseChannel(tag.slice(1)) &&
       sha &&
       /^[a-f0-9]{40}$/.test(sha),
     'Usage: node scripts/check-release-tag.ts <preflight|audit> v<version> <trusted commit SHA>',

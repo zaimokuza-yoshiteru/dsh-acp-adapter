@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 /**
  * npm 发布引用门：只允许从与 package.json 版本完全匹配的 Git tag 发布。
- * 稳定版进入 latest，alpha 进入 alpha，RC 与 DSH 的 npm 渠道保持一致进入 next。
+ * 先发布到独立通道。完成安装验收后，匹配 DSH 的 RC 或正式版才能单独设为 latest。
  */
 import { appendFileSync, readFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { releaseChannel } from './release-channel.ts'
 import { DSH_SOURCE_VERSION } from './dsh-target.ts'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -28,8 +29,9 @@ function exactHeadTag() {
 
 const tag = process.argv[2] ?? process.env.GITHUB_REF_NAME ?? exactHeadTag()
 
-if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) {
-  throw new Error(`package.json version 不是可发布的 SemVer: ${version || '<empty>'}`)
+const distTag = releaseChannel(version)
+if (!distTag) {
+  throw new Error(`package.json version 必须是正式版或带数字序号的 rc、alpha 版本: ${version || '<empty>'}`)
 }
 if (refType !== undefined && refType !== 'tag') {
   throw new Error(`发布工作流必须从 Git tag 运行，当前 ref type: ${refType}`)
@@ -53,8 +55,6 @@ if (
   )
 }
 
-const prerelease = version.match(/-([0-9A-Za-z]+)(?:[.-]|$)/)?.[1]
-const distTag = prerelease === 'rc' ? 'next' : (prerelease ?? 'latest')
 const tarball = `${String(pkg.name).replace(/^@/, '').replaceAll('/', '-')}-${version}.tgz`
 const output = process.env.GITHUB_OUTPUT
 if (output) {

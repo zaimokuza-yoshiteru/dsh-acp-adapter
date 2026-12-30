@@ -190,3 +190,12 @@ it('binds the creation record to the tag object and independently verifies its c
   data[`commits/${ref}`] = object
   expect(verify).toThrow('tag commits differ')
 })
+
+it.each(['v1.0.0-latest.1', 'v1.2.3-rc.03', 'v1.2.3-beta.1'])(
+  'rejects unsupported tag %s before contacting GitHub',
+  (tag) => {
+    const read = vi.fn()
+    expect(() => checkReleaseTag(['preflight', tag, sha], read)).toThrow('Usage')
+    expect(read).not.toHaveBeenCalled()
+  },
+)
