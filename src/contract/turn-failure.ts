@@ -54,7 +54,22 @@ export function acpFailureSummary(code: string | undefined, diagnostic: string, 
       return zh ? 'Agent 请求已中止。' : 'The Agent request was stopped.'
     case 'ACP_REFUSAL':
       return zh ? 'Agent 拒绝了本次请求。请查看详情。' : 'The Agent declined this request. Check the details.'
+    case 'ACP_FORK_INTENT_FAILED':
+      return zh
+        ? '未发送分叉请求。请查看详情并处理恢复提示。'
+        : 'No fork request was sent. Check the details and any recovery prompts.'
+    case 'ACP_FORK_FAILED':
+      return zh
+        ? '无法确认是否已创建分支。重试前请先核对远端会话。'
+        : 'The fork outcome is unknown. Check the remote session before retrying.'
+    case 'ACP_LOCAL_SETTLEMENT_FAILED':
+      return zh
+        ? '无法在本地保存结果。重试前请先核对已完成的操作。'
+        : 'Could not save the results locally. Check what ran before retrying.'
     case 'ACP_HOST_TOOL_NOT_DISPATCHED':
+      return zh
+        ? '有 DSH 工具未执行。请先核对本轮已完成的操作，再决定是否重试。'
+        : 'Some DSH tools did not run. Check what ran this turn before retrying.'
     case 'ACP_PROMPT_NOT_DISPATCHED':
       return zh ? '未发出这次请求。请查看详情。' : 'This request was not sent. Check the details.'
     case 'ACP_CONFIG_SYNC_FAILED':

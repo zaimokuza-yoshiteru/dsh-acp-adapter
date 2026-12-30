@@ -132,6 +132,7 @@ export function forkDisplayCopy(code: string | undefined, message: string): Fork
         forkCopy['agent-does-not-advertise-historical-fork'],
         forkCopy['seed-not-latest-semantic-boundary'],
         forkCopy['parent-recovery-required'],
+        forkCopy.pending,
         forkCopy.unavailable,
         forkCopy.denied,
         forkCopy['auth-required'],
