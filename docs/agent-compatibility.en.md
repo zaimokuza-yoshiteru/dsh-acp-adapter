@@ -48,11 +48,16 @@ Other entries use standard protocol capabilities. The bundled catalog may show a
 
 ### How Antigravity discovers tools
 
-The adapter requests [eager loading](https://antigravity.google/docs/mcp/#tool-loading-lazy-vs-eager) only for Antigravity. When the enabled tool definitions exceed 32 KiB, it still sends the full catalog and lets the client decide when to load it. This adapter threshold limits how much schema text the adapter asks to include each turn. Client versions may handle the hint differently. With diagnostics enabled, the `mcp/tools/list` event reports the filtered UTF-8 size before hints (`schemaBytes`) and the number of tools carrying the hint (`eagerHintCount`). The final `catalogBytes` includes hints, so use `schemaBytes` to check the threshold.
+Antigravity can load tools on demand. The adapter supplies the full list of available tools. If an approval only says “Execute command”, expand the request to check the tool and arguments. You can inspect file patches before deciding. Wider sandbox access still requires manual approval.
 
-Approval cards show the actual operation, such as fetching a page, searching memory or running a command. Antigravity can label all three as command execution when loading tools on demand. The adapter verifies the request before showing the underlying tool and arguments. You can expand a file change to see the full patch. Requests for wider sandbox access still require your approval.
+<details>
+<summary>Tool loading and approval diagnostics</summary>
+
+The adapter requests [eager loading](https://antigravity.google/docs/mcp/#tool-loading-lazy-vs-eager) only for Antigravity. Above 32 KiB of enabled tool definitions, the client decides when to load them. With diagnostics enabled, the `mcp/tools/list` event reports the filtered UTF-8 size before hints (`schemaBytes`) and the number of tools carrying the hint (`eagerHintCount`). The final `catalogBytes` includes hints, so use `schemaBytes` to check the threshold.
 
 Direct calls must match the current session's server and full tool name. Without MCP metadata, the corresponding `Run` title must also match. For lazy `call_mcp_tool` requests, the adapter checks `ServerName`, `ToolName` and the `MCP Tool <tool>` title together. Optional `Arguments` must be an object. The `_meta.antigravity.autoReview` field cannot authorize an action. Conflicting identities or extra fields keep the original request available for manual review. Disabling a tool invalidates pending approvals.
+
+</details>
 
 ## Legacy profiles and migration
 

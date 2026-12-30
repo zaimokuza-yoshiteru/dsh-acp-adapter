@@ -29,7 +29,7 @@ In a multi-directory workspace, new sessions start in the main directory. Existi
 - **Hand off session** asks the current model to summarize completed turns. This may use quota. The original chat stays available. Unsent input stays out of the summary. Review the recipient, directory and document, add instructions and select **Send**. A handoff attempts to keep your worktree and pauses delivery if it cannot confirm the directory or tool execution host.
 - **History access is opt-in.** The document and instructions are saved automatically. Select history access again if you reopen the draft. Removing text from the summary leaves the original history intact. [Check the sharing scope](permission-policy.en.md#session-tools)
 
-If two windows edit the draft, copy any local edits you need before loading the saved version. If the other window already sent or discarded the handoff, copy your unsaved changes before closing this window. After a disconnect, check delivery status first. Discarding a draft clears its text and keeps both sessions.
+Before loading a draft from another window, copy any edits you want to keep. If the connection drops while sending, keep the window open and select **Check status** after reconnecting. Discarding a draft clears its text and keeps both sessions.
 
 **Removed Agent.** Once the window receives the change, sending pauses and the original chat and draft text stay in place. Adding an Agent with the same name does not reconnect it to the old chat. Choose an available model to start a new chat and copy any draft text you need. Choose a new model if a blank chat inherited a removed default. Save local attachments separately before reloading.
 
@@ -57,6 +57,8 @@ Drag a chat into the composer to insert a reference or onto the sidebar to open 
 
 Changing Team mode also sets the default for future root sessions. The lead’s **Session panel** shows members, shared tasks and background jobs. Click a member to enter the chat or use the button at the end of the row to open it in the sidebar. **Select model → Subagents** controls [human input](permission-policy.en.md#team-scoped-rules-and-background-runs) and can interrupt running members you have permission to stop. An acknowledgment means the interrupt request was accepted.
 
+In **Plugins → Subagent**, choose **Same as parent agent** for new members to follow the parent’s model at delegation time. The default applies only when neither the task nor the delegation tool specifies a model. If your previous configuration allowed model selection, review the list and select **Save** once to authorize the default model too. Opening settings alone makes no changes.
+
 <details>
 <summary>How session bindings, forks and history are verified</summary>
 
@@ -65,10 +67,9 @@ Changing Team mode also sets the default for future root sessions. The lead’s 
 - DSH branches at the end of the turn. If you add another message or a tool runs after the visible reply, stopping the turn can leave the Agent without a matching fork point. When viewing history after a restart, the adapter may be unable to check that point in advance. Continue in the original chat and branch after the next complete reply.
 - Forking at an earlier Antigravity reply requires an ACP Server with load and fork support (stable 1.x from 1.5.28). The adapter reads the source on a temporary connection without host tools. Before the first send it verifies the full history through the selected turn and stops if the position is ambiguous. Check the model and mode shown in the new chat. It has its own tool connection.
 - If verification expires before the first send, the host restarts, or the original chat is busy, wait for that chat to become idle. Select the same reply again in the same browser tab. If the outcome is unknown, follow the recovery prompt first.
-- Member control depends on the live DSH session tree, permissions, binding and active instance. Independent forks and vendor-internal tasks do not automatically become managed members. The default under **Plugins → Subagent** applies to new members without a model. Specialized delegation tools keep their own presets.
+- Member control depends on the live DSH session tree, permissions, binding and active instance. Independent forks and vendor-internal tasks do not automatically become managed members.
 - If an unattended member reports success, check its reply and its direct parent’s task result for blocked steps. An individual operation may still have been denied.
-- DSH owns history. For unloaded, unarchived JSONL chats with ACP bindings, the adapter can repair an incorrect empty-list marker after verifying history, related records and the cache. This leaves history intact and sends no input.
-- The plugin database stores bindings, dispatch, audit and settlement. During a plugin reload in the same Host, `acpHostContinuity` retains work in progress and local results awaiting persistence. Confirmed remote results only need a local write. Hosts have separate memory queues. See [archiving and permanent deletion](storage-maintenance.md#english).
+- Archiving preserves history. Permanent deletion also affects local bindings, approvals and drafts. See [storage and recovery](storage-maintenance.md#english).
 
 </details>
 
@@ -171,6 +172,7 @@ If output stalls, refresh the ACP diagnostics panel in the chat to see whether i
 | An IM session disconnects       | Send a new message in the original chat and thread. The adapter checks its source, thread and delivery receipt. A different thread cannot resume the interrupted task. A request with an unknown outcome is never resent automatically.                                                                                                      |
 | The model cannot be confirmed   | Only for a message confirmed unsent, choose **Reconnect and confirm model**, verify the model, then choose **Resend unsent message**. Confirmation itself sends no message. Resetting context prevents resending that input.                                                                                                                 |
 | The outcome is unknown          | Choose **View delivery status** below the original message. Check the files and outcome. If results remain unconfirmed after a Host crash, choose **Reconnect original session** before sending a new message. Reconnecting does not resend the previous request.                                                                            |
+| The queue is paused             | Check what ran first. **Resume queue** tries to reconnect and sends only the messages still queued. Removing a message or moving it to the editor does not send it.                                                                                                                                                                          |
 
 Open **More actions → Troubleshooting and feedback** in an established ACP chat. This requires read access to that chat. Separate keywords with spaces to match categories, summaries and recorded causes together. Search covers loaded records and excludes raw technical details. Choose **Load earlier records** to extend the range, or **Load more** for technical records.
 

@@ -9,7 +9,8 @@ This log also covers release candidates. Check [GitHub Releases](https://github.
 ### 中文
 
 - 适配 DSH 0.4.1-alpha.1。新版默认使用智能体模式，旧会话仍按原有模式恢复。交接前会核实原模式。若模式已移除或无法加载，不会请求摘要。可以恢复原模式，或确认使用默认模式新建空白会话。原会话和草稿保留。
-- 子任务的 AI 审批会核对父任务限制和工具回执。无法确认来源时保留人工审批。DSH 自动审查拒绝、无法关联外部请求或远端执行服务版本不兼容时，会说明原因。
+- 子任务的 AI 审批会核对父任务限制和工具回执。无法确认来源且允许交互时交给用户决定，后台任务按策略拒绝或取消。DSH 自动审查拒绝、无法关联外部请求或远端执行服务版本不兼容时，会说明原因。
+- 共享主机上请核对新文件权限。DSH 的 `write` 和 `apply_patch` 新建文件请求 `0644`，ACP 的 `fs/write_text_file` 仍请求 `0600`。实际权限受写入端的 umask 限制。
 - 交接可在侧栏和浮窗中继续。小窗口内可滚动查看交接内容，并在发送中断后核对结果，避免重复提交。
 - 聊天模式保留首条消息的 Agent 设置。错误提示会区分消息未发送、工具未执行和分支需要恢复。多个子任务同时结束时，减少重复刷新。
 - 失败提示会显示能核实的额度时段和重试时间，区分自动审批与模型请求的限制。展开详情可查看诊断信息。
@@ -18,7 +19,8 @@ This log also covers release candidates. Check [GitHub Releases](https://github.
 ### English
 
 - Supports DSH 0.4.1-alpha.1. New chats use Agent Mode by default. Existing sessions keep their original mode. Handoffs check the original mode before requesting a summary. If it is missing or broken, restore it or confirm the default mode for a new blank chat. Your original chat and draft stay intact.
-- AI review checks the parent task constraints and tool receipts for delegated work. Unverified requests stay with you for manual approval. The adapter explains DSH Auto denials, unlinked external calls and incompatible remote execution services.
+- AI review checks the parent task constraints and tool receipts for delegated work. Unverified requests go to you when interaction is allowed. Background tasks deny or cancel them according to policy. The adapter explains DSH Auto denials, unlinked external calls and incompatible remote execution services.
+- Check file permissions on shared POSIX hosts. DSH `write` and `apply_patch` request `0644` for new files. ACP `fs/write_text_file` still requests `0600`. The writer’s umask applies.
 - Continue handoffs in sidebars and floating windows. Scroll through the draft in a small panel and check delivery after an interruption before sending again.
 - Chat mode keeps your initial Agent settings. Errors distinguish unsent messages, tools that did not run and branches awaiting recovery. Finishing many subtasks together triggers fewer redundant updates.
 - Error summaries show known usage windows and retry times, distinguishing auto-review limits from model limits. Expand the details for diagnostics.
