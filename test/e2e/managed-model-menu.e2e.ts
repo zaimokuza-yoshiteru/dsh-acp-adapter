@@ -139,7 +139,16 @@ it.each(['en', 'zh'] as const)(
 
       writeFileSync(join(directory, 'fault'), 'prompt-error')
       expect(await submit('SWITCH_TEST_THIRD')).toBe(sessionId)
-      await page.getByText('The selected model rejected the submitted prompt', { exact: true }).waitFor()
+      // This prompt reached the Agent. DSH folds its diagnostic separately from the earlier unsent turn.
+      const failure = page.getByRole('status').filter({ hasText: 'ACP_PROTOCOL_ERROR' })
+      const details = failure.getByRole('button', { name: locale === 'zh' ? '详情' : 'Details', exact: true })
+      const reason = 'The selected model rejected the submitted prompt'
+      expect(await details.getAttribute('aria-expanded')).toBe('false')
+      expect(await failure.innerText()).not.toContain(reason)
+      await details.click()
+      await expect.poll(() => details.getAttribute('aria-expanded')).toBe('true')
+      expect((await failure.innerText()).split('\n')).toContain(reason)
+      await capture('submitted-prompt-rejected')
       expect(
         trace()
           .filter((event) => event.method === 'session/prompt')
