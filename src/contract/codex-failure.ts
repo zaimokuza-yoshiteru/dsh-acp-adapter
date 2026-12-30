@@ -86,11 +86,11 @@ export function codexClockValue(value: string | undefined): string | undefined {
 
 const usageLimits = [undefined, 'PT5H', 'P7D'] as const
 const limits = [
-  // Preserve the original scoped label on saved Chinese turns.
-  { ...scopedWeeklyLimit, zh: '本次请求适用的本周额度已用完。' },
   ...Object.values(codexSpend),
   ...Object.values(codexLimits),
   ...usageLimits.flatMap((period) => [codexUsageLimit(false, period), codexUsageLimit(true, period)]),
+  // The legacy Chinese label shares the English text. Match the current wording first.
+  { ...scopedWeeklyLimit, zh: '本次请求适用的本周额度已用完。' },
 ]
 
 export function readCodexClock(text: string, zh: boolean, review: boolean): FailureCopy | undefined {
@@ -131,8 +131,10 @@ export function codexFailureSummary(code: string, diagnostic: string, zh: boolea
     if (review && (!action || action[source] !== rest)) return
     if (action) {
       parts.push(action)
-      if (!review && rest.slice(action[source].length) === space + contactCodexAdmin[source])
-        parts.push(contactCodexAdmin)
+      // Keep only the next complete known sentence. Additional diagnostics stay in Details.
+      const trailing = rest.slice(action[source].length)
+      const admin = space + contactCodexAdmin[source]
+      if (!review && (trailing === admin || trailing.startsWith(admin + space))) parts.push(contactCodexAdmin)
     }
     return parts.map((copy) => localizedFailure(copy, zh)).join(zh ? '' : ' ')
   }
