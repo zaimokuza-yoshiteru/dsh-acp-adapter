@@ -8,15 +8,19 @@ This log also covers release candidates. Check [GitHub Releases](https://github.
 
 ### 中文
 
-- 适配 DSH 0.4.1-alpha.1。新版默认使用智能体模式，旧会话仍按原有模式恢复。交接遇到缺失或损坏的模式时，可确认使用当前默认模式，原会话和草稿保留。
+- 适配 DSH 0.4.1-alpha.1。新版默认使用智能体模式，旧会话仍按原有模式恢复。交接前会核实原模式。若模式已移除或无法加载，不会请求摘要。可以恢复原模式，或确认使用默认模式新建空白会话。原会话和草稿保留。
 - 子任务的 AI 审批会核对父任务限制和工具回执。无法确认来源时保留人工审批。DSH 自动审查拒绝、无法关联外部请求或远端执行服务版本不兼容时，会说明原因。
 - 交接可在侧栏和浮窗中继续。小窗口内可滚动查看交接内容，并在发送中断后核对结果，避免重复提交。
+- 聊天模式保留首条消息的 Agent 设置。错误提示会区分消息未发送、工具未执行和分支需要恢复。多个子任务同时结束时，减少重复刷新。
+- 「查找 Agent 命令」会在插件启动 Agent 时使用的默认 PATH 中查找命令，不会运行它们。
 
 ### English
 
-- Supports DSH 0.4.1-alpha.1. New chats use Agent Mode by default. Existing sessions keep their original mode. When a mode is missing or broken, you can confirm the current default for a handoff without losing your original chat or draft.
+- Supports DSH 0.4.1-alpha.1. New chats use Agent Mode by default. Existing sessions keep their original mode. Handoffs check the original mode before requesting a summary. If it is missing or broken, restore it or confirm the default mode for a new blank chat. Your original chat and draft stay intact.
 - AI review checks the parent task constraints and tool receipts for delegated work. Unverified requests stay with you for manual approval. The adapter explains DSH Auto denials, unlinked external calls and incompatible remote execution services.
 - Continue handoffs in sidebars and floating windows. Scroll through the draft in a small panel and check delivery after an interruption before sending again.
+- Chat mode keeps your initial Agent settings. Errors distinguish unsent messages, tools that did not run and branches awaiting recovery. Finishing many subtasks together triggers fewer redundant updates.
+- **Find commands** searches the default PATH where Agents launch without running the commands.
 
 ## 0.4.0-rc.2.3
 
