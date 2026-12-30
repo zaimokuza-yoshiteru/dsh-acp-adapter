@@ -26,10 +26,8 @@
 
 | DSH           | 复制到「包名或地址」                         |
 | ------------- | -------------------------------------------- |
-| 0.4.0-rc.2    | `@zaimokuza/dsh-acp-adapter@0.4.0-rc.2.2`    |
+| 0.4.0-rc.2    | `@zaimokuza/dsh-acp-adapter@0.4.0-rc.2.3`    |
 | 0.4.0-alpha.3 | `@zaimokuza/dsh-acp-adapter@0.4.0-alpha.3.1` |
-
-本地试用 `@zaimokuza/dsh-acp-adapter@0.4.0-rc.2.3` 候选版时，在 DSH `0.4.0-rc.2` 的 **添加插件** 中选择 `zaimokuza-dsh-acp-adapter-0.4.0-rc.2.3.tgz`。
 
 升级 DSH 后，如果旧版适配器显示「未运行」并提示版本不兼容，保留已安装的插件，按下方步骤更新到匹配版本即可。
 
