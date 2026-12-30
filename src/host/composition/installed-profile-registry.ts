@@ -1039,6 +1039,7 @@ export async function installInstalledProfileRegistry(
                 reviewIntents,
                 () => nativeFiles(sessionId),
                 () => projectTools(sessionId),
+                () => activeAgents[id]?.allowUnobservedRestoredWrites === true && activeAgents[id] === agents[id],
               ),
             (sessionId, schemas) =>
               toolBridgeKey(

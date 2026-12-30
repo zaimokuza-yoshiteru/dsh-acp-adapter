@@ -14,7 +14,8 @@ import { captureFileReadText } from './native-file-routing.ts'
 // DSH file versions are opaque and belong to the execution host. Do not stat
 // a local path on behalf of a sandboxed or remote tool.
 type DshVersion = FsObservation & { pending?: boolean }
-type Version = DshVersion | { kind: 'acp'; owner: symbol; sessionId: string; hash: string | false }
+type Version =
+  DshVersion | { kind: 'unconfirmed' } | { kind: 'acp'; owner: symbol; sessionId: string; hash: string | false }
 class SessionFiles extends FileObservationStore<Version> {
   restored?: boolean
 
@@ -56,10 +57,13 @@ export function localFileObservations(session: object): AcpFileObservations {
       const seen = versions.get(undefined, path, requested)
       if (seen === undefined && versions.restored) return null
       if (!seen) return seen
-      if (seen.kind === 'absent') return null
+      if (seen.kind === 'absent' || seen.kind === 'unconfirmed') return null
       return seen.kind === 'acp' && seen.owner === owner && seen.sessionId === sessionId && seen.hash
     },
     set(sessionId, path, hash, requested, read) {
+      // A partial ACP read is not an unseen file if a later step drops the DSH reader.
+      if (versions.restored && typeof hash === 'string' && read !== true && read !== undefined)
+        versions.set(undefined, path, { kind: 'unconfirmed' }, requested, false)
       versions.set(
         undefined,
         path,
@@ -110,6 +114,7 @@ export async function withFileObservations(
   name: string,
   args: Record<string, unknown>,
   execute: () => Promise<ToolBatchResult>,
+  deferUnknown?: () => boolean,
 ): Promise<ToolBatchResult> {
   const program = isProgramTool(name)
   if (!program && !['read', 'write', 'edit', 'apply_patch', 'str_replace_editor'].includes(name)) return execute()
@@ -156,7 +161,15 @@ export async function withFileObservations(
             // In a fresh session even a preview can establish a first baseline,
             // but only after the rendered read survives the Host's policy.
             const preview = { ...value, pending: true }
-            if (!versions.restored) versions.set(exec.host?.id, target.targetKey, preview, target.displayPath, false)
+            // A masked or truncated read must not qualify for the readerless
+            // opt-in after reconnect. Only complete delivered text clears it.
+            versions.set(
+              exec.host?.id,
+              target.targetKey,
+              versions.restored ? { kind: 'unconfirmed' } : preview,
+              target.displayPath,
+              false,
+            )
             reads.set(exec, { target, value: preview })
           }
         } else if (
@@ -217,9 +230,10 @@ export async function withFileObservations(
           if (!keys.has(target.targetKey)) keys.set(target.targetKey, reserveLocalFileMutation(target.targetKey))
           mutations.set(exec, keys)
         }
-        // With no live baseline, allow creation only. The execution host checks
-        // existence atomically and rejects edits/deletes pending a complete read.
-        return seen ?? (versions.restored ? { kind: 'absent' as const } : undefined)
+        // Never discard an actual observation or the execution host's own
+        // policy. Recheck the opt-in after approval, inside each file intent.
+        if (seen === undefined && (!versions.restored || (!program && deferUnknown?.() === true))) return undefined
+        return !seen || seen.kind === 'unconfirmed' ? { kind: 'absent' as const } : seen
       }
       remove.push(
         ctx.on(

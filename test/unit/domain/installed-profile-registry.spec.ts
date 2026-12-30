@@ -967,6 +967,20 @@ it('validates and preserves delegation and exact-workspace options on the instal
   expect(() => Config({ ...raw, delegationInteraction: 'allow' })).toThrow()
 })
 
+it('requires a per-Agent boolean to defer unseen restored writes to DSH', () => {
+  const settings = (value: unknown) =>
+    Config({
+      agents: {
+        devin: devinAgent,
+        other: { ...fooAgent, allowUnobservedRestoredWrites: value },
+      },
+    }).agents.get()
+  expect(settings(true).devin?.allowUnobservedRestoredWrites).toBeUndefined()
+  expect(settings(true).other?.allowUnobservedRestoredWrites).toBe(true)
+  expect(settings(false).other?.allowUnobservedRestoredWrites).toBe(false)
+  for (const value of ['true', 1, null]) expect(() => settings(value)).toThrow('allowUnobservedRestoredWrites')
+})
+
 it('accepts quota refresh only for explicit custom Codex and Devin profiles with eligible login sources', () => {
   const base = { name: 'Work', command: 'team-agent', runtime: 'codex', args: [], env: {} }
   const settings = (patch: object) => Config({ agents: { codex: { ...base, ...patch } } }).agents.get().codex!

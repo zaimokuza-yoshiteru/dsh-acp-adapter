@@ -106,6 +106,9 @@ export function bridgeDefinitions(
     tools,
     teamContext,
     definitions: advertised,
+    // Neither a duplicate declaration nor a reader withdrawn mid-call is
+    // evidence that this directory was intentionally issued without a reader.
+    noFileReader: !visible.has('read') && !visible.has('str_replace_editor'),
     visible,
     preferred,
     routed,
@@ -145,6 +148,7 @@ export function createDshToolBridgeKey(readAdmission?: ReadStepToolAdmission) {
       ? undefined
       : JSON.stringify([
           identity(bridge.agent),
+          bridge.noFileReader,
           [...bridge.preferred].sort(),
           ...(readOpenCodeProjectTools ? [bridge.readProjectTools()] : []),
           schemaValueKey([...bridge.definitions.keys()].map((name) => bridge.visible.get(name)!)),

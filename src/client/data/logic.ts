@@ -81,6 +81,7 @@ export interface AgentDraft {
   reasoningOverrides?: { model: string; effort: string }[]
   openCodeProjectTools?: OpenCodeProjectTool[]
   delegatedMode?: string
+  allowUnobservedRestoredWrites?: boolean
   nativeFileTools?: NativeFileToolName[]
   nativeFileWorkspacesText?: string
   id: string
@@ -161,6 +162,9 @@ export function draftFromAgent(id: string, config: AcpAgentConfig): AgentDraft {
       })),
     }),
     ...(config.delegatedMode && { delegatedMode: config.delegatedMode }),
+    ...(config.allowUnobservedRestoredWrites !== undefined && {
+      allowUnobservedRestoredWrites: config.allowUnobservedRestoredWrites === true,
+    }),
     ...(config.nativeFileTools?.length && { nativeFileTools: [...config.nativeFileTools] }),
     ...(config.openCodeProjectTools?.length && {
       openCodeProjectTools: config.openCodeProjectTools.map((row) => ({ ...row })),
@@ -181,15 +185,17 @@ export function draftFromAgent(id: string, config: AcpAgentConfig): AgentDraft {
 export function editAgentDraft(draft: AgentDraft, patch: Partial<AgentDraft>): AgentDraft {
   const next = { ...draft, ...patch }
   if (
-    draft.autoRefreshAccount &&
-    (next.id !== draft.id ||
-      next.runtime !== draft.runtime ||
-      next.command !== draft.command ||
-      next.argsText !== draft.argsText ||
-      next.envText !== draft.envText ||
-      next.savedEnvKeys !== draft.savedEnvKeys)
-  )
-    delete next.autoRefreshAccount
+    next.id !== draft.id ||
+    next.runtime !== draft.runtime ||
+    next.command !== draft.command ||
+    next.argsText !== draft.argsText ||
+    next.envText !== draft.envText ||
+    next.savedEnvKeys !== draft.savedEnvKeys
+  ) {
+    if (draft.autoRefreshAccount) delete next.autoRefreshAccount
+    // An unset can restore inherited consent when editing a profile with hidden environment values.
+    if (draft.allowUnobservedRestoredWrites) next.allowUnobservedRestoredWrites = false
+  }
   return next
 }
 
@@ -433,6 +439,9 @@ export function validateAgentDraft(
       ...(defaultReasoningEffort && { defaultReasoningEffort }),
       ...(defaults.size && { modelDefaultReasoningEfforts: Object.fromEntries(defaults) }),
       ...(draft.delegatedMode?.trim() && { delegatedMode: draft.delegatedMode.trim() }),
+      ...(draft.allowUnobservedRestoredWrites !== undefined && {
+        allowUnobservedRestoredWrites: draft.allowUnobservedRestoredWrites === true,
+      }),
       ...(draft.nativeFileTools?.length && { nativeFileTools: [...draft.nativeFileTools] }),
       ...(nativeFileWorkspaces.length && { nativeFileWorkspaces: [...new Set(nativeFileWorkspaces)] }),
       ...(loginHint === '' ? {} : { loginHint }),
