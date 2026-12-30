@@ -732,7 +732,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
         row?.projectionValues?.agentPreset,
       )
     },
-    (child, source) => navigation.from(source)(child),
+    navigation.from,
     (child, location) => reconcileIndependentChild(ctx, child, location),
     (preset) => sourcePresetUnavailable(ctx, preset),
     (repair, child, current) => repair.run(ctx, child, current),
