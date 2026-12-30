@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.2"><img alt="DSH 0.4.0-rc.2" src="https://img.shields.io/badge/DSH-0.4.0--rc.2-4263EB"></a>
-  <a href="https://www.npmjs.com/package/@zaimokuza/dsh-acp-adapter?activeTab=versions"><img alt="npm next" src="https://img.shields.io/npm/v/%40zaimokuza%2Fdsh-acp-adapter/next?label=npm%20next"></a>
+  <a href="https://www.npmjs.com/package/@zaimokuza/dsh-acp-adapter?activeTab=versions"><img alt="npm latest" src="https://img.shields.io/npm/v/%40zaimokuza%2Fdsh-acp-adapter/latest?label=npm%20latest"></a>
   <a href="https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/actions/workflows/ci.yml/badge.svg?branch=0.4.0-alpha&amp;event=push"></a>
 </p>
 
@@ -22,7 +22,13 @@ Choose Devin, Codex, Claude Agent, OpenCode, Antigravity or CodeBuddy in the **D
 
 > [Back up your profile before starting DSH 0.4](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.1/docs/upgrade-guide/v0.4.0-alpha.1/workspace-environment/guide.md). Older versions cannot read migrated workspaces or new environment events.
 
-**First install** Check your DSH version in About. Open **Plugins → Add plugin**, paste the matching package spec, select **Install** and enable the adapter.
+Open **Plugins → Add plugin** in DSH, paste the package name below, select **Install**, and enable the adapter.
+
+```text
+@zaimokuza/dsh-acp-adapter
+```
+
+This installs npm’s `latest` version. If you use Alpha, run an older DSH, or see a compatibility warning, check your DSH version in **About** and use the matching entry below.
 
 | DSH           | Paste into “Package name or address”         |
 | ------------- | -------------------------------------------- |
@@ -31,13 +37,13 @@ Choose Devin, Codex, Claude Agent, OpenCode, Antigravity or CodeBuddy in the **D
 
 After a DSH upgrade, the older adapter may appear as “Not running” with a compatibility warning. Keep it installed and follow the steps below to update to the matching version.
 
-**Updating an npm install**
+**Update the adapter**
 
-1. Go to **Plugins → Installed → ACP adapter**. Find **Version information** in the right sidebar or open the tab of the same name on narrow screens. DSH 0.3 calls it **Versions**.
-2. Select **Check again**. You can expand the list even if DSH says “No newer version to install directly.” **Show prereleases** appears only when the results include a newer prerelease. Select it to see Alpha and RC versions.
+1. Go to **Plugins → Installed → ACP adapter**. Open **Version information** in the right sidebar or the tab of the same name.
+2. Select **Check again** and expand the list. If a newer Alpha or RC is available, select **Show prereleases**. This also applies when the RC is the default for new installs.
 3. Use the table above to find the version that matches your DSH installation. Select **Update** next to it and confirm.
 
-> Local packages and Git installs have no version list. Omitting the version during installation selects npm’s `latest`, which may be incompatible with your host. [Other versions](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) · [Migrate older profiles](docs/agent-compatibility.en.md#legacy-profiles-and-migration)
+> Local packages and Git installs have no version list. [Other versions](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) · [Migrate older profiles](docs/agent-compatibility.en.md#legacy-profiles-and-migration)
 
 ## Connect an Agent
 
