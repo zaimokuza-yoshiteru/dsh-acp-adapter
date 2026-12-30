@@ -96,14 +96,16 @@ export function createTeamManagement(
       if (!saved) throw new Error('ACP_TEAM_LEAD_UNAVAILABLE')
       return saved
     },
-    async members(id, canRead) {
+    async members(id, canRead, target) {
       const tree = await resolveLead(id)
       if (tree === undefined) return []
       const rows = await tree.descendants()
       const pathFor = subagentPaths(ctx, id as SessionId, rows)
       const owners: { id: SessionId; agent: Agent | undefined; provider: string }[] = []
       const result = []
+      // Keep the complete DSH ancestry for access checks. Do not read unrelated Agents' model state.
       for (const row of rows) {
+        if (target !== undefined && row.id !== target) continue
         const path = pathFor(row.id)
         if (path === undefined) continue
         const resourcePath = [id, ...path.map((entry) => entry.sessionId)]
