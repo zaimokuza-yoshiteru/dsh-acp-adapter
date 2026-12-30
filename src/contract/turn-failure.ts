@@ -1,3 +1,14 @@
+import { codexFailureSummary } from './codex-failure.ts'
+export { localizedFailure, readRetryCopy, resetTimeCopy, retrySecondsCopy, type FailureCopy } from './failure-copy.ts'
+export {
+  checkCodexUsage,
+  codexClockCopy,
+  codexLimits,
+  codexSpend,
+  codexUsageLimit,
+  switchCodexModel,
+} from './codex-failure.ts'
+
 export function providerFailureHint(code: string, zh: boolean): string {
   switch (code) {
     case 'ACP_RESOURCE_EXHAUSTED':
@@ -26,6 +37,8 @@ export const disconnectedAfterSend = {
 // Do not promote arbitrary provider diagnostics into the summary or assert that a retry is safe.
 export function acpFailureSummary(code: string | undefined, diagnostic: string, zh: boolean): string | undefined {
   if (!code?.startsWith('ACP_')) return
+  const codex = codexFailureSummary(code, diagnostic, zh)
+  if (codex) return codex
   const provider = providerFailureHint(code, zh)
   if (provider) return provider
   switch (code) {

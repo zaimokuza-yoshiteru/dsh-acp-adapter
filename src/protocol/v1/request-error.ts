@@ -1,4 +1,16 @@
-import { providerFailureHint } from '../../contract/turn-failure.ts'
+import {
+  providerFailureHint,
+  localizedFailure,
+  resetTimeCopy,
+  retrySecondsCopy,
+  codexSpend,
+  codexLimits,
+  codexUsageLimit,
+  codexClockCopy,
+  checkCodexUsage,
+  switchCodexModel,
+  type FailureCopy,
+} from '../../contract/turn-failure.ts'
 import type { PromptResponse, RequestError } from '@agentclientprotocol/sdk/unstable'
 import { codexRetryClock } from '../../agents/codex.ts'
 import {
@@ -171,7 +183,7 @@ function retryHint(error: RequestError, zh: boolean, peer?: string): string {
   const date =
     (peer !== claudePeer || data.errorKind === 'rate_limit') &&
     resetTimestamp(data.resetsAt ?? (nested ? limit.resetsAt : undefined))
-  if (date) return zh ? `重置时间为 ${date}。` : `Resets at ${date}.`
+  if (date) return localizedFailure(resetTimeCopy(date), zh)
   // An OpenCode workspace budget does not reset on HTTP Retry-After.
   if (peer === 'OpenCode' && classifyOpenCodeError(error) === 'resource-exhausted') return ''
   const seconds =
@@ -179,7 +191,7 @@ function retryHint(error: RequestError, zh: boolean, peer?: string): string {
   const ms =
     data.retryAfterMs ?? (typeof seconds === 'number' && Number.isSafeInteger(seconds) ? seconds * 1000 : undefined)
   if (typeof ms === 'number' && Number.isSafeInteger(ms) && ms > 0 && ms <= 86_400_000)
-    return zh ? `请在 ${Math.ceil(ms / 1000)} 秒后重试。` : `Retry in ${Math.ceil(ms / 1000)} s.`
+    return localizedFailure(retrySecondsCopy(Math.ceil(ms / 1000)), zh)
   return ''
 }
 
@@ -314,7 +326,7 @@ function publicLimitDetail(line: string): string {
 function codexRetryHint(lines: string[], zh: boolean, fallback?: string) {
   const clocks = [...new Set(lines.flatMap((line) => codexRetryClock(line) ?? []))]
   const clock = clocks.length === 1 ? clocks[0] : clocks.length === 0 ? fallback : undefined
-  return clock && (zh ? `请在 ${clock} 重试。` : `Try again at ${clock}.`)
+  return clock && localizedFailure(codexClockCopy(clock), zh)
 }
 
 function codexQuotaMessage(
@@ -330,63 +342,18 @@ function codexQuotaMessage(
   const usage = /^(?:You['’]ve hit your usage limit|Usage limit reached)\.(?: |$)/i
   const spend = nativeQuota && data.poolId == null && data.codexErrorInfo == null && codexSpendLimit(error.message)
   const extra = spend ? [] : [...new Set(details.map((line) => line.replace(usage, '')).filter(Boolean))]
-  const format = (hint: string) => joinDiagnostics(zh, hint, retry, ...extra)
-  switch (spend || data.codexErrorInfo) {
-    case 'workspaceCredits':
-      return format(
-        zh
-          ? '工作区余额已用完。请工作区所有者补充余额。'
-          : 'The workspace is out of credits. A workspace owner can add credits.',
-      )
-    case 'workspaceCap':
-      return format(
-        zh
-          ? '已达到工作区设置的支出上限。请联系工作区所有者。'
-          : 'You reached the workspace spending cap. Contact a workspace owner.',
-      )
-    case 'sessionBudgetExceeded':
-      return format(
-        zh ? '本次会话的预算已用完。请检查会话预算。' : 'This session ran out of budget. Check its spending limit.',
-      )
-    case 'organizationSpendLimitExceeded':
-      return format(
-        zh
-          ? '组织的支出已达上限。请联系管理员。'
-          : 'Your organization reached its spending limit. Contact your administrator.',
-      )
-    case 'projectSpendLimitExceeded':
-      return format(
-        zh
-          ? '项目的支出已达上限。请联系项目管理员。'
-          : 'Your project reached its spending limit. Contact your project administrator.',
-      )
-    case 'apiKeySpendLimitExceeded':
-      return format(
-        zh
-          ? 'API 密钥的支出已达上限。请检查该密钥的预算。'
-          : 'The API key reached its spending limit. Check its budget.',
-      )
-  }
+  const format = (hint: FailureCopy) => joinDiagnostics(zh, localizedFailure(hint, zh), retry, ...extra)
+  const limit = spend || data.codexErrorInfo
+  if (typeof limit === 'string' && Object.hasOwn(codexSpend, limit))
+    return format(codexSpend[limit as keyof typeof codexSpend])
   if (nativeQuota && data.poolId === 'credits') {
-    if (data.meterId === 'spend_cap')
-      return format(
-        zh
-          ? 'Codex 支出已达上限。请检查用量和支出设置。'
-          : 'Codex reached its spending cap. Check your usage and spending settings.',
-      )
-    if (data.meterId === 'balance')
-      return format(
-        zh ? 'Codex 余额不足，请检查账户余额。' : 'You have insufficient Codex credits. Check your balance.',
-      )
+    if (data.meterId === 'spend_cap') return format(codexLimits.cap)
+    if (data.meterId === 'balance') return format(codexLimits.balance)
   }
   if (data.codexErrorInfo !== 'usageLimitExceeded' && data.code !== 'insufficient_quota') {
     if (!nativeQuota) return
     if (!named && typeof data.poolId !== 'string' && !details.some((line) => usage.test(line)))
-      return format(
-        zh
-          ? 'Codex 已达到用量或支出上限。请在 Codex 中查看账户用量。'
-          : 'Codex reached a usage or spending limit. Check your usage in Codex.',
-      )
+      return format(codexLimits.unspecified)
   }
   const fallback =
     !nativeQuota &&
@@ -406,27 +373,15 @@ function codexQuotaMessage(
     data.poolId == null &&
     (data.codexErrorInfo === 'usageLimitExceeded' || (nativeQuota && details.some((line) => usage.test(line)))) &&
     options.approvalRetryAt?.()
-  const reviewAdvice =
-    review && (zh ? `自动审批提示可在 ${review} 重试。` : `Auto-review suggests trying again at ${review}.`)
-  const window = nativeQuota && options.quotaWindow
+  const reviewAdvice = review && localizedFailure(codexClockCopy(review, true), zh)
   const scoped = named || (nativeQuota && typeof data.poolId === 'string' && data.poolId !== 'codex')
-  const period = window === 'PT5H' ? (zh ? '5 小时' : '5-hour ') : window === 'P7D' ? (zh ? '本周' : 'weekly ') : ''
-  const hint = zh
-    ? `${scoped ? '本次请求适用的' : 'Codex '}${period}额度已用完。`
-    : scoped
-      ? `This request reached its ${period}usage limit.`
-      : `You’ve reached your ${period}Codex usage limit.`
+  const hint = localizedFailure(codexUsageLimit(scoped, nativeQuota ? options.quotaWindow : undefined), zh)
   const more = extra.filter((line) => !codexRetryClock(line))
-  const next =
-    retry ||
-    when ||
-    reviewAdvice ||
-    (!more.length &&
-      (zh ? '请在「套餐与额度」或 Codex 中查看用量。' : 'Check your usage in Plan and quota or in Codex.'))
+  const next = retry || when || reviewAdvice || (!more.length && localizedFailure(checkCodexUsage, zh))
   const admin =
     extra.some((line) => /^To get more access now, send a request to your admin or /i.test(line)) &&
     (zh ? '如需提前恢复，请联系管理员。' : 'For earlier access, contact your administrator.')
-  const switchModel = named && (zh ? '可切换模型。' : 'You can switch models.')
+  const switchModel = named && localizedFailure(switchCodexModel, zh)
   return joinDiagnostics(zh, hint, switchModel, next, admin, ...more)
 }
 

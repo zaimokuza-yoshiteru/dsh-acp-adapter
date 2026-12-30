@@ -201,7 +201,8 @@ import { hostLocale } from './host-locale.ts'
 import { acpDirectoryForkMessage } from '../../contract/fork-messages.ts'
 import { forkReplayMatchesBinding, forkSourceHint, inheritedForkMessage } from './native-fork.ts'
 import { AcpClientError, AcpDisconnectedError } from '../../protocol/v1/errors.ts'
-import { disconnectedAfterSend } from '../../contract/turn-failure.ts'
+import { checkCodexUsage, codexClockCopy, codexDenied, codexReviewLimit } from '../../contract/codex-failure.ts'
+import { localizedFailure, disconnectedAfterSend } from '../../contract/turn-failure.ts'
 import { codeBuddyRefusalFailure, requestFailureMessage, signInFailureHint } from '../../protocol/v1/request-error.ts'
 import { isCodeBuddyConnection } from '../../agents/codebuddy.ts'
 import { antigravityVerificationNotice } from '../../agents/antigravity.ts'
@@ -248,15 +249,9 @@ function isExactForkCut(
 
 function approvalFailureMessage(zh: boolean, failure: ApprovalFailure | undefined): string | undefined {
   if (!failure) return
-  if (failure.kind === 'denied')
-    return zh
-      ? '部分操作未通过 Codex 自动审批。请展开本轮失败的步骤查看详情。'
-      : 'Some actions did not pass Codex auto-review. Expand the failed steps for details.'
-  const time = failure.retryAt
-  return zh
-    ? 'Codex 自动审批提示额度已用完。' + (time ? `请在 ${time} 重试。` : '请在「套餐与额度」或 Codex 中查看用量。')
-    : 'Codex auto-review reported that your usage limit was reached. ' +
-        (time ? `Try again at ${time}.` : 'Check your usage in Plan and quota or in Codex.')
+  if (failure.kind === 'denied') return localizedFailure(codexDenied, zh)
+  const action = failure.retryAt ? codexClockCopy(failure.retryAt) : checkCodexUsage
+  return localizedFailure(codexReviewLimit, zh) + (zh ? '' : ' ') + localizedFailure(action, zh)
 }
 
 function emptyResponseMessage(isChinese: boolean, hasFailedTool: boolean): string {
