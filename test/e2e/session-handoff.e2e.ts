@@ -990,6 +990,10 @@ it.each([
         const paneId = required(await pane.getAttribute('data-dockkit-pane'))
         if (surface === 'float') {
           const tab = pane.locator('[data-dockkit-tab][aria-selected="true"]:visible')
+          // The tab can pass Playwright's stability check mid-slide. Its dock host owns
+          // the opening transform, so wait for that host before taking drag coordinates.
+          const dockHost = page.locator('[data-dockkit-host="dock"]').filter({ has: sourcePane })
+          await expect.poll(() => dockHost.evaluate((el) => getComputedStyle(el).transform)).toBe('none')
           await tab.hover()
           const bounds = required(await tab.boundingBox())
           const dock = required(
