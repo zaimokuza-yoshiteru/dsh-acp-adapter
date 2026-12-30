@@ -13,6 +13,7 @@ import {
   type LlmResolvedModelInfo,
   type StreamChunk,
 } from '@deepseek-ai/dsh-llm'
+import { buildSessionHeader, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import { assert, expect, it, onTestFinished } from 'vitest'
 import { acpConfigOptionsSnapshot, isModelConfigOption } from '../../src/protocol/v1/config-options.ts'
@@ -21,6 +22,8 @@ import { NativePermissionFixture } from './fixtures/native-permission.ts'
 import { required } from './required.ts'
 
 class HostModels extends NativePermissionFixture {
+  explicitDefault = true
+
   override async resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
     const info = { provider, id: model, name: model }
     if (model !== 'a') return info
@@ -28,7 +31,7 @@ class HostModels extends NativePermissionFixture {
       ...info,
       reasoning: {
         efforts: ['low', 'high'].map((name) => ({ id: ReasoningEffortId(name), name })),
-        defaultEffort: ReasoningEffortId('high'),
+        ...(this.explicitDefault && { defaultEffort: ReasoningEffortId('high') }),
       },
     }
   }
@@ -56,7 +59,7 @@ async function connectHost(models: NativePermissionFixture) {
   await ctx.use({
     name: Acp.name,
     inject: Acp.inject,
-    apply: (inner: Context) => Acp.apply(inner, { provider: 'fixture', model: 'a', stream }),
+    apply: (inner: Context) => Acp.apply(inner, { provider: 'fixture', model: 'a', sessionListPageSize: 1, stream }),
   })
   const client = new AcpClientConnection({
     argv: ['in-memory-host'],
@@ -76,7 +79,7 @@ async function connectHost(models: NativePermissionFixture) {
   })
   onTestFinished(() => client.close())
   const { agentCapabilities } = await client.initialize()
-  return { client, cwd, agentCapabilities }
+  return { client, cwd, agentCapabilities, ctx }
 }
 
 it('restores DSH reasoning in the original workspace and drops it on a switch to a plain model', async () => {
@@ -111,11 +114,60 @@ it('restores DSH reasoning in the original workspace and drops it on a switch to
   const next = await client.setConfigOption(sessionId, model.id, plain.value)
   expect(next.configOptions).toContainEqual(expect.objectContaining({ id: model.id, currentValue: plain.value }))
   expect(next.configOptions.some((option) => option.id === effort.id)).toBe(false)
+  // A stale choice or an undeclared field must not change the actual next request.
+  const invalid = { code: 'ACP_PROTOCOL_ERROR', cause: { code: -32602 } }
+  await expect(client.setConfigOption(sessionId, effort.id, 'high')).rejects.toMatchObject(invalid)
+  await expect(client.setConfigOption(sessionId, 'speed', 'fast')).rejects.toMatchObject(invalid)
   await client.prompt(sessionId, [{ type: 'text', text: 'continue' }])
   expect(models.requests).toHaveLength(2)
   expect(models.requests[1].model).toBe('b')
   expect(models.requests[1].reasoningEffort).toBeUndefined()
   await client.closeSession(sessionId)
+})
+
+it('round-trips the opaque provider default and pages only resumable DSH roots', async () => {
+  const models = new HostModels()
+  models.explicitDefault = false
+  const { client, cwd, ctx } = await connectHost(models)
+  const first = await client.newSession()
+  const effort = { id: 'reasoning_effort', currentValue: '' }
+  expect(first.configOptions).toContainEqual(expect.objectContaining(effort))
+  await client.setConfigOption(first.sessionId, effort.id, 'high')
+  const reset = await client.setConfigOption(first.sessionId, effort.id, '')
+  expect(reset.configOptions).toContainEqual(expect.objectContaining(effort))
+  await client.prompt(first.sessionId, [{ type: 'text', text: 'first' }])
+  expect(models.requests[0].reasoningEffort).toBeUndefined()
+  await client.closeSession(first.sessionId)
+
+  const childId = SessionId('fixture-child')
+  const writer = await ctx.sessionPersistence.create(
+    buildSessionHeader(childId, {
+      cwd,
+      origin: 'subagent',
+      parentSession: SessionId(first.sessionId),
+      delegationDepth: 1,
+    }),
+    { inheritedEventCount: SessionLogOffset(0) },
+  )
+  await writer.close()
+  const second = await client.newSession()
+  await client.prompt(second.sessionId, [{ type: 'text', text: 'second' }])
+  await client.closeSession(second.sessionId)
+
+  const page = await client.listSessions({ cwd })
+  expect(page.sessions).toHaveLength(1)
+  const next = await client.listSessions({ cwd, cursor: required(page.nextCursor) })
+  expect(next.nextCursor).toBeUndefined()
+  expect([...page.sessions, ...next.sessions].map((s) => s.sessionId).sort()).toEqual(
+    [first.sessionId, second.sessionId].sort(),
+  )
+  await expect(client.resumeSession(childId)).rejects.toMatchObject({
+    code: 'ACP_PROTOCOL_ERROR',
+    cause: { code: -32602 },
+  })
+  const resumed = await client.resumeSession(first.sessionId)
+  expect(resumed.configOptions).toContainEqual(expect.objectContaining(effort))
+  await client.closeSession(first.sessionId)
 })
 
 it('cancels one DSH session without retiring its sibling or its connection', async () => {
