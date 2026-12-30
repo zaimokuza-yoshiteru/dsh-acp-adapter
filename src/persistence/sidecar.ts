@@ -931,7 +931,11 @@ class SidecarStore implements AcpSidecar {
           `dsh-acp sidecar: refusing to change the Agent session id without a new generation for session ${JSON.stringify(sessionId)}`,
         )
       }
-      if (next.historyBaseSeq !== current.historyBaseSeq || next.establishedAt !== current.establishedAt) {
+      if (
+        next.antigravityInheritedPrefix !== current.antigravityInheritedPrefix ||
+        next.historyBaseSeq !== current.historyBaseSeq ||
+        next.establishedAt !== current.establishedAt
+      ) {
         throw new Error(
           `dsh-acp sidecar: refusing to rewrite same-generation continuity anchors for session ${JSON.stringify(sessionId)}`,
         )

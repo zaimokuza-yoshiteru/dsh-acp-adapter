@@ -186,6 +186,8 @@ interface PromptContentOptions {
   readonly skillRoute?: SkillRoute
   /** Whether the current Agent scope has the Skill tool used by either route. */
   readonly skillCatalogAvailable?: boolean
+  /** Replay only. RC sent skill invocations without generated context separators. */
+  readonly legacyInvocation?: boolean
   readonly imageEnabled: boolean
   readonly attachments?: Pick<AttachmentStore, 'readImage' | 'imageLimits'>
   readonly signal: AbortSignal
@@ -275,7 +277,10 @@ export async function prepareAcpPrompt(
   let actualTotal = 0
   for (const message of admittedMessages) {
     const kind = sourceKind(message)
-    const generatedModelContext = kind === 'runtime-context' || kind === 'skill-catalog' || kind === 'skill-invocation'
+    const generatedModelContext =
+      kind === 'runtime-context' ||
+      kind === 'skill-catalog' ||
+      (!options.legacyInvocation && kind === 'skill-invocation')
     const messageBlockStart = blocks.length
     for (const block of message.content) {
       // Native settlement notices embed the child's whole assistant output. ACP has no

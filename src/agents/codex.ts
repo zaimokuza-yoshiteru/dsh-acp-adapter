@@ -46,6 +46,64 @@ export function codexUsageRetryClock(text: string): string | undefined {
     return codexRetryClock(text.replace(usageNotice, '').replace(/\n{1,2}$/, ''))
 }
 
+const browserCompletionPrefix = '::browser-complete{title="'
+const browserCompletionLimit = 512
+
+// Return the minimum number of missing UTF-16 units, or Infinity on mismatch.
+function browserCompletionRemaining(text: string): number {
+  const body = text.replace(/^[ \t\r\n]+/, '')
+  if (body.length < browserCompletionPrefix.length)
+    return browserCompletionPrefix.startsWith(body) ? browserCompletionPrefix.length - body.length + 3 : Infinity
+  if (!body.startsWith(browserCompletionPrefix)) return Infinity
+
+  let nonblank = false
+  for (let i = browserCompletionPrefix.length; i < body.length; i++) {
+    const unit = body[i]!
+    if (unit === '"') {
+      if (!nonblank) return Infinity
+      if (i + 1 === body.length) return 1
+      return /^\}[ \t\r\n]*$/.test(body.slice(i + 1)) ? 0 : Infinity
+    }
+    if (unit === '\\') {
+      if (++i === body.length) return 3
+      if (body[i] !== '"' && body[i] !== '\\') return Infinity
+    } else if (unit < ' ' || /[\x7f-\x9f\u2028\u2029]/.test(unit)) return Infinity
+    if (unit.trim()) nonblank = true
+  }
+  return nonblank ? 2 : 3
+}
+
+/** Only a whole, standalone Codex message reserves this spelling. */
+export class CodexBrowserCompletion {
+  private pending = ''
+  private complete = false
+  private passthrough = false
+
+  push(text: string): string {
+    if (this.passthrough) return text
+    const candidate = this.pending + text
+    const missing = candidate.length > browserCompletionLimit ? Infinity : browserCompletionRemaining(candidate)
+    if (candidate.length + missing > browserCompletionLimit) {
+      this.pending = ''
+      this.passthrough = true
+      return candidate
+    }
+    this.pending = candidate
+    this.complete = missing === 0
+    return ''
+  }
+
+  get hasPendingText(): boolean {
+    return !this.complete && this.pending.length > 0
+  }
+
+  finish(literal = false): string {
+    const text = literal || this.hasPendingText ? this.pending : ''
+    this.pending = ''
+    return text
+  }
+}
+
 /** A denial alone says nothing about quota. Only the reviewer's own failure
  * envelope can supply a display hint, never an error code or a retry decision. */
 export function codexGuardianDenial(

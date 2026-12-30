@@ -1,4 +1,5 @@
 import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { questionTextIn } from '../../../src/contract/permission-question.ts'
 import { detachedSession } from '../../support/session.ts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
@@ -113,6 +114,74 @@ async function fixture({ service = true, profile = 'antigravity', policy = 'ask'
     },
   }
 }
+
+describe('Antigravity MCP requests', () => {
+  function query(lazy = false) {
+    const params = request()
+    params.options = params.options.filter((o) => o.kind !== 'allow_always')
+    const server = 'dshteam_abc'
+    const name = 'mcp_' + server + '_list_agents'
+    params.toolCall = lazy
+      ? {
+          toolCallId: 'lazy',
+          kind: 'execute',
+          name: 'call_mcp_tool',
+          title: 'MCP Tool list_agents',
+          rawInput: { ServerName: server, ToolName: 'list_agents', Arguments: {} },
+        }
+      : { toolCallId: 'direct', kind: 'other', name, title: 'Run ' + name, rawInput: { toolSummary: 'List agents' } }
+    return params
+  }
+
+  it('does not grant a verified query by name, including for unattended members', async () => {
+    const f = await fixture()
+    const deps = { ...f.deps, verifiedToolName: 'list_agents' }
+    expect(await createAcpNativePermissionHandler(deps)(query())).toEqual(selected('once'))
+    expect(f.legacy).toHaveBeenCalledOnce()
+    expect(decided(f.records).decisionVia).toBe('native-approval')
+    expect(await createAcpNativePermissionHandler({ ...deps, isUnattended: () => true })(query())).toEqual(
+      selected('deny'),
+    )
+    expect(f.legacy).toHaveBeenCalledOnce()
+  })
+
+  it.each(['direct', 'lazy', 'fallback', 'tool-meta'] as const)(
+    'preserves a native escalation despite an external grant (%s)',
+    async (style) => {
+      const f = await fixture()
+      const params = query(style === 'lazy' || style === 'fallback')
+      const trigger =
+        style === 'fallback'
+          ? { type: 'default_fallback' }
+          : { type: 'effective_grant', detail: 'mcp(dshteam_abc/list_agents)' }
+      if (style === 'tool-meta') params.toolCall._meta = { antigravity: { autoReview: { escalated: true } } }
+      else params._meta = { antigravity: { autoReview: { decision: 'escalated', mode: 'auto', trigger } } }
+      const rule = vi.fn(async () => 'allow-once' as const)
+      const release = f.ctx.on('dsh-acp/binary-permission-policy', rule)
+      f.ask.mockImplementation(async ({ questions }) => ({ answers: [{ id: questions[0]!.id, selected: ['Deny'] }] }))
+      const handle = createAcpNativePermissionHandler({
+        ...f.deps,
+        verifiedToolName: 'list_agents',
+        permissionQuestions: f.deps.userQuestions,
+      })
+      expect(await handle(params)).toEqual(selected('deny'))
+      expect(rule).toHaveBeenCalledOnce()
+      expect(f.ask).toHaveBeenCalledOnce()
+      expect(f.legacy).not.toHaveBeenCalled()
+      expect(decided(f.records).decisionVia).toBe('native-question')
+      const item = f.ask.mock.calls[0]![0].questions[0]!
+      expect(questionTextIn(item, 'zh').question.split('\n')[0]).toBe('Antigravity 请求你确认这次操作。')
+      expect(questionTextIn(item, 'en').question.split('\n')[0]).toBe(
+        'Antigravity needs your confirmation for this action.',
+      )
+      release()
+      f.ctx.on('dsh-acp/binary-permission-policy', async () => 'deny-once')
+      expect(await handle(params)).toEqual(selected('deny'))
+      expect(f.records.at(-1)?.data).toMatchObject({ decisionVia: 'external-policy' })
+      expect(f.ask).toHaveBeenCalledOnce()
+    },
+  )
+})
 
 describe('complete ACP options with an explicitly installed machine policy', () => {
   it.each([false, true])('offers only Host-verified bridge identity to the policy (binary %s)', async (binary) => {

@@ -123,6 +123,35 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     expect(addBounds.y + addBounds.height).toBeLessThanOrEqual(844)
     mkdirSync(join(root, '.local/registry-ui'), { recursive: true })
     await page.screenshot({ path: join(root, '.local/registry-ui/get-started-390-en.png'), animations: 'disabled' })
+    const scan = vi.spyOn(host.ctx.get('dshAcp') as AcpRemoteService, 'scanLocalAgents').mockResolvedValue([
+      { id: 'codex-acp', command: 'codex-acp' },
+      { id: 'codebuddy-code', command: 'codebuddy' },
+    ])
+    const setup = detail.getByText('Install the Agent CLI on the computer running DSH and sign in if required.', {
+      exact: true,
+    })
+    const setupTop = required(await setup.boundingBox()).y
+    const scanButton = detail.getByRole('button', { name: 'Scan DSH host', exact: true })
+    await scanButton.press('Enter')
+    const detected = page.getByRole('menuitem', { name: /^Codex/ })
+    await detected.waitFor()
+    expect(required(await setup.boundingBox()).y).toBe(setupTop)
+    await expectCatalogMenuFits(page.getByRole('menu'))
+    await detected.focus()
+    const scanBounds = required(await scanButton.boundingBox(), 'scan trigger')
+    await page.setViewportSize({ width: 390, height: Math.max(1, Math.floor(scanBounds.y) - 1) })
+    await page.getByRole('menu').waitFor({ state: 'detached' })
+    expect(await scanButton.evaluate((node) => node === document.activeElement)).toBe(true)
+    await resizePlugins(page, { width: 390, height: 844 })
+    await scanButton.press('Enter')
+    await page.getByRole('menuitem', { name: /^Codebuddy Code/ }).press('Enter')
+    await detail.getByRole('button', { name: 'Connection settings', exact: true }).click()
+    expect(await detail.locator('#dsh-acp-new-command').inputValue()).toBe('codebuddy')
+    expect(checkedAgents()).toEqual([])
+    expect(scan).toHaveBeenCalledTimes(2)
+    scan.mockRestore()
+    await detail.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await expect.poll(() => scanButton.evaluate((node) => node === document.activeElement)).toBe(true)
     await resizePlugins(page, { width: 1680, height: 1000 })
     await addButton.click()
     const menu = page.getByRole('menu')
@@ -187,7 +216,6 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     const trigger = required(await addButton.boundingBox(), 'open catalog trigger')
     await page.screenshot({
       path: join(evidence, 'catalog-verified.png'),
-      clip: { x: trigger.x - 8, y: trigger.y - 8, width: trigger.width + 16, height: Math.min(478, 1000 - trigger.y) },
       animations: 'disabled',
     })
     await page.setViewportSize({ width: 1680, height: Math.floor(trigger.y) - 1 })
@@ -195,12 +223,13 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     expect(await addButton.getAttribute('aria-expanded')).toBe('false')
     expect(await addButton.evaluate((node) => node === document.activeElement)).toBe(true)
     expect(await detail.getByText('AI approval off', { exact: true }).count()).toBe(1)
-    await page.keyboard.press('Shift+Tab')
-    expect(await addButton.evaluate((node) => node === document.activeElement)).toBe(false)
-    expect(
-      await page.locator(':focus').evaluate((node) => node.matches('a[href], button:enabled, [tabindex="0"]')),
-    ).toBe(true)
     await page.keyboard.press('Tab')
+    expect(
+      await detail
+        .getByRole('button', { name: 'Scan DSH host', exact: true })
+        .evaluate((node) => node === document.activeElement),
+    ).toBe(true)
+    await page.keyboard.press('Shift+Tab')
     expect(await addButton.evaluate((node) => node === document.activeElement)).toBe(true)
     expect(await detail.getByRole('textbox').count()).toBe(0)
     for (const viewport of [
@@ -247,7 +276,7 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     expect(opening.atClick).not.toBe(opening.before)
     await expectCatalogMenuFits(menu)
     // Moving the anchor again after the menu opened must dismiss it and restore focus.
-    await addButton.evaluate((button) => button.scrollIntoView({ block: 'end', behavior: 'instant' }))
+    await addButton.evaluate((button) => button.scrollIntoView({ block: 'start', behavior: 'instant' }))
     await menu.waitFor({ state: 'detached' })
     const afterScroll = required(await addButton.boundingBox(), 'catalog trigger after panel scroll')
     expect(afterScroll.y).not.toBe(opening.atClick)
@@ -301,16 +330,16 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     const agyCommand = detail.getByLabel('Executable', { exact: true })
     expect(await agyCommand.inputValue()).toBe('agy')
     expect(await detail.getByLabel('Arguments', { exact: true }).inputValue()).toBe('acp')
-    await detail.getByText(/If sign-in is required.*agy acp --login/).waitFor()
+    await detail.getByText(/If sign-in is required.*\s+agy login --status\s+agy login/).waitFor()
     await agyCommand.fill('/opt/Agent Tools/agy')
     await detail
       .getByText(
-        "If sign-in is required, run this in a terminal on the machine running the Agent: '/opt/Agent Tools/agy' acp --login",
+        "If sign-in is required, run this in a terminal on the machine running the Agent: '/opt/Agent Tools/agy' login --status '/opt/Agent Tools/agy' login",
         { exact: true },
       )
       .waitFor()
     await agyCommand.fill('agy_acp_server.par')
-    expect(await detail.getByText(/acp --login/).count()).toBe(0)
+    expect(await detail.getByText(/login --status/).count()).toBe(0)
     await detail.getByRole('button', { name: 'Cancel', exact: true }).click()
     await select(/^Codex\s+\S/)
     expect(await detail.getByLabel('Environment', { exact: true }).count()).toBe(0)
@@ -479,7 +508,7 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     expect(await detail.getByRole('link', { name: '查看安装指南', exact: true }).getAttribute('href')).toBe(agyGuideUrl)
     await resizePlugins(page, { width: 390, height: 844 })
     await detail.getByRole('button', { name: '连接设置', exact: true }).click()
-    const login = detail.getByText(/如需登录.*agy acp --login/)
+    const login = detail.getByText(/如需登录.*\s+agy login --status\s+agy login/)
     await login.scrollIntoViewIfNeeded()
     const bounds = required(await login.boundingBox(), 'Chinese CLI sign-in hint')
     expect(bounds.x).toBeGreaterThanOrEqual(0)
@@ -489,12 +518,12 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     const longCommand = join(host.workspaceCwd, cacheKey, 'agy')
     await detail.getByLabel('可执行命令', { exact: true }).fill(longCommand)
     const longLogin = detail.getByText(/如需登录/).filter({ hasText: cacheKey })
-    expect(await longLogin.textContent()).toContain('acp --login')
+    expect(await longLogin.textContent()).toContain('login --status')
     expect(await longLogin.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
     await detail.getByRole('button', { name: '保存', exact: true }).click()
     const launchError = detail.getByRole('alert').filter({ hasText: cacheKey })
     await launchError.waitFor()
-    await detail.getByRole('button', { name: '修改命令', exact: true }).click()
+    await manageAgent(detail.locator('[data-dsh-acp-agent]').filter({ hasText: cacheKey }), '编辑')
     expect(await detail.getByLabel('可执行命令', { exact: true }).inputValue()).toBe(longCommand)
     await detail.getByRole('button', { name: '取消', exact: true }).click()
     expect(await launchError.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
@@ -530,7 +559,21 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     expect(checkedAgents()).toEqual(['my-fast', 'antigravity-acp', 'manual-agent'])
     writeFileSync(authFile, 'authenticated')
     await manual.getByRole('button', { name: '重新检查', exact: true }).click()
-    await manual.getByText('连接检查通过', { exact: true }).waitFor()
+    const ready = manual.getByText('连接检查通过', { exact: true })
+    await ready.waitFor()
+    const centers = await Promise.all(
+      [
+        ready,
+        manual.getByRole('button', { name: '重新检查', exact: true }),
+        manual.getByRole('button', { name: '编辑', exact: true }),
+      ].map((control) =>
+        control.evaluate((element) => {
+          const rect = element.getBoundingClientRect()
+          return rect.top + rect.height / 2
+        }),
+      ),
+    )
+    expect(Math.max(...centers) - Math.min(...centers)).toBeLessThan(2)
     expect(checkedAgents()).toEqual(['my-fast', 'antigravity-acp', 'manual-agent', 'manual-agent'])
     const signedOut = join(host.workspaceCwd, 'replacement-login-state')
     writeFileSync(signedOut, 'signed-out')
@@ -543,7 +586,7 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     await env.fill(`MOCK_PROBE_AUTH_FILE=${signedOut}`)
     await detail.getByRole('button', { name: '保存', exact: true }).click()
     await manual.getByText('上次检查未通过', { exact: true }).waitFor()
-    expect(await manual.getByText('连接检查通过', { exact: true }).count()).toBe(0)
+    expect(await ready.count()).toBe(0)
     expect(savedAgent('manual-agent').env).toEqual({
       HOME: host.workspaceCwd,
       MOCK_PROBE_AUTH_FILE: signedOut,

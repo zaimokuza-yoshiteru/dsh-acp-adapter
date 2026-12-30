@@ -532,6 +532,7 @@ it.each(['save', 'delete'] as const)(
     const panel: AcpSectionWire = {
       accountUsage: vi.fn(),
       storageUsage: vi.fn(),
+      scanLocalAgents: vi.fn(),
       scheduleStorageCompaction: vi.fn(),
       refreshHealth: vi.fn(),
       refreshAgentHealth: vi.fn(),

@@ -14,12 +14,14 @@ import type { ApprovalReviewIntents } from '../subagent/approval-intent.ts'
 import type { ReadStepToolAdmission } from './step-tool-admissions.ts'
 import { currentTool } from './current-tool.ts'
 import { revisitForgePanel } from './forge-panel.ts'
+import { isNativeReadOnlyQuery } from './read-only-tools.ts'
 import { nativeToolProvider } from './native-tool-provider.ts'
 import { acpWorktreeUnsupported } from '../../contract/fork-messages.ts'
 import {
   inspectDshPatch,
   hasDynamicToolHost,
   registersFileTool,
+  registerNonFileExecution,
   type ReadNativeFileTools,
 } from './native-file-routing.ts'
 import { nativeFileToolNames } from '../../contract/delegation.ts'
@@ -418,7 +420,15 @@ export async function createDshToolBridge(
     return tool && !hasDynamicToolHost(tool)
   })
   const projectGrants = uniqueOpenCodeProjectTools(localProjectTools, definitions)
+  // Agents can retain the MCP catalog for the lifetime of this connection.
+  // Bind each hint to its exact owner and implementation, never just the name.
+  const readOnlyQueries = new Map(
+    [...definitions.values()]
+      .filter((definition) => isNativeReadOnlyQuery(ctx, agent, definition))
+      .map((definition) => [definition, definition.execute] as const),
+  )
   const directory = new ToolDirectoryOwner({
+    readOnlyQueries,
     agent,
     tools,
     definitions,
@@ -737,8 +747,9 @@ export async function createDshToolBridge(
     server.setRequestHandler('tools/list', async () => {
       const available = [...definitions]
         .filter(([, definition]) => directory.isDefinitionLive(definition, false))
-        .map(([name]) => ({
+        .map(([name, definition]) => ({
           name,
+          ...(readOnlyQueries.has(definition) && { annotations: { readOnlyHint: true } }),
           description: visible.get(name)!.description,
           inputSchema: {
             ...visible.get(name)!.parameters,
@@ -1030,6 +1041,15 @@ export async function createDshToolBridge(
           let spawnMeta: unknown
           let result: ToolExecutionResult
           let batch: ToolBatchResult
+          // An approval can outlive the MCP directory it came from. Recheck
+          // only this announced query when DSH is ready to dispatch it.
+          const stopChecking = readOnlyQueries.has(definition)
+            ? registerNonFileExecution(ctx, async (exec, next) => {
+                if (exec.callId === hostCallId && (!sameAdmission() || !directory.isDefinitionLive(definition)))
+                  throw new AcpHostSettlementError('ACP_HOST_TOOL_NOT_DISPATCHED')
+                return next()
+              })
+            : undefined
           try {
             batch = await withFileObservations(ctx, agent.session, hostCallId, definition.name, args, () =>
               agents.withInitiator(agent, () =>
@@ -1111,6 +1131,7 @@ export async function createDshToolBridge(
             }
             throw error
           } finally {
+            stopChecking?.()
             finishSpawn?.(accepted, spawnMeta)
             finishProgram?.(accepted)
             bodySignal.removeEventListener('abort', onDispatchAbort)

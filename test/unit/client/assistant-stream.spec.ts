@@ -651,6 +651,15 @@ describe('native assistant renderer composition', () => {
       expect(render('turn-error', data)).toEqual(data)
       expect(renderedProps('turn-error', data).t(summary)).toBe(data.message)
       expect(renderedProps('turn-error', denied).t(summary)).toContain('resource or usage limit')
+      for (const key of ['auth-required', 'denied'] as const) {
+        for (const code of ['ACP_FORK_UNAVAILABLE', 'ACP_DELEGATED_FORK_UNAVAILABLE']) {
+          const stored = Object.freeze({ code, message: acpForkMessage('zh', key) })
+          expect(render('turn-error', stored).message).toBe(acpForkMessage('en', key))
+          language = 'zh'
+          expect(render('turn-error', { code, message: acpForkMessage('en', key) })).toEqual(stored)
+          language = 'en'
+        }
+      }
       const unrelated = { ...data, code: 'UNRELATED' }
       expect(render('turn-error', unrelated)).toBe(unrelated)
       const unknown = { code: data.code, message: 'other diagnostic' }

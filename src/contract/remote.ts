@@ -15,6 +15,7 @@
 
 export type AcpAccountProvider = 'codex' | 'devin' | 'antigravity' | 'claude' | 'opencode'
 
+export type { CatalogMatch } from './catalog-command.ts'
 export type { AcpStorageView } from './storage.ts'
 /** Write-only rename input. Its env contains newly entered assignments only. */
 export type { AcpAgentConfig } from './agent-config.ts'
@@ -286,6 +287,7 @@ export interface AcpProviderHealth {
         readonly status: 'error'
         readonly at: number
         readonly failureKind: string
+        readonly personalOAuth?: boolean
         readonly message: string
         readonly phase: AcpProbePhaseView | null
       }

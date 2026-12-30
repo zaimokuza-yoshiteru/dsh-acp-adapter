@@ -18,6 +18,36 @@ This log also covers release candidates. Check [GitHub Releases](https://github.
 - AI review checks the parent task constraints and tool receipts for delegated work. Unverified requests stay with you for manual approval. The adapter explains DSH Auto denials, unlinked external calls and incompatible remote execution services.
 - Continue handoffs in sidebars and floating windows. Scroll through the draft in a small panel and check delivery after an interruption before sending again.
 
+## 0.4.0-rc.2.3
+
+### 中文
+
+- 修复切到聊天模式后 Agent 菜单消失、首条消息可能发送失败的问题。同一 Agent 和模型的预选项会保留。输入框会提示外部 Agent 的工具权限。
+- 从侧栏新建独立会话时，即使临时切换焦点，结果也会在原标签页所在的面板打开。来源已关闭或已切换时，保留新会话供重试。
+- DSH 工具在等待审批时发生变化，适配器会在执行前重新检查带有只读标记的查询。重新连接时，变更后的处理函数不会沿用原标记。
+
+### English
+
+- Restored the Agent menu in Chat mode and fixed a first-message failure after switching modes. Preselected settings stay with the same Agent and model. The composer explains which permissions still apply to external tools.
+- A new independent session opens in the panel containing the original sidebar tab even if focus moves during creation. If the tab closes or changes, retrying reuses the new session.
+- Queries advertised as read-only are checked again after DSH approval. A changed handler no longer inherits the previous hint when reconnecting.
+
+## 0.4.0-rc.2.2
+
+### 中文
+
+- 在 DSH 0.4.0-rc.2 中，可以从「添加 Agent」旁扫描 DSH 主机上的已知启动命令。扫描不会启动 Agent 或保存配置。重新检查连接时，保留上一次的诊断和展开状态。
+- 为可核实的成员列表和团队任务查询提供只读标注，让 Agent 按自己的权限规则判断。Antigravity 转交人工的请求保留确认步骤，DSH 仍会在执行前检查授权。
+- Antigravity 需要登录时可确认后在主机授权。支持从已核实的历史回复分叉。分叉后重新加载子会话的工具和配置，无法核实历史时保留原会话。
+- Codex 独立的浏览器完成标记不再作为回答展示，正文和代码中的相同文本仍然保留。
+
+### English
+
+- Scan the DSH host for known Agent commands next to **Add Agent** in DSH 0.4.0-rc.2. Scanning neither starts Agents nor saves settings. Connection rechecks keep the previous diagnostic and its expanded state.
+- Verified member and team task queries carry read-only hints so Agents can apply their own permission rules. Antigravity requests escalated to a person still require confirmation. DSH checks access before execution.
+- Authorize Antigravity on the host when prompted. Fork from a verified past reply and reload the child session’s tools and settings. If the history cannot be verified, the original chat stays intact.
+- Hide standalone Codex browser completion markers while preserving matching text in prose and code.
+
 ## 0.4.0-rc.2.1
 
 ### 中文

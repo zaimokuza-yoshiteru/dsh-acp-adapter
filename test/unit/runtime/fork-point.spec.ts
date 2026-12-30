@@ -28,6 +28,27 @@ const cursor = (
 })
 
 describe('completed ACP prompt fork positions', () => {
+  it('prefers a standard cursor and rejects a malformed or interrupted private position', () => {
+    const points = new AcpPromptForkPoints()
+    points.observe(message('step-3'))
+    expect(points.completed(null, true)).toEqual({ kind: 'antigravity-message', messageId: 'step-3' })
+    points.observe(cursor('c', 'step-3'))
+    expect(points.completed(null, true)).toEqual({ kind: 'cursor', cursorId: 'c' })
+    for (const last of [
+      message(),
+      message('step-01'),
+      message('step-1'),
+      {
+        sessionId: 'parent',
+        update: { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'next' } },
+      } as const,
+    ]) {
+      const malformed = new AcpPromptForkPoints()
+      malformed.observe(message('step-2'))
+      malformed.observe(last)
+      expect(malformed.completed(null, true)).toBeUndefined()
+    }
+  })
   it('keeps immutable cursor identity across prompt boundaries', () => {
     const cursors = new AcpSessionForkCursors()
     const first = new AcpPromptForkPoints(cursors)

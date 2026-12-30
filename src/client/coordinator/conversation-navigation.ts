@@ -1,5 +1,4 @@
 import type { Context } from '@deepseek-ai/cordis'
-import type { PaneId } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { openIndependentChild } from './native-session-navigation.ts'
 
@@ -33,6 +32,9 @@ export class ConversationNavigation {
     const last = this.last?.deref()
     const origin = last?.getAttribute('data-conversation-session') === source ? last : undefined
     const displayed = this.ctx.sidebarRight.mounted.getSnapshot()
+    const captured = origin && this.ctx.sidebarRight.focusedTarget(origin)
+    // Stale sidebar markup must not redirect a same-session action to the main view.
+    const main = displayed === source && !origin?.closest('[data-sidebar-right-session]')
     return (child) => {
       if (
         origin &&
@@ -42,16 +44,23 @@ export class ConversationNavigation {
           origin.getClientRects().length === 0)
       )
         throw new Error('Source conversation is no longer visible')
-      // Dockkit keeps the same conversation mounted when a tab moves during creation.
-      const panel = origin?.closest('[data-dockkit-pane], [data-dockkit-float]')
-      if (this.ctx.sidebarRight.mounted.getSnapshot() !== displayed || (!panel && displayed !== source))
-        throw new Error('Source conversation changed')
-      if (!panel) return openIndependentChild(this.ctx, child)
-      if (panel.hasAttribute('data-dockkit-float'))
-        return openIndependentChild(this.ctx, child, { destination: 'float' })
-      const paneId = panel.getAttribute('data-dockkit-pane')
-      if (!paneId) throw new Error('Source pane is unavailable')
-      openIndependentChild(this.ctx, child, { paneId: paneId as PaneId })
+      const sidebar = this.ctx.sidebarRight
+      if (sidebar.mounted.getSnapshot() !== displayed) throw new Error('Source conversation changed')
+      // A tab may move between panes or float without changing its lifetime or navigation.
+      const target = origin && sidebar.focusedTarget(origin)
+      if (main && !captured && !target) return openIndependentChild(this.ctx, child)
+      if (
+        !captured?.occurrence ||
+        target?.occurrence !== captured.occurrence ||
+        target.navigationRevision !== captured.navigationRevision ||
+        !sidebar.isTargetCurrent(target)
+      )
+        throw new Error('Source pane is unavailable')
+      openIndependentChild(
+        this.ctx,
+        child,
+        target.host === 'float' ? { destination: 'float' } : { paneId: target.paneId },
+      )
     }
   }
 }

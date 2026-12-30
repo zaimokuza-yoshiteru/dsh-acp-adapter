@@ -35,6 +35,10 @@ const directoryUnverified = {
 }
 
 const forkCopy = {
+  'auth-required': {
+    zh: 'Agent 认证失败。请重新登录或检查 ACP 连接配置。',
+    en: 'Agent authentication failed. Sign in again or check the ACP connection settings.',
+  },
   conversation: withAction(acpForkUnsupportedReason, 'conversation'),
   side: withAction(acpForkUnsupportedReason, 'side'),
   subagent: withAction(acpForkUnsupportedReason, 'subagent'),
@@ -59,8 +63,8 @@ const forkCopy = {
     en: 'The ACP conversation state could not be read. The working directory was not changed. Try again later.',
   },
   source: {
-    zh: '无法核实这个分支的来源。请从原对话最近完成的回复下方重新创建分支。',
-    en: 'The source of this branch could not be verified. Create the branch from the last completed reply in the original chat.',
+    zh: '无法核实这个分支的来源。请检查原对话与 Agent 的绑定。',
+    en: 'The source of this branch could not be verified. Check the original Agent binding.',
   },
   'agent-does-not-advertise-historical-fork': {
     zh: '无法核实此回复的历史分叉位置。可以从原对话最近完成的回复创建分支。',
@@ -71,12 +75,20 @@ const forkCopy = {
     en: 'The original chat is still running. Wait for this turn to finish before branching.',
   },
   'seed-not-latest-semantic-boundary': {
-    zh: '请从原对话最近完成的回复创建分支。',
-    en: 'Create the branch from the last completed reply in the original chat.',
+    zh: '无法确认此分支的历史边界。请在原对话重新核验所选回复。',
+    en: 'The branch boundary could not be verified. Recheck the selected reply in the original chat.',
   },
   'parent-recovery-required': {
     zh: '请先恢复原 Agent 会话，再创建分支。',
     en: 'Reconnect the original Agent session before branching.',
+  },
+  denied: {
+    zh: '已失去分叉所需的权限。请检查原对话和分支的访问权限。',
+    en: 'Fork access was revoked. Check permissions for both chats.',
+  },
+  pending: {
+    zh: '远端已创建分支，但尚未核实其历史。请先处理恢复提示。',
+    en: 'The remote branch exists but its history is unverified. Resolve the recovery prompt first.',
   },
   unavailable: {
     zh: '暂时无法从这段历史创建分支。可以回到原对话继续。',
@@ -121,6 +133,8 @@ export function forkDisplayCopy(code: string | undefined, message: string): Fork
         forkCopy['seed-not-latest-semantic-boundary'],
         forkCopy['parent-recovery-required'],
         forkCopy.unavailable,
+        forkCopy.denied,
+        forkCopy['auth-required'],
       ]
       break
     case 'ACP_WORKING_DIRECTORY_UNSUPPORTED':

@@ -48,6 +48,7 @@ export interface HandoffOwner {
   options: GenerateOptions
   toolDirectoryKey: unknown
   waitingForLaunchControls?: boolean
+  replayOnSteeringFailure?: boolean
   off?: () => void
 }
 
@@ -136,14 +137,17 @@ export class ProfileStreamDispatch {
     this.recovery.assertDispatchable(key)
     const carry: StreamChunk[] = []
     let owner = this.handoffs.get(key)
-    const retire = async (candidate: HandoffOwner, collectRemainder = false): Promise<void> => {
+    const retire = async (candidate: HandoffOwner): Promise<void> => {
       try {
         await candidate.stream.drain()
-        if (collectRemainder) carry.push(...candidate.stream.takeRemainder())
       } finally {
         this.detach(key, candidate)
       }
     }
+    const partialAnswer = (candidate: HandoffOwner) =>
+      candidate.replayOnSteeringFailure
+        ? candidate.stream.takeRemainder().filter((chunk) => chunk.type !== 'finish')
+        : []
     if (owner?.stream.closing) {
       await retire(owner)
       owner = undefined
@@ -164,6 +168,8 @@ export class ProfileStreamDispatch {
         options.signal?.aborted !== true &&
         options.purpose === undefined
       let resumed = false
+      // Each resume must establish its own policy before dispatch.
+      owner.replayOnSteeringFailure = false
       try {
         resumed = compatible && (await owner.stream.resume?.(options)) === true
       } catch (error) {
@@ -174,6 +180,7 @@ export class ProfileStreamDispatch {
         if (!localFailure) {
           await this.recovery.unconfirmedSteering(key, options.provider)
           await retire(owner).catch(() => undefined)
+          yield* partialAnswer(owner)
         }
         throw LlmError.fromFailure(
           { message: error instanceof Error ? error.message : String(error), code: 'ACP_STEERING_FAILED' },
@@ -183,7 +190,17 @@ export class ProfileStreamDispatch {
         )
       }
       if (!resumed) {
-        await retire(owner, true)
+        try {
+          await owner.stream.drain()
+          carry.push(...owner.stream.takeRemainder())
+        } catch (error) {
+          // Cancellation can fail after the old prompt has emitted more text.
+          // Keep its owner until delivery ends and never start a replacement.
+          yield* partialAnswer(owner)
+          throw error
+        } finally {
+          this.detach(key, owner)
+        }
         owner = undefined
       }
     }

@@ -13,7 +13,7 @@ import {
 import { observedLength } from './observation-events.ts'
 import { serviceIdentity } from './service-identity.ts'
 import { managedModelRetryNotice, matchesRetryInput, readModelRetry } from './managed-model-resend.ts'
-import { permitsManagedModelScope, permitsOrdinaryModelScope } from './managed-model.ts'
+import { permitsFirstTurnControls, permitsManagedModelScope, permitsOrdinaryModelScope } from './managed-model.ts'
 import { acpModelSelection } from '../../contract/model-selection.ts'
 import { readSessionFacts } from './session-facts.ts'
 
@@ -131,7 +131,7 @@ export async function retryModelSwitchInput(
       if (!currentOwner() || !isDeepStrictEqual(confirmed, retry)) throw unavailable()
     }
     const firstTurnDraft = () =>
-      ticket.committed && !agent.session.header.isSeeded && permitsOrdinaryModelScope(ctx, agent)
+      ticket.committed && permitsFirstTurnControls(ctx, agent)
         ? readSessionFacts(ctx, agent.session).firstTurnOptions
         : undefined
     const currentRoute = () => {

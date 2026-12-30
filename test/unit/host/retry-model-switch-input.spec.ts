@@ -421,12 +421,15 @@ describe('explicit retry of an unsent ACP input', () => {
     expect(h.confirmPending).toHaveBeenCalledWith('test', h.intent)
     expect(h.agent.followup).toHaveBeenCalledTimes(accepted ? 1 : 0)
   })
-  it('cannot use a retired preset to retry on a named model, even for a switchable Agent', async () => {
-    const h = fixture('acp-adapter', true)
-    await expect(h.retry()).rejects.toThrow()
-    expect(h.agent.followup).not.toHaveBeenCalled()
-    expect(h.confirmPending).not.toHaveBeenCalled()
-  })
+  it.each(['acp-adapter', 'chat'])(
+    'refuses a named-model switch retry in %s, even for a switchable Agent',
+    async (preset) => {
+      const h = fixture(preset, true)
+      await expect(h.retry()).rejects.toThrow()
+      expect(h.agent.followup).not.toHaveBeenCalled()
+      expect(h.confirmPending).not.toHaveBeenCalled()
+    },
+  )
   it('retries a named model in the original ordinary chat only for a switchable Agent', async () => {
     const unavailable = fixture('standard', false)
     await expect(unavailable.retry()).rejects.toThrow()
@@ -435,7 +438,7 @@ describe('explicit retry of an unsent ACP input', () => {
     await ordinary.retry()
     expect(ordinary.agent.followup).toHaveBeenCalledWith(ordinary.input)
   })
-  it.each(['standard', 'cordis', 'ptc', 'minimal'])(
+  it.each(['standard', 'cordis', 'ptc', 'minimal', 'chat'])(
     'retries the undispatched first input after correcting an Agent setting in %s',
     async (preset) => {
       const h = fixture(preset, false, { provider: 'acp-test', useDefault: preset === 'standard' })
@@ -455,6 +458,7 @@ describe('explicit retry of an unsent ACP input', () => {
     ['standard', { provider: 'acp-other' }],
     ['ptc', { provider: 'acp-other', useDefault: true }],
     ['cordis', { provider: 'acp-test', ordinal: 1 }],
+    ['chat', { provider: 'acp-test', ordinal: 1 }],
     ['custom', { provider: 'acp-test' }],
     ['acp-adapter', { provider: 'acp-test', useDefault: true }],
   ] as const)('refuses a first-turn ticket outside its original binding (%s, %j)', async (preset, draft) => {

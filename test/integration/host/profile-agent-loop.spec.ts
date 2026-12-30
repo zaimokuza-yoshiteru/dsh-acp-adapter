@@ -4,7 +4,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
+import { createDshToolBridge } from '../../../src/host/tools/bridge.ts'
+import Loader from '@deepseek-ai/cordis-plugin-loader'
 import { Context } from '@deepseek-ai/cordis'
 import LlmRuntime, { createUserMessage } from '@deepseek-ai/dsh-llm'
 import SessionStore from '@deepseek-ai/dsh-session-store'
@@ -174,5 +178,101 @@ describe('Profile lifecycle and Team instructions through the published AgentLoo
     expect(prompt).toContain('You are the root agent. Your name is "lead".')
     expect(prompt).not.toContain('only when the user explicitly asks')
     expect(h.agent.session.requestHeader()?.tools?.some((tool) => tool.name === 'interrupt_agent')).toBe(false)
+  })
+
+  it.each(['HTTP', 'stdio'])('advertises only live native queries as read-only over %s', async (transport) => {
+    const http = transport === 'HTTP'
+    const { ctx, agent } = await harness()
+    let team = true
+    ctx.provide('agentTeams', { isEnabled: () => team, listTasks: () => [] } as never)
+    ctx.provide('subagents', { rootOf: () => agent, namesOf: () => ({ self: 'lead' }) } as never)
+    if (http) {
+      const baseUrl = pathToFileURL(requireDsh.resolve('@deepseek-ai/dsh-base/package.json')).href
+      await ctx.plugin(Loader, { baseUrl })
+      await ctx.loader.create({ name: '@deepseek-ai/dsh-tool-agent-team' })
+      await ctx.loader.create({ name: '@deepseek-ai/dsh-tool-subagent-control', config: { interrupt: false } })
+      await ctx.loader.await()
+    } else {
+      await ctx.plugin(TeamTools, {})
+      await ctx.plugin(SubagentControls)
+    }
+    const open = async () => {
+      const schemas = ctx.tools
+        .getAll(agent)
+        .map(({ name, description, parameters }) => ({ name, description, parameters }))
+      if (!http) schemas[0]!.description = 'x'.repeat(32768)
+      const lease = await createDshToolBridge(ctx, agent.id, { mcpCapabilities: { http } }, 'antigravity', schemas)
+      if (!lease) throw new Error('expected a lease')
+      cleanup.push(() => lease.close())
+      const server = lease.servers[0]!
+      const client = new Client({ name: 'team-hints', version: '1' })
+      cleanup.push(() => client.close())
+      await client.connect(
+        'command' in server
+          ? new StdioClientTransport({
+              command: server.command,
+              args: server.args.map((arg) => arg.replace(/team-mcp-stdio\.js$/, 'team-mcp-stdio.ts')),
+              env: Object.fromEntries(server.env.map(({ name, value }) => [name, value])),
+            })
+          : new StreamableHTTPClientTransport(new URL(server.url)),
+      )
+      lease.beginPrompt(new AbortController().signal)
+      return client
+    }
+    const client = await open()
+    const entries = (await client.listTools()).tools
+    const annotated = entries.filter((t) => t.annotations?.readOnlyHint)
+    expect(annotated.map((t) => t.name).sort()).toEqual(['list_agents', 'team_task_get', 'team_task_list'])
+    expect(annotated.every((t) => !!t._meta?.['antigravity/alwaysLoad'] === http)).toBe(true)
+    expect(entries.some((t) => t.name === 'team_task_update')).toBe(true)
+    expect(entries.some((t) => t.name === 'send_message')).toBe(true)
+    if (!http) return
+    const tasks = () => client.callTool({ name: 'team_task_list', arguments: {} })
+    expect(await tasks()).toMatchObject({ isError: false })
+    const request = vi.fn(async () => 'rejected' as const)
+    ctx.provide('approval', { request } as never)
+    const undo = ctx.on('tools/pre-execute', async (exec, next) =>
+      exec.name === 'team_task_list' ? { kind: 'ask', reason: 'explicit policy' } : next(),
+    )
+    expect(await tasks()).toMatchObject({ isError: true })
+    expect(request).toHaveBeenCalledOnce()
+    undo()
+    const real = ctx.tools.get('list_agents', agent)!
+    const execute = vi.fn(real.execute)
+    const restore = agent.ctx.tools.register({ ...real, execute })
+    expect((await client.listTools()).tools.map((t) => t.name)).not.toContain('list_agents')
+    expect(await client.callTool({ name: 'list_agents', arguments: {} })).toMatchObject({ isError: true })
+    const replacement = await open()
+    const custom = (await replacement.listTools()).tools.find((t) => t.name === 'list_agents')
+    expect(custom).toBeDefined()
+    expect(custom?.annotations).toBeUndefined()
+    expect(execute).not.toHaveBeenCalled()
+    restore()
+    expect((await replacement.listTools()).tools.map((t) => t.name)).not.toContain('list_agents')
+    team = false
+    ctx.emit('agent/created', { agent } as never)
+    expect((await client.listTools()).tools.some((t) => t.name.startsWith('team_task_'))).toBe(false)
+    // A client that cached the old catalog cannot run a replacement even
+    // when a plugin mutates a registered definition in place.
+    const current = await open()
+    const body = real.execute
+    // A refresh can finish while DSH is still checking policy. A new
+    // connection must not transfer the prior hint to the refreshed handler.
+    const endRefresh = ctx.on('tools/pre-execute', async (exec, next) => {
+      if (exec.name === 'list_agents') real.execute = execute
+      return next()
+    })
+    try {
+      expect(await current.callTool({ name: 'list_agents', arguments: {} })).toMatchObject({ isError: true })
+      expect(execute).not.toHaveBeenCalled()
+      expect((await current.listTools()).tools.some((t) => t.name === 'list_agents')).toBe(false)
+      const reconnected = await open()
+      const refreshed = (await reconnected.listTools()).tools.find((t) => t.name === 'list_agents')
+      expect(refreshed).toBeDefined()
+      expect(refreshed?.annotations).toBeUndefined()
+    } finally {
+      endRefresh()
+      real.execute = body
+    }
   })
 })

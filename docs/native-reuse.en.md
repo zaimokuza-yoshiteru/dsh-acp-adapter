@@ -8,6 +8,8 @@ DSH handles input, conversations and Host tools. The external Agent manages its 
 
 New tasks use **Agent Mode** by default. DSH exposes its tools through `run_code`, which may be the only entry in the tool list. For individual DSH tools, enable **Legacy mode** under **Settings → Session modes → Built-in → Advanced settings** and select it for a new task. The external Agent controls its own composer options such as Code and Plan.
 
+**Chat mode** limits DSH tools only. The external Agent may still read or edit files and run commands under its own permissions. Check the Agent menu before your first message. Switching from Agent Mode to Chat mode keeps the options you chose for the same Agent and model. Switching models in an established ACP chat still requires a separate session.
+
 Existing sessions can keep a hidden mode. When switching models, confirm a fallback only if DSH cannot find or load the original mode. Sidebar and floating handoffs open in the same kind of panel and leave the main chat in place.
 
 In a multi-directory workspace, new sessions start in the main directory. Existing sessions can keep a different working directory, including a Git worktree. Two workspaces can share a path. Verify the workspace and destination before sharing history. Reauthorize if membership or the directory list changes.
@@ -41,7 +43,7 @@ After switching models, check the Agent settings at the bottom left of the compo
 
 For separate shortcuts, go to **Plugin details → Settings → Sessions and collaboration** and turn on **Expand common Agent settings beside the message box**. These options move back into the Agent menu when the composer narrows. The button shows a summary. Open the menu to check the other settings.
 
-**Default reasoning effort** · After checking the connection, open **Manage → Edit → Default reasoning effort**. Choose an effort for this Agent, then add model-specific choices as needed. For example, choose Medium for the Agent and Low for one model. **Reset defaults** clears both when you save.
+**Default reasoning effort** · After checking the connection, open **Edit → Default reasoning effort**. Choose an effort for this Agent, then add model-specific choices as needed. For example, choose Medium for the Agent and Low for one model. **Reset defaults** clears both when you save.
 
 An explicit choice in the conversation takes priority. When switching to a named model, DSH tries its saved effort, then the Agent preference, then the value reported by the Agent. It skips unsupported levels. Models without a separate effort control are unaffected.
 
@@ -61,6 +63,8 @@ Changing Team mode also sets the default for future root sessions. The lead’s 
 - On first binding, only ordinary chats that always used the same ACP route and have no execution record can reuse history and instructions admitted by DSH. Mid-turn injection requires explicit support from the active connection. If cancellation is necessary, the adapter waits for outstanding results and approvals to settle.
 - Forking requires a verified parent binding, an idle parent and a completed fork point. For earlier replies the adapter checks an Agent cursor, or compares Codex history through the selected message with the complete child replay, before sending the first input. Registration recovery reuses a known child ID. Even a first turn in progress can have history to inherit. Use an independent subtask to start an ACP task immediately.
 - DSH branches at the end of the turn. If you add another message or a tool runs after the visible reply, stopping the turn can leave the Agent without a matching fork point. When viewing history after a restart, the adapter may be unable to check that point in advance. Continue in the original chat and branch after the next complete reply.
+- Forking at an earlier Antigravity reply requires an ACP Server with load and fork support (stable 1.x from 1.5.28). The adapter reads the source on a temporary connection without host tools. Before the first send it verifies the full history through the selected turn and stops if the position is ambiguous. Check the model and mode shown in the new chat. It has its own tool connection.
+- If verification expires before the first send, the host restarts, or the original chat is busy, wait for that chat to become idle. Select the same reply again in the same browser tab. If the outcome is unknown, follow the recovery prompt first.
 - Member control depends on the live DSH session tree, permissions, binding and active instance. Independent forks and vendor-internal tasks do not automatically become managed members. The default under **Plugins → Subagent** applies to new members without a model. Specialized delegation tools keep their own presets.
 - DSH owns history. For unloaded, unarchived JSONL chats with ACP bindings, the adapter can repair an incorrect empty-list marker after verifying history, related records and the cache. This leaves history intact and sends no input.
 - The plugin database stores bindings, dispatch, audit and settlement. During a plugin reload in the same Host, `acpHostContinuity` retains work in progress and local results awaiting persistence. Confirmed remote results only need a local write. Hosts have separate memory queues. See [archiving and permanent deletion](storage-maintenance.md#english).

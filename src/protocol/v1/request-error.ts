@@ -34,6 +34,18 @@ function fields(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
 }
 
+function requestStatus(data: Record<string, unknown>) {
+  const info = data.codexErrorInfo
+  return data.httpStatusCode ?? data.statusCode ?? data.status ?? codexTransport(info).httpStatusCode
+}
+
+// Other Agents use text-only OAuth hints. Fork preflight needs protocol evidence.
+export function hasStructuredAuthFailure(error: RequestError): boolean {
+  if (error.code === -32000) return true
+  const data = fields(error.data)
+  return error.code === -32603 && (requestStatus(data) === 401 || data.codexErrorInfo === 'unauthorized')
+}
+
 function isServerError(status: unknown): boolean {
   return typeof status === 'number' && Number.isInteger(status) && status >= 500 && status < 600
 }
@@ -97,11 +109,10 @@ export function classifyRequestError(
       return 'ACP_UPSTREAM_ERROR'
     if (data.errorKind === 'rate_limit' && fields(data.rateLimit).status === 'rejected') return 'resource-exhausted'
   }
-  const statusCode = data.statusCode
   const info = data.codexErrorInfo
   if (peer === codexPeer && info === 'modelNotFound') return 'ACP_MODEL_UNAVAILABLE'
   if (peer === codexPeer && info === 'sessionBudgetExceeded') return 'resource-exhausted'
-  const status = data.httpStatusCode ?? statusCode ?? data.status ?? codexTransport(info).httpStatusCode
+  const status = requestStatus(data)
   if (
     status === 401 ||
     info === 'unauthorized' ||

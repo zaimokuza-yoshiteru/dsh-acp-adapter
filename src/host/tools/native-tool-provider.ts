@@ -16,6 +16,18 @@ export function service(ctx: Context, name: string): { value?: unknown } | undef
   return isolate && ctx.reflect.store[isolate]
 }
 
+// The CLI also embeds team tools as transitive dependencies. Resolve the
+// installed Host copy when the embedder mounted those plugins without a Loader.
+function providerLocation(name: string, base: string | URL = import.meta.url): string {
+  const from = createRequire(base)
+  try {
+    return from.resolve(name)
+  } catch (error) {
+    if (name !== '@deepseek-ai/dsh-tool-agent-team' && name !== '@deepseek-ai/dsh-tool-subagent-control') throw error
+    return createRequire(from.resolve('@deepseek-ai/dsh/package.json')).resolve(name)
+  }
+}
+
 export function moduleOf(ctx: Context, name: string): unknown {
   // An entry can use the Host's own module graph. Its namespace identifies the
   // loaded callback even when an embedder links a different copy of this package.
@@ -23,7 +35,7 @@ export function moduleOf(ctx: Context, name: string): unknown {
     if (entry.options.name === name && entry.fiber?.state === activeFiber) return entry.moduleNamespace
   }
   try {
-    return require(name)
+    return require(providerLocation(name))
   } catch {
     return undefined
   }
@@ -88,7 +100,7 @@ export function someToolEffect(
 
 function providerPath(owner: Fiber, packageName: string): string | undefined {
   const base = owner.entry?.parent.tree.ctx.baseUrl ?? import.meta.url
-  const path = createRequire(base).resolve(packageName)
+  const path = providerLocation(packageName, base)
   if (owner.runtime?.callback === namedExport(require(path), 'apply')) return path
 }
 

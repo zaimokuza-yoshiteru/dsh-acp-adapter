@@ -12,7 +12,8 @@ import css from './AcpAgentControl.module.css'
 import { AgentSessionMenu } from './AgentSessionMenu.ts'
 import type { AcpSessionApprovalReviewView } from '../../contract/remote.ts'
 import type { AcpScopeSnapshot } from '../data/logic.ts'
-import { supportsAcpSessionControls } from '../../contract/model-transition.ts'
+import { supportsAcpFirstTurnControls } from '../../contract/model-transition.ts'
+import dock from './AcpRecoveryDock.module.css'
 import {
   agentControlMenuGroups,
   agentControlLabel,
@@ -49,6 +50,29 @@ type AgentControlProps = PropsRuntime<'conversation.input.left'> &
     readonly sessionAccessSource: SessionAccessSource
   }
 
+/** DSH's Chat mode limits Host tools. The selected external Agent retains its own tool policy. */
+export function AcpChatModeNotice({
+  useProjection,
+  useRouteOwnership,
+  useSession,
+  defaults,
+  t,
+}: PropsRuntime<'conversation.input.dock'> &
+  Pick<AgentControlProps, 'useRouteOwnership' | 'defaults' | 't'>): ReactNode {
+  const chat = useProjection('agentPreset', (preset) => preset === 'chat')
+  const projection = useProjection('modelSelection')
+  const selection = composerSelection(projection, useComposerDefault(defaults) ?? undefined)
+  const owned = useRouteOwnership((routes) => includesRoute(routes.providers, selection?.provider))
+  const imported = useProjection('acpExecution', (view) => view?.completedWithoutModel === true)
+  const active = useSession((state) => !state.removed && state.subagent === null)
+  if (!chat || !owned || !active || imported) return null
+  return h(
+    'div',
+    { className: dock.dock, role: 'note', 'data-acp-chat-mode': '' },
+    h('div', { className: dock.localStatus }, t('agentChatModeNotice')),
+  )
+}
+
 /** The renderer owns the composer document even when this package runs in a separate iframe. */
 export function MountedAcpAgentControl(props: AgentControlProps): ReactNode {
   const [page, setPage] = useState<Document | null>(null)
@@ -80,7 +104,7 @@ export function AcpAgentControl({
   sessionAccessSource,
 }: AgentControlProps & { page: Document | undefined }): ReactNode {
   const projection = useProjection('modelSelection')
-  const supportsPreselection = supportsAcpSessionControls(useProjection('agentPreset'))
+  const supportsPreselection = supportsAcpFirstTurnControls(useProjection('agentPreset'))
   const expanded = useAgentSettings((state) => state.status === 'ready' && state.value?.expandAgentSettings === true)
   const sessionTitle = useProjection('title')
   const running = useSession((state) => state.running)

@@ -26,6 +26,7 @@ const copy: Record<AcpUiOutcome, AcpLocaleKey> = {
   'fork-workspace-attach-failed': 'nativeForkWorkspaceAttachFailed',
   'fork-storage-failed': 'nativeForkStorageFailed',
   'fork-access-denied': 'nativeForkAccessDenied',
+  'fork-auth-required': 'nativeForkAuthRequired',
   'fork-unavailable': 'nativeForkUnavailable',
   'fork-unsupported': 'auditForkUnsupported',
   'fork-history-unsupported': 'nativeForkHistoryUnsupported',
