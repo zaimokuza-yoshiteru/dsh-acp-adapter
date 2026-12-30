@@ -522,6 +522,7 @@ export async function installInstalledProfileRegistry(
     return {
       isUnattended,
       observeNativeBlocks: (receive) => delegationPolicy.observeNativeBlocks(requestOwner, receive),
+      recordBlockedReply: (text) => delegationPolicy.recordBlockedReply(requestOwner, text),
       reportBlockedToLead: (text, signal) => delegationPolicy.reportBlockedToLead(requestOwner, text, signal),
       ...(userQuestions === undefined
         ? {}

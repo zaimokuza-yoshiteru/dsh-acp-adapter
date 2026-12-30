@@ -6,6 +6,7 @@ import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
 import { delegationInteractionRecord, type DelegationInteraction } from '../../contract/delegation.ts'
 import { permissionCopy } from '../../domain/policy/permission-copy.ts'
 import { captureSubagentTree, localSubagentIdentity } from '../subagent/tree.ts'
+import { installBlockedSettlements } from '../subagent/blocked-settlement.ts'
 import type { Config } from './config.ts'
 import { hostLocale } from './host-locale.ts'
 import { sessionFactsReader } from './session-facts.ts'
@@ -17,7 +18,7 @@ declare module '@deepseek-ai/cordis' {
 }
 
 export function installDelegationPolicy(ctx: Context, config: Config, ownsProvider: (provider: string) => boolean) {
-  const activePrompts = new WeakMap<Agent, (reason: string) => void>()
+  const activePrompts = new WeakMap<Agent, { receive: (reason: string) => void; asked: Map<string, string> }>()
   const facts = sessionFactsReader(ctx)
   const preference = (agent: Agent) => facts(agent.session).delegationInteraction ?? null
   const defaultInteraction = () => config.delegationInteraction?.get() ?? 'members'
@@ -42,13 +43,31 @@ export function installDelegationPolicy(ctx: Context, config: Config, ownsProvid
     const provider = agent?.model.current()?.provider ?? agent?.session.requestHeader()?.config.provider
     return agent !== undefined && provider !== undefined && ownsProvider(provider) && unattended(agent)
   }
+  // DSH may reject the request under 'never' without dispatching approval/request.
+  // Trust only a committed pair in the same live prompt. Never relay reasons or arguments.
+  ctx.on('session/event', (session, event) => {
+    if (event.type !== 'approval/asked' && event.type !== 'approval/decided') return
+    const agent = ctx.get('agents', false)?.get(session.id)
+    if (!agent || agent.session !== session || !session.isOwnSeq(event.seq)) return
+    const prompt = activePrompts.get(agent)
+    if (!prompt) return
+    if (event.type === 'approval/asked') {
+      if (ownsUnattended(agent)) {
+        const tool = event.data.toolName
+        prompt.asked.set(event.data.id, /^[\w.-]{1,80}$/.test(tool) ? tool : '')
+      }
+      return
+    }
+    const tool = prompt.asked.get(event.data.id)
+    prompt.asked.delete(event.data.id)
+    if (tool === undefined || event.data.outcome !== 'rejected' || !ownsUnattended(agent)) return
+    const copy = permissionCopy(hostLocale(ctx))
+    prompt.receive(copy.delegatedRejection(tool || copy.acpTool))
+  })
   ctx.on(
     'approval/request',
     async (req, next) => {
       if (!ownsUnattended(req.agent)) return next()
-      const copy = permissionCopy(hostLocale(ctx))
-      const tool = /^[\w.-]{1,80}$/.test(req.toolName) ? req.toolName : copy.acpTool
-      activePrompts.get(req.agent)?.(copy.unattendedPermission(tool))
       return 'rejected'
     },
     { prepend: true },
@@ -58,7 +77,7 @@ export function installDelegationPolicy(ctx: Context, config: Config, ownsProvid
     async (req, next) => {
       if (req.agent && ownsUnattended(req.agent)) {
         const reason = permissionCopy(hostLocale(ctx)).unattendedQuestion
-        activePrompts.get(req.agent)?.(reason)
+        activePrompts.get(req.agent)?.receive(reason)
         throw new HarnessError(reason, 'ACP_DELEGATED_INPUT_REQUIRED')
       }
       return next()
@@ -67,10 +86,12 @@ export function installDelegationPolicy(ctx: Context, config: Config, ownsProvid
   )
   const policy = {
     unattended,
+    recordBlockedReply: installBlockedSettlements(ctx),
     observeNativeBlocks(agent: Agent, receive: (reason: string) => void) {
-      activePrompts.set(agent, receive)
+      const prompt = { receive, asked: new Map<string, string>() }
+      activePrompts.set(agent, prompt)
       return () => {
-        if (activePrompts.get(agent) === receive) activePrompts.delete(agent)
+        if (activePrompts.get(agent) === prompt) activePrompts.delete(agent)
       }
     },
     async reportBlockedToLead(agent: Agent, text: string, signal: AbortSignal) {
