@@ -30,6 +30,8 @@ DSH defaults to `ask`. The `never` policy immediately rejects requests requiring
 
 The adapter marks verified DSH queries for member lists, team task lists and task details as read-only. Agents may use these hints to reduce prompts. Queries can still reveal project data. Keep explicit permission rules for operations you want to confirm each time.
 
+**The request changed or disappeared. Should I approve it?** Decline a stale prompt and verify the current operation. When a cancellation or change coincides with your response, the Agent may still receive the earlier decision. If you already responded, check the result in the session and workspace before trying again.
+
 ## Team-scoped rules and background runs
 
 In the lead chat, open **Select model → Subagents → When human input is needed**. This setting affects subsequent requests from ACP leads and members managed by the adapter in this team. You can set it before creating the first member. Choose **Global** to restore the default from **Plugin details → Settings → Sessions and collaboration → Delegation and teams**.
