@@ -19,6 +19,10 @@
 
 WorkBuddy Code CLI 与 CodeBuddy 共用入口。WorkBuddy 桌面内嵌程序和云任务 API 有各自的接入方式。[腾讯 ACP 文档](https://www.codebuddy.cn/docs/cli/acp)
 
+### Claude 首次发送时要求登录
+
+终端里能使用 Claude，插件首次发送仍要求登录时，请在运行 DSH 的主机上核对 Claude 的登录方式。DSH 本地进程服务会过滤敏感环境变量。仅在终端配置的凭据可能无法传给 Agent。能列出模型也不代表可以发送消息。不要将密钥贴入对话、日志或问题反馈。
+
 ### Antigravity 已登录，ACP 仍要求认证
 
 1. 在运行 Agent 的主机上执行 `agy login --status`，核对账号。未登录时执行 `agy login`。如果连接使用了自定义启动器，请将 `agy` 换成对应的命令。

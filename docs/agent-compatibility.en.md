@@ -19,6 +19,10 @@ Install the CLI and any required ACP adapter. Sign in from a terminal. The plugi
 
 WorkBuddy Code CLI shares the CodeBuddy CLI entry. Tencent provides separate interfaces for the WorkBuddy desktop runtime and cloud task API. [Tencent ACP documentation](https://www.codebuddy.cn/docs/cli/acp)
 
+### Claude requests sign-in on the first message
+
+If Claude works in a terminal but the first message in DSH requires sign-in, check how Claude is authenticated on the host that runs DSH. The local process service filters sensitive environment variables. Credentials available only in the shell may be absent from the Agent process. Listing models does not confirm access to inference. Keep secrets out of chats, logs and issue reports.
+
 ### ACP requests authentication after Antigravity CLI sign-in
 
 1. Run `agy login --status` on the Agent host and check the account. Run `agy login` if signed out. Substitute the configured launcher for `agy` when using a custom command.
