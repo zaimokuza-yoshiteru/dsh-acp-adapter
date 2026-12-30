@@ -6,6 +6,11 @@ export function supportsAcpSessionControls(preset: unknown): boolean {
   return preset === 'standard' || preset === 'cordis' || preset === 'ptc' || preset === 'minimal'
 }
 
+/** Chat can confirm Agent options before sending without supporting in-place model changes. */
+export function supportsAcpFirstTurnControls(preset: unknown): boolean {
+  return preset === 'chat' || supportsAcpSessionControls(preset)
+}
+
 /** Only a switchable Agent in a native mode can confirm a named target on the existing session. */
 export function isAcpSessionModelSwitch(
   previous: ModelRoute | null | undefined,

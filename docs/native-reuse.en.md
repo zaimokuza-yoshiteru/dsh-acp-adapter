@@ -6,6 +6,8 @@ DSH handles input, conversations and Host tools. The external Agent manages its 
 
 ## Sessions and input
 
+**Chat mode** limits DSH tools only. The external Agent may still read or edit files and run commands under its own permissions. Check the Agent menu before your first message. Switching from Standard mode to Chat mode keeps the options you chose for the same Agent and model. Switching models in an established ACP chat still requires a separate session.
+
 In a multi-directory workspace, new sessions start in the main directory. Existing sessions can keep a different working directory, including a Git worktree. Two workspaces can share a path. Verify the workspace and destination before sharing history. Reauthorize if membership or the directory list changes.
 
 | Goal                      | Steps                                                                                                                                                                                                                                                                                                              |

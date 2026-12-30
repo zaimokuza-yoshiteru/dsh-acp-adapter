@@ -5,6 +5,9 @@ import { createRequire } from 'node:module'
 import { nativeToolProvider } from './native-tool-provider.ts'
 
 const require = createRequire(import.meta.url)
+// A new connection can reuse the same live definition. A replacement
+// implementation needs a new registration to qualify for the hint again.
+const knownHandlers = new WeakMap<ToolDefinition, ToolDefinition['execute']>()
 
 // DSH's ToolSchema has no side-effect field. These are queries for every
 // valid input in the pinned Host. Concurrency safety alone also covers writes.
@@ -38,9 +41,11 @@ export function isNativeReadOnlyQuery(ctx: Context, agent: Agent, definition: To
     if (!path) return false
     const declared = require('../../../package.json') as { engines: { dsh: string } }
     const installed = createRequire(path)(provider + '/package.json') as { name?: string; version?: string }
-    return (
-      installed.name === provider && typeof installed.version === 'string' && installed.version === declared.engines.dsh
-    )
+    if (installed.name !== provider || installed.version !== declared.engines.dsh) return false
+    const handler = knownHandlers.get(definition)
+    if (handler) return handler === definition.execute
+    knownHandlers.set(definition, definition.execute)
+    return true
   } catch {
     return false
   }

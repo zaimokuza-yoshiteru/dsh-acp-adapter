@@ -256,12 +256,22 @@ describe('Profile lifecycle and Team instructions through the published AgentLoo
     // when a plugin mutates a registered definition in place.
     const current = await open()
     const body = real.execute
+    // A refresh can finish while DSH is still checking policy. A new
+    // connection must not transfer the prior hint to the refreshed handler.
+    const endRefresh = ctx.on('tools/pre-execute', async (exec, next) => {
+      if (exec.name === 'list_agents') real.execute = execute
+      return next()
+    })
     try {
-      real.execute = execute
       expect(await current.callTool({ name: 'list_agents', arguments: {} })).toMatchObject({ isError: true })
       expect(execute).not.toHaveBeenCalled()
       expect((await current.listTools()).tools.some((t) => t.name === 'list_agents')).toBe(false)
+      const reconnected = await open()
+      const refreshed = (await reconnected.listTools()).tools.find((t) => t.name === 'list_agents')
+      expect(refreshed).toBeDefined()
+      expect(refreshed?.annotations).toBeUndefined()
     } finally {
+      endRefresh()
       real.execute = body
     }
   })

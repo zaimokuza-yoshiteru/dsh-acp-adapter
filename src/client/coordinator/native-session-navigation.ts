@@ -197,7 +197,7 @@ export function nextIndependentAction(outcome: IndependentSessionOutcome | 'busy
 export function independentSessionNavigation(
   sessions: Pick<ISessions, 'create'>,
   locate: (source: SessionId) => CrossBackendLocation | undefined,
-  open: (child: SessionId, source: SessionId) => void,
+  captureOpen: (source: SessionId) => (child: SessionId) => void,
   reconcile: (child: SessionId, location: CrossBackendLocation) => Promise<'missing' | 'created' | 'ungrouped'>,
   unavailable?: (preset: string) => Promise<boolean>,
   repairDefault?: (repair: DefaultPresetRepair, child: SessionId, current: () => boolean) => Promise<SessionId>,
@@ -220,6 +220,8 @@ export function independentSessionNavigation(
     if (!current() || busy.has(source)) return 'idle'
     busy.add(source)
     try {
+      // Capture this click before any Host round trip. A retry may originate in a different pane.
+      const open = captureOpen(source)
       let destination = pending.get(source)
       if (destination?.phase === 'uncertain' && destination.attempted) {
         // A missing response may still have published the requested identity.
@@ -287,7 +289,7 @@ export function independentSessionNavigation(
       // child in the original workspace would silently mint a second Session.
       if (destination.phase === 'ungrouped' && action !== 'open-existing') return 'ungrouped'
       try {
-        open(destination.child, source)
+        open(destination.child)
       } catch {
         return destination.phase === 'ungrouped' ? 'ungrouped-open-failed' : 'open-failed'
       }
