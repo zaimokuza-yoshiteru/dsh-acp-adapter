@@ -1,5 +1,6 @@
 import {
   providerFailureHint,
+  quotaLimits,
   localizedFailure,
   resetTimeCopy,
   retrySecondsCopy,
@@ -8,6 +9,8 @@ import {
   codexUsageLimit,
   codexClockCopy,
   checkCodexUsage,
+  contactCodexAdmin,
+  scopedWeeklyLimit,
   switchCodexModel,
   type FailureCopy,
 } from '../../contract/turn-failure.ts'
@@ -380,7 +383,7 @@ function codexQuotaMessage(
   const next = retry || when || reviewAdvice || (!more.length && localizedFailure(checkCodexUsage, zh))
   const admin =
     extra.some((line) => /^To get more access now, send a request to your admin or /i.test(line)) &&
-    (zh ? '如需提前恢复，请联系管理员。' : 'For earlier access, contact your administrator.')
+    localizedFailure(contactCodexAdmin, zh)
   const switchModel = named && localizedFailure(switchCodexModel, zh)
   return joinDiagnostics(zh, hint, switchModel, next, admin, ...more)
 }
@@ -442,39 +445,29 @@ function claudeFailureHint(data: Record<string, unknown>, code: string, zh: bool
         : 'Check Claude sign-in and access to the model provider.'
   }
   if (code !== 'ACP_RESOURCE_EXHAUSTED') return
-  if (data.errorKind === 'billing_error')
-    return zh ? 'Claude 计费异常，请检查账户余额和账单。' : 'Check your Claude balance and billing settings.'
-  if (data.errorKind === 'account_on_hold')
-    return zh
-      ? 'Claude 账户已暂停使用，请检查账户状态或联系管理员。'
-      : 'Your Claude account is on hold. Check your account or contact your administrator.'
+  if (data.errorKind === 'billing_error') return localizedFailure(quotaLimits.claudeBilling, zh)
+  if (data.errorKind === 'account_on_hold') return localizedFailure(quotaLimits.claudeHold, zh)
   if (data.errorKind !== 'rate_limit') return
   const meter = data.meterId ?? fields(data.rateLimit).rateLimitType
   // The same seven_day meter is used by the plan and by individual models.
   // Only expose known model names. Pool IDs can include private labels.
   const weekly = meter === 'seven_day' ? data.poolId : meter
   if (weekly === 'seven_day_opus' || weekly === 'seven_day_sonnet') {
-    const model = weekly === 'seven_day_opus' ? 'Opus' : 'Sonnet'
-    return zh ? `Claude ${model} 本周额度已用完。` : `You’ve reached your weekly Claude ${model} usage limit.`
+    return localizedFailure(weekly === 'seven_day_opus' ? quotaLimits.claudeOpus : quotaLimits.claudeSonnet, zh)
   }
   switch (meter) {
     case 'five_hour':
-      return zh ? 'Claude 5 小时额度已用完。' : 'You’ve reached your 5-hour Claude usage limit.'
+      return localizedFailure(quotaLimits.claudeFive, zh)
     case 'seven_day':
-      if (data.poolId && data.poolId !== 'plan')
-        return zh ? '本次请求适用的每周额度已用完。' : 'This request reached its weekly usage limit.'
-      return zh ? 'Claude 本周额度已用完。' : 'You’ve reached your weekly Claude usage limit.'
+      if (data.poolId && data.poolId !== 'plan') return localizedFailure(scopedWeeklyLimit, zh)
+      return localizedFailure(quotaLimits.claudeWeek, zh)
     case 'seven_day_overage_included':
-      return zh
-        ? 'Claude 本周额度（含额外用量）已用完。'
-        : 'You’ve reached your weekly Claude limit, including extra usage.'
+      return localizedFailure(quotaLimits.claudeIncluded, zh)
     case 'overage':
     case 'monthly_cap':
-      return zh
-        ? 'Claude 额外用量的月度支出已达上限。'
-        : 'You’ve reached your monthly spending limit for extra Claude usage.'
+      return localizedFailure(quotaLimits.claudeOverage, zh)
     default:
-      return zh ? 'Claude 额度已用完。' : 'You’ve reached your Claude usage limit.'
+      return localizedFailure(quotaLimits.claude, zh)
   }
 }
 
@@ -556,7 +549,7 @@ export function requestFailureMessage(
       : 'Codex stopped after several actions were denied. Expand the failed steps to see why.'
   } else if (claude) hint = claude
   else if (exhausted && (data.code === 'insufficient_quota' || error.code === -32011))
-    hint = zh ? '可用额度已用完。' : 'You’ve reached your usage limit.'
+    hint = localizedFailure(quotaLimits.generic, zh)
   if (!retry && !lines.length) {
     if (!codexHint && (code === 'ACP_RATE_LIMITED' || code === 'ACP_UPSTREAM_ERROR'))
       hint += zh ? '请稍后重试。' : ' Try again later.'

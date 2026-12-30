@@ -1,6 +1,11 @@
 /** Only adapter-authored phrases and validated time values belong in the collapsed error row. */
 export type FailureCopy = { readonly zh: string; readonly en: string }
 
+export const scopedWeeklyLimit = {
+  zh: '本次请求适用的每周额度已用完。',
+  en: 'This request reached its weekly usage limit.',
+}
+
 export function localizedFailure(copy: FailureCopy, zh: boolean): string {
   return zh ? copy.zh : copy.en
 }

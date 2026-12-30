@@ -1,7 +1,18 @@
 import { codexFailureSummary } from './codex-failure.ts'
-export { localizedFailure, readRetryCopy, resetTimeCopy, retrySecondsCopy, type FailureCopy } from './failure-copy.ts'
+import { localizedFailure, type FailureCopy } from './failure-copy.ts'
+import { limitSummary } from './limit-feedback.ts'
+
+export { quotaLimits, rateLimits, adjustQuota } from './limit-feedback.ts'
+export {
+  scopedWeeklyLimit,
+  localizedFailure,
+  resetTimeCopy,
+  retrySecondsCopy,
+  type FailureCopy,
+} from './failure-copy.ts'
 export {
   checkCodexUsage,
+  contactCodexAdmin,
   codexClockCopy,
   codexLimits,
   codexSpend,
@@ -9,23 +20,26 @@ export {
   switchCodexModel,
 } from './codex-failure.ts'
 
+const providerHints = new Map<string, FailureCopy>([
+  ['ACP_RESOURCE_EXHAUSTED', { zh: 'Agent 的资源或配额已耗尽。', en: 'The Agent reached a resource or usage limit.' }],
+  ['ACP_RATE_LIMITED', { zh: '请求过于频繁。', en: 'The Agent reached a rate limit.' }],
+  [
+    'ACP_CONTEXT_WINDOW_EXCEEDED',
+    {
+      zh: '超出模型上下文窗口，请缩短输入或开启新会话。',
+      en: 'The context window is full. Shorten the input or start a new chat.',
+    },
+  ],
+  [
+    'ACP_MODEL_UNAVAILABLE',
+    { zh: '当前模型不可用，请选择其他模型。', en: 'This model is unavailable. Choose a different model.' },
+  ],
+  ['ACP_UPSTREAM_ERROR', { zh: '模型服务暂时不可用。', en: 'The model service is temporarily unavailable.' }],
+])
+
 export function providerFailureHint(code: string, zh: boolean): string {
-  switch (code) {
-    case 'ACP_RESOURCE_EXHAUSTED':
-      return zh ? 'Agent 的资源或配额已耗尽。' : 'The Agent reached a resource or usage limit.'
-    case 'ACP_RATE_LIMITED':
-      return zh ? '请求过于频繁。' : 'The Agent reached a rate limit.'
-    case 'ACP_CONTEXT_WINDOW_EXCEEDED':
-      return zh
-        ? '超出模型上下文窗口，请缩短输入或开启新会话。'
-        : 'The context window is full. Shorten the input or start a new chat.'
-    case 'ACP_MODEL_UNAVAILABLE':
-      return zh ? '当前模型不可用，请选择其他模型。' : 'This model is unavailable. Choose a different model.'
-    case 'ACP_UPSTREAM_ERROR':
-      return zh ? '模型服务暂时不可用。' : 'The model service is temporarily unavailable.'
-    default:
-      return ''
-  }
+  const copy = providerHints.get(code)
+  return copy ? localizedFailure(copy, zh) : ''
 }
 
 export const disconnectedAfterSend = {
@@ -39,8 +53,8 @@ export function acpFailureSummary(code: string | undefined, diagnostic: string, 
   if (!code?.startsWith('ACP_')) return
   const codex = codexFailureSummary(code, diagnostic, zh)
   if (codex) return codex
-  const provider = providerFailureHint(code, zh)
-  if (provider) return provider
+  const provider = providerHints.get(code)
+  if (provider) return limitSummary(code, diagnostic, zh, provider) ?? localizedFailure(provider, zh)
   switch (code) {
     case 'ACP_CRASH':
       if (diagnostic === disconnectedAfterSend.zh || diagnostic === disconnectedAfterSend.en)

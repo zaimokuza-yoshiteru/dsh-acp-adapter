@@ -1,4 +1,4 @@
-import { localizedFailure, readRetryCopy, type FailureCopy } from './failure-copy.ts'
+import { scopedWeeklyLimit, localizedFailure, readRetryCopy, type FailureCopy } from './failure-copy.ts'
 
 export const codexSpend = {
   workspaceCredits: {
@@ -40,6 +40,7 @@ export const codexLimits = {
 } satisfies Record<string, FailureCopy>
 
 export function codexUsageLimit(scoped: boolean, period?: 'PT5H' | 'P7D'): FailureCopy {
+  if (scoped && period === 'P7D') return scopedWeeklyLimit
   const zh = period === 'PT5H' ? '5 小时' : period === 'P7D' ? '本周' : ''
   const en = period === 'PT5H' ? '5-hour ' : period === 'P7D' ? 'weekly ' : ''
   return {
@@ -59,6 +60,10 @@ export const codexDenied = {
 export const checkCodexUsage = {
   zh: '请在「套餐与额度」或 Codex 中查看用量。',
   en: 'Check your usage in Plan and quota or in Codex.',
+}
+export const contactCodexAdmin = {
+  zh: '如需提前恢复，请联系管理员。',
+  en: 'For earlier access, contact your administrator.',
 }
 export const switchCodexModel = { zh: '可切换模型。', en: 'You can switch models.' }
 
@@ -81,12 +86,14 @@ export function codexClockValue(value: string | undefined): string | undefined {
 
 const usageLimits = [undefined, 'PT5H', 'P7D'] as const
 const limits = [
+  // Preserve the original scoped label on saved Chinese turns.
+  { ...scopedWeeklyLimit, zh: '本次请求适用的本周额度已用完。' },
   ...Object.values(codexSpend),
   ...Object.values(codexLimits),
   ...usageLimits.flatMap((period) => [codexUsageLimit(false, period), codexUsageLimit(true, period)]),
 ]
 
-function readClock(text: string, zh: boolean, review: boolean): FailureCopy | undefined {
+export function readCodexClock(text: string, zh: boolean, review: boolean): FailureCopy | undefined {
   const pattern = review
     ? zh
       ? /^自动审批提示可在 ([\w:, ]{4,48}) 重试。/
@@ -117,12 +124,16 @@ export function codexFailureSummary(code: string, diagnostic: string, zh: boolea
     }
     if (rest.startsWith(space)) rest = rest.slice(space.length)
     const action =
-      readClock(rest, sourceZh, false) ??
+      readCodexClock(rest, sourceZh, false) ??
       (rest === checkCodexUsage[source] ? checkCodexUsage : undefined) ??
-      (!review && (readRetryCopy(rest, sourceZh) ?? readClock(rest, sourceZh, true)))
+      (!review && (readRetryCopy(rest, sourceZh) ?? readCodexClock(rest, sourceZh, true)))
     // Protocol errors may otherwise contain an arbitrary provider message.
     if (review && (!action || action[source] !== rest)) return
-    if (action) parts.push(action)
+    if (action) {
+      parts.push(action)
+      if (!review && rest.slice(action[source].length) === space + contactCodexAdmin[source])
+        parts.push(contactCodexAdmin)
+    }
     return parts.map((copy) => localizedFailure(copy, zh)).join(zh ? '' : ' ')
   }
 }

@@ -157,6 +157,8 @@ const ALLOWED_CROSS_FILE_EDGES = new Set([
   'runtime/session/antigravity-auth.ts->agents/antigravity.ts',
   'protocol/v1/errors.ts->contract/redaction.ts',
   // Share only the dependency-free provider hints between protocol diagnostics and the native turn summary.
+  'protocol/v1/codebuddy-error.ts->contract/turn-failure.ts',
+  'protocol/v1/opencode-error.ts->contract/turn-failure.ts',
   'protocol/v1/request-error.ts->contract/turn-failure.ts',
   // The ledger and its durable decoder share the recorded shape; projected row identities
   // also use one unambiguous anchor across recovery, lookup, and SQLite migration.
