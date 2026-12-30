@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 import { isBuiltin } from 'node:module'
-import { dirname, join, normalize } from 'node:path'
+import { dirname, join, normalize, relative } from 'node:path'
 import ts from 'typescript'
 
 /** Scan emitted code. A development-only dependency or a hoisted copy from
@@ -24,10 +24,7 @@ export function findMissingRuntimeImports(
     for (const { fileName: specifier } of ts.preProcessFile(source, true, true).importedFiles) {
       if (isBuiltin(specifier)) continue
       if (!specifier.startsWith('.')) {
-        const name = specifier
-          .split('/')
-          .slice(0, specifier.startsWith('@') ? 2 : 1)
-          .join('/')
+        const name = packageName(specifier)
         if (!packages.has(name)) failures.push({ file, specifier, resolved: '<undeclared package>' })
         else if (!canResolveExport(specifier)) failures.push({ file, specifier, resolved: '<missing package export>' })
         continue
@@ -64,4 +61,39 @@ function runtimeCandidates(file: string, resolved: string) {
   // The package ships .js and .mjs as ESM. Only CommonJS probes extensions.
   if (!file.endsWith('.cjs') || /\.[cm]?js$/.test(resolved) || resolved.endsWith('.json')) return [resolved]
   return [resolved, `${resolved}.js`, `${resolved}/index.js`]
+}
+
+function packageName(specifier: string) {
+  return specifier
+    .split('/')
+    .slice(0, specifier.startsWith('@') ? 2 : 1)
+    .join('/')
+}
+
+/** Only follow declarations reachable from a public entry. Private emit can name dev dependencies. */
+export function verifyPublicTypes(
+  root: string,
+  entries: string[],
+  packages: ReadonlySet<string>,
+  files: ReadonlySet<string>,
+) {
+  const pending = new Set(entries.map(normalizeFile))
+  const options = { module: ts.ModuleKind.NodeNext }
+  for (const file of pending) {
+    if (!files.has(file)) throw new Error('Missing public declaration in package: ' + file)
+    const path = join(root, file)
+    const source = ts.sys.readFile(path)
+    if (source === undefined) throw new Error('Cannot read public declaration: ' + file)
+    for (const { fileName: specifier } of ts.preProcessFile(source, true, true).importedFiles) {
+      if (isBuiltin(specifier)) continue
+      if (!specifier.startsWith('.')) {
+        if (!packages.has(packageName(specifier))) throw new Error(file + ' exposes undeclared package ' + specifier)
+        continue
+      }
+      const local = ts.resolveModuleName(specifier, path, options, ts.sys).resolvedModule
+      if (!local) throw new Error(file + ' cannot resolve ' + specifier)
+      pending.add(normalizeFile(relative(root, local.resolvedFileName)))
+    }
+  }
+  return pending.size
 }
