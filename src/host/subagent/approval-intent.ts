@@ -5,7 +5,10 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-team'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import type { Session, SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
+import type {} from '@deepseek-ai/dsh-tool-registry-ptc/types'
+import { plainToolRecord } from '../../agents/mcp-tool.ts'
 import { redactSecretText } from '../../domain/policy/events.ts'
+import { isProgramTool } from '../tools/program-call-receipts.ts'
 import { captureSubagentTree, localSubagentIdentity } from './tree.ts'
 
 type TaskRole = 'user' | 'parent' | 'reference'
@@ -57,12 +60,20 @@ export function approvalReviewInput(
   return { task: () => renderTask(messages, baseRole), model, ...(capture && { capture }) }
 }
 
+// Only the live Host can open a program. Neither Agent output nor a replayed
+// result is evidence that a particular child was actually started.
+type Dispatch = { seq: number; digest: string } | (() => void) | null
+type Program = Map<string, Dispatch>
+type DispatchEvent = Extract<SessionEvent, { type: 'tool/ptc-dispatch-start' | 'tool/ptc-dispatch' }>
+
 interface ObservedTurn {
   readonly number: number
   readonly identity: symbol
   revision: number
   readonly messages: Map<string, UserMessage>
-  readonly calls: Map<number, { id: string; finish(meta: unknown): void }>
+  readonly calls: Map<number, { id: string; finish(ok: boolean, meta: unknown): void }>
+  pendingSpawns: number
+  readonly programs: Map<string, Program | null>
   readonly children: Map<string, { seq: number; child: Agent }>
   userGoal?: UserMessage | null
 }
@@ -81,6 +92,7 @@ function spawnPrompt(args: string): unknown {
 
 interface ChildDelegation {
   firstTurn?: symbol | undefined
+  requiresReceipt?: boolean
   boardWork?: boolean
   origin?: { parent: WeakRef<Agent>; turn: symbol; inputId: string; promptDigest: string }
 }
@@ -118,6 +130,8 @@ export class ApprovalReviewIntents {
         identity: Symbol(),
         messages: new Map(),
         calls: new Map(),
+        pendingSpawns: 0,
+        programs: new Map(),
         children: new Map(),
       }
       this.turns.set(session, turn)
@@ -152,23 +166,96 @@ export class ApprovalReviewIntents {
       const child = this.ctx.get('agents', false)?.get(event.data.childId)
       if (child && child.session.header.parentSession === session.header.id) {
         turn.children.set(event.data.name, { seq: event.seq, child })
-        this.children.set(child, { firstTurn: this.turns.get(child.session)?.identity })
+        this.children.set(child, {
+          firstTurn: this.turns.get(child.session)?.identity,
+          // A child can ask before its direct call or program finishes. Never infer a
+          // broader grant from the delegation alone while evidence is missing.
+          requiresReceipt: turn.pendingSpawns > 0 || turn.programs.size > 0,
+        })
       }
-    } else if (event.type === 'tool/call' && event.data.name === 'subagent' && event.data.turn === turn.number) {
-      const finish = this.spawnResult(session, event.data.turn, event.seq + 1, spawnPrompt(event.data.arguments))
-      if (finish) turn.calls.set(event.seq, { id: event.data.callId, finish })
+    } else if (event.type === 'tool/call' && event.data.turn === turn.number) {
+      const { callId: id, name } = event.data
+      if (isProgramTool(name)) {
+        const finish = this.beginProgram(session, turn.number, id)
+        if (finish) turn.calls.set(event.seq, { id, finish })
+      } else if (name === 'subagent') {
+        const finish = this.beginSpawn(session, turn.number, event.seq + 1, spawnPrompt(event.data.arguments))
+        if (finish) turn.calls.set(event.seq, { id, finish })
+      }
+    } else if (event.type === 'tool/ptc-dispatch-start' || event.type === 'tool/ptc-dispatch') {
+      this.observeDispatch(session, turn, event)
     } else if (event.type === 'tool/result') {
       const sourceSeq = event.sourceEventSeqs?.length === 1 ? event.sourceEventSeqs[0] : undefined
       if (sourceSeq === undefined) return
       const call = turn.calls.get(sourceSeq)
       turn.calls.delete(sourceSeq)
-      if (call && !event.data.message.isError && call.id === event.data.message.source.callId)
-        call.finish(event.data.meta)
+      if (call)
+        call.finish(
+          event.data.turn === turn.number &&
+            !event.data.message.isError &&
+            call.id === event.data.message.source.callId,
+          event.data.meta,
+        )
+    }
+  }
+
+  private observeDispatch(session: Session, turn: ObservedTurn, event: DispatchEvent) {
+    const { rootCallId, parentCallId, subCallId, name } = event.data
+    const program = turn.programs.get(rootCallId)
+    if (!program || name !== 'subagent' || parentCallId !== rootCallId || !subCallId) return
+    const args = plainToolRecord(event.data.arguments)
+    const digest = args && promptDigest(JSON.stringify(args))
+    if (event.type === 'tool/ptc-dispatch-start') {
+      program.set(subCallId, program.has(subCallId) || !digest ? null : { seq: event.seq, digest })
+      return
+    }
+    // Logs can settle out of order. Consume each pair once and invalidate
+    // any conflicting result, even after an earlier successful activation.
+    const start = program.get(subCallId)
+    program.set(subCallId, null)
+    if (!start || typeof start === 'function' || start.digest !== digest || event.data.isError !== false) return
+    const child = childName(event.data.meta)
+    if (!child || (args?.name !== undefined && args.name !== child)) return
+    const spawn = this.spawnResult(session, turn.number, start.seq + 1, args?.prompt)
+    const before = event.seq
+    if (spawn) program.set(subCallId, () => spawn({ kind: 'activation', name: child }, before))
+  }
+
+  /** MCP root calls have no tool/call event. Their caller must confirm the single Host batch and active admission. */
+  beginProgram(session: Session, turnNumber: number, id: string) {
+    const turn = this.turns.get(session)
+    if (!turn || turn.number !== turnNumber || !id) return undefined
+    if (turn.programs.has(id)) {
+      turn.programs.set(id, null)
+      return undefined
+    }
+    const revision = turn.revision
+    const program: Program = new Map()
+    turn.programs.set(id, program)
+    return (ok: boolean) => {
+      if (turn.programs.get(id) !== program) return
+      turn.programs.delete(id)
+      if (!ok || this.turns.get(session) !== turn || turn.revision !== revision) return
+      for (const call of program.values()) if (typeof call === 'function') call()
     }
   }
 
   /** An ACP bridge uses the verified single tools.execute result; a native call uses its sourceEventSeqs. */
-  spawnResult(session: Session, turnNumber: number, fromSeq: number, prompt: unknown) {
+  beginSpawn(session: Session, turnNumber: number, fromSeq: number, prompt: unknown) {
+    const turn = this.turns.get(session)
+    if (!turn || turn.number !== turnNumber) return undefined
+    const spawn = this.spawnResult(session, turnNumber, fromSeq, prompt)
+    turn.pendingSpawns++
+    let pending = true
+    return (ok: boolean, meta: unknown) => {
+      if (!pending) return
+      pending = false
+      turn.pendingSpawns--
+      if (ok) spawn?.(meta)
+    }
+  }
+
+  private spawnResult(session: Session, turnNumber: number, fromSeq: number, prompt: unknown) {
     const turn = this.turns.get(session)
     const goal = turn?.userGoal
     if (typeof prompt !== 'string' || !prompt.trim() || !goal || turn.number !== turnNumber) return undefined
@@ -179,10 +266,10 @@ export class ApprovalReviewIntents {
       this.turns.get(session) === turn &&
       turn.userGoal === goal &&
       this.ctx.get('agents', false)?.get(parent.id) === parent
-    return (meta: unknown) => {
+    return (meta: unknown, beforeSeq = Infinity) => {
       const name = childName(meta)
       const entry = name && turn.children.get(name)
-      if (!entry || entry.seq < fromSeq || !stillOwns()) return
+      if (!entry || entry.seq < fromSeq || entry.seq >= beforeSeq || !stillOwns()) return
       const row = this.children.get(entry.child)
       if (row) row.origin = { parent: new WeakRef(parent), turn: turn.identity, inputId: goal.id, promptDigest: digest }
     }
@@ -299,13 +386,16 @@ export class ApprovalReviewIntents {
     // Steering can resubmit the original delegation alongside a new note. Once its user constraint
     // was known, another input cannot turn that same delegation into broader authorization.
     const initialInput = turn.messages.keys().next().value
+    // Enabling review mid-turn can miss the parent start and child catalog.
+    // A projected parent alone cannot prove what restrictions we missed.
+    const unobserved = hasParent && !row
     const lostGoal =
       hasParent &&
       !goal &&
-      row?.origin &&
+      (row?.origin || row?.requiresReceipt) &&
       row.firstTurn === turn.identity &&
       inputs.some((input) => input.id === initialInput)
-    const task = lostGoal ? undefined : renderTask(inputs, classify, goal)
+    const task = unobserved || lostGoal ? undefined : renderTask(inputs, classify, goal)
     return { task: () => (current() ? task : undefined), current }
   }
 }

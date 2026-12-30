@@ -648,15 +648,13 @@ describe('runtime fork dispatch classification', () => {
             return result
           },
           journal: (scope, source, at) => createNativeForkJournal(() => storage, scope, source, at),
-          sessions: {
-            fork: async ({ onCreated, atSeq }) => {
-              expect(atSeq).toBe(cut)
-              if (!ordinary && !created) expect(world.calls()).toEqual(['initialize', 'session/load'])
-              const id = SessionId(++created === 1 ? 'child' : 'child-' + created)
-              child = history.seed(cut, id)
-              onCreated?.(id)
-              return id
-            },
+          fork: async (_source, onCreated, options) => {
+            expect(options?.atSeq).toBe(cut)
+            if (!ordinary && !created) expect(world.calls()).toEqual(['initialize', 'session/load'])
+            const id = SessionId(++created === 1 ? 'child' : 'child-' + created)
+            child = history.seed(cut, id)
+            onCreated?.(id)
+            return id
           },
           open: (id) => {
             openedIds.push(id)

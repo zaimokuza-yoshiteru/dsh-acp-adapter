@@ -489,6 +489,28 @@ export function AgentForm(props: {
           multiline: true,
           onChange: (value) => edit({ nativeFileWorkspacesText: value }),
         }),
+        h(
+          'div',
+          { className: css.field },
+          h(
+            'label',
+            null,
+            h('input', {
+              type: 'checkbox',
+              disabled,
+              checked: draft.allowUnobservedRestoredWrites === true,
+              'aria-describedby': `dsh-acp-${scope}-restored-writes-hint`,
+              onChange: (e: { target: { checked: boolean } }) =>
+                edit({ allowUnobservedRestoredWrites: e.target.checked }),
+            }),
+            t('allowUnobservedRestoredWrites'),
+          ),
+          h(
+            'p',
+            { className: css.hint, id: `dsh-acp-${scope}-restored-writes-hint` },
+            t('allowUnobservedRestoredWritesHint'),
+          ),
+        ),
       ),
     ),
     directOpenCode || projectTools.length > 0

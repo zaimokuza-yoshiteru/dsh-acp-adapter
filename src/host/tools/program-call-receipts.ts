@@ -5,6 +5,7 @@ import type {} from '@deepseek-ai/dsh-tool-registry-ptc/types'
 import { isToolFileLabel } from '../../contract/tool-files.ts'
 import { maxProgramCalls, type AcpProgramCalls } from '../../contract/program-calls.ts'
 import { plainToolRecord } from '../../agents/mcp-tool.ts'
+import { incompatibleDaemon } from './tool-notice.ts'
 
 const PROGRAM_RECEIPT = 'zaimokuza.dsh/program-call'
 
@@ -64,6 +65,12 @@ export class ProgramCallReceipts {
         name: data.name,
         ...(isToolFileLabel(file) && { file }),
         isError: data.isError,
+        // A program may catch this failure. Keep a display flag on the child, never its error details.
+        ...(data.isError &&
+          data.error &&
+          incompatibleDaemon(data.error.name, data.error.code) && {
+            daemonIncompatible: true,
+          }),
         seq: event.seq,
         time: event.time,
       })

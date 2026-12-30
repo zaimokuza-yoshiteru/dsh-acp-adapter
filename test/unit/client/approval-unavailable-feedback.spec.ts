@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { AcpUiFeedback, followAcpQuestionLimitations } from '../../../src/client/data/feedback.ts'
 import { en, zh } from '../../../src/client/ui/locales.ts'
 import { AcpOutcomeToast } from '../../../src/client/ui/AcpOutcomeToast.ts'
@@ -34,6 +34,48 @@ const t = (key: string, params?: Record<string, string | number>) =>
   key === 'toastSessionOutcome' ? `${params?.message} [${params?.session}]` : key
 
 describe('unsupported child question feedback', () => {
+  it('isolates broken observers and keeps the latest feedback after an older toast closes', () => {
+    const feedback = new AcpUiFeedback()
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const stop = feedback.subscribe(() => {
+        throw new Error('broken observer')
+      })
+      const seen: number[] = []
+      const unsubscribe = feedback.subscribe(() => seen.push(feedback.getSnapshot()?.sequence ?? 0))
+      const source = { id: 'child', title: 'Child' }
+      feedback.reportLimitation(reason, source)
+      stop()
+      source.title = 'Renamed'
+      expect(feedback.getSnapshot()?.sourceSession?.title).toBe('Child')
+      feedback.report('saved')
+      feedback.dismiss(1)
+      expect(seen).toEqual([1, 2])
+      expect(feedback.getSnapshot()?.outcome).toBe('saved')
+      unsubscribe()
+      feedback.dismiss(2)
+      expect(feedback.getSnapshot()).toBeNull()
+      expect(seen).toEqual([1, 2])
+    } finally {
+      log.mockRestore()
+    }
+  })
+
+  it('only surfaces complete known tool notices, with no raw reason or protocol code', () => {
+    const f = fixture()
+    f.mount()
+    const code = '[AUTO_REVIEW_DENIED]'
+    const body = 'DSH Auto denied this action. It did not run.'
+    f.emit('unopened-child', code + ' private details')
+    f.emit('unopened-child', code + ' ' + body + ' private details')
+    f.emit('unopened-child', '[UNKNOWN] ' + body)
+    expect(f.feedback.getSnapshot()).toBeNull()
+    f.emit('unopened-child', code + ' ' + body)
+    const toast = AcpOutcomeToast({ feedback: f.feedback, t } as never) as { props: { text: string; holdMs: number } }
+    expect(toast.props.text).toBe(body + ' [Research child]')
+    expect(toast.props.holdMs).toBeGreaterThan(6000)
+  })
+
   it('shows the localized exact-code reason with source title and id without materializing a child', () => {
     const f = fixture()
     f.mount()

@@ -73,7 +73,7 @@ function navigationFixture() {
   }
 }
 
-it('follows the originating tab through a move even when focus shifts during creation', async () => {
+it('follows the originating tab through a move or float even when focus shifts during creation', async () => {
   const f = navigationFixture()
   const other = new Conversation()
   other.target.paneId = 'other'
@@ -83,21 +83,21 @@ it('follows the originating tab through a move even when focus shifts during cre
   expect(await moved).toBe('idle')
   expect(f.openResource).toHaveBeenLastCalledWith(expect.any(String), { kind: 'subagentchat', paneId: 'next' })
   f.focus(f.origin)
-  const second = f.start()
+  const floated = f.start()
   other.session = SessionId('another')
   f.focus(other)
-  expect(await second).toBe('idle')
-  expect(f.openResource).toHaveBeenLastCalledWith(expect.any(String), { kind: 'subagentchat', paneId: 'next' })
+  f.origin.target.host = 'float'
+  expect(await floated).toBe('idle')
+  expect(f.openResource).toHaveBeenLastCalledWith(expect.any(String), { kind: 'subagentchat', destination: 'float' })
   expect(f.openSession).not.toHaveBeenCalled()
   f.detach?.()
 })
 
-it.each(['float', 'close', 'reopen', 'navigate', 'hidden', 'reuse', 'stale', 'revoke', 'switch'])(
+it.each(['close', 'reopen', 'navigate', 'hidden', 'reuse', 'stale', 'revoke', 'switch'])(
   'blocks a stale destination (%s) and lets an explicit retry reuse the child in its own pane',
   async (change) => {
     const f = navigationFixture()
     const pending = f.start()
-    if (change === 'float') f.origin.target.host = 'float'
     if (change === 'close') f.origin.isConnected = false
     if (change === 'reopen') f.origin.target.occurrence = {}
     if (change === 'navigate') f.origin.target.navigationRevision++
@@ -390,4 +390,60 @@ it('uses exact cold blankness for mode repair and rejects a different published 
   await expect(repair.run(ctx as never, child, current)).rejects.toThrow('could not reuse the original')
   await expect(repair.run(ctx as never, child, current)).rejects.toThrow('has not been confirmed')
   expect(create).toHaveBeenCalledExactlyOnceWith({ sessionId: child, cwd: '/work' })
+})
+
+it.each(['standard', 'minimal', 'cordis', 'private'])(
+  'keeps the recorded ID when the Host hides %s from the picker',
+  async (id) => {
+    const value = {
+      presets: [{ id: 'ptc', isDefault: true }],
+      unavailable: {
+        standard: { id: 'standard' },
+        minimal: { id: 'minimal' },
+        cordis: { id: 'standard' },
+        private: { id: 'private' },
+      },
+    }
+    const ctx = { get: () => ({ list: async () => ({ ok: true, value }) }) } as never
+    const create = vi.fn(async () => child)
+    const open = vi.fn()
+    const start = independentSessionNavigation(
+      { create },
+      () => ({ workspaceId: 'w', agentPreset: id }),
+      () => open,
+      async () => 'missing',
+      (preset) => sourcePresetUnavailable(ctx, preset),
+    )
+    expect(await start(source, current, 'create')).toBe('idle')
+    expect(create).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'w', agentPreset: id, sessionId: expect.any(String) })
+    expect(open).toHaveBeenCalledExactlyOnceWith(child)
+    expect(await readDefaultAgentPreset(ctx)).toBe('ptc')
+  },
+)
+
+it.each(['gone', 'constructor', 'broken'])('requires a separate fallback decision for %s', async (id) => {
+  const value = {
+    presets: [
+      { id: 'ptc', isDefault: true },
+      { id: 'broken', broken: 'failed' },
+    ],
+    unavailable: { cordis: { id: 'standard' } },
+  }
+  const ctx = { get: () => ({ list: async () => ({ ok: true, value }) }) } as never
+  const create = vi.fn(async () => child)
+  const open = vi.fn()
+  const start = independentSessionNavigation(
+    { create },
+    () => ({ cwd: '/project', agentPreset: id }),
+    () => open,
+    async () => 'missing',
+    (preset) => sourcePresetUnavailable(ctx, preset),
+  )
+  expect(await start(source, current, 'create')).toBe('preset-unavailable')
+  expect(await start(source, current, 'create')).toBe('preset-unavailable')
+  expect(create).not.toHaveBeenCalled()
+  expect(open).not.toHaveBeenCalled()
+  expect(await start(source, current, 'use-default')).toBe('idle')
+  expect(create).toHaveBeenCalledExactlyOnceWith({ cwd: '/project', sessionId: expect.any(String) })
+  expect(open).toHaveBeenCalledExactlyOnceWith(child)
 })

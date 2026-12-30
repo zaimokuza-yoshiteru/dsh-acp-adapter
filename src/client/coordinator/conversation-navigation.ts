@@ -46,18 +46,21 @@ export class ConversationNavigation {
         throw new Error('Source conversation is no longer visible')
       const sidebar = this.ctx.sidebarRight
       if (sidebar.mounted.getSnapshot() !== displayed) throw new Error('Source conversation changed')
-      // A tab can move between dock panes without changing its identity.
+      // A tab may move between panes or float without changing its lifetime or navigation.
       const target = origin && sidebar.focusedTarget(origin)
       if (main && !captured && !target) return openIndependentChild(this.ctx, child)
       if (
         !captured?.occurrence ||
         target?.occurrence !== captured.occurrence ||
         target.navigationRevision !== captured.navigationRevision ||
-        target.host !== 'dock' ||
         !sidebar.isTargetCurrent(target)
       )
         throw new Error('Source pane is unavailable')
-      openIndependentChild(this.ctx, child, target.paneId)
+      openIndependentChild(
+        this.ctx,
+        child,
+        target.host === 'float' ? { destination: 'float' } : { paneId: target.paneId },
+      )
     }
   }
 }

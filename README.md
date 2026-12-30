@@ -5,9 +5,9 @@
 <h1 align="center">DSH ACP Adapter</h1>
 
 <p align="center">
-  <a href="https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.2"><img alt="DSH 0.4.0-rc.2" src="https://img.shields.io/badge/DSH-0.4.0--rc.2-4263EB"></a>
-  <a href="https://www.npmjs.com/package/@zaimokuza/dsh-acp-adapter?activeTab=versions"><img alt="npm next" src="https://img.shields.io/npm/v/%40zaimokuza%2Fdsh-acp-adapter/next?label=npm%20next"></a>
-  <a href="https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/actions/workflows/ci.yml/badge.svg?branch=0.4.0-alpha&amp;event=push"></a>
+  <a href="https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.1-alpha.1"><img alt="DSH 0.4.1-alpha.1" src="https://img.shields.io/badge/DSH-0.4.1--alpha.1-4263EB"></a>
+  <a href="https://www.npmjs.com/package/@zaimokuza/dsh-acp-adapter?activeTab=versions"><img alt="npm latest" src="https://img.shields.io/npm/v/%40zaimokuza%2Fdsh-acp-adapter/latest?label=npm%20latest"></a>
+  <a href="https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/actions/workflows/ci.yml/badge.svg?branch=0.4.1-alpha&amp;event=push"></a>
 </p>
 
 [English](README.en.md) · [安装与更新](#安装与更新) · [连接 Agent](#连接-agent) · [排障](docs/native-reuse.md#排障与反馈)
@@ -22,34 +22,42 @@
 
 > 首次启动 0.4 前请[备份配置和会话](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.1/docs/upgrade-guide/v0.4.0-alpha.1/workspace-environment/guide.zh.md)，旧版无法读取升级后的工作区和新的会话环境事件。
 
-**首次安装**　在 DSH「关于」里确认版本，打开 **插件 → 添加插件**，粘贴匹配的完整包名，点击 **安装** 并启用。
+先在「关于」确认 DSH 版本。打开 **插件 → 添加插件**，粘贴包名，点击 **安装** 并启用。
+
+```text
+@zaimokuza/dsh-acp-adapter
+```
+
+只填包名会安装 npm 的 `latest`。**使用 DSH Alpha 时请复制下表的完整包名**。其他版本或遇到兼容性提示时，请对照 [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) 确认对应版本已发布。
 
 | DSH           | 复制到「包名或地址」                         |
 | ------------- | -------------------------------------------- |
-| 0.4.0-rc.2    | `@zaimokuza/dsh-acp-adapter@0.4.0-rc.2.3`    |
-| 0.4.0-alpha.3 | `@zaimokuza/dsh-acp-adapter@0.4.0-alpha.3.1` |
+| 0.4.0-rc.2    | `@zaimokuza/dsh-acp-adapter@0.4.0-rc.2.4`    |
+| 0.4.1-alpha.1 | `@zaimokuza/dsh-acp-adapter@0.4.1-alpha.1.1` |
 
-升级 DSH 后，如果旧版适配器显示「未运行」并提示版本不兼容，保留已安装的插件，按下方步骤更新到匹配版本即可。
+> **共享主机**　DSH 0.4.1 Alpha 的 `write` 和 `apply_patch` 在 POSIX 系统上新建文件时请求 `0644`。敏感文件请放在私有目录。通过 SSH 写入时，请核对[远端权限设置](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.1-alpha.1/docs/upgrade-guide/v0.4.0-rc.2/new-text-file-permissions/guide.zh.md)。
 
-**更新通过 npm 安装的插件**
+升级 DSH 后，旧版插件可能显示「未运行」，名称也可能变成 `@zaimokuza/dsh-acp-adapter`。保留已安装的插件，按下方步骤更新。只有与当前 DSH 兼容的版本才会显示更新按钮。
 
-1. 打开 **插件 → 已安装 → ACP 适配器**。在右栏找到 **版本信息**，窄屏下切换到同名标签页。DSH 0.3 中叫「版本」。
-2. 点击 **重新检查**。即使提示「没有可直接安装的新版本」，也可以展开列表。只有查到比当前版本更新的预发布版时，才会出现 **显示预发布版本**。勾选后即可查看 Alpha 和 RC。
+**更新插件**
+
+1. 进入 **插件 → 已安装 → ACP 适配器**，在右侧或同名页签打开 **版本信息**。
+2. 点击 **重新检查** 并展开列表。有更新的 RC 或 Alpha 时，勾选 **显示预发布版本**。即使 RC 是默认安装版本，更新时仍需勾选。
 3. 对照上表，在与当前 DSH 匹配的版本旁点击 **更新** 并确认。
 
-> 本地包和 Git 安装没有这份版本列表。安装时省略版本号会使用 npm 的 `latest`，可能与当前 DSH 不兼容。[其他版本](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) · [迁移旧配置](docs/agent-compatibility.md#旧配置与迁移)
+> 本地包和 Git 安装没有这份版本列表。[迁移旧配置](docs/agent-compatibility.md#旧配置与迁移)
 
 ## 连接 Agent
 
-1. 在运行 DSH 的电脑上[安装并登录 Agent CLI](docs/agent-compatibility.md#启动与登录)。
-2. 打开 **插件 → ACP 适配器 → 设置**，点击 **扫描 DSH 主机**，从 DSH 所在电脑的 PATH 中查找已知启动命令。扫描不会运行命令。选择结果只会预填配置，核对后保存，再等待连接检查完成。未找到时可用 **添加 Agent** 搜索或手动填写路径。
-3. 在新会话右下角打开模型菜单，按图标和名称选择 Agent。若连接成功但没有列出模型，选择 **Agent 当前配置**。
+1. 在运行 Agent 的主机上[安装并登录 Agent CLI](docs/agent-compatibility.md#启动与登录)。默认使用 DSH 服务所在的主机。切换远程工作区不会改变查找位置。
+2. 打开 **插件 → ACP 适配器 → 设置**，点击 **查找 Agent 命令**。插件查找启动环境默认 PATH 中的已知命令，不会运行它们，也不会使用单个 Agent 覆盖的 PATH。选择结果只会预填配置，核对后保存，再等待连接检查完成。未找到时可用 **添加 Agent** 搜索或手动填写路径。
+3. 在新会话右下角打开模型菜单，按图标和名称选择 Agent。若菜单只显示 **Agent 当前配置**，选择它即可。首次发送时如提示登录，请按指引完成授权。
 
 ![ACP 适配器中的六个 Agent、连接状态和添加入口](docs/images/agents-zh.png)
 
 ## 开始工作
 
-- **调整模式**　左下角显示 Agent 确认的选项。可以从这里查看 Agent 命令和[套餐与额度](docs/native-reuse.md#查看账户与用量)。
+- **调整模式**　首次发送前可在左下角预选，连接后请核对 Agent 确认的设置。这里也能查看 Agent 命令和[套餐与额度](docs/native-reuse.md#查看账户与用量)。
 - **选择思考档位**　检查连接后，打开 **编辑 → 默认思考档位**，设置通用档位或[为模型单独指定](docs/native-reuse.md#会话与输入)。仅支持独立档位的模型会使用这项设置。
 - **审查操作**　Agent 自带工具遵循它的权限设置。调用 DSH 工具时，宿主会另外检查参数与授权。可选用独立模型进行 [AI 审批](docs/permission-policy.md#ai-审批)，默认关闭。
 - **查看成果**　展开编辑记录核对差异。通过 DSH 交付的文件可从文件卡片打开，支持的格式可在侧栏预览。[工具与结果](docs/native-reuse.md#工具与结果)

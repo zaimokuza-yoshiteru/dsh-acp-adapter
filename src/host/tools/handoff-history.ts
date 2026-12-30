@@ -14,6 +14,7 @@ import { hasLocalToolHost } from '../handoff/execution-host.ts'
 import { executionLocation, handoffPlacement, transferLocation, matchesTransferSource } from '../handoff/destination.ts'
 import { sameTransferLocation } from '../../contract/handoff.ts'
 import { sessionAudience } from '../composition/session-audience.ts'
+import { captureExecution } from '../composition/fiber-owner.ts'
 
 import { handoffHistoryPage, handoffHistoryUnavailable as unavailable } from './handoff-history-page.ts'
 
@@ -86,18 +87,22 @@ function historyAuthority(scope: Context) {
     audience = sessionAudience(scope, agent.id, new Set([source])),
   ) => {
     using destination = await scope.sessionQuery.observeSession(agent.id, { signal, projectionMode: 'none' })
-    const events = await readObservedEvents(destination)
     signal.throwIfAborted()
-    if (destination.header.id !== agent.id) throw unavailable()
     const length = observedLength(destination)
-    const boundary = events.findLastIndex((event) => event.type === 'turn/start' || event.type === 'turn/end')
-    const start = events[boundary]
-    if (requireTurn && start?.type !== 'turn/start') throw unavailable()
+    if (destination.header.id !== agent.id || Number(agent.session.seq) !== length) throw unavailable()
+    // Use the live Host projection only at this exact observation cut. The
+    // source still has its own grant and may have a different history length.
+    const { openTurnStartSeq } = scope.agents.turnBoundaryOf(agent.session)
+    if (requireTurn && openTurnStartSeq === null) throw unavailable()
+    const events = openTurnStartSeq === null ? [] : await readObservedEvents(destination, openTurnStartSeq)
+    signal.throwIfAborted()
+    const start = events[0]
     const principals = new Set<Principal>()
-    if (start?.type === 'turn/start') {
-      // The durable cut also works if the plugin was hot-mounted after this turn began.
-      for (let i = boundary + 1; i < events.length; i++) {
+    if (openTurnStartSeq !== null) {
+      if (start?.type !== 'turn/start' || start.seq !== openTurnStartSeq) throw unavailable()
+      for (let i = 1; i < events.length; i++) {
         const event = events[i]!
+        if (event.type === 'turn/start' || event.type === 'turn/end') throw unavailable()
         if (event.type === 'user/message') recordPrincipal(principals, event.data)
         if (event.type === 'agent/inbox/spliced' && event.data.target === 'next-step')
           event.data.inserted.forEach((message) => recordPrincipal(principals, message))
@@ -129,7 +134,8 @@ function historyAuthority(scope: Context) {
 /** The Host supplies both session identities and rechecks the grant for every page. */
 export function installHandoffHistory(ctx: Context, currentActivation: () => boolean = () => true): void {
   ctx.inject(['agents', 'tools', 'sessionQuery', 'workspaceRegistry', 'acpHandoffs'], async (scope) => {
-    const active = () => scope.fiber.uid !== null && currentActivation()
+    const scopeCurrent = captureExecution(scope)
+    const active = () => scopeCurrent() && currentActivation()
     const requireAuthority = historyAuthority(scope)
     let reportedReadFailure = false
     const registry = new AgentToolRegistry()
@@ -170,6 +176,7 @@ export function installHandoffHistory(ctx: Context, currentActivation: () => boo
         if (!stillCurrent() || grant.throughSeq > source.cursor || !sharesLocation(scope, session, grant, source))
           throw unavailable()
         const events = await readObservedEvents(source, 0, grant.throughSeq + 1)
+        if (!stillCurrent()) throw unavailable()
         const current = await scope.acpHandoffs.historyCandidateFor(agent.id)
         if (
           !current ||
@@ -201,6 +208,7 @@ export function installHandoffHistory(ctx: Context, currentActivation: () => boo
     const confirmed = new WeakMap<Agent, () => boolean>()
     const latest = new WeakMap<Agent, object>()
     const refresh = async (agent: Agent, signal = new AbortController().signal) => {
+      if (!active()) return
       const generation = {}
       latest.set(agent, generation)
       let canOffer: (() => boolean) | undefined

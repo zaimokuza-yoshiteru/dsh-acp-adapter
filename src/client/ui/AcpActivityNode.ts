@@ -1052,7 +1052,7 @@ function AcpActivityContent({
 }
 
 /** Reconstruct only the bounded, connected tree recorded by the Host. Old journals may lack it. */
-function programSubCalls(value: unknown): ToolCallBlock[] {
+function programSubCalls(value: unknown, t?: ActivityNodeProps['t']): ToolCallBlock[] {
   if (
     !record(value) ||
     typeof value.rootCallId !== 'string' ||
@@ -1095,7 +1095,10 @@ function programSubCalls(value: unknown): ToolCallBlock[] {
       callTime: null,
       call: { name: row.name, argsRaw },
       args: PartialArguments.fromText(argsRaw),
-      content: [],
+      content:
+        row.isError && row.daemonIncompatible === true && t
+          ? [{ type: 'text', text: t('activity.daemonIncompatible') }]
+          : [],
       isError: row.isError,
       subCalls: nested,
     })
@@ -1257,7 +1260,7 @@ export function nativeActivityToolBlock(
   const hostProcessFailed =
     hostOutcome !== undefined &&
     (hostOutcome.signal !== null || (hostOutcome.exitCode !== null && hostOutcome.exitCode !== 0))
-  const subCalls = programSubCalls(detail.hostProgramCalls)
+  const subCalls = programSubCalls(detail.hostProgramCalls, translateOutput)
   const rawOutput = subCalls.length
     ? (mcpEnvelopeContent(detail.rawOutput, true) ?? detail.rawOutput)
     : detail.rawOutput

@@ -108,10 +108,10 @@ async function harness(
     revoked: new AbortController().signal,
     reject: async () => {},
   }))
-  ctx.provide('deepseekAccount', { resolveRequestCredential: resolveAccountToken } as never)
   const requireWeb = createRequire(import.meta.resolve('@deepseek-ai/dsh-web-deepseek-api'))
   const { default: auth } = await import(pathToFileURL(requireWeb.resolve('@deepseek-ai/dsh-deepseek-auth')).href)
   await ctx.plugin(auth)
+  ctx.effect(() => ctx.deepseekAuth.registerSource({ kind: 'account', resolve: resolveAccountToken }))
   const provider = await livePlugin(ctx, webApi, 'web-deepseek-api', {})
   await ctx.plugin(toolWeb, {})
 
@@ -385,7 +385,7 @@ describe('published web providers through the ACP native-tool bridge', () => {
     expect(h.requests).toEqual([])
     expect(h.resolveCredential).not.toHaveBeenCalled()
 
-    const webOwner = h.selection.fiber.uid
+    const webOwner = h.selection.fiber.id
     // Service reads return caller-traced proxies; compare their published origin.
     const webService = Reflect.get(h.ctx.web, symbols.original)
     expect(webService !== undefined).toBe(true)
@@ -394,7 +394,7 @@ describe('published web providers through the ACP native-tool bridge', () => {
     const liveConfig = h.selection.fiber.effectiveConfig
     await h.selection.update({ searchProvider: 'deepseek-search-api', fetchProvider: 'deepseek-fetch-api' })
     expect(Object.is(h.selection.entry.fiber, h.selection.fiber)).toBe(true)
-    expect(h.selection.entry.fiber?.uid).toBe(webOwner)
+    expect(h.selection.entry.fiber?.id).toBe(webOwner)
     expect(Object.is(Reflect.get(h.ctx.web, symbols.original), webService)).toBe(true)
     expect(Object.is(h.selection.entry.fiber?.effectiveConfig, liveConfig)).toBe(true)
     expect(h.selection.entry.fiber?.rawConfig).toEqual({
@@ -411,7 +411,7 @@ describe('published web providers through the ACP native-tool bridge', () => {
     expect(oldSearch).toHaveBeenCalledTimes(2)
     expect(oldFetch).toHaveBeenCalledTimes(2)
     expect(h.requests).toHaveLength(2)
-    expect(h.selection.entry.fiber?.uid).toBe(webOwner)
+    expect(h.selection.entry.fiber?.id).toBe(webOwner)
     expect(Object.is(Reflect.get(h.ctx.web, symbols.original), webService)).toBe(true)
     expect(Object.is(h.selection.entry.fiber?.effectiveConfig, liveConfig)).toBe(true)
     expect(h.selection.entry.fiber?.rawConfig).toEqual({ searchProvider: 'deepseek-official', fetchProvider: 'http' })

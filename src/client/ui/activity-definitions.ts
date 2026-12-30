@@ -2,7 +2,8 @@ import type { ChatConversationViewNode } from '@deepseek-ai/dsh-client-ui-chat/c
 import type {
   ConversationLocation,
   ConversationMatch,
-  ConversationNodeDefinition,
+  ConversationMatchHandler,
+  ConversationNodeDefinitionInput,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { acpReplayPayloadOf } from '../data/acp-replay-payload.ts'
 import type { ManagedAcpRouteCatalog } from '../data/managed-routes.ts'
@@ -66,7 +67,7 @@ type OwnsAcpRoute = (provider: string | undefined) => boolean
 /** A changed provider set must also rematch already loaded, interrupted history. */
 export function followAcpActivityDefinitions(
   catalog: ManagedAcpRouteCatalog,
-  register: (definition: ConversationNodeDefinition) => () => void,
+  register: (definition: ConversationNodeDefinitionInput) => () => void,
 ): () => void {
   let current: string | undefined
   let removeLive: (() => void) | undefined
@@ -166,7 +167,9 @@ function effectiveRouteForStep(
   return provider
 }
 
-export function createAcpEffectiveRouteDefinition(): ConversationNodeDefinition<AcpEffectiveRouteState> {
+const matchEffectiveRoute: ConversationMatchHandler = () => ({ id: 'effective', role: 'start' })
+
+export function createAcpEffectiveRouteDefinition(): ConversationNodeDefinitionInput<AcpEffectiveRouteState> {
   const updateRoute = (state: AcpEffectiveRouteState, match: ConversationMatch): AcpEffectiveRouteState => {
     const provider = requestProvider(match.event)
     if (match.event.type !== 'request/header') return state
@@ -204,8 +207,7 @@ export function createAcpEffectiveRouteDefinition(): ConversationNodeDefinition<
 
   return {
     kind: 'acp-effective-route',
-    match: (event) =>
-      event.type === 'turn/start' || event.type === 'request/header' ? { id: 'effective', role: 'start' } : null,
+    match: { 'turn/start': matchEffectiveRoute, 'request/header': matchEffectiveRoute },
     start: (_context, match, reader) => {
       const initialProvider = promptProvider(reader.previous<{ readonly prompt?: unknown }>('request-prompt')?.state)
       const state: AcpEffectiveRouteState = {
@@ -238,13 +240,15 @@ function activityNodeData(state: AcpActivityState): AcpActivityNodeData {
   }
 }
 
+const matchInput: ConversationMatchHandler = (event) => {
+  const input = userInputMessage(event)
+  return input === undefined ? null : { id: `input:${input.messageId}`, role: 'start' }
+}
+
 /** State-only admitted-input anchor consumed by subsequent ACP requests. */
-export const acpPromptAnchorDefinition: ConversationNodeDefinition<AcpPromptAnchorState> = {
+export const acpPromptAnchorDefinition: ConversationNodeDefinitionInput<AcpPromptAnchorState> = {
   kind: 'acp-prompt-anchor',
-  match: (event) => {
-    const input = userInputMessage(event)
-    return input === undefined ? null : { id: `input:${input.messageId}`, role: 'start' }
-  },
+  match: { 'user/message': matchInput },
   start: (_context, match, reader) => {
     const input = userInputMessage(match.event)
     if (input === undefined) throw new Error('acp-prompt-anchor requires a user message')
@@ -260,22 +264,30 @@ export const acpPromptAnchorDefinition: ConversationNodeDefinition<AcpPromptAnch
 export function createAcpActivityDefinition(
   ownsRoute: OwnsAcpRoute,
   historicalRoute: (provider: string) => boolean = () => false,
-): ConversationNodeDefinition<AcpActivityState> {
+): ConversationNodeDefinitionInput<AcpActivityState> {
   return {
     kind: 'acp-activity',
     target: 'chat',
-    match: (event) => {
-      const payload = acpReplayPayloadOf(event)
-      if (payload !== undefined)
-        return {
-          id: `answer:${JSON.stringify([payload.ownerDshSessionId, payload.profileId, payload.profileGeneration, payload.bindingEpoch, payload.agentSessionId, payload.committedPromptOrdinal])}`,
-          role: 'start',
-        }
-      const interruptedProvider = interruptedAssistantProvider(event)
-      if (interruptedProvider !== undefined && (ownsRoute(interruptedProvider) || historicalRoute(interruptedProvider)))
-        return { id: `interrupted:${event.seq}`, role: 'start' }
-      const provider = requestProvider(event)
-      return provider !== undefined && ownsRoute(provider) ? { id: `request:${event.seq}`, role: 'start' } : null
+    match: {
+      'assistant/message'(event) {
+        const payload = acpReplayPayloadOf(event)
+        if (payload !== undefined)
+          return {
+            id: `answer:${JSON.stringify([payload.ownerDshSessionId, payload.profileId, payload.profileGeneration, payload.bindingEpoch, payload.agentSessionId, payload.committedPromptOrdinal])}`,
+            role: 'start',
+          }
+        const interruptedProvider = interruptedAssistantProvider(event)
+        if (
+          interruptedProvider !== undefined &&
+          (ownsRoute(interruptedProvider) || historicalRoute(interruptedProvider))
+        )
+          return { id: `interrupted:${event.seq}`, role: 'start' }
+        return null
+      },
+      'request/header'(event) {
+        const provider = requestProvider(event)
+        return provider !== undefined && ownsRoute(provider) ? { id: `request:${event.seq}`, role: 'start' } : null
+      },
     },
     start: (_context, match, reader) => {
       const payload = acpReplayPayloadOf(match.event)
@@ -357,14 +369,13 @@ export function createAcpActivityDefinition(
 }
 
 /** Own an admitted user/message input's effective ACP route as a read-only live marker. */
-export function createAcpLiveActivityDefinition(ownsRoute: OwnsAcpRoute): ConversationNodeDefinition<AcpActivityState> {
+export function createAcpLiveActivityDefinition(
+  ownsRoute: OwnsAcpRoute,
+): ConversationNodeDefinitionInput<AcpActivityState> {
   return {
     kind: 'acp-activity-live',
     target: 'chat',
-    match: (event) => {
-      const input = userInputMessage(event)
-      return input === undefined ? null : { id: `input:${input.messageId}`, role: 'start' }
-    },
+    match: { 'user/message': matchInput },
     start: (_context, match, reader) => {
       const input = userInputMessage(match.event)
       if (input === undefined) throw new Error('acp-activity-live requires a user message')

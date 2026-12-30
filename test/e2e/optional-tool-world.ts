@@ -17,6 +17,7 @@ import type { OptionalToolPlan, OptionalToolRecord } from '../mock-agent/optiona
 export async function launchOptionalToolWorld(
   optionalBundles: readonly OptionalBundle[],
   fixture: {
+    sessionMode?: 'standard' | 'ptc'
     profile?: string
     extraPatches?: readonly string[]
     script?: string
@@ -27,6 +28,7 @@ export async function launchOptionalToolWorld(
 ) {
   const host = await launchAdapterWorld({
     optionalBundles,
+    ...(fixture.sessionMode && { sessionMode: fixture.sessionMode }),
     ...(fixture.extraPatches && { extraPatches: fixture.extraPatches }),
     remoteAuthority: fixture.remoteAuthority,
     ...(fixture.terminalShell && { terminalShell: fixture.terminalShell }),

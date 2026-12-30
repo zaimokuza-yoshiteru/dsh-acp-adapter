@@ -53,6 +53,8 @@ import { toolFilesRecord } from '../../contract/tool-files.ts'
 import { confirmedToolFiles } from './tool-files.ts'
 import { FileDiffReceipts, hostFileDiff } from './file-diff-receipts.ts'
 import { hostProgramCalls, isProgramTool, ProgramCallReceipts } from './program-call-receipts.ts'
+import { hostLocale } from '../composition/host-locale.ts'
+import { toolNotice } from './tool-notice.ts'
 import { toolContent } from './tool-content.ts'
 import { generatedContextBlock } from '../../runtime/text-block-boundary.ts'
 import { ToolExecutionScheduler } from './tool-execution-scheduler.ts'
@@ -392,6 +394,7 @@ export async function createDshToolBridge(
   reviewIntents?: ApprovalReviewIntents,
   readNativeFileTools?: ReadNativeFileTools,
   readOpenCodeProjectTools?: () => readonly string[],
+  readAllowUnobservedRestoredWrites?: () => boolean,
 ): Promise<AcpMcpLease | undefined> {
   const trace = ctx.get('acpLiveDiagnostics', false)
   const liveDiagnosticTraceEnabled = () => trace?.enabled() === true
@@ -467,6 +470,7 @@ export async function createDshToolBridge(
     readonly generation: number
     readonly calls: Set<ToolCallRecord>
     readonly terminalCalls: Set<ToolCallRecord>
+    readonly notices: Set<string>
     readonly queueAbort: AbortController
     readonly bodySignal?: AbortSignal
     batchFailed: boolean
@@ -833,6 +837,15 @@ export async function createDshToolBridge(
           throw new Error('ACP_TEAM_PROMPT_INACTIVE')
         if (definition === undefined || !directory.isDefinitionLive(definition))
           throw new Error('ACP_TEAM_TOOL_UNAVAILABLE')
+        const deferUnknown =
+          bridge.noFileReader &&
+          ['write', 'edit', 'apply_patch'].includes(definition.name) &&
+          readAllowUnobservedRestoredWrites?.() === true
+            ? () =>
+                sameAdmission() &&
+                directory.isDefinitionLive(definition) &&
+                readAllowUnobservedRestoredWrites() === true
+            : undefined
         const running = callsByTool.get(definition.name) ?? new Set()
         callsByTool.set(definition.name, running.add(cancellation))
         const args = request.params.arguments ?? {}
@@ -1026,6 +1039,16 @@ export async function createDshToolBridge(
           // Only the Host program scope can produce DSH PTC child events.
           const programTool = isProgramTool(definition.name) ? definition.name : undefined
           const programStart = programTool && callAdmission ? agent.session.seq : undefined
+          const finishProgram =
+            programTool && callAdmission
+              ? reviewIntents?.beginProgram(agent.session, callAdmission.turn, hostCallId)
+              : undefined
+          const finishSpawn =
+            definition.name === 'subagent' && callAdmission
+              ? reviewIntents?.beginSpawn(agent.session, callAdmission.turn, agent.session.seq, args.prompt)
+              : undefined
+          let accepted = false
+          let spawnMeta: unknown
           let result: ToolExecutionResult
           let batch: ToolBatchResult
           // An approval can outlive the MCP directory it came from. Recheck
@@ -1038,33 +1061,40 @@ export async function createDshToolBridge(
               })
             : undefined
           try {
-            const recordSpawn =
-              definition.name === 'subagent' && callAdmission
-                ? reviewIntents?.spawnResult(agent.session, callAdmission.turn, agent.session.seq, args.prompt)
-                : undefined
-            batch = await withFileObservations(ctx, agent.session, hostCallId, definition.name, args, () =>
-              agents.withInitiator(agent, () =>
-                tools.execute({
-                  calls: [
-                    {
-                      type: 'tool-call',
-                      id: hostCallId as never,
-                      name: definition.name,
-                      arguments: JSON.stringify(args),
-                    },
-                  ],
-                  agent,
-                  ...(callAdmission === undefined ? {} : { toolStep: callAdmission.toolStep }),
-                  signal: bodySignal,
-                }),
-              ),
+            batch = await withFileObservations(
+              ctx,
+              agent.session,
+              hostCallId,
+              definition.name,
+              args,
+              () =>
+                agents.withInitiator(agent, () =>
+                  tools.execute({
+                    calls: [
+                      {
+                        type: 'tool-call',
+                        id: hostCallId as never,
+                        name: definition.name,
+                        arguments: JSON.stringify(args),
+                      },
+                    ],
+                    agent,
+                    ...(callAdmission === undefined ? {} : { toolStep: callAdmission.toolStep }),
+                    signal: bodySignal,
+                  }),
+                ),
+              deferUnknown,
             )
             if (batch.results.length !== 1 || batch.results[0]?.callId !== hostCallId) {
               throw new ToolBatchExecutionError(new Error('ACP_HOST_TOOL_RESULT_MISMATCH'), batch)
             }
             result = batch.results[0].result
             if (!result.isError && !bodySignal.aborted && sameAdmission() && directory.isDefinitionLive(definition)) {
-              recordSpawn?.(result.meta)
+              spawnMeta = result.meta
+              accepted =
+                !dispatchSignal.aborted &&
+                directory.prompt === executedPrompt &&
+                directory.generation === executedGeneration
               if (callAdmission && directory.prompt === executedPrompt)
                 revisitForgePanel(ctx, agent, definition, args.command, result, bodySignal)
             }
@@ -1119,6 +1149,8 @@ export async function createDshToolBridge(
             throw error
           } finally {
             stopChecking?.()
+            finishSpawn?.(accepted, spawnMeta)
+            finishProgram?.(accepted)
             bodySignal.removeEventListener('abort', onDispatchAbort)
           }
           const additionalContexts = batch.additionalContexts
@@ -1132,6 +1164,27 @@ export async function createDshToolBridge(
             capabilities?.promptCapabilities?.image === true,
             ctx.get('attachments', false),
           )
+          if (
+            result.isError &&
+            !bodySignal.aborted &&
+            !dispatchSignal.aborted &&
+            promptExecution === callPrompt &&
+            sameAdmission()
+          ) {
+            try {
+              const notice = toolNotice(result.error, hostLocale(ctx)?.toLowerCase().startsWith('zh') === true)
+              if (notice) {
+                const text = `[${notice.code}] ${notice.text}`
+                content.push({ type: 'text', text })
+                if (!callPrompt.notices.has(text) && currentFeedbackAgent() === agent) {
+                  callPrompt.notices.add(text)
+                  ctx.emit('api-session/error', agent.id, text)
+                }
+              }
+            } catch {
+              // Optional presentation must not replace the original tool failure.
+            }
+          }
           if (
             result.isError !== true &&
             executedPrompt !== undefined &&
@@ -1396,6 +1449,7 @@ export async function createDshToolBridge(
         generation: directory.generation,
         calls: new Set(),
         terminalCalls: new Set(),
+        notices: new Set(),
         queueAbort: new AbortController(),
         bodySignal: bodySignal ?? signal,
         batchFailed: false,

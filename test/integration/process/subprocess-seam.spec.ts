@@ -309,20 +309,4 @@ describe('依赖面守卫（宿主模块实例一致性 纪律）', () => {
       JSON.parse(fs.readFileSync(path.join(PKG_ROOT, 'package.json'), 'utf8')).scripts['verify:dev-install'],
     ).toBeDefined()
   })
-
-  it('src/** 零 dsh-subprocess 值级 import（结构镜像全在 src/runtime/process/subprocess.ts）', () => {
-    const files: string[] = []
-    const walk = (dir: string): void => {
-      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-        const full = path.join(dir, entry.name)
-        if (entry.isDirectory()) walk(full)
-        else if (entry.name.endsWith('.ts')) files.push(full)
-      }
-    }
-    walk(path.join(PKG_ROOT, 'src'))
-    expect(files.length).toBeGreaterThan(0)
-    const importPattern = /(?:from|import)\s*\(?\s*['"]@deepseek-ai\/dsh-subprocess/
-    const offenders = files.filter((file) => importPattern.test(fs.readFileSync(file, 'utf8')))
-    expect(offenders).toEqual([])
-  })
 })

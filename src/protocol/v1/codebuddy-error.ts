@@ -1,3 +1,4 @@
+import { quotaLimits, rateLimits, localizedFailure, adjustQuota } from '../../contract/turn-failure.ts'
 import { RequestError, type PromptResponse } from '@agentclientprotocol/sdk/unstable'
 import { plainToolRecord } from '../../agents/mcp-tool.ts'
 
@@ -106,41 +107,29 @@ export function codeBuddyFailureHint(error: RequestError, zh: boolean): string |
     return zh ? '模型服务没有返回内容，请稍后重试。' : 'The model service returned no output. Try again later.'
   const code = data.code
   if (kind === 'ACP_RATE_LIMITED') {
-    if (code === 6003 || code === 6007)
-      return zh ? '已达到每小时用量上限。' : 'The hourly usage limit has been reached.'
-    if (code === 6004 || code === 6008) return zh ? '已达到每日用量上限。' : 'The daily usage limit has been reached.'
+    if (code === 6003 || code === 6007) return localizedFailure(rateLimits.codeBuddyRateHour, zh)
+    if (code === 6004 || code === 6008) return localizedFailure(rateLimits.codeBuddyRateDay, zh)
   }
   if (kind !== 'resource-exhausted') return
   const quota = quotaFacts(data)
   const scope = quota?.subject ?? (typeof code === 'number' ? scopes.get(code) : undefined)
   switch (scope) {
     case 'license':
-      return zh
-        ? '企业订阅已到期，请联系管理员续订。'
-        : 'Your enterprise subscription expired. Contact your administrator.'
+      return localizedFailure(quotaLimits.license, zh)
     case 'enterprise':
-      return zh
-        ? '企业账户暂不可用，请联系管理员。'
-        : 'The enterprise account is unavailable. Contact your administrator.'
+      return localizedFailure(quotaLimits.enterprise, zh)
     case 'package':
-      return zh
-        ? '企业资源包不可用，请联系管理员。'
-        : 'The enterprise resource package is unavailable. Contact your administrator.'
+      return localizedFailure(quotaLimits.resourcePackage, zh)
     case 'department_wecom':
-      return zh
-        ? '部门额度已用完，请联系企业微信管理员。'
-        : 'The department quota is exhausted. Contact your WeCom administrator.'
+      return localizedFailure(quotaLimits.wecom, zh)
     case 'member':
     case 'department': {
       const start = quota?.cycleStart
       const end = quota?.cycleEnd
       const period =
         start && end ? (zh ? `本周期为 ${start} 至 ${end}。` : `This period runs from ${start} to ${end}. `) : ''
-      return zh
-        ? (scope === 'member' ? '个人额度已用完。' : '部门共享额度已用完。') + period + '如需调整，请联系管理员。'
-        : (scope === 'member' ? 'You’ve used your personal quota. ' : 'Your department has used its shared quota. ') +
-            period +
-            'Contact your administrator to adjust it.'
+      const hint = localizedFailure(quotaLimits[scope], zh)
+      return hint + (zh ? '' : ' ') + period + localizedFailure(adjustQuota, zh)
     }
   }
 }

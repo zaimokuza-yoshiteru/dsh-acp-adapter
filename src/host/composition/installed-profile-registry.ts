@@ -10,6 +10,7 @@ import { installInheritedModelSelection } from './inherited-model-selection.ts'
 import { installDelegationPolicy } from './delegation-policy.ts'
 import { resolveTerminalJobs } from './terminal-jobs.ts'
 import { Context } from '@deepseek-ai/cordis'
+import { assertOwnerLive } from './fiber-owner.ts'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createDshToolBridge, createDshToolBridgeKey } from '../tools/bridge.ts'
 import { installSessionQueryGuard } from '../tools/session-query-guard.ts'
@@ -320,8 +321,8 @@ export async function installInstalledProfileRegistry(
 ): Promise<InstalledProfileRegistry> {
   ensureHostLiveDiagnostics(ctx)
   const continuity = ensureHostContinuity(ctx)
-  const executionFacts = await ctx.plugin(AcpSessionFacts)
-  ctx.fiber.assertActive()
+  const executionFacts = await ctx.use(AcpSessionFacts)
+  assertOwnerLive(ctx)
   const registrations = new Map<string, AdapterRegistrationHandle>()
   let routeGenerations = new Map<string, { identity: string; generation: string }>()
   const ownsProvider = (provider: string): boolean => {
@@ -349,7 +350,7 @@ export async function installInstalledProfileRegistry(
     } catch {
       ctx.logger.warn('ACP storage maintenance status could not be read or saved.')
     }
-    ctx.fiber.assertActive()
+    assertOwnerLive(ctx)
   }
   const historyRepair =
     sidecar &&
@@ -418,7 +419,7 @@ export async function installInstalledProfileRegistry(
           const catalog =
             sessionStore === undefined
               ? undefined
-              : childCtx.plugin({
+              : childCtx.use({
                   name: 'dsh-acp-external-child-catalog',
                   apply(catalogCtx: Context) {
                     publishChild = installExternalChildCatalog(catalogCtx, sessionStore, sidecar)
@@ -522,6 +523,7 @@ export async function installInstalledProfileRegistry(
     return {
       isUnattended,
       observeNativeBlocks: (receive) => delegationPolicy.observeNativeBlocks(requestOwner, receive),
+      recordBlockedReply: (text) => delegationPolicy.recordBlockedReply(requestOwner, text),
       reportBlockedToLead: (text, signal) => delegationPolicy.reportBlockedToLead(requestOwner, text, signal),
       ...(userQuestions === undefined
         ? {}
@@ -1038,6 +1040,7 @@ export async function installInstalledProfileRegistry(
                 reviewIntents,
                 () => nativeFiles(sessionId),
                 () => projectTools(sessionId),
+                () => activeAgents[id]?.allowUnobservedRestoredWrites === true && activeAgents[id] === agents[id],
               ),
             (sessionId, schemas) =>
               toolBridgeKey(

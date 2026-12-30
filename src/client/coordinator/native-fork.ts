@@ -1,4 +1,5 @@
-import { SessionForkError, type ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
+import { SessionForkError } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { UiWorkspace } from '@deepseek-ai/dsh-client-ui-workspace/client'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { AcpNativeForkRejection } from '../../contract/remote.ts'
@@ -35,7 +36,7 @@ export interface NativeForkRecovery {
 }
 
 interface NativeForkDependencies {
-  readonly sessions: Pick<ISessions, 'fork'>
+  readonly fork: UiWorkspace['forkSession']
   readonly scope: AcpRemoteLike['nativeForkScope']
   readonly unsupported: AcpRemoteLike['nativeForkUnsupported']
   readonly prepare?: AcpRemoteLike['prepareNativeFork']
@@ -243,12 +244,9 @@ export class AcpNativeForkCoordinator {
             child = id
             retained = journal.replace(creating, { phase: 'created', child: id })
           }
-          const result = await this.deps.sessions.fork({
-            sessionId: source,
-            atSeq,
-            increaseTitle: true,
-            onCreated: remember,
-          })
+          // Workspace places the child and increments the inherited title after
+          // remember runs. It leaves navigation to us until registration succeeds.
+          const result = await this.deps.fork(source, remember, { atSeq })
           if (child === undefined) remember(result)
           if (!retained || child !== result) return
         } catch (error) {

@@ -2,9 +2,13 @@
 
 先确定要验证哪一层。改动插件与 DSH 的交互时，先跑[受控场景](#选择场景)。验证发布包安装与旧会话，见[版本迁移](#版本迁移的补充验证)。只有问题依赖供应商、登录或实际推理时才需要[真实 Agent](#真实-agent-冒烟)。
 
+[入站 ACP](host-acp.e2e.ts) 使用真实 DSH 和受控连接验证请求，[父模型选择](parent-model.e2e.ts) 检查子智能体授权。两项均使用模型夹具。
+
 ## 运行
 
 在插件根目录用 [`.nvmrc`](../../.nvmrc) 指定的 Node。插件依赖来自锁文件。浏览器测试还会用到 DSH 的 Web 测试环境，`DSH_UPSTREAM_CHECKOUT` 指向该源码目录，不改变插件的 npm 依赖。
+
+涉及工具的用例要区分两种模式。`launchAdapterWorld({ sessionMode: 'ptc' })` 使用 Web 默认的智能体模式，顶层仅暴露 `run_code`。验证直接工具调用时用 `sessionMode: 'standard'` 或沿用上游测试环境的传统模式。不要根据顶层工具列表推断程序内工具是否可用。
 
 首次准备时，设置源码路径，核对插件要求的宿主标签和实际检出的标签是否一致。
 
@@ -83,7 +87,7 @@ node scripts/test-e2e.mjs test/e2e/registry-catalog.e2e.ts
 
 ### macOS 运行器
 
-全量 CI 在开发分支和普通 PR 上使用 Apple 芯片。本仓库从 `0.3.0-alpha` 或 `0.4.0-alpha` 向 `main` 提交 PR 以及推送到 `main` 时使用 Intel。手动运行默认使用 Apple 芯片，勾选 `macos_intel` 可复测 Intel 路径。
+全量 CI 在开发分支和普通 PR 上使用 Apple 芯片。本仓库从 `0.3.0-alpha`、`0.4.0-alpha` 或 `0.4.1-alpha` 向 `main` 提交 PR 以及推送到 `main` 时使用 Intel。手动运行默认使用 Apple 芯片，勾选 `macos_intel` 可复测 Intel 路径。
 
 两种架构共用必需检查名称 `DSH npm compatibility (macos-15)`。查看任务摘要确认运行器和 Node 的实际架构，架构不符时检查会失败。若任务在任何步骤执行前被取消，先查看 GitHub 注释。确认运行器容量不足时，等本轮结束后只重跑该任务。重试不会更换架构。
 
@@ -148,6 +152,8 @@ node scripts/check-devin-live.ts "$(command -v devin)"
 ## 版本迁移的补充验证
 
 ### 原生 Web CLI 跨宿主升级
+
+下方的历史版本覆盖旧预设、缓存和配置迁移。每次发布还要单独使用上一个已发布版本和对应的 DSH，保留同一份配置完成实际升级，检查会话、设置、审批记录和重启后的插件状态。候选包路径与运行截图只保存在本地。
 
 MCP SDK 使用的 `cross-spawn`、`@hono/node-server` 和 `hono` 由插件直接锁定。已有配置中，其他插件可能让包管理器复用较旧的间接依赖。升级 SDK 或调整这些版本时，安装和升级脚本会从实际导入方[检查解析结果](../../scripts/verify-dev-dependencies.ts)，包括 `@hono/node-server` 加载的 Hono。复测时也应保留一个需要旧版本的共存插件，确认两个插件各自加载预期版本。
 

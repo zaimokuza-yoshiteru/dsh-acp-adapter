@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { loadWorkflow } from '../support/workflows.ts'
 import { ciShards } from '../../scripts/ci-coverage.ts'
-import { repository } from '../../scripts/ci-runs.ts'
+import { developmentBranches, repository } from '../../scripts/ci-runs.ts'
 import {
   createE2eShards,
   e2eInventory,
@@ -47,7 +47,7 @@ describe('CI coverage and isolation', () => {
   })
 
   it('checks all pull requests and restricts push CI to main and the shared Alpha and RC development branch', () => {
-    expect(workflow.on.push).toEqual({ branches: ['main', '0.3.0-alpha', '0.4.0-alpha'] })
+    expect(workflow.on.push).toEqual({ branches: ['main', ...developmentBranches] })
     expect(workflow.on).toHaveProperty('pull_request', null)
     expect(workflow.on.workflow_dispatch.inputs.macos_intel).toMatchObject({ type: 'boolean', default: false })
     expect(workflow.concurrency).toEqual({
@@ -68,7 +68,7 @@ describe('CI coverage and isolation', () => {
     const runner = mac.macos
     expect(runner).toContain("github.ref == 'refs/heads/main'")
     expect(runner).toContain("github.event_name == 'pull_request' && github.base_ref == 'main'")
-    expect(runner).toContain("github.head_ref == '0.3.0-alpha' || github.head_ref == '0.4.0-alpha'")
+    expect(runner).toContain(developmentBranches.map((name) => "github.head_ref == '" + name + "'").join(' || '))
     expect(runner).toContain('github.event.pull_request.head.repo.full_name == github.repository')
     expect(runner).toContain("github.event_name == 'workflow_dispatch' && inputs.macos_intel")
     expect(runner).toContain("'macos-15-intel' || 'macos-15'")
@@ -132,6 +132,7 @@ describe('CI coverage and isolation', () => {
   it('selects only the catalog for verified guidance edits and defaults to every shard', () => {
     const plan = (diff: string, parent = base) => ciShards(pr, (command) => (command === 'rev-parse' ? parent : diff))
     const docs = edit('README.md') + edit('README.en.md') + edit('.agents/skills/adapter-review/SKILL.md')
+    for (const name of developmentBranches) expect(ciShards({ ...pr, GITHUB_BASE_REF: name }, git)).toEqual(['docs'])
     expect(plan(docs)).toEqual(['docs'])
     expect(plan(docs, 'b'.repeat(40))).toEqual(all)
     for (const overrides of [

@@ -617,22 +617,62 @@ describe('native assistant renderer composition', () => {
       } as never,
       {} as never,
     )
-    const render = <T>(key: string, data: T): T => {
+    const renderedProps = <T>(key: string, data: T) => {
       const entry = slots
         .entries('conversation.chat.node')
         .find((e) => e.options.key === key && e.registrant === 'acp-chat-normalization')!
-      const element = (entry.component as (props: unknown) => { props: { node: { data: T } } })({ node: { data } })
-      return element.props.node.data
+      const element = (
+        entry.component as (props: unknown) => { props: { node: { data: T }; t: (key: string) => string } }
+      )({ node: { data }, t: (key: string) => 'native:' + key })
+      return element.props
     }
+    const render = <T>(key: string, data: T): T => renderedProps(key, data).node.data
     try {
+      const summary = 'message.failureWithAction'
+      const denied = Object.freeze({ code: 'ACP_RESOURCE_EXHAUSTED', message: 'private agent details' })
+      const failure = renderedProps('turn-error', denied)
+      expect(failure.node.data).toBe(denied)
+      expect(failure.t(summary)).toBe('Agent 的资源或配额已耗尽。')
+      expect(failure.t('message.failureDetails')).toBe('native:message.failureDetails')
+      expect(renderedProps('turn-error', { code: 'UNKNOWN', message: denied.message }).t(summary)).toBe(
+        'native:' + summary,
+      )
+      const disconnected = {
+        code: 'ACP_CRASH',
+        message: 'The Agent disconnected. The outcome is unknown. Check what ran before retrying.',
+      }
+      expect(renderedProps('turn-error', disconnected).t(summary)).toContain('结果未知')
+      expect(
+        renderedProps('turn-error', { ...disconnected, message: 'Crash during startup' }).t(summary),
+      ).not.toContain('结果未知')
       const data = Object.freeze({ code: 'ACP_FORK_UNAVAILABLE', message: acpForkMessage('en', 'side') })
       expect(render('turn-error', data)).toEqual({ ...data, message: acpForkMessage('zh', 'side') })
       language = 'en'
       expect(render('turn-error', data)).toEqual(data)
-      for (const key of ['auth-required', 'denied'] as const) {
+      expect(renderedProps('turn-error', data).t(summary)).toBe(data.message)
+      expect(renderedProps('turn-error', denied).t(summary)).toContain('resource or usage limit')
+      for (const [code, en, zh] of [
+        ['ACP_HOST_TOOL_NOT_DISPATCHED', 'Some DSH tools did not run', '有 DSH 工具未执行'],
+        ['ACP_PROMPT_NOT_DISPATCHED', 'This request was not sent', '未发出这次请求'],
+        ['ACP_FORK_INTENT_FAILED', 'No fork request was sent', '未发送分叉请求'],
+        ['ACP_FORK_FAILED', 'Check the remote session', '核对远端会话'],
+        ['ACP_LOCAL_SETTLEMENT_FAILED', 'save the results locally', '在本地保存结果'],
+      ] as const) {
+        const saved = Object.freeze({ code, message: denied.message })
+        for (const locale of ['zh', 'en'] as const) {
+          language = locale
+          const error = renderedProps('turn-error', saved)
+          expect(error.node.data).toBe(saved)
+          expect(error.t(summary)).toContain(locale === 'zh' ? zh : en)
+          expect(error.t(summary)).not.toContain(saved.message)
+        }
+      }
+      for (const key of ['auth-required', 'denied', 'pending'] as const) {
         for (const code of ['ACP_FORK_UNAVAILABLE', 'ACP_DELEGATED_FORK_UNAVAILABLE']) {
           const stored = Object.freeze({ code, message: acpForkMessage('zh', key) })
-          expect(render('turn-error', stored).message).toBe(acpForkMessage('en', key))
+          const localized = renderedProps('turn-error', stored)
+          expect(localized.node.data.message).toBe(acpForkMessage('en', key))
+          expect(localized.t(summary)).toBe(acpForkMessage('en', key))
           language = 'zh'
           expect(render('turn-error', { code, message: acpForkMessage('en', key) })).toEqual(stored)
           language = 'en'

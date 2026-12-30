@@ -1,3 +1,4 @@
+import { codexClockValue } from '../contract/codex-failure.ts'
 import { isDeepStrictEqual } from 'node:util'
 import type { ToolCallUpdate, CreateElicitationRequest } from '@agentclientprotocol/sdk'
 import { plainToolRecord } from './mcp-tool.ts'
@@ -27,14 +28,7 @@ export function codexRetryClock(message: string): string | undefined {
       '',
     )
   const value = /^try again at ([\w:, ]{4,48})\.?$/i.exec(retry)?.[1]
-  if (!value) return
-  if (/^(?:[01]?\d|2[0-3]):[0-5]\d$/.test(value)) return value
-  // A text-only clock has no offset. Keep the date and AM/PM exactly as given.
-  const month =
-    '(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)'
-  const day = month + ' (?:[1-9]|[12]\\d|3[01])(?:st|nd|rd|th)?, 20\\d\\d'
-  const clock = '(?:0?[1-9]|1[0-2]):[0-5]\\d [AP]M'
-  if (new RegExp('^(?:' + day + ' ' + clock + '|' + clock + '(?: on ' + day + ')?)$', 'i').test(value)) return value
+  return codexClockValue(value)
 }
 
 const usageNotice = /^You['’]ve hit your usage limit\.(?: |$)/

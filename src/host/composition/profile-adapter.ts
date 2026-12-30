@@ -201,6 +201,8 @@ import { hostLocale } from './host-locale.ts'
 import { acpDirectoryForkMessage } from '../../contract/fork-messages.ts'
 import { forkReplayMatchesBinding, forkSourceHint, inheritedForkMessage } from './native-fork.ts'
 import { AcpClientError, AcpDisconnectedError } from '../../protocol/v1/errors.ts'
+import { checkCodexUsage, codexClockCopy, codexDenied, codexReviewLimit } from '../../contract/codex-failure.ts'
+import { localizedFailure, disconnectedAfterSend } from '../../contract/turn-failure.ts'
 import { codeBuddyRefusalFailure, requestFailureMessage, signInFailureHint } from '../../protocol/v1/request-error.ts'
 import { isCodeBuddyConnection } from '../../agents/codebuddy.ts'
 import { antigravityVerificationNotice } from '../../agents/antigravity.ts'
@@ -247,15 +249,9 @@ function isExactForkCut(
 
 function approvalFailureMessage(zh: boolean, failure: ApprovalFailure | undefined): string | undefined {
   if (!failure) return
-  if (failure.kind === 'denied')
-    return zh
-      ? '部分操作未通过 Codex 自动审批。请展开本轮失败的步骤查看详情。'
-      : 'Some actions did not pass Codex auto-review. Expand the failed steps for details.'
-  const time = failure.retryAt
-  return zh
-    ? 'Codex 自动审批提示额度已用完。' + (time ? `请在 ${time} 重试。` : '请在「套餐与额度」或 Codex 中查看用量。')
-    : 'Codex auto-review reported that your usage limit was reached. ' +
-        (time ? `Try again at ${time}.` : 'Check your usage in Plan and quota or in Codex.')
+  if (failure.kind === 'denied') return localizedFailure(codexDenied, zh)
+  const action = failure.retryAt ? codexClockCopy(failure.retryAt) : checkCodexUsage
+  return localizedFailure(codexReviewLimit, zh) + (zh ? '' : ' ') + localizedFailure(action, zh)
 }
 
 function emptyResponseMessage(isChinese: boolean, hasFailedTool: boolean): string {
@@ -413,7 +409,6 @@ export class AcpProfileAdapter extends LlmAdapter {
   private readonly admittedToolSchemas = new Map<string, readonly ToolSchema[] | undefined>()
   private readonly admittedToolSchemaOwners = new Map<string, object>()
   private readonly sessionControls: SessionControls<AcpProfileRuntime>
-  private claudeDraftDegradationReported = false
   private projectionAdmissionClosed = false
   private readonly pendingExternalProjections = new Set<Promise<void>>()
   /** Prompt response handlers can enqueue terminal writes after transport cancellation. */
@@ -4062,6 +4057,11 @@ export class AcpProfileAdapter extends LlmAdapter {
               !promptSignal.aborted
             ) {
               reply.text((visibleContentEmitted ? '\n\n' : '') + delegationBlock)
+              try {
+                if (response.stopReason !== 'cancelled') blockedMember?.recordBlockedReply?.(delegationBlock)
+              } catch {
+                self.log?.('dsh-acp could not track the delegated approval notice', { operation: 'permission' })
+              }
               if (teammateReportConfirmed) {
                 try {
                   await blockedMember?.reportBlockedToLead?.(delegationBlock, promptSignal)
@@ -4579,20 +4579,15 @@ export class AcpProfileAdapter extends LlmAdapter {
                 failure.cause instanceof RequestError)
             ) {
               const zh = turnLocale()?.toLowerCase().startsWith('zh') ?? false
-              const why =
-                failure instanceof AcpDisconnectedError
-                  ? zh
-                    ? 'Agent 连接已中断。'
-                    : 'The Agent disconnected.'
-                  : signInFailureHint(failure.cause as RequestError, zh)
-              const advice =
-                failure instanceof AcpDisconnectedError
-                  ? zh
-                    ? '本轮执行结果未知，请先核对已完成的操作，再决定是否重试。'
-                    : ' The outcome is unknown. Check what ran before retrying.'
-                  : zh
-                    ? '请求已发出，无法确认 Agent 在认证失败前做了哪些操作。不会自动重发，请先核对文件和任务记录。'
-                    : ' The request was sent. The Agent may have acted before authentication failed. It will not be resent automatically. Check your files and task history first.'
+              if (failure instanceof AcpDisconnectedError)
+                throw LlmError.fromFailure(
+                  { message: zh ? disconnectedAfterSend.zh : disconnectedAfterSend.en, code: failure.code },
+                  { cause: failure },
+                )
+              const why = signInFailureHint(failure.cause as RequestError, zh)
+              const advice = zh
+                ? '请求已发出，无法确认 Agent 在认证失败前做了哪些操作。不会自动重发，请先核对文件和任务记录。'
+                : ' The request was sent. The Agent may have acted before authentication failed. It will not be resent automatically. Check your files and task history first.'
               throw LlmError.fromFailure({ message: why + advice, code: failure.code }, { cause: failure })
             }
             if (failure instanceof AcpClientError && failure.kind !== 'crash') {
@@ -5561,11 +5556,6 @@ export class AcpProfileAdapter extends LlmAdapter {
                 operation: 'session-process',
                 result: 'warning',
               })
-            },
-            onCapabilityDegraded: (message: string): void => {
-              if (this.claudeDraftDegradationReported) return
-              this.claudeDraftDegradationReported = true
-              this.log?.(message)
             },
           }),
       config: profile,

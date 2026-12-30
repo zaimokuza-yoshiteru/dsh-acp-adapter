@@ -9,6 +9,10 @@ import ts from 'typescript'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const host = process.env.DSH_UPSTREAM_CHECKOUT ?? resolve(root, '../reference/deepseek-harness')
 const requireHost = createRequire(join(host, 'apps/web/package.json'))
+const requirePublishedHost = createRequire(
+  createRequire(join(root, 'package.json')).resolve('@deepseek-ai/dsh/package.json'),
+)
+const acpPackage = '@deepseek-ai/dsh-acp/package.json'
 const output = join(root, '.local/e2e-types')
 mkdirSync(output, { recursive: true })
 
@@ -40,6 +44,7 @@ const config = {
       '@zaimokuza/dsh-acp-adapter/client': [join(root, 'src/client/index.ts')],
       '#host-scaffold': [join(output, 'scaffold.ts')],
       '#host-support': [join(output, 'support.ts')],
+      '#host-acp': [join(dirname(requirePublishedHost.resolve(acpPackage)), requirePublishedHost(acpPackage).types)],
       '@deepseek-ai/dsh-launch-environment': hostTypes('util/launch-environment'),
       '@deepseek-ai/dsh-session-snapshot': hostTypes('test-support/session-snapshot'),
       '@deepseek-ai/dsh-tool-testkit': hostTypes('test-support/tool-testkit'),

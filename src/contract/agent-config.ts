@@ -74,6 +74,8 @@ export interface AcpStubAgentConfig {
   nativeFileTools?: readonly NativeFileToolName[]
   /** Exact local workspace directories whose native file operations the user enabled. */
   nativeFileWorkspaces?: readonly string[]
+  /** Let DSH govern unseen files after restore when the bridge offers no DSH reader. */
+  allowUnobservedRestoredWrites?: boolean
 }
 
 /** One ACP agent's stored configuration (the `dsh-acp-adapter` settings per-id value). */

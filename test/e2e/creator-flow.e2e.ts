@@ -53,7 +53,7 @@ export function apply(ctx) {
 }
 
 it.each(['other-agent', 'opencode'] as const)(
-  'keeps Creator tools usable through install, refresh and restore on a %s route',
+  'keeps plugin development in Agent Mode through install, refresh and restore (%s)',
   verifyCreator,
   120_000,
 )
@@ -115,7 +115,7 @@ async function verifyCreator(route: 'other-agent' | 'opencode') {
       .locator('[data-conversation-session]')
       .last()
       .getAttribute('data-conversation-session')
-    if (standardId === null) throw new Error('Standard blank session is missing')
+    if (standardId === null) throw new Error('Legacy blank session is missing')
     const draft = 'Keep this unsent plugin idea.'
     await writeComposerDraft(
       page,
@@ -131,29 +131,35 @@ async function verifyCreator(route: 'other-agent' | 'opencode') {
       page.waitForResponse('**/api/session/create'),
       page.getByRole('menuitem', { name: /^Let the agent create a plugin/ }).click(),
     ])
-    expect(creation.request().postDataJSON()).toHaveProperty('payload.args.request.agentPreset', 'cordis')
+    expect(creation.request().postDataJSON()).toHaveProperty('payload.args.request.agentPreset', 'ptc')
     expect(creation.request().postDataJSON()).not.toHaveProperty('payload.args.request.sessionId')
     const created = (await creation.json()) as {
       result: { ok: boolean; value: { sessionId: string; agentPreset: string } }
     }
-    expect(created).toMatchObject({ result: { ok: true, value: { agentPreset: 'cordis' } } })
+    expect(created).toMatchObject({ result: { ok: true, value: { agentPreset: 'ptc' } } })
     const owner = created.result.value.sessionId
     expect(owner).not.toBe(standardId)
     const conversation = page.locator(`[data-conversation-session="${owner}"]`)
     const composer = conversation.locator('[data-composer-input][contenteditable="true"]')
     await composer.waitFor()
-    expect((await composer.innerText()).trim()).toBe('')
-    await page.getByRole('button', { name: 'Creator mode', exact: true }).waitFor()
+    await page.getByRole('button', { name: 'Agent Mode', exact: true }).waitFor()
+    await expect.poll(async () => (await composer.innerText()).trim()).toBe('Help me create a DSH plugin.')
     expect(host.ctx.agentPresets.defaultId).toBe('standard')
+    await page.screenshot({ path: join(evidence, 'plugin-draft.png'), animations: 'disabled' })
     const run = async (plan: CreatorPlan, sessionId = owner) => {
       lastPlan = plan.label
       approvalStage = undefined
       const active = page.locator(`[data-conversation-session="${sessionId}"]`)
       const settled = host.whenTurnSettled()
       void settled.catch(() => undefined)
-      await writeComposerDraft(page, active.locator('[data-composer-input]'), `${CREATOR_PLAN}${JSON.stringify(plan)}`)
+      await writeComposerDraft(
+        page,
+        active.locator('[data-composer-input]'),
+        `${CREATOR_PLAN}${JSON.stringify({ ...plan, program: true })}`,
+      )
       await active.getByRole('button', { name: 'Send message', exact: true }).click()
-      if (plan.calls.some((call) => call.name === 'plugin_manager')) {
+      const managesPlugin = plan.calls.some((call) => call.name === 'plugin_manager')
+      if (managesPlugin) {
         // Approve this exact native escalation in the isolated UI; never mutate the session's permission mode.
         approvalStage = 'waiting'
         const approval = page.getByRole('button', { name: 'Allow once', exact: true }).last()
@@ -175,6 +181,7 @@ async function verifyCreator(route: 'other-agent' | 'opencode') {
         ?.snapshotEvents()
         .findLast((event) => event.type === 'turn/end')?.data.reason
       expect(reason?.kind, plan.label + ' ' + JSON.stringify(reason)).toBe('completed')
+      if (managesPlugin) expect(approvalStage).toBe('clicked')
       expect(
         records(plan.label).filter((row) => row.kind === 'complete'),
         plan.label,
@@ -269,7 +276,7 @@ async function verifyCreator(route: 'other-agent' | 'opencode') {
     expect(await previousComposer.innerText()).toBe(draft)
 
     await page.locator(`[data-row-key="session:${owner}"]`).click()
-    const creatorDraft = 'Keep this unsent idea in the original Creator session.'
+    const creatorDraft = 'Keep this unsent idea in the original Agent Mode session.'
     await writeComposerDraft(page, composer, creatorDraft)
     await conversation.getByRole('button', { name: /^Select model, current Mock Model A/ }).click()
     await page.getByRole('menuitem', { name: /^Model/ }).click()
@@ -280,7 +287,7 @@ async function verifyCreator(route: 'other-agent' | 'opencode') {
       dialog.getByRole('button', { name: 'Start blank', exact: true }).click(),
     ])
     const child = (await handoff.json()).result.value as { sessionId: string; agentPreset: string }
-    expect(child.agentPreset).toBe('cordis')
+    expect(child.agentPreset).toBe('ptc')
     expect(child.sessionId).not.toBe(owner)
     const blank = page.locator(`[data-conversation-session="${child.sessionId}"]`)
     await blank.getByRole('button', { name: /^Select model, current Mock Model B/ }).waitFor()

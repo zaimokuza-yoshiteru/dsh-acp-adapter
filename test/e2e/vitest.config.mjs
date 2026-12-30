@@ -30,6 +30,7 @@ export default {
       // The source scaffold imports include directly; its web workspace may only
       // receive it transitively. Resolve the pinned Host's actual installation.
       '@deepseek-ai/cordis-plugin-include': requirePublishedHost.resolve('@deepseek-ai/cordis-plugin-include'),
+      '#host-acp': requirePublishedHost.resolve('@deepseek-ai/dsh-acp'),
       '@deepseek-ai/dsh-tool-testkit': requireWeb.resolve('@deepseek-ai/dsh-tool-testkit'),
       playwright: requireWeb.resolve('playwright'),
     },

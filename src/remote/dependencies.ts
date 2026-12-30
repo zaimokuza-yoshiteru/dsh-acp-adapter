@@ -144,6 +144,7 @@ export interface AcpRemoteServiceDeps {
     members(
       lead: string,
       canRead?: (id: string) => boolean,
+      target?: string,
     ): Promise<readonly (AcpTeamMemberView & { readonly resourcePath: readonly string[] })[]>
     models?(lead: string, member: string): Promise<AcpTeamMemberModelsView>
     selectModel?(lead: string, member: string, model: string, authorize?: () => void): Promise<AcpTeamMemberModelsView>

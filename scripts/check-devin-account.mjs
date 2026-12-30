@@ -47,7 +47,7 @@ try {
   if (!nativePlan) throw new Error()
 
   stage = 'resolve published DSH local subprocess'
-  await ctx.plugin(LocalSubprocessRuntime)
+  await ctx.use(LocalSubprocessRuntime)
   const provider = resolveSubprocessSeam(ctx)
   if (!provider.ok || !provider.seam.localExecution) throw new Error()
   stage = 'compare adapter and native plans'

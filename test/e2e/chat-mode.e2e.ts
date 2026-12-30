@@ -10,13 +10,14 @@ import { launchAdapterWorld, root } from './scaffold.ts'
 it.each([false, true])(
   'offers Agent controls in Chat mode and delivers a first turn (preselected=%s)',
   async (preselected) => {
-    const host = await launchAdapterWorld()
+    const host = await launchAdapterWorld({ sessionMode: 'ptc' })
     const { ctx } = host
     let browser: TestBrowser | undefined
     const evidence = process.env.DSH_E2E_EVIDENCE_DIR
     if (evidence) mkdirSync(evidence, { recursive: true })
     try {
       const log = join(host.workspaceCwd, 'mock.log')
+      await ctx.settings.update('ui-agent-preset', { chatEnabled: true })
       await ctx.settings.replace('dsh-acp-adapter', {
         agents: {
           codex: {
@@ -58,7 +59,7 @@ it.each([false, true])(
       await trigger.waitFor()
       expect(await notice.count()).toBe(0)
       if (preselected) await choosePlan()
-      await page.getByRole('button', { name: 'Standard mode', exact: true }).click()
+      await page.getByRole('button', { name: 'Agent Mode', exact: true }).click()
       await page.getByRole('menuitem', { name: /^Chat mode/ }).click()
       await page.getByRole('button', { name: 'Chat mode', exact: true }).waitFor()
       await page.getByRole('button', { name: /^Select model/ }).click()

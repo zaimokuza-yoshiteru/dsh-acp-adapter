@@ -644,7 +644,11 @@ export async function regressionTurn(
       if (fail) {
         const message = "You've hit your usage limit. Try again at 20:30."
         say(message)
-        return respondError(msg.id, -32603, 'Internal error', { codexErrorInfo: 'usageLimitExceeded', message })
+        return respondError(msg.id, -32603, 'Internal error', {
+          codexErrorInfo: 'usageLimitExceeded',
+          message,
+          additionalDetails: 'E2E_CODEX_DETAIL_ONLY.',
+        })
       }
       say('请稍后再检查。')
     } else if (profile === 'codex' && prompt.includes('发布策略')) {

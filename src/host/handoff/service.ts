@@ -287,6 +287,11 @@ export class AcpHandoffs extends Service {
     return agent.runMaintenance(async (signal) => {
       using observed = await observeHandoffSession(this.ctx, agent.id, signal)
       const events = await readObservedEvents(observed)
+      // A live source can outlast its mode definition. Check the same effective ID
+      // used for destination creation before asking the source model for a summary.
+      const presets = this.ctx.get('agentPresets', false)
+      const preset = presets?.presetForSession(agent.session)
+      const mode = preset ? await presets?.resolve(preset).catch(() => undefined) : undefined
       const source = agent.session.requestHeader()?.config
       const active = agent.model.current() ?? source
       const through = events.findLast((e) => e.type === 'turn/end' && e.data.reason.kind === 'completed')?.seq
@@ -307,6 +312,11 @@ export class AcpHandoffs extends Service {
         throw changedSession()
       signal.throwIfAborted()
       authorize(sessionId)
+      if (preset && (!mode || mode.broken !== undefined))
+        throw new RemoteError('agent-preset/invalid', 'Cannot load the original mode for handoff.', {
+          agentPreset: preset,
+          reason: 'HANDOFF_PRESET_UNAVAILABLE',
+        })
       const location = this.sourceLocation(
         sessionId,
         observedWorkingDirectory(observed.header, events),

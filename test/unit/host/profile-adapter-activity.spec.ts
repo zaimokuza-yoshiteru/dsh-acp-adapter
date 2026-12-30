@@ -2218,6 +2218,101 @@ describe('provider activity bridge', () => {
     }
   })
 
+  it('keeps interleaved Devin child revisions and projection failures on their own source rows', async () => {
+    const { sidecar } = activitySidecar('dsh-acp-devin-interleaved-')
+    const message = user('delegate to both tools')
+    const owner = session(message)
+    const projected: string[] = []
+    const adapter = new AcpProfileAdapter(
+      'devin',
+      profile,
+      seam(),
+      () => owner,
+      ledgerFor(sidecar),
+      undefined,
+      () => ({
+        acpSessionId: 'root',
+        start: async () => {},
+        close: async () => {},
+        prompt: async (_content, send) => {
+          for (const agentId of ['a1', 'b1', 'a2', 'b2', 'a3', 'b3', 'a3', 'b4']) {
+            send({
+              sessionId: 'root',
+              update: {
+                sessionUpdate: agentId.endsWith('1') ? 'tool_call' : 'tool_call_update',
+                toolCallId: agentId.slice(0, 1),
+                title: 'Delegate',
+                status: 'in_progress',
+                _meta: { 'cognition.ai/subagent_started': { agentId, title: 'Same label', task: agentId } },
+              },
+            } as never)
+          }
+          send({
+            sessionId: 'root',
+            update: { sessionUpdate: 'tool_call_update', toolCallId: 'b', status: 'completed' },
+          })
+          for (const agentId of ['a1', 'a1', 'b1'])
+            send({
+              sessionId: 'root',
+              update: {
+                sessionUpdate: 'usage_update',
+                _meta: { 'cognition.ai/subagent_completed': { agentId, summary: 'Done', success: true } },
+              },
+            } as never)
+          send({
+            sessionId: 'root',
+            update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done' } },
+          })
+          return { stopReason: 'end_turn' }
+        },
+      }),
+      sidecar,
+      undefined,
+      undefined,
+      async (batch) => {
+        await batch(async ({ vendorDelegationKey }) => {
+          projected.push(vendorDelegationKey)
+          if (vendorDelegationKey === 'a1') throw new Error('Projection unavailable')
+          return 'child-b1'
+        })
+      },
+    )
+    try {
+      await drain(adapter.stream(request('owner', message)))
+      const rows = await sidecar.activitySnapshot('owner' as never)
+      expect(projected).toEqual(['a1', 'b1'])
+      // A still-running tool publishes each real child transition. B already settled its pending children.
+      expect(
+        rows.map(({ activityId, activitySeq, revisionSeq, status }) => [
+          activityId.slice(activityId.indexOf(':') + 1),
+          activitySeq,
+          revisionSeq,
+          status,
+        ]),
+      ).toEqual([
+        ['tool:a', 1, 13, 'unfinished'],
+        ['tool:b', 2, 10, 'completed'],
+        ['delegated-record:a1', 3, 14, 'failed'],
+        ['delegated-record:b1', 4, 15, 'completed'],
+      ])
+      for (const [index, count] of [
+        [0, 3],
+        [1, 4],
+      ] as const) {
+        expect(JSON.parse(rows[index]!.rawDetail!).externalDelegations).toEqual(
+          Array.from({ length: count }, (_, i) => ({ label: 'Same label', status: i ? 'unfinished' : 'completed' })),
+        )
+      }
+      expect(JSON.parse(rows[2]!.rawDetail!)).toMatchObject({ sourceToolCallId: 'a', projection: 'unavailable' })
+      expect(JSON.parse(rows[3]!.rawDetail!)).toMatchObject({
+        sourceToolCallId: 'b',
+        projectedChildSessionId: 'child-b1',
+      })
+    } finally {
+      await adapter.close()
+    }
+  })
+
   it('shows Devin external child identity on its source tool row while the child is held', async () => {
     const { sidecar } = activitySidecar('dsh-acp-live-external-child-')
     const message = user('delegate this work')
@@ -2347,8 +2442,12 @@ describe('provider activity bridge', () => {
     ).toBe(true)
     expect(projected).not.toHaveBeenCalled()
 
+    const writes = vi.spyOn(sidecar, 'upsertActivity')
     holdChild.resolve()
     await drain
+    // The tool and one child finish separately. Prompt settlement needs at most one more write for this row.
+    const sourceWrites = writes.mock.calls.filter(([row]) => row.activityId.endsWith(':tool:external-call-1'))
+    expect(sourceWrites.length).toBeLessThanOrEqual(3)
     const completed = (await sidecar.activitySnapshot('external-live-session' as never)).find((activity) =>
       activity.activityId.endsWith(':tool:external-call-1'),
     )

@@ -6,6 +6,7 @@ import {
   acpWorktreeUnsupported,
 } from '../../contract/fork-messages.ts'
 import { acpRouteNames } from '../../contract/model-labels.ts'
+import { daemonIncompatibleMessage } from '../../contract/tool-notice.ts'
 
 /**
  * Copy dictionaries for ACP configuration, conversations, Teams, and diagnostics. Precedent:
@@ -214,6 +215,9 @@ const zh = {
   nativeFileWorkspaces: '启用原生文件工具的项目目录',
   nativeFileWorkspacesHint:
     '每行一个绝对目录。仅勾选已在该目录验证的本机 Agent 工具。沙箱写入和版本检查仍由 DSH 处理。DSH 能修改文件时，也会保留已开放的 read 供完整重读。',
+  allowUnobservedRestoredWrites: '恢复或分叉后按 DSH 策略写入',
+  allowUnobservedRestoredWritesHint:
+    '适用于此 Agent 的所有项目，仅限直接调用的文件工具，不适用于 run_code。DSH 未提供读取工具且插件没有文件版本记录时，由 DSH 决定能否首次修改。原有审批仍生效，但可能覆盖或删除他人的更改。',
   errorNativeFileWorkspace: '请输入绝对目录，每行一个。',
   openCodeProjectPermissions: 'OpenCode 项目工具授权',
   openCodeProjectPermissionsHint:
@@ -322,15 +326,16 @@ const zh = {
   hostVersionMismatch:
     '此插件版本为 DSH {required} 构建，当前运行的是 DSH {running}。ACP 会话和工具调用可能失败，请安装与当前 DSH 版本对应的插件版本。',
   healthUnreachable: '无法连接 ACP 服务以读取 Agent 状态。{reference}',
-  setupInstall: '在运行 DSH 的电脑上安装 Agent CLI，按需登录。',
+  setupInstall: '在运行 Agent 的主机上安装 CLI，按需登录。',
   setupAdd: '点击「添加 Agent」并保存，插件会自动检查连接。',
   setupSelect: '新建会话，在模型菜单中选择 Agent 和模型。',
   addAgent: '添加 Agent',
-  scanLocal: '扫描 DSH 主机',
+  scanLocal: '查找 Agent 命令',
+  scanHint: '在 Agent 启动环境的默认 PATH 中查找已知命令。不会运行这些命令。',
   scanningLocal: '正在扫描…',
-  scanEmpty: '未在 DSH 的 PATH 中找到已知的 ACP 命令。可通过「添加 Agent」手动指定路径。',
+  scanEmpty: '未在默认 PATH 中找到已知的 ACP 命令。可通过「添加 Agent」手动指定路径。',
   scanConfigured: '找到的 Agent 均已配置。',
-  scanFound: '主机命令 · {count}',
+  scanFound: '找到的命令 · {count}',
   scanFailed: '扫描失败，请重试或手动添加 Agent。',
   addCustom: '手动添加',
   refresh: '重新检查',
@@ -740,6 +745,7 @@ const zh = {
   auditForkOlderBoundary: '分叉点不是最新语义边界',
   auditForkCandidateUnavailable: '缺少可验证的分叉信息',
   'activity.unavailable': 'Agent 活动暂时不可用。',
+  'activity.daemonIncompatible': daemonIncompatibleMessage.zh,
   'activity.initialReadRetrying': '暂时无法读取活动记录，正在重试…',
   'activity.reconnecting': '正在重新连接活动记录…',
   'activity.retry': '重试',
@@ -864,6 +870,7 @@ const zh = {
   handoffCopied: '已复制文档和任务，未授权读取历史。',
   handoffCopyFailed: '复制失败，请检查剪贴板权限后重试。',
   handoffSend: '发送',
+  handoffPresetUnavailable: '无法加载原会话的模式，未请求摘要。请恢复该模式后重试，或选择「新建空白会话」。',
   handoffSourceBusy: '请等待当前回复结束后再交接。',
   handoffTargetUnavailable: '所选模型已不可用，请重新选择。',
   handoffForbidden: '你没有交接此会话的权限。',
@@ -1137,6 +1144,9 @@ const en: Record<AcpLocaleKey, string> = {
   nativeFileWorkspaces: 'Project directories for native file tools',
   nativeFileWorkspacesHint:
     'Enter one absolute directory per line. Select tools verified on this local Agent. DSH handles sandboxed writes and version checks. If DSH can modify files, it keeps read available where permitted so the Agent can reread the full file.',
+  allowUnobservedRestoredWrites: 'Use DSH file policy after a restore or fork',
+  allowUnobservedRestoredWritesHint:
+    'Applies across this Agent’s projects to direct file tool calls only. Excludes run_code. If DSH offers no file reader and the adapter has no recorded version, DSH decides whether to allow the first change. Approval rules still apply. Others’ changes may be overwritten or deleted.',
   errorNativeFileWorkspace: 'Enter one absolute directory per line.',
   openCodeProjectPermissions: 'OpenCode project tool permissions',
   openCodeProjectPermissionsHint:
@@ -1248,15 +1258,16 @@ const en: Record<AcpLocaleKey, string> = {
   hostVersionMismatch:
     'This plugin version is built for DSH {required}, but DSH {running} is running. ACP sessions and tool calls may fail. Install the plugin version that matches this DSH version.',
   healthUnreachable: 'Could not reach the ACP service to check Agent status.{reference}',
-  setupInstall: 'Install the Agent CLI on the computer running DSH and sign in if required.',
+  setupInstall: 'Install the CLI where the Agent runs and sign in if required.',
   setupAdd: 'Select Add Agent and save it to check the connection.',
   setupSelect: 'Start a new session and choose the Agent and model in the model menu.',
   addAgent: 'Add Agent',
-  scanLocal: 'Scan DSH host',
+  scanLocal: 'Find commands',
+  scanHint: 'Search the default PATH where Agents launch without running the commands.',
   scanningLocal: 'Scanning…',
-  scanEmpty: 'No known ACP commands found on the DSH PATH. Use Add Agent to specify a path.',
+  scanEmpty: 'No known ACP commands found on the default PATH. Use Add Agent to specify a path.',
   scanConfigured: 'All detected Agents are already configured.',
-  scanFound: 'Host commands · {count}',
+  scanFound: 'Commands found · {count}',
   scanFailed: 'Scan failed. Try again or add an Agent manually.',
   addCustom: 'Add manually',
   refresh: 'Re-check',
@@ -1690,6 +1701,7 @@ const en: Record<AcpLocaleKey, string> = {
   auditForkOlderBoundary: 'Fork point is not the latest semantic boundary',
   auditForkCandidateUnavailable: 'Verifiable fork information unavailable',
   'activity.unavailable': 'Agent activity is temporarily unavailable.',
+  'activity.daemonIncompatible': daemonIncompatibleMessage.en,
   'activity.initialReadRetrying': 'Activity history could not be read. Retrying…',
   'activity.reconnecting': 'Reconnecting to activity history…',
   'activity.retry': 'Retry',
@@ -1825,6 +1837,8 @@ const en: Record<AcpLocaleKey, string> = {
   handoffCopied: 'Document and task copied. No history access granted.',
   handoffCopyFailed: 'Copy failed. Check clipboard access and try again.',
   handoffSend: 'Send',
+  handoffPresetUnavailable:
+    'Could not load the original mode. No summary was requested. Restore the mode and try again, or choose “Start blank”.',
   handoffSourceBusy: 'Wait for the current response to finish, then hand off the session.',
   handoffTargetUnavailable: 'The selected model is unavailable. Choose another model.',
   handoffForbidden: 'You do not have permission to hand off this session.',

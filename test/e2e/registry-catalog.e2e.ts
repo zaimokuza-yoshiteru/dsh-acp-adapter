@@ -112,9 +112,7 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     // The Host also discovers models in the background. Count only checks requested by the panel.
     const checkedAgents = () => health.mock.calls.flatMap(([request]) => (request?.recheck ? [request.agentId] : []))
     await checkPluginGuide(detail, 'en')
-    await detail
-      .getByText('Install the Agent CLI on the computer running DSH and sign in if required.', { exact: true })
-      .waitFor()
+    await detail.getByText('Install the CLI where the Agent runs and sign in if required.', { exact: true }).waitFor()
     const addButton = detail.getByRole('button', { name: 'Add Agent', exact: true })
     await resizePlugins(page, { width: 390, height: 844 })
     // A fresh user can reach the primary task without scrolling past repository docs.
@@ -127,11 +125,12 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
       { id: 'codex-acp', command: 'codex-acp' },
       { id: 'codebuddy-code', command: 'codebuddy' },
     ])
-    const setup = detail.getByText('Install the Agent CLI on the computer running DSH and sign in if required.', {
+    const setup = detail.getByText('Install the CLI where the Agent runs and sign in if required.', {
       exact: true,
     })
     const setupTop = required(await setup.boundingBox()).y
-    const scanButton = detail.getByRole('button', { name: 'Scan DSH host', exact: true })
+    const scanButton = detail.getByRole('button', { name: 'Find commands', exact: true })
+    expect(await scanButton.getAttribute('title')).toContain('without running the commands')
     await scanButton.press('Enter')
     const detected = page.getByRole('menuitem', { name: /^Codex/ })
     await detected.waitFor()
@@ -226,7 +225,7 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     await page.keyboard.press('Tab')
     expect(
       await detail
-        .getByRole('button', { name: 'Scan DSH host', exact: true })
+        .getByRole('button', { name: 'Find commands', exact: true })
         .evaluate((node) => node === document.activeElement),
     ).toBe(true)
     await page.keyboard.press('Shift+Tab')
@@ -492,7 +491,7 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     await page.getByRole('button', { name: '关闭', exact: true }).click()
     detail = await openAcpPluginDetail(page, 'zh')
     await checkPluginGuide(detail, 'zh')
-    expect(await detail.getByText('在运行 DSH 的电脑上安装 Agent CLI，按需登录。', { exact: true }).count()).toBe(0)
+    expect(await detail.getByText('在运行 Agent 的主机上安装 CLI，按需登录。', { exact: true }).count()).toBe(0)
     await detail.getByRole('button', { name: '添加 Agent', exact: true }).click()
     const chineseVerifiedHeading = `已验证适配 · ${testedNames.length}`
     await page.getByRole('menu').getByText(chineseVerifiedHeading, { exact: true }).waitFor()
@@ -620,9 +619,7 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     detail = await openAcpPluginDetail(page)
     await checkPluginGuide(detail, 'en')
     expect(
-      await detail
-        .getByText('Install the Agent CLI on the computer running DSH and sign in if required.', { exact: true })
-        .count(),
+      await detail.getByText('Install the CLI where the Agent runs and sign in if required.', { exact: true }).count(),
     ).toBe(0)
     const profile = page.locator('[data-dsh-acp-agent="my-fast"]')
     await manageAgent(profile, 'Delete')

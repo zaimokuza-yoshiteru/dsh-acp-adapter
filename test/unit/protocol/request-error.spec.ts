@@ -249,7 +249,7 @@ describe('structured ACP provider failures', () => {
       meterId: 'secondary',
     })
     expect(requestFailureMessage(specific, 'ACP_RESOURCE_EXHAUSTED', true, { peer, quotaWindow: 'P7D' })).toMatch(
-      /^本次请求适用的本周额度已用完。/,
+      /^本次请求适用的每周额度已用完。/,
     )
     expect(
       requestFailureMessage(specific, 'ACP_RESOURCE_EXHAUSTED', false, { peer, quotaWindow: 'PT5H' }),

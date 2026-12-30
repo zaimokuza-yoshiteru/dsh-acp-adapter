@@ -194,7 +194,11 @@ export function AgentCatalogMenu({
         type: 'button',
         ref: addTrigger,
         ...(scan
-          ? { 'data-dsh-acp-scan': '', 'aria-busy': addMenuOpen && result === 'loading' }
+          ? {
+              'data-dsh-acp-scan': '',
+              title: t('scanHint'),
+              'aria-busy': addMenuOpen && result === 'loading',
+            }
           : { 'data-dsh-acp-add': '' }),
         className: css.addButton,
         disabled: readOnly,

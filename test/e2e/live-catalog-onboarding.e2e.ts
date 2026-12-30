@@ -95,7 +95,7 @@ for (const { agent, id, label, model: presetModel } of cases) {
         await page.reload()
         await connectFreshWorkspace(page, host.workspaceCwd)
         if (preselect) {
-          await page.getByRole('button', { name: 'Standard mode', exact: true }).waitFor()
+          await page.getByRole('button', { name: 'Legacy mode', exact: true }).waitFor()
           const selector = page.locator('[data-acp-agent-menu-trigger]').first()
           await selector.click()
           await page.getByRole('menuitem', { name: /^Accept Edits\b/ }).click()

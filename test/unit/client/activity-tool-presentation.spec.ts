@@ -3,7 +3,7 @@ import { useContext, type ReactElement, type ReactNode } from 'react'
 import type { AcpActivityView } from '../../../src/contract/remote.ts'
 import { nativeActivityToolBlock, renderNativeActivityTool } from '../../../src/client/ui/AcpActivityNode.ts'
 import { NativeTerminalOutputNotice, type NativeToolOwner } from '../../../src/client/ui/native-tool-renderer.ts'
-import { en, type AcpLocaleKey } from '../../../src/client/ui/locales.ts'
+import { en, zh, type AcpLocaleKey } from '../../../src/client/ui/locales.ts'
 
 const t = (key: AcpLocaleKey, params: Record<string, string | number> = {}) =>
   en[key].replace(/\{([^}]+)\}/g, (_match, name: string) => String(params[name] ?? ''))
@@ -60,6 +60,43 @@ describe('DSH program calls in ACP work details', () => {
     { parentCallId: 'root', callId: 'second', name: 'run_code', seq: 13, time: 12, isError: false },
     { parentCallId: 'second', callId: 'nested', name: 'edit', seq: 12, time: 11, isError: true },
   ]
+  it.each(['completed', 'failed'] as const)('explains a failed subcall independently of its %s program', (status) => {
+    const activity = withDetail(
+      {
+        toolName: 'run_code',
+        rawOutput: 'Program output',
+        hostProgramCalls: {
+          rootCallId: 'root',
+          calls: [
+            { ...calls[0], daemonIncompatible: true },
+            { ...calls[1], name: 'grep', isError: true, daemonIncompatible: true },
+            { ...calls[2], daemonIncompatible: 'PRIVATE_TEXT' },
+          ],
+        },
+      },
+      { status },
+    )
+    for (const [locale, phrase] of [
+      [en, 'incompatible'],
+      [zh, '不兼容'],
+    ] as const) {
+      const block = nativeActivityToolBlock(activity, undefined, undefined, (key) => locale[key])
+      expect(block).toMatchObject({
+        isError: status === 'failed',
+        content: [{ type: 'text', text: 'Program output' }],
+        subCalls: [
+          { isError: false, content: [] },
+          {
+            isError: true,
+            content: [{ type: 'text', text: expect.stringContaining(phrase) }],
+            subCalls: [{ isError: true, content: [] }],
+          },
+        ],
+      })
+      expect(JSON.stringify(block)).not.toContain('PRIVATE_TEXT')
+    }
+  })
+
   it('shows the program result without copying Host receipt metadata or image bytes into the output', () => {
     const rawOutput = {
       result: {

@@ -5,7 +5,7 @@ import { appendFile, readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { assertFixtureImage, captureDesktopIssue } from './windows-capture.ts'
+import { assertFixtureImage, captureDesktopIssue, prepareWindowsCua } from './windows-capture.ts'
 
 async function report(message) {
   console.log(message)
@@ -103,7 +103,8 @@ async function allowFixtureOnce(page) {
 // The UI uses its session-only approval for one disposable executable. No global input is sent.
 export async function verifyWindowsCua({ host, page, home, sessionId }) {
   const agent = host.ctx.agents.get(sessionId)
-  assert.ok(agent && host.ctx.tools.get('cua', agent), 'Windows DSH did not register the native CUA tool')
+  assert.ok(agent, 'No active Agent in the Office fixture session')
+  await prepareWindowsCua(host.ctx, agent)
   const exe = join(home, 'dsh-cua-fixture.exe')
   const source = fileURLToPath(new URL('../test/e2e/fixtures/cua-window.c', import.meta.url))
   execFileSync('clang', [source, '-o', exe, '-luser32', '-lgdi32', '-lwtsapi32', '-ladvapi32', '-lsecur32'], {

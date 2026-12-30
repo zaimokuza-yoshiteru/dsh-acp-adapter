@@ -14,7 +14,7 @@ import { launchBrowser, newEnglishPage } from './browser.ts'
 import { connectFreshWorkspace, writeComposerDraft } from '#host-support'
 import { launchAdapterWorld, root } from './scaffold.ts'
 import { handoffWorkspaces } from '../../src/host/handoff/destination.ts'
-import { required } from './required.ts'
+import { required, requiredProjection } from './required.ts'
 import { openAudit, closeAudit } from './audit-entry.ts'
 import { en } from '../../src/client/ui/locales.ts'
 import { createAcpSidecar } from '../../src/persistence/sidecar.ts'
@@ -128,6 +128,15 @@ it('keeps native queued input operable across ACP crash recovery and closes pend
     release('release-queue-crash')
     const sessionId = await firstSettled
     await waitForEndCount(sessionId, 1)
+    const inbox = () => required(requiredProjection(host, required(host.ctx.sessions.get(sessionId)), 'inbox'))
+    const pending = inbox()
+    expect(pending).toMatchObject({
+      'next-turn': [
+        { content: [{ text: 'E2E_RECOVERY_QUEUED_INPUT' }] },
+        { content: [{ text: 'E2E_RECOVERY_FOLLOWUP' }] },
+      ],
+      'next-step': [],
+    })
     await expectAutomaticRecovery(page)
     await capture('queue-recovery')
     const shortcut = page.getByRole('status').getByRole('button', { name: en.auditShortcut, exact: true })
@@ -171,7 +180,14 @@ it('keeps native queued input operable across ACP crash recovery and closes pend
         error: { code: 'ACP_CRASH', message: disconnected },
       },
     })
-    await page.getByText(disconnected, { exact: true }).waitFor()
+    const failure = page.getByRole('status').filter({ hasText: disconnected })
+    await failure.getByText(disconnected, { exact: true }).waitFor()
+    expect(await failure.innerText()).not.toContain('Send again')
+    const details = failure.getByRole('button', { name: 'Details', exact: true })
+    await details.click()
+    await failure.getByText('ACP_CRASH', { exact: true }).waitFor()
+    await capture('interrupted-turn')
+    await details.click()
 
     expect((await remote.recoverySnapshot(sessionId, true)).waitStage).toBeUndefined()
     const registry = required(handoffWorkspaces(host.ctx))
@@ -229,9 +245,11 @@ it('keeps native queued input operable across ACP crash recovery and closes pend
     await expandQueue()
     await queued.waitFor({ state: 'visible' })
     expect(promptCount()).toBe(1)
+    expect(inbox()).toEqual(pending)
     await capture('queue-before-new-message')
     await queued.getByRole('button', { name: 'Remove queued message', exact: true }).click()
     await queued.waitFor({ state: 'detached' })
+    await expect.poll(() => inbox()['next-turn']).toEqual(pending['next-turn'].slice(1))
     expect(promptCount()).toBe(1)
     // 0.4 wakes only the retained queue. Removal, reload and draft edits must
     // not send anything, and waking must not insert a second human message.
@@ -244,6 +262,7 @@ it('keeps native queued input operable across ACP crash recovery and closes pend
     await resume.click()
     expect(await afterQueueRecovery).toBe(sessionId)
     await retained.waitFor({ state: 'detached' })
+    expect(inbox()['next-turn']).toEqual([])
     const delivered = required(host.ctx.sessions.get(sessionId))
       .snapshotEvents()
       .flatMap((event) =>

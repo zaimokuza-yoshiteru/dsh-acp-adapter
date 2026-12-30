@@ -27,7 +27,8 @@ import { optionsForModel, reasoningChoices } from '../../domain/session/acp-conf
 import { acpCanonicalHash16 } from '../../persistence/sidecar.ts'
 import { AcpClientConnection } from '../../protocol/v1/connection.ts'
 import { AcpClientError } from '../../protocol/v1/errors.ts'
-import { providerFailureHint, type ProviderErrorCode } from '../../protocol/v1/request-error.ts'
+import { providerFailureHint } from '../../contract/turn-failure.ts'
+import type { ProviderErrorCode } from '../../protocol/v1/request-error.ts'
 import type {
   AcpErrorKind,
   AcpProbeCleanup,

@@ -154,6 +154,60 @@ describe('ACP execution SessionProjection integration', () => {
     },
   )
 
+  it('retires the previous receipt when another continuation is queued, canceled or claimed', async () => {
+    const ctx = await harness()
+    const session = await createLiveSession(ctx, { id: SessionId('resume-owner') })
+    const status = () => ctx.sessionProjections.getProjections(session).values.acpExecution?.autoResume
+    const continuation = () =>
+      createUserMessage({
+        source: { kind: 'session-auto-resume' } as never,
+        content: [{ type: 'text', text: 'continue' }],
+      })
+    const enqueue = (message: UserMessage) =>
+      session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [message] })
+    const claim = () =>
+      session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, removedCount: 1, inserted: [] })
+    const first = continuation()
+    enqueue(first)
+    claim()
+    session.append('turn/start', { turn: 2 })
+    session.append('step/start', { turn: 2, step: 0 })
+    session.append('user/message', first, { surfaceOp: 'append' })
+    session.append('request/header', { header: { config: { provider: 'acp-codex', model: 'm' } }, reason: 'initial' })
+    appendReplay(session, 2, 0, { ...replay(session.id), activityAnchorMessageId: first.id })
+    session.append('step/end', { turn: 2, step: 0 })
+    session.append('turn/end', { turn: 2, reason: { kind: 'interrupted' } })
+    expect(status()).toEqual({ provider: 'acp-codex', status: 'delivered' })
+    const checkpoint = checkpointRowsOf(ctx, session)
+
+    enqueue(continuation())
+    expect.soft(status()).toBeUndefined()
+    session.append('agent/inbox/spliced', {
+      target: 'next-turn',
+      start: 0,
+      removedCount: 1,
+      inserted: [],
+      outcome: 'canceled',
+    })
+    expect.soft(status()).toBeUndefined()
+    expect
+      .soft(restoreCheckpoint(ctx, checkpoint, decodedLog(session)).snapshot.values.acpExecution?.autoResume)
+      .toBeUndefined()
+
+    const next = continuation()
+    enqueue(next)
+    claim()
+    expect.soft(status()).toBeUndefined()
+    session.append('turn/start', { turn: 3 })
+    session.append('step/start', { turn: 3, step: 0 })
+    session.append('user/message', next, { surfaceOp: 'append' })
+    expect(status()?.status).toBe('pending')
+    appendReplay(session, 3, 0, { ...replay(session.id), activityAnchorMessageId: first.id })
+    expect(status()?.status).toBe('pending')
+    appendReplay(session, 3, 0, { ...replay(session.id), activityAnchorMessageId: next.id })
+    expect(status()?.status).toBe('delivered')
+  })
+
   it('recovers the legacy SSH warning from an older checkpoint without exposing host details', async () => {
     const ctx = await harness()
     const session = await createLiveSession(ctx, { id: SessionId('legacy-host') })

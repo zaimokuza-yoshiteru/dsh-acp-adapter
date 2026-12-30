@@ -10,6 +10,8 @@ export const CREATOR_BUNDLE = '@local/acp-creator-fixture'
 export interface CreatorPlan {
   label: string
   fixtureAvailable: boolean
+  /** Plugin creation uses Agent Mode. The history-only fixtures use direct MCP tools. */
+  program?: boolean
   requiredTools?: string[]
   calls: { name: string; arguments?: Record<string, unknown> }[]
 }
@@ -57,19 +59,8 @@ export async function creatorTurn(session: MockSession, msg: PromptMessage, peer
             stderr: 'pipe',
           }),
     )
-    const names = (await client.listTools()).tools.map(({ name }) => name)
-    record({
-      kind: 'directory',
-      names,
-      model: session.configOptions?.find((option) => option.id === 'model')?.currentValue ?? null,
-    })
-    for (const name of plan.requiredTools ?? ['skill', 'cordis_inspect', 'plugin_manager']) {
-      if (!names.includes(name)) throw new Error(`Required capability missing: ${name}`)
-    }
-    if (names.includes(CREATOR_TOOL) !== plan.fixtureAvailable)
-      throw new Error(`Fixture catalog did not match enabled state: ${plan.fixtureAvailable}`)
-    for (const [index, call] of plan.calls.entries()) {
-      const toolCallId = `creator-${plan.label}-${index}`
+    const invoke = async (key: string, call: CreatorPlan['calls'][number], tool?: string) => {
+      const toolCallId = `creator-${plan.label}-${key}`
       peer.sendUpdate(session.id, {
         sessionUpdate: 'tool_call',
         toolCallId,
@@ -83,18 +74,62 @@ export async function creatorTurn(session: MockSession, msg: PromptMessage, peer
         await client.callTool({ name: call.name, arguments: call.arguments ?? {} }, { signal: controller.signal }),
       )
       const text = result.content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('\n')
-      record({ kind: 'call', name: call.name, text })
+      peer.sendUpdate(session.id, {
+        sessionUpdate: 'tool_call_update',
+        toolCallId,
+        status: result.isError ? 'failed' : 'completed',
+        rawOutput: result,
+      })
+      // Preserve denied history reads as receipts, even when the turn fails.
+      if (tool !== undefined) record({ kind: 'call', name: tool, text })
       if (result.isError) throw new Error(`${call.name}: ${text}`)
+      return text
+    }
+    let names = (await client.listTools()).tools.map(({ name }) => name)
+    if (plan.program) {
+      if (!names.includes('run_code') || names.includes('plugin_manager') || names.includes(CREATOR_TOOL))
+        throw new Error('Agent Mode must expose plugin tools through run_code')
+      const catalog: unknown = JSON.parse(
+        await invoke('catalog', {
+          name: 'run_code',
+          arguments: {
+            description: 'List available plugin tools',
+            code: 'inspect(JSON.stringify(Object.keys(tools)))',
+          },
+        }),
+      )
+      if (!Array.isArray(catalog) || catalog.some((item) => typeof item !== 'string'))
+        throw new Error('Invalid program tool directory')
+      names = catalog
+    }
+    record({
+      kind: 'directory',
+      names,
+      model: session.configOptions?.find((option) => option.id === 'model')?.currentValue ?? null,
+    })
+    for (const name of plan.requiredTools ?? ['skill', 'cordis_inspect', 'plugin_manager']) {
+      if (!names.includes(name)) throw new Error(`Required capability missing: ${name}`)
+    }
+    if (names.includes(CREATOR_TOOL) !== plan.fixtureAvailable)
+      throw new Error(`Fixture catalog did not match enabled state: ${plan.fixtureAvailable}`)
+    for (const [index, call] of plan.calls.entries()) {
+      const text = await invoke(
+        String(index),
+        plan.program
+          ? {
+              name: 'run_code',
+              arguments: {
+                description: `Check plugin tool ${call.name}`,
+                code: `inspect(await tools[${JSON.stringify(call.name)}](${JSON.stringify(call.arguments ?? {})}))`,
+              },
+            }
+          : call,
+        call.name,
+      )
       if (call.name === 'plugin_manager' && JSON.parse(text).application !== 'applied')
         throw new Error(`Plugin change did not apply live: ${text}`)
       if (call.name === CREATOR_TOOL && !text.includes('E2E_CREATOR_CAPABILITY_OK'))
         throw new Error('Installed fixture did not execute')
-      peer.sendUpdate(session.id, {
-        sessionUpdate: 'tool_call_update',
-        toolCallId,
-        status: 'completed',
-        rawOutput: result,
-      })
     }
     record({ kind: 'complete' })
     peer.sendUpdate(session.id, {

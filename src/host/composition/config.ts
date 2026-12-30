@@ -110,6 +110,9 @@ function agentConfigOf(id: string, raw: unknown): AcpAgentConfig {
     (typeof delegatedMode !== 'string' || !delegatedMode.trim() || delegatedMode.length > ACP_CONFIG_IDENTIFIER_MAX)
   )
     throw new TypeError('dsh-acp settings: invalid delegated Agent mode')
+  const allowUnobservedRestoredWrites = raw['allowUnobservedRestoredWrites']
+  if (allowUnobservedRestoredWrites !== undefined && typeof allowUnobservedRestoredWrites !== 'boolean')
+    throw new TypeError(`dsh-acp settings: agents.${id}.allowUnobservedRestoredWrites must be a boolean`)
   const nativeFileTools = raw['nativeFileTools']
   if (
     nativeFileTools !== undefined &&
@@ -168,6 +171,7 @@ function agentConfigOf(id: string, raw: unknown): AcpAgentConfig {
       Object.keys(defaults).length && { modelDefaultReasoningEfforts: { ...defaults } as Record<string, string> }),
     ...(delegatedMode !== undefined && { delegatedMode }),
     ...(nativeFileWorkspaces !== undefined && { nativeFileWorkspaces: [...new Set<string>(nativeFileWorkspaces)] }),
+    ...(allowUnobservedRestoredWrites !== undefined && { allowUnobservedRestoredWrites }),
     ...(nativeFileTools !== undefined && {
       nativeFileTools: nativeFileToolNames.filter((name) => nativeFileTools.includes(name)),
     }),
@@ -297,6 +301,7 @@ const AgentSchema = z.object({
   openCodeReviewModel: z.string(),
   openCodeProjectTools: z.union([z.array(z.object({ directory: z.string().required(), tool: z.string().required() }))]),
   delegatedMode: z.string(),
+  allowUnobservedRestoredWrites: z.boolean(),
   nativeFileWorkspaces: z.union([z.array(z.string())]),
   nativeFileTools: z.union([z.array(z.union(nativeFileToolNames.map((name) => z.const(name))))]),
   // The business validator accepts active identities and one retained retirement marker.

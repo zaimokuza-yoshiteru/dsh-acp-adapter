@@ -4,6 +4,44 @@
 
 This log also covers release candidates. Check [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) for published installation commands, dates and package checksums.
 
+## 0.4.1-alpha.1.1
+
+### 中文
+
+- 适配 DSH 0.4.1-alpha.1。新版默认使用智能体模式，旧会话仍按原有模式恢复。交接前会核实原模式。若模式已移除或无法加载，不会请求摘要。可以恢复原模式，或确认使用默认模式新建空白会话。原会话和草稿保留。
+- 子任务的 AI 审批会核对父任务限制和工具回执。无法确认来源且允许交互时交给用户决定，后台任务按策略拒绝或取消。DSH 自动审查拒绝、无法关联外部请求或远端执行服务版本不兼容时，会说明原因。
+- 在 POSIX 共享主机上请核对新文件权限。DSH 的 `write` 和 `apply_patch` 新建文件请求 `0644`，ACP 的 `fs/write_text_file` 仍请求 `0600`。实际权限受写入端的 umask 限制。
+- 交接可在侧栏和浮窗中继续。小窗口内可滚动查看交接内容，并在发送中断后核对结果，避免重复提交。
+- 聊天模式保留首条消息的 Agent 设置。错误提示会区分消息未发送、工具未执行和分支需要恢复。多个子任务同时结束时，减少重复刷新。
+- 失败提示会显示能核实的额度时段和重试时间，区分自动审批与模型请求的限制。展开详情可查看诊断信息。
+- 「查找 Agent 命令」会在插件启动 Agent 时使用的默认 PATH 中查找命令，不会运行它们。
+- 已知限制（[#218](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/pull/218)）　部分 MCP 查询可能显示为命令。审批期间如果操作改变或被取消，先核对原请求和执行结果，不要沿用旧审批。
+
+### English
+
+- Supports DSH 0.4.1-alpha.1. New chats use Agent Mode by default. Existing sessions keep their original mode. Handoffs check the original mode before requesting a summary. If it is missing or broken, restore it or confirm the default mode for a new blank chat. Your original chat and draft stay intact.
+- AI review checks the parent task constraints and tool receipts for delegated work. Unverified requests go to you when interaction is allowed. Background tasks deny or cancel them according to policy. The adapter explains DSH Auto denials, unlinked external calls and incompatible remote execution services.
+- Check file permissions on shared POSIX hosts. DSH `write` and `apply_patch` request `0644` for new files. ACP `fs/write_text_file` still requests `0600`. The writer’s umask applies.
+- Continue handoffs in sidebars and floating windows. Scroll through the draft in a small panel and check delivery after an interruption before sending again.
+- Chat mode keeps your initial Agent settings. Errors distinguish unsent messages, tools that did not run and branches awaiting recovery. Finishing many subtasks together triggers fewer redundant updates.
+- Error summaries show known usage windows and retry times, distinguishing auto-review limits from model limits. Expand the details for diagnostics.
+- **Find commands** searches the default PATH where Agents launch without running the commands.
+- Known limitation ([#218](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/pull/218))　Some MCP queries can appear as commands. If an operation changes or is cancelled during approval, check the request and its outcome before acting on the original prompt.
+
+## 0.4.0-rc.2.4
+
+### 中文
+
+- 修复自动继续消息撤回或被取走后，界面误用上一条消息的回执显示「已送达」的问题。
+- 多层委派中，成员已经汇报进展后又遇到审批或提问阻塞，直属上级现在能在结束通知中收到原因。取消时不会额外发送通知。
+- 如果项目有意禁用 DSH 文件读取工具，可在「编辑 Agent → 委派模式与文件工具」开启「恢复或分叉后按 DSH 策略写入」。默认关闭。未记录版本的文件由 DSH 判断能否修改，若宿主未检查版本，可能覆盖或删除他人的更改。已知文件版本和审批仍受保护。
+
+### English
+
+- Fixed a stale delivery status after a new automatic continuation was withdrawn or claimed.
+- In nested delegations, a member’s direct parent now receives the reason a step was blocked even after a progress report. Cancellation sends no extra notice.
+- For projects that intentionally disable DSH file readers, **Edit Agent → Delegated mode and file tools** offers **Use DSH file policy after a restore or fork**. This is off by default. DSH decides whether to permit changes to unobserved files. Without host version checks this can overwrite or delete others’ changes. Known versions and approvals remain protected.
+
 ## 0.4.0-rc.2.3
 
 ### 中文

@@ -13,6 +13,7 @@ export const PLATFORM_EXTERNALS = Object.freeze([
   'zod',
   '@tanstack/react-virtual',
   '@deepseek-ai/cordis',
+  'cordis',
   '@deepseek-ai/dsh-client-store',
   '@deepseek-ai/dsh-client-ui-slots',
   '@deepseek-ai/dsh-client-ui-primitives',

@@ -24,10 +24,10 @@ export class RemoteTeams {
     private readonly agentSessionControlFor: (sessionId: string) => Promise<AcpAgentSessionControlLike>,
   ) {}
 
-  private memberRows(lead: string) {
+  private memberRows(lead: string, target?: string) {
     if (typeof lead !== 'string' || lead.length === 0 || lead.length > 256) throw badRequest('Invalid lead session id')
     if (this.resolved.teamManagement === undefined) throw badRequest('ACP Teams is unavailable')
-    return this.resolved.teamManagement.members(lead, (id) => this.access.callerCanReadSession(id))
+    return this.resolved.teamManagement.members(lead, (id) => this.access.callerCanReadSession(id), target)
   }
 
   private pathAllowed(lead: string, sessionId: string, path: readonly string[]) {
@@ -43,7 +43,7 @@ export class RemoteTeams {
   // Keep the creation path private and recheck it across asynchronous ownership,
   // catalog and storage reads. The Gateway only knows the two endpoints.
   private async memberAccess(lead: string, sessionId: string) {
-    const member = (await this.memberRows(lead)).find((row) => row.sessionId === sessionId)
+    const member = (await this.memberRows(lead, sessionId)).find((row) => row.sessionId === sessionId)
     if (!member) throw acpRemoteFailure('user-rejected', 'ACP member access is not authorized')
     const authorize = () => {
       if (!this.pathAllowed(lead, sessionId, member.resourcePath))

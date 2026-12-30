@@ -1,3 +1,4 @@
+import { shortSessionId } from '../../contract/delegation.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-subagent'
@@ -22,12 +23,6 @@ class ExternalPermissionQuestionError extends Error {
 
 function sourceText(value: string): string {
   return value.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').trim()
-}
-
-function shortSessionId(id: string, ids: readonly string[]): string {
-  let length = Math.min(8, id.length)
-  while (length < id.length && ids.some((other) => other !== id && other.startsWith(id.slice(0, length)))) length++
-  return id.slice(0, length)
 }
 
 /**

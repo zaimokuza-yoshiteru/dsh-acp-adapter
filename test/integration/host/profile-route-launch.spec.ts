@@ -19,22 +19,23 @@ const MOCK_AGENT_PATH = path.join(
 
 describe('ACP profile route launch contract', () => {
   it('saves and launches an executable path containing spaces and shell punctuation without shell parsing', async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-command-path-'))
-    const directory = path.join(root, 'Agent Tools (local) & test')
+    using temp = fs.mkdtempDisposableSync(path.join(os.tmpdir(), 'dsh-acp-command-path-'))
+    const directory = path.join(temp.path, 'Agent Tools (local) & test')
     fs.mkdirSync(directory)
     const command = path.join(directory, process.platform === 'win32' ? 'node.exe' : 'node')
     let adapter: AcpProfileAdapter | undefined
     try {
-      // A real executable copy also works on Windows without symlink privileges.
-      fs.copyFileSync(process.execPath, command, fs.constants.COPYFILE_FICLONE)
-      fs.chmodSync(command, 0o700)
+      // Keep the actual argv[0] path under test without copying the Node binary
+      // on POSIX. Creating links can require extra privileges on Windows.
+      if (process.platform === 'win32') fs.copyFileSync(process.execPath, command)
+      else fs.symlinkSync(process.execPath, command)
       const config = acpSettingsSchema({
         agents: {
           'path-test': {
             name: 'Path test',
             command,
             args: [MOCK_AGENT_PATH],
-            env: { MOCK_SCENARIO: 'happy', MOCK_LOG: path.join(root, 'agent.log') },
+            env: { MOCK_SCENARIO: 'happy', MOCK_LOG: path.join(temp.path, 'agent.log') },
           },
         },
       }).agents['path-test']!
@@ -48,7 +49,6 @@ describe('ACP profile route launch contract', () => {
       expect((await adapter.listModels('acp-path-test')).length).toBeGreaterThan(0)
     } finally {
       await adapter?.close()
-      fs.rmSync(root, { recursive: true, force: true })
     }
   })
 
@@ -62,13 +62,14 @@ describe('ACP profile route launch contract', () => {
       },
       resolveExecutable: (command, env, signal) => base.seam.resolveExecutable(command, env, signal),
     }
+    using temp = fs.mkdtempDisposableSync(path.join(os.tmpdir(), 'dsh-acp-profile-route-'))
     const config: AcpAgentConfig = {
       name: 'Mock ACP',
       command: process.execPath,
       args: [MOCK_AGENT_PATH, `--profile-route-${String(process.pid)}`],
       env: {
         MOCK_SCENARIO: 'happy',
-        MOCK_LOG: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-profile-route-')), 'agent.log'),
+        MOCK_LOG: path.join(temp.path, 'agent.log'),
       },
     }
     const adapter = new AcpProfileAdapter('route-test', () => config, { ok: true, seam: subprocess }, undefined, {
@@ -77,11 +78,14 @@ describe('ACP profile route launch contract', () => {
       read: async () => undefined,
     })
 
-    const models = await adapter.listModels('acp-route-test')
-    expect(models.length).toBeGreaterThan(0)
-    const probe = specs.find((spec) => spec.argv[0] === process.execPath)
-    expect(probe?.argv).toEqual([process.execPath, MOCK_AGENT_PATH, `--profile-route-${String(process.pid)}`])
-    expect(probe?.env?.PATH).toBeUndefined()
-    await adapter.close()
+    try {
+      const models = await adapter.listModels('acp-route-test')
+      expect(models.length).toBeGreaterThan(0)
+      const probe = specs.find((spec) => spec.argv[0] === process.execPath)
+      expect(probe?.argv).toEqual([process.execPath, MOCK_AGENT_PATH, `--profile-route-${String(process.pid)}`])
+      expect(probe?.env?.PATH).toBeUndefined()
+    } finally {
+      await adapter.close()
+    }
   })
 })

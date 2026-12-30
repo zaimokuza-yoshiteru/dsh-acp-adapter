@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import type { UiWorkspace } from '@deepseek-ai/dsh-client-ui-workspace/client'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { SessionForkError } from '@deepseek-ai/dsh-api-session-controller/client'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
@@ -12,8 +13,8 @@ import { en, zh } from '../../../src/client/ui/locales.ts'
 
 function fixture() {
   const child = SessionId('child')
-  const fork = vi.fn(async (options: { onCreated?: (child: ReturnType<typeof SessionId>) => void }) => {
-    options.onCreated?.(child)
+  const fork = vi.fn<UiWorkspace['forkSession']>(async (_source, onCreated) => {
+    onCreated?.(child)
     return child
   })
   const register = vi.fn(async () => ({ ok: true as const, value: undefined }))
@@ -37,7 +38,7 @@ function fixture() {
   const open = vi.fn(),
     failed = vi.fn()
   const createCoordinator = () =>
-    new AcpNativeForkCoordinator({ sessions: { fork }, register, scope, unsupported, journal, open, failed })
+    new AcpNativeForkCoordinator({ fork, register, scope, unsupported, journal, open, failed })
   return {
     child,
     fork,
@@ -70,7 +71,7 @@ describe('ACP native fork coordinator', () => {
     const h = fixture()
     h.unsupported.mockResolvedValue({ ok: true, value: 'needs-prepare' })
     const prepare = vi.fn(async () => ({ ok: true as const, value: 'ready' as const }))
-    const coordinator = new AcpNativeForkCoordinator({ ...h, prepare, sessions: { fork: h.fork } })
+    const coordinator = new AcpNativeForkCoordinator({ ...h, prepare })
     h.register.mockRejectedValueOnce(new Error('disconnected'))
     await coordinator.fork(SessionId('source'), 308)
     expect([...h.records.values()].join()).not.toContain(String(h.register.mock.calls[0]?.at(3)))
@@ -96,7 +97,6 @@ describe('ACP native fork coordinator', () => {
     h.unsupported.mockResolvedValue({ ok: true, value: 'needs-prepare' })
     const c = new AcpNativeForkCoordinator({
       ...h,
-      sessions: { fork: h.fork },
       prepare: async () =>
         status === 'denied' || status === 'auth-required'
           ? {
@@ -159,7 +159,7 @@ describe('ACP native fork coordinator', () => {
   it('resumes a journaled operation even when the current Agent cannot fork', async () => {
     const h = fixture()
     const prepare = vi.fn(async () => ({ ok: true as const, value: 'registered' as const }))
-    const coordinator = new AcpNativeForkCoordinator({ ...h, prepare, sessions: { fork: h.fork } })
+    const coordinator = new AcpNativeForkCoordinator({ ...h, prepare })
     h.unsupported.mockResolvedValue({ ok: true, value: true })
     const journal = h.journal('11111111-1111-4111-8111-111111111111', 'source', 8)
     journal.replace(undefined, { phase: 'creating' })
@@ -210,7 +210,7 @@ describe('ACP native fork coordinator', () => {
       const opened = { phase: 'opened', child: 'child' } as const
       journal.replace(undefined, opened)
       const prepare = vi.fn(async () => ({ ok: true as const, value: 'bound' as const }))
-      const coordinator = new AcpNativeForkCoordinator({ ...h, prepare, sessions: { fork: h.fork } })
+      const coordinator = new AcpNativeForkCoordinator({ ...h, prepare })
       h.scope
         .mockResolvedValueOnce({ ok: true, value: a })
         .mockImplementationOnce(async () => {
@@ -314,7 +314,7 @@ describe('ACP native fork coordinator', () => {
       const h = fixture()
       const start = Promise.withResolvers<void>()
       const finish = Promise.withResolvers<void>()
-      h.fork.mockImplementationOnce(async ({ onCreated }) => {
+      h.fork.mockImplementationOnce(async (_source, onCreated) => {
         start.resolve()
         await finish.promise
         if (result === 'refusal')
@@ -424,14 +424,14 @@ describe('ACP native fork coordinator', () => {
     expect(h.coordinator.getSnapshot()?.kind).toBe('unknown')
     expect(h.fork).toHaveBeenCalledOnce()
   })
-  it('retains native catalog/title handling and opens only after provenance is durable', async () => {
+  it('delegates placement at the requested cut to Workspace and opens only after registration', async () => {
     const h = fixture()
     h.register.mockImplementation(async () => {
       expect(h.open).not.toHaveBeenCalled()
       return { ok: true, value: undefined }
     })
     await h.coordinator.fork(SessionId('source'), 8)
-    expect(h.fork).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'source', atSeq: 8, increaseTitle: true }))
+    expect(h.fork).toHaveBeenCalledExactlyOnceWith('source', expect.any(Function), { atSeq: 8 })
     expect(h.register).toHaveBeenCalledWith('child', 'source', 8)
     expect(h.open).toHaveBeenCalledExactlyOnceWith('child')
     expect(h.failed).not.toHaveBeenCalled()
@@ -491,13 +491,17 @@ describe('ACP native fork coordinator', () => {
     expect(h.open).not.toHaveBeenCalled()
   })
 
-  it('retains a child published before native title failure and stops navigation on disposal', async () => {
+  it('retains a child before workspace placement or title failure and stops navigation on disposal', async () => {
     const h = fixture()
-    h.fork.mockImplementationOnce(async (options) => {
-      options.onCreated?.(h.child)
-      throw new Error('title failed')
+    const journal = h.journal('11111111-1111-4111-8111-111111111111', 'source', 8)
+    let atPlacement: ReturnType<typeof journal.read>
+    h.fork.mockImplementationOnce(async (_source, onCreated) => {
+      onCreated?.(h.child)
+      atPlacement = journal.read()
+      throw new Error('placement failed')
     })
     await h.coordinator.fork(SessionId('source'), 8)
+    expect(atPlacement).toEqual({ phase: 'created', child: h.child })
     expect(h.register).not.toHaveBeenCalled()
     h.register.mockImplementation(async () => {
       void h.coordinator.dispose()
@@ -519,10 +523,10 @@ describe('ACP native fork coordinator', () => {
     const gate = new Promise<void>((resolve) => {
       release = resolve
     })
-    h.fork.mockImplementationOnce(async (options) => {
+    h.fork.mockImplementationOnce(async (_source, onCreated) => {
       admitted()
       await gate
-      options.onCreated?.(h.child)
+      onCreated?.(h.child)
       return h.child
     })
     h.register.mockRejectedValue(new Error('Remote namespace has already been withdrawn'))
@@ -613,9 +617,9 @@ describe('ACP native fork coordinator', () => {
     })
     await h.coordinator.fork(SessionId('source'), 8)
     h.scope.mockResolvedValue({ ok: true, value: '22222222-2222-4222-8222-222222222222' })
-    h.fork.mockImplementationOnce(async (options) => {
+    h.fork.mockImplementationOnce(async (_source, onCreated) => {
       const other = SessionId('other-host-child')
-      options.onCreated?.(other)
+      onCreated?.(other)
       return other
     })
     await h.createCoordinator().fork(SessionId('source'), 8)

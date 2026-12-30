@@ -42,10 +42,17 @@ export function successfulPush(read: Read, branch: string, sha: string) {
   }
 }
 
+export const developmentBranches: readonly string[] = ['0.3.0-alpha', '0.4.0-alpha', '0.4.1-alpha']
+
 export function developmentBranch(target: unknown, tag: string) {
-  const line = typeof target === 'string' && /^(\d+\.\d+)\.\d+(?:-[0-9A-Za-z.-]+)?$/.exec(target)
-  assert(line && tag.startsWith(`v${line[1]}.`), 'Expected an exact DSH target on the release line')
-  return `${line[1]}.0-alpha`
+  const line = typeof target === 'string' && /^(\d+\.\d+\.\d+)(?:-[0-9A-Za-z.-]+)?$/.exec(target)
+  assert(
+    line && (tag === 'v' + line[1] || tag.startsWith('v' + line[1] + '-')),
+    'Expected an exact DSH target on the release line',
+  )
+  const branch = line[1] + '-alpha'
+  assert(developmentBranches.includes(branch), 'No CI workflow for this development branch')
+  return branch
 }
 
 // A green documentation run or a manual Intel check cannot qualify a release.

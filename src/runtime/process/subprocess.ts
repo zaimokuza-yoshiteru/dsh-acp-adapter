@@ -20,6 +20,7 @@
 /// <reference types="node" />
 
 import type { Readable, Writable } from 'node:stream'
+import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 
 /**
  * 本包消费的 spawn 规格（上游 `SubprocessSpawnSpec` 的消费侧子集）。stdio 不在
@@ -110,23 +111,17 @@ export interface SubprocessSeam {
  */
 export function narrowSubprocessSeam(candidate: unknown): SubprocessSeam | undefined {
   if (typeof candidate !== 'object' || candidate === null) return undefined
-  const face = candidate as { spawn?: unknown; resolveExecutable?: unknown; spawnTerminal?: unknown }
-  if (typeof face.spawn !== 'function' || typeof face.resolveExecutable !== 'function') return undefined
-  const service = candidate as {
-    spawnTerminal(spec: AcpAccountTerminalSpec): Promise<AcpAccountTerminal>
-    spawn(
-      spec: AcpSubprocessSpawnSpec & {
-        stdio: { stdin: 'pipe'; stdout: 'pipe'; stderr: 'pipe' }
-      },
-    ): AcpSubprocessHandle
-    resolveExecutable(command: string, env?: Readonly<Record<string, string>>, signal?: AbortSignal): Promise<string>
-  }
+  // Check the real provider inside the implementation. The public registry
+  // accepts narrower embedders and must not expose the Host-only type.
+  const service = candidate as Partial<SubprocessRuntime>
+  if (typeof service.spawn !== 'function' || typeof service.resolveExecutable !== 'function') return undefined
+  const pipe = service as Pick<SubprocessRuntime, 'spawn' | 'resolveExecutable'>
   return {
-    ...(typeof face.spawnTerminal === 'function'
-      ? { spawnTerminal: (spec: AcpAccountTerminalSpec) => service.spawnTerminal(spec) }
+    ...(typeof service.spawnTerminal === 'function'
+      ? { spawnTerminal: (spec: AcpAccountTerminalSpec) => service.spawnTerminal!(spec) }
       : {}),
-    spawn: (spec) => service.spawn({ ...spec, stdio: { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' } }),
-    resolveExecutable: (command, env, signal) => service.resolveExecutable(command, env, signal),
+    spawn: (spec) => pipe.spawn({ ...spec, stdio: { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' } }),
+    resolveExecutable: (command, env, signal) => pipe.resolveExecutable(command, env, signal),
   }
 }
 

@@ -19,6 +19,10 @@ Install the CLI and any required ACP adapter. Sign in from a terminal. The plugi
 
 WorkBuddy Code CLI shares the CodeBuddy CLI entry. Tencent provides separate interfaces for the WorkBuddy desktop runtime and cloud task API. [Tencent ACP documentation](https://www.codebuddy.cn/docs/cli/acp)
 
+### Claude requests sign-in on the first message
+
+If Claude works in a terminal but the first message in DSH requires sign-in, check how Claude is authenticated on the host that runs DSH. The local process service filters sensitive environment variables. Credentials available only in the shell may be absent from the Agent process. Listing models does not confirm access to inference. Keep secrets out of chats, logs and issue reports.
+
 ### ACP requests authentication after Antigravity CLI sign-in
 
 1. Run `agy login --status` on the Agent host and check the account. Run `agy login` if signed out. Substitute the configured launcher for `agy` when using a custom command.
@@ -40,22 +44,27 @@ If the browser cannot open, stop the turn and run `agy login --no-browser` in a 
 | OpenCode     | Main sessions can switch models after identity and restore checks. Project tool grants use separate checks.                                     |
 | Antigravity  | Use the installed CLI with `agy acp`. The Registry may use a different executable, version or per-session arguments.                            |
 
-Other entries use standard protocol capabilities. The bundled catalog may show a different version from your installed CLI. Check the command, login and executable path on the machine running DSH.
+Other entries use standard protocol capabilities. The bundled catalog may show a different version from your installed CLI. Check the command, login and executable path on the machine that launches the Agent. A custom SSH subprocess service can look up and launch commands remotely.
 
 ### How Antigravity discovers tools
 
-The adapter requests [eager loading](https://antigravity.google/docs/mcp/#tool-loading-lazy-vs-eager) only for Antigravity. When the enabled tool definitions exceed 32 KiB, it still sends the full catalog and lets the client decide when to load it. This adapter threshold limits how much schema text the adapter asks to include each turn. Client versions may handle the hint differently. With diagnostics enabled, the `mcp/tools/list` event reports the filtered UTF-8 size before hints (`schemaBytes`) and the number of tools carrying the hint (`eagerHintCount`). The final `catalogBytes` includes hints, so use `schemaBytes` to check the threshold.
+Antigravity can load tools on demand. The adapter supplies the full list of available tools. If an approval only says “Execute command”, expand the request to check the tool and arguments. You can inspect file patches before deciding. Wider sandbox access still requires manual approval.
 
-Approval cards show the actual operation, such as fetching a page, searching memory or running a command. Antigravity can label all three as command execution when loading tools on demand. The adapter verifies the request before showing the underlying tool and arguments. You can expand a file change to see the full patch. Requests for wider sandbox access still require your approval.
+<details>
+<summary>Tool loading and approval diagnostics</summary>
+
+The adapter requests [eager loading](https://antigravity.google/docs/mcp/#tool-loading-lazy-vs-eager) only for Antigravity. Above 32 KiB of enabled tool definitions, the client decides when to load them. With diagnostics enabled, the `mcp/tools/list` event reports the filtered UTF-8 size before hints (`schemaBytes`) and the number of tools carrying the hint (`eagerHintCount`). The final `catalogBytes` includes hints, so use `schemaBytes` to check the threshold.
 
 Direct calls must match the current session's server and full tool name. Without MCP metadata, the corresponding `Run` title must also match. For lazy `call_mcp_tool` requests, the adapter checks `ServerName`, `ToolName` and the `MCP Tool <tool>` title together. Optional `Arguments` must be an object. The `_meta.antigravity.autoReview` field cannot authorize an action. Conflicting identities or extra fields keep the original request available for manual review. Disabling a tool invalidates pending approvals.
+
+</details>
 
 ## Legacy profiles and migration
 
 <details>
 <summary>A new task fails after an upgrade or an old profile will not start</summary>
 
-- **`Unknown agent preset: acp-adapter`**. Under **Settings → Agent presets → Standard mode**, choose **Set as new task default**. Select the Agent in the model menu. DSH keeps the history of chats created with the standalone ACP preset. To continue one of those chats on an older release, check the [rollback requirements](storage-maintenance.md#english) and restore a pre-upgrade backup in a separate environment. Older DSH versions may be unable to open migrated workspaces or chats.
+- **`Unknown agent preset: acp-adapter`**. Under **Settings → Session modes → Agent Mode**, choose **Set as new task default**. Select the Agent in the model menu. DSH keeps the history of chats created with the standalone ACP preset. To continue one of those chats on an older release, check the [rollback requirements](storage-maintenance.md#english) and restore a pre-upgrade backup in a separate environment. Older DSH versions may be unable to open migrated workspaces or chats.
 - **Qwen Code**. Check the connection using generic ACP in the unverified catalog. If the old Windows `.cmd` launcher fails, specify the executable and arguments.
 - **Kimi**. Profiles with `runtime: kimi`, or ID `kimi` with no runtime, stay disabled. Settings and history are retained. The adapter will neither probe nor launch these profiles or switch them to generic ACP. You can remove them manually.
 - **Devin**. Each session supplies its own bridge. The adapter leaves existing user MCP configuration and launchers in place.

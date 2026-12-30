@@ -298,10 +298,16 @@ function compactExternalDelegationDetails(
   delegations: readonly ExternalDelegationLiveFact[],
   labelLimit = 96,
 ): readonly { readonly label: string; readonly status: ExternalDelegationLiveFact['status'] }[] {
-  return delegations.map(({ label, status }) => ({
-    label: boundedExternalPreview(label, labelLimit),
-    status,
-  }))
+  // Reuse previews only within this row and limit. Keep each child and its status distinct.
+  const labels = new Map<string, string>()
+  return delegations.map(({ label, status }) => {
+    let preview = labels.get(label)
+    if (preview === undefined) {
+      preview = boundedExternalPreview(label, labelLimit)
+      labels.set(label, preview)
+    }
+    return { label: preview, status }
+  })
 }
 
 function boundedExternalPreview(value: string, maxCodePoints: number): string {

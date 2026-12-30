@@ -1,3 +1,4 @@
+import { quotaLimits, localizedFailure } from '../../contract/turn-failure.ts'
 import type { RequestError } from '@agentclientprotocol/sdk/unstable'
 import { plainToolRecord } from '../../agents/mcp-tool.ts'
 
@@ -45,20 +46,20 @@ export function classifyOpenCodeError(
 
 // Go interpolates an arbitrary provider-supplied limitName into its message.
 // Only render recognized periods, never use Retry-After as a quota reset.
-function goPeriod(message: string, zh: boolean) {
+function goLimit(message: string) {
   const period = /^OpenCode Go (five-hour|5-hour|daily|weekly|monthly) usage limit reached\./i.exec(message)?.[1]
   switch (period?.toLowerCase()) {
     case 'five-hour':
     case '5-hour':
-      return zh ? '5 小时' : 'five-hour '
+      return quotaLimits.goFive
     case 'daily':
-      return zh ? '每日' : 'daily '
+      return quotaLimits.goDay
     case 'weekly':
-      return zh ? '每周' : 'weekly '
+      return quotaLimits.goWeek
     case 'monthly':
-      return zh ? '每月' : 'monthly '
+      return quotaLimits.goMonth
     default:
-      return ''
+      return quotaLimits.go
   }
 }
 
@@ -67,31 +68,17 @@ export function openCodeFailureHint(error: RequestError, zh: boolean): string | 
   if (!failure) return
   switch (failure.name) {
     case 'provider.chatgpt-limit':
-      return zh
-        ? 'ChatGPT 额度已用完。请到 ChatGPT 的「设置 → 用量」查看详情。'
-        : 'You’ve reached your ChatGPT usage limit. Check Settings → Usage in ChatGPT.'
+      return localizedFailure(quotaLimits.chatGPT, zh)
     case 'provider.chatgpt-workspace-limit':
-      return zh
-        ? '已达到 ChatGPT 工作区管理员为你设置的用量上限。请联系管理员在 OpenAI 管理控制台调整。'
-        : 'You’ve reached the limit your ChatGPT workspace admin set for you. Ask them to raise it in the OpenAI Admin Console.'
+      return localizedFailure(quotaLimits.chatGPTWorkspace, zh)
     case 'provider.free-limit':
-      return zh
-        ? '免费额度已用完。你可以切换模型、连接其他模型服务或订阅 OpenCode Go。'
-        : 'You’ve used your free quota. Switch models, connect a provider or subscribe to OpenCode Go.'
-    case 'provider.go-limit': {
-      const period = goPeriod(failure.message, zh)
-      return zh
-        ? `OpenCode Go ${period}额度已用完。可切换到免费模型，或在 OpenCode Console 的 Go 页面开启额外用量（Extra Usage）。`
-        : `You’ve reached your OpenCode Go ${period}usage limit. Switch to a free model or enable Extra Usage on the Go page in OpenCode Console.`
-    }
+      return localizedFailure(quotaLimits.free, zh)
+    case 'provider.go-limit':
+      return localizedFailure(goLimit(failure.message), zh)
     case 'provider.budget-limit':
-      return zh
-        ? '工作区额度已用完。额度重置前，工作区已暂停使用模型。'
-        : 'Your workspace reached its usage limit. Model use is paused until the limit resets.'
+      return localizedFailure(quotaLimits.openBudget, zh)
     case 'provider.model-budget-limit':
-      return zh
-        ? '当前模型的支出已达上限。请切换其他模型。'
-        : 'You’ve reached the spending limit for this model. Switch models to continue.'
+      return localizedFailure(quotaLimits.openModel, zh)
     case 'provider.go-access':
       if (failure.status === 403 && failure.message === 'Your Go plan is paused')
         return zh
@@ -100,9 +87,7 @@ export function openCodeFailureHint(error: RequestError, zh: boolean): string | 
       return
     case 'provider.quota':
       // Leave other provider details (including a possible reset time) to the common redactor.
-      if (failure.message === 'Credits unavailable')
-        return zh ? '模型服务的余额不可用，请检查账户余额。' : 'Credits are unavailable. Check your provider balance.'
-      if (failure.message === 'You exceeded your current quota')
-        return zh ? '模型服务的额度已用完，请检查账户用量。' : 'You’ve used your quota. Check usage with your provider.'
+      if (failure.message === 'Credits unavailable') return localizedFailure(quotaLimits.credits, zh)
+      if (failure.message === 'You exceeded your current quota') return localizedFailure(quotaLimits.account, zh)
   }
 }

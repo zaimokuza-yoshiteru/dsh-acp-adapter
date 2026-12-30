@@ -30,6 +30,8 @@ DSH defaults to `ask`. The `never` policy immediately rejects requests requiring
 
 The adapter marks verified DSH queries for member lists, team task lists and task details as read-only. Agents may use these hints to reduce prompts. Queries can still reveal project data. Keep explicit permission rules for operations you want to confirm each time.
 
+**The request changed or disappeared. Should I approve it?** Decline a stale prompt and verify the current operation. When a cancellation or change coincides with your response, the Agent may still receive the earlier decision. If you already responded, check the result in the session and workspace before trying again.
+
 ## Team-scoped rules and background runs
 
 In the lead chat, open **Select model → Subagents → When human input is needed**. This setting affects subsequent requests from ACP leads and members managed by the adapter in this team. You can set it before creating the first member. Choose **Global** to restore the default from **Plugin details → Settings → Sessions and collaboration → Delegation and teams**.
@@ -88,6 +90,10 @@ CodeBuddy `auto` can write files without sending DSH a request, even with `permi
 ## AI approval
 
 DSH’s **Auto review** task and this plugin’s **AI approval** have separate settings. Changing DSH’s auxiliary model does not enable the plugin’s reviewer or change its selected model. If DSH routes an auxiliary review to the active ACP provider, the call is blocked. Select a native model for that task or review manually.
+
+DSH Auto reviews a whole response, including operations inside `run_code`. A denial stops the batch. DSH may ask you once if the review service fails. If DSH cannot link an external request to the current reply, the tool did not run. The reviewer never received the request, so changing review models cannot restore the missing record. Check the original session before resubmitting.
+
+For delegated tasks the plugin checks the parent’s user goal, the assignment and the confirmed activation. The assignment alone cannot authorize an action while the program is pending, after the user changes the task, when ownership is unclear or when access has been revoked.
 
 1. In **Plugin details → Settings → Approvals → AI approval**, select a source and model, then enable review. It is off by default. You can use the same Agent and model, another model, another Agent or a DSH text model. Long lists support search by source, name or model ID.
 2. Each review runs in a separate session or a single text request. The reviewer cannot take over the working session or run tools. The provider receives the redacted task and operation, which may include paths or edits. Review uses the current account and may consume quota.

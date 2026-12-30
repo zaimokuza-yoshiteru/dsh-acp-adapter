@@ -1,6 +1,7 @@
 /// <reference types="node" />
 import { createHash } from 'node:crypto'
 import {
+  buildSessionHeader,
   SESSION_FORMAT_VERSION,
   SessionId,
   SessionLogOffset,
@@ -254,16 +255,13 @@ function projectionLog(
   const startedAt = Math.trunc(observation.timing.observedStartedAt)
   const completedAt = Math.max(startedAt, Math.trunc(observation.timing.observedCompletedAt))
   const label = bounded(redactSecretText(observation.label), 256)
-  const header: SessionHeader = {
-    version: SESSION_FORMAT_VERSION,
-    isSeeded: false,
-    id: SessionId(id),
+  const header = buildSessionHeader(SessionId(id), {
     createdAt: startedAt,
     cwd: context.parentCwd,
     parentSession: SessionId(context.parentDshSessionId),
     origin: 'subagent',
     delegationDepth: (context.parentDelegationDepth ?? 0) + 1,
-  }
+  })
   return transcriptLog(header, label, startedAt, completedAt, {
     profileKind: observation.profileKind,
     task: { ...observation.task, text: bounded(observation.task.text) },

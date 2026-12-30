@@ -3,13 +3,14 @@ import { composeEntries, loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
 import { fileURLToPath } from 'node:url'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import {
   authenticatedBootstrap,
   assertComposedDump,
   assertAcpConfigSentinel,
+  assertInstalledSpec,
   assertOnlyBundleCompositionChanged,
   assertBundleRemoved,
   assertTarballEntries,
@@ -21,7 +22,7 @@ import {
   waitForAuthenticatedBootstrap,
 } from '../../scripts/install-gate.ts'
 import { DSH_SOURCE_TAG } from '../../scripts/dsh-target.ts'
-import { findMissingRuntimeImports } from '../../scripts/verify-runtime-closure.ts'
+import { findMissingRuntimeImports, verifyPublicTypes } from '../../scripts/verify-runtime-closure.ts'
 
 describe('DSH clean-install gate contracts', () => {
   const stockPreset = `- id: preset-standard
@@ -118,6 +119,34 @@ describe('DSH clean-install gate contracts', () => {
     expect(() => parseArgs(['--update-spec', '@zaimokuza/dsh-acp-adapter@next'])).toThrow(/requires --spec/)
   })
 
+  const { name, version, engines } = JSON.parse(
+    readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
+  ) as {
+    name: string
+    version: string
+    engines: { dsh: string }
+  }
+  it.each([name, `${name}@${version}`])(
+    'requires %s to install the current release for the exact DSH target',
+    (spec) => {
+      expect(() => assertInstalledSpec(spec, { name, version, engines })).not.toThrow()
+      expect(() => assertInstalledSpec(spec, { name, version: '0.2.0-rc.2.2', engines })).toThrow(/resolved .*expected/)
+      expect(() => assertInstalledSpec(spec, { name, version })).toThrow(/engines\.dsh/)
+      expect(() => assertInstalledSpec(spec, { name, version, engines: { dsh: `^${engines.dsh}` } })).toThrow(
+        /engines\.dsh/,
+      )
+    },
+  )
+
+  it('checks identity without forcing upgrade baselines and other sources to match this release', () => {
+    const baseline = { name, version: '0.2.0-rc.2.2', engines: { dsh: '0.2.0-rc.2' } }
+    for (const spec of [`${name}@${baseline.version}`, `${name}@next`, './adapter.tgz']) {
+      expect(() => assertInstalledSpec(spec, baseline)).not.toThrow()
+      expect(() => assertInstalledSpec(spec, { ...baseline, name: 'unrelated' })).toThrow(/expected package manifest/)
+      expect(() => assertInstalledSpec(spec, { name })).toThrow(/expected package manifest/)
+    }
+  })
+
   it('requires the stock loop/picker rows and one additive adapter row', () => {
     const dump = [
       '- id: agent-loop\n  name: @deepseek-ai/dsh-agent-loop',
@@ -163,6 +192,27 @@ describe('DSH clean-install gate contracts', () => {
     }
     expect(() => assertTarballEntries([...valid, 'experiments/old/RESULTS.md'])).toThrow(/forbidden development/)
     expect(() => assertTarballEntries([...valid, 'lib/host-compat/agent-loop.js'])).toThrow(/forbidden development/)
+  })
+
+  it('rejects development dependencies reachable through a re-export without scanning private declarations', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'adapter-public-types-'))
+    const files = new Set(['index.d.ts', 'subprocess.d.ts'])
+    const check = (packages: string[]) => verifyPublicTypes(dir, ['index.d.ts'], new Set(packages), files)
+    try {
+      writeFileSync(join(dir, 'index.d.ts'), 'export interface Api { ready: boolean }')
+      writeFileSync(
+        join(dir, 'subprocess.d.ts'),
+        "export type Runtime = import('@deepseek-ai/dsh-subprocess').SubprocessRuntime",
+      )
+      expect(check([])).toBe(1)
+      writeFileSync(join(dir, 'index.d.ts'), "export type { Runtime } from './subprocess.js'")
+      expect(() => check([])).toThrow('exposes undeclared package @deepseek-ai/dsh-subprocess')
+      expect(check(['@deepseek-ai/dsh-subprocess'])).toBe(2)
+      files.delete('subprocess.d.ts')
+      expect(() => check([])).toThrow('Missing public declaration')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('rejects undeclared imports that only work with hoisted or development packages', () => {

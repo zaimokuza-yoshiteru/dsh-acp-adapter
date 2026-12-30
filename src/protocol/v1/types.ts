@@ -149,8 +149,6 @@ export interface AcpConnectionOptions extends AcpProcessOptions {
   enableSessionCursors?: boolean
   /** Enable the private Claude-only draft native-subagent SDK extension. */
   enableClaudeDraftSubagents?: boolean
-  /** One-shot host diagnostic when an optional private SDK seam is unavailable. */
-  onCapabilityDegraded?: (message: string) => void
   /** Both handlers must be present before ACP fs capability is advertised. */
   fileSystemHandlers?: {
     readonly readTextFile: (

@@ -18,7 +18,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { coversClientRequest, PLATFORM_EXTERNALS, PLATFORM_PACKAGES } from './dsh-platform-snapshot.ts'
 import { assertTarballEntries } from './install-gate.ts'
-import { findMissingRuntimeImports } from './verify-runtime-closure.ts'
+import { findMissingRuntimeImports, verifyPublicTypes } from './verify-runtime-closure.ts'
 import { DSH_COMPAT_RANGE, DSH_SOURCE_VERSION } from './dsh-target.ts'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -449,6 +449,9 @@ if (packOutput !== null) {
     const runtimeFiles = [...actual].filter((file) => /\.(?:[cm]?js|json)$/.test(file))
     // These libraries must be inlined even if a declaration uses their types.
     const packages = new Set([...Object.keys(pkg.dependencies), ...Object.keys(pkg.peerDependencies)])
+    const typeEntries = Object.values(pkg.exports).flatMap((entry) => (typeof entry === 'string' ? [] : [entry.types]))
+    const declarations = verifyPublicTypes(root, typeEntries, new Set([...packages, pkg.name]), actual)
+    console.log(`[verify-bundle] public type imports: ${declarations} declarations checked`)
     packages.delete('@deepseek-ai/schemastery')
     packages.delete('@deepseek-ai/cosmokit')
     const missingRuntimeImports = findMissingRuntimeImports(

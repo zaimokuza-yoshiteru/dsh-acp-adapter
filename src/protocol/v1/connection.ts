@@ -12,10 +12,8 @@ import { antigravityPeer, type AntigravityIdentity } from '../../agents/antigrav
  * - 传输采用 ACP SDK 的 v1 client 和 ndJsonStream。显式选择带有 session/fork
  *   与 turn usage 的 v1 入口，按 Agent 声明的能力发送请求。未知厂商通知、
  *   畸形 NDJSON 和关闭时最后一条通知均由真实子进程契约测试覆盖。
- * - 结构化 spawn 规格（{@link AcpConnectionSpec}）：`spawnPlan` 承载已校验的
- *   原生访问启动参数，`wrapArgv` 是宿主进程层的可选包装插口；两者互斥，
- *   解析出的最终 argv/env 交给 `AcpAgentProcess`。
- * spec 必填 `subprocess`（`ctx.subprocess` 的窄化 seam）：spawn 与
+ * - 启动计划存在时使用其中已校验的完整 argv 和环境。
+ *   spec 必填 `subprocess`（`ctx.subprocess` 的窄化 seam）：spawn 与
  *   终止全经宿主服务（跨平台树级回收），无 seam 即构造即抛 spawn-failure
  *   （fail closed，不自制 child_process 回退）。
  * - 客户端能力固定最小化：只有 read/write 两个 FS handler 均已接线时才广告 fs；terminal
@@ -105,79 +103,56 @@ function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-/** Preserve standard ACP notifications plus the two negotiated Claude native
- * subagent variants. Known variants remain defensively consumed by their
- * discriminant-specific handlers; malformed payloads never cross this parser. */
-function parseSessionNotification(value: unknown): AcpSessionNotification {
+// The SDK validates its closed session/update union before invoking public
+// handlers. Redirect only AIR's two extensions, keeping every notification in
+// the SDK's single ordered dispatch queue (including immediately before EOF).
+const CLAUDE_DRAFT_METHOD = '_adapter/claude-draft'
+
+function claudeDraftStream(stream: acp.Stream): acp.Stream {
+  const readable = stream.readable.pipeThrough(
+    new TransformStream<acp.AnyMessage, acp.AnyMessage>({
+      transform(frame, controller) {
+        if (!('id' in frame) && frame.jsonrpc === '2.0') {
+          // The internal method is never accepted directly from the peer.
+          if (frame.method === CLAUDE_DRAFT_METHOD) return
+          if (frame.method === 'session/update' && record(frame.params) && record(frame.params.update)) {
+            const kind = frame.params.update.sessionUpdate
+            if (kind === 'subagent_spawned' || kind === 'subagent_state_update') {
+              controller.enqueue({ ...frame, method: CLAUDE_DRAFT_METHOD })
+              return
+            }
+          }
+        }
+        controller.enqueue(frame)
+      },
+    }),
+  )
+  return { writable: stream.writable, readable }
+}
+
+function parseClaudeDraft(value: unknown): AcpSessionNotification {
+  if (!record(value) || typeof value.sessionId !== 'string' || !value.sessionId || !record(value.update))
+    throw new TypeError('Malformed Claude subagent notification')
+  const { update } = value
   if (
-    !record(value) ||
-    typeof value.sessionId !== 'string' ||
-    !record(value.update) ||
-    typeof value.update.sessionUpdate !== 'string'
-  ) {
-    throw new TypeError('ACP session/update notification is malformed')
-  }
-  const update = value.update
+    typeof update.subagentSessionId !== 'string' ||
+    !update.subagentSessionId ||
+    update.subagentSessionId === value.sessionId
+  )
+    throw new TypeError('Invalid Claude child session')
   if (update.sessionUpdate === 'subagent_spawned') {
-    if (
-      typeof update.subagentSessionId !== 'string' ||
-      typeof update.name !== 'string' ||
-      typeof update.task !== 'string' ||
-      !record(update.capabilities)
-    ) {
-      throw new TypeError('ACP subagent_spawned notification is malformed')
-    }
-  } else if (update.sessionUpdate === 'subagent_state_update') {
-    if (
-      typeof update.subagentSessionId !== 'string' ||
-      !['completed', 'failed', 'cancelled', 'disconnected'].includes(String(update.state))
-    ) {
-      throw new TypeError('ACP subagent_state_update notification is malformed')
-    }
+    if (typeof update.name !== 'string' || typeof update.task !== 'string' || !record(update.capabilities))
+      throw new TypeError('Malformed Claude subagent announcement')
+  } else if (
+    update.sessionUpdate !== 'subagent_state_update' ||
+    typeof update.state !== 'string' ||
+    !['completed', 'failed', 'cancelled', 'disconnected'].includes(update.state)
+  ) {
+    throw new TypeError('Invalid Claude subagent state')
   }
   return value as AcpSessionNotification
 }
 
-interface SdkHandlerView {
-  handleMessage(message: unknown, context: unknown): unknown
-  describe(): string
-}
-
-/** The SDK installs a closed-union session router before public app
- * handlers. Preempt only the two negotiated Claude draft variants; every
- * standard ACP update continues through the SDK's own generated validator.
- * The dependency is exact-pinned and the structural contract is covered by a
- * subprocess protocol test so SDK drift fails during CI instead of silently
- * losing child sessions. */
-function prependDraftSubagentHandler(
-  app: acp.ClientApp,
-  deliver: (notification: AcpSessionNotification) => void,
-): boolean {
-  const internals = app as unknown as { readonly builder?: { readonly handlers?: SdkHandlerView[] } }
-  const handlers = internals.builder?.handlers
-  // This is a private SDK seam.  A missing seam must not make a standard ACP
-  // connection unusable; it disables the optional Claude draft surface.
-  if (!Array.isArray(handlers) || !Object.isExtensible(handlers)) return false
-  handlers.unshift({
-    handleMessage(message: unknown): unknown {
-      if (
-        !record(message) ||
-        message.kind !== 'notification' ||
-        message.method !== 'session/update' ||
-        !record(message.params) ||
-        !record(message.params.update) ||
-        (message.params.update.sessionUpdate !== 'subagent_spawned' &&
-          message.params.update.sessionUpdate !== 'subagent_state_update')
-      ) {
-        return { handled: false, message }
-      }
-      deliver(parseSessionNotification(message.params))
-      return { handled: true }
-    },
-    describe: () => 'dsh-acp-claude-native-subagent-router',
-  })
-  return true
-}
 /**
  * 会话清理类 RPC 的默认预算（session/close、session/delete）：probe 收尾
  * 的礼貌窗口——清理失败不阻塞进程强杀与临时目录删除，预算给得比建立类更紧。
@@ -497,32 +472,16 @@ export class AcpClientConnection {
         { category: 'config' },
       )
     }
-    if (spec.spawnPlan !== undefined && spec.wrapArgv !== undefined) {
-      throw new AcpClientError(
-        'spawn-failure',
-        'AcpConnectionSpec.spawnPlan and wrapArgv are mutually exclusive: a spawn plan carries the final argv (already confined)',
-        { category: 'config' },
-      )
-    }
     // fail closed：subprocess seam 必填（宿主 ctx.subprocess 的窄化产物）；
     // 缺席 = 宿主 composition 缺 subprocess-local provider（部署/配置问题，category='config'），
     // 绝不回退自制 spawn。
     if (spec.subprocess === undefined || spec.subprocess === null) {
       throw new AcpClientError('spawn-failure', ACP_SUBPROCESS_UNAVAILABLE_MESSAGE, { category: 'config' })
     }
-    const argv =
-      spec.spawnPlan !== undefined
-        ? [...spec.spawnPlan.argv]
-        : spec.wrapArgv !== undefined
-          ? spec.wrapArgv([...spec.argv])
-          : spec.argv
+    const argv = spec.spawnPlan === undefined ? spec.argv : [...spec.spawnPlan.argv]
     const command = argv[0]
     if (command === undefined || command === '') {
-      throw new AcpClientError(
-        'spawn-failure',
-        'wrapArgv/spawnPlan must yield a non-empty argv (argv[0] is the executable)',
-        { category: 'config' },
-      )
+      throw new AcpClientError('spawn-failure', 'ACP launch requires a non-empty executable', { category: 'config' })
     }
     this.spec = spec
     this.command = command
@@ -538,19 +497,11 @@ export class AcpClientConnection {
     this.enableSessionCursors = options.enableSessionCursors === true
     this.onProcessWarn = processWarningReporter(options.onProcessWarn)
     if (options.onSessionUpdate !== undefined) this.updateListeners.add(options.onSessionUpdate)
-    // Validate the pinned SDK dispatch seam before acquiring a child process.
-    const client = acp.client()
-    this.enableClaudeDraftSubagents =
-      options.enableClaudeDraftSubagents === true &&
-      prependDraftSubagentHandler(client, (notification) => this.deliverSessionNotification(notification))
-    if (options.enableClaudeDraftSubagents && !this.enableClaudeDraftSubagents)
-      options.onCapabilityDegraded?.(
-        'Claude draft subagent notifications are unavailable with this ACP SDK; continuing with standard ACP capabilities',
-      )
-    const app = this.registerClientHandlers(client)
+    const app = this.registerClientHandlers(acp.client())
+    this.enableClaudeDraftSubagents = options.enableClaudeDraftSubagents === true
+    if (this.enableClaudeDraftSubagents)
+      app.onNotification(CLAUDE_DRAFT_METHOD, parseClaudeDraft, ({ params }) => this.deliverSessionNotification(params))
 
-    // 结构化 spawn：argv 直达 seam，不经 shell（堵注入面； 经 spawnPlan/wrapArgv 包
-    // confine）。spawnPlan 存在时其 env 整体替换 spec.env（计划在组装期已含全量 env）。
     // 进程旋钮是 AcpConnectionOptions 的进程半（AcpProcessOptions），原样透传。
     this.process = new AcpAgentProcess(
       {
@@ -568,7 +519,7 @@ export class AcpClientConnection {
       Writable.toWeb(this.process.stdin) as unknown as WritableStream<Uint8Array>,
       Readable.toWeb(this.process.stdout) as unknown as ReadableStream<Uint8Array>,
     )
-    this.conn = app.connect(stream)
+    this.conn = app.connect(this.enableClaudeDraftSubagents ? claudeDraftStream(stream) : stream)
     this.connectionFailure = Promise.race([
       this.process.failureArm,
       this.conn.closed.then((): never => {
@@ -784,11 +735,11 @@ export class AcpClientConnection {
   ): Promise<acp.NewSessionResponse> {
     const response = await this.rpc<acp.NewSessionResponse>(
       'session/new',
-      async (agent) =>
-        (await agent.request('session/new', {
+      (agent) =>
+        agent.request('session/new', {
           cwd: params.cwd ?? this.spec.cwd,
           mcpServers: [...(params.mcpServers ?? [])],
-        })) as acp.NewSessionResponse,
+        }),
       options,
       DEFAULT_SESSION_SETUP_TIMEOUT_MS,
     )
@@ -806,12 +757,12 @@ export class AcpClientConnection {
     try {
       const response = await this.rpc<acp.LoadSessionResponse>(
         'session/load',
-        async (agent) =>
-          (await agent.request('session/load', {
+        (agent) =>
+          agent.request('session/load', {
             sessionId,
             cwd: params.cwd ?? this.spec.cwd,
             mcpServers: [...(params.mcpServers ?? [])],
-          })) as acp.LoadSessionResponse,
+          }),
         options,
         DEFAULT_SESSION_SETUP_TIMEOUT_MS,
       )
@@ -837,12 +788,12 @@ export class AcpClientConnection {
     try {
       const response = await this.rpc<acp.ResumeSessionResponse>(
         'session/resume',
-        async (agent) =>
-          (await agent.request('session/resume', {
+        (agent) =>
+          agent.request('session/resume', {
             sessionId,
             cwd: params.cwd ?? this.spec.cwd,
             mcpServers: [...(params.mcpServers ?? [])],
-          })) as acp.ResumeSessionResponse,
+          }),
         options,
         DEFAULT_SESSION_SETUP_TIMEOUT_MS,
       )

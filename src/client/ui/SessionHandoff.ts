@@ -9,6 +9,7 @@ import {
   useSyncExternalStore,
   type ChangeEvent,
   type FormEvent,
+  type FocusEvent,
   type ReactNode,
   type RefObject,
 } from 'react'
@@ -127,6 +128,25 @@ function DiscardDraft({
       ),
     }),
   )
+}
+
+// The Host resets its scrollport height variables at the composer seat.
+// Observe only a mounted editor, including when Dockkit moves the same tab.
+function measureEditor(editor: HTMLFormElement | null) {
+  const port = editor?.closest<HTMLElement>('[data-conversation-scroll]')
+  const view = editor?.ownerDocument.defaultView
+  if (!editor || !port || !view?.ResizeObserver) return
+  let height = 0
+  const measure = () => {
+    const next = port.clientHeight
+    if (!next || next === height) return
+    height = next
+    editor.style.setProperty('--acp-handoff-room', `${height}px`)
+  }
+  const observer = new view.ResizeObserver(measure)
+  observer.observe(port, { box: 'border-box' })
+  measure()
+  return () => observer.disconnect()
 }
 
 export function HandoffDock({
@@ -524,12 +544,22 @@ function Draft({
         : error
   const showCopy =
     closed || manual || conflict || unconfirmed || issue === 'handoffSaveFailed' || issue === 'handoffTargetUnavailable'
+  const copyResult = copy?.fields === fields ? copy : undefined
+  const scroller = useRef<HTMLDivElement>(null)
+  const feedback = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    // In very short panels the notice and clipboard outcome may not fit together.
+    // Reveal the latest result without moving focus or scrolling the document.
+    const panel = feedback.current
+    if (panel) panel.scrollTop = copyResult ? panel.scrollHeight : 0
+  }, [copyResult, issue])
   const showSend = !closed && !conflict && !unconfirmed
   const canSend = showSend && !busy && Boolean(fields.document.trim())
   return h(
     'form',
     {
       className: css.editor,
+      ref: measureEditor,
       'data-acp-handoff-editor': '',
       onSubmit: (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault()
@@ -538,121 +568,136 @@ function Draft({
     },
     h(
       'div',
-      { className: css.header },
-      h('strong', null, id && profileIcon(id, profile, 18), t('handoffRecipient', { target: targetName })),
-      !issue &&
-        h(
-          'span',
-          { className: css.copyStatus, role: 'status' },
-          t(sending ? 'handoffSending' : dirty ? 'handoffSaving' : 'handoffSaved'),
-        ),
-    ),
-    h(
-      'label',
-      { className: css.task },
-      t('handoffDocument'),
-      h('textarea', {
-        className: css.document,
-        rows: 5,
-        maxLength: 65536,
-        value: fields.document,
-        disabled: busy && !closed,
-        readOnly: closed,
-        onChange: (e: ChangeEvent<HTMLTextAreaElement>) => edit({ document: e.target.value }),
-      }),
-    ),
-    h(
-      'label',
-      { className: css.task },
-      t('handoffTask'),
-      h('textarea', {
-        className: css.instruction,
-        rows: 2,
-        maxLength: 32768,
-        value: fields.instruction,
-        disabled: busy && !closed,
-        readOnly: closed,
-        onChange: (e: ChangeEvent<HTMLTextAreaElement>) => edit({ instruction: e.target.value }),
-      }),
-    ),
-    !closed &&
-      !manual &&
+      { className: css.fields, ref: scroller },
       h(
         'div',
-        { className: css.history },
-        historyAvailable &&
-          h('input', {
-            type: 'checkbox',
-            id: historyId,
-            'aria-describedby': historyId + '-scope',
-            checked: fields.allowHistory,
-            disabled: busy,
-            onChange: (e: ChangeEvent<HTMLInputElement>) => edit({ allowHistory: e.target.checked }),
-          }),
+        { className: css.header },
+        h('strong', null, id && profileIcon(id, profile, 18), t('handoffRecipient', { target: targetName })),
+        !issue &&
+          h(
+            'span',
+            { className: css.copyStatus, role: 'status' },
+            t(sending ? 'handoffSending' : dirty ? 'handoffSaving' : 'handoffSaved'),
+          ),
+      ),
+      h(
+        'label',
+        { className: css.task },
+        t('handoffDocument'),
+        h('textarea', {
+          className: css.document,
+          // When tabbing back through a compact draft, keep the recipient in view
+          // if both the header and the focused text area fit in the scrollport.
+          onFocus: (event: FocusEvent<HTMLTextAreaElement>) => {
+            const port = scroller.current
+            if (!port || !port.scrollTop) return
+            const bottom = event.currentTarget.getBoundingClientRect().bottom - port.getBoundingClientRect().top
+            if (bottom + port.scrollTop <= port.clientHeight) port.scrollTop = 0
+          },
+          rows: 5,
+          maxLength: 65536,
+          value: fields.document,
+          disabled: busy && !closed,
+          readOnly: closed,
+          onChange: (e: ChangeEvent<HTMLTextAreaElement>) => edit({ document: e.target.value }),
+        }),
+      ),
+      h(
+        'label',
+        { className: css.task },
+        t('handoffTask'),
+        h('textarea', {
+          className: css.instruction,
+          rows: 2,
+          maxLength: 32768,
+          value: fields.instruction,
+          disabled: busy && !closed,
+          readOnly: closed,
+          onChange: (e: ChangeEvent<HTMLTextAreaElement>) => edit({ instruction: e.target.value }),
+        }),
+      ),
+      !closed &&
+        !manual &&
         h(
           'div',
-          null,
-          historyAvailable && h('label', { htmlFor: historyId }, t('handoffAllowHistory')),
+          { className: css.history },
+          historyAvailable &&
+            h('input', {
+              type: 'checkbox',
+              id: historyId,
+              'aria-describedby': historyId + '-scope',
+              checked: fields.allowHistory,
+              disabled: busy,
+              onChange: (e: ChangeEvent<HTMLInputElement>) => edit({ allowHistory: e.target.checked }),
+            }),
           h(
             'div',
-            { id: historyId + '-scope', className: css.historyWarning },
-            historyAvailable && fields.allowHistory && h('div', null, t('handoffHistoryWarning')),
-            h('div', null, t('handoffSearchScope')),
+            null,
+            historyAvailable && h('label', { htmlFor: historyId }, t('handoffAllowHistory')),
+            h(
+              'div',
+              { id: historyId + '-scope', className: css.historyWarning },
+              historyAvailable && fields.allowHistory && h('div', null, t('handoffHistoryWarning')),
+              h('div', null, t('handoffSearchScope')),
+            ),
           ),
         ),
-      ),
-
-    issue &&
-      h(
-        'div',
-        {
-          role: 'alert',
-          className: css.error,
-          ...(issue === 'handoffDraftChanged' && { ref: conflictNotice, tabIndex: -1 }),
-        },
-        t(issue),
-        !closed && unconfirmed
-          ? h(
-              Button,
-              {
-                size: 'sm',
-                disabled: busy,
-                onClick: async () => {
-                  setBusy(true)
-                  try {
-                    if ((await check()) && alive.current) {
-                      setError(undefined)
-                      await save()
-                    }
-                  } finally {
-                    if (alive.current) setBusy(false)
-                  }
-                },
-              },
-              t('handoffVerify'),
-            )
-          : issue === 'handoffDraftChanged'
+    ),
+    h(
+      'div',
+      { className: css.feedback, ref: feedback },
+      issue &&
+        h(
+          'div',
+          {
+            role: 'alert',
+            className: css.error,
+            ...(issue === 'handoffDraftChanged' && { ref: conflictNotice, tabIndex: -1 }),
+          },
+          h('span', null, t(issue)),
+          !closed && unconfirmed
             ? h(
                 Button,
                 {
                   size: 'sm',
                   disabled: busy,
-                  onClick: () => {
-                    void reload()
+                  onClick: async () => {
+                    setBusy(true)
+                    try {
+                      if ((await check()) && alive.current) {
+                        setError(undefined)
+                        await save()
+                      }
+                    } finally {
+                      if (alive.current) setBusy(false)
+                    }
                   },
                 },
-                t('handoffReload'),
+                t('handoffVerify'),
               )
-            : issue === 'handoffSaveFailed'
-              ? h(Button, { size: 'sm', disabled: busy, onClick: () => void save() }, t('handoffRetrySave'))
-              : null,
-      ),
-    copy?.fields === fields &&
-      h(
-        'p',
-        { role: 'status', className: copy.ok ? css.copyStatus : css.error },
-        t(copy.ok ? 'handoffCopied' : 'handoffCopyFailed'),
-      ),
+            : issue === 'handoffDraftChanged'
+              ? h(
+                  Button,
+                  {
+                    size: 'sm',
+                    disabled: busy,
+                    onClick: () => {
+                      void reload()
+                    },
+                  },
+                  t('handoffReload'),
+                )
+              : issue === 'handoffSaveFailed'
+                ? h(Button, { size: 'sm', disabled: busy, onClick: () => void save() }, t('handoffRetrySave'))
+                : null,
+        ),
+      copyResult &&
+        h(
+          'p',
+          { role: 'status', className: copyResult.ok ? css.copyStatus : css.error },
+          t(copyResult.ok ? 'handoffCopied' : 'handoffCopyFailed'),
+        ),
+    ),
     h(
       'div',
       { className: css.actions, 'data-paired': (showCopy && (closed || showSend)) || undefined },

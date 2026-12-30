@@ -165,8 +165,6 @@ export interface AcpSessionRuntimeOptions {
     agentTool?: { readonly agentName: string; readonly toolCall?: acp.ToolCallUpdate },
     humanQuestionAllowed?: () => boolean,
   ) => Promise<acp.CreateElicitationResponse>
-  /** One-shot diagnostic for optional private capability degradation. */
-  readonly onCapabilityDegraded?: (message: string) => void
   /** Host-owned structured process warning sink; teardown contains reporting failures. */
   readonly onProcessWarn?: (message: string) => void
   /** Best-effort notification when a terminal ACP response is waiting on Host settlement. */
@@ -1817,9 +1815,6 @@ export class AcpSessionRuntime {
       ...(this.options.onProcessWarn === undefined ? {} : { onProcessWarn: this.options.onProcessWarn }),
       ...(this.options.enablePlanUpdates === true ? { enablePlanUpdates: true } : {}),
       ...(this.options.enableClaudeDraftSubagents === true ? { enableClaudeDraftSubagents: true } : {}),
-      ...(this.options.onCapabilityDegraded === undefined
-        ? {}
-        : { onCapabilityDegraded: this.options.onCapabilityDegraded }),
       ...(fileSystemHandlers === undefined ? {} : { fileSystemHandlers }),
       ...(terminalHandlers === undefined ? {} : { terminalHandlers }),
       ...(this.options.onPermissionRequest === undefined

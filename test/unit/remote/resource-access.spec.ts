@@ -930,13 +930,20 @@ describe('ACP resources through the published Gateway and Peer', () => {
               [Symbol.dispose]() {},
             }),
           } as never)
-          return createTeamManagement(ctx, (provider) => provider === 'acp-test', readBinding)
+          return {
+            ...createTeamManagement(ctx, (provider) => provider === 'acp-test', readBinding),
+            models: async () => ({ currentModel: 'selected', pendingModel: null, models: [], writable: false }),
+          }
         },
       })
       h.hold(['lead', 'member'])
       await expect(h.call(h.restricted, 'teamMembers', { lead: 'lead' })).resolves.toEqual([])
+      const memberModels = () => h.call(h.restricted, 'teamMemberModels', { lead: 'lead', sessionId: 'member' })
+      await expect(memberModels()).rejects.toMatchObject({ code: 'dsh-acp/user-rejected' })
       expect(readBinding).not.toHaveBeenCalled()
       h.hold(['lead', 'middle', 'member'])
+      await expect(memberModels()).resolves.toMatchObject({ currentModel: 'selected' })
+      expect(readBinding).toHaveBeenCalledExactlyOnceWith('member')
       for (const peer of [h.restricted, h.owner]) {
         await expect(h.call(peer, 'teamMembers', { lead: 'lead' })).resolves.toMatchObject([
           { sessionId: 'member', profileId: 'test' },

@@ -1,3 +1,4 @@
+import { shortSessionId } from '../../contract/delegation.ts'
 import { createElement as h, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { MouseEvent, ReactNode } from 'react'
 import css from './AcpTeamApprovals.module.css'
@@ -33,13 +34,6 @@ export interface AcpTeamApprovalActions {
     signal: AbortSignal,
   ): Promise<void>
   resolveReason(reason: NonNullable<ReturnType<typeof teamApproval>>['displayReason']): string | undefined
-}
-
-// Match the collision-safe identity shown by the native full-choice permission card.
-function shortSessionId(id: string, ids: readonly string[]): string {
-  let length = Math.min(8, id.length)
-  while (length < id.length && ids.some((other) => other !== id && other.startsWith(id.slice(0, length)))) length++
-  return id.slice(0, length)
 }
 
 /** Present and answer the original member-owned carriers without changing the active conversation. */

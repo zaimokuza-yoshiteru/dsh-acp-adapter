@@ -10,6 +10,11 @@
   max-height: 100%;
 }
 
+.dialog h2 {
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
 .dialog.handoffDialog {
   width: min(480px, 100%);
 }

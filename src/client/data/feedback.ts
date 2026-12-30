@@ -1,3 +1,6 @@
+import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
+import { readToolNotice } from '../../contract/tool-notice.ts'
+
 export type AcpUiOutcome =
   | 'saved'
   | 'save-failed'
@@ -32,44 +35,41 @@ export type AcpUiOutcomeSnapshot = {
   readonly sequence: number
   readonly sourceSession?: { readonly id: string; readonly title: string | null }
 } & (
-  { readonly outcome: AcpUiOutcome } | { readonly outcome: 'delegated-question-unavailable'; readonly message: string }
+  | { readonly outcome: AcpUiOutcome }
+  | { readonly outcome: 'delegated-question-unavailable' | 'tool-notice'; readonly message: string }
 )
 
 /** One app-scoped outcome store read by the shell overlay and written by ACP surfaces. */
 export class AcpUiFeedback {
-  private snapshot: AcpUiOutcomeSnapshot | null = null
   private sequence = 0
-  private readonly listeners = new Set<() => void>()
-
-  readonly getSnapshot = (): AcpUiOutcomeSnapshot | null => this.snapshot
-
-  readonly subscribe = (listener: () => void): (() => void) => {
-    this.listeners.add(listener)
-    return () => this.listeners.delete(listener)
-  }
+  private readonly store = createSnapshotStore<AcpUiOutcomeSnapshot | null>(null)
+  readonly getSnapshot = this.store.getSnapshot
+  readonly subscribe = this.store.subscribe
 
   readonly report = (outcome: AcpUiOutcome, sourceSession?: AcpUiOutcomeSnapshot['sourceSession']): void => {
-    this.snapshot = { outcome, sequence: ++this.sequence, ...(sourceSession === undefined ? {} : { sourceSession }) }
-    for (const listener of [...this.listeners]) listener()
+    this.store.set({
+      outcome,
+      sequence: ++this.sequence,
+      ...(sourceSession === undefined ? {} : { sourceSession: { ...sourceSession } }),
+    })
   }
 
   /** Preserve the Host-localized limitation without recreating an approval. */
-  readonly reportQuestionLimitation = (
+  readonly reportLimitation = (
     message: string,
     sourceSession: NonNullable<AcpUiOutcomeSnapshot['sourceSession']>,
+    outcome: 'delegated-question-unavailable' | 'tool-notice' = 'delegated-question-unavailable',
   ): void => {
-    this.snapshot = { outcome: 'delegated-question-unavailable', message, sourceSession, sequence: ++this.sequence }
-    for (const listener of [...this.listeners]) listener()
+    this.store.set({ outcome, message, sourceSession: { ...sourceSession }, sequence: ++this.sequence })
   }
 
   readonly dismiss = (sequence: number): void => {
-    if (this.snapshot?.sequence !== sequence) return
-    this.snapshot = null
-    for (const listener of [...this.listeners]) listener()
+    if (this.getSnapshot()?.sequence !== sequence) return
+    this.store.set(null)
   }
 }
 
-/** Follow only the adapter's stable permission/question failure markers. */
+/** Follow only the adapter's known tool, permission and question failures. */
 export function followAcpQuestionLimitations(
   subscribe: (listener: (sessionId: string, message: string) => void) => () => void,
   feedback: AcpUiFeedback,
@@ -86,13 +86,16 @@ export function followAcpQuestionLimitations(
     worktreeUnsupported,
   ]
   return subscribe((sessionId, error) => {
+    if (sessionId === '') return
+    const notice = readToolNotice(error)
+    if (notice) return feedback.reportLimitation(notice, { id: sessionId, title: titleOf(sessionId) }, 'tool-notice')
     const suffix = suffixes.find((value) => error.endsWith(value))
-    if (sessionId === '' || suffix === undefined) return
+    if (suffix === undefined) return
     const message = error.slice(0, -suffix.length).trim()
     if (message === '') return
     const source = { id: sessionId, title: titleOf(sessionId) }
     if (suffix === auditFailure) feedback.report('permission-audit-failed', source)
     else if (suffix === worktreeUnsupported) feedback.report('worktree-unsupported', source)
-    else feedback.reportQuestionLimitation(message, source)
+    else feedback.reportLimitation(message, source)
   })
 }

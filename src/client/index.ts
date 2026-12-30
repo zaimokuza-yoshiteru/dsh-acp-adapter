@@ -228,7 +228,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
     return summary?.title ?? summary?.displayTitle ?? null
   }
   const nativeFork = new AcpNativeForkCoordinator({
-    sessions,
+    fork: (source, onCreated, options) => ctx.uiWorkspace.forkSession(source, onCreated, options),
     scope: (source) => acpRemote.nativeForkScope(source),
     unsupported: (source, atSeq, scope) => acpRemote.nativeForkUnsupported(source, atSeq, scope),
     prepare: (source, atSeq, scope, operationId, child) =>

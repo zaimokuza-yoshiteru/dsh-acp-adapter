@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { expect, it, vi } from 'vitest'
+import { developmentBranch } from '../../scripts/ci-runs.ts'
 import { checkReleaseTag } from '../../scripts/check-release-tag.ts'
 
 vi.mock('node:child_process', () => ({ execFileSync: vi.fn() }))
@@ -8,6 +9,15 @@ const tag = 'v0.4.0-alpha.1.1'
 const sha = 'a'.repeat(40)
 const ref = `refs/tags/${tag}`
 const object = { sha: 'b'.repeat(40) }
+
+it('keeps parallel DSH release lines on their own full push runs', () => {
+  expect(developmentBranch('0.3.0-rc.5', 'v0.3.0-rc.5.2')).toBe('0.3.0-alpha')
+  expect(developmentBranch('0.4.0-rc.2', 'v0.4.0-rc.2.2')).toBe('0.4.0-alpha')
+  expect(developmentBranch('0.4.1-alpha.1', 'v0.4.1-alpha.1.1')).toBe('0.4.1-alpha')
+  expect(() => developmentBranch('0.4.1-alpha.1', 'v0.4.0-rc.2.2')).toThrow()
+  expect(() => developmentBranch('0.4.1-alpha.1', 'v0.4.10-alpha.1.1')).toThrow()
+  expect(() => developmentBranch('0.4.2-alpha.1', 'v0.4.2-alpha.1.1')).toThrow()
+})
 
 function fixture() {
   const base = {
@@ -190,3 +200,12 @@ it('binds the creation record to the tag object and independently verifies its c
   data[`commits/${ref}`] = object
   expect(verify).toThrow('tag commits differ')
 })
+
+it.each(['v1.0.0-latest.1', 'v1.2.3-rc.03', 'v1.2.3-beta.1'])(
+  'rejects unsupported tag %s before contacting GitHub',
+  (tag) => {
+    const read = vi.fn()
+    expect(() => checkReleaseTag(['preflight', tag, sha], read)).toThrow('Usage')
+    expect(read).not.toHaveBeenCalled()
+  },
+)

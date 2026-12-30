@@ -14,6 +14,11 @@
 
 **回退到不支持压缩的插件版本**。新库默认启用无损压缩。已有内联库在整理成功转换至少一条详情后才启用。判断是否需要还原时，请查看 `packedFormat`。即使只有小记录，启用了压缩的库也需要还原。
 
+### 历史与插件重载
+
+- DSH 管理会话历史。插件可为未加载、未归档且有 ACP 绑定的 JSONL 会话核对错误的空白列表缓存。只有历史、相关记录和缓存均核对通过才重建列表缓存，不改写会话或重发输入。
+- 插件数据库保存 ACP 绑定、派发、审计与结算。同一宿主内重载插件时，`acpHostContinuity` 保留在途工作和待补存结果，远端已完成的工具只补存本地结果。不同宿主不共享内存队列。
+
 ### 离线检查和还原
 
 1. 退出使用该库的所有 DSH 实例，分别备份插件数据库、DSH 配置与会话。以下命令只处理插件数据库。
@@ -46,6 +51,11 @@ Deletion leaves the external Agent’s records, backups and copies already deliv
 **Roll back from DSH 0.4 to 0.3.** Before upgrading, quit DSH and back up your profile, sessions, plugin database and the `workspace.json` and `schedule.json` files under `<DSH_HOME>/storages/`. If SQLite stores these two domains, back up the corresponding database. To roll back, quit DSH, save a separate copy of your current data and restore the pre-upgrade backup. Older versions cannot read [migrated workspaces, schedules or sessions containing `environment/change`](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.1/docs/upgrade-guide/v0.4.0-alpha.1/workspace-environment/guide.md). The plugin utility below cannot convert that DSH data.
 
 **Downgrade to a plugin version without compression.** New databases enable lossless compression by default. Existing inline databases enable it once manual compaction converts at least one detail. Check `packedFormat` to decide whether to restore the inline format. A database with compression enabled needs restoration even if all records are small.
+
+### History and plugin reloads
+
+- DSH owns history. For unloaded, unarchived JSONL chats with ACP bindings, the adapter can repair an incorrect empty-list marker after verifying history, related records and the cache. This leaves history intact and sends no input.
+- The plugin database stores bindings, dispatch, audit and settlement. During a plugin reload in the same Host, `acpHostContinuity` retains work in progress and local results awaiting persistence. Confirmed remote results only need a local write. Hosts have separate memory queues.
 
 ### Offline inspection and restoration
 

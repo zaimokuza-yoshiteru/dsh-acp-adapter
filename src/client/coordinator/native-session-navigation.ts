@@ -36,19 +36,23 @@ export function sessionCreateFailure(error: unknown): SessionCreateError['rpcErr
 async function readAgentPresets(ctx: Context) {
   const registry = ctx.get('remote:agentPresets') as TypertClientRemote['agentPresets'] | undefined
   const roster = await registry?.list?.().catch(() => undefined)
-  return roster?.ok ? roster.value.presets : undefined
+  return roster?.ok ? roster.value : undefined
 }
 
 export async function sourcePresetUnavailable(ctx: Context, preset: string): Promise<boolean> {
-  const presets = await readAgentPresets(ctx)
-  if (!presets) return false
-  const row = presets.find((entry) => entry.id === preset)
-  return row === undefined || row.broken !== undefined
+  const roster = await readAgentPresets(ctx)
+  if (!roster) return false
+  // Hidden presets and historical aliases remain valid by recorded ID. Let the Host resolve them.
+  const hidden = roster.unavailable
+  const row =
+    roster.presets.find((entry) => entry.id === preset) ??
+    (hidden && Object.hasOwn(hidden, preset) ? hidden[preset] : undefined)
+  return row === undefined || ('broken' in row && row.broken !== undefined)
 }
 
 export async function readDefaultAgentPreset(ctx: Context): Promise<string | undefined> {
-  const presets = await readAgentPresets(ctx)
-  return presets?.find((preset) => preset.isDefault)?.id
+  const roster = await readAgentPresets(ctx)
+  return roster?.presets.find((preset) => preset.isDefault)?.id
 }
 
 export function createIndependentChild(
@@ -73,14 +77,18 @@ export function withDefaultPreset({ agentPreset: _preset, ...location }: CrossBa
   return location
 }
 
-export function openIndependentChild(ctx: Context, child: SessionId, paneId?: PaneId): void {
+export function openIndependentChild(
+  ctx: Context,
+  child: SessionId,
+  placement?: { paneId: PaneId } | { destination: 'float' },
+): void {
   const access = ctx.get('remoteAccess') as unknown as ClientRemoteAccess | undefined
   if (access?.source('session', child, 'session/follow').getSnapshot() !== true)
     throw new Error('Session history is unavailable.')
-  if (paneId !== undefined) {
+  if (placement !== undefined) {
     ctx.sidebarRight.openResource(`dsh-resource://subagentchat/session/${encodeURIComponent(child)}`, {
       kind: 'subagentchat',
-      paneId,
+      ...placement,
     })
   } else ctx.uiWorkspace.openSession(child)
 }

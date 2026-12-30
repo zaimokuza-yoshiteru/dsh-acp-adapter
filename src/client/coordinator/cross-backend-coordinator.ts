@@ -356,14 +356,18 @@ export class CrossBackendCoordinator {
     } catch (error) {
       if (this.disposed || this.pending?.ticket.key !== key) return
       const code = error instanceof Error && 'code' in error ? error.code : undefined
+      const details = error instanceof Error && 'details' in error ? error.details : undefined
+      const reason = details && typeof details === 'object' && 'reason' in details ? details.reason : undefined
       const handoffError =
-        code === 'session/agent-busy'
-          ? 'handoffSourceBusy'
-          : code === 'session/model-unavailable'
-            ? 'handoffTargetUnavailable'
-            : code === 'dsh-acp/user-rejected' || code === 'remote-access/denied'
-              ? 'handoffForbidden'
-              : 'handoffStartFailed'
+        code === 'agent-preset/invalid' && reason === 'HANDOFF_PRESET_UNAVAILABLE'
+          ? 'handoffPresetUnavailable'
+          : code === 'session/agent-busy'
+            ? 'handoffSourceBusy'
+            : code === 'session/model-unavailable'
+              ? 'handoffTargetUnavailable'
+              : code === 'dsh-acp/user-rejected' || code === 'remote-access/denied'
+                ? 'handoffForbidden'
+                : 'handoffStartFailed'
       this.pending = { ...pending, busy: false, handoffError }
     }
     this.emit()

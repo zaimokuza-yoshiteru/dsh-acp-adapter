@@ -187,7 +187,7 @@ async function checkNpmTerminal(seam) {
 }
 
 try {
-  await ctx.plugin(LocalSubprocessRuntime)
+  await ctx.use(LocalSubprocessRuntime)
   const host = resolveSubprocessSeam(ctx)
   assert.ok(host.ok && host.seam.localExecution, 'Published DSH local subprocess provider did not mount')
   await checkNpmTerminal(host.seam).catch(() => report('acp-terminal', 'fixture', 'npm-shim-setup-failed', false))

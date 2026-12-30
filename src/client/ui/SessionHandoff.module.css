@@ -20,6 +20,10 @@
 }
 
 .dock {
+  padding: 6px 10px;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-1);
+  box-shadow: var(--dsw-elevation-soft);
   font-size: 13px;
   justify-content: center;
   color: var(--dsw-alias-label-secondary);
@@ -29,7 +33,9 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 12px;
-  max-height: min(78dvh, 590px);
+  grid-template-rows: minmax(44px, 1fr) auto;
+  grid-auto-rows: max-content;
+  max-height: min(78dvh, 590px, max(140px, var(--acp-handoff-room, 100dvh) - 24px));
   container-type: inline-size;
   overflow-y: auto;
   padding: 14px;
@@ -38,6 +44,39 @@
   border-radius: var(--dsw-radius-lg);
   background: var(--dsw-specific-input-major);
   box-shadow: var(--dsw-elevation-soft);
+}
+
+.fields {
+  display: grid;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  gap: 12px;
+  overflow-y: auto;
+  scroll-padding: 6px;
+  margin: -4px;
+  padding: 4px;
+}
+
+/* Keep failures and recovery controls beside the actions, even when the
+   document is scrolled to its first line in a short floating panel. */
+.feedback {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  overflow-y: auto;
+  margin: -4px;
+  padding: 4px;
+}
+
+.feedback:empty {
+  display: none;
+}
+
+.feedback .error:has(button) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
 }
 
 .header {
@@ -80,6 +119,12 @@
 
 .task textarea {
   color: var(--dsw-alias-label-primary);
+}
+
+.task .document {
+  /* Leave the recipient and label in view when focus returns to the brief. */
+  height: clamp(calc(2lh + 18px), calc(var(--acp-handoff-room, 100dvh) / 4), calc(5lh + 18px));
+  scroll-margin-block-start: 4lh;
 }
 
 .history {

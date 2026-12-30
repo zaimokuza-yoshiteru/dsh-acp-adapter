@@ -1,5 +1,5 @@
 import { Context } from '@deepseek-ai/cordis'
-import type { Fiber, FiberState, EffectMeta, Plugin } from '@deepseek-ai/cordis'
+import type { Fiber, EffectMeta, Plugin } from '@deepseek-ai/cordis'
 import { createRequire } from 'node:module'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
@@ -7,9 +7,6 @@ import { currentTool } from './current-tool.ts'
 
 const require = createRequire(import.meta.url)
 const hostPolicyPackage = '@deepseek-ai/dsh-exec-host-policy'
-// Cordis publishes FiberState as a type-only const enum. Check the value
-// against its declaration without importing a missing JavaScript binding.
-const activeFiber: FiberState.ACTIVE = 2
 
 export function service(ctx: Context, name: string): { value?: unknown } | undefined {
   const isolate = ctx[Context.isolate]?.[name]
@@ -32,7 +29,7 @@ export function moduleOf(ctx: Context, name: string): unknown {
   // An entry can use the Host's own module graph. Its namespace identifies the
   // loaded callback even when an embedder links a different copy of this package.
   for (const entry of ctx.get('loader', false)?.entries() ?? []) {
-    if (entry.options.name === name && entry.fiber?.state === activeFiber) return entry.moduleNamespace
+    if (entry.options.name === name && entry.fiber?.isReady) return entry.moduleNamespace
   }
   try {
     return require(providerLocation(name))
@@ -54,10 +51,7 @@ export function providerAtScope(
   const apply = namedExport(moduleOf(ctx, packageName), 'apply')
   if (typeof apply !== 'function') return undefined
   return Array.from(ctx.registry.get(apply as Plugin)?.fibers ?? []).find(
-    (fiber) =>
-      fiber.state === activeFiber &&
-      scopeOf(fiber.ctx) === scope &&
-      service(fiber.ctx, 'tools') === service(ctx, 'tools'),
+    (fiber) => fiber.isReady && scopeOf(fiber.ctx) === scope && service(fiber.ctx, 'tools') === service(ctx, 'tools'),
   )
 }
 
@@ -117,7 +111,7 @@ function scopedShellProvider(
   for (const runtime of ctx.registry.values()) {
     for (const fiber of runtime.fibers) {
       if (
-        fiber.state === activeFiber &&
+        fiber.isReady &&
         fiber.entry?.options.name === packageName &&
         scopeOf(fiber.ctx) === scope &&
         service(fiber.ctx, 'tools') === service(ctx, 'tools') &&
