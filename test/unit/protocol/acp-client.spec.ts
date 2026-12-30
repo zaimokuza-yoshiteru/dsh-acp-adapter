@@ -966,7 +966,9 @@ describe('prompt 流与 typed 方法', () => {
           if (scenario === 'cancel') return
           done('completed')
           update('p', text)
-          if (scenario === 'eof') return process.stdout.end()
+          // Windows can keep the pipe open while readline still owns stdin.
+          // Flush the final notification and exit without answering the prompt.
+          if (scenario === 'eof') return process.stdout.end(() => process.exit(0))
           send({ id, result: { stopReason: 'end_turn' } })
         })
       `
