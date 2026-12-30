@@ -12,7 +12,9 @@
 | -------- | -------- |
 | Alpha    | `alpha`  |
 | RC       | `next`   |
-| 稳定版   | `latest` |
+| 稳定版   | `stable` |
+
+首次安装只填包名时，DSH 会解析 npm 的 `latest`。只有适配 [DSH 默认版本](https://registry.npmjs.org/@deepseek-ai/dsh/latest)的最新可用同通道 RC 或正式版可以成为默认安装版本。发布到上表通道不会自动修改 `latest`，Alpha 始终需要明确选择。
 
 ### 准备发布提交
 
@@ -30,7 +32,7 @@
 
 任一步失败都应停止，核对规则、实际推送者和提交。若 GitHub 规则记录尚未出现，可稍后重跑只读检查。禁止重复推送、移动或删除已创建的标签。
 
-[发布工作流](../.github/workflows/publish.yml)在打包前会对标签实际指向的提交再次核对完整 push CI。缺少成功记录或无法核实时，工作流会在冻结目录前停止。手动运行时也要选择该版本标签。
+[发布工作流](../.github/workflows/publish.yml)在打包前会对标签实际指向的提交再次核对完整 push CI。缺少成功记录或无法核实时，工作流会在冻结目录前停止。默认版本调整使用单独的工作流，无需重发包。
 
 1. 在 Ubuntu 24.04 冻结 [Agent 目录快照](#agent-目录快照)，执行测试、构建、打包和独立安装检查。若引入原生二进制或更换打包工具链，先用同一提交、锁文件和冻结快照在 Linux x64 与 macOS ARM64 各自执行 `pnpm install --frozen-lockfile` 和 `npm pack`，避免跨目录共享 `node_modules` 影响源码映射。随后逐字节比对并验证两端安装。
 2. 通过 `npm-publish` 环境保护后，将已验证的 CI 安装包发布到对应的 npm 通道。
@@ -44,8 +46,15 @@ npm view '@zaimokuza/dsh-acp-adapter@<version>' version dist.integrity dist.tarb
 ```
 
 1. 核对 npm 通道、版本、下载地址和校验值，确认 GitHub Release 中的 `.tgz` 与 npm 下载包一致。GitHub 自动生成的 Source code ZIP/TAR 只包含源码。
-2. 在匹配版本的 DSH 中用完整包名验证安装和启动。省略版本号会读取 `latest`，可能与宿主不兼容。下游清单使用已发布包的校验值。本地 pnpm 包与 CI 的 npm 包可能因清单元数据不同而有不同校验值。
+2. 在匹配的 DSH 中用完整包名验证全新安装和从上一版升级。检查插件运行状态、冷启动、原会话、配置和审批记录。若目标宿主是 DSH 默认版本，完成下方默认版本检查。
 3. npm、GitHub Release 和安装验证均成功后，通过 PR 在开发分支更新两份 README 的安装表，各保留一组最新的 Alpha 与 RC，移除候选说明。
+
+### 调整默认安装版本
+
+1. 对包含[默认版本工作流](../.github/workflows/npm-default.yml)的发布标签，先执行 `gh workflow run npm-default.yml --ref "$tag" -f install_verified=false` 查看计划。不要重新运行 `publish.yml`。
+2. 预览核对标签提交、完整 push CI、GitHub 安装包与 npm 完整性、实际安装和 DSH 的 `latest`。若有更新的兼容版本、版本降级、已弃用或宿主不匹配，停止操作。上游稍后调整默认版本时可以重新预览。
+3. 确认新装和升级通过后，执行 `gh workflow run npm-default.yml --ref "$tag" -f install_verified=true` 并审批 `npm-publish`。审批后再次比较候选包和目录状态。只有状态未变化时才更新 `latest`。为 `npm-default.yml` 和 `npm-publish` 环境单独配置 npm 可信发布方，禁用直接发包，开启 [Allow npm dist-tag](https://docs.npmjs.com/trusted-publishers/#managing-dist-tags-with-trusted-publishing)。权限不足时由维护者按已核实的计划登录 npm 执行 `npm dist-tag add "@zaimokuza/dsh-acp-adapter@${tag#v}" latest`，不要提交访问令牌。
+4. 核对默认安装。可在对应发布提交运行 `node scripts/install-gate.ts --spec @zaimokuza/dsh-acp-adapter`，再用空白 DSH 配置在「添加插件」只填包名，启用并重启。若公开目录尚未同步，先核对 `npm dist-tag ls`，只重试读取和安装。已指向目标版本时工作流会跳过写入，仍会验证默认安装。
 
 ### 将已部署版本合入 main
 

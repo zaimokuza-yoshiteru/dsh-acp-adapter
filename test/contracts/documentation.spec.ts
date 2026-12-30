@@ -106,6 +106,9 @@ describe('public documentation contract', () => {
         expect(guide).toContain(`\`${pkg.engines.dsh}\``)
         expect(guide).toContain(npmTarballFilename(pkg.name, pkg.version))
       }
+      const bare = '\n' + pkg.name + '\n'
+      expect(guide).toContain(bare)
+      expect(guide.indexOf(bare)).toBeLessThan(guide.indexOf('| DSH'))
       expect(guide).toContain('`latest`')
       expect(guide).not.toMatch(/\badd\s+@zaimokuza\/dsh-acp-adapter(?:\s|$)/m)
     }

@@ -3,13 +3,14 @@ import { composeEntries, loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
 import { fileURLToPath } from 'node:url'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import {
   authenticatedBootstrap,
   assertComposedDump,
   assertAcpConfigSentinel,
+  assertInstalledSpec,
   assertOnlyBundleCompositionChanged,
   assertBundleRemoved,
   assertTarballEntries,
@@ -116,6 +117,34 @@ describe('DSH clean-install gate contracts', () => {
     })
     expect(() => parseArgs(['--tgz', './adapter.tgz', '--spec', 'plugin'])).toThrow(/mutually exclusive/)
     expect(() => parseArgs(['--update-spec', '@zaimokuza/dsh-acp-adapter@next'])).toThrow(/requires --spec/)
+  })
+
+  const { name, version, engines } = JSON.parse(
+    readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
+  ) as {
+    name: string
+    version: string
+    engines: { dsh: string }
+  }
+  it.each([name, `${name}@${version}`])(
+    'requires %s to install the current release for the exact DSH target',
+    (spec) => {
+      expect(() => assertInstalledSpec(spec, { name, version, engines })).not.toThrow()
+      expect(() => assertInstalledSpec(spec, { name, version: '0.2.0-rc.2.2', engines })).toThrow(/resolved .*expected/)
+      expect(() => assertInstalledSpec(spec, { name, version })).toThrow(/engines\.dsh/)
+      expect(() => assertInstalledSpec(spec, { name, version, engines: { dsh: `^${engines.dsh}` } })).toThrow(
+        /engines\.dsh/,
+      )
+    },
+  )
+
+  it('checks identity without forcing upgrade baselines and other sources to match this release', () => {
+    const baseline = { name, version: '0.2.0-rc.2.2', engines: { dsh: '0.2.0-rc.2' } }
+    for (const spec of [`${name}@${baseline.version}`, `${name}@next`, './adapter.tgz']) {
+      expect(() => assertInstalledSpec(spec, baseline)).not.toThrow()
+      expect(() => assertInstalledSpec(spec, { ...baseline, name: 'unrelated' })).toThrow(/expected package manifest/)
+      expect(() => assertInstalledSpec(spec, { name })).toThrow(/expected package manifest/)
+    }
   })
 
   it('requires the stock loop/picker rows and one additive adapter row', () => {

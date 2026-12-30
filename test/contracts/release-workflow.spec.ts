@@ -15,7 +15,7 @@ function verifyRelease(version: string, refType = 'tag', devDependencies = pkg.d
   const output = join(directory, 'output')
   try {
     mkdirSync(join(directory, 'scripts'))
-    for (const file of ['verify-release.ts', 'dsh-target.ts'])
+    for (const file of ['verify-release.ts', 'dsh-target.ts', 'release-channel.ts'])
       cpSync(new URL(`scripts/${file}`, root), join(directory, 'scripts', file))
     writeFileSync(join(directory, 'package.json'), JSON.stringify({ ...pkg, version, devDependencies }))
     execFileSync(process.execPath, [join(directory, 'scripts/verify-release.ts')], {
@@ -32,12 +32,19 @@ describe('npm release contract', () => {
   it.each([
     ['1.2.3-alpha.1', 'alpha'],
     ['1.2.3-rc.1', 'next'],
-    ['1.2.3', 'latest'],
+    ['1.2.3', 'stable'],
   ])('routes release %s to %s', (version, distTag) => {
     const output = verifyRelease(version)
     expect(output).toContain(`dist-tag=${distTag}\n`)
     expect(output).toContain(`tarball=zaimokuza-dsh-acp-adapter-${version}.tgz`)
   })
+
+  it.each(['1.2.3-latest.1', '1.2.3-beta.2', '1.2.3-rc.latest', '1.2.3-rc.02', '01.2.3'])(
+    'rejects an unrecognized release channel %s',
+    (version) => {
+      expect(() => verifyRelease(version)).toThrow('package.json version')
+    },
+  )
 
   it('blocks local source dependencies from publishing', () => {
     expect(() =>
@@ -51,6 +58,37 @@ describe('npm release contract', () => {
 
   const workflow = loadWorkflow('publish')
   const { pack, publish, 'github-release': release, 'registry-notification': notification } = workflow.jobs
+
+  const defaults = loadWorkflow('npm-default')
+  const plan = defaults.jobs['plan-default']
+  const promote = defaults.jobs['promote-default']
+  const verify = defaults.jobs['verify-default']
+  const commands = (job: Job) => job.steps?.map((step) => step.run).join('\n') ?? ''
+
+  it('separates manual default selection from publishing and verifies both installation paths', () => {
+    expect(defaults.concurrency).toEqual(workflow.concurrency)
+    expect(defaults.concurrency).toMatchObject({ group: 'npm-publish', queue: 'max', 'cancel-in-progress': false })
+    expect(Object.keys(defaults.on)).toEqual(['workflow_dispatch'])
+    expect(JSON.stringify(defaults)).not.toMatch(/NPM_TOKEN|NODE_AUTH_TOKEN|npm publish/)
+    expect([plan, verify].every((job) => job.permissions?.['id-token'] === undefined)).toBe(true)
+    expect(defaults.on.workflow_dispatch.inputs.install_verified.default).toBe(false)
+    expect(plan.if).toBe("github.ref_type == 'tag'")
+    expect(commands(plan)).toContain('node scripts/ci-runs.ts')
+    expect(commands(plan)).toContain('gh release download')
+    expect(commands(plan)).toContain('node scripts/npm-default.ts plan')
+    expect(commands(plan)).toContain('install-gate.ts --spec "@zaimokuza/dsh-acp-adapter@${GITHUB_REF_NAME#v}"')
+    expect(promote).toMatchObject({
+      needs: 'plan-default',
+      environment: 'npm-publish',
+      permissions: { contents: 'read', 'id-token': 'write' },
+    })
+    expect(promote.if).toBe("inputs.install_verified && needs.plan-default.outputs.change == 'true'")
+    expect(commands(promote)).toMatch(/npm-default\.ts recheck\s+[^\n]*dist-tag add [^\n]+ latest/)
+    expect(commands(promote)).not.toMatch(/pnpm install|npm publish/)
+    expect(verify.needs).toEqual(['plan-default', 'promote-default'])
+    expect(commands(verify)).toContain('node scripts/install-gate.ts --spec @zaimokuza/dsh-acp-adapter\n')
+    expect(commands(plan) + commands(verify)).not.toMatch(/dist-tag add|npm publish/)
+  })
 
   it('publishes a verified tag with OIDC only in the protected npm job', () => {
     expect(workflow.on.push).toEqual({ tags: ['v*'] })
