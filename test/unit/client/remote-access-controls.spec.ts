@@ -189,6 +189,7 @@ function setup(owner = false) {
       provider = 'acp-codex',
       openState = 'open',
       removed = false,
+      staleQueue = false,
     } = {},
   ) => {
     seed([
@@ -207,11 +208,20 @@ function setup(owner = false) {
       ...common,
       createNewSession,
       openAudit,
-      useSession: (select: (value: object) => unknown) => select({ running, openState, removed }),
+      useSession: (select: (value: object) => unknown) =>
+        select({
+          running,
+          openState,
+          removed,
+          inbox: { queue: auto === 'queued' ? [{ source: { kind: 'session-auto-resume' } }] : [] },
+        }),
       useProjection: (key: string, select: (value: object) => unknown) => {
         if (key === 'inbox')
-          return select({ 'next-turn': auto === 'queued' ? [{ source: { kind: 'session-auto-resume' } }] : [] })
-        if (key === 'acpExecution') return select(auto ? { autoResume: { status: auto, provider } } : {})
+          return select({
+            'next-turn': staleQueue || auto === 'queued' ? [{ source: { kind: 'session-auto-resume' } }] : [],
+          })
+        if (key === 'acpExecution')
+          return select(auto && auto !== 'queued' ? { autoResume: { status: auto, provider } } : {})
         return common.useProjection()
       },
       useAuditTarget: (select: (owner: { sessionId: string } | null) => unknown) =>
@@ -490,12 +500,14 @@ it('keeps continuation receipts read-only and scoped to the authorized route and
   expect(h.remote.retryOriginal).not.toHaveBeenCalled()
 })
 
-it('ignores cached delivery until the current Session has opened', () => {
+it('ignores cached delivery and stale raw inbox rows while the Session catches up', () => {
   const h = setup(true)
-  for (const state of [{ openState: 'loading' }, { removed: true }]) {
-    const view = h.recovery(false, 'healthy', null, { auto: 'delivered', ...state })
-    expect(nodes(view).flatMap(({ props }) => props.children ?? [])).not.toContain('autoResumeDelivered')
-  }
+  const labels = (options: { auto?: string; openState?: string; removed?: boolean; staleQueue?: boolean }) =>
+    nodes(h.recovery(false, 'healthy', null, options)).flatMap(({ props }) => props.children ?? [])
+  expect(labels({ staleQueue: true })).not.toContain('autoResumeQueued')
+  expect(labels({ auto: 'delivered', openState: 'loading' })).not.toContain('autoResumeDelivered')
+  expect(labels({ auto: 'delivered', removed: true })).not.toContain('autoResumeDelivered')
+  expect(labels({ auto: 'delivered' })).toContain('autoResumeDelivered')
 })
 
 it('offers no recovery decisions for an interrupted turn before its automatic reconnect', () => {
