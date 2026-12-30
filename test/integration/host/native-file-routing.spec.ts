@@ -10,7 +10,7 @@ import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
 import { createRequire } from 'node:module'
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { rename } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -115,7 +115,7 @@ async function localHost(Filesystem = OfficialLocalFileSystem, Subprocess = Loca
       step = capture()
     },
     key: () => key(ctx, agent.id, step.toolStep.declarations, readSelected, readProjectTools),
-    async open(wireProfile?: string, omitted: string[] = []) {
+    async open(wireProfile?: string, omitted: string[] = [], readAllowUnobservedRestoredWrites?: () => boolean) {
       const lease = (await createDshToolBridge(
         ctx,
         agent.id,
@@ -126,6 +126,7 @@ async function localHost(Filesystem = OfficialLocalFileSystem, Subprocess = Loca
         undefined,
         readSelected,
         readProjectTools,
+        readAllowUnobservedRestoredWrites,
       ))!
       cleanup.push(() => lease.close())
       const server = lease.servers[0]!
@@ -1577,6 +1578,134 @@ it('never grants an undeclared reader or relaxes restored writes, edits and dele
     expect((await client.callTool(request)).isError).toBe(true)
     expect(readFileSync(file_path, 'utf8')).toBe('USER\n')
   }
+})
+
+it('does not reuse a readerless bridge for an ambiguous read declaration', async () => {
+  const { ctx, agent } = await localHost()
+  const step = ToolStep.capture(ctx.tools, agent)
+  const key = createDshToolBridgeKey()
+  const without = step.declarations.filter(({ name }) => name !== 'read')
+  const read = step.declarations.find(({ name }) => name === 'read')!
+  expect(key(ctx, agent.id, without)).toBeDefined()
+  expect(key(ctx, agent.id, [...without, read, read])).not.toEqual(key(ctx, agent.id, without))
+})
+
+// #201: a Host policy removes read from the schema before MCP admission. The
+// Agent can still read directly, but that does not seed a DSH observation.
+it.each([
+  ['antigravity', 'patch'],
+  ['claude', 'edit'],
+  ['codex', 'write'],
+  ['antigravity', 'delete'],
+])('defers an unseen restored %s %s to DSH only by explicit opt-in without a reader', async (profile, operation) => {
+  const { f, path, read, write } = await localReadSession('read')
+  f.set(['read'])
+  const { client, list } = await f.open(profile, ['read'], () => true)
+  expect(await list()).toEqual(['apply_patch', 'edit', 'glob', 'grep', 'write'])
+  expect((await client.callTool(read)).isError).toBe(true)
+  expect(readFileSync(path, 'utf8')).toBe('USER\n')
+  const change =
+    operation === 'delete' ? '*** Delete File: ' + path : '*** Update File: ' + path + '\n@@\n-USER\n+merged'
+  const patch = { name: 'apply_patch', arguments: { input: '*** Begin Patch\n' + change + '\n*** End Patch' } }
+  const edit = { name: 'edit', arguments: { file_path: path, old_string: 'USER', new_string: 'merged' } }
+  const result = await client.callTool(operation === 'write' ? write : operation === 'edit' ? edit : patch)
+  expect(result.isError, JSON.stringify(result.content)).not.toBe(true)
+  if (operation === 'delete') expect(existsSync(path)).toBe(false)
+  else expect(readFileSync(path, 'utf8')).toBe(operation === 'write' ? write.arguments.content : 'merged\n')
+
+  // Both a newly recorded version and a confirmed deletion must survive
+  // an external change, including changes outside the next edited hunk.
+  writeFileSync(path, 'merged\nHUMAN\n')
+  const retry = { name: 'edit', arguments: { file_path: path, old_string: 'merged', new_string: 'again' } }
+  expect((await client.callTool(retry)).isError).toBe(true)
+  expect(readFileSync(path, 'utf8')).toBe('merged\nHUMAN\n')
+})
+
+it.each(['read', 'str_replace_editor'])('retains the restored version gate with %s despite opt-in', async (name) => {
+  const { f, path, read, write } = await localReadSession(name)
+  const { client, list } = await f.open('claude', name === 'read' ? [] : ['read'], () => true)
+  expect(await list()).toContain(name)
+  expect((await client.callTool(write)).isError).toBe(true)
+  expect(readFileSync(path, 'utf8')).toBe('USER\n')
+  expect((await client.callTool(read)).isError).not.toBe(true)
+  expect((await client.callTool(write)).isError).not.toBe(true)
+  expect(readFileSync(path, 'utf8')).toBe(write.arguments.content)
+})
+
+it.each(['DSH', 'ACP'])(
+  'keeps a partial %s read protected after reconnecting without a reader despite opt-in',
+  async (source) => {
+    const content = 'first\nUNSEEN\n'
+    const { f, path, write } = await localReadSession('read', true, content)
+    let page: string
+    if (source === 'DSH') {
+      const { client, lease } = await f.open('claude')
+      const result = await client.callTool({ name: 'read', arguments: { file_path: path, limit: 1 } })
+      expect(result.isError).not.toBe(true)
+      page = JSON.stringify(result.content)
+      lease.endPrompt()
+    } else {
+      const acp = createAcpFileSystemFactory({
+        profileId: 'test',
+        observations: localFileObservations(f.agent.session),
+      })()
+      cleanup.push(async () => acp.dispose())
+      page = (await acp.readTextFile({ sessionId: 's', path, limit: 1 })).content
+    }
+    expect(page).toContain('first')
+    expect(page).not.toContain('UNSEEN')
+    const { client, list } = await f.open('claude', ['read'], () => true)
+    expect(await list()).not.toContain('read')
+    expect((await client.callTool(write)).isError).toBe(true)
+    expect(readFileSync(path, 'utf8')).toBe(content)
+  },
+)
+
+it('never weakens a reader-backed lease when the reader is withdrawn after opt-in', async () => {
+  const { f, path, write } = await localReadSession('read')
+  const { client, list } = await f.open('antigravity', [], () => true)
+  expect(await list()).toContain('read')
+  const original = f.ctx.tools.get('read', f.agent)!
+  const remove = f.agent.ctx.tools.register({ ...original })
+  try {
+    const tools = await list()
+    expect(tools).not.toContain('read')
+    expect(tools).toContain('write')
+    expect((await client.callTool(write)).isError).toBe(true)
+    expect(readFileSync(path, 'utf8')).toBe('USER\n')
+  } finally {
+    remove()
+  }
+})
+
+it('respects revocation of the restored write opt-in during an admitted call', async () => {
+  const { f, path, write } = await localReadSession('read')
+  let allowed = true
+  const { client } = await f.open('codex', ['read'], () => allowed)
+  f.ctx.once('tools/pre-execute', (_exec, next) => {
+    allowed = false
+    return next()
+  })
+  expect((await client.callTool(write)).isError).toBe(true)
+  expect(allowed).toBe(false)
+  expect(readFileSync(path, 'utf8')).toBe('USER\n')
+})
+
+it('keeps the Host observation policy authoritative despite restored write opt-in', async () => {
+  const { f, path, write } = await localReadSession('read')
+  const host = createRequire(createRequire(import.meta.url).resolve('@deepseek-ai/dsh/package.json'))
+  const baseUrl = pathToFileURL(host.resolve('@deepseek-ai/dsh-base/package.json')).href
+  await f.ctx.plugin(Loader, { baseUrl })
+  await f.ctx.loader.create({ name: '@deepseek-ai/dsh-fs-observation-policy' })
+  await f.ctx.loader.await()
+  f.refresh()
+  const { client } = await f.open('antigravity', ['read'], () => true)
+  expect((await client.callTool(write)).isError).toBe(true)
+  const edit = { name: 'edit', arguments: { file_path: path, old_string: 'USER', new_string: 'other' } }
+  const result = await client.callTool(edit)
+  expect(result.isError).toBe(true)
+  expect(JSON.stringify(result.content)).toContain('file has not been read')
+  expect(readFileSync(path, 'utf8')).toBe('USER\n')
 })
 
 it('routes selected official local tools in both MCP list and call while preserving the native Host root', async () => {

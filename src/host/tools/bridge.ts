@@ -394,6 +394,7 @@ export async function createDshToolBridge(
   reviewIntents?: ApprovalReviewIntents,
   readNativeFileTools?: ReadNativeFileTools,
   readOpenCodeProjectTools?: () => readonly string[],
+  readAllowUnobservedRestoredWrites?: () => boolean,
 ): Promise<AcpMcpLease | undefined> {
   const trace = ctx.get('acpLiveDiagnostics', false)
   const liveDiagnosticTraceEnabled = () => trace?.enabled() === true
@@ -836,6 +837,15 @@ export async function createDshToolBridge(
           throw new Error('ACP_TEAM_PROMPT_INACTIVE')
         if (definition === undefined || !directory.isDefinitionLive(definition))
           throw new Error('ACP_TEAM_TOOL_UNAVAILABLE')
+        const deferUnknown =
+          bridge.noFileReader &&
+          ['write', 'edit', 'apply_patch'].includes(definition.name) &&
+          readAllowUnobservedRestoredWrites?.() === true
+            ? () =>
+                sameAdmission() &&
+                directory.isDefinitionLive(definition) &&
+                readAllowUnobservedRestoredWrites() === true
+            : undefined
         const running = callsByTool.get(definition.name) ?? new Set()
         callsByTool.set(definition.name, running.add(cancellation))
         const args = request.params.arguments ?? {}
@@ -1051,22 +1061,29 @@ export async function createDshToolBridge(
               })
             : undefined
           try {
-            batch = await withFileObservations(ctx, agent.session, hostCallId, definition.name, args, () =>
-              agents.withInitiator(agent, () =>
-                tools.execute({
-                  calls: [
-                    {
-                      type: 'tool-call',
-                      id: hostCallId as never,
-                      name: definition.name,
-                      arguments: JSON.stringify(args),
-                    },
-                  ],
-                  agent,
-                  ...(callAdmission === undefined ? {} : { toolStep: callAdmission.toolStep }),
-                  signal: bodySignal,
-                }),
-              ),
+            batch = await withFileObservations(
+              ctx,
+              agent.session,
+              hostCallId,
+              definition.name,
+              args,
+              () =>
+                agents.withInitiator(agent, () =>
+                  tools.execute({
+                    calls: [
+                      {
+                        type: 'tool-call',
+                        id: hostCallId as never,
+                        name: definition.name,
+                        arguments: JSON.stringify(args),
+                      },
+                    ],
+                    agent,
+                    ...(callAdmission === undefined ? {} : { toolStep: callAdmission.toolStep }),
+                    signal: bodySignal,
+                  }),
+                ),
+              deferUnknown,
             )
             if (batch.results.length !== 1 || batch.results[0]?.callId !== hostCallId) {
               throw new ToolBatchExecutionError(new Error('ACP_HOST_TOOL_RESULT_MISMATCH'), batch)

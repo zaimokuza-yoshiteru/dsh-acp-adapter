@@ -26,7 +26,7 @@
 
 | DSH           | 复制到「包名或地址」                         |
 | ------------- | -------------------------------------------- |
-| 0.4.0-rc.2    | `@zaimokuza/dsh-acp-adapter@0.4.0-rc.2.3`    |
+| 0.4.0-rc.2    | `@zaimokuza/dsh-acp-adapter@0.4.0-rc.2.4`    |
 | 0.4.0-alpha.3 | `@zaimokuza/dsh-acp-adapter@0.4.0-alpha.3.1` |
 
 DSH `0.4.1-alpha.1` 的适配器 `@zaimokuza/dsh-acp-adapter@0.4.1-alpha.1.1` 尚未发布。本地验证时，请在「添加插件」中选择 `zaimokuza-dsh-acp-adapter-0.4.1-alpha.1.1.tgz`。
