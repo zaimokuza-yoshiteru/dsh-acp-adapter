@@ -29,8 +29,7 @@ import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
 import { firstTurnOptionsRecord } from '../../domain/session/first-turn-options.ts'
 import { modelConfirmationSchema, unsentModelSwitchRecord } from '../../domain/session/unsent-model-switch.ts'
 import { readCommittedModelRetry } from './managed-model-resend.ts'
-import { permitsManagedModelScope, permitsOrdinaryModelScope } from './managed-model.ts'
-import { supportsAcpSessionControls } from '../../contract/model-transition.ts'
+import { permitsFirstTurnControls, permitsManagedModelScope, permitsOrdinaryModelScope } from './managed-model.ts'
 import { acpModelSelection } from '../../contract/model-selection.ts'
 import { transferLocation } from '../handoff/destination.ts'
 
@@ -240,14 +239,9 @@ export function acpSessionView(
     },
     firstTurnAcpRoute: (provider) => {
       const agent = ctx.get('agents', false)?.get(session.id)
-      const presets = ctx.get('agentPresets', false)
-      const preset = presets?.presetForSession(session)
       return (
         agent?.session === session &&
-        session.header.origin !== 'subagent' &&
-        !session.header.isSeeded &&
-        supportsAcpSessionControls(preset) &&
-        presets?.composedPreset(agent.ctx) === preset &&
+        permitsFirstTurnControls(ctx, agent) &&
         (agent.model.current()?.provider ?? ctx.get('agentDefaultModel', false)?.currentSelection().provider) ===
           provider
       )

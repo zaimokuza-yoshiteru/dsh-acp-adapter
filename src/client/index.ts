@@ -63,7 +63,7 @@ import { AcpNativeForkRecovery } from './ui/AcpNativeForkRecovery.ts'
 import { AccountPlanControl } from './ui/AccountPlanControl.ts'
 import { accountRevision } from './ui/account-query.ts'
 import { createComposerReview, createComposerSnapshot } from './data/stores/composer-review.ts'
-import { MountedAcpAgentControl } from './ui/AcpAgentControl.ts'
+import { AcpChatModeNotice, MountedAcpAgentControl } from './ui/AcpAgentControl.ts'
 import {
   AcpExternalSubagentComposer,
   followExternalSubagentRecords,
@@ -921,6 +921,18 @@ async function registerUi(ctx: ClientContext): Promise<void> {
     ),
   )
   installNativePermissionControl(ctx, managedRoutes, defaults, () => feedback.report('agent-permission-mode'))
+  ctx.slots.inject('conversation.input.dock', () =>
+    ctx.slots.register(
+      {
+        name: 'conversation.input.dock',
+        id: 'dsh-acp-chat-mode',
+        order: 83,
+        locale: 'acpActivity',
+        inject: () => ({ defaults, hooks: { routeOwnership: managedRoutes.store } }),
+      },
+      AcpChatModeNotice,
+    ),
+  )
   ctx.slots.inject('conversation.input.left', () =>
     ctx.slots.register(
       {

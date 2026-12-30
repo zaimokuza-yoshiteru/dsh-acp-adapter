@@ -563,6 +563,7 @@ const zh = {
   agentControlOff: '关闭',
   agentControlPreselected: '首轮预选，发送前由 Agent 确认。',
   agentControlDefault: '默认',
+  agentChatModeNotice: '聊天模式只限制 DSH 工具。外部 Agent 仍可能按自身权限读写文件或运行命令。',
   agentControlUnavailable: 'Agent 控制当前不可用',
   agentControlRetry: '重新连接',
   agentPermissionModeNotice:
@@ -1506,6 +1507,8 @@ const en: Record<AcpLocaleKey, string> = {
   agentControlOff: 'Off',
   agentControlPreselected: 'First-turn choices will be confirmed by the Agent before sending.',
   agentControlDefault: 'Default',
+  agentChatModeNotice:
+    'Chat mode limits DSH tools only. The external Agent may still read or edit files and run commands under its own permissions.',
   agentControlUnavailable: 'Agent controls are unavailable',
   agentControlRetry: 'Reconnect',
   agentPermissionModeNotice:
