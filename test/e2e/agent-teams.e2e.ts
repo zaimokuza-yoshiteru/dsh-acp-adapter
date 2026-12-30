@@ -118,11 +118,16 @@ it.each(['queue', 'wake', 'steer'])(
       await checkpoint('queued', 'running', 'running')
       await capture('queued')
       expect(records('finish')).toHaveLength(0)
+      const expectProgress = async (pending: string) => {
+        // The peer appends question and pending separately. Wait for the reply
+        // before releasing a reviewer, even when steering arrived mid-request.
+        await expect.poll(() => records('pending').map((row) => row.detail), { timeout: 10_000 }).toEqual([pending])
+        expect(records('question')).toHaveLength(1)
+      }
       if (mode !== 'queue') {
         await queued.getByRole('button', { name: 'Steer queued message' }).click()
-        await expect.poll(() => records('question').length, { timeout: 10_000 }).toBe(1)
+        await expectProgress('amber, blue')
         if (mode === 'steer') expect(records('question')[0]?.detail).toBe('steering')
-        expect(records('pending')[0]?.detail).toBe('amber, blue')
         await checkpoint('steered', 'running', 'running')
         await capture('steered')
         release('lead')
@@ -133,8 +138,7 @@ it.each(['queue', 'wake', 'steer'])(
       await checkpoint('first-review', 'inactive', 'running')
       expect(records('summary')).toHaveLength(0)
       if (mode === 'queue') {
-        await expect.poll(() => records('question').length, { timeout: 10_000 }).toBe(1)
-        expect(records('pending')[0]?.detail).toBe('blue')
+        await expectProgress('blue')
         await checkpoint('queued-question-received', 'inactive', 'running')
       }
       release('blue')
@@ -153,6 +157,7 @@ it.each(['queue', 'wake', 'steer'])(
       expect(records('received').map((row) => row.detail)).toEqual(['amber=SAMPLE-17', 'blue=SAMPLE-31'])
       expect(records('summary').map((row) => row.detail)).toEqual(['amber=SAMPLE-17, blue=SAMPLE-31'])
       expect(records('question')).toHaveLength(1)
+      expect(records('pending')).toHaveLength(1)
       if (mode === 'queue') expect(records('question')[0]?.detail).toBe('prompt')
       const received = required(records('question')[0]).time
       milestones.push({ time: received, event: 'question-latency-ms', detail: String(received - enqueued) })

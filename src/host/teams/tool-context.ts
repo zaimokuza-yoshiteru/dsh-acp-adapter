@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import { ROOT_AGENT_NAME } from '@deepseek-ai/dsh-subagent'
 import { captureSubagentTree, localSubagentIdentity } from '../subagent/tree.ts'
 
 /** Native tree identity survives Team toggles; tool availability stays Host-owned. */
@@ -13,6 +14,6 @@ export function createTeamToolContext(ctx: Context, agent: Agent) {
   return {
     membership,
     isLive: tree.current,
-    isLeadReference: (value: unknown) => value === 'lead' || value === tree.root.id,
+    isLeadReference: (value: unknown) => value === ROOT_AGENT_NAME || value === tree.root.id,
   }
 }
