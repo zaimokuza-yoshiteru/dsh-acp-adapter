@@ -1,4 +1,19 @@
 import assert from 'node:assert/strict'
+import type { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import type {} from '@deepseek-ai/dsh-agent-preset-registry'
+import type {} from '@deepseek-ai/dsh-tools'
+
+// The packed Windows fixture uses a raw-only provider (agentPreset: false).
+// Verify the Web default before switching only this empty session to direct calls.
+export async function prepareWindowsCua(ctx: Context, agent: Agent) {
+  assert.equal(ctx.agentPresets.composedPreset(agent.ctx), 'ptc')
+  assert.ok(ctx.tools.get('run_code', agent), 'Expected the program entry in the default session')
+  assert.ok(ctx.tools.getRegistration('cua', agent), 'Windows DSH did not register the native CUA tool')
+  assert.equal(ctx.tools.get('cua', agent), undefined, 'PTC exposed a raw CUA entry')
+  await ctx.agentPresets.select(agent, 'standard')
+  assert.ok(ctx.tools.get('cua', agent), 'Raw-only provider missing from the direct-tool session')
+}
 
 type Desktop = { wtsState: number; inputDesktop: string; sameUser: boolean | null }
 

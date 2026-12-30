@@ -42,9 +42,9 @@ When enabled in CI, the control runs on the runner account before the temporary 
 
   Open the three samples in Files. Check page one and the text layer for DOCX and PPTX, the sheet name and grid for XLSX, and unchanged bytes for all three.
 
-- [Computer Use](../../scripts/check-windows-cua.mjs)　桌面已锁或状态未知时，验证原生驱动拒绝枚举。桌面解锁时，仅为临时测试窗口提供本会话授权，验证窗口发现与无障碍状态。有截图能力时还要核对图像尺寸和两侧色块。
+- [Computer Use](../../scripts/check-windows-cua.mjs)　先确认智能体模式通过 `run_code` 提供电脑操作，再只将空白测试会话切到传统模式，用测试配置直接验证 Windows 驱动。桌面已锁或状态未知时，验证原生驱动拒绝枚举。桌面解锁时，仅为临时测试窗口提供本会话授权，验证窗口发现与无障碍状态。有截图能力时还要核对图像尺寸和两侧色块。
 
-  Locked or unknown desktops must refuse discovery. On an unlocked desktop, grant session-only access to the fixture, then verify window discovery and accessibility. When capture is available, verify both colors and image dimensions.
+  Check that the default preset exposes Computer Use through `run_code`. Switch only the empty test session to Legacy mode for direct Windows driver checks with the raw-only provider. Locked or unknown desktops must refuse discovery. On an unlocked desktop, grant session-only access to the fixture, then verify window discovery and accessibility. When capture is available, verify both colors and image dimensions.
 
 - **截图未验证 · Capture unverified**　锁屏、无录屏能力或临时账号共享其他用户桌面时可能出现。若 DSH 的能力查询报错，只有共享桌面且同账号的 WinRT 对照和驱动都报告 `0x8007000E`、调用栈也匹配时，才继续其余检查。
 

@@ -3,6 +3,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { stepToolNames } from '@deepseek-ai/dsh-tool-testkit'
 import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import { expect, it, vi } from 'vitest'
+import { prepareWindowsCua } from '../../scripts/windows-capture.ts'
 import { bridgeDefinitions } from '../../src/host/tools/bridge-catalog.ts'
 import { launchAdapterWorld } from './scaffold.ts'
 
@@ -24,12 +25,13 @@ it('limits Computer use to the selected preset and respects legacy presets and h
       throw new Error('Catalog assembly must not invoke any computer action')
     })
     expect(ctx.get('cuaTools', false)).toBeUndefined()
+    let rawOnly = false
     ctx.inject(['cuaEnabled'], (scope) => {
       scope.provide('cuaTools', {
         mount(owner: Context, name: 'cua' | 'cua_run_code') {
           owner.effect(() =>
             owner.tools.register({
-              name,
+              name: rawOnly ? 'cua' : name,
               description: 'Computer use catalog fixture',
               parameters: { type: 'object', properties: {} },
               output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: String(value) }] },
@@ -104,6 +106,11 @@ it('limits Computer use to the selected preset and respects legacy presets and h
       expect(disabled.reachable).not.toContain('cua_run_code')
       await presets.select(agent, 'ptc')
       expect((await catalog()).reachable).not.toContain('cua')
+      // Simulate the raw-only Windows fixture without launching a desktop driver.
+      rawOnly = true
+      await ctx.settings.update('ui-cua', { enabled: true })
+      await prepareWindowsCua(ctx, agent)
+      expect((await catalog()).direct).toContain('cua')
       expect(presets.defaultId).toBe('ptc')
       expect(execute).not.toHaveBeenCalled()
     } finally {
