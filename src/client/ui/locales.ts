@@ -217,7 +217,7 @@ const zh = {
     '每行一个绝对目录。仅勾选已在该目录验证的本机 Agent 工具。沙箱写入和版本检查仍由 DSH 处理。DSH 能修改文件时，也会保留已开放的 read 供完整重读。',
   allowUnobservedRestoredWrites: '恢复或分叉后按 DSH 策略写入',
   allowUnobservedRestoredWritesHint:
-    '适用于此 Agent 的所有项目。仅当 DSH 未提供文件读取工具，且插件没有文件版本记录时，由 DSH 决定能否首次修改该文件。原有审批仍生效，但可能覆盖或删除他人的更改。',
+    '适用于此 Agent 的所有项目，仅限直接调用的文件工具，不适用于 run_code。DSH 未提供读取工具且插件没有文件版本记录时，由 DSH 决定能否首次修改。原有审批仍生效，但可能覆盖或删除他人的更改。',
   errorNativeFileWorkspace: '请输入绝对目录，每行一个。',
   openCodeProjectPermissions: 'OpenCode 项目工具授权',
   openCodeProjectPermissionsHint:
@@ -1146,7 +1146,7 @@ const en: Record<AcpLocaleKey, string> = {
     'Enter one absolute directory per line. Select tools verified on this local Agent. DSH handles sandboxed writes and version checks. If DSH can modify files, it keeps read available where permitted so the Agent can reread the full file.',
   allowUnobservedRestoredWrites: 'Use DSH file policy after a restore or fork',
   allowUnobservedRestoredWritesHint:
-    'Applies to all projects for this Agent. If DSH offers no file reader and the adapter has no version on record, DSH decides whether to allow the first change to that file. Approval rules still apply. Others’ changes may be overwritten or deleted.',
+    'Applies across this Agent’s projects to direct file tool calls only. Excludes run_code. If DSH offers no file reader and the adapter has no recorded version, DSH decides whether to allow the first change. Approval rules still apply. Others’ changes may be overwritten or deleted.',
   errorNativeFileWorkspace: 'Enter one absolute directory per line.',
   openCodeProjectPermissions: 'OpenCode project tool permissions',
   openCodeProjectPermissionsHint:
