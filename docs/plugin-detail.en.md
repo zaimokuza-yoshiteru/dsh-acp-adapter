@@ -1,4 +1,4 @@
-On the Settings tab, add a signed-in Agent, then choose it from the model menu in your conversation.
+Add an Agent on the Settings tab, then choose it from the model menu in your chat. Sign in if prompted.
 
 `@zaimokuza/dsh-acp-adapter@0.4.1-alpha.1.1` requires DSH `0.4.1-alpha.1`.
 

@@ -45,13 +45,13 @@ After a DSH upgrade, the older adapter may appear as “Not running” with a co
 
 1. [Install the Agent CLI and sign in](docs/agent-compatibility.en.md#launch-and-sign-in) where the Agent runs. By default this is the machine running the DSH service. Switching to a remote workspace does not change where the adapter looks.
 2. Open **Plugins → ACP adapter → Settings** and click **Find commands**. The adapter searches the default PATH in the launch environment. It does not run the commands or use individual Agent PATH overrides. Selecting a result fills in a draft. Review it, save and wait for the connection check. If it is missing, use **Add Agent** to search or enter a path manually.
-3. Open the model menu at the bottom right of a new conversation. Choose an Agent by its icon and name. If the connected Agent lists no models, use **Agent current configuration**.
+3. Open the model menu at the bottom right of a new conversation. Choose an Agent by its icon and name. If the only option is **Agent current configuration**, select it. Follow any sign-in prompts when you send your first message.
 
 ![Six Agents, connection status and the Add Agent button in plugin details](docs/images/agents-en.png)
 
 ## Start working
 
-- **Adjust the mode** from the bottom left. The menu shows settings confirmed by the Agent. You can also check Agent commands and [account usage](docs/native-reuse.en.md#account-and-usage).
+- **Adjust the mode** at the bottom left before sending your first message. Once connected, check which settings the Agent confirmed. You can also check Agent commands and [account usage](docs/native-reuse.en.md#account-and-usage).
 - **Choose a reasoning effort** for supported models. After a connection check, open **Edit → Default reasoning effort** to set a default or [customize individual models](docs/native-reuse.en.md#sessions-and-input).
 - **Review actions** before approving them. The Agent controls its own tools. DSH separately checks permissions and arguments for host tools. You can enable [AI approval](docs/permission-policy.en.md#ai-approval) with an independent reviewer. It is off by default.
 - **Inspect results** by expanding an edit or opening a file delivered through DSH. Supported formats open in the sidebar. [Tools and results](docs/native-reuse.en.md#tools-and-results)

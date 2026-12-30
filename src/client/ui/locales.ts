@@ -332,7 +332,7 @@ const zh = {
   scanningLocal: '正在扫描…',
   scanEmpty: '未在默认 PATH 中找到已知的 ACP 命令。可通过「添加 Agent」手动指定路径。',
   scanConfigured: '找到的 Agent 均已配置。',
-  scanFound: '可用命令 · {count}',
+  scanFound: '找到的命令 · {count}',
   scanFailed: '扫描失败，请重试或手动添加 Agent。',
   addCustom: '手动添加',
   refresh: '重新检查',
