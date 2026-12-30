@@ -1,0 +1,101 @@
+# Use a separate npm trusted publisher with dist-tag access and no direct publishing.
+name: Set the default npm install
+
+on:
+  workflow_dispatch:
+    inputs:
+      install_verified:
+        type: boolean
+        description: 'Promote to latest after clean install and upgrade checks (unchecked = preview)'
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: npm-publish
+  queue: max
+  cancel-in-progress: false
+
+jobs:
+  plan-default:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    outputs:
+      change: ${{ steps.plan.outputs.change }}
+      plan: ${{ steps.plan.outputs.plan }}
+      previous: ${{ steps.plan.outputs.previous }}
+      integrity: ${{ steps.plan.outputs.integrity }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - id: release
+        run: node scripts/verify-release.ts
+      - name: Check the tagged push and download the published asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARBALL: ${{ steps.release.outputs.tarball }}
+        run: |
+          node scripts/ci-runs.ts
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
+          gh release download "$GITHUB_REF_NAME" --pattern "$TARBALL" --dir dist/npm
+      - run: pnpm install --frozen-lockfile
+      - id: plan
+        run: node scripts/npm-default.ts plan
+      - name: Boot the exact published version before promotion
+        run: node scripts/install-gate.ts --spec "@zaimokuza/dsh-acp-adapter@${GITHUB_REF_NAME#v}"
+
+  promote-default:
+    needs: plan-default
+    if: inputs.install_verified && needs.plan-default.outputs.change == 'true'
+    runs-on: ubuntu-24.04
+    environment: npm-publish
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Recheck the approved plan and move only latest using trusted publishing
+        env:
+          APPROVED_PLAN: ${{ needs.plan-default.outputs.plan }}
+        run: |
+          npm install --prefix "$RUNNER_TEMP/tag-cli" --ignore-scripts --no-audit --no-fund npm@11.21.0
+          node scripts/npm-default.ts recheck
+          "$RUNNER_TEMP/tag-cli/node_modules/.bin/npm" dist-tag add "@zaimokuza/dsh-acp-adapter@${GITHUB_REF_NAME#v}" latest
+
+  verify-default:
+    needs: [plan-default, promote-default]
+    if: >-
+      always() && !cancelled() && needs.plan-default.result == 'success' &&
+      (needs.plan-default.outputs.change == 'false' || needs.promote-default.result == 'success')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - run: pnpm install --frozen-lockfile
+      - name: Verify the public tag and boot a fresh bare-name installation
+        env:
+          EXPECTED_INTEGRITY: ${{ needs.plan-default.outputs.integrity }}
+          PREVIOUS_LATEST: ${{ needs.plan-default.outputs.previous }}
+        run: |
+          node scripts/npm-default.ts verify
+          node scripts/install-gate.ts --spec @zaimokuza/dsh-acp-adapter

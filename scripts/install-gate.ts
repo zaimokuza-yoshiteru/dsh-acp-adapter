@@ -17,7 +17,7 @@ import os from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseDocument } from 'yaml'
-import { DSH_SOURCE_TAG } from './dsh-target.ts'
+import { DSH_SOURCE_TAG, DSH_SOURCE_VERSION } from './dsh-target.ts'
 import { verifyMcpDependencies } from './verify-dev-dependencies.ts'
 
 export interface InstallGateArgs {
@@ -110,6 +110,7 @@ Options:
   --host-root <path>  installed DSH package or source root (default: node_modules/@deepseek-ai/dsh)
   --tgz <path>        Reuse an existing plugin tarball instead of packing
   --spec <spec>       Install a DSH-supported registry, Git, path, or tarball spec instead of packing
+                      The bare package name and current exact spec must install this release for this DSH target
   --update-spec <spec> Update the package installed by --spec; currently accepts this package's npm version/tag spec
   --skip-boot         Install and inspect composition, but do not bind HTTP
   -h, --help          Show this help
@@ -117,10 +118,29 @@ Options:
 The install uses a temporary DSH_HOME and pnpm store; registry access is required.`
 }
 
-function installedPluginManifest(dshHome: string) {
+interface InstalledPluginManifest {
+  name?: unknown
+  version?: unknown
+  engines?: { dsh?: unknown }
+}
+
+export function assertInstalledSpec(spec: string, manifest: InstalledPluginManifest) {
+  if (manifest.name !== packageName || typeof manifest.version !== 'string')
+    fail('spec did not install the expected package manifest')
+  // Historical upgrade baselines and other sources can legitimately target older hosts.
+  if (spec !== packageName && spec !== `${packageName}@${packageJson.version}`) return
+  if (manifest.version !== packageJson.version)
+    fail(`${spec} resolved ${manifest.version}; expected ${packageJson.version}`)
+  if (manifest.engines?.dsh !== DSH_SOURCE_VERSION)
+    fail(`${spec} declares engines.dsh ${String(manifest.engines?.dsh)}; expected ${DSH_SOURCE_VERSION}`)
+}
+
+function installedPluginManifest(dshHome: string, spec: string) {
   const path = join(dshHome, 'profiles', profileName, 'node_modules', ...packageName.split('/'), 'package.json')
   if (!existsSync(path)) fail(`installed package manifest not found at ${path}`)
-  return JSON.parse(readFileSync(path, 'utf8')) as { name?: unknown; version?: unknown }
+  const manifest = JSON.parse(readFileSync(path, 'utf8')) as InstalledPluginManifest
+  assertInstalledSpec(spec, manifest)
+  return manifest
 }
 
 async function updateSpecVersion(spec: string) {
@@ -503,12 +523,7 @@ async function main() {
       ],
       { env, timeout: args.spec !== undefined && isGitSpec(args.spec) ? 10 * 60_000 : 120_000 },
     )
-    const initialManifest = args.spec === undefined ? undefined : installedPluginManifest(dshHome)
-    if (
-      initialManifest !== undefined &&
-      (initialManifest.name !== packageName || typeof initialManifest.version !== 'string')
-    )
-      fail('initial spec did not install the expected package manifest')
+    if (args.spec !== undefined) installedPluginManifest(dshHome, args.spec)
     if (args.updateSpec !== undefined) {
       writeFileSync(
         join(dshHome, 'profiles', profileName, 'cordis.patch.yml'),
@@ -531,8 +546,8 @@ async function main() {
         [hostCli(args.hostRoot), 'plugin', '--profile', profileName, 'add', args.updateSpec, '--save-exact'],
         { env, timeout: 120_000 },
       )
-      const updatedManifest = installedPluginManifest(dshHome)
-      if (updatedManifest.name !== packageName || updatedManifest.version !== expectedVersion)
+      const updatedManifest = installedPluginManifest(dshHome, args.updateSpec)
+      if (updatedManifest.version !== expectedVersion)
         fail(`update resolved ${String(updatedManifest.version)}; expected ${expectedVersion}`)
       const profileManifest = JSON.parse(
         readFileSync(join(dshHome, 'profiles', profileName, 'package.json'), 'utf8'),
