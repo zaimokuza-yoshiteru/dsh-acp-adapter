@@ -40,7 +40,7 @@ If the browser cannot open, stop the turn and run `agy login --no-browser` in a 
 | OpenCode     | Main sessions can switch models after identity and restore checks. Project tool grants use separate checks.                                     |
 | Antigravity  | Use the installed CLI with `agy acp`. The Registry may use a different executable, version or per-session arguments.                            |
 
-Other entries use standard protocol capabilities. The bundled catalog may show a different version from your installed CLI. Check the command, login and executable path on the machine running DSH.
+Other entries use standard protocol capabilities. The bundled catalog may show a different version from your installed CLI. Check the command, login and executable path on the machine that launches the Agent. A custom SSH subprocess service can look up and launch commands remotely.
 
 ### How Antigravity discovers tools
 

@@ -43,8 +43,8 @@ DSH `0.4.1-alpha.1` 的适配器 `@zaimokuza/dsh-acp-adapter@0.4.1-alpha.1.1` �
 
 ## 连接 Agent
 
-1. 在运行 DSH 的电脑上[安装并登录 Agent CLI](docs/agent-compatibility.md#启动与登录)。
-2. 打开 **插件 → ACP 适配器 → 设置**，点击 **扫描 DSH 主机**，从 DSH 所在电脑的 PATH 中查找已知启动命令。扫描不会运行命令。选择结果只会预填配置，核对后保存，再等待连接检查完成。未找到时可用 **添加 Agent** 搜索或手动填写路径。
+1. 在运行 Agent 的主机上[安装并登录 Agent CLI](docs/agent-compatibility.md#启动与登录)。默认使用 DSH 服务所在的主机。切换远程工作区不会改变查找位置。
+2. 打开 **插件 → ACP 适配器 → 设置**，点击 **查找 Agent 命令**。插件查找启动环境默认 PATH 中的已知命令，不会运行它们，也不会使用单个 Agent 覆盖的 PATH。选择结果只会预填配置，核对后保存，再等待连接检查完成。未找到时可用 **添加 Agent** 搜索或手动填写路径。
 3. 在新会话右下角打开模型菜单，按图标和名称选择 Agent。若连接成功但没有列出模型，选择 **Agent 当前配置**。
 
 ![ACP 适配器中的六个 Agent、连接状态和添加入口](docs/images/agents-zh.png)

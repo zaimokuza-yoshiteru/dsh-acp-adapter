@@ -43,8 +43,8 @@ After a DSH upgrade, the older adapter may appear as “Not running” with a co
 
 ## Connect an Agent
 
-1. [Install the Agent CLI and sign in](docs/agent-compatibility.en.md#launch-and-sign-in) on the computer running DSH.
-2. Open **Plugins → ACP adapter → Settings** and click **Scan DSH host** to find known commands on the DSH host’s PATH. Scanning does not run commands. Selecting a result fills in a draft. Review it, save and wait for the connection check. If it is missing, use **Add Agent** to search or enter a path manually.
+1. [Install the Agent CLI and sign in](docs/agent-compatibility.en.md#launch-and-sign-in) where the Agent runs. By default this is the machine running the DSH service. Switching to a remote workspace does not change where the adapter looks.
+2. Open **Plugins → ACP adapter → Settings** and click **Find commands**. The adapter searches the default PATH in the launch environment. It does not run the commands or use individual Agent PATH overrides. Selecting a result fills in a draft. Review it, save and wait for the connection check. If it is missing, use **Add Agent** to search or enter a path manually.
 3. Open the model menu at the bottom right of a new conversation. Choose an Agent by its icon and name. If the connected Agent lists no models, use **Agent current configuration**.
 
 ![Six Agents, connection status and the Add Agent button in plugin details](docs/images/agents-en.png)
