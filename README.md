@@ -32,7 +32,7 @@
 
 | DSH           | 复制到「包名或地址」                         |
 | ------------- | -------------------------------------------- |
-| 0.4.0-rc.2    | `@zaimokuza/dsh-acp-adapter@0.4.0-rc.2.4`    |
+| 0.4.0-rc.2    | `@zaimokuza/dsh-acp-adapter@0.4.0-rc.2.5`    |
 | 0.4.1-alpha.1 | `@zaimokuza/dsh-acp-adapter@0.4.1-alpha.1.1` |
 
 > **共享主机**　DSH 0.4.1 Alpha 的 `write` 和 `apply_patch` 在 POSIX 系统上新建文件时请求 `0644`。敏感文件请放在私有目录。通过 SSH 写入时，请核对[远端权限设置](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.1-alpha.1/docs/upgrade-guide/v0.4.0-rc.2/new-text-file-permissions/guide.zh.md)。

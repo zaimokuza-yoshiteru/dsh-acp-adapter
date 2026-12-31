@@ -133,11 +133,13 @@ export interface AcpRpcOptions {
 /** agent → client 权限请求处理器（审批桥经此接入；缺省 fail closed 回 cancelled）。 */
 export type PermissionRequestHandler = (
   params: acp.RequestPermissionRequest,
+  signal: AbortSignal,
 ) => acp.RequestPermissionResponse | Promise<acp.RequestPermissionResponse>
 
 /** agent → client ACP v1 form/url elicitation handler. */
 export type ElicitationRequestHandler = (
   params: acp.CreateElicitationRequest,
+  signal: AbortSignal,
 ) => acp.CreateElicitationResponse | Promise<acp.CreateElicitationResponse>
 
 export interface AcpConnectionOptions extends AcpProcessOptions {

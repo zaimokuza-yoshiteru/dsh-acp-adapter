@@ -1,14 +1,15 @@
 import type * as acp from '@agentclientprotocol/sdk'
 import { claudeReviewToolCall, supportsClaudeApproval } from '../../agents/review-claude.ts'
+import type { PendingPermissionResponse } from '../../protocol/v1/permission-response.ts'
 import { isOpenCodeChildPermission, isOpenCodePeer } from '../../agents/opencode.ts'
 import { devinPermissionIdentity, isDevinMcpRequest } from '../../agents/devin.ts'
 import {
+  confirmPermissionResponse,
   discardPermissionResponse,
   rejectPermissionOnce,
-  permissionResponseCurrent,
   type AcpPermissionFeedback,
 } from '../../domain/policy/permissions.ts'
-import type { AcpMcpLease, WorktreeRefusal } from './mcp-lease.ts'
+import { permissionEvidence, type AcpMcpLease, type WorktreeRefusal } from './mcp-lease.ts'
 import type { AcpPromptOptions, AcpSessionRuntimeOptions } from './session-runtime.ts'
 import { observeReviewReply } from './review-reply-activity.ts'
 
@@ -73,11 +74,16 @@ interface PromptPermissionScope {
   rememberFeedback(feedback: AcpPermissionFeedback): void
 }
 
+interface Delivery {
+  current(): boolean
+  delivered?(): void
+}
+
 /** Resolve one request against its live prompt, including revocation after an asynchronous human or AI answer. */
 export async function resolvePromptPermission(
   params: acp.RequestPermissionRequest,
   scope: PromptPermissionScope,
-): Promise<acp.RequestPermissionResponse> {
+): Promise<PendingPermissionResponse> {
   const { snapshots, reviewedOperations } = scope
   const id = params.toolCall.toolCallId
   if (!snapshots) return { outcome: { outcome: 'cancelled' } }
@@ -91,11 +97,35 @@ export async function resolvePromptPermission(
   snapshots.set(id, previous)
   reviewedOperations.set(previous, { call, controller })
   const signal = scope.signal ? AbortSignal.any([scope.signal, controller.signal]) : controller.signal
-  try {
-    return await decidePermission(params, scope, call, signal)
-  } finally {
+  const release = () => {
     const latest = snapshots.get(id)
     if (latest && reviewedOperations.get(latest)?.call === call) reviewedOperations.delete(latest)
+  }
+  const delivery: Delivery = { current: () => !signal.aborted }
+  try {
+    const response = await decidePermission(params, scope, call, signal, delivery)
+    if (response.outcome.outcome !== 'selected') {
+      release()
+      return response
+    }
+    let finished = false
+    return {
+      ...response,
+      finish(current) {
+        if (finished) return { outcome: { outcome: 'cancelled' } }
+        finished = true
+        try {
+          return confirmPermissionResponse(response, () => current() && delivery.current(), delivery.delivered)
+            ? response
+            : discardPermissionResponse(response)
+        } finally {
+          release()
+        }
+      },
+    }
+  } catch (error) {
+    release()
+    throw error
   }
 }
 
@@ -104,11 +134,11 @@ async function decidePermission(
   scope: PromptPermissionScope,
   toolCall: acp.ToolCallUpdate,
   signal: AbortSignal,
+  delivery: Delivery,
 ): Promise<acp.RequestPermissionResponse> {
   const { snapshots, review, handler } = scope
   const cancelled = (): acp.RequestPermissionResponse => ({ outcome: { outcome: 'cancelled' } })
   const hasDirectInput = params.toolCall.rawInput !== undefined
-  const hasDirectTitle = params.toolCall.title != null
   const directKind = params.toolCall.kind
   const request = { ...params, toolCall }
   const input = review?.reviewInput?.()
@@ -125,29 +155,25 @@ async function decidePermission(
     const previous = snapshots?.get(params.toolCall.toolCallId)
     return devinPermissionIdentity(scope.agent(), previous, params.toolCall)
   }
-  const inspectPromise = Promise.resolve(lease?.inspectPermission?.(request, currentPeerIdentity()))
+  const inspectPromise = Promise.resolve(lease?.inspectPermission?.(request, currentPeerIdentity(), params.toolCall))
   const targetSignal = lease?.permissionSignal?.(request)
   const inspectionSignal = targetSignal ? AbortSignal.any([signal, targetSignal]) : signal
   const inspected = await raceAbort(inspectPromise, inspectionSignal, () => undefined)
   if (inspectionSignal.aborted) return cancelled()
-  // A prior update may supply display context, but cannot complete a lazy
-  // dispatcher's mandatory title and arguments for an automatic decision.
   const lazyDispatch = inspected?.identitySource === 'antigravity-deferred-input'
   const verifiedToolName =
-    inspected?.reason === 'approval-required' &&
-    targetSignal !== undefined &&
-    (!lazyDispatch || (hasDirectInput && hasDirectTitle))
-      ? inspected.verifiedToolName
-      : undefined
+    inspected?.reason === 'approval-required' && targetSignal !== undefined ? inspected.verifiedToolName : undefined
   // A prior streaming snapshot or a normalized presentation can be incomplete.
   // Only the current permission request can establish a syntax failure.
   const patchKind = request.toolCall.kind
-  // Antigravity labels the lazy dispatcher itself as execute. Only a verified
-  // wrapper can carry an edit under that kind. A direct shell call cannot.
+  const evidence = verifiedToolName === undefined ? undefined : inspected?.[permissionEvidence]
+  const lazyExecute = directKind === 'execute' && lazyDispatch && evidence?.wrappedArguments !== undefined
   const patchInput =
-    hasDirectInput &&
-    (patchKind == null || patchKind === 'edit' || patchKind === 'other' || (lazyDispatch && directKind === 'execute'))
-  const patch = verifiedToolName === 'apply_patch' && patchInput ? lease?.inspectPatch?.(request.toolCall) : undefined
+    hasDirectInput && (patchKind == null || patchKind === 'edit' || patchKind === 'other' || lazyExecute)
+  const patch =
+    verifiedToolName === 'apply_patch' && patchInput
+      ? lease?.inspectPatch?.(request.toolCall, evidence?.wrappedArguments)
+      : undefined
   const patchDenial = patch?.denial
   const worktreeDenial =
     verifiedToolName !== undefined && lease === scope.lease()
@@ -158,7 +184,7 @@ async function decidePermission(
     // Audit stores only the bounded decision facts, never capability names or addresses.
     try {
       await scope.onPermissionCheck(
-        reason ? { ...inspected, reason } : (inspected ?? { reason: 'bridge-unavailable' }),
+        reason ? { ...inspected, reason } : inspected ? { ...inspected } : { reason: 'bridge-unavailable' },
         request,
       )
     } catch {
@@ -174,22 +200,25 @@ async function decidePermission(
   const decisionRevoked = () =>
     (targetSignal !== undefined || inspected?.reason === 'approval-required') &&
     lease?.validatePermissionDecision?.(request, currentPeerIdentity()) === false
-  if (
-    inspectionSignal.aborted ||
-    inspected?.reason === 'inactive-connection' ||
-    inspected?.reason === 'inactive-prompt' ||
-    (ownedByBridge && (lease !== scope.lease() || lease?.signal.aborted)) ||
-    decisionRevoked()
-  )
+  const refusal = patchDenial ?? worktreeDenial
+  delivery.current = () =>
+    !inspectionSignal.aborted &&
+    (!ownedByBridge || (lease === scope.lease() && !lease?.signal.aborted)) &&
+    !decisionRevoked() &&
+    (!refusal || refusal.isCurrentOwner())
+  if (inspected?.reason === 'inactive-connection' || inspected?.reason === 'inactive-prompt' || !delivery.current())
     return cancelled()
   // Reuse the checked identity and revocation decision recorded in the audit.
   if (inspected?.reason === 'invalid-tool-name') return inspected.response ?? cancelled()
-  const refusal = patchDenial ?? worktreeDenial
   if (refusal) {
-    if (!refusal.isCurrentOwner()) return cancelled()
-    scope.rememberFeedback(refusal)
-    worktreeDenial?.notify()
-    return rejectPermissionOnce(request)
+    const response = rejectPermissionOnce(request)
+    const report = () => {
+      scope.rememberFeedback(refusal)
+      worktreeDenial?.notify()
+    }
+    if (response.outcome.outcome === 'selected') delivery.delivered = report
+    else report()
+    return response
   }
   // A title can fence revocation, never establish permission identity. Keep
   // ambiguous evidence intact for human inspection and policy denials.
@@ -198,23 +227,16 @@ async function decidePermission(
     (verifiedToolName === undefined &&
       (targetSignal !== undefined ||
         inspected?.titleMatchesCurrentTool === true ||
+        inspected?.unverifiedMcp === true ||
+        inspected?.identitySource === 'codebuddy-deferred-input' ||
+        inspected?.identitySource === 'codex-input' ||
         inspected?.reason === 'approval-required')) ||
     (verifiedToolName === 'apply_patch' && (!patchInput || patch?.ambiguous === true))
   // A verified patch can have an accurate file summary and still require a person.
   const humanOnly = ambiguous || patch?.humanReviewOnly === true
-  // Audit, policy and human disclosure share the same complete input. The
-  // compact file list is a separate Host-only hint, never a tool argument.
-  const normalized = ambiguous
-    ? request.toolCall
-    : verifiedToolName === 'apply_patch'
-      ? {
-          ...request.toolCall,
-          name: 'apply_patch',
-          title: 'apply_patch',
-          kind: 'edit' as const,
-          rawInput: patch?.arguments ?? request.toolCall.rawInput,
-        }
-      : (lease?.presentTool?.(request.toolCall) ?? request.toolCall)
+  // Preserve the established policy classification separately from the direct
+  // request kind. An ambiguous request always keeps its original envelope.
+  const policyCall = ambiguous ? request.toolCall : (evidence?.call ?? request.toolCall)
   // Native Agent permissions outlive an unrelated MCP bridge. A permission
   // for this bridge instead remains revocable while the user is answering;
   // a late answer cannot authorize a retired capability.
@@ -224,7 +246,7 @@ async function decidePermission(
   const intent = input?.capture?.()
   let denial: AcpPermissionFeedback | undefined
   const pending = handler(
-    { ...request, toolCall: normalized },
+    { ...request, toolCall: policyCall },
     approvalSignal,
     (feedback) => {
       denial = feedback
@@ -256,32 +278,39 @@ async function decidePermission(
         (verifiedToolName === undefined && isDevinMcpRequest(scope.agent(), request.toolCall)),
     },
     ambiguous ? undefined : verifiedToolName,
-    humanOnly
-      ? { humanReviewOnly: true, ...(!ambiguous && patch?.targets && { patchTargets: patch.targets }) }
-      : patch?.targets && { patchTargets: patch.targets },
+    humanOnly || patch?.targets || directKind !== undefined
+      ? {
+          ...(humanOnly && { humanReviewOnly: true }),
+          ...(!ambiguous && patch?.targets && { patchTargets: patch.targets }),
+          ...(directKind !== undefined && { transportKind: directKind }),
+        }
+      : undefined,
   )
   // Recheck after the race, even when the answer resolved in the same microtask as cancellation.
   const response = await raceAbort(pending, approvalSignal, cancelled)
-  if (
-    approvalSignal.aborted ||
-    (ownedByBridge && lease !== scope.lease()) ||
-    decisionRevoked() ||
-    !permissionResponseCurrent(response)
-  ) {
+  if (!confirmPermissionResponse(response, delivery.current)) {
     // If cancellation won the race, the review scope still owns any outstanding audit write.
     // A selected answer that arrives after this point must also carry its withdrawal.
     if (response.outcome.outcome === 'cancelled') void pending.then(discardPermissionResponse).catch(() => {})
     return discardPermissionResponse(response)
   }
-  if (
-    denial !== undefined &&
-    denial.isCurrentOwner() &&
-    (denial.selectedOptionId === undefined ||
-      (response.outcome.outcome === 'selected' && response.outcome.optionId === denial.selectedOptionId))
-  ) {
-    scope.rememberFeedback(denial)
-    if (denial.unattended) review?.onDelegationBlocked?.(denial.text)
+  const rememberDenial = () => {
+    if (
+      denial !== undefined &&
+      denial.isCurrentOwner() &&
+      (denial.selectedOptionId === undefined ||
+        (response.outcome.outcome === 'selected' && response.outcome.optionId === denial.selectedOptionId))
+    ) {
+      scope.rememberFeedback(denial)
+      if (denial.unattended) review?.onDelegationBlocked?.(denial.text)
+    }
   }
-  receipt?.delivered(response)
+  if (response.outcome.outcome === 'cancelled') rememberDenial()
+  else {
+    delivery.delivered = () => {
+      rememberDenial()
+      receipt?.delivered(response)
+    }
+  }
   return response
 }

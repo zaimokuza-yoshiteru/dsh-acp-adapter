@@ -153,7 +153,9 @@ const ALLOWED_CROSS_FILE_EDGES = new Set([
   'runtime/session/prompt-permission.ts->agents/review-claude.ts',
   // Type-only evidence passed to the Host’s tool directory for initial inspection and revalidation.
   'runtime/session/mcp-lease.ts->agents/mcp-tool.ts',
+  // Wire hints may make display fields opaque. Only the Host verifies a tool's identity.
   'domain/policy/permissions.ts->agents/antigravity.ts',
+  'domain/policy/permissions.ts->agents/mcp-tool.ts',
   'runtime/session/antigravity-auth.ts->agents/antigravity.ts',
   'protocol/v1/errors.ts->contract/redaction.ts',
   // Share only the dependency-free provider hints between protocol diagnostics and the native turn summary.

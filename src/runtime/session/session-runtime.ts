@@ -7,6 +7,7 @@
  */
 /// <reference types="node" />
 
+import { guardElicitationResponse, deliverElicitationResponse } from '../../protocol/v1/permission-response.ts'
 import * as acp from '@agentclientprotocol/sdk/unstable'
 import { hasStructuredAuthFailure } from '../../protocol/v1/request-error.ts'
 import type { observeReviewReply, ReviewReplyActivity } from './review-reply-activity.ts'
@@ -142,7 +143,11 @@ export interface AcpSessionRuntimeOptions {
     onPolicyDenial?: (feedback: AcpPermissionFeedback) => void,
     reviewContext?: AcpPermissionReviewContext,
     verifiedToolName?: string,
-    hints?: { readonly humanReviewOnly?: true; readonly patchTargets?: readonly AcpPatchTarget[] },
+    hints?: {
+      readonly humanReviewOnly?: true
+      readonly patchTargets?: readonly AcpPatchTarget[]
+      readonly transportKind?: acp.ToolCallUpdate['kind']
+    },
   ) => Promise<acp.RequestPermissionResponse>
   readonly onPermissionCheck?: (
     check: AcpPermissionCheck,
@@ -1822,10 +1827,11 @@ export class AcpSessionRuntime {
         : {
             onPermissionRequest: async (
               params: acp.RequestPermissionRequest,
+              requestSignal: AbortSignal,
             ): Promise<acp.RequestPermissionResponse> => {
               this.pendingQuestions += 1
               try {
-                return await this.handlePermissionRequest(params)
+                return await this.handlePermissionRequest(params, requestSignal)
               } finally {
                 this.pendingQuestions -= 1
               }
@@ -1836,8 +1842,9 @@ export class AcpSessionRuntime {
         : {
             onElicitationRequest: async (
               params: acp.CreateElicitationRequest,
+              requestSignal: AbortSignal,
             ): Promise<acp.CreateElicitationResponse> => {
-              let signal = this.permissionSignal()
+              let signal = this.permissionSignal(requestSignal)
               if (!this.promptActive || isAborted(signal)) return { action: 'cancel' }
               const scope = params as { sessionId?: unknown; toolCallId?: unknown }
               const toolCall =
@@ -1888,22 +1895,24 @@ export class AcpSessionRuntime {
                   }
                 }
                 if (!policyForm && this.declineUnattendedQuestion(hostToolName)) return { action: 'cancel' }
-                const response = await raceAbort(
-                  this.options.onElicitationRequest!(
-                    params,
-                    signal,
-                    hostToolName,
-                    hostToolName === undefined ? undefined : toolCall,
-                    // Async user input belongs to the session even without a tool call.
-                    connection.agentInfo != null && this.sessionId !== undefined && scope.sessionId === this.sessionId
-                      ? { agentName: connection.agentInfo.name, ...(toolCall && { toolCall }) }
-                      : undefined,
-                    policyForm ? () => !this.declineUnattendedQuestion(hostToolName) : undefined,
-                  ),
+                const pending = this.options.onElicitationRequest!(
+                  params,
                   signal,
-                  () => ({ action: 'cancel' as const }),
+                  hostToolName,
+                  hostToolName === undefined ? undefined : toolCall,
+                  // Async user input belongs to the session even without a tool call.
+                  connection.agentInfo != null && this.sessionId !== undefined && scope.sessionId === this.sessionId
+                    ? { agentName: connection.agentInfo.name, ...(toolCall && { toolCall }) }
+                    : undefined,
+                  policyForm ? () => !this.declineUnattendedQuestion(hostToolName) : undefined,
                 )
-                return decisionCurrent() ? response : { action: 'cancel' }
+                const response = await raceAbort(pending, signal, () => undefined)
+                if (!response) {
+                  // A host answer can arrive after the peer has already cancelled its request.
+                  void pending.then((late) => deliverElicitationResponse(late, () => false)).catch(() => {})
+                  return { action: 'cancel' }
+                }
+                return guardElicitationResponse(response, decisionCurrent)
               } finally {
                 this.pendingQuestions -= 1
               }
@@ -2105,7 +2114,8 @@ export class AcpSessionRuntime {
         const next = mergeToolCallSnapshot(prior, update)
         snapshots.set(update.toolCallId, next)
         const pending = prior && this.reviewedOperations.get(prior)
-        if (pending) {
+        if (prior && pending) {
+          this.reviewedOperations.delete(prior)
           // Compare to the permission payload, which can override an earlier
           // snapshot. Once invalidated, even an identical update cannot revive it.
           const patched = mergeToolCallSnapshot(pending.call, update)
@@ -2138,11 +2148,11 @@ export class AcpSessionRuntime {
     }
   }
 
-  private permissionSignal(): AbortSignal | undefined {
+  private permissionSignal(requestSignal?: AbortSignal): AbortSignal | undefined {
     const connectionSignal = this.connectionAbort?.signal
     const promptLifetimeSignal = this.promptAbort?.signal
     const promptSignal = this.promptSignal
-    const signals = [connectionSignal, promptLifetimeSignal, promptSignal].filter(
+    const signals = [connectionSignal, promptLifetimeSignal, promptSignal, requestSignal].filter(
       (signal): signal is AbortSignal => signal !== undefined,
     )
     if (signals.length === 0) return undefined
@@ -2194,12 +2204,15 @@ export class AcpSessionRuntime {
     this.policyFeedback.push({ sessionId, feedback })
   }
 
-  private async handlePermissionRequest(params: acp.RequestPermissionRequest): Promise<acp.RequestPermissionResponse> {
+  private async handlePermissionRequest(
+    params: acp.RequestPermissionRequest,
+    requestSignal: AbortSignal,
+  ): Promise<acp.RequestPermissionResponse> {
     const cancelled = (): acp.RequestPermissionResponse => ({ outcome: { outcome: 'cancelled' } })
     if (!this.promptActive || this.sessionId === undefined || params.sessionId !== this.sessionId) return cancelled()
     const handler = this.options.onPermissionRequest
     if (handler === undefined) return cancelled()
-    const signal = this.permissionSignal()
+    const signal = this.permissionSignal(requestSignal)
     if (isAborted(signal)) return cancelled()
     const snapshots = this.promptToolSnapshots
     return resolvePromptPermission(params, {

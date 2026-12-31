@@ -32,7 +32,7 @@ The bare name installs npm’s `latest`. **For DSH Alpha, copy the full package 
 
 | DSH           | Paste into “Package name or address”         |
 | ------------- | -------------------------------------------- |
-| 0.4.0-rc.2    | `@zaimokuza/dsh-acp-adapter@0.4.0-rc.2.4`    |
+| 0.4.0-rc.2    | `@zaimokuza/dsh-acp-adapter@0.4.0-rc.2.5`    |
 | 0.4.1-alpha.1 | `@zaimokuza/dsh-acp-adapter@0.4.1-alpha.1.1` |
 
 > **Shared hosts** DSH 0.4.1 Alpha tools `write` and `apply_patch` request `0644` when creating files on POSIX. Keep sensitive files in a private directory. If you use SSH, [check permissions on the remote host](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.1-alpha.1/docs/upgrade-guide/v0.4.0-rc.2/new-text-file-permissions/guide.md).

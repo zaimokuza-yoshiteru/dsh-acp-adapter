@@ -4,6 +4,20 @@
 
 This log also covers release candidates. Check [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) for published installation commands, dates and package checksums.
 
+## 0.4.0-rc.2.5
+
+### 中文
+
+- 审批卡和审查历史按实际操作显示文件、搜索和命令。普通 MCP 工具参数里的 `command` 不再被当作要运行的终端命令。感谢 Prajna 的 [#218](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/pull/218)。
+- 请求被取消、会话被替换或工具授权失效时，尚未送出的审批答复会撤回。同一轮的其他请求可以继续处理。Codex 的单次授权表单也会在回传前复核。
+- 已有策略仍能按核实后的操作类型匹配。策略还可通过 `transportKind` 查看原始请求类型。工具身份或单文件目标互相矛盾时，插件会阻止自动批准。仅有工作目录或显示文字的命令交给人工确认。
+
+### English
+
+- Approval cards and review history distinguish file operations, searches and commands. A generic MCP argument named `command` no longer appears as a shell command. Thanks to Prajna for [#218](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/pull/218).
+- Pending replies are withdrawn if the request is cancelled, the session changes hands or tool access expires. Other requests in the same turn can continue. Codex one-time approval forms get a final check before delivery too.
+- Existing policies can still match the verified operation. The optional `transportKind` field exposes the original request kind. Conflicting tool identities or paths for a single file block automatic approval. Commands with only a working directory or display text require human review.
+
 ## 0.4.1-alpha.1.1
 
 ### 中文

@@ -1,13 +1,15 @@
 import type * as acp from '@agentclientprotocol/sdk'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
+import { conflictingFileTargets } from '../../contract/operation-fields.ts'
 import type { AcpPermissionCheck } from '../../domain/policy/permission-check.ts'
-import type { AcpMcpLease } from '../../runtime/session/mcp-lease.ts'
+import { permissionEvidence, type AcpMcpLease, type PermissionInspection } from '../../runtime/session/mcp-lease.ts'
 import type { ToolDirectoryOwner } from './tool-directory-owner.ts'
 import { rejectPermissionOnce } from '../../domain/policy/permissions.ts'
 import {
   antigravityFileTarget,
   antigravityDirectTool,
   antigravityTitledTool,
+  hasDirectAntigravityArguments,
   antigravityToolIdentity,
 } from '../../agents/antigravity.ts'
 import {
@@ -15,9 +17,50 @@ import {
   codeBuddyDeferredInput,
   exactCodeBuddyDeferredArguments,
 } from '../../agents/codebuddy.ts'
-import { codexMcpInput, codexElicitationTool, codexConflictsWithTool } from '../../agents/codex.ts'
+import {
+  codexMcpInput,
+  codexElicitationTool,
+  codexConflictsWithTool,
+  exactCodexMcpArguments,
+} from '../../agents/codex.ts'
 import { devinTitledTool, devinToolTitleHint } from '../../agents/devin.ts'
 import { plainToolRecord, qualifiedMcpTool, type CorrelatedMcpIdentity } from '../../agents/mcp-tool.ts'
+
+/**
+ * Preserve the Antigravity kinds understood by existing policy plugins.
+ * The activity renderer uses the same classification, never the reverse:
+ * permission decisions must not read remembered names or consume receipts.
+ */
+export function antigravityToolKind(
+  name: string,
+  deferred: boolean,
+  kind: acp.ToolCallUpdate['kind'],
+): acp.ToolCallUpdate['kind'] {
+  if (name === 'bash' || name === 'pwsh' || name.startsWith('terminal_')) return 'execute'
+  if (name === 'read' || name === 'read_image') return 'read'
+  if (name === 'edit' || name === 'write' || name === 'str_replace_editor' || (deferred && name === 'apply_patch'))
+    return 'edit'
+  if (name === 'glob' || name === 'grep') return 'search'
+  if (name === 'web_fetch' || name === 'web_search') return 'fetch'
+  return deferred && kind === 'execute' ? 'other' : kind
+}
+
+// A second peer's explicit MCP claim can disqualify a target, never establish it.
+// Do not interpret application arguments as transport fields without a dispatch marker.
+function secondaryTargets(call: acp.ToolCallUpdate) {
+  const meta = call._meta
+  const input = meta?.is_mcp_tool_call === true ? plainToolRecord(call.rawInput) : undefined
+  return {
+    qualified: [
+      meta?.['codebuddy.ai/toolName'],
+      meta?.['cognition.ai/permissionRule'],
+      meta?.['cognition.ai/inferenceToolName'],
+    ].filter((name): name is string => typeof name === 'string' && name.startsWith('mcp__')),
+    pairs: [plainToolRecord(meta?.mcp), input].filter(
+      (entry): entry is Record<string, unknown> => !!entry && ('server' in entry || 'tool' in entry),
+    ),
+  }
+}
 
 /** Resolve wire evidence against the advertised directory of this specific connection. */
 export function bridgeToolIdentity(
@@ -25,6 +68,7 @@ export function bridgeToolIdentity(
   serverName: string,
   definitions: ReadonlyMap<string, ToolDefinition>,
   directory: ToolDirectoryOwner,
+  presentTeam: (call: acp.ToolCallUpdate, definition: ToolDefinition) => acp.ToolCallUpdate = (call) => call,
 ) {
   const identityOf = (
     call: acp.ToolCallUpdate,
@@ -37,6 +81,11 @@ export function bridgeToolIdentity(
   } => {
     if (wireProfile === 'antigravity') return antigravityToolIdentity(call, serverName)
     const meta = plainToolRecord(call._meta?.claudeCode)
+    // Foreign labels can contradict another claim, never identify a local tool.
+    if (wireProfile !== 'claude' && (meta?.toolName != null || meta?.mcpServer != null))
+      return { source: 'claude-meta' }
+    if (wireProfile !== 'devin' && (peerIdentity || call._meta?.['cognition.ai/toolName'] != null))
+      return { source: 'devin-meta' }
     const candidates: Array<{ tool: string | undefined; source: AcpPermissionCheck['identitySource'] }> = []
     if (peerIdentity)
       candidates.push({ tool: qualifiedMcpTool(serverName, peerIdentity.qualifiedName), source: peerIdentity.source })
@@ -104,17 +153,18 @@ export function bridgeToolIdentity(
     }
     add(title)
     add(qualifiedMcpTool(serverName, call.name))
-    add(qualifiedMcpTool(serverName, peerIdentity?.qualifiedName))
-    add(qualifiedMcpTool(serverName, call._meta?.['cognition.ai/toolName']))
-    add(qualifiedMcpTool(serverName, plainToolRecord(call._meta?.claudeCode)?.toolName))
-    const input = plainToolRecord(call.rawInput)
-    if (wireProfile === 'devin') {
-      add(qualifiedMcpTool(serverName, call._meta?.['cognition.ai/permissionRule']))
-      add(qualifiedMcpTool(serverName, call._meta?.['cognition.ai/inferenceToolName']))
+    if (wireProfile === 'claude' || wireProfile === 'antigravity')
+      add(qualifiedMcpTool(serverName, plainToolRecord(call._meta?.claudeCode)?.toolName))
+    if (wireProfile === 'devin' || wireProfile === 'antigravity') {
+      add(qualifiedMcpTool(serverName, peerIdentity?.qualifiedName))
+      add(qualifiedMcpTool(serverName, call._meta?.['cognition.ai/toolName']))
     }
+    const input = plainToolRecord(call.rawInput)
+    const secondary = secondaryTargets(call)
+    for (const name of secondary.qualified) add(qualifiedMcpTool(serverName, name))
+    for (const entry of secondary.pairs) if (entry.server === serverName) add(entry.tool)
     if (wireProfile === 'codebuddy') {
       add(qualifiedMcpTool(serverName, input?.toolName))
-      add(qualifiedMcpTool(serverName, call._meta?.['codebuddy.ai/toolName']))
     }
     if (wireProfile === 'codex' || wireProfile === 'codebuddy' || wireProfile === 'antigravity') {
       if (input?.server === serverName) add(input.tool)
@@ -127,7 +177,6 @@ export function bridgeToolIdentity(
         call.name === 'call_mcp_tool' && (typeof input?.ServerName !== 'string' || !input.ServerName.trim())
       if (input?.ServerName === serverName || missingServer) add(input?.ToolName)
       const mcp = plainToolRecord(call._meta?.mcp)
-      if (mcp?.server === serverName) add(mcp.tool)
       if (input?.ServerName === serverName || mcp?.server === serverName || missingServer) {
         // A conflicting lazy title can identify a second local target for
         // revocation. An unrelated server's unqualified title cannot.
@@ -137,7 +186,11 @@ export function bridgeToolIdentity(
     }
     return targets
   }
-  const inspectPermission: NonNullable<AcpMcpLease['inspectPermission']> = async (request, peerIdentity) => {
+  const inspectPermission: NonNullable<AcpMcpLease['inspectPermission']> = async (
+    request,
+    peerIdentity,
+    directCall = request.toolCall,
+  ) => {
     directory.clearPermission(request)
     const captured = directory.capturePrompt()
     const capturedPrompt = captured.signal
@@ -155,8 +208,8 @@ export function bridgeToolIdentity(
       ...(source === undefined ? {} : { identitySource: source }),
       structuredIdentityPresent:
         call.name != null ||
-        meta?.toolName != null ||
-        call._meta?.['cognition.ai/toolName'] != null ||
+        (wireProfile === 'claude' && meta?.toolName != null) ||
+        (wireProfile === 'devin' && call._meta?.['cognition.ai/toolName'] != null) ||
         source === 'codex-input' ||
         source === 'codebuddy-deferred-input' ||
         source === 'antigravity-deferred-input' ||
@@ -171,8 +224,23 @@ export function bridgeToolIdentity(
     const conflict =
       wireProfile === 'antigravity' &&
       antigravityFileTarget(identity.tool ?? call.name, identity.args ?? call.rawInput).conflict
-    if (ambiguous?.size === 0)
-      return { ...facts, reason: 'identity-unmatched', ...((identity.ambiguous || conflict) && { ambiguous: true }) }
+    if (ambiguous?.size === 0) {
+      // Native Claude and Devin tools also use these metadata keys. Only a
+      // qualified MCP claim requires human review in the absence of a target.
+      const unverifiedMcp = [
+        call.name,
+        meta?.toolName,
+        call._meta?.['cognition.ai/toolName'],
+        call._meta?.['cognition.ai/permissionRule'],
+        call._meta?.['cognition.ai/inferenceToolName'],
+      ].some((value) => typeof value === 'string' && value.startsWith('mcp__'))
+      return {
+        ...facts,
+        reason: 'identity-unmatched',
+        ...((identity.ambiguous || conflict) && { ambiguous: true }),
+        ...(unverifiedMcp && { unverifiedMcp: true as const }),
+      }
+    }
     if (!directory.isLive()) return { ...facts, reason: 'inactive-connection' }
     if (capturedPrompt === undefined || capturedPrompt.aborted) return { ...facts, reason: 'inactive-prompt' }
     if (ambiguous) {
@@ -192,14 +260,28 @@ export function bridgeToolIdentity(
         reason: 'invalid-tool-name',
         response: rejectPermissionOnce(request),
       }
+    const wrapped =
+      source === 'codebuddy-deferred-input'
+        ? exactCodeBuddyDeferredArguments(call, serverName, definition.name)
+        : wireProfile === 'codex' && definition.name === 'apply_patch'
+          ? exactCodexMcpArguments(call, serverName, definition.name)
+          : identity.args
+    const secondary = secondaryTargets(call)
+    const mismatched =
+      secondary.qualified.some((name) => qualifiedMcpTool(serverName, name) !== definition.name) ||
+      secondary.pairs.some(({ server, tool }) => server !== serverName || tool !== definition.name)
+    const raw = plainToolRecord(call.rawInput)
+    const operands = wrapped ?? (source === 'codex-input' ? plainToolRecord(raw?.arguments) : undefined)
+    // Activity can display omitted Arguments as {}, but approval requires the complete wire envelope.
     const verified =
       !conflict &&
+      !mismatched &&
+      !conflictingFileTargets(definition.name, raw, operands) &&
+      (source !== 'antigravity-deferred-input' || hasDirectAntigravityArguments(directCall, definition.name)) &&
       source !== undefined &&
       source !== 'devin-title' &&
       source !== 'antigravity-title' &&
-      // Presentation unwraps params. Never drop additional approval context.
-      (source !== 'codebuddy-deferred-input' ||
-        exactCodeBuddyDeferredArguments(call, serverName, definition.name) !== undefined) &&
+      (source !== 'codebuddy-deferred-input' || wrapped !== undefined) &&
       !(wireProfile === 'codebuddy' && codeBuddyConflictsWithTool(call, serverName, definition.name)) &&
       !(wireProfile === 'codex' && codexConflictsWithTool(call, serverName, definition.name))
     directory.capturePermission(
@@ -207,12 +289,39 @@ export function bridgeToolIdentity(
       captured,
       verified ? definition : ambiguousTargets(call, titleName, peerIdentity).add(definition),
     )
-    return {
+    const inspection: PermissionInspection = {
       ...facts,
       toolName: definition.name,
       reason: 'approval-required',
       ...(verified && { verifiedToolName: definition.name }),
     }
+    if (verified) {
+      const name = definition.name
+      // Preserve the policy's exact envelope semantics (including non-patch
+      // Codex requests). Never synthesize path aliases from activity output.
+      const kind =
+        name === 'apply_patch' && call.kind !== 'execute'
+          ? 'edit'
+          : wireProfile === 'antigravity'
+            ? antigravityToolKind(name, source === 'antigravity-deferred-input', call.kind)
+            : name === 'bash'
+              ? 'execute'
+              : call.kind
+      const effective: acp.ToolCallUpdate = {
+        ...call,
+        name,
+        title: name,
+        ...(wrapped && { rawInput: wrapped }),
+        ...(kind !== undefined && { kind }),
+      }
+      Object.defineProperty(inspection, permissionEvidence, {
+        value: Object.freeze({
+          call: presentTeam(effective, definition),
+          ...(wrapped && { wrappedArguments: wrapped }),
+        }),
+      })
+    }
+    return inspection
   }
   return { identityOf, definitionOf, elicitationTarget, inspectPermission }
 }
