@@ -563,9 +563,8 @@ export async function installInstalledProfileRegistry(
             await sidecar.readDispatch(sessionId as Parameters<AcpSidecar['readDispatch']>[0], key),
         }
   let agents: Record<string, AcpAgentConfig> = {}
-  // Desired settings and the last successfully installed snapshot are kept
-  // separate. A partially failed registration must never make an old route's
-  // closure observe `undefined` just because the settings watcher advanced.
+  // During registration the adapter must read the candidate's display name.
+  // On rollback keep only installed routes whose launch identity is still configured.
   let activeAgents: Record<string, AcpAgentConfig> = {}
   // Adapters are also the owner of provider-composition recovery verbs. Keep
   // this map available before constructing the additive Remote service.
@@ -947,6 +946,16 @@ export async function installInstalledProfileRegistry(
   // Facts are constructed by the sorted builder above, so their JSON is
   // canonical; a string compare replaces a deep-equal helper.
   let registeredKey = ''
+  const withdrawProfile = (id: string): void => {
+    const release = registrations.get(id)
+    registrations.delete(id)
+    routeGenerations.delete(acpRouteId(id))
+    delete activeAgents[id]
+    const adapter = profileAdapters.get(id)
+    profileAdapters.delete(id)
+    if (adapter) void closeProfile(adapter).catch(() => undefined)
+    release?.()
+  }
   const ensureRegistration = (): void => {
     const availableAgents = Object.fromEntries(
       Object.entries(agents).filter(([id, config]) => retiredAgentReason(id, config) === undefined),
@@ -1071,16 +1080,21 @@ export async function installInstalledProfileRegistry(
     } catch (error) {
       for (const id of created) {
         try {
-          registrations.get(id)?.()
+          withdrawProfile(id)
         } catch {
           /* best effort rollback */
         }
-        registrations.delete(id)
-        const adapter = profileAdapters.get(id)
-        if (adapter !== undefined) void closeProfile(adapter).catch(() => undefined)
-        profileAdapters.delete(id)
       }
       activeAgents = previousActive
+      // Settings already committed. A collision elsewhere cannot keep a deleted
+      // launcher or another account serving new calls, even if its ID is unchanged.
+      const requested = new Map(identities)
+      // A repair can restore the exact old settings while some routes are now missing.
+      registeredKey = ''
+      for (const id of registrations.keys()) {
+        const identity = requested.get(id)
+        if (!identity || identity !== currentProfileIdentity(id)) withdrawProfile(id)
+      }
       // A replace may have synchronously refreshed host metadata before a
       // later profile collided. Re-emit the old snapshot for those routes.
       for (const id of touched) {
@@ -1090,15 +1104,19 @@ export async function installInstalledProfileRegistry(
           /* best effort */
         }
       }
+      // Keep the published label across repeated collisions and health rechecks.
+      // Apply the current tool restrictions and model preferences immediately.
+      for (const id of registrations.keys()) {
+        const previous = previousActive[id]!
+        const current = availableAgents[id]!
+        activeAgents[id] = current.name === previous.name ? current : { ...current, name: previous.name }
+        if (!sameReasoningDefaults(previous, current)) ctx.emit('llm/models-updated', acpRouteId(id))
+      }
+      for (const sessionId of controlSubscribers.keys()) controlsChanged(sessionId)
       throw error
     }
-    for (const [id, handle] of registrations) {
-      if (availableAgents[id] !== undefined) continue
-      handle()
-      registrations.delete(id)
-      const adapter = profileAdapters.get(id)
-      if (adapter !== undefined) void closeProfile(adapter).catch(() => undefined)
-      profileAdapters.delete(id)
+    for (const id of registrations.keys()) {
+      if (availableAgents[id] === undefined) withdrawProfile(id)
     }
     // Advance only after the whole registration succeeds. A rename or catalog
     // refresh keeps its generation; reinstating even the same command gets a new one.
@@ -1119,13 +1137,11 @@ export async function installInstalledProfileRegistry(
   installExternalAgentContext(ctx, (provider) => provider !== undefined && ownsProvider(provider))
 
   const onSettingsChange = (): void => {
-    // llm-pi-ai precedent: a refused swap (route owned by another adapter
-    // family) keeps the previous routes serving and advances no facts, so
-    // returning to a working configuration re-applies.
+    // A refused swap preserves matching launchers until the configuration is repaired.
     try {
       ensureRegistration()
     } catch (error: unknown) {
-      log.error('dsh-acp: keeping the previously registered routes after a refused update', {
+      log.error('dsh-acp: keeping only unchanged launchers after a refused route update', {
         operation: 'registry-sync',
         result: 'error',
       })

@@ -11,10 +11,10 @@ import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
 import { createRequire } from 'node:module'
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { rename } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
@@ -258,6 +258,39 @@ it.each(['AA', 'MM', 'AM', 'MA', 'RA', 'RM'])(
     expect(readFileSync(file_path, 'utf8')).toBe(user)
   },
 )
+
+it('keeps DSH and ACP on the same manifest when a project shortcut precedes ..', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'acp-manifest-'))
+  cleanup.push(async () => rmSync(dir, { recursive: true, force: true }))
+  const packages = join(dir, 'packages')
+  const ui = join(packages, 'ui')
+  const shortcut = join(dir, 'current')
+  mkdirSync(ui, { recursive: true })
+  symlinkSync(ui, shortcut, process.platform === 'win32' ? 'junction' : 'dir')
+  const file_path = [shortcut, '..', 'package.json'].join(sep)
+  const intended = join(process.platform === 'win32' ? dir : packages, 'package.json')
+  const other = join(process.platform === 'win32' ? packages : dir, 'package.json')
+  writeFileSync(intended, '{"name":"intended"}')
+  writeFileSync(other, '{"name":"untouched"}')
+  const f = await localHost()
+  beginFileSession(f.agent.session, false)
+  const { client } = await f.open()
+  const acp = createAcpFileSystemFactory({ profileId: 'test', observations: localFileObservations(f.agent.session) })()
+  cleanup.push(async () => acp.dispose())
+  const params = { sessionId: 'manifest', path: file_path }
+  const read = () => client.callTool({ name: 'read', arguments: { file_path } })
+  const write = () => client.callTool({ name: 'write', arguments: { file_path, content: '{"name":"host"}' } })
+  expect((await read()).content).toEqual([{ type: 'text', text: expect.stringContaining('{"name":"intended"}') }])
+  await expect(acp.writeTextFile({ ...params, content: 'stale' })).rejects.toThrow(/read/i)
+  expect((await acp.readTextFile(params)).content).toBe('{"name":"intended"}')
+  await acp.writeTextFile({ ...params, content: '{"name":"agent"}' })
+  expect(readFileSync(intended, 'utf8')).toBe('{"name":"agent"}')
+  expect((await write()).isError).toBe(true)
+  expect((await read()).content).toEqual([{ type: 'text', text: expect.stringContaining('{"name":"agent"}') }])
+  expect((await write()).isError).not.toBe(true)
+  expect(readFileSync(intended, 'utf8')).toBe('{"name":"host"}')
+  expect(readFileSync(other, 'utf8')).toBe('{"name":"untouched"}')
+})
 
 it('accepts a complete paged reread after restart only for the same file version and interface', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'acp-pages-'))
