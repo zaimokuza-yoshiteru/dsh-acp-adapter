@@ -1831,10 +1831,11 @@ export class AcpSessionRuntime {
         : {
             onPermissionRequest: async (
               params: acp.RequestPermissionRequest,
+              requestSignal: AbortSignal,
             ): Promise<acp.RequestPermissionResponse> => {
               this.pendingQuestions += 1
               try {
-                return await this.handlePermissionRequest(params)
+                return await this.handlePermissionRequest(params, requestSignal)
               } finally {
                 this.pendingQuestions -= 1
               }
@@ -1845,8 +1846,9 @@ export class AcpSessionRuntime {
         : {
             onElicitationRequest: async (
               params: acp.CreateElicitationRequest,
+              requestSignal: AbortSignal,
             ): Promise<acp.CreateElicitationResponse> => {
-              let signal = this.permissionSignal()
+              let signal = this.permissionSignal(requestSignal)
               if (!this.promptActive || isAborted(signal)) return { action: 'cancel' }
               const scope = params as { sessionId?: unknown; toolCallId?: unknown }
               const toolCall =
@@ -2148,11 +2150,11 @@ export class AcpSessionRuntime {
     }
   }
 
-  private permissionSignal(): AbortSignal | undefined {
+  private permissionSignal(requestSignal?: AbortSignal): AbortSignal | undefined {
     const connectionSignal = this.connectionAbort?.signal
     const promptLifetimeSignal = this.promptAbort?.signal
     const promptSignal = this.promptSignal
-    const signals = [connectionSignal, promptLifetimeSignal, promptSignal].filter(
+    const signals = [connectionSignal, promptLifetimeSignal, promptSignal, requestSignal].filter(
       (signal): signal is AbortSignal => signal !== undefined,
     )
     if (signals.length === 0) return undefined
@@ -2204,12 +2206,15 @@ export class AcpSessionRuntime {
     this.policyFeedback.push({ sessionId, feedback })
   }
 
-  private async handlePermissionRequest(params: acp.RequestPermissionRequest): Promise<acp.RequestPermissionResponse> {
+  private async handlePermissionRequest(
+    params: acp.RequestPermissionRequest,
+    requestSignal: AbortSignal,
+  ): Promise<acp.RequestPermissionResponse> {
     const cancelled = (): acp.RequestPermissionResponse => ({ outcome: { outcome: 'cancelled' } })
     if (!this.promptActive || this.sessionId === undefined || params.sessionId !== this.sessionId) return cancelled()
     const handler = this.options.onPermissionRequest
     if (handler === undefined) return cancelled()
-    const signal = this.permissionSignal()
+    const signal = this.permissionSignal(requestSignal)
     if (isAborted(signal)) return cancelled()
     const snapshots = this.promptToolSnapshots
     return resolvePromptPermission(params, {

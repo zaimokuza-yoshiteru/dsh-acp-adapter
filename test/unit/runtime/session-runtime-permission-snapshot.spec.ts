@@ -238,9 +238,9 @@ it.each(['reentry', 'arguments', 'completed', 'identity'] as const)(
     // Interleave a real request/update after the prompt promise settles, before
     // the connection's SDK callback resumes. No timers or guessed microtask counts.
     const handle = runtime['handlePermissionRequest'].bind(runtime)
-    runtime['handlePermissionRequest'] = async (params) => {
-      const response = await handle(params)
-      if (change === 'reentry') await handle(params)
+    runtime['handlePermissionRequest'] = async (params, signal) => {
+      const response = await handle(params, signal)
+      if (change === 'reentry') await handle(params, signal)
       else
         runtime['applyUpdate']({
           sessionId: params.sessionId,
@@ -290,8 +290,8 @@ it('keeps unattended denial feedback when no reject option is available', async 
 
 function completeBeforeDelivery(runtime: AcpSessionRuntime) {
   const handle = runtime['handlePermissionRequest'].bind(runtime)
-  runtime['handlePermissionRequest'] = async (params) => {
-    const response = await handle(params)
+  runtime['handlePermissionRequest'] = async (params, signal) => {
+    const response = await handle(params, signal)
     runtime['applyUpdate']({
       sessionId: params.sessionId,
       update: { sessionUpdate: 'tool_call_update', toolCallId: params.toolCall.toolCallId, status: 'completed' },
@@ -1584,3 +1584,33 @@ describe('AcpSessionRuntime prompt-scoped permission snapshots', () => {
     expect(requests[0]?.toolCall.rawInput).toBeUndefined()
   })
 })
+
+it.each(['human', 'policy'] as const)(
+  'withdraws a resolved %s choice when the host agent is replaced before delivery',
+  async (source) => {
+    let owner = {}
+    const audit: string[] = []
+    const handle = createAcpNativePermissionHandler({
+      getAgent: () => owner,
+      audit: {
+        append: async ({ data }) => {
+          audit.push(data.phase)
+        },
+      },
+      approval: {
+        request: async () => 'allowed-once',
+        ...(source === 'policy' ? { evaluateBinary: async () => 'allow-once' as const } : {}),
+      },
+    })
+    const runtime = createRuntime(
+      async (params, signal) => {
+        const response = await handle(params, signal)
+        owner = {}
+        return response
+      },
+      { request: {} },
+    )
+    expect(await permissionRace([]).reply(runtime)).toEqual({ outcome: 'cancelled' })
+    expect(audit).toEqual(['asked', 'decided', 'decision-withdrawn'])
+  },
+)
