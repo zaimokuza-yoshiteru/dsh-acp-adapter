@@ -1103,13 +1103,13 @@ export async function installInstalledProfileRegistry(
           /* best effort */
         }
       }
-      // Roll back picker labels only. Retained launchers must use today's settings
-      // for file tools, account checks and model defaults, including revocations.
-      const retained = [...registrations.keys()]
-      activeAgents = Object.fromEntries(retained.map((id) => [id, availableAgents[id]!]))
-      for (const id of retained) {
-        if (!sameReasoningDefaults(previousActive[id]!, activeAgents[id]!))
-          ctx.emit('llm/models-updated', acpRouteId(id))
+      // Keep the published label across repeated collisions and health rechecks.
+      // Apply the current tool restrictions and model preferences immediately.
+      for (const id of registrations.keys()) {
+        const previous = previousActive[id]!
+        const current = availableAgents[id]!
+        activeAgents[id] = current.name === previous.name ? current : { ...current, name: previous.name }
+        if (!sameReasoningDefaults(previous, current)) ctx.emit('llm/models-updated', acpRouteId(id))
       }
       for (const sessionId of controlSubscribers.keys()) controlsChanged(sessionId)
       throw error
