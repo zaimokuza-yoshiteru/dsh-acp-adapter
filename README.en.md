@@ -32,10 +32,8 @@ This installs npm’s `latest` version. If you use Alpha, run an older DSH, or s
 
 | DSH           | Paste into “Package name or address”         |
 | ------------- | -------------------------------------------- |
-| 0.4.0-rc.2    | `@zaimokuza/dsh-acp-adapter@0.4.0-rc.2.4`    |
+| 0.4.0-rc.2    | `@zaimokuza/dsh-acp-adapter@0.4.0-rc.2.5`    |
 | 0.4.1-alpha.1 | `@zaimokuza/dsh-acp-adapter@0.4.1-alpha.1.1` |
-
-To test candidate `@zaimokuza/dsh-acp-adapter@0.4.0-rc.2.5` in DSH `0.4.0-rc.2`, select the locally built `zaimokuza-dsh-acp-adapter-0.4.0-rc.2.5.tgz` file in **Add plugin**.
 
 After a DSH upgrade, the older adapter may appear as “Not running” with a compatibility warning. Keep it installed and follow the steps below to update to the matching version.
 
