@@ -1,5 +1,6 @@
 import type * as acp from '@agentclientprotocol/sdk'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
+import { conflictingFileTargets } from '../../contract/operation-fields.ts'
 import type { AcpPermissionCheck } from '../../domain/policy/permission-check.ts'
 import { permissionEvidence, type AcpMcpLease, type PermissionInspection } from '../../runtime/session/mcp-lease.ts'
 import type { ToolDirectoryOwner } from './tool-directory-owner.ts'
@@ -42,6 +43,23 @@ export function antigravityToolKind(
   if (name === 'glob' || name === 'grep') return 'search'
   if (name === 'web_fetch' || name === 'web_search') return 'fetch'
   return deferred && kind === 'execute' ? 'other' : kind
+}
+
+// A second peer's explicit MCP claim can disqualify a target, never establish it.
+// Do not interpret application arguments as transport fields without a dispatch marker.
+function secondaryTargets(call: acp.ToolCallUpdate) {
+  const meta = call._meta
+  const input = meta?.is_mcp_tool_call === true ? plainToolRecord(call.rawInput) : undefined
+  return {
+    qualified: [
+      meta?.['codebuddy.ai/toolName'],
+      meta?.['cognition.ai/permissionRule'],
+      meta?.['cognition.ai/inferenceToolName'],
+    ].filter((name): name is string => typeof name === 'string' && name.startsWith('mcp__')),
+    pairs: [plainToolRecord(meta?.mcp), input].filter(
+      (entry): entry is Record<string, unknown> => !!entry && ('server' in entry || 'tool' in entry),
+    ),
+  }
 }
 
 /** Resolve wire evidence against the advertised directory of this specific connection. */
@@ -142,13 +160,11 @@ export function bridgeToolIdentity(
       add(qualifiedMcpTool(serverName, call._meta?.['cognition.ai/toolName']))
     }
     const input = plainToolRecord(call.rawInput)
-    if (wireProfile === 'devin') {
-      add(qualifiedMcpTool(serverName, call._meta?.['cognition.ai/permissionRule']))
-      add(qualifiedMcpTool(serverName, call._meta?.['cognition.ai/inferenceToolName']))
-    }
+    const secondary = secondaryTargets(call)
+    for (const name of secondary.qualified) add(qualifiedMcpTool(serverName, name))
+    for (const entry of secondary.pairs) if (entry.server === serverName) add(entry.tool)
     if (wireProfile === 'codebuddy') {
       add(qualifiedMcpTool(serverName, input?.toolName))
-      add(qualifiedMcpTool(serverName, call._meta?.['codebuddy.ai/toolName']))
     }
     if (wireProfile === 'codex' || wireProfile === 'codebuddy' || wireProfile === 'antigravity') {
       if (input?.server === serverName) add(input.tool)
@@ -161,7 +177,6 @@ export function bridgeToolIdentity(
         call.name === 'call_mcp_tool' && (typeof input?.ServerName !== 'string' || !input.ServerName.trim())
       if (input?.ServerName === serverName || missingServer) add(input?.ToolName)
       const mcp = plainToolRecord(call._meta?.mcp)
-      if (mcp?.server === serverName) add(mcp.tool)
       if (input?.ServerName === serverName || mcp?.server === serverName || missingServer) {
         // A conflicting lazy title can identify a second local target for
         // revocation. An unrelated server's unqualified title cannot.
@@ -251,9 +266,17 @@ export function bridgeToolIdentity(
         : wireProfile === 'codex' && definition.name === 'apply_patch'
           ? exactCodexMcpArguments(call, serverName, definition.name)
           : identity.args
+    const secondary = secondaryTargets(call)
+    const mismatched =
+      secondary.qualified.some((name) => qualifiedMcpTool(serverName, name) !== definition.name) ||
+      secondary.pairs.some(({ server, tool }) => server !== serverName || tool !== definition.name)
+    const raw = plainToolRecord(call.rawInput)
+    const operands = wrapped ?? (source === 'codex-input' ? plainToolRecord(raw?.arguments) : undefined)
     // Activity can display omitted Arguments as {}, but approval requires the complete wire envelope.
     const verified =
       !conflict &&
+      !mismatched &&
+      !conflictingFileTargets(definition.name, raw, operands) &&
       (source !== 'antigravity-deferred-input' || hasDirectAntigravityArguments(directCall, definition.name)) &&
       source !== undefined &&
       source !== 'devin-title' &&

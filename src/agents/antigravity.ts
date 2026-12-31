@@ -1,5 +1,5 @@
 import type { AuthMethod, ContentBlock, ToolCallUpdate } from '@agentclientprotocol/sdk'
-import { singleTargetPathKeys } from '../contract/operation-fields.ts'
+import { conflictingFileTargets } from '../contract/operation-fields.ts'
 import { plainToolRecord, qualifiedMcpTool } from './mcp-tool.ts'
 
 export interface AntigravityIdentity {
@@ -68,9 +68,9 @@ export const antigravityCompatibility = {
 
 /** Use the same target for display and approval. Never overwrite a conflicting wire alias. */
 export function antigravityFileTarget(name: unknown, rawInput: unknown): { path?: string; conflict?: true } {
-  if (name !== 'read' && name !== 'edit') return {}
   const input = plainToolRecord(rawInput)
-  if (!input) return {}
+  if (conflictingFileTargets(name, input)) return { conflict: true }
+  if (!input || (name !== 'read' && name !== 'edit')) return {}
   const keys =
     name === 'read'
       ? ['path', 'file_path', 'AbsolutePath', 'absolute_path']
@@ -78,18 +78,16 @@ export function antigravityFileTarget(name: unknown, rawInput: unknown): { path?
   const path = keys
     .map((key) => input[key])
     .find((value): value is string => typeof value === 'string' && value.length > 0)
-  if (path === undefined) return {}
-  // Other display aliases can contradict a target but cannot establish one.
-  return singleTargetPathKeys.some((key) => Object.hasOwn(input, key) && input[key] !== path)
-    ? { conflict: true }
-    : { path }
+  return path === undefined ? {} : { path }
 }
 
 // Presentation only. A wire name may explain an ambiguity, never authorize a tool.
 export function antigravityPathConflict(call: ToolCallUpdate): boolean {
   const input = plainToolRecord(call.rawInput)
   const wrapped = typeof input?.ToolName === 'string' && Object.hasOwn(input, 'Arguments')
-  const name = wrapped ? input.ToolName : /(?:^|_)(read|edit)$/.exec(call.name ?? '')?.[1]
+  const name = wrapped
+    ? input.ToolName
+    : /(?:^|_)(read|edit|write|read_image|str_replace_editor)$/.exec(call.name ?? '')?.[1]
   return antigravityFileTarget(name, wrapped ? input.Arguments : input).conflict === true
 }
 

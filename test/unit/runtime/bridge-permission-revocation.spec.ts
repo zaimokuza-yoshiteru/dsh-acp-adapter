@@ -319,6 +319,9 @@ it.each([
   ['edit', 'path'],
   ['read', 'filePath'],
   ['edit', 'filepath'],
+  ['write', 'path'],
+  ['read_image', 'filePath'],
+  ['str_replace_editor', 'TargetFile'],
 ] as const)('keeps conflicting %s paths in policy and approval (%s)', async (name, alias) => {
   const args = { [alias]: 'one', file_path: 'two', extra: true }
   const { card, policy, question } = await approval(name, args)
@@ -380,6 +383,61 @@ it.each(['codex', 'codebuddy', 'opencode', 'devin', 'claude'])(
       })
       expect(lease.permissionSignal!(params)).toBeUndefined()
     }
+  },
+)
+
+it.each(['codex', 'codebuddy', 'opencode', 'devin', 'claude', 'antigravity'])(
+  'withholds verified %s identity when single-file paths differ, including wrapped operands',
+  async (profile) => {
+    const { lease, server } = await permissionBridge(profile, ['read'])
+    const name = 'mcp__' + server.name + '__read'
+    const inspect = (other: string) => {
+      const args = { file_path: 'first', path: other }
+      const call =
+        profile === 'codex'
+          ? {
+              name: 'read',
+              rawInput: { server: server.name, tool: 'read', arguments: args },
+              _meta: { is_mcp_tool_call: true },
+            }
+          : profile === 'codebuddy'
+            ? { name: 'DeferExecuteTool', rawInput: { toolName: name, params: args } }
+            : profile === 'antigravity'
+              ? { name: 'read', rawInput: args, _meta: { mcp: { server: server.name, tool: 'read' } } }
+              : { name, rawInput: args }
+      return lease.inspectPermission!({ sessionId: 'session', toolCall: { toolCallId: 'read', ...call }, options: [] })
+    }
+    expect(await inspect('first')).toMatchObject({ verifiedToolName: 'read' })
+    expect(await inspect('second')).not.toHaveProperty('verifiedToolName')
+  },
+)
+
+it.each(['codex', 'codebuddy', 'opencode', 'devin', 'claude'])(
+  'treats contradictory MCP claims as revocable human-only evidence on %s',
+  async (profile) => {
+    const { lease, server, definitions, listeners } = await permissionBridge(profile, ['read', 'write'])
+    const prefix = 'mcp__' + server.name + '__'
+    const name = prefix + 'read'
+    const input = { toolCallId: 'read', name, rawInput: { file_path: 'a' } }
+    expect(await lease.inspectPermission!({ sessionId: 's', toolCall: input, options: [] })).toMatchObject({
+      verifiedToolName: 'read',
+    })
+    const requests = []
+    for (const _meta of [
+      { 'codebuddy.ai/toolName': prefix + 'write' },
+      { mcp: { server: server.name, tool: 'write' } },
+      { 'cognition.ai/permissionRule': prefix + 'write' },
+      { 'cognition.ai/inferenceToolName': prefix + 'write' },
+    ]) {
+      const params = { sessionId: 's', toolCall: { ...input, _meta }, options: [] }
+      const result = await lease.inspectPermission!(params)
+      expect(result).not.toHaveProperty('verifiedToolName')
+      expect(lease.permissionSignal!(params)?.aborted).toBe(false)
+      requests.push(params)
+    }
+    definitions.delete('write')
+    listeners.get('tools/change')!()
+    for (const params of requests) expect(lease.permissionSignal!(params)?.aborted).toBe(true)
   },
 )
 
@@ -525,6 +583,7 @@ const admissions = [
   'worktree-extra',
   'matching-arguments',
   'conflict-once',
+  'conflict-alias',
   'conflict-multiple',
   'finished',
 ] as const
@@ -534,14 +593,21 @@ it.each(admissions)(
   async (change) => {
     const worktree = change.startsWith('worktree')
     const conflict = change === 'conflict-once' || change === 'conflict-multiple'
-    const read = conflict || change === 'matching-arguments' || change === 'finished'
+    const alias = change === 'conflict-alias'
+    const read = conflict || alias || change === 'matching-arguments' || change === 'finished'
     const tool = worktree ? 'exit_worktree' : read ? 'read' : 'target'
-    const input = { server: 'host', tool, ...(read && { arguments: { file_path: 'first.ts', limit: 10 } }) }
+    const input = {
+      server: 'host',
+      tool,
+      ...(read && { arguments: { file_path: 'first.ts', limit: 10, ...(alias && { path: 'other.ts' }) } }),
+    }
     const meta = {
       codex_approval_kind: 'mcp_tool_call',
-      ...(read && { tool_params: { limit: 10, file_path: conflict ? 'second.ts' : 'first.ts' } }),
+      ...(alias
+        ? { tool_params: input.arguments }
+        : read && { tool_params: { limit: 10, file_path: conflict ? 'second.ts' : 'first.ts' } }),
     }
-    const scopes = read && change !== 'conflict-once' ? ['once', 'session', 'always'] : ['once']
+    const scopes = read && !alias && change !== 'conflict-once' ? ['once', 'session', 'always'] : ['once']
     const notify = vi.fn()
     const audit = vi.fn(async () => {
       if (change === 'worktree-revoked') currentAdmission.active = false
@@ -631,7 +697,7 @@ it.each(admissions)(
       undefined,
       { onDelegationBlocked },
     )
-    if (conflict || change === 'finished') {
+    if (conflict || alias || change === 'finished') {
       // The same request must not fall through to a manual permission card.
       expect(await Promise.race([prompt.then(() => 'done'), shown.promise.then(() => 'shown')])).toBe('done')
       expect(JSON.parse(received.join(''))).toEqual({ action: 'cancel' })

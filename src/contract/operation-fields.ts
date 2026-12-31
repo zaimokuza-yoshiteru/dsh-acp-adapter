@@ -10,6 +10,18 @@ export const singleTargetPathKeys = [
   'absolute_path',
 ] as const
 
+// Compare aliases only for tools with one file operand. A display alias never supplies a missing path.
+export function conflictingFileTargets(name: unknown, ...inputs: (Record<string, unknown> | undefined)[]): boolean {
+  if (typeof name !== 'string' || !['read', 'read_image', 'edit', 'write', 'str_replace_editor'].includes(name))
+    return false
+  const paths = new Set<unknown>()
+  for (const input of inputs) {
+    if (!input) continue
+    for (const key of singleTargetPathKeys) if (Object.hasOwn(input, key)) paths.add(input[key])
+  }
+  return paths.size > 1
+}
+
 const commandNames = ['command', 'cmd', 'CommandLine'] as const
 const commandEvidenceKeys = [...commandNames, 'argv'] as const
 
