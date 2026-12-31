@@ -307,16 +307,28 @@ it('rejects prose, multiple answers and ambiguous or incomplete decisions inside
     expect(() => readReviewDecision(text)).toThrow()
 })
 
-it('requires command evidence beyond the command_line display alias', () => {
-  const call: ToolCallUpdate = {
-    toolCallId: 'shell',
-    name: 'shell',
-    kind: 'execute',
-    rawInput: { command_line: 'git status' },
-  }
-  expect(() => reviewPrompt('Check the branch', call, 'en')).toThrow(
-    expect.objectContaining({ code: 'incomplete-evidence' }),
-  )
+it.each(['bash', 'shell', 'pwsh', 'exec', 'run_command', undefined])(
+  'requires a command or a complete argument vector for %s before AI review',
+  (name) => {
+    const prompt = (rawInput: unknown) =>
+      reviewPrompt('Check the branch', { toolCallId: 'cmd', ...(name && { name }), kind: 'execute', rawInput }, 'en')
+    for (const rawInput of [
+      { command_line: 'git status' },
+      { cwd: '/repo' },
+      { argv: ['git', 1] },
+      { argv: [' ', 'status'] },
+    ])
+      expect(() => prompt(rawInput)).toThrow(expect.objectContaining({ code: 'incomplete-evidence' }))
+    const input = { command_line: 'other field', argv: ['git', 'status', '--', 'space here'] }
+    expect(prompt(input)).toContain(JSON.stringify(input))
+    expect(prompt({ argv: 'git status' })).toContain('git status')
+  },
+)
+
+it('preserves the evidence of a named non-shell tool sent over an execute transport', () => {
+  const rawInput = { command_line: 'opaque data', cwd: 'category', extra: 42 }
+  const call: ToolCallUpdate = { toolCallId: 'tool', name: 'lookup', kind: 'execute', rawInput }
+  expect(reviewPrompt('Inspect the entry', call, 'en')).toContain(JSON.stringify(rawInput))
 })
 
 it('uses a reported read location or a proposed diff when approval arguments are sparse', () => {

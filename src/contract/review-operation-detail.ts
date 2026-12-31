@@ -227,12 +227,13 @@ export function readReviewOperationDetail(input: unknown): AcpReviewOperationDet
   return { ...(command && { command }), ...(argv?.length && { argv }), ...(paths.length > 0 && { paths }) }
 }
 
+export function isCommandName(name: unknown): boolean {
+  return typeof name === 'string' && /^(?:bash|pwsh|shell|exec|run_command)$/iu.test(name)
+}
+
 /** Only use a native command name when the peer omitted its operation kind. */
 export function isCommandOperation(kind: unknown, name: unknown): boolean {
-  return (
-    kind === 'execute' ||
-    (kind == null && typeof name === 'string' && /^(?:bash|pwsh|shell|exec|run_command)$/iu.test(name))
-  )
+  return kind === 'execute' || (kind == null && isCommandName(name))
 }
 
 export function reviewOperationDetail(toolCall: unknown, profile?: string): AcpReviewOperationDetail | undefined {
