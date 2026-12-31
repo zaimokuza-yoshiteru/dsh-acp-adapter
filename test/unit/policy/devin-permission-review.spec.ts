@@ -136,6 +136,8 @@ it('keeps MCP command-like data in the review evidence and out of shell details'
     operationHash: permissionOperationHash(params.toolCall),
   })
   expect(started).not.toHaveProperty('detail')
+  expect(f.records[2]?.data).toMatchObject({ phase: 'ai-review-result', operation: 'other' })
+  expect(f.records[2]?.data).not.toHaveProperty('detail')
 })
 
 it('reviews the frozen complete call, persists the assessment and returns exactly one offered grant', async () => {

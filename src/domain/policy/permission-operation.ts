@@ -10,12 +10,13 @@ export interface PermissionOperation {
 export function permissionOperation(
   call: ToolCallUpdate,
   verifiedToolName?: string,
-  native?: { mcpDispatch: boolean },
+  hint?: 'mcp' | 'native-kind',
 ): PermissionOperation {
   if (verifiedToolName === undefined) {
-    if (call.kind === 'execute' && native?.mcpDispatch) return { channel: 'generic-mcp', displayKind: 'other' }
+    if (hint === 'mcp' && (call.kind == null || call.kind === 'execute' || call.kind === 'other'))
+      return { channel: 'generic-mcp', displayKind: 'other' }
     // A peer with its own native signatures already classified the command.
-    if (isCommandOperation(call.kind, native ? undefined : call.name))
+    if (isCommandOperation(call.kind, hint === 'native-kind' ? undefined : call.name))
       return { channel: 'shell', displayKind: 'execute' }
     return { channel: 'other', displayKind: call.kind }
   }

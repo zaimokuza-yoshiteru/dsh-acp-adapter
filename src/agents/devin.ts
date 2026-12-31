@@ -32,7 +32,10 @@ export function devinPermissionIdentity(
 
 /** A reported MCP action needs a registered Host tool before AI can answer for it. */
 export function isDevinMcpRequest(peer: Implementation | null | undefined, call: ToolCallUpdate): boolean {
-  if (!matchesAgentPeer('devin', peer)) return false
+  return matchesAgentPeer('devin', peer) && devinMcpDispatch(call)
+}
+
+export function devinMcpDispatch(call: ToolCallUpdate): boolean {
   const meta = call._meta
   return (
     meta?.['cognition.ai/eventType'] === 'mcp_tool_call' ||

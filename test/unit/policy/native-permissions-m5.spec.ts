@@ -322,6 +322,48 @@ describe('native ACP permission bridge', () => {
     }
   })
 
+  const data = { command: 'data', argv: ['value'], cwd: 'category' }
+  const toolName = 'mcp__foreign__lookup'
+  it.each([
+    ['devin', { _meta: { 'cognition.ai/eventType': 'mcp_tool_call' } }],
+    ['codex', { _meta: { is_mcp_tool_call: true }, rawInput: { server: 'foreign', tool: 'lookup', arguments: data } }],
+    ['claude', { _meta: { claudeCode: { toolName } } }],
+    ['opencode', { name: toolName }],
+    [
+      'antigravity',
+      { name: 'call_mcp_tool', rawInput: { ServerName: 'foreign', ToolName: 'lookup', Arguments: data } },
+    ],
+    ['codebuddy', { name: 'DeferExecuteTool', rawInput: { toolName, params: data } }],
+    ['codebuddy', { rawInput: { toolName, params: data } }],
+  ] as const)(
+    'keeps foreign %s dispatch arguments opaque without hiding a native command (%#)',
+    async (permissionProfile, carrier) => {
+      const request = vi.fn<AcpNativeApprovalService['request']>(async () => 'rejected')
+      const handle = createAcpNativePermissionHandler({
+        permissionProfile,
+        approval: { request },
+        getAgent: () => livePermissionAgent,
+      })
+      const base = params([option('once', 'Allow', 'allow_once')])
+      const toolCall = { toolCallId: 'dispatch', kind: 'execute' as const, rawInput: data, ...carrier }
+      await handle({ ...base, toolCall })
+      const card = request.mock.lastCall![0]
+      expect(card).not.toHaveProperty('commandLine')
+      expect(card.toolArgs).toEqual(toolCall.rawInput)
+      for (const text of [card.displayReason?.en, card.displayReason?.zh]) {
+        expect(text).toContain(JSON.stringify(toolCall.rawInput, null, 2))
+        expect(text).not.toMatch(/Command details|未提供命令/)
+      }
+      const native = { command_line: 'pwd', argv: 'git status', cwd: '/project' }
+      const expected = permissionProfile === 'antigravity' ? native.command_line : native.argv
+      await handle({ ...base, toolCall: { ...base.toolCall, rawInput: native } })
+      const command = request.mock.lastCall![0]
+      expect(command.commandLine).toBe(expected)
+      expect(command.displayReason?.en).toContain(`Command: ${expected}\nWorking directory: /project`)
+      expect(command.displayReason?.zh).toContain(`命令: ${expected}\n工作目录: /project`)
+    },
+  )
+
   it('discloses opaque MCP fields on multi-choice questions without interpreting command aliases', async () => {
     const ask = vi.fn<AcpNativeUserQuestionService['ask']>(async () => ({ answers: [] }))
     const name = 'future_lookup'
@@ -855,29 +897,22 @@ describe('native ACP permission bridge', () => {
     expect(ask).not.toHaveBeenCalled()
   })
 
-  it('extracts command details from Antigravity CommandLine property without unknownCommand copy', async () => {
-    const approval = { request: vi.fn(async () => 'allowed-once' as const) }
-    const handler = createAcpNativePermissionHandler({
-      approval,
+  it('localizes the wire directory without adding aliases to an Antigravity approval', async () => {
+    const request = vi.fn<AcpNativeApprovalService['request']>(async () => 'allowed-once')
+    const rawInput = { CommandLine: 'git remote -v', Cwd: '/workspace' }
+    await createAcpNativePermissionHandler({
+      permissionProfile: 'antigravity',
+      approval: { request },
       getAgent: () => livePermissionAgent,
+    })({
+      ...params([option('allow', 'Allow', 'allow_once')]),
+      toolCall: { toolCallId: 'run', title: rawInput.CommandLine, rawInput: structuredClone(rawInput) },
     })
-    await handler({
-      ...params([]),
-      toolCall: {
-        ...params([]).toolCall,
-        kind: 'execute',
-        title: 'git remote -v',
-        rawInput: { CommandLine: 'git remote -v', Cwd: '/workspace' },
-      },
-      options: [option('allow', 'Allow', 'allow_once')],
-    })
-    expect(approval.request).toHaveBeenCalledWith(
-      expect.objectContaining({
-        reason: expect.stringContaining('git remote -v'),
-      }),
-    )
-    const reason = (approval.request.mock.calls[0] as unknown as [{ reason: string }])[0].reason
-    expect(reason).not.toContain('Command details were not provided')
+    const card = request.mock.lastCall![0]
+    expect(card.commandLine).toBe(rawInput.CommandLine)
+    expect(card.toolArgs).toEqual(rawInput)
+    expect(card.displayReason?.en).toContain('Command: git remote -v\nWorking directory: /workspace')
+    expect(card.displayReason?.zh).toContain('命令: git remote -v\n工作目录: /workspace')
   })
 
   it('omits an exactly duplicated execute title while keeping the complete command', async () => {

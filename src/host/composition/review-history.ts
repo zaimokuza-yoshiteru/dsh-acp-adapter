@@ -49,6 +49,19 @@ interface OperationSnapshot {
   readonly detail: AcpReviewOperationDetail | undefined
 }
 
+// Earlier ledgers could retain a transport command after review identified a non-shell tool.
+function operationDetail(
+  operation: OperationSnapshot['operation'],
+  recorded: unknown,
+  fallback?: AcpReviewOperationDetail,
+) {
+  if (!operation || operation === 'execute') return readReviewOperationDetail(recorded) ?? fallback
+  return (
+    readReviewOperationDetail({ paths: record(recorded)?.paths }) ??
+    readReviewOperationDetail({ paths: fallback?.paths })
+  )
+}
+
 /** Fold only allowed fields. Unstructured Agent titles, raw inputs and tool outputs never enter a client row. */
 export function projectApprovalReviews(
   entries: Iterable<LedgerEntry>,
@@ -64,10 +77,8 @@ export function projectApprovalReviews(
     const id = data.requestId
     if (data.phase === 'asked') {
       const call = record(data.toolCall)
-      asked.set(id, {
-        operation: reviewOperation(call?.kind),
-        detail: readReviewOperationDetail(data.detail) ?? reviewOperationDetail(call),
-      })
+      const operation = reviewOperation(call?.kind)
+      asked.set(id, { operation, detail: operationDetail(operation, data.detail, reviewOperationDetail(call)) })
       continue
     }
     const previous = requests.get(id)
@@ -75,13 +86,7 @@ export function projectApprovalReviews(
     if (data.phase === 'ai-review-started' || data.phase === 'ai-review-result') {
       const question = asked.get(id) ?? (data.phase === 'ai-review-result' ? started.get(id) : undefined)
       const operation = reviewOperation(data.operation) ?? question?.operation
-      // An MCP transport may have been recorded as execute before review
-      // classified its arguments. Never restore a command from that envelope.
-      const fallback =
-        question?.operation === 'execute' && operation !== 'execute'
-          ? readReviewOperationDetail({ paths: question.detail?.paths })
-          : question?.detail
-      const detail = readReviewOperationDetail(data.detail) ?? fallback
+      const detail = operationDetail(operation, data.detail, question?.detail)
       if (data.phase === 'ai-review-started') started.set(id, { operation, detail })
       else started.delete(id)
       asked.delete(id)

@@ -20,8 +20,8 @@ describe('read-only approval history', () => {
     const rawInput = { command: 'tool', argv: ['tool', 'arg'], path: 'one', file_path: 'two' }
     const [entry] = projectApprovalReviews([
       row(1, 'mcp', 'asked', { toolCall: { kind: 'execute', rawInput } }),
-      row(2, 'mcp', 'ai-review-started', { operation }),
-      row(3, 'mcp', 'ai-review-result', { operation, status: 'high' }),
+      row(2, 'mcp', 'ai-review-started', { operation, detail: { command: 'stale transport' } }),
+      row(3, 'mcp', 'ai-review-result', { operation, status: 'high', detail: { argv: ['stale'] } }),
     ])
     expect(entry?.detail).toEqual({ paths: ['two', 'one'] })
   })

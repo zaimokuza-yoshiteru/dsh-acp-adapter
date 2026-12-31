@@ -23,6 +23,7 @@ import {
   antigravityPathConflict,
   isAntigravityInteractionCall,
 } from '../../agents/antigravity.ts'
+import { mcpDispatchHint } from '../../agents/mcp-tool.ts'
 import { automaticOnceOption, reviewPermissionRisk, type PermissionRiskReviewer } from './permission-review.ts'
 import type {
   AcpNativeQuestionUnavailable,
@@ -623,12 +624,12 @@ function permissionFacts(
       lines.push(visibleCommand(record.description))
       presented.add('description')
     }
-    const field = (key: string, label: string): boolean => {
+    const field = (key: string, label: string): string | undefined => {
       const value = record[key]
-      if (typeof value !== 'string' || value.trim() === '') return false
+      if (typeof value !== 'string' || value.trim() === '') return
       lines.push(`${label}: ${visibleCommand(value)}`)
       presented.add(key)
-      return true
+      return value
     }
     if (team !== undefined && team.tool !== 'send_message') {
       field('name', copy.member)
@@ -641,14 +642,13 @@ function permissionFacts(
     } else if (team?.tool === 'send_message' && field('agent', copy.recipient)) {
       if (typeof record.message === 'string') presented.add('message')
     }
-    directory = !team && typeof record.cwd === 'string' ? record.cwd : undefined
-    if (directory !== undefined) lines.push(`${copy.directory}: ${visibleCommand(directory)}`)
-    if (profile === 'antigravity' && tool.kind === 'execute') {
-      // Presentation normalization retains the wire fields beside command/cwd.
+    const agyCommand = profile === 'antigravity' && tool.kind === 'execute'
+    if (!team) directory = field('cwd', copy.directory) ?? (agyCommand ? field('Cwd', copy.directory) : undefined)
+    if (agyCommand) {
       // Only remove exact duplicates; conflicting values remain approval facts.
       if (command !== undefined && record.command === command.value && record.CommandLine === command.value)
         presented.add('CommandLine')
-      if (directory !== undefined && directory.trim() !== '' && record.Cwd === directory) presented.add('Cwd')
+      if (directory !== undefined && record.Cwd === directory) presented.add('Cwd')
       const wait = record.WaitMsBeforeAsync
       // Antigravity's run_command schema defines a synchronous wait before
       // backgrounding, up to 10000 ms; this is not a command execution deadline.
@@ -662,13 +662,7 @@ function permissionFacts(
       lines.push(...file.summary)
     }
     const remaining = Object.fromEntries(
-      Object.entries(record).filter(
-        ([key]) =>
-          key !== command?.key &&
-          !presented.has(key) &&
-          !(key === 'cwd' && directory !== undefined) &&
-          !file?.shown.has(key),
-      ),
+      Object.entries(record).filter(([key]) => key !== command?.key && !presented.has(key) && !file?.shown.has(key)),
     )
     input = Object.keys(remaining).length === 0 ? undefined : remaining
   } else if (command !== undefined) {
@@ -882,10 +876,13 @@ export function createAcpNativePermissionHandler(
       }
     }
     const displayProfile = deps.permissionProfile ?? deps.nativeQuestionProfile
+    const agy = displayProfile === 'antigravity'
+    const dispatch =
+      mcpDispatchHint(displayProfile, params.toolCall) || (agy && antigravityMcpDispatch(params.toolCall))
     const operation = permissionOperation(
       params.toolCall,
       deps.verifiedToolName,
-      deps.permissionProfile === 'antigravity' ? { mcpDispatch: antigravityMcpDispatch(params.toolCall) } : undefined,
+      dispatch ? 'mcp' : agy ? 'native-kind' : undefined,
     )
     const displayCall = {
       ...params.toolCall,
