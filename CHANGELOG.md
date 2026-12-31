@@ -4,6 +4,18 @@
 
 This log also covers release candidates. Check [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) for published installation commands, dates and package checksums.
 
+## 0.4.0-rc.2.6
+
+### 中文
+
+- 修复 macOS 和 Linux 上 ACP 读写可能指向错误文件的问题。路径经过目录软链接再使用 `..` 时，现在会访问链接目标的上级目录。路径穿过已删除的目录时，操作会失败，避免改到其他同名文件。
+- 修复其他插件占用同名模型提供方时，切换账号或移除 Agent 后仍可能把新消息发给旧配置的问题。遇到冲突会停用受影响的旧配置，其他可用的 Agent 可以继续工作。解决命名冲突并保存后即可恢复。
+
+### English
+
+- Fixed ACP reads and writes targeting the wrong file on macOS and Linux. A path through a directory symlink followed by `..` now uses the parent of the link target. Traversal through a missing directory fails without modifying a namesake elsewhere.
+- Fixed new messages reaching the previous account or a removed Agent when another plugin claimed a provider name. The adapter withdraws affected routes and keeps unrelated Agents available. Resolve the naming conflict and save the settings to restore service.
+
 ## 0.4.0-rc.2.5
 
 ### 中文
