@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { ToolCallUpdate, CreateElicitationRequest } from '@agentclientprotocol/sdk'
+import { conflictingFileTargets } from '../contract/operation-fields.ts'
 import { plainToolRecord } from './mcp-tool.ts'
 
 /** Identifies the AIR wire format only. Each historical child still needs replay verification. */
@@ -260,7 +261,9 @@ export function codexElicitationMatchesCall(params: CreateElicitationRequest, ca
   if (meta?.codex_approval_kind !== 'mcp_tool_call' || call._meta?.is_mcp_tool_call !== true) return false
   const input = plainToolRecord(call.rawInput)
   return (
-    input !== undefined && (!Object.hasOwn(meta, 'tool_params') || isDeepStrictEqual(meta.tool_params, input.arguments))
+    input !== undefined &&
+    !conflictingFileTargets(input.tool, input, plainToolRecord(input.arguments)) &&
+    (!Object.hasOwn(meta, 'tool_params') || isDeepStrictEqual(meta.tool_params, input.arguments))
   )
 }
 

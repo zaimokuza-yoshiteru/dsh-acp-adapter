@@ -1357,6 +1357,37 @@ describe('permission decided 重连重放去重（/ dedupe_key）', () => {
     }
   })
 
+  it.each(['allow-once', 'deny-once', 'not-applicable', 'failed', 'cancelled'] as const)(
+    'reconciles a Codex withdrawal only for a concrete decision (%s)',
+    async (decision) => {
+      const sid = SessionId('form-session')
+      const scope = { agentSessionId: 'agent:one', toolCallId: 'call:two', requestId: 'form-1' }
+      const form = {
+        kind: 'permission',
+        data: { phase: 'elicitation-policy', ...scope, toolName: 'read', decision },
+      } as const
+      const withdrawal = {
+        kind: 'permission',
+        data: { phase: 'decision-withdrawn', ...scope, outcome: 'cancelled' },
+      } as const
+      await store.append(sid, form)
+      for (const change of [{ agentSessionId: 'other' }, { toolCallId: 'other' }, { requestId: 'other' }])
+        await store.append(sid, { kind: 'permission', data: { ...withdrawal.data, ...change } })
+      await store.append(SessionId('other-session'), withdrawal)
+      expect(await store.list(SessionId('other-session'))).toEqual([])
+      expect(await store.list(sid)).toHaveLength(1)
+      await store.append(sid, withdrawal)
+      await store.dispose()
+      store = createAcpSidecar({ root })
+      const records = await store.list(sid)
+      expect(records.map((r) => r.data)).toEqual(
+        decision === 'allow-once' || decision === 'deny-once' ? [form.data, withdrawal.data] : [form.data],
+      )
+      await store.append(sid, withdrawal)
+      expect(await store.list(sid)).toEqual(records)
+    },
+  )
+
   it('retains withdrawals across live sidecars when even the journal is unwritable and skips cleared history', async () => {
     await store.dispose()
     const uncommittedWithdrawals = new UncommittedWithdrawals()

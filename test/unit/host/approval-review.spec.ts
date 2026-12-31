@@ -1,6 +1,7 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { deliverPermissionResponse } from '../../../src/protocol/v1/permission-response.ts'
 import { resolvePromptPermission } from '../../../src/runtime/session/prompt-permission.ts'
 import { reviewIdentity } from '../../../src/domain/session/review-identity.ts'
 import type { ApprovalReviewRequest } from '../../../src/host/approval-review/backend.ts'
@@ -695,7 +696,7 @@ it.skipIf(!supportsLocalApprovalReview(process.platform))(
         ],
       ])
       if (variant === 'child') snapshots.set('child', { toolCallId: 'child', name: 'Agent' })
-      return resolvePromptPermission(
+      const approval = await resolvePromptPermission(
         {
           sessionId: 'fixture',
           toolCall,
@@ -744,6 +745,7 @@ it.skipIf(!supportsLocalApprovalReview(process.platform))(
             }),
         },
       )
+      return deliverPermissionResponse(approval, () => true)
     }
     try {
       scope.configure(actor, target.model, target)

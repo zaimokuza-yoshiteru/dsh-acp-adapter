@@ -64,12 +64,12 @@ export async function apply(ctx: Context): Promise<void> {
 
 ## DSH 补丁预检
 
-收到 `session/request_permission` 时，适配器先确认当前 MCP 连接中的 `apply_patch` 来自 DSH 官方文件工具，并加载该工具实际使用的解析器。参数必须由这条请求直接提供，位于 `rawInput` 或经严格核实的 MCP 包装内（CodeBuddy 的 `rawInput.params`、Codex 的 `rawInput.arguments`）。自动语法拒绝只适用于仅含非空字符串字段 `input` 的请求，上限为 262,144 个 UTF-16 代码单元。策略和审批卡可能看到此前工具更新补充的参数。由于这些内容可能还没传完，适配器不会仅凭它们判定语法错误。预检不读写目标文件，也不判断补丁能否应用到当前文件。
+收到 `session/request_permission` 时，适配器先确认当前 MCP 连接中的 `apply_patch` 来自 DSH 官方文件工具，并加载该工具实际使用的解析器。参数必须由这条请求直接提供，位于 `rawInput` 或经严格核实的 MCP 包装内（CodeBuddy 的 `rawInput.params`、Codex 的 `rawInput.arguments` 或 Antigravity 的 `rawInput.Arguments`）。自动语法拒绝只适用于仅含非空字符串字段 `input` 的请求，上限为 262,144 个 UTF-16 代码单元。策略和审批卡可能看到此前工具更新补充的参数。由于这些内容可能还没传完，适配器不会仅凭它们判定语法错误。预检不读写目标文件，也不判断补丁能否应用到当前文件。
 
 启用「执行主机」后，插件仍可预检由 DSH 官方 `switch` 模式包装的工具，前提是能核实原工具、参数定义和执行函数均未被替换。预检不会选择主机、建立 SSH 连接或放宽授权。自定义路由、显式主机参数或无法核实的包装不会触发自动语法拒绝。
 
 - 语法明确无效时，适配器在进入策略链之前选择唯一的 `reject_once`。没有唯一选项时取消该请求。两种情况都不会弹卡，也不会授予权限。
-- 身份和参数明确时，策略收到的 `params.toolCall.rawInput.input` 保留完整补丁，包括从上述两类包装中解出的正文。文件清单仅供人工查看。附带字符串 `toolSummary` 时仍可生成清单。超过解析上限的完整补丁继续交给策略。
+- 身份和参数明确时，策略收到的 `params.toolCall.rawInput.input` 保留完整补丁，包括从上述包装中解出的正文。文件清单仅供人工查看。附带字符串 `toolSummary` 时仍可生成清单。超过解析上限的完整补丁继续交给策略。
 - 本连接的工具身份相互冲突、补丁正文缺失或参数有歧义时，策略不能自动允许。人工确认仍受撤权约束。Agent 自带的同名工具不会仅凭名称认作 DSH 工具。
 - 策略事件仍由原始选项决定。可展开的补丁卡片使用 DSH 的固定选项问答，不能只靠监听原生 `approval/request` 管控 ACP 请求。DSH 在执行工具时仍独立检查权限。
 - 当前审批回执只包含选项 ID 或取消结果。简短的语法提示随同一 Agent、同一 ACP 会话的下一次独立 `session/prompt` 发送。中断或更换会话可能丢弃提示。
@@ -82,14 +82,17 @@ export async function apply(ctx: Context): Promise<void> {
 
 ## 请求与返回契约
 
-| 字段        | 含义                                                                                   |
-| ----------- | -------------------------------------------------------------------------------------- |
-| `agent`     | 实际执行的 DSH `Agent` 对象，保留实时身份。父会话代呈请求时仍指向实际执行的子会话。    |
-| `requestId` | 与 `asked` 和 `decided` 审计对应的请求 ID。禁止只按外部 `toolCallId` 缓存决定。        |
-| `profile`   | 适配器解析的 runtime，缺省为 `generic`。配置名称、ID 和请求 `_meta` 均不能替代它。     |
-| `dshTool`   | 可选。`name` 来自桥接工具的当前有效定义。自带工具、其他 MCP 服务或只有显示标题时省略。 |
-| `params`    | 首次异步等待前克隆并冻结的 ACP 请求，含原始选项 ID、类型和名称。                       |
-| `signal`    | 请求与服务生命周期的合并取消信号。规则需响应取消，等待超时不授予权限。                 |
+| 字段            | 含义                                                                                             |
+| --------------- | ------------------------------------------------------------------------------------------------ |
+| `agent`         | 实际执行的 DSH `Agent` 对象，保留实时身份。父会话代呈请求时仍指向实际执行的子会话。              |
+| `requestId`     | 与 `asked` 和 `decided` 审计对应的请求 ID。禁止只按外部 `toolCallId` 缓存决定。                  |
+| `profile`       | 适配器解析的 runtime，缺省为 `generic`。配置名称、ID 和请求 `_meta` 均不能替代它。               |
+| `dshTool`       | 可选。`name` 来自桥接工具的当前有效定义。自带工具、其他 MCP 服务或只有显示标题时省略。           |
+| `params`        | 首次异步等待前克隆并冻结的 ACP 请求，含原始选项 ID、类型和名称。                                 |
+| `transportKind` | 可选。仅取本次 `session/request_permission` 的 `toolCall.kind`，不从之前的工具更新或元数据补全。 |
+| `signal`        | 请求与服务生命周期的合并取消信号。规则需响应取消，等待超时不授予权限。                           |
+
+`params.toolCall.kind` 沿用既有的操作分类。例如，Antigravity 的 `call_mcp_tool` 可能把文件读取和补丁都标为 `execute`。核实目标后，策略收到的分类分别是 `read` 和 `edit`，`transportKind` 仍是 `execute`。若还要拒绝所有原始类型为 `execute` 的请求，可在上例同一条规则中判断 `request.params.toolCall.kind === 'execute' || request.transportKind === 'execute'`。授权某个 DSH 工具时，请核对 `dshTool.name` 和实际参数。仅凭类型无法确认工具身份。
 
 策略可以直接返回以下字符串，也可以返回带说明的 `{ decision, reason?: string }`。
 
