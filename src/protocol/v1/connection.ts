@@ -2,7 +2,7 @@ import { hasModelSpecificConfiguration } from '../../agents/compatibility.ts'
 import { codexMessageForkMeta } from '../../agents/codex.ts'
 import { isLargeDevinCatalog } from '../../agents/devin.ts'
 import { isAntigravityStep, type AcpHistoryForkPoint } from '../../contract/fork-point.ts'
-import { deliverPermissionResponse } from './permission-response.ts'
+import { deliverElicitationResponse, deliverPermissionResponse } from './permission-response.ts'
 import { antigravityPeer, type AntigravityIdentity } from '../../agents/antigravity.ts'
 /**
  * ACP 协议连接（自 acp-client.ts 切出的协议半；进程半——spawn、stdio 泵、
@@ -635,7 +635,7 @@ export class AcpClientConnection {
     request: AbortSignal,
     check: () => T | Promise<T>,
     cancelled: T,
-    deliver?: (decision: T, current: () => boolean) => T | Promise<T>,
+    deliver: (decision: T, current: () => boolean) => T | Promise<T>,
   ): Promise<T> {
     const owner = this.promptOwner(sessionId)
     if (request.aborted || !owner || !this.hostOperationsAllowed()) return cancelled
@@ -646,7 +646,7 @@ export class AcpClientConnection {
       // The peer can cancel just this JSON-RPC request while the turn stays live.
       const current = () => !request.aborted && this.promptOwner(sessionId) === owner && this.hostOperationsAllowed()
       // Give the permission owner the original response even on revocation so it can withdraw the selection.
-      return deliver ? deliver(decision, current) : current() ? decision : cancelled
+      return deliver(decision, current)
     } finally {
       owner[kind]--
     }
@@ -1371,7 +1371,7 @@ export class AcpClientConnection {
             signal,
             () => handler(params, signal),
             { action: 'decline' },
-            (response, current) => (current() ? response : { action: 'cancel' }),
+            deliverElicitationResponse,
           )
         })
         .onRequest('fs/read_text_file', ({ params }) => {

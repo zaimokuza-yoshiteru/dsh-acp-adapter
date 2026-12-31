@@ -7,6 +7,7 @@
  */
 /// <reference types="node" />
 
+import { guardElicitationResponse, deliverElicitationResponse } from '../../protocol/v1/permission-response.ts'
 import * as acp from '@agentclientprotocol/sdk/unstable'
 import { hasStructuredAuthFailure } from '../../protocol/v1/request-error.ts'
 import type { observeReviewReply, ReviewReplyActivity } from './review-reply-activity.ts'
@@ -1899,22 +1900,24 @@ export class AcpSessionRuntime {
                   }
                 }
                 if (!policyForm && this.declineUnattendedQuestion(hostToolName)) return { action: 'cancel' }
-                const response = await raceAbort(
-                  this.options.onElicitationRequest!(
-                    params,
-                    signal,
-                    hostToolName,
-                    hostToolName === undefined ? undefined : toolCall,
-                    // Async user input belongs to the session even without a tool call.
-                    connection.agentInfo != null && this.sessionId !== undefined && scope.sessionId === this.sessionId
-                      ? { agentName: connection.agentInfo.name, ...(toolCall && { toolCall }) }
-                      : undefined,
-                    policyForm ? () => !this.declineUnattendedQuestion(hostToolName) : undefined,
-                  ),
+                const pending = this.options.onElicitationRequest!(
+                  params,
                   signal,
-                  () => ({ action: 'cancel' as const }),
+                  hostToolName,
+                  hostToolName === undefined ? undefined : toolCall,
+                  // Async user input belongs to the session even without a tool call.
+                  connection.agentInfo != null && this.sessionId !== undefined && scope.sessionId === this.sessionId
+                    ? { agentName: connection.agentInfo.name, ...(toolCall && { toolCall }) }
+                    : undefined,
+                  policyForm ? () => !this.declineUnattendedQuestion(hostToolName) : undefined,
                 )
-                return decisionCurrent() ? response : { action: 'cancel' }
+                const response = await raceAbort(pending, signal, () => undefined)
+                if (!response) {
+                  // A host answer can arrive after the peer has already cancelled its request.
+                  void pending.then((late) => deliverElicitationResponse(late, () => false)).catch(() => {})
+                  return { action: 'cancel' }
+                }
+                return guardElicitationResponse(response, decisionCurrent)
               } finally {
                 this.pendingQuestions -= 1
               }

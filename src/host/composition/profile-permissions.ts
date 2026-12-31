@@ -1,3 +1,4 @@
+import { guardElicitationResponse } from '../../protocol/v1/permission-response.ts'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { AcpSessionRuntime } from '../../runtime/session/session-runtime.ts'
 import type { effectiveRuntimeOf } from '../../contract/agent-config.ts'
@@ -10,12 +11,14 @@ import type * as acp from '@agentclientprotocol/sdk'
 import type { AcpPermissionReviewContext } from '../../runtime/session/session-runtime.ts'
 import {
   createAcpNativePermissionHandler,
+  confirmPermissionResponse,
+  discardPermissionResponse,
   NO_EXTERNAL_POLICY,
   type AcpNativeApprovalService,
   type AcpNativePermissionBridgeDeps,
   type AcpPermissionAuditChannel,
 } from '../../domain/policy/permissions.ts'
-import { createPermissionCheckAudit } from '../../domain/policy/events.ts'
+import { type AcpPermissionAuditData, createPermissionCheckAudit } from '../../domain/policy/events.ts'
 import { permissionCopy } from '../../domain/policy/permission-copy.ts'
 import { randomUUID } from 'node:crypto'
 import { codexElicitationPolicyAvailable, codexQuestionNotes } from '../../agents/codex.ts'
@@ -52,6 +55,34 @@ interface PermissionHost {
   reviewActivity: SessionReviewActivity
   sidecar: AcpSidecar | undefined
   log: ((message: string, fields?: AcpLogFields) => void) | undefined
+}
+
+// Record the original policy decision first. Only a definite answer can need a withdrawal.
+async function recordFormDecision(
+  host: PermissionHost,
+  sessionId: string,
+  data: Extract<AcpPermissionAuditData, { phase: 'elicitation-policy' }>,
+) {
+  const audit = host.sidecar
+  if (!audit) return
+  const id = SessionId(sessionId)
+  await audit.append(id, { kind: 'permission', data })
+  if (data.decision !== 'allow-once' && data.decision !== 'deny-once') return
+  const { requestId, agentSessionId, toolCallId } = data
+  return async () => {
+    try {
+      await audit.append(id, {
+        kind: 'permission',
+        data: { phase: 'decision-withdrawn', requestId, agentSessionId, toolCallId, outcome: 'cancelled' },
+      })
+    } catch {
+      try {
+        host.log?.('dsh-acp: failed to persist a confirmed permission withdrawal', { operation: 'permission' })
+      } catch {
+        // A retired logger must not interrupt the cancellation reply.
+      }
+    }
+  }
 }
 
 type RuntimeOptions = ConstructorParameters<typeof AcpSessionRuntime>[0]
@@ -213,7 +244,10 @@ export function profilePermissionHandlers(
       const canAsk = customFields
         ? () => !binding.isUnattended?.() && humanQuestionAllowed?.() !== false
         : humanQuestionAllowed
-      return await createAcpNativeElicitationHandler({
+      const owner = binding.getAgent()
+      let delegated: acp.RequestPermissionResponse | undefined
+      let withdraw: (() => Promise<unknown>) | undefined
+      const result = await createAcpNativeElicitationHandler({
         ...(canAsk && { humanQuestionAllowed: canAsk }),
         ...(isOpenCodeQuestion(agentTool?.agentName, params, agentTool?.toolCall) && { pairedQuestion: 'opencode' }),
         ...(isClaudeQuestion(agentTool?.agentName, params, agentTool?.toolCall) && { pairedQuestion: 'claude' }),
@@ -245,16 +279,13 @@ export function profilePermissionHandlers(
                     })
                     if (result === NO_EXTERNAL_POLICY) return 'not-applicable' as const
                     const { decision } = readExternalPolicyDecision(result)
-                    await host.sidecar?.append(SessionId(sessionId), {
-                      kind: 'permission',
-                      data: {
-                        phase: 'elicitation-policy',
-                        requestId,
-                        agentSessionId: nativeSessionId,
-                        toolCallId: hostToolCall.toolCallId,
-                        toolName: hostToolName,
-                        decision,
-                      },
+                    withdraw = await recordFormDecision(host, sessionId, {
+                      phase: 'elicitation-policy',
+                      requestId,
+                      agentSessionId: nativeSessionId,
+                      toolCallId: hostToolCall.toolCallId,
+                      toolName: hostToolName,
+                      decision,
                     })
                     return decision
                   },
@@ -281,10 +312,22 @@ export function profilePermissionHandlers(
                   approvalSignal,
                   { syntheticApproval: true },
                 )
-                return response.outcome.outcome === 'selected' && response.outcome.optionId === 'once'
+                if (response.outcome.outcome !== 'selected') return false
+                delegated = response
+                withdraw = () => discardPermissionResponse(response)
+                return response.outcome.optionId === 'once'
               },
             }),
       })(params, signal)
+      return guardElicitationResponse(
+        result,
+        () =>
+          !signal?.aborted &&
+          owner !== undefined &&
+          binding.getAgent() === owner &&
+          (!delegated || confirmPermissionResponse(delegated)),
+        withdraw,
+      )
     },
   }
 }

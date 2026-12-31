@@ -6,6 +6,8 @@
 
 The adapter's approval card lists one-time choices before ongoing ones. Check the scope beside blank or duplicate options. A standing grant can affect future calls. Check the confirmation button and the Agent's wording before submitting. A pending request is cancelled if the operation changes or finishes. Verify any new request before answering.
 
+**A request disappeared. Should I approve it?** Check the current operation first. An Agent can cancel one request while others continue. The adapter rechecks the request before handing the reply to ACP. If you already replied, check the result of that operation. Cancellation cannot undo completed work.
+
 Check the target and arguments for file reads, searches and commands. If the tool identity cannot be verified, open **Request details** to see the original request. Allowing one read once grants no access to the next file.
 
 For a verified DSH `apply_patch` request, the card lists file operations and both paths of a move. Open **Request details** to read the full patch before deciding. If the file list cannot be verified, inspect the original request. Conflicting tool identities or an incomplete DSH patch require human review. An automatic allow cannot approve them.
