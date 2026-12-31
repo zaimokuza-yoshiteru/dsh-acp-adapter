@@ -234,8 +234,8 @@ async function decidePermission(
     (verifiedToolName === 'apply_patch' && (!patchInput || patch?.ambiguous === true))
   // A verified patch can have an accurate file summary and still require a person.
   const humanOnly = ambiguous || patch?.humanReviewOnly === true
-  // Policy sees the verified arguments with the transport kind. Activity state
-  // (remembered names and receipts) cannot contribute evidence to a request.
+  // Preserve the established policy classification separately from the direct
+  // request kind. An ambiguous request always keeps its original envelope.
   const policyCall = ambiguous ? request.toolCall : (evidence?.call ?? request.toolCall)
   // Native Agent permissions outlive an unrelated MCP bridge. A permission
   // for this bridge instead remains revocable while the user is answering;
@@ -278,9 +278,13 @@ async function decidePermission(
         (verifiedToolName === undefined && isDevinMcpRequest(scope.agent(), request.toolCall)),
     },
     ambiguous ? undefined : verifiedToolName,
-    humanOnly
-      ? { humanReviewOnly: true, ...(!ambiguous && patch?.targets && { patchTargets: patch.targets }) }
-      : patch?.targets && { patchTargets: patch.targets },
+    humanOnly || patch?.targets || directKind !== undefined
+      ? {
+          ...(humanOnly && { humanReviewOnly: true }),
+          ...(!ambiguous && patch?.targets && { patchTargets: patch.targets }),
+          ...(directKind !== undefined && { transportKind: directKind }),
+        }
+      : undefined,
   )
   // Recheck after the race, even when the answer resolved in the same microtask as cancellation.
   const response = await raceAbort(pending, approvalSignal, cancelled)

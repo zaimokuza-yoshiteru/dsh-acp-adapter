@@ -481,6 +481,7 @@ async function patchApproval(wireProfile?: string, host?: LocalHost) {
       metadata,
       snapshot = malformed,
       snapshotTitle,
+      snapshotKind,
       handler,
     }: {
       tool?: string | null
@@ -491,6 +492,7 @@ async function patchApproval(wireProfile?: string, host?: LocalHost) {
       metadata?: acp.ToolCallUpdate['_meta']
       snapshot?: unknown
       snapshotTitle?: string
+      snapshotKind?: acp.ToolCallUpdate['kind']
       handler?: Parameters<typeof resolvePromptPermission>[1]['handler']
     } = {},
   ) => {
@@ -515,7 +517,15 @@ async function patchApproval(wireProfile?: string, host?: LocalHost) {
         signal: new AbortController().signal,
         review: undefined,
         snapshots: new Map([
-          ['one', { toolCallId: 'one', rawInput: snapshot, ...(snapshotTitle && { title: snapshotTitle }) }],
+          [
+            'one',
+            {
+              toolCallId: 'one',
+              rawInput: snapshot,
+              ...(snapshotKind && { kind: snapshotKind }),
+              ...(snapshotTitle && { title: snapshotTitle }),
+            },
+          ],
         ]),
         reviewedOperations: new WeakMap(),
         agent: () => undefined,
@@ -670,8 +680,10 @@ const patchInput = [
 it.each(['claude', 'codex', 'devin', 'opencode', 'codebuddy', 'antigravity'] as const)(
   'keeps the complete normalized %s patch for policy and disclosure, with trusted operation paths on the card',
   async (profile) => {
-    const { run, name, server } = await patchApproval(profile)
-    const { evaluate, ask, request, handler } = patchPolicy(profile === 'opencode' ? undefined : profile)
+    // OpenCode uses the generic ACP runtime for both the lease and the permission handler.
+    const runtime = profile === 'opencode' ? undefined : profile
+    const { run, name, server } = await patchApproval(runtime)
+    const { evaluate, ask, request, handler } = patchPolicy(runtime)
     const input = { input: patchInput, toolSummary: 'Untrusted description' }
     const raw =
       profile === 'codex'
@@ -679,24 +691,29 @@ it.each(['claude', 'codex', 'devin', 'opencode', 'codebuddy', 'antigravity'] as 
         : profile === 'codebuddy'
           ? { toolName: name, params: input }
           : input
-    const call =
-      profile === 'codex'
-        ? { tool: 'apply_patch', metadata: { is_mcp_tool_call: true } }
-        : profile === 'codebuddy'
-          ? { tool: 'DeferExecuteTool' }
-          : profile === 'antigravity'
-            ? { tool: 'apply_patch', metadata: { mcp: { server, tool: 'apply_patch' } } }
-            : {}
+    const call = {
+      claude: { tool: null, metadata: { claudeCode: { toolName: name, mcpServer: { name: server } } } },
+      codex: { tool: 'apply_patch', metadata: { is_mcp_tool_call: true } },
+      devin: { tool: null, metadata: { 'cognition.ai/toolName': name } },
+      opencode: { tool: name },
+      codebuddy: { tool: 'DeferExecuteTool' },
+      antigravity: { tool: 'apply_patch', metadata: { mcp: { server, tool: 'apply_patch' } } },
+    }[profile]
     const original = structuredClone(raw)
-    expect((await run(raw, { ...call, handler })).result).toEqual({ outcome: 'selected', optionId: 'decline-this' })
+    expect((await run(raw, { ...call, handler, snapshotKind: 'other' })).result).toEqual({
+      outcome: 'selected',
+      optionId: 'decline-this',
+    })
     expect(evaluate).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
+        profile: runtime ?? 'generic',
         dshTool: { name: 'apply_patch' },
         params: expect.objectContaining({
           toolCall: expect.objectContaining({ name: 'apply_patch', kind: 'edit', rawInput: input }),
         }),
       }),
     )
+    expect(evaluate.mock.calls[0]![0]).not.toHaveProperty('transportKind')
     expect(raw).toEqual(original)
     expect(request).not.toHaveBeenCalled()
     const card = ask.mock.calls[0]![0].questions[0]!
@@ -713,6 +730,28 @@ it.each(['claude', 'codex', 'devin', 'opencode', 'codebuddy', 'antigravity'] as 
     evaluate.mockResolvedValueOnce('allow-once')
     expect((await run(raw, { ...call, handler })).result).toEqual({ outcome: 'selected', optionId: 'ok' })
     expect(ask).toHaveBeenCalledOnce()
+
+    // A direct execute request lacks the verified lazy dispatcher. Keep its
+    // envelope intact for refusals and do not present it as an approved edit.
+    evaluate
+      .mockClear()
+      .mockImplementation(async ({ params }) => (params.toolCall.kind === 'execute' ? 'deny-once' : 'allow-once'))
+    const direct = await run(raw, { ...call, kind: 'execute', handler })
+    expect(direct.result).toEqual({ outcome: 'selected', optionId: 'decline-this' })
+    if (profile === 'devin') {
+      // Devin only offers verified DSH calls to the external policy.
+      expect(evaluate).not.toHaveBeenCalled()
+      expect(ask).toHaveBeenCalledTimes(2)
+    } else {
+      expect(evaluate).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          transportKind: 'execute',
+          params: expect.objectContaining({ toolCall: expect.objectContaining({ kind: 'execute', rawInput: raw }) }),
+        }),
+      )
+      expect(evaluate.mock.calls[0]![0].dshTool).toBeUndefined()
+      expect(ask).toHaveBeenCalledOnce()
+    }
   },
 )
 
@@ -729,11 +768,16 @@ it('routes an exact lazy Antigravity patch through DSH preflight even when the d
   expect(f.evaluate).not.toHaveBeenCalled()
   f.evaluate.mockResolvedValue({ decision: 'allow-once', reason: 'Allowed by policy rule' })
   expect((await run(raw, call)).result).toMatchObject({ optionId: 'ok' })
-  expect(f.evaluate.mock.calls[0]![0].params.toolCall).toMatchObject({
-    name: 'apply_patch',
-    kind: 'execute',
-    rawInput: input,
+  expect(f.evaluate.mock.calls[0]![0]).toMatchObject({
+    transportKind: 'execute',
+    dshTool: { name: 'apply_patch' },
+    params: { toolCall: { name: 'apply_patch', kind: 'edit', rawInput: input } },
   })
+  f.evaluate.mockImplementationOnce(async ({ params }) =>
+    params.toolCall.kind === 'edit' ? 'deny-once' : 'allow-once',
+  )
+  expect((await run(raw, call)).result).toMatchObject({ optionId: 'decline-this' })
+  expect(f.evaluate).toHaveBeenCalledTimes(2)
   expect(f.ask).not.toHaveBeenCalled()
   const sandbox = { ...input, sandbox_permissions: 'danger-full-access', justification: 'Move beyond this workspace' }
   expect((await run(wrap(sandbox), call)).result).toMatchObject({ optionId: 'decline-this' })
@@ -867,9 +911,14 @@ it('preflights only direct lazy Antigravity patches and preserves execute policy
   expect((await run(envelope(malformed), call)).checks).toEqual(['invalid-patch'])
   expect(f.evaluate).not.toHaveBeenCalled()
   const input = { input: patchInput }
-  f.evaluate.mockResolvedValueOnce('deny-once')
+  f.evaluate.mockImplementationOnce(async ({ transportKind }) =>
+    transportKind === 'execute' ? 'deny-once' : 'allow-once',
+  )
   expect((await run(envelope(input), call)).result).toEqual({ outcome: 'selected', optionId: 'decline-this' })
-  expect(f.evaluate.mock.calls[0]![0].params.toolCall).toMatchObject({ kind: 'execute', rawInput: input })
+  expect(f.evaluate.mock.calls[0]![0]).toMatchObject({
+    transportKind: 'execute',
+    params: { toolCall: { kind: 'edit', rawInput: input } },
+  })
   expect(f.ask).not.toHaveBeenCalled()
   f.evaluate.mockResolvedValueOnce('allow-once')
   await run(undefined, { ...call, snapshot: envelope(malformed) })

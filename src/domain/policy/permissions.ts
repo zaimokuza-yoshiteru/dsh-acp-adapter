@@ -123,6 +123,7 @@ export interface AcpNativePermissionBridgeDeps {
   readonly isUnattended?: () => boolean
   readonly patchTargets?: readonly AcpPatchTarget[]
   readonly verifiedToolName?: string
+  readonly transportKind?: acp.ToolCallUpdate['kind']
   readonly onPolicyDenial?: (feedback: AcpPermissionFeedback) => void
   /** Local elicitation can also use the approval card, but its synthetic choices are not an ACP request. */
   readonly syntheticApproval?: boolean
@@ -993,6 +994,7 @@ export function createAcpNativePermissionHandler(
           requestId: id,
           profile: deps.permissionProfile ?? 'generic',
           ...(deps.verifiedToolName !== undefined && { dshTool: { name: deps.verifiedToolName } }),
+          ...(deps.transportKind !== undefined && { transportKind: deps.transportKind }),
           params,
           ...(signal === undefined ? {} : { signal }),
         })

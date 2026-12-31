@@ -62,7 +62,7 @@ async function permissionBridge(profile = 'antigravity', extra: string[] = []) {
 async function pendingApproval(
   name: string,
   args: Record<string, unknown>,
-  denyExecute = false,
+  denyExecute: boolean | 'transport' = false,
   native?: Partial<acp.ToolCallUpdate>,
   allow = false,
 ) {
@@ -79,10 +79,11 @@ async function pendingApproval(
       answers: [{ id: questions[0]!.id, selected: [questions[0]!.options![1]!.label] }],
     }),
   )
-  const evaluateBinary = vi.fn<NonNullable<AcpNativeApprovalService['evaluateBinary']>>(async ({ params }) =>
-    denyExecute && params.toolCall.kind === 'execute'
-      ? { decision: 'deny-once' as const, reason: 'Blocked' }
-      : NO_EXTERNAL_POLICY,
+  const evaluateBinary = vi.fn<NonNullable<AcpNativeApprovalService['evaluateBinary']>>(
+    async ({ params, transportKind }) =>
+      denyExecute && (denyExecute === 'transport' ? transportKind : params.toolCall.kind) === 'execute'
+        ? { decision: 'deny-once' as const, reason: 'Blocked' }
+        : NO_EXTERNAL_POLICY,
   )
   const toolCall: acp.ToolCallUpdate = native
     ? { toolCallId: 'native', rawInput: args, ...native }
@@ -175,7 +176,12 @@ it.each([
   { name: 'terminal_send', args: { text: 'x', command: 'data', submit: false } },
 ])('discloses $name as MCP data on both localized cards', async ({ name, args }) => {
   const { card, policy } = await approval(name, args)
-  expect(policy?.params.toolCall).toMatchObject({ kind: 'execute', name, rawInput: args })
+  expect(policy?.params.toolCall).toMatchObject({
+    kind: name === 'terminal_send' ? 'execute' : 'other',
+    name,
+    rawInput: args,
+  })
+  expect(policy?.transportKind).toBe('execute')
   expect(card).toMatchObject({ toolName: name, toolArgs: args })
   expect(card).not.toHaveProperty('commandLine')
   for (const reason of [card!.displayReason!.en, card!.displayReason!.zh]) {
@@ -325,9 +331,29 @@ it.each([
   expect(question).not.toContain('Command details were not provided')
 })
 
-it('preserves execute denials independently of file display and never consumes activity receipts', async () => {
-  const { result, card, policy } = await approval('read', { path: 'one' }, true)
-  expect(policy?.params.toolCall.kind).toBe('execute')
+it.each([
+  ['read', 'read'],
+  ['read_image', 'read'],
+  ['write', 'edit'],
+  ['edit', 'edit'],
+  ['str_replace_editor', 'edit'],
+  ['glob', 'search'],
+  ['grep', 'search'],
+  ['web_fetch', 'fetch'],
+  ['web_search', 'fetch'],
+  ['list_subagent_models', 'other'],
+] as const)(
+  'preserves the existing %s policy classification separately from a lazy execute wrapper',
+  async (name, kind) => {
+    const { card, question, policy } = await approval(name, { path: 'one' }, true)
+    expect(policy).toMatchObject({ dshTool: { name }, transportKind: 'execute', params: { toolCall: { kind, name } } })
+    expect(card ?? question).toBeDefined()
+  },
+)
+
+it('allows a policy to deny the transport kind independently of file classification', async () => {
+  const { result, card, policy } = await approval('read', { path: 'one' }, 'transport')
+  expect(policy?.params.toolCall.kind).toBe('read')
   expect(result.outcome).toMatchObject({ optionId: 'no' })
   expect(card).toBeUndefined()
 })
@@ -417,6 +443,7 @@ it('audits the live lazy MCP target, suppresses human-only routing and withdraws
   await dispatch(native, { ...scope, review: undefined, handler: manual })
   expect(manual).toHaveBeenCalledWith(native, expect.anything(), expect.anything(), undefined, undefined, {
     humanReviewOnly: true,
+    transportKind: 'execute',
   })
   for (const patch of [
     { name: null, rawInput: undefined },
@@ -441,7 +468,7 @@ it('audits the live lazy MCP target, suppresses human-only routing and withdraws
       expect.anything(),
       undefined,
       undefined,
-      { humanReviewOnly: true },
+      { humanReviewOnly: true, transportKind: 'execute' },
     )
   }
   expect((await dispatch(request('unknown'))).outcome).toMatchObject({ optionId: 'no' })

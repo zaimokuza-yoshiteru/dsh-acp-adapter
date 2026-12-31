@@ -64,12 +64,12 @@ Pass `request.signal` to your rule service and release resources on cancellation
 
 ## DSH patch syntax check
 
-On `session/request_permission`, the adapter verifies that the current MCP connection exposes the official DSH `apply_patch` tool and loads that tool’s own parser. The request itself must supply the arguments in `rawInput` or in an exact, verified MCP wrapper (CodeBuddy `rawInput.params` or Codex `rawInput.arguments`). Automatic syntax rejection requires a single non-blank `input` string of at most 262,144 UTF-16 code units and no other arguments. Earlier tool updates can supply context to a policy or a card. They may be incomplete, so they cannot trigger a syntax rejection on their own. The check never reads or writes target files or tests whether the patch applies to their contents.
+On `session/request_permission`, the adapter verifies that the current MCP connection exposes the official DSH `apply_patch` tool and loads that tool’s own parser. The request itself must supply the arguments in `rawInput` or in an exact, verified MCP wrapper (CodeBuddy `rawInput.params`, Codex `rawInput.arguments` or Antigravity `rawInput.Arguments`). Automatic syntax rejection requires a single non-blank `input` string of at most 262,144 UTF-16 code units and no other arguments. Earlier tool updates can supply context to a policy or a card. They may be incomplete, so they cannot trigger a syntax rejection on their own. The check never reads or writes target files or tests whether the patch applies to their contents.
 
 With Host enabled, preflight also recognizes the official DSH `switch` wrapper after verifying the original tool, parameter definition and execution function. It never selects a host, connects over SSH or grants access. Custom routes, explicit host arguments and unverified wrappers do not trigger automatic syntax rejection.
 
 - On a definite syntax error, the adapter selects the unique `reject_once` before calling any policy provider. If no unique rejection exists, it cancels the request. Neither path opens an approval card or grants access.
-- For verified calls with unambiguous arguments, policy receives the complete patch in `params.toolCall.rawInput.input`, including the body unpacked from either wrapper above. Only the human card uses the file list. A string `toolSummary` can accompany the input on that card. Complete patches above the parsing limit still reach policy.
+- For verified calls with unambiguous arguments, policy receives the complete patch in `params.toolCall.rawInput.input`, including the body unpacked from any of these wrappers. Only the human card uses the file list. A string `toolSummary` can accompany the input on that card. Complete patches above the parsing limit still reach policy.
 - Conflicting claims to a tool on this connection, missing patch bodies and ambiguous arguments cannot receive an automatic grant. Pending manual decisions remain revocable. An Agent-native tool name alone cannot establish DSH ownership.
 - The original choices determine the policy event. Expandable patch cards use DSH fixed-choice questions, so listening only to native `approval/request` misses those ACP requests. DSH independently checks access at execution.
 - The current permission reply carries only an option ID or cancellation. A short syntax explanation can accompany the next independently admitted `session/prompt` for the same Agent and ACP session. Cancellation or replacement can discard it.
@@ -82,14 +82,17 @@ From the session header, choose **More actions → Troubleshooting and feedback 
 
 ## Request and result contract
 
-| Field       | Meaning                                                                                                                      |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `agent`     | Live DSH `Agent` that executes the call. When a parent displays the request, this still refers to the original child.        |
-| `requestId` | Local identity for the `asked` and `decided` audit pair. Never cache decisions by external `toolCallId` alone.               |
-| `profile`   | Runtime resolved by the adapter, defaulting to `generic`. Profile names, IDs and request `_meta` cannot substitute for it.   |
-| `dshTool`   | Optional. The `name` comes from a live bridge definition. Absent for native tools, other MCP servers and title-only matches. |
-| `params`    | ACP request cloned and frozen before the first asynchronous yield, including original option IDs, kinds and names.           |
-| `signal`    | Combined request and service cancellation. Handle cancellation. Elapsed time never grants permission.                        |
+| Field           | Meaning                                                                                                                      |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `agent`         | Live DSH `Agent` that executes the call. When a parent displays the request, this still refers to the original child.        |
+| `requestId`     | Local identity for the `asked` and `decided` audit pair. Never cache decisions by external `toolCallId` alone.               |
+| `profile`       | Runtime resolved by the adapter, defaulting to `generic`. Profile names, IDs and request `_meta` cannot substitute for it.   |
+| `dshTool`       | Optional. The `name` comes from a live bridge definition. Absent for native tools, other MCP servers and title-only matches. |
+| `params`        | ACP request cloned and frozen before the first asynchronous yield, including original option IDs, kinds and names.           |
+| `transportKind` | Optional. The `toolCall.kind` of this `session/request_permission` only. Earlier updates and metadata never supply it.       |
+| `signal`        | Combined request and service cancellation. Handle cancellation. Elapsed time never grants permission.                        |
+
+`params.toolCall.kind` keeps the existing operation classification. For example, Antigravity’s `call_mcp_tool` may label both a file read and a patch as `execute`. Once the adapter verifies the target, the policy sees `read` and `edit` respectively, with `transportKind` still set to `execute`. To also deny every request sent as `execute`, use `request.params.toolCall.kind === 'execute' || request.transportKind === 'execute'` in the same rule above. Check `dshTool.name` and the actual arguments before granting access to a DSH tool. A kind alone cannot establish identity.
 
 Return one of the following strings or an object of the form `{ decision, reason?: string }`.
 

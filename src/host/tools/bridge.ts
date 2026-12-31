@@ -32,7 +32,7 @@ import { Server } from '@modelcontextprotocol/server'
 import { NodeStreamableHTTPServerTransport } from '@modelcontextprotocol/node'
 import { AcpHostSettlementError } from '../../runtime/session/mcp-lease.ts'
 import type { AcpMcpLease } from '../../runtime/session/mcp-lease.ts'
-import { bridgeToolIdentity } from './bridge-tool-identity.ts'
+import { antigravityToolKind, bridgeToolIdentity } from './bridge-tool-identity.ts'
 import { withDshTeamPermissionPresentation } from '../../domain/policy/permissions.ts'
 import {
   isAntigravityInteractionCall,
@@ -1627,14 +1627,7 @@ export async function createDshToolBridge(
         call.content,
         name,
       )
-      const isAgyExec = name === 'bash' || name === 'pwsh' || name.startsWith('terminal_')
-      const isAgyRead = name === 'read' || name === 'read_image'
-      const isAgyEdit =
-        name === 'edit' || name === 'write' || name === 'str_replace_editor' || (agyDeferred && name === 'apply_patch')
-      const isAgySearch = name === 'glob' || name === 'grep'
-      const isAgyFetch = name === 'web_fetch' || name === 'web_search'
-      const resetAgyExecKind =
-        agyDeferred && call.kind === 'execute' && !isAgyExec && !isAgyRead && !isAgyEdit && !isAgySearch && !isAgyFetch
+      const kind = antigravityToolKind(name, agyDeferred, call.kind)
 
       // Same tool title as the native host. Transport capability names stay out of the conversation row.
       return presentTeam(
@@ -1645,12 +1638,7 @@ export async function createDshToolBridge(
           ...(content !== undefined ? { content } : {}),
           title: typeof title === 'string' && title.trim() ? title : name,
           name,
-          ...(isAgyExec ? { kind: 'execute' as const } : {}),
-          ...(isAgyRead ? { kind: 'read' as const } : {}),
-          ...(isAgyEdit ? { kind: 'edit' as const } : {}),
-          ...(isAgySearch ? { kind: 'search' as const } : {}),
-          ...(isAgyFetch ? { kind: 'fetch' as const } : {}),
-          ...(resetAgyExecKind ? { kind: 'other' as const } : {}),
+          ...(kind !== undefined && { kind }),
         },
         definition,
       )

@@ -142,7 +142,11 @@ export interface AcpSessionRuntimeOptions {
     onPolicyDenial?: (feedback: AcpPermissionFeedback) => void,
     reviewContext?: AcpPermissionReviewContext,
     verifiedToolName?: string,
-    hints?: { readonly humanReviewOnly?: true; readonly patchTargets?: readonly AcpPatchTarget[] },
+    hints?: {
+      readonly humanReviewOnly?: true
+      readonly patchTargets?: readonly AcpPatchTarget[]
+      readonly transportKind?: acp.ToolCallUpdate['kind']
+    },
   ) => Promise<acp.RequestPermissionResponse>
   readonly onPermissionCheck?: (
     check: AcpPermissionCheck,

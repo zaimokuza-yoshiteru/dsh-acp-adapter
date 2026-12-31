@@ -71,7 +71,7 @@ export function profilePermissionHandlers(
     signal?: AbortSignal,
     policy?: Pick<
       AcpNativePermissionBridgeDeps,
-      'onPolicyDenial' | 'syntheticApproval' | 'verifiedToolName' | 'humanReviewOnly' | 'patchTargets'
+      'onPolicyDenial' | 'syntheticApproval' | 'verifiedToolName' | 'humanReviewOnly' | 'patchTargets' | 'transportKind'
     >,
     context?: AcpPermissionReviewContext,
   ): Promise<acp.RequestPermissionResponse> => {

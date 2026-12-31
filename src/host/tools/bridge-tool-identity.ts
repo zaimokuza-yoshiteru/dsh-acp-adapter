@@ -25,6 +25,25 @@ import {
 import { devinTitledTool, devinToolTitleHint } from '../../agents/devin.ts'
 import { plainToolRecord, qualifiedMcpTool, type CorrelatedMcpIdentity } from '../../agents/mcp-tool.ts'
 
+/**
+ * Preserve the Antigravity kinds understood by existing policy plugins.
+ * The activity renderer uses the same classification, never the reverse:
+ * permission decisions must not read remembered names or consume receipts.
+ */
+export function antigravityToolKind(
+  name: string,
+  deferred: boolean,
+  kind: acp.ToolCallUpdate['kind'],
+): acp.ToolCallUpdate['kind'] {
+  if (name === 'bash' || name === 'pwsh' || name.startsWith('terminal_')) return 'execute'
+  if (name === 'read' || name === 'read_image') return 'read'
+  if (name === 'edit' || name === 'write' || name === 'str_replace_editor' || (deferred && name === 'apply_patch'))
+    return 'edit'
+  if (name === 'glob' || name === 'grep') return 'search'
+  if (name === 'web_fetch' || name === 'web_search') return 'fetch'
+  return deferred && kind === 'execute' ? 'other' : kind
+}
+
 /** Resolve wire evidence against the advertised directory of this specific connection. */
 export function bridgeToolIdentity(
   wireProfile: string | undefined,
@@ -257,13 +276,20 @@ export function bridgeToolIdentity(
       const name = definition.name
       // Preserve the policy's exact envelope semantics (including non-patch
       // Codex requests). Never synthesize path aliases from activity output.
+      const kind =
+        name === 'apply_patch' && call.kind !== 'execute'
+          ? 'edit'
+          : wireProfile === 'antigravity'
+            ? antigravityToolKind(name, source === 'antigravity-deferred-input', call.kind)
+            : name === 'bash'
+              ? 'execute'
+              : call.kind
       const effective: acp.ToolCallUpdate = {
         ...call,
         name,
         title: name,
         ...(wrapped && { rawInput: wrapped }),
-        ...(name === 'apply_patch' && call.kind !== 'execute' && { kind: 'edit' }),
-        ...((name === 'bash' || (wireProfile === 'antigravity' && name === 'pwsh')) && { kind: 'execute' }),
+        ...(kind !== undefined && { kind }),
       }
       Object.defineProperty(inspection, permissionEvidence, {
         value: Object.freeze({
