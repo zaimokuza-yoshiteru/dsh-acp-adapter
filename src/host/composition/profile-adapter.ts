@@ -3707,6 +3707,7 @@ export class AcpProfileAdapter extends LlmAdapter {
           {
             onDelegationBlocked,
             onReviewReply: activities.reviewReply,
+            observePermission: activities.observePermission,
             ...(approvalActor(self.profileId, profile) !== undefined ? { reviewInput: () => reviewInput } : {}),
             projection: validatedPrompt.projection,
             hostBodySignal,

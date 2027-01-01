@@ -766,6 +766,11 @@ const zh = {
   'activity.output.diff': '文件差异：{path}',
   'activity.output.terminal': '终端引用，无法在此工具记录中打开：{id}',
   'activity.output.unknown': '此工具输出类型无法展示：{type}',
+  'activity.mcpApproval.declined': '本次工具请求已被拒绝。如需继续，请核对操作内容后重新发起。',
+  'activity.mcpApproval.dismissed': '本次审批已取消。需要继续时，请重新发起工具请求。',
+  'activity.mcpApproval.interrupted':
+    'DSH 未能完成审批。请重新发起请求。如果再次失败，请在「{audit}」查看「{permissions}」记录。',
+  'activity.mcpApproval.invalid': '本次答复与审批选项不匹配。请重新发起请求，并在新的审批卡片上选择。',
   'activity.mcpApproval.rejected':
     'MCP 工具未获授权。请求可能被拒绝，也可能是审批答复未送达。请在「{audit}」查看「{permissions}」记录，并核对 Agent 的审批设置。',
   'activity.mcpApproval.cancelled':
@@ -1728,6 +1733,12 @@ const en: Record<AcpLocaleKey, string> = {
   'activity.output.diff': 'File difference: {path}',
   'activity.output.terminal': 'Terminal reference that cannot be opened in this tool record: {id}',
   'activity.output.unknown': 'This tool output type cannot be displayed: {type}',
+  'activity.mcpApproval.declined': 'This tool request was declined. Review the action before requesting it again.',
+  'activity.mcpApproval.dismissed': 'Approval was cancelled. Request the tool again if you want to continue.',
+  'activity.mcpApproval.interrupted':
+    'DSH could not complete approval. Retry the request. If it fails again, check “{permissions}” in “{audit}”.',
+  'activity.mcpApproval.invalid':
+    'The reply did not match an approval option. Request the tool again and choose an option on the new card.',
   'activity.mcpApproval.rejected':
     'MCP approval failed. The request may have been declined or the reply may not have arrived. Check “{permissions}” in “{audit}” and the Agent’s approval settings.',
   'activity.mcpApproval.cancelled':

@@ -915,7 +915,8 @@ export function ActivityRow(props: {
     )
   }
   if (usesNativeActivityToolProjection(full)) {
-    const approval = full.status === 'failed' ? mcpApprovalIssue(detailValue(full)) : undefined
+    const error = full.status === 'failed' ? mcpApprovalIssue(detailValue(full)) : undefined
+    const approval = error && (full.display?.mcpApproval ?? error)
     return h(
       'div',
       null,

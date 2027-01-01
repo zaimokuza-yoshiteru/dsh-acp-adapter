@@ -105,6 +105,7 @@ export function profilePermissionHandlers(
       'onPolicyDenial' | 'syntheticApproval' | 'verifiedToolName' | 'humanReviewOnly' | 'patchTargets' | 'transportKind'
     >,
     context?: AcpPermissionReviewContext,
+    onRecorded?: AcpPermissionReviewContext['onRecorded'],
   ): Promise<acp.RequestPermissionResponse> => {
     const binding = host.questions()
     if (binding === undefined) return { outcome: { outcome: 'cancelled' } }
@@ -116,6 +117,7 @@ export function profilePermissionHandlers(
             append: async (record) => {
               await host.sidecar!.append(SessionId(sessionId), record)
               context?.onRecorded?.(record.data)
+              onRecorded?.(record.data)
               const phase = record.data.phase
               if (phase === 'ai-review-started' || phase === 'ai-review-result') reviewed = true
               if (reviewed && (phase === 'ai-review-result' || phase === 'decided' || phase === 'decision-withdrawn')) {
@@ -212,7 +214,7 @@ export function profilePermissionHandlers(
         }
       },
     }),
-    onPermissionRequest: (params, signal, onPolicyDenial, context, verifiedToolName, hints) =>
+    onPermissionRequest: (params, signal, onPolicyDenial, context, verifiedToolName, { onRecorded, ...hints } = {}) =>
       handlePermission(
         params,
         signal,
@@ -222,6 +224,7 @@ export function profilePermissionHandlers(
           ...(verifiedToolName !== undefined && { verifiedToolName }),
         },
         context,
+        onRecorded,
       ),
     onPermissionCheck: async (check, request) => {
       await host.sidecar?.append(SessionId(sessionId), {

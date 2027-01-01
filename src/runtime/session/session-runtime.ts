@@ -147,6 +147,7 @@ export interface AcpSessionRuntimeOptions {
       readonly humanReviewOnly?: true
       readonly patchTargets?: readonly AcpPatchTarget[]
       readonly transportKind?: acp.ToolCallUpdate['kind']
+      readonly onRecorded?: AcpPermissionReviewContext['onRecorded']
     },
   ) => Promise<acp.RequestPermissionResponse>
   readonly onPermissionCheck?: (
@@ -283,6 +284,10 @@ export interface AcpPermissionReviewContext {
 
 /** Options for one `prompt()` call. */
 export interface AcpPromptOptions {
+  /** Bind the display receipt before waiting for a human, independently of AI review. */
+  readonly observePermission?: (
+    request: acp.RequestPermissionRequest,
+  ) => ReturnType<typeof observeReviewReply> | undefined
   readonly onReviewReply?: (receipt: ReviewReplyActivity) => void
   readonly onDelegationBlocked?: (reason: string) => void
   /** Identity changes when the Host admits new steering input in the same ACP prompt. */
@@ -527,7 +532,8 @@ export class AcpSessionRuntime {
   private refreshBindingSessionId: string | undefined
   private lastRestoreRefreshedCancelledSessionValue = false
   private promptActive = false
-  private activeReview: Pick<AcpPromptOptions, 'reviewInput' | 'onReviewReply' | 'onDelegationBlocked'> | undefined
+  private activeReview:
+    Pick<AcpPromptOptions, 'reviewInput' | 'onReviewReply' | 'onDelegationBlocked' | 'observePermission'> | undefined
   /** One map per active prompt. Tool call ids are only meaningful inside this
    * lifetime for permission enrichment and must never leak into another turn. */
   private promptToolSnapshots: Map<string, acp.ToolCallUpdate> | undefined

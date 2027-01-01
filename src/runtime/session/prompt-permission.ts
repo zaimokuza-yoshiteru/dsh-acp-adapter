@@ -141,6 +141,9 @@ async function decidePermission(
   const hasDirectInput = params.toolCall.rawInput !== undefined
   const directKind = params.toolCall.kind
   const request = { ...params, toolCall }
+  // Reserve the call before inspection can yield, even if this attempt is
+  // later cancelled. A repeated call id invalidates any previous display hint.
+  const observed = review?.observePermission?.(request)
   const input = review?.reviewInput?.()
   // Capture before the first await. A later snapshot cannot supply missing consent or arguments.
   // A subagent can ask before its child session is attached. These callbacks
@@ -244,6 +247,8 @@ async function decidePermission(
     ownedByBridge && lease !== undefined ? AbortSignal.any([inspectionSignal, lease.signal]) : inspectionSignal
   const sessionModel = input?.model?.()
   const intent = input?.capture?.()
+  const observation = verifiedToolName && !ambiguous ? observed : undefined
+  const onRecorded = observation?.recorded
   let denial: AcpPermissionFeedback | undefined
   const pending = handler(
     { ...request, toolCall: policyCall },
@@ -278,8 +283,9 @@ async function decidePermission(
         (verifiedToolName === undefined && isDevinMcpRequest(scope.agent(), request.toolCall)),
     },
     ambiguous ? undefined : verifiedToolName,
-    humanOnly || patch?.targets || directKind !== undefined
+    humanOnly || patch?.targets || directKind !== undefined || onRecorded
       ? {
+          ...(onRecorded && { onRecorded }),
           ...(humanOnly && { humanReviewOnly: true }),
           ...(!ambiguous && patch?.targets && { patchTargets: patch.targets }),
           ...(directKind !== undefined && { transportKind: directKind }),
@@ -305,11 +311,14 @@ async function decidePermission(
       if (denial.unattended) review?.onDelegationBlocked?.(denial.text)
     }
   }
-  if (response.outcome.outcome === 'cancelled') rememberDenial()
-  else {
+  if (response.outcome.outcome === 'cancelled') {
+    rememberDenial()
+    observation?.delivered(response)
+  } else {
     delivery.delivered = () => {
       rememberDenial()
       receipt?.delivered(response)
+      observation?.delivered(response)
     }
   }
   return response
