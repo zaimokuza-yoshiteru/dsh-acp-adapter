@@ -3,6 +3,10 @@ name: Manual checks
 on:
   workflow_dispatch:
     inputs:
+      windows_file_links:
+        description: Check ACP file previews in Edge and signed DSH Desktop on Windows (no accounts)
+        type: boolean
+        default: false
       devin_account:
         description: Compare the signed-in Devin plan on Windows using the existing test account (no model calls)
         type: boolean
@@ -16,6 +20,13 @@ permissions:
   contents: read
 
 jobs:
+  windows-file-links:
+    name: Windows file links (Edge and packaged DSH Desktop)
+    if: github.event_name == 'workflow_dispatch' && inputs.windows_file_links
+    uses: ./.github/workflows/windows-file-links.yml
+    with:
+      build: true
+
   registry-checkpoint:
     name: Rehearse frozen Registry checkpoint
     if: github.event_name == 'workflow_dispatch' && inputs.registry_checkpoint

@@ -55,7 +55,7 @@ Antigravity 可以按需加载工具。插件会提供完整的可用工具列�
 
 插件只为 Antigravity 请求[预加载](https://antigravity.google/docs/mcp/#tool-loading-lazy-vs-eager)。启用工具的定义合计超过 32 KiB 时省略提示，由客户端决定加载时间。维护者在已启用的 `mcp/tools/list` 诊断中可查看过滤后、添加提示前的 UTF-8 字节数 `schemaBytes` 和附带提示的工具数 `eagerHintCount`。`catalogBytes` 则包含提示，不能直接用于判断是否超过阈值。
 
-直连请求必须匹配当前会话的服务名和完整工具名。缺少 MCP 元数据时还要匹配 `Run` 标题。对延迟加载的 `call_mcp_tool`，适配器同时核对本次请求的 `ServerName`、`ToolName` 和 `MCP Tool <工具名>` 标题。可选的 `Arguments` 必须是对象。`_meta.antigravity.autoReview` 不能授权。身份冲突或出现额外字段时，原始请求会保留供人工核对。工具停用后，待处理的审批立即失效。
+直连请求必须匹配当前会话的服务名和完整工具名。缺少 MCP 元数据时还要匹配 `Run` 标题。对延迟加载的 `call_mcp_tool`，适配器同时核对本次请求的 `ServerName`、`ToolName` 和 `MCP Tool <工具名>` 标题。活动可以展示缺少 `Arguments` 的调用。自动批准要求本次审批请求明确提供标题和对象格式的 `Arguments`，无参数时传 `{}`。`_meta.antigravity.autoReview` 不能授权。身份冲突或出现额外字段时，原始请求会保留供人工核对。工具停用后，待处理的审批立即失效。
 
 </details>
 

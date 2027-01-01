@@ -37,8 +37,9 @@ DSH 0.4.0 的 RC 维护线已冻结在插件 `0.4.0-rc.2.6`。`0.4.0-alpha` 保�
 [发布工作流](../.github/workflows/publish.yml)在打包前会对标签实际指向的提交再次核对完整 push CI。缺少成功记录或无法核实时，工作流会在冻结目录前停止。默认版本调整使用单独的工作流，无需重发包。
 
 1. 在 Ubuntu 24.04 冻结 [Agent 目录快照](#agent-目录快照)，执行测试、构建、打包和独立安装检查。若引入原生二进制或更换打包工具链，先用同一提交、锁文件和冻结快照在 Linux x64 与 macOS ARM64 各自执行 `pnpm install --frozen-lockfile` 和 `npm pack`，避免跨目录共享 `node_modules` 影响源码映射。随后逐字节比对并验证两端安装。
-2. 通过 `npm-publish` 环境保护后，将已验证的 CI 安装包发布到对应的 npm 通道。
-3. `github-release` 任务核对 npm 版本和校验值，创建或复用 GitHub Release，附加同一份安装包。它不会重新打包或覆盖内容不同的同名资产。
+2. [Windows 文件链接专项](../test/e2e/windows-desktop.md)核对上一步安装包的 SHA-256，再用同一份包在 Edge 和签名版 DSH 桌面端复测。任一端失败都不能进入 npm 发布。升级宿主时需同时核对 Windows 安装器版本及校验值。
+3. 通过 `npm-publish` 环境保护后，将已验证的 CI 安装包发布到对应的 npm 通道。
+4. `github-release` 任务核对 npm 版本和校验值，创建或复用 GitHub Release，附加同一份安装包。它不会重新打包或覆盖内容不同的同名资产。
 
 ### 发布后
 

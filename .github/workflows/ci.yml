@@ -220,6 +220,7 @@ jobs:
       actions: read
     outputs:
       shards: ${{ steps.plan.outputs.shards }}
+      windows_links: ${{ steps.plan.outputs.windows_links }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -236,8 +237,16 @@ jobs:
           PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
         run: |
-          shards="$(node scripts/ci-coverage.ts)"
-          echo "shards=$shards" | tee -a "$GITHUB_OUTPUT"
+          set -eo pipefail
+          node scripts/ci-coverage.ts | tee -a "$GITHUB_OUTPUT"
+
+  windows-file-links:
+    needs: [ui-plan, published-compatibility]
+    if: needs.ui-plan.outputs.windows_links == 'true'
+    uses: ./.github/workflows/windows-file-links.yml
+    with:
+      artifact: npm-release-tarball-${{ github.run_id }}-${{ needs.published-compatibility.outputs.linux-attempt }}
+      sha256: ${{ needs.published-compatibility.outputs.linux-sha256 }}
 
   native-ui-shards:
     name: Native UI (${{ matrix.shard }})
@@ -348,11 +357,18 @@ jobs:
   # Preserve the required check name while making every shard mandatory.
   native-ui:
     name: Native UI parity (exact source scaffold)
-    needs: native-ui-shards
+    needs: [ui-plan, native-ui-shards, windows-file-links]
     if: always()
     runs-on: ubuntu-24.04
     steps:
       - name: Require all native UI shards
         env:
           SHARD_RESULT: ${{ needs.native-ui-shards.result }}
-        run: test "$SHARD_RESULT" = success
+          WINDOWS_PLANNED: ${{ needs.ui-plan.outputs.windows_links }}
+          WINDOWS_RESULT: ${{ needs.windows-file-links.result }}
+        run: |
+          test "$SHARD_RESULT" = success
+          case "$WINDOWS_PLANNED:$WINDOWS_RESULT" in
+            true:success|false:skipped) ;;
+            *) echo "::error::Windows file link checks did not match the CI plan"; exit 1 ;;
+          esac
