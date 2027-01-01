@@ -22,8 +22,10 @@ const windowsInputs = [
   /^(?:package\.json|pnpm-(?:workspace|lock)\.yaml|\.nvmrc|cordis\.patch\.yml|tsdown\.config\.ts)$/,
   /^\.github\/workflows\/(?:ci|manual-checks|publish|windows-file-links)\.yml$/,
   /^scripts\/(?:check-windows-file-links|install-windows-link-host|ci-coverage|dsh-target)\./,
-  /^src\/(?:index\.ts|client\/index\.ts|runtime\/text-block-boundary\.|protocol\/|remote\/|host\/composition\/(?:profile-adapter|turn-activities)\.)/,
-  /^(?:src|test)\/.*(?:session|conversation|chat|activit(?:y|ies)|stream|message|reply|replies|fork|handoff|replay|history|timeline|turn-|file|preview|assistant|continuity|path-scope|workspace|windows-path|resource|markdown|native-tool|composer)/i,
+  /^src\/(?:index\.ts|runtime\/|protocol\/|remote\/|persistence\/|host\/composition\/|client\/(?:index\.ts|coordinator\/))/,
+  /^(?:src|test)\/.*(?:session|conversation|chat|activit(?:y|ies)|stream|message|reply|replies|timeline|turn-|assistant|composer)/i,
+  /^(?:src|test)\/.*(?:fork|handoff|replay|history|continuity|working-directory|workspace)/i,
+  /^(?:src|test)\/.*(?:file|preview|path|resource|markdown|native-tool)/i,
   /^test\/(?:mock-agent\/|contracts\/(?:ci|release)-workflow\.)/,
 ]
 

@@ -183,6 +183,8 @@ describe('CI coverage and isolation', () => {
       'src/host/composition/session-audience.ts',
       'src/domain/session/assistant-content.ts',
       'src/persistence/activity-preview.ts',
+      'src/persistence/sidecar.ts',
+      'src/host/composition/working-directory-guard.ts',
       'src/contract/windows-path.ts',
       'test/mock-agent/regression-turn.ts',
       'test/e2e/acp-file-links.e2e.ts',
