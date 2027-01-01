@@ -372,6 +372,52 @@ it('does not use a filtered list omission as proof of a blank or absent child', 
   )
 })
 
+it.each(['acknowledged', 'lost reply'] as const)(
+  'refreshes a repaired blank before opening without recreating it (%s)',
+  async (receipt) => {
+    const create = vi.fn(async () => {
+      if (receipt === 'lost reply') throw new Error('connection lost')
+      return child
+    })
+    const refresh = vi.fn(async () => {})
+    const sessions = {
+      create,
+      refresh,
+      list: { getSnapshot: () => ({ byId: { [child]: { blank: refresh.mock.calls.length > 1 } } }) },
+    }
+    const values = { sessionListMetadata: { blank: true, lastPromptAt: null }, agentPreset: 'standard' }
+    const projections = async () => ({ ok: true, value: { kind: 'sequenced', values } })
+    const list = async () => ({
+      ok: true,
+      value: {
+        items: [
+          {
+            sessionId: child,
+            agentAvailable: create.mock.calls.length > 0,
+            blank: create.mock.calls.length > 0,
+            cwd: '/work',
+            projections: { values },
+          },
+        ],
+      },
+    })
+    const roster = { list: async () => ({ ok: true, value: { presets: [{ id: 'standard', isDefault: true }] } }) }
+    const ctx = {
+      remote: { session: { list, projections } },
+      get: (name: string) => (name === 'sessions' ? sessions : roster),
+    } as never
+    const repair = new DefaultPresetRepair()
+    if (receipt === 'lost reply') {
+      await expect(repair.run(ctx, child, current)).rejects.toThrow('connection lost')
+      expect(refresh).not.toHaveBeenCalled()
+    }
+    await expect(repair.run(ctx, child, current)).resolves.toBe(child)
+    expect(create).toHaveBeenCalledExactlyOnceWith({ sessionId: child, cwd: '/work' })
+    expect(refresh).toHaveBeenCalledTimes(2)
+    expect(sessions.list.getSnapshot().byId[child]?.blank).toBe(true)
+  },
+)
+
 it('uses exact cold blankness for mode repair and rejects a different published identity', async () => {
   const list = async () => ({
     ok: true,

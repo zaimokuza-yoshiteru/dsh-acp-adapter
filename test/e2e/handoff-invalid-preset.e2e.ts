@@ -85,9 +85,16 @@ it.each(['hidden', 'broken'] as const)(
         await dialog.getByRole('button', { name: 'Open the created session', exact: true }).click()
       }
       const child = required(requested)
-      await page.locator(`[data-conversation-session="${child}"]`).waitFor()
-      await page.getByRole('button', { name: /^Select model, current Mock Model B/ }).waitFor()
-      await page.getByRole('button', { name: 'Legacy mode', exact: true }).waitFor()
+      const opened = page.locator(`[data-conversation-session="${child}"]`)
+      await opened.waitFor()
+      const projection = await ctx.sessionController.projections({ sessionId: child }, signal)
+      expect(projection?.values.agentPreset).toBe('standard')
+      expect(projection?.values.sessionListMetadata?.blank).toBe(true)
+      expect(ctx.agents.get(child)).toBeDefined()
+      // A title label alone cannot change modes. Check the actual repaired
+      // child's controls before any reload or additional navigation.
+      await opened.getByRole('button', { name: /^Select model, current Mock Model B/ }).waitFor()
+      await opened.getByRole('button', { name: 'Legacy mode', exact: true }).waitFor()
       const evidence = process.env.DSH_E2E_EVIDENCE_DIR
       if (evidence) await page.screenshot({ path: join(evidence, 'handoff-' + state + '.png'), animations: 'disabled' })
       expect((await sessions()).filter((id) => !before.includes(id))).toEqual([child])

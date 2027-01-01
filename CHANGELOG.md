@@ -9,6 +9,7 @@ This log also covers release candidates. Check [GitHub Releases](https://github.
 ### 中文
 
 - 适配 DSH 0.4.1-alpha.2 和新版 Cordis，修复会话服务与 MCP 工具在卸载时的清理。
+- 原会话模式失效时，选择默认模式继续后，新会话会立即显示模式选择器。
 - 工具启动中断时会提示重试，保留原会话的恢复记录和待交接的目录，不会自动重发请求。
 - 展开输入框后，等待 Agent 确认设置时也能用 Enter 换行。交接摘要会随内容调整高度。插件设置中的套餐入口与对应 Agent 同行。
 - 从 ACP 回复打开本地文件后，可使用 DSH 侧栏编辑并保存受支持的 UTF-8 文本。
@@ -16,6 +17,7 @@ This log also covers release candidates. Check [GitHub Releases](https://github.
 ### English
 
 - Supports DSH 0.4.1-alpha.2 and its Cordis lifecycle, including cleanup of session services and MCP tools on unload.
+- If the original mode becomes unavailable, choosing the default mode restores the mode picker in the new chat immediately.
 - If tool startup is interrupted, the adapter asks you to retry and preserves the original session’s recovery state and pending directory handoff. It won’t resend the request automatically.
 - Enter inserts a line break in the expanded composer while Agent settings are pending. Handoff summaries resize with their content. Plan controls sit beside the corresponding Agent in settings.
 - Open a local file from an ACP reply to edit and save supported UTF-8 text in the DSH sidebar.
