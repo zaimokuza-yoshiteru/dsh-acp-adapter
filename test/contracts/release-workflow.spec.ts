@@ -65,7 +65,25 @@ describe('npm release contract', () => {
   const verify = defaults.jobs['verify-default']
   const commands = (job: Job) => job.steps?.map((step) => step.run).join('\n') ?? ''
 
-  it('separates manual default selection from publishing and verifies both installation paths', () => {
+  it('dispatches the same tag only after a successful RC release, outside both OIDC jobs', () => {
+    const queue = workflow.jobs['queue-default']
+    expect(queue).toMatchObject({
+      needs: ['pack', 'github-release'],
+      if: "github.ref_type == 'tag' && needs.pack.outputs.dist-tag == 'next'",
+      permissions: { actions: 'write' },
+    })
+    expect(queue.steps).toHaveLength(1)
+    expect(queue.steps[0].env).toEqual({ GH_TOKEN: '${{ github.token }}' })
+    expect(commands(queue)).toContain('actions/workflows/npm-default.yml/dispatches')
+    expect(commands(queue)).toContain('-f ref="$GITHUB_REF_NAME"')
+    expect(commands(queue)).toContain('inputs[install_verified]=true')
+    expect(commands(queue)).not.toMatch(/run watch|npm (publish|dist-tag)/)
+    for (const job of Object.values<Job>(workflow.jobs)) {
+      if (job !== queue) expect(job.permissions?.actions).not.toBe('write')
+    }
+  })
+
+  it('retains manual preview and verifies both installation paths before requesting approval', () => {
     expect(defaults.concurrency).toEqual(workflow.concurrency)
     expect(defaults.concurrency).toMatchObject({ group: 'npm-publish', queue: 'max', 'cancel-in-progress': false })
     expect(Object.keys(defaults.on)).toEqual(['workflow_dispatch'])
@@ -77,12 +95,25 @@ describe('npm release contract', () => {
     expect(commands(plan)).toContain('gh release download')
     expect(commands(plan)).toContain('node scripts/npm-default.ts plan')
     expect(commands(plan)).toContain('install-gate.ts --spec "@zaimokuza/dsh-acp-adapter@${GITHUB_REF_NAME#v}"')
+    const upgrade = plan.steps.find((s: Step) => s.run?.includes('--update-spec'))
+    expect(upgrade.if).toBe("steps.plan.outputs.change == 'true'")
+    expect(upgrade.env).toEqual({
+      PREVIOUS: '${{ steps.plan.outputs.previous }}',
+      PREVIOUS_DSH: '${{ steps.plan.outputs.previousHost }}',
+      TARGET_DSH: '${{ steps.plan.outputs.target }}',
+    })
+    expect(upgrade.run).toContain('"@deepseek-ai/dsh@$PREVIOUS_DSH"')
+    expect(upgrade.run).toContain('--baseline-host-root "$baseline"')
+    expect(upgrade.run).toContain('--spec "@zaimokuza/dsh-acp-adapter@$PREVIOUS"')
+    expect(upgrade.run).toContain('--update-spec "@zaimokuza/dsh-acp-adapter@${GITHUB_REF_NAME#v}"')
+    expect(upgrade).not.toHaveProperty('continue-on-error')
     expect(promote).toMatchObject({
       needs: 'plan-default',
       environment: 'npm-publish',
       permissions: { contents: 'read', 'id-token': 'write' },
     })
     expect(promote.if).toBe("inputs.install_verified && needs.plan-default.outputs.change == 'true'")
+    expect(commands(promote)).toContain('npm_config_fetch_retries=0')
     expect(commands(promote)).toMatch(/npm-default\.ts recheck\s+[^\n]*dist-tag add [^\n]+ latest/)
     expect(commands(promote)).not.toMatch(/pnpm install|npm publish/)
     expect(verify.needs).toEqual(['plan-default', 'promote-default'])

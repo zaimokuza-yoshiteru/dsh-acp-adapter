@@ -6,7 +6,7 @@ on:
     inputs:
       install_verified:
         type: boolean
-        description: 'Promote to latest after clean install and upgrade checks (unchecked = preview)'
+        description: 'Request approval to update latest after automated install and upgrade checks (unchecked = preview)'
         default: false
 
 permissions:
@@ -22,6 +22,7 @@ jobs:
   plan-default:
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     outputs:
       change: ${{ steps.plan.outputs.change }}
       plan: ${{ steps.plan.outputs.plan }}
@@ -50,7 +51,25 @@ jobs:
       - id: plan
         run: node scripts/npm-default.ts plan
       - name: Boot the exact published version before promotion
+        if: steps.plan.outputs.change != 'skip'
         run: node scripts/install-gate.ts --spec "@zaimokuza/dsh-acp-adapter@${GITHUB_REF_NAME#v}"
+      - name: Upgrade the current default on the same profile
+        if: steps.plan.outputs.change == 'true'
+        env:
+          PREVIOUS: ${{ steps.plan.outputs.previous }}
+          PREVIOUS_DSH: ${{ steps.plan.outputs.previousHost }}
+          TARGET_DSH: ${{ steps.plan.outputs.target }}
+        run: |
+          baseline="$PWD/node_modules/@deepseek-ai/dsh"
+          if [ "$PREVIOUS_DSH" != "$TARGET_DSH" ]; then
+            project="$(mktemp -d "$RUNNER_TEMP/dsh-previous.XXXXXX")"
+            echo '{"private":true}' > "$project/package.json"
+            pnpm --dir "$project" add --save-exact --ignore-scripts "@deepseek-ai/dsh@$PREVIOUS_DSH"
+            baseline="$project/node_modules/@deepseek-ai/dsh"
+          fi
+          node scripts/install-gate.ts --baseline-host-root "$baseline" \
+            --spec "@zaimokuza/dsh-acp-adapter@$PREVIOUS" \
+            --update-spec "@zaimokuza/dsh-acp-adapter@${GITHUB_REF_NAME#v}"
 
   promote-default:
     needs: plan-default
@@ -74,7 +93,7 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/tag-cli" --ignore-scripts --no-audit --no-fund npm@11.21.0
           node scripts/npm-default.ts recheck
-          "$RUNNER_TEMP/tag-cli/node_modules/.bin/npm" dist-tag add "@zaimokuza/dsh-acp-adapter@${GITHUB_REF_NAME#v}" latest
+          npm_config_fetch_retries=0 "$RUNNER_TEMP/tag-cli/node_modules/.bin/npm" dist-tag add "@zaimokuza/dsh-acp-adapter@${GITHUB_REF_NAME#v}" latest
 
   verify-default:
     needs: [plan-default, promote-default]

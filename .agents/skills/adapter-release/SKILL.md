@@ -11,6 +11,6 @@ The Registry refresh can change the package without changing the tag. Identify t
 
 For a DSH upgrade, verify the resolved package version and engine match, the bundle and active plugin row, and one user action in both clean and upgraded profiles. A disabled row may reflect a saved preference or a compatibility refusal. Check the launcher diagnostic before suggesting a change.
 
-Check the [default install](../../../docs/releasing.md#调整默认安装版本) separately after an eligible release. Keep Alpha off `latest`. A channel update must never republish an existing version.
+Monitor the [default install](../../../docs/releasing.md#调整默认安装版本) queued by an RC release. Verify the deployment approval and bare-name boot separately. Keep Alpha off `latest`. A channel update must never republish an existing version.
 
 Report the verified npm version and channel, GitHub Release URL, artifact match and any installation gaps.

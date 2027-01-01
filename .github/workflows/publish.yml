@@ -195,3 +195,20 @@ jobs:
           include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 90
+
+  queue-default:
+    name: Queue the default install check for this RC
+    needs: [pack, github-release]
+    if: github.ref_type == 'tag' && needs.pack.outputs.dist-tag == 'next'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      # A dispatch gets its own OIDC identity. Do not wait here: both workflows use the same queue.
+      - name: Dispatch npm-default on the verified tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          url=$(gh api --method POST "repos/$GITHUB_REPOSITORY/actions/workflows/npm-default.yml/dispatches" \
+            -H 'X-GitHub-Api-Version: 2026-03-10' -f ref="$GITHUB_REF_NAME" -F 'inputs[install_verified]=true' --jq .html_url)
+          echo "Check [default installation]($url) for $GITHUB_REF_NAME." >> "$GITHUB_STEP_SUMMARY"
