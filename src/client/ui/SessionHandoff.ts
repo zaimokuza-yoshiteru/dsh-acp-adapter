@@ -13,7 +13,12 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react'
-import { Button, isBehindModal, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import {
+  Button,
+  IconTrashOutlineRegular,
+  isBehindModal,
+  writeClipboard,
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { DisplayCatalog } from '../coordinator/composer-catalog.ts'
 import type { SnapshotSelectorHook } from '@deepseek-ai/dsh-client-store'
@@ -92,6 +97,7 @@ function DiscardDraft({
         type: 'button',
         variant: 'ghost',
         size: editing ? 'md' : 'sm',
+        icon: h(IconTrashOutlineRegular, { size: editing ? 16 : 14 }),
         disabled,
         onClick: () => setConfirming(revision),
       },
@@ -116,6 +122,7 @@ function DiscardDraft({
           Button,
           {
             variant: 'primary',
+            className: css.confirmDiscard,
             disabled,
             onClick: () => {
               if (confirming === undefined) return
@@ -128,25 +135,6 @@ function DiscardDraft({
       ),
     }),
   )
-}
-
-// The Host resets its scrollport height variables at the composer seat.
-// Observe only a mounted editor, including when Dockkit moves the same tab.
-function measureEditor(editor: HTMLFormElement | null) {
-  const port = editor?.closest<HTMLElement>('[data-conversation-scroll]')
-  const view = editor?.ownerDocument.defaultView
-  if (!editor || !port || !view?.ResizeObserver) return
-  let height = 0
-  const measure = () => {
-    const next = port.clientHeight
-    if (!next || next === height) return
-    height = next
-    editor.style.setProperty('--acp-handoff-room', `${height}px`)
-  }
-  const observer = new view.ResizeObserver(measure)
-  observer.observe(port, { box: 'border-box' })
-  measure()
-  return () => observer.disconnect()
 }
 
 export function HandoffDock({
@@ -559,7 +547,6 @@ function Draft({
     'form',
     {
       className: css.editor,
-      ref: measureEditor,
       'data-acp-handoff-editor': '',
       onSubmit: (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault()
@@ -719,7 +706,7 @@ function Draft({
         h(
           Button,
           {
-            variant: 'primary',
+            variant: showSend && !manual ? 'outline' : 'primary',
             type: 'button',
             disabled: busy || !(fields.document.trim() || fields.instruction.trim()),
             onClick: async () => {

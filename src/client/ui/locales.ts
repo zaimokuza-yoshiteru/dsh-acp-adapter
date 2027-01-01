@@ -876,7 +876,7 @@ const zh = {
   unknownWorkspaceReference: '无法确认引用来自哪个工作区。发送后，{agent} 可能收到会话标题、目录、对话文本或摘要。',
   handoffDiscard: '放弃交接',
   handoffCopy: '复制交接内容',
-  handoffCopied: '已复制文档和任务，未授权读取历史。',
+  handoffCopied: '已复制文档和任务。复制不会授予历史读取权限。',
   handoffCopyFailed: '复制失败，请检查剪贴板权限后重试。',
   handoffSend: '发送',
   handoffPresetUnavailable: '无法加载原会话的模式，未请求摘要。请恢复该模式后重试，或选择「新建空白会话」。',
@@ -1853,7 +1853,7 @@ const en: Record<AcpLocaleKey, string> = {
     'The source workspace is unknown. Sending may share the session title, directory, conversation text or a summary with {agent}.',
   handoffDiscard: 'Discard handoff',
   handoffCopy: 'Copy handoff',
-  handoffCopied: 'Document and task copied. No history access granted.',
+  handoffCopied: 'Document and task copied. Copying does not grant access to chat history.',
   handoffCopyFailed: 'Copy failed. Check clipboard access and try again.',
   handoffSend: 'Send',
   handoffPresetUnavailable:

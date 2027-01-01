@@ -521,6 +521,20 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
     const devin = row('plans')
     const toggle = devin.getByRole('button', { name: 'View plan and quota with your local Devin sign-in', exact: true })
     await toggle.waitFor()
+    // The collapsed trigger belongs to this Agent, not a separate full-width setting.
+    const agentCard = detail.locator('[data-dsh-acp-agent="plans"]')
+    const name = agentCard.getByText('Devin', { exact: true })
+    const sameRow = async () => {
+      const label = required(await name.boundingBox())
+      const button = required(await toggle.boundingBox())
+      return (
+        label.x + label.width <= button.x && Math.abs(label.y + label.height / 2 - button.y - button.height / 2) < 2
+      )
+    }
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await vi.waitFor(async () => expect(await sameRow()).toBe(true))
+    await page.setViewportSize({ width: 390, height: 844 })
+    await vi.waitFor(async () => expect(await sameRow()).toBe(true))
     expect(await toggle.getAttribute('aria-expanded')).toBe('false')
     expect(await detail.locator('[data-dsh-acp-account-details]').count()).toBe(0)
     await row('buddy').getByRole('button', { name: 'View usage guide' }).click()
@@ -529,6 +543,9 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
     await toggle.press('Enter')
     const link = devin.getByRole('link', { name: 'View Devin usage', exact: true })
     await link.waitFor()
+    const content = required(await devin.locator('[data-dsh-acp-account-details]').boundingBox())
+    expect(content.width).toBeCloseTo(required(await agentCard.boundingBox()).width, 0)
+    expect(await agentCard.evaluate((card) => card.scrollWidth <= card.clientWidth)).toBe(true)
     expect(await link.getAttribute('href')).toBe('https://app.devin.ai/settings/usage')
     expect(await link.getAttribute('rel')).toContain('noreferrer')
     await devin.getByText(/daily and weekly quotas and any on-demand balance/).waitFor()

@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { expect, it } from 'vitest'
@@ -106,6 +106,26 @@ it('opens settled ACP file URIs with the native preview and preserves the origin
     await page.reload()
     await link.press('Enter')
     expect(await mark(10).first().textContent({ timeout: 5000 })).toBe('Note 10')
+
+    // A link must open the host's editable viewer without granting the Agent
+    // any extra access. Only an explicit edit and save may change the file.
+    const code = page.locator('[data-rightbar-col] [data-code-viewer]:visible')
+    const original = readFileSync(file, 'utf8')
+    expect(original.split('\n')[9]).toBe('Note 10')
+    await code.locator('[data-code-viewer-edit]').click()
+    const editor = code.getByRole('textbox', { name: 'Code', exact: true })
+    await expect.poll(() => editor.evaluate((node) => node === document.activeElement)).toBe(true)
+    await editor.press('ControlOrMeta+Home')
+    await page.keyboard.insertText('Reviewed: ')
+    const dirty = page.locator('[data-rightbar-col] [data-dockkit-tab-dirty]')
+    await dirty.waitFor()
+    expect(readFileSync(file, 'utf8')).toBe(original)
+    await code.locator('[data-code-viewer-save]').click()
+    await dirty.waitFor({ state: 'detached' })
+    expect(readFileSync(file, 'utf8')).toBe('Reviewed: ' + original)
+    expect(
+      JSON.stringify(session.snapshotEvents().find((event) => event.type === 'assistant/message')?.data),
+    ).toContain(target)
   } finally {
     await browser.close()
     await host.close()
