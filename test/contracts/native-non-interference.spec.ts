@@ -53,9 +53,9 @@ describe('native DSH non-interference contract', () => {
     const native = new NativeAdapter()
     const home = mkdtempSync(`${tmpdir()}/dsh-acp-native-`)
     const context = new Context()
-    await context.plugin(SessionStore)
-    await context.plugin(MemorySessionDataService)
-    await context.plugin(SessionProjectionRegistry)
+    await context.use(SessionStore)
+    await context.use(MemorySessionDataService)
+    await context.use(SessionProjectionRegistry)
     context.provide('dshHomePath', (...segments: string[]) => [home, ...segments].join('/'))
     context.provide('llm', {
       registerAdapter: (providers: string[], adapter: LlmAdapter) => {
@@ -64,7 +64,7 @@ describe('native DSH non-interference contract', () => {
       },
     })
     context.llm.registerAdapter(['native-a', 'native-b'], native)
-    await context.plugin({
+    await context.use({
       name: 'native-non-interference',
       inject: ['llm', 'sessionProjections'],
       apply: (ctx: Context) =>

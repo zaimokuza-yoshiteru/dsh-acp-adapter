@@ -24,7 +24,7 @@ it('limits Computer use to the selected preset and respects legacy presets and h
     const execute = vi.fn(async () => {
       throw new Error('Catalog assembly must not invoke any computer action')
     })
-    expect(ctx.get('cuaTools', false)).toBeUndefined()
+    expect(ctx.get('cuaTools')).toBeUndefined()
     let rawOnly = false
     ctx.inject(['cuaEnabled'], (scope) => {
       scope.provide('cuaTools', {

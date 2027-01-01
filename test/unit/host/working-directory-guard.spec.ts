@@ -45,7 +45,7 @@ function harness(denial: string | undefined = 'ACP_WORKING_DIRECTORY_UNSUPPORTED
     guards,
     adapterFor,
     workingDirectoryChangeDenial,
-    mount: () => ctx.plugin(GuardToolsSeam, guards),
+    mount: () => ctx.use(GuardToolsSeam, guards),
     check: (execution: ToolExecution) => {
       expect(guards.size).toBe(1)
       return [...guards][0]!(execution)
@@ -79,7 +79,8 @@ describe('installWorkingDirectoryGuard()', () => {
     const h = harness()
     expect(h.guards.size).toBe(0)
 
-    const first = await h.mount()
+    const first = h.mount()
+    await first
     await expect.poll(() => h.guards.size).toBe(1)
     expect(h.check(execution('enter_worktree', {}))).toMatchObject({
       info: { name: 'HarnessError', code: 'ACP_WORKING_DIRECTORY_UNSUPPORTED' },

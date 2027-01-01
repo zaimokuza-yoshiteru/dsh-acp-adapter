@@ -746,6 +746,10 @@ const zh = {
   auditForkCandidateUnavailable: '缺少可验证的分叉信息',
   'activity.unavailable': 'Agent 活动暂时不可用。',
   'activity.daemonIncompatible': daemonIncompatibleMessage.zh,
+  'activity.programFileUnread':
+    'DSH 没有可用的文件版本记录。请检查程序内是否有 DSH 读取工具，完整重读后再修改。Agent 自带的读取工具不会更新此记录。',
+  'activity.programFileConflict':
+    'DSH 无法确认文件仍是已读版本。请检查程序内是否有 DSH 读取工具，完整重读并合并修改后再试。',
   'activity.initialReadRetrying': '暂时无法读取活动记录，正在重试…',
   'activity.reconnecting': '正在重新连接活动记录…',
   'activity.retry': '重试',
@@ -762,6 +766,11 @@ const zh = {
   'activity.output.diff': '文件差异：{path}',
   'activity.output.terminal': '终端引用，无法在此工具记录中打开：{id}',
   'activity.output.unknown': '此工具输出类型无法展示：{type}',
+  'activity.mcpApproval.declined': '本次工具请求已被拒绝。如需继续，请核对操作内容后重新发起。',
+  'activity.mcpApproval.dismissed': '本次审批已取消。需要继续时，请重新发起工具请求。',
+  'activity.mcpApproval.interrupted':
+    'DSH 未能完成审批。请重新发起请求。如果再次失败，请在「{audit}」查看「{permissions}」记录。',
+  'activity.mcpApproval.invalid': '本次答复与审批选项不匹配。请重新发起请求，并在新的审批卡片上选择。',
   'activity.mcpApproval.rejected':
     'MCP 工具未获授权。请求可能被拒绝，也可能是审批答复未送达。请在「{audit}」查看「{permissions}」记录，并核对 Agent 的审批设置。',
   'activity.mcpApproval.cancelled':
@@ -867,7 +876,7 @@ const zh = {
   unknownWorkspaceReference: '无法确认引用来自哪个工作区。发送后，{agent} 可能收到会话标题、目录、对话文本或摘要。',
   handoffDiscard: '放弃交接',
   handoffCopy: '复制交接内容',
-  handoffCopied: '已复制文档和任务，未授权读取历史。',
+  handoffCopied: '已复制文档和任务。复制不会授予历史读取权限。',
   handoffCopyFailed: '复制失败，请检查剪贴板权限后重试。',
   handoffSend: '发送',
   handoffPresetUnavailable: '无法加载原会话的模式，未请求摘要。请恢复该模式后重试，或选择「新建空白会话」。',
@@ -1702,6 +1711,10 @@ const en: Record<AcpLocaleKey, string> = {
   auditForkCandidateUnavailable: 'Verifiable fork information unavailable',
   'activity.unavailable': 'Agent activity is temporarily unavailable.',
   'activity.daemonIncompatible': daemonIncompatibleMessage.en,
+  'activity.programFileUnread':
+    'DSH has no usable file version. Check for a DSH reader inside the program and read the entire file before editing. Agent-native reads do not update this version.',
+  'activity.programFileConflict':
+    'DSH could not verify the previous file version. Check for a DSH reader inside the program, reread the entire file and merge changes before retrying.',
   'activity.initialReadRetrying': 'Activity history could not be read. Retrying…',
   'activity.reconnecting': 'Reconnecting to activity history…',
   'activity.retry': 'Retry',
@@ -1720,6 +1733,12 @@ const en: Record<AcpLocaleKey, string> = {
   'activity.output.diff': 'File difference: {path}',
   'activity.output.terminal': 'Terminal reference that cannot be opened in this tool record: {id}',
   'activity.output.unknown': 'This tool output type cannot be displayed: {type}',
+  'activity.mcpApproval.declined': 'This tool request was declined. Review the action before requesting it again.',
+  'activity.mcpApproval.dismissed': 'Approval was cancelled. Request the tool again if you want to continue.',
+  'activity.mcpApproval.interrupted':
+    'DSH could not complete approval. Retry the request. If it fails again, check “{permissions}” in “{audit}”.',
+  'activity.mcpApproval.invalid':
+    'The reply did not match an approval option. Request the tool again and choose an option on the new card.',
   'activity.mcpApproval.rejected':
     'MCP approval failed. The request may have been declined or the reply may not have arrived. Check “{permissions}” in “{audit}” and the Agent’s approval settings.',
   'activity.mcpApproval.cancelled':
@@ -1834,7 +1853,7 @@ const en: Record<AcpLocaleKey, string> = {
     'The source workspace is unknown. Sending may share the session title, directory, conversation text or a summary with {agent}.',
   handoffDiscard: 'Discard handoff',
   handoffCopy: 'Copy handoff',
-  handoffCopied: 'Document and task copied. No history access granted.',
+  handoffCopied: 'Document and task copied. Copying does not grant access to chat history.',
   handoffCopyFailed: 'Copy failed. Check clipboard access and try again.',
   handoffSend: 'Send',
   handoffPresetUnavailable:

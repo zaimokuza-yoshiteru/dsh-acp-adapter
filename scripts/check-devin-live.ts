@@ -902,7 +902,7 @@ try {
       return { handle, marker, index }
     }),
   )
-  // Fail before inference if this exact composition cannot declare the RC.2 tools.
+  // Fail before inference if this exact composition cannot declare the expected tools.
   for (const { handle } of leads) {
     const catalog = ctx.tools.getAll(handle.agent).map((definition) => {
       const tool = projectToolSchema(definition, false)

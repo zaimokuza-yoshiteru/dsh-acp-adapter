@@ -67,7 +67,7 @@ export function installBlockedSettlements(ctx: Context) {
     if (!run || !text || worker.session.header.parentSession !== run.info.parentSessionId) return
     const tree = captureSubagentTree(ctx, worker)
     if (!tree || tree.root.id === run.info.parentSessionId || !localSubagentIdentity(ctx, worker)) return
-    const parent = ctx.get('agents', false)?.get(run.info.parentSessionId)
+    const parent = ctx.get('agents')?.get(run.info.parentSessionId)
     const owner = parent && captureSubagentTree(ctx, parent)
     if (!parent || !owner || owner.root !== tree.root) return
     const lifetime = parent.ctx.fiber.signal

@@ -41,6 +41,7 @@ import { installNativePermissionControl } from './ui/native-permission-control.t
 import { installMemberModelPickerGuard } from './ui/member-model-picker.ts'
 import { installNativeToolRenderer } from './ui/native-tool-renderer.ts'
 import { installAcpAssistantStream } from './ui/AcpAssistantStream.ts'
+import { installAcpFileLinks } from './ui/acp-file-links.ts'
 import { AcpActivityJournalHub } from './data/activity-journal.ts'
 import { AcpUiFeedback, followAcpQuestionLimitations, type AcpUiOutcome } from './data/feedback.ts'
 import type {} from '@deepseek-ai/dsh-client-ui-model-selection/client'
@@ -257,7 +258,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
     return active === 'zh' ? 'zh-CN' : active
   }
   const modelSettings = () => {
-    const navigation = ctx.get('settingsNavigation', false) as { open(target: { section: string }): void } | undefined
+    const navigation = ctx.get('settingsNavigation') as { open(target: { section: string }): void } | undefined
     if (!navigation || typeof navigation.open !== 'function') return undefined
     return ctx.slots
       .entriesOfSlot('settings.section')
@@ -420,7 +421,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
           feedback,
           pendingHuman: (id: string) => {
             const pending = ctx
-              .get('uiSession', false)
+              .get('uiSession')
               ?.pendingInteractions.getSnapshot()
               .get(id as SessionId)
             return pending &&
@@ -454,6 +455,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
     },
   )
   installNativeToolRenderer(ctx)
+  installAcpFileLinks(ctx, sessions)
   installAcpAssistantStream(ctx, {
     journalHub,
     t: ctx.locale.bind('acpActivity'),
@@ -625,7 +627,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
                     isCurrent: (sessionId: SessionId) => isConversationRetained(sessions, sessionId),
                     sessionAccessSource,
                     openModels:
-                      ctx.get('pluginNavigation', false) &&
+                      ctx.get('pluginNavigation') &&
                       ctx.slots
                         .entries('plugins.item')
                         .some(
@@ -633,7 +635,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
                             entry.module === '@deepseek-ai/dsh-client-ui-settings-subagent' &&
                             entry.options.id === 'subagent',
                         )
-                        ? () => ctx.get('pluginNavigation', false)?.openItem('subagent')
+                        ? () => ctx.get('pluginNavigation')?.openItem('subagent')
                         : undefined,
                     async interruptMember(member: SessionId) {
                       const result = await teamCtx.remote.subagents.interruptByUser(member)

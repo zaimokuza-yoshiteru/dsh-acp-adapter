@@ -32,7 +32,7 @@ import { Server } from '@modelcontextprotocol/server'
 import { NodeStreamableHTTPServerTransport } from '@modelcontextprotocol/node'
 import { AcpHostSettlementError } from '../../runtime/session/mcp-lease.ts'
 import type { AcpMcpLease } from '../../runtime/session/mcp-lease.ts'
-import { bridgeToolIdentity } from './bridge-tool-identity.ts'
+import { antigravityToolKind, bridgeToolIdentity } from './bridge-tool-identity.ts'
 import { withDshTeamPermissionPresentation } from '../../domain/policy/permissions.ts'
 import {
   isAntigravityInteractionCall,
@@ -40,12 +40,8 @@ import {
   antigravityPresentationTool,
   antigravityToolIdentity,
 } from '../../agents/antigravity.ts'
-import {
-  codeBuddyConflictsWithTool,
-  codeBuddyDeferredInput,
-  exactCodeBuddyDeferredArguments,
-} from '../../agents/codebuddy.ts'
-import { codexConflictsWithTool, exactCodexMcpArguments } from '../../agents/codex.ts'
+import { codeBuddyConflictsWithTool, codeBuddyDeferredInput } from '../../agents/codebuddy.ts'
+import { codexConflictsWithTool } from '../../agents/codex.ts'
 import { plainToolRecord } from '../../agents/mcp-tool.ts'
 import { SessionLogOffset, type Session, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session-store'
@@ -54,7 +50,7 @@ import { confirmedToolFiles } from './tool-files.ts'
 import { FileDiffReceipts, hostFileDiff } from './file-diff-receipts.ts'
 import { hostProgramCalls, isProgramTool, ProgramCallReceipts } from './program-call-receipts.ts'
 import { hostLocale } from '../composition/host-locale.ts'
-import { toolNotice } from './tool-notice.ts'
+import { fileRecoveryNotice, toolNotice } from './tool-notice.ts'
 import { toolContent } from './tool-content.ts'
 import { generatedContextBlock } from '../../runtime/text-block-boundary.ts'
 import { ToolExecutionScheduler } from './tool-execution-scheduler.ts'
@@ -396,13 +392,13 @@ export async function createDshToolBridge(
   readOpenCodeProjectTools?: () => readonly string[],
   readAllowUnobservedRestoredWrites?: () => boolean,
 ): Promise<AcpMcpLease | undefined> {
-  const trace = ctx.get('acpLiveDiagnostics', false)
+  const trace = ctx.get('acpLiveDiagnostics')
   const liveDiagnosticTraceEnabled = () => trace?.enabled() === true
   const liveDiagnosticId = (kind: string, value: unknown) => trace?.id(kind, value)
   const liveDiagnosticFingerprint = (kind: string, value: unknown) => trace?.fingerprint(kind, value)
   const collectLiveDiagnostic = <T>(factory: () => T): T | undefined => trace?.collect(factory)
   const emitLiveDiagnostic = (event: Parameters<LiveDiagnosticTrace['emit']>[0]) => trace?.emit(event)
-  const agents = ctx.get('agents', false)
+  const agents = ctx.get('agents')
   const bridge = bridgeDefinitions(
     ctx,
     sessionId,
@@ -450,8 +446,8 @@ export async function createDshToolBridge(
     ...(readAdmission === undefined ? {} : { readAdmission }),
     // Cordis service lookup proxies do not establish actual owner identity.
     isConnectionAvailable: () =>
-      ctx.get('tools', false) !== undefined &&
-      ctx.get('agents', false)?.get(sessionId as never) === agent &&
+      ctx.get('tools') !== undefined &&
+      ctx.get('agents')?.get(sessionId as never) === agent &&
       (teamContext?.isLive() ?? true),
   })
   const programCallReceipts = new ProgramCallReceipts()
@@ -503,14 +499,15 @@ export async function createDshToolBridge(
   let previousArgsByTool: Map<string, string | undefined> | undefined = liveDiagnosticTraceEnabled()
     ? new Map()
     : undefined
-  const serviceContext = ctx[Context.root] ?? ctx
+  const isHostContext = ctx[Context.root] !== undefined
+  let serviceContext = ctx
   // A Host without a Session store may rely on the Agent registry alone.
   // Withdrawing an existing store must not silently weaken that check.
-  const requireSessionOwner = serviceContext.get('sessions', false) !== undefined
+  const requireSessionOwner = serviceContext.get('sessions') !== undefined
   const currentFeedbackAgent = () => {
-    const registry = serviceContext.get('agents', false) ?? (ctx[Context.root] === undefined ? agents : undefined)
+    const registry = serviceContext.get('agents') ?? (isHostContext ? undefined : agents)
     const target = registry?.get(sessionId as never)
-    const sessions = serviceContext.get('sessions', false)
+    const sessions = serviceContext.get('sessions')
     if (target?.id !== sessionId) return
     if (sessions ? sessions.get(sessionId as never) !== target.session : requireSessionOwner) return
     return target
@@ -643,11 +640,30 @@ export async function createDshToolBridge(
       ? ''
       : ` For this workspace, the user selected Agent-native file operations for ${[...bridge.routed].sort().join(', ')}. Use an available native equivalent under its existing permissions. Respect explicit approval requirements and report unavailable operations.`)
   const presented = new Map<string, string>()
+  const presentTeam = (result: acp.ToolCallUpdate, definition?: ToolDefinition): acp.ToolCallUpdate => {
+    if (
+      !teamContext ||
+      !definition ||
+      (definition.name !== 'subagent' &&
+        definition.name !== 'subagent_fork' &&
+        definition.name !== 'subagent_oar' &&
+        definition.name !== 'send_message') ||
+      !directory.isLive() ||
+      !directory.isDefinitionLive(definition) ||
+      !directory.prompt ||
+      directory.prompt.aborted
+    )
+      return result
+    // The native delegation tools inherit the parent's directory; none accepts a cwd argument.
+    const workspace = definition.name === 'send_message' ? undefined : ctx.get('workingDirectory')?.get(agent.session)
+    return withDshTeamPermissionPresentation(result, { tool: definition.name, ...(workspace && { workspace }) })
+  }
   const { identityOf, definitionOf, elicitationTarget, inspectPermission } = bridgeToolIdentity(
     wireProfile,
     serverName,
     definitions,
     directory,
+    presentTeam,
   )
   const sessions = new Set<Server>()
   const calls = new Set<Promise<unknown>>()
@@ -684,7 +700,16 @@ export async function createDshToolBridge(
   let retirePipelineConsumer: (() => Promise<void>) | undefined
   let pipelineOwnerClosing = false
   let pipeline: ToolExecutionPipeline | undefined
-  const pipelineOwner = await ctx.inject(['tools'], (child) => {
+  // An accepted call may still need the original inbox while its providers are
+  // unloading. Cordis keeps these dependencies readable by this consumer until
+  // settlement. Standalone bridges provide their own lookup outside Cordis.
+  const dependencies = ['tools']
+  if (isHostContext) {
+    dependencies.push('agents')
+    if (requireSessionOwner) dependencies.push('sessions')
+  }
+  const pipelineOwner = ctx.inject(dependencies, (child) => {
+    if (isHostContext) serviceContext = child
     pipeline = new ToolExecutionPipeline(child, {
       get: (name, scope, step) => {
         const tool = currentTool(tools, name, scope)
@@ -693,6 +718,9 @@ export async function createDshToolBridge(
     })
     child.effect(() => async () => {
       pipelineOwnerClosing = true
+      // A provider restart only deactivates consumers. Permanently detach this
+      // lease so Cordis cannot reattach it. Its own disposer waits for us.
+      if (!child.fiber.isDisposed) void child.fiber.dispose().catch((error) => ctx.logger.error(error))
       lifetime.abort(new Error('DSH tools provider unloaded'))
       try {
         await retirePipelineConsumer?.()
@@ -700,12 +728,18 @@ export async function createDshToolBridge(
         // Transport grace is not a bound on accepted native execution. Keep
         // this actual tools consumer alive through result/feedback settlement.
         await waitForAcceptedCalls()
+        // Later retries resolve in the original isolation realm, never in a different root registry.
+        serviceContext = ctx
       }
     })
   })
+  // The optional tools provider can be withdrawn between enumeration and injection.
+  // Retire a pending consumer so a later provider cannot revive this stale lease.
+  const activation = await pipelineOwner.settle()
   const executionPipeline = pipeline
-  if (executionPipeline === undefined || pipelineOwnerClosing) {
+  if (!('value' in activation) || !pipelineOwner.isReady || !executionPipeline || pipelineOwnerClosing) {
     await pipelineOwner.dispose()
+    if ('reason' in activation) throw activation.reason
     return undefined
   }
   const http = createServer((request, response) => {
@@ -1162,7 +1196,7 @@ export async function createDshToolBridge(
             result.content,
             bodySignal,
             capabilities?.promptCapabilities?.image === true,
-            ctx.get('attachments', false),
+            ctx.get('attachments'),
           )
           if (
             result.isError &&
@@ -1172,11 +1206,17 @@ export async function createDshToolBridge(
             sameAdmission()
           ) {
             try {
-              const notice = toolNotice(result.error, hostLocale(ctx)?.toLowerCase().startsWith('zh') === true)
+              const zh = hostLocale(ctx)?.toLowerCase().startsWith('zh') === true
+              const notice =
+                toolNotice(result.error, zh) ??
+                fileRecoveryNotice(definition.name, result.error, zh, (name) => {
+                  const reader = definitions.get(name)
+                  return reader !== undefined && directory.isDefinitionLive(reader)
+                })
               if (notice) {
-                const text = `[${notice.code}] ${notice.text}`
+                const text = 'code' in notice ? `[${notice.code}] ${notice.text}` : notice.text
                 content.push({ type: 'text', text })
-                if (!callPrompt.notices.has(text) && currentFeedbackAgent() === agent) {
+                if ('code' in notice && !callPrompt.notices.has(text) && currentFeedbackAgent() === agent) {
                   callPrompt.notices.add(text)
                   ctx.emit('api-session/error', agent.id, text)
                 }
@@ -1312,7 +1352,7 @@ export async function createDshToolBridge(
             !agent.session.header.delegationDepth
           ) {
             try {
-              const workspace = ctx.get('workingDirectory', false)?.get(agent.session)
+              const workspace = ctx.get('workingDirectory')?.get(agent.session)
               const files =
                 workspace &&
                 confirmedToolFiles(callAdmission.turn, workspace, definition.name, result, hostCallId, programEvents)
@@ -1628,34 +1668,18 @@ export async function createDshToolBridge(
       }
       if (name === undefined) return call
       presented.set(call.toolCallId, name)
-      const presentTeam = (result: acp.ToolCallUpdate): acp.ToolCallUpdate => {
-        if (
-          !teamContext ||
-          !definition ||
-          (definition.name !== 'subagent' &&
-            definition.name !== 'subagent_fork' &&
-            definition.name !== 'subagent_oar' &&
-            definition.name !== 'send_message') ||
-          !directory.isLive() ||
-          !directory.isDefinitionLive(definition) ||
-          !directory.prompt ||
-          directory.prompt.aborted
-        )
-          return result
-        // The native delegation tools inherit the parent's directory; none accepts a cwd argument.
-        const workspace =
-          definition.name === 'send_message' ? undefined : ctx.get('workingDirectory', false)?.get(agent.session)
-        return withDshTeamPermissionPresentation(result, { tool: definition.name, ...(workspace && { workspace }) })
-      }
 
       if (wireProfile !== 'antigravity') {
-        return presentTeam({
-          ...call,
-          ...(acceptedDeferred && deferred.params !== undefined ? { rawInput: deferred.params } : {}),
-          title: name,
-          name,
-          ...(name === 'bash' ? { kind: 'execute' as const } : {}),
-        })
+        return presentTeam(
+          {
+            ...call,
+            ...(acceptedDeferred && deferred.params !== undefined ? { rawInput: deferred.params } : {}),
+            title: name,
+            name,
+            ...(name === 'bash' ? { kind: 'execute' as const } : {}),
+          },
+          definition,
+        )
       }
 
       const { rawInput, rawOutput, content, title } = normalizeAntigravityPresentation(
@@ -1664,30 +1688,21 @@ export async function createDshToolBridge(
         call.content,
         name,
       )
-      const isAgyExec = name === 'bash' || name === 'pwsh' || name.startsWith('terminal_')
-      const isAgyRead = name === 'read' || name === 'read_image'
-      const isAgyEdit =
-        name === 'edit' || name === 'write' || name === 'str_replace_editor' || (agyDeferred && name === 'apply_patch')
-      const isAgySearch = name === 'glob' || name === 'grep'
-      const isAgyFetch = name === 'web_fetch' || name === 'web_search'
-      const resetAgyExecKind =
-        agyDeferred && call.kind === 'execute' && !isAgyExec && !isAgyRead && !isAgyEdit && !isAgySearch && !isAgyFetch
+      const kind = antigravityToolKind(name, agyDeferred, call.kind)
 
       // Same tool title as the native host. Transport capability names stay out of the conversation row.
-      return presentTeam({
-        ...call,
-        rawInput,
-        rawOutput,
-        ...(content !== undefined ? { content } : {}),
-        title: typeof title === 'string' && title.trim() ? title : name,
-        name,
-        ...(isAgyExec ? { kind: 'execute' as const } : {}),
-        ...(isAgyRead ? { kind: 'read' as const } : {}),
-        ...(isAgyEdit ? { kind: 'edit' as const } : {}),
-        ...(isAgySearch ? { kind: 'search' as const } : {}),
-        ...(isAgyFetch ? { kind: 'fetch' as const } : {}),
-        ...(resetAgyExecKind ? { kind: 'other' as const } : {}),
-      })
+      return presentTeam(
+        {
+          ...call,
+          rawInput,
+          rawOutput,
+          ...(content !== undefined ? { content } : {}),
+          title: typeof title === 'string' && title.trim() ? title : name,
+          name,
+          ...(kind !== undefined && { kind }),
+        },
+        definition,
+      )
     },
     toolControlOutcome(toolCallId) {
       return directory.isLive() && directory.prompt !== undefined && !directory.prompt.aborted
@@ -1707,40 +1722,34 @@ export async function createDshToolBridge(
         return
       return {
         text: `DSH blocked ${name} before approval. ${acpWorktreeUnsupported.en}`,
-        isCurrentOwner: () => ctx.get('agents', false)?.get(agent.id) === agent,
+        isCurrentOwner: () => ctx.get('agents')?.get(agent.id) === agent,
         notify() {
           ctx.emit('api-session/error', agent.id, `${acpWorktreeUnsupported.en} (ACP_WORKTREE_FORK_REQUIRED)`)
         },
       }
     },
-    inspectPatch(call) {
-      // A matching qualified name must not override contradictory MCP metadata.
+    inspectPatch(call, verifiedArguments) {
+      // The permission path already supplies verified arguments. Standalone
+      // inspections must establish the same envelope before unwrapping it.
+      const agy =
+        !verifiedArguments && (wireProfile === 'antigravity' || call._meta?.mcp !== undefined)
+          ? antigravityToolIdentity(call, serverName)
+          : undefined
       if (
         codeBuddyConflictsWithTool(call, serverName, 'apply_patch') ||
         codexConflictsWithTool(call, serverName, 'apply_patch') ||
-        (call._meta &&
-          Object.hasOwn(call._meta, 'mcp') &&
-          antigravityToolIdentity(call, serverName).tool !== 'apply_patch')
+        (call._meta && Object.hasOwn(call._meta, 'mcp') && agy?.tool !== 'apply_patch') ||
+        (agy?.source === 'antigravity-deferred-input' && agy.tool !== 'apply_patch')
       )
         return { ambiguous: true }
-      // A permission envelope may carry additional approval context. Only unwrap
-      // the exact wire shape that established this tool's identity, never a
-      // presentation reconstructed from earlier streaming updates.
-      const agy = wireProfile === 'antigravity' ? antigravityToolIdentity(call, serverName) : undefined
-      if (agy?.source === 'antigravity-deferred-input' && agy.tool !== 'apply_patch') return { ambiguous: true }
-      const wrapped =
-        wireProfile === 'codebuddy'
-          ? exactCodeBuddyDeferredArguments(call, serverName, 'apply_patch')
-          : wireProfile === 'codex'
-            ? exactCodexMcpArguments(call, serverName, 'apply_patch')
-            : agy?.args
+      const wrapped = verifiedArguments ?? (wireProfile === 'antigravity' ? agy?.args : undefined)
       const result = inspectDshPatch(ctx, agent, definitions.get('apply_patch'), wrapped ?? call.rawInput)
       if (result && 'ambiguous' in result) return result
       if (result && 'error' in result)
         return {
           denial: {
             text: 'DSH rejected the previous apply_patch request. ' + result.error,
-            isCurrentOwner: () => ctx.get('agents', false)?.get(agent.id) === agent,
+            isCurrentOwner: () => ctx.get('agents')?.get(agent.id) === agent,
           },
         }
       if (result || wrapped) return { ...(wrapped && { arguments: wrapped }), ...result }

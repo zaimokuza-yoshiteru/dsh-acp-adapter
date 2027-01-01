@@ -69,7 +69,7 @@ export function installWorkingDirectoryGuard(
     child.on('working-directory/access', async ({ agent, path, signal }, next) => {
       const profileId = profileOf(agent)
       if (profileId === undefined || path === '') return next()
-      const registry = child.get('agents', false)
+      const registry = child.get('agents')
       const initialEntry = registry?.get(agent.id)
       const agentCurrent = captureExecution(agent.ctx)
       const registryIdentity = serviceIdentity(registry)
@@ -81,7 +81,7 @@ export function installWorkingDirectoryGuard(
       const assertOwner = (allowUnpublished = false) => {
         signal.throwIfAborted()
         if (!guardCurrent() || !agentCurrent()) throw ownerChanged()
-        const activeRegistry = child.get('agents', false)
+        const activeRegistry = child.get('agents')
         const registered = activeRegistry?.get(agent.id)
         // Native child setup sets its initial directory before agents.enter().
         const unpublished =

@@ -264,7 +264,7 @@ it.skipIf(Boolean(process.env.DSH_E2E_ELECTRON))(
         ],
       })
       host.ctx.on('session/event', (session, event) => events.push({ sessionId: session.id, ...event }))
-      await host.ctx.plugin({
+      await host.ctx.use({
         inject: ['speechToText'],
         apply(ctx) {
           ctx.effect(() =>
@@ -434,7 +434,7 @@ it('reads only the selected ACP answer and stops a local stream without exposing
   let browser: TestBrowser | undefined
   let withdraw: (() => Promise<void>) | undefined
   try {
-    const office: { availability(): Promise<{ local: boolean }> } = host.ctx.get('officePreview', false)
+    const office: { availability(): Promise<{ local: boolean }> } = host.ctx.get('officePreview')
     expect(await office.availability()).toEqual({ local: false })
     const speech: {
       register(provider: {
@@ -448,7 +448,7 @@ it('reads only the selected ACP answer and stops a local stream without exposing
         }
         synthesize(input: { text: string }, signal: AbortSignal): AsyncIterable<Uint8Array>
       }): () => Promise<void>
-    } = host.ctx.get('textToSpeech', false)
+    } = host.ctx.get('textToSpeech')
     await configureAgent(host, host.workspaceCwd)
     browser = await launchBrowser(browserOptions)
     const page = await newEnglishPage(browser)

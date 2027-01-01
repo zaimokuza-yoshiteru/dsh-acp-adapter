@@ -144,7 +144,7 @@ export class AcpHandoffs extends Service {
 
   private sourceLocation(id: string, observedCwd: string | undefined, observedEnvironmentId: string | undefined) {
     const session = handoffSessions(this.ctx).get(SessionId(id))
-    const execution = (session && this.ctx.get('workingDirectory', false)?.get(session)) ?? observedCwd
+    const execution = (session && this.ctx.get('workingDirectory')?.get(session)) ?? observedCwd
     if (!execution) return undefined
     const placement = transferPlacement(this.ctx, SessionId(id), execution, observedEnvironmentId)
     if (!placement) return undefined
@@ -289,7 +289,7 @@ export class AcpHandoffs extends Service {
       const events = await readObservedEvents(observed)
       // A live source can outlast its mode definition. Check the same effective ID
       // used for destination creation before asking the source model for a summary.
-      const presets = this.ctx.get('agentPresets', false)
+      const presets = this.ctx.get('agentPresets')
       const preset = presets?.presetForSession(agent.session)
       const mode = preset ? await presets?.resolve(preset).catch(() => undefined) : undefined
       const source = agent.session.requestHeader()?.config
@@ -391,7 +391,7 @@ export class AcpHandoffs extends Service {
     const source = record.phase === 'summarizing'
     const id = source ? record.sourceSessionId : record.destinationSessionId!
     const part = source ? 'summary' : 'delivery'
-    const query = this.ctx.get('sessionQuery', false)
+    const query = this.ctx.get('sessionQuery')
     if (!query) throw changedSession()
     using observed = await query.observeSession(SessionId(id), { projectionMode: 'none' })
     if (observed.header.id !== id) throw changedSession()
@@ -405,7 +405,7 @@ export class AcpHandoffs extends Service {
     // loading the cut. Let the next status poll settle the durable receipt.
     if (Number(observed.data.seq) !== observedLength(observed)) return record
     if (!receipt.ended) {
-      const live = this.ctx.get('agents', false)?.get(SessionId(id))
+      const live = this.ctx.get('agents')?.get(SessionId(id))
       if (!live || (!pending(live, record.id, part) && live.status === 'idle'))
         return this.store.writeHandoff({ ...record, phase: 'interrupted' })
       return record
@@ -468,7 +468,7 @@ export class AcpHandoffs extends Service {
     if (registry.archivedSessionIds.includes(target)) return true
     const live = handoffSessions(this.ctx)
     if (live.get(target)) return false
-    const storage = this.ctx.get('sessionPersistence', false)
+    const storage = this.ctx.get('sessionPersistence')
     if (!storage) throw changedSession()
     const stored = await storage.stat(target)
     return registry.archivedSessionIds.includes(target) || (!stored && !live.get(target))
@@ -477,7 +477,7 @@ export class AcpHandoffs extends Service {
   private async cancel(record: HandoffRecord, authorize: (id: string) => void) {
     if (record.phase !== 'summarizing' && record.phase !== 'draft') return record
     const agent =
-      record.phase === 'summarizing' ? this.ctx.get('agents', false)?.get(SessionId(record.sourceSessionId)) : undefined
+      record.phase === 'summarizing' ? this.ctx.get('agents')?.get(SessionId(record.sourceSessionId)) : undefined
     const queued = agent && pending(agent, record.id, 'summary')
     let running = false
     if (agent && !queued) {
@@ -533,7 +533,7 @@ export class AcpHandoffs extends Service {
       })
       // A checkout may have disappeared while the draft was open. DSH recovers its own
       // directory on ensure; never deliver the document to that replacement directory.
-      const directories = this.ctx.get('workingDirectory', false)
+      const directories = this.ctx.get('workingDirectory')
       if (record.destinationWorktree && !directories) throw changedSession()
       const verifiedWorktree = record.destinationWorktree && (await directories!.ensure(agent, signal))
       using origin = await observeHandoffSession(this.ctx, SessionId(record.sourceSessionId), signal)
@@ -630,7 +630,7 @@ export class AcpHandoffs extends Service {
       (record.phase !== 'queued' && record.phase !== 'completed')
     )
       return undefined
-    const agent = this.ctx.get('agents', false)?.get(SessionId(destinationId))
+    const agent = this.ctx.get('agents')?.get(SessionId(destinationId))
     if (!agent) return undefined
     if (record.phase === 'queued') {
       using observed = await observeHandoffSession(this.ctx, agent.id)
@@ -651,8 +651,7 @@ export class AcpHandoffs extends Service {
       // The delivery receipt is durable. Check everything that can change before
       // reusing it, including a revised/withdrawn grant and a replaced Agent CLI.
       isCurrent: () => {
-        if (this.closed || !this.historyEnabled() || this.ctx.get('agents', false)?.get(agent.id) !== agent)
-          return false
+        if (this.closed || !this.historyEnabled() || this.ctx.get('agents')?.get(agent.id) !== agent) return false
         const current = this.store.readHandoff(destinationId, undefined, true)
         const selection = agent.model.current()
         return (

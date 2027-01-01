@@ -40,22 +40,22 @@ class ForkTestPtcRuntime extends PtcRuntime {
 async function harness(mode: 'native' | 'ptc' = 'native') {
   const ctx = new Context()
   contexts.push(ctx)
-  await ctx.plugin(SessionStore)
-  await ctx.plugin(MemorySessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(SystemPrompt, {})
-  await ctx.plugin(ToolRuntime, {})
-  if (mode === 'native') await ctx.plugin(NativeExecutor)
+  await ctx.use(SessionStore)
+  await ctx.use(MemorySessionDataService)
+  await ctx.use(SessionProjectionRegistry)
+  await ctx.use(SystemPrompt, {})
+  await ctx.use(ToolRuntime, {})
+  if (mode === 'native') await ctx.use(NativeExecutor)
   if (mode === 'ptc') {
     ctx.provide('workingDirectory', {
       defaultDirectory: process.cwd(),
       get: () => process.cwd(),
       ensure: async () => process.cwd(),
     })
-    await ctx.plugin(ForkTestPtcRuntime)
-    await ctx.plugin(PtcExecutor, {})
+    await ctx.use(ForkTestPtcRuntime)
+    await ctx.use(PtcExecutor, {})
   }
-  await ctx.plugin(AgentRegistry)
+  await ctx.use(AgentRegistry)
   const bodies = {
     subagent_fork: vi.fn(async () => 'created'),
     subagent: vi.fn(async () => 'fresh'),
@@ -78,7 +78,7 @@ async function harness(mode: 'native' | 'ptc' = 'native') {
     )
   const removeFork = register('subagent_fork')
   const removeFresh = register('subagent')
-  const mount = () => ctx.plugin((child: Context) => installAcpForkTools(child, (route) => route === 'acp-demo'))
+  const mount = () => ctx.use((child: Context) => installAcpForkTools(child, (route) => route === 'acp-demo'))
   const agent = async (provider = 'acp-demo') => {
     const session = await createLiveSession(ctx, { id: SessionId(`fork-tools-${Math.random()}`) })
     session.append('request/header', { header: { config: { provider, model: 'test' } }, reason: 'initial' })
@@ -89,7 +89,7 @@ async function harness(mode: 'native' | 'ptc' = 'native') {
       model: { current: () => ({ provider, model: 'test' }) },
       status: 'running',
     } as Agent
-    await ctx.plugin(
+    await ctx.use(
       Object.assign(
         (inner: Context) => {
           const scope = createScope(inner, key)
@@ -195,7 +195,8 @@ describe('ACP fork tool admission', () => {
     const acp = await h.agent()
     h.completed(acp)
     const args = { provider: 'acp-demo', model: 'test' }
-    const plugin = await h.mount()
+    const plugin = h.mount()
+    await plugin
     expect((await h.execute(acp, 'subagent_fork', args)).isError).toBe(true)
     await plugin.dispose()
     expect((await h.execute(acp, 'subagent_fork', args)).isError).toBe(false)
@@ -318,8 +319,8 @@ describe('fork target route admission', () => {
       startActivation,
     } as never)
     h.ctx.provide('llm', { resolveCallConfig: vi.fn(async (config: unknown) => config) } as never)
-    await h.ctx.plugin(NativeSubagent, { provider: 'spawn', toolName: 'subagent', modelSelection: true })
-    await h.ctx.plugin(NativeSubagent, { provider: 'fork', toolName: 'subagent_fork', modelSelection: true })
+    await h.ctx.use(NativeSubagent, { provider: 'spawn', toolName: 'subagent', modelSelection: true })
+    await h.ctx.use(NativeSubagent, { provider: 'fork', toolName: 'subagent_fork', modelSelection: true })
     await h.mount()
     const acp = await h.agent()
     acp.session.append('turn/start', { turn: 1 })

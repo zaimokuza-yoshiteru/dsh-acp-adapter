@@ -99,7 +99,7 @@ async function fixture() {
     const policyEntry = requireAdapter.resolve('@zaimokuza/dsh-acp-adapter/permission-policy')
     const { default: Policy } = await host.ctx.loader.import(pathToFileURL(policyEntry).href)
     expect(host.ctx.get('acpPermissionPolicy')).toBeUndefined()
-    await host.ctx.plugin(Policy)
+    await host.ctx.use(Policy)
     expect(host.ctx.get('acpPermissionPolicy')).toBeDefined()
     const spawn = async (key: string, owner = parent, native = false) => {
       const name = `policy-${key}`

@@ -25,8 +25,7 @@ function terminalPresentation(argv: readonly [string, ...string[]]) {
 
 /** Resolve optional host jobs without creating a second registry or UI store. */
 export function resolveTerminalJobs(ctx: Context, sessionId: string): AcpTerminalJobStarter | undefined {
-  const holder = ctx as Context & { get(name: string): unknown }
-  const jobs = holder.get('jobs') as JobRegistry | undefined
+  const jobs = ctx.get('jobs')
   if (jobs === undefined) return undefined
   return (argv, run) => {
     const owner = sessionId as SessionId

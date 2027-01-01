@@ -1,6 +1,7 @@
 import { codexClockValue } from '../contract/codex-failure.ts'
 import { isDeepStrictEqual } from 'node:util'
 import type { ToolCallUpdate, CreateElicitationRequest } from '@agentclientprotocol/sdk'
+import { conflictingFileTargets } from '../contract/operation-fields.ts'
 import { plainToolRecord } from './mcp-tool.ts'
 
 /** Identifies the AIR wire format only. Each historical child still needs replay verification. */
@@ -38,6 +39,34 @@ const usageNotice = /^You['’]ve hit your usage limit\.(?: |$)/
 export function codexUsageRetryClock(text: string): string | undefined {
   if (text.length <= 8192 && usageNotice.test(text))
     return codexRetryClock(text.replace(usageNotice, '').replace(/\n{1,2}$/, ''))
+}
+
+// codex-acp 2.14 emits this startup diagnostic as anonymous assistant text.
+// Observe the delivered stream without delaying or removing any of its deltas.
+const metadataWarning =
+  /^Warning: Model metadata for `[A-Za-z0-9][A-Za-z0-9_./:-]{0,127}` not found\. Defaulting to fallback metadata; this can degrade performance and cause issues\.\n\n$/
+
+export function codexMetadataWarnings() {
+  let pending: string | undefined = ''
+  let block: number | undefined
+  let seen = false
+  return {
+    observe(text: string, position: number) {
+      if (pending === undefined || (!pending && !text.trim())) return
+      // Never assemble a notice across a tool, thought or steering boundary.
+      if ((pending && position !== block) || pending.length + text.length > 512) {
+        pending = undefined
+        return
+      }
+      block = position
+      pending += text
+      if (metadataWarning.test(pending)) {
+        seen = true
+        pending = ''
+      }
+    },
+    matches: () => seen && pending === '',
+  }
 }
 
 const browserCompletionPrefix = '::browser-complete{title="'
@@ -254,7 +283,9 @@ export function codexElicitationMatchesCall(params: CreateElicitationRequest, ca
   if (meta?.codex_approval_kind !== 'mcp_tool_call' || call._meta?.is_mcp_tool_call !== true) return false
   const input = plainToolRecord(call.rawInput)
   return (
-    input !== undefined && (!Object.hasOwn(meta, 'tool_params') || isDeepStrictEqual(meta.tool_params, input.arguments))
+    input !== undefined &&
+    !conflictingFileTargets(input.tool, input, plainToolRecord(input.arguments)) &&
+    (!Object.hasOwn(meta, 'tool_params') || isDeepStrictEqual(meta.tool_params, input.arguments))
   )
 }
 

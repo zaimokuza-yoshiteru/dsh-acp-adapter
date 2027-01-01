@@ -1,5 +1,5 @@
 import { Context } from '@deepseek-ai/cordis'
-import type { Fiber, EffectMeta, Plugin } from '@deepseek-ai/cordis'
+import type { Fiber, EffectMeta, Component } from '@deepseek-ai/cordis'
 import { createRequire } from 'node:module'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
@@ -10,7 +10,7 @@ const hostPolicyPackage = '@deepseek-ai/dsh-exec-host-policy'
 
 export function service(ctx: Context, name: string): { value?: unknown } | undefined {
   const isolate = ctx[Context.isolate]?.[name]
-  return isolate && ctx.reflect.store[isolate]
+  return isolate && ctx[Context.services].store[isolate]
 }
 
 // The CLI also embeds team tools as transitive dependencies. Resolve the
@@ -28,7 +28,7 @@ function providerLocation(name: string, base: string | URL = import.meta.url): s
 export function moduleOf(ctx: Context, name: string): unknown {
   // An entry can use the Host's own module graph. Its namespace identifies the
   // loaded callback even when an embedder links a different copy of this package.
-  for (const entry of ctx.get('loader', false)?.entries() ?? []) {
+  for (const entry of ctx.get('loader')?.entries() ?? []) {
     if (entry.options.name === name && entry.fiber?.isReady) return entry.moduleNamespace
   }
   try {
@@ -50,7 +50,7 @@ export function providerAtScope(
 ): Fiber | undefined {
   const apply = namedExport(moduleOf(ctx, packageName), 'apply')
   if (typeof apply !== 'function') return undefined
-  return Array.from(ctx.registry.get(apply as Plugin)?.fibers ?? []).find(
+  return Array.from(ctx[Context.components].get(apply as Component)?.fibers ?? []).find(
     (fiber) => fiber.isReady && scopeOf(fiber.ctx) === scope && service(fiber.ctx, 'tools') === service(ctx, 'tools'),
   )
 }
@@ -88,7 +88,8 @@ export function someToolEffect(
     return fiber.getEffects().some(affected)
   }
   if (inspect(ctx[Context.root].fiber)) return true
-  for (const runtime of ctx.registry.values()) for (const fiber of runtime.fibers) if (inspect(fiber)) return true
+  for (const runtime of ctx[Context.components].values())
+    for (const fiber of runtime.fibers) if (inspect(fiber)) return true
   return false
 }
 
@@ -108,7 +109,7 @@ function scopedShellProvider(
   packageName: string,
 ): Fiber | undefined {
   if (packageName !== '@deepseek-ai/dsh-tool-bash' && packageName !== '@deepseek-ai/dsh-tool-pwsh') return
-  for (const runtime of ctx.registry.values()) {
+  for (const runtime of ctx[Context.components].values()) {
     for (const fiber of runtime.fibers) {
       if (
         fiber.isReady &&
@@ -155,7 +156,7 @@ export function nativeToolProvider(
   registers: (owner: Fiber) => boolean = () => true,
 ): string | undefined {
   try {
-    const tools = ctx.get('tools', false)
+    const tools = ctx.get('tools')
     const scopes = nativeToolScopes(ctx, agent)
     if (!scopes || !tools || currentTool(tools, definition.name, agent) !== definition) return
     const { scopeOf, scopeChainOf, root } = scopes

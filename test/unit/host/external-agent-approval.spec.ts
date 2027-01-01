@@ -15,10 +15,10 @@ import type * as acp from '@agentclientprotocol/sdk'
 
 async function fixture() {
   const ctx = new Context()
-  await ctx.plugin(MemorySessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(SandboxPolicyService, { mode: 'read-only' })
-  await ctx.plugin(ApprovalService, { policy: 'ask' })
+  await ctx.use(MemorySessionDataService)
+  await ctx.use(SessionProjectionRegistry)
+  await ctx.use(SandboxPolicyService, { mode: 'read-only' })
+  await ctx.use(ApprovalService, { policy: 'ask' })
   const session = detachedSession(SessionId('external-approval'))
   session.append('turn/start', { turn: 1 })
   session.append('sandbox/mode', { mode: 'workspace-write', source: 'delegation' })
@@ -222,9 +222,9 @@ it('keeps native approval auditing when the Session admits interactive approval'
 
 it('uses the same external approval path for configured and session-level never', async () => {
   const ctx = new Context()
-  await ctx.plugin(MemorySessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(ApprovalService, { policy: 'never' })
+  await ctx.use(MemorySessionDataService)
+  await ctx.use(SessionProjectionRegistry)
+  await ctx.use(ApprovalService, { policy: 'never' })
   const session = detachedSession(SessionId('configured-never'))
   session.append('turn/start', { turn: 1 })
   const agent = { id: session.id, session, ctx, status: 'running' } as Agent

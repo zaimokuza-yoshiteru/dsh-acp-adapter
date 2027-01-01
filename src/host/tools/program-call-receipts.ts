@@ -5,7 +5,7 @@ import type {} from '@deepseek-ai/dsh-tool-registry-ptc/types'
 import { isToolFileLabel } from '../../contract/tool-files.ts'
 import { maxProgramCalls, type AcpProgramCalls } from '../../contract/program-calls.ts'
 import { plainToolRecord } from '../../agents/mcp-tool.ts'
-import { incompatibleDaemon } from './tool-notice.ts'
+import { fileVersionIssue, incompatibleDaemon } from './tool-notice.ts'
 
 const PROGRAM_RECEIPT = 'zaimokuza.dsh/program-call'
 
@@ -59,12 +59,14 @@ export class ProgramCallReceipts {
         ? (plainToolRecord(data.meta)?.path ?? plainToolRecord(data.arguments)?.file_path)
         : undefined
       const file = typeof path === 'string' ? path.split(/[\\/]/).at(-1) : undefined
+      const issue = data.isError && fileVersionIssue(data.name, data.error)
       children.set(id, {
         parentCallId: data.parentCallId,
         callId: data.subCallId,
         name: data.name,
         ...(isToolFileLabel(file) && { file }),
         isError: data.isError,
+        ...(issue && { fileVersionIssue: issue }),
         // A program may catch this failure. Keep a display flag on the child, never its error details.
         ...(data.isError &&
           data.error &&

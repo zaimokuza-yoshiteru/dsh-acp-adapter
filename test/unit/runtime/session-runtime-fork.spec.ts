@@ -457,7 +457,7 @@ describe('runtime fork dispatch classification', () => {
         const requireDsh = createRequire(import.meta.resolve('@deepseek-ai/dsh/package.json'))
         const published = (name: string) => import(pathToFileURL(requireDsh.resolve('@deepseek-ai/' + name)).href)
         for (const name of ['dsh-typert-registry', 'dsh-api-remote-access', 'dsh-api-gateway'])
-          await ctx.plugin((await published(name)).default)
+          await ctx.use((await published(name)).default)
         ctx.typert.resources.register('session', { field: 'sessionId' })
         const revokeAtRead = scenario.startsWith('final-revoked')
         const ordinary = scenario.startsWith('ordinary-')
@@ -572,7 +572,7 @@ describe('runtime fork dispatch classification', () => {
             return id === 'source' ? snapshot : child
           },
         } as never)
-        await ctx.plugin((scope) => {
+        await ctx.use((scope) => {
           const registrar = createNativeForkRegistrar(
             scope,
             sidecar,

@@ -2,7 +2,9 @@
 
 ## 开发分支
 
-以 `package.json` 的 `engines.dsh` 为准。Alpha 与 RC 共用对应完整版本号的开发分支。例如，DSH 0.4.0 RC 使用 `0.4.0-alpha`，0.4.1 Alpha 使用 `0.4.1-alpha`。新分支需同时加入 `scripts/ci-runs.ts` 和 `.github/workflows/ci.yml`，不同分支的检查结果不能互用。功能、修复和发布准备都从该分支开始，PR 也合入该分支。完成部署和安装验证后，再通过 PR 将已发布内容及对应文档合入 `main`。
+DSH 0.4.0 的 RC 维护线已冻结在插件 `0.4.0-rc.2.6`。`0.4.0-alpha` 保留用于复现和回归对照。新功能、上游适配与常规修复在 `0.4.1-alpha` 上进行。
+
+以 `package.json` 的 `engines.dsh` 为准。Alpha 与 RC 共用对应完整版本号的开发分支。新分支需同时加入 `scripts/ci-runs.ts` 和 `.github/workflows/ci.yml`，不同分支的检查结果不能互用。功能、修复和发布准备都从该分支开始，PR 也合入该分支。完成部署和安装验证后，再通过 PR 将已发布内容及对应文档合入 `main`。
 
 仅改文档时保留当前版本，无需打标签或运行发布工作流。文档 PR 同样合入开发分支。可按 [CI 检查范围](../test/e2e/README.md#ci-检查范围)核对本次运行执行了哪些测试。
 
@@ -14,7 +16,7 @@
 | RC       | `next`   |
 | 稳定版   | `stable` |
 
-首次安装只填包名时，DSH 会解析 npm 的 `latest`。只有适配 [DSH 默认版本](https://registry.npmjs.org/@deepseek-ai/dsh/latest)的最新可用同通道 RC 或正式版可以成为默认安装版本。发布到上表通道不会自动修改 `latest`，Alpha 始终需要明确选择。
+只填包名时，DSH 会安装 npm 的 `latest`。RC 创建 GitHub Release 后自动排队[检查默认安装版本](#调整默认安装版本)，通过安装验证和部署审批后才会更新 `latest`。正式版需手动发起，Alpha 始终需要明确选择。
 
 ### 准备发布提交
 
@@ -35,8 +37,9 @@
 [发布工作流](../.github/workflows/publish.yml)在打包前会对标签实际指向的提交再次核对完整 push CI。缺少成功记录或无法核实时，工作流会在冻结目录前停止。默认版本调整使用单独的工作流，无需重发包。
 
 1. 在 Ubuntu 24.04 冻结 [Agent 目录快照](#agent-目录快照)，执行测试、构建、打包和独立安装检查。若引入原生二进制或更换打包工具链，先用同一提交、锁文件和冻结快照在 Linux x64 与 macOS ARM64 各自执行 `pnpm install --frozen-lockfile` 和 `npm pack`，避免跨目录共享 `node_modules` 影响源码映射。随后逐字节比对并验证两端安装。
-2. 通过 `npm-publish` 环境保护后，将已验证的 CI 安装包发布到对应的 npm 通道。
-3. `github-release` 任务核对 npm 版本和校验值，创建或复用 GitHub Release，附加同一份安装包。它不会重新打包或覆盖内容不同的同名资产。
+2. [Windows 文件链接专项](../test/e2e/windows-desktop.md)核对上一步安装包的 SHA-256，再用同一份包在 Edge 和签名版 DSH 桌面端复测。任一端失败都不能进入 npm 发布。升级宿主时需同时核对 Windows 安装器版本及校验值。
+3. 通过 `npm-publish` 环境保护后，将已验证的 CI 安装包发布到对应的 npm 通道。
+4. `github-release` 任务核对 npm 版本和校验值，创建或复用 GitHub Release，附加同一份安装包。它不会重新打包或覆盖内容不同的同名资产。
 
 ### 发布后
 
@@ -51,10 +54,13 @@ npm view '@zaimokuza/dsh-acp-adapter@<version>' version dist.integrity dist.tarb
 
 ### 调整默认安装版本
 
-1. 对包含[默认版本工作流](../.github/workflows/npm-default.yml)的发布标签，先执行 `gh workflow run npm-default.yml --ref "$tag" -f install_verified=false` 查看计划。不要重新运行 `publish.yml`。
-2. 预览核对标签提交、完整 push CI、GitHub 安装包与 npm 完整性、实际安装和 DSH 的 `latest`。若有更新的兼容版本、版本降级、已弃用或宿主不匹配，停止操作。上游稍后调整默认版本时可以重新预览。
-3. 确认新装和升级通过后，执行 `gh workflow run npm-default.yml --ref "$tag" -f install_verified=true` 并审批 `npm-publish`。审批后再次比较候选包和目录状态。只有状态未变化时才更新 `latest`。为 `npm-default.yml` 和 `npm-publish` 环境单独配置 npm 可信发布方，禁用直接发包，开启 [Allow npm dist-tag](https://docs.npmjs.com/trusted-publishers/#managing-dist-tags-with-trusted-publishing)。权限不足时由维护者按已核实的计划登录 npm 执行 `npm dist-tag add "@zaimokuza/dsh-acp-adapter@${tag#v}" latest`，不要提交访问令牌。
-4. 核对默认安装。可在对应发布提交运行 `node scripts/install-gate.ts --spec @zaimokuza/dsh-acp-adapter`，再用空白 DSH 配置在「添加插件」只填包名，启用并重启。若公开目录尚未同步，先核对 `npm dist-tag ls`，只重试读取和安装。已指向目标版本时工作流会跳过写入，仍会验证默认安装。
+在 GitHub 的 `npm-publish` 环境启用必需审阅者和发布标签限制。为 [`npm-default.yml`](../.github/workflows/npm-default.yml) 与 `npm-publish` 环境单独配置 npm 可信发布方，禁用直接发包，开启 [Allow npm dist-tag](https://docs.npmjs.com/trusted-publishers/#managing-dist-tags-with-trusted-publishing)。RC 发布和默认安装共用串行队列。发布成功后，到 [Set the default npm install](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/actions/workflows/npm-default.yml) 查看同一标签的检查和审批。
+
+1. 仅允许与 [DSH 默认版本](https://registry.npmjs.org/@deepseek-ai/dsh/latest)精确匹配、同通道且未弃用的最新兼容版。宿主尚未切到目标 RC 时跳过，禁止降级。
+2. 工作流核对标签、完整 push CI、公开 npm 索引与 GitHub 附件，等到 npm 下载包逐字节一致后验证精确版本新装。需改动时，先用原宿主安装并启动原 `latest`，再用目标宿主在同一配置升级，检查插件配置、启动和卸载。
+3. 确认结果后审批 `npm-publish`。工作流会复查版本、摘要、兼容列表与实时标签，仅在计划仍有效时写入 `latest`。新标签同步后用空白配置只填包名复测。已指向目标时跳过写入，仍检查默认安装。
+
+手动发布正式版、上游切换默认版本或需要恢复时，设置 `tag=v<插件版本>`，使用 `gh workflow run npm-default.yml --ref "$tag" -f install_verified=false` 预览，改为 `true` 请求审批。旧标签按当时的工作流执行，需先人工确认新装和升级。若写入结果未知，先核对 `npm dist-tag ls @zaimokuza/dsh-acp-adapter`。遇到 401 先检查上述可信发布方权限。只重试默认版本工作流，勿重复发布或提交访问令牌。
 
 ### 将已部署版本合入 main
 

@@ -35,7 +35,8 @@
   gap: 12px;
   grid-template-rows: minmax(44px, 1fr) auto;
   grid-auto-rows: max-content;
-  max-height: min(78dvh, 590px, max(140px, var(--acp-handoff-room, 100dvh) - 24px));
+  --handoff-viewport: var(--dsh-conversation-viewport-height, 100dvh);
+  max-height: min(78dvh, 590px, max(140px, var(--handoff-viewport) - 24px));
   container-type: inline-size;
   overflow-y: auto;
   padding: 14px;
@@ -119,12 +120,19 @@
 
 .task textarea {
   color: var(--dsw-alias-label-primary);
+  field-sizing: content;
 }
 
 .task .document {
+  min-height: calc(3lh + 18px);
+  max-height: clamp(calc(3lh + 18px), var(--handoff-viewport) / 4, calc(8lh + 18px));
   /* Leave the recipient and label in view when focus returns to the brief. */
-  height: clamp(calc(2lh + 18px), calc(var(--acp-handoff-room, 100dvh) / 4), calc(5lh + 18px));
   scroll-margin-block-start: 4lh;
+}
+
+.task .instruction {
+  min-height: calc(2lh + 18px);
+  max-height: clamp(calc(2lh + 18px), var(--handoff-viewport) / 6, calc(5lh + 18px));
 }
 
 .history {
@@ -136,7 +144,10 @@
 
 .history input {
   flex: none;
-  margin: 3px 0 0;
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  accent-color: var(--dsw-alias-button-primary-fill);
 }
 
 .history label {
@@ -157,6 +168,11 @@
   overflow: auto;
 }
 
+.confirmDiscard {
+  --dsw-alias-button-primary-fill: var(--dsw-alias-state-error-primary);
+  --dsw-alias-button-primary-hover: var(--dsw-alias-state-error-primary);
+}
+
 .actions {
   justify-content: flex-end;
 }
@@ -175,12 +191,11 @@
 @container (width < 390px) {
   .actions[data-paired] {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .actions[data-paired] > .discard {
     grid-column: 1 / -1;
-    margin-inline: auto;
   }
 }
 

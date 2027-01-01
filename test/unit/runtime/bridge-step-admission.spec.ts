@@ -8,7 +8,7 @@ import { supportsLocalApprovalReview } from '../../../src/contract/approval-revi
 import { createAcpNativePermissionHandler } from '../../../src/domain/policy/permissions.ts'
 import { sharedTestSubprocess } from '../../fixtures/subprocess-seam-testing.ts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { Context } from '@deepseek-ai/cordis'
+import { Context, type Fiber } from '@deepseek-ai/cordis'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import LlmRuntime, { createUserMessage, LlmAdapter } from '@deepseek-ai/dsh-llm'
@@ -90,20 +90,21 @@ class BridgeAdapter extends LlmAdapter {
 async function fixture(mode: 'native' | 'ptc' | 'retained' = 'native') {
   const ctx = new Context()
   cleanups.push(() => ctx.fiber.dispose())
-  await ctx.plugin(LlmRuntime)
-  await ctx.plugin(SessionStore)
-  await ctx.plugin(MemorySessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(SystemPrompt, {})
-  const toolsFiber = await ctx.plugin(ToolsService)
-  await ctx.plugin(AgentRegistry)
-  await ctx.plugin(AgentLoop)
+  await ctx.use(LlmRuntime)
+  await ctx.use(SessionStore)
+  await ctx.use(MemorySessionDataService)
+  await ctx.use(SessionProjectionRegistry)
+  await ctx.use(SystemPrompt, {})
+  const toolsFiber = ctx.use(ToolsService)
+  await toolsFiber
+  await ctx.use(AgentRegistry)
+  await ctx.use(AgentLoop)
   ctx.provide('workingDirectory', { get: () => process.cwd(), ensure: async () => process.cwd() } as never)
-  if (mode === 'ptc') await ctx.plugin(BindingProbeRuntime)
+  if (mode === 'ptc') await ctx.use(BindingProbeRuntime)
   if (mode === 'retained') {
-    await ctx.plugin(SandboxPolicyService, { mode: 'read-only' })
-    await ctx.plugin(ApprovalService, { policy: 'ask' })
-    await ctx.plugin(RetainedBindingProbe)
+    await ctx.use(SandboxPolicyService, { mode: 'read-only' })
+    await ctx.use(ApprovalService, { policy: 'ask' })
+    await ctx.use(RetainedBindingProbe)
   }
   const ptc = mode === 'native' ? undefined : new PtcToolRegistry(ctx, { name: 'run_code' })
   const removeRoot = ptc ? ptc.mountRoot() : ctx.tools.setRoot(new NativeRoot.NativeToolRegistry())
@@ -400,7 +401,8 @@ describe('Host admission reaches the MCP executor', () => {
       try {
         expect(body?.aborted).toBe(false)
         f.removeRoot()
-        const restricted = await f.ctx.plugin(NativeRoot, { allow: ['read'] })
+        const restricted = f.ctx.use(NativeRoot, { allow: ['read'] })
+        await restricted
         const narrowed = await f.connect(options)
         narrowed.lease.beginPrompt(options.signal!)
         expect((await narrowed.client.listTools()).tools.map(({ name }) => name)).toEqual(['read'])
@@ -410,10 +412,11 @@ describe('Host admission reaches the MCP executor', () => {
         narrowed.lease.endPrompt()
         await narrowed.lease.drainPrompt?.()
         await restricted.dispose()
-        const empty = await f.ctx.plugin(NativeRoot, { allow: [] })
+        const empty = f.ctx.use(NativeRoot, { allow: [] })
+        await empty
         expect(f.key(f.ctx, f.agent.id, options.tools)).toBeUndefined()
         await empty.dispose()
-        await f.ctx.plugin(NativeRoot)
+        await f.ctx.use(NativeRoot)
       } finally {
         release.resolve()
       }
@@ -677,6 +680,66 @@ describe('Host admission reaches the MCP executor', () => {
     await f.send()
   })
 
+  it('retires a pending optional directory without blocking the Agent or reviving stale calls', async () => {
+    const f = await fixture()
+    let pending: Fiber | undefined
+    f.adapter.run = async (options) => {
+      // Loader may finish injecting an unavailable service at publication, after enumeration.
+      const off = f.ctx.on('internal/plugin', (fiber) => {
+        if (fiber.isDisposed || !('tools' in fiber.inject)) return
+        pending = fiber
+        fiber.setInject([...Object.keys(fiber.inject), 'attachments'])
+      })
+      const lease = await createDshToolBridge(
+        f.ctx,
+        f.agent.id,
+        { mcpCapabilities: { http: true } },
+        undefined,
+        options.tools,
+        f.readAdmission,
+      )
+      off()
+      expect(lease).toBeUndefined()
+      expect(pending?.isDisposed).toBe(true)
+      f.ctx.provide('attachments', {} as never)
+      const next = await f.connect(options)
+      expect((await next.client.listTools()).tools.map(({ name }) => name)).toEqual(['conditional'])
+      expect(pending?.isDisposed).toBe(true)
+    }
+    await f.send()
+    expect(f.execute).not.toHaveBeenCalled()
+  })
+
+  it('retires the old directory permanently when an injected provider restarts', async () => {
+    const f = await fixture()
+    const provider = f.ctx.use((ctx) => {
+      ctx.provide('attachments', {} as never)
+    })
+    await provider
+    f.adapter.run = async (options) => {
+      // Restart just the dependency of the directory, leaving this Agent step active.
+      const consumers: Fiber[] = []
+      const off = f.ctx.on('internal/plugin', (fiber) => {
+        if (fiber.isDisposed || !('tools' in fiber.inject)) return
+        consumers.push(fiber)
+        fiber.setInject([...Object.keys(fiber.inject), 'attachments'])
+      })
+      const { lease } = await f.connect(options)
+      off()
+      expect(consumers).toHaveLength(1)
+      await provider.restart()
+      await lease.close()
+      const owner = consumers[0]!
+      await owner.settle()
+      expect(lease.signal.aborted).toBe(true)
+      expect(owner.isDisposed).toBe(true)
+      const next = await f.connect(options)
+      expect((await next.client.listTools()).tools.map(({ name }) => name)).toEqual(['conditional'])
+    }
+    await f.send()
+    expect(f.execute).not.toHaveBeenCalled()
+  })
+
   it('keeps the injected tools provider until accepted work has settled on provider unload', async () => {
     const f = await fixture()
     const entered = Promise.withResolvers<void>()
@@ -717,6 +780,7 @@ describe('Host admission reaches the MCP executor', () => {
   it.each([
     { closeTransportFirst: false, owner: 'provider' },
     { closeTransportFirst: true, owner: 'provider' },
+    { closeTransportFirst: false, owner: 'root' },
     { closeTransportFirst: true, owner: 'root' },
   ] as const)(
     'retains accepted settlement past transport grace ($owner, prior close $closeTransportFirst)',

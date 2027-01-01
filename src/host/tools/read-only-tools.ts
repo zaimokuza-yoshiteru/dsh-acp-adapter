@@ -36,7 +36,7 @@ export function isNativeReadOnlyQuery(ctx: Context, agent: Agent, definition: To
   const provider =
     name === 'list_agents' ? '@deepseek-ai/dsh-tool-subagent-control' : '@deepseek-ai/dsh-tool-agent-team'
   try {
-    if (name !== 'list_agents' && ctx.get('agentTeams', false)?.isEnabled(agent) !== true) return false
+    if (name !== 'list_agents' && ctx.get('agentTeams')?.isEnabled(agent) !== true) return false
     const path = nativeToolProvider(ctx, agent, definition, provider, (owner) => ownsQuery(owner, name))
     if (!path) return false
     const declared = require('../../../package.json') as { engines: { dsh: string } }

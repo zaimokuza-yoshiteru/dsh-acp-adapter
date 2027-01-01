@@ -25,9 +25,9 @@ it.each(['allowed-once', 'rejected', 'cancelled'] as const)(
     const ctx = new Context()
     const sidecar = createAcpSidecar({ root })
     try {
-      await ctx.plugin(MemorySessionDataService)
-      await ctx.plugin(SessionProjectionRegistry)
-      await ctx.plugin(ApprovalService, { policy: 'ask' })
+      await ctx.use(MemorySessionDataService)
+      await ctx.use(SessionProjectionRegistry)
+      await ctx.use(ApprovalService, { policy: 'ask' })
       ctx.provide('dshHomePath', (() => root) as never)
       const session = detachedSession(SessionId('child'))
       session.append('turn/start', { turn: 1 })

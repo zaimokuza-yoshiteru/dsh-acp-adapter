@@ -7,6 +7,7 @@ export const identifiedPlanEntries = z.array(planEntry.extend({ priority: planPr
 
 /** Complete presentation data, kept separately from bounded diagnostic JSON. */
 export const activityPresentationSchema = z.object({
+  mcpApproval: z.enum(['declined', 'dismissed', 'interrupted', 'invalid']).optional(),
   codexReviewLimit: z.object({ group: z.number().int().positive(), retryAt: z.string().max(64).optional() }).optional(),
   hostFileTool: z.enum(['write', 'edit']).optional(),
   diffs: z.array(z.object({ path: z.string(), oldText: z.string().nullable(), newText: z.string() })).optional(),

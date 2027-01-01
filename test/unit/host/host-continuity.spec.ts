@@ -42,7 +42,8 @@ describe('Host continuity owner', () => {
       })
     }
     try {
-      const first = await root.plugin(plugin)
+      const first = root.use(plugin)
+      await first
       await first.dispose()
       expect(cleanups).toBe(1)
       expect(ensureHostContinuity(root.extend({}))).toBe(owner)
@@ -50,7 +51,8 @@ describe('Host continuity owner', () => {
       expect(() => owner.executionOwners.assertQuiescent('session-a')).toThrow('ACP_HOST_EXECUTION_STILL_ACTIVE')
       expect(() => ensureHostContinuity(other).executionOwners.assertQuiescent('session-a')).not.toThrow()
 
-      const second = await root.plugin(plugin)
+      const second = root.use(plugin)
+      await second
       await second.dispose()
       expect(cleanups).toBe(2)
       expect(ensureHostContinuity(root)).toBe(owner)
@@ -59,7 +61,7 @@ describe('Host continuity owner', () => {
       settled.resolve()
       await Promise.all([root.fiber.dispose(), other.fiber.dispose()])
     }
-    expect(root.get('acpHostContinuity', false)).toBeUndefined()
+    expect(root.get('acpHostContinuity')).toBeUndefined()
     expect(owner.executionOwners.getRecoveryFallback('session-a')).toBeUndefined()
     expect(() => owner.borrow(() => undefined)).toThrow('ACP_HOST_CONTINUITY_CLOSED')
   })
@@ -74,14 +76,14 @@ describe('Host continuity owner', () => {
       const durable: string[] = []
       let resourceOpen = true
       let cleanupCalls = 0
-      const consumer = await root.plugin((ctx) => {
+      const consumer = root.use((ctx) => {
         const disposeResources = ctx.effect(() => async () => {
           cleanupCalls++
           entered.resolve()
           await release.promise
           try {
             expect(resourceOpen).toBe(true)
-            expect(root.get('acpHostContinuity', false)).toBe(owner)
+            expect(root.get('acpHostContinuity')).toBe(owner)
             // Already admitted cleanup remains legal after new leases have stopped.
             owner.executionOwners.setRecoveryFallback(recovery)
             await owner.settlements.settle(
@@ -105,6 +107,7 @@ describe('Host continuity owner', () => {
           yield ctx.effect(() => lease.close)
         })
       })
+      await consumer
       let consumerClosing: Promise<void> | undefined
       if (first === 'consumer') {
         consumerClosing = Promise.resolve(consumer.dispose())
@@ -118,7 +121,7 @@ describe('Host continuity owner', () => {
       await drainMicrotasks()
       expect(closed).toBe(false)
       expect(resourceOpen).toBe(true)
-      expect(root.get('acpHostContinuity', false)).toBe(owner)
+      expect(root.get('acpHostContinuity')).toBe(owner)
       expect(() => owner.borrow(() => undefined)).toThrow('ACP_HOST_CONTINUITY_CLOSED')
       expect(() => owner.settlements.registerSink('new-profile', {}, {})).toThrow('ACP_LOCAL_SETTLEMENT_CLOSED')
       release.resolve()
@@ -126,7 +129,7 @@ describe('Host continuity owner', () => {
       expect(cleanupCalls).toBe(1)
       expect(durable).toEqual(['tool result'])
       expect(resourceOpen).toBe(false)
-      expect(root.get('acpHostContinuity', false)).toBeUndefined()
+      expect(root.get('acpHostContinuity')).toBeUndefined()
       expect(owner.executionOwners.getRecoveryFallback('session-a')).toBeUndefined()
     },
   )
@@ -270,7 +273,7 @@ describe('Host continuity owner', () => {
     expect(reloaded.ensureHostContinuity(root).uncommittedWithdrawals).toBe(withdrawals)
     expect(reloaded.ensureHostContinuity(root).executionOwners.getRecoveryFallback('session-a')).toEqual(recovery)
     await root.fiber.dispose()
-    expect(root.get('acpHostContinuity', false)).toBeUndefined()
+    expect(root.get('acpHostContinuity')).toBeUndefined()
   })
 
   it('withdraws the service even when the final close rejects', async () => {
@@ -282,7 +285,7 @@ describe('Host continuity owner', () => {
     })
     try {
       await root.fiber.dispose()
-      expect(root.get('acpHostContinuity', false)).toBeUndefined()
+      expect(root.get('acpHostContinuity')).toBeUndefined()
       expect(report).toHaveBeenCalled()
       await expect(owner.close()).rejects.toThrow('ACP Host continuity cleanup failed')
       await expect(owner.settlements.settlePending('session-a', {})).rejects.toThrow('ACP_LOCAL_SETTLEMENT_CLOSED')

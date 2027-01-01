@@ -11,7 +11,7 @@ declare module '@deepseek-ai/cordis' {
 export function ensureHostLiveDiagnostics(ctx: Context): LiveDiagnosticTrace {
   const root = ctx[Context.root]
   root.fiber.assertLive()
-  const existing = root.get('acpLiveDiagnostics', false)
+  const existing = root.get('acpLiveDiagnostics')
   if (existing !== undefined) return existing
   const trace = createLiveDiagnosticTrace()
   root.effect(function* () {

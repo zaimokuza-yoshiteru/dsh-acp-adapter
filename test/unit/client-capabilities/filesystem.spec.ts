@@ -868,6 +868,60 @@ it('preserves a deletion and edits outside the read window, including through di
   }
 })
 
+it('creates files under the native parent of a directory alias and protects a competing creation', async () => {
+  const dir = root()
+  const target = path.join(dir, 'packages', 'ui')
+  const alias = path.join(dir, 'current')
+  const parent = process.platform === 'win32' ? dir : path.dirname(target)
+  const other = parent === dir ? path.dirname(target) : dir
+  // Keep the spelling a client sends. path.join would remove the parent component.
+  const request = { sessionId: 's', path: [alias, '..', 'new.ts'].join(path.sep) }
+  const h = createAcpFileSystemHandlers({ profileId: 'fixture' })
+  try {
+    fs.mkdirSync(target, { recursive: true })
+    fs.symlinkSync(target, alias, process.platform === 'win32' ? 'junction' : 'dir')
+    await expect(h.readTextFile(request)).rejects.toThrow(/ENOENT/)
+    await h.writeTextFile({ ...request, content: 'created' })
+    expect(fs.readFileSync(path.join(parent, 'new.ts'), 'utf8')).toBe('created')
+    expect(fs.existsSync(path.join(other, 'new.ts'))).toBe(false)
+
+    const second = { ...request, path: request.path + '.bak' }
+    await expect(h.readTextFile(second)).rejects.toThrow(/ENOENT/)
+    fs.writeFileSync(path.join(parent, 'new.ts.bak'), 'USER')
+    await expect(h.writeTextFile({ ...second, content: 'stale' })).rejects.toThrow(/concurrent file change/)
+    expect(fs.readFileSync(path.join(parent, 'new.ts.bak'), 'utf8')).toBe('USER')
+    expect(fs.existsSync(path.join(other, 'new.ts.bak'))).toBe(false)
+  } finally {
+    h.dispose()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+it.skipIf(process.platform === 'win32')(
+  'rejects a missing directory before .. without recording a false absence',
+  async () => {
+    const dir = root()
+    const file = path.join(dir, 'index.ts')
+    const invalid = { sessionId: 's', path: dir + '/removed/../index.ts' }
+    const h = createAcpFileSystemHandlers({ profileId: 'fixture' })
+    try {
+      fs.writeFileSync(file, 'USER')
+      await h.readTextFile({ sessionId: 's', path: file })
+      const directory = { sessionId: 's', path: file + '/.' }
+      await expect(h.readTextFile(directory)).rejects.toThrow(/not a regular file/)
+      await expect(h.writeTextFile({ ...directory, content: 'stale' })).rejects.toThrow(/not a regular file/)
+      await expect(h.readTextFile(invalid)).rejects.toThrow(/ENOENT/)
+      await expect(h.writeTextFile({ ...invalid, content: 'stale' })).rejects.toThrow(/ENOENT/)
+      expect(fs.readFileSync(file, 'utf8')).toBe('USER')
+      await h.writeTextFile({ sessionId: 's', path: file, content: 'USER merged' })
+      expect(fs.readFileSync(file, 'utf8')).toBe('USER merged')
+    } finally {
+      h.dispose()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  },
+)
+
 it('protects a file created along with its missing parent directories, even through an alias and reconnect', async () => {
   const dir = root()
   const alias = path.join(dir, 'alias')

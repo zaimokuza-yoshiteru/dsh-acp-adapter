@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { FsObservation, FsTarget } from '@deepseek-ai/dsh-fs'
+import { HarnessError } from '@deepseek-ai/dsh-llm'
 import type { ToolBatchResult, ToolExecution } from '@deepseek-ai/dsh-tools'
 import { plainToolRecord } from '../../agents/mcp-tool.ts'
 import {
@@ -209,10 +210,9 @@ export async function withFileObservations(
       }),
     )
     if (!reading) {
-      const conflict = () =>
-        new Error(
-          'File changed since the previous read. Read the entire file again and merge the changes before retrying.',
-        )
+      // Keep these adapter refusals distinct from provider FsErrors. The patch
+      // executor catches FsError to build a potentially partial commit report.
+      const conflict = () => new HarnessError('DSH cannot verify the previous file version.', 'ACP_FILE_CONFLICT')
       const observed = (target: FsTarget, actor: object | undefined) => {
         const exec = ownExecution(actor)
         if (!exec) return undefined
@@ -220,11 +220,9 @@ export async function withFileObservations(
         const seen = versions.get(exec.host?.id, target.targetKey, target.displayPath)
         if (seen === false) throw conflict()
         if (seen?.kind === 'present' && seen.pending)
-          throw new Error('DSH has no confirmed read of this file. Read the entire file before retrying.')
+          throw new HarnessError('DSH has no confirmed read of this file.', 'ACP_FILE_UNOBSERVED')
         if (seen?.kind === 'acp')
-          throw new Error(
-            'A different file tool observed this file. Use the DSH read tool to read the entire file and merge the changes before retrying.',
-          )
+          throw new HarnessError('A different file tool observed this file.', 'ACP_FILE_UNOBSERVED')
         if (!exec.host) {
           const keys = mutations.get(exec) ?? new Map<string, () => void>()
           if (!keys.has(target.targetKey)) keys.set(target.targetKey, reserveLocalFileMutation(target.targetKey))
@@ -261,9 +259,7 @@ export async function withFileObservations(
               const seen = observed(target, actor)
               if (!seen) return policy
               if (seen.kind !== 'present')
-                throw new Error(
-                  'DSH has no current file version. Read the entire file through DSH and merge any changes before retrying. If no DSH reader is available, report that limitation.',
-                )
+                throw new HarnessError('DSH has no current file version.', 'ACP_FILE_UNOBSERVED')
               if (policy && policy.version !== seen.version) throw conflict()
               return { version: seen.version }
             },

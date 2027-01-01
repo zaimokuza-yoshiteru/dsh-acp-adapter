@@ -886,17 +886,28 @@ describe('installInstalledProfileRegistry：注册/替换调用序列', () => {
   it('新 profile 注册冲突时回滚新增项并保留旧 active route', async () => {
     const { ctx, settings } = fakeHarness({ failOnRoute: 'acp-foo' })
     const registry = await installInstalledProfileRegistry(ctx, settings.config)
-    await settings.mutate([{ op: 'set', path: ['agents', 'devin'], value: { ...devinAgent } }])
+    await settings.mutate([
+      { op: 'set', path: ['agents', 'devin'], value: { ...devinAgent, allowUnobservedRestoredWrites: true } },
+    ])
     const close = vi.spyOn(AcpProfileAdapter.prototype, 'close')
     await settings
       .mutate([
-        { op: 'set', path: ['agents', 'devin'], value: { ...devinAgent, name: 'Devin New' } },
+        {
+          op: 'set',
+          path: ['agents', 'devin'],
+          value: { ...devinAgent, name: 'Devin New', allowUnobservedRestoredWrites: false },
+        },
         { op: 'set', path: ['agents', 'foo'], value: { ...fooAgent } },
       ])
       .catch(() => undefined)
     expect(close).toHaveBeenCalledOnce()
     expect(registry.resolveRoute('acp-foo')).toBeUndefined()
     expect(registry.resolveRoute('acp-devin')?.config.name).toBe('Devin')
+    expect(registry.resolveRoute('acp-devin')?.config.allowUnobservedRestoredWrites).toBe(false)
+    await settings.mutate([{ op: 'set', path: ['agents', 'devin', 'name'], value: 'Devin Again' }])
+    expect(registry.resolveRoute('acp-devin')?.config.name).toBe('Devin')
+    await settings.mutate([{ op: 'set', path: ['agents', 'devin', 'command'], value: 'devin-next' }])
+    expect(registry.resolveRoute('acp-devin')).toBeUndefined()
   })
 })
 

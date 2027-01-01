@@ -97,6 +97,7 @@ it('keeps native Search/Fetch settings and Flash labels independent of the loade
     const search = () => required(page).locator('#plugin-config-web-search-provider')
     const fetch = () => required(page).locator('#plugin-config-web-fetch-provider')
     const endpoint = () => required(page).locator('#plugin-config-web-search-endpoint')
+    const billing = () => required(page).locator('#plugin-config-web-search-billing')
     const count = () => required(page).getByLabel('Results per search', { exact: true })
     const save = () =>
       required(page)
@@ -112,12 +113,15 @@ it('keeps native Search/Fetch settings and Flash labels independent of the loade
       await menu.click()
       await required(page).getByRole('menuitem', { name: label, exact: true }).click()
     }
-    // The Host selects search per model route until the user saves a provider.
+    // Automatic now uses the Search API on every route. Showing its defaults must not persist a provider.
     expect(await search().textContent()).toBe('Automatic')
     expect(await fetch().textContent()).toBe('Direct fetch')
     expect(providerSelection()).toEqual({ searchProvider: undefined, fetchProvider: 'http' })
     expect(await endpoint().count()).toBe(0)
-    expect(await count().count()).toBe(0)
+    expect(await count().inputValue()).toBe('10')
+    expect(await billing().textContent()).toBe('Automatic')
+    expect(settingsDocument()).not.toContain('searchBilling:')
+    await page.screenshot({ path: join(evidence, 'native-search-default.png'), animations: 'disabled' })
     expect(await save().isDisabled()).toBe(true)
     expect(settingsDocument()).not.toContain('searchProvider:')
     expect(await detail.getByRole('link', { name: 'Search & Fetch guide', exact: true }).getAttribute('href')).toBe(
@@ -137,6 +141,8 @@ it('keeps native Search/Fetch settings and Flash labels independent of the loade
     await count().fill('10')
     await choose(search(), 'DeepSeek server-side search')
     expect(providerSelection()).toEqual({ searchProvider: 'deepseek-search-api', fetchProvider: 'http' })
+    expect(await count().count()).toBe(0)
+    expect(await billing().count()).toBe(0)
     expect(await detail.getByLabel('Base URL', { exact: true }).count()).toBe(1)
     expect(await detail.getByLabel('Maximum searches per request', { exact: true }).inputValue()).toBe('5')
     expect(await endpoint().inputValue()).toBe('')
@@ -182,6 +188,8 @@ it('keeps native Search/Fetch settings and Flash labels independent of the loade
     await saveProviders('deepseek-official', 'http')
     await choose(search(), 'Automatic')
     await saveProviders(undefined, 'http')
+    expect(await billing().textContent()).toBe('Automatic')
+    expect(await count().inputValue()).toBe('20')
     expect(settingsDocument()).not.toContain('searchProvider:')
     await leavePluginDetail(detail)
     const acp = await openAcpPluginDetail(page)

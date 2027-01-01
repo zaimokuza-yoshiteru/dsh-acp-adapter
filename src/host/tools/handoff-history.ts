@@ -36,7 +36,7 @@ function coldLocation(source: SessionObservation) {
 }
 
 function sharesLocation(ctx: Context, targetSession: Session, grant: HistoryGrant, observed?: SessionObservation) {
-  const live = ctx.get('sessions', false)?.get(SessionId(grant.sourceSessionId))
+  const live = ctx.get('sessions')?.get(SessionId(grant.sourceSessionId))
   if (
     grant.sourceSessionId === targetSession.id ||
     (observed && (observed.header.id !== grant.sourceSessionId || observed.header.origin === 'subagent')) ||
@@ -196,7 +196,7 @@ export function installHandoffHistory(ctx: Context, currentActivation: () => boo
           !sharesLocation(scope, session, current.grant, source)
         )
           throw unavailable()
-        const projections = scope.get('sessions', false)?.messageProjections
+        const projections = scope.get('sessions')?.messageProjections
         return JSON.stringify(handoffHistoryPage(events, grant.throughSeq, read, projections))
       },
     })
@@ -219,7 +219,7 @@ export function installHandoffHistory(ctx: Context, currentActivation: () => boo
           candidates.add(agent)
           const checkActors = await requireAuthority(agent, candidate.grant.sourceSessionId, signal, false)
           const id = SessionId(candidate.grant.sourceSessionId)
-          if (!scope.get('sessions', false)?.get(id)) {
+          if (!scope.get('sessions')?.get(id)) {
             using source = await scope.sessionQuery.observeSession(id, { signal, projectionMode: 'none' })
             if (!sharesLocation(scope, agent.session, candidate.grant, source)) throw unavailable()
           }

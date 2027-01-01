@@ -5,15 +5,16 @@ import { questionTextIn } from '../../../src/contract/permission-question.ts'
 import { profilePermissionHandlers } from '../../../src/host/composition/profile-permissions.ts'
 import { SessionReviewActivity } from '../../../src/host/approval-review/session-activity.ts'
 import { resolvePromptPermission } from '../../../src/runtime/session/prompt-permission.ts'
+import { deliverPermissionResponse } from '../../../src/protocol/v1/permission-response.ts'
 import { createDetachedSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
 import { createRequire } from 'node:module'
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { rename } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
@@ -55,32 +56,32 @@ afterEach(async () => {
 async function localHost(Filesystem = OfficialLocalFileSystem, Subprocess = LocalSubprocess, baseSandbox = false) {
   const ctx = new Context()
   cleanup.push(() => ctx.fiber.dispose())
-  await ctx.plugin(LlmRuntime)
-  await ctx.plugin(SessionStore)
-  await ctx.plugin(MemorySessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(AcpSessionFacts)
-  await ctx.plugin(SystemPrompt)
+  await ctx.use(LlmRuntime)
+  await ctx.use(SessionStore)
+  await ctx.use(MemorySessionDataService)
+  await ctx.use(SessionProjectionRegistry)
+  await ctx.use(AcpSessionFacts)
+  await ctx.use(SystemPrompt)
   if (baseSandbox) {
     const hostRequire = createRequire(createRequire(import.meta.url).resolve('@deepseek-ai/dsh/package.json'))
     const baseUrl = pathToFileURL(hostRequire.resolve('@deepseek-ai/dsh-base/package.json')).href
-    await ctx.plugin(Loader, { baseUrl })
-    await ctx.plugin(SandboxPolicy, { mode: 'workspace-write' })
+    await ctx.use(Loader, { baseUrl })
+    await ctx.use(SandboxPolicy, { mode: 'workspace-write' })
     await ctx.loader.create({ name: '@deepseek-ai/dsh-fs-sandbox' })
     await ctx.loader.await()
-  } else await ctx.plugin(Filesystem, { cwd: process.cwd() })
-  await ctx.plugin(Subprocess)
-  await ctx.plugin(WorkingDirectory, { defaultDirectory: process.cwd() })
-  await ctx.plugin(ToolRuntime)
+  } else await ctx.use(Filesystem, { cwd: process.cwd() })
+  await ctx.use(Subprocess)
+  await ctx.use(WorkingDirectory, { defaultDirectory: process.cwd() })
+  await ctx.use(ToolRuntime)
   if (baseSandbox) {
     await ctx.loader.create({ name: '@deepseek-ai/dsh-tool-call-timeout-policy' })
     await ctx.loader.await()
   }
-  await ctx.plugin(NativeRoot)
-  await ctx.plugin(FileTools)
-  await ctx.plugin(SearchTools, { sampleOverCapGlobResults: false })
-  await ctx.plugin(AgentRegistry)
-  await ctx.plugin(AgentLoop)
+  await ctx.use(NativeRoot)
+  await ctx.use(FileTools)
+  await ctx.use(SearchTools, { sampleOverCapGlobResults: false })
+  await ctx.use(AgentRegistry)
+  await ctx.use(AgentLoop)
   const { agent } = await ctx.agents.create({
     sessionId: SessionId('routing-owner'),
     agentOptions: { provider: 'no-model', model: 'none' },
@@ -176,7 +177,14 @@ it('pairs each program child with its own read window and keeps the guard for la
     return pipeline.complete(prepared.exec, result)
   }
   await program('first', async () => {
-    expect((await child('first', 'write', { content: 'unread' })).isError).toBe(true)
+    expect(await child('first', 'write', { content: 'unread' })).toMatchObject({
+      isError: true,
+      error: { info: { name: 'FsError', code: 'FS_NOT_OBSERVED' } },
+    })
+    expect(await child('first', 'edit', { old_string: 'first', new_string: 'second' })).toMatchObject({
+      isError: true,
+      error: { info: { name: 'HarnessError', code: 'ACP_FILE_UNOBSERVED' } },
+    })
     expect((await child('first', 'read', { limit: 1 })).isError).not.toBe(true)
     expect((await child('first', 'write', { content: 'partial' })).isError).toBe(true)
     expect(readFileSync(file_path, 'utf8')).toBe(original)
@@ -257,6 +265,39 @@ it.each(['AA', 'MM', 'AM', 'MA', 'RA', 'RM'])(
     expect(readFileSync(file_path, 'utf8')).toBe(user)
   },
 )
+
+it('keeps DSH and ACP on the same manifest when a project shortcut precedes ..', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'acp-manifest-'))
+  cleanup.push(async () => rmSync(dir, { recursive: true, force: true }))
+  const packages = join(dir, 'packages')
+  const ui = join(packages, 'ui')
+  const shortcut = join(dir, 'current')
+  mkdirSync(ui, { recursive: true })
+  symlinkSync(ui, shortcut, process.platform === 'win32' ? 'junction' : 'dir')
+  const file_path = [shortcut, '..', 'package.json'].join(sep)
+  const intended = join(process.platform === 'win32' ? dir : packages, 'package.json')
+  const other = join(process.platform === 'win32' ? packages : dir, 'package.json')
+  writeFileSync(intended, '{"name":"intended"}')
+  writeFileSync(other, '{"name":"untouched"}')
+  const f = await localHost()
+  beginFileSession(f.agent.session, false)
+  const { client } = await f.open()
+  const acp = createAcpFileSystemFactory({ profileId: 'test', observations: localFileObservations(f.agent.session) })()
+  cleanup.push(async () => acp.dispose())
+  const params = { sessionId: 'manifest', path: file_path }
+  const read = () => client.callTool({ name: 'read', arguments: { file_path } })
+  const write = () => client.callTool({ name: 'write', arguments: { file_path, content: '{"name":"host"}' } })
+  expect((await read()).content).toEqual([{ type: 'text', text: expect.stringContaining('{"name":"intended"}') }])
+  await expect(acp.writeTextFile({ ...params, content: 'stale' })).rejects.toThrow(/read/i)
+  expect((await acp.readTextFile(params)).content).toBe('{"name":"intended"}')
+  await acp.writeTextFile({ ...params, content: '{"name":"agent"}' })
+  expect(readFileSync(intended, 'utf8')).toBe('{"name":"agent"}')
+  expect((await write()).isError).toBe(true)
+  expect((await read()).content).toEqual([{ type: 'text', text: expect.stringContaining('{"name":"agent"}') }])
+  expect((await write()).isError).not.toBe(true)
+  expect(readFileSync(intended, 'utf8')).toBe('{"name":"host"}')
+  expect(readFileSync(other, 'utf8')).toBe('{"name":"untouched"}')
+})
 
 it('accepts a complete paged reread after restart only for the same file version and interface', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'acp-pages-'))
@@ -449,7 +490,7 @@ it('preserves a user edit beyond a preview through the DSH MCP bridge, even acro
 async function mountExecHost(f: LocalHost, config: { style?: string } = {}) {
   const host = createRequire(createRequire(import.meta.url).resolve('@deepseek-ai/dsh/package.json'))
   const bundle = pathToFileURL(host.resolve('@deepseek-ai/dsh-client-ui-exec-host/package.json')).href
-  await f.ctx.plugin(Loader, { baseUrl: bundle })
+  await f.ctx.use(Loader, { baseUrl: bundle })
   await f.ctx.loader.create({ name: '@deepseek-ai/dsh-exec-host' })
   const routing = await f.ctx.loader.create({
     name: '@deepseek-ai/dsh-exec-host-policy',
@@ -480,6 +521,7 @@ async function patchApproval(wireProfile?: string, host?: LocalHost) {
       metadata,
       snapshot = malformed,
       snapshotTitle,
+      snapshotKind,
       handler,
     }: {
       tool?: string | null
@@ -490,6 +532,7 @@ async function patchApproval(wireProfile?: string, host?: LocalHost) {
       metadata?: acp.ToolCallUpdate['_meta']
       snapshot?: unknown
       snapshotTitle?: string
+      snapshotKind?: acp.ToolCallUpdate['kind']
       handler?: Parameters<typeof resolvePromptPermission>[1]['handler']
     } = {},
   ) => {
@@ -514,7 +557,15 @@ async function patchApproval(wireProfile?: string, host?: LocalHost) {
         signal: new AbortController().signal,
         review: undefined,
         snapshots: new Map([
-          ['one', { toolCallId: 'one', rawInput: snapshot, ...(snapshotTitle && { title: snapshotTitle }) }],
+          [
+            'one',
+            {
+              toolCallId: 'one',
+              rawInput: snapshot,
+              ...(snapshotKind && { kind: snapshotKind }),
+              ...(snapshotTitle && { title: snapshotTitle }),
+            },
+          ],
         ]),
         reviewedOperations: new WeakMap(),
         agent: () => undefined,
@@ -534,7 +585,8 @@ async function patchApproval(wireProfile?: string, host?: LocalHost) {
           }),
       },
     )
-    return { result: result.outcome, prompts, checks, feedback }
+    const delivered = await deliverPermissionResponse(result, () => true)
+    return { result: delivered.outcome, prompts, checks, feedback }
   }
   return { run, name, server, malformed, allow, reject, lease }
 }
@@ -559,7 +611,11 @@ it('rejects only definite syntax errors from the advertised DSH patch implementa
   expect(sensitive.feedback[0]?.text).toContain('Invalid patch at line 2')
   expect(sensitive.feedback[0]?.text).not.toContain('private.txt')
   for (const choices of [[allow], [allow, reject, { ...reject, optionId: 'other' }]]) {
-    expect(await run(malformed, { options: choices })).toMatchObject({ prompts: 0, result: { outcome: 'cancelled' } })
+    expect(await run(malformed, { options: choices })).toMatchObject({
+      prompts: 0,
+      result: { outcome: 'cancelled' },
+      feedback: [{ text: expect.stringContaining('Invalid patch') }],
+    })
   }
   for (const raw of [
     undefined,
@@ -664,8 +720,10 @@ const patchInput = [
 it.each(['claude', 'codex', 'devin', 'opencode', 'codebuddy', 'antigravity'] as const)(
   'keeps the complete normalized %s patch for policy and disclosure, with trusted operation paths on the card',
   async (profile) => {
-    const { run, name, server } = await patchApproval(profile)
-    const { evaluate, ask, request, handler } = patchPolicy(profile === 'opencode' ? undefined : profile)
+    // OpenCode uses the generic ACP runtime for both the lease and the permission handler.
+    const runtime = profile === 'opencode' ? undefined : profile
+    const { run, name, server } = await patchApproval(runtime)
+    const { evaluate, ask, request, handler } = patchPolicy(runtime)
     const input = { input: patchInput, toolSummary: 'Untrusted description' }
     const raw =
       profile === 'codex'
@@ -673,24 +731,29 @@ it.each(['claude', 'codex', 'devin', 'opencode', 'codebuddy', 'antigravity'] as 
         : profile === 'codebuddy'
           ? { toolName: name, params: input }
           : input
-    const call =
-      profile === 'codex'
-        ? { tool: 'apply_patch', metadata: { is_mcp_tool_call: true } }
-        : profile === 'codebuddy'
-          ? { tool: 'DeferExecuteTool' }
-          : profile === 'antigravity'
-            ? { tool: 'apply_patch', metadata: { mcp: { server, tool: 'apply_patch' } } }
-            : {}
+    const call = {
+      claude: { tool: null, metadata: { claudeCode: { toolName: name, mcpServer: { name: server } } } },
+      codex: { tool: 'apply_patch', metadata: { is_mcp_tool_call: true } },
+      devin: { tool: null, metadata: { 'cognition.ai/toolName': name } },
+      opencode: { tool: name },
+      codebuddy: { tool: 'DeferExecuteTool' },
+      antigravity: { tool: 'apply_patch', metadata: { mcp: { server, tool: 'apply_patch' } } },
+    }[profile]
     const original = structuredClone(raw)
-    expect((await run(raw, { ...call, handler })).result).toEqual({ outcome: 'selected', optionId: 'decline-this' })
+    expect((await run(raw, { ...call, handler, snapshotKind: 'other' })).result).toEqual({
+      outcome: 'selected',
+      optionId: 'decline-this',
+    })
     expect(evaluate).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
+        profile: runtime ?? 'generic',
         dshTool: { name: 'apply_patch' },
         params: expect.objectContaining({
           toolCall: expect.objectContaining({ name: 'apply_patch', kind: 'edit', rawInput: input }),
         }),
       }),
     )
+    expect(evaluate.mock.calls[0]![0]).not.toHaveProperty('transportKind')
     expect(raw).toEqual(original)
     expect(request).not.toHaveBeenCalled()
     const card = ask.mock.calls[0]![0].questions[0]!
@@ -707,6 +770,28 @@ it.each(['claude', 'codex', 'devin', 'opencode', 'codebuddy', 'antigravity'] as 
     evaluate.mockResolvedValueOnce('allow-once')
     expect((await run(raw, { ...call, handler })).result).toEqual({ outcome: 'selected', optionId: 'ok' })
     expect(ask).toHaveBeenCalledOnce()
+
+    // A direct execute request lacks the verified lazy dispatcher. Keep its
+    // envelope intact for refusals and do not present it as an approved edit.
+    evaluate
+      .mockClear()
+      .mockImplementation(async ({ params }) => (params.toolCall.kind === 'execute' ? 'deny-once' : 'allow-once'))
+    const direct = await run(raw, { ...call, kind: 'execute', handler })
+    expect(direct.result).toEqual({ outcome: 'selected', optionId: 'decline-this' })
+    if (profile === 'devin') {
+      // Devin only offers verified DSH calls to the external policy.
+      expect(evaluate).not.toHaveBeenCalled()
+      expect(ask).toHaveBeenCalledTimes(2)
+    } else {
+      expect(evaluate).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          transportKind: 'execute',
+          params: expect.objectContaining({ toolCall: expect.objectContaining({ kind: 'execute', rawInput: raw }) }),
+        }),
+      )
+      expect(evaluate.mock.calls[0]![0].dshTool).toBeUndefined()
+      expect(ask).toHaveBeenCalledOnce()
+    }
   },
 )
 
@@ -723,11 +808,16 @@ it('routes an exact lazy Antigravity patch through DSH preflight even when the d
   expect(f.evaluate).not.toHaveBeenCalled()
   f.evaluate.mockResolvedValue({ decision: 'allow-once', reason: 'Allowed by policy rule' })
   expect((await run(raw, call)).result).toMatchObject({ optionId: 'ok' })
-  expect(f.evaluate.mock.calls[0]![0].params.toolCall).toMatchObject({
-    name: 'apply_patch',
-    kind: 'edit',
-    rawInput: input,
+  expect(f.evaluate.mock.calls[0]![0]).toMatchObject({
+    transportKind: 'execute',
+    dshTool: { name: 'apply_patch' },
+    params: { toolCall: { name: 'apply_patch', kind: 'edit', rawInput: input } },
   })
+  f.evaluate.mockImplementationOnce(async ({ params }) =>
+    params.toolCall.kind === 'edit' ? 'deny-once' : 'allow-once',
+  )
+  expect((await run(raw, call)).result).toMatchObject({ optionId: 'decline-this' })
+  expect(f.evaluate).toHaveBeenCalledTimes(2)
   expect(f.ask).not.toHaveBeenCalled()
   const sandbox = { ...input, sandbox_permissions: 'danger-full-access', justification: 'Move beyond this workspace' }
   expect((await run(wrap(sandbox), call)).result).toMatchObject({ optionId: 'decline-this' })
@@ -851,6 +941,31 @@ it('never promotes mixed Antigravity wrapper claims to automatic approval throug
     expect(card.detail).toContain('human-only context')
   }
   expect(f.request).not.toHaveBeenCalled()
+})
+
+it('preflights only direct lazy Antigravity patches and preserves execute policy denials', async () => {
+  const { run, server, malformed } = await patchApproval('antigravity')
+  const f = patchPolicy('antigravity')
+  const call = { handler: f.handler, tool: 'call_mcp_tool', title: 'MCP Tool apply_patch', kind: 'execute' as const }
+  const envelope = (args: unknown) => ({ ServerName: server, ToolName: 'apply_patch', Arguments: args })
+  expect((await run(envelope(malformed), call)).checks).toEqual(['invalid-patch'])
+  expect(f.evaluate).not.toHaveBeenCalled()
+  const input = { input: patchInput }
+  f.evaluate.mockImplementationOnce(async ({ transportKind }) =>
+    transportKind === 'execute' ? 'deny-once' : 'allow-once',
+  )
+  expect((await run(envelope(input), call)).result).toEqual({ outcome: 'selected', optionId: 'decline-this' })
+  expect(f.evaluate.mock.calls[0]![0]).toMatchObject({
+    transportKind: 'execute',
+    params: { toolCall: { kind: 'edit', rawInput: input } },
+  })
+  expect(f.ask).not.toHaveBeenCalled()
+  f.evaluate.mockResolvedValueOnce('allow-once')
+  await run(undefined, { ...call, snapshot: envelope(malformed) })
+  expect(f.ask).toHaveBeenCalledOnce()
+  const policy = f.evaluate.mock.calls[1]![0]
+  expect(policy.dshTool).toBeUndefined()
+  expect(policy.params.toolCall.rawInput).toEqual(envelope(malformed))
 })
 
 it('summarizes a sandbox patch for human review without granting the requested access automatically', async () => {
@@ -1129,7 +1244,7 @@ it.each(['setHosts', 'setRoot'] as const)(
   'does not trust a scoped %s overlay above official providers',
   async (select) => {
     const f = await localHost()
-    await f.agent.ctx.plugin(FileTools)
+    await f.agent.ctx.use(FileTools)
     await mountExecHost(f)
     const original = f.ctx.tools.get('apply_patch', f.agent)!.origin!
     const baseline = await patchApproval(undefined, f)
@@ -1213,7 +1328,7 @@ it('checks scoped DSH file tools but leaves an Agent override with the same name
   const shadowed = await f.open()
   expect(shadowed.lease.inspectPatch?.(raw)).toBeUndefined()
   remove()
-  await f.agent.ctx.plugin(FileTools)
+  await f.agent.ctx.use(FileTools)
   f.refresh()
   const scoped = await f.open()
   expect(scoped.lease.inspectPatch?.(raw)?.denial?.text).toContain("Expected '*** End Patch'")
@@ -1241,7 +1356,7 @@ it.each(['host', 'environment'])(
   'withdraws the local project grant when %s changes with the same local cwd',
   async (key) => {
     const f = await localHost()
-    await f.ctx.plugin(TodoTool, { allowParallelInProgress: false })
+    await f.ctx.use(TodoTool, { allowParallelInProgress: false })
     f.refresh()
     f.setProjectTools(['todo_write'])
     const localKey = f.key()
@@ -1297,6 +1412,7 @@ it.each(['antigravity', 'codex', 'claude', 'devin', 'opencode', 'codebuddy'])(
     const unseen = await patch('first', 'second')
     expect(unseen.isError).toBe(true)
     expect(JSON.stringify(unseen.content)).toContain('DSH has no current file version')
+    expect(JSON.stringify(unseen.content)).toContain('Reread the entire file with DSH read')
     expect((await read(1)).isError).not.toBe(true)
     expect((await patch('first', 'second')).isError).toBe(true)
     expect(readFileSync(file_path, 'utf8')).toBe('first\nUSER\n')
@@ -1348,7 +1464,7 @@ async function localReadSession(name: string, restored = true, content = 'USER\n
   const f = await localHost()
   if (name === 'str_replace_editor') {
     const baseUrl = pathToFileURL(createRequire(import.meta.url).resolve('@deepseek-ai/dsh/package.json')).href
-    await f.ctx.plugin(Loader, { baseUrl })
+    await f.ctx.use(Loader, { baseUrl })
     await f.ctx.loader.create({ name: '@deepseek-ai/dsh-tool-str-replace-editor' })
     await f.ctx.loader.await()
     f.refresh()
@@ -1417,6 +1533,14 @@ it('keeps a permitted DSH read for a restored standalone editor when its own vie
   const restricted = await f.open('opencode', ['read'])
   expect(await restricted.list()).toEqual(['str_replace_editor'])
   expect(restricted.lease.instructions).toContain('complete str_replace_editor view')
+  writeFileSync(path, 'another edit')
+  const stale = await restricted.client.callTool({
+    name: 'str_replace_editor',
+    arguments: { path, command: 'str_replace', old_str: 'another', new_str: 'blocked' },
+  })
+  expect(stale.isError).toBe(true)
+  expect(JSON.stringify(stale.content)).toContain('complete DSH str_replace_editor view')
+  expect(readFileSync(path, 'utf8')).toBe('another edit')
 })
 
 it('accepts a complete standalone editor view ending in a literal clipping marker without a final newline', async () => {
@@ -1567,7 +1691,9 @@ it('never grants an undeclared reader or relaxes restored writes, edits and dele
   f.set(['read'])
   const { client, list, lease } = await f.open('antigravity', ['read'])
   expect(await list()).toEqual(['apply_patch', 'edit', 'glob', 'grep', 'write'])
-  expect(lease.instructions).toContain('enable DSH read')
+  expect(lease.instructions).toContain('check DSH read access')
+  const notices: string[] = []
+  f.ctx.on('api-session/error', (_id, message) => notices.push(message))
   const calls = [
     { name: 'read', arguments: { file_path } },
     { name: 'write', arguments: { file_path, content: 'overwrite' } },
@@ -1575,9 +1701,13 @@ it('never grants an undeclared reader or relaxes restored writes, edits and dele
     { name: 'apply_patch', arguments: { input: '*** Begin Patch\n*** Delete File: ' + file_path + '\n*** End Patch' } },
   ]
   for (const request of calls) {
-    expect((await client.callTool(request)).isError).toBe(true)
+    const result = await client.callTool(request)
+    expect(result.isError).toBe(true)
+    if (request.name !== 'read') expect(JSON.stringify(result.content)).toContain('ACP_FILE_UNOBSERVED')
     expect(readFileSync(file_path, 'utf8')).toBe('USER\n')
   }
+  expect(notices).toEqual([expect.stringContaining('Check project read access')])
+  expect(notices[0]).not.toContain(file_path)
 })
 
 it('does not reuse a readerless bridge for an ambiguous read declaration', async () => {
@@ -1617,7 +1747,11 @@ it.each([
   // an external change, including changes outside the next edited hunk.
   writeFileSync(path, 'merged\nHUMAN\n')
   const retry = { name: 'edit', arguments: { file_path: path, old_string: 'merged', new_string: 'again' } }
-  expect((await client.callTool(retry)).isError).toBe(true)
+  const blocked = await client.callTool(retry)
+  expect(blocked.isError).toBe(true)
+  expect(JSON.stringify(blocked.content)).toContain(
+    operation === 'delete' ? 'ACP_FILE_UNOBSERVED' : 'ACP_FILE_CONFLICT',
+  )
   expect(readFileSync(path, 'utf8')).toBe('merged\nHUMAN\n')
 })
 
@@ -1671,7 +1805,9 @@ it('never weakens a reader-backed lease when the reader is withdrawn after opt-i
     const tools = await list()
     expect(tools).not.toContain('read')
     expect(tools).toContain('write')
-    expect((await client.callTool(write)).isError).toBe(true)
+    const blocked = await client.callTool(write)
+    expect(blocked.isError).toBe(true)
+    expect(JSON.stringify(blocked.content)).toContain('Check project read access')
     expect(readFileSync(path, 'utf8')).toBe('USER\n')
   } finally {
     remove()
@@ -1695,7 +1831,7 @@ it('keeps the Host observation policy authoritative despite restored write opt-i
   const { f, path, write } = await localReadSession('read')
   const host = createRequire(createRequire(import.meta.url).resolve('@deepseek-ai/dsh/package.json'))
   const baseUrl = pathToFileURL(host.resolve('@deepseek-ai/dsh-base/package.json')).href
-  await f.ctx.plugin(Loader, { baseUrl })
+  await f.ctx.use(Loader, { baseUrl })
   await f.ctx.loader.create({ name: '@deepseek-ai/dsh-fs-observation-policy' })
   await f.ctx.loader.await()
   f.refresh()
@@ -1744,7 +1880,7 @@ it('routes selected official local tools in both MCP list and call while preserv
 
 it('keeps overlapping file observations from activating native tools as OpenCode grants', async () => {
   const f = await localHost()
-  await f.ctx.plugin(TodoTool, { allowParallelInProgress: false })
+  await f.ctx.use(TodoTool, { allowParallelInProgress: false })
   f.refresh()
   f.setProjectTools(['read', 'edit', 'todo_write'])
   const granted = await f.open('opencode')
@@ -1765,7 +1901,7 @@ it('keeps overlapping file observations from activating native tools as OpenCode
 
 it('keeps host-selected DSH reads on MCP when a profile delegates local reads', async () => {
   const f = await localHost()
-  await f.ctx.plugin(TodoTool, { allowParallelInProgress: false })
+  await f.ctx.use(TodoTool, { allowParallelInProgress: false })
   f.refresh()
   f.setProjectTools(['read', 'todo_write', 'change_host'])
   const granted = await f.open()
@@ -1867,7 +2003,7 @@ it('retains Host tools for a current scoped guard or pre-execute policy until th
 
 it.each(['switch', 'parameter', 'prefix'])('withdraws local execution on an existing %s lease', async (style) => {
   const f = await localHost()
-  await f.ctx.plugin(TodoTool, { allowParallelInProgress: false })
+  await f.ctx.use(TodoTool, { allowParallelInProgress: false })
   await mountExecHost(f, { style })
   f.set(['read'])
   f.setProjectTools(['read', 'todo_write'])

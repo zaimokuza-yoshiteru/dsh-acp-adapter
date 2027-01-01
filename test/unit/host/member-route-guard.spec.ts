@@ -59,10 +59,10 @@ async function harness(
 ) {
   const ctx = new Context()
   contexts.push(ctx)
-  await ctx.plugin(SessionStore)
-  await ctx.plugin(MemorySessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(AcpSessionFacts)
+  await ctx.use(SessionStore)
+  await ctx.use(MemorySessionDataService)
+  await ctx.use(SessionProjectionRegistry)
+  await ctx.use(AcpSessionFacts)
   const projection = await ctx.sessionProjections.register(modelSelectionProjectionDefinition)
   await ctx.sessionProjections.register(subagentIdentityProjectionDefinition)
   const route = options.route ?? original
@@ -118,7 +118,7 @@ async function harness(
       on,
       sessionProjections: ctx.sessionProjections,
       get: (name: string) =>
-        name === 'sessions' ? { get, flush } : name === 'sessionPersistence' ? { open } : ctx.get(name, false),
+        name === 'sessions' ? { get, flush } : name === 'sessionPersistence' ? { open } : ctx.get(name),
     } as unknown as Context,
     { readLatestBinding },
     owns,

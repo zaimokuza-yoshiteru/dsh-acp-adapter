@@ -57,8 +57,8 @@ describe('third-party host coexistence', () => {
     const home = mkdtempSync(join(tmpdir(), 'dsh-acp-coexistence-'))
     const ctx = new Context()
     try {
-      await ctx.plugin(MemorySessionDataService)
-      await ctx.plugin(SessionProjectionRegistry)
+      await ctx.use(MemorySessionDataService)
+      await ctx.use(SessionProjectionRegistry)
       // This registry-only fixture never dispatches an ACP AgentLoop turn.
       ctx.provide('permissionPresets', {})
       const settings = {
@@ -91,7 +91,7 @@ describe('third-party host coexistence', () => {
       ctx.provide('subprocess', subprocess)
       ctx.provide('attachments', attachments)
       ctx.provide('dshHomePath', (...segments: string[]) => join(home, ...segments))
-      await ctx.plugin(LlmRuntime)
+      await ctx.use(LlmRuntime)
 
       const observerProviders: string[] = []
       ctx.on('llm/stream', (options, next) => {
@@ -100,11 +100,11 @@ describe('third-party host coexistence', () => {
       })
       const native = new NativeAdapter()
       const disposeNative = ctx.llm.registerAdapter(['native'], native)
-      const fiber = ctx.plugin(
+      const fiber = ctx.use(
         { name: 'third-party-acp-coexistence', inject: [...inject], Config, apply },
         { agents: { codex: { name: 'Codex', command: 'codex-acp', args: [], env: {} } } },
       )
-      await fiber.await()
+      await fiber
 
       const database = join(home, 'dsh-acp', 'sidecar.sqlite')
       const before = sidecarSnapshot(database)

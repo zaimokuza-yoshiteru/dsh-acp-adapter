@@ -125,7 +125,7 @@ export function installLiveDevinTeamApprovals({
       decision.data.optionId === entry.optionId
     )
   }
-  const diagnostics = required(host.ctx.get('acpLiveDiagnostics', false)) as LiveDiagnosticTrace
+  const diagnostics = required(host.ctx.get('acpLiveDiagnostics')) as LiveDiagnosticTrace
   if (diagnostics.enabled()) throw new Error('LIVE_TEAM_DIAGNOSTIC_OWNER_BUSY')
   const initialTraceFailures = diagnostics.failureCount()
   const secret = randomBytes(32).toString('hex')

@@ -25,6 +25,7 @@ jobs:
     outputs:
       dist-tag: ${{ steps.release.outputs.dist-tag }}
       tarball: ${{ steps.release.outputs.tarball }}
+      sha256: ${{ steps.digest.outputs.sha256 }}
       registry-status: ${{ steps.registry.outputs.status }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -91,6 +92,9 @@ jobs:
           test "$(find dist/npm -maxdepth 1 -type f -name '*.tgz' | wc -l | tr -d ' ')" = 1
       - name: Verify tarball against the published DSH host
         run: node scripts/install-gate.ts --tgz "dist/npm/${{ steps.release.outputs.tarball }}"
+      - name: Record the release archive digest for Windows
+        id: digest
+        run: echo "sha256=$(sha256sum "dist/npm/${{ steps.release.outputs.tarball }}" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: npm-release-tarball
@@ -125,9 +129,16 @@ jobs:
           script: |
             await require('./scripts/report-registry-sync.cjs')({ github, context, core })
 
+  windows-file-links:
+    needs: pack
+    uses: ./.github/workflows/windows-file-links.yml
+    with:
+      artifact: npm-release-tarball
+      sha256: ${{ needs.pack.outputs.sha256 }}
+
   publish:
     name: Publish exact tarball to npm
-    needs: pack
+    needs: [pack, windows-file-links]
     runs-on: ubuntu-24.04
     environment: npm-publish
     permissions:
@@ -184,3 +195,20 @@ jobs:
           include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 90
+
+  queue-default:
+    name: Queue the default install check for this RC
+    needs: [pack, github-release]
+    if: github.ref_type == 'tag' && needs.pack.outputs.dist-tag == 'next'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      # A dispatch gets its own OIDC identity. Do not wait here: both workflows use the same queue.
+      - name: Dispatch npm-default on the verified tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          url=$(gh api --method POST "repos/$GITHUB_REPOSITORY/actions/workflows/npm-default.yml/dispatches" \
+            -H 'X-GitHub-Api-Version: 2026-03-10' -f ref="$GITHUB_REF_NAME" -F 'inputs[install_verified]=true' --jq .html_url)
+          echo "Check [default installation]($url) for $GITHUB_REF_NAME." >> "$GITHUB_STEP_SUMMARY"

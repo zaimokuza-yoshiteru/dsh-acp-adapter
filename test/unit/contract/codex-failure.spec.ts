@@ -41,10 +41,19 @@ it('retains scoped windows and seconds without exposing the pool, and keeps the 
 
 it('keeps approval-only failures distinct and rejects arbitrary protocol diagnostics', () => {
   const review = 'Codex 自动审批提示额度已用完。请在 18:42 重试。'
+  const english = 'Codex auto-review reported that your usage limit was reached. Try again at 18:42.'
+  const details = review + '\nCodex 缺少该模型的描述信息，已使用默认值。'
+  expect(acpFailureSummary('ACP_NO_VISIBLE_RESPONSE', details, false)).toBe(english)
+  expect(
+    acpFailureSummary(
+      'ACP_NO_VISIBLE_RESPONSE',
+      english + '\nCodex used default values because information about this model was unavailable.',
+      true,
+    ),
+  ).toBe(review)
+  expect(acpFailureSummary('ACP_PROTOCOL_ERROR', details, true)).not.toContain('18:42')
   for (const failure of ['ACP_PROTOCOL_ERROR', 'ACP_NO_VISIBLE_RESPONSE']) {
-    expect(acpFailureSummary(failure, review, false)).toBe(
-      'Codex auto-review reported that your usage limit was reached. Try again at 18:42.',
-    )
+    expect(acpFailureSummary(failure, review, false)).toBe(english)
     expect(acpFailureSummary(failure, review + 'Rationale: private', true)).not.toMatch(/18:42|private|自动审批/)
   }
   expect(acpFailureSummary('ACP_PROTOCOL_ERROR', 'Codex 额度已用完。请在 20:30 重试。', true)).not.toContain('20:30')

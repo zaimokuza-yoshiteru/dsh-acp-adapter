@@ -217,6 +217,11 @@
 .disclosure {
   display: contents;
 }
+@media (pointer: coarse) {
+  .disclosure > button {
+    min-height: 36px;
+  }
+}
 .disclosure > [data-dsh-acp-account-details] {
   order: 1;
   flex: 1 0 100%;

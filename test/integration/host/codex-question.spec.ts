@@ -1,3 +1,5 @@
+import { deliverElicitationResponse } from '../../../src/protocol/v1/permission-response.ts'
+import type { AcpSidecar } from '../../../src/persistence/sidecar.ts'
 import { expect, it, vi } from 'vitest'
 import { AcpSessionRuntime } from '../../../src/runtime/session/session-runtime.ts'
 import { profilePermissionHandlers } from '../../../src/host/composition/profile-permissions.ts'
@@ -460,3 +462,98 @@ it.each([
   await bridge(ask).onElicitationRequest!(form, undefined, undefined, undefined, { agentName })
   expect(ask.mock.calls[0]![0].questions.map((q) => q.id)).toEqual(Object.keys(form.requestedSchema.properties))
 })
+
+it.each(['delegated', 'allow-once', 'deny-once'] as const)(
+  'keeps the %s Codex receipt attached up to delivery',
+  async (source) => {
+    for (const change of ['none', 'owner', 'admission', 'audit-failure'] as const) {
+      let owner = {}
+      const log = vi.fn(() => {
+        throw new Error('retired logger')
+      })
+      const records: { phase: string; requestId: string }[] = []
+      const handler = profilePermissionHandlers(
+        'owner',
+        { name: 'Test', command: 'unused', args: [], env: {} },
+        'codex',
+        {
+          questions: () => ({
+            userQuestions: {
+              ask: async () => {
+                throw Object.assign(new Error('delegated'), { code: 'DELEGATED_CALLER' })
+              },
+            },
+            approval: {
+              request: async () => 'allowed-once',
+              ...(source === 'delegated' ? {} : { evaluateElicitation: async () => source }),
+            },
+            getAgent: () => owner,
+          }),
+          reviewScope: () => undefined,
+          reviewActivity: new SessionReviewActivity(() => {}),
+          reviewModels: () => undefined,
+          sidecar: {
+            append: async (_: unknown, { data }: { data: (typeof records)[number] }) => {
+              records.push(data)
+              if (change === 'audit-failure' && data.phase === 'decision-withdrawn')
+                throw new Error('sensitive storage detail')
+            },
+          } as unknown as AcpSidecar,
+          log,
+        },
+      )
+      const toolCall = {
+        toolCallId: 'target',
+        title: 'Host tool',
+        status: 'pending' as const,
+        rawInput: { server: 'host', tool: 'target' },
+        _meta: { is_mcp_tool_call: true },
+      }
+      const form = {
+        sessionId: 'acp',
+        toolCallId: 'target',
+        mode: 'form' as const,
+        message: 'Allow the tool?',
+        _meta: { codex_approval_kind: 'mcp_tool_call' },
+        requestedSchema: {
+          type: 'object' as const,
+          properties: { persist: { type: 'string' as const, enum: ['once'] } },
+          required: ['persist'],
+        },
+      }
+      const receipt = await handler.onElicitationRequest!(form, undefined, 'target', toolCall, {
+        agentName: peer,
+        toolCall,
+      })
+      const expected =
+        source === 'deny-once' ? { action: 'decline' } : { action: 'accept', content: { persist: 'once' } }
+      expect(receipt).toEqual(expected)
+      const decision = records.at(-1)!
+      expect(decision.phase).toBe(source === 'delegated' ? 'decided' : 'elicitation-policy')
+      if (change === 'owner') owner = {}
+      const actual = await deliverElicitationResponse(
+        receipt,
+        () => change !== 'admission' && change !== 'audit-failure',
+      )
+      expect(actual).toEqual(change === 'none' ? expected : { action: 'cancel' })
+      expect(await deliverElicitationResponse(receipt, () => true)).toEqual({ action: 'cancel' })
+      if (change === 'audit-failure')
+        expect(log).toHaveBeenCalledExactlyOnceWith('dsh-acp: failed to persist a confirmed permission withdrawal', {
+          operation: 'permission',
+        })
+      else expect(log).not.toHaveBeenCalled()
+      expect(records.filter((e) => e.phase === 'decision-withdrawn')).toEqual(
+        change === 'none'
+          ? []
+          : [
+              expect.objectContaining({
+                requestId: decision.requestId,
+                agentSessionId: 'acp',
+                toolCallId: 'target',
+                outcome: 'cancelled',
+              }),
+            ],
+      )
+    }
+  },
+)

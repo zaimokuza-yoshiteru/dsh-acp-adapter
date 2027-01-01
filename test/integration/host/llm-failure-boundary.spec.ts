@@ -30,8 +30,8 @@ describe('ACP failures through the published LLM and AgentLoop boundary', () => 
       const ctx = new Context()
       cleanup.push(() => ctx.fiber.dispose())
       await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
-      await ctx.plugin(AcpSessionFacts)
-      await ctx.plugin(LlmRetry, {})
+      await ctx.use(AcpSessionFacts)
+      await ctx.use(LlmRetry, {})
       const driver = await mountAgentLoopTestHarness(ctx)
       const providerFacts = {
         message: 'The Agent completed but the local result is not durable',

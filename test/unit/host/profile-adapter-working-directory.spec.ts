@@ -5,7 +5,7 @@ import path from 'node:path'
 import { createUserMessage, markAgentLoopRequest } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { AcpProfileAdapter, type AcpProfileRuntime } from '../../../src/host/composition/profile-adapter.ts'
-import { AcpForkPreDispatchError } from '../../../src/runtime/session/session-runtime.ts'
+import { AcpForkPreDispatchError, AcpPromptNotDispatchedError } from '../../../src/runtime/session/session-runtime.ts'
 import { createAcpSidecar } from '../../../src/persistence/sidecar.ts'
 import { withSessionFacts } from '../../support/session-facts.ts'
 
@@ -14,6 +14,7 @@ async function fixture(
     fork?: boolean
     forkFailure?: 'before' | 'after' | 'unsupported'
     stop?: boolean
+    toolsUnavailable?: boolean
     stopDuringFork?: boolean
     stopAfterIntent?: boolean
     afterFork?: 'stop' | 'change-cwd'
@@ -95,6 +96,13 @@ async function fixture(
         fork: async (parent, signal, _expected, beforeDispatch, validateBeforeDispatch) => {
           if (options.forkFailure === 'before') throw new Error('ACP_FORK_UNSUPPORTED')
           if (options.forkFailure === 'unsupported') throw new AcpForkPreDispatchError('ACP_FORK_UNSUPPORTED')
+          if (options.toolsUnavailable && !stoppedDuringFork) {
+            stoppedDuringFork = true
+            throw new AcpForkPreDispatchError(
+              'ACP_FORK_TEMPORARY',
+              new AcpPromptNotDispatchedError(false, 'tools-unavailable'),
+            )
+          }
           if (options.stopDuringFork && !stoppedDuringFork) {
             stoppedDuringFork = true
             controller.abort(new Error('User Stop before fork dispatch'))
@@ -506,12 +514,18 @@ it('keeps changed profiles and mismatched pending binding facts visible as real 
   }
 })
 
-it.each(['stopDuringFork', 'stopAfterIntent'] as const)(
+it.each(['stopDuringFork', 'stopAfterIntent', 'toolsUnavailable'] as const)(
   'retries a known directory handoff after %s without starting blank',
   async (stopPoint) => {
     const world = await fixture({ [stopPoint]: true })
     try {
-      await expect(drain(world.adapter.stream(world.request))).rejects.toThrow('directory handoff did not complete')
+      const handoff = drain(world.adapter.stream(world.request))
+      if (stopPoint === 'toolsUnavailable')
+        await expect(handoff).rejects.toMatchObject({
+          code: 'ACP_RECOVERY_REQUIRED',
+          message: expect.stringContaining('new directory was saved'),
+        })
+      else await expect(handoff).rejects.toThrow('directory handoff did not complete')
       expect(world.calls.filter((call) => call.kind === 'fork')).toHaveLength(0)
       expect(world.calls.filter((call) => call.kind === 'new')).toHaveLength(1)
       expect(await world.sidecar.readRecoveryState('s' as never)).toMatchObject({

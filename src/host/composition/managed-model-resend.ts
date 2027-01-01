@@ -103,8 +103,8 @@ export async function readCommittedModelRetry(
   signal?: AbortSignal,
   notice?: { id: string; stage: 'prepare' | 'request' },
 ): Promise<ModelRetry | undefined> {
-  const query = ctx.get('sessionQuery', false)
-  const agent = ctx.get('agents', false)?.get(session.id)
+  const query = ctx.get('sessionQuery')
+  const agent = ctx.get('agents')?.get(session.id)
   if (
     !query ||
     agent?.session !== session ||
@@ -118,7 +118,7 @@ export async function readCommittedModelRetry(
     if (notice.stage === 'request') admitted.delete(agent)
     if (
       live.session !== session ||
-      ctx.get('sessions', false)?.get(session.id) !== session ||
+      ctx.get('sessions')?.get(session.id) !== session ||
       session.seq <= failureSeq ||
       !matchesRetryInput(live.retry.input, live.retry.ticket)
     )
@@ -132,10 +132,10 @@ export async function readCommittedModelRetry(
   const current = () => {
     signal?.throwIfAborted()
     return (
-      serviceIdentity(ctx.get('sessionQuery', false)) === serviceIdentity(query) &&
-      ctx.get('agents', false)?.get(session.id) === agent &&
+      serviceIdentity(ctx.get('sessionQuery')) === serviceIdentity(query) &&
+      ctx.get('agents')?.get(session.id) === agent &&
       agent.session === session &&
-      ctx.get('sessions', false)?.get(session.id) === session &&
+      ctx.get('sessions')?.get(session.id) === session &&
       session.seq === observedLength(cut)
     )
   }

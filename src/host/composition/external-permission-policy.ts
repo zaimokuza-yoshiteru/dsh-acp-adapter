@@ -177,6 +177,7 @@ export default class AcpPermissionPolicy extends Service {
         agent: request.agent,
         requestId: request.requestId,
         profile: request.profile,
+        ...(request.transportKind !== undefined && { transportKind: request.transportKind }),
         ...(request.dshTool && {
           dshTool: Object.freeze({
             name: request.dshTool.name,

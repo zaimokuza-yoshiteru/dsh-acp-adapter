@@ -52,12 +52,10 @@ export function createMemberModels(ctx: Context, { sidecar, adapterFor }: Member
         : JSON.stringify([choice.provider, choice.model, choice.reasoningEffort ?? null])
   const sessions = ctx.get('sessions')
   const liveCut = (id: string) => {
-    const agent = ctx.get('agents', false)?.get(id as never)
+    const agent = ctx.get('agents')?.get(id as never)
     const session = agent?.session ?? sessions?.get(id as never)
     if (session === undefined) return undefined
-    const projection = currentProjections(ctx.get('sessionProjections', false), session, [
-      'modelSelection',
-    ])?.modelSelection
+    const projection = currentProjections(ctx.get('sessionProjections'), session, ['modelSelection'])?.modelSelection
     if (!projection) throw new Error('ACP_TEAM_MODELS_UNAVAILABLE')
     return {
       session,
@@ -71,7 +69,7 @@ export function createMemberModels(ctx: Context, { sidecar, adapterFor }: Member
   const currentCut = async (id: string) => {
     const live = liveCut(id)
     if (live !== undefined) return live
-    const query = ctx.get('sessionQuery', false)
+    const query = ctx.get('sessionQuery')
     if (query === undefined) throw new Error('ACP_TEAM_MODELS_UNAVAILABLE')
     using observation = await query.observeSession(id as never)
     const next = observation.projections?.values.modelSelection?.next
@@ -89,7 +87,7 @@ export function createMemberModels(ctx: Context, { sidecar, adapterFor }: Member
     if (saved.nativeSelectionKey === undefined || saved.nativeSelectionKey !== cut.nativeSelectionKey) return false
     if (saved.sessionSeq === cut.sessionSeq) return true
     if (saved.sessionSeq > cut.sessionSeq) return false
-    const query = ctx.get('sessionQuery', false)
+    const query = ctx.get('sessionQuery')
     if (query === undefined) return false
     // Failed cold activation can persist end-seed markers before our listener.
     // Inspect this exceptional suffix through one immutable public observation;
@@ -117,7 +115,7 @@ export function createMemberModels(ctx: Context, { sidecar, adapterFor }: Member
     const session = agent.session
     const selectedSeq = session.seq
     const owns = () =>
-      active && !signal?.aborted && agent.session === session && ctx.get('agents', false)?.get(agent.id) === agent
+      active && !signal?.aborted && agent.session === session && ctx.get('agents')?.get(agent.id) === agent
     const saved = await selectionFor(agent.id, provider, owns)
     if (!owns() || saved === undefined) return
     const cut = await currentCut(agent.id)
@@ -160,7 +158,7 @@ export function createMemberModels(ctx: Context, { sidecar, adapterFor }: Member
   })
 
   const facts = async (id: string, provider: string) => {
-    const child = ctx.get('agents', false)?.get(id as never)
+    const child = ctx.get('agents')?.get(id as never)
     const adapter = adapterFor(provider)
     const snapshot = await adapter?.agentSessionSnapshot(id).catch(() => undefined)
     const reported = acpSelectOption(snapshot?.configOptions, 'model')
@@ -221,7 +219,7 @@ export function createMemberModels(ctx: Context, { sidecar, adapterFor }: Member
       )
         throw new Error('ACP_TEAM_MODEL_SELECTION_CHANGED')
       if (cut.nativeSelectionKey === undefined) throw new Error('ACP_TEAM_MODELS_UNAVAILABLE')
-      const manager = ctx.get('subagents', false)
+      const manager = ctx.get('subagents')
       if (!manager) throw new Error('ACP_TEAM_MODELS_UNAVAILABLE')
       // A resident child's request can start during native route validation.
       // Stop before its next-model event would cross an established ACP binding.

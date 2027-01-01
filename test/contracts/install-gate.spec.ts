@@ -147,6 +147,19 @@ describe('DSH clean-install gate contracts', () => {
     }
   })
 
+  it('requires the actual previous version and its own DSH host for default promotion', () => {
+    const old = { name, version: '0.4.0-rc.2.4', engines: { dsh: '0.4.0-rc.2' } }
+    const spec = `${name}@${old.version}`
+    const args = ['--baseline-host-root', './previous', '--spec', spec, '--update-spec', `${name}@${version}`]
+    expect(basename(parseArgs(args).baselineHostRoot!)).toBe('previous')
+    expect(() => parseArgs([...args, '--skip-boot'])).toThrow(/both host boots/)
+    expect(() => parseArgs(args.slice(0, 4))).toThrow(/--update-spec/)
+    expect(() => parseArgs(args.map((arg) => (arg === spec ? `${name}@next` : arg)))).toThrow(/exact/)
+    expect(() => assertInstalledSpec(spec, old, old.engines.dsh)).not.toThrow()
+    expect(() => assertInstalledSpec(spec, old, '0.4.1-rc.1')).toThrow(/engines.dsh/)
+    expect(() => assertInstalledSpec(spec, { ...old, version: '0.4.0-rc.2.3' })).toThrow(/resolved/)
+  })
+
   it('requires the stock loop/picker rows and one additive adapter row', () => {
     const dump = [
       '- id: agent-loop\n  name: @deepseek-ai/dsh-agent-loop',

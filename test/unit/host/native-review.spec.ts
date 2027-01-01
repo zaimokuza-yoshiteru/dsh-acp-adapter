@@ -52,7 +52,7 @@ const input = () => ({
 })
 async function setup() {
   const ctx = new Context()
-  await ctx.plugin(LlmRuntime)
+  await ctx.use(LlmRuntime)
   const adapter = new TextModel()
   const providers = ['acp-devin', 'native', 'unconfigured']
   const route = ctx.llm.registerAdapter(providers, adapter)

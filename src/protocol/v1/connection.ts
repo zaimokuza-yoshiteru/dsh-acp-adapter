@@ -2,6 +2,7 @@ import { hasModelSpecificConfiguration } from '../../agents/compatibility.ts'
 import { codexMessageForkMeta } from '../../agents/codex.ts'
 import { isLargeDevinCatalog } from '../../agents/devin.ts'
 import { isAntigravityStep, type AcpHistoryForkPoint } from '../../contract/fork-point.ts'
+import { deliverElicitationResponse, deliverPermissionResponse } from './permission-response.ts'
 import { antigravityPeer, type AntigravityIdentity } from '../../agents/antigravity.ts'
 /**
  * ACP 协议连接（自 acp-client.ts 切出的协议半；进程半——spawn、stdio 泵、
@@ -582,16 +583,21 @@ export class AcpClientConnection {
 
   private async observePermissionCheck<T>(
     sessionId: string | undefined,
+    request: AbortSignal,
     check: () => T | Promise<T>,
     cancelled: T,
+    deliver: (decision: T, current: () => boolean) => T | Promise<T>,
   ): Promise<T> {
     const owner = this.promptOwner(sessionId)
-    if (!owner || !this.hostOperationsAllowed()) return cancelled
+    if (request.aborted || !owner || !this.hostOperationsAllowed()) return cancelled
     const kind = sessionId === undefined ? 'unscoped' : 'scoped'
     owner[kind]++
     try {
       const decision = await check()
-      return this.promptOwner(sessionId) === owner && this.hostOperationsAllowed() ? decision : cancelled
+      // The peer can cancel just this JSON-RPC request while the turn stays live.
+      const current = () => !request.aborted && this.promptOwner(sessionId) === owner && this.hostOperationsAllowed()
+      // Give the permission owner the original response even on revocation so it can withdraw the selection.
+      return deliver(decision, current)
     } finally {
       owner[kind]--
     }
@@ -1293,19 +1299,31 @@ export class AcpClientConnection {
     app.onNotification('_auth/status_update', () => undefined, invalidateQuota)
     return (
       app
-        .onRequest('session/request_permission', ({ params }) => {
+        .onRequest('session/request_permission', ({ params, signal }) => {
           const cancelled: acp.RequestPermissionResponse = { outcome: { outcome: 'cancelled' } }
           const handler = this.onPermissionRequest
           if (handler === undefined) return cancelled
-          return this.observePermissionCheck(params.sessionId, () => handler(params), cancelled)
+          return this.observePermissionCheck(
+            params.sessionId,
+            signal,
+            () => handler(params, signal),
+            cancelled,
+            deliverPermissionResponse,
+          )
         })
         // Elicitation is handled only when the full host broker + Remote + UI seam
         // is present; otherwise the standard decline response remains fail-closed.
-        .onRequest('elicitation/create', ({ params }) => {
+        .onRequest('elicitation/create', ({ params, signal }) => {
           const sessionId = 'sessionId' in params && typeof params.sessionId === 'string' ? params.sessionId : undefined
           const handler = this.onElicitationRequest
           if (handler === undefined) return { action: 'decline' }
-          return this.observePermissionCheck(sessionId, () => handler(params), { action: 'decline' })
+          return this.observePermissionCheck<acp.CreateElicitationResponse>(
+            sessionId,
+            signal,
+            () => handler(params, signal),
+            { action: 'decline' },
+            deliverElicitationResponse,
+          )
         })
         .onRequest('fs/read_text_file', ({ params }) => {
           const handler = this.fileSystemHandlers?.readTextFile

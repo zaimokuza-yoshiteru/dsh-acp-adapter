@@ -620,12 +620,27 @@ it('sends only the edited handoff once when history access is off, including aft
       expect(targetPrompts()).toHaveLength(0)
       const consent = editor.getByRole('checkbox')
       await editor.getByText(/DSH session search has separate permissions/).waitFor()
+      const task = editor.getByRole('textbox', { name: /what should happen next/i })
+      const originalSize = required(page.viewportSize())
+      await page.setViewportSize({ width: 390, height: 844 })
+      await documentField.fill('Short handoff')
+      const briefHeight = required(await documentField.boundingBox()).height
+      const taskHeight = required(await task.boundingBox()).height
+      await documentField.fill(Array.from({ length: 30 }, (_, i) => `Change ${i + 1}`).join('\n'))
+      await task.fill('Review changes\nEdit code\nRun tests\nReport results')
+      expect(required(await documentField.boundingBox()).height).toBeGreaterThan(briefHeight)
+      expect(await documentField.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)
+      expect(required(await task.boundingBox()).height).toBeGreaterThan(taskHeight)
+      const submit = required(await editor.getByRole('button', { name: 'Send', exact: true }).boundingBox())
+      expect(submit.y + submit.height).toBeLessThanOrEqual(844)
+      expect(await editor.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+      if (evidence) await page.screenshot({ path: join(evidence, 'handoff-long-390.png'), animations: 'disabled' })
+      await page.setViewportSize(originalSize)
       await consent.check()
       await documentField.fill('SHARED_BRIEF')
       expect(await consent.isChecked()).toBe(false)
       await consent.check()
       await editor.getByText(/details you removed/).waitFor()
-      const task = editor.getByRole('textbox', { name: /what should happen next/i })
       const saved = page.waitForResponse(
         (response) =>
           response.url().includes('/api/dshAcp/handoff') &&

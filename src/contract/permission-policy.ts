@@ -47,12 +47,17 @@ export interface AcpExternalPolicyRequest {
     /** Live DSH membership, when the executor belongs to a team or a local subagent tree. */
     readonly team?: { readonly rootSessionId: string; readonly role: 'lead' | 'teammate' }
   }
+  /** Kind on this permission request, before streaming context or verified tool classification. */
+  readonly transportKind?: acp.ToolCallUpdate['kind']
   readonly params: AcpPermissionFacts<acp.RequestPermissionRequest>
   readonly signal?: AbortSignal
 }
 
 /** Unmodified Codex approval form and its live, same-ID tool announcement. */
-export interface AcpElicitationPolicyRequest extends Omit<AcpExternalPolicyRequest, 'profile' | 'params' | 'dshTool'> {
+export interface AcpElicitationPolicyRequest extends Omit<
+  AcpExternalPolicyRequest,
+  'profile' | 'params' | 'dshTool' | 'transportKind'
+> {
   readonly profile: 'codex'
   readonly dshTool: NonNullable<AcpExternalPolicyRequest['dshTool']>
   readonly params: AcpPermissionFacts<acp.CreateElicitationRequest>

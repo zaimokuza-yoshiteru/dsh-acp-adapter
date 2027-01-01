@@ -4,6 +4,68 @@
 
 This log also covers release candidates. Check [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) for published installation commands, dates and package checksums.
 
+## 0.4.1-alpha.2.1
+
+### 中文
+
+- 适配 DSH 0.4.1-alpha.2 和新版 Cordis，修复会话服务与 MCP 工具在卸载时的清理。
+- 原会话模式失效时，选择默认模式继续后，新会话会立即显示模式选择器。
+- 工具启动中断时会提示重试，保留原会话的恢复记录和待交接的目录，不会自动重发请求。
+- 展开输入框后，等待 Agent 确认设置时也能用 Enter 换行。交接摘要会随内容调整高度。插件设置中的套餐入口与对应 Agent 同行。
+- 从 ACP 回复打开本地文件后，可使用 DSH 侧栏编辑并保存受支持的 UTF-8 文本。
+
+### English
+
+- Supports DSH 0.4.1-alpha.2 and its Cordis lifecycle, including cleanup of session services and MCP tools on unload.
+- If the original mode becomes unavailable, choosing the default mode restores the mode picker in the new chat immediately.
+- If tool startup is interrupted, the adapter asks you to retry and preserves the original session’s recovery state and pending directory handoff. It won’t resend the request automatically.
+- Enter inserts a line break in the expanded composer while Agent settings are pending. Handoff summaries resize with their content. Plan controls sit beside the corresponding Agent in settings.
+- Open a local file from an ACP reply to edit and save supported UTF-8 text in the DSH sidebar.
+
+## 0.4.1-alpha.1.2
+
+### 中文
+
+- 在 DSH 0.4.1-alpha.1 中，等 Agent 回复完成后，点击原会话里指向当前本地工作区的 `file:///` 链接，即可在右侧预览文件。链接带行号时定位到起始行。Windows 盘符、中文目录和空格均可用。流式回复、分叉继承的消息和工作区外的链接不会触发预览。
+- Codex 启动时缺少模型描述的警告不再掩盖额度耗尽或空回复。若 Codex 提供了可确认的重试时间，提示中会一并显示。
+- 恢复或分叉会话后，如果写入失败，插件会区分 DSH 缺少读取记录和已读版本失效，并根据可用工具提示如何完整重读、合并修改。
+- MCP 工具未执行时，如果能核实对应的审批记录和回执，提示会区分拒绝、取消、审批中断和答复与选项不匹配。无法确认时会提示核对审批记录。
+- 同步 RC.2.5 与 RC.2.6 的修复。审批卡片能区分 MCP 查询和命令，取消或权限变更后会撤回尚未送达的批准。修复了目录软链接后的 `..` 路径解析，以及提供方名称冲突时仍使用旧 Agent 配置的问题。感谢 Prajna 贡献 [#218](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/pull/218)。
+
+### English
+
+- In DSH 0.4.1-alpha.1, click a `file:///` link in a completed reply to preview a file from the current local workspace. The preview opens at the first referenced line. Windows drive letters, Chinese folder names and spaces are supported. Streaming replies, messages inherited by a fork and links outside the workspace do not open a preview.
+- Codex warnings about missing model information no longer obscure an exhausted quota or an empty reply. The message includes a retry time when Codex provides a verifiable one.
+- After resuming or forking a session, failed edits distinguish a missing DSH version record from a stale file version. Recovery instructions explain how to reread the full file and merge changes with the available tools.
+- When a failed MCP call matches a verified approval and its receipt, the message distinguishes a refusal, cancellation, interrupted approval or invalid choice. For ambiguous cases, it points to the approval history.
+- Includes the RC.2.5 and RC.2.6 fixes. Approval cards distinguish MCP queries from commands. Pending approvals are withdrawn on cancellation or permission changes. Fixes also cover `..` after directory symlinks and stale Agent configurations after provider name conflicts. Thanks to Prajna for [#218](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/pull/218).
+
+## 0.4.0-rc.2.6
+
+### 中文
+
+- 修复 macOS 和 Linux 上 ACP 读写可能指向错误文件的问题。路径经过目录软链接再使用 `..` 时，现在会访问链接目标的上级目录。路径穿过已删除的目录时，操作会失败，避免改到其他同名文件。
+- 修复其他插件占用同名模型提供方时，切换账号或移除 Agent 后仍可能把新消息发给旧配置的问题。遇到冲突会停用受影响的旧配置，其他可用的 Agent 可以继续工作。解决命名冲突并保存后即可恢复。
+
+### English
+
+- Fixed ACP reads and writes targeting the wrong file on macOS and Linux. A path through a directory symlink followed by `..` now uses the parent of the link target. Traversal through a missing directory fails without modifying a namesake elsewhere.
+- Fixed new messages reaching the previous account or a removed Agent when another plugin claimed a provider name. The adapter withdraws affected routes and keeps unrelated Agents available. Resolve the naming conflict and save the settings to restore service.
+
+## 0.4.0-rc.2.5
+
+### 中文
+
+- 审批卡和审查历史按实际操作显示文件、搜索和命令。普通 MCP 工具参数里的 `command` 不再被当作要运行的终端命令。感谢 Prajna 的 [#218](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/pull/218)。
+- 请求被取消、会话被替换或工具授权失效时，尚未送出的审批答复会撤回。同一轮的其他请求可以继续处理。Codex 的单次授权表单也会在回传前复核。
+- 已有策略仍能按核实后的操作类型匹配。策略还可通过 `transportKind` 查看原始请求类型。工具身份或单文件目标互相矛盾时，插件会阻止自动批准。仅有工作目录或显示文字的命令交给人工确认。
+
+### English
+
+- Approval cards and review history distinguish file operations, searches and commands. A generic MCP argument named `command` no longer appears as a shell command. Thanks to Prajna for [#218](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/pull/218).
+- Pending replies are withdrawn if the request is cancelled, the session changes hands or tool access expires. Other requests in the same turn can continue. Codex one-time approval forms get a final check before delivery too.
+- Existing policies can still match the verified operation. The optional `transportKind` field exposes the original request kind. Conflicting tool identities or paths for a single file block automatic approval. Commands with only a working directory or display text require human review.
+
 ## 0.4.1-alpha.1.1
 
 ### 中文

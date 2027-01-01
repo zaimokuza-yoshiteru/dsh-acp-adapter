@@ -58,11 +58,11 @@ describe('independent Agent sessions', () => {
   it.each(['native', 'ptc'] as const)('withdraws and readmits the optional tool in the %s registry', async (mode) => {
     const ctx = new Context()
     try {
-      await ctx.plugin(SessionStore)
-      await ctx.plugin(MemorySessionDataService)
-      await ctx.plugin(SessionProjectionRegistry)
-      await ctx.plugin(SystemPrompt, {})
-      await ctx.plugin(ToolRuntime)
+      await ctx.use(SessionStore)
+      await ctx.use(MemorySessionDataService)
+      await ctx.use(SessionProjectionRegistry)
+      await ctx.use(SystemPrompt, {})
+      await ctx.use(ToolRuntime)
       const ptc = mode === 'ptc' ? new PtcToolRegistry(ctx, { name: 'run_code' }) : undefined
       ctx.tools.setRoot(ptc ?? new NativeToolRegistry())
       const session = await createLiveSession(ctx, { id: SessionId('owner') })
@@ -306,10 +306,10 @@ it('binds authority to an admitted foreground owner input in a main Session, inc
 it('binds owner requests to the original project and directories even when the Session follows a different environment', async () => {
   const ctx = new Context()
   try {
-    await ctx.plugin(SessionStore)
-    await ctx.plugin(MemorySessionDataService)
-    await ctx.plugin(SessionProjectionRegistry)
-    await ctx.plugin(AcpSessionFacts)
+    await ctx.use(SessionStore)
+    await ctx.use(MemorySessionDataService)
+    await ctx.use(SessionProjectionRegistry)
+    await ctx.use(AcpSessionFacts)
     const session = await createLiveSession(ctx, { id: SessionId('owner'), meta: { cwd: '/project' } })
     const row: TransferWorkspace = { id: 'home', directories: ['/project', '/docs'], sessionIds: [session.id] }
     const workspaces = [row]
@@ -346,13 +346,13 @@ it('binds owner requests to the original project and directories even when the S
 it('reads the same official execution-host selection from attached and cold session data without opening an Agent', async () => {
   const ctx = new Context()
   try {
-    await ctx.plugin(SessionStore)
-    await ctx.plugin(MemorySessionDataService)
-    await ctx.plugin(SessionProjectionRegistry)
+    await ctx.use(SessionStore)
+    await ctx.use(MemorySessionDataService)
+    await ctx.use(SessionProjectionRegistry)
     const cwd = process.cwd()
-    await ctx.plugin(LocalFileSystem, { cwd })
-    await ctx.plugin(WorkingDirectory, { defaultDirectory: cwd })
-    await ctx.plugin(AcpSessionFacts)
+    await ctx.use(LocalFileSystem, { cwd })
+    await ctx.use(WorkingDirectory, { defaultDirectory: cwd })
+    await ctx.use(AcpSessionFacts)
     const session = await createDetachedSession(ctx, { id: SessionId('unloaded-source'), meta: { cwd } })
     const data = session.readonlyView()
     expect(hasLocalToolHost(ctx, session.id)).toBe(false)

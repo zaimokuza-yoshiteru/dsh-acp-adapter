@@ -17,7 +17,6 @@ import { installSessionQueryGuard } from '../tools/session-query-guard.ts'
 import { installStepToolAdmissions } from '../tools/step-tool-admissions.ts'
 import { ensureHostLiveDiagnostics } from './live-diagnostics.ts'
 import { ensureHostContinuity } from './host-continuity.ts'
-import type { AttachmentStore } from '@deepseek-ai/dsh-attachment'
 import type { AdapterRegistrationHandle } from '@deepseek-ai/dsh-llm'
 import type { AcpProbeOptions } from '../../protocol/v1/types.ts'
 import { acpAgentIdFromRoute, acpRouteId, retiredAgentReason } from '../../domain/session/agent-config.ts'
@@ -291,7 +290,7 @@ export function installAcpSessionRuntimeCleanup(
     return undefined
   })
   // A plugin can be enabled after the owner was created.
-  for (const agent of ctx.get('agents', false)?.list() ?? []) attach(agent)
+  for (const agent of ctx.get('agents')?.list() ?? []) attach(agent)
   ctx.on('session/disposed', disposeSession)
   return () => {
     if (closing !== undefined) return closing
@@ -321,7 +320,8 @@ export async function installInstalledProfileRegistry(
 ): Promise<InstalledProfileRegistry> {
   ensureHostLiveDiagnostics(ctx)
   const continuity = ensureHostContinuity(ctx)
-  const executionFacts = await ctx.use(AcpSessionFacts)
+  const executionFacts = ctx.use(AcpSessionFacts)
+  await executionFacts
   assertOwnerLive(ctx)
   const registrations = new Map<string, AdapterRegistrationHandle>()
   let routeGenerations = new Map<string, { identity: string; generation: string }>()
@@ -401,10 +401,9 @@ export async function installInstalledProfileRegistry(
   // keeping the explicit option is useful for isolated tests and embedders.
   const subprocess = options.subprocess ?? resolveSubprocessSeam(ctx)
   const localExecution = subprocess.ok && subprocess.seam?.localExecution === true
-  const holder = ctx as Context & { get(name: string, strict?: boolean): unknown }
   const sessionStore =
-    typeof holder.get === 'function'
-      ? (holder.get('sessions') as
+    typeof ctx.get === 'function'
+      ? (ctx.get('sessions') as
           { get(id: string): Session | undefined; flush(session: Session): Promise<boolean> } | undefined)
       : undefined
   let externalSubagentProjector: ExternalSubagentProjector | undefined
@@ -431,7 +430,7 @@ export async function installInstalledProfileRegistry(
             catalog === undefined
               ? undefined
               : async (header, label) => {
-                  await catalog.await()
+                  await catalog
                   if (publishChild === undefined) throw new Error('ACP_SUBAGENT_CATALOG_UNAVAILABLE')
                   await publishChild(header, label)
                 },
@@ -473,51 +472,20 @@ export async function installInstalledProfileRegistry(
             })
           }, 'dsh-acp: drain external subagent projector before catalog disposal')
         })
-  let attachments: Pick<AttachmentStore, 'readImage' | 'imageLimits' | 'saveImages'> | undefined
-  try {
-    attachments = holder.get('attachments') as
-      Pick<AttachmentStore, 'readImage' | 'imageLimits' | 'saveImages'> | undefined
-  } catch {
-    attachments = undefined
-  }
+  const attachments = ctx.get('attachments')
   // Resolve these host-owned services lazily. The provider composition can be
   // mounted before userQuestions/agents, and a live Agent must be looked up for
   // every interactive request so DSH remains the lifecycle and audit owner.
   const pendingChildApprovals = new PendingChildApprovals()
   const resolveNativeQuestions = (dshSessionId: string): AcpNativeQuestionBinding | undefined => {
-    let userQuestions: AcpNativeUserQuestionService | undefined
-    let approval: import('../../domain/policy/permissions.ts').AcpNativeApprovalService | undefined
-    let agents: { get(id: string): unknown } | undefined
-    try {
-      userQuestions = (ctx as unknown as { userQuestions?: AcpNativeUserQuestionService }).userQuestions
-    } catch {
-      /* optional seam */
-    }
-    try {
-      agents = (ctx as unknown as { agents?: { get(id: string): unknown } }).agents
-    } catch {
-      /* optional seam */
-    }
-    try {
-      userQuestions ??= holder.get('userQuestions') as AcpNativeUserQuestionService | undefined
-    } catch {
-      /* optional seam */
-    }
-    try {
-      approval = holder.get('approval') as
-        import('../../domain/policy/permissions.ts').AcpNativeApprovalService | undefined
-    } catch {
-      /* optional seam */
-    }
-    try {
-      agents ??= holder.get('agents') as { get(id: string): unknown } | undefined
-    } catch {
-      /* optional seam */
-    }
-    if (agents === undefined || agents.get(dshSessionId) === undefined) return undefined
+    const currentAgent = () => ctx.get('agents')?.get(dshSessionId as SessionId)
+    const requestOwner = currentAgent()
+    if (requestOwner === undefined) return undefined
+    const userQuestions = ctx.get('userQuestions') as AcpNativeUserQuestionService | undefined
+    const approval = ctx.get('approval')
     const locale = hostLocale(ctx)
-    const requestOwner = agents.get(dshSessionId) as Agent
-    const getAgent = () => (agents?.get(dshSessionId) === requestOwner ? requestOwner : undefined)
+    // A replacement registry or Agent must never inherit an in-flight decision.
+    const getAgent = () => (currentAgent() === requestOwner ? requestOwner : undefined)
     const isUnattended = () => getAgent() !== undefined && delegationPolicy.unattended(requestOwner)
     if (userQuestions === undefined && approval === undefined && !isUnattended()) return undefined
     return {
@@ -538,7 +506,7 @@ export async function installInstalledProfileRegistry(
           }),
       getAgent,
       onUnavailable: (issue) => {
-        if (agents?.get(dshSessionId) !== requestOwner || requestOwner.status !== 'running') return
+        if (!getAgent() || requestOwner.status !== 'running') return
         ctx.emit('api-session/error', requestOwner.id, `${issue.message} (${issue.code})`)
       },
       ...(locale === undefined ? {} : { locale }),
@@ -563,9 +531,8 @@ export async function installInstalledProfileRegistry(
             await sidecar.readDispatch(sessionId as Parameters<AcpSidecar['readDispatch']>[0], key),
         }
   let agents: Record<string, AcpAgentConfig> = {}
-  // Desired settings and the last successfully installed snapshot are kept
-  // separate. A partially failed registration must never make an old route's
-  // closure observe `undefined` just because the settings watcher advanced.
+  // During registration the adapter must read the candidate's display name.
+  // On rollback keep only installed routes whose launch identity is still configured.
   let activeAgents: Record<string, AcpAgentConfig> = {}
   // Adapters are also the owner of provider-composition recovery verbs. Keep
   // this map available before constructing the additive Remote service.
@@ -633,19 +600,11 @@ export async function installInstalledProfileRegistry(
       ownsProvider,
     })
   }
-  const canRegisterRemote =
-    typeof (ctx as Context & { reflect?: { provide?: unknown } }).reflect?.provide === 'function'
-  let existingRemote: unknown
-  try {
-    existingRemote = holder.get('dshAcp')
-  } catch {
-    existingRemote = undefined
-  }
   let nativeForkRegistrar: ReturnType<typeof createNativeForkRegistrar> | undefined
   let initializeNativeForkScope: (() => void) | undefined
   let handoffs: AcpHandoffs | undefined
   let profileInstances: ReadonlyMap<string, string> = new Map()
-  if (options.installRemote === true && canRegisterRemote && sidecar !== undefined && existingRemote === undefined) {
+  if (options.installRemote === true && sidecar !== undefined && ctx.get('dshAcp') === undefined) {
     const handoffService = (handoffs = new AcpHandoffs(
       ctx,
       sidecar,
@@ -859,7 +818,7 @@ export async function installInstalledProfileRegistry(
       imageInputAvailable: attachments !== undefined,
       recoveryStateStore: {
         waitStage: (sessionId) => {
-          const owner = ctx.get('agents', false)?.get(sessionId as SessionId)
+          const owner = ctx.get('agents')?.get(sessionId as SessionId)
           const provider = owner?.session.requestHeader()?.config.provider
           const id = provider && acpAgentIdFromRoute(provider)
           return id ? profileAdapters.get(id)?.diagnosticWaitStage(sessionId) : undefined
@@ -947,6 +906,16 @@ export async function installInstalledProfileRegistry(
   // Facts are constructed by the sorted builder above, so their JSON is
   // canonical; a string compare replaces a deep-equal helper.
   let registeredKey = ''
+  const withdrawProfile = (id: string): void => {
+    const release = registrations.get(id)
+    registrations.delete(id)
+    routeGenerations.delete(acpRouteId(id))
+    delete activeAgents[id]
+    const adapter = profileAdapters.get(id)
+    profileAdapters.delete(id)
+    if (adapter) void closeProfile(adapter).catch(() => undefined)
+    release?.()
+  }
   const ensureRegistration = (): void => {
     const availableAgents = Object.fromEntries(
       Object.entries(agents).filter(([id, config]) => retiredAgentReason(id, config) === undefined),
@@ -982,7 +951,7 @@ export async function installInstalledProfileRegistry(
         if (routeAdapter === undefined) {
           const sessionCwd = (sessionId: string) => {
             const session = sessionStore?.get(sessionId)
-            return session && ctx.get('workingDirectory', false)?.get(session)
+            return session && ctx.get('workingDirectory')?.get(session)
           }
           const projectTools = (sessionId: string) =>
             openCodeProjectToolSelection(id, activeAgents[id], subprocess, sessionCwd(sessionId))
@@ -1071,16 +1040,21 @@ export async function installInstalledProfileRegistry(
     } catch (error) {
       for (const id of created) {
         try {
-          registrations.get(id)?.()
+          withdrawProfile(id)
         } catch {
           /* best effort rollback */
         }
-        registrations.delete(id)
-        const adapter = profileAdapters.get(id)
-        if (adapter !== undefined) void closeProfile(adapter).catch(() => undefined)
-        profileAdapters.delete(id)
       }
       activeAgents = previousActive
+      // Settings already committed. A collision elsewhere cannot keep a deleted
+      // launcher or another account serving new calls, even if its ID is unchanged.
+      const requested = new Map(identities)
+      // A repair can restore the exact old settings while some routes are now missing.
+      registeredKey = ''
+      for (const id of registrations.keys()) {
+        const identity = requested.get(id)
+        if (!identity || identity !== currentProfileIdentity(id)) withdrawProfile(id)
+      }
       // A replace may have synchronously refreshed host metadata before a
       // later profile collided. Re-emit the old snapshot for those routes.
       for (const id of touched) {
@@ -1090,15 +1064,19 @@ export async function installInstalledProfileRegistry(
           /* best effort */
         }
       }
+      // Keep the published label across repeated collisions and health rechecks.
+      // Apply the current tool restrictions and model preferences immediately.
+      for (const id of registrations.keys()) {
+        const previous = previousActive[id]!
+        const current = availableAgents[id]!
+        activeAgents[id] = current.name === previous.name ? current : { ...current, name: previous.name }
+        if (!sameReasoningDefaults(previous, current)) ctx.emit('llm/models-updated', acpRouteId(id))
+      }
+      for (const sessionId of controlSubscribers.keys()) controlsChanged(sessionId)
       throw error
     }
-    for (const [id, handle] of registrations) {
-      if (availableAgents[id] !== undefined) continue
-      handle()
-      registrations.delete(id)
-      const adapter = profileAdapters.get(id)
-      if (adapter !== undefined) void closeProfile(adapter).catch(() => undefined)
-      profileAdapters.delete(id)
+    for (const id of registrations.keys()) {
+      if (availableAgents[id] === undefined) withdrawProfile(id)
     }
     // Advance only after the whole registration succeeds. A rename or catalog
     // refresh keeps its generation; reinstating even the same command gets a new one.
@@ -1119,13 +1097,11 @@ export async function installInstalledProfileRegistry(
   installExternalAgentContext(ctx, (provider) => provider !== undefined && ownsProvider(provider))
 
   const onSettingsChange = (): void => {
-    // llm-pi-ai precedent: a refused swap (route owned by another adapter
-    // family) keeps the previous routes serving and advances no facts, so
-    // returning to a working configuration re-applies.
+    // A refused swap preserves matching launchers until the configuration is repaired.
     try {
       ensureRegistration()
     } catch (error: unknown) {
-      log.error('dsh-acp: keeping the previously registered routes after a refused update', {
+      log.error('dsh-acp: keeping only unchanged launchers after a refused route update', {
         operation: 'registry-sync',
         result: 'error',
       })

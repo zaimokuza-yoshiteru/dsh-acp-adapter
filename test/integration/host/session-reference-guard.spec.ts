@@ -66,28 +66,29 @@ async function harness(options: { resolverFirst?: boolean; noResolver?: boolean 
   cleanup.push(() => sidecar.dispose())
   const ctx = new Context()
   cleanup.push(() => ctx.fiber.dispose())
-  await ctx.plugin(LlmRuntime)
-  await ctx.plugin(SessionStore)
-  await ctx.plugin(MemorySessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(SystemPrompt, {})
-  await ctx.plugin(LocalFileSystem, { cwd: root })
-  await ctx.plugin(WorkingDirectory, { defaultDirectory: root })
-  await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeExecutor)
-  await ctx.plugin(AgentRegistry)
-  await ctx.plugin(AgentLoop)
-  await ctx.plugin(AcpSessionFacts)
-  await ctx.plugin(ReferenceQuery)
-  if (options.resolverFirst) await ctx.plugin(SessionReferenceResolver, {})
-  const guard = await ctx.plugin({
+  await ctx.use(LlmRuntime)
+  await ctx.use(SessionStore)
+  await ctx.use(MemorySessionDataService)
+  await ctx.use(SessionProjectionRegistry)
+  await ctx.use(SystemPrompt, {})
+  await ctx.use(LocalFileSystem, { cwd: root })
+  await ctx.use(WorkingDirectory, { defaultDirectory: root })
+  await ctx.use(ToolRuntime)
+  await ctx.use(NativeExecutor)
+  await ctx.use(AgentRegistry)
+  await ctx.use(AgentLoop)
+  await ctx.use(AcpSessionFacts)
+  await ctx.use(ReferenceQuery)
+  if (options.resolverFirst) await ctx.use(SessionReferenceResolver, {})
+  const guard = ctx.use({
     name: 'test-acp-reference-guard',
     apply(scope: Context) {
       installSessionReferenceGuard(scope, (provider) => provider === 'acp-test')
       installSessionQueryGuard(scope, (provider) => provider === 'acp-test')
     },
   })
-  if (!options.resolverFirst && !options.noResolver) await ctx.plugin(SessionReferenceResolver, {})
+  await guard
+  if (!options.resolverFirst && !options.noResolver) await ctx.use(SessionReferenceResolver, {})
   const source = await createLiveSession(ctx, { id: sourceId, meta: { cwd: root } })
   source.append('user/message', user(marker), { surfaceOp: 'append' })
   const read = vi.spyOn(ctx.sessionQuery, 'readSurface')
@@ -584,7 +585,7 @@ async function queryHarness({ noResolver = true } = {}) {
   const h = await harness({ noResolver })
   const fromDsh = createRequire(import.meta.resolve('@deepseek-ai/dsh/package.json'))
   const plugin = await import(pathToFileURL(fromDsh.resolve('@deepseek-ai/dsh-tool-session-query')).href)
-  await h.ctx.plugin(plugin, {})
+  await h.ctx.use(plugin, {})
   const { seq } = h.source.snapshotEvents().find((event) => event.type === 'user/message')!
   const readEvent = vi.spyOn(h.ctx.sessionQuery, 'readEvent')
   const query = async (name: string, args: object, agent = h.agent) => {
@@ -707,7 +708,7 @@ describe('DSH session query results in shared ACP conversations', () => {
         return { shares: [{ sessionIds: [targetId, sourceId] }] }
       }
     }
-    await h.ctx.plugin(Directory)
+    await h.ctx.use(Directory)
     expect(h.ctx.get('liveshareShares')).not.toBe(h.ctx.get('liveshareShares'))
     const result = await h.query('session_event_read', { session_id: sourceId, seq: h.seq })
     expect(result.isError).toBe(false)

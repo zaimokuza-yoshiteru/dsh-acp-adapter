@@ -27,12 +27,12 @@ async function fixture(options: { installRemote?: boolean } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'acp-registry-startup-'))
   homes.push(home)
   ctx.provide('dshHomePath', (...parts: string[]) => join(home, ...parts))
-  await ctx.plugin(MemorySessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
+  await ctx.use(MemorySessionDataService)
+  await ctx.use(SessionProjectionRegistry)
   vi.spyOn(ctx.logger, 'error').mockImplementation(() => undefined)
   const sidecar = vi.spyOn(Sidecar, 'installAcpSidecar')
   const install = () =>
-    ctx.plugin({
+    ctx.use({
       name: 'registry-startup-fixture',
       inject: ['sessionProjections'],
       async apply(scope: Context) {
@@ -69,7 +69,8 @@ describe('ACP registry startup ownership', () => {
       throw new Error('late failure')
     })
     const stat = vi.spyOn(storage, 'stat')
-    const mounted = await install()
+    const mounted = install()
+    await mounted
     const signal = await entered.promise
     try {
       await mounted.dispose()
@@ -121,7 +122,8 @@ describe('ACP registry startup ownership', () => {
         await handle.close()
       })
 
-    const mounted = await install()
+    const mounted = install()
+    await mounted
     await acquired.promise
     let stopped = false
     const stop = mounted.dispose().then(() => {
@@ -137,7 +139,8 @@ describe('ACP registry startup ownership', () => {
       await stop
     }
     expect(dispose).toHaveBeenCalledTimes(1)
-    const next = await install()
+    const next = install()
+    await next
     expect(repair).toHaveBeenCalledTimes(2)
     await expect(repair.mock.results[1]!.value).resolves.toBeUndefined()
     await next.dispose()
@@ -183,7 +186,7 @@ describe('ACP registry startup ownership', () => {
       wire: { viewSchema: z.null(), view: (state) => state, summary: false },
     })
     const loading = install()
-    await expect(loading.await()).rejects.toThrow('already registered at stateVersion 99')
+    await expect(loading.then()).rejects.toThrow('already registered at stateVersion 99')
     expect(sidecar).not.toHaveBeenCalled()
     await loading.dispose()
   })

@@ -5,7 +5,7 @@ import type {} from '@deepseek-ai/dsh-settings'
 export function hostLocale(ctx: Context | undefined): string | undefined {
   try {
     const value = ctx
-      ?.get('settings', false)
+      ?.get('settings')
       ?.describe({ redactSecrets: true })
       .find((row) => row.ns === 'locale')?.value
     return value !== null && typeof value === 'object' && 'preference' in value && typeof value.preference === 'string'

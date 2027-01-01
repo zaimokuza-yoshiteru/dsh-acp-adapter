@@ -36,7 +36,7 @@ export function permitsFirstTurnControls(ctx: Context, agent: Agent): boolean {
 
 function permitsComposedPreset(ctx: Context, agent: Agent, supports: (preset: unknown) => boolean): boolean {
   if (agent.session.header.origin === 'subagent') return false
-  const presets = ctx.get('agentPresets', false)
+  const presets = ctx.get('agentPresets')
   const preset = presets?.presetForSession(agent.session)
   return supports(preset) && presets?.composedPreset(agent.ctx) === preset
 }

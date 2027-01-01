@@ -10,13 +10,13 @@ export async function hasPersistedModelSelection(
   seq: number,
   selection: Readonly<ModelSelection>,
 ): Promise<boolean> {
-  const persistence = ctx.get('sessionPersistence', false)
+  const persistence = ctx.get('sessionPersistence')
   if (persistence === undefined) return false
   const session = agent.session
   await using stored = await persistence.open(session.id, 'read')
   const event = (await stored.read(seq, 1)).events[0]
   return (
-    ctx.get('sessions', false)?.get(session.id) === session &&
+    ctx.get('sessions')?.get(session.id) === session &&
     isDeepStrictEqual(stored.header, session.header) &&
     event?.seq === seq &&
     event.type === 'model/selection' &&

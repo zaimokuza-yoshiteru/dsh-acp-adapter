@@ -91,6 +91,55 @@ it.each(['ai-review-result', 'decided'] as const)(
   },
 )
 
+it('withdraws the recorded selection once if its owner check throws after the decision', async () => {
+  const failure = new Error('owner unavailable')
+  let decided = false
+  const f = fixture({
+    requestCurrent: () => {
+      if (decided) throw failure
+      return true
+    },
+  })
+  f.append.mockImplementation(async (record) => {
+    f.records.push(record)
+    if (record.data.phase === 'decided') decided = true
+  })
+  await expect(f.handle(request())).rejects.toBe(failure)
+  expect(f.records.map(({ data }) => data.phase)).toEqual([
+    'asked',
+    'ai-review-started',
+    'ai-review-result',
+    'decided',
+    'decision-withdrawn',
+  ])
+})
+
+it('records the same command as the approval card for a non-Antigravity actor', async () => {
+  const f = fixture()
+  const params = request()
+  params.toolCall.rawInput = { command_line: 'git status', argv: 'git diff' }
+  await f.handle(params)
+  expect(f.records[1]?.data).toMatchObject({ phase: 'ai-review-started', detail: { command: 'git diff' } })
+  expect(f.records[2]?.data).toMatchObject({ phase: 'ai-review-result', detail: { command: 'git diff' } })
+})
+
+it('keeps MCP command-like data in the review evidence and out of shell details', async () => {
+  const f = fixture({ verifiedToolName: 'future_lookup' })
+  const params = request()
+  params.toolCall.name = 'future_lookup'
+  await f.handle(params)
+  expect(f.review.mock.calls[0]?.[0]).toEqual(params.toolCall)
+  const started = f.records[1]!.data
+  expect(started).toMatchObject({
+    phase: 'ai-review-started',
+    operation: 'other',
+    operationHash: permissionOperationHash(params.toolCall),
+  })
+  expect(started).not.toHaveProperty('detail')
+  expect(f.records[2]?.data).toMatchObject({ phase: 'ai-review-result', operation: 'other' })
+  expect(f.records[2]?.data).not.toHaveProperty('detail')
+})
+
 it('reviews the frozen complete call, persists the assessment and returns exactly one offered grant', async () => {
   const f = fixture()
   const params = request()

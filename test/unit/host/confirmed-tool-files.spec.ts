@@ -273,6 +273,20 @@ describe('prompt-local DSH file diff receipts', () => {
 })
 
 describe('bounded program receipts', () => {
+  it('records file recovery only on the affected program child and discards error details', () => {
+    const receipts = new ProgramCallReceipts()
+    const error = { name: 'HarnessError', code: 'ACP_FILE_UNOBSERVED', reason: 'PRIVATE_REASON' }
+    const issued = receipts.issue('run_code', 'root', [
+      settled(1, { isError: true, error }),
+      settled(2, { isError: true, error: { name: 'FsError', code: 'FS_STALE_VERSION' } }),
+      settled(3, { isError: false, error }),
+      settled(4, { isError: true, name: 'grep', error }),
+    ])
+    const calls = receipts.claim('id', { _meta: issued }, 'run_code')!.program.calls
+    expect(calls.map((call) => call.fileVersionIssue)).toEqual(['unread', 'conflict', undefined, undefined])
+    expect(JSON.stringify(calls)).not.toMatch(/PRIVATE_|FS_STALE_VERSION|ACP_FILE_UNOBSERVED/)
+  })
+
   it('retains only a verified daemon mismatch flag for failed calls belonging to this program', () => {
     const receipts = new ProgramCallReceipts()
     const error = { name: 'ExecHostError', code: 'EXEC_HOST_PROTOCOL_UNSUPPORTED', reason: 'PRIVATE_REASON' }

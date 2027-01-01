@@ -214,8 +214,8 @@ describe('Agent controls snapshot stream', () => {
     const chosen = { ...snapshot(), preselection: true, preselectionRevision: 1, preselected: [choice] } as const
     const abort = new AbortController()
     try {
-      await ctx.plugin(SessionStore)
-      await ctx.plugin(MemorySessionDataService)
+      await ctx.use(SessionStore)
+      await ctx.use(MemorySessionDataService)
       await createLiveSession(ctx, { id: SessionId(target.sessionId) })
       let entries = 0
       const failing = ctx.on('session/flush', async () => {

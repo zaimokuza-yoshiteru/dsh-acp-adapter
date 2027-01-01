@@ -5,7 +5,7 @@
 <h1 align="center">DSH ACP Adapter</h1>
 
 <p align="center">
-  <a href="https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.1-alpha.1"><img alt="DSH 0.4.1-alpha.1" src="https://img.shields.io/badge/DSH-0.4.1--alpha.1-4263EB"></a>
+  <a href="https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.1-alpha.2"><img alt="DSH 0.4.1-alpha.2" src="https://img.shields.io/badge/DSH-0.4.1--alpha.2-4263EB"></a>
   <a href="https://www.npmjs.com/package/@zaimokuza/dsh-acp-adapter?activeTab=versions"><img alt="npm latest" src="https://img.shields.io/npm/v/%40zaimokuza%2Fdsh-acp-adapter/latest?label=npm%20latest"></a>
   <a href="https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/actions/workflows/ci.yml/badge.svg?branch=0.4.1-alpha&amp;event=push"></a>
 </p>
@@ -32,10 +32,10 @@
 
 | DSH           | 复制到「包名或地址」                         |
 | ------------- | -------------------------------------------- |
-| 0.4.0-rc.2    | `@zaimokuza/dsh-acp-adapter@0.4.0-rc.2.4`    |
-| 0.4.1-alpha.1 | `@zaimokuza/dsh-acp-adapter@0.4.1-alpha.1.1` |
+| 0.4.0-rc.2    | `@zaimokuza/dsh-acp-adapter@0.4.0-rc.2.6`    |
+| 0.4.1-alpha.2 | `@zaimokuza/dsh-acp-adapter@0.4.1-alpha.2.1` |
 
-> **共享主机**　DSH 0.4.1 Alpha 的 `write` 和 `apply_patch` 在 POSIX 系统上新建文件时请求 `0644`。敏感文件请放在私有目录。通过 SSH 写入时，请核对[远端权限设置](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.1-alpha.1/docs/upgrade-guide/v0.4.0-rc.2/new-text-file-permissions/guide.zh.md)。
+> **共享主机**　敏感文件请放在私有目录。使用 SSH 时也要核对远端的[新建文件权限](docs/native-reuse.md#工具与结果)。
 
 升级 DSH 后，旧版插件可能显示「未运行」，名称也可能变成 `@zaimokuza/dsh-acp-adapter`。保留已安装的插件，按下方步骤更新。只有与当前 DSH 兼容的版本才会显示更新按钮。
 
@@ -60,7 +60,7 @@
 - **调整模式**　首次发送前可在左下角预选，连接后请核对 Agent 确认的设置。这里也能查看 Agent 命令和[套餐与额度](docs/native-reuse.md#查看账户与用量)。
 - **选择思考档位**　检查连接后，打开 **编辑 → 默认思考档位**，设置通用档位或[为模型单独指定](docs/native-reuse.md#会话与输入)。仅支持独立档位的模型会使用这项设置。
 - **审查操作**　Agent 自带工具遵循它的权限设置。调用 DSH 工具时，宿主会另外检查参数与授权。可选用独立模型进行 [AI 审批](docs/permission-policy.md#ai-审批)，默认关闭。
-- **查看成果**　展开编辑记录核对差异。通过 DSH 交付的文件可从文件卡片打开，支持的格式可在侧栏预览。[工具与结果](docs/native-reuse.md#工具与结果)
+- **查看成果**　展开编辑记录核对差异。打开文件卡片或回复中的本地文件链接，支持的 UTF-8 文本可在侧栏编辑并保存。[工具与结果](docs/native-reuse.md#工具与结果)
 - **接续任务**　更换 Agent 时可新建空白会话或交接已有工作。发送前请核对工作区、摘要和附件，所选内容可能会交给 Agent 及其模型服务。[会话与交接](docs/native-reuse.md#会话与输入)
 
 [团队协作](docs/permission-policy.md#团队范围与后台运行) · [实验性功能](docs/native-reuse.md#dsh-实验性功能与-acp) · [接入其他 Agent](docs/agent-compatibility.md) · [反馈问题](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues)

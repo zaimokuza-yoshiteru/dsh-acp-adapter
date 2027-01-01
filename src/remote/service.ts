@@ -825,7 +825,7 @@ export class AcpRemoteService extends TypertRemoteService {
     }
     const sessionId = target
     const principal = principalOf(this.ctx.invocation)
-    const currentSession = () => this.ctx.get('sessions', false)?.get(SessionId(sessionId))
+    const currentSession = () => this.ctx.get('sessions')?.get(SessionId(sessionId))
     const owner = currentSession()
     const canWrite: CanWriteSessionOption = (kind) =>
       currentSession() === owner &&
@@ -869,7 +869,7 @@ export class AcpRemoteService extends TypertRemoteService {
 
   /** The native session append is visible before its background writer persists it. */
   private async flushFirstTurnSelection(sessionId: string): Promise<void> {
-    const sessions = this.ctx.get('sessions', false)
+    const sessions = this.ctx.get('sessions')
     const session = sessions?.get(SessionId(sessionId))
     if (!sessions || !session) throw acpRemoteFailure('resume-conflict', 'The session is unavailable.')
     try {

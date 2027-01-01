@@ -10,7 +10,6 @@ import {
   type AcpNativeUserQuestionService,
 } from '../../../src/domain/policy/elicitation.ts'
 import { summarizeRawInputForAudit } from '../../../src/domain/policy/events.ts'
-import { normalizeAntigravityPresentation } from '../../../src/host/tools/antigravity.ts'
 
 const livePermissionAgent = { id: 'live-agent' }
 
@@ -26,12 +25,17 @@ const request = (options: acp.PermissionOption[]): acp.RequestPermissionRequest 
 })
 
 describe('complete ACP permission choices', () => {
-  it.each(['en', 'zh'] as const)(
-    'summarizes Antigravity command aliases without exposing duplicate input (%s)',
-    async (locale) => {
+  it.each([
+    ['en', 'wire'],
+    ['zh', 'wire'],
+    ['en', 'aliases'],
+    ['zh', 'aliases'],
+  ] as const)(
+    'summarizes Antigravity commands while preserving each original input and fingerprint (%s, %s)',
+    async (locale, shape) => {
       for (const wait of [0, 5_000, 10_000]) {
-        const wireInput = { CommandLine: 'printf exact-marker', Cwd: '/workspace/current', WaitMsBeforeAsync: wait }
-        const input = normalizeAntigravityPresentation(wireInput, undefined, undefined, 'bash').rawInput
+        const wire = { CommandLine: 'printf exact-marker', Cwd: '/workspace/current', WaitMsBeforeAsync: wait }
+        const input = shape === 'wire' ? wire : { ...wire, command: wire.CommandLine, cwd: wire.Cwd }
         const original = structuredClone(input)
         const fingerprint = summarizeRawInputForAudit(input).hash
         const options = [
@@ -47,6 +51,7 @@ describe('complete ACP permission choices', () => {
           userQuestions: { ask },
           getAgent: () => livePermissionAgent,
           locale,
+          permissionProfile: 'antigravity',
           nativeQuestionProfile: 'antigravity',
           audit: {
             append: async (entry) => {
@@ -58,26 +63,21 @@ describe('complete ACP permission choices', () => {
           toolCall: {
             toolCallId: 'antigravity-aliases',
             kind: 'execute',
-            title: wireInput.CommandLine,
+            title: input.CommandLine,
             rawInput: input,
           },
         })
         const question = ask.mock.calls[0]![0].questions[0]!
         expect(question.question).toBe(
           [
-            `${locale === 'zh' ? '命令' : 'Command'}: ${wireInput.CommandLine}`,
-            `${locale === 'zh' ? '工作目录' : 'Working directory'}: ${wireInput.Cwd}`,
+            `${locale === 'zh' ? '命令' : 'Command'}: ${input.CommandLine}`,
+            `${locale === 'zh' ? '工作目录' : 'Working directory'}: ${input.Cwd}`,
             locale === 'zh' ? `转入后台前等待: ${wait} 毫秒` : `Wait before backgrounding: ${wait} ms`,
           ].join('\n'),
         )
         expect(question.detail).toBe(`\`\`\`\n${JSON.stringify({ rawInput: original }, null, 2)}\n\`\`\``)
         expect(question.options!.map(({ label }) => label)).toEqual(options.map(({ name }) => name))
         expect(response).toEqual({ outcome: { outcome: 'selected', optionId: 'once-id' } })
-        expect(wireInput).toEqual({
-          CommandLine: 'printf exact-marker',
-          Cwd: '/workspace/current',
-          WaitMsBeforeAsync: wait,
-        })
         expect(input).toEqual(original)
         expect(summarizeRawInputForAudit(input).hash).toBe(fingerprint)
         expect(audit.find(({ data }) => data.phase === 'asked')?.data).toMatchObject({

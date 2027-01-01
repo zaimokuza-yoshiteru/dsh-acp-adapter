@@ -1,3 +1,4 @@
+import { mcpApprovalFeedback } from './mcp-approval-feedback.ts'
 import { identifiedPlanActivity } from './identified-plans.ts'
 import { CodexBrowserCompletion, codexGuardianDenial } from '../../agents/codex.ts'
 import { codeBuddyBashFailed, isCodeBuddyConnection } from '../../agents/codebuddy.ts'
@@ -221,6 +222,10 @@ export function turnActivities(host: TurnActivityHost) {
   type Decision = 'injected' | 'promptRequired' | 'unknown'
   let pending: ((decision: Decision) => void) | undefined
   let uncertain = false
+  const approvals = mcpApprovalFeedback(
+    () => runtime.acpSessionId,
+    () => (pending || uncertain ? undefined : host.owner().anchor),
+  )
   const beginSteering = (codex: boolean) => {
     if (!codex) {
       const restore = reply.holdSteeringBoundary()
@@ -436,6 +441,11 @@ export function turnActivities(host: TurnActivityHost) {
               display: { ...activity.display, codexReviewLimit: { group, retryAt: failure.retryAt } },
             }
           }
+          const originalOwner = activityOwners.get(activity.activityId)
+          if (activity.status === 'failed' && (!originalOwner || originalOwner.anchor === responseObservation.anchor)) {
+            const mcpApproval = approvals.forFailure(toolCall, responseObservation.anchor)
+            if (mcpApproval) activity = { ...activity, display: { ...activity.display, mcpApproval } }
+          }
           toolActivityBases.set(toolId, activity)
         }
         const parentOwner = isToolUpdate ? activityOwners.get(`tool:${toolId}`) : undefined
@@ -556,6 +566,7 @@ export function turnActivities(host: TurnActivityHost) {
     beginSteering,
     finishMessage,
     reviewReply,
+    observePermission: approvals.observe,
     failedTools,
     approvalFailure(anchor: string, failures?: readonly NormalizedActivity[]): ApprovalFailure | undefined {
       // The activity map already coalesces duplicate patches by call ID.

@@ -20,11 +20,11 @@ afterEach(async () => {
 async function harness() {
   const ctx = new Context()
   contexts.push(ctx)
-  await ctx.plugin(SessionStore)
-  await ctx.plugin(MemorySessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(AgentRegistry)
-  await ctx.plugin(AcpSessionFacts)
+  await ctx.use(SessionStore)
+  await ctx.use(MemorySessionDataService)
+  await ctx.use(SessionProjectionRegistry)
+  await ctx.use(AgentRegistry)
+  await ctx.use(AcpSessionFacts)
   const projection = await ctx.sessionProjections.register(modelSelectionProjectionDefinition)
   const route = { provider: 'acp-demo', model: 'model-a' }
   await ctx.sessionProjections.register(subagentIdentityProjectionDefinition)

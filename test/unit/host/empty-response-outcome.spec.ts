@@ -1104,6 +1104,80 @@ describe('empty ACP responses after a failed tool', () => {
       review: { status: 'denied', riskLevel: null, userAuthorization: null, rationale },
     })
   const withLimit = [...denied('a', limit + ' Try again at 18:42.'), ...denied('b', limit + ' Try again at 18:42.')]
+  const metadataWarning =
+    'Warning: Model metadata for `gpt-5.4` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.\n\n'
+  const warning = visibleReply(metadataWarning)
+
+  it('preserves a fragmented Codex diagnostic without counting it as the answer after failed reviews', async () => {
+    const result = await run({
+      ...codex,
+      locale: 'zh-CN',
+      updates: [
+        ...Array.from(metadataWarning, visibleReply),
+        ...withLimit,
+        { ...visibleReply('Done'), sessionId: 'child' },
+        visibleReply('  '),
+      ],
+    })
+    expect(
+      result.chunks
+        .filter((c) => c.type === 'text-delta')
+        .map((c) => c.text)
+        .join(''),
+    ).toBe(metadataWarning + '  ')
+    expect(result.finish).toMatchObject({
+      reason: {
+        kind: 'error',
+        failure: {
+          code: 'ACP_NO_VISIBLE_RESPONSE',
+          message: 'Codex 自动审批提示额度已用完。请在 18:42 重试。\nCodex 缺少该模型的描述信息，已使用默认值。',
+        },
+      },
+    })
+    expect(result.dispatch?.state).toBe('settled')
+    const alone = await run({ ...codex, updates: [warning] })
+    expect(alone.finish).toMatchObject({
+      reason: {
+        kind: 'error',
+        failure: {
+          code: 'ACP_NO_VISIBLE_RESPONSE',
+          message:
+            'ACP agent completed without a visible response\nCodex used default values because information about this model was unavailable.',
+        },
+      },
+    })
+  })
+
+  it('does not discard answers, delivered results or a more specific outcome alongside a warning', async () => {
+    const updates = [warning, ...withLimit]
+    const image: AcpSessionNotification = {
+      sessionId: warning.sessionId,
+      update: { sessionUpdate: 'agent_message_chunk', content: { type: 'image', data: 'AAAA', mimeType: 'image/png' } },
+    }
+    for (const scenario of [
+      { updates: [...updates, visibleReply('Done')] },
+      { updates: [visibleReply('Done'), ...updates] },
+      { updates: [...updates, image] },
+      { updates, hostToolSucceeded: true },
+      { updates: [visibleReply('Quoted: ' + metadataWarning)] },
+      { updates: [visibleReply(metadataWarning + 'Please check the configuration.')] },
+      { updates: [visibleReply(metadataWarning.replace('issues.', 'errors.'))] },
+      { updates: [visibleReply(metadataWarning.slice(0, 8)), tool('failed'), visibleReply(metadataWarning.slice(8))] },
+      { updates: [{ ...warning, update: { ...warning.update, messageId: 'answer' } }] },
+      { updates: [warning], agentName: 'another' },
+      ...['claude', 'devin', 'opencode', 'antigravity', 'codebuddy'].map((profileId) => ({
+        profileId,
+        updates: [warning],
+      })),
+    ]) {
+      expect((await run({ ...codex, ...scenario })).finish).toMatchObject({ reason: { kind: 'stop' } })
+    }
+    const cancelled = await run({ ...codex, updates, stopReason: 'cancelled' })
+    expect(cancelled.finish).toMatchObject({ reason: { kind: 'aborted' } })
+    const refused = await run({ ...codex, updates, stopReason: 'refusal' })
+    expect(refused.finish).toMatchObject({ reason: { kind: 'error', failure: { code: 'ACP_REFUSAL' } } })
+  })
+
   it('tags only observed, same-session Codex review failures for live quota feedback', async () => {
     const result = await run({ ...codex, updates: withLimit })
     const hints = result.rows.flatMap((row) => row.display?.codexReviewLimit ?? [])

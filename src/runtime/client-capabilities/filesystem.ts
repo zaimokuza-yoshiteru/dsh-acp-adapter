@@ -103,7 +103,12 @@ function assertPath(value: string): string {
   if (typeof value !== 'string' || value.length === 0 || value.includes('\0'))
     throw new AcpFileFailure('invalid-path', 'ACP fs: path must be a non-empty absolute path without NUL')
   if (!path.isAbsolute(value)) throw new AcpFileFailure('invalid-path', 'ACP fs: path must be absolute')
-  return path.normalize(value)
+  if (process.platform === 'win32') return path.normalize(value)
+  // POSIX resolves .. after following directory symlinks. Keep that order
+  // and never let normalization turn a directory request into a file write.
+  if (value.endsWith('/.') || value.endsWith('/..'))
+    throw new AcpFileFailure('not-regular-file', 'ACP fs: target is not a regular file')
+  return value
 }
 
 function assertNotAborted(signal: AbortSignal | undefined): void {
@@ -341,14 +346,17 @@ export class FileObservationStore<Value> {
 // Match DSH's identity for a missing file, even when several directories
 // under a workspace alias don't exist yet.
 async function missingFilePath(target: string, signal: AbortSignal): Promise<string | undefined> {
+  const missing = [path.basename(target)]
   let ancestor = path.dirname(target)
   while (!signal.aborted) {
     try {
       const real = await abortable(fs.promises.realpath(ancestor), signal)
-      return path.join(real, path.relative(ancestor, target))
+      if (missing.includes('..')) return undefined
+      return path.join(real, ...missing)
     } catch (error: unknown) {
       const parent = path.dirname(ancestor)
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || parent === ancestor) break
+      missing.unshift(path.basename(ancestor))
       ancestor = parent
     }
   }

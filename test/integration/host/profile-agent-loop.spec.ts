@@ -49,18 +49,18 @@ async function harness(lateCleanup = false) {
   cleanup.push(() => sidecar.dispose())
   const ctx = new Context()
   cleanup.push(() => ctx.fiber.dispose())
-  await ctx.plugin(LlmRuntime)
-  await ctx.plugin(SessionStore)
-  await ctx.plugin(MemorySessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(SystemPrompt, {})
-  await ctx.plugin(LocalFileSystem, { cwd: root })
-  await ctx.plugin(WorkingDirectory, { defaultDirectory: root })
-  await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeExecutor)
-  await ctx.plugin(AgentRegistry)
-  await ctx.plugin(AgentLoop)
-  await ctx.plugin(AcpSessionFacts)
+  await ctx.use(LlmRuntime)
+  await ctx.use(SessionStore)
+  await ctx.use(MemorySessionDataService)
+  await ctx.use(SessionProjectionRegistry)
+  await ctx.use(SystemPrompt, {})
+  await ctx.use(LocalFileSystem, { cwd: root })
+  await ctx.use(WorkingDirectory, { defaultDirectory: root })
+  await ctx.use(ToolRuntime)
+  await ctx.use(NativeExecutor)
+  await ctx.use(AgentRegistry)
+  await ctx.use(AgentLoop)
+  await ctx.use(AcpSessionFacts)
   const calls: acp.ContentBlock[][] = []
   const runtime: AcpProfileRuntime = {
     acpSessionId: 'scripted-host-remote',
@@ -166,8 +166,8 @@ describe('Profile lifecycle and Team instructions through the published AgentLoo
     // and ACP prompt conversion remain the real producers.
     h.ctx.provide('agentTeams', { isEnabled: () => true } as never)
     h.ctx.provide('subagents', { rootOf: () => h.agent, namesOf: () => ({ self: 'lead' }) } as never)
-    await h.ctx.plugin(TeamTools, {})
-    await h.ctx.plugin(SubagentControls, { interrupt: false })
+    await h.ctx.use(TeamTools, {})
+    await h.ctx.use(SubagentControls, { interrupt: false })
     h.agent.followup(user('Review this project'))
     await h.agent.whenIdle()
     expect(h.calls).toHaveLength(1)
@@ -188,13 +188,13 @@ describe('Profile lifecycle and Team instructions through the published AgentLoo
     ctx.provide('subagents', { rootOf: () => agent, namesOf: () => ({ self: 'lead' }) } as never)
     if (http) {
       const baseUrl = pathToFileURL(requireDsh.resolve('@deepseek-ai/dsh-base/package.json')).href
-      await ctx.plugin(Loader, { baseUrl })
+      await ctx.use(Loader, { baseUrl })
       await ctx.loader.create({ name: '@deepseek-ai/dsh-tool-agent-team' })
       await ctx.loader.create({ name: '@deepseek-ai/dsh-tool-subagent-control', config: { interrupt: false } })
       await ctx.loader.await()
     } else {
-      await ctx.plugin(TeamTools, {})
-      await ctx.plugin(SubagentControls)
+      await ctx.use(TeamTools, {})
+      await ctx.use(SubagentControls)
     }
     const open = async () => {
       const schemas = ctx.tools

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { prepareOpenCodeProjectPermissions } from '../../../src/runtime/process/opencode-project-permissions.ts'
+import type { AcpMcpLease } from '../../../src/runtime/session/mcp-lease.ts'
 import { AcpSessionRuntime } from '../../../src/runtime/session/session-runtime.ts'
 import { sharedTestSubprocess } from '../../fixtures/subprocess-seam-testing.ts'
 
@@ -44,26 +45,35 @@ it.each(['http', 'stdio'] as const)(
               env: [{ name: 'LEASE', value: String(index) }],
             },
           ]
-    const createMcpLease = vi.fn(async (advertised: acp.AgentCapabilities | undefined) => {
-      expect(advertised).toEqual(capabilities)
-      const index = generation++
-      return {
-        servers: servers(index),
-        signal: new AbortController().signal,
-        beginPrompt() {},
-        endPrompt() {},
-        close: leaseCloses[index]!,
-      }
-    })
+    const createMcpLease = vi.fn(
+      async (advertised: acp.AgentCapabilities | undefined): Promise<AcpMcpLease | undefined> => {
+        expect(advertised).toEqual(capabilities)
+        const index = generation++
+        return {
+          servers: servers(index),
+          signal: new AbortController().signal,
+          beginPrompt() {},
+          endPrompt() {},
+          close: leaseCloses[index]!,
+        }
+      },
+    )
     const runtime = new AcpSessionRuntime({
       profileId: 'devin',
       config: { command: process.execPath, args: argv.slice(1), env: {} },
       subprocess: (await sharedTestSubprocess()).seam,
       cwd: root,
       prepareLaunch: async () => ({ argv, env: {}, spawnPlan: { argv, env: {} } }),
+      mcpKey: () => 'unchanged-visible-directory',
       createMcpLease,
     })
     try {
+      // A provider withdrawn during startup must not leave the conversation
+      // permanently connected without the tools it was supposed to receive.
+      createMcpLease.mockResolvedValueOnce(undefined)
+      await expect(runtime.start()).rejects.toMatchObject({ code: 'ACP_PROMPT_NOT_DISPATCHED' })
+      await expect(stat(log)).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(runtime.acpSessionId).toBeUndefined()
       await runtime.start()
       await runtime.close()
       expect(leaseCloses[0]).toHaveBeenCalledOnce()
@@ -74,7 +84,7 @@ it.each(['http', 'stdio'] as const)(
         .map((line) => JSON.parse(line))
       expect(requests.map((request) => request.method)).toEqual(['session/new', 'session/load'])
       expect(requests.map((request) => request.params.mcpServers)).toEqual([servers(0), servers(1)])
-      expect(createMcpLease).toHaveBeenCalledTimes(2)
+      expect(createMcpLease).toHaveBeenCalledTimes(3)
       expect(leaseCloses[1]).not.toHaveBeenCalled()
     } finally {
       await runtime.close()

@@ -201,12 +201,18 @@ import { hostLocale } from './host-locale.ts'
 import { acpDirectoryForkMessage } from '../../contract/fork-messages.ts'
 import { forkReplayMatchesBinding, forkSourceHint, inheritedForkMessage } from './native-fork.ts'
 import { AcpClientError, AcpDisconnectedError } from '../../protocol/v1/errors.ts'
-import { checkCodexUsage, codexClockCopy, codexDenied, codexReviewLimit } from '../../contract/codex-failure.ts'
+import {
+  checkCodexUsage,
+  codexClockCopy,
+  codexDenied,
+  codexMissingMetadata,
+  codexReviewLimit,
+} from '../../contract/codex-failure.ts'
 import { localizedFailure, disconnectedAfterSend } from '../../contract/turn-failure.ts'
 import { codeBuddyRefusalFailure, requestFailureMessage, signInFailureHint } from '../../protocol/v1/request-error.ts'
 import { isCodeBuddyConnection } from '../../agents/codebuddy.ts'
 import { antigravityVerificationNotice } from '../../agents/antigravity.ts'
-import { codexUsageRetryClock } from '../../agents/codex.ts'
+import { codexMetadataWarnings, codexUsageRetryClock } from '../../agents/codex.ts'
 import { AcpHostContinuity, ensureHostContinuity } from './host-continuity.ts'
 import { AcpHostSettlementError } from '../../runtime/session/mcp-lease.ts'
 import { AcpSteeringRequestError, supportsFork } from '../../protocol/v1/connection.ts'
@@ -393,6 +399,19 @@ export interface AcpProfileRuntime {
 }
 
 export type { AcpNativeQuestionBinding } from './profile-permissions.ts'
+
+// A local tool startup race says nothing about the original Agent session.
+// Never replace its recovery record with a failed load for this condition.
+function toolsUnavailable(error: unknown): error is AcpPromptNotDispatchedError {
+  return error instanceof AcpPromptNotDispatchedError && error.reason === 'tools-unavailable'
+}
+
+function toolStartupFailure(error: AcpPromptNotDispatchedError, root?: Context) {
+  const message = hostLocale(root)?.startsWith('zh')
+    ? 'DSH 工具暂时不可用，这次请求尚未发送。请在工具恢复后重试。'
+    : error.message
+  return LlmError.fromFailure({ code: error.code, message }, { cause: error })
+}
 
 /** One independent adapter and runtime per configured ACP profile. */
 export class AcpProfileAdapter extends LlmAdapter {
@@ -888,6 +907,20 @@ export class AcpProfileAdapter extends LlmAdapter {
       childId = next.acpSessionId
     } catch (error) {
       await this.releaseRuntime(runtimeKey, next)
+      // The original turn may already have finished. Only the handoff is
+      // pending, and its saved destination is still valid for Continue.
+      if (!forkDispatched && error instanceof AcpForkPreDispatchError && toolsUnavailable(error.cause)) {
+        signal.throwIfAborted()
+        throw LlmError.fromFailure(
+          {
+            code: 'ACP_RECOVERY_REQUIRED',
+            message: hostLocale(this.hostRoot)?.startsWith('zh')
+              ? 'DSH 工具暂时不可用。新目录已保存，工具恢复后继续即可完成会话交接。'
+              : 'DSH tools are temporarily unavailable. The new directory was saved. Continue when the tools are ready to finish the handoff.',
+          },
+          { cause: error },
+        )
+      }
       const outcomeUnknown = forkDispatched && !(error instanceof AcpForkPreDispatchError)
       return await this.recovery.block(
         sessionKey,
@@ -964,7 +997,7 @@ export class AcpProfileAdapter extends LlmAdapter {
   }
 
   override listModels(provider: string): Promise<readonly LlmModelInfo[]> {
-    const current = this.hostRoot?.get('agentDefaultModel', false)?.currentSelection()
+    const current = this.hostRoot?.get('agentDefaultModel')?.currentSelection()
     if (current?.provider === provider && !this.probeSnapshot(provider)) this.preferModel(provider, current.model)
     return this.models.listModels(provider)
   }
@@ -1006,7 +1039,7 @@ export class AcpProfileAdapter extends LlmAdapter {
     generation: ProfileGeneration,
   ): LlmResolvedModelInfo['inputModalities'] {
     if (provider !== `acp-${this.profileId}`) return undefined
-    const agents = this.hostRoot?.get('agents', false)
+    const agents = this.hostRoot?.get('agents')
     const agent = agents?.currentInitiator()
     if (agent === undefined || agents?.get(agent.id) !== agent) return undefined
     const sessionId = String(agent.session.id)
@@ -2162,6 +2195,7 @@ export class AcpProfileAdapter extends LlmAdapter {
                 self.runtimes.get(runtimeKey) !== runtime
               )
                 throw error
+              if (toolsUnavailable(error)) throw error
               const interrupted = await originalDisconnect()
               if (!interrupted) {
                 const hint = retryableRestoreMessage(error, hostLocale(self.hostRoot), true)
@@ -2609,6 +2643,7 @@ export class AcpProfileAdapter extends LlmAdapter {
               // A later Stop during teardown must not hide a failed idle restore or replace an uncertain dispatch.
               if (options.signal?.aborted && (error === options.signal.reason || interruptedDispatchKey !== undefined))
                 throw abortReason(options.signal)
+              if (toolsUnavailable(error)) throw error
               const detail = `ACP session restore failed: ${error instanceof Error ? error.message : String(error)}`
               const recovery = classifyRestoreFailure(error, binding.agentSessionId)
               const retryHint =
@@ -3312,6 +3347,7 @@ export class AcpProfileAdapter extends LlmAdapter {
         let failure: unknown
         let cancelledRuntimeRetirement: Promise<void> | undefined
         let visibleContentEmitted = false
+        let metadataWarnings = profileKind === 'codex' ? codexMetadataWarnings() : undefined
         const verification =
           profileKind === 'antigravity' &&
           runtime.agentInfo?.name === 'Antigravity ACP Server' &&
@@ -3343,7 +3379,10 @@ export class AcpProfileAdapter extends LlmAdapter {
           messageId?: string | null,
         ): Promise<void> => {
           verification?.observe(content)
-          if (profileKind === 'codex' && runtime.agentInfo?.name === '@agentclientprotocol/codex-acp') {
+          const codex = activities.isCodexPeer()
+          if (!codex || !runtime.acpSessionId || content.type !== 'text' || (messageId != null && content.text.trim()))
+            metadataWarnings = undefined
+          if (codex) {
             usageClock =
               content.type === 'text'
                 ? { anchor: observation.anchor, clock: codexUsageRetryClock(content.text) }
@@ -3355,6 +3394,7 @@ export class AcpProfileAdapter extends LlmAdapter {
             // cannot mask ACP_NO_VISIBLE_RESPONSE.
             if (content.text.trim().length > 0) noteVisibleResponse(observation)
             reply.text(content.text, messageId)
+            metadataWarnings?.observe(content.text, reply.position)
             return
           }
           if (content.type === 'image' && self.attachments?.saveImages !== undefined) {
@@ -3696,6 +3736,7 @@ export class AcpProfileAdapter extends LlmAdapter {
           {
             onDelegationBlocked,
             onReviewReply: activities.reviewReply,
+            observePermission: activities.observePermission,
             ...(approvalActor(self.profileId, profile) !== undefined ? { reviewInput: () => reviewInput } : {}),
             projection: validatedPrompt.projection,
             hostBodySignal,
@@ -4009,11 +4050,10 @@ export class AcpProfileAdapter extends LlmAdapter {
                           }
                         : {}),
                   }
+            const metadataOnly = metadataWarnings?.matches()
+            const hasReply = visibleContentEmitted && !metadataOnly
             const responseLocale =
-              response.stopReason !== 'end_turn' ||
-              !visibleContentEmitted ||
-              profileKind === 'devin' ||
-              verification?.matches()
+              response.stopReason !== 'end_turn' || !hasReply || profileKind === 'devin' || verification?.matches()
                 ? turnLocale()
                 : undefined
             const reportedFinish = finishReason(
@@ -4126,7 +4166,7 @@ export class AcpProfileAdapter extends LlmAdapter {
             // This records a delivered Host tool result, not completion of the user's broader task.
             const finalReason =
               responseFinish.kind === 'stop' &&
-              !visibleContentEmitted &&
+              !hasReply &&
               !interruptedForInput &&
               !hasCompletedReport &&
               !hasConcludedTurnTool &&
@@ -4138,10 +4178,10 @@ export class AcpProfileAdapter extends LlmAdapter {
                       code: delegationBlock ? 'ACP_DELEGATED_INPUT_REQUIRED' : 'ACP_NO_VISIBLE_RESPONSE',
                       message:
                         delegationBlock ??
-                        (response.stopReason === 'end_turn'
+                        ((response.stopReason === 'end_turn'
                           ? approvalFailureMessage(isChinese, activities.approvalFailure(currentAnchor, failedTools))
-                          : undefined) ??
-                        emptyResponseMessage(isChinese, hasFailedTool),
+                          : undefined) ?? emptyResponseMessage(isChinese, hasFailedTool)) +
+                          (metadataOnly ? '\n' + localizedFailure(codexMissingMetadata, isChinese) : ''),
                     },
                   }
                 : responseFinish.kind === 'stop' && !interruptedForInput && hasMissingDevinFollowUp
@@ -4614,6 +4654,7 @@ export class AcpProfileAdapter extends LlmAdapter {
         // Agent. Existing classified failure paths may already have released it.
         if (!retainHealthyRuntimeAfterNotDispatched && !retainCancelledRuntimeForRefreshRetry)
           await self.releaseRuntime(runtimeKey, runtime)
+        if (toolsUnavailable(error)) throw toolStartupFailure(error, self.hostRoot)
         // Setup may fail before the prompt's structured-error boundary. The
         // native UNKNOWN fallback flattens the entire diagnostic cause chain.
         if (error instanceof AcpClientError && error.kind === 'crash')
@@ -4976,6 +5017,7 @@ export class AcpProfileAdapter extends LlmAdapter {
           method = await runtime.restoreForLaunchEdit(binding, lifetime.signal, assertCurrent, plans.observe)
         } catch (error) {
           assertCurrent()
+          if (toolsUnavailable(error)) throw toolStartupFailure(error, this.hostRoot)
           const sender = this.handoffs.get(sessionId)
           if (
             error instanceof AcpRestoreUnsupportedError &&
@@ -5176,6 +5218,7 @@ export class AcpProfileAdapter extends LlmAdapter {
       // A retired recovery has no authority to overwrite its replacement's
       // durable state, even when the old restore finishes with an error.
       assertCurrent()
+      if (toolsUnavailable(error)) throw toolStartupFailure(error, this.hostRoot)
       const detail = `ACP retry failed: ${error instanceof Error ? error.message : String(error)}`
       if (verifiedOriginal) throw LlmError.fromFailure({ message: detail, code: 'ACP_RECOVERY_REQUIRED' })
       const recovery = classifyRestoreFailure(error, binding.agentSessionId)
@@ -5500,7 +5543,7 @@ export class AcpProfileAdapter extends LlmAdapter {
       this.sidecar?.applyPlanActivity !== undefined &&
       session?.publishPlan !== undefined &&
       session.firstTurnAcpRoute?.(provider) === true &&
-      !this.hostRoot?.get('im', false)?.sessions.get(sessionId)
+      !this.hostRoot?.get('im')?.sessions.get(sessionId)
     // ACP client-capability operations are external side effects too.  Keep
     // their bounded, secret-free summaries in the existing sidecar so the
     // audit view can distinguish "handler was never entered" from a handler
@@ -5524,7 +5567,7 @@ export class AcpProfileAdapter extends LlmAdapter {
         /* best effort after external process */
       }
     }
-    const diagnosticTrace = this.hostRoot?.get('acpLiveDiagnostics', false)
+    const diagnosticTrace = this.hostRoot?.get('acpLiveDiagnostics')
     return {
       profileId: this.profileId,
       diagnosticDshSessionId: sessionId,

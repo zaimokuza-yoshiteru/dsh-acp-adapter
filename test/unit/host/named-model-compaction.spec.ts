@@ -51,7 +51,8 @@ async function arrange(
     composedPreset: () => 'standard',
     serviceFor: () => engine,
   })
-  const stock = await root.plugin(() => undefined)
+  const stock = root.use(() => undefined)
+  await stock
   // A Loader entry owns these two fields in the real preset (covered in desktop/e2e).
   Object.defineProperty(stock.ctx.fiber, 'entry', { value: { options: { name: '@deepseek-ai/dsh-compaction-basic' } } })
   stock.ctx.provide('compaction', engine)
@@ -135,7 +136,7 @@ async function arrange(
     }))
   const confirmed = vi.fn(async () => 'the original binding')
   const refused = vi.fn()
-  await root.plugin((ctx) => {
+  await root.use((ctx) => {
     const frames = installNamedModelCompaction(
       ctx,
       () => position !== 'requires-independent',

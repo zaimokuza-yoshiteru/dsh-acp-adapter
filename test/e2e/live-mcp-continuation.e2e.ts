@@ -13,6 +13,7 @@ import type {
   LiveDiagnosticTraceSink,
   LiveDiagnosticTrace,
 } from '../../src/contract/live-diagnostic-trace.ts'
+import { redactLiveDiagnostic } from './live-diagnostic.ts'
 import type {} from '../../src/host/composition/live-diagnostics.ts'
 import { redactSecretText } from '../../src/contract/redaction.ts'
 
@@ -93,24 +94,6 @@ function compact(value: unknown): string {
 /** Markdown presentation does not change the exact returned marker content. */
 function markerReply(text: string): string {
   return text.trim().replace(/^```(?:text|plaintext)?\r?\n([^\r\n]+)\r?\n```$/, '$1')
-}
-
-function safeDiagnostic(event: LiveDiagnosticEvent, hash: (value: string) => string): LiveDiagnosticEvent {
-  return {
-    ...event,
-    sessionId: hash(event.sessionId),
-    ...('acpSessionId' in event && event.acpSessionId !== undefined ? { acpSessionId: hash(event.acpSessionId) } : {}),
-    ...('leaseId' in event && event.leaseId !== undefined ? { leaseId: hash(event.leaseId) } : {}),
-    ...('mcpRequestId' in event && event.mcpRequestId !== undefined ? { mcpRequestId: hash(event.mcpRequestId) } : {}),
-    ...('hostCallId' in event && event.hostCallId !== undefined ? { hostCallId: hash(event.hostCallId) } : {}),
-    ...('providerModelCallId' in event && event.providerModelCallId !== undefined
-      ? { providerModelCallId: hash(event.providerModelCallId) }
-      : {}),
-    ...('providerToolCallId' in event && event.providerToolCallId !== undefined
-      ? { providerToolCallId: hash(event.providerToolCallId) }
-      : {}),
-    ...('messageId' in event && event.messageId !== undefined ? { messageId: hash(event.messageId) } : {}),
-  } as LiveDiagnosticEvent
 }
 
 it.skipIf(!optedIn)(
@@ -420,7 +403,7 @@ it.skipIf(!optedIn)(
       removeDiagnostic = diagnosticTrace.install(
         Object.assign(
           (event: LiveDiagnosticEvent) => {
-            const safe = safeDiagnostic(event, hash)
+            const safe = redactLiveDiagnostic(event, hash)
             diagnosticEvents.push(safe)
             if (event.type === 'acp-tool/update') {
               const key = hash(`${event.acpSessionId ?? event.sessionId}:${event.providerToolCallId}`)

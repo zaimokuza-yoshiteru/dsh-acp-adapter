@@ -29,12 +29,12 @@ afterEach(async () => {
 async function fixture(defaultMode: DelegationInteraction = 'members') {
   const ctx = new Context()
   contexts.push(ctx)
-  await ctx.plugin(SessionStore)
-  await ctx.plugin(MemorySessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(AcpSessionFacts)
-  await ctx.plugin(SandboxPolicy)
-  await ctx.plugin(Approval, { policy: 'ask' })
+  await ctx.use(SessionStore)
+  await ctx.use(MemorySessionDataService)
+  await ctx.use(SessionProjectionRegistry)
+  await ctx.use(AcpSessionFacts)
+  await ctx.use(SandboxPolicy)
+  await ctx.use(Approval, { policy: 'ask' })
   await ctx.sessionProjections.register(subagentIdentityProjectionDefinition)
   const flush = vi.fn()
   ctx.on('session/flush', flush)
@@ -45,7 +45,7 @@ async function fixture(defaultMode: DelegationInteraction = 'members') {
   const sendMessage = vi.fn(async () => 'accepted')
   ctx.provide('subagents', { rootOf: (agent: Agent) => roots.get(agent) ?? agent, sendMessage } as never)
   ctx.provide('agentTeams', { isEnabled: (agent: Agent) => teams.has(agent) } as never)
-  await ctx.plugin(NativeQuestions.default)
+  await ctx.use(NativeQuestions.default)
   const nativeQuestions = ctx.get('userQuestions') as unknown as AcpNativeUserQuestionService
   const approvalCard = vi.fn(async () => 'allowed-once' as const)
   const questionCard = vi.fn(async () => ({ answers: [{ id: 'q', selected: ['answer'] }] }))
@@ -53,7 +53,7 @@ async function fixture(defaultMode: DelegationInteraction = 'members') {
   ctx.on('user-questions/request', questionCard)
   // A root Context allows unchecked service property access. The installed adapter
   // runs in a plugin fiber, including when an ACP request arrives later via a callback.
-  await ctx.plugin({
+  await ctx.use({
     name: 'managed-delegation-fixture',
     inject: ['sessions', 'sessionProjections'],
     apply(scope: Context) {

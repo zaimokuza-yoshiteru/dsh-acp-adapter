@@ -112,6 +112,7 @@ export function AgentCard(props: {
       'div',
       { key: 'head', className: css.rowHead },
       h('span', { className: css.rowName }, profileIcon(id, config, 22), h('span', null, config.name)),
+      account,
       h(
         'div',
         { className: css.rowActions },
@@ -175,7 +176,6 @@ export function AgentCard(props: {
         }),
       ),
     ),
-    account,
   ]
   if (diagnostic !== undefined) {
     children.push(

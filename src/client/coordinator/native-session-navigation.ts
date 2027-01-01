@@ -166,22 +166,28 @@ export class DefaultPresetRepair {
   async run(ctx: Context, child: SessionId, current: () => boolean): Promise<SessionId> {
     const row = await readIndependentBlank(ctx, child)
     if (!row?.cwd) throw new Error('Blank session working directory unavailable')
+    const sessions = ctx.get('sessions') as unknown as ISessions
     if (this.attempted) {
-      if (row.agentAvailable && this.expected !== undefined && row.projections?.values.agentPreset === this.expected)
-        return child
-      throw new Error('Default mode activation has not been confirmed')
+      if (!row.agentAvailable || this.expected === undefined || row.projections?.values.agentPreset !== this.expected)
+        throw new Error('Default mode activation has not been confirmed')
+    } else {
+      this.expected = await readDefaultAgentPreset(ctx)
+      if (!current()) throw new Error('Session creation was interrupted')
+      this.attempted = true
+      try {
+        const restored = await sessions.create({ sessionId: child, cwd: row.cwd })
+        if (restored !== child) throw new Error('The Host could not reuse the original blank session')
+      } catch (error) {
+        if (definiteCreateRefusal(sessionCreateFailure(error)?.code)) this.attempted = false
+        throw error
+      }
     }
-    this.expected = await readDefaultAgentPreset(ctx)
-    if (!current()) throw new Error('Session creation was interrupted')
-    this.attempted = true
-    try {
-      const restored = await (ctx.get('sessions') as unknown as ISessions).create({ sessionId: child, cwd: row.cwd })
-      if (restored !== child) throw new Error('The Host could not reuse the original blank session')
-      return restored
-    } catch (error) {
-      if (definiteCreateRefusal(sessionCreateFailure(error)?.code)) this.attempted = false
-      throw error
-    }
+    // A failed mount can leave a cold, non-blank list row. A create
+    // placeholder cannot restore the blank composer and its mode picker.
+    // Refresh may join a pre-repair pull. If still stale, read once more.
+    await sessions.refresh()
+    if (current() && sessions.list.getSnapshot().byId[child]?.blank === false) await sessions.refresh()
+    return child
   }
 }
 

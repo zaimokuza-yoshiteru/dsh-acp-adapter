@@ -59,7 +59,7 @@ export function hasDelegatedModePolicy(ctx: Context | undefined, session: Sessio
     session.facts.externalSubagent
   )
     return false
-  const policy = ctx?.get('acpDelegationPolicy', false)?.modeFor(profileId)
+  const policy = ctx?.get('acpDelegationPolicy')?.modeFor(profileId)
   return !!policy && (policy.followParent || policy.modeId !== undefined)
 }
 
@@ -73,8 +73,8 @@ export function captureDelegatedMode(
 ) {
   const parentId = session?.header?.parentSession
   if (!ctx || !parentId || !hasDelegatedModePolicy(ctx, session, profileId)) return undefined
-  const policy = () => ctx.get('acpDelegationPolicy', false)?.modeFor(profileId)
-  const agents = ctx.get('agents', false)
+  const policy = () => ctx.get('acpDelegationPolicy')?.modeFor(profileId)
+  const agents = ctx.get('agents')
   const child = agents?.get(sessionId as SessionId)
   const tree = child && captureSubagentTree(ctx, child)
   const provider = `acp-${profileId}`
@@ -96,7 +96,7 @@ export function captureDelegatedMode(
     !!(
       parent &&
       agents?.get(parent.id) === parent &&
-      ctx.get('subagents', false)?.rootOf(parent) === tree?.root &&
+      ctx.get('subagents')?.rootOf(parent) === tree?.root &&
       parent.session.requestHeader()?.config.provider === provider &&
       (parent.model.current()?.provider ?? provider) === provider
     )

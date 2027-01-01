@@ -2,6 +2,7 @@ import type { MockSession, PromptMessage, MockPeer, RpcId } from './types.ts'
 // Keyless product scenarios. Profiles vary wire representations, never assertions.
 import fs from 'node:fs'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { waitForFileGate as waitForMarker } from './file-gate.ts'
 import { replayCodeBuddyBash } from './codebuddy-bash-replay.ts'
 import { claudeQuestionFixture } from '../fixtures/claude-question.ts'
@@ -82,6 +83,32 @@ export async function regressionTurn(
     return waitForFileGate(directory, 'release-steering-ack', 'steering acknowledgement', signal)
   }
   try {
+    if (prompt.includes('E2E_FILE_URI')) {
+      const uri = pathToFileURL(join(session.cwd, 'release notes.txt')).href
+      const outside = pathToFileURL(join(session.cwd, '..', 'other.txt')).href
+      const link = '[**Release notes**](' + uri + '#L10-L20)'
+      const end = link.indexOf('file:') + 3
+      say(link.slice(0, end))
+      say(link.slice(end) + '\n\n')
+      const gate = new AbortController()
+      session.turn.cancel = () => gate.abort()
+      if (!(await waitForFileGate(session.cwd, 'settle', 'file link', gate.signal)))
+        return respond(msg.id, { stopReason: 'cancelled' })
+      say(
+        '[Other workspace](' +
+          outside +
+          ') · [Native](<./release notes.txt#L3>)\n\n`' +
+          link +
+          '`\n\n~~~md\n' +
+          link +
+          '\n~~~',
+      )
+      sendUpdate(session.id, {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'resource_link', name: 'Document resource', uri },
+      })
+      return respond(msg.id, { stopReason: 'end_turn' })
+    }
     if (prompt.includes('E2E_CODEBUDDY_BASH_REPLAY')) {
       const directory = process.env.MOCK_BASH_GATE_DIR
       if (directory === undefined) throw new Error('Bash replay requires a fixture gate directory')

@@ -62,10 +62,11 @@ function decided(records: readonly AcpPermissionAuditRecord[]) {
 async function fixture({ service = true, profile = 'antigravity', policy = 'ask', locale = 'en' } = {}) {
   const ctx = new Context()
   contexts.push(ctx)
-  await ctx.plugin(MemorySessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(ApprovalService, { policy: 'ask' })
-  const fiber = service ? await ctx.plugin(AcpPermissionPolicy) : undefined
+  await ctx.use(MemorySessionDataService)
+  await ctx.use(SessionProjectionRegistry)
+  await ctx.use(ApprovalService, { policy: 'ask' })
+  const fiber = service ? ctx.use(AcpPermissionPolicy) : undefined
+  if (fiber) await fiber
   const session = detachedSession(SessionId(`external-policy-${contexts.length}`))
   session.append('turn/start', { turn: 1 })
   session.append('approval/policy', { policy: policy === 'never' ? 'never' : 'ask' })
@@ -196,13 +197,21 @@ describe('complete ACP options with an explicitly installed machine policy', () 
     const params = request()
     if (binary) params.options = params.options.filter((option) => option.kind !== 'allow_always')
     params.toolCall.name = 'present'
-    params.toolCall._meta = { dshTool: { name: 'present' } }
+    params.toolCall._meta = { dshTool: { name: 'present' }, transportKind: 'execute' }
+    params.toolCall.kind = 'other'
     expect(await f.handle(params)).toEqual(selected('deny'))
-    expect(await createAcpNativePermissionHandler({ ...f.deps, verifiedToolName: 'present' })(params)).toEqual(
-      selected('once'),
-    )
+    expect(
+      await createAcpNativePermissionHandler({
+        ...f.deps,
+        verifiedToolName: 'present',
+        transportKind: 'execute',
+      })(params),
+    ).toEqual(selected('once'))
     expect(seen).toHaveLength(2)
     expect(seen[0]).not.toHaveProperty('dshTool')
+    expect(seen[0]).not.toHaveProperty('transportKind')
+    expect(seen[1]?.transportKind).toBe('execute')
+    expect(seen[1]?.params.toolCall.kind).toBe('other')
     expect(seen[1]?.dshTool).toEqual({ name: 'present' })
     expect(Object.isFrozen(seen[1]?.dshTool)).toBe(true)
     expect(f.ask).not.toHaveBeenCalled()

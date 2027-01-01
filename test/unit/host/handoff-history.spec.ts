@@ -28,11 +28,11 @@ import { installHandoffHistory } from '../../../src/host/tools/handoff-history.t
 
 const store = new Context()
 beforeAll(async () => {
-  await store.plugin(MemorySessionDataService)
-  await store.plugin(SessionProjectionRegistry)
-  await store.plugin(LocalFileSystem, { cwd: process.cwd() })
-  await store.plugin(WorkingDirectory, { defaultDirectory: process.cwd() })
-  await store.plugin(AcpSessionFacts)
+  await store.use(MemorySessionDataService)
+  await store.use(SessionProjectionRegistry)
+  await store.use(LocalFileSystem, { cwd: process.cwd() })
+  await store.use(WorkingDirectory, { defaultDirectory: process.cwd() })
+  await store.use(AcpSessionFacts)
 })
 afterAll(async () => {
   await store.fiber.dispose()
@@ -391,10 +391,10 @@ describe('history handed to an independent session', () => {
     const f = historyFixture()
     const ctx = new Context()
     try {
-      await ctx.plugin(MemorySessionDataService)
-      await ctx.plugin(SessionProjectionRegistry)
-      await ctx.plugin(SystemPrompt)
-      await ctx.plugin(ToolRuntime)
+      await ctx.use(MemorySessionDataService)
+      await ctx.use(SessionProjectionRegistry)
+      await ctx.use(SystemPrompt)
+      await ctx.use(ToolRuntime)
       ctx.tools.setRoot(new NativeToolRegistry())
       ctx.tools.register(f.tool)
       ctx.tools.register(

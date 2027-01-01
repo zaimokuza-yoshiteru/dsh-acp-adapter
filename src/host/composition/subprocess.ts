@@ -23,9 +23,8 @@ import type { SubprocessSeamResolution } from '../../runtime/process/subprocess.
  * （dsh-base 默认装配）；缺席/形态不符 → `{ok:false}` + 统一诊断文案。
  */
 export function resolveSubprocessSeam(ctx: Context): SubprocessSeamResolution {
-  const holder = ctx as Context & { get(name: string, strict?: boolean): unknown }
-  if (typeof holder.get !== 'function') return { ok: false, message: ACP_SUBPROCESS_UNAVAILABLE_MESSAGE }
-  const provider = holder.get('subprocess')
+  if (typeof ctx.get !== 'function') return { ok: false, message: ACP_SUBPROCESS_UNAVAILABLE_MESSAGE }
+  const provider = ctx.get('subprocess')
   const seam = narrowSubprocessSeam(provider)
   if (seam === undefined) return { ok: false, message: ACP_SUBPROCESS_UNAVAILABLE_MESSAGE }
   if (isHostLocal(ctx, provider)) return { ok: true, seam: { ...seam, localExecution: true } }
@@ -38,7 +37,7 @@ function isHostLocal(ctx: Context, provider: unknown): boolean {
   const ctor: unknown = Object.getPrototypeOf(provider)?.constructor
   if (typeof ctor !== 'function' || ctor.name !== 'LocalSubprocessRuntime') return false
   const isolate = ctx[Context.isolate]?.subprocess
-  const entry = isolate && ctx.reflect?.store[isolate]?.ctx.fiber.entry
+  const entry = isolate && ctx[Context.services]?.store[isolate]?.ctx.fiber.entry
   if (entry?.options.name === '@deepseek-ai/dsh-subprocess-local') {
     // Loader owns the actual namespace, including a source scaffold or an HMR replacement.
     // Child providers inherit an entry; spelling the same constructor name does not confer its identity.

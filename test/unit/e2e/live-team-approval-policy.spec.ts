@@ -40,13 +40,13 @@ const args = {
 async function fixture(nativeShell = NativeBash) {
   const ctx = new Context()
   cleanups.push(() => ctx.fiber.dispose())
-  await ctx.plugin(SystemPrompt)
-  await ctx.plugin(MemorySessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(SandboxPolicyService, { mode: 'danger-full-access' })
-  await ctx.plugin(ToolRuntime)
+  await ctx.use(MemorySessionDataService)
+  await ctx.use(SessionProjectionRegistry)
+  await ctx.use(SystemPrompt)
+  await ctx.use(SandboxPolicyService, { mode: 'danger-full-access' })
+  await ctx.use(ToolRuntime)
   ctx.tools.setRoot(new NativeToolRegistry())
-  await ctx.plugin(ApprovalService, { policy: 'ask' })
+  await ctx.use(ApprovalService, { policy: 'ask' })
   const executed: { command: string; sandboxPolicy: { mode: string } }[] = []
   const shell = {
     sandboxMode: 'danger-full-access',
@@ -74,7 +74,7 @@ async function fixture(nativeShell = NativeBash) {
   ctx.provide('shell', shell as never)
   ctx.provide('shellEnv', { collect: () => ({}) } as never)
   ctx.provide('workingDirectory', { get: () => process.cwd(), ensure: async () => process.cwd() } as never)
-  await ctx.plugin(nativeShell, { enableRunInBackground: false })
+  await ctx.use(nativeShell, { enableRunInBackground: false })
   function agent(id: string): Agent {
     const session = detachedSession(SessionId(id))
     session.append('turn/start', { turn: 1 })

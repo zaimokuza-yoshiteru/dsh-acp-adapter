@@ -421,6 +421,8 @@ export interface AcpActivityView {
   readonly detailOperation?: 'write' | 'edit'
   /** Complete, normalized display fields. Independent from bounded raw diagnostics. */
   readonly display?: {
+    /** One matching, audited DSH approval. Presentation only, never used to authorize a tool. */
+    readonly mcpApproval?: 'declined' | 'dismissed' | 'interrupted' | 'invalid' | undefined
     /** Prompt-local ordinal. Never a provider thread id or an approval decision. */
     readonly codexReviewLimit?: { readonly group: number; readonly retryAt?: string | undefined } | undefined
     readonly hostFileTool?: 'write' | 'edit' | undefined

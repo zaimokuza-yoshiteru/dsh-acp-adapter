@@ -15,6 +15,27 @@ describe('read-only approval history', () => {
     ])
     expect(records[0]).toMatchObject({ reviewer: 'claude', model })
   })
+
+  it.each(['other', 'read', 'edit'])('keeps sanitized paths when execute becomes %s', (operation) => {
+    const rawInput = { command: 'tool', argv: ['tool', 'arg'], path: 'one', file_path: 'two' }
+    const [entry] = projectApprovalReviews([
+      row(1, 'mcp', 'asked', { toolCall: { kind: 'execute', rawInput } }),
+      row(2, 'mcp', 'ai-review-started', { operation, detail: { command: 'stale transport' } }),
+      row(3, 'mcp', 'ai-review-result', { operation, status: 'high', detail: { argv: ['stale'] } }),
+    ])
+    expect(entry?.detail).toEqual({ paths: ['two', 'one'] })
+  })
+
+  it('does not restore a command from a generic MCP transport envelope', () => {
+    const [entry] = projectApprovalReviews([
+      row(1, 'mcp', 'asked', { toolCall: { kind: 'execute', rawInput: { command: 'data' } } }),
+      row(2, 'mcp', 'ai-review-started', { operation: 'other' }),
+      row(3, 'mcp', 'ai-review-result', { operation: 'other', status: 'high' }),
+    ])
+    expect(entry?.operation).toBe('other')
+    expect(entry).not.toHaveProperty('detail')
+  })
+
   it('joins once per request, preserves the judgment independently of the final responder, and honors withdrawal', () => {
     const result = row(2, 'one', 'ai-review-result', {
       status: 'high',

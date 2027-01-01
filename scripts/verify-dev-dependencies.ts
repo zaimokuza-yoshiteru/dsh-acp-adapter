@@ -24,6 +24,26 @@ const isFramework = (name: string) =>
   name.startsWith('@deepseek-ai/cordis-plugin-') ||
   name === '@deepseek-ai/schemastery' ||
   name === '@deepseek-ai/cosmokit'
+
+/** Include every locked copy, even when a correct top-level pin hides an old transitive package. */
+export function verifySourceVersions(locked: Iterable<string>, sources: ReadonlyMap<string, string>) {
+  let host = 0
+  let framework = 0
+  for (const key of locked) {
+    const separator = key.lastIndexOf('@')
+    const name = key.slice(0, separator)
+    if (isDsh(name)) host++
+    else if (isFramework(name)) framework++
+    else continue
+    const source = sources.get(name)
+    if (source !== key.slice(separator + 1)) {
+      throw new Error(`pnpm-lock.yaml contains ${key}, but the DSH checkout has ${source ?? 'no matching package'}`)
+    }
+  }
+  if (!host || !framework) throw new Error('Expected both DSH and Cordis packages in pnpm-lock.yaml')
+  return host + framework
+}
+
 const readPackage = (directory: string): InstalledPackage =>
   JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8'))
 
@@ -56,6 +76,21 @@ export function verifyMcpDependencies(root: string, currentVersion?: string) {
   }
   const client = check(root, '@modelcontextprotocol/client')
   const node = check(root, '@modelcontextprotocol/node')
+  // pnpm can install a mismatched server peer with only a warning.
+  // ACP's server integration is optional, but must be compatible when resolved.
+  const server = '@modelcontextprotocol/server'
+  for (const name of ['@modelcontextprotocol/node', '@agentclientprotocol/sdk']) {
+    if (!pins[name]) continue
+    const consumer = name === '@modelcontextprotocol/node' ? node : check(root, name)
+    const sdk = readPackage(consumer)
+    const range = sdk.peerDependencies?.[server]
+    if (!range) continue
+    const resolved = resolvePackage(consumer, server)
+    if (!resolved && sdk.peerDependenciesMeta?.[server]?.optional) continue
+    const actual = resolved && readPackage(resolved).version
+    if (!actual || !satisfies(actual, range))
+      throw new Error(`${name} requires ${server}@${range}, resolved ${actual ?? 'missing'}`)
+  }
   check(client, 'cross-spawn')
   check(node, 'hono')
   // The actual hono/ws importer has its own peer resolution under pnpm.

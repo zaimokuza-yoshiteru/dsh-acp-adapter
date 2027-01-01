@@ -1,5 +1,26 @@
 import { expect, it } from 'vitest'
-import { toolNotice } from '../../../src/host/tools/tool-notice.ts'
+import { fileRecoveryNotice, toolNotice } from '../../../src/host/tools/tool-notice.ts'
+import { readToolNotice } from '../../../src/contract/tool-notice.ts'
+
+it('only publishes localized file guidance for recognized mutations without a reader', () => {
+  const message = 'private/path FS_NOT_OBSERVED'
+  const info = { name: 'FsError', code: 'FS_STALE_VERSION', reason: message }
+  const none = () => false
+  for (const zh of [true, false]) {
+    const notice = fileRecoveryNotice('write', { message, info }, zh, none)!
+    expect(notice.text).toContain(zh ? '合并修改' : 'merge changes')
+    expect(notice.text).not.toContain('private')
+    const text = '[ACP_FILE_CONFLICT] ' + notice.text
+    expect(readToolNotice(text)).toBe(notice.text)
+    expect(readToolNotice(text + message)).toBeUndefined()
+    const read = fileRecoveryNotice('edit', { message, info }, zh, () => true)!
+    expect(read.text).toContain('DSH read')
+    expect(read).not.toHaveProperty('code')
+  }
+  expect(fileRecoveryNotice('run_code', { message, info }, true, none)).toBeUndefined()
+  expect(fileRecoveryNotice('edit', { message }, true, none)).toBeUndefined()
+  expect(fileRecoveryNotice('edit', { message, info: { ...info, name: 'Error' } }, true, none)).toBeUndefined()
+})
 
 it.each([
   ['AUTO_REVIEW_FAILED', 'AutoReviewFailedError', '未能完成', 'could not complete'],

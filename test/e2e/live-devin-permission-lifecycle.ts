@@ -68,7 +68,7 @@ export async function verifyLiveDevinPermissionLifecycle({
     evidence.discovery = discovery
     return discovery
   }
-  const diagnostics = required(host.ctx.get('acpLiveDiagnostics', false)) as LiveDiagnosticTrace
+  const diagnostics = required(host.ctx.get('acpLiveDiagnostics')) as LiveDiagnosticTrace
   if (diagnostics.enabled()) throw new Error('LIVE_DEVIN_PERMISSION_DIAGNOSTIC_OWNER_BUSY')
   const trace = new DevinLiveTrace({ directory: evidence.directory })
   const initialTraceFailures = diagnostics.failureCount()

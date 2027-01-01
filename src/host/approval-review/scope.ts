@@ -24,8 +24,8 @@ import {
   type ReviewHighRiskAction,
 } from '../../contract/approval-review.ts'
 import {
+  confirmPermissionResponse,
   discardPermissionResponse,
-  validatePermissionResponse,
   type AcpNativePermissionBridgeDeps,
 } from '../../domain/policy/permissions.ts'
 import { reviewIdentity } from '../../domain/session/review-identity.ts'
@@ -198,7 +198,9 @@ export class ApprovalReviewScope {
     const respond = (settings: ReviewSettings) =>
       this.track(
         handler(settings, signal).then((result) =>
-          signal.aborted || !context.current() ? discardPermissionResponse(result) : validatePermissionResponse(result),
+          confirmPermissionResponse(result, () => !signal.aborted && context.current())
+            ? result
+            : discardPermissionResponse(result),
         ),
       )
     const task = context.task()

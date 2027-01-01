@@ -494,7 +494,8 @@ function permissionDedupeKeyOf(kind: string, data: unknown): string | undefined 
   if (data.phase === 'codebuddy-review' && agentSessionId && toolCallId && typeof data.scope === 'string')
     return JSON.stringify([data.phase, agentSessionId, toolCallId, data.scope, data.decision])
   if (requestId === undefined || agentSessionId === undefined || toolCallId === undefined) return undefined
-  if (data.phase === 'decision-withdrawn') return JSON.stringify([data.phase, agentSessionId, toolCallId, requestId])
+  if (data.phase === 'decision-withdrawn' || data.phase === 'elicitation-policy')
+    return JSON.stringify([data.phase, agentSessionId, toolCallId, requestId])
   if (data.phase === 'decided') return `decided:${agentSessionId}:${toolCallId}:${requestId}`
   if (
     (data.phase === 'ai-review-started' || data.phase === 'ai-review-result') &&
@@ -780,9 +781,13 @@ class SidecarStore implements AcpSidecar {
     try {
       if (!db.prepare(`SELECT 1 ${pending} LIMIT 1`).get(sessionId)) return true
       this.transaction(() => {
-        const selected = db.prepare(
-          "SELECT 1 FROM audit WHERE dsh_session_id = ? AND dedupe_key = ? AND acp_session_id = ? AND json_valid(payload) AND json_extract(payload, '$.toolCallId') = ? AND json_extract(payload, '$.outcome') = 'selected'",
-        )
+        const selected = db.prepare(`SELECT 1 FROM audit
+          WHERE dsh_session_id = ? AND dedupe_key IN (?, ?) AND acp_session_id = ?
+            AND kind = 'permission' AND json_valid(payload)
+            AND json_extract(payload, '$.toolCallId') = ? AND json_extract(payload, '$.requestId') = ?
+            AND ((json_extract(payload, '$.phase') = 'decided' AND json_extract(payload, '$.outcome') = 'selected')
+              OR (json_extract(payload, '$.phase') = 'elicitation-policy'
+                  AND json_extract(payload, '$.decision') IN ('allow-once', 'deny-once')))`)
         // Re-read under the write lock: another sidecar may have replayed the same request.
         const rows = db.prepare(`SELECT * ${pending} ORDER BY rowid`).all(sessionId) as {
           acp_session_id: string
@@ -792,18 +797,28 @@ class SidecarStore implements AcpSidecar {
         }[]
         for (const row of rows) {
           // A cleared audit must not be re-created from an orphaned journal entry.
-          const decisionKey = `decided:${row.acp_session_id}:${row.tool_call_id}:${row.request_id}`
-          if (!selected.get(sessionId, decisionKey, row.acp_session_id, row.tool_call_id)) continue
+          const identity = {
+            agentSessionId: row.acp_session_id,
+            toolCallId: row.tool_call_id,
+            requestId: row.request_id,
+          }
+          const key = (phase: 'decided' | 'elicitation-policy') =>
+            permissionDedupeKeyOf('permission', { phase, ...identity }) ?? null
+          if (
+            !selected.get(
+              sessionId,
+              key('decided'),
+              key('elicitation-policy'),
+              row.acp_session_id,
+              row.tool_call_id,
+              row.request_id,
+            )
+          )
+            continue
           this.insertInTransaction(sessionId, {
             kind: 'permission',
             time: row.time,
-            data: {
-              phase: 'decision-withdrawn',
-              requestId: row.request_id,
-              agentSessionId: row.acp_session_id,
-              toolCallId: row.tool_call_id,
-              outcome: 'cancelled',
-            },
+            data: { phase: 'decision-withdrawn', ...identity, outcome: 'cancelled' },
           })
         }
         db.prepare(`DELETE ${pending}`).run(sessionId)
@@ -2514,20 +2529,17 @@ export function createAcpSidecar(options: AcpSidecarOptions): AcpSidecar {
  * 生产接线：从 `dshHomePath` slot 选址（`<dshHome>/dsh-acp`）。slot 缺席 →
  * warn 并返回 `undefined`： sidecar 是 ACP 会话启动的强制前提——
  * provider runtime 拿到 undefined 即抛错，
- * ACP 会话拒绝启动（fail loud，不再「退化为纯窥测」）。widen-accessor 模式照抄
- * host composition 的 `getCtxSlot`（slot 的 Context 增强声明住在
- * app-boot，本包不依赖它编译）。
+ * ACP 会话拒绝启动（fail loud，不再「退化为纯窥测」）。
  */
 export function installAcpSidecar(
   ctx: Context,
   uncommittedWithdrawals?: UncommittedWithdrawals,
 ): AcpSidecar | undefined {
-  const holder = ctx as Context & { get(name: string, strict?: boolean): unknown }
-  if (typeof holder.get !== 'function') {
+  if (typeof ctx.get !== 'function') {
     ctx.logger.warn('dsh-acp: Context has no get() slot accessor; sidecar storage unavailable')
     return undefined
   }
-  const dshHomePath = holder.get('dshHomePath') as ((...segments: string[]) => string) | undefined
+  const dshHomePath = ctx.get('dshHomePath') as ((...segments: string[]) => string) | undefined
   if (dshHomePath === undefined) {
     ctx.logger.warn(
       'dsh-acp: dshHomePath slot is absent; sidecar storage unavailable — ACP sessions will refuse to start (fail-closed to preserve binding and audit integrity)',

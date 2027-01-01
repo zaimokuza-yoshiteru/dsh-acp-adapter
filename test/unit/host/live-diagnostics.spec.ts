@@ -22,7 +22,7 @@ it('keeps one explicit observer across plugin remounts and isolates another Host
   const firstEvents: LiveDiagnosticEvent[] = []
   const secondEvents: LiveDiagnosticEvent[] = []
   try {
-    const mount = first.plugin((ctx) => {
+    const mount = first.use((ctx) => {
       ensureHostLiveDiagnostics(ctx)
     })
     await mount
@@ -39,7 +39,7 @@ it('keeps one explicit observer across plugin remounts and isolates another Host
     )
     trace.emit(event)
     await mount.dispose()
-    const remount = first.plugin((ctx) => {
+    const remount = first.use((ctx) => {
       expect(ensureHostLiveDiagnostics(ctx)).toBe(trace)
     })
     await remount
@@ -79,6 +79,6 @@ it('drains an accepted diagnostic write before Host withdrawal and rejects new d
     gate.resolve()
     await closing
   }
-  expect(ctx.get('acpLiveDiagnostics', false)).toBeUndefined()
+  expect(ctx.get('acpLiveDiagnostics')).toBeUndefined()
   expect(() => trace.install(sink(() => {}))).toThrow('disposed')
 })

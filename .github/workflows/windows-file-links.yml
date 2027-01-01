@@ -1,0 +1,86 @@
+name: Windows file links
+
+on:
+  workflow_call:
+    inputs:
+      build:
+        description: Build from checkout for a standalone manual run
+        type: boolean
+        default: false
+      artifact:
+        description: Plugin archive from this workflow run
+        type: string
+      sha256:
+        description: SHA-256 of the archive before upload
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Edge and signed DSH Desktop
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - name: Install the matching DSH and test dependencies
+        run: pnpm install --frozen-lockfile --package-import-method=copy
+      - name: Download the producer's package
+        if: ${{ !inputs.build }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.artifact }}
+          path: dist/npm
+      - name: Select the exact package for both surfaces
+        id: package
+        shell: pwsh
+        env:
+          LOCAL_BUILD: ${{ inputs.build }}
+          EXPECTED_SHA256: ${{ inputs.sha256 }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:LOCAL_BUILD -eq 'true') {
+            pnpm build
+            New-Item -ItemType Directory -Path dist/npm -Force | Out-Null
+            npm pack --ignore-scripts --pack-destination dist/npm --silent
+          }
+          $files = @(Get-ChildItem -LiteralPath dist/npm -File -Filter '*.tgz')
+          if ($files.Count -ne 1) { throw 'Expected one plugin archive' }
+          $tarball = $files[0].FullName
+          $actual = (Get-FileHash -LiteralPath $tarball -Algorithm SHA256).Hash
+          if ($env:LOCAL_BUILD -ne 'true' -and $actual -ne $env:EXPECTED_SHA256) {
+            throw 'Plugin archive does not match the producer SHA-256'
+          }
+          "PLUGIN_TGZ=$tarball" >> $env:GITHUB_ENV
+          "Plugin SHA-256: $actual" >> $env:GITHUB_STEP_SUMMARY
+      - name: Click ACP file links in Windows Edge
+        shell: pwsh
+        run: node scripts/check-windows-file-links.mjs --tgz $env:PLUGIN_TGZ
+      - name: Click ACP file links in the signed DSH Desktop application
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'dsh-links'
+          $exe = & ./scripts/install-windows-link-host.ps1 -Root $root
+          node scripts/check-windows-file-links.mjs --tgz $env:PLUGIN_TGZ --desktop $exe
+      - name: Save window screenshots and checks
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-links-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            .local/windows-links/*/*.png
+            .local/windows-links/*/result.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7

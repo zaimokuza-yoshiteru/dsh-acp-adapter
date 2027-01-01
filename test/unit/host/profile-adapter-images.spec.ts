@@ -55,19 +55,15 @@ interface RuntimeState {
 async function harness(settings: { routeModel?: string; exposeModelConfig?: boolean } = {}) {
   const routeModel = settings.routeModel ?? 'model-a'
   const ctx = new Context()
-  const fibers = [
-    await ctx.plugin(LlmRuntime),
-    await ctx.plugin(SystemPrompt, {}),
-    await ctx.plugin(ToolRuntime),
-    await ctx.plugin(MemorySessionDataService),
-    await ctx.plugin(SessionStore),
-    await ctx.plugin(SessionProjectionRegistry),
-    await ctx.plugin(AgentRegistry),
-  ]
+  cleanup.push(() => ctx.fiber.dispose())
+  await ctx.use(LlmRuntime)
+  await ctx.use(MemorySessionDataService)
+  await ctx.use(SessionStore)
+  await ctx.use(SessionProjectionRegistry)
+  await ctx.use(SystemPrompt, {})
+  await ctx.use(ToolRuntime)
+  await ctx.use(AgentRegistry)
   ctx.tools.setRoot(new NativeToolRegistry())
-  cleanup.push(async () => {
-    for (const fiber of fibers.reverse()) await fiber.dispose()
-  })
   const states = new Map<string, RuntimeState>()
   const views = new Map<string, ReturnType<typeof withSessionFacts>>()
   let command = 'image-fixture'

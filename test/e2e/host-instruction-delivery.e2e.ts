@@ -64,7 +64,7 @@ describe('host instruction delivery through the native loop and ACP subprocess',
     })
     await vi.waitFor(() => expect(host.ctx.llm.listProviders().some((item) => item.id === 'acp-codex')).toBe(true))
     await host.ctx.agentDefaultModel.saveSelection({ provider: 'acp-codex', model: 'fixture-model' })
-    const contribution = host.ctx.plugin({
+    const contribution = host.ctx.use({
       name: 'e2e-host-instruction-delivery',
       inject: ['systemPrompt'],
       apply(ctx) {
@@ -77,7 +77,7 @@ describe('host instruction delivery through the native loop and ACP subprocess',
         )
       },
     })
-    await contribution.await()
+    await contribution
     host.ctx.on('session/event', (session, event) => events.push({ sessionId: session.id, ...event }))
     browser = await launchBrowser({ headless: true })
   })

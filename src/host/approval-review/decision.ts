@@ -5,12 +5,13 @@ import {
   type ApprovalReviewDecision,
   type ApprovalReviewEffect,
 } from '../../contract/approval-review.ts'
+import { isCommandName } from '../../contract/review-operation-detail.ts'
 import { createSensitiveFieldMatcher } from '../../contract/redaction.ts'
 import { permissionOperationEvidence, redactSecretText } from '../../domain/policy/events.ts'
 import { commandArgumentsOf, commandOf } from '../../domain/policy/permissions.ts'
 
 /** Audit version of the review prompt, evidence selection and decision schema. */
-export const APPROVAL_REVIEW_POLICY_VERSION = '9'
+export const APPROVAL_REVIEW_POLICY_VERSION = '10'
 
 const MAX_EVIDENCE_BYTES = 64 * 1024
 export const MAX_REVIEW_OUTPUT_BYTES = 4096
@@ -20,7 +21,8 @@ function hasOperationDetails(call: ToolCallUpdate): boolean {
   const name = call.name?.toLowerCase()
   const raw = call.rawInput
   const input = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : undefined
-  if (name === 'shell' || name === 'bash' || (!name && call.kind === 'execute')) {
+  // A named MCP tool can use execute as its transport without being a shell.
+  if (isCommandName(name) || (!name && call.kind === 'execute')) {
     return !!commandOf(call)?.trim() || commandArgumentsOf(raw) !== undefined
   }
   const textOperand = (value: unknown) => typeof value === 'string' && !!value.trim()

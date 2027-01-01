@@ -42,15 +42,14 @@ export function externalAgentPermissionQuestions(
 ): AcpPermissionQuestionService {
   return {
     async ask(request: QuestionRequest, onPresentation) {
-      const agents = ctx.get('agents', false)
+      const agents = ctx.get('agents')
       const child = getAgent()
       if (agents === undefined || child === undefined || request.agent !== child || agents.get(child.id) !== child)
         throw new ExternalPermissionQuestionError('CALLER_NOT_LIVE')
       if (request.signal?.aborted) throw new ExternalPermissionQuestionError('ASK_ABORTED')
       const tree = captureSubagentTree(ctx, child)
       if (tree === undefined) {
-        if (ctx.get('subagents', false) === undefined && child.session.header.origin !== 'subagent')
-          return native.ask(request)
+        if (ctx.get('subagents') === undefined && child.session.header.origin !== 'subagent') return native.ask(request)
         throw new ExternalPermissionQuestionError('DELEGATED_CALLER')
       }
       if (tree.root === child) return native.ask(request)

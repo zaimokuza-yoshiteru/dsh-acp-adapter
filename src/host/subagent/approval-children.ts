@@ -34,7 +34,7 @@ export function createApprovalChildrenReader(
   approvals?: PendingChildApprovals,
 ) {
   return async (parentId: string): Promise<readonly AcpApprovalChildView[]> => {
-    const agents = ctx.get('agents', false)
+    const agents = ctx.get('agents')
     const root = agents?.get(parentId as SessionId)
     const tree = root === undefined ? undefined : captureSubagentTree(ctx, root)
     if (agents === undefined || root === undefined || tree?.root !== root) return []

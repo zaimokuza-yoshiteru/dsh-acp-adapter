@@ -52,6 +52,7 @@ import type {
   LiveDiagnosticTraceSink,
   LiveDiagnosticTrace,
 } from '../../src/contract/live-diagnostic-trace.ts'
+import { redactLiveDiagnostic } from './live-diagnostic.ts'
 import type {} from '../../src/host/composition/live-diagnostics.ts'
 import type { AcpRemoteService } from '../../src/remote/service.js'
 import { waitForLongTask } from './live-long-task-wait.ts'
@@ -1650,25 +1651,7 @@ describe.skipIf(process.env.DSH_E2E_LIVE_LONG_TASK !== '1')('opt-in live ACP lon
               }
             }
             const safeEvent: Record<string, unknown> = {
-              ...event,
-              sessionId: safeId(event.sessionId),
-              ...('acpSessionId' in event && event.acpSessionId !== undefined
-                ? { acpSessionId: safeId(event.acpSessionId) }
-                : {}),
-              ...('leaseId' in event && event.leaseId !== undefined ? { leaseId: safeId(event.leaseId) } : {}),
-              ...('mcpRequestId' in event && event.mcpRequestId !== undefined
-                ? { mcpRequestId: safeId(event.mcpRequestId) }
-                : {}),
-              ...('hostCallId' in event && event.hostCallId !== undefined
-                ? { hostCallId: safeId(event.hostCallId) }
-                : {}),
-              ...('providerModelCallId' in event && event.providerModelCallId !== undefined
-                ? { providerModelCallId: safeId(event.providerModelCallId) }
-                : {}),
-              ...('providerToolCallId' in event && event.providerToolCallId !== undefined
-                ? { providerToolCallId: safeId(event.providerToolCallId) }
-                : {}),
-              ...('messageId' in event && event.messageId !== undefined ? { messageId: safeId(event.messageId) } : {}),
+              ...redactLiveDiagnostic(event, safeId),
               phase: activePhase,
               elapsedMs: Date.now() - startedAt,
             }

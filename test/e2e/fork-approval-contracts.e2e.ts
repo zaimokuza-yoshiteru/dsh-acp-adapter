@@ -97,14 +97,14 @@ it('reports a blocked background step to the lead, finishes an authorized read, 
     const first = host.whenTurnSettled(30_000)
     await sendInBrowser('E2E_MESSAGE')
     const lead = required(host.ctx.agents.get(await first))
-    const service = host.ctx.get('dshAcp', false) as AcpRemoteService | undefined
+    const service = host.ctx.get('dshAcp') as AcpRemoteService | undefined
     const failure = (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) })
     const preferenceView = await service?.teamInteraction(lead.id).catch(failure)
     const preflight = {
       candidate: adapterDirectory,
       leadId: lead.id,
       hasRemoteService: service !== undefined,
-      hasPolicy: host.ctx.get('acpDelegationPolicy', false) !== undefined,
+      hasPolicy: host.ctx.get('acpDelegationPolicy') !== undefined,
       route: lead.session.requestHeader()?.config.provider,
       selectedProvider: lead.model.current()?.provider,
       teamEnabled: host.ctx.agentTeams.isEnabled(lead),
@@ -144,7 +144,7 @@ it('reports a blocked background step to the lead, finishes an authorized read, 
       '@zaimokuza/dsh-acp-adapter/permission-policy',
     )
     const { default: Policy } = await host.ctx.loader.import(pathToFileURL(policyEntry).href)
-    await host.ctx.plugin(Policy)
+    await host.ctx.use(Policy)
     expect(host.ctx.get('acpPermissionPolicy')).toBeDefined()
     host.ctx.on('dsh-acp/binary-permission-policy', (request, next) =>
       request.params.toolCall.toolCallId === 'independent-fixture-read' &&

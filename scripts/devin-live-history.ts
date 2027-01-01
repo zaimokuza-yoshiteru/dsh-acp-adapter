@@ -415,7 +415,7 @@ export async function collectDevinHistory(
 }
 
 const sendStatus = (content: string): 'sent' | 'queued' | 'accepted' | 'unknown' => {
-  // RC.2 renders this native receipt as text; older isolated evidence used JSON.
+  // DSH renders this native receipt as text; older isolated evidence used JSON.
   if (/^message delivered to agent [a-z][a-z0-9-]*(?:\/[a-z][a-z0-9-]*)*$/.test(content)) return 'accepted'
   try {
     const value: unknown = JSON.parse(content)

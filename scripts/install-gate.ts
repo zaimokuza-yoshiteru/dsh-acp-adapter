@@ -17,11 +17,13 @@ import os from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseDocument } from 'yaml'
-import { DSH_SOURCE_TAG, DSH_SOURCE_VERSION } from './dsh-target.ts'
+import { DSH_SOURCE_VERSION } from './dsh-target.ts'
+import { releaseChannel } from './release-channel.ts'
 import { verifyMcpDependencies } from './verify-dev-dependencies.ts'
 
 export interface InstallGateArgs {
   hostRoot: string
+  baselineHostRoot: string | undefined
   tgz: string | undefined
   spec: string | undefined
   updateSpec: string | undefined
@@ -76,6 +78,7 @@ export function assertBundleRemoved(dump: string) {
 export function parseArgs(argv: readonly string[]) {
   const result: InstallGateArgs = {
     hostRoot: resolve(root, 'node_modules', '@deepseek-ai', 'dsh'),
+    baselineHostRoot: undefined,
     tgz: undefined,
     spec: undefined,
     updateSpec: undefined,
@@ -86,10 +89,17 @@ export function parseArgs(argv: readonly string[]) {
     const arg = argv[index]
     if (arg === '--help' || arg === '-h') result.help = true
     else if (arg === '--skip-boot') result.skipBoot = true
-    else if (arg === '--host-root' || arg === '--tgz' || arg === '--spec' || arg === '--update-spec') {
+    else if (
+      arg === '--host-root' ||
+      arg === '--baseline-host-root' ||
+      arg === '--tgz' ||
+      arg === '--spec' ||
+      arg === '--update-spec'
+    ) {
       const value = argv[++index]
       if (value === undefined || value.startsWith('--')) throw new Error(`${arg} requires a value`)
       if (arg === '--host-root') result.hostRoot = resolve(value)
+      else if (arg === '--baseline-host-root') result.baselineHostRoot = resolve(value)
       else if (arg === '--tgz') result.tgz = resolve(value)
       else if (arg === '--spec') result.spec = value
       else result.updateSpec = value
@@ -100,6 +110,8 @@ export function parseArgs(argv: readonly string[]) {
   if (result.tgz !== undefined && result.spec !== undefined) throw new Error('--tgz and --spec are mutually exclusive')
   if (result.updateSpec !== undefined && result.spec === undefined)
     throw new Error('--update-spec requires --spec to install the initial version first')
+  if (result.baselineHostRoot !== undefined && (!exactSpec(result.spec) || !result.updateSpec || result.skipBoot))
+    throw new Error('--baseline-host-root requires an exact --spec, --update-spec and both host boots')
   return result
 }
 
@@ -108,6 +120,7 @@ export function usage() {
 
 Options:
   --host-root <path>  installed DSH package or source root (default: node_modules/@deepseek-ai/dsh)
+  --baseline-host-root <path> Boot an exact --spec on its matching npm DSH host before --update-spec
   --tgz <path>        Reuse an existing plugin tarball instead of packing
   --spec <spec>       Install a DSH-supported registry, Git, path, or tarball spec instead of packing
                       The bare package name and current exact spec must install this release for this DSH target
@@ -124,22 +137,28 @@ interface InstalledPluginManifest {
   engines?: { dsh?: unknown }
 }
 
-export function assertInstalledSpec(spec: string, manifest: InstalledPluginManifest) {
-  if (manifest.name !== packageName || typeof manifest.version !== 'string')
-    fail('spec did not install the expected package manifest')
-  // Historical upgrade baselines and other sources can legitimately target older hosts.
-  if (spec !== packageName && spec !== `${packageName}@${packageJson.version}`) return
-  if (manifest.version !== packageJson.version)
-    fail(`${spec} resolved ${manifest.version}; expected ${packageJson.version}`)
-  if (manifest.engines?.dsh !== DSH_SOURCE_VERSION)
-    fail(`${spec} declares engines.dsh ${String(manifest.engines?.dsh)}; expected ${DSH_SOURCE_VERSION}`)
+function exactSpec(spec?: string) {
+  if (!spec?.startsWith(`${packageName}@`)) return undefined
+  const version = spec.slice(packageName.length + 1)
+  return releaseChannel(version) ? version : undefined
 }
 
-function installedPluginManifest(dshHome: string, spec: string) {
+export function assertInstalledSpec(spec: string, manifest: InstalledPluginManifest, baselineHost?: string) {
+  if (manifest.name !== packageName || typeof manifest.version !== 'string')
+    fail('spec did not install the expected package manifest')
+  const version = spec === packageName ? packageJson.version : exactSpec(spec)
+  if (version !== undefined && manifest.version !== version)
+    fail(`${spec} resolved ${manifest.version}; expected ${version}`)
+  const host = baselineHost ?? (version === packageJson.version ? DSH_SOURCE_VERSION : undefined)
+  if (host !== undefined && manifest.engines?.dsh !== host)
+    fail(`${spec} declares engines.dsh ${String(manifest.engines?.dsh)}; expected ${host}`)
+}
+
+function installedPluginManifest(dshHome: string, spec: string, baselineHost?: string) {
   const path = join(dshHome, 'profiles', profileName, 'node_modules', ...packageName.split('/'), 'package.json')
   if (!existsSync(path)) fail(`installed package manifest not found at ${path}`)
   const manifest = JSON.parse(readFileSync(path, 'utf8')) as InstalledPluginManifest
-  assertInstalledSpec(spec, manifest)
+  assertInstalledSpec(spec, manifest, baselineHost)
   return manifest
 }
 
@@ -297,7 +316,7 @@ function run(
   })
   if (result.error !== undefined) fail(`${command} ${args.join(' ')}: ${result.error.message}`)
   if (result.status !== 0) {
-    const output = `${result.stdout ?? ''}${result.stderr ?? ''}`.trim().slice(-4000)
+    const output = redactGateOutput(`${result.stdout ?? ''}${result.stderr ?? ''}`.trim().slice(-4000))
     fail(`${command} ${args.join(' ')} exited ${String(result.status)}${output === '' ? '' : `\n${output}`}`)
   }
   return { stdout: result.stdout ?? '', stderr: result.stderr ?? '' }
@@ -422,8 +441,8 @@ export function ownInstallHost(child: ChildProcess, gracefulTimeoutMs = 5_000) {
   }
 }
 
-export async function bootAndCheck(hostRoot: string, dshHome: string) {
-  const bin = hostCli(hostRoot)
+export async function bootAndCheck(hostRoot: string, dshHome: string, expectedHost: string = DSH_SOURCE_VERSION) {
+  const bin = hostCli(hostRoot, expectedHost)
   if (!existsSync(bin)) fail(`DSH CLI not found at ${bin}; build the source reference first`)
   // DSH binds its own ephemeral port and prints the actual authenticated URL.
   const child = spawn(process.execPath, [bin, '--profile', profileName, '--port', '0', '--no-open'], {
@@ -458,9 +477,9 @@ export async function bootAndCheck(hostRoot: string, dshHome: string) {
   }
 }
 
-function hostCli(hostRoot: string) {
+function hostCli(hostRoot: string, expectedHost: string = DSH_SOURCE_VERSION) {
   const manifest = JSON.parse(readFileSync(join(hostRoot, 'package.json'), 'utf8'))
-  if (manifest.version !== DSH_SOURCE_TAG.slice(5)) fail('host version does not match the accepted DSH tag')
+  if (manifest.version !== expectedHost) fail('host version does not match the accepted DSH tag')
   return manifest.name === '@deepseek-ai/dsh'
     ? join(hostRoot, 'lib', 'bin.js')
     : join(hostRoot, 'apps', 'cli', 'lib', 'bin.js')
@@ -500,19 +519,32 @@ async function main() {
     }
     writeFileSync(env.npm_config_userconfig, '')
     writeFileSync(env.npm_config_globalconfig, '')
-    const beforeInstallDump = run(
-      process.execPath,
-      [hostCli(args.hostRoot), '--profile', profileName, '--dump-config'],
-      {
-        env,
+    const initialHost = args.baselineHostRoot ?? args.hostRoot
+    const baseline = args.baselineHostRoot
+      ? JSON.parse(readFileSync(join(initialHost, 'package.json'), 'utf8'))
+      : undefined
+    if (
+      baseline &&
+      (baseline.name !== '@deepseek-ai/dsh' ||
+        typeof baseline.version !== 'string' ||
+        !releaseChannel(baseline.version))
+    )
+      fail('baseline must be an exact npm DSH installation')
+    const initialCli = hostCli(initialHost, baseline?.version)
+    const dump = (cli: string, home = dshHome) =>
+      run(process.execPath, [cli, '--profile', profileName, '--dump-config'], {
+        env: { ...env, DSH_HOME: home },
         timeout: 30_000,
-      },
-    ).stdout
+      }).stdout
+    const initialStock = dump(initialCli)
+    // DSH itself can change its stock rows. Compare each installation against its own clean host.
+    const targetStock =
+      initialHost === args.hostRoot ? initialStock : dump(hostCli(args.hostRoot), join(tempRoot, 'target-stock'))
     const installSpec = args.spec ?? tgz!
     run(
       process.execPath,
       [
-        hostCli(args.hostRoot),
+        initialCli,
         'plugin',
         '--profile',
         profileName,
@@ -523,23 +555,24 @@ async function main() {
       ],
       { env, timeout: args.spec !== undefined && isGitSpec(args.spec) ? 10 * 60_000 : 120_000 },
     )
-    if (args.spec !== undefined) installedPluginManifest(dshHome, args.spec)
+    if (args.spec !== undefined) installedPluginManifest(dshHome, args.spec, baseline?.version)
     if (args.updateSpec !== undefined) {
       writeFileSync(
         join(dshHome, 'profiles', profileName, 'cordis.patch.yml'),
         '- id: dsh-acp-adapter\n  config:\n    devinReviewModel: swe-1-6-fast\n',
       )
     }
-    const initialDump = run(process.execPath, [hostCli(args.hostRoot), '--profile', profileName, '--dump-config'], {
-      env,
-      timeout: 30_000,
-    }).stdout
+    const initialDump = dump(initialCli)
     assertComposedDump(initialDump, args.updateSpec === undefined ? 'current' : 'upgrade-baseline')
-    assertOnlyBundleCompositionChanged(beforeInstallDump, initialDump)
+    assertOnlyBundleCompositionChanged(initialStock, initialDump)
     if (args.updateSpec !== undefined) assertAcpConfigSentinel(initialDump)
 
     let update: { expectedVersion: string; installedVersion: string } | undefined
     if (args.updateSpec !== undefined) {
+      if (baseline) {
+        await bootAndCheck(initialHost, dshHome, baseline.version)
+        console.log(`[install-gate] baseline ${args.spec} booted on DSH ${baseline.version}`)
+      }
       const expectedVersion = await updateSpecVersion(args.updateSpec)
       run(
         process.execPath,
@@ -555,13 +588,10 @@ async function main() {
       if (profileManifest.dependencies?.[packageName] !== expectedVersion)
         fail('updated profile dependency is not pinned to the resolved version')
       update = { expectedVersion, installedVersion: String(updatedManifest.version) }
-      const updatedDump = run(process.execPath, [hostCli(args.hostRoot), '--profile', profileName, '--dump-config'], {
-        env,
-        timeout: 30_000,
-      }).stdout
+      const updatedDump = dump(hostCli(args.hostRoot))
       assertComposedDump(updatedDump)
       assertAcpConfigSentinel(updatedDump)
-      assertOnlyBundleCompositionChanged(initialDump, updatedDump)
+      assertOnlyBundleCompositionChanged(targetStock, updatedDump)
     }
     // Compare the final installed version, including when --update-spec names a registry tag.
     // A candidate tarball must always satisfy today's checks.
@@ -576,12 +606,9 @@ async function main() {
       env,
       timeout: 120_000,
     })
-    const afterRemove = run(process.execPath, [hostCli(args.hostRoot), '--profile', profileName, '--dump-config'], {
-      env,
-      timeout: 30_000,
-    }).stdout
+    const afterRemove = dump(hostCli(args.hostRoot))
     assertBundleRemoved(afterRemove)
-    assertOnlyBundleCompositionChanged(beforeInstallDump, afterRemove)
+    assertOnlyBundleCompositionChanged(targetStock, afterRemove)
     const profilePackage = JSON.parse(readFileSync(join(dshHome, 'profiles', profileName, 'package.json'), 'utf8'))
     if (Object.hasOwn(profilePackage.dependencies ?? {}, packageName))
       fail('profile manifest retains plugin dependency after removal')

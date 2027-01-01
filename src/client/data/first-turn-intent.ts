@@ -102,6 +102,13 @@ export function guardFirstTurnSend(
         return
     } else {
       if (!event.target.closest('[data-composer-input]')) return
+      // In DSH's expanded editor Enter (including mobile insertParagraph) edits the draft.
+      // Only Cmd/Ctrl+Enter still sends. Check the card at the gesture, not when the write started.
+      if (
+        card.hasAttribute('data-composer-expanded') &&
+        !(event instanceof view.KeyboardEvent && (event.ctrlKey || event.metaKey))
+      )
+        return
       if (
         event instanceof view.KeyboardEvent &&
         (event.key !== 'Enter' || event.shiftKey || event.altKey || event.isComposing || event.keyCode === 229)

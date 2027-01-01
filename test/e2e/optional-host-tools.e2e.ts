@@ -306,6 +306,51 @@ it('mounts official session search and reads only prior history authorized by th
   }
 }, 90_000)
 
+it('keeps the ACP binding on cancel and removes it across windows only after native deletion', async () => {
+  const world = await launchOptionalToolWorld([])
+  let browser: TestBrowser | undefined
+  try {
+    browser = await launchBrowser({ headless: true })
+    const page = await newEnglishPage(browser)
+    await page.goto(world.authenticatedUrl)
+    await connectFreshWorkspace(page, world.workspaceCwd)
+    const { id } = await bootstrap(world, page, 'delete-from-sidebar')
+    const row = `[data-row-key="session:${id}"]`
+    const other = await newEnglishPage(browser)
+    await other.goto(world.authenticatedUrl)
+    await other.locator(row).waitFor()
+    using db = new DatabaseSync(join(required(world.ctx.dshHomePath)('dsh-acp'), 'sidecar.sqlite'), { readOnly: true })
+    const binding = () => db.prepare('SELECT acp_session_id FROM bindings WHERE dsh_session_id = ?').get(id)
+    const original = required(binding())
+    const dialog = page.getByRole('dialog', { name: 'Delete this session?' })
+    const requestDelete = async () => {
+      await page.locator(row).hover()
+      await page
+        .locator(row)
+        .getByRole('button', { name: /Session actions for/ })
+        .click()
+      await page.getByRole('menuitem', { name: 'Delete', exact: true }).click()
+      await dialog.waitFor()
+    }
+    await requestDelete()
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await dialog.waitFor({ state: 'hidden' })
+    expect(binding()).toEqual(original)
+    await requestDelete()
+    await dialog.getByRole('button', { name: 'Delete', exact: true }).click()
+    await expect.poll(binding, { timeout: 10_000 }).toBeUndefined()
+    for (const target of [page, other]) await target.locator(row).waitFor({ state: 'detached' })
+    await other.reload()
+    await other.locator('[data-composer-input]').first().waitFor()
+    expect(await other.locator(row).count()).toBe(0)
+    expect(await world.ctx.sessionPersistence.stat(id)).toBeUndefined()
+    expect(binding()).toBeUndefined()
+  } finally {
+    await browser?.close()
+    await world.close()
+  }
+}, 60_000)
+
 it('keeps archived ACP history and clears only the confirmed DSH deletion set', async () => {
   const world = await launchOptionalToolWorld([])
   try {
@@ -649,7 +694,7 @@ it('refreshes the followed Forge checkout after a successful ACP shell branch ch
         signal: AbortSignal,
       ): AsyncIterable<{ checkout: { state: string; checkout?: { branch: string | null } } }>
       revisit(id: Agent['id'], signal: AbortSignal): Promise<void>
-    } = world.ctx.get('forgePanel', false)
+    } = world.ctx.get('forgePanel')
     let checkout: { state: string; branch: string | null | undefined } | undefined
     const following = (async () => {
       for await (const state of panel.follow(owner.session, stop.signal))

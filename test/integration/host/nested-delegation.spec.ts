@@ -21,6 +21,7 @@ import { AcpSessionFacts, acpSessionView } from '../../../src/host/composition/s
 import { createDshToolBridge } from '../../../src/host/tools/bridge.ts'
 import { installStepToolAdmissions } from '../../../src/host/tools/step-tool-admissions.ts'
 import { createAcpSidecar } from '../../../src/persistence/sidecar.ts'
+import { deliverPermissionResponse } from '../../../src/protocol/v1/permission-response.ts'
 import type { AcpPromptOptions, AcpSessionRuntimeOptions } from '../../../src/runtime/session/session-runtime.ts'
 import { resolvePromptPermission } from '../../../src/runtime/session/prompt-permission.ts'
 import { ledgerFor, seam } from '../../support/profile-adapter.ts'
@@ -57,7 +58,8 @@ async function requestApproval(
       rememberFeedback: () => {},
     },
   )
-  expect(approval.outcome).toEqual({ outcome: 'selected', optionId: 'no' })
+  const delivered = await deliverPermissionResponse(approval, () => true)
+  expect(delivered.outcome).toEqual({ outcome: 'selected', optionId: 'no' })
 }
 
 // The worker claims success via the native MCP tool. DSH can omit the worker's
@@ -92,13 +94,13 @@ it.each([
       workingDirectory: true,
       systemPrompt: { includeRuntimeContext: false },
     })
-    await ctx.plugin(jsonl, { root: join(root, 'history') })
+    await ctx.use(jsonl, { root: join(root, 'history') })
     const harness = await mountAgentLoopTestHarness(ctx)
-    await ctx.plugin(AcpSessionFacts)
-    await ctx.plugin(SubagentRuntime, { maxDepth: 2 })
-    await ctx.plugin(controls)
-    await ctx.plugin(TeamService)
-    await ctx.plugin(ApprovalService, { policy: 'ask' })
+    await ctx.use(AcpSessionFacts)
+    await ctx.use(SubagentRuntime, { maxDepth: 2 })
+    await ctx.use(controls)
+    await ctx.use(TeamService)
+    await ctx.use(ApprovalService, { policy: 'ask' })
     ctx.subagents.registerProvider({
       name: 'fixture',
       capabilities: { agentOptions: true, agentPreset: true, depthLimit: true },

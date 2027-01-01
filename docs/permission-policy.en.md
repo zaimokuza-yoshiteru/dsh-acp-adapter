@@ -6,6 +6,8 @@
 
 The adapter's approval card lists one-time choices before ongoing ones. Check the scope beside blank or duplicate options. A standing grant can affect future calls. Check the confirmation button and the Agent's wording before submitting. A pending request is cancelled if the operation changes or finishes. Verify any new request before answering.
 
+**A request disappeared. Should I approve it?** Check the current operation first. An Agent can cancel one request while others continue. The adapter rechecks the request before handing the reply to ACP. If you already replied, check the result of that operation. Cancellation cannot undo completed work.
+
 Check the target and arguments for file reads, searches and commands. If the tool identity cannot be verified, open **Request details** to see the original request. Allowing one read once grants no access to the next file.
 
 For a verified DSH `apply_patch` request, the card lists file operations and both paths of a move. Open **Request details** to read the full patch before deciding. If the file list cannot be verified, inspect the original request. Conflicting tool identities or an incomplete DSH patch require human review. An automatic allow cannot approve them.
@@ -29,8 +31,6 @@ DSH defaults to `ask`. The `never` policy immediately rejects requests requiring
 **Why am I still asked in an automatic mode?** Devin Smart, Codex Auto review and Antigravity Auto each assess risk. The Agent may ask you to confirm, and DSH checks access before running a tool. Check the source and action on the approval card. The adapter’s AI approval is a separate setting.
 
 The adapter marks verified DSH queries for member lists, team task lists and task details as read-only. Agents may use these hints to reduce prompts. Queries can still reveal project data. Keep explicit permission rules for operations you want to confirm each time.
-
-**The request changed or disappeared. Should I approve it?** Decline a stale prompt and verify the current operation. When a cancellation or change coincides with your response, the Agent may still receive the earlier decision. If you already responded, check the result in the session and workspace before trying again.
 
 ## Team-scoped rules and background runs
 

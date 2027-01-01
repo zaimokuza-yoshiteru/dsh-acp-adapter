@@ -68,7 +68,7 @@ export class AcpHostContinuity {
 /** Use a named root service so Loader generations share the same explicit owner. */
 export function ensureHostContinuity(ctx: Context): AcpHostContinuity {
   const root = ctx[Context.root]
-  const existing = root.get('acpHostContinuity', false)
+  const existing = root.get('acpHostContinuity')
   if (existing !== undefined) {
     // Upgrade an already running Host whose continuity service came from an older plugin.
     if (!existing.uncommittedWithdrawals) {

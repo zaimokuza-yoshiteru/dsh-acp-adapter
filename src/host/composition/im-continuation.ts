@@ -115,7 +115,7 @@ export function imInputKey(
   const input = imInput(messages)
   if (!input) return
   try {
-    const im: ImService | undefined = ctx?.get('im', false)
+    const im: ImService | undefined = ctx?.get('im')
     const key = im?.sessions.trigger(sessionId)?.key
     if (key && input.id === 'im-' + digest(sessionId + '|' + key).slice(0, 32)) return key
   } catch {
@@ -124,7 +124,7 @@ export function imInputKey(
 }
 
 function admittedDelivery(ctx: Context, sessionId: string, key: string) {
-  const im: ImService | undefined = ctx.get('im', false)
+  const im: ImService | undefined = ctx.get('im')
   const session = im?.sessions.get(sessionId)
   const msg = im?.history.get(key)
   if (!im || !msg || !session) return
@@ -260,7 +260,7 @@ export async function proveImContinuation(
 
     // IM assigns seq after asynchronous media reads. A pre-disconnect frame can therefore
     // have a newer seq. Only intake's own receivedAt establishes arrival order.
-    const receipts = () => ctx.get('storageDomain', false)?.get('im_messages')?.table('events')
+    const receipts = () => ctx.get('storageDomain')?.get('im_messages')?.table('events')
     const events = receipts()
     if (!events) return
     let receiptKey: string | undefined
@@ -273,7 +273,7 @@ export async function proveImContinuation(
 
     // A second insertion with a real delivery ID must not authorize edited or replayed input.
     const input = imInput(messages)!
-    const query = ctx.get('sessionQuery', false)
+    const query = ctx.get('sessionQuery')
     if (!query) return
     using observation = await query.observeSession(sessionId as never, {
       projectionMode: 'none',

@@ -73,6 +73,8 @@ node scripts/e2e-shards.ts
 | `shards=["docs"]`  | Ubuntu 上的 `Native UI (docs)` 构建指定版本的 DSH 和插件，检查格式、[文档契约](../contracts/documentation.spec.ts)及[双语插件详情和 Agent 目录](registry-catalog.e2e.ts)。跳过三平台兼容性和独立安装升级。 |
 | `shards=[1,2,3,4]` | Linux、macOS 和 Windows 兼容性，跨运行器安装升级，全部四个 UI 分片。                                                                                                                                       |
 
+**何时运行 Windows 文件链接专项？** 查看同一日志中的 `windows_links`。会话与消息渲染、文件预览、相关测试、工作流或打包输入变化时，CI 会用 Linux 生成的包在 Windows Edge 和已签名的 DSH 桌面端验证点击与键盘操作。无法可靠判断差异或上次推送未通过时也会执行。其他已核实的修改（例如只改套餐展示）可以跳过专项。汇总检查会拒绝漏跑。发布流程另测冻结目录后的实际发布包。单独复测及范围见 [Windows 桌面验收](windows-desktop.md)。
+
 **哪些修改适用文档检查？** 仅限推送到本仓库开发分支，或从本仓库向开发分支提交 PR。所有改动都应是对[清单](../../scripts/ci-coverage.ts)内已有文档的内容编辑，例如同步修改中英文 README。修改 `docs/plugin-detail*.md` 或 `CHANGELOG.md`、增删或重命名文件、改变文件权限都会跑全量。`main`、外部 PR 和手动运行始终跑全量。
 
 **为什么只改了文档仍跑全量？** 推送前的远端提交必须是新提交的第一父提交，且已通过该分支的 push CI。一次推送多个线性提交、上次运行被取消、当前版本还没有公开的 GitHub Release，或无法核实历史和发布状态，都会跑全量。
@@ -90,6 +92,8 @@ node scripts/test-e2e.mjs test/e2e/registry-catalog.e2e.ts
 全量 CI 在开发分支和普通 PR 上使用 Apple 芯片。本仓库从 `0.3.0-alpha`、`0.4.0-alpha` 或 `0.4.1-alpha` 向 `main` 提交 PR 以及推送到 `main` 时使用 Intel。手动运行默认使用 Apple 芯片，勾选 `macos_intel` 可复测 Intel 路径。
 
 两种架构共用必需检查名称 `DSH npm compatibility (macos-15)`。查看任务摘要确认运行器和 Node 的实际架构，架构不符时检查会失败。若任务在任何步骤执行前被取消，先查看 GitHub 注释。确认运行器容量不足时，等本轮结束后只重跑该任务。重试不会更换架构。
+
+仅检查 Devin 工具目录时，构建插件后执行 `node scripts/check-devin-live-catalog.mjs`。它核对 HTTP 与 stdio 两种 MCP 传输下的工具和描述，无需模型推理。
 
 ## 真实 Agent 冒烟
 

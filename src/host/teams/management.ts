@@ -16,8 +16,8 @@ export function createTeamManagement(
 ): NonNullable<AcpRemoteServiceDeps['teamManagement']> {
   const models = modelDependencies === undefined ? undefined : createMemberModels(ctx, modelDependencies)
   function readInteraction(id: string) {
-    const root = ctx.get('agents', false)?.get(id as SessionId)
-    const policy = ctx.get('acpDelegationPolicy', false)
+    const root = ctx.get('agents')?.get(id as SessionId)
+    const policy = ctx.get('acpDelegationPolicy')
     if (!root || !policy || captureSubagentTree(ctx, root)?.root !== root) return null
     const settings = policy.read(id)
     const provider =
@@ -27,11 +27,11 @@ export function createTeamManagement(
       availableBeforeMembers:
         settings.interaction !== null ||
         (provider !== undefined && owns(provider)) ||
-        ctx.get('agentTeams', false)?.isEnabled(root) === true,
+        ctx.get('agentTeams')?.isEnabled(root) === true,
     }
   }
   const resolveLead = async (id: string) => {
-    const agent = ctx.get('agents', false)?.get(id as SessionId)
+    const agent = ctx.get('agents')?.get(id as SessionId)
     if (agent === undefined) return observeDormantSubagentRoot(ctx, id as SessionId)
     const tree = captureSubagentTree(ctx, agent)
     if (tree === undefined) throw new Error('ACP_TEAM_LEAD_UNAVAILABLE')
@@ -39,7 +39,7 @@ export function createTeamManagement(
   }
   const localMember = (root: Agent | undefined, row: SubagentDescendantListEntry) => {
     if (row.kind !== 'child' || row.mode !== 'continuable') return undefined
-    const child = ctx.get('agents', false)?.get(row.id)
+    const child = ctx.get('agents')?.get(row.id)
     if (child !== undefined && (root === undefined || captureSubagentTree(ctx, child)?.root !== root)) return undefined
     return { row, child }
   }
@@ -59,7 +59,7 @@ export function createTeamManagement(
       const route = liveProvider(member.child)
       return (
         tree.current() &&
-        ctx.get('agents', false)?.get(member.row.id) === member.child &&
+        ctx.get('agents')?.get(member.row.id) === member.child &&
         pathFor(member.row.id) !== undefined &&
         (route === undefined || route === provider)
       )
@@ -89,7 +89,7 @@ export function createTeamManagement(
   return {
     readInteraction,
     async setInteraction(id, interaction) {
-      const policy = ctx.get('acpDelegationPolicy', false)
+      const policy = ctx.get('acpDelegationPolicy')
       if (!policy) throw new Error('ACP_TEAM_LEAD_UNAVAILABLE')
       await policy.write(id, interaction)
       const saved = readInteraction(id)
@@ -113,13 +113,12 @@ export function createTeamManagement(
         const member = localMember(tree.root, row)
         if (member === undefined) continue
         const { child } = member
-        const session = child?.session ?? ctx.get('sessions', false)?.get(row.id)
+        const session = child?.session ?? ctx.get('sessions')?.get(row.id)
         const provider =
           liveProvider(child) ?? session?.requestHeader()?.config.provider ?? (await readBindingProvider(row.id))
         if (provider === undefined || !owns(provider)) continue
         const facts = await models?.facts(row.id, provider)
-        if (!tree.current() || ctx.get('agents', false)?.get(row.id) !== child)
-          throw new Error('ACP_TEAM_LEAD_UNAVAILABLE')
+        if (!tree.current() || ctx.get('agents')?.get(row.id) !== child) throw new Error('ACP_TEAM_LEAD_UNAVAILABLE')
         owners.push({ id: row.id, agent: child, provider })
         result.push({
           resourcePath,
@@ -137,7 +136,7 @@ export function createTeamManagement(
       // Reading a later member can yield long enough for an earlier member
       // to be replaced. Publish only if the whole roster still belongs here.
       if (!tree.current()) throw new Error('ACP_TEAM_LEAD_UNAVAILABLE')
-      const agents = ctx.get('agents', false)
+      const agents = ctx.get('agents')
       for (const { id, agent, provider } of owners) {
         const route = liveProvider(agent)
         if (agents?.get(id) !== agent || (route !== undefined && route !== provider) || !pathFor(id))

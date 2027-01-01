@@ -90,9 +90,14 @@ describe('MCP approval diagnostics', () => {
   const rawInput = { server: 'dshteam_0867544f17003968', tool: 'run_code', arguments: { code } }
   const envelope = { result: null, error: { message } }
   const text = (value: string) => ({ type: 'content', content: { type: 'text', text: value } })
-  function render(detail: object, status: AcpActivityView['status'] = 'failed', locale: 'en' | 'zh' = 'en') {
+  function render(
+    detail: object,
+    status: AcpActivityView['status'] = 'failed',
+    locale: 'en' | 'zh' = 'en',
+    display?: AcpActivityView['display'],
+  ) {
     const rawDetail = JSON.stringify({ toolName: 'run_code', rawInput, rawOutput: envelope, ...detail })
-    const row = { ...journalRow(1), status, rawDetail }
+    const row = { ...journalRow(1), status, rawDetail, ...(display && { display }) }
     const t = activityTranslate(locale)
     const result = ActivityRow({
       row,
@@ -105,6 +110,24 @@ describe('MCP approval diagnostics', () => {
     const [native, notice] = result.props.children
     return { native, hint: notice?.props.children }
   }
+
+  it.each([
+    ['declined', 'declined', '拒绝'],
+    ['dismissed', 'cancelled', '取消'],
+    ['interrupted', 'could not complete', '未能完成'],
+    ['invalid', 'did not match', '不匹配'],
+  ] as const)('shows the matching %s explanation only on the failed MCP row', (mcpApproval, english, chinese) => {
+    const rawOutput = { result: null, error: { message: 'user cancelled MCP tool call' } }
+    const result = render({ rawOutput }, 'failed', 'en', { mcpApproval })
+    expect(result.hint).toContain(english)
+    expect(JSON.parse(result.native).content[0].text).toBe(JSON.stringify(rawOutput))
+    expect(render({}, 'failed', 'zh', { mcpApproval }).hint).toContain(chinese)
+    expect(render({ rawOutput }, 'completed', 'en', { mcpApproval }).hint).toBeUndefined()
+    expect(
+      render({ rawInput: { ...rawInput, server: 'foreign' } }, 'failed', 'en', { mcpApproval }).hint,
+    ).toBeUndefined()
+    expect(render({ mcpApproval }, 'failed', 'en').hint).toContain('reply may not have arrived')
+  })
 
   // codex-acp 2.14.1 returns the same failed tool update for selecting its
   // reject_once option ("cancel") and answering with outcome "cancelled".

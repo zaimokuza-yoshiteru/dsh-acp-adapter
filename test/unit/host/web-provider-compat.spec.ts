@@ -5,10 +5,11 @@ import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import { NativeToolRegistry } from '@deepseek-ai/dsh-tool-registry-native'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { Context, symbols, type Plugin } from '@deepseek-ai/cordis'
+import { Context, symbols, type Component } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import AgentRegistry, { type Agent } from '@deepseek-ai/dsh-agent'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { AttachmentId, type ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import SessionStore from '@deepseek-ai/dsh-session-store'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -21,6 +22,7 @@ import { createDshToolBridge } from '../../../src/host/tools/bridge.ts'
 
 // fetch is intercepted below; no external request is allowed through.
 const apiBase = 'https://api.deepseek.com/v1/tools'
+const unavailableImage = 'https://source.invalid/missing.png'
 const cleanup: Array<() => unknown | Promise<unknown>> = []
 
 afterEach(async () => {
@@ -43,11 +45,25 @@ function captureApi() {
       if (url.origin !== new URL(apiBase).origin || typeof init?.body !== 'string') {
         throw new Error(`Unexpected non-local request: ${url.origin}${url.pathname}`)
       }
-      requests.push({ endpoint: url.href, headers: new Headers(init.headers), body: JSON.parse(init.body) })
+      const request = JSON.parse(init.body)
+      requests.push({ endpoint: url.href, headers: new Headers(init.headers), body: request })
+      if (request.image?.url === unavailableImage)
+        return Response.json(
+          { error: { message: "unable to fetch image from 'image.url'", type: 'invalid_request_error' } },
+          { status: 400 },
+        )
       const body = url.pathname.endsWith('/search')
         ? {
             results: [
-              { url: 'https://source.invalid/article', title: 'Native source', snippet: 'Source excerpt', date: null },
+              {
+                url: 'https://source.invalid/article',
+                title: 'Native source',
+                snippet: 'Source excerpt',
+                date: null,
+                ...(request.type === 'text_to_image' || request.type === 'image_to_image'
+                  ? { image: { url: 'https://source.invalid/original.png', image_alt: 'Image result' } }
+                  : {}),
+              },
             ],
           }
         : { content: '# Native fetched page' }
@@ -58,18 +74,18 @@ function captureApi() {
 }
 
 /** Use the Loader's actual volatile-only save path, rather than changing a test-owned selector. */
-async function livePlugin(ctx: Context, plugin: Plugin, id: string, config: Record<string, unknown>) {
+async function livePlugin(ctx: Context, plugin: Component, id: string, config: Record<string, unknown>) {
   ctx.loader.builtins[id] = plugin
   const options = { id, name: `cordis:${id}`, config }
   const entry = ctx.loader.resolve(await ctx.loader.create(options))
   const fiber = entry.fiber!
-  await fiber.await()
+  await fiber
   return {
     fiber,
     entry,
     async update(patch: Record<string, unknown>) {
       await entry.update({ config: { ...entry.options.config, ...patch } })
-      await entry.fiber!.await()
+      await entry.fiber!
     },
   }
 }
@@ -83,13 +99,13 @@ async function harness(
   const requests = captureApi()
   const ctx = new Context()
   cleanup.push(() => ctx.fiber.dispose())
-  await ctx.plugin(Loader)
-  await ctx.plugin(SessionStore)
-  await ctx.plugin(MemorySessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(AgentRegistry)
-  await ctx.plugin(SystemPrompt, {})
-  await ctx.plugin(ToolRuntime)
+  await ctx.use(Loader)
+  await ctx.use(SessionStore)
+  await ctx.use(MemorySessionDataService)
+  await ctx.use(SessionProjectionRegistry)
+  await ctx.use(AgentRegistry)
+  await ctx.use(SystemPrompt, {})
+  await ctx.use(ToolRuntime)
   ctx.tools.setRoot(new NativeToolRegistry())
   const selection = await livePlugin(ctx, WebRuntime, 'web', webConfig)
   let apiKey: string | undefined = 'test-host-api-key'
@@ -110,10 +126,10 @@ async function harness(
   }))
   const requireWeb = createRequire(import.meta.resolve('@deepseek-ai/dsh-web-deepseek-api'))
   const { default: auth } = await import(pathToFileURL(requireWeb.resolve('@deepseek-ai/dsh-deepseek-auth')).href)
-  await ctx.plugin(auth)
+  await ctx.use(auth)
   ctx.effect(() => ctx.deepseekAuth.registerSource({ kind: 'account', resolve: resolveAccountToken }))
   const provider = await livePlugin(ctx, webApi, 'web-deepseek-api', {})
-  await ctx.plugin(toolWeb, {})
+  await ctx.use(toolWeb, {})
 
   async function connect(id: string, question: string, route = 'acp-test') {
     const session = await createLiveSession(ctx, { id: SessionId(id) })
@@ -168,7 +184,8 @@ async function harness(
         session,
         appendQuestion,
         listedTools: [] as string[],
-        search: async (_query: string): Promise<never> => {
+        nativeSearch: undefined,
+        search: async (_query: string | Record<string, unknown>): Promise<never> => {
           throw new Error('No admitted web search')
         },
         fetch: async (_url: string): Promise<never> => {
@@ -186,7 +203,25 @@ async function harness(
       session,
       appendQuestion,
       listedTools: (await client.listTools()).tools.map((tool) => tool.name).sort(),
-      search: (query: string) => client.callTool({ name: 'web_search', arguments: { queries: [query] } }),
+      nativeSearch: async (args: Record<string, unknown>) => {
+        const { results } = await ctx.agents.withInitiator(agent, () =>
+          ctx.tools.execute({
+            calls: [
+              {
+                type: 'tool-call',
+                id: ToolCallId('direct-search'),
+                name: 'web_search',
+                arguments: JSON.stringify(args),
+              },
+            ],
+            agent,
+            signal,
+          }),
+        )
+        return results[0]!.result
+      },
+      search: (query: string | Record<string, unknown>) =>
+        client.callTool({ name: 'web_search', arguments: typeof query === 'string' ? { queries: [query] } : query }),
       fetch: (url: string) => client.callTool({ name: 'web_fetch', arguments: { url } }),
     }
   }
@@ -206,7 +241,7 @@ async function harness(
 }
 
 describe('published web providers through the ACP native-tool bridge', () => {
-  it('routes automatic search by the provider of the initiating session', async () => {
+  it('uses the native default Search API for ACP and DeepSeek routes alike', async () => {
     const h = await harness({})
     const serverSideSearch = vi.fn(async ({ query }: { query: string }) => ({
       content: query,
@@ -214,17 +249,70 @@ describe('published web providers through the ACP native-tool bridge', () => {
       truncated: false,
     }))
     h.ctx.web.registerSearchProvider({ id: 'deepseek-official', available: () => true, search: serverSideSearch })
-    const acpRoutes = ['acp-codebuddy', 'acp-opencode', 'acp-deepseek-official']
-    const nativeRoutes = ['deepseek-official', 'deepseek-account']
-    for (const route of [...acpRoutes, ...nativeRoutes]) {
+    const routes = ['acp-codebuddy', 'acp-opencode', 'acp-deepseek-official', 'deepseek-official', 'deepseek-account']
+    for (const route of routes) {
       const caller = await h.connect(`selection-${route}`, 'Test question', route)
       const result = await caller.search(route)
       expect(result.isError, route).not.toBe(true)
     }
     expect(h.requests.map(({ endpoint, body }) => [endpoint, body.query])).toEqual(
-      acpRoutes.map((route) => [`${apiBase}/search`, route]),
+      routes.map((route) => [`${apiBase}/search`, route]),
     )
-    expect(serverSideSearch.mock.calls.map(([{ query }]) => query)).toEqual(nativeRoutes)
+    expect(serverSideSearch).not.toHaveBeenCalled()
+  })
+
+  it('passes native image search through MCP and bounds an attachment lookup to the calling session', async () => {
+    const h = await harness({})
+    const image: ImageAttachmentRef = {
+      attachmentId: AttachmentId('sha256:' + 'a'.repeat(64)),
+      mediaType: 'image/png',
+      bytes: 3,
+      width: 1,
+      height: 1,
+    }
+    const readImage = vi.fn(async () => ({ ref: image, data: Uint8Array.of(1, 2, 3) }))
+    h.ctx.provide('attachments', { readImage } as never)
+    const caller = await h.connect('image-search', 'Find a diagram', 'acp-devin')
+    const other = await h.connect('different-session', 'Unrelated request', 'acp-codex')
+    caller.session.append(
+      'user/message',
+      createUserMessage({ source: { kind: 'user' }, content: [{ type: 'image', attachment: image }] }),
+      { surfaceOp: 'append' },
+    )
+    const byText = await caller.search({ queries: ['agent diagram'], type: 'image' })
+    expect(byText.isError, JSON.stringify(byText.content)).not.toBe(true)
+    expect(byText.content).toContainEqual(
+      expect.objectContaining({ type: 'text', text: expect.stringContaining('https://source.invalid/original.png') }),
+    )
+    const args = { image: { source: image.attachmentId } }
+    expect((await other.search(args)).isError).toBe(true)
+    expect(readImage).not.toHaveBeenCalled()
+    expect(h.requests).toHaveLength(1)
+    await h.provider.update({ sendOriginalQuestion: false })
+    const byImage = await caller.search(args)
+    expect(byImage.isError, JSON.stringify(byImage.content)).not.toBe(true)
+    expect(readImage).toHaveBeenCalledOnce()
+    expect(h.requests.map(({ body }) => body)).toMatchObject([
+      { type: 'text_to_image', query: 'agent diagram' },
+      { type: 'image_to_image', image: { base64: 'AQID' } },
+    ])
+    expect(h.requests[1]?.body).not.toHaveProperty('ori_question')
+  })
+
+  it('preserves the native image search failure and recovery advice in the MCP response', async () => {
+    const h = await harness({})
+    const caller = await h.connect('image-url', 'Look up a diagram')
+    const args = { image: { source: unavailableImage } }
+    const native = await caller.nativeSearch!(args)
+    const mcp = await caller.search(args)
+    expect(native.isError).toBe(true)
+    expect(mcp.isError).toBe(true)
+    expect(mcp.content).toEqual(native.content)
+    expect(JSON.stringify(mcp.content)).toContain('image.source')
+    expect(JSON.stringify(mcp.content)).not.toContain('test-host-api-key')
+    expect(h.requests).toHaveLength(2)
+    expect(h.requests[0]?.body).toMatchObject({ type: 'image_to_image', image: { url: unavailableImage } })
+    expect(h.requests[1]?.body).toEqual(h.requests[0]?.body)
   })
 
   it('uses the current native Session human prompt and preserves native web tools and output', async () => {

@@ -41,6 +41,7 @@ import { nativeHeaderViewRegistration, ownsNativeHeaderViews } from './native-he
 export { uniqueViewTabs } from './native-header-views.ts'
 import { activityViewport } from './activity-viewport.ts'
 import { ActivityAnchorSubscriptions } from './activity-anchor-subscriptions.ts'
+import { LiveAcpStep, fileLinkStep } from './acp-file-links.ts'
 import {
   activityData,
   activityWindowKey,
@@ -292,12 +293,20 @@ function NormalizedChat({
   const subscriptionsRef = useRef<ActivityAnchorSubscriptions | undefined>(undefined)
   if (subscriptionsRef.current === undefined) subscriptionsRef.current = new ActivityAnchorSubscriptions()
   const subscriptions = subscriptionsRef.current
-  const { anchors, turnByAnchor, signature } = useMemo(() => {
+  const { anchors, turnByAnchor, signature, liveStep } = useMemo(() => {
     const turnByAnchor = new Map<string, number>()
+    let liveStep: string | undefined
     const anchors = new Map(
       selectedChat.nodes.flatMap((node) => {
         const data = activityData(node)
         if (!data) return []
+        if (
+          node.kind === 'acp-activity' &&
+          !data.settled &&
+          node.location.kind === 'step' &&
+          node.location.step.status === 'open'
+        )
+          liveStep = fileLinkStep(props.sessionId, node.location.turn.turn, node.location.step.step)
         const key = activityWindowKey(data, props.sessionId)
         if (node.location.kind === 'step') turnByAnchor.set(key, node.location.turn.turn)
         return [[key, data] as const]
@@ -311,7 +320,7 @@ function NormalizedChat({
         turnByAnchor.get(key),
       ]),
     )
-    return { anchors, turnByAnchor, signature }
+    return { anchors, turnByAnchor, signature, liveStep }
   }, [selectedChat.nodes, props.sessionId])
   useEffect(() => {
     const activeKeys = new Set(anchors.keys())
@@ -404,7 +413,7 @@ function NormalizedChat({
       } as unknown as EntryProps),
     [Native, props, adapters, projectedFork],
   )
-  return h(ProjectionContext.Provider, { value: binding }, content)
+  return h(ProjectionContext.Provider, { value: binding }, h(LiveAcpStep.Provider, { value: liveStep }, content))
 }
 
 /** Replace only Session data hooks; native viewport behavior stays on the flow. */

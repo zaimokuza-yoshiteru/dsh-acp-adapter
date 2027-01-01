@@ -7,6 +7,7 @@
  */
 /// <reference types="node" />
 
+import { guardElicitationResponse, deliverElicitationResponse } from '../../protocol/v1/permission-response.ts'
 import * as acp from '@agentclientprotocol/sdk/unstable'
 import { hasStructuredAuthFailure } from '../../protocol/v1/request-error.ts'
 import type { observeReviewReply, ReviewReplyActivity } from './review-reply-activity.ts'
@@ -142,7 +143,12 @@ export interface AcpSessionRuntimeOptions {
     onPolicyDenial?: (feedback: AcpPermissionFeedback) => void,
     reviewContext?: AcpPermissionReviewContext,
     verifiedToolName?: string,
-    hints?: { readonly humanReviewOnly?: true; readonly patchTargets?: readonly AcpPatchTarget[] },
+    hints?: {
+      readonly humanReviewOnly?: true
+      readonly patchTargets?: readonly AcpPatchTarget[]
+      readonly transportKind?: acp.ToolCallUpdate['kind']
+      readonly onRecorded?: AcpPermissionReviewContext['onRecorded']
+    },
   ) => Promise<acp.RequestPermissionResponse>
   readonly onPermissionCheck?: (
     check: AcpPermissionCheck,
@@ -241,18 +247,20 @@ export class AcpPromptNotDispatchedError extends Error {
 
   constructor(
     readonly cancelled = false,
-    reason?: 'agent-settings' | 'working-location' | { readonly message: string },
+    readonly reason?: 'agent-settings' | 'working-location' | 'tools-unavailable' | { readonly message: string },
   ) {
     super(
       cancelled
         ? 'The ACP prompt was cancelled before it was sent.'
         : typeof reason === 'object'
           ? reason.message
-          : reason === 'agent-settings'
-            ? 'The Agent settings changed before this request was sent. Review the settings and retry.'
-            : reason === 'working-location'
-              ? 'The working location selected for this request changed. Restore it before retrying.'
-              : 'The ACP connection changed before this request was sent. Retry to continue the original session.',
+          : reason === 'tools-unavailable'
+            ? 'DSH tools became unavailable before this request was sent. Retry when the tools are ready.'
+            : reason === 'agent-settings'
+              ? 'The Agent settings changed before this request was sent. Review the settings and retry.'
+              : reason === 'working-location'
+                ? 'The working location selected for this request changed. Restore it before retrying.'
+                : 'The ACP connection changed before this request was sent. Retry to continue the original session.',
     )
     this.name = 'AcpPromptNotDispatchedError'
   }
@@ -278,6 +286,10 @@ export interface AcpPermissionReviewContext {
 
 /** Options for one `prompt()` call. */
 export interface AcpPromptOptions {
+  /** Bind the display receipt before waiting for a human, independently of AI review. */
+  readonly observePermission?: (
+    request: acp.RequestPermissionRequest,
+  ) => ReturnType<typeof observeReviewReply> | undefined
   readonly onReviewReply?: (receipt: ReviewReplyActivity) => void
   readonly onDelegationBlocked?: (reason: string) => void
   /** Identity changes when the Host admits new steering input in the same ACP prompt. */
@@ -522,7 +534,8 @@ export class AcpSessionRuntime {
   private refreshBindingSessionId: string | undefined
   private lastRestoreRefreshedCancelledSessionValue = false
   private promptActive = false
-  private activeReview: Pick<AcpPromptOptions, 'reviewInput' | 'onReviewReply' | 'onDelegationBlocked'> | undefined
+  private activeReview:
+    Pick<AcpPromptOptions, 'reviewInput' | 'onReviewReply' | 'onDelegationBlocked' | 'observePermission'> | undefined
   /** One map per active prompt. Tool call ids are only meaningful inside this
    * lifetime for permission enrichment and must never leak into another turn. */
   private promptToolSnapshots: Map<string, acp.ToolCallUpdate> | undefined
@@ -1822,10 +1835,11 @@ export class AcpSessionRuntime {
         : {
             onPermissionRequest: async (
               params: acp.RequestPermissionRequest,
+              requestSignal: AbortSignal,
             ): Promise<acp.RequestPermissionResponse> => {
               this.pendingQuestions += 1
               try {
-                return await this.handlePermissionRequest(params)
+                return await this.handlePermissionRequest(params, requestSignal)
               } finally {
                 this.pendingQuestions -= 1
               }
@@ -1836,8 +1850,9 @@ export class AcpSessionRuntime {
         : {
             onElicitationRequest: async (
               params: acp.CreateElicitationRequest,
+              requestSignal: AbortSignal,
             ): Promise<acp.CreateElicitationResponse> => {
-              let signal = this.permissionSignal()
+              let signal = this.permissionSignal(requestSignal)
               if (!this.promptActive || isAborted(signal)) return { action: 'cancel' }
               const scope = params as { sessionId?: unknown; toolCallId?: unknown }
               const toolCall =
@@ -1888,22 +1903,24 @@ export class AcpSessionRuntime {
                   }
                 }
                 if (!policyForm && this.declineUnattendedQuestion(hostToolName)) return { action: 'cancel' }
-                const response = await raceAbort(
-                  this.options.onElicitationRequest!(
-                    params,
-                    signal,
-                    hostToolName,
-                    hostToolName === undefined ? undefined : toolCall,
-                    // Async user input belongs to the session even without a tool call.
-                    connection.agentInfo != null && this.sessionId !== undefined && scope.sessionId === this.sessionId
-                      ? { agentName: connection.agentInfo.name, ...(toolCall && { toolCall }) }
-                      : undefined,
-                    policyForm ? () => !this.declineUnattendedQuestion(hostToolName) : undefined,
-                  ),
+                const pending = this.options.onElicitationRequest!(
+                  params,
                   signal,
-                  () => ({ action: 'cancel' as const }),
+                  hostToolName,
+                  hostToolName === undefined ? undefined : toolCall,
+                  // Async user input belongs to the session even without a tool call.
+                  connection.agentInfo != null && this.sessionId !== undefined && scope.sessionId === this.sessionId
+                    ? { agentName: connection.agentInfo.name, ...(toolCall && { toolCall }) }
+                    : undefined,
+                  policyForm ? () => !this.declineUnattendedQuestion(hostToolName) : undefined,
                 )
-                return decisionCurrent() ? response : { action: 'cancel' }
+                const response = await raceAbort(pending, signal, () => undefined)
+                if (!response) {
+                  // A host answer can arrive after the peer has already cancelled its request.
+                  void pending.then((late) => deliverElicitationResponse(late, () => false)).catch(() => {})
+                  return { action: 'cancel' }
+                }
+                return guardElicitationResponse(response, decisionCurrent)
               } finally {
                 this.pendingQuestions -= 1
               }
@@ -1969,6 +1986,12 @@ export class AcpSessionRuntime {
       setupSignal.throwIfAborted()
       this.mcpKey = this.options.mcpKey?.()
       this.mcpLease = await this.options.createMcpLease?.(connection.agentCapabilities)
+      // A non-empty directory can disappear during injection or HTTP startup.
+      // Never bind a tool-less session to that key: recovery may reuse the same
+      // definitions, so the next turn would not know to open a fresh bridge.
+      if (this.options.createMcpLease && this.mcpKey !== undefined && !this.mcpLease) {
+        throw new AcpPromptNotDispatchedError(false, 'tools-unavailable')
+      }
       const permissions = launch.openCodeProjectPermissions
       const bridge = this.mcpLease
       if (permissions && bridge && isOpenCodePeer(connection.agentInfo?.name)) {
@@ -2105,7 +2128,8 @@ export class AcpSessionRuntime {
         const next = mergeToolCallSnapshot(prior, update)
         snapshots.set(update.toolCallId, next)
         const pending = prior && this.reviewedOperations.get(prior)
-        if (pending) {
+        if (prior && pending) {
+          this.reviewedOperations.delete(prior)
           // Compare to the permission payload, which can override an earlier
           // snapshot. Once invalidated, even an identical update cannot revive it.
           const patched = mergeToolCallSnapshot(pending.call, update)
@@ -2138,11 +2162,11 @@ export class AcpSessionRuntime {
     }
   }
 
-  private permissionSignal(): AbortSignal | undefined {
+  private permissionSignal(requestSignal?: AbortSignal): AbortSignal | undefined {
     const connectionSignal = this.connectionAbort?.signal
     const promptLifetimeSignal = this.promptAbort?.signal
     const promptSignal = this.promptSignal
-    const signals = [connectionSignal, promptLifetimeSignal, promptSignal].filter(
+    const signals = [connectionSignal, promptLifetimeSignal, promptSignal, requestSignal].filter(
       (signal): signal is AbortSignal => signal !== undefined,
     )
     if (signals.length === 0) return undefined
@@ -2194,12 +2218,15 @@ export class AcpSessionRuntime {
     this.policyFeedback.push({ sessionId, feedback })
   }
 
-  private async handlePermissionRequest(params: acp.RequestPermissionRequest): Promise<acp.RequestPermissionResponse> {
+  private async handlePermissionRequest(
+    params: acp.RequestPermissionRequest,
+    requestSignal: AbortSignal,
+  ): Promise<acp.RequestPermissionResponse> {
     const cancelled = (): acp.RequestPermissionResponse => ({ outcome: { outcome: 'cancelled' } })
     if (!this.promptActive || this.sessionId === undefined || params.sessionId !== this.sessionId) return cancelled()
     const handler = this.options.onPermissionRequest
     if (handler === undefined) return cancelled()
-    const signal = this.permissionSignal()
+    const signal = this.permissionSignal(requestSignal)
     if (isAborted(signal)) return cancelled()
     const snapshots = this.promptToolSnapshots
     return resolvePromptPermission(params, {
