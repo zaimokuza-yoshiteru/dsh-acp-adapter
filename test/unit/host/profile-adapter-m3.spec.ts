@@ -1166,6 +1166,8 @@ describe('M3a binding-first ACP provider', () => {
     'resource-missing',
     'authentication-required',
     'handshake-failed',
+    'tools-at-initialize',
+    'tools-at-restore',
     'cancelled',
   ] as const)('continues only a fresh input after a disconnect with %s original session', async (result) => {
     const { sidecar, root } = sidecarAt()
@@ -1184,6 +1186,13 @@ describe('M3a binding-first ACP provider', () => {
     const controller = new AbortController()
     let runtimeId = originalId
     let originalAvailable = result !== 'missing'
+    let toolsPending = result === 'tools-at-initialize' || result === 'tools-at-restore'
+    const checkTools = (phase: typeof result) => {
+      if (toolsPending && result === phase && events.length > 2) {
+        toolsPending = false
+        throw new AcpPromptNotDispatchedError(false, 'tools-unavailable')
+      }
+    }
     const adapter = new AcpProfileAdapter(
       'test',
       profile,
@@ -1198,9 +1207,11 @@ describe('M3a binding-first ACP provider', () => {
           return runtimeId
         },
         initialize: async () => {
+          checkTools('tools-at-initialize')
           if (result === 'handshake-failed' && events.length > 2) throw new Error('Agent executable not found')
         },
         restore: async (binding) => {
+          checkTools('tools-at-restore')
           restoredIds.push(binding.agentSessionId)
           if (result === 'cancelled') {
             controller.abort(new Error('User cancelled reconnect'))
@@ -1245,10 +1256,17 @@ describe('M3a binding-first ACP provider', () => {
         { type: 'step/start', seq: 3, data: { turn: 2, step: 0 } },
         { type: 'user/message', seq: 4, data: next },
       ]
-      const sending = drain(
-        adapter.stream({ ...request(id, next), messages: [first, next], signal: controller.signal }),
-      )
-      if (result === 'resumed') {
+      const sendNext = () =>
+        drain(adapter.stream({ ...request(id, next), messages: [first, next], signal: controller.signal }))
+      if (toolsPending) {
+        await expect(sendNext()).rejects.toMatchObject({ failure: { code: 'ACP_PROMPT_NOT_DISPATCHED' } })
+        expect(await sidecar.readRecoveryState(id)).toEqual(interrupted)
+        expect(await sidecar.readDispatch(id, key)).toMatchObject({ state: 'dispatch-uncertain' })
+        expect(inputs).toHaveLength(1)
+        expect(restoredIds).toEqual([])
+      }
+      const sending = sendNext()
+      if (result === 'resumed' || result === 'tools-at-initialize' || result === 'tools-at-restore') {
         await sending
         expect(inputs).toHaveLength(2)
         expect(inputs[0]).toContainEqual({ type: 'text', text: 'perform this once' })
@@ -2146,6 +2164,26 @@ describe('recovery operation ownership', () => {
     },
   )
 
+  it('keeps the original recovery record while a manual retry is waiting for tools', async () => {
+    const fixture = await setup()
+    const id = fixture.live.id as never
+    try {
+      const previous = await fixture.sidecar.readRecoveryState(id)
+      expect(previous).toBeDefined()
+      vi.spyOn(fixture.runtime, 'restore').mockRejectedValueOnce(
+        new AcpPromptNotDispatchedError(false, 'tools-unavailable'),
+      )
+      await expect(fixture.subject.retryOriginal(id)).rejects.toMatchObject({
+        failure: { code: 'ACP_PROMPT_NOT_DISPATCHED' },
+      })
+      expect(await fixture.sidecar.readRecoveryState(id)).toEqual(previous)
+      await fixture.subject.retryOriginal(id)
+      expect(await fixture.sidecar.readRecoveryState(id)).toMatchObject({ kind: 'healthy' })
+    } finally {
+      await fixture.close()
+    }
+  })
+
   it('retires recovery when the native Agent disposes but retains the same Session', async () => {
     const fixture = await setup()
     const entered = Promise.withResolvers<void>()
@@ -2495,6 +2533,7 @@ describe('DSH history continuation on the ordinary send path', () => {
     'filtered-history',
     'deleted-after-check',
     'previous-unknown',
+    'tools-at-launch-edit',
     'provider-not-found',
     'changed-controls',
     'cancelled-before-send',
@@ -2653,7 +2692,14 @@ describe('DSH history continuation on the ordinary send path', () => {
       const discarded = user('NEVER-FORWARD-UNRECEIPTED')
       const projection = scenario === 'filtered-history' ? [next] : [previous, discarded, answer, next]
       const send = () => drain(candidate!.stream({ ...request(sid, next), messages: projection }))
-      if (['cancelled-before-send', 'restart-after-binding'].includes(scenario)) {
+      if (scenario === 'tools-at-launch-edit') {
+        const original = await sidecar.readRecoveryState(sid as never)
+        prepare.mockRejectedValueOnce(new AcpPromptNotDispatchedError(false, 'tools-unavailable'))
+        await expect(send()).rejects.toMatchObject({ failure: { code: 'ACP_PROMPT_NOT_DISPATCHED' } })
+        expect(await sidecar.readRecoveryState(sid as never)).toEqual(original)
+        expect(start).not.toHaveBeenCalled()
+        expect(sent).toEqual([])
+      } else if (['cancelled-before-send', 'restart-after-binding'].includes(scenario)) {
         await expect(send()).rejects.toThrow()
         expect(sent).toHaveLength(0)
         if (scenario === 'restart-after-binding') {

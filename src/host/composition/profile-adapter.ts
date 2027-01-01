@@ -400,6 +400,19 @@ export interface AcpProfileRuntime {
 
 export type { AcpNativeQuestionBinding } from './profile-permissions.ts'
 
+// A local tool startup race says nothing about the original Agent session.
+// Never replace its recovery record with a failed load for this condition.
+function toolsUnavailable(error: unknown): error is AcpPromptNotDispatchedError {
+  return error instanceof AcpPromptNotDispatchedError && error.reason === 'tools-unavailable'
+}
+
+function toolStartupFailure(error: AcpPromptNotDispatchedError, root?: Context) {
+  const message = hostLocale(root)?.startsWith('zh')
+    ? 'DSH 工具暂时不可用，这次请求尚未发送。请在工具恢复后重试。'
+    : error.message
+  return LlmError.fromFailure({ code: error.code, message }, { cause: error })
+}
+
 /** One independent adapter and runtime per configured ACP profile. */
 export class AcpProfileAdapter extends LlmAdapter {
   private approvalReview: ApprovalReviewScope | undefined
@@ -894,6 +907,20 @@ export class AcpProfileAdapter extends LlmAdapter {
       childId = next.acpSessionId
     } catch (error) {
       await this.releaseRuntime(runtimeKey, next)
+      // The original turn may already have finished. Only the handoff is
+      // pending, and its saved destination is still valid for Continue.
+      if (!forkDispatched && error instanceof AcpForkPreDispatchError && toolsUnavailable(error.cause)) {
+        signal.throwIfAborted()
+        throw LlmError.fromFailure(
+          {
+            code: 'ACP_RECOVERY_REQUIRED',
+            message: hostLocale(this.hostRoot)?.startsWith('zh')
+              ? 'DSH 工具暂时不可用。新目录已保存，工具恢复后继续即可完成会话交接。'
+              : 'DSH tools are temporarily unavailable. The new directory was saved. Continue when the tools are ready to finish the handoff.',
+          },
+          { cause: error },
+        )
+      }
       const outcomeUnknown = forkDispatched && !(error instanceof AcpForkPreDispatchError)
       return await this.recovery.block(
         sessionKey,
@@ -2168,6 +2195,7 @@ export class AcpProfileAdapter extends LlmAdapter {
                 self.runtimes.get(runtimeKey) !== runtime
               )
                 throw error
+              if (toolsUnavailable(error)) throw error
               const interrupted = await originalDisconnect()
               if (!interrupted) {
                 const hint = retryableRestoreMessage(error, hostLocale(self.hostRoot), true)
@@ -2615,6 +2643,7 @@ export class AcpProfileAdapter extends LlmAdapter {
               // A later Stop during teardown must not hide a failed idle restore or replace an uncertain dispatch.
               if (options.signal?.aborted && (error === options.signal.reason || interruptedDispatchKey !== undefined))
                 throw abortReason(options.signal)
+              if (toolsUnavailable(error)) throw error
               const detail = `ACP session restore failed: ${error instanceof Error ? error.message : String(error)}`
               const recovery = classifyRestoreFailure(error, binding.agentSessionId)
               const retryHint =
@@ -4625,6 +4654,7 @@ export class AcpProfileAdapter extends LlmAdapter {
         // Agent. Existing classified failure paths may already have released it.
         if (!retainHealthyRuntimeAfterNotDispatched && !retainCancelledRuntimeForRefreshRetry)
           await self.releaseRuntime(runtimeKey, runtime)
+        if (toolsUnavailable(error)) throw toolStartupFailure(error, self.hostRoot)
         // Setup may fail before the prompt's structured-error boundary. The
         // native UNKNOWN fallback flattens the entire diagnostic cause chain.
         if (error instanceof AcpClientError && error.kind === 'crash')
@@ -4987,6 +5017,7 @@ export class AcpProfileAdapter extends LlmAdapter {
           method = await runtime.restoreForLaunchEdit(binding, lifetime.signal, assertCurrent, plans.observe)
         } catch (error) {
           assertCurrent()
+          if (toolsUnavailable(error)) throw toolStartupFailure(error, this.hostRoot)
           const sender = this.handoffs.get(sessionId)
           if (
             error instanceof AcpRestoreUnsupportedError &&
@@ -5187,6 +5218,7 @@ export class AcpProfileAdapter extends LlmAdapter {
       // A retired recovery has no authority to overwrite its replacement's
       // durable state, even when the old restore finishes with an error.
       assertCurrent()
+      if (toolsUnavailable(error)) throw toolStartupFailure(error, this.hostRoot)
       const detail = `ACP retry failed: ${error instanceof Error ? error.message : String(error)}`
       if (verifiedOriginal) throw LlmError.fromFailure({ message: detail, code: 'ACP_RECOVERY_REQUIRED' })
       const recovery = classifyRestoreFailure(error, binding.agentSessionId)

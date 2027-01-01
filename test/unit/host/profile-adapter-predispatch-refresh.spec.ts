@@ -2,8 +2,9 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { createUserMessage, markAgentLoopRequest } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, LlmError, markAgentLoopRequest } from '@deepseek-ai/dsh-llm'
 import { ACP_CURRENT_CONFIG_MODEL_ID } from '../../../src/contract/model-selection.ts'
+import * as locale from '../../../src/host/composition/host-locale.ts'
 import { AcpProfileAdapter } from '../../../src/host/composition/profile-adapter.ts'
 import { AcpHostContinuity } from '../../../src/host/composition/host-continuity.ts'
 import { createAcpSidecar } from '../../../src/persistence/sidecar.ts'
@@ -18,7 +19,7 @@ interface WireRequest {
   readonly sessionId?: string
 }
 
-async function harness(refresh: Refresh | 'pending-read' = 'directory') {
+async function harness(refresh: Refresh | 'pending-read' | 'unavailable-tools' = 'directory') {
   const root = mkdtempSync(join(tmpdir(), 'acp-predispatch-refresh-'))
   const readStarted = Promise.withResolvers<void>()
   const releaseRead = Promise.withResolvers<void>()
@@ -106,6 +107,7 @@ async function harness(refresh: Refresh | 'pending-read' = 'directory') {
           mcpKey: () => (refresh === 'key' && stale ? 'new-key' : 'original-key'),
           createMcpLease: async () => {
             const first = ++leaseCount === 1
+            if (first && refresh === 'unavailable-tools') return undefined
             const controller = new AbortController()
             if (first) invalidateLease = () => controller.abort()
             return {
@@ -207,6 +209,32 @@ async function drain(stream: AsyncIterable<unknown>): Promise<unknown> {
 const sessionId = 'refresh-session' as never
 
 describe('known pre-dispatch connection refresh', () => {
+  it.each([
+    ['zh-CN', 'DSH 工具暂时不可用'],
+    ['en', 'DSH tools'],
+  ])('reports missing tools in %s before dispatch and dispatches once on explicit retry', async (language, hint) => {
+    const h = await harness('unavailable-tools')
+    const request = h.request('use the local tool')
+    const hostLocale = vi.spyOn(locale, 'hostLocale').mockReturnValue(language)
+    try {
+      const failed = drain(h.adapter.stream(request))
+      await expect(failed).rejects.toBeInstanceOf(LlmError)
+      await expect(failed).rejects.toMatchObject({
+        code: 'ACP_PROMPT_NOT_DISPATCHED',
+        message: expect.stringContaining(hint),
+      })
+      expect(h.wire().map(({ method }) => method)).toEqual(['initialize'])
+      expect(h.dispatches).toHaveLength(0)
+      expect((await h.sidecar.readRecoveryState(sessionId))?.kind).not.toBe('outcome-unknown')
+      await drain(h.adapter.stream(request))
+      expect(h.wire().filter((r) => r.method === 'session/new')).toHaveLength(1)
+      expect(h.wire().filter((r) => r.method === 'session/prompt')).toHaveLength(1)
+    } finally {
+      hostLocale.mockRestore()
+      await h.close()
+    }
+  })
+
   it('settles an unknown stop reason as a failed response without replaying work or losing the session', async () => {
     const h = await harness()
     h.disarm()

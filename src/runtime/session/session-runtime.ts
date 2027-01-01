@@ -247,18 +247,20 @@ export class AcpPromptNotDispatchedError extends Error {
 
   constructor(
     readonly cancelled = false,
-    reason?: 'agent-settings' | 'working-location' | { readonly message: string },
+    readonly reason?: 'agent-settings' | 'working-location' | 'tools-unavailable' | { readonly message: string },
   ) {
     super(
       cancelled
         ? 'The ACP prompt was cancelled before it was sent.'
         : typeof reason === 'object'
           ? reason.message
-          : reason === 'agent-settings'
-            ? 'The Agent settings changed before this request was sent. Review the settings and retry.'
-            : reason === 'working-location'
-              ? 'The working location selected for this request changed. Restore it before retrying.'
-              : 'The ACP connection changed before this request was sent. Retry to continue the original session.',
+          : reason === 'tools-unavailable'
+            ? 'DSH tools became unavailable before this request was sent. Retry when the tools are ready.'
+            : reason === 'agent-settings'
+              ? 'The Agent settings changed before this request was sent. Review the settings and retry.'
+              : reason === 'working-location'
+                ? 'The working location selected for this request changed. Restore it before retrying.'
+                : 'The ACP connection changed before this request was sent. Retry to continue the original session.',
     )
     this.name = 'AcpPromptNotDispatchedError'
   }
@@ -1984,6 +1986,12 @@ export class AcpSessionRuntime {
       setupSignal.throwIfAborted()
       this.mcpKey = this.options.mcpKey?.()
       this.mcpLease = await this.options.createMcpLease?.(connection.agentCapabilities)
+      // A non-empty directory can disappear during injection or HTTP startup.
+      // Never bind a tool-less session to that key: recovery may reuse the same
+      // definitions, so the next turn would not know to open a fresh bridge.
+      if (this.options.createMcpLease && this.mcpKey !== undefined && !this.mcpLease) {
+        throw new AcpPromptNotDispatchedError(false, 'tools-unavailable')
+      }
       const permissions = launch.openCodeProjectPermissions
       const bridge = this.mcpLease
       if (permissions && bridge && isOpenCodePeer(connection.agentInfo?.name)) {
