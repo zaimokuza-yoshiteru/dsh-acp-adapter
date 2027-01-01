@@ -41,6 +41,34 @@ export function codexUsageRetryClock(text: string): string | undefined {
     return codexRetryClock(text.replace(usageNotice, '').replace(/\n{1,2}$/, ''))
 }
 
+// codex-acp 2.14 emits this startup diagnostic as anonymous assistant text.
+// Observe the delivered stream without delaying or removing any of its deltas.
+const metadataWarning =
+  /^Warning: Model metadata for `[A-Za-z0-9][A-Za-z0-9_./:-]{0,127}` not found\. Defaulting to fallback metadata; this can degrade performance and cause issues\.\n\n$/
+
+export function codexMetadataWarnings() {
+  let pending: string | undefined = ''
+  let block: number | undefined
+  let seen = false
+  return {
+    observe(text: string, position: number) {
+      if (pending === undefined || (!pending && !text.trim())) return
+      // Never assemble a notice across a tool, thought or steering boundary.
+      if ((pending && position !== block) || pending.length + text.length > 512) {
+        pending = undefined
+        return
+      }
+      block = position
+      pending += text
+      if (metadataWarning.test(pending)) {
+        seen = true
+        pending = ''
+      }
+    },
+    matches: () => seen && pending === '',
+  }
+}
+
 const browserCompletionPrefix = '::browser-complete{title="'
 const browserCompletionLimit = 512
 

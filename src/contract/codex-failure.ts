@@ -105,12 +105,20 @@ export function readCodexClock(text: string, zh: boolean, review: boolean): Fail
   return value ? codexClockCopy(value, review) : undefined
 }
 
+export const codexMissingMetadata = {
+  zh: 'Codex 缺少该模型的描述信息，已使用默认值。',
+  en: 'Codex used default values because information about this model was unavailable.',
+}
+
 /** The immutable diagnostic stays in Details. Rebuild only an adapter-authored
  * header and the immediately following instruction, in the viewer's language. */
-export function codexFailureSummary(code: string, diagnostic: string, zh: boolean): string | undefined {
+export function codexFailureSummary(code: string, detail: string, zh: boolean): string | undefined {
   const review = code === 'ACP_PROTOCOL_ERROR' || code === 'ACP_NO_VISIBLE_RESPONSE'
   if (!review && code !== 'ACP_RESOURCE_EXHAUSTED') return
   for (const source of ['zh', 'en'] as const) {
+    const suffix = '\n' + codexMissingMetadata[source]
+    const diagnostic =
+      code === 'ACP_NO_VISIBLE_RESPONSE' && detail.endsWith(suffix) ? detail.slice(0, -suffix.length) : detail
     const sourceZh = source === 'zh'
     const space = sourceZh ? '' : ' '
     if (review && diagnostic === codexDenied[source]) return localizedFailure(codexDenied, zh)

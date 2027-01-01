@@ -201,12 +201,18 @@ import { hostLocale } from './host-locale.ts'
 import { acpDirectoryForkMessage } from '../../contract/fork-messages.ts'
 import { forkReplayMatchesBinding, forkSourceHint, inheritedForkMessage } from './native-fork.ts'
 import { AcpClientError, AcpDisconnectedError } from '../../protocol/v1/errors.ts'
-import { checkCodexUsage, codexClockCopy, codexDenied, codexReviewLimit } from '../../contract/codex-failure.ts'
+import {
+  checkCodexUsage,
+  codexClockCopy,
+  codexDenied,
+  codexMissingMetadata,
+  codexReviewLimit,
+} from '../../contract/codex-failure.ts'
 import { localizedFailure, disconnectedAfterSend } from '../../contract/turn-failure.ts'
 import { codeBuddyRefusalFailure, requestFailureMessage, signInFailureHint } from '../../protocol/v1/request-error.ts'
 import { isCodeBuddyConnection } from '../../agents/codebuddy.ts'
 import { antigravityVerificationNotice } from '../../agents/antigravity.ts'
-import { codexUsageRetryClock } from '../../agents/codex.ts'
+import { codexMetadataWarnings, codexUsageRetryClock } from '../../agents/codex.ts'
 import { AcpHostContinuity, ensureHostContinuity } from './host-continuity.ts'
 import { AcpHostSettlementError } from '../../runtime/session/mcp-lease.ts'
 import { AcpSteeringRequestError, supportsFork } from '../../protocol/v1/connection.ts'
@@ -3312,6 +3318,7 @@ export class AcpProfileAdapter extends LlmAdapter {
         let failure: unknown
         let cancelledRuntimeRetirement: Promise<void> | undefined
         let visibleContentEmitted = false
+        let metadataWarnings = profileKind === 'codex' ? codexMetadataWarnings() : undefined
         const verification =
           profileKind === 'antigravity' &&
           runtime.agentInfo?.name === 'Antigravity ACP Server' &&
@@ -3343,7 +3350,10 @@ export class AcpProfileAdapter extends LlmAdapter {
           messageId?: string | null,
         ): Promise<void> => {
           verification?.observe(content)
-          if (profileKind === 'codex' && runtime.agentInfo?.name === '@agentclientprotocol/codex-acp') {
+          const codex = activities.isCodexPeer()
+          if (!codex || !runtime.acpSessionId || content.type !== 'text' || (messageId != null && content.text.trim()))
+            metadataWarnings = undefined
+          if (codex) {
             usageClock =
               content.type === 'text'
                 ? { anchor: observation.anchor, clock: codexUsageRetryClock(content.text) }
@@ -3355,6 +3365,7 @@ export class AcpProfileAdapter extends LlmAdapter {
             // cannot mask ACP_NO_VISIBLE_RESPONSE.
             if (content.text.trim().length > 0) noteVisibleResponse(observation)
             reply.text(content.text, messageId)
+            metadataWarnings?.observe(content.text, reply.position)
             return
           }
           if (content.type === 'image' && self.attachments?.saveImages !== undefined) {
@@ -4009,11 +4020,10 @@ export class AcpProfileAdapter extends LlmAdapter {
                           }
                         : {}),
                   }
+            const metadataOnly = metadataWarnings?.matches()
+            const hasReply = visibleContentEmitted && !metadataOnly
             const responseLocale =
-              response.stopReason !== 'end_turn' ||
-              !visibleContentEmitted ||
-              profileKind === 'devin' ||
-              verification?.matches()
+              response.stopReason !== 'end_turn' || !hasReply || profileKind === 'devin' || verification?.matches()
                 ? turnLocale()
                 : undefined
             const reportedFinish = finishReason(
@@ -4126,7 +4136,7 @@ export class AcpProfileAdapter extends LlmAdapter {
             // This records a delivered Host tool result, not completion of the user's broader task.
             const finalReason =
               responseFinish.kind === 'stop' &&
-              !visibleContentEmitted &&
+              !hasReply &&
               !interruptedForInput &&
               !hasCompletedReport &&
               !hasConcludedTurnTool &&
@@ -4138,10 +4148,10 @@ export class AcpProfileAdapter extends LlmAdapter {
                       code: delegationBlock ? 'ACP_DELEGATED_INPUT_REQUIRED' : 'ACP_NO_VISIBLE_RESPONSE',
                       message:
                         delegationBlock ??
-                        (response.stopReason === 'end_turn'
+                        ((response.stopReason === 'end_turn'
                           ? approvalFailureMessage(isChinese, activities.approvalFailure(currentAnchor, failedTools))
-                          : undefined) ??
-                        emptyResponseMessage(isChinese, hasFailedTool),
+                          : undefined) ?? emptyResponseMessage(isChinese, hasFailedTool)) +
+                          (metadataOnly ? '\n' + localizedFailure(codexMissingMetadata, isChinese) : ''),
                     },
                   }
                 : responseFinish.kind === 'stop' && !interruptedForInput && hasMissingDevinFollowUp
