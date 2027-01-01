@@ -41,6 +41,7 @@ import { installNativePermissionControl } from './ui/native-permission-control.t
 import { installMemberModelPickerGuard } from './ui/member-model-picker.ts'
 import { installNativeToolRenderer } from './ui/native-tool-renderer.ts'
 import { installAcpAssistantStream } from './ui/AcpAssistantStream.ts'
+import { installAcpFileLinks } from './ui/acp-file-links.ts'
 import { AcpActivityJournalHub } from './data/activity-journal.ts'
 import { AcpUiFeedback, followAcpQuestionLimitations, type AcpUiOutcome } from './data/feedback.ts'
 import type {} from '@deepseek-ai/dsh-client-ui-model-selection/client'
@@ -454,6 +455,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
     },
   )
   installNativeToolRenderer(ctx)
+  installAcpFileLinks(ctx, sessions)
   installAcpAssistantStream(ctx, {
     journalHub,
     t: ctx.locale.bind('acpActivity'),

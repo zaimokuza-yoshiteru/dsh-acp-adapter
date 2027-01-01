@@ -149,6 +149,10 @@ Find most features under **Plugins** or **Plugins → More**. Availability varie
 | Computer use                                  | Requires an available computer-use service. Older custom presets also need `tool-cua`. Look for `cua` in the program tools for Agent Mode or `cua_run_code` in Legacy mode.                                                                                                                                                                                                                                                                                                        |
 | Developer tools                               | A zero total can mean unknown usage. Redact sensitive information in Host `fetch` logs before sharing.                                                                                                                                                                                                                                                                                                                                                                             |
 
+## Open a file from a reply
+
+After an ACP reply finishes, select a Markdown link pointing to a file such as `file:///D:/project/README.md#L10-L20` to preview a file in the current local project. DSH jumps to the first line of the range. For remote projects, ask the Agent for a project-relative link. Previewing a file does not grant the Agent access.
+
 ## Find past messages
 
 Use DSH sidebar search to find indexed prompts, replies and reasoning. Select a result to reopen the conversation. Tools run by the Agent itself may be absent from DSH tool search. Expand the tool steps for the relevant turn in the original conversation. You can also check diagnostics for permissions, file operations and terminal activity.

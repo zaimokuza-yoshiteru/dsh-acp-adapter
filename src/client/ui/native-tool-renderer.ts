@@ -122,6 +122,7 @@ export function composeStockSlot(
   ctx: Context,
   slot:
     | 'conversation.view'
+    | 'conversation.chat.node'
     | 'conversation.input.permission'
     | 'conversation.input.overlay'
     | 'conversation.input.dock'
