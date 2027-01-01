@@ -5,7 +5,7 @@
 <h1 align="center">DSH ACP Adapter</h1>
 
 <p align="center">
-  <a href="https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.1-alpha.1"><img alt="DSH 0.4.1-alpha.1" src="https://img.shields.io/badge/DSH-0.4.1--alpha.1-4263EB"></a>
+  <a href="https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.1-alpha.2"><img alt="DSH 0.4.1-alpha.2" src="https://img.shields.io/badge/DSH-0.4.1--alpha.2-4263EB"></a>
   <a href="https://www.npmjs.com/package/@zaimokuza/dsh-acp-adapter?activeTab=versions"><img alt="npm latest" src="https://img.shields.io/npm/v/%40zaimokuza%2Fdsh-acp-adapter/latest?label=npm%20latest"></a>
   <a href="https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/actions/workflows/ci.yml/badge.svg?branch=0.4.1-alpha&amp;event=push"></a>
 </p>
@@ -33,9 +33,9 @@ The bare name installs npm’s `latest`. **For DSH Alpha, copy the full package 
 | DSH           | Paste into “Package name or address”         |
 | ------------- | -------------------------------------------- |
 | 0.4.0-rc.2    | `@zaimokuza/dsh-acp-adapter@0.4.0-rc.2.6`    |
-| 0.4.1-alpha.1 | `@zaimokuza/dsh-acp-adapter@0.4.1-alpha.1.2` |
+| 0.4.1-alpha.2 | `@zaimokuza/dsh-acp-adapter@0.4.1-alpha.2.1` |
 
-> **Shared hosts** DSH 0.4.1 Alpha tools `write` and `apply_patch` request `0644` when creating files on POSIX. Keep sensitive files in a private directory. If you use SSH, [check permissions on the remote host](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.1-alpha.1/docs/upgrade-guide/v0.4.0-rc.2/new-text-file-permissions/guide.md).
+> **Shared hosts** Keep sensitive files in a private directory. Check [file creation permissions](docs/native-reuse.en.md#tools-and-results), including on SSH hosts.
 
 After a DSH upgrade, the adapter may appear as “Not running” under `@zaimokuza/dsh-acp-adapter`. Keep it installed and follow the steps below. Only compatible versions have an update button.
 
@@ -60,7 +60,7 @@ After a DSH upgrade, the adapter may appear as “Not running” under `@zaimoku
 - **Adjust the mode** at the bottom left before sending your first message. Once connected, check which settings the Agent confirmed. You can also check Agent commands and [account usage](docs/native-reuse.en.md#account-and-usage).
 - **Choose a reasoning effort** for supported models. After a connection check, open **Edit → Default reasoning effort** to set a default or [customize individual models](docs/native-reuse.en.md#sessions-and-input).
 - **Review actions** before approving them. The Agent controls its own tools. DSH separately checks permissions and arguments for host tools. You can enable [AI approval](docs/permission-policy.en.md#ai-approval) with an independent reviewer. It is off by default.
-- **Inspect results** by expanding an edit or opening a file delivered through DSH. Supported formats open in the sidebar. [Tools and results](docs/native-reuse.en.md#tools-and-results)
+- **Inspect results** by expanding an edit, opening a file card or following a local file link in a reply. You can edit and save supported UTF-8 files in the sidebar. [Tools and results](docs/native-reuse.en.md#tools-and-results)
 - **Hand off work** when switching Agents, or start a blank conversation. Review the workspace, summary and attachments before sending. The Agent and its model provider may receive the selected content. [Sessions and handoffs](docs/native-reuse.en.md#sessions-and-input)
 
 [Teams](docs/permission-policy.en.md#team-scoped-rules-and-background-runs) · [Experimental features](docs/native-reuse.en.md#experimental-dsh-features-with-acp) · [Other Agents](docs/agent-compatibility.en.md) · [Report an issue](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues)
