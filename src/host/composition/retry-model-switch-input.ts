@@ -61,19 +61,19 @@ export async function retryModelSwitchInput(
     new RemoteError('session/agent-busy', 'The unsent input is no longer available for retry.', {
       reason: 'STALE_ACP_MODEL_SWITCH',
     })
-  const query = ctx.get('sessionQuery', false)
+  const query = ctx.get('sessionQuery')
   if (query === undefined) throw unavailable()
-  const active = ctx.get('agents', false)?.get(id)
-  const attached = ctx.get('sessions', false)?.get(id)
+  const active = ctx.get('agents')?.get(id)
+  const attached = ctx.get('sessions')?.get(id)
   const allowed = () => {
     signal.throwIfAborted()
-    return authorized() && serviceIdentity(ctx.get('sessionQuery', false)) === serviceIdentity(query)
+    return authorized() && serviceIdentity(ctx.get('sessionQuery')) === serviceIdentity(query)
   }
   using observation = await query.observeSession(id, { signal })
   const currentCut = () =>
     allowed() &&
-    ctx.get('agents', false)?.get(id) === active &&
-    ctx.get('sessions', false)?.get(id) === attached &&
+    ctx.get('agents')?.get(id) === active &&
+    ctx.get('sessions')?.get(id) === attached &&
     (attached === undefined
       ? observation.source === 'prepared'
       : observation.source === 'live' && attached.seq === observedLength(observation))
@@ -89,7 +89,7 @@ export async function retryModelSwitchInput(
   const { ticket, input: message } = retry
   if (ticket.committed && (await sidecar.readDispatch(id, ticket.committed.dispatchKey))) throw unavailable()
   if (!currentCut() || !matchesRetryInput(message, ticket, caller)) throw unavailable()
-  const controller = ctx.get('sessionController', false)
+  const controller = ctx.get('sessionController')
   const resolved = active === undefined ? await controller?.resolveAgent(id) : { agent: active }
   if (resolved === undefined || 'error' in resolved) throw unavailable()
   const { agent } = resolved
@@ -109,12 +109,12 @@ export async function retryModelSwitchInput(
       maintenanceSignal.throwIfAborted()
       return (
         allowed() &&
-        ctx.get('agents', false)?.get(id) === agent &&
-        ctx.get('sessions', false)?.get(id) === session &&
+        ctx.get('agents')?.get(id) === agent &&
+        ctx.get('sessions')?.get(id) === session &&
         agent.session === session &&
         session.seq === head &&
         matchesRetryInput(message, ticket, caller) &&
-        !ctx.get('workspaceRegistry', false)?.archivedSessionIds.includes(id) &&
+        !ctx.get('workspaceRegistry')?.archivedSessionIds.includes(id) &&
         !agent.inbox.nextTurn.length &&
         !agent.inbox.nextStep.length &&
         isDeepStrictEqual(readSessionFacts(ctx, session).unsentModelSwitch, { ...ticket, failureSeq })
@@ -137,7 +137,7 @@ export async function retryModelSwitchInput(
     const currentRoute = () => {
       const selected = agent.model.current()
       if (selected) return selected
-      const fallback = ctx.get('agentDefaultModel', false)?.currentSelection()
+      const fallback = ctx.get('agentDefaultModel')?.currentSelection()
       return firstTurnDraft()?.provider === fallback?.provider ? fallback : undefined
     }
     const current = currentRoute()

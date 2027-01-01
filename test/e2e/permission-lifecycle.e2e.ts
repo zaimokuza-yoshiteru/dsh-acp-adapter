@@ -81,7 +81,7 @@ async function fixture(profile: 'devin' | 'antigravity' | 'opencode' | 'codex', 
       const load = createRequire(join(installedAdapterDirectory, 'package.json'))
       const entry = load.resolve('@zaimokuza/dsh-acp-adapter/permission-policy')
       const { default: Plugin } = await host.ctx.loader.import(pathToFileURL(entry).href)
-      await host.ctx.plugin(Plugin)
+      await host.ctx.use(Plugin)
       const rule = async (request: AcpExternalPolicyRequest): Promise<'allow-once' | 'not-applicable'> => {
         const args = request.params.toolCall.rawInput as { file_path?: string; sandbox_permissions?: string }
         const name = request.dshTool?.name

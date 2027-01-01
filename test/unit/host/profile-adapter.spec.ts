@@ -673,16 +673,16 @@ describe('AcpProfileAdapter generation and dispatch boundaries', () => {
     'projects the real DSH effective context through composition into a new ACP binding (%s)',
     async (mode) => {
       const ctx = new Context()
-      await ctx.plugin(SessionStore)
-      await ctx.plugin(MemorySessionDataService)
-      await ctx.plugin(SessionProjectionRegistry)
-      await ctx.plugin(SystemPrompt, {})
-      await ctx.plugin(ToolRuntime)
+      await ctx.use(SessionStore)
+      await ctx.use(MemorySessionDataService)
+      await ctx.use(SessionProjectionRegistry)
+      await ctx.use(SystemPrompt, {})
+      await ctx.use(ToolRuntime)
       if (mode === 'ptc') {
         ctx.provide('ptcRuntime', { language: 'typescript', programFormat: 'function-body' } as never)
         new PtcToolRegistry(ctx, { name: 'run_code' }).mountRoot()
       } else ctx.tools.setRoot(new NativeToolRegistry())
-      await ctx.plugin(AcpSessionFacts)
+      await ctx.use(AcpSessionFacts)
       try {
         const native = await createLiveSession(ctx, { id: SessionId('native-before-acp'), meta: { cwd: '/workspace' } })
         ctx.provide('workingDirectory', { get: () => '/workspace' } as never)

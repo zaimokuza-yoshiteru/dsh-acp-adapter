@@ -56,10 +56,10 @@ afterEach(async () => {
 async function harness(): Promise<Context> {
   const ctx = new Context()
   contexts.push(ctx)
-  await ctx.plugin(SessionStore)
-  await ctx.plugin(MemorySessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(AcpSessionFacts)
+  await ctx.use(SessionStore)
+  await ctx.use(MemorySessionDataService)
+  await ctx.use(SessionProjectionRegistry)
+  await ctx.use(AcpSessionFacts)
   return ctx
 }
 
@@ -719,7 +719,7 @@ describe('ACP execution SessionProjection integration', () => {
   it('lets only the named owner update the occupied native todo dock, including after another writer takes it', async () => {
     const ctx = await harness()
     ctx.provide('tools', { register: () => {} } as never)
-    await ctx.plugin(nativeTodo, { allowParallelInProgress: true })
+    await ctx.use(nativeTodo, { allowParallelInProgress: true })
     const session = await createLiveSession(ctx, { id: SessionId('plans-dock') })
     const view = acpSessionView(ctx, session)!
     const dock = () => ctx.sessionProjections.getProjections(session, new Set(['todos', 'acpPlanDock'])).values
@@ -773,9 +773,9 @@ describe('ACP execution owner readiness', () => {
   async function ownerHarness() {
     const ctx = new Context()
     contexts.push(ctx)
-    await ctx.plugin(SessionStore)
-    await ctx.plugin(MemorySessionDataService)
-    await ctx.plugin(SessionProjectionRegistry)
+    await ctx.use(SessionStore)
+    await ctx.use(MemorySessionDataService)
+    await ctx.use(SessionProjectionRegistry)
     return ctx
   }
 
@@ -794,7 +794,7 @@ describe('ACP execution owner readiness', () => {
         },
       }),
     )
-    const loading = ctx.plugin(AcpSessionFacts)
+    const loading = ctx.use(AcpSessionFacts)
     await entered.promise
     expect(ctx.get('acpSessionFacts')).toBeUndefined()
     const session = await createLiveSession(ctx, { id: SessionId('facts-delayed') })
@@ -807,7 +807,8 @@ describe('ACP execution owner readiness', () => {
 
   it('keeps an admitted reader current while its unpublished owner drains', async () => {
     const ctx = await ownerHarness()
-    const owner = await ctx.plugin(AcpSessionFacts)
+    const owner = ctx.use(AcpSessionFacts)
+    await owner
     const session = await createLiveSession(ctx, { id: SessionId('facts-draining') })
     const read = sessionFactsReader(ctx)
     const view = acpSessionView(ctx, session)!
@@ -830,7 +831,7 @@ describe('ACP execution owner readiness', () => {
     expect(read(session).turnOpen).toBe(false)
     expect(view.facts.turnOpen).toBe(false)
     expect(checkpointRowsOf(ctx, session).acpExecution?.val).toMatchObject({ turnOpen: false })
-    await ctx.plugin(AcpSessionFacts)
+    await ctx.use(AcpSessionFacts)
     expect(readSessionFacts(ctx, session).turnOpen).toBe(false)
     expect(readSessionFacts(ctx, fresh).hasSemanticHistory).toBe(false)
   })
@@ -849,8 +850,8 @@ describe('ACP execution owner readiness', () => {
         view: (state) => ({ externalSubagent: state.externalSubagent }),
       },
     })
-    const loading = ctx.plugin(AcpSessionFacts)
-    await expect(loading.await()).rejects.toThrow('already registered at stateVersion 99')
+    const loading = ctx.use(AcpSessionFacts)
+    await expect(loading.then()).rejects.toThrow('already registered at stateVersion 99')
     expect(ctx.get('acpSessionFacts')).toBeUndefined()
     expect(errors).toHaveBeenCalled()
     errors.mockRestore()
@@ -871,7 +872,7 @@ describe('ACP execution owner readiness', () => {
         },
       }),
     )
-    const loading = ctx.plugin(AcpSessionFacts)
+    const loading = ctx.use(AcpSessionFacts)
     await entered.promise
     const disposal = loading.dispose()
     release.resolve()
@@ -880,7 +881,7 @@ describe('ACP execution owner readiness', () => {
     const session = await createLiveSession(ctx, { id: SessionId('facts-replacement') })
     expect(ctx.sessionProjections.getProjections(session).values.acpExecution).toBeUndefined()
     spy.mockRestore()
-    await ctx.plugin(AcpSessionFacts)
+    await ctx.use(AcpSessionFacts)
     appendUserStep(session, 1, 1, 'after replacement')
     expect(readSessionFacts(ctx, session).hasSemanticHistory).toBe(true)
   })
@@ -897,7 +898,7 @@ describe('live DSH history continuation guard', () => {
         throw new Error('Search is outside this fixture')
       }
     }
-    await ctx.plugin(LiveQuery)
+    await ctx.use(LiveQuery)
     const id = SessionId('source-history')
     const session = await createLiveSession(ctx, { id: id })
     const marker = replay(id)

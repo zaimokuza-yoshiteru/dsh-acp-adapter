@@ -392,13 +392,13 @@ export async function createDshToolBridge(
   readOpenCodeProjectTools?: () => readonly string[],
   readAllowUnobservedRestoredWrites?: () => boolean,
 ): Promise<AcpMcpLease | undefined> {
-  const trace = ctx.get('acpLiveDiagnostics', false)
+  const trace = ctx.get('acpLiveDiagnostics')
   const liveDiagnosticTraceEnabled = () => trace?.enabled() === true
   const liveDiagnosticId = (kind: string, value: unknown) => trace?.id(kind, value)
   const liveDiagnosticFingerprint = (kind: string, value: unknown) => trace?.fingerprint(kind, value)
   const collectLiveDiagnostic = <T>(factory: () => T): T | undefined => trace?.collect(factory)
   const emitLiveDiagnostic = (event: Parameters<LiveDiagnosticTrace['emit']>[0]) => trace?.emit(event)
-  const agents = ctx.get('agents', false)
+  const agents = ctx.get('agents')
   const bridge = bridgeDefinitions(
     ctx,
     sessionId,
@@ -446,8 +446,8 @@ export async function createDshToolBridge(
     ...(readAdmission === undefined ? {} : { readAdmission }),
     // Cordis service lookup proxies do not establish actual owner identity.
     isConnectionAvailable: () =>
-      ctx.get('tools', false) !== undefined &&
-      ctx.get('agents', false)?.get(sessionId as never) === agent &&
+      ctx.get('tools') !== undefined &&
+      ctx.get('agents')?.get(sessionId as never) === agent &&
       (teamContext?.isLive() ?? true),
   })
   const programCallReceipts = new ProgramCallReceipts()
@@ -499,14 +499,15 @@ export async function createDshToolBridge(
   let previousArgsByTool: Map<string, string | undefined> | undefined = liveDiagnosticTraceEnabled()
     ? new Map()
     : undefined
-  const serviceContext = ctx[Context.root] ?? ctx
+  const isHostContext = ctx[Context.root] !== undefined
+  let serviceContext = ctx
   // A Host without a Session store may rely on the Agent registry alone.
   // Withdrawing an existing store must not silently weaken that check.
-  const requireSessionOwner = serviceContext.get('sessions', false) !== undefined
+  const requireSessionOwner = serviceContext.get('sessions') !== undefined
   const currentFeedbackAgent = () => {
-    const registry = serviceContext.get('agents', false) ?? (ctx[Context.root] === undefined ? agents : undefined)
+    const registry = serviceContext.get('agents') ?? (isHostContext ? undefined : agents)
     const target = registry?.get(sessionId as never)
-    const sessions = serviceContext.get('sessions', false)
+    const sessions = serviceContext.get('sessions')
     if (target?.id !== sessionId) return
     if (sessions ? sessions.get(sessionId as never) !== target.session : requireSessionOwner) return
     return target
@@ -654,8 +655,7 @@ export async function createDshToolBridge(
     )
       return result
     // The native delegation tools inherit the parent's directory; none accepts a cwd argument.
-    const workspace =
-      definition.name === 'send_message' ? undefined : ctx.get('workingDirectory', false)?.get(agent.session)
+    const workspace = definition.name === 'send_message' ? undefined : ctx.get('workingDirectory')?.get(agent.session)
     return withDshTeamPermissionPresentation(result, { tool: definition.name, ...(workspace && { workspace }) })
   }
   const { identityOf, definitionOf, elicitationTarget, inspectPermission } = bridgeToolIdentity(
@@ -700,7 +700,16 @@ export async function createDshToolBridge(
   let retirePipelineConsumer: (() => Promise<void>) | undefined
   let pipelineOwnerClosing = false
   let pipeline: ToolExecutionPipeline | undefined
-  const pipelineOwner = await ctx.inject(['tools'], (child) => {
+  // An accepted call may still need the original inbox while its providers are
+  // unloading. Cordis keeps these dependencies readable by this consumer until
+  // settlement. Standalone bridges provide their own lookup outside Cordis.
+  const dependencies = ['tools']
+  if (isHostContext) {
+    dependencies.push('agents')
+    if (requireSessionOwner) dependencies.push('sessions')
+  }
+  const pipelineOwner = ctx.inject(dependencies, (child) => {
+    if (isHostContext) serviceContext = child
     pipeline = new ToolExecutionPipeline(child, {
       get: (name, scope, step) => {
         const tool = currentTool(tools, name, scope)
@@ -709,6 +718,9 @@ export async function createDshToolBridge(
     })
     child.effect(() => async () => {
       pipelineOwnerClosing = true
+      // A provider restart only deactivates consumers. Permanently detach this
+      // lease so Cordis cannot reattach it. Its own disposer waits for us.
+      if (!child.fiber.isDisposed) void child.fiber.dispose().catch((error) => ctx.logger.error(error))
       lifetime.abort(new Error('DSH tools provider unloaded'))
       try {
         await retirePipelineConsumer?.()
@@ -716,12 +728,18 @@ export async function createDshToolBridge(
         // Transport grace is not a bound on accepted native execution. Keep
         // this actual tools consumer alive through result/feedback settlement.
         await waitForAcceptedCalls()
+        // Later retries resolve in the original isolation realm, never in a different root registry.
+        serviceContext = ctx
       }
     })
   })
+  // The optional tools provider can be withdrawn between enumeration and injection.
+  // Retire a pending consumer so a later provider cannot revive this stale lease.
+  const activation = await pipelineOwner.settle()
   const executionPipeline = pipeline
-  if (executionPipeline === undefined || pipelineOwnerClosing) {
+  if (!('value' in activation) || !pipelineOwner.isReady || !executionPipeline || pipelineOwnerClosing) {
     await pipelineOwner.dispose()
+    if ('reason' in activation) throw activation.reason
     return undefined
   }
   const http = createServer((request, response) => {
@@ -1178,7 +1196,7 @@ export async function createDshToolBridge(
             result.content,
             bodySignal,
             capabilities?.promptCapabilities?.image === true,
-            ctx.get('attachments', false),
+            ctx.get('attachments'),
           )
           if (
             result.isError &&
@@ -1334,7 +1352,7 @@ export async function createDshToolBridge(
             !agent.session.header.delegationDepth
           ) {
             try {
-              const workspace = ctx.get('workingDirectory', false)?.get(agent.session)
+              const workspace = ctx.get('workingDirectory')?.get(agent.session)
               const files =
                 workspace &&
                 confirmedToolFiles(callAdmission.turn, workspace, definition.name, result, hostCallId, programEvents)
@@ -1704,7 +1722,7 @@ export async function createDshToolBridge(
         return
       return {
         text: `DSH blocked ${name} before approval. ${acpWorktreeUnsupported.en}`,
-        isCurrentOwner: () => ctx.get('agents', false)?.get(agent.id) === agent,
+        isCurrentOwner: () => ctx.get('agents')?.get(agent.id) === agent,
         notify() {
           ctx.emit('api-session/error', agent.id, `${acpWorktreeUnsupported.en} (ACP_WORKTREE_FORK_REQUIRED)`)
         },
@@ -1731,7 +1749,7 @@ export async function createDshToolBridge(
         return {
           denial: {
             text: 'DSH rejected the previous apply_patch request. ' + result.error,
-            isCurrentOwner: () => ctx.get('agents', false)?.get(agent.id) === agent,
+            isCurrentOwner: () => ctx.get('agents')?.get(agent.id) === agent,
           },
         }
       if (result || wrapped) return { ...(wrapped && { arguments: wrapped }), ...result }

@@ -71,7 +71,7 @@ async function fixture() {
     register: () => () => {},
     getProjections: (session: Agent['session']) => liveProjectionSnapshot(facts.get(session.id)),
   } as never)
-  await ctx.plugin(NativeQuestions.default)
+  await ctx.use(NativeQuestions.default)
   const native = ctx.get('userQuestions') as unknown as AcpNativeUserQuestionService
   const add = (id: string, parent?: Agent): Agent => {
     const scope = new Context()

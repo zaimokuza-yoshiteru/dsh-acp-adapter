@@ -12,10 +12,10 @@ import { apply as installControl } from '@deepseek-ai/dsh-tool-subagent-control'
 describe('published native subagent tools survive the ACP bridge', () => {
   it.each(['Teams absent', 'Teams present with independent child'])('%s', async (scenario) => {
     const ctx = new Context()
-    await ctx.plugin(MemorySessionDataService)
-    await ctx.plugin(SessionProjectionRegistry)
-    await ctx.plugin(SystemPrompt, {})
-    await ctx.plugin(ToolRuntime)
+    await ctx.use(MemorySessionDataService)
+    await ctx.use(SessionProjectionRegistry)
+    await ctx.use(SystemPrompt, {})
+    await ctx.use(ToolRuntime)
     ctx.tools.setRoot(new NativeToolRegistry())
     installControl(ctx)
     ctx.tools.register(

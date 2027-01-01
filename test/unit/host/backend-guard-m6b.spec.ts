@@ -126,7 +126,7 @@ describe('ACP backend guard', () => {
       })
       ctx.provide('acpSessionFacts', { read: (owner: { facts: unknown }) => owner.facts })
       ctx.on('agent/pre-step', compact)
-      await ctx.plugin((scope) => {
+      await ctx.use((scope) => {
         installAcpBackendGuard(scope, {
           sidecar: sidecar(undefined),
           ownsProvider: (provider) => provider === 'acp-codex' || provider === 'acp-devin',
@@ -187,7 +187,7 @@ describe('ACP backend guard', () => {
         getProjections: () => liveProjectionSnapshot({ subagent: null, acpExecution: { externalSubagent: false } }),
       })
       ctx.provide('acpSessionFacts', { read: (owner: { facts: unknown }) => owner.facts })
-      await ctx.plugin((scope) => {
+      await ctx.use((scope) => {
         installAcpBackendGuard(scope, {
           sidecar: sidecar(undefined),
           ownsProvider: (provider) => provider === 'acp-codex',

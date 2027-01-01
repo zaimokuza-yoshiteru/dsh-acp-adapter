@@ -26,10 +26,10 @@ function coldAllowsLocal(data: ReadonlySessionData): boolean {
  * automatic delivery when neither endpoint requires a host decision. */
 export function hasLocalToolHost(ctx: Context, subject: Session | string, cold?: ReadonlySessionData): boolean {
   try {
-    const session = typeof subject === 'string' ? ctx.get('sessions', false)?.get(SessionId(subject)) : subject
-    const directories = ctx.get('workingDirectory', false)
-    const policy = ctx.get('execHostPolicy', false)
-    const registry = ctx.get('sessionProjections', false)
+    const session = typeof subject === 'string' ? ctx.get('sessions')?.get(SessionId(subject)) : subject
+    const directories = ctx.get('workingDirectory')
+    const policy = ctx.get('execHostPolicy')
+    const registry = ctx.get('sessionProjections')
     const observed = session ?? cold
     if (session) {
       if (policy) {
@@ -58,7 +58,7 @@ export async function observeColdSources(ctx: Context, ids: readonly string[], s
   try {
     for (const source of new Set(ids)) {
       const id = SessionId(source)
-      if (ctx.get('sessions', false)?.get(id)) continue
+      if (ctx.get('sessions')?.get(id)) continue
       const cut = observations.use(await ctx.sessionQuery.observeSession(id, { signal, projectionMode: 'none' }))
       if (cut.header.id !== id || cut.header.origin === 'subagent') throw transferHostError(ctx)
       data.set(source, cut.data)
@@ -71,7 +71,7 @@ export async function observeColdSources(ctx: Context, ids: readonly string[], s
   return {
     check(source: string, target: Session) {
       signal.throwIfAborted()
-      const sessions = ctx.get('sessions', false)
+      const sessions = ctx.get('sessions')
       if (
         sessions?.get(target.id) !== target ||
         (!data.has(source) && !sessions.get(SessionId(source))) ||

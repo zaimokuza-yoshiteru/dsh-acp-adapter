@@ -45,8 +45,8 @@ export function revisitForgePanel(
     const panel: ForgePanel | undefined = ctx.get('forgePanel')
     if (
       !panel ||
-      ctx.get('agents', false)?.get(agent.id) !== agent ||
-      ctx.get('workingDirectory', false)?.get(agent.session) !== value.cwd ||
+      ctx.get('agents')?.get(agent.id) !== agent ||
+      ctx.get('workingDirectory')?.get(agent.session) !== value.cwd ||
       !hasLocalToolHost(ctx, agent.session) ||
       !nativeToolProvider(ctx, agent, definition, `@deepseek-ai/dsh-tool-${definition.name}`)
     )

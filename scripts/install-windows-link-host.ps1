@@ -20,8 +20,8 @@ for ($parent = [IO.DirectoryInfo]::new($directory); $parent.FullName -ne $temp; 
 }
 
 # Pinned from https://download.deepseek.com/dsh-desk/feeds/win-x64/develop.yml
-$version = '0.4.1-alpha.1'
-$expected = 'yHfvSULQ7LdMuwCmP2XJSi5NIQfPGYMTr/EddCQ46YGD3YJv1xXiNAi1oeAGOAyry5Gpmy6NQpvBo1y7PtCAkA=='
+$version = '0.4.1-alpha.2'
+$expected = 'CWhbBYPq7hStjO87rYyM1nJCWW6BiiTgC9WjN41ugphwC7bKxnxYGV0U1lS4xdvzRTBHd/eT2yg1LNG9TSwwVQ=='
 $manifest = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../package.json') | ConvertFrom-Json
 if ($manifest.engines.dsh -cne $version) { throw 'Refresh the pinned Windows installer for this DSH target' }
 $null = [IO.Directory]::CreateDirectory($directory)
@@ -29,7 +29,7 @@ $stage = (New-Item -ItemType Directory -Path (Join-Path $directory 'desktop-host
 $installer = Join-Path $stage 'installer.exe'
 $uri = "https://download.deepseek.com/dsh-desk/bin/win-x64/develop/deepseek-harness-${version}-win-x64.exe"
 $null = Invoke-WebRequest -Uri $uri -OutFile $installer -MaximumRedirection 0 -ConnectionTimeoutSeconds 30 -OperationTimeoutSeconds 180
-if ((Get-Item -LiteralPath $installer).Length -ne 313638304) { throw 'Unexpected DSH installer length' }
+if ((Get-Item -LiteralPath $installer).Length -ne 313604000) { throw 'Unexpected DSH installer length' }
 if ((Get-FileHash -LiteralPath $installer -Algorithm SHA512).Hash -ne [Convert]::ToHexString([Convert]::FromBase64String($expected))) {
   throw 'DSH installer SHA-512 did not match the pinned release'
 }

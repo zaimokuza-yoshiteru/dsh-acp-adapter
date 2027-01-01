@@ -144,8 +144,8 @@ export function readSessionFacts(ctx: Context, session: Session): SessionFacts {
 }
 
 function hasSkillEntryPoint(ctx: Context, session: Session, messages: readonly RequestMessage[]): boolean {
-  const agent = ctx.get('agents', false)?.get(session.id)
-  const tools = ctx.get('tools', false)
+  const agent = ctx.get('agents')?.get(session.id)
+  const tools = ctx.get('tools')
   if (!agent || !tools) return false
   const direct = currentTool(tools, 'skill', agent)
   if (direct) return isSkillLoader(direct)
@@ -175,14 +175,14 @@ export function acpSessionView(
   return {
     identity: session,
     historyContinuationGuard: async (reply, signal) => {
-      const query = ctx.get('sessionQuery', false)
+      const query = ctx.get('sessionQuery')
       if (!query) return
       using cut = await query.observeSession(session.id, { projectionMode: 'none', ...(signal && { signal }) })
       if (cut.source !== 'live' || signal?.aborted) return
       const events = await readObservedEvents(cut)
       if (
         signal?.aborted ||
-        ctx.get('sessions', false)?.get(session.id) !== session ||
+        ctx.get('sessions')?.get(session.id) !== session ||
         session.seq !== observedLength(cut) ||
         events.some(
           (e) =>
@@ -223,7 +223,7 @@ export function acpSessionView(
         const current = session.deriveMessages()
         return (
           !signal?.aborted &&
-          ctx.get('sessions', false)?.get(session.id) === session &&
+          ctx.get('sessions')?.get(session.id) === session &&
           current.includes(answer) &&
           (!original || current.includes(original))
         )
@@ -232,12 +232,12 @@ export function acpSessionView(
     readCommittedModelRetry: (seq, signal, noticeId) =>
       readCommittedModelRetry(ctx, session, seq, signal, noticeId ? { id: noticeId, stage: 'request' } : undefined),
     recordUndispatchedModelInput: (ticket) => {
-      const agent = ctx.get('agents', false)?.get(session.id)
+      const agent = ctx.get('agents')?.get(session.id)
       if (
         agent?.session === session &&
         agent.inbox.nextTurn.length === 0 &&
         agent.inbox.nextStep.length === 0 &&
-        ctx.get('sessions', false)?.get(session.id) === session
+        ctx.get('sessions')?.get(session.id) === session
       )
         appendPluginRecord(session, unsentModelSwitchRecord, ticket)
     },
@@ -245,29 +245,28 @@ export function acpSessionView(
       appendPluginRecord(session, firstTurnOptionsRecord, value)
     },
     firstTurnAcpRoute: (provider) => {
-      const agent = ctx.get('agents', false)?.get(session.id)
+      const agent = ctx.get('agents')?.get(session.id)
       return (
         agent?.session === session &&
         permitsFirstTurnControls(ctx, agent) &&
-        (agent.model.current()?.provider ?? ctx.get('agentDefaultModel', false)?.currentSelection().provider) ===
-          provider
+        (agent.model.current()?.provider ?? ctx.get('agentDefaultModel')?.currentSelection().provider) === provider
       )
     },
     firstTurnAcpModel: (provider) => {
-      const agent = ctx.get('agents', false)?.get(session.id)
+      const agent = ctx.get('agents')?.get(session.id)
       if (agent?.session !== session) return
-      const route = agent.model.current() ?? ctx.get('agentDefaultModel', false)?.currentSelection()
+      const route = agent.model.current() ?? ctx.get('agentDefaultModel')?.currentSelection()
       return route?.provider === provider ? route.model : undefined
     },
     managedModelRoute: (provider, source) => {
-      const agent = ctx.get('agents', false)?.get(session.id)
+      const agent = ctx.get('agents')?.get(session.id)
       const route = source === 'committed' ? session.requestHeader()?.config : agent?.model.current()
       return (
         agent?.session === session && route?.provider === provider && permitsManagedModelScope(ctx, agent, route.model)
       )
     },
     committedNamedModel: (provider) => {
-      const agent = ctx.get('agents', false)?.get(session.id)
+      const agent = ctx.get('agents')?.get(session.id)
       const route = session.requestHeader()?.config
       return (
         agent?.session === session &&
@@ -292,7 +291,7 @@ export function acpSessionView(
       return factsOf(session)
     },
     captureRemoteCancelledTurn: (scope) => {
-      const registry = ctx.get('agents', false)
+      const registry = ctx.get('agents')
       const owner = registry?.get(session.id)
       const matchesScope = () => {
         const facts = factsOf(session)
@@ -305,7 +304,7 @@ export function acpSessionView(
       }
       if (owner?.session !== session || owner.status !== 'running' || !matchesScope()) return undefined
       return () => {
-        const current = ctx.get('agents', false)?.get(session.id)
+        const current = ctx.get('agents')?.get(session.id)
         if (current !== owner || current.session !== session || current.status !== 'running' || !matchesScope())
           return false
         current.cancel({ kind: 'hook', reason: 'acp-remote-cancelled' }, { keepInbox: true })

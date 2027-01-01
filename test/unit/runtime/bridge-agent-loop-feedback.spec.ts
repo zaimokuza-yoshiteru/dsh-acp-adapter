@@ -5,7 +5,6 @@ import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { NativeToolRegistry } from '@deepseek-ai/dsh-tool-registry-native'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import type { Fiber } from '@deepseek-ai/cordis'
 import LlmRuntime, { createUserMessage, LlmAdapter, MessageId, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, LlmResolvedModelInfo, StreamChunk } from '@deepseek-ai/dsh-llm'
 import SessionStore from '@deepseek-ai/dsh-session-store'
@@ -106,23 +105,17 @@ function expectFeedbackOnce(request: GenerateOptions): void {
   expect(messageTexts(request).filter((text) => text === feedbackText)).toHaveLength(1)
 }
 
-async function createHarness(sessionId: string) {
-  const ctx = new Context()
-  const fibers: Fiber[] = [
-    await ctx.plugin(LlmRuntime),
-    await ctx.plugin(SessionStore),
-    await ctx.plugin(MemorySessionDataService),
-    await ctx.plugin(SessionProjectionRegistry),
-    await ctx.plugin(SystemPrompt, {}),
-    await ctx.plugin(ToolRuntime),
-    await ctx.plugin(AgentRegistry),
-    await ctx.plugin(AgentLoop),
-  ]
+async function createHarness(sessionId: string, ctx = new Context()) {
+  cleanup.push(() => ctx.fiber.dispose())
+  await ctx.use(LlmRuntime)
+  await ctx.use(SessionStore)
+  await ctx.use(MemorySessionDataService)
+  await ctx.use(SessionProjectionRegistry)
+  await ctx.use(SystemPrompt, {})
+  await ctx.use(ToolRuntime)
+  await ctx.use(AgentRegistry)
+  await ctx.use(AgentLoop)
   ctx.tools.setRoot(new NativeToolRegistry())
-  cleanup.push(async () => {
-    for (const fiber of fibers.reverse()) await fiber.dispose()
-  })
-
   const bridgeExecutionEntered = Promise.withResolvers<void>()
   let bridgeGate: Promise<void> | undefined
   let releaseBridgeExecution: (() => void) | undefined
@@ -396,14 +389,13 @@ describe('real AgentLoop and HTTP bridge feedback handoff', () => {
       if (index === 0) fixture.beginBridgePrompt(request.signal!)
       if (index === 0) await fixture.invokeBridgeTool()
     }
-    const originalInject = fixture.agent.inject.bind(fixture.agent)
     const injectedIds: string[] = []
-    const inject = vi.spyOn(fixture.agent, 'inject').mockImplementation((message) => {
-      const candidate = message as { id?: unknown; source?: { kind?: string } }
-      if (candidate.source?.kind === 'bridge-feedback' && typeof candidate.id === 'string')
-        injectedIds.push(candidate.id)
-      if (injectedIds.length === 1) throw new Error('inject failed before append')
-      originalInject(message)
+    fixture.ctx.on('session/before-append', (session, event) => {
+      if (session !== fixture.agent.session || event.type !== 'agent/inbox/spliced') return
+      const feedback = event.data.inserted.find((row) => row.id === fixture.feedbackMessageId)
+      if (!feedback) return
+      injectedIds.push(feedback.id)
+      if (injectedIds.length === 1) return new Error('reject the first inbox append')
     })
 
     send(fixture.agent, 'continue after local retry')
@@ -411,7 +403,7 @@ describe('real AgentLoop and HTTP bridge feedback handoff', () => {
 
     expect(fixture.adapter.requests).toHaveLength(2)
     expectFeedbackOnce(fixture.adapter.requests[1]!)
-    expect(inject).toHaveBeenCalledTimes(2)
+    expect(fixture.bridgedExecute).toHaveBeenCalledOnce()
     expect(injectedIds).toEqual([fixture.feedbackMessageId, fixture.feedbackMessageId])
     expect(fixture.lease.hasUncommittedFeedback?.()).toBe(false)
     expect(
@@ -421,6 +413,35 @@ describe('real AgentLoop and HTTP bridge feedback handoff', () => {
     ).toHaveLength(1)
     fixture.lease.endPrompt()
     await fixture.lease.drainPrompt?.()
+  })
+
+  it('keeps vetoed feedback in its isolation realm when the transport closes before the retry', async () => {
+    const root = new Context()
+    const foreignLookup = vi.fn()
+    root.provide('agents', { get: foreignLookup } as never)
+    const fixture = await createHarness('bridge-feedback-isolated', root.isolate('agents').isolate('sessions'))
+    const allow = fixture.ctx.on('session/before-append', (session, event) => {
+      if (session !== fixture.agent.session || event.type !== 'agent/inbox/spliced') return
+      if (event.data.inserted.some((message) => message.id === fixture.feedbackMessageId))
+        return new Error('feedback unavailable')
+    })
+    fixture.adapter.beforeRequest = async (request, index) => {
+      if (index !== 0) return
+      fixture.beginBridgePrompt(request.signal!)
+      await fixture.invokeBridgeTool()
+    }
+    send(fixture.agent, 'keep feedback local')
+    await fixture.agent.whenIdle()
+    fixture.lease.endPrompt({ stopReason: 'end_turn' })
+    await expect(fixture.lease.drainPrompt?.()).rejects.toMatchObject({ code: 'ACP_HOST_FEEDBACK_COMMIT_FAILED' })
+    await fixture.lease.close()
+    expect(fixture.lease.hasRetainedFeedback?.()).toBe(true)
+    allow()
+    await fixture.lease.flushHostFeedback?.()
+    expect(fixture.lease.hasRetainedFeedback?.()).toBe(false)
+    expect(fixture.bridgedExecute).toHaveBeenCalledOnce()
+    expect(foreignLookup).not.toHaveBeenCalled()
+    expect(fixture.agent.inbox.nextStep.filter((message) => message.id === fixture.feedbackMessageId)).toHaveLength(1)
   })
 
   it('admits active bridge additionalContexts in the same turn next native step exactly once', async () => {

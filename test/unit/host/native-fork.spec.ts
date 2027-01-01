@@ -125,7 +125,7 @@ describe('explicit ordinary native fork provenance', () => {
     } as never)
     const recovery = vi.fn(async (): Promise<{ kind: string } | undefined> => undefined)
     let registrar!: ReturnType<typeof createNativeForkRegistrar>
-    await ctx.plugin((scope) => {
+    await ctx.use((scope) => {
       registrar = createNativeForkRegistrar(
         scope,
         {
@@ -250,7 +250,7 @@ describe('explicit ordinary native fork provenance', () => {
         readLatestBinding: async (id: string) => (id === 'source' ? { status: 'ok', binding: {} } : undefined),
         recordNativeFork,
       } as unknown as AcpSidecar
-      const provider = ctx.plugin((scope) => {
+      const provider = ctx.use((scope) => {
         scope.provide('sessionQuery', {
           readSession: async (id: string) => {
             announce()
@@ -262,7 +262,7 @@ describe('explicit ordinary native fork provenance', () => {
       })
       await provider
       let registrar!: ReturnType<typeof createNativeForkRegistrar>
-      const owner = ctx.plugin((scope) => {
+      const owner = ctx.use((scope) => {
         registrar = createNativeForkRegistrar(scope, sidecar)
         scope.effect(function* () {
           yield scope.effect(() => () => {

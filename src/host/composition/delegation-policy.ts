@@ -23,7 +23,7 @@ export function installDelegationPolicy(ctx: Context, config: Config, ownsProvid
   const preference = (agent: Agent) => facts(agent.session).delegationInteraction ?? null
   const defaultInteraction = () => config.delegationInteraction?.get() ?? 'members'
   const rootForSettings = (id: string) => {
-    const root = ctx.get('agents', false)?.get(id as SessionId)
+    const root = ctx.get('agents')?.get(id as SessionId)
     if (!root || root.session.header.origin === 'subagent' || captureSubagentTree(ctx, root)?.root !== root)
       throw new HarnessError('This team is no longer available.', 'ACP_TEAM_LEAD_UNAVAILABLE')
     return root
@@ -35,7 +35,7 @@ export function installDelegationPolicy(ctx: Context, config: Config, ownsProvid
     const setting = override ?? defaultInteraction()
     if (setting === 'interactive') return false
     if (tree.root !== agent) return localSubagentIdentity(ctx, agent) !== undefined
-    return setting === 'team' && (override === 'team' || ctx.get('agentTeams', false)?.isEnabled(agent) === true)
+    return setting === 'team' && (override === 'team' || ctx.get('agentTeams')?.isEnabled(agent) === true)
   }
   // Scope native Host answerers to managed ACP routes. An unattended Lead may
   // reach these through a real MCP tools/call even without an ACP permission request.
@@ -47,7 +47,7 @@ export function installDelegationPolicy(ctx: Context, config: Config, ownsProvid
   // Trust only a committed pair in the same live prompt. Never relay reasons or arguments.
   ctx.on('session/event', (session, event) => {
     if (event.type !== 'approval/asked' && event.type !== 'approval/decided') return
-    const agent = ctx.get('agents', false)?.get(session.id)
+    const agent = ctx.get('agents')?.get(session.id)
     if (!agent || agent.session !== session || !session.isOwnSeq(event.seq)) return
     const prompt = activePrompts.get(agent)
     if (!prompt) return
@@ -99,7 +99,7 @@ export function installDelegationPolicy(ctx: Context, config: Config, ownsProvid
       if (signal.aborted || !tree || tree.root === agent || !localSubagentIdentity(ctx, agent)) return
       // DSH omits closing text if a member already sent its last tool message to its parent.
       // Deliver only the Host-observed fact through the same verified native tree.
-      await ctx.get('subagents', false)?.sendMessage(agent, tree.root.id, [{ type: 'text', text }], { signal })
+      await ctx.get('subagents')?.sendMessage(agent, tree.root.id, [{ type: 'text', text }], { signal })
     },
     modeFor(profileId: string) {
       const modeId = config.agents.get()[profileId]?.delegatedMode
@@ -113,7 +113,7 @@ export function installDelegationPolicy(ctx: Context, config: Config, ownsProvid
       if (preference(root) !== interaction)
         appendPluginRecord(root.session, delegationInteractionRecord, { interaction })
       if (
-        !(await ctx.get('sessions', false)?.flush(root.session)) ||
+        !(await ctx.get('sessions')?.flush(root.session)) ||
         rootForSettings(id) !== root ||
         preference(root) !== interaction
       )

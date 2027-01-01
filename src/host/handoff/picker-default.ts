@@ -81,12 +81,12 @@ export class HandoffPickerDefault {
         return
       }
       const ns = ctx
-        .get('configEditor', false)
+        .get('configEditor')
         ?.entries()
         .find((entry) => entry.options.name === '@deepseek-ai/dsh-agent-default-model')?.options.id
       if (!ns) return
       const entry = ctx
-        .get('settings', false)
+        .get('settings')
         ?.describe({ redactSecrets: true })
         .find((item) => item.ns === ns)
       if (!entry || !entry.user || typeof entry.user !== 'object') return
@@ -168,21 +168,20 @@ export class HandoffPickerDefault {
       session.requestHeader()?.config,
       target,
       this.owns,
-      this.ctx.get('agentPresets', false)?.presetForSession(session),
+      this.ctx.get('agentPresets')?.presetForSession(session),
       this.canSwitchNamedModel(target.provider),
     )
   }
 
   async restore(sessionId: string, source: AcpHandoffTarget, target: AcpHandoffTarget, authorize: () => void) {
     const id = SessionId(sessionId)
-    const agent = this.ctx.get('agents', false)?.get(id)
+    const agent = this.ctx.get('agents')?.get(id)
     if (!agent || agent.session.header.origin === 'subagent') throw changedSession()
     const current = agent.model.current()
     if (same(current, source)) return
     if (!same(current, target)) throw changedSession()
     const { session } = agent
-    const selectionRevision = () =>
-      this.ctx.get('acpSessionFacts', false)?.read(session).lastModelSelectionSeq ?? session.seq
+    const selectionRevision = () => this.ctx.get('acpSessionFacts')?.read(session).lastModelSelectionSeq ?? session.seq
     const initialRevision = selectionRevision()
     const checkOwner = () => {
       authorize()
@@ -262,7 +261,7 @@ export class HandoffPickerDefault {
 
   private async compensate(captured: PickerWrite, authorize: () => void) {
     if (this.pending !== captured || captured.awaitingRestore.size) return
-    const settings = this.ctx.get('settings', false)
+    const settings = this.ctx.get('settings')
     const current = settings?.describe({ redactSecrets: true }).find((item) => item.ns === captured.namespace)
     if (this.pending !== captured || !settings || !current) return
     const expectedRevision = captured.initialRevision + captured.writes.length

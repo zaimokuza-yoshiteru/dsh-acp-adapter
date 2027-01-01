@@ -38,20 +38,20 @@ async function harness() {
   cleanup.push(() => fs.rmSync(root, { recursive: true, force: true }))
   const ctx = new Context()
   cleanup.push(() => ctx.fiber.dispose())
-  await ctx.plugin(LlmRuntime)
-  await ctx.plugin(SessionStore)
-  await ctx.plugin(MemorySessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(SystemPrompt)
-  await ctx.plugin(LocalFileSystem, { cwd: root })
-  await ctx.plugin(WorkingDirectory, { defaultDirectory: root })
-  await ctx.plugin(ToolRuntime)
-  await ctx.plugin(AgentRegistry)
-  await ctx.plugin(AgentLoop)
-  await ctx.plugin(JobsLocal.default, {})
+  await ctx.use(LlmRuntime)
+  await ctx.use(SessionStore)
+  await ctx.use(MemorySessionDataService)
+  await ctx.use(SessionProjectionRegistry)
+  await ctx.use(SystemPrompt)
+  await ctx.use(LocalFileSystem, { cwd: root })
+  await ctx.use(WorkingDirectory, { defaultDirectory: root })
+  await ctx.use(ToolRuntime)
+  await ctx.use(AgentRegistry)
+  await ctx.use(AgentLoop)
+  await ctx.use(JobsLocal.default, {})
   // Keep the real completion reporter loaded: a missing wait would wake this
   // idle owner and enqueue another turn, not just alter a mock event flag.
-  await ctx.plugin(ToolJobs, {})
+  await ctx.use(ToolJobs, {})
   const owner = await ctx.agents.create({
     sessionId: SessionId('terminal-retention-owner'),
     agentOptions: { provider: 'no-model-registered', model: 'none' },

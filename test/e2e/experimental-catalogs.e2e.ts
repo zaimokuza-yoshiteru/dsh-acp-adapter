@@ -74,7 +74,7 @@ it('keeps custom plugin indexes read-only and scoped to Agent Mode across source
     const address = server.address()
     if (!address || typeof address === 'string') throw new Error('Loopback fixture is unavailable')
     const target = `http://127.0.0.1:${address.port}/index.json`
-    const market: { setIndexes(urls: string[]): Promise<void> } = world.ctx.get('pluginMarket', false)
+    const market: { setIndexes(urls: string[]): Promise<void> } = world.ctx.get('pluginMarket')
     await market.setIndexes([target])
     await expect(market.setIndexes([target, target])).rejects.toThrow('Index source listed twice')
     expect(world.ctx.agentPresets.defaultId).toBe('ptc')

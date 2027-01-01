@@ -33,13 +33,13 @@ async function fixture({ requested = true, provider = 'acp-demo' } = {}) {
   await mkdir(target)
   const ctx = new Context()
   cleanups.push(() => ctx.fiber.dispose())
-  await ctx.plugin(SessionStore)
-  await ctx.plugin(MemorySessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(SystemPrompt)
-  await ctx.plugin(LocalFileSystem, { cwd: root })
-  await ctx.plugin(WorkingDirectory, { defaultDirectory: origin })
-  await ctx.plugin(ToolRuntime)
+  await ctx.use(SessionStore)
+  await ctx.use(MemorySessionDataService)
+  await ctx.use(SessionProjectionRegistry)
+  await ctx.use(SystemPrompt)
+  await ctx.use(LocalFileSystem, { cwd: root })
+  await ctx.use(WorkingDirectory, { defaultDirectory: origin })
+  await ctx.use(ToolRuntime)
   ctx.tools.setRoot(new NativeToolRegistry())
   const session = await createLiveSession(ctx, { id: SessionId('directory-access'), meta: { cwd: origin } })
   if (requested)
@@ -62,9 +62,10 @@ async function fixture({ requested = true, provider = 'acp-demo' } = {}) {
   const adapter = { workingDirectoryChangeDenial, canReturnToBoundDirectory: vi.fn(async () => false) }
   const adapterFor = vi.fn((): typeof adapter | undefined => adapter)
   const readBinding = vi.fn(async (): Promise<unknown | undefined> => (requested ? { status: 'ok' } : undefined))
-  const guard = await ctx.plugin((scope) =>
+  const guard = ctx.use((scope) =>
     installWorkingDirectoryGuard(scope, adapterFor, (route) => route === 'acp-thirdparty', readBinding),
   )
+  await guard
   return {
     root,
     origin,
@@ -235,7 +236,8 @@ describe('native working-directory/access admission', () => {
     'refuses a %s change while checking an initially unbound Session',
     async (change) => {
       const f = await fixture({ requested: false })
-      const owner = await f.ctx.plugin(() => {})
+      const owner = f.ctx.use(() => {})
+      await owner
       Object.assign(f.agent, { ctx: owner.ctx })
       let registered: Agent | undefined = f.agent
       f.ctx.provide('agents', { get: () => registered } as never)
@@ -275,9 +277,9 @@ describe('native working-directory/access admission', () => {
     'uses child-owned request facts during a real seeded Agent setup (saved binding: %s)',
     async (savedBinding) => {
       const f = await fixture()
-      await f.ctx.plugin(LlmRuntime)
-      await f.ctx.plugin(AgentRegistry)
-      await f.ctx.plugin(AcpSessionFacts)
+      await f.ctx.use(LlmRuntime)
+      await f.ctx.use(AgentRegistry)
+      await f.ctx.use(AcpSessionFacts)
       await mountAgentLoopTestHarness(f.ctx)
       f.readBinding.mockResolvedValue(savedBinding ? { status: 'ok' } : undefined)
       let child: Agent | undefined

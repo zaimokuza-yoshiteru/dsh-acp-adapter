@@ -62,10 +62,11 @@ function decided(records: readonly AcpPermissionAuditRecord[]) {
 async function fixture({ service = true, profile = 'antigravity', policy = 'ask', locale = 'en' } = {}) {
   const ctx = new Context()
   contexts.push(ctx)
-  await ctx.plugin(MemorySessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(ApprovalService, { policy: 'ask' })
-  const fiber = service ? await ctx.plugin(AcpPermissionPolicy) : undefined
+  await ctx.use(MemorySessionDataService)
+  await ctx.use(SessionProjectionRegistry)
+  await ctx.use(ApprovalService, { policy: 'ask' })
+  const fiber = service ? ctx.use(AcpPermissionPolicy) : undefined
+  if (fiber) await fiber
   const session = detachedSession(SessionId(`external-policy-${contexts.length}`))
   session.append('turn/start', { turn: 1 })
   session.append('approval/policy', { policy: policy === 'never' ? 'never' : 'ask' })

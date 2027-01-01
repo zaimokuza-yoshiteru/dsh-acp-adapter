@@ -76,16 +76,16 @@ it('keeps child approvals owner-only through viewer revocation and owner reconne
   const abort = new AbortController()
   const firstOwnerAbort = new AbortController()
   try {
-    await ctx.plugin(Registry.default)
-    await ctx.plugin(Access.default)
-    await ctx.plugin(Gateway.default)
-    await ctx.plugin(Questions.default)
+    await ctx.use(Registry.default)
+    await ctx.use(Access.default)
+    await ctx.use(Gateway.default)
+    await ctx.use(Questions.default)
     let dispatches = 0
     ctx.on('user-questions/request', ((_request: unknown, next: () => Promise<unknown>) => {
       dispatches++
       return next()
     }) as never)
-    await ctx.plugin(Remotes)
+    await ctx.use(Remotes)
     ctx.typert.resources.register('session', { field: 'sessionId' })
     const revokeViewer = ctx.remoteAccess.registerPolicy('acp-question-viewer', {
       bindings: () => [

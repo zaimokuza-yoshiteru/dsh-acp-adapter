@@ -44,7 +44,7 @@ const BASELINE_MODULES = PLATFORM_EXTERNALS
  */
 const BASELINE_PACKAGES = PLATFORM_PACKAGES
 
-// Conversation drafts, plugin navigation and the preset roster are advisory.
+// Conversation drafts, navigation, the preset roster and pending-interaction hints are advisory.
 // The adapter mounts remote:dshAcp itself. Only its UI fiber may inject that
 // key after $mount. A top-level dependency would wait for its own service.
 const OPTIONAL_SERVICE_READS = new Set([
@@ -52,6 +52,7 @@ const OPTIONAL_SERVICE_READS = new Set([
   'pluginNavigation',
   'remote:agentPresets',
   'settingsNavigation',
+  'uiSession',
 ])
 
 const failures: string[] = []
@@ -350,7 +351,7 @@ if (injectMatch === null) {
 const moduleInject = new Set(injectMatch === null ? [] : [...injectMatch[1].matchAll(/'([^']+)'/g)].map((m) => m[1]))
 const serviceReads = new Set<string>()
 for (const file of globSync('src/client/**/*.{ts,tsx}', { cwd: root })) {
-  for (const match of read(file).matchAll(/\b(?:ctx|scope)\.get\(\s*'([^']+)'\s*[,)]/g)) {
+  for (const match of read(file).matchAll(/\b(?:ctx|scope)\s*\.get\(\s*'([^']+)'\s*[,)]/g)) {
     serviceReads.add(match[1])
   }
 }

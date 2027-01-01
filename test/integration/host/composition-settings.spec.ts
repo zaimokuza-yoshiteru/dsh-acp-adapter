@@ -61,8 +61,8 @@ describe('real Cordis ACP composition settings lifecycle', () => {
   it('registers initial settings and follows later mutations through the real injected plugin', async () => {
     expect(inject).not.toContain('settings')
     const ctx = new Context()
-    await ctx.plugin(MemorySessionDataService)
-    await ctx.plugin(SessionProjectionRegistry)
+    await ctx.use(MemorySessionDataService)
+    await ctx.use(SessionProjectionRegistry)
     // This registry-only fixture never dispatches an ACP AgentLoop turn.
     ctx.provide('permissionPresets', {})
     const settings = new SettingsDocument({ agents: { codex: agent('Codex', 'codex-acp') } })
@@ -138,7 +138,7 @@ describe('real Cordis ACP composition settings lifecycle', () => {
       },
     })
     ctx.provide('dshHomePath', (...segments: string[]) => path.join(home, ...segments))
-    const fiber = ctx.plugin({
+    const fiber = ctx.use({
       name: 'composition-settings-test',
       inject: [...inject],
       apply: (scope: Context) => {
@@ -146,7 +146,7 @@ describe('real Cordis ACP composition settings lifecycle', () => {
         return apply(scope, settings.config)
       },
     })
-    await fiber.await()
+    await fiber
 
     expect(routeCalls).toEqual([['acp-codex']])
     const remote = ctx.get('dshAcp' as never) as unknown as {

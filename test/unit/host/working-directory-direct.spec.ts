@@ -31,13 +31,13 @@ async function fixture(fork: boolean, duringPrompt: boolean, connected = true) {
   fs.mkdirSync(target)
   const sidecar = createAcpSidecar({ root: path.join(root, 'data') })
   const ctx = new Context()
-  await ctx.plugin(SessionStore)
-  await ctx.plugin(MemorySessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(SystemPrompt, {})
-  await ctx.plugin(LocalFileSystem, { cwd: root })
-  await ctx.plugin(WorkingDirectory, { defaultDirectory: original })
-  await ctx.plugin(AcpSessionFacts)
+  await ctx.use(SessionStore)
+  await ctx.use(MemorySessionDataService)
+  await ctx.use(SessionProjectionRegistry)
+  await ctx.use(SystemPrompt, {})
+  await ctx.use(LocalFileSystem, { cwd: root })
+  await ctx.use(WorkingDirectory, { defaultDirectory: original })
+  await ctx.use(AcpSessionFacts)
   const session = await createLiveSession(ctx, { id: SessionId('direct-directory'), meta: { cwd: original } })
   const notices: unknown[] = []
   const agent = {
@@ -191,7 +191,7 @@ describe('native workingDirectory.set without a tool call', () => {
       await expect(drain(h.adapter.stream(h.request(1)))).rejects.toThrow(
         'Switch back to the original working directory',
       )
-      await h.ctx.plugin((scope) =>
+      await h.ctx.use((scope) =>
         installWorkingDirectoryGuard(
           scope,
           () => h.adapter,

@@ -61,8 +61,8 @@ export function bridgeDefinitions(
   readOpenCodeProjectTools?: () => readonly string[],
 ) {
   if (schemas === undefined) return undefined
-  const agent = ctx.get('agents', false)?.get(sessionId as never)
-  const tools = ctx.get('tools', false)
+  const agent = ctx.get('agents')?.get(sessionId as never)
+  const tools = ctx.get('tools')
   if (agent === undefined || tools === undefined) return undefined
   const admission = readAdmission?.(agent)
   if (readAdmission !== undefined && admission === undefined) return undefined

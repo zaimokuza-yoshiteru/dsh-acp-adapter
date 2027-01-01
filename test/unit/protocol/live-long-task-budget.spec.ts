@@ -46,10 +46,12 @@ it('allows two successful identical side effects and rejects the next attempt', 
 
 it('reserves repeat-effect allowance before concurrent Host tool bodies start', async () => {
   const ctx = new CordisContext()
-  await ctx.plugin(MemorySessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
-  const systemPromptFiber = await ctx.plugin(SystemPrompt, {})
-  const runtime = await ctx.plugin(ToolRuntime)
+  await ctx.use(MemorySessionDataService)
+  await ctx.use(SessionProjectionRegistry)
+  const systemPromptFiber = ctx.use(SystemPrompt, {})
+  await systemPromptFiber
+  const runtime = ctx.use(ToolRuntime)
+  await runtime
   ctx.tools.setRoot(new NativeToolRegistry())
   const budget = createLongTaskBudget()
   let bodyCalls = 0

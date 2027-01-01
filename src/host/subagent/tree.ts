@@ -16,7 +16,7 @@ export function localSubagentIdentity(ctx: Context, agent: Agent) {
 /** A missing snapshot must not be treated as proof that a member is unmanaged. */
 export function readMemberIdentity(ctx: Context, agent: Agent) {
   if (agent.session.header.origin !== 'subagent') return { identity: undefined }
-  const view = currentProjections(ctx.get('sessionProjections', false), agent.session, ['subagent', 'acpExecution'])
+  const view = currentProjections(ctx.get('sessionProjections'), agent.session, ['subagent', 'acpExecution'])
   if (!view) return undefined
   const identity = view.subagent
   return {
@@ -29,8 +29,8 @@ export function readMemberIdentity(ctx: Context, agent: Agent) {
 
 /** Capture the native owner, retaining exact instances across asynchronous reads. */
 export function captureSubagentTree(ctx: Context, agent: Agent) {
-  const agents = ctx.get('agents', false)
-  const subagents = ctx.get('subagents', false)
+  const agents = ctx.get('agents')
+  const subagents = ctx.get('subagents')
   if (agents === undefined || subagents === undefined || agents.get(agent.id) !== agent) return undefined
   let root: Agent
   try {
@@ -40,8 +40,8 @@ export function captureSubagentTree(ctx: Context, agent: Agent) {
   }
   const current = (): boolean => {
     if (
-      serviceIdentity(ctx.get('agents', false)) !== serviceIdentity(agents) ||
-      serviceIdentity(ctx.get('subagents', false)) !== serviceIdentity(subagents) ||
+      serviceIdentity(ctx.get('agents')) !== serviceIdentity(agents) ||
+      serviceIdentity(ctx.get('subagents')) !== serviceIdentity(subagents) ||
       agents.get(agent.id) !== agent ||
       agents.get(root.id) !== root
     )
@@ -68,15 +68,15 @@ export function captureSubagentTree(ctx: Context, agent: Agent) {
 
 /** A retained native observation can identify a dormant root without activating it. */
 export async function observeDormantSubagentRoot(ctx: Context, id: SessionId) {
-  const agents = ctx.get('agents', false)
-  const subagents = ctx.get('subagents', false)
-  const query = ctx.get('sessionQuery', false)
+  const agents = ctx.get('agents')
+  const subagents = ctx.get('subagents')
+  const query = ctx.get('sessionQuery')
   if (agents === undefined || subagents === undefined || query === undefined)
     throw new Error('ACP_TEAM_LEAD_UNAVAILABLE')
   const current = () =>
-    serviceIdentity(ctx.get('agents', false)) === serviceIdentity(agents) &&
-    serviceIdentity(ctx.get('subagents', false)) === serviceIdentity(subagents) &&
-    serviceIdentity(ctx.get('sessionQuery', false)) === serviceIdentity(query) &&
+    serviceIdentity(ctx.get('agents')) === serviceIdentity(agents) &&
+    serviceIdentity(ctx.get('subagents')) === serviceIdentity(subagents) &&
+    serviceIdentity(ctx.get('sessionQuery')) === serviceIdentity(query) &&
     agents.get(id) === undefined
   const assertCurrent = () => {
     if (!current())
@@ -121,7 +121,7 @@ export function subagentPaths(
   rows: readonly SubagentDescendantListEntry[],
   purpose: 'resource' | 'presentation' = 'resource',
 ) {
-  const agents = ctx.get('agents', false)
+  const agents = ctx.get('agents')
   const byId = new Map(rows.map((row) => [row.id, row]))
   return (id: SessionId): readonly { sessionId: string; name: string }[] | undefined => {
     const path: { sessionId: string; name: string }[] = []

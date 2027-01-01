@@ -93,6 +93,8 @@ node scripts/test-e2e.mjs test/e2e/registry-catalog.e2e.ts
 
 两种架构共用必需检查名称 `DSH npm compatibility (macos-15)`。查看任务摘要确认运行器和 Node 的实际架构，架构不符时检查会失败。若任务在任何步骤执行前被取消，先查看 GitHub 注释。确认运行器容量不足时，等本轮结束后只重跑该任务。重试不会更换架构。
 
+仅检查 Devin 工具目录时，构建插件后执行 `node scripts/check-devin-live-catalog.mjs`。它核对 HTTP 与 stdio 两种 MCP 传输下的工具和描述，无需模型推理。
+
 ## 真实 Agent 冒烟
 
 **限已授权的账号、模型、工具和用量。** 隔离的 DSH 工作区仍可能调用本机 CLI、读取已有登录、向供应商发送指令或执行原生工具。测试时限和工具计数不限制费用，取消前已发出的请求仍可能结算。先按文件定位开关和所需环境，避免整套启用。

@@ -239,7 +239,7 @@ export function nativeFileRoutes(
       service(agent.ctx, 'workingDirectory') !== service(ctx, 'workingDirectory')
     )
       return routed
-    const tools = ctx.get('tools', false)
+    const tools = ctx.get('tools')
     if (!tools) return routed
     const suite = providerAtScope(ctx, scopeOf, '@deepseek-ai/dsh-tool-fs')
     const search = providerAtScope(ctx, scopeOf, '@deepseek-ai/dsh-tool-fs-search')

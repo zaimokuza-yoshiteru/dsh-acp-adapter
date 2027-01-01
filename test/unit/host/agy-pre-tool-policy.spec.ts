@@ -23,7 +23,7 @@ afterEach(async () => {
 async function setup() {
   const ctx = new Context()
   contexts.push(ctx)
-  await ctx.plugin(AcpPermissionPolicy)
+  await ctx.use(AcpPermissionPolicy)
   const session = detachedSession(SessionId('pre-tool-test'))
   const agent = { ctx, session, id: session.id, status: 'running' } as Agent
   let owner = agent

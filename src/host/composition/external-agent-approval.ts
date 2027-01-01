@@ -33,7 +33,7 @@ export function externalAgentApproval(
     const tree = request.dshTool && createTeamToolContext(ctx, agent)
     const membership = tree?.membership()
     const team =
-      membership && (membership.role === 'teammate' || ctx.get('agentTeams', false)?.isEnabled?.(agent))
+      membership && (membership.role === 'teammate' || ctx.get('agentTeams')?.isEnabled?.(agent))
         ? { rootSessionId: membership.id, role: membership.role }
         : undefined
     const dshTool = request.dshTool && { name: request.dshTool.name, ...(team && { team }) }
@@ -52,7 +52,7 @@ export function externalAgentApproval(
             onChainEnd,
           )
     if (request.signal?.aborted || getAgent() !== agent || agent.status !== 'running') return 'cancelled'
-    if (team && (!tree?.isLive() || (team.role === 'lead' && ctx.get('agentTeams', false)?.isEnabled(agent) !== true)))
+    if (team && (!tree?.isLive() || (team.role === 'lead' && ctx.get('agentTeams')?.isEnabled(agent) !== true)))
       return 'cancelled'
     return reachedEnd && outcome === 'not-applicable' ? NO_EXTERNAL_POLICY : outcome
   }

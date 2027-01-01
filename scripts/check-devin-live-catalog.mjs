@@ -1,4 +1,4 @@
-/** Zero inference: inspect a Legacy mode session's resolved tools over both MCP transports. */
+/** Zero inference: inspect a DSH session's resolved tools over both MCP transports. */
 import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import { projectToolSchema } from '@deepseek-ai/dsh-tools'
 import assert from 'node:assert/strict'

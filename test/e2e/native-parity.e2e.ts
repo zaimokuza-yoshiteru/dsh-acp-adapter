@@ -1155,7 +1155,7 @@ describe.each(profiles)('native product parity: %s protocol fixture', (profile) 
   it('delivers host instructions, runtime context and plugin-only next steps through the native loop', async () => {
     let version = 'A'
     let followupSent = false
-    const contribution = host.ctx.plugin({
+    const contribution = host.ctx.use({
       name: 'e2e-host-contributions',
       inject: ['systemPrompt'],
       apply(ctx) {
@@ -1193,7 +1193,7 @@ describe.each(profiles)('native product parity: %s protocol fixture', (profile) 
         })
       },
     })
-    await contribution.await()
+    await contribution
     try {
       const first = await send('E2E_CONTEXT_A')
       const id = await first.settled

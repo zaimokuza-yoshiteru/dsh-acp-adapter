@@ -56,32 +56,32 @@ afterEach(async () => {
 async function localHost(Filesystem = OfficialLocalFileSystem, Subprocess = LocalSubprocess, baseSandbox = false) {
   const ctx = new Context()
   cleanup.push(() => ctx.fiber.dispose())
-  await ctx.plugin(LlmRuntime)
-  await ctx.plugin(SessionStore)
-  await ctx.plugin(MemorySessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(AcpSessionFacts)
-  await ctx.plugin(SystemPrompt)
+  await ctx.use(LlmRuntime)
+  await ctx.use(SessionStore)
+  await ctx.use(MemorySessionDataService)
+  await ctx.use(SessionProjectionRegistry)
+  await ctx.use(AcpSessionFacts)
+  await ctx.use(SystemPrompt)
   if (baseSandbox) {
     const hostRequire = createRequire(createRequire(import.meta.url).resolve('@deepseek-ai/dsh/package.json'))
     const baseUrl = pathToFileURL(hostRequire.resolve('@deepseek-ai/dsh-base/package.json')).href
-    await ctx.plugin(Loader, { baseUrl })
-    await ctx.plugin(SandboxPolicy, { mode: 'workspace-write' })
+    await ctx.use(Loader, { baseUrl })
+    await ctx.use(SandboxPolicy, { mode: 'workspace-write' })
     await ctx.loader.create({ name: '@deepseek-ai/dsh-fs-sandbox' })
     await ctx.loader.await()
-  } else await ctx.plugin(Filesystem, { cwd: process.cwd() })
-  await ctx.plugin(Subprocess)
-  await ctx.plugin(WorkingDirectory, { defaultDirectory: process.cwd() })
-  await ctx.plugin(ToolRuntime)
+  } else await ctx.use(Filesystem, { cwd: process.cwd() })
+  await ctx.use(Subprocess)
+  await ctx.use(WorkingDirectory, { defaultDirectory: process.cwd() })
+  await ctx.use(ToolRuntime)
   if (baseSandbox) {
     await ctx.loader.create({ name: '@deepseek-ai/dsh-tool-call-timeout-policy' })
     await ctx.loader.await()
   }
-  await ctx.plugin(NativeRoot)
-  await ctx.plugin(FileTools)
-  await ctx.plugin(SearchTools, { sampleOverCapGlobResults: false })
-  await ctx.plugin(AgentRegistry)
-  await ctx.plugin(AgentLoop)
+  await ctx.use(NativeRoot)
+  await ctx.use(FileTools)
+  await ctx.use(SearchTools, { sampleOverCapGlobResults: false })
+  await ctx.use(AgentRegistry)
+  await ctx.use(AgentLoop)
   const { agent } = await ctx.agents.create({
     sessionId: SessionId('routing-owner'),
     agentOptions: { provider: 'no-model', model: 'none' },
@@ -490,7 +490,7 @@ it('preserves a user edit beyond a preview through the DSH MCP bridge, even acro
 async function mountExecHost(f: LocalHost, config: { style?: string } = {}) {
   const host = createRequire(createRequire(import.meta.url).resolve('@deepseek-ai/dsh/package.json'))
   const bundle = pathToFileURL(host.resolve('@deepseek-ai/dsh-client-ui-exec-host/package.json')).href
-  await f.ctx.plugin(Loader, { baseUrl: bundle })
+  await f.ctx.use(Loader, { baseUrl: bundle })
   await f.ctx.loader.create({ name: '@deepseek-ai/dsh-exec-host' })
   const routing = await f.ctx.loader.create({
     name: '@deepseek-ai/dsh-exec-host-policy',
@@ -1244,7 +1244,7 @@ it.each(['setHosts', 'setRoot'] as const)(
   'does not trust a scoped %s overlay above official providers',
   async (select) => {
     const f = await localHost()
-    await f.agent.ctx.plugin(FileTools)
+    await f.agent.ctx.use(FileTools)
     await mountExecHost(f)
     const original = f.ctx.tools.get('apply_patch', f.agent)!.origin!
     const baseline = await patchApproval(undefined, f)
@@ -1328,7 +1328,7 @@ it('checks scoped DSH file tools but leaves an Agent override with the same name
   const shadowed = await f.open()
   expect(shadowed.lease.inspectPatch?.(raw)).toBeUndefined()
   remove()
-  await f.agent.ctx.plugin(FileTools)
+  await f.agent.ctx.use(FileTools)
   f.refresh()
   const scoped = await f.open()
   expect(scoped.lease.inspectPatch?.(raw)?.denial?.text).toContain("Expected '*** End Patch'")
@@ -1356,7 +1356,7 @@ it.each(['host', 'environment'])(
   'withdraws the local project grant when %s changes with the same local cwd',
   async (key) => {
     const f = await localHost()
-    await f.ctx.plugin(TodoTool, { allowParallelInProgress: false })
+    await f.ctx.use(TodoTool, { allowParallelInProgress: false })
     f.refresh()
     f.setProjectTools(['todo_write'])
     const localKey = f.key()
@@ -1464,7 +1464,7 @@ async function localReadSession(name: string, restored = true, content = 'USER\n
   const f = await localHost()
   if (name === 'str_replace_editor') {
     const baseUrl = pathToFileURL(createRequire(import.meta.url).resolve('@deepseek-ai/dsh/package.json')).href
-    await f.ctx.plugin(Loader, { baseUrl })
+    await f.ctx.use(Loader, { baseUrl })
     await f.ctx.loader.create({ name: '@deepseek-ai/dsh-tool-str-replace-editor' })
     await f.ctx.loader.await()
     f.refresh()
@@ -1831,7 +1831,7 @@ it('keeps the Host observation policy authoritative despite restored write opt-i
   const { f, path, write } = await localReadSession('read')
   const host = createRequire(createRequire(import.meta.url).resolve('@deepseek-ai/dsh/package.json'))
   const baseUrl = pathToFileURL(host.resolve('@deepseek-ai/dsh-base/package.json')).href
-  await f.ctx.plugin(Loader, { baseUrl })
+  await f.ctx.use(Loader, { baseUrl })
   await f.ctx.loader.create({ name: '@deepseek-ai/dsh-fs-observation-policy' })
   await f.ctx.loader.await()
   f.refresh()
@@ -1880,7 +1880,7 @@ it('routes selected official local tools in both MCP list and call while preserv
 
 it('keeps overlapping file observations from activating native tools as OpenCode grants', async () => {
   const f = await localHost()
-  await f.ctx.plugin(TodoTool, { allowParallelInProgress: false })
+  await f.ctx.use(TodoTool, { allowParallelInProgress: false })
   f.refresh()
   f.setProjectTools(['read', 'edit', 'todo_write'])
   const granted = await f.open('opencode')
@@ -1901,7 +1901,7 @@ it('keeps overlapping file observations from activating native tools as OpenCode
 
 it('keeps host-selected DSH reads on MCP when a profile delegates local reads', async () => {
   const f = await localHost()
-  await f.ctx.plugin(TodoTool, { allowParallelInProgress: false })
+  await f.ctx.use(TodoTool, { allowParallelInProgress: false })
   f.refresh()
   f.setProjectTools(['read', 'todo_write', 'change_host'])
   const granted = await f.open()
@@ -2003,7 +2003,7 @@ it('retains Host tools for a current scoped guard or pre-execute policy until th
 
 it.each(['switch', 'parameter', 'prefix'])('withdraws local execution on an existing %s lease', async (style) => {
   const f = await localHost()
-  await f.ctx.plugin(TodoTool, { allowParallelInProgress: false })
+  await f.ctx.use(TodoTool, { allowParallelInProgress: false })
   await mountExecHost(f, { style })
   f.set(['read'])
   f.setProjectTools(['read', 'todo_write'])

@@ -40,16 +40,16 @@ afterEach(async () => {
 async function mount(root: string, compression: JsonlPersistence.JsonlCompression = 'none') {
   const ctx = new Context()
   contexts.push(ctx)
-  await ctx.plugin(Storage)
-  await ctx.plugin(storageJson, { root })
-  await ctx.plugin(storageDomain, { backend: 'json' })
-  await ctx.plugin(SessionStore)
-  await ctx.plugin(JsonlPersistence, { root: join(root, 'sessions'), compression })
-  await ctx.plugin(PersistedSessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(HistoryQuery)
-  await ctx.plugin(AcpSessionFacts)
-  await ctx.plugin(SessionProjectionCache, { writeEveryEvents: 100, writeIntervalMs: 60_000 })
+  await ctx.use(Storage)
+  await ctx.use(storageJson, { root })
+  await ctx.use(storageDomain, { backend: 'json' })
+  await ctx.use(SessionStore)
+  await ctx.use(JsonlPersistence, { root: join(root, 'sessions'), compression })
+  await ctx.use(PersistedSessionDataService)
+  await ctx.use(SessionProjectionRegistry)
+  await ctx.use(HistoryQuery)
+  await ctx.use(AcpSessionFacts)
+  await ctx.use(SessionProjectionCache, { writeEveryEvents: 100, writeIntervalMs: 60_000 })
   return ctx
 }
 

@@ -102,9 +102,9 @@ async function fixture(
 ) {
   const ctx = new Context()
   contexts.push(ctx)
-  await ctx.plugin(Registry.default)
-  await ctx.plugin(Access.default)
-  await ctx.plugin(Gateway.default)
+  await ctx.use(Registry.default)
+  await ctx.use(Access.default)
+  await ctx.use(Gateway.default)
   ctx.typert.resources.register('session', { field: 'sessionId' })
   let held: readonly RemoteAccessBinding[] = []
   const bindings = vi.fn(() => held)
@@ -1196,7 +1196,7 @@ describe('ACP resources through the published Gateway and Peer', () => {
       } as unknown as AcpSidecar
       h.ctx.provide('sessions', { get: () => undefined } as never)
       h.ctx.provide('sessionQuery', { readSession } as never)
-      await h.ctx.plugin((scope) => {
+      await h.ctx.use((scope) => {
         const registrar = createNativeForkRegistrar(scope, sidecar)
         h.nativeFork.mockImplementation((dshSessionId, sourceSessionId, atSeq, handle, authority, authorizeOrdinary) =>
           registrar.register({ dshSessionId, sourceSessionId, atSeq }, handle, authority, authorizeOrdinary),

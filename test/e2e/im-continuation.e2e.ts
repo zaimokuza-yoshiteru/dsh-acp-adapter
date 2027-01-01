@@ -17,10 +17,10 @@ async function mountIm(ctx: Context, dispatch: { agentPreset: string; provider: 
   const { FakeAdapter, createTextMode } = await load('vendor/im/core/src/testing.ts')
   const { ImService } = await load('packages/experimental/im/src/index.ts')
   const { ImMessageKey } = await load('packages/experimental/im/src/api.ts')
-  await ctx.plugin(Satori)
-  await ctx.plugin(FakeAdapter, { modes: { text: createTextMode() }, selfId: 'bot-user' })
-  await ctx.plugin(ImService, ImService.Config({ retryIntervalMs: 60_000 }))
-  const im = required(ctx.get('im', false))
+  await ctx.use(Satori)
+  await ctx.use(FakeAdapter, { modes: { text: createTextMode() }, selfId: 'bot-user' })
+  await ctx.use(ImService, ImService.Config({ retryIntervalMs: 60_000 }))
+  const im = required(ctx.get('im'))
   const remove = im.sources.provide({
     id: 'work',
     bot: 'fake:bot',
@@ -68,7 +68,7 @@ it('accepts a fresh message from the original source dispatcher and revokes its 
   const base = await boot({ withoutStart: true })
   const { ctx } = base
   try {
-    await ctx.plugin(SqliteSessionQueryEngine, { openAt: 'never', path: join(base.root, 'query.sqlite') })
+    await ctx.use(SqliteSessionQueryEngine, { openAt: 'never', path: join(base.root, 'query.sqlite') })
     ctx.provide('attachments', { saveImages: async () => [] })
     const { im, remove, receive } = await mountIm(ctx, COMPOSITION)
     const receiveInput = async (id: string) => {

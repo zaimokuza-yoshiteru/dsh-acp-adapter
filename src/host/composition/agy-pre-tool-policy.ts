@@ -12,15 +12,15 @@ export function agyPreToolPolicy(
   dshSessionId: SessionId,
   append: (event: AcpPreToolDenialAuditData) => Promise<void>,
 ): Pick<AcpSessionRuntimeOptions, 'hasAgyPreToolPolicy' | 'onAgyPreToolUse'> {
-  const currentAgent = () => ctx.get('agents', false)?.get(dshSessionId)
+  const currentAgent = () => ctx.get('agents')?.get(dshSessionId)
   return {
     hasAgyPreToolPolicy() {
       const agent = currentAgent()
-      return agent !== undefined && ctx.get('acpPermissionPolicy', false)?.hasPreToolPolicy(agent) === true
+      return agent !== undefined && ctx.get('acpPermissionPolicy')?.hasPreToolPolicy(agent) === true
     },
     async onAgyPreToolUse(sessionId, toolCall, signal) {
       const agent = currentAgent()
-      const policy = ctx.get('acpPermissionPolicy', false)
+      const policy = ctx.get('acpPermissionPolicy')
       const unavailable = {
         decision: 'deny' as const,
         reason: permissionCopy(hostLocale(ctx)).permissionPolicyUnavailable,

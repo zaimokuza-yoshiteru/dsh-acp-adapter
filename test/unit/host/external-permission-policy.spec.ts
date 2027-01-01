@@ -36,7 +36,8 @@ function facts(): acp.RequestPermissionRequest {
 async function fixture() {
   const ctx = new Context()
   contexts.push(ctx)
-  const fiber = await ctx.plugin(AcpPermissionPolicy)
+  const fiber = ctx.use(AcpPermissionPolicy)
+  await fiber
   const session = detachedSession(SessionId(`policy-${contexts.length}`))
   const agent = { ctx, session, id: session.id, status: 'running' } as Agent
   const request: AcpExternalPolicyRequest = { agent, requestId: 'request-1', profile: 'antigravity', params: facts() }

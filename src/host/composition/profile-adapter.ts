@@ -970,7 +970,7 @@ export class AcpProfileAdapter extends LlmAdapter {
   }
 
   override listModels(provider: string): Promise<readonly LlmModelInfo[]> {
-    const current = this.hostRoot?.get('agentDefaultModel', false)?.currentSelection()
+    const current = this.hostRoot?.get('agentDefaultModel')?.currentSelection()
     if (current?.provider === provider && !this.probeSnapshot(provider)) this.preferModel(provider, current.model)
     return this.models.listModels(provider)
   }
@@ -1012,7 +1012,7 @@ export class AcpProfileAdapter extends LlmAdapter {
     generation: ProfileGeneration,
   ): LlmResolvedModelInfo['inputModalities'] {
     if (provider !== `acp-${this.profileId}`) return undefined
-    const agents = this.hostRoot?.get('agents', false)
+    const agents = this.hostRoot?.get('agents')
     const agent = agents?.currentInitiator()
     if (agent === undefined || agents?.get(agent.id) !== agent) return undefined
     const sessionId = String(agent.session.id)
@@ -5511,7 +5511,7 @@ export class AcpProfileAdapter extends LlmAdapter {
       this.sidecar?.applyPlanActivity !== undefined &&
       session?.publishPlan !== undefined &&
       session.firstTurnAcpRoute?.(provider) === true &&
-      !this.hostRoot?.get('im', false)?.sessions.get(sessionId)
+      !this.hostRoot?.get('im')?.sessions.get(sessionId)
     // ACP client-capability operations are external side effects too.  Keep
     // their bounded, secret-free summaries in the existing sidecar so the
     // audit view can distinguish "handler was never entered" from a handler
@@ -5535,7 +5535,7 @@ export class AcpProfileAdapter extends LlmAdapter {
         /* best effort after external process */
       }
     }
-    const diagnosticTrace = this.hostRoot?.get('acpLiveDiagnostics', false)
+    const diagnosticTrace = this.hostRoot?.get('acpLiveDiagnostics')
     return {
       profileId: this.profileId,
       diagnosticDshSessionId: sessionId,

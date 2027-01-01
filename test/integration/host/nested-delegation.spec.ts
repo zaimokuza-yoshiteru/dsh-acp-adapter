@@ -94,13 +94,13 @@ it.each([
       workingDirectory: true,
       systemPrompt: { includeRuntimeContext: false },
     })
-    await ctx.plugin(jsonl, { root: join(root, 'history') })
+    await ctx.use(jsonl, { root: join(root, 'history') })
     const harness = await mountAgentLoopTestHarness(ctx)
-    await ctx.plugin(AcpSessionFacts)
-    await ctx.plugin(SubagentRuntime, { maxDepth: 2 })
-    await ctx.plugin(controls)
-    await ctx.plugin(TeamService)
-    await ctx.plugin(ApprovalService, { policy: 'ask' })
+    await ctx.use(AcpSessionFacts)
+    await ctx.use(SubagentRuntime, { maxDepth: 2 })
+    await ctx.use(controls)
+    await ctx.use(TeamService)
+    await ctx.use(ApprovalService, { policy: 'ask' })
     ctx.subagents.registerProvider({
       name: 'fixture',
       capabilities: { agentOptions: true, agentPreset: true, depthLimit: true },

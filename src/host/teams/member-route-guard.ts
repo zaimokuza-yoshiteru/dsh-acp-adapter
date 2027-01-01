@@ -18,7 +18,7 @@ async function restoreMemberRoute(
   captured: Readonly<ModelSelection>,
   original: ModelSelection,
 ): Promise<boolean> {
-  const sessions = ctx.get('sessions', false)
+  const sessions = ctx.get('sessions')
   if (!sessions || sessions.get(agent.id) !== agent.session || !isDeepStrictEqual(agent.model.current(), captured))
     return false
   const seq = Number(agent.session.seq)
@@ -59,7 +59,7 @@ export function installMemberRouteGuard(
             : 'Could not verify the member. Try again later. This input was not sent.',
         })
       if (member.identity?.mode !== 'continuable') return next()
-      const facts = ctx.get('acpSessionFacts', false)?.read(session)
+      const facts = ctx.get('acpSessionFacts')?.read(session)
       if (facts?.soleRequestProvider == null) return next()
       signal.throwIfAborted()
       if (!facts.acpReplaySeen || facts.soleRequestProvider !== provider) {

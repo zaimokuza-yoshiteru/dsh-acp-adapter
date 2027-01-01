@@ -135,14 +135,14 @@ export class ApprovalReviewIntents {
         children: new Map(),
       }
       this.turns.set(session, turn)
-      const agent = this.ctx.get('agents', false)?.get(session.header.id)
+      const agent = this.ctx.get('agents')?.get(session.header.id)
       const child = agent && this.children.get(agent)
       if (child) child.firstTurn ??= turn.identity
       return
     }
     if (event.type === 'team/task' && String(event.data.teamId) === String(session.header.id)) {
       const owner = event.data.task.ownerId
-      const member = owner && this.ctx.get('agents', false)?.get(owner)
+      const member = owner && this.ctx.get('agents')?.get(owner)
       const row = member && this.children.get(member)
       if (row) row.boardWork = true
       return
@@ -163,7 +163,7 @@ export class ApprovalReviewIntents {
           ? input
           : null
     } else if (event.type === 'subagent/catalog' && event.data.version === 3 && event.data.mode === 'continuable') {
-      const child = this.ctx.get('agents', false)?.get(event.data.childId)
+      const child = this.ctx.get('agents')?.get(event.data.childId)
       if (child && child.session.header.parentSession === session.header.id) {
         turn.children.set(event.data.name, { seq: event.seq, child })
         this.children.set(child, {
@@ -259,13 +259,11 @@ export class ApprovalReviewIntents {
     const turn = this.turns.get(session)
     const goal = turn?.userGoal
     if (typeof prompt !== 'string' || !prompt.trim() || !goal || turn.number !== turnNumber) return undefined
-    const parent = this.ctx.get('agents', false)?.get(session.header.id)
+    const parent = this.ctx.get('agents')?.get(session.header.id)
     if (!parent || parent.session !== session) return undefined
     const digest = promptDigest(prompt)
     const stillOwns = () =>
-      this.turns.get(session) === turn &&
-      turn.userGoal === goal &&
-      this.ctx.get('agents', false)?.get(parent.id) === parent
+      this.turns.get(session) === turn && turn.userGoal === goal && this.ctx.get('agents')?.get(parent.id) === parent
     return (meta: unknown, beforeSeq = Infinity) => {
       const name = childName(meta)
       const entry = name && turn.children.get(name)
@@ -277,7 +275,7 @@ export class ApprovalReviewIntents {
 
   capture(sessionId: string, owner: object | undefined, inputs: readonly UserMessage[]): ReviewTask | undefined {
     if (!this.enabled) return undefined
-    const agents = this.ctx.get('agents', false)
+    const agents = this.ctx.get('agents')
     const child = agents?.get(sessionId as SessionId)
     if (!agents || !child || child.session !== owner) return { task: () => undefined, current: () => true }
     if (child.session.header.origin !== 'subagent') return undefined
@@ -290,7 +288,7 @@ export class ApprovalReviewIntents {
   }
 
   private captureDelegation(child: Agent, inputs: readonly UserMessage[]): ReviewTask {
-    const agents = this.ctx.get('agents', false)
+    const agents = this.ctx.get('agents')
     const directParent = child.session.header.parentSession
     const parent = directParent && agents?.get(directParent)
     const tree = captureSubagentTree(this.ctx, child)
@@ -302,8 +300,8 @@ export class ApprovalReviewIntents {
         tree &&
         identity?.mode === 'continuable' &&
         localSubagentIdentity(this.ctx, child)?.seq === identity.seq &&
-        this.ctx.get('subagents', false)?.rootOf(parent) === tree.root &&
-        currentProjections(this.ctx.get('sessionProjections', false), parent.session, [
+        this.ctx.get('subagents')?.rootOf(parent) === tree.root &&
+        currentProjections(this.ctx.get('sessionProjections'), parent.session, [
           'subagentCatalog',
         ])?.subagentCatalog?.some((entry) => entry.id === child.id && entry.mode === identity.mode)
       )
@@ -324,7 +322,7 @@ export class ApprovalReviewIntents {
         input.source.kind === 'team-message' &&
         input.source.senderId === parent?.id &&
         String(input.source.teamId) === String(tree?.root.id) &&
-        this.ctx.get('agentTeams', false)?.isEnabled(child)
+        this.ctx.get('agentTeams')?.isEnabled(child)
       )
         return 'parent'
       return 'reference'
@@ -335,7 +333,7 @@ export class ApprovalReviewIntents {
     const revision = turn.revision
     const row = this.children.get(child)
     const taskRevisions = () => {
-      const teams = this.ctx.get('agentTeams', false)
+      const teams = this.ctx.get('agentTeams')
       if (!teams?.isEnabled(child)) return undefined
       return teams
         .listTasks(child)

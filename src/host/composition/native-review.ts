@@ -21,7 +21,7 @@ function routes(ctx: Context, only?: string) {
         redactSecretText(entry.provider) === entry.provider,
     )
   if (!entries.length) return []
-  const forms = ctx.get('settings', false)?.describe({ redactSecrets: true })
+  const forms = ctx.get('settings')?.describe({ redactSecrets: true })
   return entries.map(({ provider, settingsNs, settingsPath, defaultBaseURL }) => {
     const name = active.get(provider)!
     let config: unknown = forms?.find((form) => form.ns === settingsNs)?.value

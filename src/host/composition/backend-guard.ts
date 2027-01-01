@@ -217,7 +217,7 @@ export function installAcpBackendGuard(ctx: Context, options: AcpBackendGuardOpt
         throw managedModelUnavailable()
       const stableManaged = managed && previous?.provider === resolved.provider && previous.model === resolved.model
       if (stableManaged || requiresAcpModelSwitchExit(previous, resolved, options.ownsProvider)) {
-        const presets = projectionCtx.get('agentPresets', false)
+        const presets = projectionCtx.get('agentPresets')
         const preset = presets?.presetForSession(session)
         const canSwitchNamed =
           options.canSwitchNamedModel?.(resolved.provider) === true && session.header.origin !== 'subagent'
@@ -259,7 +259,7 @@ export function installAcpBackendGuard(ctx: Context, options: AcpBackendGuardOpt
               claim.originalBindingKey === acpCanonicalHash16(modeIntentBindingKey(lookup.binding))) &&
             payload.agent.inbox.nextTurn.length === 0 &&
             payload.agent.inbox.nextStep.length === 0 &&
-            projectionCtx.get('sessions', false)?.get(session.id) === session
+            projectionCtx.get('sessions')?.get(session.id) === session
           )
             appendPluginRecord(session, unsentModelSwitchRecord, {
               turn: claim.turn,

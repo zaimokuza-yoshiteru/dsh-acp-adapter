@@ -140,10 +140,12 @@ it('admits at most sixteen concurrent dispatch attempts before denying the rest'
 
 it('uses the Host ToolRuntime guard to deny prohibited Lead messages before the tool body', async () => {
   const ctx = new CordisContext()
-  await ctx.plugin(MemorySessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
-  const systemPromptFiber = await ctx.plugin(SystemPrompt, {})
-  const runtimeFiber = await ctx.plugin(ToolRuntime)
+  await ctx.use(MemorySessionDataService)
+  await ctx.use(SessionProjectionRegistry)
+  const systemPromptFiber = ctx.use(SystemPrompt, {})
+  await systemPromptFiber
+  const runtimeFiber = ctx.use(ToolRuntime)
+  await runtimeFiber
   ctx.tools.setRoot(new NativeToolRegistry())
   let bodyCalls = 0
   ctx.tools.register(
@@ -195,10 +197,12 @@ it('uses the Host ToolRuntime guard to deny prohibited Lead messages before the 
 
 it('caps real concurrent Host tool bodies at sixteen admissions', async () => {
   const ctx = new CordisContext()
-  await ctx.plugin(MemorySessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
-  const systemPromptFiber = await ctx.plugin(SystemPrompt, {})
-  const runtimeFiber = await ctx.plugin(ToolRuntime)
+  await ctx.use(MemorySessionDataService)
+  await ctx.use(SessionProjectionRegistry)
+  const systemPromptFiber = ctx.use(SystemPrompt, {})
+  await systemPromptFiber
+  const runtimeFiber = ctx.use(ToolRuntime)
+  await runtimeFiber
   ctx.tools.setRoot(new NativeToolRegistry())
   let bodyCalls = 0
   ctx.tools.register(

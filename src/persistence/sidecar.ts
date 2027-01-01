@@ -2529,20 +2529,17 @@ export function createAcpSidecar(options: AcpSidecarOptions): AcpSidecar {
  * 生产接线：从 `dshHomePath` slot 选址（`<dshHome>/dsh-acp`）。slot 缺席 →
  * warn 并返回 `undefined`： sidecar 是 ACP 会话启动的强制前提——
  * provider runtime 拿到 undefined 即抛错，
- * ACP 会话拒绝启动（fail loud，不再「退化为纯窥测」）。widen-accessor 模式照抄
- * host composition 的 `getCtxSlot`（slot 的 Context 增强声明住在
- * app-boot，本包不依赖它编译）。
+ * ACP 会话拒绝启动（fail loud，不再「退化为纯窥测」）。
  */
 export function installAcpSidecar(
   ctx: Context,
   uncommittedWithdrawals?: UncommittedWithdrawals,
 ): AcpSidecar | undefined {
-  const holder = ctx as Context & { get(name: string, strict?: boolean): unknown }
-  if (typeof holder.get !== 'function') {
+  if (typeof ctx.get !== 'function') {
     ctx.logger.warn('dsh-acp: Context has no get() slot accessor; sidecar storage unavailable')
     return undefined
   }
-  const dshHomePath = holder.get('dshHomePath') as ((...segments: string[]) => string) | undefined
+  const dshHomePath = ctx.get('dshHomePath') as ((...segments: string[]) => string) | undefined
   if (dshHomePath === undefined) {
     ctx.logger.warn(
       'dsh-acp: dshHomePath slot is absent; sidecar storage unavailable — ACP sessions will refuse to start (fail-closed to preserve binding and audit integrity)',

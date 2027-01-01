@@ -154,7 +154,7 @@ it('mounts official Statistics across reload, hot toggles and narrow view naviga
         await expect.poll(() => activePage.evaluate(() => document.documentElement.style.colorScheme)).toBe(preference)
         await openView(page, 'Statistics', from)
         await assertTurns(2)
-        // RC.2 switches to cards on phones. Keep the explanation visible in both layouts.
+        // DSH switches to cards on phones. Keep the explanation visible in both layouts.
         const caption = table.locator('tfoot').getByText(/ACP usage unknown/)
         await caption.waitFor({ state: 'visible' })
         expect(await caption.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true)

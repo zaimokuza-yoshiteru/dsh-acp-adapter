@@ -41,8 +41,8 @@ async function fixture(repair = false, catalogBarrier = false) {
   roots.push(home)
   const ctx = new Context()
   contexts.push(ctx)
-  await ctx.plugin(MemorySessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
+  await ctx.use(MemorySessionDataService)
+  await ctx.use(SessionProjectionRegistry)
   const parent = boundSession(ctx, SessionId('parent'), [], {
     version: SESSION_FORMAT_VERSION,
     id: SessionId('parent'),
@@ -90,9 +90,9 @@ async function fixture(repair = false, catalogBarrier = false) {
       order.push(`close:${owner}`)
     },
   })
-  const mountPersistence = async (): Promise<Fiber> => {
+  const mountPersistence = (): Fiber => {
     const owner = ++generation
-    const provider = ctx.plugin({
+    return ctx.use({
       name: `projection-persistence-${owner}`,
       apply(scope: Context) {
         scope.effect(function* () {
@@ -128,8 +128,6 @@ async function fixture(repair = false, catalogBarrier = false) {
         })
       },
     })
-    await provider
-    return provider
   }
   ctx.provide('sessions', {
     get: (id: string) => (id === parent.id ? parent : undefined),
@@ -201,16 +199,17 @@ async function fixture(repair = false, catalogBarrier = false) {
     drainStarted.resolve()
     return closeProjector.call(this)
   })
-  const provider = await mountPersistence()
+  const provider = mountPersistence()
+  await provider
   if (catalogBarrier) {
     // The public native runtime owns the actual catalog fold; no private module import or mock projection.
     ctx.provide('workingDirectory', { get: () => home } as never)
-    await ctx.plugin(SubagentRuntime)
+    await ctx.use(SubagentRuntime)
     await vi.waitFor(() =>
       expect(ctx.sessionProjections.getProjections(parent, ['subagentCatalog']).values.subagentCatalog).toEqual([]),
     )
   }
-  const adapter = ctx.plugin({
+  const adapter = ctx.use({
     name: 'external-projection-composition',
     inject: ['sessionProjections', 'llm', 'sessions', 'dshHomePath'],
     async apply(scope: Context) {

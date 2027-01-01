@@ -14,7 +14,7 @@ import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { sameTransferLocation, type AcpHandoffTarget, type AcpTransferLocation } from '../../contract/handoff.ts'
 
 export function handoffWorkspaces(ctx: Context) {
-  return ctx.get('workspaceRegistry', false)
+  return ctx.get('workspaceRegistry')
 }
 
 /** Sessions follow their recorded environment across regroupings. A new chat would
@@ -73,8 +73,8 @@ export function transferLocation(
   session: Session,
   mode: 'placement' | 'execution',
 ): AcpTransferLocation | undefined {
-  const execution = ctx.get('workingDirectory', false)?.get(session) ?? session.header.cwd
-  const followed = ctx.get('acpSessionFacts', false)?.read(session).followedEnvironmentId
+  const execution = ctx.get('workingDirectory')?.get(session) ?? session.header.cwd
+  const followed = ctx.get('acpSessionFacts')?.read(session).followedEnvironmentId
   const placement = transferPlacement(ctx, session.id, execution, followed)
   if (!placement || mode === 'placement') return placement
   return execution ? executionLocation(placement, execution) : undefined
@@ -90,7 +90,7 @@ export function matchesTransferSource(
   observed?: { cwd: string | undefined; environmentId: string | undefined },
 ): boolean {
   const id = SessionId(sourceId)
-  const live = ctx.get('sessions', false)?.get(id)
+  const live = ctx.get('sessions')?.get(id)
   if (live) {
     if (live.header.origin === 'subagent') return false
     return execution === undefined
@@ -137,14 +137,14 @@ export function handoffSessions(ctx: Context) {
  * mutate the same live owner and, until our own writes, the same log cut. */
 export function currentHandoffAgent(ctx: Context, agent: Agent, cut?: SessionObservation) {
   return (
-    ctx.get('agents', false)?.get(agent.id) === agent &&
+    ctx.get('agents')?.get(agent.id) === agent &&
     handoffSessions(ctx).get(agent.id) === agent.session &&
     (!cut || (cut.header.id === agent.id && Number(agent.session.seq) === observedLength(cut)))
   )
 }
 
 export async function mainAgent(ctx: Context, sessionId: string) {
-  const controller = ctx.get('sessionController', false)
+  const controller = ctx.get('sessionController')
   if (!controller) throw new Error('The session controller is unavailable.')
   const id = SessionId(sessionId)
   if (handoffWorkspaces(ctx)?.archivedSessionIds.includes(id)) throw changedSession()
@@ -211,20 +211,19 @@ export async function createHandoffDestination(
   authorize: (destinationId?: string) => void,
   options: { existingOnly?: boolean; beforeCreate?: () => void; destinationWorktree?: string } = {},
 ): Promise<string> {
-  const controller = ctx.get('sessionController', false)
+  const controller = ctx.get('sessionController')
   const workspaces = handoffWorkspaces(ctx)
-  if (!controller || !workspaces || !ctx.get('sessionPersistence', false))
-    throw new Error('Session storage is unavailable.')
+  if (!controller || !workspaces || !ctx.get('sessionPersistence')) throw new Error('Session storage is unavailable.')
   const source = await mainAgent(ctx, sourceSessionId)
   const workspace = workspaces.resolveBySession(source.id)
   const placement = transferLocation(ctx, source.session, 'placement')
-  const preset = ctx.get('agentPresets', false)?.presetForSession(source.session)
+  const preset = ctx.get('agentPresets')?.presetForSession(source.session)
   if (!placement || requestedId === sourceSessionId) throw changedSession()
   const { cwd } = placement
   const selected = await checkHandoffModel(ctx, target)
   const requested = SessionId(requestedId)
   const sessions = handoffSessions(ctx)
-  const exists = sessions.get(requested) ?? (await ctx.get('sessionPersistence', false)!.stat(requested))
+  const exists = sessions.get(requested) ?? (await ctx.get('sessionPersistence')!.stat(requested))
   if (
     (!exists && options.existingOnly) ||
     !sameTransferLocation(transferLocation(ctx, source.session, 'placement'), placement)
@@ -253,7 +252,7 @@ export async function createHandoffDestination(
       agent.session.header.cwd !== cwd ||
       agent.session.header.isSeeded ||
       agent.session.header.origin === 'subagent' ||
-      (preset && ctx.get('agentPresets', false)?.presetForSession(agent.session) !== preset) ||
+      (preset && ctx.get('agentPresets')?.presetForSession(agent.session) !== preset) ||
       !handoffInboxReady(agent, options.destinationWorktree !== undefined) ||
       agent.session.requestHeader() ||
       events.some((event) => event.type === 'turn/start')
@@ -270,7 +269,7 @@ export async function createHandoffDestination(
       const previouslyMoved = events.some((event) => event.type === 'workspace-root/change' && event.data.cwd !== cwd)
       if (!sameTransferLocation(current, placement) || previouslyMoved)
         throw new HandoffWorktreeChanged('The destination has moved since its creation.')
-      const directories = ctx.get('workingDirectory', false)
+      const directories = ctx.get('workingDirectory')
       if (!directories || !handoffInboxReady(agent) || sessions.get(id) !== agent.session) throw changedSession()
       await directories.set(agent, options.destinationWorktree, signal)
       signal.throwIfAborted()

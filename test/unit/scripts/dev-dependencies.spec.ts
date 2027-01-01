@@ -2,7 +2,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
-import { verifyDevelopmentInstall, verifyMcpDependencies } from '../../../scripts/verify-dev-dependencies.ts'
+import {
+  verifyDevelopmentInstall,
+  verifyMcpDependencies,
+  verifySourceVersions,
+} from '../../../scripts/verify-dev-dependencies.ts'
 
 const target = '0.2.2-rc.3'
 const entry = '@deepseek-ai/dsh-fixture-entry'
@@ -64,25 +68,55 @@ it('allows missing transport pins only for a spec that resolves to an older rele
   }
 })
 
-it('checks MCP transport dependencies at the consumer even with a correct top-level version', () => {
+function mcpFixture() {
   const { root } = fixture()
   const modules = join(root, 'node_modules')
   const plugin = join(modules, 'adapter')
   const client = '@modelcontextprotocol/client'
-  const server = '@modelcontextprotocol/node'
+  const node = '@modelcontextprotocol/node'
   const pins = { 'cross-spawn': '7.1.2', hono: '4.13.28', '@hono/node-server': '2.2.0' }
-  const packages = { ...pins, [client]: '2.5.0', [server]: '2.1.2' }
+  const packages = {
+    ...pins,
+    [client]: '2.5.0',
+    [node]: '2.1.2',
+    '@modelcontextprotocol/server': '2.5.0',
+    '@agentclientprotocol/sdk': '2.13.2',
+  }
   for (const [name, version] of Object.entries(packages)) manifest(join(modules, name), { name, version })
   manifest(plugin, { name: 'adapter', version: '0.4.0-rc.1.4', dependencies: packages })
+  return { modules, plugin, pins, packages, node }
+}
+
+it('checks MCP transport dependencies at the consumer even with a correct top-level version', () => {
+  const { modules, plugin, pins, node } = mcpFixture()
   manifest(join(modules, 'another-plugin/node_modules/hono'), { name: 'hono', version: '4.13.7' })
   verifyMcpDependencies(plugin)
   const privateHono = join(modules, '@hono/node-server/node_modules/hono')
   manifest(privateHono, { name: 'hono', version: '4.13.7' })
   expect(() => verifyMcpDependencies(plugin, '0.4.0-rc.1.5')).toThrow('@hono/node-server resolves hono@4.13.7')
   manifest(privateHono, { name: 'hono', version: pins.hono })
-  manifest(join(modules, server, 'node_modules/hono'), { name: 'hono', version: '4.13.7' })
-  expect(() => verifyMcpDependencies(plugin)).toThrow(`${server} resolves hono@4.13.7`)
+  manifest(join(modules, node, 'node_modules/hono'), { name: 'hono', version: '4.13.7' })
+  expect(() => verifyMcpDependencies(plugin)).toThrow(`${node} resolves hono@4.13.7`)
 })
+
+it.each(['@modelcontextprotocol/node', '@agentclientprotocol/sdk'] as const)(
+  'rejects an incompatible MCP server peer used by %s',
+  (name) => {
+    const { modules, plugin, packages } = mcpFixture()
+    const server = '@modelcontextprotocol/server'
+    const sdk = join(modules, name)
+    const optional = name === '@agentclientprotocol/sdk'
+    manifest(sdk, {
+      name,
+      version: packages[name],
+      peerDependencies: { [server]: '^2.4.0' },
+      peerDependenciesMeta: { [server]: { optional } },
+    })
+    verifyMcpDependencies(plugin)
+    manifest(join(sdk, 'node_modules', server), { name: server, version: '2.2.0' })
+    expect(() => verifyMcpDependencies(plugin)).toThrow(`${name} requires ${server}@^2.4.0, resolved 2.2.0`)
+  },
+)
 
 it('rejects a consumer resolving its own stale peer even when the root has the exact target', () => {
   const { root, privatePeer } = fixture()
@@ -144,4 +178,19 @@ it('rejects divergent compatible versions of a framework plugin without a root p
   expect(verifyDevelopmentInstall(root, target)).toBe(2)
   manifest(join(modules, consumer, 'node_modules', include), { name: include, version: '1.2.0-alpha.3' })
   expect(() => verifyDevelopmentInstall(root, target)).toThrow(`${consumer} resolves ${include}@1.2.0-alpha.3`)
+})
+
+it('compares transitive DSH packages and independently versioned Cordis against the checkout', () => {
+  const framework = '@deepseek-ai/cordis'
+  const host = `${entry}@${target}`
+  const cordis = `${framework}@4.3.1`
+  const locked = [host, cordis, '@deepseek-ai/libreoffice@1.0.0']
+  const sources = new Map([
+    [entry, target],
+    [framework, '4.3.1'],
+  ])
+  expect(verifySourceVersions(locked, sources)).toBe(2)
+  expect(() => verifySourceVersions([...locked, `${entry}@0.1.0`], sources)).toThrow('0.1.0')
+  expect(() => verifySourceVersions([...locked, `${consumer}@${target}`], sources)).toThrow('no matching package')
+  expect(() => verifySourceVersions([host], sources)).toThrow('both')
 })

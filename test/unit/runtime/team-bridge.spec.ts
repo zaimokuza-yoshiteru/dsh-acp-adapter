@@ -560,10 +560,12 @@ describe('session-owned native Teams MCP bridge', () => {
 
   it('keeps real ToolRuntime exclusive calls behind pending calls and ahead of later parallel calls', async () => {
     const dsh = new CordisContext()
-    await dsh.plugin(MemorySessionDataService)
-    await dsh.plugin(SessionProjectionRegistry)
-    const systemPromptFiber = await dsh.plugin(SystemPrompt, {})
-    const runtimeFiber = await dsh.plugin(ToolRuntime)
+    await dsh.use(MemorySessionDataService)
+    await dsh.use(SessionProjectionRegistry)
+    const systemPromptFiber = dsh.use(SystemPrompt, {})
+    await systemPromptFiber
+    const runtimeFiber = dsh.use(ToolRuntime)
+    await runtimeFiber
     dsh.tools.setRoot(new NativeToolRegistry())
     cleanup.push(async () => {
       await runtimeFiber.dispose()
@@ -722,10 +724,12 @@ describe('session-owned native Teams MCP bridge', () => {
 
   it('reports terminal evidence only after real successful concludesTurn execution', async () => {
     const dsh = new CordisContext()
-    await dsh.plugin(MemorySessionDataService)
-    await dsh.plugin(SessionProjectionRegistry)
-    const systemPromptFiber = await dsh.plugin(SystemPrompt, {})
-    const runtimeFiber = await dsh.plugin(ToolRuntime)
+    await dsh.use(MemorySessionDataService)
+    await dsh.use(SessionProjectionRegistry)
+    const systemPromptFiber = dsh.use(SystemPrompt, {})
+    await systemPromptFiber
+    const runtimeFiber = dsh.use(ToolRuntime)
+    await runtimeFiber
     dsh.tools.setRoot(new NativeToolRegistry())
     cleanup.push(async () => {
       await runtimeFiber.dispose()
@@ -2066,11 +2070,14 @@ describe('session-owned native Teams MCP bridge', () => {
     'uses official assembled %s schemas as the bridge directory and preserves ToolRuntime execution limits',
     async (mode) => {
       const dsh = new CordisContext()
-      await dsh.plugin(MemorySessionDataService)
-      await dsh.plugin(SessionProjectionRegistry)
-      const systemPromptFiber = await dsh.plugin(SystemPrompt, {})
-      const ptcFiber = mode === 'native' ? undefined : await dsh.plugin(BridgeFakePtcRuntime)
-      const runtimeFiber = await dsh.plugin(ToolRuntime)
+      await dsh.use(MemorySessionDataService)
+      await dsh.use(SessionProjectionRegistry)
+      const systemPromptFiber = dsh.use(SystemPrompt, {})
+      await systemPromptFiber
+      const ptcFiber = mode === 'native' ? undefined : dsh.use(BridgeFakePtcRuntime)
+      if (ptcFiber) await ptcFiber
+      const runtimeFiber = dsh.use(ToolRuntime)
+      await runtimeFiber
       if (mode === 'native') dsh.tools.setRoot(new NativeToolRegistry())
       else new PtcToolRegistry(dsh, { name: 'run_code' }).mountRoot()
       dsh.provide('workingDirectory', { ensure: async () => process.cwd() } as never)

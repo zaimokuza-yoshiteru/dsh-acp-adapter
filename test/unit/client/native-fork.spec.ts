@@ -530,7 +530,7 @@ describe('ACP native fork coordinator', () => {
       return h.child
     })
     h.register.mockRejectedValue(new Error('Remote namespace has already been withdrawn'))
-    const owner = ctx.plugin((scope) => {
+    const owner = ctx.use((scope) => {
       scope.effect(() => h.coordinator.dispose)
     })
     await owner

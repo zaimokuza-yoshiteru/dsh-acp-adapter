@@ -599,13 +599,15 @@ describe('long conversation native renderer comparison', () => {
         // replaces native tools, then the same session resumes native calls.
         await releaseNativeExecutor?.()
         releaseNativeExecutor = undefined
-        const registryOwner = await agent.ctx.plugin(PtcRegistry, {})
+        const registryOwner = agent.ctx.use(PtcRegistry, {})
+        await registryOwner
         releaseToolPresentation = async () => {
           await registryOwner.dispose()
           // DSH keeps an unloaded selection unavailable.
           // Restore a real native owner instead of falling through to an ancestor.
-          const nativeOwner = await agent.ctx.plugin(NativeRegistry)
-          releaseNativeExecutor = nativeOwner.dispose
+          const nativeOwner = agent.ctx.use(NativeRegistry)
+          await nativeOwner
+          releaseNativeExecutor = () => nativeOwner.dispose()
         }
       }
       const prompt = `E2E_LONG_CONVERSATION turn=${index} total=${turnCount} kind=${spec.kind} ${spec.marker}; preserve earlier requirements and summarize this step.`

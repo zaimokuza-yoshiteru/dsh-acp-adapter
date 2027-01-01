@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { independentSessionNavigation } from '../../../src/client/coordinator/native-session-navigation.ts'
 import { apply, inject } from '../../../src/client/index.ts'
@@ -211,6 +212,21 @@ describe('client contribution', () => {
     await dispose()
     expect(unregisterMenu).toHaveBeenCalledOnce()
     expect(lifecycle).toEqual(['mount', 'ui-dispose', 'dispose'])
+  })
+
+  it('unmounts Remote when a required UI dependency is still pending after mount', async () => {
+    const ctx = new Context()
+    const unmount = vi.fn(async () => {})
+    ctx.provide('remote', { $mount: async () => unmount })
+    try {
+      await expect(apply(ctx)).rejects.toMatchObject({
+        code: 'PENDING',
+        inject: expect.arrayContaining(['remote:dshAcp']),
+      })
+      expect(unmount).toHaveBeenCalledOnce()
+    } finally {
+      await ctx.fiber.dispose()
+    }
   })
 
   it('does not register a partial contribution when Remote mounting fails', async () => {

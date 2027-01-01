@@ -18,10 +18,10 @@ describe('ACP delegation context at Host request admission', () => {
     { provider: 'acp-unknown', teams: true },
   ])('retains native authorship and live member identity ($provider, Teams $teams)', async ({ provider, teams }) => {
     const ctx = new Context()
-    await ctx.plugin(MemorySessionDataService)
-    await ctx.plugin(SessionProjectionRegistry)
-    await ctx.plugin(SystemPrompt, {})
-    await ctx.plugin(ToolRuntime)
+    await ctx.use(MemorySessionDataService)
+    await ctx.use(SessionProjectionRegistry)
+    await ctx.use(SystemPrompt, {})
+    await ctx.use(ToolRuntime)
     ctx.tools.setRoot(new NativeToolRegistry())
     let name = 'first/reviewer'
     ctx.provide('subagents', { namesOf: () => ({ self: name, parent: 'first' }) } as never)
