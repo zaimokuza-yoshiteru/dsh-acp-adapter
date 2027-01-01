@@ -4,6 +4,24 @@
 
 This log also covers release candidates. Check [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) for published installation commands, dates and package checksums.
 
+## 0.4.1-alpha.1.2
+
+### 中文
+
+- 在 DSH 0.4.1-alpha.1 中，等 Agent 回复完成后，点击原会话里指向当前本地工作区的 `file:///` 链接，即可在右侧预览文件。链接带行号时定位到起始行。Windows 盘符、中文目录和空格均可用。流式回复、分叉继承的消息和工作区外的链接不会触发预览。
+- Codex 启动时缺少模型描述的警告不再掩盖额度耗尽或空回复。若 Codex 提供了可确认的重试时间，提示中会一并显示。
+- 恢复或分叉会话后，如果写入失败，插件会区分 DSH 缺少读取记录和已读版本失效，并根据可用工具提示如何完整重读、合并修改。
+- MCP 工具未执行时，如果能核实对应的审批记录和回执，提示会区分拒绝、取消、审批中断和答复与选项不匹配。无法确认时会提示核对审批记录。
+- 同步 RC.2.5 与 RC.2.6 的修复。审批卡片能区分 MCP 查询和命令，取消或权限变更后会撤回尚未送达的批准。修复了目录软链接后的 `..` 路径解析，以及提供方名称冲突时仍使用旧 Agent 配置的问题。感谢 Prajna 贡献 [#218](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/pull/218)。
+
+### English
+
+- In DSH 0.4.1-alpha.1, click a `file:///` link in a completed reply to preview a file from the current local workspace. The preview opens at the first referenced line. Windows drive letters, Chinese folder names and spaces are supported. Streaming replies, messages inherited by a fork and links outside the workspace do not open a preview.
+- Codex warnings about missing model information no longer obscure an exhausted quota or an empty reply. The message includes a retry time when Codex provides a verifiable one.
+- After resuming or forking a session, failed edits distinguish a missing DSH version record from a stale file version. Recovery instructions explain how to reread the full file and merge changes with the available tools.
+- When a failed MCP call matches a verified approval and its receipt, the message distinguishes a refusal, cancellation, interrupted approval or invalid choice. For ambiguous cases, it points to the approval history.
+- Includes the RC.2.5 and RC.2.6 fixes. Approval cards distinguish MCP queries from commands. Pending approvals are withdrawn on cancellation or permission changes. Fixes also cover `..` after directory symlinks and stale Agent configurations after provider name conflicts. Thanks to Prajna for [#218](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/pull/218).
+
 ## 0.4.0-rc.2.6
 
 ### 中文
