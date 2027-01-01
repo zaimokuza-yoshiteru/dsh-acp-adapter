@@ -1,6 +1,14 @@
 // Only these complete, localized messages may cross the session error channel into a toast.
 // Never treat an arbitrary Agent error with the same prefix as user-facing copy.
 const messages = {
+  unread: {
+    zh: 'DSH 没有可用的文件版本记录，当前工具列表也没有 DSH 读取工具。请检查项目的读取权限，完整重读后再修改。',
+    en: 'DSH has no usable file version and lists no file reader for this step. Check project read access and reread the entire file through DSH before editing.',
+  },
+  conflict: {
+    zh: 'DSH 无法确认文件仍是已读版本。当前没有 DSH 读取工具，请检查项目的读取权限，完整重读并合并修改后再试。',
+    en: 'DSH could not verify the previous file version. No DSH reader is listed for this step. Check project read access, reread the entire file through DSH and merge changes before retrying.',
+  },
   daemon: {
     zh: 'DSH 与远端执行服务不兼容。请将两端更新到兼容版本，并检查远端守护进程路径。',
     en: 'DSH and the remote execution service are incompatible. Update them to compatible versions and check the remote daemon path.',
@@ -31,6 +39,8 @@ const messages = {
 export const daemonIncompatibleMessage = messages.daemon
 
 const variants = {
+  ACP_FILE_UNOBSERVED: [messages.unread],
+  ACP_FILE_CONFLICT: [messages.conflict],
   EXEC_HOST_PROTOCOL_UNSUPPORTED: [messages.daemon],
   EXEC_HOST_DAEMON_UPGRADE_REQUIRED: [messages.daemon],
   EXEC_HOST_SSH_DAEMON_INCOMPATIBLE: [messages.daemon],

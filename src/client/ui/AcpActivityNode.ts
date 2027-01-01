@@ -1085,6 +1085,14 @@ function programSubCalls(value: unknown, t?: ActivityNodeProps['t']): ToolCallBl
       isToolFileLabel(row.file) && !row.file.includes('/') && ['read', 'write', 'edit'].includes(row.name)
         ? JSON.stringify({ file_path: row.file })
         : '{}'
+    const notice =
+      row.daemonIncompatible === true
+        ? 'activity.daemonIncompatible'
+        : row.fileVersionIssue === 'unread'
+          ? 'activity.programFileUnread'
+          : row.fileVersionIssue === 'conflict'
+            ? 'activity.programFileConflict'
+            : undefined
     siblings.push({
       kind: 'tool-result',
       callId: row.callId,
@@ -1095,10 +1103,7 @@ function programSubCalls(value: unknown, t?: ActivityNodeProps['t']): ToolCallBl
       callTime: null,
       call: { name: row.name, argsRaw },
       args: PartialArguments.fromText(argsRaw),
-      content:
-        row.isError && row.daemonIncompatible === true && t
-          ? [{ type: 'text', text: t('activity.daemonIncompatible') }]
-          : [],
+      content: row.isError && notice && t ? [{ type: 'text', text: t(notice) }] : [],
       isError: row.isError,
       subCalls: nested,
     })

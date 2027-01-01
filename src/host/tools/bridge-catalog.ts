@@ -30,8 +30,11 @@ export function bridgeInstructions(names: ReadonlyMap<string, ToolSchema>, prefe
   } else if (hasWriter) {
     readHint = names.has('str_replace_editor')
       ? ' Use a complete str_replace_editor view before changing an existing file with DSH.'
-      : ' If DSH requires a reread, stop and ask the user to enable DSH read for this session.'
+      : ' If DSH requires a reread, stop and ask the user to check DSH read access. Agent-native reads do not refresh the DSH file version.'
   }
+  if (names.has(RUN_CODE_NAME))
+    readHint +=
+      ' If a program needs a file version, check the program tools for a DSH reader. Reread the whole file and merge changes if available. Otherwise stop and report the missing reader.'
   return `Use this server's listed names and schemas for DSH tools and skills. DSH sandbox and approval rules apply here; Agent-native tools keep their own rules. Never invoke DSH skills through native skill tools or copy them into native skill directories. ${skillRoute}${readHint}`
 }
 

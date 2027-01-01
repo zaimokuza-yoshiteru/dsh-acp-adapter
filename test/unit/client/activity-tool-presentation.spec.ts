@@ -97,6 +97,32 @@ describe('DSH program calls in ACP work details', () => {
     }
   })
 
+  it('explains a caught file error on its own child without assuming a program reader', () => {
+    const block = nativeActivityToolBlock(
+      withDetail({
+        toolName: 'run_code',
+        hostProgramCalls: {
+          rootCallId: 'root',
+          calls: [
+            { ...calls[0], fileVersionIssue: 'conflict' },
+            { ...calls[1], isError: true, fileVersionIssue: 'PRIVATE_TEXT' },
+            { ...calls[2], fileVersionIssue: 'unread' },
+          ],
+        },
+      }),
+      undefined,
+      undefined,
+      (key) => zh[key],
+    )
+    expect(block).toMatchObject({
+      isError: false,
+      subCalls: [
+        { content: [] },
+        { content: [], subCalls: [{ content: [{ text: expect.stringContaining('检查程序内') }] }] },
+      ],
+    })
+  })
+
   it('shows the program result without copying Host receipt metadata or image bytes into the output', () => {
     const rawOutput = {
       result: {

@@ -746,6 +746,10 @@ const zh = {
   auditForkCandidateUnavailable: '缺少可验证的分叉信息',
   'activity.unavailable': 'Agent 活动暂时不可用。',
   'activity.daemonIncompatible': daemonIncompatibleMessage.zh,
+  'activity.programFileUnread':
+    'DSH 没有可用的文件版本记录。请检查程序内是否有 DSH 读取工具，完整重读后再修改。Agent 自带的读取工具不会更新此记录。',
+  'activity.programFileConflict':
+    'DSH 无法确认文件仍是已读版本。请检查程序内是否有 DSH 读取工具，完整重读并合并修改后再试。',
   'activity.initialReadRetrying': '暂时无法读取活动记录，正在重试…',
   'activity.reconnecting': '正在重新连接活动记录…',
   'activity.retry': '重试',
@@ -1702,6 +1706,10 @@ const en: Record<AcpLocaleKey, string> = {
   auditForkCandidateUnavailable: 'Verifiable fork information unavailable',
   'activity.unavailable': 'Agent activity is temporarily unavailable.',
   'activity.daemonIncompatible': daemonIncompatibleMessage.en,
+  'activity.programFileUnread':
+    'DSH has no usable file version. Check for a DSH reader inside the program and read the entire file before editing. Agent-native reads do not update this version.',
+  'activity.programFileConflict':
+    'DSH could not verify the previous file version. Check for a DSH reader inside the program, reread the entire file and merge changes before retrying.',
   'activity.initialReadRetrying': 'Activity history could not be read. Retrying…',
   'activity.reconnecting': 'Reconnecting to activity history…',
   'activity.retry': 'Retry',

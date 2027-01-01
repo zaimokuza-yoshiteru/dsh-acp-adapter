@@ -50,7 +50,7 @@ import { confirmedToolFiles } from './tool-files.ts'
 import { FileDiffReceipts, hostFileDiff } from './file-diff-receipts.ts'
 import { hostProgramCalls, isProgramTool, ProgramCallReceipts } from './program-call-receipts.ts'
 import { hostLocale } from '../composition/host-locale.ts'
-import { toolNotice } from './tool-notice.ts'
+import { fileRecoveryNotice, toolNotice } from './tool-notice.ts'
 import { toolContent } from './tool-content.ts'
 import { generatedContextBlock } from '../../runtime/text-block-boundary.ts'
 import { ToolExecutionScheduler } from './tool-execution-scheduler.ts'
@@ -1188,11 +1188,17 @@ export async function createDshToolBridge(
             sameAdmission()
           ) {
             try {
-              const notice = toolNotice(result.error, hostLocale(ctx)?.toLowerCase().startsWith('zh') === true)
+              const zh = hostLocale(ctx)?.toLowerCase().startsWith('zh') === true
+              const notice =
+                toolNotice(result.error, zh) ??
+                fileRecoveryNotice(definition.name, result.error, zh, (name) => {
+                  const reader = definitions.get(name)
+                  return reader !== undefined && directory.isDefinitionLive(reader)
+                })
               if (notice) {
-                const text = `[${notice.code}] ${notice.text}`
+                const text = 'code' in notice ? `[${notice.code}] ${notice.text}` : notice.text
                 content.push({ type: 'text', text })
-                if (!callPrompt.notices.has(text) && currentFeedbackAgent() === agent) {
+                if ('code' in notice && !callPrompt.notices.has(text) && currentFeedbackAgent() === agent) {
                   callPrompt.notices.add(text)
                   ctx.emit('api-session/error', agent.id, text)
                 }

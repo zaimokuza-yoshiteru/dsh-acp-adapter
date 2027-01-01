@@ -177,7 +177,14 @@ it('pairs each program child with its own read window and keeps the guard for la
     return pipeline.complete(prepared.exec, result)
   }
   await program('first', async () => {
-    expect((await child('first', 'write', { content: 'unread' })).isError).toBe(true)
+    expect(await child('first', 'write', { content: 'unread' })).toMatchObject({
+      isError: true,
+      error: { info: { name: 'FsError', code: 'FS_NOT_OBSERVED' } },
+    })
+    expect(await child('first', 'edit', { old_string: 'first', new_string: 'second' })).toMatchObject({
+      isError: true,
+      error: { info: { name: 'HarnessError', code: 'ACP_FILE_UNOBSERVED' } },
+    })
     expect((await child('first', 'read', { limit: 1 })).isError).not.toBe(true)
     expect((await child('first', 'write', { content: 'partial' })).isError).toBe(true)
     expect(readFileSync(file_path, 'utf8')).toBe(original)
@@ -1405,6 +1412,7 @@ it.each(['antigravity', 'codex', 'claude', 'devin', 'opencode', 'codebuddy'])(
     const unseen = await patch('first', 'second')
     expect(unseen.isError).toBe(true)
     expect(JSON.stringify(unseen.content)).toContain('DSH has no current file version')
+    expect(JSON.stringify(unseen.content)).toContain('Reread the entire file with DSH read')
     expect((await read(1)).isError).not.toBe(true)
     expect((await patch('first', 'second')).isError).toBe(true)
     expect(readFileSync(file_path, 'utf8')).toBe('first\nUSER\n')
@@ -1525,6 +1533,14 @@ it('keeps a permitted DSH read for a restored standalone editor when its own vie
   const restricted = await f.open('opencode', ['read'])
   expect(await restricted.list()).toEqual(['str_replace_editor'])
   expect(restricted.lease.instructions).toContain('complete str_replace_editor view')
+  writeFileSync(path, 'another edit')
+  const stale = await restricted.client.callTool({
+    name: 'str_replace_editor',
+    arguments: { path, command: 'str_replace', old_str: 'another', new_str: 'blocked' },
+  })
+  expect(stale.isError).toBe(true)
+  expect(JSON.stringify(stale.content)).toContain('complete DSH str_replace_editor view')
+  expect(readFileSync(path, 'utf8')).toBe('another edit')
 })
 
 it('accepts a complete standalone editor view ending in a literal clipping marker without a final newline', async () => {
@@ -1675,7 +1691,9 @@ it('never grants an undeclared reader or relaxes restored writes, edits and dele
   f.set(['read'])
   const { client, list, lease } = await f.open('antigravity', ['read'])
   expect(await list()).toEqual(['apply_patch', 'edit', 'glob', 'grep', 'write'])
-  expect(lease.instructions).toContain('enable DSH read')
+  expect(lease.instructions).toContain('check DSH read access')
+  const notices: string[] = []
+  f.ctx.on('api-session/error', (_id, message) => notices.push(message))
   const calls = [
     { name: 'read', arguments: { file_path } },
     { name: 'write', arguments: { file_path, content: 'overwrite' } },
@@ -1683,9 +1701,13 @@ it('never grants an undeclared reader or relaxes restored writes, edits and dele
     { name: 'apply_patch', arguments: { input: '*** Begin Patch\n*** Delete File: ' + file_path + '\n*** End Patch' } },
   ]
   for (const request of calls) {
-    expect((await client.callTool(request)).isError).toBe(true)
+    const result = await client.callTool(request)
+    expect(result.isError).toBe(true)
+    if (request.name !== 'read') expect(JSON.stringify(result.content)).toContain('ACP_FILE_UNOBSERVED')
     expect(readFileSync(file_path, 'utf8')).toBe('USER\n')
   }
+  expect(notices).toEqual([expect.stringContaining('Check project read access')])
+  expect(notices[0]).not.toContain(file_path)
 })
 
 it('does not reuse a readerless bridge for an ambiguous read declaration', async () => {
@@ -1725,7 +1747,11 @@ it.each([
   // an external change, including changes outside the next edited hunk.
   writeFileSync(path, 'merged\nHUMAN\n')
   const retry = { name: 'edit', arguments: { file_path: path, old_string: 'merged', new_string: 'again' } }
-  expect((await client.callTool(retry)).isError).toBe(true)
+  const blocked = await client.callTool(retry)
+  expect(blocked.isError).toBe(true)
+  expect(JSON.stringify(blocked.content)).toContain(
+    operation === 'delete' ? 'ACP_FILE_UNOBSERVED' : 'ACP_FILE_CONFLICT',
+  )
   expect(readFileSync(path, 'utf8')).toBe('merged\nHUMAN\n')
 })
 
@@ -1779,7 +1805,9 @@ it('never weakens a reader-backed lease when the reader is withdrawn after opt-i
     const tools = await list()
     expect(tools).not.toContain('read')
     expect(tools).toContain('write')
-    expect((await client.callTool(write)).isError).toBe(true)
+    const blocked = await client.callTool(write)
+    expect(blocked.isError).toBe(true)
+    expect(JSON.stringify(blocked.content)).toContain('Check project read access')
     expect(readFileSync(path, 'utf8')).toBe('USER\n')
   } finally {
     remove()
