@@ -150,20 +150,43 @@ async function startDesktop() {
   lines.close()
   app.stderr.resume()
   browser = await chromium.connectOverCDP(endpoint, { timeout: 15000 })
-  step('locate DSH workspace')
+  // Desktop preloads the workspace before it shows the welcome window.
+  // Chromium can already see the composer while the native window is hidden.
+  step('continue without an account in the Desktop welcome window')
+  const context = browser.contexts()[0]
   const stop = Date.now() + 90000
-  while (Date.now() < stop) {
-    for (const p of browser.contexts().flatMap((ctx) => ctx.pages())) {
-      if (p.url().startsWith('dsh-app://app/')) page = p
-      if (await p.locator('#api-key:visible').count()) {
-        await p.locator('#api-key').click()
-        await p.locator('#skip-key').click()
-      }
+  while (true) {
+    assert.ok(Date.now() < stop, 'Desktop welcome window did not open')
+    const welcome = context.pages().find((p) => p.url().endsWith('/renderer/welcome.html'))
+    if (!welcome) {
+      await delay(250)
+      continue
     }
-    if (page && (await page.evaluate(() => document.visibilityState === 'visible').catch(() => false))) return
-    await delay(250)
+    await welcome.locator('#api-key').click()
+    await Promise.all([welcome.waitForEvent('close', { timeout: 30000 }), welcome.locator('#skip-key').click()])
+    break
   }
-  throw Error('Desktop did not show its workspace')
+  step('verify the product workspace is in the foreground')
+  page = context.pages().find((p) => p.url().startsWith('dsh-app://app/'))
+  assert.ok(page, 'Missing DSH workspace')
+  await page.bringToFront()
+  await page.waitForFunction(
+    () => document.visibilityState === 'visible' && document.hasFocus() && !!window.dshDesktop?.deviceInfo,
+    undefined,
+    { timeout: 20000 },
+  )
+  report.checks.push('desktop workspace with product preload and focus')
+}
+
+// Finish the functional checks even if the runner cannot capture a frame.
+const missing = []
+async function capture(name) {
+  try {
+    await screenshot(name)
+  } catch (error) {
+    missing.push(name)
+    console.warn('Screenshot failed', name, error.name)
+  }
 }
 
 async function checkLinks() {
@@ -207,7 +230,7 @@ async function checkLinks() {
   assert.equal(await preview.count(), 0)
   assert.deepEqual(await page.evaluate(() => window.checkedLinks), [true, true])
   report.checks.push('streaming and outside links blocked')
-  await screenshot('01-reply')
+  await capture('01-reply')
   step('click file URI and verify the file path and line')
   await link.locator('strong').click()
   const verifyLine = async (n) => {
@@ -219,7 +242,7 @@ async function checkLinks() {
   await verifyLine(10)
   assert.deepEqual(await page.evaluate(() => window.checkedLinks), [true, true, true])
   report.checks.push('click to line 10')
-  await screenshot('02-line-10')
+  await capture('02-line-10')
   await page.getByRole('button', { name: 'Native', exact: true }).click()
   await verifyLine(3)
   report.checks.push('relative path to line 3')
@@ -232,7 +255,8 @@ async function checkLinks() {
   assert.deepEqual(await page.evaluate(() => window.checkedLinks), [true])
   assert.equal(await readFile(file, 'utf8'), content)
   report.checks.push('Enter to line 10 after reload', 'unchanged file')
-  await screenshot('03-keyboard')
+  await capture('03-keyboard')
+  assert.deepEqual(missing, [], 'Failed to capture some workspace screenshots')
   report.passed = true
   step('passed')
 }
