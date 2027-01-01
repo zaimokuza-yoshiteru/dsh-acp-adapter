@@ -1,6 +1,7 @@
 // Exercise a packed plugin with the same ACP conversation in DSH Web and the signed desktop application.
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -45,11 +46,18 @@ const screenshot = (name) =>
 
 async function prepare() {
   await mkdir(output, { recursive: true })
-  execFileSync('tar', ['-xzf', resolve(values.tgz), '-C', stage])
+  const archive = resolve(values.tgz)
+  report.sha256 = createHash('sha256')
+    .update(await readFile(archive))
+    .digest('hex')
+  report.commit = process.env.GITHUB_SHA
+  execFileSync('tar', ['-xzf', archive, '-C', stage])
   const candidate = join(stage, 'package')
   const pkg = JSON.parse(await readFile(join(candidate, 'package.json'), 'utf8'))
   assert.equal(pkg.name, plugin)
   assert.equal(pkg.engines.dsh, version)
+  report.adapter = pkg.version
+  assert.equal(pkg.version, JSON.parse(await readFile(join(repo, 'package.json'), 'utf8')).version)
   const bundles = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app']
   if (desktop) bundles.push('@deepseek-ai/dsh-desktop-host')
   initProfile(profile, [...bundles, plugin])
@@ -206,8 +214,11 @@ async function checkLinks() {
   await page.keyboard.press('Enter')
   step('verify a streamed link and wait for the completed reply')
   const link = page.getByRole('link', { name: 'Release notes', exact: true })
-  const preview = page.locator('[data-rightbar-col] [data-textpreview-path]')
-  const mark = (n) => page.locator('[data-rightbar-col] [data-code-viewer-mark="' + n + '"]').first()
+  let popup = false
+  page.on('popup', () => {
+    popup = true
+  })
+  const tab = page.locator('[data-sidebar-right-open] [data-sidebar-right-tab]:visible')
   // Observe trusted gestures after DSH handles them. Do not intercept the link or call the preview API.
   const observeClicks = async () =>
     page.evaluate(() => {
@@ -217,26 +228,55 @@ async function checkLinks() {
       })
     })
   await observeClicks()
+  // Opening a native tab is asynchronous. Observe both rejected clicks through
+  // the settled render and screenshot, including an open followed by a close.
+  await page.evaluate(() => {
+    const selector = '[data-sidebar-right-open], [data-textpreview-path]'
+    let opened = !!document.querySelector(selector)
+    const observer = new MutationObserver((records) => {
+      for (const record of records) {
+        if (
+          record.type === 'attributes' ||
+          [...record.addedNodes].some(
+            (node) => node instanceof Element && (node.matches(selector) || node.querySelector(selector)),
+          )
+        )
+          opened = true
+      }
+    })
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributeFilter: ['data-sidebar-right-open', 'data-textpreview-path'],
+    })
+    window.finishPreviewCheck = () => {
+      observer.disconnect()
+      return opened || !!document.querySelector(selector)
+    }
+  })
   try {
     await link.waitFor()
     assert.equal(await link.getAttribute('href'), uri)
     await link.click()
-    assert.equal(await preview.count(), 0)
   } finally {
     await writeFile(join(cwd, 'settle'), '')
   }
   await page.locator('[data-turn-tail]').last().waitFor()
   await page.getByRole('link', { name: 'Other workspace', exact: true }).click()
-  assert.equal(await preview.count(), 0)
-  assert.deepEqual(await page.evaluate(() => window.checkedLinks), [true, true])
-  report.checks.push('streaming and outside links blocked')
   await capture('01-reply')
+  assert.equal(await page.evaluate(() => window.finishPreviewCheck()), false, 'Unexpected native preview')
+  assert.deepEqual(await page.evaluate(() => window.checkedLinks), [true, true])
+  assert.equal(popup, false)
+  report.checks.push('streaming and outside links blocked')
   step('click file URI and verify the file path and line')
   await link.locator('strong').click()
   const verifyLine = async (n) => {
-    await mark(n).waitFor()
-    assert.equal(await mark(n).textContent(), 'Release note ' + n)
-    const path = await preview.first().textContent()
+    const marked = tab.locator('[data-code-viewer-mark="' + n + '"]:visible')
+    const { path, text } = await marked.evaluate((line) => ({
+      path: line.closest('[data-sidebar-right-tab]').querySelector('[data-textpreview-path]').textContent,
+      text: line.textContent,
+    }))
+    assert.equal(text, 'Release note ' + n)
     assert.equal(resolve(path), file)
   }
   await verifyLine(10)
@@ -253,12 +293,12 @@ async function checkLinks() {
   await link.press('Enter')
   await verifyLine(10)
   assert.deepEqual(await page.evaluate(() => window.checkedLinks), [true])
+  assert.equal(popup, false)
   assert.equal(await readFile(file, 'utf8'), content)
   report.checks.push('Enter to line 10 after reload', 'unchanged file')
   await capture('03-keyboard')
   assert.deepEqual(missing, [], 'Failed to capture some workspace screenshots')
-  report.passed = true
-  step('passed')
+  step('checks completed')
 }
 
 try {
@@ -272,15 +312,22 @@ try {
   if (page && !page.isClosed()) await screenshot('failure').catch(() => {})
   throw error
 } finally {
-  await writeFile(join(output, 'result.json'), JSON.stringify(report, null, 2))
-  if (app?.pid && app.exitCode === null && app.signalCode === null) {
-    try {
-      execFileSync('taskkill', ['/PID', String(app.pid), '/T', '/F'], { stdio: 'ignore' })
-    } catch (error) {
-      if (app.exitCode === null) throw error
+  try {
+    if (app?.pid && app.exitCode === null && app.signalCode === null) {
+      try {
+        execFileSync('taskkill', ['/PID', String(app.pid), '/T', '/F'], { stdio: 'ignore' })
+      } catch (error) {
+        if (app.exitCode === null) throw error
+      }
     }
+    await browser?.close().catch(() => {})
+    await host?.shutdown.shutdown(0)
+    for (const dir of [home, stage]) await rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 })
+    if (report.stage === 'checks completed') {
+      report.passed = true
+      step('passed')
+    }
+  } finally {
+    await writeFile(join(output, 'result.json'), JSON.stringify(report, null, 2))
   }
-  await browser?.close().catch(() => {})
-  await host?.shutdown.shutdown(0)
-  for (const dir of [home, stage]) await rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 })
 }
