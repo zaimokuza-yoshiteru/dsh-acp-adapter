@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { loadWorkflow } from '../support/workflows.ts'
-import { ciShards } from '../../scripts/ci-coverage.ts'
+import { ciCoverage } from '../../scripts/ci-coverage.ts'
 import { developmentBranches, repository } from '../../scripts/ci-runs.ts'
 import {
   createE2eShards,
@@ -116,6 +116,7 @@ describe('CI coverage and isolation', () => {
     }
   })
 
+  const ciShards = (...args: Parameters<typeof ciCoverage>) => ciCoverage(...args).shards
   const base = 'a'.repeat(40)
   const branch = '0.4.0-alpha'
   const all = Array.from({ length: E2E_SHARD_COUNT }, (_, i) => i + 1)
@@ -167,6 +168,104 @@ describe('CI coverage and isolation', () => {
     expect(plan('')).toEqual(all)
     expect(plan(docs.slice(0, -1))).toEqual(all)
   })
+
+  it('checks session, preview and package changes on Windows but skips unrelated edits', () => {
+    const plan = (diff: string, env = pr) => ciCoverage(env, (command) => (command === 'rev-parse' ? base : diff))
+    const other = edit('src/client/ui/AccountUsageRow.ts')
+    expect(plan(other)).toEqual({ shards: all, windowsLinks: false })
+    expect(plan(edit('README.md'))).toEqual({ shards: ['docs'], windowsLinks: false })
+    for (const path of [
+      'src/client/ui/AcpAssistantStream.ts',
+      'src/client/ui/native-tool-renderer.ts',
+      'src/client/ui/acp-file-links.ts',
+      'src/client/index.ts',
+      'src/runtime/session/continuity.ts',
+      'src/host/composition/session-audience.ts',
+      'src/domain/session/assistant-content.ts',
+      'src/persistence/activity-preview.ts',
+      'src/contract/windows-path.ts',
+      'test/mock-agent/regression-turn.ts',
+      'test/e2e/acp-file-links.e2e.ts',
+      'scripts/install-windows-link-host.ps1',
+      'scripts/check-windows-file-links.mjs',
+      '.github/workflows/windows-file-links.yml',
+      'package.json',
+      'pnpm-lock.yaml',
+    ]) {
+      expect(plan(other + edit(path)), path).toEqual({ shards: all, windowsLinks: true })
+    }
+    expect(plan(edit('src/old.ts', '100644 000000 abc 000 D')).windowsLinks).toBe(true)
+    expect(plan(other, { ...pr, GITHUB_EVENT_NAME: 'workflow_dispatch' }).windowsLinks).toBe(true)
+    expect(plan(other, { ...pr, BASE_SHA: 'b'.repeat(40) }).windowsLinks).toBe(true)
+    expect(plan(other.slice(0, -1)).windowsLinks).toBe(true)
+  })
+
+  it('uses one read-only Windows check for CI, release and standalone runs', () => {
+    const links = loadWorkflow('windows-file-links')
+    const uses = './.github/workflows/windows-file-links.yml'
+    expect(Object.keys(links.on)).toEqual(['workflow_call'])
+    expect(links.on.workflow_call.inputs.build.default).toBe(false)
+    expect(links.permissions).toEqual({ contents: 'read' })
+    expect(JSON.stringify(links)).not.toMatch(/secrets\.|id-token|continue-on-error/)
+    expect(manual.jobs['windows-file-links']).toEqual({
+      name: 'Windows file links (Edge and packaged DSH Desktop)',
+      if: "github.event_name == 'workflow_dispatch' && inputs.windows_file_links",
+      uses,
+      with: { build: true },
+    })
+    expect(workflow.jobs['ui-plan'].outputs.windows_links).toBe('${{ steps.plan.outputs.windows_links }}')
+    expect(workflow.jobs['windows-file-links']).toEqual({
+      needs: ['ui-plan', 'published-compatibility'],
+      if: "needs.ui-plan.outputs.windows_links == 'true'",
+      uses,
+      with: {
+        artifact: 'npm-release-tarball-${{ github.run_id }}-${{ needs.published-compatibility.outputs.linux-attempt }}',
+        sha256: '${{ needs.published-compatibility.outputs.linux-sha256 }}',
+      },
+    })
+    const installer = readFileSync(new URL('../../scripts/install-windows-link-host.ps1', import.meta.url), 'utf8')
+    const target = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).engines.dsh
+    expect(installer).toContain(`$version = '${target}'`)
+    const check = links.jobs.check
+    expect(check['runs-on']).toBe('windows-2022')
+    const steps: { id?: string; run?: string; uses?: string; if?: string; with?: Record<string, string> }[] =
+      check.steps
+    const download = steps.find((step) => step.uses?.startsWith('actions/download-artifact@'))
+    expect(download).toMatchObject({
+      if: '${{ !inputs.build }}',
+      with: { name: '${{ inputs.artifact }}', path: 'dist/npm' },
+    })
+    const prepare = steps.find((step) => step.id === 'package')!
+    expect(prepare.run).toContain('$actual -ne $env:EXPECTED_SHA256')
+    const tests = steps.filter((step) =>
+      step.run?.includes('node scripts/check-windows-file-links.mjs --tgz $env:PLUGIN_TGZ'),
+    )
+    expect(tests).toHaveLength(2)
+    expect(tests[0]!.if).toBeUndefined()
+    expect(tests[1]!.run).toContain('install-windows-link-host.ps1')
+    expect(tests[1]!.run).toContain('--desktop $exe')
+    expect(tests[1]!.if).toBe("${{ !cancelled() && steps.package.outcome == 'success' }}")
+    expect(steps.at(-1)!.with?.path?.trim().split('\n')).toEqual([
+      '.local/windows-links/*/*.png',
+      '.local/windows-links/*/result.json',
+    ])
+  })
+
+  it.skipIf(process.platform === 'win32')(
+    'rejects failed shards or Windows checks skipped contrary to the plan',
+    () => {
+      const run = workflow.jobs['native-ui'].steps[0].run
+      const gate = (planned: string, actual: string, shards = 'success') =>
+        spawnSync('bash', ['-e', '-c', run], {
+          env: { WINDOWS_PLANNED: planned, WINDOWS_RESULT: actual, SHARD_RESULT: shards },
+        }).status
+      expect(gate('true', 'success')).toBe(0)
+      expect(gate('false', 'skipped')).toBe(0)
+      for (const result of ['failure', 'cancelled', 'skipped']) expect(gate('true', result)).toBe(1)
+      expect(gate('', 'skipped')).toBe(1)
+      expect(gate('false', 'skipped', 'failure')).toBe(1)
+    },
+  )
 
   it('never narrows a push over a cancelled or unverified parent, a release candidate, main or a dispatch', () => {
     const push = { GITHUB_REPOSITORY: repository, GITHUB_EVENT_NAME: 'push', GITHUB_REF_NAME: branch, BASE_SHA: base }
@@ -249,10 +348,11 @@ describe('CI coverage and isolation', () => {
       for (const step of job.steps) expect(step['continue-on-error']).toBeUndefined()
     }
     expect(required.name).toBe('Native UI parity (exact source scaffold)')
-    expect(required.needs).toBe('native-ui-shards')
+    expect(required.needs).toEqual(['ui-plan', 'native-ui-shards', 'windows-file-links'])
     expect(required.if).toBe('always()')
     expect(required.steps[0].env.SHARD_RESULT).toBe('${{ needs.native-ui-shards.result }}')
-    expect(required.steps[0].run).toBe('test "$SHARD_RESULT" = success')
+    expect(required.steps[0].env.WINDOWS_PLANNED).toBe('${{ needs.ui-plan.outputs.windows_links }}')
+    expect(required.steps[0].env.WINDOWS_RESULT).toBe('${{ needs.windows-file-links.result }}')
     const config = readFileSync(new URL('../../test/e2e/vitest.config.mjs', import.meta.url), 'utf8')
     expect(config).toContain('fileParallelism: false')
     expect(config).toContain('retry: 0')

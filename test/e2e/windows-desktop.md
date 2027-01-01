@@ -14,6 +14,16 @@ $env:DSH_E2E_BROWSER_CHANNEL = 'msedge'
 node scripts/check-agy-account.mjs --tgz $candidate
 ```
 
+## 会话文件链接 · Session file links
+
+在 [Manual checks](../../.github/workflows/manual-checks.yml) 选择目标分支并勾选 `windows_file_links`，可单独打包复测。自动 [CI](../../.github/workflows/ci.yml) 和[发布检查](../../.github/workflows/publish.yml) 则校验并复用各自 Linux 任务生成的包。打开 `windows-links-<run>-<attempt>`，对照 `web` 和 `desktop` 目录中的截图、插件版本、SHA-256 和 `result.json`。
+
+[专项脚本](../../scripts/check-windows-file-links.mjs)用受控的 Antigravity 回复，在 Edge 和官方签名的 DSH 桌面端各开一个临时配置。检查含空格和中文目录的盘符链接、行号、原生相对路径、刷新后回车，以及流式回复和工作区外链接的拦截。插件从同一个包解压加载，独立安装升级另测。无需账号，不调用在线模型。升级 DSH 时同步核对[桌面安装器](../../scripts/install-windows-link-host.ps1)的官方来源、版本、字节数和 SHA-512。只在 GitHub 托管的临时 Windows x64 环境安装。
+
+Select `windows_file_links` in [Manual checks](../../.github/workflows/manual-checks.yml) to build the chosen branch separately. Automated CI and release checks verify and reuse their respective Linux archives. Compare the screenshots and `result.json` in the `web` and `desktop` folders of `windows-links-<run>-<attempt>`, including the adapter version and SHA-256.
+
+Edge and signed DSH Desktop load the extracted plugin in separate temporary profiles. A scripted Antigravity response exercises Windows drive paths with spaces and Chinese characters, line selection, native relative links and Enter after reload. Streaming and out-of-workspace links must stay blocked. Installation and upgrades have separate checks. No login or live model is involved. When updating DSH, check the official installer source, version, size and SHA-512. Install only on a disposable GitHub-hosted Windows x64 runner.
+
 ## 同账号截图 · Same-user capture
 
 在已解锁的交互桌面，用该桌面的普通账号运行以下命令。严格模式只在 DSH 返回当前测试窗口的截图、图像解码尺寸与声明一致且两块颜色正确时通过。锁屏、跨账号、账号未知或无法录屏均会失败。授权仅对本次临时会话生效。

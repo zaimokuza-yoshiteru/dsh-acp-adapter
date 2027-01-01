@@ -16,8 +16,20 @@ const guidance = [
 type Git = (...args: string[]) => string
 const git: Git = (...args) => execFileSync('git', args, { encoding: 'utf8', stdio: 'pipe' })
 
-export function ciShards(env: NodeJS.ProcessEnv, run: Git = git, read: Read = get): (string | number)[] {
-  const full = Array.from({ length: E2E_SHARD_COUNT }, (_, index) => index + 1)
+// Shared session state and activity rendering affect where a reply opens a file,
+// even when the link handler itself is untouched. Keep account/catalog edits out.
+const windowsInputs = [
+  /^(?:package\.json|pnpm-(?:workspace|lock)\.yaml|\.nvmrc|cordis\.patch\.yml|tsdown\.config\.ts)$/,
+  /^\.github\/workflows\/(?:ci|manual-checks|publish|windows-file-links)\.yml$/,
+  /^scripts\/(?:check-windows-file-links|install-windows-link-host|ci-coverage|dsh-target)\./,
+  /^src\/(?:index\.ts|client\/index\.ts|runtime\/text-block-boundary\.|protocol\/|remote\/|host\/composition\/(?:profile-adapter|turn-activities)\.)/,
+  /^(?:src|test)\/.*(?:session|conversation|chat|activit(?:y|ies)|stream|message|reply|replies|fork|handoff|replay|history|timeline|turn-|file|preview|assistant|continuity|path-scope|workspace|windows-path|resource|markdown|native-tool|composer)/i,
+  /^test\/(?:mock-agent\/|contracts\/(?:ci|release)-workflow\.)/,
+]
+
+export function ciCoverage(env: NodeJS.ProcessEnv, run: Git = git, read: Read = get) {
+  const shards = Array.from({ length: E2E_SHARD_COUNT }, (_, index) => index + 1)
+  const full = { shards, windowsLinks: true }
   const { GITHUB_EVENT_NAME: event, BASE_SHA: base } = env
   const pr = event === 'pull_request'
   const branch = pr ? env.GITHUB_BASE_REF : env.GITHUB_REF_NAME
@@ -28,23 +40,31 @@ export function ciShards(env: NodeJS.ProcessEnv, run: Git = git, read: Read = ge
     if (run('rev-parse', 'HEAD^1').trim() !== base) return full
     const diff = run('diff', '--raw', '-z', '--no-renames', '--no-ext-diff', base, 'HEAD', '--').split('\0')
     if (diff.pop() !== '' || !diff.length || diff.length % 2) return full
+    let docs = true
     for (let i = 0; i < diff.length; i += 2) {
-      if (!/^:100644 100644 [a-f0-9]+ [a-f0-9]+ M$/.test(diff[i]!)) return full
-      if (!guidance.some((rule) => rule.test(diff[i + 1]!))) return full
+      const path = diff[i + 1]!
+      if (!/^:100644 100644 [a-f0-9]+ [a-f0-9]+ M$/.test(diff[i]!) || !path || /[\r\n]/.test(path)) return full
+      if (windowsInputs.some((rule) => rule.test(path))) return full
+      if (!guidance.some((rule) => rule.test(path))) docs = false
     }
+    // A later push can cancel a session change still awaiting the Windows check.
+    if (!pr && !successfulPush(read, branch, base)) return full
+    if (!docs) return { shards, windowsLinks: false }
     if (!pr) {
-      // A docs push can cancel a code run. Require a green direct parent and
-      // a published version so no pending release loses platform coverage.
-      if (!successfulPush(read, branch, base)) return full
+      // A pending release must not lose platform coverage on a documentation push.
       const tag = 'v' + pkg.version
       const release = read<{ tag_name: string; draft: boolean; published_at: string | null }>(`releases/tags/${tag}`)
       if (release.tag_name !== tag || release.draft !== false || !release.published_at) return full
     }
-    return ['docs']
+    return { shards: ['docs'], windowsLinks: false }
   } catch {
-    console.warn('Could not verify the documentation change. Running full CI.')
+    console.warn('Could not verify the change. Running full CI.')
     return full
   }
 }
 
-if (import.meta.main) console.log(JSON.stringify(ciShards(process.env)))
+if (import.meta.main) {
+  const { shards, windowsLinks } = ciCoverage(process.env)
+  console.log('shards=' + JSON.stringify(shards))
+  console.log('windows_links=' + windowsLinks)
+}

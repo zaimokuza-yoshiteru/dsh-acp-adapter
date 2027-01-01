@@ -94,8 +94,15 @@ describe('npm release contract', () => {
     expect(workflow.on.push).toEqual({ tags: ['v*'] })
     expect(workflow.on).toHaveProperty('workflow_dispatch')
     expect(workflow.permissions).toEqual({ contents: 'read', actions: 'read' })
-    expect(publish).toMatchObject({
+    expect(pack.outputs.sha256).toBe('${{ steps.digest.outputs.sha256 }}')
+    expect(pack.steps.find((s: Step) => s.id === 'digest').run).toContain('sha256sum')
+    expect(workflow.jobs['windows-file-links']).toEqual({
       needs: 'pack',
+      uses: './.github/workflows/windows-file-links.yml',
+      with: { artifact: 'npm-release-tarball', sha256: '${{ needs.pack.outputs.sha256 }}' },
+    })
+    expect(publish).toMatchObject({
+      needs: ['pack', 'windows-file-links'],
       environment: 'npm-publish',
       permissions: { 'id-token': 'write', contents: 'read' },
     })
